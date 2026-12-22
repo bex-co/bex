@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ComponentProps } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import {
   DatabaseMetricsSkeleton,
   DatastoreMetricsSkeleton,
@@ -20,6 +20,10 @@ import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { databasePageHead } from "@/features/databases/lib/database-page-head";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
+import {
+  readReplicaId,
+  readReplicaPrimaryId,
+} from "@/features/databases/lib/read-replicas";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 const DatastoreMetricsPanel = lazy(() =>
@@ -38,15 +42,28 @@ const InsightsPanel = lazy(() =>
  * the charts, then Insights, as Render keeps its table and index sizes,
  * processes and top queries below its charts. The range persists in the
  * shared `range`/`rangeStart`/`rangeEnd` URL keys (w6/065, w4/703), the
- * Percentage/Total unit in `u`, the read replica shown in `replica`
- * (w6/m871), and Render's events picker pick in `et` and selected event in
- * `event` (w37/m1007), so each survives a reload and a copied link.
+ * Percentage/Total unit in `u`, and Render's events picker pick in `et` and
+ * selected event in `event` (w37/m1007), so each survives a reload and a
+ * copied link. A read replica's metrics are on the replica's own page, as on
+ * Render (w6/m1158): the selector w6/m871 put here is gone, and its
+ * `?replica=<name>` links land on that replica's Metrics, the rest kept.
  */
 export const Route = createFileRoute("/databases/$databaseId/metrics")({
   head: databasePageHead("databases.navMetrics"),
   component: RouteComponent,
   pendingComponent: DatabaseMetricsSkeleton,
   validateSearch: parseDatabaseMetricsSearch,
+  beforeLoad: ({ params, search }) => {
+    const { replica, ...rest } = search;
+    if (replica && !readReplicaPrimaryId(params.databaseId)) {
+      throw redirect({
+        to: "/databases/$databaseId/metrics",
+        params: { databaseId: readReplicaId(params.databaseId, replica) },
+        search: rest,
+        replace: true,
+      });
+    }
+  },
 });
 
 function RouteComponent() {
@@ -68,8 +85,6 @@ function RouteComponent() {
             onRangeChange={(range) => setSearch(rangeToSearch(range))}
             percentage={percentageFromSearch(search.u)}
             onPercentageChange={(p) => setSearch({ u: unitToParam(p) })}
-            replica={search.replica}
-            onReplicaChange={(replica) => setSearch({ replica })}
             eventTypes={search.et}
             onEventTypesChange={(et) => setSearch({ et })}
             event={search.event}
@@ -102,8 +117,6 @@ function DatabaseMetrics({
   | "onRangeChange"
   | "percentage"
   | "onPercentageChange"
-  | "replica"
-  | "onReplicaChange"
   | "eventTypes"
   | "onEventTypesChange"
   | "event"

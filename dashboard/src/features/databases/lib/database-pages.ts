@@ -1,10 +1,12 @@
 import { useLayoutEffect } from "react";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   databasePageRoute,
   type DatabasePagePath,
 } from "@/features/databases/components/database-nav";
 import { splatParts } from "@/common/lib/render-alias";
+import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
+import { DATASTORE_LOG_STREAM_ANCHOR } from "@/features/observability/lib/log-stream-anchors";
 import {
   metricsPeriodSearch,
   type RangePresetID,
@@ -89,17 +91,44 @@ export function databaseSubpathLanding(
 }
 
 /**
+ * The read replica whose Log Stream section an old anchor on its Postgres's
+ * Info names, `#service-log-stream-<replica id>` (w2/m1102), or null. The
+ * section is on the replica's own Info since w6/m1158.
+ */
+export function movedReplicaLogStream(
+  hash: string,
+  databaseId: string,
+): string | null {
+  const prefix = `${DATASTORE_LOG_STREAM_ANCHOR}-`;
+  const id = hash.replace(/^#/, "");
+  if (!id.startsWith(prefix)) return null;
+  const replicaId = id.slice(prefix.length);
+  return readReplicaPrimaryId(replicaId) === databaseId ? replicaId : null;
+}
+
+/**
  * On a full load the router does not run beforeLoad again on the client, and
  * a hash never reaches the server, so the bare URL's redirect for an old
  * anchor cannot fire there. The Info page runs this instead: before the
  * browser paints the hydrated page, a moved card's anchor goes on to its page,
- * the hash kept.
+ * the hash kept, and a read replica's old Log Stream anchor on its Postgres's
+ * Info goes on to the replica's own Info at `#service-log-stream` (w6/m1158).
  */
 export function useMovedAnchorRedirect(databaseId: string) {
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
   const page = movedAnchorPage(hash);
+  const replicaId = movedReplicaLogStream(hash, databaseId);
   useLayoutEffect(() => {
+    if (replicaId) {
+      void navigate({
+        to: "/databases/$databaseId/info",
+        params: { databaseId: replicaId },
+        hash: DATASTORE_LOG_STREAM_ANCHOR,
+        replace: true,
+      });
+      return;
+    }
     if (!page) return;
     void navigate({
       to: databasePageRoute(page),
@@ -107,5 +136,25 @@ export function useMovedAnchorRedirect(databaseId: string) {
       hash,
       replace: true,
     });
-  }, [page, hash, databaseId, navigate]);
+  }, [page, replicaId, hash, databaseId, navigate]);
+}
+
+/**
+ * A `beforeLoad` for a page a read replica has none of on bex (Apps, the
+ * version upgrade): bex-api answers their verbs on a primary only, so a
+ * replica's id lands on its Info, as bex sends every sub-path it has no page
+ * for (w6/m1158).
+ */
+export function replicaLandsOnInfo({
+  params,
+}: {
+  params: { databaseId: string };
+}) {
+  if (readReplicaPrimaryId(params.databaseId)) {
+    throw redirect({
+      to: "/databases/$databaseId",
+      params: { databaseId: params.databaseId },
+      replace: true,
+    });
+  }
 }

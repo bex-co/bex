@@ -64,6 +64,50 @@ describe("databaseNavGroups (w3/m641)", () => {
   });
 });
 
+// w6/m1158: Render's read replica sidebar, Info and Monitor only.
+describe("databaseNavGroups for a read replica (w6/m1158)", () => {
+  it("is Info and Monitor, with no Manage group", () => {
+    expect(shape(databaseNavGroups({ replica: true }))).toEqual([
+      [null, ["databases.navInfo"]],
+      ["common.navMonitorGroup", ["databases.navLogs", "databases.navMetrics"]],
+    ]);
+    expect(
+      shape(databaseNavGroups({ replica: true, logsDenied: true })),
+    ).toEqual([
+      [null, ["databases.navInfo"]],
+      ["common.navMonitorGroup", ["databases.navMetrics"]],
+    ]);
+  });
+
+  it("opens Info on a replica's /plan, as Render's hrefPatterns do", () => {
+    const entries = databaseNavGroups({ replica: true }).flatMap(
+      (group) => group.items,
+    );
+    const open = (pathname: string) =>
+      entries
+        .filter((item) =>
+          isDatabaseNavItemActive(pathname, "dpg-1-ro-reports", item.to),
+        )
+        .map((item) => item.labelKey);
+    expect(open("/databases/dpg-1-ro-reports")).toEqual(["databases.navInfo"]);
+    expect(open("/databases/dpg-1-ro-reports/plan")).toEqual([
+      "databases.navInfo",
+    ]);
+    expect(open("/databases/dpg-1-ro-reports/logs")).toEqual([
+      "databases.navLogs",
+    ]);
+    // A primary's /plan stays Plan's.
+    expect(
+      databaseNavGroups()
+        .flatMap((group) => group.items)
+        .filter((item) =>
+          isDatabaseNavItemActive("/databases/dpg-1/plan", "dpg-1", item.to),
+        )
+        .map((item) => item.labelKey),
+    ).toEqual(["databases.navPlan"]);
+  });
+});
+
 describe("the open database page (w3/m641)", () => {
   it.each([
     ["/databases/dpg-1", "databases.navInfo"],

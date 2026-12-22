@@ -487,6 +487,9 @@ func lokiSelectorFor(namespace string, q LogQuery) string {
 		// the workspace's sandbox namespace, by their exact ids. The type
 		// keeps agent-session streams out, which carry no sandbox label.
 		matchers = append(matchers, fmt.Sprintf("type=%q", LogTypeSandbox), fmt.Sprintf("%s=~%q", LabelSandbox, exactValuesPattern(q.sandboxes)))
+	case q.databaseCluster != "":
+		// A read replica's own id reads its own cluster alone (w6/m1158).
+		matchers = append(matchers, fmt.Sprintf("database=%q", q.databaseCluster))
 	case q.Database != "":
 		// The shipper labels a Postgres's lines with its CNPG cluster: the
 		// primary's, named after the Database, or a read replica's own

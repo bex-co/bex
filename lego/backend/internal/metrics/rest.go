@@ -470,7 +470,7 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	var all []MetricSeries
 	for _, res := range resolved.IDs {
-		if isDatastoreResource(res) {
+		if core.IsDatastoreResource(res) {
 			series, err := s.datastoreAppMetric(r.Context(), q, res)
 			if err != nil {
 				if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {

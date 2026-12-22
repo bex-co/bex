@@ -23,6 +23,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -193,15 +194,21 @@ func replicaViewFrom(d *appv1alpha1.Database, primary PostgresView, replicaName 
 		BlueprintID:               primary.BlueprintID,
 		Region:                    primary.Region,
 		DataCenter:                primary.DataCenter,
-		DashboardURL:              primary.DashboardURL,
 	}
 }
 
-// viewReplica builds a single synthesized read-replica view whose DashboardURL
-// points to the primary's Info page where the replica's settings and direct /
-// pooled connection strings are managed (w5/m1055).
+// viewReplica builds a single synthesized read-replica view (w5/m1055).
 func (s *Service) viewReplica(d *appv1alpha1.Database, replicaName string) PostgresView {
-	return replicaViewFrom(d, s.view(d), replicaName)
+	return s.replicaView(d, s.view(d), replicaName)
+}
+
+// replicaView is replicaViewFrom with the replica's own dashboard page,
+// "<dashboard>/d/<replica id>", as Render opens a replica at /d/<its id> and a
+// primary's dashboardUrl is /d/<its id> (w6/m1158).
+func (s *Service) replicaView(d *appv1alpha1.Database, primary PostgresView, replicaName string) PostgresView {
+	v := replicaViewFrom(d, primary, replicaName)
+	v.DashboardURL = s.Metadata.DashboardURL(resourcemeta.PostgresDashboardRoute, v.ID)
+	return v
 }
 
 // replicaHosts is the hosts a read replica answers on, from its status: the

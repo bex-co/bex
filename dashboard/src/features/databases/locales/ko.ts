@@ -2626,6 +2626,69 @@ const koDatabases: Record<string, TranslationEntry> = {
     description:
       "Toast when removing the Datadog API key fails (Render's words, w6/m1098)",
   },
+  "databases.replicaPrimary": {
+    message: "프라이머리",
+    description:
+      "A read replica's General card: the label of the field linking its Postgres's Info, Render's 'Primary' (w6/m1158)",
+  },
+  "databases.replicaPoolTooltip": {
+    message:
+      "복제본은 프라이머리 데이터베이스의 설정을 따릅니다. 이 복제본을 바꾸려면 프라이머리를 변경하세요.",
+    description:
+      "A read replica's General card: the tooltip on its disabled Connection Pool switch, Render's words (w6/m1158)",
+  },
+  "databases.replicaInstanceTitle": {
+    message: "Postgres 인스턴스",
+    description:
+      "A read replica's Info: the title of the card showing its compute plan, Render's 'Postgres Instance' (w6/m1158)",
+  },
+  "databases.replicaComputePlan": {
+    message: "컴퓨팅 플랜",
+    description:
+      "A read replica's Postgres Instance card: the label of its compute plan row, Render's 'Compute Plan' (w6/m1158)",
+  },
+  "databases.replicaComputePlanNote": {
+    message:
+      "복제본은 프라이머리 데이터베이스의 컴퓨팅 플랜을 따릅니다. 복제본을 업그레이드하려면 프라이머리를 업그레이드하세요.",
+    description:
+      "A read replica's Postgres Instance card: why its plan cannot change there, Render's words (w6/m1158)",
+  },
+  "databases.replicaPlanNotice": {
+    message:
+      "복제본은 프라이머리 데이터베이스의 플랜을 따릅니다. 복제본의 플랜을 업그레이드하려면 {link}.",
+    description:
+      "A read replica's Plan page: Render's one line for a replica; {link} is databases.replicaPlanNoticeLink, linking the primary's Plan (w6/m1158)",
+  },
+  "databases.replicaPlanNoticeLink": {
+    message: "프라이머리의 플랜을 업그레이드하세요",
+    description:
+      "A read replica's Plan page: the link text in databases.replicaPlanNotice, opening the primary's Plan (w6/m1158)",
+  },
+  "databases.replicaRecoveryNotice": {
+    message: "백업은 프라이머리 데이터베이스에 대해서만 생성됩니다.",
+    description:
+      "A read replica's Recovery page: Render's one line for a replica (w6/m1158)",
+  },
+  "databases.replicaDelete": {
+    message: "복제본 삭제",
+    description:
+      "A read replica's Info: the button deleting the replica, and its dialog's confirm button, Render's 'Delete Replica' (w6/m1158)",
+  },
+  "databases.replicaDeleteTitle": {
+    message: "읽기 복제본 {name}을 삭제할까요?",
+    description:
+      "A read replica's Info: the title of the dialog confirming Delete Replica (w6/m1158)",
+  },
+  "databases.replicaRestart": {
+    message: "복제본 다시 시작",
+    description:
+      "A read replica's Info: the button restarting the replica alone, Render's 'Restart Replica' (w6/m1158)",
+  },
+  "databases.replicaRestartBody": {
+    message: "다시 시작하는 동안 몇 분간 복제본을 사용할 수 없습니다.",
+    description:
+      "A read replica's Info: Restart Replica's confirmation body, Render's words (w6/m1158)",
+  },
 };
 
 export default koDatabases;

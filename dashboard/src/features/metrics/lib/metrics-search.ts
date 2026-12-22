@@ -267,7 +267,8 @@ export function mergeServiceMetricsSearch(
 /**
  * A datastore Metrics page's URL state (w6/m871): the range, `u`, the
  * Percentage/Total unit in service Metrics' key, and on a Postgres's page
- * `replica`, the name of the read replica whose metrics it shows.
+ * `replica`, a read replica's name, which lands on that replica's own
+ * Metrics page (w6/m1158).
  */
 export interface DatastoreMetricsSearch extends MetricsRangeSearch {
   u?: MetricsUnitParam;

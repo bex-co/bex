@@ -929,13 +929,6 @@ func postgresTargetOf(db *appv1alpha1.Database, resource string) (postgresTarget
 	}, nil
 }
 
-// isDatastoreResource is core.IsDatastoreResource for a metrics read, which
-// also reads a Postgres's read replicas by their ids (w6/m871).
-func isDatastoreResource(resource string) bool {
-	_, _, isReplica := core.SplitReadReplicaID(resource)
-	return isReplica || core.IsDatastoreResource(resource)
-}
-
 // labelReplicas names each replication-lag series by its read replica
 // (LabelReplica), keyed by the replica's CNPG cluster: an instance Pod is
 // "<cluster>-<n>" (w6/m871).

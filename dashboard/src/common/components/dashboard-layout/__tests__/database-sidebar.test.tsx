@@ -188,6 +188,51 @@ describe("DatabaseSidebar (w3/m641, Render's Postgres sidebar)", () => {
   });
 });
 
+// w6/m1158: a read replica's id opens its own pages, with Render's replica
+// sidebar: Info, also open on /plan, and Monitor, no Manage group. Its id
+// names it a replica, so the sidebar is the same before and after it loads.
+describe("DatabaseSidebar for a read replica (w6/m1158)", () => {
+  const REPLICA = "dpg-1-ro-reports";
+
+  it.each([
+    ["loaded", false],
+    ["loading", true],
+  ])(
+    "draws Info / Monitor: Logs, Metrics while %s",
+    async (_state, loading) => {
+      databaseState.database = loading
+        ? null
+        : ({ id: REPLICA, name: "reports" } as DatabaseDetailView);
+      databaseState.loading = loading;
+      renderAt(`/databases/${REPLICA}/info`);
+
+      await screen.findByRole("link", { name: "Info" });
+      expect(linkNames()).toEqual(["Dashboard", "Info", "Logs", "Metrics"]);
+      expect(screen.queryByText("Manage")).toBeNull();
+      expect(screen.getByRole("link", { name: "Logs" })).toHaveAttribute(
+        "href",
+        `/databases/${REPLICA}/logs`,
+      );
+    },
+  );
+
+  it.each([
+    [`/databases/${REPLICA}`, ["Info"]],
+    [`/databases/${REPLICA}/plan`, ["Info"]],
+    [`/databases/${REPLICA}/logs`, ["Logs"]],
+    [`/databases/${REPLICA}/metrics`, ["Metrics"]],
+    [`/databases/${REPLICA}/recovery`, []],
+  ])("highlights %s's open page", async (path, open) => {
+    databaseState.database = {
+      id: REPLICA,
+      name: "reports",
+    } as DatabaseDetailView;
+    renderAt(path);
+    await screen.findByRole("link", { name: "Info" });
+    expect(activeNames()).toEqual(open);
+  });
+});
+
 // Render drops Logs without `viewDatabaseLogs` and Metrics without
 // `viewDatabaseMetrics`; bex's Viewer and Billing roles are denied
 // can_view_logs (w9/145), and Billing can_view_activity (w9/m621).

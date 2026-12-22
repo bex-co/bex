@@ -1,12 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { DatabaseReadReplicas } from "@/features/databases/components/database-read-replicas";
+import {
+  DatabasePrimaryField,
+  DatabaseReadReplicas,
+} from "@/features/databases/components/database-read-replicas";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 const mutate = vi.hoisted(() => vi.fn());
+
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const { PlainLink } = await import("@/test/mocks/router-link");
+  return {
+    ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+    Link: PlainLink,
+  };
+});
 
 vi.mock("@apollo/client/react", () => ({
   useMutation: () => [mutate, { loading: false }],
@@ -97,7 +108,11 @@ describe("DatabaseReadReplicas", () => {
       <DatabaseReadReplicas database={WITH_REPLICA} />,
     );
     expect(screen.getByText("Read replicas")).toBeInTheDocument();
-    expect(screen.getByText("r1")).toBeInTheDocument();
+    // Each name opens the replica's own Info, as Render's does (w6/m1158).
+    expect(screen.getByRole("link", { name: "r1" })).toHaveAttribute(
+      "href",
+      "/databases/dpg-shop-ro-r1/info",
+    );
     expect(screen.getByText("dpg-shop-ro-r1")).toBeInTheDocument();
     expect(screen.queryByText("No named read replicas.")).toBeNull();
 
@@ -226,5 +241,26 @@ describe("DatabaseReadReplicas", () => {
       screen.getByRole("button", { name: "Add read replica" }),
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove" })).toBeDisabled();
+  });
+});
+
+// A read replica's General shows its Postgres where a primary lists its
+// replicas, as Render's does (w6/m1158).
+describe("DatabasePrimaryField", () => {
+  it("links the Postgres's Info by its name, and by its id until the name is read", () => {
+    const { rerender } = render(
+      <DatabasePrimaryField id="dpg-shop" name="shop" />,
+    );
+    expect(screen.getByText("Primary")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "shop" })).toHaveAttribute(
+      "href",
+      "/databases/dpg-shop/info",
+    );
+
+    rerender(<DatabasePrimaryField id="dpg-shop" name={null} />);
+    expect(screen.getByRole("link", { name: "dpg-shop" })).toHaveAttribute(
+      "href",
+      "/databases/dpg-shop/info",
+    );
   });
 });

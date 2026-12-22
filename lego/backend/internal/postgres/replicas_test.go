@@ -164,14 +164,15 @@ func TestReadReplicasAddressableAcrossRESTGraphQLAndMCP(t *testing.T) {
 				t.Errorf("GET %s cursor = %q, want %q", path, r.Cursor, idVal)
 			}
 		}
-		if got := byID[primaryID]; got["role"] != "primary" || got["primaryPostgresID"] != nil || got["highAvailabilityEnabled"] != true {
+		if got := byID[primaryID]; got["role"] != "primary" || got["primaryPostgresID"] != nil || got["highAvailabilityEnabled"] != true ||
+			got["dashboardUrl"] != "https://dashboard.bex.co/d/"+primaryID {
 			t.Errorf("GET %s primary row = %v", path, got)
 		}
 		east := byID[eastID]
 		if east["role"] != "replica" || east["name"] != "east" || east["primaryPostgresID"] != primaryID ||
 			east["highAvailabilityEnabled"] != false || east["status"] != "available" ||
 			east["plan"] != "basic_1gb" || east["connectionPool"] != "pgbouncer" ||
-			east["dashboardUrl"] != "https://dashboard.bex.co/d/"+primaryID {
+			east["dashboardUrl"] != "https://dashboard.bex.co/d/"+eastID {
 			t.Errorf("GET %s east replica row = %v", path, east)
 		}
 		if rr, ok := east["readReplicas"].([]any); !ok || len(rr) != 0 {
@@ -215,7 +216,10 @@ func TestReadReplicasAddressableAcrossRESTGraphQLAndMCP(t *testing.T) {
 	if err := json.Unmarshal(getRec.Body.Bytes(), &detail); err != nil {
 		t.Fatal(err)
 	}
-	if detail["id"] != eastID || detail["role"] != "replica" || detail["primaryPostgresID"] != primaryID || detail["highAvailabilityEnabled"] != false {
+	// A replica's dashboardUrl is its own page, as Render opens a replica at
+	// /d/<its id> (w6/m1158).
+	if detail["id"] != eastID || detail["role"] != "replica" || detail["primaryPostgresID"] != primaryID || detail["highAvailabilityEnabled"] != false ||
+		detail["dashboardUrl"] != "https://dashboard.bex.co/d/"+eastID {
 		t.Errorf("GET replica detail = %v", detail)
 	}
 
@@ -266,8 +270,9 @@ func TestReadReplicasAddressableAcrossRESTGraphQLAndMCP(t *testing.T) {
 	if len(withReplicas) != 3 {
 		t.Fatalf("GraphQL databases(includeReplicas: true) len = %d, want 3: %#v", len(withReplicas), withReplicas)
 	}
-	oneReplica := doGQL(fmt.Sprintf(`{ database(id: %q) { id name role primaryPostgresID status highAvailabilityEnabled } }`, eastID))["database"].(map[string]any)
-	if oneReplica["id"] != eastID || oneReplica["role"] != "replica" || oneReplica["primaryPostgresID"] != primaryID || oneReplica["status"] != "available" {
+	oneReplica := doGQL(fmt.Sprintf(`{ database(id: %q) { id name role primaryPostgresID status highAvailabilityEnabled dashboardUrl } }`, eastID))["database"].(map[string]any)
+	if oneReplica["id"] != eastID || oneReplica["role"] != "replica" || oneReplica["primaryPostgresID"] != primaryID || oneReplica["status"] != "available" ||
+		oneReplica["dashboardUrl"] != "https://dashboard.bex.co/d/"+eastID {
 		t.Errorf("GraphQL database(replicaId) = %#v", oneReplica)
 	}
 
@@ -284,7 +289,7 @@ func TestReadReplicasAddressableAcrossRESTGraphQLAndMCP(t *testing.T) {
 	rendertest.AssertRenderMCPResult(t, "get_postgres", getRes)
 	var mcpGet map[string]any
 	rendertest.DecodeMCPText(t, getRes, &mcpGet)
-	if mcpGet["id"] != eastID || mcpGet["role"] != "replica" || mcpGet["primaryPostgresID"] != primaryID {
+	if mcpGet["id"] != eastID || mcpGet["role"] != "replica" || mcpGet["primaryPostgresID"] != primaryID || mcpGet["dashboardUrl"] != "https://dashboard.bex.co/d/"+eastID {
 		t.Errorf("MCP get_postgres(replicaId) = %#v", mcpGet)
 	}
 }

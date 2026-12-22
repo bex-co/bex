@@ -32,6 +32,11 @@ export const READ_REPLICA_NAME_MAX_LENGTH = 35;
 /** The infix of a read replica's id, `<database id>-ro-<name>`. */
 const READ_REPLICA_ID_INFIX = "-ro-";
 
+/** A read replica's id, `<database id>-ro-<name>` (core.ReadReplicaID). */
+export function readReplicaId(databaseId: string, name: string): string {
+  return `${databaseId}${READ_REPLICA_ID_INFIX}${name}`;
+}
+
 /**
  * The Postgres a read replica's id belongs to, or null for any other id. A
  * database id holds no `-ro-` of its own, so the first one ends it, as

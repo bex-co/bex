@@ -1070,7 +1070,7 @@ func (s *Service) listPostgres(ctx context.Context, ownerID string, includeRepli
 		out = append(out, primary)
 		if includeReplicas {
 			for _, r := range items[i].Spec.ReadReplicas {
-				out = append(out, replicaViewFrom(&items[i], primary, r.Name))
+				out = append(out, s.replicaView(&items[i], primary, r.Name))
 			}
 		}
 	}

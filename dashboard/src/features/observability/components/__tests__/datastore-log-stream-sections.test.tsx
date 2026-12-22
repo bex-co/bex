@@ -54,30 +54,23 @@ beforeEach(() => {
   resetOverride.mockReset().mockResolvedValue(null);
 });
 
-const replicas = [{ id: REPLICA, name: "reports" }];
-
 describe("DatastoreLogStreamSections", () => {
-  it("shows one section for a Postgres and one for each read replica, on Pro and Scale only", () => {
+  // A Postgres's Info holds its own section only: each read replica's is on
+  // the replica's own Info (w6/m1158).
+  it("shows the datastore's one section, on Pro and Scale only", () => {
     const { container, rerender } = render(
-      <DatastoreLogStreamSections id={PG} name="main" replicas={replicas} />,
+      <DatastoreLogStreamSections id={PG} name="main" />,
     );
-    expect(screen.getAllByText("Log Stream")).toHaveLength(2);
+    expect(screen.getAllByText("Log Stream")).toHaveLength(1);
     expect(container.querySelector("#service-log-stream")).not.toBeNull();
-    expect(
-      container.querySelector(`#service-log-stream-${REPLICA}`),
-    ).not.toBeNull();
 
     state.eligibility = { canDrop: false, canRedirect: false };
-    rerender(
-      <DatastoreLogStreamSections id={PG} name="main" replicas={replicas} />,
-    );
+    rerender(<DatastoreLogStreamSections id={PG} name="main" />);
     expect(screen.queryByText("Log Stream")).toBeNull();
 
     state.eligibility = { canDrop: true, canRedirect: true };
     state.loading = true;
-    rerender(
-      <DatastoreLogStreamSections id={PG} name="main" replicas={replicas} />,
-    );
+    rerender(<DatastoreLogStreamSections id={PG} name="main" />);
     expect(screen.queryByText("Log Stream")).toBeNull();
   });
 
@@ -103,10 +96,14 @@ describe("DatastoreLogStreamSections", () => {
   it("keys a replica's override by the replica's id, not its Postgres's", async () => {
     const user = userEvent.setup();
     render(
-      <DatastoreLogStreamSections id={PG} name="main" replicas={replicas} />,
+      <DatastoreLogStreamSections
+        id={REPLICA}
+        name="reports"
+        inheritFrom={PG}
+      />,
     );
     const section = document.getElementById(
-      `service-log-stream-${REPLICA}`,
+      "service-log-stream",
     ) as HTMLElement;
     await user.click(
       within(section).getByRole("button", {
@@ -158,10 +155,14 @@ describe("DatastoreLogStreamSections", () => {
     state.overrides = [override(PG, "logs.example.com:6514")];
     const user = userEvent.setup();
     render(
-      <DatastoreLogStreamSections id={PG} name="main" replicas={replicas} />,
+      <DatastoreLogStreamSections
+        id={REPLICA}
+        name="reports"
+        inheritFrom={PG}
+      />,
     );
     const section = document.getElementById(
-      `service-log-stream-${REPLICA}`,
+      "service-log-stream",
     ) as HTMLElement;
     expect(
       within(section).getByTestId("service-logstream-endpoint"),

@@ -7,6 +7,8 @@ import { RecoveryPanelSkeleton } from "@/features/databases/components/recovery-
 import { DatabaseStorageAlert } from "@/features/databases/components/database-storage-alert";
 import { databasePageHead } from "@/features/databases/lib/database-page-head";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
+import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
+import { ReadReplicaRecoveryNotice } from "@/features/databases/components/read-replica-pages";
 
 const RecoveryPanel = lazy(() =>
   import("@/features/databases/components/recovery-panel").then((m) => ({
@@ -29,25 +31,28 @@ export interface DatabaseRecoverySearch {
  * The loader reads the recovery window and backups the panel opens on
  * (w36/m1149), which every role that may read the database may read. Not the
  * exports, which need more (`can_view_sensitive`) and which the panel reads
- * only once recovery is known to be enabled.
+ * only once recovery is known to be enabled. A read replica has no backups of
+ * its own: its page says so, as Render's does, and reads nothing (w6/m1158).
  */
 export const Route = createFileRoute("/databases/$databaseId/recovery")({
   head: databasePageHead("databases.navRecovery"),
   component: RouteComponent,
   pendingComponent: DatabaseRecoverySkeleton,
   loader: ({ context, params, cause }) =>
-    prefetchInParallel([
-      () =>
-        import("@/graphql/documents/DatabaseRecoveryInfoDocument").then(
-          ({ DatabaseRecoveryInfoDocument }) =>
-            context.client.query({
-              query: DatabaseRecoveryInfoDocument,
-              variables: { id: params.databaseId },
-              fetchPolicy: titleLoaderFetchPolicy(cause),
-              errorPolicy: "none",
-            }),
-        ),
-    ]),
+    readReplicaPrimaryId(params.databaseId)
+      ? undefined
+      : prefetchInParallel([
+          () =>
+            import("@/graphql/documents/DatabaseRecoveryInfoDocument").then(
+              ({ DatabaseRecoveryInfoDocument }) =>
+                context.client.query({
+                  query: DatabaseRecoveryInfoDocument,
+                  variables: { id: params.databaseId },
+                  fetchPolicy: titleLoaderFetchPolicy(cause),
+                  errorPolicy: "none",
+                }),
+            ),
+        ]),
   validateSearch: (
     search: Record<string, unknown>,
   ): DatabaseRecoverySearch => ({
@@ -57,6 +62,15 @@ export const Route = createFileRoute("/databases/$databaseId/recovery")({
 });
 
 function RouteComponent() {
+  const { database } = useDatabaseDetail();
+  return database.primaryPostgresId ? (
+    <ReadReplicaRecoveryNotice />
+  ) : (
+    <DatabaseRecovery />
+  );
+}
+
+function DatabaseRecovery() {
   const { database } = useDatabaseDetail();
   const { restore } = Route.useSearch();
   const navigate = useNavigate();

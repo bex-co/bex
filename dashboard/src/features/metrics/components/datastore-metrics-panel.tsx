@@ -10,13 +10,6 @@ import {
   CardHeader,
 } from "@/common/components/ui/card.tsx";
 import { Skeleton } from "@/common/components/ui/skeleton";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/common/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
 import {
   SvgLineChart,
@@ -32,6 +25,7 @@ import {
   MetricsStreamFooter,
 } from "@/features/metrics/components/metrics-stream-prompt";
 import { RangeSelect } from "@/features/metrics/components/range-select";
+import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
 import {
   ChartZoomContext,
   useZoomToRange,
@@ -309,15 +303,12 @@ interface DatastoreMetricsPanelProps {
   resource: string;
   /**
    * A Postgres's read replicas (w6/m871). With any, the panel draws Render's
-   * Replication Lag chart, one line per replica, and a selector that reads
-   * one replica's metrics by its id instead of the Postgres's own. Render
-   * shows the chart "only if your database has at least one read replica",
-   * so an HA standby alone draws none. Ignored for keyvalue.
+   * Replication Lag chart, one line per replica. Render shows the chart "only
+   * if your database has at least one read replica", so an HA standby alone
+   * draws none. A replica's own page (its id as `resource`) draws its own lag,
+   * as Render's replica Metrics does (w6/m1158). Ignored for keyvalue.
    */
   readReplicas?: readonly MetricsReadReplica[];
-  /** The selected replica's name (URL `replica`); none is the Postgres. */
-  replica?: string;
-  onReplicaChange?: (replica: string | undefined) => void;
   /**
    * Render's Percentage/Total switch (URL `u`, as on service Metrics):
    * Percentage, Render's default, draws CPU, the Memory lines and Disk Usage
@@ -379,15 +370,15 @@ interface DatastoreMetricsPanelProps {
  * among Postgres's database activity.
  *
  * Under it, a Postgres or Key Value gets Render's Network Metrics card:
- * Outbound Bandwidth and its month's usage, on the same range (w6/m868), of
- * the selected read replica when there is one (w6/261).
+ * Outbound Bandwidth and its month's usage, on the same range (w6/m868); a
+ * read replica's page reads the replica's own (w6/261).
  *
  * The toolbar has Render's preset ladder from the 12-hour default, bounded by
  * how far back the workspace plan keeps metrics (w7/m427), and every read
- * covers the chosen range. Both kinds carry Render's Percentage/Total switch,
- * and a Postgres with read replicas a selector reading one replica's metrics,
- * the ones Render shows on its page (w6/m871). Their Custom picker offers
- * Render's Open in logs on the datastore's Logs (w4/818).
+ * covers the chosen range. Both kinds carry Render's Percentage/Total switch.
+ * A read replica's metrics are on its own page, as on Render, which has no
+ * replica selector (w6/m1158). Their Custom picker offers Render's Open in
+ * logs on the datastore's Logs (w4/818).
  *
  * It sits behind the role's service-activity gate (w9/m621).
  */
@@ -403,8 +394,6 @@ function DatastoreMetrics({
   kind,
   resource,
   readReplicas,
-  replica: replicaProp,
-  onReplicaChange,
   percentage: percentageProp,
   onPercentageChange,
   connectionLimit,
@@ -423,6 +412,8 @@ function DatastoreMetrics({
   const isKeyValue = kind === "keyvalue";
   const isInMemoryKeyValue = isKeyValue && Boolean(inMemory);
   const replicas = isDatabase ? (readReplicas ?? []) : [];
+  // A read replica's own page (w6/m1158).
+  const replicaPage = isDatabase && readReplicaPrimaryId(resource) !== null;
 
   const [localRange, setLocalRange] =
     useState<RangeSelection>(DEFAULT_RANGE_PRESET);
@@ -435,18 +426,12 @@ function DatastoreMetrics({
   const [localPercentage, setLocalPercentage] = useState(true);
   const percentage = percentageProp ?? localPercentage;
   const setPercentage = onPercentageChange ?? setLocalPercentage;
-  const [localReplica, setLocalReplica] = useState<string>();
   const [hiddenCharts, setHiddenCharts] = useState<DatabaseChartId[]>([]);
   const chartVisible = (id: DatabaseChartId) => !hiddenCharts.includes(id);
   const chartOptions = DATABASE_CHARTS.filter(
-    (chart) => chart.id !== "replication-lag" || replicas.length > 0,
+    (chart) =>
+      chart.id !== "replication-lag" || replicas.length > 0 || replicaPage,
   );
-  const replicaName = onReplicaChange ? replicaProp : localReplica;
-  const setReplica = onReplicaChange ?? setLocalReplica;
-  // A name the Postgres no longer has reads the Postgres itself.
-  const replica = replicas.find((r) => r.name === replicaName);
-  // What the charts read: the Postgres, or its selected read replica.
-  const target = replica?.id ?? resource;
   const rangeBound = useMetricsRetentionBound(resource);
   const logsPath = isDatabase
     ? `/databases/${resource}/logs`
@@ -480,7 +465,7 @@ function DatastoreMetrics({
   );
   // A Postgres's events, marked on every chart of its page as Render marks
   // them (w37/m969) and listed in its event timeline (w37/m1007): the
-  // database's own, whichever replica the charts read, of the picked types.
+  // database's own, of the picked types.
   // A Key Value's charts carry none, as on Render.
   const {
     events,
@@ -554,39 +539,39 @@ function DatastoreMetrics({
     resolutionSeconds: Math.max(live.resolutionSeconds, 30),
   });
 
-  const disk = useDatastoreMetrics(kind, target, "disk", {
+  const disk = useDatastoreMetrics(kind, resource, "disk", {
     ...live,
     skip: isInMemoryKeyValue,
   });
-  const diskCapacity = useDatastoreMetrics(kind, target, "disk_capacity", {
+  const diskCapacity = useDatastoreMetrics(kind, resource, "disk_capacity", {
     ...live,
     skip: isInMemoryKeyValue,
   });
   const connections = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "db_connections",
     databaseChartReadOptions("active-connections"),
   );
-  // Each read replica's lag, or the selected replica's (w6/m871).
+  // Each read replica's lag (w6/m871), or a replica page's own (w6/m1158).
   const lagOptions = databaseChartReadOptions(
     "replication-lag",
-    replicas.length === 0,
+    replicas.length === 0 && !replicaPage,
   );
   const replicationLag = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "replication_lag",
     lagOptions,
   );
   const applyLag = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "replication_apply_lag",
     lagOptions,
   );
   // Key Value only: connected-clients count (w5/011).
-  const kvConnections = useDatastoreMetrics(kind, target, "kv_connections", {
+  const kvConnections = useDatastoreMetrics(kind, resource, "kv_connections", {
     ...live,
     skip: !isKeyValue,
   });
@@ -596,32 +581,42 @@ function DatastoreMetrics({
   // line, matching Render's Key Value Metrics page (w5/m855; 25 MiB on Free).
   // Percentage reads them as shares of those limits.
   const usage = { ...live, percentage };
-  const cpu = useDatastoreMetrics(kind, target, "cpu", usage);
-  const cpuLimit = useDatastoreMetrics(kind, target, "cpu_limit", live);
-  const memory = useDatastoreMetrics(kind, target, "memory", usage);
-  const memoryRss = useDatastoreMetrics(kind, target, "memory_rss", usage);
-  const memoryCache = useDatastoreMetrics(kind, target, "memory_cache", usage);
-  const memoryLimit = useDatastoreMetrics(kind, target, "memory_limit", live);
+  const cpu = useDatastoreMetrics(kind, resource, "cpu", usage);
+  const cpuLimit = useDatastoreMetrics(kind, resource, "cpu_limit", live);
+  const memory = useDatastoreMetrics(kind, resource, "memory", usage);
+  const memoryRss = useDatastoreMetrics(kind, resource, "memory_rss", usage);
+  const memoryCache = useDatastoreMetrics(
+    kind,
+    resource,
+    "memory_cache",
+    usage,
+  );
+  const memoryLimit = useDatastoreMetrics(kind, resource, "memory_limit", live);
   // Render's disk and database-activity graphs (w7/m430). A Key Value has
   // Disk Activity only (skipped when in-memory Free, w5/m855); the
   // database-activity graphs are Postgres's.
-  const diskActivity = useDatastoreMetrics(kind, target, "disk_activity", {
+  const diskActivity = useDatastoreMetrics(kind, resource, "disk_activity", {
     ...live,
     skip: isInMemoryKeyValue,
   });
-  const diskOperations = useDatastoreMetrics(kind, target, "disk_operations", {
-    ...live,
-    skip: isKeyValue,
-  });
+  const diskOperations = useDatastoreMetrics(
+    kind,
+    resource,
+    "disk_operations",
+    {
+      ...live,
+      skip: isKeyValue,
+    },
+  );
   const networkActivity = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "network_activity",
     { ...live, skip: !isDatabase },
   );
   const transactionVolume = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "transaction_volume",
     databaseChartReadOptions("transaction-volume"),
   );
@@ -629,51 +624,51 @@ function DatastoreMetrics({
   // together (w2/104).
   const lockDelayedQueries = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "lock_delayed_queries",
     databaseChartReadOptions("lock-delayed-queries"),
   );
   const lockDelayedSeconds = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "lock_delayed_seconds",
     databaseChartReadOptions("lock-delayed-queries"),
   );
   const slotLag = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "database_replication_slot_lag",
-    databaseGaugeReadOptions("replication-slot-lag", !!replica),
+    databaseGaugeReadOptions("replication-slot-lag", replicaPage),
   );
   const slotWal = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "database_replication_slot_retained_wal",
-    databaseGaugeReadOptions("replication-slot-retained-wal", !!replica),
+    databaseGaugeReadOptions("replication-slot-retained-wal", replicaPage),
   );
   const exhaustionOptions = databaseGaugeReadOptions("transaction-exhaustion");
   const exhaustion = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "database_transaction_exhaustion",
     exhaustionOptions,
   );
   const vacuumLimit = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "database_transaction_exhaustion_limit",
     exhaustionOptions,
   );
   const sizeOptions = databaseGaugeReadOptions("database-size");
   const databaseSize = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "database_size",
     sizeOptions,
   );
   const indexesSize = useDatastoreMetrics(
     kind,
-    target,
+    resource,
     "database_indexes_size",
     sizeOptions,
   );
@@ -1146,30 +1141,6 @@ function DatastoreMetrics({
             bound={rangeBound}
             customLink={{ label: t("metrics.openInLogs"), path: logsPath }}
           />
-          {replicas.length > 0 ? (
-            <Select
-              value={replica?.name ?? PRIMARY}
-              onValueChange={(v) => setReplica(v === PRIMARY ? undefined : v)}
-            >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-40 max-w-72"
-                aria-label={t("metrics.replicaSelectLabel")}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={PRIMARY}>
-                  {t("metrics.replicaPrimary")}
-                </SelectItem>
-                {replicas.map((r) => (
-                  <SelectItem key={r.id} value={r.name}>
-                    {t("metrics.replicaOption", { name: r.name })}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
           <Tabs
             value={percentage ? "percentage" : "total"}
             onValueChange={(v) => setPercentage(v === "percentage")}
@@ -1285,7 +1256,7 @@ function DatastoreMetrics({
           <MetricsStreamBanner />
           {panel}
           <DatastoreNetworkMetricsCard
-            resource={target}
+            resource={resource}
             window={live}
             markers={markers}
           />
@@ -1295,12 +1266,6 @@ function DatastoreMetrics({
     </ChartZoomContext>
   );
 }
-
-/**
- * The replica selector's value for the Postgres itself: a colon is in no
- * replica's name, which is a DNS label.
- */
-const PRIMARY = ":primary";
 
 /**
  * Render's Disk Activity section for an in-memory Free Key Value (w5/m855):

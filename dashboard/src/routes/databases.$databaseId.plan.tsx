@@ -6,6 +6,7 @@ import { DatabaseHighAvailabilityPreview } from "@/common/components/datastore-o
 import { databasePageHead } from "@/features/databases/lib/database-page-head";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
+import { ReadReplicaPlanNotice } from "@/features/databases/components/read-replica-pages";
 
 const DatabasePlanSection = lazy(() =>
   import("@/features/databases/components/database-plan-section").then((m) => ({
@@ -23,7 +24,9 @@ const HAPanel = lazy(() =>
  * compute plan with Storage and Storage Autoscaling under it, then High
  * Availability (the switch and failover; the read replicas are on Info, as on
  * Render, w3/116), in Render's order. Render's `/upgrade` and
- * `/high-availability-upgrade` land here (databases.$databaseId.$.tsx).
+ * `/high-availability-upgrade` land here (databases.$databaseId.$.tsx). A read
+ * replica runs its primary's plan: its `/plan` says so and links the
+ * primary's, as Render's does (w6/m1158).
  */
 export const Route = createFileRoute("/databases/$databaseId/plan")({
   head: databasePageHead("databases.navPlan"),
@@ -33,6 +36,9 @@ export const Route = createFileRoute("/databases/$databaseId/plan")({
 
 function RouteComponent() {
   const { database, refetch } = useDatabaseDetail();
+  if (database.primaryPostgresId) {
+    return <ReadReplicaPlanNotice primaryId={database.primaryPostgresId} />;
+  }
   return (
     <>
       <section id="plan" className="scroll-mt-6">

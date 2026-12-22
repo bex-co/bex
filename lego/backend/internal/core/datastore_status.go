@@ -131,10 +131,15 @@ func PublicCertificateState(conditions []metav1.Condition, trusted bool) (state,
 }
 
 // IsDatastoreResource reports whether a Render resource id names a managed
-// datastore (Postgres dpg- or Key Value red-) rather than a service. It is
-// the one predicate for this question: the metrics and logs surfaces shared
-// copies that could drift when a family is added, so both delegate here.
+// datastore (Postgres dpg-, one of its read replicas "<dpg- id>-ro-<name>",
+// or Key Value red-) rather than a service. It is the one predicate for this
+// question: the metrics and logs surfaces shared copies that could drift when
+// a family is added, so both delegate here. Both read a replica by its own id
+// (w6/m871, w6/m1158).
 func IsDatastoreResource(resource string) bool {
+	if _, _, replica := SplitReadReplicaID(resource); replica {
+		return true
+	}
 	kind, _ := ids.KindOf(resource)
 	return kind == ids.Postgres || kind == ids.KeyValue
 }

@@ -33,6 +33,9 @@ vi.mock("@/features/databases/components/database-upgrade-notices", () => ({
 // (database-read-replicas.test.tsx).
 vi.mock("@/features/databases/components/database-read-replicas", () => ({
   DatabaseReadReplicas: () => <div data-testid="read-replicas" />,
+  DatabasePrimaryField: ({ id, name }: { id: string; name?: string }) => (
+    <div data-testid="primary">{`${name}:${id}`}</div>
+  ),
 }));
 // So does the Connection Pool switch (database-connection-pool-field.test.tsx).
 vi.mock(
@@ -82,6 +85,34 @@ function renderCard(database: DatabaseDetailView) {
 }
 
 describe("DatabaseMetadataCard", () => {
+  // w6/m1158: a read replica's General is Render's for a replica: Primary in
+  // place of Read Replicas, no Datadog API Key, its plan on the Postgres
+  // Instance card, and its name a fact, since it is part of its id.
+  it("draws a read replica's General with its Primary", () => {
+    render(
+      <DatabaseMetadataCard
+        database={db({
+          id: "dpg-orders-ro-reports",
+          name: "reports",
+          primaryPostgresId: "dpg-orders",
+        })}
+        primaryName="orders"
+        onRenamed={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("primary")).toHaveTextContent(
+      "orders:dpg-orders",
+    );
+    expect(screen.getByText("reports")).toBeInTheDocument();
+    expect(screen.getByTestId("connection-pool")).toBeInTheDocument();
+    for (const absent of ["read-replicas", "datadog"]) {
+      expect(screen.queryByTestId(absent)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText("Basic 1 GB")).not.toBeInTheDocument();
+    expect(screen.queryByText("High availability")).not.toBeInTheDocument();
+  });
+
   // w4/610: the User fact names the login to connect as, which a credential
   // rotation moves off the create-time owner.
   it("names the current default login as the User, and the owner before a rotation", () => {

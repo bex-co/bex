@@ -24,8 +24,10 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 // Page map), and no other page's. The real layout and page routes run; the
 // data hooks are stubbed and every card stands in as a named marker.
 
-const { card, storage, catalog, db, streams } = vi.hoisted(() => ({
+const { card, storage, catalog, db, streams, seen } = vi.hoisted(() => ({
   card: (name: string) => () => <div data-card={name} />,
+  // The resource the Logs and Metrics pages read (w6/m1158).
+  seen: { resource: "" as string | undefined },
   // What the workspace's plan allows a log stream override (w6/m1099):
   // nothing on Hobby, the default.
   streams: { eligibility: { canDrop: false, canRedirect: false } },
@@ -94,7 +96,9 @@ vi.mock("@/features/databases/hooks/use-database", () => ({
       ? null
       : {
           id,
-          name: "orders-db",
+          // A read replica's id names its Postgres (w6/m1158).
+          primaryPostgresId: id.includes("-ro-") ? id.split("-ro-")[0] : null,
+          name: id.includes("-ro-") ? id.split("-ro-")[1] : "orders-db",
           ownerId: "tea-1",
           status: db.status,
           statusReasonCode: db.statusReasonCode,
@@ -133,6 +137,8 @@ const apolloClient = vi.hoisted(() => ({}));
 vi.mock("@apollo/client/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@apollo/client/react")>()),
   useApolloClient: () => apolloClient,
+  // A read replica's Delete Replica writes its Postgres's replica set.
+  useMutation: () => [vi.fn(), { loading: false }],
 }));
 vi.mock("@/features/databases/hooks/use-connection-info", () => ({
   fetchConnectionInfo: async () => ({
@@ -161,10 +167,16 @@ vi.mock("@/features/databases/components/database-danger-actions", () => ({
   DatabaseDangerActions: card("danger-zone"),
 }));
 vi.mock("@/features/logs/components/datastore-log-viewer", () => ({
-  DatastoreLogViewer: card("logs"),
+  DatastoreLogViewer: ({ resource }: { resource: string }) => {
+    seen.resource = resource;
+    return <div data-card="logs" />;
+  },
 }));
 vi.mock("@/features/metrics/components/datastore-metrics-panel", () => ({
-  DatastoreMetricsPanel: card("metrics"),
+  DatastoreMetricsPanel: ({ resource }: { resource: string }) => {
+    seen.resource = resource;
+    return <div data-card="metrics" />;
+  },
 }));
 vi.mock("@/features/databases/components/insights-panel", () => ({
   InsightsPanel: card("insights"),
@@ -221,6 +233,7 @@ beforeEach(() => {
   db.versionUpgradeAvailable = null;
   db.readReplicas = [];
   streams.eligibility = { canDrop: false, canRedirect: false };
+  seen.resource = undefined;
 });
 
 describe("a Postgres database's pages (w3/m641)", () => {
@@ -290,7 +303,6 @@ describe("a Postgres database's pages (w3/m641)", () => {
     ["/info", "delete-database", "danger-zone"],
     // The Observability page's Overrides rows (w6/m1099).
     ["/info", "service-log-stream", "service-log-stream"],
-    ["/info", `service-log-stream-${REPLICA}`, `service-log-stream-${REPLICA}`],
   ])("scrolls %s#%s to #%s", async (subpath, anchor, cardId) => {
     // A Scale workspace, whose Info carries the Log Stream sections.
     streams.eligibility = { canDrop: true, canRedirect: true };
@@ -321,15 +333,14 @@ describe("a Postgres database's pages (w3/m641)", () => {
 // w6/m1099: Render's database page draws its Log Stream section after the
 // Networking card for every role, when the workspace's plan allows an
 // override. bex's Info carries the Postgres's after Access control (its IP
-// allow list) and before the SQL console it adds, then one per read replica
-// under the replica's own id.
+// allow list) and before the SQL console it adds. A read replica's is on the
+// replica's own Info (w6/m1158), never on its Postgres's.
 describe("a Postgres database's Log Stream sections (w6/m1099)", () => {
   const WITH_SECTIONS = [
     "details",
     "connections",
     "access-control",
     "log-stream:dpg-main",
-    `log-stream:${REPLICA}`,
     "sql-console",
     "danger-zone",
   ];
@@ -354,6 +365,116 @@ describe("a Postgres database's Log Stream sections (w6/m1099)", () => {
       await waitFor(() => expect(cards()).toEqual(expected));
     },
   );
+});
+
+// w6/m1158: a read replica's id opens its own pages, as Render's
+// `/d/<replica id>` does (docs/render-artifacts/postgres-dashboard.md § Read
+// replica pages): Info with General, the Postgres Instance card, Connections,
+// its own Log Stream section and Delete and Restart Replica; Logs and Metrics
+// reading the replica; and Render's one line on Plan and Recovery.
+describe("a read replica's pages (w6/m1158)", () => {
+  const sections = () =>
+    [...document.querySelectorAll<HTMLElement>("section[id], [data-card]")].map(
+      (element) => element.dataset.card ?? element.id,
+    );
+
+  it.each([`/databases/${REPLICA}`, `/databases/${REPLICA}/info`])(
+    "%s opens the replica's Info, in Render's order",
+    async (href) => {
+      streams.eligibility = { canDrop: true, canRedirect: true };
+      await renderDatabasePages(ROUTES, href);
+
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Info" }),
+      ).toBeVisible();
+      await waitFor(() =>
+        expect(sections()).toEqual([
+          "metadata",
+          "details",
+          "postgres-instance",
+          "connection",
+          "connections",
+          "service-log-stream",
+          `log-stream:${REPLICA}`,
+          "danger-zone",
+        ]),
+      );
+      // The compute plan card and the delete card, as Render draws them.
+      expect(screen.getByText("Postgres Instance")).toBeVisible();
+      expect(
+        screen.getByText(
+          /Replicas track their primary database's compute plan/,
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Delete Replica" }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Restart Replica" }),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Suspend/ })).toBeNull();
+    },
+  );
+
+  it("shows Render's line on Plan, linking the primary's Plan", async () => {
+    await renderDatabasePages(ROUTES, `/databases/${REPLICA}/plan`);
+
+    expect(
+      await screen.findByText(/Replicas track their primary database's plan\./),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "upgrade the primary's plan" }),
+    ).toHaveAttribute("href", "/databases/dpg-main/plan");
+    expect(cards()).toEqual([]);
+  });
+
+  it("shows Render's line on Recovery, and no backups", async () => {
+    await renderDatabasePages(ROUTES, `/databases/${REPLICA}/recovery`);
+
+    expect(
+      await screen.findByText("Backups are only taken for primary databases."),
+    ).toBeVisible();
+    expect(cards()).toEqual([]);
+  });
+
+  it("lands Apps on the replica's Info", async () => {
+    const router = await renderDatabasePages(
+      ROUTES,
+      `/databases/${REPLICA}/apps`,
+    );
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/databases/${REPLICA}`),
+    );
+    expect(cards()).not.toContain("apps");
+  });
+
+  it.each([
+    ["logs", "logs"],
+    ["metrics", "metrics"],
+  ])("reads the replica on its %s", async (page, marker) => {
+    await renderDatabasePages(ROUTES, `/databases/${REPLICA}/${page}`);
+
+    await waitFor(() => expect(cards()).toContain(marker));
+    expect(seen.resource).toBe(REPLICA);
+  });
+
+  // The Observability page's Overrides row linked the replica's section on
+  // its Postgres's Info until w6/m1158; the old link lands on the replica's.
+  it("sends the old anchor on its Postgres's Info to the replica's Info", async () => {
+    streams.eligibility = { canDrop: true, canRedirect: true };
+    db.readReplicas = [{ id: REPLICA, name: "reports" }];
+    const router = await renderDatabasePages(
+      { "/info": InfoRoute },
+      `/databases/dpg-main/info#service-log-stream-${REPLICA}`,
+    );
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/databases/${REPLICA}/info`),
+    );
+    expect(router.state.location.hash).toBe("service-log-stream");
+    await waitFor(() => expect(cards()).toContain(`log-stream:${REPLICA}`));
+  });
 });
 
 // w3/m656: Render's almost-full warning leads Info and Plan, above Info's

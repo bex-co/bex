@@ -9,6 +9,7 @@ import { DatastoreLogStreamSections } from "@/features/observability/components/
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
 import { useMovedAnchorRedirect } from "@/features/databases/lib/database-pages";
 import { deriveStatus, sqlConsoleBlock } from "@/features/databases/lib/status";
+import { ReadReplicaInfoPage } from "@/features/databases/pages/read-replica-info-page";
 
 const AccessControlPanel = lazy(() =>
   import("@/features/databases/components/access-control-panel").then((m) => ({
@@ -31,19 +32,29 @@ const ACCESS_CONTROL_HASHES = ["access-control", "networking"] as const;
  * (with Restart and Suspend), in that order; bex's General (its read replicas,
  * Datadog API Key and then its Connection Pool last, as Render's General lists
  * them, w3/116, w6/m1096, w6/m1098), Connections (with the pooled URLs while pooling is on), Access
- * control (credentials and the IP allow list), its Log Stream sections (the
- * Postgres's, then each read replica's, w2/m1102) and danger zone follow it,
- * and its SQL console, which Render has no counterpart for, sits before the
- * danger zone. Each card keeps the id the old Overview gave it, so its anchor
- * still lands on it.
+ * control (credentials and the IP allow list), its Log Stream section
+ * (w2/m1102) and danger zone follow it, and its SQL console, which Render has
+ * no counterpart for, sits before the danger zone. Each card keeps the id the
+ * old Overview gave it, so its anchor still lands on it. A read replica's id
+ * opens the replica's own Info (ReadReplicaInfoPage, w6/m1158).
  */
 export function DatabaseInfoPage() {
+  const { database } = useDatabaseDetail();
+  // A full load of an old Overview anchor whose card moved off Info
+  // (`#recovery`, `#plan`, …), or of a read replica's old section on its
+  // Postgres's Info, goes on to that card's page.
+  useMovedAnchorRedirect(database.id);
+  return database.primaryPostgresId ? (
+    <ReadReplicaInfoPage />
+  ) : (
+    <PrimaryInfoPage />
+  );
+}
+
+function PrimaryInfoPage() {
   const { database, refetch, lifecycle } = useDatabaseDetail();
   const navigate = useNavigate();
   const router = useRouter();
-  // A full load of an old Overview anchor whose card moved off Info
-  // (`#recovery`, `#plan`, …) goes on to that card's page.
-  useMovedAnchorRedirect(database.id);
 
   return (
     <>
@@ -77,14 +88,7 @@ export function DatabaseInfoPage() {
           </Suspense>
         </DeferredMount>
       </section>
-      <DatastoreLogStreamSections
-        id={database.id}
-        name={database.name}
-        replicas={database.readReplicas.map((r) => ({
-          id: r.id ?? `${database.id}-ro-${r.name}`,
-          name: r.name,
-        }))}
-      />
+      <DatastoreLogStreamSections id={database.id} name={database.name} />
       <section id="sql-console" className="scroll-mt-6">
         {/* The mounted console's height (DatabaseInfoSkeleton's): 439 px
             stacked at a 390 px phone, 375 px from sm. */}

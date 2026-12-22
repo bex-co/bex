@@ -344,6 +344,10 @@ type LogQuery struct {
 	// AuthorizeDatabase. Adapters continue to use Render's single `resource`
 	// field (stored in App on input); callers cannot set this selector directly.
 	Database string
+	// databaseCluster narrows a Database read to one read replica's CNPG
+	// cluster when the resource is the replica's own id (w6/m1158); empty
+	// reads every cluster of Database.
+	databaseCluster string
 	// KeyValue is resolved internally after a red- resource has passed
 	// AuthorizeKeyValue. Adapters use Render's single `resource` field (stored
 	// in App on input); callers cannot set this selector directly.
@@ -890,7 +894,7 @@ func (s *Service) authorizeLogOwner(ctx context.Context, resource string) (clien
 	var err error
 	switch {
 	case isPostgresResource(resource):
-		owner, err = s.AuthorizeDatabase(ctx, core.RelCanViewLogs, resource)
+		owner, _, err = s.authorizeLogDatabase(ctx, resource)
 	case isKeyValueResource(resource):
 		owner, err = s.AuthorizeKeyValue(ctx, core.RelCanViewLogs, resource)
 	case isJobResource(resource):
@@ -1485,27 +1489,37 @@ func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bo
 	requested := q.App
 	var target tailTarget
 	if isPostgresResource(requested) {
-		database, err := s.AuthorizeDatabase(ctx, core.RelCanViewLogs, requested)
+		database, cluster, err := s.authorizeLogDatabase(ctx, requested)
 		if err != nil {
 			return tailTarget{}, err
 		}
 		if err := core.NotFoundIfDeleting(database); err != nil {
 			return tailTarget{}, err
 		}
-		q.App, q.Database = "", database.Name
+		q.App, q.Database, q.databaseCluster = "", database.Name, cluster
 		target = tailTarget{
 			workspace: database.Labels[core.LabelTenant],
 			namespace: database.Namespace, name: database.Name,
 			container: core.CNPGPostgresContainer, logType: datastorelogs.KindPostgres,
 			list: func(ctx context.Context) ([]corev1.Pod, error) {
-				return s.DatabasePods(ctx, database)
+				pods, err := s.DatabasePods(ctx, database)
+				if cluster == "" || err != nil {
+					return pods, err
+				}
+				return slices.DeleteFunc(pods, func(p corev1.Pod) bool { return p.Labels[core.PodLabelCNPGCluster] != cluster }), nil
 			},
 			revalidate: func(ctx context.Context) error {
 				var fresh appv1alpha1.Database
 				if err := s.Client.Get(ctx, client.ObjectKeyFromObject(database), &fresh); err != nil {
 					return err
 				}
-				return s.AuthorizeDatabaseFresh(ctx, core.RelCanViewLogs, &fresh)
+				if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanViewLogs, &fresh); err != nil {
+					return err
+				}
+				if _, replica, ok := core.SplitReadReplicaID(requested); ok && !core.HasReadReplica(&fresh, replica) {
+					return core.NotFound("read replica")
+				}
+				return nil
 			},
 		}
 	} else {
@@ -1566,9 +1580,37 @@ func labelHistory(entries []LogEntry, err error, resource string) ([]LogEntry, e
 	return setLogResource(entries, resource), err
 }
 
+// isPostgresResource reports whether resource is a Postgres's id or one of
+// its read replicas' ("<dpg- id>-ro-<name>", core.ReadReplicaID), whose own
+// lines a read by that id answers (w6/m1158).
 func isPostgresResource(resource string) bool {
+	if _, _, replica := core.SplitReadReplicaID(resource); replica {
+		return true
+	}
 	kind, ok := ids.KindOf(resource)
 	return ok && kind == ids.Postgres
+}
+
+// authorizeLogDatabase authorizes can_view_logs on the Postgres resource
+// names, or on the Postgres whose read replica's id it is: a Postgres owns its
+// replicas, so reading a replica's logs is authorized as reading its
+// Postgres's, as its metrics are (w6/m871). cluster is that replica's CNPG
+// cluster, the only one its read selects, and "" for the Postgres itself. A
+// replica the Postgres does not declare is absent (404), after the Postgres's
+// own 403-before-404.
+func (s *Service) authorizeLogDatabase(ctx context.Context, resource string) (_ *appv1alpha1.Database, cluster string, _ error) {
+	primary, replica, isReplica := core.SplitReadReplicaID(resource)
+	if !isReplica {
+		primary = resource
+	}
+	database, err := s.AuthorizeDatabase(ctx, core.RelCanViewLogs, primary)
+	if err != nil || !isReplica {
+		return database, "", err
+	}
+	if !core.HasReadReplica(database, replica) {
+		return nil, "", core.NotFound("read replica")
+	}
+	return database, appv1alpha1.ReadReplicaClusterName(database.Name, replica), nil
 }
 
 func isKeyValueResource(resource string) bool {

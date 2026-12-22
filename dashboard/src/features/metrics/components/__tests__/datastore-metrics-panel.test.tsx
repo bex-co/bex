@@ -118,6 +118,9 @@ const REPLICAS = [
   { id: "pg-ro-west", name: "west" },
 ];
 
+/** A read replica's id, `<database id>-ro-<name>`, whose page it is. */
+const WEST_ID = "dpg-d1abcdefghijklmnopq0-ro-west";
+
 /** Render's three Memory lines for two instances, each in its name's hue. */
 const MEMORY_HUES = [
   "Working set",
@@ -542,7 +545,7 @@ describe("DatastoreMetricsPanel", () => {
     );
   });
 
-  it("charts replay and apply lag for each replica on the primary and selected replica views", () => {
+  it("charts replay and apply lag for each replica on the primary's page, and a replica's own on its page", () => {
     const lag = (replica: string, value: number) => ({
       unit: "seconds",
       labels: { INSTANCE: `pg-${replica}-1`, replica },
@@ -564,16 +567,13 @@ describe("DatastoreMetricsPanel", () => {
       };
     });
 
-    const panel = (replica?: string) => (
+    const { rerender } = render(
       <DatastoreMetricsPanel
         kind="database"
         resource="pg"
         readReplicas={REPLICAS}
-        replica={replica}
-        onReplicaChange={() => {}}
-      />
+      />,
     );
-    const { rerender } = render(panel());
 
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "database",
@@ -599,14 +599,17 @@ describe("DatastoreMetricsPanel", () => {
     ]) {
       expect(within(section("Replication Lag")).getByText(name)).toBeVisible();
     }
-    rerender(panel("west"));
+
+    // A replica's own page, which lists no replicas of its own, draws its
+    // lag, as Render's replica Metrics does (w6/m1158).
+    rerender(<DatastoreMetricsPanel kind="database" resource={WEST_ID} />);
     expect(strokes("Replication Lag")).toEqual([
       seriesHue("west"),
       seriesHue("apply-west"),
     ]);
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "database",
-      "pg-ro-west",
+      WEST_ID,
       "replication_apply_lag",
       expect.objectContaining({ skip: false }),
     );
@@ -636,94 +639,55 @@ describe("DatastoreMetricsPanel", () => {
 
   // w6/m871: each read replica's own metrics, read by its id, as Render
   // gives each replica its own Metrics page, its Bandwidth included (w6/261).
-  it("reads a selected read replica's metrics and its bandwidth by its id", async () => {
+  // A read replica's metrics are on its own page, as on Render, which has no
+  // replica selector (w6/m1158).
+  it("reads a read replica's own page and its bandwidth by its id", () => {
     mockUseDatastoreMetrics.mockReturnValue(emptyResult());
-    const onReplicaChange = vi.fn();
-    const panel = (replica?: string) => (
-      <DatastoreMetricsPanel
-        kind="database"
-        resource="pg"
-        readReplicas={REPLICAS}
-        replica={replica}
-        onReplicaChange={onReplicaChange}
-      />
-    );
-    const { rerender } = render(panel());
+    render(<DatastoreMetricsPanel kind="database" resource={WEST_ID} />);
 
-    const select = screen.getByRole("combobox", {
-      name: "Primary or read replica",
-    });
-    expect(select).toHaveTextContent("Primary");
-    expect(screen.getByText("Outbound Bandwidth")).toBeInTheDocument();
-
-    await userEvent.click(select);
-    await userEvent.click(
-      await screen.findByRole("option", { name: "Read replica west" }),
-    );
-    expect(onReplicaChange).toHaveBeenCalledWith("west");
-
-    mockUseDatastoreMetrics.mockClear();
-    vi.mocked(useMetrics).mockClear();
-    vi.mocked(useMonthToDateBandwidth).mockClear();
-    rerender(panel("west"));
-    expect(
-      screen.getByRole("combobox", { name: "Primary or read replica" }),
-    ).toHaveTextContent("Read replica west");
     for (const metric of ["cpu", "memory", "disk", "replication_lag"]) {
       expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
         "database",
-        "pg-ro-west",
+        WEST_ID,
         metric,
         expect.not.objectContaining({ skip: true }),
       );
     }
-    expect(mockUseDatastoreMetrics).not.toHaveBeenCalledWith(
-      "database",
-      "pg",
-      expect.anything(),
-      expect.anything(),
-    );
-    // Its egress is metered under its own id, so its Network Metrics card
-    // reads the replica's bandwidth and month's usage, never the Postgres's.
-    expect(screen.getByText("Outbound Bandwidth")).toBeInTheDocument();
-    expect(vi.mocked(useMetrics).mock.calls.at(-1)!.slice(0, 2)).toEqual([
-      "pg-ro-west",
-      "bandwidth",
-    ]);
-    expect(useMetrics).not.toHaveBeenCalledWith(
-      "pg",
-      expect.anything(),
-      expect.anything(),
-    );
-    expect(useMonthToDateBandwidth).toHaveBeenLastCalledWith("pg-ro-west");
-    expect(useMonthToDateBandwidth).not.toHaveBeenCalledWith("pg");
-
-    // Back to the Postgres; a name it no longer has reads the Postgres too.
-    await userEvent.click(
-      screen.getByRole("combobox", { name: "Primary or read replica" }),
-    );
-    await userEvent.click(
-      await screen.findByRole("option", { name: "Primary" }),
-    );
-    expect(onReplicaChange).toHaveBeenLastCalledWith(undefined);
-    mockUseDatastoreMetrics.mockClear();
-    rerender(panel("gone"));
+    // Logical replication slots are the primary's.
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "database",
-      "pg",
-      "cpu",
-      expect.anything(),
+      WEST_ID,
+      "database_replication_slot_lag",
+      expect.objectContaining({ skip: true }),
     );
+    // Its egress is metered under its own id, so its Network Metrics card
+    // reads the replica's bandwidth and month's usage.
+    expect(screen.getByText("Outbound Bandwidth")).toBeInTheDocument();
+    expect(vi.mocked(useMetrics).mock.calls.at(-1)!.slice(0, 2)).toEqual([
+      WEST_ID,
+      "bandwidth",
+    ]);
+    expect(useMonthToDateBandwidth).toHaveBeenLastCalledWith(WEST_ID);
   });
 
-  it("offers no replica selector without a read replica, or on a Key Value", () => {
+  it("offers no replica selector, on a Postgres with replicas or a Key Value", () => {
     mockUseDatastoreMetrics.mockReturnValue(emptyResult());
     const { rerender } = render(
-      <DatastoreMetricsPanel kind="database" resource="pg" />,
+      <DatastoreMetricsPanel
+        kind="database"
+        resource="pg"
+        readReplicas={REPLICAS}
+      />,
     );
     expect(
-      screen.queryByRole("combobox", { name: "Primary or read replica" }),
+      screen.queryByRole("combobox", { name: /primary|replica/i }),
     ).not.toBeInTheDocument();
+    expect(mockUseDatastoreMetrics).not.toHaveBeenCalledWith(
+      "database",
+      "pg-ro-west",
+      expect.anything(),
+      expect.anything(),
+    );
     rerender(
       <DatastoreMetricsPanel
         kind="keyvalue"
@@ -732,7 +696,7 @@ describe("DatastoreMetricsPanel", () => {
       />,
     );
     expect(
-      screen.queryByRole("combobox", { name: "Primary or read replica" }),
+      screen.queryByRole("combobox", { name: /primary|replica/i }),
     ).not.toBeInTheDocument();
   });
 

@@ -33,6 +33,13 @@ describe("versionUpgradeEligible / upgradeAvailable", () => {
   it("has no upgrade page for a free database, as on Render", () => {
     expect(versionUpgradeEligible({ plan: "free" })).toBe(false);
     expect(versionUpgradeEligible({ plan: "basic-1gb" })).toBe(true);
+    // A read replica is upgraded with its primary (w6/m1158).
+    expect(
+      versionUpgradeEligible({
+        plan: "basic-1gb",
+        primaryPostgresId: "dpg-main",
+      }),
+    ).toBe(false);
     expect(
       upgradeAvailable({
         plan: "free",

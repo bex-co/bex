@@ -7,7 +7,10 @@ import { DatabaseConnectionPoolField } from "@/features/databases/components/dat
 import { DatabaseDatadogField } from "@/features/databases/components/database-datadog";
 import { DatabaseExpiryValue } from "@/features/databases/components/database-expiry";
 import { DatabaseNameRow } from "@/features/databases/components/database-name-row";
-import { DatabaseReadReplicas } from "@/features/databases/components/database-read-replicas";
+import {
+  DatabasePrimaryField,
+  DatabaseReadReplicas,
+} from "@/features/databases/components/database-read-replicas";
 import { DatabaseVersionValue } from "@/features/databases/components/database-upgrade-notices";
 import {
   isSuspendedReason,
@@ -26,19 +29,29 @@ import type { DatabaseDetailView } from "@/features/databases/types";
  * followed by the read replicas (w3/116), the Datadog API Key switch
  * (w6/m1098) and then the Connection Pool switch, as Render's General card
  * ends with Read Replicas, …, Datadog API Key and Connection Pool.
+ *
+ * A read replica's General is Render's for a replica (w6/m1158): its name is
+ * a fact, since it is part of the replica's id; its plan is on the Postgres
+ * Instance card and it has no standby of its own; **Primary** links its
+ * Postgres where a primary lists its replicas; there is no Datadog API Key;
+ * and its Connection Pool switch shows the primary's setting, read only.
  */
 export function DatabaseMetadataCard({
   database,
+  primaryName,
   onRenamed,
   onChanged,
 }: {
   database: DatabaseDetailView;
+  /** A read replica's Postgres's name, once read. */
+  primaryName?: string | null;
   onRenamed: () => void;
   /** Called after a connection-pool or Datadog change is accepted, to re-read
    *  the page. */
   onChanged: () => void;
 }) {
   const { t } = useTranslations();
+  const primaryId = database.primaryPostgresId ?? null;
   const { instanceTypes } = useDatabaseInstanceTypes();
   // Cache-first catalog: fall back to the plan id while it is empty.
   const planName =
@@ -62,11 +75,21 @@ export function DatabaseMetadataCard({
   return (
     <MetadataList
       title={t("databases.metaTitle")}
-      lead={<DatabaseNameRow database={database} onRenamed={onRenamed} />}
+      lead={
+        primaryId ? undefined : (
+          <DatabaseNameRow database={database} onRenamed={onRenamed} />
+        )
+      }
       footer={
         <>
-          <DatabaseReadReplicas database={database} />
-          <DatabaseDatadogField database={database} onChanged={onChanged} />
+          {primaryId ? (
+            <DatabasePrimaryField id={primaryId} name={primaryName} />
+          ) : (
+            <>
+              <DatabaseReadReplicas database={database} />
+              <DatabaseDatadogField database={database} onChanged={onChanged} />
+            </>
+          )}
           <DatabaseConnectionPoolField
             database={database}
             onChanged={onChanged}
@@ -74,6 +97,9 @@ export function DatabaseMetadataCard({
         </>
       }
       rows={[
+        ...(primaryId
+          ? [{ label: t("databases.fieldName"), value: database.name }]
+          : []),
         // The same label the header badge shows: a suspended instance still
         // reports status "available", so the raw value contradicted the badge
         // beside it (w1/m159, from w1/085).
@@ -86,7 +112,9 @@ export function DatabaseMetadataCard({
             />
           ),
         },
-        { label: t("databases.metaPlan"), value: planName ?? "—" },
+        ...(primaryId
+          ? []
+          : [{ label: t("databases.metaPlan"), value: planName ?? "—" }]),
         {
           label: t("databases.metaVersion"),
           // Render's version value links its guided upgrade page (w3/m676).
@@ -106,12 +134,16 @@ export function DatabaseMetadataCard({
           label: t("databases.metaStorage"),
           value: database.diskSizeGB ? `${database.diskSizeGB} GB` : "—",
         },
-        {
-          label: t("databases.metaHighAvailability"),
-          value: database.highAvailabilityEnabled
-            ? t("databases.yes")
-            : t("databases.no"),
-        },
+        ...(primaryId
+          ? []
+          : [
+              {
+                label: t("databases.metaHighAvailability"),
+                value: database.highAvailabilityEnabled
+                  ? t("databases.yes")
+                  : t("databases.no"),
+              },
+            ]),
         {
           label: t("databases.metaPublic"),
           value: database.public ? t("databases.yes") : t("databases.no"),

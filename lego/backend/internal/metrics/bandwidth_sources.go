@@ -125,7 +125,7 @@ const trafficDirectionEgress = "egress"
 func (s *Service) graphQLBandwidth(ctx context.Context, q MetricQuery, res string, enriched bool, completeThrough time.Time) ([]QuantileSeries, error) {
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
 	sources := []string{""}
-	datastore := isDatastoreResource(res)
+	datastore := core.IsDatastoreResource(res)
 	if enriched {
 		sources = trafficSources
 		if datastore {
@@ -220,7 +220,7 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	}
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	for _, res := range resolved.IDs {
-		if isDatastoreResource(res) {
+		if core.IsDatastoreResource(res) {
 			// A datastore's egress is one source, nat, so its total and its
 			// nat series are the same read (w6/m868).
 			series, err := s.datastoreAppMetricInWindow(ctx, read, res)

@@ -787,7 +787,7 @@ func (s *Service) readGraphQLResource(ctx context.Context, q MetricQuery, res st
 				series[i].SetLabel("HOST", host)
 			}
 		}
-	case isDatastoreResource(res):
+	case core.IsDatastoreResource(res):
 		series, err = s.datastoreAppMetric(ctx, q, res)
 	default:
 		q.App = res
@@ -810,7 +810,7 @@ func (s *Service) readGraphQLResource(ctx context.Context, q MetricQuery, res st
 // apply to its per-instance series as to a service's CPU.
 func (s *Service) diskUsage(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	kind := DatastoreService
-	if isDatastoreResource(resource) {
+	if core.IsDatastoreResource(resource) {
 		kind = datastoreKindFor(resource)
 	}
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {

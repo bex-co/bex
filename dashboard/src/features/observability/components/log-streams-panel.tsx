@@ -1,7 +1,6 @@
 import {
   DATASTORE_LOG_STREAM_ANCHOR,
   LOG_STREAMS_DOCS,
-  replicaLogStreamAnchor,
 } from "@/features/observability/lib/log-stream-anchors";
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
@@ -47,7 +46,6 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { isForbiddenError } from "@/common/lib/graphql-error";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
 import {
   SERVICE_TYPE_ICON,
   SERVICE_TYPE_LABEL,
@@ -337,27 +335,23 @@ function resourceDisplay(
         ),
       };
     }
-    case "POSTGRES": {
-      const primary = readReplicaPrimaryId(r.id);
+    case "POSTGRES":
+      // A read replica's row opens the replica's own Info, where Render
+      // draws its section (w6/m1158).
       return {
         icon: Database,
         label: "common.createTypePostgres",
         link: (
           <Link
             to="/databases/$databaseId/info"
-            params={{ databaseId: primary ?? r.id }}
-            hash={
-              primary
-                ? replicaLogStreamAnchor(r.id)
-                : DATASTORE_LOG_STREAM_ANCHOR
-            }
+            params={{ databaseId: r.id }}
+            hash={DATASTORE_LOG_STREAM_ANCHOR}
             className={RESOURCE_LINK_CLASS}
           >
             {r.name}
           </Link>
         ),
       };
-    }
     case "REDIS":
       return {
         icon: KeyRound,

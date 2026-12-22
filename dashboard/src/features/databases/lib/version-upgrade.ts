@@ -24,13 +24,14 @@ export function releaseNotesHref(version: string): string {
 
 /**
  * Whether the database has the page at all: Render offers upgrades on a
- * paid primary only (its `t` rule: plan not free, role primary), and bex has
- * no replica pages, so a paid plan is the whole rule.
+ * paid primary only (its `t` rule: plan not free, role primary). A read
+ * replica is upgraded with its primary, so its own pages link none
+ * (w6/m1158).
  */
 export function versionUpgradeEligible(
-  database: Pick<DatabaseDetailView, "plan">,
+  database: Pick<DatabaseDetailView, "plan" | "primaryPostgresId">,
 ): boolean {
-  return database.plan !== "free";
+  return database.plan !== "free" && !database.primaryPostgresId;
 }
 
 /** Whether the database runs a major older than the upgrade target. */

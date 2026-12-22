@@ -901,21 +901,6 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       "Datastore Memory chart: Render's name for the page-cache line (w6/m871)",
   },
-  "metrics.replicaSelectLabel": {
-    message: "プライマリまたはリードレプリカ",
-    description:
-      "Datastore Metrics toolbar: accessible label of the select choosing the Postgres or one of its read replicas (w6/m871)",
-  },
-  "metrics.replicaPrimary": {
-    message: "プライマリ",
-    description:
-      "Datastore Metrics toolbar: the select's option reading the Postgres itself, not a read replica (w6/m871)",
-  },
-  "metrics.replicaOption": {
-    message: "リードレプリカ {name}",
-    description:
-      "Datastore Metrics toolbar: the select's option reading one read replica's metrics; name is the replica's name (w6/m871)",
-  },
   "metrics.lockDelayedStoreUnavailable": {
     message: "ロック待ちで遅れたクエリにはログストアが必要です",
     description:

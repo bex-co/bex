@@ -498,7 +498,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				read := scope.forMetric(q, metricIDFor(metricType))
 				if metricType == renderActiveConnections {
 					series, err = s.activeConnections(ctx, read, id)
-				} else if isDatastoreResource(id) {
+				} else if core.IsDatastoreResource(id) {
 					series, err = s.datastoreAppMetric(ctx, read, id)
 				} else {
 					read.App = id

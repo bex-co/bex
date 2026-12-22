@@ -27,6 +27,7 @@ import {
   maskSecret,
 } from "@/features/databases/lib/mask-secret";
 import { LogicalReplicationNote } from "@/features/databases/components/logical-replication-note";
+import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
 
 /**
  * Render's "Connections" panel. The connection strings + password are fetched
@@ -86,7 +87,11 @@ export function ConnectionInfoPanel({
             </Button>
           </PermissionTooltip>
         )}
-        <LogicalReplicationNote databaseId={id} />
+        {/* Logical replication publishes from a primary; a read replica's
+            card has no such note (w6/m1158). */}
+        {readReplicaPrimaryId(id) ? null : (
+          <LogicalReplicationNote databaseId={id} />
+        )}
       </CardContent>
     </Card>
   );

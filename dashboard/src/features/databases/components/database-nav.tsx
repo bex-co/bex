@@ -7,6 +7,7 @@ import {
   resourcePageNav,
   resourcePageNavItem,
 } from "@/common/components/dashboard-layout/resource-page-nav";
+import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
 import {
   AppWindow,
   ChartNoAxesCombined,
@@ -19,8 +20,10 @@ import {
 // A Postgres database's pages, as Render's sidebar lists them (w3/m641,
 // docs/render-artifacts/postgres-dashboard.md): Info, then **Monitor** (Logs,
 // Metrics) and **Manage** (Plan, Apps, Recovery). Render's Sharing page is a
-// legacy page behind a flag and stays out; bex has no replica pages (a read
-// replica belongs to its primary), so the primary's sidebar is the only one.
+// legacy page behind a flag and stays out. A read replica's id opens its own
+// pages, as Render's `/d/<replica id>` does (w6/m1158): Info, also open on
+// `/plan`, and Monitor, with no Manage group. A replica's id names it
+// (`<database id>-ro-<name>`), so its sidebar is right before it loads.
 //
 // One source of truth: the database sidebar
 // (common/components/dashboard-layout/database-sidebar.tsx) draws these groups
@@ -71,6 +74,15 @@ const GROUPS: readonly SidebarNavGroup[] = [
   { labelKey: "common.navManageGroup", items: [PLAN, APPS, RECOVERY] },
 ];
 
+// A read replica's Info is also the open page on its `/plan`, Render's
+// `hrefPatterns: [t, t/plan]` for a replica.
+const REPLICA_INFO = navItem("/info", "databases.navInfo", Info, ["", "/plan"]);
+
+const REPLICA_GROUPS: readonly SidebarNavGroup[] = [
+  { items: [REPLICA_INFO] },
+  { labelKey: "common.navMonitorGroup", items: [LOGS, METRICS] },
+];
+
 /**
  * The database's nav groups. `logsDenied` is a confirmed can_view_logs denial
  * (a Viewer's or a Billing member's, w9/145) and drops Logs, as Render drops
@@ -81,17 +93,24 @@ const GROUPS: readonly SidebarNavGroup[] = [
  * allowed member's nav never shifts.
  */
 export function databaseNavGroups({
+  replica = false,
   logsDenied = false,
   metricsDenied = false,
-}: { logsDenied?: boolean; metricsDenied?: boolean } = {}): SidebarNavGroup[] {
+}: {
+  /** A read replica's pages: Info and Monitor (w6/m1158). */
+  replica?: boolean;
+  logsDenied?: boolean;
+  metricsDenied?: boolean;
+} = {}): SidebarNavGroup[] {
   return filterNavGroups(
-    [...GROUPS],
+    [...(replica ? REPLICA_GROUPS : GROUPS)],
     (item) =>
       !(logsDenied && item === LOGS) && !(metricsDenied && item === METRICS),
   );
 }
 
 const NAV = resourcePageNav("/databases/$databaseId", GROUPS);
+const REPLICA_NAV = resourcePageNav("/databases/$databaseId", REPLICA_GROUPS);
 
 /** Whether the sidebar entry `to` is the page `pathname` is on. */
 export function isDatabaseNavItemActive(
@@ -99,7 +118,8 @@ export function isDatabaseNavItemActive(
   databaseId: string,
   to: string,
 ): boolean {
-  return NAV.isActive(pathname, databaseId, to);
+  const nav = readReplicaPrimaryId(databaseId) ? REPLICA_NAV : NAV;
+  return nav.isActive(pathname, databaseId, to);
 }
 
 /**

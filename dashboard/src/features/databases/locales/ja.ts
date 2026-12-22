@@ -2639,6 +2639,69 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description:
       "Toast when removing the Datadog API key fails (Render's words, w6/m1098)",
   },
+  "databases.replicaPrimary": {
+    message: "プライマリ",
+    description:
+      "A read replica's General card: the label of the field linking its Postgres's Info, Render's 'Primary' (w6/m1158)",
+  },
+  "databases.replicaPoolTooltip": {
+    message:
+      "レプリカはプライマリデータベースの設定を反映します。このレプリカを変更するには、プライマリを変更してください。",
+    description:
+      "A read replica's General card: the tooltip on its disabled Connection Pool switch, Render's words (w6/m1158)",
+  },
+  "databases.replicaInstanceTitle": {
+    message: "Postgres インスタンス",
+    description:
+      "A read replica's Info: the title of the card showing its compute plan, Render's 'Postgres Instance' (w6/m1158)",
+  },
+  "databases.replicaComputePlan": {
+    message: "コンピュートプラン",
+    description:
+      "A read replica's Postgres Instance card: the label of its compute plan row, Render's 'Compute Plan' (w6/m1158)",
+  },
+  "databases.replicaComputePlanNote": {
+    message:
+      "レプリカはプライマリデータベースのコンピュートプランに従います。レプリカをアップグレードするには、プライマリをアップグレードしてください。",
+    description:
+      "A read replica's Postgres Instance card: why its plan cannot change there, Render's words (w6/m1158)",
+  },
+  "databases.replicaPlanNotice": {
+    message:
+      "レプリカはプライマリデータベースのプランに従います。レプリカのプランをアップグレードするには、{link}。",
+    description:
+      "A read replica's Plan page: Render's one line for a replica; {link} is databases.replicaPlanNoticeLink, linking the primary's Plan (w6/m1158)",
+  },
+  "databases.replicaPlanNoticeLink": {
+    message: "プライマリのプランをアップグレードしてください",
+    description:
+      "A read replica's Plan page: the link text in databases.replicaPlanNotice, opening the primary's Plan (w6/m1158)",
+  },
+  "databases.replicaRecoveryNotice": {
+    message: "バックアップはプライマリデータベースについてのみ作成されます。",
+    description:
+      "A read replica's Recovery page: Render's one line for a replica (w6/m1158)",
+  },
+  "databases.replicaDelete": {
+    message: "レプリカを削除",
+    description:
+      "A read replica's Info: the button deleting the replica, and its dialog's confirm button, Render's 'Delete Replica' (w6/m1158)",
+  },
+  "databases.replicaDeleteTitle": {
+    message: "リードレプリカ {name} を削除しますか？",
+    description:
+      "A read replica's Info: the title of the dialog confirming Delete Replica (w6/m1158)",
+  },
+  "databases.replicaRestart": {
+    message: "レプリカを再起動",
+    description:
+      "A read replica's Info: the button restarting the replica alone, Render's 'Restart Replica' (w6/m1158)",
+  },
+  "databases.replicaRestartBody": {
+    message: "再起動中の数分間、レプリカは利用できません。",
+    description:
+      "A read replica's Info: Restart Replica's confirmation body, Render's words (w6/m1158)",
+  },
 };
 
 export default jaDatabases;

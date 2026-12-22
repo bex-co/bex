@@ -1714,7 +1714,7 @@ type egressTarget struct {
 // bills under its Postgres's usage rows, so the Postgres's attack windows
 // take their hours off it too (w6/261).
 func (s *Service) egressTarget(ctx context.Context, resource string, since time.Time) (egressTarget, error) {
-	if isDatastoreResource(resource) {
+	if core.IsDatastoreResource(resource) {
 		var obj client.Object
 		kind := datastoreKindFor(resource)
 		// metered is the id the proxy counts the egress under.
@@ -1988,7 +1988,7 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 	seen := make(map[string]struct{}, len(resources))
 	for _, raw := range resources {
 		var t filterTarget
-		if isDatastoreResource(raw) {
+		if core.IsDatastoreResource(raw) {
 			kind := datastoreKindFor(raw)
 			switch kind {
 			case DatastoreDatabase:

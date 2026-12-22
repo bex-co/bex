@@ -1643,6 +1643,7 @@ export type Database = {
   passwordEncryption: Maybe<Scalars['String']['output']>;
   plan: Maybe<Scalars['String']['output']>;
   poolerEnabled: Maybe<Scalars['Boolean']['output']>;
+  primaryPostgresID: Maybe<Scalars['String']['output']>;
   projectId: Maybe<Scalars['String']['output']>;
   public: Maybe<Scalars['Boolean']['output']>;
   readReplicas: Maybe<Array<Maybe<ReadReplicaView>>>;
@@ -6041,6 +6042,7 @@ export type QueryDatabasesArgs = {
   createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
   environmentId?: InputMaybe<Array<Scalars['String']['input']>>;
+  includeReplicas?: InputMaybe<Scalars['Boolean']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
   name?: InputMaybe<Array<Scalars['String']['input']>>;
   ownerId?: InputMaybe<Scalars['String']['input']>;

@@ -71,11 +71,15 @@ export function DatabasePlanBadge({
   );
 }
 
-/** A database header's View docs and Connect, Render's two actions. */
+/**
+ * A database header's View docs and Connect, Render's two actions. A read
+ * replica's Connect reveals the replica's own URLs; its IP rules are its
+ * Postgres's, on the Postgres's Info (w6/m1158).
+ */
 export function DatabaseHeaderActions({
   database,
 }: {
-  database: Pick<DatabaseDetailView, "id" | "public">;
+  database: Pick<DatabaseDetailView, "id" | "public" | "primaryPostgresId">;
 }) {
   const { t } = useTranslations();
   const gate = useConnectionRevealGate("database", database.id);
@@ -125,7 +129,7 @@ export function DatabaseHeaderActions({
           // The IP rules are on Info's Access control card.
           <Link
             to="/databases/$databaseId/info"
-            params={{ databaseId: database.id }}
+            params={{ databaseId: database.primaryPostgresId ?? database.id }}
             hash="access-control"
             className="text-foreground underline underline-offset-2"
           >

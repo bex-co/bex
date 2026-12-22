@@ -34,8 +34,6 @@ vi.mock("@/features/metrics/components/datastore-metrics-panel", async () => {
       onRangeChange,
       connectionLimit,
       readReplicas,
-      replica,
-      onReplicaChange,
       percentage,
       onPercentageChange,
       inMemory,
@@ -45,8 +43,6 @@ vi.mock("@/features/metrics/components/datastore-metrics-panel", async () => {
       onRangeChange?: (range: RangeSelection) => void;
       connectionLimit?: number;
       readReplicas?: { id: string; name: string }[];
-      replica?: string;
-      onReplicaChange?: (replica: string | undefined) => void;
       percentage?: boolean;
       onPercentageChange?: (percentage: boolean) => void;
       inMemory?: boolean;
@@ -59,13 +55,9 @@ vi.mock("@/features/metrics/components/datastore-metrics-panel", async () => {
           {(readReplicas ?? []).map((r) => `${r.name}=${r.id}`).join(",") ||
             "none"}
         </p>
-        <p data-testid="metrics-replica">{replica ?? "postgres"}</p>
         <p data-testid="metrics-percentage">{String(percentage)}</p>
         <p data-testid="metrics-in-memory">{String(Boolean(inMemory))}</p>
         <button onClick={() => onPercentageChange?.(false)}>pick total</button>
-        <button onClick={() => onReplicaChange?.("reader-a")}>
-          pick reader-a
-        </button>
         <p data-testid="metrics-range">
           {kind}:
           {range == null
@@ -325,7 +317,7 @@ it("hands the Postgres metrics panel its plan's connection limit", async () => {
 });
 
 // w6/m871: the Postgres Metrics page hands the panel each read replica by
-// its id and name, so it charts their lag and reads one replica's metrics.
+// its id and name, so it charts their lag.
 it("forwards the read replicas to the Postgres metrics panel", async () => {
   mockDatabase.readReplicas = [];
   await renderAt(MOUNTS[1], MOUNTS[1].base);
@@ -344,11 +336,11 @@ it("forwards the read replicas to the Postgres metrics panel", async () => {
   mockDatabase.readReplicas = [];
 });
 
-// w6/m871: the unit (`u`, service Metrics' key) and the read replica shown
-// (`replica`) live in the URL beside the range, so a reload and a copied link
-// keep them, and each write keeps the others.
+// w6/m871: the unit (`u`, service Metrics' key) lives in the URL beside the
+// range, so a reload and a copied link keep it, and each write keeps the
+// other.
 it.each([MOUNTS[0], MOUNTS[1]])(
-  "$name keeps Percentage/Total and the replica in the URL",
+  "$name keeps Percentage/Total in the URL",
   async (mount) => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const router = await renderAt(mount, join(mount, "range=4h"));
@@ -364,16 +356,6 @@ it.each([MOUNTS[0], MOUNTS[1]])(
       }),
     );
     expect(screen.getByTestId("metrics-percentage")).toHaveTextContent("false");
-    if (mount.kind === "database") {
-      await user.click(screen.getByRole("button", { name: "pick reader-a" }));
-      await waitFor(() =>
-        expect(router.state.location.search).toEqual({
-          range: "4h",
-          u: "total",
-          replica: "reader-a",
-        }),
-      );
-    }
 
     const href = router.state.location.href;
     cleanup();
@@ -384,13 +366,25 @@ it.each([MOUNTS[0], MOUNTS[1]])(
     expect(screen.getByTestId("metrics-range")).toHaveTextContent(
       `${mount.kind}:4h`,
     );
-    if (mount.kind === "database") {
-      expect(screen.getByTestId("metrics-replica")).toHaveTextContent(
-        "reader-a",
-      );
-    }
   },
 );
+
+// w6/m1158: a read replica's metrics are on its own page, as on Render; the
+// selector's old `?replica=<name>` link (w6/m871) lands there, the range and
+// unit kept.
+it("sends a Postgres's ?replica= link to that replica's Metrics", async () => {
+  const router = await renderAt(
+    MOUNTS[1],
+    join(MOUNTS[1], "range=4h&u=total&replica=reader-a"),
+  );
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe(
+      "/databases/dpg-main-ro-reader-a/metrics",
+    ),
+  );
+  expect(router.state.location.search).toEqual({ range: "4h", u: "total" });
+  expect(await shownRange()).toHaveTextContent("database:4h");
+});
 
 // w5/m855: the Key Value Metrics page forwards inMemory so an in-memory Free
 // store skips disk reads and renders Render's upgrade footer to /plan.

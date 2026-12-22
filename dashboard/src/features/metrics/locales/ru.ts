@@ -992,21 +992,6 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "Datastore Memory chart: Render's name for the page-cache line (w6/m871)",
   },
-  "metrics.replicaSelectLabel": {
-    message: "Основная база или реплика чтения",
-    description:
-      "Datastore Metrics toolbar: accessible label of the select choosing the Postgres or one of its read replicas (w6/m871)",
-  },
-  "metrics.replicaPrimary": {
-    message: "Основная база",
-    description:
-      "Datastore Metrics toolbar: the select's option reading the Postgres itself, not a read replica (w6/m871)",
-  },
-  "metrics.replicaOption": {
-    message: "Реплика чтения {name}",
-    description:
-      "Datastore Metrics toolbar: the select's option reading one read replica's metrics; name is the replica's name (w6/m871)",
-  },
   "metrics.lockDelayedStoreUnavailable": {
     message: "Запросы, задержанные блокировками, требуют хранилища логов",
     description:

@@ -96,6 +96,7 @@ describe("toDatabaseDetailView", () => {
       expiresAt: null,
       statusReason: null,
       statusReasonCode: null,
+      primaryPostgresID: null,
       ownerId: "tea-1",
       projectId: "prj-1",
       environmentId: "evm-1",
@@ -128,6 +129,8 @@ describe("toDatabaseDetailView", () => {
       nextStorageIncreaseAt: null,
     });
     expect(d.ownerId).toBe("tea-1");
+    // A primary's: a read replica's names its Postgres (w6/m1158).
+    expect(d.primaryPostgresId).toBeNull();
     // The placement the topbar trail reads (w3-routine/234).
     expect(d.projectId).toBe("prj-1");
     expect(d.environmentId).toBe("evm-1");
@@ -147,6 +150,7 @@ describe("toDatabaseDetailView", () => {
       expiresAt: null,
       statusReason: null,
       statusReasonCode: null,
+      primaryPostgresID: null,
       ownerId: "tea-1",
       projectId: null,
       environmentId: null,
@@ -188,6 +192,7 @@ describe("toDatabaseDetailView", () => {
       expiresAt: null,
       statusReason: null,
       statusReasonCode: null,
+      primaryPostgresID: null,
       ownerId: "tea-1",
       projectId: null,
       environmentId: null,
@@ -235,6 +240,7 @@ describe("toDatabaseDetailView", () => {
       expiresAt: null,
       statusReason: "The connection pooler could not be provisioned.",
       statusReasonCode: "PoolerFailed",
+      primaryPostgresID: null,
       ownerId: "tea-1",
       projectId: null,
       environmentId: null,
@@ -279,6 +285,7 @@ describe("toDatabaseDetailView", () => {
       expiresAt: null,
       statusReason: null,
       statusReasonCode: null,
+      primaryPostgresID: null,
       ownerId: "tea-1",
       projectId: null,
       environmentId: null,
@@ -318,6 +325,14 @@ describe("toDatabaseDetailView", () => {
       toDatabaseDetailView({ ...base, nextStorageIncreaseAt: null })
         .nextStorageIncreaseAt,
     ).toBeNull();
+    // A read replica names its Postgres, whose pages its own link (w6/m1158).
+    expect(
+      toDatabaseDetailView({
+        ...base,
+        nextStorageIncreaseAt: null,
+        primaryPostgresID: "dpg-main",
+      }).primaryPostgresId,
+    ).toBe("dpg-main");
   });
 });
 
@@ -458,6 +473,7 @@ describe("toDatabaseDetailView high availability (w2/059)", () => {
       expiresAt: null,
       statusReason: null,
       statusReasonCode: null,
+      primaryPostgresID: null,
       ownerId: "tea-1",
       projectId: null,
       environmentId: null,

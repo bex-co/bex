@@ -49,6 +49,9 @@ query Database($id: String!) {
   database(id: $id) {
     id
     name
+    # A read replica's Postgres, null for a primary (w5/m1055): a replica id
+    # opens the replica's own pages (w6/m1158).
+    primaryPostgresID
     # The owning workspace, which the detail page makes the selection (w4/641).
     ownerId
     # Its placement, which the topbar's Project › Environment trail reads: a

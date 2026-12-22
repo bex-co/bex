@@ -46,6 +46,15 @@ describe("ConnectionInfoPanel", () => {
   // external URL; a subscriber needs PostgreSQL 16 or later (ADR018 § Managed
   // Postgres). Shown before and after a reveal, and by the route-pending
   // preview, so the card never changes height.
+  // Logical replication publishes from a primary; a read replica's own
+  // Connections card carries no such note (w6/m1158).
+  it("has no logical replication note on a read replica's card", () => {
+    render(
+      <ConnectionInfoPanel id="dpg-main-ro-reports" poolerEnabled={false} />,
+    );
+    expect(screen.queryByText("Logical replication")).not.toBeInTheDocument();
+  });
+
   it("says logical replication is enabled on request, before and after a reveal", () => {
     const { rerender } = render(
       <ConnectionInfoPanel id="db" poolerEnabled={false} />,

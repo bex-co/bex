@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 import { useState } from "react";
-import { Loader2, Plus } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { ArrowRight, Loader2, Plus } from "lucide-react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
@@ -38,6 +39,7 @@ import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-databas
 import {
   READ_REPLICA_NAME_MAX_LENGTH,
   readReplicaAddBlock,
+  readReplicaId,
   readReplicaNameProblem,
   type ReadReplicaAddBlock,
 } from "@/features/databases/lib/read-replicas";
@@ -49,7 +51,8 @@ import type { DatabaseDetailView } from "@/features/databases/types";
  * Replicas" with the list and Add Read Replica
  * (docs/render-artifacts/postgres-dashboard.md). A member who can change the
  * database's settings (can_create) may add and remove them (w5/m138,
- * w9/m619). Each replica shows its internal and external host;
+ * w9/m619). Each replica shows its internal and external host, and its name
+ * opens its own pages, as Render's does (w6/m1158);
  * setDatabaseReadReplicas replaces the whole set (REST's PATCH readReplicas).
  */
 export function DatabaseReadReplicas({
@@ -155,7 +158,15 @@ export function DatabaseReadReplicas({
                 className="flex items-start justify-between gap-4 rounded-md border p-3 text-sm"
               >
                 <div className="min-w-0">
-                  <p className="font-medium">{r.name}</p>
+                  <Link
+                    to="/databases/$databaseId/info"
+                    params={{
+                      databaseId: r.id ?? readReplicaId(database.id, r.name),
+                    }}
+                    className="font-medium underline-offset-2 hover:underline"
+                  >
+                    {r.name}
+                  </Link>
                   {r.connectionInfo ? (
                     <div className="mt-1 space-y-1 text-xs text-muted-foreground">
                       {r.connectionInfo.internalHost ? (
@@ -270,6 +281,34 @@ export function DatabaseReadReplicas({
         }}
       />
     </>
+  );
+}
+
+/**
+ * A read replica's **Primary**, the General field Render shows in place of
+ * Read Replicas (w6/m1158): its Postgres's name, linking that Postgres's
+ * Info, with a forward arrow. Until the name is read, the id stands in.
+ */
+export function DatabasePrimaryField({
+  id,
+  name,
+}: {
+  id: string;
+  name?: string | null;
+}) {
+  const { t } = useTranslations();
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <p className="text-sm font-medium">{t("databases.replicaPrimary")}</p>
+      <Link
+        to="/databases/$databaseId/info"
+        params={{ databaseId: id }}
+        className="inline-flex min-w-0 items-center gap-1 text-sm font-medium underline-offset-2 hover:underline"
+      >
+        <span className="truncate">{name || id}</span>
+        <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+      </Link>
+    </div>
   );
 }
 

@@ -17,17 +17,22 @@ import type { DatabaseDetailView } from "@/features/databases/types";
  * instances (ADR009, w6/m1093; see ADR018's bex-ahead-of-render.md). Free
  * plans can't pool, so enabling is refused there; a pooler left on can always
  * be turned off, as bex-api allows. The pooled URLs are on the Connections
- * card, as on Render.
+ * card, as on Render. A read replica's switch shows its primary's setting,
+ * disabled, with Render's tooltip (w6/m1158).
  */
 export function DatabaseConnectionPoolField({
   database,
   onChanged,
 }: {
-  database: Pick<DatabaseDetailView, "id" | "name" | "plan" | "poolerEnabled">;
+  database: Pick<
+    DatabaseDetailView,
+    "id" | "name" | "plan" | "poolerEnabled" | "primaryPostgresId"
+  >;
   /** Called after a change is accepted, to re-read the page. */
   onChanged: () => void;
 }) {
   const { id, name, plan, poolerEnabled } = database;
+  const replica = !!database.primaryPostgresId;
   const { t } = useTranslations();
   const { instanceTypes } = useDatabaseInstanceTypes();
   const enableRefused =
@@ -56,17 +61,19 @@ export function DatabaseConnectionPoolField({
         <span className="block text-sm text-muted-foreground">
           {t("databases.poolerHint")}
         </span>
-        {enableRefused ? (
+        {enableRefused && !replica ? (
           <span className="block text-sm text-muted-foreground">
             {t("databases.poolerPlanUnsupported")}
           </span>
         ) : null}
       </div>
-      <PermissionTooltip reason={reason}>
+      <PermissionTooltip
+        reason={replica ? t("databases.replicaPoolTooltip") : reason}
+      >
         <Switch
           aria-labelledby={labelId}
           checked={poolerEnabled}
-          disabled={denied || busy || enableRefused}
+          disabled={replica || denied || busy || enableRefused}
           onCheckedChange={setTarget}
         />
       </PermissionTooltip>

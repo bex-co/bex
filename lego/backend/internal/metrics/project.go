@@ -557,7 +557,7 @@ func (s *Service) namedResources(ctx context.Context, resolved savedsearch.Resol
 		switch kind, _ := ids.KindOf(id); {
 		case kind == ids.KeyValue:
 			r.Type = savedsearch.KindKeyValue
-		case isDatastoreResource(id): // a Postgres or one of its read replicas
+		case core.IsDatastoreResource(id): // a Postgres or one of its read replicas
 			r.Type = savedsearch.KindPostgres
 		}
 		return r
@@ -577,7 +577,7 @@ func (s *Service) namedResources(ctx context.Context, resolved savedsearch.Resol
 // than by an id.
 func namesAService(resource string) bool {
 	_, isID := ids.KindOf(resource)
-	return !isID && !isDatastoreResource(resource)
+	return !isID && !core.IsDatastoreResource(resource)
 }
 
 // namedDatastoreResources is namedResources for serveDatastoreResources

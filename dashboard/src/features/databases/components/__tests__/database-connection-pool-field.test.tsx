@@ -30,6 +30,7 @@ vi.mock("@/features/databases/components/database-upgrade-notices", () => ({
 }));
 vi.mock("@/features/databases/components/database-read-replicas", () => ({
   DatabaseReadReplicas: () => null,
+  DatabasePrimaryField: () => null,
 }));
 
 beforeEach(() => {
@@ -177,6 +178,27 @@ describe("General's Connection Pool switch", () => {
     expect(
       screen.queryByText(/This plan does not support connection pooling/),
     ).not.toBeInTheDocument();
+  });
+
+  // w6/m1158: a replica's switch mirrors its primary's setting, read only,
+  // with Render's tooltip.
+  it("shows a read replica its primary's setting, disabled, with Render's reason", async () => {
+    const user = userEvent.setup();
+    renderGeneral({
+      id: "dpg-source-ro-reports",
+      primaryPostgresId: "dpg-source",
+      poolerEnabled: true,
+    });
+    expect(poolSwitch()).toBeChecked();
+    expect(poolSwitch()).toBeDisabled();
+    await user.hover(poolSwitch().parentElement!);
+    expect(
+      (
+        await screen.findAllByText(
+          "Replicas mirror the primary database's setting. Change the primary to change this replica.",
+        )
+      ).length,
+    ).toBeGreaterThan(0);
   });
 
   // The pooler is a setting PATCH /v1/postgres changes: can_create, so a

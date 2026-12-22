@@ -2698,6 +2698,70 @@ const deDatabases: Record<string, TranslationEntry> = {
     description:
       "Toast when removing the Datadog API key fails (Render's words, w6/m1098)",
   },
+  "databases.replicaPrimary": {
+    message: "Primary",
+    description:
+      "A read replica's General card: the label of the field linking its Postgres's Info, Render's 'Primary' (w6/m1158)",
+  },
+  "databases.replicaPoolTooltip": {
+    message:
+      "Replikate übernehmen die Einstellung der primären Datenbank. Ändern Sie den Primary, um dieses Replikat zu ändern.",
+    description:
+      "A read replica's General card: the tooltip on its disabled Connection Pool switch, Render's words (w6/m1158)",
+  },
+  "databases.replicaInstanceTitle": {
+    message: "Postgres-Instanz",
+    description:
+      "A read replica's Info: the title of the card showing its compute plan, Render's 'Postgres Instance' (w6/m1158)",
+  },
+  "databases.replicaComputePlan": {
+    message: "Compute-Plan",
+    description:
+      "A read replica's Postgres Instance card: the label of its compute plan row, Render's 'Compute Plan' (w6/m1158)",
+  },
+  "databases.replicaComputePlanNote": {
+    message:
+      "Replikate folgen dem Compute-Plan ihrer primären Datenbank. Um ein Replikat hochzustufen, stufen Sie den Primary hoch.",
+    description:
+      "A read replica's Postgres Instance card: why its plan cannot change there, Render's words (w6/m1158)",
+  },
+  "databases.replicaPlanNotice": {
+    message:
+      "Replikate folgen dem Plan ihrer primären Datenbank. Um den Plan eines Replikats hochzustufen, {link}.",
+    description:
+      "A read replica's Plan page: Render's one line for a replica; {link} is databases.replicaPlanNoticeLink, linking the primary's Plan (w6/m1158)",
+  },
+  "databases.replicaPlanNoticeLink": {
+    message: "stufen Sie den Plan des Primary hoch",
+    description:
+      "A read replica's Plan page: the link text in databases.replicaPlanNotice, opening the primary's Plan (w6/m1158)",
+  },
+  "databases.replicaRecoveryNotice": {
+    message: "Backups werden nur für primäre Datenbanken erstellt.",
+    description:
+      "A read replica's Recovery page: Render's one line for a replica (w6/m1158)",
+  },
+  "databases.replicaDelete": {
+    message: "Replikat löschen",
+    description:
+      "A read replica's Info: the button deleting the replica, and its dialog's confirm button, Render's 'Delete Replica' (w6/m1158)",
+  },
+  "databases.replicaDeleteTitle": {
+    message: "Lesereplikat {name} löschen?",
+    description:
+      "A read replica's Info: the title of the dialog confirming Delete Replica (w6/m1158)",
+  },
+  "databases.replicaRestart": {
+    message: "Replikat neu starten",
+    description:
+      "A read replica's Info: the button restarting the replica alone, Render's 'Restart Replica' (w6/m1158)",
+  },
+  "databases.replicaRestartBody": {
+    message:
+      "Ihr Replikat ist während des Neustarts einige Minuten nicht verfügbar.",
+    description:
+      "A read replica's Info: Restart Replica's confirmation body, Render's words (w6/m1158)",
+  },
 };
 
 export default deDatabases;

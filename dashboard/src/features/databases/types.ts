@@ -58,6 +58,12 @@ export interface DatabaseDetailView extends DatabaseView {
   /** The owning workspace (`tea-…`), which the detail page selects (w4/641). */
   ownerId?: string | null;
   /**
+   * A read replica's Postgres (bex-api `primaryPostgresID`, w5/m1055), null
+   * for a primary: a replica's id opens its own pages (w6/m1158). Absent on
+   * legacy fixtures.
+   */
+  primaryPostgresId?: string | null;
+  /**
    * The project and environment the database sits in (w3-routine/234). Three
    * readings, never collapsed: `undefined` = not selected (list rows),
    * `null` = in no project or environment, a string = that id. Detail query

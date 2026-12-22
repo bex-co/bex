@@ -90,7 +90,8 @@ Each card of bex's former single Postgres page goes to the page whose Render cou
 - A Key Value instance keeps its single page ([w3-routine/115](../../.pm/w3-routine/done/115.md), promoted to w3-routine/m649).
 - Render's document title has no page name; bex's names the page first, as its service tabs do.
 - Render's Sharing page (legacy, flagged) has no bex counterpart.
-- The log stream override, which w3-routine/m641 left out while log streams were a non-goal, is built (w2/m1102): the Postgres's Info carries the service's Log Stream section after Access control, then one for each read replica under its own id ([observability-page.md](observability-page.md)). It was walked on production on 2026-12-15 (w6/m1099). Render opens a replica on its own page, where the section follows Connections; bex has no replica page, so the replica's section sits on its Postgres's Info ([w6/m1158](../../.pm/w6/m1158/README.md)).
+- The log stream override, which w3-routine/m641 left out while log streams were a non-goal, is built (w2/m1102): the Postgres's Info carries the service's Log Stream section after Access control ([observability-page.md](observability-page.md)). It was walked on production on 2026-12-15 (w6/m1099). A read replica's section is on the replica's own Info, after its Connections, as on Render ([Read replica pages](#read-replica-pages-w6m1158)).
+- A read replica's own pages differ from Render's where [Read replica pages](#read-replica-pages-w6m1158) § Still apart says.
 
 ## Almost-full warning (w3-routine/m656)
 
@@ -223,4 +224,64 @@ Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-C
 - Access control is still one card. Render's Credential Rotation and Networking cards are [w6/m1096](../../.pm/w6/blocked/m1096/README.md) t003, after [w6/m1093](../../.pm/w6/blocked/m1093/README.md) t004 rewrites the credentials section.
 - Render's switch reads "Enabled" or "Disabled" beside it; bex's switch carries no state text, as its HA and Storage Autoscaling switches do not.
 - Render's confirmation asks the user to type a sudo command and warns of a restart or switchover; bex's asks for one click and says direct connections are unaffected ([bex ahead of Render](../ADR018/bex-ahead-of-render.md), w6/m1093).
-- bex has no replica Info page, so there is no read-only replica switch; each replica's pooled URLs are on the primary's Connections card.
+- A read replica's own Info has Render's read-only switch with Render's tooltip ([Read replica pages](#read-replica-pages-w6m1158)). The primary's Connections card still lists each replica's pooled URLs after its own, where Render's lists only the primary's; each replica's are on its own Connections card too.
+
+## Read replica pages (w6/m1158)
+
+Read 2026-12-21 from Render's public dashboard bundle, without sign-in. `https://dashboard.render.com/` loads `index-BUhC__N2.js` (sha256 `b0aa227cfef5…`), which the import map serves for `index-C1TLYQNg.js`. It holds the Postgres layout (find it by the title map, the frozen object holding ``"/recovery":`Recovery` ``), its routes, the Info, Plan and Recovery pages, the compute plan card and the delete card. `VariablesActionButtons-bZ3e7buR.js` (`a30c14fe8012…`) holds General's Storage and Connection Pool fields, `DatabaseMetrics-DR08lCq0.js` (`cb1076db20ee…`) the Metrics page, `VersionUpgrade-BENyDdui.js` (`c13ee2e9d6bd…`) the version-upgrade page, `urls-Bv2UsNg4.js` (`d69e17df2dd7…`) the links, `plans-CKzJwRry.js`the card's title and`Block-9V5FsDHe.js`the card anchors (a card titled with a string and no`id`takes the title, slugged, as its id). A replica is a database whose`role`is`REPLICA`; it has a `primary` (`id`, `name`) where a primary has `replicas`.
+
+The reference account (Render CLI, read only) holds no Postgres, so a replica's `dashboardUrl` was not read; it is inferred from the layout's route, `https://dashboard.render.com/d/<replica id>`, as a primary's is `/d/<id>`.
+
+**Sidebar.** Info (`/d/<id>/info`, also active on the bare `/d/<id>` and on `/plan`), then Monitor with Logs and Metrics (each behind its permission, as on a primary). The Manage group is empty: Plan, Apps and Recovery are drawn for a primary only (Sharing stays behind its two flags). Before the database loads the sidebar is Info, Logs and Metrics, for a primary and a replica alike.
+
+**Header.** As a primary's: View docs and Connect, where Connect reveals the replica's own Internal and External URLs and `render psql <replica id>`. The plan badge links `/plan`, or `info#postgres-instance` when the viewer cannot update the database. "Upgrade your instance" shows on a Free plan only, which a replica never has. The suspension notice is a primary's only; the maintenance and Stripe banners show on either.
+
+**Routes a replica id opens:**
+
+| Path | What a replica gets |
+| --- | --- |
+| bare, `info`, any unknown sub-path | Info, below |
+| `plan`, `high-availability-upgrade` | one centred line: "Replicas track their primary database's plan. To upgrade a replica's plan, [upgrade the primary's plan](/d/<primary id>/plan)." |
+| `upgrade` | replaces itself with `/plan`, search and hash kept |
+| `recovery` | one centred line: "Backups are only taken for primary databases." |
+| `apps` | the same Apps page as a primary (pgAdmin, PgHero); no sidebar entry links it |
+| `version-upgrade` | the same page as a primary; nothing on a replica's pages links it |
+| `logs` | the log viewer for the replica's id |
+| `metrics`, `metrics/:period` | the Metrics page for the replica's id |
+
+**Info, in order:**
+
+1. The banners: the version banners are a primary's only (their test is `role === PRIMARY`); the storage-almost-full banner shows on either.
+2. The title "Info".
+3. **General**: Name (editable, "A unique name for your database."), Created, Status, PostgreSQL Version (the version only: the upgrade link and the end-of-life warning are a primary's), Region, **Primary**, Storage, Storage Autoscaling ("Enabled" or "Disabled"), and **Connection Pool**. No Read Replicas and no Datadog API Key.
+   - **Primary** is a highlight link with a forward arrow to `/d/<primary id>` (Info), reading the primary's name, or "Primary database" when it has none; without a primary id the field reads the name or "Primary database not found".
+   - **Connection Pool** shows the primary's setting ("Enabled" or "Disabled"); the switch is disabled, with the tooltip "Replicas mirror the primary database's setting. Change the primary to change this replica."
+4. **Postgres Instance** (anchor `#postgres-instance`, replicas only): one row labelled **Compute Plan** holding the plan's name, then its RAM, CPU and Storage (the database's own size, "<n> GB"). Where a primary would have an Update button, a replica has an info tooltip: "Replicas track their primary database's compute plan. If you want to upgrade a replica, upgrade the primary." A workspace without an active billing status also gets "A credit card is required to change compute plans."
+5. **Connections**, for the replica's own id: its hostname, port, database, username, password, URLs and PSQL command.
+6. No Credential Rotation and no Networking: both are a primary's only.
+7. **Log Stream** (anchor `#service-log-stream`), when the workspace has service log streams, for the replica's own id.
+8. **PostgreSQL Configuration Overrides**, for the replica's own id.
+9. The delete card: **Delete Replica** (its dialog is titled "Delete Replica" and asks for `sudo delete database <name>`) and **Restart Replica**, whose tooltip reads "Your replica will be unavailable for a few minutes while it restarts." No Suspend: Suspend Database is a primary's only, and its dialog says "This action will also suspend the associated read replica(s)."
+
+**Metrics.** The same page as a primary's, for the replica's id: the instance, network and database groups, and **Replication Lag** filtered to this replica (`parentId` the primary's id, `replicaId` its own). Table and index sizes, processes and top queries show for a member with `viewDatabaseConnectionInfo`, as on a primary. There is no replica selector, on a replica's page or on a primary's: a primary's Replication Lag draws every replica's series.
+
+**Elsewhere.** A primary's Read Replicas field lists each replica (Replica name, Status, Created) with its name linking `/d/<replica id>`. The Observability page's Overrides list links each resource's `settings#service-log-stream`, which a database's routes answer with Info, so a replica's row lands on the replica's Info at its Log Stream section. Deleting a replica returns to its primary's page.
+
+### What bex does (w6/m1158)
+
+- `/databases/<replica id>` (and Render's `/d/<replica id>`) opens the replica through the database layout. A replica's id names it (`<database id>-ro-<name>`), so its sidebar is Info, then Monitor (Logs, Metrics), with Info also open on `/plan`, before the replica loads and after.
+- **Info**: General (the name, as a fact, then status, the version without its upgrade link, database name and user, storage, public access, data center and created, then **Primary**, linking the Postgres's Info by its name, and the Connection Pool switch, showing the primary's setting, disabled, with Render's tooltip), **Postgres Instance** (`#postgres-instance`: Compute Plan, the plan's name, RAM, CPU and storage, and Render's note), Connections for the replica's own id (without the logical replication note, a primary's), its Log Stream section (`#service-log-stream`, its own override, or its Postgres's while it has none), and **Delete Replica** and **Restart Replica**. No Access control, no SQL console, no Datadog API Key, no Suspend.
+- **Delete Replica** drops the replica from its Postgres's replica set (`setDatabaseReadReplicas` on the Postgres, the write bex-api takes for it) after a confirmation, then opens the Postgres's Info, as Render returns to the primary. **Restart Replica** restarts the replica alone (w5/m1055).
+- `/plan` and `/recovery` draw Render's one line each; `/high-availability-upgrade` and `/upgrade` land on `/plan`; `/apps` and `/version-upgrade` land on the replica's Info.
+- **Logs** reads the replica's own id, which bex-api answers with the replica's CNPG cluster's lines alone, authorized as its Postgres, on REST, GraphQL, MCP and the live tail. **Metrics** reads the replica's id and draws its Replication Lag, with no replica selector; the Postgres's `?replica=<name>` links from w6/m871's selector land on that replica's Metrics.
+- The Postgres's Read Replicas field links each name to the replica's Info, the Observability page's Overrides row links a replica's Info at `#service-log-stream`, and the old `#service-log-stream-<replica id>` anchor on the Postgres's Info lands there too.
+- A replica's `dashboardUrl` is `<dashboard>/d/<replica id>` on REST, GraphQL and MCP.
+
+### Still apart
+
+- A replica's name is a fact on bex, where Render's General edits it: bex derives a replica's id from its name ([ADR018 § Managed Postgres](../ADR018/managed-postgres.md)).
+- Render draws a replica's Apps and version-upgrade pages, which nothing on its replica pages links; bex-api answers their verbs on a primary only, so bex lands both on the replica's Info.
+- Render's PostgreSQL Configuration Overrides card has no bex counterpart on Info, for a primary or a replica.
+- The plan badge opens `/plan` for every viewer, where Render opens `info#postgres-instance` for a viewer who cannot update the database.
+- Render's Postgres Instance note is a tooltip; bex's is a line under the plan. Render's Delete Replica asks the user to type `sudo delete database <name>`; bex's asks one confirmation, as its Remove did.
+- A Postgres's own Logs read keeps its replicas' lines beside its own and its standby's; the bundle cannot show which lines Render's primary Logs page reads.
