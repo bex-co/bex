@@ -77,7 +77,10 @@ func (s *PGStore) GetAgentRepoEnvironment(ctx context.Context, workspaceID, repo
 // repository in a workspace that already has maxRepos is
 // ErrAgentRepoEnvironmentLimit; the count, the previous version and the write
 // share a transaction under the workspace's advisory lock, so concurrent
-// writes cannot pass the limit or both see the same change.
+// writes cannot pass the limit or both see the same change. A write that
+// changes neither the steps nor the checks keeps updated_at. One that leaves
+// no setup steps ends the repository's builds and images, which no session can
+// boot from any more (ADR111 D8).
 func (s *PGStore) UpsertAgentRepoEnvironment(ctx context.Context, workspaceID, repo string, setup, checks json.RawMessage, maxRepos int) (AgentRepoEnvironment, bool, error) {
 	var out AgentRepoEnvironment
 	var changed bool
@@ -95,13 +98,21 @@ func (s *PGStore) UpsertAgentRepoEnvironment(ctx context.Context, workspaceID, r
 		}
 		// The version hashes the setup's jsonb text, whose key order and
 		// spacing Postgres fixes, as migration 0269's backfill does.
-		return tx.QueryRow(ctx, `WITH previous AS (SELECT version FROM agent_repo_environments WHERE workspace_id = $1 AND repo = $2)
+		if err := tx.QueryRow(ctx, `WITH previous AS (SELECT version FROM agent_repo_environments WHERE workspace_id = $1 AND repo = $2)
 			INSERT INTO agent_repo_environments (workspace_id, repo, setup, checks, version)
 			VALUES ($1, $2, $3, $4, encode(sha256(convert_to($3::jsonb::text, 'UTF8')), 'hex'))
 			ON CONFLICT (workspace_id, repo) DO UPDATE
-			SET setup = EXCLUDED.setup, checks = EXCLUDED.checks, version = EXCLUDED.version, updated_at = now()
+			SET setup = EXCLUDED.setup, checks = EXCLUDED.checks, version = EXCLUDED.version,
+			    updated_at = CASE WHEN (agent_repo_environments.setup, agent_repo_environments.checks) = (EXCLUDED.setup, EXCLUDED.checks)
+			        THEN agent_repo_environments.updated_at ELSE now() END
 			RETURNING `+agentRepoEnvironmentColumns+`, version IS DISTINCT FROM (SELECT version FROM previous)`,
-			workspaceID, repo, setup, checks).Scan(&out.WorkspaceID, &out.Repo, &out.Setup, &out.SetupSteps, &out.Checks, &out.Version, &out.UpdatedAt, &changed)
+			workspaceID, repo, setup, checks).Scan(&out.WorkspaceID, &out.Repo, &out.Setup, &out.SetupSteps, &out.Checks, &out.Version, &out.UpdatedAt, &changed); err != nil {
+			return err
+		}
+		if out.SetupSteps > 0 {
+			return nil
+		}
+		return endAgentRepoEnvironmentBuilds(ctx, tx, workspaceID, repo, buildNoSetupStepsReason)
 	})
 	if errors.Is(err, ErrAgentRepoEnvironmentLimit) {
 		return AgentRepoEnvironment{}, false, err
@@ -125,14 +136,7 @@ func (s *PGStore) DeleteAgentRepoEnvironment(ctx context.Context, workspaceID, r
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		if _, err := tx.Exec(ctx, `UPDATE agent_repo_environment_builds
-			SET status = `+buildCancelledSQL+`, failure_reason = 'its environment was deleted', size_bytes = NULL, finished_at = now()
-			WHERE workspace_id = $1 AND repo = $2 AND status IN (`+buildQueuedSQL+`, `+buildBuildingSQL+`)`, workspaceID, repo); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE agent_repo_environment_builds SET image_deleted_at = now()
-			WHERE workspace_id = $1 AND repo = $2 AND image_digest IS NOT NULL AND image_deleted_at IS NULL`, workspaceID, repo)
-		return err
+		return endAgentRepoEnvironmentBuilds(ctx, tx, workspaceID, repo, "its environment was deleted")
 	})
 	if errors.Is(err, ErrNotFound) {
 		return err
@@ -141,4 +145,26 @@ func (s *PGStore) DeleteAgentRepoEnvironment(ctx context.Context, workspaceID, r
 		return fmt.Errorf("delete agent repo environment: %w", err)
 	}
 	return nil
+}
+
+// buildNoSetupStepsReason is why a build of an environment without setup steps
+// was cancelled.
+const buildNoSetupStepsReason = "the environment has no setup steps to build"
+
+// endAgentRepoEnvironmentBuilds cancels a repository's queued and running
+// builds, for reason, and retires every image its builds hold. It takes the
+// repository's build queue lock, so a build being queued from the environment
+// the caller's transaction replaces is cancelled too.
+func endAgentRepoEnvironmentBuilds(ctx context.Context, tx pgx.Tx, workspaceID, repo, reason string) error {
+	if err := lockAgentRepoEnvironmentBuilds(ctx, tx, workspaceID, repo); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE agent_repo_environment_builds
+		SET status = `+buildCancelledSQL+`, failure_reason = $3, size_bytes = NULL, finished_at = now()
+		WHERE workspace_id = $1 AND repo = $2 AND status IN (`+buildQueuedSQL+`, `+buildBuildingSQL+`)`, workspaceID, repo, reason); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE agent_repo_environment_builds SET image_deleted_at = now()
+		WHERE workspace_id = $1 AND repo = $2 AND image_digest IS NOT NULL AND image_deleted_at IS NULL`, workspaceID, repo)
+	return err
 }

@@ -186,7 +186,8 @@ func (s *Service) RepoEnvironments(ctx context.Context, ownerID string) (RepoEnv
 
 // SetRepoEnvironment creates or replaces one repository's environment
 // (admins only). Sessions pick it up from their next dispatch. A save that
-// changes the setup steps queues a build of them (ADR111 D3).
+// changes the setup steps queues a build of them (ADR111 D3); one that clears
+// them cancels the repository's builds and retires their images (D8).
 func (s *Service) SetRepoEnvironment(ctx context.Context, ownerID, repo string, in RepoEnvironmentInput) (RepoEnvironment, error) {
 	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanManage, ownerID, RepoEnvironmentAuditTarget)
 	if err != nil {
@@ -222,7 +223,7 @@ func (s *Service) SetRepoEnvironment(ctx context.Context, ownerID, repo string, 
 	if err != nil {
 		return RepoEnvironment{}, core.HideCause(core.NewAgentSessionDependencyUnavailableError(), err)
 	}
-	if changed {
+	if changed && row.SetupSteps > 0 {
 		s.triggerBuild(ctx, workspaceID, repo, buildTriggerEnvironmentSaved)
 	}
 	return repoEnvironmentView(row, s.latestBuilds(ctx, workspaceID)), nil

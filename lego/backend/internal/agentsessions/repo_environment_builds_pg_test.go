@@ -650,6 +650,28 @@ func TestRepoEnvironmentBuildCleanup(t *testing.T) {
 	}
 }
 
+// ADR111 D8: clearing an environment's setup steps answers with its build
+// already cancelled and queues none; adding the same steps back builds again.
+func TestRepoEnvironmentClearedSetupCancelsItsBuild(t *testing.T) {
+	e := newBuildEnv(t, "build-cleared")
+	checks := []RepoStep{{Name: "test", Run: "npm test"}}
+	saved := e.setEnvironment("acme/api", depsStep, checks).LatestBuild
+	if saved == nil {
+		t.Fatal("the save queued no build")
+	}
+	claimed, err := e.pg.ClaimAgentRepoEnvironmentBuild(context.Background(), store.AgentRepoEnvironmentBuildLimits{})
+	if err != nil || claimed.Build.ID != saved.ID {
+		t.Fatalf("claim = %+v / %v, want %s", claimed.Build, err, saved.ID)
+	}
+	cleared := e.setEnvironment("acme/api", nil, checks).LatestBuild
+	if cleared == nil || cleared.ID != saved.ID || cleared.Status != store.AgentRepoEnvironmentBuildCancelled {
+		t.Fatalf("latestBuild after the clear = %+v, want %s cancelled", cleared, saved.ID)
+	}
+	if again := e.setEnvironment("acme/api", depsStep, checks).LatestBuild; again == nil || again.ID == saved.ID || again.Status != store.AgentRepoEnvironmentBuildQueued {
+		t.Fatalf("latestBuild after the steps came back = %+v, want a new queued build", again)
+	}
+}
+
 // ADR111 D10: builds on REST, GraphQL and MCP, read by members who can start
 // sessions and started by admins.
 func TestRepoEnvironmentBuildSurfaces(t *testing.T) {

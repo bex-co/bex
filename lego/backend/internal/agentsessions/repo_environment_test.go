@@ -69,7 +69,11 @@ func (f *fakeRepoEnvs) UpsertAgentRepoEnvironment(_ context.Context, ws, repo st
 			return store.AgentRepoEnvironment{}, false, store.ErrAgentRepoEnvironmentLimit
 		}
 	}
-	row := store.AgentRepoEnvironment{WorkspaceID: ws, Repo: repo, Setup: setup, Checks: checks, Version: string(setup), UpdatedAt: time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)}
+	var steps []json.RawMessage
+	if err := json.Unmarshal(setup, &steps); err != nil {
+		return store.AgentRepoEnvironment{}, false, err
+	}
+	row := store.AgentRepoEnvironment{WorkspaceID: ws, Repo: repo, Setup: setup, SetupSteps: len(steps), Checks: checks, Version: string(setup), UpdatedAt: time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)}
 	f.rows[ws+"/"+repo] = row
 	return row, !ok || previous.Version != row.Version, nil
 }

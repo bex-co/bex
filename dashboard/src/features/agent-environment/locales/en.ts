@@ -843,7 +843,7 @@ const enAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.status.cancelled": {
     message: "Cancelled",
     description:
-      "Build status badge: a newer build replaced it, or its environment was deleted",
+      "Build status badge: a newer build replaced it, or its environment was deleted or lost its setup steps",
   },
   "agentEnvironment.repoEnvs.builds.trigger.environmentSaved": {
     message: "Setup steps changed",
@@ -1006,7 +1006,7 @@ const enAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:
-      "This build was cancelled: a newer build replaced it, or its environment was deleted.",
+      "This build was cancelled: a newer build replaced it, or its environment was deleted or no longer has setup steps.",
     description: "Build log of a cancelled build",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.failed": {

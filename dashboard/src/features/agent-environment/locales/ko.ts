@@ -840,7 +840,7 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.status.cancelled": {
     message: "취소됨",
     description:
-      "Build status badge: a newer build replaced it, or its environment was deleted",
+      "Build status badge: a newer build replaced it, or its environment was deleted or lost its setup steps",
   },
   "agentEnvironment.repoEnvs.builds.trigger.environmentSaved": {
     message: "설정 단계 변경됨",
@@ -1004,7 +1004,7 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:
-      "이 빌드는 취소되었습니다. 더 새로운 빌드로 대체되었거나 해당 환경이 삭제되었습니다.",
+      "이 빌드는 취소되었습니다. 더 새로운 빌드로 대체되었거나, 해당 환경이 삭제되었거나 설정 단계가 없어졌습니다.",
     description: "Build log of a cancelled build",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.failed": {

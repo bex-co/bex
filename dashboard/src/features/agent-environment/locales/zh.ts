@@ -823,7 +823,7 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.status.cancelled": {
     message: "已取消",
     description:
-      "Build status badge: a newer build replaced it, or its environment was deleted",
+      "Build status badge: a newer build replaced it, or its environment was deleted or lost its setup steps",
   },
   "agentEnvironment.repoEnvs.builds.trigger.environmentSaved": {
     message: "设置步骤已更改",
@@ -981,7 +981,8 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
     description: "Build log of a running build",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
-    message: "此构建已取消：被更新的构建取代，或其环境已被删除。",
+    message:
+      "此构建已取消：被更新的构建取代，或其环境已被删除或不再有设置步骤。",
     description: "Build log of a cancelled build",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.failed": {

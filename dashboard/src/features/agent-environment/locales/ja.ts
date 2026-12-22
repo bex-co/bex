@@ -852,7 +852,7 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.status.cancelled": {
     message: "キャンセル済み",
     description:
-      "Build status badge: a newer build replaced it, or its environment was deleted",
+      "Build status badge: a newer build replaced it, or its environment was deleted or lost its setup steps",
   },
   "agentEnvironment.repoEnvs.builds.trigger.environmentSaved": {
     message: "セットアップ手順の変更",
@@ -1016,7 +1016,7 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:
-      "このビルドはキャンセルされました。新しいビルドに置き換えられたか、環境が削除されました。",
+      "このビルドはキャンセルされました。新しいビルドに置き換えられたか、環境が削除されたか、環境のセットアップ手順がなくなりました。",
     description: "Build log of a cancelled build",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.failed": {

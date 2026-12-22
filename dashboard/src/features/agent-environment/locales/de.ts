@@ -862,7 +862,7 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.status.cancelled": {
     message: "Abgebrochen",
     description:
-      "Build status badge: a newer build replaced it, or its environment was deleted",
+      "Build status badge: a newer build replaced it, or its environment was deleted or lost its setup steps",
   },
   "agentEnvironment.repoEnvs.builds.trigger.environmentSaved": {
     message: "Setup-Schritte geändert",
@@ -1028,7 +1028,7 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:
-      "Dieser Build wurde abgebrochen: Ein neuerer Build hat ihn ersetzt, oder seine Umgebung wurde gelöscht.",
+      "Dieser Build wurde abgebrochen: Ein neuerer Build hat ihn ersetzt, oder seine Umgebung wurde gelöscht oder hat keine Setup-Schritte mehr.",
     description: "Build log of a cancelled build",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.failed": {

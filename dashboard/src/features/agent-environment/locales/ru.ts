@@ -861,7 +861,7 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.status.cancelled": {
     message: "Отменена",
     description:
-      "Build status badge: a newer build replaced it, or its environment was deleted",
+      "Build status badge: a newer build replaced it, or its environment was deleted or lost its setup steps",
   },
   "agentEnvironment.repoEnvs.builds.trigger.environmentSaved": {
     message: "Шаги настройки изменены",
@@ -1028,7 +1028,7 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:
-      "Эта сборка отменена: её заменила более новая сборка или её окружение было удалено.",
+      "Эта сборка отменена: её заменила более новая сборка, либо её окружение было удалено или в нём больше нет шагов настройки.",
     description: "Build log of a cancelled build",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.failed": {

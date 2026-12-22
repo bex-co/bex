@@ -50,7 +50,7 @@ A failed build carries a `failureCode` and a reason:
 - `storage_limit_reached`: the image would pass the workspace's storage cap (D9).
 - `internal_error`: bex's own side failed (the sandbox, the commit, the copy, or the driver's own scrub). A build that fails this way is retried after 15 minutes.
 
-`cancelled` marks a queued build that a newer trigger replaced, and a queued or running build whose environment was deleted.
+`cancelled` marks a queued build that a newer trigger replaced, and a queued or running build whose environment was deleted or lost its last setup step.
 
 ### D3 — Triggers and concurrency
 
@@ -101,7 +101,7 @@ A repository keeps the images of its newest successful build and the successful 
 
 Build records are kept for the repository's last 20 builds, so the dashboard and the API can show history and logs. Retention runs after every build, failed ones included.
 
-Deleting an environment cancels its queued and running builds and deletes its images. Deleting a workspace deletes them with its other sandbox images (ADR104 § Images, Cleanup).
+Deleting an environment, or saving it with no setup steps, cancels its queued and running builds and deletes its images: no session can boot from them. Deleting a workspace deletes them with its other sandbox images (ADR104 § Images, Cleanup).
 
 ### D9 — Storage and charges
 

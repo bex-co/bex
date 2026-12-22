@@ -325,8 +325,8 @@ func startQueuedBuild(ctx context.Context, tx pgx.Tx, id, workspaceID, repo stri
 		FROM agent_repo_environments WHERE workspace_id = $1 AND repo = $2 AND jsonb_array_length(setup) > 0`, workspaceID, repo))
 	if errors.Is(err, pgx.ErrNoRows) {
 		_, err = tx.Exec(ctx, `UPDATE agent_repo_environment_builds
-			SET status = `+buildCancelledSQL+`, failure_reason = 'the environment has no setup steps to build', finished_at = now()
-			WHERE id = $1 AND status = `+buildQueuedSQL, id)
+			SET status = `+buildCancelledSQL+`, failure_reason = $2, finished_at = now()
+			WHERE id = $1 AND status = `+buildQueuedSQL, id, buildNoSetupStepsReason)
 		return nil, err
 	}
 	if err != nil {

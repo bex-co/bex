@@ -359,7 +359,7 @@ describe("AgentRepoEnvironmentBuildsDialog (ADR111)", () => {
   it.each([
     ["queued", "This build is waiting to start."],
     ["building", "The setup steps are running."],
-    ["cancelled", "a newer build replaced it, or its environment was deleted"],
+    ["cancelled", "its environment was deleted or no longer has setup steps"],
   ])("says why a %s build has no log yet", (status, copy) => {
     setup({ builds: [build("arb-9", status)] });
     expect(within(dialog()).getByTestId("build-log")).toHaveTextContent(copy);

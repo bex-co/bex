@@ -148,6 +148,32 @@ func TestPGAgentRepoEnvironmentVersion(t *testing.T) {
 	}
 }
 
+// A save that changes nothing keeps updated_at; a change of the setup or of the
+// checks alone moves it.
+func TestPGAgentRepoEnvironmentIdenticalSaveKeepsUpdatedAt(t *testing.T) {
+	f := newBuildFixture(t, "env-updated-at")
+	save := func(setup, checks string) time.Time {
+		t.Helper()
+		row, _, err := f.s.UpsertAgentRepoEnvironment(context.Background(), f.ws, "acme/api", []byte(setup), []byte(checks), 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.UpdatedAt
+	}
+	const checks = `[{"name":"test","run":"npm test"}]`
+	created := save(buildSetup, checks)
+	if again := save(`[{"run":"npm ci","name":"deps"}]`, checks); !again.Equal(created) {
+		t.Fatalf("an identical save moved updated_at from %s to %s", created, again)
+	}
+	checked := save(buildSetup, `[]`)
+	if !checked.After(created) {
+		t.Fatal("a checks edit kept updated_at")
+	}
+	if cleared := save(`[]`, `[]`); !cleared.After(checked) {
+		t.Fatal("a setup edit kept updated_at")
+	}
+}
+
 // Two concurrent saves of the same new steps report the change once, so one
 // build is queued for it.
 func TestPGAgentRepoEnvironmentConcurrentSavesChangeOnce(t *testing.T) {
@@ -522,6 +548,73 @@ func TestPGAgentRepoEnvironmentBuildImagesAndRetention(t *testing.T) {
 	}
 	if _, err := f.s.NewestAgentRepoEnvironmentBuildImage(ctx, f.ws, "acme/api", env.Version, "agent:1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a session would boot a deleted environment's image: %v", err)
+	}
+}
+
+// ADR111 D8: a save that leaves no setup steps cancels the repository's queued
+// and running builds, releasing what they reserved, and retires its images; a
+// checks-only save and another repository's save leave them alone.
+func TestPGAgentRepoEnvironmentClearedSetupEndsBuilds(t *testing.T) {
+	f := newBuildFixture(t, "build-cleared")
+	ctx := context.Background()
+	checks := []byte(`[{"name":"test","run":"npm test"}]`)
+	f.env("acme/api", buildSetup)
+	f.env("acme/web", buildSetup)
+	other := f.succeed("acme/web")
+	built := f.succeed("acme/api")
+	f.queue("acme/api")
+	running, ok := f.claim(AgentRepoEnvironmentBuildLimits{})
+	if !ok {
+		t.Fatal("no build was claimed")
+	}
+	if err := f.s.ReserveAgentRepoEnvironmentBuildImage(ctx, f.ws, running.ID, 60, 1000); err != nil {
+		t.Fatal(err)
+	}
+	queued := f.queue("acme/api")
+	save := func(repo, setup string) {
+		t.Helper()
+		if _, _, err := f.s.UpsertAgentRepoEnvironment(ctx, f.ws, repo, []byte(setup), checks, 50); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storage := func() int64 {
+		t.Helper()
+		used, err := f.s.SandboxStorageBytes(ctx, f.ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return used
+	}
+
+	save("acme/api", buildSetup)
+	if f.get(running.ID).Status != AgentRepoEnvironmentBuildBuilding || f.get(queued.ID).Status != AgentRepoEnvironmentBuildQueued || !f.get(built.ID).HasImage() {
+		t.Fatal("a checks-only save ended the repository's builds")
+	}
+	if used := storage(); used != 260 {
+		t.Fatalf("storage before the clear = %d, want two images and the reservation", used)
+	}
+
+	save("acme/api", `[]`)
+	for _, id := range []string{running.ID, queued.ID} {
+		if got := f.get(id); got.Status != AgentRepoEnvironmentBuildCancelled || got.FailureReason != buildNoSetupStepsReason || got.SizeBytes != nil || got.FinishedAt == nil {
+			t.Fatalf("a build of the cleared environment = %+v", got)
+		}
+	}
+	if ok, err := f.s.HeartbeatAgentRepoEnvironmentBuild(ctx, running.ID); err != nil || ok {
+		t.Fatalf("the cancelled build's heartbeat = %v / %v, want its worker stopped", ok, err)
+	}
+	if ok, err := f.s.SucceedAgentRepoEnvironmentBuild(ctx, running.ID, AgentRepoEnvironmentBuildImage{Digest: testImageDigest, SizeBytes: 60}); err != nil || ok {
+		t.Fatalf("the cancelled build succeeded = %v / %v", ok, err)
+	}
+	if got := f.get(built.ID); got.HasImage() || got.ImageDigest == "" {
+		t.Fatalf("the cleared environment's image = %+v, want retired and still named", got)
+	}
+	if !f.get(other.ID).HasImage() {
+		t.Fatal("another repository's image was retired")
+	}
+	// A retired image counts until the registry drops it; the reservation is gone.
+	if used := storage(); used != 200 {
+		t.Fatalf("storage after the clear = %d, want the two images", used)
 	}
 }
 
