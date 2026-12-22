@@ -8,6 +8,7 @@ import {
   AlertTitle,
 } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
@@ -36,7 +37,6 @@ import {
   WorkspaceBillingRow,
 } from "@/features/workspaces/components/update-plan-frame";
 import {
-  downgradeConfirmationMatches,
   downgradeConfirmationPhrase,
   isDowngrade,
   removesOrganization,
@@ -109,7 +109,7 @@ export function UpdatePlanConfirmPage({
   const canConfirm =
     !change.busy &&
     (capabilities.loading || capabilities.canManage) &&
-    (!downgrade || downgradeConfirmationMatches(typed, phrase));
+    (!downgrade || sudoCommandMatches(typed, phrase));
 
   async function handleConfirm() {
     if (!currentWorkspace || !canConfirm) return;

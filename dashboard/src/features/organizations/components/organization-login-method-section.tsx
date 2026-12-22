@@ -5,7 +5,7 @@ import { Trans } from "react-i18next";
 import { Badge } from "@/common/components/ui/badge";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
-import { sudoCommandMatches } from "@/common/lib/sudo-command";
+import { sudoCommandMatchesAnyCase } from "@/common/lib/sudo-command";
 import {
   Table,
   TableBody,
@@ -156,7 +156,7 @@ function SudoConfirmDialog({
       }
       cancelLabel={t("common.close")}
       closeButtonLabel={t("organizations.securityCloseModal")}
-      confirmDisabled={submitting || !sudoCommandMatches(typed, phrase)}
+      confirmDisabled={submitting || !sudoCommandMatchesAnyCase(typed, phrase)}
       closeOnConfirm={false}
       onCancel={close}
       onConfirm={onConfirm}

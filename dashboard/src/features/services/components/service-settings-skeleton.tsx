@@ -69,6 +69,7 @@ import {
 } from "@/features/services/lib/service-type";
 import { PublishDirectoryHint } from "@/features/services/components/publish-directory-hint";
 import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
+import { platformLocked } from "@/features/services/lib/status";
 import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
 import {
   hasRegistryCredentialRow,
@@ -101,6 +102,8 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   cacheProfile?: string | null;
   savedCacheProfile?: string | null;
   suspended?: boolean;
+  billingSuspended?: boolean;
+  crashLoopSuspended?: boolean;
   pushDeliveryMethod?: string | null;
   autoDeploy?: boolean | null;
   autoDeployTrigger?: string | null;
@@ -1406,7 +1409,8 @@ function MaintenanceCardSkeleton({
 
 /**
  * DeleteOrSuspendSection: Render's bare button group, Delete <Type> then
- * Suspend <Type> or Resume <Type>, with no card (w1/m1200).
+ * Suspend <Type> or Resume <Type>, with no card (w1/m1200), or Delete alone
+ * while a platform hold locks the service (w1/294).
  */
 function DeleteOrSuspendSkeleton({
   service,
@@ -1425,18 +1429,20 @@ function DeleteOrSuspendSkeleton({
         <Trash2 />
         {t("services.deleteServiceType", { type })}
       </ReservedButton>
-      <ReservedButton
-        variant={suspended ? "secondary" : "ghost"}
-        className={TOUCH_TARGET_HEIGHT}
-      >
-        {suspended ? <Play /> : <Pause />}
-        {t(
-          suspended
-            ? "services.resumeServiceType"
-            : "services.suspendServiceType",
-          { type },
-        )}
-      </ReservedButton>
+      {platformLocked(service) ? null : (
+        <ReservedButton
+          variant={suspended ? "secondary" : "ghost"}
+          className={TOUCH_TARGET_HEIGHT}
+        >
+          {suspended ? <Play /> : <Pause />}
+          {t(
+            suspended
+              ? "services.resumeServiceType"
+              : "services.suspendServiceType",
+            { type },
+          )}
+        </ReservedButton>
+      )}
     </div>
   );
 }

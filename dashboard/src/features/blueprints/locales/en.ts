@@ -834,6 +834,17 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Disconnect Blueprint modal: second sentence (Render's copy, w3/m679)",
   },
+  "blueprints.managedWarningTitle": {
+    message: "This resource is managed by a Blueprint",
+    description:
+      "Title of the warning in the delete dialog of a resource a Blueprint manages (Render's copy, w1/294)",
+  },
+  "blueprints.managedWarningBody": {
+    message:
+      "To prevent this resource from being recreated after deletion, first remove it from Blueprint {blueprint} or disconnect the Blueprint entirely.",
+    description:
+      "Body of that warning; {blueprint} is a link to the Blueprint, by its name",
+  },
   "blueprints.disconnectConfirm": {
     message: "Are you sure you want to disconnect your Blueprint spec {name}?",
     description:

@@ -31,6 +31,7 @@ import {
   endBrowserSession,
 } from "@/common/lib/ory/logout";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import {
   AccountDeletionPreviewDocument,
   DeleteAccountDocument,
@@ -121,7 +122,7 @@ export function AccountDeletionCard() {
 
   const preview = data.accountDeletionPreview;
   const blocked = preview.blocked.length > 0;
-  const matches = confirmation === accountDeletionConfirmation;
+  const matches = sudoCommandMatches(confirmation, accountDeletionConfirmation);
   const busy = deleting || submitting;
 
   async function handleDelete() {
@@ -133,7 +134,9 @@ export function AccountDeletionCard() {
     try {
       // BILLING_SETTLING (final usage still aggregating) retries every 15 s
       // for up to 3 minutes before it is shown as an error.
-      await run(() => remove({ variables: { confirmation } }));
+      await run(() =>
+        remove({ variables: { confirmation: accountDeletionConfirmation } }),
+      );
     } catch (cause) {
       submitGuard.current = false;
       setSubmitting(false);

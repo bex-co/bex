@@ -52,6 +52,7 @@ function service(undeployedChanges: boolean): ServerQuery["server"] {
     branch: null,
     imagePath: null,
     buildSourceId: null,
+    blueprintId: null,
     rootDir: null,
     runtime: null,
     builder: null,

@@ -785,6 +785,17 @@ const zhBlueprints: Record<string, TranslationEntry> = {
     description:
       "Disconnect Blueprint modal: second sentence (Render's copy, w3/m679)",
   },
+  "blueprints.managedWarningTitle": {
+    message: "此资源由 Blueprint 管理",
+    description:
+      "Title of the warning in the delete dialog of a resource a Blueprint manages (Render's copy, w1/294)",
+  },
+  "blueprints.managedWarningBody": {
+    message:
+      "为防止此资源在删除后被重新创建，请先将其从 Blueprint {blueprint} 中移除，或完全断开该 Blueprint 的连接。",
+    description:
+      "Body of that warning; {blueprint} is a link to the Blueprint, by its name",
+  },
   "blueprints.disconnectConfirm": {
     message: "确定要断开蓝图规范 {name} 的连接吗？",
     description:

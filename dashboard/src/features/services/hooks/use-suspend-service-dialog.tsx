@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { PLACEHOLDER_SENTINEL } from "@/common/lib/i18n-placeholder";
 import {
   deriveServiceType,
@@ -46,7 +47,7 @@ export interface SuspendServiceDialog {
 /**
  * Render's "Suspend <Type>" dialog, one for Settings' button (w1/m1200) and a
  * service row's menu item (w1/292): "Please confirm you would like to suspend
- * <name>.", whose confirm waits for the exact "sudo suspend <type words>
+ * <name>.", whose confirm waits for "sudo suspend <type words>
  * <name>". A protected environment's server-issued phrase replaces Render's in
  * the same dialog when the server asks. The confirmation follows serverActions
  * (w6/m143) and is rechecked before it dispatches (w4/m159).
@@ -102,7 +103,7 @@ export function useSuspendServiceDialog({
   async function runSuspend() {
     const binding = confirmBinding;
     if (!binding || busy || binding.action !== "suspend") return;
-    if (typed !== expected) return;
+    if (!sudoCommandMatches(typed, expected)) return;
     setChecking(true);
     try {
       const { ok } = await recheckBeforeDispatch(binding);
@@ -151,7 +152,9 @@ export function useSuspendServiceDialog({
         confirmLabel={label}
         pending={busy}
         closeOnConfirm={false}
-        confirmDisabled={!!confirmBlocked || typed !== expected}
+        confirmDisabled={
+          !!confirmBlocked || !sudoCommandMatches(typed, expected)
+        }
         onConfirm={() => void runSuspend()}
         initialFocusRef={phraseField}
         returnFocusRef={returnFocusRef}

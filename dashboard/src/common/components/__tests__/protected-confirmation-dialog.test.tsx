@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ProtectedConfirmationDialog } from "../protected-confirmation-dialog";
 
@@ -38,5 +39,20 @@ describe("ProtectedConfirmationDialog", () => {
     expect(
       screen.getByText(/is managed by Blueprint blp-1/),
     ).toBeInTheDocument();
+  });
+
+  // bex-api compares the phrase exactly, so extra spaces the dialog accepts
+  // (w1/294) must not reach it.
+  it("hands on the server's phrase, not what was typed", async () => {
+    const onConfirm = vi.fn(async () => {});
+    render(<ProtectedConfirmationDialog {...base} onConfirm={onConfirm} />);
+    await userEvent.type(
+      screen.getByLabelText("Sudo Command"),
+      " sudo  delete service api ",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith(
+      "sudo delete service api",
+    );
   });
 });

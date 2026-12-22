@@ -1,3 +1,4 @@
+import { collapseSpaces } from "@/common/lib/sudo-command";
 import type { HistoryState } from "@tanstack/history";
 import { safeNext as sameOriginPath } from "@/common/lib/safe-next";
 import type { BillingReadiness } from "@/features/usage/hooks/use-billing-onboarding";
@@ -190,22 +191,8 @@ export function removesOrganization(
   );
 }
 
-/** Render's whitespace rule for the downgrade phrase: trimmed, each run of
- *  whitespace one space. */
-function normalizePhrase(value: string): string {
-  return value.trim().replace(/\s+/g, " ");
-}
-
 /** The phrase Render asks for before a downgrade:
  *  `sudo downgrade workspace <name>`, the name normalized. */
 export function downgradeConfirmationPhrase(name: string): string {
-  return `sudo downgrade workspace ${normalizePhrase(name)}`;
-}
-
-/** Whether what was typed is the phrase, under the same whitespace rule. */
-export function downgradeConfirmationMatches(
-  typed: string,
-  phrase: string,
-): boolean {
-  return normalizePhrase(typed) === phrase;
+  return `sudo downgrade workspace ${collapseSpaces(name)}`;
 }

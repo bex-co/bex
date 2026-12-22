@@ -3,6 +3,8 @@ import { Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
+import { BlueprintManagedWarning } from "@/features/blueprints/components/blueprint-managed-warning";
 import type { KeyValueView } from "@/features/keyvalue/types";
 
 export interface DeleteKeyValueDialogProps {
@@ -24,7 +26,7 @@ export function DeleteKeyValueDialog({
   const { t } = useTranslations();
   const [typed, setTyped] = useState("");
   const confirmPhrase = `sudo delete key value ${keyValue.name}`;
-  const canDelete = typed === confirmPhrase && !busy;
+  const canDelete = sudoCommandMatches(typed, confirmPhrase) && !busy;
 
   function handleOpenChange(next: boolean) {
     onOpenChange(next);
@@ -42,6 +44,7 @@ export function DeleteKeyValueDialog({
       open={open}
       onOpenChange={handleOpenChange}
       title={t("keyvalue.deleteConfirmTitle")}
+      notice={<BlueprintManagedWarning blueprintId={keyValue.blueprintId} />}
       description={t("keyvalue.deleteConfirmBody")}
       cancelLabel={t("keyvalue.deleteCancel")}
       confirmLabel={
@@ -73,7 +76,7 @@ export interface SuspendKeyValueDialogProps {
   onConfirm: () => void | Promise<void>;
 }
 
-/** Render-parity suspend gate: require the exact sudo phrase before submit. */
+/** Render-parity suspend gate: require the sudo phrase before submit. */
 export function SuspendKeyValueDialog({
   keyValue,
   open,
@@ -84,7 +87,7 @@ export function SuspendKeyValueDialog({
   const { t } = useTranslations();
   const [confirmation, setConfirmation] = useState("");
   const confirmPhrase = `sudo suspend key value ${keyValue.name}`;
-  const canSuspend = confirmation === confirmPhrase && !busy;
+  const canSuspend = sudoCommandMatches(confirmation, confirmPhrase) && !busy;
 
   function handleOpenChange(next: boolean) {
     onOpenChange(next);

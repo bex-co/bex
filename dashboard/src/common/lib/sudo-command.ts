@@ -1,8 +1,26 @@
+/** Render's whitespace rule for a phrase: trimmed, each run one space. */
+export function collapseSpaces(value: string): string {
+  return value.trim().replace(/\s+/g, " ");
+}
+
 /**
- * Whether `typed` is `phrase` as Render's SudoCommand checks it (w1/m792):
- * case, surrounding spaces and repeated spaces aside.
+ * Whether `typed` is `phrase` as Render's ConfirmDeleteModal checks it
+ * (w1/294): surrounding and repeated spaces aside, case kept. Every typed
+ * confirmation uses it, except where Render draws its SudoCommand field. A
+ * request that carries the phrase sends `phrase`, never what was typed:
+ * bex-api compares it exactly.
  */
 export function sudoCommandMatches(typed: string, phrase: string): boolean {
-  const normalize = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
-  return normalize(typed) === normalize(phrase);
+  return collapseSpaces(typed) === collapseSpaces(phrase);
+}
+
+/**
+ * The same check, case aside too, as Render's SudoCommand field on the
+ * organization's Members and Settings pages makes it (w1/m792).
+ */
+export function sudoCommandMatchesAnyCase(
+  typed: string,
+  phrase: string,
+): boolean {
+  return sudoCommandMatches(typed.toLowerCase(), phrase.toLowerCase());
 }

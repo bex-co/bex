@@ -33,6 +33,7 @@ import {
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import {
   clearBrowserAccountState,
   endBrowserSession,
@@ -65,7 +66,7 @@ export function SelfHostExit() {
   const submitGuard = useRef(false);
   const [remove, { loading: deleting }] = useMutation(DeleteAccountDocument);
 
-  const matches = confirmation === accountDeletionConfirmation;
+  const matches = sudoCommandMatches(confirmation, accountDeletionConfirmation);
   const busy = deleting || submitting;
 
   function close(next: boolean) {
@@ -83,7 +84,9 @@ export function SelfHostExit() {
     setSubmitting(true);
     setError(null);
     try {
-      await remove({ variables: { confirmation } });
+      await remove({
+        variables: { confirmation: accountDeletionConfirmation },
+      });
     } catch (cause) {
       // The account still exists. Stay put and say so rather than forwarding to
       // the self-hosting guide as if the exit had completed.

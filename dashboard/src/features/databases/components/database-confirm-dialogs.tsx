@@ -12,6 +12,8 @@ import {
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
+import { BlueprintManagedWarning } from "@/features/blueprints/components/blueprint-managed-warning";
 import type { DatabaseLifecycleAction } from "@/features/databases/hooks/use-database-lifecycle";
 import type { DatabaseView } from "@/features/databases/types";
 
@@ -38,7 +40,7 @@ export function DeleteDatabaseDialog({
   const { t } = useTranslations();
   const [typed, setTyped] = useState("");
   const confirmPhrase = `sudo delete postgres ${database.name}`;
-  const canDelete = typed === confirmPhrase && !busy;
+  const canDelete = sudoCommandMatches(typed, confirmPhrase) && !busy;
 
   function handleOpenChange(next: boolean) {
     onOpenChange(next);
@@ -55,6 +57,7 @@ export function DeleteDatabaseDialog({
       open={open}
       onOpenChange={handleOpenChange}
       title={t("databases.deleteConfirmTitle", { name: database.name })}
+      notice={<BlueprintManagedWarning blueprintId={database.blueprintId} />}
       description={t("databases.deleteConfirmBody")}
       cancelLabel={t("databases.deleteCancel")}
       confirmLabel={

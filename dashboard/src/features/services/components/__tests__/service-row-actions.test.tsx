@@ -462,6 +462,36 @@ describe("ServiceRowActions", () => {
     });
   });
 
+  // Render's Settings draws neither button while billing holds the service with
+  // no crash loop beside it (w1/294).
+  it.each([
+    ["billing alone", { billingSuspended: true }, null],
+    [
+      "a user beside billing",
+      { manuallySuspended: true, billingSuspended: true },
+      null,
+    ],
+    ["a crash loop", { crashLoopSuspended: true }, "Resume Web Service"],
+    [
+      "a crash loop beside billing",
+      { billingSuspended: true, crashLoopSuspended: true },
+      "Resume Web Service",
+    ],
+    ["a user", { manuallySuspended: true }, "Resume Web Service"],
+  ])("draws Settings' button by its holders: %s", (_, holders, name) => {
+    render(
+      <SuspendServiceRow
+        service={{ ...service, suspended: true, ...holders }}
+        pending={null}
+        onRun={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryAllByRole("button").map((button) => button.textContent),
+    ).toEqual(name ? [name] : []);
+    expect(document.getElementById("suspend") !== null).toBe(name !== null);
+  });
+
   // w4/m578: in a protected environment only an Admin may suspend or resume.
   // A Developer reads Render's reason before the click, never a 403 after it,
   // while Restart (a deploy, which Render leaves open there) stays enabled.
@@ -656,7 +686,7 @@ describe("ServiceRowActions", () => {
 // Settings' Delete or suspend group draws Render's Suspend <Type> and Resume
 // <Type> with no sentences (w1/m1200), and the services list's row menu says
 // Suspend or Resume (w1/292). Either Suspend opens Render's one dialog, held
-// until its sudo phrase is typed exactly, and Resume runs on the click.
+// until its sudo phrase is typed, and Resume runs on the click.
 describe.each([
   {
     language: "en",
@@ -729,7 +759,8 @@ describe.each([
     await user.type(field, "sudo suspend app");
     expect(confirm).toBeDisabled();
     await user.clear(field);
-    await user.type(field, `sudo suspend ${words} app`);
+    // Extra spaces are set aside, as Render's dialog does (w1/294).
+    await user.type(field, ` sudo  suspend ${words} app `);
     expect(confirm).toBeEnabled();
     expect(onRun).not.toHaveBeenCalled();
     await user.click(confirm);

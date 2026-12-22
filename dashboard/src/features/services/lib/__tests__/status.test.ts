@@ -148,6 +148,7 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     branch: null,
     imagePath: null,
     buildSourceId: null,
+    blueprintId: null,
     rootDir: null,
     runtime: null,
     builder: null,
@@ -779,7 +780,7 @@ describe("deriveStatus", () => {
     expect(isSleeping(s)).toBe(true);
   });
 
-  it("shows an untiered Hibernated App as Sleeping (its plan arrives as \"\")", () => {
+  it('shows an untiered Hibernated App as Sleeping (its plan arrives as "")', () => {
     const s = svc({ suspended: false, phase: "Hibernated", plan: "" });
     expect(deriveStatus(s)).toEqual({ key: "sleeping", variant: "secondary" });
     expect(isSleeping(s)).toBe(true);

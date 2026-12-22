@@ -250,10 +250,10 @@ describe("PlatformSubdomainRow", () => {
     expect(dialog).toHaveTextContent(
       "This will resume public internet traffic to your service at https://docs.onbex.co.",
     );
-    // Render's SudoCommand ignores case and repeated spaces.
+    // Render's ConfirmDeleteModal sets extra spaces aside (w1/294).
     await user.type(
       within(dialog).getByRole("textbox"),
-      "Sudo  subdomain static site docs",
+      " sudo  subdomain static site docs",
     );
     await user.click(
       within(dialog).getByRole("button", { name: "Enable Platform Subdomain" }),

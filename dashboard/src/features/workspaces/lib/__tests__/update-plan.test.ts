@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   cardMissing,
-  downgradeConfirmationMatches,
   downgradeConfirmationPhrase,
   isDowngrade,
   planFromSearch,
@@ -121,23 +120,6 @@ describe("downgrades and their typed phrase", () => {
     expect(downgradeConfirmationPhrase("  Tian   Pan's\tWorkspace ")).toBe(
       "sudo downgrade workspace Tian Pan's Workspace",
     );
-  });
-
-  it("matches what was typed under the same whitespace rule, and nothing else", () => {
-    const phrase = downgradeConfirmationPhrase("acme");
-    expect(downgradeConfirmationMatches(phrase, phrase)).toBe(true);
-    expect(
-      downgradeConfirmationMatches(
-        "  sudo  downgrade workspace\tacme ",
-        phrase,
-      ),
-    ).toBe(true);
-    expect(
-      downgradeConfirmationMatches("sudo downgrade workspace Acme", phrase),
-    ).toBe(false);
-    expect(
-      downgradeConfirmationMatches("sudo downgrade workspace", phrase),
-    ).toBe(false);
   });
 });
 

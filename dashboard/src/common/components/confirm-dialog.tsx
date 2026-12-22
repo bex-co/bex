@@ -21,6 +21,7 @@ import {
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { cn } from "@/common/lib/utils/utils.ts";
 
 /**
@@ -79,10 +80,13 @@ export interface ConfirmDialogProps {
    */
   pending?: boolean;
   /**
-   * When set, confirm is disabled until the user types this string exactly.
+   * When set, confirm is disabled until the user types this string, extra
+   * spaces aside (sudoCommandMatches).
    * The value is shown in the prompt so it can be read and copied.
    */
   phrase?: string;
+  /** A warning between the title and the description. */
+  notice?: ReactNode;
   /** Extra content between the description and the footer. */
   children?: ReactNode;
   /**
@@ -139,6 +143,7 @@ export function ConfirmDialog({
   destructive = true,
   pending = false,
   phrase,
+  notice,
   children,
   confirmDisabled = false,
   contentClassName,
@@ -184,7 +189,7 @@ export function ConfirmDialog({
     event.preventDefault();
     initialFocusRef.current.focus();
   };
-  const gateOpen = phrase === undefined || typed === phrase;
+  const gateOpen = phrase === undefined || sudoCommandMatches(typed, phrase);
 
   // Clearing on close means reopening never starts pre-armed with a phrase
   // typed for a previous — possibly different — target.
@@ -217,6 +222,7 @@ export function ConfirmDialog({
         >
           {title}
         </AlertDialogTitle>
+        {notice}
         <AlertDialogDescription>{description}</AlertDialogDescription>
       </AlertDialogHeader>
       {children}

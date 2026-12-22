@@ -18,6 +18,7 @@ import { Switch } from "@/common/components/ui/switch";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
@@ -124,7 +125,7 @@ export function DatabaseDatadogField({
             {t("databases.datadogRemoveTitle")}
           </>
         }
-        confirmDisabled={phrase !== REMOVE_DATADOG_KEY_PHRASE}
+        confirmDisabled={!sudoCommandMatches(phrase, REMOVE_DATADOG_KEY_PHRASE)}
         pending={datadog.busy}
         closeOnConfirm={false}
         onConfirm={() =>

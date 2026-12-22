@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { dataCenterLabel } from "@/common/lib/data-center";
 import { isValidDockerImageRef } from "@/common/lib/utils/docker-image";
 import { isValidGitUrl, parseGitHubPage } from "@/common/lib/utils/git-url";
@@ -312,7 +313,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
 
   const expectedPhrase = buildSourceSudoDeletePhrase(source.name);
   const hasLinkedServices = source.serviceLinks.length > 0;
-  const deleteMatches = confirmText === expectedPhrase;
+  const deleteMatches = sudoCommandMatches(confirmText, expectedPhrase);
 
   async function handleDelete() {
     if (!deleteMatches || deleting || hasLinkedServices || !canCreate) return;

@@ -6,8 +6,10 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { PLACEHOLDER_SENTINEL } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
+import { BlueprintManagedWarning } from "@/features/blueprints/components/blueprint-managed-warning";
 import { useDeleteService } from "@/features/services/hooks/use-delete-service";
 import { NamedToast } from "@/features/services/components/named-toast";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -29,9 +31,10 @@ interface DeleteServiceRowProps {
  * group (docs/render-artifacts/service-settings-page.md, w1/m1200): a
  * destructive button with the delete icon, carrying the `#danger-zone` anchor
  * of the card it once was (w5/m14). It opens Render's "Delete <Type>" dialog:
+ * a warning when a Blueprint manages the service (w1/294),
  * "All resources for <name> will stop working immediately. This action cannot
  * be undone." and "Are you sure you want to delete this <type>?", over
- * Render's exact "sudo delete <type words> <name>" phrase, which arms the
+ * Render's "sudo delete <type words> <name>" phrase, which arms the
  * confirm (a typo is a no-op, not a destroyed service). A failure reads in the
  * dialog, as Render's "Unable to fully delete the service. Try again?" does.
  * On success the deleted App is evicted from the cache (see useDeleteService)
@@ -54,7 +57,7 @@ export function DeleteServiceRow({ service }: DeleteServiceRowProps) {
   const [failure, setFailure] = useState<string | null>(null);
   const expectedConfirmation =
     requiredConfirmation ?? serviceSudoPhrase("delete", service);
-  const matches = confirmation === expectedConfirmation;
+  const matches = sudoCommandMatches(confirmation, expectedConfirmation);
   const label = t("services.deleteServiceType", {
     type: t(SERVICE_TYPE_LABEL[deriveServiceType(service.type)]),
   });
@@ -125,6 +128,7 @@ export function DeleteServiceRow({ service }: DeleteServiceRowProps) {
         open={open}
         onOpenChange={handleOpenChange}
         title={label}
+        notice={<BlueprintManagedWarning blueprintId={service.blueprintId} />}
         description={
           requiredConfirmation ? (
             t("services.protectedConfirmationBody", { name: service.name })

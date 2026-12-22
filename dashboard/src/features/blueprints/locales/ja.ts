@@ -793,6 +793,17 @@ const jaBlueprints: Record<string, TranslationEntry> = {
     description:
       "Disconnect Blueprint modal: second sentence (Render's copy, w3/m679)",
   },
+  "blueprints.managedWarningTitle": {
+    message: "このリソースは Blueprint により管理されています",
+    description:
+      "Title of the warning in the delete dialog of a resource a Blueprint manages (Render's copy, w1/294)",
+  },
+  "blueprints.managedWarningBody": {
+    message:
+      "削除後にこのリソースが再作成されないようにするには、先に Blueprint {blueprint} からこのリソースを取り除くか、Blueprint の接続を完全に解除してください。",
+    description:
+      "Body of that warning; {blueprint} is a link to the Blueprint, by its name",
+  },
   "blueprints.disconnectConfirm": {
     message: "Blueprint 仕様 {name} の接続を解除してもよろしいですか？",
     description:

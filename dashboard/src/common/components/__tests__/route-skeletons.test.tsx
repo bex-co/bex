@@ -2244,6 +2244,18 @@ describe("service settings structural card skeletons (w3/175)", () => {
     },
   );
 
+  it("reserves Delete alone while billing holds the service, and Resume beside a crash loop (w1/294)", () => {
+    const buttons = (shape: object) =>
+      settingsRegion(
+        { ...web, suspended: true, billingSuspended: true, ...shape },
+        "delete-or-suspend",
+      )?.querySelector('[data-skeleton-row="delete-or-suspend"]')?.textContent;
+    expect(buttons({})).toBe("Delete Web Service");
+    expect(buttons({ crashLoopSuspended: true })).toBe(
+      "Delete Web ServiceResume Web Service",
+    );
+  });
+
   // PlatformSubdomainSection draws an http(s) URL as an inline-flex link with
   // its external-link icon, one box that wraps as a whole: a frame that sets
   // the URL as plain text breaks a long one across lines where the page does

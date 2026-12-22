@@ -153,13 +153,15 @@ export function userSuspended(s: SuspensionHolders): boolean {
 }
 
 /**
- * A platform hold Render's service row menu will not act past: its row
- * menu disables Suspend and Resume while a billing hold (Billing, Monthly
+ * A platform hold Render will not act past: its row menu disables Suspend
+ * and Resume, and Settings draws neither (w1/294), while a billing hold (Billing, Monthly
  * Quota Exceeded, Free Tier Usage Exceeded, Free Tier High Egress) holds the
  * service with no crash loop beside it, and offers them again once one is
  * (w5/206).
  */
-export function platformLocked(s: SuspensionHolders): boolean {
+export function platformLocked(
+  s: Pick<SuspensionHolders, "billingSuspended" | "crashLoopSuspended">,
+): boolean {
   return !!s.billingSuspended && !s.crashLoopSuspended;
 }
 

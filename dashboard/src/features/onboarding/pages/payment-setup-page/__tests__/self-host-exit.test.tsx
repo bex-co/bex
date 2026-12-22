@@ -78,7 +78,8 @@ describe("SelfHostExit", () => {
     await user.click(
       screen.getByRole("button", { name: "Delete this account and self-host" }),
     );
-    await user.type(screen.getByRole("textbox"), PHRASE);
+    // Extra spaces pass (w1/294), and bex-api gets the phrase it compares.
+    await user.type(screen.getByRole("textbox"), ` ${PHRASE} `);
 
     await user.click(
       screen.getByRole("button", { name: "Delete account and continue" }),
@@ -86,7 +87,9 @@ describe("SelfHostExit", () => {
 
     await waitFor(() => expect(assign).toHaveBeenCalledWith(SELF_HOST_URL));
     expect(remove).toHaveBeenCalledOnce();
-    expect(remove).toHaveBeenCalledWith({ variables: { confirmation: PHRASE } });
+    expect(remove).toHaveBeenCalledWith({
+      variables: { confirmation: PHRASE },
+    });
     expect(endBrowserSession).toHaveBeenCalledOnce();
   });
 
@@ -103,9 +106,7 @@ describe("SelfHostExit", () => {
       screen.getByRole("button", { name: "Delete account and continue" }),
     );
 
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(assign).not.toHaveBeenCalled();
     expect(endBrowserSession).not.toHaveBeenCalled();
     // Still retryable: the dialog stayed open with the phrase intact.

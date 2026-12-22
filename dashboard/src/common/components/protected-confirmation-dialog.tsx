@@ -11,6 +11,7 @@ import {
 } from "@/common/components/ui/dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 
 export interface ProtectedConfirmationDialogProps {
   open: boolean;
@@ -19,6 +20,7 @@ export interface ProtectedConfirmationDialogProps {
   actionLabel: string;
   busy: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Gets `requiredConfirmation`, which bex-api compares exactly. */
   onConfirm: (confirmation: string) => Promise<void>;
   /** Gates confirm on the caller's own condition, as ConfirmDialog does. */
   confirmDisabled?: boolean;
@@ -46,7 +48,7 @@ export function ProtectedConfirmationDialog({
 }: ProtectedConfirmationDialogProps) {
   const { t } = useTranslations();
   const [confirmation, setConfirmation] = useState("");
-  const matches = confirmation === requiredConfirmation;
+  const matches = sudoCommandMatches(confirmation, requiredConfirmation);
 
   function handleOpenChange(next: boolean) {
     onOpenChange(next);
@@ -83,7 +85,7 @@ export function ProtectedConfirmationDialog({
           </Button>
           <Button
             variant="destructive"
-            onClick={() => void onConfirm(confirmation)}
+            onClick={() => void onConfirm(requiredConfirmation)}
             disabled={!matches || busy || confirmDisabled}
           >
             {busy ? <Loader2 className="animate-spin" /> : null}

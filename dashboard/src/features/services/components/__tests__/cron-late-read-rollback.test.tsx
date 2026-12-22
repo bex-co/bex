@@ -176,6 +176,7 @@ const link = new ApolloLink(
               branch: "",
               imagePath: "docker.io/library/busybox:1.37.0",
               buildSourceId: null,
+              blueprintId: null,
               rootDir: "",
               runtime: server.runtime,
               builder: "auto",

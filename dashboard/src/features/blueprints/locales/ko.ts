@@ -793,6 +793,17 @@ const koBlueprints: Record<string, TranslationEntry> = {
     description:
       "Disconnect Blueprint modal: second sentence (Render's copy, w3/m679)",
   },
+  "blueprints.managedWarningTitle": {
+    message: "이 리소스는 Blueprint에서 관리됩니다",
+    description:
+      "Title of the warning in the delete dialog of a resource a Blueprint manages (Render's copy, w1/294)",
+  },
+  "blueprints.managedWarningBody": {
+    message:
+      "삭제 후 이 리소스가 다시 생성되지 않게 하려면 먼저 Blueprint {blueprint}에서 이 리소스를 제거하거나 Blueprint 연결을 완전히 해제하세요.",
+    description:
+      "Body of that warning; {blueprint} is a link to the Blueprint, by its name",
+  },
   "blueprints.disconnectConfirm": {
     message: "Blueprint 사양 {name}의 연결을 해제하시겠습니까?",
     description:

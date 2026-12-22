@@ -4,7 +4,7 @@ import { TextValuesTrans } from "@/i18n/text-values-trans";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { sudoCommandMatches } from "@/common/lib/sudo-command";
+import { sudoCommandMatchesAnyCase } from "@/common/lib/sudo-command";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import { MemberWorkspaces } from "@/features/organizations/components/organization-member-details-dialog";
 import type { OrganizationMember } from "@/features/organizations/hooks/use-organization-members";
@@ -188,7 +188,7 @@ export function RemoveMemberDialog({
         />
       }
       confirmLabel={t("organizations.removeMemberItem")}
-      confirmDisabled={!sudoCommandMatches(typed, phrase)}
+      confirmDisabled={!sudoCommandMatchesAnyCase(typed, phrase)}
     >
       <div className="space-y-2 text-sm">
         <p>

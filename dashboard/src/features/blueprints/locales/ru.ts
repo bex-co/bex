@@ -887,6 +887,17 @@ const ruBlueprints: Record<string, TranslationEntry> = {
     description:
       "Disconnect Blueprint modal: second sentence (Render's copy, w3/m679)",
   },
+  "blueprints.managedWarningTitle": {
+    message: "Этот ресурс управляется через Blueprint",
+    description:
+      "Title of the warning in the delete dialog of a resource a Blueprint manages (Render's copy, w1/294)",
+  },
+  "blueprints.managedWarningBody": {
+    message:
+      "Чтобы этот ресурс не был создан снова после удаления, сначала уберите его из Blueprint {blueprint} или полностью отключите Blueprint.",
+    description:
+      "Body of that warning; {blueprint} is a link to the Blueprint, by its name",
+  },
   "blueprints.disconnectConfirm": {
     message: "Вы уверены, что хотите отключить спецификацию Blueprint {name}?",
     description:

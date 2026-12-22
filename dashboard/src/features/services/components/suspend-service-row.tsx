@@ -11,6 +11,7 @@ import {
   deriveServiceType,
   SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
+import { platformLocked } from "@/features/services/lib/status";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
 import { projectionReason } from "@/features/capabilities/lib/resource-actions";
@@ -32,7 +33,8 @@ import {
  * and idle. It opens Render's "Suspend <Type>" dialog
  * (useSuspendServiceDialog). Resume is Render's secondary button, which
  * resumes on the click (ResumeServiceButton). Both follow serverActions
- * (w6/m143).
+ * (w6/m143). Neither is drawn while a platform hold locks the service, as on
+ * Render (platformLocked, w1/294).
  */
 export function SuspendServiceRow({
   service,
@@ -41,6 +43,7 @@ export function SuspendServiceRow({
 }: ServiceLifecycleControlProps) {
   const { t } = useTranslations();
   const typeLabel = t(SERVICE_TYPE_LABEL[deriveServiceType(service.type)]);
+  if (platformLocked(service)) return null;
   return (
     <span
       id="suspend"

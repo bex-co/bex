@@ -149,7 +149,7 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
     const dialog = await screen.findByRole("alertdialog");
     await user.type(
       within(dialog).getByLabelText("Sudo Command"),
-      `${PHRASE} `,
+      `${PHRASE}x`,
     );
 
     const confirm = within(dialog).getByRole("button", {
@@ -158,6 +158,23 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
     expect(confirm).toBeDisabled();
     await user.click(confirm);
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("sets extra spaces aside, as Render's dialog does (w1/294)", async () => {
+    const user = userEvent.setup();
+    render(<DeleteServiceRow service={svc()} />);
+    await user.click(
+      screen.getByRole("button", { name: "Delete Web Service" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      ` ${PHRASE.replace(" ", "  ")} `,
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete Web Service" }),
+    );
+    expect(remove).toHaveBeenCalledWith("web", "web", undefined);
   });
 
   it("on an exact match, deletes and redirects to the services list", async () => {

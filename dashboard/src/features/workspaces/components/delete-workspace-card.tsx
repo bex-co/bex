@@ -18,6 +18,7 @@ import {
 import { BalanceDueAlert } from "@/common/components/balance-due-alert";
 import { BillingSettlingAlert } from "@/common/components/billing-settling-alert";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useDeleteWorkspace } from "@/features/workspaces/hooks/use-delete-workspace";
@@ -64,7 +65,7 @@ export function DeleteWorkspaceCard({ workspace }: DeleteWorkspaceCardProps) {
 
   const confirmPhrase = workspaceDeleteConfirmation(workspace.name);
   const [confirmation, setConfirmation] = useState("");
-  const matches = confirmation === confirmPhrase;
+  const matches = sudoCommandMatches(confirmation, confirmPhrase);
 
   async function handleDelete() {
     if (blockedReason || !matches || busy) return;
