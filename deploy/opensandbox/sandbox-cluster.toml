@@ -33,8 +33,11 @@ type = "kubernetes"
 # every env name a create sets reaches the sandbox as sent. The server's
 # patches/server-caller-env.py, which stops setting EXECD, ships with this
 # pin. batchsandbox-template.yaml's bex.co/execd label ships with it too.
+# Its helper knows contract v2, whose exit log names the signal that ended a
+# sandbox run session's command (w22/m1208); a Pod with an older helper runs
+# sessions through the shell wrapper.
 # Published by sandbox-execd-image.yml; pinned here by digest.
-execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-6a40f7aa4f80b7e67a317418d3d8f67facfdf749@sha256:90120e4198e5bd78e076f92fa4dd9d75015f3a4aa5caf298ac8f7d22ced4745e"
+execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-913b1e4cc0b5925405a222eed9eb042a2261eb62@sha256:11adb4d433b48dbf51de0f2dc19d8198d8c042041618514902adcc004320edfa"
 
 # gVisor is the host/kernel boundary. A missing RuntimeClass fails scheduling
 # rather than falling back to runc.
