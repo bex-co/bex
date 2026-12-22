@@ -1,4 +1,5 @@
 import type { LinkedServicesQuery } from "@/graphql/definitions";
+import type { Translate } from "@/common/hooks/use-translations";
 import type { en } from "@/i18n";
 import { isCronType } from "@/features/services/lib/service-type";
 import { isSuspended } from "@/features/services/lib/status";
@@ -215,6 +216,9 @@ export type NotStartedReason = "suspended" | "deploysShutOff" | "unknown";
 export type DeployResult =
   | { status: "starting" }
   | { status: "started"; deployId: string }
+  /** Its deploy waits behind one in progress (the workspace's Overlapping
+   *  Deploy Policy is Wait) and starts when that one ends. */
+  | { status: "queued" }
   | {
       status: "notStarted";
       reason: NotStartedReason;
@@ -231,19 +235,24 @@ const SKIP_REASONS: Record<string, NotStartedReason> = {
 
 /**
  * What a build did with each service it was asked to deploy to: the deploy it
- * opened, the reason it skipped the service, or neither, which reads as a
- * deploy that could not start.
+ * started, the deploy it queued behind one in progress, the reason it skipped
+ * the service, or none of these, which reads as a deploy that could not start
+ * (Render's, in its bundle `index-CYsHuhmY.js`, read 2026-12-21).
  */
 export function deployResults(
   requested: readonly string[],
   build: {
     deploys: readonly { serviceId: string; deployId: string }[];
+    queuedServices: readonly { serviceId: string }[];
     skippedServices: readonly { serviceId: string; reason: string }[];
   },
 ): DeployResults {
   const results: DeployResults = {};
   for (const { serviceId, deployId } of build.deploys) {
     results[serviceId] = { status: "started", deployId };
+  }
+  for (const { serviceId } of build.queuedServices) {
+    results[serviceId] = { status: "queued" };
   }
   for (const { serviceId, reason } of build.skippedServices) {
     results[serviceId] = {
@@ -279,6 +288,31 @@ export function isStarted(
   result: DeployResult | undefined,
 ): result is Extract<DeployResult, { status: "started" }> {
   return result?.status === "started";
+}
+
+/** The service's deploy started or waits its turn: either way it will run,
+ *  so the dialog counts it as sent (Render's). */
+export function isStartedOrQueued(result: DeployResult | undefined): boolean {
+  return result?.status === "started" || result?.status === "queued";
+}
+
+/**
+ * Render's toast once a run's deploys are all started or queued: "Started N
+ * deploys", "Queued N deploys behind a deploy in progress", or both.
+ */
+export function deploysStartedMessage(
+  t: Translate,
+  results: DeployResults,
+): string {
+  const all = Object.values(results);
+  const started = all.filter(isStarted).length;
+  const queued = all.filter((result) => result.status === "queued").length;
+  if (queued === 0) return t("buildSources.rebuildStarted", { count: started });
+  if (started === 0) return t("buildSources.rebuildQueued", { count: queued });
+  return t("buildSources.rebuildStartedAndQueued", {
+    count: queued,
+    started: t("buildSources.rebuildStartedCount", { count: started }),
+  });
 }
 
 export function notStartedCount(results: DeployResults): number {

@@ -4,6 +4,7 @@ import {
   buildsBehind,
   defaultSelectedIds,
   deployResults,
+  isStartedOrQueued,
   linkedServiceRows,
   linkedSourceBuilds,
   notStartedCount,
@@ -261,6 +262,7 @@ describe("deployResults", () => {
       ["srv-1", "srv-2", "srv-3", "srv-4", "srv-5"],
       {
         deploys: [{ serviceId: "srv-1", deployId: "dep-9" }],
+        queuedServices: [],
         skippedServices: [
           { serviceId: "srv-2", reason: "suspended" },
           { serviceId: "srv-3", reason: "DEPLOYS_SHUT_OFF" },
@@ -277,6 +279,27 @@ describe("deployResults", () => {
       "srv-5": { status: "notStarted", reason: "unknown" },
     });
     expect(notStartedCount(results)).toBe(4);
+  });
+
+  it("counts a deploy queued behind one in progress as sent, not as one that didn't start", () => {
+    const results = deployResults(["srv-1", "srv-2", "srv-3"], {
+      deploys: [{ serviceId: "srv-1", deployId: "dep-9" }],
+      queuedServices: [{ serviceId: "srv-2" }],
+      skippedServices: [],
+    });
+    expect(results).toEqual({
+      "srv-1": { status: "started", deployId: "dep-9" },
+      "srv-2": { status: "queued" },
+      "srv-3": { status: "notStarted", reason: "unknown" },
+    });
+    expect(notStartedCount(results)).toBe(1);
+    expect(Object.values(results).map(isStartedOrQueued)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(isStartedOrQueued(undefined)).toBe(false);
+    expect(isStartedOrQueued({ status: "starting" })).toBe(false);
   });
 
   it("marks every requested service when the build itself was refused", () => {

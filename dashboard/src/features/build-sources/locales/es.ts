@@ -677,6 +677,14 @@ const esBuildSources: Record<string, TranslationEntry> = {
     message: "No se inició",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
   },
+  "buildSources.deployResultQueued": {
+    message: "En cola",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): a service's status when its deploy waits behind one in progress; the reason is in its tooltip",
+  },
+  "buildSources.deployQueuedReason": {
+    message: "Este servicio tiene un despliegue en curso. La política de despliegues superpuestos de tu espacio de trabajo es Esperar, así que este despliegue empieza cuando termine ese.",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): tooltip on a queued service's status, why its deploy waits",
+  },
   "buildSources.deployNotStartedSuspended": {
     message: "Este servicio está suspendido, así que no se desplegó.",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
@@ -768,6 +776,42 @@ const esBuildSources: Record<string, TranslationEntry> = {
   "buildSources.rebuildStarted_other": {
     message: "Se iniciaron {count} despliegues",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
+  "buildSources.rebuildQueued_one": {
+    message: "{count} despliegue en cola detrás de un despliegue en curso",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildQueued_many": {
+    message: "{count} de despliegues en cola detrás de despliegues en curso",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildQueued_other": {
+    message: "{count} despliegues en cola detrás de despliegues en curso",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildStartedAndQueued_one": {
+    message: "{started} y {count} en cola detrás de un despliegue en curso",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedAndQueued_many": {
+    message: "{started} y {count} en cola detrás de despliegues en curso",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedAndQueued_other": {
+    message: "{started} y {count} en cola detrás de despliegues en curso",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedCount_one": {
+    message: "{count} despliegue iniciado",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
+  },
+  "buildSources.rebuildStartedCount_many": {
+    message: "{count} de despliegues iniciados",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
+  },
+  "buildSources.rebuildStartedCount_other": {
+    message: "{count} despliegues iniciados",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
   },
   "buildSources.linkServices": {
     message: "Vincular servicios",

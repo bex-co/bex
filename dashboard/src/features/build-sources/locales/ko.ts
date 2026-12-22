@@ -625,6 +625,14 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "시작되지 않음",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
   },
+  "buildSources.deployResultQueued": {
+    message: "대기 중",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): a service's status when its deploy waits behind one in progress; the reason is in its tooltip",
+  },
+  "buildSources.deployQueuedReason": {
+    message: "이 서비스에 진행 중인 배포가 있습니다. 워크스페이스의 중복 배포 정책이 대기이므로 이 배포는 진행 중인 배포가 끝나면 시작됩니다.",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): tooltip on a queued service's status, why its deploy waits",
+  },
   "buildSources.deployNotStartedSuspended": {
     message: "이 서비스는 일시 중지되어 배포되지 않았습니다.",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
@@ -692,6 +700,18 @@ const koBuildSources: Record<string, TranslationEntry> = {
   "buildSources.rebuildStarted_other": {
     message: "배포 {count}개를 시작했습니다",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
+  "buildSources.rebuildQueued_other": {
+    message: "진행 중인 배포 뒤에 배포 {count}개를 대기열에 추가했습니다",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildStartedAndQueued_other": {
+    message: "{started}를 시작하고 {count}개를 진행 중인 배포 뒤에 대기열에 추가했습니다",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedCount_other": {
+    message: "배포 {count}개",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
   },
   "buildSources.linkServices": {
     message: "서비스 연결",

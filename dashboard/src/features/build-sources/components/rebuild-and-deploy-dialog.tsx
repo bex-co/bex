@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { useApolloClient, useQuery } from "@apollo/client/react";
-import { CircleAlert, Info, Loader2 } from "lucide-react";
+import { CircleAlert, CircleDashed, Info, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Badge } from "@/common/components/ui/badge";
@@ -49,8 +49,9 @@ import {
   buildsBehind,
   defaultSelectedIds,
   deployBlockedMessageKey,
+  deploysStartedMessage,
   isDeployable,
-  isStarted,
+  isStartedOrQueued,
   linkedServiceRows,
   linkedSourceBuilds,
   notStartedCount,
@@ -86,10 +87,11 @@ export interface RebuildAndDeployDialogProps {
  * page opens: the Build Source's linked services, to choose which ones the
  * rebuilt commit deploys to. The page's own service and every one with
  * Auto-Deploy on start selected; a suspended service cannot be chosen, with
- * the reason on its checkbox. Each row then says whether its deploy started.
- * A run in which every deploy starts closes the dialog with one toast; one in
- * which a deploy does not start keeps it open, so the rest can be read and
- * tried again. It cannot be closed while a run is in flight.
+ * the reason on its checkbox. Each row then says whether its deploy started,
+ * queued behind a deploy in progress, or did not start. A run in which every
+ * deploy starts or queues closes the dialog with one toast; one in which a
+ * deploy does not start keeps it open, so the rest can be read and tried
+ * again. It cannot be closed while a run is in flight.
  */
 export function RebuildAndDeployDialog({
   open,
@@ -100,10 +102,11 @@ export function RebuildAndDeployDialog({
   onClose,
 }: RebuildAndDeployDialogProps) {
   const client = useApolloClient();
-  // The page's own deploy started: its header, history and events are stale.
+  // The page's own deploy started or queued: its header, history and events
+  // are stale.
   const afterAttempt = useCallback(
     async ({ results }: DeployAttempt) => {
-      if (isStarted(results[currentServiceId])) {
+      if (isStartedOrQueued(results[currentServiceId])) {
         await client.refetchQueries({ include: DEPLOY_REFETCH_QUERIES });
       }
     },
@@ -153,11 +156,7 @@ export function RebuildAndDeployDialog({
           deployState={deployState}
           onDismiss={dismiss}
           onStarted={(results) => {
-            toast.success(
-              t("buildSources.rebuildStarted", {
-                count: Object.values(results).filter(isStarted).length,
-              }),
-            );
+            toast.success(deploysStartedMessage(t, results));
             onClose(results);
           }}
         />
@@ -197,7 +196,7 @@ export interface BuildAndDeployStepProps {
   onBack?: () => void;
   /** Cancel or Close: ignored while a run is in flight. */
   onDismiss: () => void;
-  /** The build started and every chosen deploy with it. */
+  /** The build started, and every chosen deploy started or queued. */
   onStarted: (results: DeployResults, buildId: string | null) => void;
 }
 
@@ -399,12 +398,12 @@ function LinkedServicesForm({
     return new Set(selectedIds.filter((id) => deployable.has(id)));
   }, [rows, selectedIds]);
   const pending = rows
-    .filter((row) => chosen.has(row.id) && !isStarted(results[row.id]))
+    .filter((row) => chosen.has(row.id) && !isStartedOrQueued(results[row.id]))
     .map((row) => row.id);
   const failed = notStartedCount(results);
-  // A build with no deploy, until one has started from this dialog.
+  // A build with no deploy, until one has started or queued from this dialog.
   const buildOnly =
-    allowBuildOnly && !Object.values(results).some(isStarted);
+    allowBuildOnly && !Object.values(results).some(isStartedOrQueued);
   const canSubmit = !running && (pending.length > 0 || buildOnly);
 
   async function submit(event: FormEvent) {
@@ -463,7 +462,7 @@ function LinkedServicesForm({
               current={row.id === currentServiceId}
               builds={builds}
               result={results[row.id]}
-              checked={chosen.has(row.id) || isStarted(results[row.id])}
+              checked={chosen.has(row.id) || isStartedOrQueued(results[row.id])}
               disabled={running}
               onToggle={toggle}
             />
@@ -549,8 +548,11 @@ function LinkedServiceTableRow({
               name: row.name,
             })}
             checked={checked}
-            // A started deploy stays ticked: it cannot be taken back here.
-            disabled={disabled || !isDeployable(row) || isStarted(result)}
+            // A started or queued deploy stays ticked: it cannot be taken
+            // back here.
+            disabled={
+              disabled || !isDeployable(row) || isStartedOrQueued(result)
+            }
             onCheckedChange={(value) => onToggle(row.id, value === true)}
           />
         </PermissionTooltip>
@@ -616,6 +618,15 @@ function DeployResultBadge({ result }: { result: DeployResult }) {
     case "started":
       return (
         <Badge variant="success">{t("buildSources.deployResultStarted")}</Badge>
+      );
+    case "queued":
+      return (
+        <PermissionTooltip reason={t("buildSources.deployQueuedReason")}>
+          <Badge variant="secondary">
+            <CircleDashed aria-hidden />
+            {t("buildSources.deployResultQueued")}
+          </Badge>
+        </PermissionTooltip>
       );
     case "notStarted":
       return (

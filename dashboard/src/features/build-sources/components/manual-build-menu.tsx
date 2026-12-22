@@ -2,6 +2,7 @@ import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useApolloClient } from "@apollo/client/react";
 import { ChevronDown, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
 import { Checkbox } from "@/common/components/ui/checkbox";
 import {
@@ -34,6 +35,7 @@ import {
   type DeployAttempt,
   type RebuildAndDeployState,
 } from "@/features/build-sources/hooks/use-rebuild-and-deploy";
+import { deploysStartedMessage } from "@/features/build-sources/lib/linked-services";
 import type { BuildSourceView } from "@/features/build-sources/types";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { DeployCommitPicker } from "@/features/services/components/deploy-commit-picker";
@@ -331,8 +333,13 @@ function ServicesStep({
       deployState={deployState}
       onBack={step.kind === "commit" ? step.onBack : undefined}
       onDismiss={onDismiss}
-      onStarted={(_results, buildId) => {
+      onStarted={(results, buildId) => {
         onClose();
+        // Render toasts only when a deploy queued: the build's page already
+        // shows the ones that started.
+        if (Object.values(results).some(({ status }) => status === "queued")) {
+          toast.info(deploysStartedMessage(t, results));
+        }
         if (buildId) {
           void navigate({
             to: "/build-sources/$buildSourceId/builds/$buildId",

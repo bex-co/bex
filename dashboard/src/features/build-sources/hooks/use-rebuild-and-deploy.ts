@@ -54,9 +54,10 @@ export interface RebuildAndDeployState {
  * (w3/177) and a Build Source's Build a specific commit and Clear build cache
  * & build (w2/m862): one build of a Build Source, deployed to the linked
  * services chosen (`deploy.serviceScope: custom`), or to none
- * (`serviceScope: none`). It reports each service's result instead of
- * toasting, and after a deploy that did not start reads the dialog's rows
- * again, since a service suspended meanwhile can no longer be chosen.
+ * (`serviceScope: none`). It reports each service's result (started, queued
+ * behind a deploy in progress, or not started) instead of toasting, and after
+ * a deploy that did not start reads the dialog's rows again, since a service
+ * suspended meanwhile can no longer be chosen.
  */
 export function useRebuildAndDeploy(
   buildSourceId: string,
@@ -88,7 +89,8 @@ export function useRebuildAndDeploy(
                 : { serviceScope: "custom", serviceIds },
           },
         });
-        const build = mapBuildSourceBuild(data?.triggerBuild, buildSourceId);
+        const raw = data?.triggerBuild;
+        const build = mapBuildSourceBuild(raw, buildSourceId);
         if (!build) {
           return {
             buildId: null,
@@ -98,7 +100,12 @@ export function useRebuildAndDeploy(
         }
         return {
           buildId: build.id,
-          results: deployResults(serviceIds, build),
+          results: deployResults(serviceIds, {
+            ...build,
+            queuedServices: (raw?.queuedServices ?? []).flatMap((queued) =>
+              queued?.serviceId ? [{ serviceId: queued.serviceId }] : [],
+            ),
+          }),
           error: null,
         };
       } catch (err) {

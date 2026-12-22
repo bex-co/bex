@@ -656,6 +656,14 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message: "Nicht gestartet",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
   },
+  "buildSources.deployResultQueued": {
+    message: "In der Warteschlange",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): a service's status when its deploy waits behind one in progress; the reason is in its tooltip",
+  },
+  "buildSources.deployQueuedReason": {
+    message: "Für diesen Dienst läuft ein Deployment. Die Richtlinie für überlappende Deployments deines Workspaces ist „Warten“, daher startet dieses Deployment, wenn das laufende endet.",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): tooltip on a queued service's status, why its deploy waits",
+  },
   "buildSources.deployNotStartedSuspended": {
     message: "Dieser Dienst ist pausiert und wurde deshalb nicht deployt.",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
@@ -735,6 +743,30 @@ const deBuildSources: Record<string, TranslationEntry> = {
   "buildSources.rebuildStarted_other": {
     message: "{count} Deployments gestartet",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
+  "buildSources.rebuildQueued_one": {
+    message: "{count} Deployment hinter einem laufenden Deployment eingereiht",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildQueued_other": {
+    message: "{count} Deployments hinter laufenden Deployments eingereiht",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildStartedAndQueued_one": {
+    message: "{started} und {count} hinter einem laufenden Deployment eingereiht",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedAndQueued_other": {
+    message: "{started} und {count} hinter laufenden Deployments eingereiht",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedCount_one": {
+    message: "{count} Deployment gestartet",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
+  },
+  "buildSources.rebuildStartedCount_other": {
+    message: "{count} Deployments gestartet",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
   },
   "buildSources.linkServices": {
     message: "Services verknüpfen",

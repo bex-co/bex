@@ -117,6 +117,7 @@ const LINKED: LinkedServicesQuery = {
 function build(
   deploys: Array<[string, string]>,
   skipped: Array<[string, string]> = [],
+  queued: string[] = [],
 ) {
   return {
     data: {
@@ -137,6 +138,7 @@ function build(
           serviceId,
           reason,
         })),
+        queuedServices: queued.map((serviceId) => ({ serviceId })),
       },
     },
   };
@@ -325,6 +327,92 @@ describe("RebuildAndDeployDialog", () => {
     await user.click(screen.getByRole("button", { name: "Deploy 1 service" }));
     await waitFor(() =>
       expect(api.toastSuccess).toHaveBeenCalledWith("Started 1 deploy"),
+    );
+  });
+
+  // A service whose deploy waits behind one in progress (the workspace's
+  // Overlapping Deploy Policy is Wait) counts as started, as on Render (its
+  // bundle, read 2026-12-21; w41/003).
+  it("closes with Render's queued toast when the page's deploy waits behind one in progress", async () => {
+    api.mutate.mockResolvedValue(build([], [], ["srv-me"]));
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(box("web"));
+    await user.click(box("jobs"));
+    await user.click(screen.getByRole("button", { name: "Deploy 1 service" }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(api.toastSuccess).toHaveBeenCalledWith(
+      "Queued 1 deploy behind a deploy in progress",
+    );
+    expect(onClose).toHaveBeenCalledWith({ "srv-me": { status: "queued" } });
+    // Its queued deploy is in the page's history: the page is read again, and
+    // the rows are not.
+    expect(api.refetchQueries.mock.calls.map(([arg]) => arg.include)).toEqual([
+      ["Server", "Deploys", "ServiceEvents"],
+    ]);
+  });
+
+  it.each([
+    [
+      [
+        ["srv-me", "dep-10"],
+        ["srv-web", "dep-11"],
+      ] as Array<[string, string]>,
+      ["srv-jobs"],
+      "Started 2 deploys and queued 1 behind a deploy in progress",
+    ],
+    [
+      [["srv-me", "dep-10"]] as Array<[string, string]>,
+      ["srv-web", "srv-jobs"],
+      "Started 1 deploy and queued 2 behind deploys in progress",
+    ],
+    [
+      [] as Array<[string, string]>,
+      ["srv-me", "srv-web", "srv-jobs"],
+      "Queued 3 deploys behind deploys in progress",
+    ],
+  ])(
+    "counts started and queued deploys in one toast (%#)",
+    async (deploys, queued, toast) => {
+      api.mutate.mockResolvedValue(build(deploys, [], queued));
+      const user = userEvent.setup();
+      renderDialog();
+      await user.click(
+        screen.getByRole("button", { name: "Deploy 3 services" }),
+      );
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(api.toastSuccess).toHaveBeenCalledWith(toast);
+    },
+  );
+
+  it("keeps a queued row ticked and says why it waits while another did not start", async () => {
+    api.mutate.mockResolvedValue(
+      build([["srv-me", "dep-10"]], [["srv-web", "suspended"]], ["srv-jobs"]),
+    );
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole("button", { name: "Deploy 3 services" }));
+
+    const queued = await within(row("jobs")).findByText("Queued");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "1 deploy didn't start.",
+    );
+    await user.hover(queued.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "This service has a deploy in progress. Your workspace's overlapping deploy policy is Wait, so this deploy starts when that one ends.",
+    );
+    // Queued is sent: it stays ticked and locked, and is not sent again.
+    expect(box("jobs")).toBeChecked();
+    expect(box("jobs")).toBeDisabled();
+    api.mutate.mockResolvedValue(build([["srv-web", "dep-12"]]));
+    await user.click(screen.getByRole("button", { name: "Deploy 1 service" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(api.mutate.mock.calls[1][0].variables.deploy.serviceIds).toEqual([
+      "srv-web",
+    ]);
+    expect(api.toastSuccess).toHaveBeenCalledWith(
+      "Started 2 deploys and queued 1 behind a deploy in progress",
     );
   });
 

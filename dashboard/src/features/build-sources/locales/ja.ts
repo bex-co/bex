@@ -627,6 +627,14 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "開始されませんでした",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
   },
+  "buildSources.deployResultQueued": {
+    message: "待機中",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): a service's status when its deploy waits behind one in progress; the reason is in its tooltip",
+  },
+  "buildSources.deployQueuedReason": {
+    message: "このサービスではデプロイが進行中です。ワークスペースの重複デプロイポリシーが「待機」のため、このデプロイは進行中のデプロイが終わると開始されます。",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): tooltip on a queued service's status, why its deploy waits",
+  },
   "buildSources.deployNotStartedSuspended": {
     message: "このサービスは一時停止中のため、デプロイされませんでした。",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
@@ -694,6 +702,18 @@ const jaBuildSources: Record<string, TranslationEntry> = {
   "buildSources.rebuildStarted_other": {
     message: "{count} 件のデプロイを開始しました",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
+  "buildSources.rebuildQueued_other": {
+    message: "{count} 件のデプロイを進行中のデプロイの後に待機させました",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildStartedAndQueued_other": {
+    message: "{started}を開始し、{count} 件を進行中のデプロイの後に待機させました",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedCount_other": {
+    message: "{count} 件のデプロイ",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
   },
   "buildSources.linkServices": {
     message: "サービスをリンク",

@@ -199,7 +199,8 @@ mutation LinkServicesToBuildSource(
 }
 
 # Render's buildArtifactSourceV2: Build latest commit, Build a specific commit
-# (its commitId, w2/m862) and Clear build cache & build.
+# (its commitId, w2/m862) and Clear build cache & build. queuedServices names
+# the services whose deploy waits behind one in progress (w41/003).
 mutation TriggerBuild(
   $buildSourceId: String!
   $clearCache: String
@@ -213,6 +214,9 @@ mutation TriggerBuild(
     commitId: $commitId
   ) {
     ...BuildSourceBuildFields
+    queuedServices {
+      serviceId
+    }
   }
 }
 

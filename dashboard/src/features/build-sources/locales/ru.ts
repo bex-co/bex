@@ -701,6 +701,14 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Не запущено",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): a service's status when its deploy was not started; the reason is in its tooltip",
   },
+  "buildSources.deployResultQueued": {
+    message: "В очереди",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): a service's status when its deploy waits behind one in progress; the reason is in its tooltip",
+  },
+  "buildSources.deployQueuedReason": {
+    message: "У этого сервиса идёт развёртывание. Политика перекрывающихся деплоев рабочего пространства — «Ожидание», поэтому это развёртывание начнётся, когда текущее завершится.",
+    description: "Build and deploy dialogs (w41/003, Render's BuildAndDeployLinkedServices): tooltip on a queued service's status, why its deploy waits",
+  },
   "buildSources.deployNotStartedSuspended": {
     message: "Этот сервис приостановлен, поэтому он не был развёрнут.",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): why a service's deploy did not start, when the build skipped it as suspended",
@@ -804,6 +812,54 @@ const ruBuildSources: Record<string, TranslationEntry> = {
   "buildSources.rebuildStarted_other": {
     message: "Запущено {count} развёртывания",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
+  },
+  "buildSources.rebuildQueued_one": {
+    message: "{count} развёртывание поставлено в очередь за текущим развёртыванием",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildQueued_few": {
+    message: "{count} развёртывания поставлены в очередь за текущими развёртываниями",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildQueued_many": {
+    message: "{count} развёртываний поставлено в очередь за текущими развёртываниями",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildQueued_other": {
+    message: "{count} развёртывания поставлено в очередь за текущими развёртываниями",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when every chosen deploy queued behind one in progress, counting them",
+  },
+  "buildSources.rebuildStartedAndQueued_one": {
+    message: "{started}, ещё {count} — в очереди за текущим развёртыванием",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedAndQueued_few": {
+    message: "{started}, ещё {count} — в очереди за текущими развёртываниями",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedAndQueued_many": {
+    message: "{started}, ещё {count} — в очереди за текущими развёртываниями",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedAndQueued_other": {
+    message: "{started}, ещё {count} — в очереди за текущими развёртываниями",
+    description: "Build and deploy dialogs (w41/003, Render's toast): toast when some chosen deploys started and the rest queued behind one in progress; {started} is rebuildStartedCount, {count} the queued ones",
+  },
+  "buildSources.rebuildStartedCount_one": {
+    message: "Запущено {count} развёртывание",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
+  },
+  "buildSources.rebuildStartedCount_few": {
+    message: "Запущено {count} развёртывания",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
+  },
+  "buildSources.rebuildStartedCount_many": {
+    message: "Запущено {count} развёртываний",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
+  },
+  "buildSources.rebuildStartedCount_other": {
+    message: "Запущено {count} развёртывания",
+    description: "Build and deploy dialogs (w41/003, Render's toast): the started deploys inside rebuildStartedAndQueued, counting them; a language may carry its verb here so it agrees with the count",
   },
   "buildSources.linkServices": {
     message: "Привязать сервисы",

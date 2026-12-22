@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
   query: vi.fn(
     async (_options: ApolloClient.QueryOptions): Promise<unknown> => ({}),
   ),
+  toastInfo: vi.fn(),
 }));
 
 vi.mock("@apollo/client/react", () => ({
@@ -64,6 +65,9 @@ vi.mock("@apollo/client/react", () => ({
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => api.navigate,
+}));
+vi.mock("sonner", () => ({
+  toast: { info: (...args: unknown[]) => api.toastInfo(...args) },
 }));
 
 const SOURCE: BuildSourceView = {
@@ -136,7 +140,7 @@ function commit(id: string, message: string) {
   };
 }
 
-function started(deploys: Array<[string, string]>) {
+function started(deploys: Array<[string, string]>, queued: string[] = []) {
   return {
     data: {
       triggerBuild: {
@@ -153,6 +157,7 @@ function started(deploys: Array<[string, string]>) {
           deployId,
         })),
         skippedServices: [],
+        queuedServices: queued.map((serviceId) => ({ serviceId })),
       },
     },
   };
@@ -240,6 +245,37 @@ describe("Build a specific commit", () => {
       to: "/build-sources/$buildSourceId/builds/$buildId",
       params: { buildSourceId: "bds-1", buildId: "bld-9" },
     });
+    // Every deploy started: the build's page says so, and no toast does.
+    expect(api.toastInfo).not.toHaveBeenCalled();
+  });
+
+  // A deploy that waits behind one in progress is sent, as on Render (its
+  // bundle, read 2026-12-21; w41/003): the dialog closes on the build's page
+  // and Render's toast says what queued.
+  it("closes on the build with Render's toast when a chosen service's deploy queues", async () => {
+    const user = userEvent.setup();
+    api.mutate.mockResolvedValue(started([], ["srv-api"]));
+    renderDialog("commit");
+
+    await user.click(screen.getByRole("radio", { name: /5cbf2d3/ }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("checkbox", { name: "Deploy to api" }));
+    await user.click(
+      screen.getByRole("button", { name: "Build and deploy to 1 service" }),
+    );
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.toastInfo).toHaveBeenCalledWith(
+      "Queued 1 deploy behind a deploy in progress",
+    );
+    expect(api.navigate).toHaveBeenCalledWith({
+      to: "/build-sources/$buildSourceId/builds/$buildId",
+      params: { buildSourceId: "bds-1", buildId: "bld-9" },
+    });
+    // The queued service's auto-deploy is read again like a started one's.
+    expect(api.query.mock.calls.map(([options]) => options.variables)).toEqual([
+      { id: "srv-api" },
+    ]);
   });
 
   it("goes Back to the commit it chose, and builds it for no service", async () => {
@@ -309,6 +345,28 @@ describe("Clear build cache & build", () => {
       },
     });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("closes with Render's toast counting the started and the queued deploys", async () => {
+    const user = userEvent.setup();
+    api.mutate.mockResolvedValue(
+      started([["srv-web", "dep-web"]], ["srv-api"]),
+    );
+    renderDialog("clearCache");
+
+    await user.click(screen.getByRole("checkbox", { name: "Deploy to api" }));
+    await user.click(screen.getByRole("checkbox", { name: "Deploy to web" }));
+    await user.click(
+      screen.getByRole("button", { name: "Build and deploy to 2 services" }),
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.toastInfo).toHaveBeenCalledWith(
+      "Started 1 deploy and queued 1 behind a deploy in progress",
+    );
+    expect(api.navigate).toHaveBeenCalledWith({
+      to: "/build-sources/$buildSourceId/builds/$buildId",
+      params: { buildSourceId: "bds-1", buildId: "bld-9" },
+    });
   });
 });
 
