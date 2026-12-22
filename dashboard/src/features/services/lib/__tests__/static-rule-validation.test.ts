@@ -139,6 +139,18 @@ describe("static-site rule validation", () => {
     expect(headerErrors({ path: "/*", name: "X-Test", value: "a\tb" })).toEqual(
       {},
     );
+    expect(
+      headerErrors({ path: "/*", name: "X-Test", value: "a\u007fb" }),
+    ).toEqual({ value: "services.staticRuleHeaderValueInvalid" });
+  });
+
+  it("accepts a header value in any script, as bex-api's byte-wise check does", () => {
+    // httpguts.ValidHeaderFieldValue reads UTF-8 bytes: every byte at or
+    // above 0x80 is obs-text, so codepoints past U+00FF (中文, €, emoji)
+    // are valid values the server accepts and serves.
+    for (const value of ["é", "ÿ", "Ā", "€", "中文标题", "🚀 launch"]) {
+      expect(headerErrors({ path: "/*", name: "X-Test", value })).toEqual({});
+    }
   });
 
   it("marks Set-Cookie with a Domain (including whitespace before =), and accepts host-only cookies", () => {

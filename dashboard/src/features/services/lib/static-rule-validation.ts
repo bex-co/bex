@@ -342,11 +342,14 @@ export const RESERVED_STATIC_HEADERS = [
 
 const HEADER_NAME_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
+// bex-api reads the value as UTF-8 bytes (httpguts.ValidHeaderFieldValue):
+// HTAB, printable ASCII and every byte at or above 0x80 (obs-text) are valid,
+// so a codepoint past U+00FF — whose UTF-8 bytes are all obs-text — is valid
+// too, in any script.
 function validHeaderValue(value: string): boolean {
-  for (const ch of value) {
-    const code = ch.codePointAt(0)!;
-    if (code === 0x09) continue; // HTAB is allowed in a field value.
-    if (code < 0x20 || code === 0x7f || code > 0xff) return false;
+  for (const byte of utf8.encode(value)) {
+    if (byte === 0x09) continue; // HTAB is allowed in a field value.
+    if (byte < 0x20 || byte === 0x7f) return false;
   }
   return true;
 }
@@ -385,8 +388,8 @@ export function headerErrors(
     errors.name = "services.staticRuleHeaderNameReserved";
   }
 
-  // Bytes, like the server: a value may hold code points up to U+00FF, and the
-  // ones from U+0080 are two bytes each.
+  // Bytes, like the server: Go's len counts UTF-8 bytes, so a codepoint
+  // from U+0080 up costs two or more of the 4096.
   if (utf8.encode(header.value).length > MAX_STATIC_HEADER_VALUE_LEN) {
     errors.value = "services.staticRuleHeaderValueTooLong";
   } else if (!validHeaderValue(header.value)) {
