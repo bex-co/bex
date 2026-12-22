@@ -151,6 +151,10 @@ func (w *Sweeper) SweepOnce(ctx context.Context) error {
 		}
 		var err error
 		switch suspendedIn := a.Annotations[core.AnnotBandwidthSuspended]; {
+		case suspendedIn != "" && suspendedIn != month && spunDown[workspaceID]:
+			// Past this month's allowance already: restamp last month's
+			// hold to this month rather than resuming for one interval.
+			err = w.Apps.Suspend(ctx, a, month)
 		case suspendedIn != "" && (suspendedIn != month || !spunDown[workspaceID]):
 			// The month ended, or the workspace can pay now.
 			err = w.Apps.Resume(ctx, a)

@@ -157,11 +157,18 @@ func (w *Sweeper) reconcileApp(ctx context.Context, a *appv1alpha1.App, month st
 	running := a.RunningTier()
 	suspendedIn := a.Annotations[core.AnnotFreeHoursSuspended]
 	if suspendedIn != "" {
-		// The month ended, or the service no longer runs the free plan.
-		if suspendedIn != month || core.PaidPlan(running) {
-			return w.Apps.Resume(ctx, a)
+		// A stale hold over a workspace that already spent this month's
+		// hours restamps to this month below, rather than resuming the
+		// service for one sweep interval. In every other case the month
+		// ended, or the service no longer runs the free plan.
+		spent := suspendedIn != month && !core.PaidPlan(running) &&
+			core.FreeWebService(a.Spec.Type, running) && exhausted[a.Labels[core.LabelTenant]]
+		if !spent {
+			if suspendedIn != month || core.PaidPlan(running) {
+				return w.Apps.Resume(ctx, a)
+			}
+			return nil
 		}
-		return nil
 	}
 	if !core.FreeWebService(a.Spec.Type, running) {
 		return nil

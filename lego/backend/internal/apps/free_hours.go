@@ -155,9 +155,12 @@ func billingSuspension(a *appv1alpha1.App) string {
 // rollover. One whose Resume's deploy rolls takes it too, which ends that
 // rollout (App.HoldSuspension, w37/m977), and the feed logs back the owner's
 // hold the Resume meant to lift; so does one whose Resume is to lift this
-// very hold once live, since it applies again.
+// very hold once live, since it applies again. A hold already at value is
+// left alone; a stale one (last month's) restamps to value in place, so a
+// workspace that spent the new month's allowance before the first sweep
+// after the turn never sees its services resume for one interval.
 func (s *Service) suspendForBilling(ctx context.Context, a *appv1alpha1.App, annotation, value string) error {
-	if a.Annotations[annotation] != "" && !slices.Contains(a.ResumeLifts(), annotation) {
+	if a.Annotations[annotation] == value && !slices.Contains(a.ResumeLifts(), annotation) {
 		return nil
 	}
 	before := core.AppSuspenders(a)

@@ -72,7 +72,9 @@ func (f *fakeApps) find(name string) *appv1alpha1.App {
 }
 
 func (f *fakeApps) Suspend(_ context.Context, a *appv1alpha1.App, month string) error {
-	if got := f.find(a.Name); !got.Spec.Suspended {
+	// Mirrors apps.BillingSuspensionWorker: a hold already present is
+	// restamped to the new month; an owner's suspension is left alone.
+	if got := f.find(a.Name); !got.Spec.Suspended || got.Annotations[core.AnnotBandwidthSuspended] != "" {
 		got.Spec.Suspended = true
 		metav1.SetMetaDataAnnotation(&got.ObjectMeta, core.AnnotBandwidthSuspended, month)
 	}
@@ -199,6 +201,27 @@ func TestSweepResumesWhenACardIsBoundOrTheMonthTurns(t *testing.T) {
 	}
 	if apps.suspendedIn("still") != "2026-11" {
 		t.Error("a workspace still out of bandwidth without a card stays spun down")
+	}
+}
+
+// A workspace already past this month's allowance at the first sweep after
+// the month turns stays spun down: last month's hold restamps to this month
+// instead of resuming the service for one sweep interval.
+func TestSweepRestampsAStaleHoldWhenAlreadySpentThisMonth(t *testing.T) {
+	st := &fakeStore{usage: []store.MonthUsage{
+		{WorkspaceID: "tea-out", Quantity: 6 * gb}, // past 5 GB already this month, no card
+	}}
+	held := app("web", "tea-out")
+	held.Spec.Suspended = true
+	held.Annotations = map[string]string{core.AnnotBandwidthSuspended: "2026-10"}
+	apps := &fakeApps{now: now, items: []appv1alpha1.App{held}}
+	w := &Sweeper{Apps: apps, Store: st, Plans: plans{"tea-out": "hobby"}}
+
+	if err := w.SweepOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := apps.find("web"); !got.Spec.Suspended || apps.suspendedIn("web") != "2026-11" {
+		t.Errorf("service = suspended %v in %q, want still suspended for 2026-11", got.Spec.Suspended, apps.suspendedIn("web"))
 	}
 }
 
