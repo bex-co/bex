@@ -859,6 +859,25 @@ groups:
           summary: "Zot garbage-collection log evidence is unavailable"
           description: "No fresh Zot log observation from a successfully scraped Alloy collector for 10m (freshness limit 5m). Zero observed GC failures is not healthy evidence while collection is unknown. Check the Zot pod/node, node-scoped platform log discovery, Alloy configuration and the private alloy scrape before diagnosing GC. Runbook: docs/ADR060-build-worker-reliability-and-performance.md#registry-gc-recurrence"
 
+      # dashboard.bex.co linked a stylesheet that answered 404 for six hours
+      # on 2026-12-21 and nothing said so (w35/018). Critical, because a
+      # warning that clears before 08:00 is never emailed.
+      # The threshold rests on under four days of light traffic: other
+      # misses were at most 3 an hour, and ten had arrived 11 minutes after
+      # that fault began. Revisit it as traffic grows. That fault averaged
+      # 19 misses an hour, about 5 a window, so keep_firing_for holds one
+      # incident as one page.
+      - alert: DashboardAssetsMissing
+        expr: sum(increase(bex_dashboard_asset_misses_total{job="alloy"}[15m])) >= 5
+        keep_firing_for: 30m
+        labels:
+          severity: critical
+          namespace: dashboard
+          service: dashboard
+        annotations:
+          summary: "dashboard.bex.co is answering 404 for its own JavaScript or CSS files"
+          description: "At least 5 requests for a .js or .css file under /_assets/ were answered 404 within 15 minutes, so pages may load unstyled or not at all. Find the files in Loki, then compare them with what the running dashboard image serves. Runbook: docs/ADR010-observability.md#dashboard-asset-misses"
+
       # Credential activation (w4/m347, ADR022 § Credential activation).
       # A new per-App registry credential activates by hot reload: the
       # operator nudges the zot pod, the kubelet re-projects its Secrets

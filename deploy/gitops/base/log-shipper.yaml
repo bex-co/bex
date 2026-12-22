@@ -1222,7 +1222,55 @@ spec:
 
               loki.source.kubernetes "traefik" {
                 targets    = discovery.relabel.traefik.output
-                forward_to = [loki.process.request_logs.receiver]
+                forward_to = [loki.process.request_logs.receiver, loki.process.dashboard_asset_metrics.receiver]
+              }
+
+              // Counts the .js and .css files dashboard.bex.co answered 404
+              // for (w35/018): DashboardAssetsMissing pages on it. A branch of
+              // its own, like zot_gc_metrics, so that the replay drop below
+              // takes nothing from Loki. Any other dashboard request adds 0,
+              // which exports the series before the first miss: Prometheus
+              // reads no increase from a counter that first appears above 0.
+              loki.process "dashboard_asset_metrics" {
+                stage.match {
+                  selector            = "{job=\"traefik\"} != \"dashboard.bex.co\""
+                  action              = "drop"
+                  drop_counter_reason = "not_a_dashboard_request"
+                }
+                stage.drop {
+                  older_than          = "5m"
+                  drop_counter_reason = "dashboard_asset_metrics_replay"
+                }
+                stage.json {
+                  expressions = {
+                    host   = "RequestHost",
+                    status = "DownstreamStatus",
+                    path   = "RequestPath",
+                  }
+                }
+                stage.template {
+                  source   = "asset_miss"
+                  template = "{{ "{{" }} if regexMatch \"^dashboard[.]bex[.]co 404 /_assets/[^?]*[.](js|css)([?]|$)\" (printf \"%v %v %v\" .host .status .path) {{ "}}" }}1{{ "{{" }} else {{ "}}" }}0{{ "{{" }} end {{ "}}" }}"
+                }
+                // The only label. The path and the client's address stay in
+                // the request's own Loki line.
+                stage.static_labels {
+                  values = { service = "dashboard" }
+                }
+                stage.label_keep {
+                  values = ["service"]
+                }
+                stage.metrics {
+                  metric.counter {
+                    name              = "dashboard_asset_misses_total"
+                    prefix            = "bex_"
+                    description       = "Requests for a dashboard .js or .css file that were answered 404."
+                    source            = "asset_miss"
+                    action            = "add"
+                    max_idle_duration = "24h"
+                  }
+                }
+                forward_to = []
               }
 
               loki.process "request_logs" {

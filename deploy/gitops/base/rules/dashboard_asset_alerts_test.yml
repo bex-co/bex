@@ -1,0 +1,108 @@
+# w35/018: the dashboard's own .js and .css files answered 404.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: three misses an hour, the busiest ordinary hour seen, stay quiet
+    interval: 1m
+    input_series:
+      - series: bex_dashboard_asset_misses_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard"}
+        values: 0x19 1x19 2x19 3x19 4x19 5x19 6x60
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: DashboardAssetsMissing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: DashboardAssetsMissing
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: DashboardAssetsMissing
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: DashboardAssetsMissing
+        exp_alerts: []
+  - name: four misses in 15 minutes stay quiet and the fifth pages, summed over collectors
+    interval: 1m
+    input_series:
+      - series: bex_dashboard_asset_misses_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard"}
+        values: 0x30 1 2 2x120
+      - series: bex_dashboard_asset_misses_total{job="alloy",instance="b:12345",node="b",pod="alloy-b",service="dashboard"}
+        values: 0x32 1 2 2 2 3x115
+    alert_rule_test:
+      - eval_time: 36m
+        alertname: DashboardAssetsMissing
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: DashboardAssetsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: dashboard
+              service: dashboard
+            exp_annotations:
+              summary: dashboard.bex.co is answering 404 for its own JavaScript or CSS files
+              description: 'At least 5 requests for a .js or .css file under /_assets/ were answered 404 within 15 minutes, so pages may load unstyled or not at all. Find the files in Loki, then compare them with what the running dashboard image serves. Runbook: docs/ADR010-observability.md#dashboard-asset-misses'
+      - eval_time: 70m
+        alertname: DashboardAssetsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: dashboard
+              service: dashboard
+            exp_annotations:
+              summary: dashboard.bex.co is answering 404 for its own JavaScript or CSS files
+              description: 'At least 5 requests for a .js or .css file under /_assets/ were answered 404 within 15 minutes, so pages may load unstyled or not at all. Find the files in Loki, then compare them with what the running dashboard image serves. Runbook: docs/ADR010-observability.md#dashboard-asset-misses'
+      - eval_time: 100m
+        alertname: DashboardAssetsMissing
+        exp_alerts: []
+  - name: a steady fault at the 2026-12-21 rate is one page, held between windows under the threshold
+    interval: 1m
+    input_series:
+      - series: bex_dashboard_asset_misses_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard"}
+        values: 0x30 1 2 3 4 5 5x15 6 7 8 9 10 10x90
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: DashboardAssetsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: dashboard
+              service: dashboard
+            exp_annotations:
+              summary: dashboard.bex.co is answering 404 for its own JavaScript or CSS files
+              description: 'At least 5 requests for a .js or .css file under /_assets/ were answered 404 within 15 minutes, so pages may load unstyled or not at all. Find the files in Loki, then compare them with what the running dashboard image serves. Runbook: docs/ADR010-observability.md#dashboard-asset-misses'
+      - eval_time: 50m
+        alertname: DashboardAssetsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: dashboard
+              service: dashboard
+            exp_annotations:
+              summary: dashboard.bex.co is answering 404 for its own JavaScript or CSS files
+              description: 'At least 5 requests for a .js or .css file under /_assets/ were answered 404 within 15 minutes, so pages may load unstyled or not at all. Find the files in Loki, then compare them with what the running dashboard image serves. Runbook: docs/ADR010-observability.md#dashboard-asset-misses'
+      - eval_time: 90m
+        alertname: DashboardAssetsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: dashboard
+              service: dashboard
+            exp_annotations:
+              summary: dashboard.bex.co is answering 404 for its own JavaScript or CSS files
+              description: 'At least 5 requests for a .js or .css file under /_assets/ were answered 404 within 15 minutes, so pages may load unstyled or not at all. Find the files in Loki, then compare them with what the running dashboard image serves. Runbook: docs/ADR010-observability.md#dashboard-asset-misses'
+      - eval_time: 130m
+        alertname: DashboardAssetsMissing
+        exp_alerts: []
+  - name: a collector restart is not a miss
+    interval: 1m
+    input_series:
+      - series: bex_dashboard_asset_misses_total{job="alloy",instance="a:12345",node="a",pod="alloy-a",service="dashboard"}
+        values: 0x20 4x40 0x60
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DashboardAssetsMissing
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: DashboardAssetsMissing
+        exp_alerts: []

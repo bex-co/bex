@@ -56,6 +56,18 @@ def render_alloy(tmp):
 CRI_LINE = re.compile(r"^\S+ (stdout|stderr) [PF] ")
 
 
+# Stamps each line with its own fixture_time, then fans out as the %s source does.
+FIXTURE_CLOCK = '''loki.process "fixture_clock" {
+  stage.json { expressions = { fixture_time = "fixture_time" } }
+  stage.timestamp {
+    source = "fixture_time"
+    format = "RFC3339Nano"
+  }
+  %s
+}
+'''
+
+
 def cri_frame(lines):
     """Frame plain lines as the kubelet's CRI file does; framed lines pass as-is."""
     return [line if CRI_LINE.match(line) else f"2026-10-05T00:00:{i % 60:02d}.{i:09d}Z stdout F {line}"
@@ -1225,15 +1237,7 @@ loki.source.file "test" {
   ]
   forward_to = [loki.process.fixture_clock.receiver]
 }
-loki.process "fixture_clock" {
-  stage.json { expressions = { fixture_time = "fixture_time" } }
-  stage.timestamp {
-    source = "fixture_time"
-    format = "RFC3339Nano"
-  }
-  %s
-}
-''' % fanout
+''' + FIXTURE_CLOCK % fanout
             fixture += platform + "\n" + metrics + "\n"
             (tmp / "config.alloy").write_text(fixture)
             # The test appends to these inside the container. docker cp keeps the
@@ -1350,6 +1354,95 @@ loki.process "fixture_clock" {
                     time.sleep(min(0.2, expiry - time.monotonic()))
                 self.assertEqual(scrape()[failure], last)
                 self.assertEqual(scrape(), {})
+            finally:
+                run("docker", "rm", "-f", name)
+
+
+class DashboardAssetMetricsTest(unittest.TestCase):
+    def test_counts_only_fresh_script_and_stylesheet_misses(self):
+        def request(path, status=404, host="dashboard.bex.co", age=0, **fields):
+            stamp = datetime.fromtimestamp(time.time() - age, timezone.utc).isoformat()
+            return json.dumps(dict({"RequestMethod": "GET", "RequestHost": host, "RequestPath": path,
+                                    "DownstreamStatus": status, "fixture_time": stamp}, **fields))
+
+        ignored = [
+            request("/_assets/index-Ab12.js.map"),
+            request("/_assets/style-Ab12.css.map"),
+            request("/_assets/index-Ab12.js", status=200),
+            request("/_assets/index-Ab12.js", status=503),
+            request("/_assets/font-Ab12.woff2"),
+            request("/_assets/index-Ab12.jsx"),
+            request("/favicon.js"),
+            request("/login?next=/_assets/index-Ab12.js"),
+            request("/_assets/index-Ab12.js", host="docs.bex.co"),
+            request("/_assets/index-Ab12.js", host="web.onbex.co", **{"request_User-Agent": "dashboard.bex.co"}),
+            request("/_assets/index-Ab12.js", host="dashboard-bex.co"),
+        ]
+        replayed = request("/_assets/replayed.js", age=3600)
+        counted = [request("/_assets/index-Ab12.js"), request("/_assets/style-Ab12.css"),
+                   request("/_assets/chunks/route-Ab12.js"), request("/_assets/late.css", age=120)]
+        barrier = request("/" + uuid.uuid4().hex, status=200)
+        # Two runs: the first proves the series exists, at 0, before any miss.
+        for lines, want in [([*ignored, replayed], 0), ([*ignored, replayed, *counted], len(counted))]:
+            with self.subTest(want=want):
+                metrics, shipped = self.replay([*lines, barrier], barrier)
+                samples = re.findall(r'^bex_dashboard_asset_misses_total\{([^}]*)\} (\S+)$', metrics, re.M)
+                self.assertEqual(len(samples), 1, f"one series, whatever the paths:\n{samples}")
+                labels = dict(re.findall(r'(\w+)="([^"\\]*)"', samples[0][0]))
+                self.assertEqual(labels, {"service": "dashboard", "component_path": "/",
+                                          "component_id": "loki.process.dashboard_asset_metrics"})
+                self.assertEqual(float(samples[0][1]), want)
+                self.assertIn(replayed, shipped, "the metrics branch must not take a line from Loki")
+
+    def replay(self, lines, barrier):
+        """Feed lines through the Traefik source's own fan-out; return the
+        collector's metrics and the entries the request pipeline shipped."""
+        with tempfile.TemporaryDirectory(prefix="bex-dashboard-assets-") as directory:
+            tmp = Path(directory)
+            config, image = render_alloy(tmp)
+
+            def block(kind, name):
+                return re.search(r'^%s "%s" \{\n.*?^\}' % (re.escape(kind), name), config, re.M | re.S).group()
+
+            fanout = re.search(r'forward_to\s*=\s*\[.*?\]', block("loki.source.kubernetes", "traefik")).group()
+            requests = block("loki.process", "request_logs").replace("loki.write.default.receiver",
+                                                                     "loki.echo.test.receiver")
+            metrics = block("loki.process", "dashboard_asset_metrics").replace(
+                "forward_to = []", "forward_to = [loki.echo.metrics_done.receiver]")
+            (tmp / "config.alloy").write_text('''logging { format = "json" }
+loki.echo "test" {}
+loki.echo "metrics_done" {}
+loki.source.file "test" {
+  targets = [{__path__ = "/tmp/lines.log", job = "traefik"}]
+  forward_to = [loki.process.fixture_clock.receiver]
+}
+''' + FIXTURE_CLOCK % fanout + requests + "\n" + metrics + "\n")
+            (tmp / "lines.log").write_text("\n".join(lines) + "\n")
+            name = "bex-dashboard-assets-" + uuid.uuid4().hex[:12]
+            run("docker", "create", "--name", name, "--network", "none", image,
+                "run", "--storage.path=/tmp/alloy", "/tmp/config.alloy")
+            try:
+                for filename in ["config.alloy", "lines.log"]:
+                    run("docker", "cp", str(tmp / filename), f"{name}:/tmp/{filename}")
+                run("docker", "start", name)
+                deadline = time.monotonic() + 90
+                output = ""
+                while time.monotonic() < deadline:
+                    output = run("docker", "logs", name, stderr=subprocess.STDOUT)
+                    entries = {"loki.echo.test": [], "loki.echo.metrics_done": []}
+                    for line in output.splitlines():
+                        try:
+                            record = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        receiver = record.get("receiver") or record.get("component_id")
+                        if receiver in entries and "entry" in record:
+                            entries[receiver].append(record["entry"])
+                    if all(barrier in seen for seen in entries.values()):
+                        return scrape_metrics(self, name), entries["loki.echo.test"]
+                    self.assertEqual(run("docker", "inspect", "-f", "{{.State.Running}}", name), "true", output)
+                    time.sleep(0.25)
+                self.fail(f"Alloy did not finish both branches:\n{output}")
             finally:
                 run("docker", "rm", "-f", name)
 

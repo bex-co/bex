@@ -605,6 +605,7 @@ The groups carry actionable descriptions and links to diagnosis procedures:
 | `bex` | `PlatformDatabaseBackupTelemetryMissing` | an expected platform database has a successful primary scrape but no current archiver timestamp for 10m | warning |
 | `bex` | `ZotGarbageCollectionFailure` | the known missing-repository-metadata GC failure was freshly observed within the last 3h | warning |
 | `bex` | `ZotGarbageCollectionTelemetryMissing` | fresh Zot log evidence from a successfully scraped Alloy instance has been unavailable for 10m | warning |
+| `bex` | `DashboardAssetsMissing` | dashboard.bex.co answered 404 for its own `.js` or `.css` files at least 5 times in 15m ([dashboard asset misses](#dashboard-asset-misses)) | critical |
 | `log-delivery` | `LogDeliveryEntriesDropped` | final Alloy writer drops were observed within 15m | warning |
 | `log-delivery` | `LogDeliveryLokiRejected` | Loki rejected ingestion attempts in every 15m window for 20m | warning |
 | `log-delivery` | `LogDeliveryRetriesPersistent` | retry activity appears in every rolling 5m window for 10m | warning |
@@ -724,6 +725,18 @@ The existing Zot platform-log source forwards to both retained Loki logs and a s
 `ZotGarbageCollectionFailure` compares wall time with the latest observation timestamp retained over 3h. The first fresh match warns immediately; repeated observations extend the window, and it clears 3h after the last observation. Prometheus history survives collector reload/expiry, while an old gauge reappearing cannot reopen an incident older than the window. Historical entries older than 5m cannot refresh the metric; replay within that allowance can extend observation time by up to 5m. This signal measures recurrence, not unique log events, GC runs or reclaimed bytes, and the metrics filter does not remove original Loki history.
 
 `bex:zot_log_collection_healthy` independently requires an observation newer than 5m joined to successful `up` for the same Alloy instance. Ten minutes without that evidence warns through `ZotGarbageCollectionTelemetryMissing`. **Cluster capacity** shows recurrence, collection status and the retained failure logs next to registry capacity evidence; no failures with missing collection reads UNKNOWN, not healthy zero. The [ADR060 D4 runbook](ADR060-build-worker-reliability-and-performance.md#registry-gc-recurrence) distinguishes collection diagnosis from the bounded repository repair. These warnings neither prevent the upstream Zot defect nor automatically repair registry data, and runtime deployment evidence remains separate from fixture behavior.
+
+#### Dashboard asset misses
+
+On 2026-12-21 every dashboard page linked a stylesheet that answered 404 for about six hours (w35/018). The log shipper's `dashboard_asset_metrics` branch now reads the edge's request lines and counts, in `bex_dashboard_asset_misses_total`, each 404 for host `dashboard.bex.co` whose path is under `/_assets/` and ends in `.js` or `.css`. Source maps (`.map`) are not counted, nor is a line older than 5m, so a replay cannot raise it. Its one label of its own is `service=dashboard`. Other dashboard requests add 0, so the series exists before the first miss; misses that arrive before a restarted collector's first scrape are not seen.
+
+`DashboardAssetsMissing` pages at 5 misses in 15m, summed over collectors, and stays firing for 30m after the last such window. The threshold rests on under four days of light traffic, in which other misses were at most 3 an hour. Anyone can request made-up names, so first read which files were asked for:
+
+```logql
+{type="request", service="dashboard", status="404"} |= "/_assets/" | json | line_format "{{.RequestPath}}"
+```
+
+A name the dashboard's HTML links points at the image, a rollout serving two builds, or a cache. Names no build ever had are a scanner.
 
 #### Durable log ingestion
 

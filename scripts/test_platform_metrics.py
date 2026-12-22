@@ -140,6 +140,11 @@ def verify_log_metric_filtering(alloy, loki):
         labels = dict(identity, __name__=name, component_id="loki.process.zot_gc_metrics",
                       component_path="/", service="zot", repository="unbounded")
         assert retained(alloy, labels) == dict(identity, __name__=name, service="zot")
+    # The dashboard's asset misses (w35/018), from their own branch alone.
+    labels = dict(identity, __name__="bex_dashboard_asset_misses_total",
+                  component_id="loki.process.dashboard_asset_metrics", component_path="/", service="dashboard")
+    assert retained(alloy, labels) == dict(identity, __name__=labels["__name__"], service="dashboard")
+    assert retained(alloy, dict(labels, component_id="loki.process.request_logs")) is None
     assert retained(alloy, dict(writer, __name__="loki_process_dropped_lines_total", reason="cnpg_instance_manager")) is None
     # Render's per-instance line cap (w3/m506): app_logs' drops are kept, with
     # the capped pod; every other pipeline's intentional filtering is not.
