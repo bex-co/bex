@@ -1328,6 +1328,27 @@ const buildObserveRequeue = 5 * time.Second
 // still being created (w8/m129).
 const buildDatastoreWaitRequeue = 10 * time.Second
 
+// refuseBuildOutOfMinutes fails the release when the workspace is out of
+// build minutes with no way to buy more (docs/ADR030 §13): no new build starts
+// this month, as Render stops pipeline tasks. A build already running
+// finishes. halted reports that the caller stops with (res, err).
+func (r *AppReconciler) refuseBuildOutOfMinutes(ctx context.Context, app *appv1alpha1.App, buildNs string) (halted bool, res ctrl.Result, err error) {
+	if !appv1alpha1.BuildMinutesExhaustedIn(app, time.Now()) {
+		return false, ctrl.Result{}, nil
+	}
+	started, err := build.ReleaseBuildStarted(ctx, r.buildPlaneClient(), buildNs, app.Name, string(app.UID), releaseBuildRevision(app))
+	if err != nil {
+		res, err = r.fail(ctx, app, appv1alpha1.ReasonBuildFailed, fmt.Errorf("finding the release's build: %w", err))
+		return true, res, err
+	}
+	if started {
+		return false, ctrl.Result{}, nil
+	}
+	// Through %s: the tenant reads it as sentences, period included.
+	res, err = r.fail(ctx, app, appv1alpha1.ReasonBuildMinutesExhausted, fmt.Errorf("%s", appv1alpha1.BuildMinutesExhaustedMessage))
+	return true, res, err
+}
+
 // buildFromSource resolves the image for a repo-backed App by dispatching an
 // in-cluster build and OBSERVING it without blocking (ADR060 §D1): one
 // create-if-absent + one read per reconcile, requeuing while the build runs.
@@ -1385,18 +1406,8 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	buildNs := r.buildNamespace(app.Namespace)
 	builder := sourceBuilder(app)
 
-	// Out of build minutes with no way to buy more (docs/ADR030 §13): start no
-	// new build this month, as Render stops pipeline tasks. A build already
-	// running finishes.
-	if appv1alpha1.BuildMinutesExhaustedIn(app, time.Now()) {
-		started, err := build.ReleaseBuildStarted(ctx, r.buildPlaneClient(), buildNs, app.Name, string(app.UID), releaseBuildRevision(app))
-		if err != nil {
-			return halt(r.fail(ctx, app, appv1alpha1.ReasonBuildFailed, fmt.Errorf("finding the release's build: %w", err)))
-		}
-		if !started {
-			// Through %s: the tenant reads it as sentences, period included.
-			return halt(r.fail(ctx, app, appv1alpha1.ReasonBuildMinutesExhausted, fmt.Errorf("%s", appv1alpha1.BuildMinutesExhaustedMessage)))
-		}
+	if halted, res, err := r.refuseBuildOutOfMinutes(ctx, app, buildNs); halted {
+		return halt(res, err)
 	}
 
 	// The build's serial push phase uses this App's repository-scoped Zot

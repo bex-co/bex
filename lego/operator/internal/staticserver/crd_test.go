@@ -204,7 +204,8 @@ func TestTheViewAppliesTheCRDsRules(t *testing.T) {
 	})
 
 	t.Run("header rules", func(t *testing.T) {
-		names := []string{"", "X-Frame-Options", "Set-Cookie", "Cache-Control", "Upgrade-Insecure-Requests", "Tea"}
+		names := make([]string, 0, 6+4*len(reservedStaticHeaders))
+		names = append(names, "", "X-Frame-Options", "Set-Cookie", "Cache-Control", "Upgrade-Insecure-Requests", "Tea")
 		for name := range reservedStaticHeaders {
 			names = append(names, name, strings.ToLower(name), strings.ToUpper(name), " "+name+"\t")
 		}
