@@ -130,7 +130,7 @@ func (f *fakeAutomations) UpdateAgentAutomation(_ context.Context, in store.Agen
 		}
 	}
 	cur.Name, cur.Enabled, cur.Triggers, cur.Template, cur.NextFireAt = in.Name, in.Enabled, in.Triggers, in.Template, in.NextFireAt
-	cur.NotifyEmail = in.NotifyEmail
+	cur.NotifyEmail, cur.App = in.NotifyEmail, in.App
 	if in.OverlapPolicy != "" {
 		cur.OverlapPolicy = in.OverlapPolicy
 	}
@@ -195,7 +195,7 @@ func (f *fakeAutomations) SetAgentAutomationPaused(_ context.Context, id string,
 	return cur, nil
 }
 
-func (f *fakeAutomations) ResumeAgentAutomation(_ context.Context, id, ws string, ifVersion int, createdBy string, nextFireAt time.Time) (store.AgentAutomation, error) {
+func (f *fakeAutomations) ResumeAgentAutomation(_ context.Context, id, ws string, ifVersion int, createdBy string, app *store.AutomationApp, nextFireAt time.Time) (store.AgentAutomation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if nextFireAt.IsZero() {
@@ -218,7 +218,7 @@ func (f *fakeAutomations) ResumeAgentAutomation(_ context.Context, id, ws string
 	if createdBy != "" {
 		cur.CreatedBy = createdBy
 	}
-	cur.NextFireAt = &t
+	cur.NextFireAt, cur.App = &t, app
 	cur.Version++
 	cur.UpdatedAt = nextFakeUpdatedAt(cur.UpdatedAt)
 	f.rows[id] = cur
@@ -709,9 +709,9 @@ func (r *racingAutomationStore) SetAgentAutomationPaused(ctx context.Context, id
 	return r.AutomationStore.SetAgentAutomationPaused(ctx, id, paused, reason)
 }
 
-func (r *racingAutomationStore) ResumeAgentAutomation(ctx context.Context, id, ws string, ifVersion int, createdBy string, nextFireAt time.Time) (store.AgentAutomation, error) {
+func (r *racingAutomationStore) ResumeAgentAutomation(ctx context.Context, id, ws string, ifVersion int, createdBy string, app *store.AutomationApp, nextFireAt time.Time) (store.AgentAutomation, error) {
 	r.resumeCalls++
-	return r.AutomationStore.ResumeAgentAutomation(ctx, id, ws, ifVersion, createdBy, nextFireAt)
+	return r.AutomationStore.ResumeAgentAutomation(ctx, id, ws, ifVersion, createdBy, app, nextFireAt)
 }
 
 func TestAutomationResumeAndTakeOverAtomicVersionAndConflict(t *testing.T) {
@@ -1285,6 +1285,7 @@ func exerciseAutomationIdempotentPause(t *testing.T, build func() (*Service, Aut
 		AutomationPausedRepeatedFailures,
 		AutomationPausedCreatorLostAccess,
 		AutomationPausedTemplateInvalid,
+		AutomationPausedAppDisconnected,
 	} {
 		t.Run("preserve_"+reason, func(t *testing.T) {
 			a, err := svc.CreateAgentAutomation(devCtx, ws, automationInput("qa-pp-"+strings.ReplaceAll(reason, "_", "-")))

@@ -605,8 +605,16 @@ func TestAutomationRunAndRunsAdapters(t *testing.T) {
 
 	// Run now refuses a paused automation, and an unknown one, the same way
 	// on every surface; the run itself is the service's (automation_run.go).
-	if _, err := history.SetAgentAutomationPaused(context.Background(), id, true, AutomationPausedRepeatedFailures); err != nil {
+	if _, err := history.SetAgentAutomationPaused(context.Background(), id, true, AutomationPausedAppDisconnected); err != nil {
 		t.Fatal(err)
+	}
+	_, restRead := a.rest(http.MethodGet, "/v1/agent-automations/"+id+"?ownerId=tea-a", nil, "dev")
+	mcpRead, _ := a.mcp("get_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
+	gqlRead, _ := a.gql(fmt.Sprintf(`{ agentAutomation(ownerId: "tea-a", id: %q) { pausedReason } }`, id), "dev")
+	for surface, read := range map[string]any{"REST": restRead, "MCP": mcpRead, "GraphQL": gqlRead["agentAutomation"]} {
+		if got, _ := read.(map[string]any); got["pausedReason"] != AutomationPausedAppDisconnected {
+			t.Errorf("%s pausedReason = %v, want %s", surface, got["pausedReason"], AutomationPausedAppDisconnected)
+		}
 	}
 	status, body := a.rest(http.MethodPost, "/v1/agent-automations/"+id+"/run?ownerId=tea-a", nil, "dev")
 	_, gqlCode := a.gql(fmt.Sprintf(`mutation { runAgentAutomation(ownerId: "tea-a", id: %q) { outcome } }`, id), "dev")

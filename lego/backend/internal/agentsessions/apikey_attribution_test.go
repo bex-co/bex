@@ -427,12 +427,12 @@ func TestBackgroundWorkersEnforceKeyCeilingOnLegacyAPIKeyRows(t *testing.T) {
 		AgentConfig: AutomationAgentConfig{Agent: "codex", Model: "gpt-5"},
 	})
 	autoID := ids.New(ids.AgentAutomation)
-	outcome, _, _, err := svc.decideAutomationRun(context.Background(), AuditVerbFireAgentAutomation, store.ClaimedRun{
+	decision, err := svc.decideAutomationRun(context.Background(), AuditVerbFireAgentAutomation, store.ClaimedRun{
 		Automation: store.AgentAutomation{ID: autoID, WorkspaceID: ws, Name: "legacy", Enabled: true, CreatedBy: "key-stale", Template: tplBytes},
 		Run:        store.AgentAutomationRun{AutomationID: autoID, FireAt: automationTestNow},
 	})
-	if err != nil || outcome != store.AutomationRunDenied {
-		t.Fatalf("decideAutomationRun(key-stale with demoted creator) = (%q, %v), want (%q, nil)", outcome, err, store.AutomationRunDenied)
+	if err != nil || decision.outcome != store.AutomationRunDenied {
+		t.Fatalf("decideAutomationRun(key-stale with demoted creator) = (%q, %v), want (%q, nil)", decision.outcome, err, store.AutomationRunDenied)
 	}
 
 	// 2. SpawnChild: legacy parent session with CreatedBy="key-stale" must be denied via keyCeiling.
@@ -487,7 +487,7 @@ func TestBackgroundWorkersEnforceKeyCeilingOnLegacyAPIKeyRows(t *testing.T) {
 
 	// 6. Key-registry outage fails closed as transient (does not settle denied or drop).
 	svc.KeyCreators = failingKeyCreators{err: errors.New("hydra down")}
-	if _, _, _, err := svc.decideAutomationRun(context.Background(), AuditVerbFireAgentAutomation, store.ClaimedRun{
+	if _, err := svc.decideAutomationRun(context.Background(), AuditVerbFireAgentAutomation, store.ClaimedRun{
 		Automation: store.AgentAutomation{ID: autoID, WorkspaceID: ws, Name: "legacy", Enabled: true, CreatedBy: "key-stale", Template: tplBytes},
 		Run:        store.AgentAutomationRun{AutomationID: autoID, FireAt: automationTestNow},
 	}); !errors.Is(err, core.ErrAuthzUnavailable) {

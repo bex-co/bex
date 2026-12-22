@@ -145,6 +145,11 @@ const jaAgentAutomations: Record<string, TranslationEntry> = {
     description:
       "Badge: paused because the session template no longer validates",
   },
+  "agentAutomations.paused.app_disconnected": {
+    message: "一時停止: 連携アプリの接続解除",
+    description:
+      "Badge: paused because the connected app that set it up was disconnected",
+  },
   "agentAutomations.paused.unknown": {
     message: "プラットフォームにより一時停止",
     description: "Badge for a pause reason this version does not know",
@@ -164,6 +169,11 @@ const jaAgentAutomations: Record<string, TranslationEntry> = {
     message:
       "セッションテンプレートが検証を通過しなくなりました（シークレットやモデルの設定が変更されたなどの理由）。作成者が編集してから再開できます。",
     description: "Explanation on the detail page for a template-invalid pause",
+  },
+  "agentAutomations.pausedExplain.app_disconnected": {
+    message:
+      "このオートメーションを作成または最後に変更した連携アプリの接続が解除されました。実行内容を確認し、スケジュールを続けるには再開してください。",
+    description: "Explanation on the detail page for an app-disconnected pause",
   },
   "agentAutomations.pausedExplain.unknown": {
     message:
@@ -390,7 +400,7 @@ const jaAgentAutomations: Record<string, TranslationEntry> = {
   "agentAutomations.outcome.denied": {
     message: "拒否",
     description:
-      "Run outcome: the creator was no longer allowed to start the session",
+      "Run outcome: the run was no longer allowed to start its session",
   },
   "agentAutomations.outcome.didNotStart": {
     message: "開始できませんでした",

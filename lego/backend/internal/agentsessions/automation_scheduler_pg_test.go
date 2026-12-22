@@ -764,9 +764,9 @@ func TestAutomationDecideRunBranches(t *testing.T) {
 		"no creator":          {noCreator, store.AutomationRunDenied},
 		"unreadable template": {brokenTemplate, store.AutomationRunFailedCreate},
 	} {
-		outcome, session, errText, err := e.svc.decideAutomationRun(ctx, AuditVerbFireAgentAutomation, store.ClaimedRun{Automation: tc.row, Run: run})
-		if err != nil || outcome != tc.outcome || session != "" || errText == "" {
-			t.Errorf("%s: outcome=%q session=%q err text=%q err=%v, want %s with a reason", name, outcome, session, errText, err, tc.outcome)
+		d, err := e.svc.decideAutomationRun(ctx, AuditVerbFireAgentAutomation, store.ClaimedRun{Automation: tc.row, Run: run})
+		if err != nil || d.outcome != tc.outcome || d.sessionID != "" || d.errText == "" {
+			t.Errorf("%s: outcome=%q session=%q err text=%q err=%v, want %s with a reason", name, d.outcome, d.sessionID, d.errText, err, tc.outcome)
 		}
 	}
 
@@ -774,8 +774,8 @@ func TestAutomationDecideRunBranches(t *testing.T) {
 	// claimed for the recovery pass.
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if outcome, _, _, err := e.svc.decideAutomationRun(canceled, AuditVerbFireAgentAutomation, store.ClaimedRun{Automation: a, Run: run}); err == nil || outcome != "" {
-		t.Errorf("canceled context decided %q err=%v, want a transient error", outcome, err)
+	if d, err := e.svc.decideAutomationRun(canceled, AuditVerbFireAgentAutomation, store.ClaimedRun{Automation: a, Run: run}); err == nil || d.outcome != "" {
+		t.Errorf("canceled context decided %q err=%v, want a transient error", d.outcome, err)
 	}
 
 }

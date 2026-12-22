@@ -145,6 +145,11 @@ const deAgentAutomations: Record<string, TranslationEntry> = {
     description:
       "Badge: paused because the session template no longer validates",
   },
+  "agentAutomations.paused.app_disconnected": {
+    message: "Pausiert: verbundene App getrennt",
+    description:
+      "Badge: paused because the connected app that set it up was disconnected",
+  },
   "agentAutomations.paused.unknown": {
     message: "Von der Plattform pausiert",
     description: "Badge for a pause reason this version does not know",
@@ -164,6 +169,11 @@ const deAgentAutomations: Record<string, TranslationEntry> = {
     message:
       "Die Sitzungsvorlage besteht die Validierung nicht mehr, zum Beispiel weil sich ein Secret oder eine Modelleinstellung geändert hat. Ihr Ersteller kann sie bearbeiten und dann fortsetzen.",
     description: "Explanation on the detail page for a template-invalid pause",
+  },
+  "agentAutomations.pausedExplain.app_disconnected": {
+    message:
+      "Die verbundene App, die diese Automatisierung erstellt oder zuletzt geändert hat, wurde getrennt. Prüfe, was sie ausführt, und setze sie dann fort, damit sie weiter nach Zeitplan läuft.",
+    description: "Explanation on the detail page for an app-disconnected pause",
   },
   "agentAutomations.pausedExplain.unknown": {
     message:
@@ -392,7 +402,7 @@ const deAgentAutomations: Record<string, TranslationEntry> = {
   "agentAutomations.outcome.denied": {
     message: "Abgelehnt",
     description:
-      "Run outcome: the creator was no longer allowed to start the session",
+      "Run outcome: the run was no longer allowed to start its session",
   },
   "agentAutomations.outcome.didNotStart": {
     message: "Nicht gestartet",

@@ -208,7 +208,7 @@ func automationRunEmail(n store.AutomationRunNotice, links resourcemeta.Config) 
 		title = fmt.Sprintf("Automation %s's run failed", a.Name)
 		switch run.Outcome {
 		case store.AutomationRunDenied:
-			paragraph = fmt.Sprintf("Automation %s could not run at %s: its creator can no longer start agent sessions in this workspace.", a.Name, fired)
+			paragraph = fmt.Sprintf("Automation %s could not run at %s: %s", a.Name, fired, runErrorText(run.Error))
 		case store.AutomationRunFailedCreate:
 			paragraph = fmt.Sprintf("Automation %s could not start its agent session at %s: %s", a.Name, fired, runErrorText(run.Error))
 		default:
@@ -264,6 +264,8 @@ func automationPauseEmail(a store.AgentAutomation, links resourcemeta.Config) (s
 		why = "its creator can no longer start agent sessions in this workspace; a workspace admin can take it over"
 	case store.AutomationPausedTemplateInvalid:
 		why = "its saved schedule or session template no longer validates; edit it before resuming"
+	case store.AutomationPausedAppDisconnected:
+		why = "the connected app that set it up was disconnected"
 	default:
 		why = "the platform stopped it"
 	}

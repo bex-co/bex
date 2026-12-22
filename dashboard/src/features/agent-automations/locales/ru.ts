@@ -145,6 +145,11 @@ const ruAgentAutomations: Record<string, TranslationEntry> = {
     description:
       "Badge: paused because the session template no longer validates",
   },
+  "agentAutomations.paused.app_disconnected": {
+    message: "Приостановлена: подключённое приложение отключено",
+    description:
+      "Badge: paused because the connected app that set it up was disconnected",
+  },
   "agentAutomations.paused.unknown": {
     message: "Приостановлена платформой",
     description: "Badge for a pause reason this version does not know",
@@ -164,6 +169,11 @@ const ruAgentAutomations: Record<string, TranslationEntry> = {
     message:
       "Шаблон сессии больше не проходит проверку, например из-за изменения секрета или настройки модели. Его создатель может отредактировать шаблон и затем возобновить автоматизацию.",
     description: "Explanation on the detail page for a template-invalid pause",
+  },
+  "agentAutomations.pausedExplain.app_disconnected": {
+    message:
+      "Подключённое приложение, которое создало или последним изменило эту автоматизацию, было отключено. Проверьте, что она запускает, и возобновите её, чтобы она продолжила работать по расписанию.",
+    description: "Explanation on the detail page for an app-disconnected pause",
   },
   "agentAutomations.pausedExplain.unknown": {
     message:
@@ -391,7 +401,7 @@ const ruAgentAutomations: Record<string, TranslationEntry> = {
   "agentAutomations.outcome.denied": {
     message: "Отклонена",
     description:
-      "Run outcome: the creator was no longer allowed to start the session",
+      "Run outcome: the run was no longer allowed to start its session",
   },
   "agentAutomations.outcome.didNotStart": {
     message: "Не запустилась",

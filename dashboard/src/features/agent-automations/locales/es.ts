@@ -145,6 +145,11 @@ const esAgentAutomations: Record<string, TranslationEntry> = {
     description:
       "Badge: paused because the session template no longer validates",
   },
+  "agentAutomations.paused.app_disconnected": {
+    message: "En pausa: aplicación conectada desconectada",
+    description:
+      "Badge: paused because the connected app that set it up was disconnected",
+  },
   "agentAutomations.paused.unknown": {
     message: "En pausa por la plataforma",
     description: "Badge for a pause reason this version does not know",
@@ -164,6 +169,11 @@ const esAgentAutomations: Record<string, TranslationEntry> = {
     message:
       "La plantilla de la sesión ya no supera la validación, por ejemplo porque cambió un secreto o un ajuste del modelo. Su creador puede editarla y luego reanudarla.",
     description: "Explanation on the detail page for a template-invalid pause",
+  },
+  "agentAutomations.pausedExplain.app_disconnected": {
+    message:
+      "La aplicación conectada que creó o modificó por última vez esta automatización se desconectó. Revisa lo que ejecuta y reanúdala para que siga su programación.",
+    description: "Explanation on the detail page for an app-disconnected pause",
   },
   "agentAutomations.pausedExplain.unknown": {
     message:
@@ -391,7 +401,7 @@ const esAgentAutomations: Record<string, TranslationEntry> = {
   "agentAutomations.outcome.denied": {
     message: "Denegada",
     description:
-      "Run outcome: the creator was no longer allowed to start the session",
+      "Run outcome: the run was no longer allowed to start its session",
   },
   "agentAutomations.outcome.didNotStart": {
     message: "No se inició",

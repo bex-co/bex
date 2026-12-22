@@ -102,6 +102,10 @@ const PAUSED_REASONS = {
     badge: "agentAutomations.paused.template_invalid",
     explain: "agentAutomations.pausedExplain.template_invalid",
   },
+  app_disconnected: {
+    badge: "agentAutomations.paused.app_disconnected",
+    explain: "agentAutomations.pausedExplain.app_disconnected",
+  },
 } as const;
 
 const UNKNOWN_PAUSE = {

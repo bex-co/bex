@@ -83,6 +83,29 @@ func (s *Service) ownedByCaller(ctx context.Context, owner string) (caller strin
 	return caller, false, nil
 }
 
+// requestingApp is the third-party OAuth app the request came through, with
+// the consent it acts under, or nil for a person's session, an API key and
+// bex's own clients (the CLI, the mobile app). Read it before a write's
+// validation, so a consent that ends while the write runs counts as later.
+func (s *Service) requestingApp(ctx context.Context) (*store.AutomationApp, error) {
+	id, ok := core.IdentityFrom(ctx)
+	if !ok || !id.Human || id.ClientID == "" || id.PlatformClient {
+		return nil, nil
+	}
+	// PlatformClient is set only when authentication needed it, so a bex
+	// client with granular scopes still needs the registry.
+	if s.PlatformClients != nil {
+		platform, err := s.PlatformClients.IsPlatformClient(ctx, id.ClientID)
+		if err != nil {
+			return nil, err
+		}
+		if platform {
+			return nil, nil
+		}
+	}
+	return &store.AutomationApp{Subject: id.Subject, ClientID: id.ClientID, AuthorizedAt: s.Now().UTC()}, nil
+}
+
 // backgroundIdentity builds the Identity a background worker (automation
 // scheduler, child spawn/coordination, PR feedback, message queue) runs as for
 // a stored subject (created_by / author). A human or operator-provisioned

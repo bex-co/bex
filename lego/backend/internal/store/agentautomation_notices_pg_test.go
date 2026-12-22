@@ -288,7 +288,7 @@ func TestPGAutomationPauseNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	nextFire := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
-	resumed, err := f.s.ResumeAgentAutomation(ctx, f.a.ID, f.ws, repeat.Version, "", nextFire)
+	resumed, err := f.s.ResumeAgentAutomation(ctx, f.a.ID, f.ws, repeat.Version, "", nil, nextFire)
 	if err != nil || !resumed.Enabled || resumed.PausedAt != nil || resumed.PauseNotifiedAt != nil ||
 		resumed.NotifyFailureStreak != 0 || resumed.NextFireAt == nil || !resumed.NextFireAt.Equal(nextFire) ||
 		resumed.Version != repeat.Version+1 {

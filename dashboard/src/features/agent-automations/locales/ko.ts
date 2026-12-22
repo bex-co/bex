@@ -143,6 +143,11 @@ const koAgentAutomations: Record<string, TranslationEntry> = {
     description:
       "Badge: paused because the session template no longer validates",
   },
+  "agentAutomations.paused.app_disconnected": {
+    message: "일시 중지됨: 연결된 앱 연결 해제",
+    description:
+      "Badge: paused because the connected app that set it up was disconnected",
+  },
   "agentAutomations.paused.unknown": {
     message: "플랫폼에서 일시 중지함",
     description: "Badge for a pause reason this version does not know",
@@ -162,6 +167,11 @@ const koAgentAutomations: Record<string, TranslationEntry> = {
     message:
       "시크릿이나 모델 설정이 변경되는 등의 이유로 세션 템플릿이 더 이상 검증을 통과하지 못합니다. 작성자가 편집한 후 재개할 수 있습니다.",
     description: "Explanation on the detail page for a template-invalid pause",
+  },
+  "agentAutomations.pausedExplain.app_disconnected": {
+    message:
+      "이 자동화를 만들었거나 마지막으로 변경한 연결된 앱의 연결이 해제되었습니다. 실행 내용을 확인한 후 재개하면 일정대로 계속 실행됩니다.",
+    description: "Explanation on the detail page for an app-disconnected pause",
   },
   "agentAutomations.pausedExplain.unknown": {
     message:
@@ -387,7 +397,7 @@ const koAgentAutomations: Record<string, TranslationEntry> = {
   "agentAutomations.outcome.denied": {
     message: "거부됨",
     description:
-      "Run outcome: the creator was no longer allowed to start the session",
+      "Run outcome: the run was no longer allowed to start its session",
   },
   "agentAutomations.outcome.didNotStart": {
     message: "시작되지 않음",

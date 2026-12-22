@@ -25,6 +25,7 @@ describe("AutomationStatusBadge (ADR101 D3, D4)", () => {
     ["repeated_failures", "Paused: repeated failures"],
     ["creator_lost_access", "Paused: creator lost access"],
     ["template_invalid", "Paused: template invalid"],
+    ["app_disconnected", "Paused: connected app disconnected"],
     ["something_new", "Paused by the platform"],
   ])("names the platform pause %s", (reason, label) => {
     render(

@@ -155,7 +155,8 @@ func TestAutomationRunEmailNamesTheStreakAndTheSessionFailure(t *testing.T) {
 		t.Fatalf("always mail does not promise the success email its setting sends:\n%s", msg.Text())
 	}
 	denied := runNotice(store.AutomationNotifyAlways, store.AutomationRunResultFailed, store.AutomationRunDenied, 1)
-	if _, msg := automationRunEmail(denied, resourcemeta.Config{}); !strings.Contains(msg.Text(), "its creator can no longer start agent sessions") {
+	denied.Run.Error = "the connected app that set up this automation was disconnected"
+	if _, msg := automationRunEmail(denied, resourcemeta.Config{}); !strings.Contains(msg.Text(), "could not run at") || !strings.Contains(msg.Text(), denied.Run.Error) {
 		t.Fatalf("denied mail = %s", msg.Text())
 	}
 }
@@ -215,6 +216,7 @@ func TestAutomationEmailWorkerMailsEveryPlatformPause(t *testing.T) {
 	for reason, phrase := range map[string]string{
 		store.AutomationPausedCreatorLostAccess: "a workspace admin can take it over",
 		store.AutomationPausedTemplateInvalid:   "no longer validates",
+		store.AutomationPausedAppDisconnected:   "the connected app that set it up was disconnected",
 	} {
 		a := automationFixture(store.AutomationNotifyOnFailure, 0)
 		a.PausedReason = reason

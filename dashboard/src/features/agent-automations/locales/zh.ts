@@ -142,6 +142,11 @@ const zhAgentAutomations: Record<string, TranslationEntry> = {
     description:
       "Badge: paused because the session template no longer validates",
   },
+  "agentAutomations.paused.app_disconnected": {
+    message: "已暂停：已连接的应用已断开",
+    description:
+      "Badge: paused because the connected app that set it up was disconnected",
+  },
   "agentAutomations.paused.unknown": {
     message: "已被平台暂停",
     description: "Badge for a pause reason this version does not know",
@@ -161,6 +166,11 @@ const zhAgentAutomations: Record<string, TranslationEntry> = {
     message:
       "会话模板不再通过校验，例如密钥或模型设置已更改。创建者可以编辑后再恢复。",
     description: "Explanation on the detail page for a template-invalid pause",
+  },
+  "agentAutomations.pausedExplain.app_disconnected": {
+    message:
+      "创建或最后修改此自动化的已连接应用已断开连接。请确认它运行的内容，然后恢复，使其继续按计划运行。",
+    description: "Explanation on the detail page for an app-disconnected pause",
   },
   "agentAutomations.pausedExplain.unknown": {
     message: "平台已暂停此自动化。原因修复后请恢复。",
@@ -384,7 +394,7 @@ const zhAgentAutomations: Record<string, TranslationEntry> = {
   "agentAutomations.outcome.denied": {
     message: "被拒绝",
     description:
-      "Run outcome: the creator was no longer allowed to start the session",
+      "Run outcome: the run was no longer allowed to start its session",
   },
   "agentAutomations.outcome.didNotStart": {
     message: "未能启动",

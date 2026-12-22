@@ -109,7 +109,7 @@ describe("runSessionStatus", () => {
 });
 
 describe("pause reasons", () => {
-  it("names the three platform reasons and falls back for others", () => {
+  it("names the platform reasons and falls back for others", () => {
     expect(pausedReasonKey("repeated_failures")).toBe(
       "agentAutomations.paused.repeated_failures",
     );
@@ -118,6 +118,9 @@ describe("pause reasons", () => {
     );
     expect(pausedReasonKey("template_invalid")).toBe(
       "agentAutomations.paused.template_invalid",
+    );
+    expect(pausedReasonKey("app_disconnected")).toBe(
+      "agentAutomations.paused.app_disconnected",
     );
     expect(pausedReasonKey("zzz")).toBe("agentAutomations.paused.unknown");
     expect(pausedReasonKey("")).toBeNull();

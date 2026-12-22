@@ -176,7 +176,7 @@ func (f *apiFakeAgentAutomationStore) SetAgentAutomationPaused(_ context.Context
 	return cur, nil
 }
 
-func (f *apiFakeAgentAutomationStore) ResumeAgentAutomation(_ context.Context, id, workspaceID string, ifVersion int, createdBy string, nextFireAt time.Time) (store.AgentAutomation, error) {
+func (f *apiFakeAgentAutomationStore) ResumeAgentAutomation(_ context.Context, id, workspaceID string, ifVersion int, createdBy string, app *store.AutomationApp, nextFireAt time.Time) (store.AgentAutomation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	cur, ok := f.rows[id]
@@ -188,7 +188,7 @@ func (f *apiFakeAgentAutomationStore) ResumeAgentAutomation(_ context.Context, i
 	}
 	cur.Enabled = true
 	cur.PausedReason = ""
-	cur.NextFireAt = &nextFireAt
+	cur.NextFireAt, cur.App = &nextFireAt, app
 	if createdBy != "" {
 		cur.CreatedBy = createdBy
 	}

@@ -133,16 +133,16 @@ func TestPGAgentAutomationsCRUD(t *testing.T) {
 		t.Fatalf("pause missing = %v", err)
 	}
 	nextResume := next.Add(2 * time.Hour)
-	if _, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, paused.Version, "", time.Time{}); !errors.Is(err, ErrInvalid) {
+	if _, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, paused.Version, "", nil, time.Time{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("resume with zero nextFireAt = %v, want ErrInvalid", err)
 	}
-	if _, err := s.ResumeAgentAutomation(ctx, other.ID, "elsewhere", paused.Version, "", nextResume); !errors.Is(err, ErrNotFound) {
+	if _, err := s.ResumeAgentAutomation(ctx, other.ID, "elsewhere", paused.Version, "", nil, nextResume); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("resume wrong workspace = %v, want ErrNotFound", err)
 	}
-	if _, err := s.ResumeAgentAutomation(ctx, ids.New(ids.AgentAutomation), tenant.ID, 1, "", nextResume); !errors.Is(err, ErrNotFound) {
+	if _, err := s.ResumeAgentAutomation(ctx, ids.New(ids.AgentAutomation), tenant.ID, 1, "", nil, nextResume); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("resume missing = %v, want ErrNotFound", err)
 	}
-	if _, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, paused.Version-1, "", nextResume); !errors.Is(err, ErrAgentAutomationVersion) {
+	if _, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, paused.Version-1, "", nil, nextResume); !errors.Is(err, ErrAgentAutomationVersion) {
 		t.Fatalf("resume stale version = %v, want ErrAgentAutomationVersion", err)
 	}
 	stillPaused, err := s.GetAgentAutomation(ctx, other.ID)
@@ -152,7 +152,7 @@ func TestPGAgentAutomationsCRUD(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE agent_automations SET consecutive_failures=3, notify_failure_streak=4 WHERE id=$1`, other.ID); err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, paused.Version, "", nextResume)
+	resumed, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, paused.Version, "", nil, nextResume)
 	if err != nil || !resumed.Enabled || resumed.PausedReason != "" || resumed.PausedAt != nil || resumed.PauseNotifiedAt != nil ||
 		resumed.ConsecutiveFailures != 0 || resumed.NotifyFailureStreak != 0 || resumed.CreatedBy != other.CreatedBy ||
 		resumed.NextFireAt == nil || !resumed.NextFireAt.Equal(nextResume) || resumed.Version != paused.Version+1 {
@@ -175,7 +175,7 @@ func TestPGAgentAutomationsCRUD(t *testing.T) {
 		t.Fatalf("pause for take-over = %+v err=%v", pausedTakeOver, err)
 	}
 	nextTakeOver := next.Add(3 * time.Hour)
-	takenOver, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, pausedTakeOver.Version, "admin-new", nextTakeOver)
+	takenOver, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, pausedTakeOver.Version, "admin-new", nil, nextTakeOver)
 	if err != nil || !takenOver.Enabled || takenOver.PausedReason != "" || takenOver.PausedAt != nil ||
 		takenOver.CreatedBy != "admin-new" || takenOver.NextFireAt == nil || !takenOver.NextFireAt.Equal(nextTakeOver) ||
 		takenOver.Version != pausedTakeOver.Version+1 {

@@ -177,39 +177,46 @@ const (
 // create error, a canceled context) settles nothing and is returned, so the
 // run stays claimed and the recovery pass retries it after the lease.
 func (s *Service) fireAutomationRun(ctx context.Context, verb string, c store.ClaimedRun) error {
-	outcome, sessionID, errText, err := s.decideAutomationRun(ctx, verb, c)
+	d, err := s.decideAutomationRun(ctx, verb, c)
 	if err != nil {
 		return err
 	}
-	return s.settleAutomationRun(ctx, c, outcome, sessionID, errText)
+	return s.settleAutomationRun(ctx, c, d)
+}
+
+// runDecision is a run's definite outcome: the session it started or why it
+// started none, and the reason to pause the automation at once, if any.
+type runDecision struct {
+	outcome, sessionID, errText string
+	pause                       string
 }
 
 // decideAutomationRun returns the run's definite outcome, or a transient error.
-func (s *Service) decideAutomationRun(ctx context.Context, verb string, c store.ClaimedRun) (outcome, sessionID, errText string, err error) {
+func (s *Service) decideAutomationRun(ctx context.Context, verb string, c store.ClaimedRun) (runDecision, error) {
 	a, run := c.Automation, c.Run
 	key := automationIdempotencyKey(a.ID, run.FireAt)
 
 	// A retry of a fire that already created its session (the replica died
 	// before settling) finishes that fire, whatever has changed since.
 	if existing, _, err := s.Store.FindAgentSessionByIdempotencyKey(ctx, a.WorkspaceID, key); err == nil {
-		return store.AutomationRunStarted, existing.ID, "", nil
+		return runDecision{outcome: store.AutomationRunStarted, sessionID: existing.ID}, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
-		return "", "", "", err
+		return runDecision{}, err
 	}
 
 	var tpl AutomationTemplate
 	if err := json.Unmarshal(a.Template, &tpl); err != nil {
-		return store.AutomationRunFailedCreate, "", "the stored template cannot be read: " + err.Error(), nil
+		return runDecision{outcome: store.AutomationRunFailedCreate, errText: "the stored template cannot be read: " + err.Error()}, nil
 	}
 
 	// D4: the creator's identity, through the same can_create check a manual
 	// create runs.
 	if a.CreatedBy == "" {
-		return store.AutomationRunDenied, "", "the automation has no creator", nil
+		return runDecision{outcome: store.AutomationRunDenied, errText: "the automation has no creator", pause: AutomationPausedCreatorLostAccess}, nil
 	}
 	id, err := s.backgroundIdentity(ctx, a.CreatedBy)
 	if err != nil {
-		return "", "", "", err
+		return runDecision{}, err
 	}
 	ctx = core.WithIdentity(ctx, id)
 	ctx = core.WithWorkspace(ctx, a.WorkspaceID)
@@ -218,17 +225,31 @@ func (s *Service) decideAutomationRun(ctx context.Context, verb string, c store.
 	ctx = core.WithAutomationFire(ctx)
 	if _, err := s.AuthorizeWorkspaceAs(ctx, verb, core.RelCanCreate, a.WorkspaceID); err != nil {
 		if errors.Is(err, core.ErrForbidden) {
-			return store.AutomationRunDenied, "", "the creator can no longer create sessions in this workspace", nil
+			return runDecision{outcome: store.AutomationRunDenied, errText: "the creator can no longer create sessions in this workspace", pause: AutomationPausedCreatorLostAccess}, nil
 		}
-		return "", "", "", err
+		return runDecision{}, err
+	}
+
+	// D4: an app's automation runs only while the member's consent to the app
+	// that set it up lasts. A consent given again later does not restart it: a
+	// person resumes it.
+	if app := a.App; app != nil {
+		revokedAt, revoked, err := s.Automations.OAuthRevokedAt(ctx, app.Subject, app.ClientID)
+		if err != nil {
+			return runDecision{}, err
+		}
+		if revoked && !revokedAt.Before(app.AuthorizedAt) {
+			return runDecision{outcome: store.AutomationRunDenied, errText: "the connected app that set up this automation was disconnected",
+				pause: AutomationPausedAppDisconnected}, nil
+		}
 	}
 
 	// D6: skip while the previous run's session is still working.
 	// A started session whose row is gone (empty phase) no longer blocks.
 	if previous, phase, found, err := s.Automations.LatestStartedSessionPhase(ctx, a.ID); err != nil {
-		return "", "", "", err
+		return runDecision{}, err
 	} else if found && phase != "" && stateOf(phase) == StateWorking {
-		return store.AutomationRunSkippedOverlap, "", "the previous run's session " + previous + " is still working", nil
+		return runDecision{outcome: store.AutomationRunSkippedOverlap, errText: "the previous run's session " + previous + " is still working"}, nil
 	}
 
 	req := tpl.createRequest(a, key)
@@ -236,11 +257,11 @@ func (s *Service) decideAutomationRun(ctx context.Context, verb string, c store.
 	view, err := s.Create(ctx, req)
 	switch {
 	case err == nil:
-		return store.AutomationRunStarted, view.ID, note, nil
+		return runDecision{outcome: store.AutomationRunStarted, sessionID: view.ID, errText: note}, nil
 	case isDefiniteRefusal(err):
-		return store.AutomationRunFailedCreate, "", truncateRunError(err.Error()), nil
+		return runDecision{outcome: store.AutomationRunFailedCreate, errText: truncateRunError(err.Error())}, nil
 	}
-	return "", "", "", err
+	return runDecision{}, err
 }
 
 // retiredTemplateModel lets a run whose template names a model the profile no
@@ -314,12 +335,12 @@ func truncateRunError(msg string) string {
 }
 
 // settleAutomationRun books the outcome and applies the D7 auto-pause: a denied
-// run pauses the automation at once (creator_lost_access) and the third
+// run pauses the automation at once for the reason it was denied and the third
 // consecutive failed_create pauses it (repeated_failures). A run somebody else
 // already settled is left as stored.
-func (s *Service) settleAutomationRun(ctx context.Context, c store.ClaimedRun, outcome, sessionID, errText string) error {
+func (s *Service) settleAutomationRun(ctx context.Context, c store.ClaimedRun, d runDecision) error {
 	a, run := c.Automation, c.Run
-	failures, err := s.Automations.SettleRun(ctx, a.ID, run.FireAt, outcome, sessionID, errText)
+	failures, err := s.Automations.SettleRun(ctx, a.ID, run.FireAt, d.outcome, d.sessionID, d.errText)
 	if errors.Is(err, store.ErrAgentAutomationRunSettled) || errors.Is(err, store.ErrNotFound) {
 		log.Printf("agent-automations: %s fire_at=%s was already settled or deleted", a.ID, run.FireAt.UTC().Format(time.RFC3339Nano))
 		return nil
@@ -328,19 +349,16 @@ func (s *Service) settleAutomationRun(ctx context.Context, c store.ClaimedRun, o
 		return err
 	}
 	log.Printf("agent-automations: %s fire_at=%s workspace=%s outcome=%s session=%s missed=%d",
-		a.ID, run.FireAt.UTC().Format(time.RFC3339Nano), a.WorkspaceID, outcome, sessionID, run.MissedTicks)
+		a.ID, run.FireAt.UTC().Format(time.RFC3339Nano), a.WorkspaceID, d.outcome, d.sessionID, run.MissedTicks)
 
-	reason := ""
-	switch {
-	case outcome == store.AutomationRunDenied:
-		reason = AutomationPausedCreatorLostAccess
-	case outcome == store.AutomationRunFailedCreate && failures >= automationFailureLimit:
+	reason := d.pause
+	if d.outcome == store.AutomationRunFailedCreate && failures >= automationFailureLimit {
 		reason = AutomationPausedRepeatedFailures
 	}
 	if reason != "" {
 		if _, err := s.Automations.SetAgentAutomationPaused(ctx, a.ID, true, reason); err != nil {
 			// The run is booked; the next failed run pauses again.
-			log.Printf("agent-automations: %s run settled %s but pausing (%s) failed: %v", a.ID, outcome, reason, err)
+			log.Printf("agent-automations: %s run settled %s but pausing (%s) failed: %v", a.ID, d.outcome, reason, err)
 		} else {
 			log.Printf("agent-automations: %s paused: %s", a.ID, reason)
 		}

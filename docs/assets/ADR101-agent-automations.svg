@@ -86,7 +86,7 @@
   <rect class="b req" x="30" y="448" width="330" height="88"/>
   <text x="44" y="470" class="t">③ Re-authorize as the creator</text>
   <text x="44" y="490" class="m">core.WithIdentity(creator) → can_create?</text>
-  <text x="44" y="508" class="m">no → denied, pause: creator_lost_access</text>
+  <text x="44" y="508" class="m">no, or app consent ended → denied, paused</text>
   <text x="44" y="526" class="s">same check a manual session gets</text>
 
   <rect class="b req" x="420" y="448" width="300" height="88"/>
@@ -117,16 +117,16 @@
   <text x="44" y="646" class="m">started</text><text x="200" y="646" class="s">session id recorded</text>
   <text x="44" y="664" class="m">skipped_overlap</text><text x="200" y="664" class="s">nothing started</text>
   <text x="44" y="682" class="m">failed_create</text><text x="200" y="682" class="s">real error kept</text>
-  <text x="44" y="700" class="m">denied</text><text x="200" y="700" class="s">creator lost access</text>
+  <text x="44" y="700" class="m">denied</text><text x="200" y="700" class="s">access or app consent ended</text>
   <text x="44" y="718" class="m">claimed</text><text x="200" y="718" class="s">crash window, retried</text>
   <text x="44" y="742" class="s">missed ticks counted inside the run that fired</text>
 
   <rect class="b bad" x="430" y="600" width="300" height="168"/>
   <text x="444" y="622" class="t">Auto-pause</text>
-  <text x="444" y="646" class="m">3 consecutive failed_create / denied</text>
+  <text x="444" y="646" class="m">3 × failed_create, or 1 × denied</text>
   <text x="444" y="664" class="m">→ enabled=false, paused_reason</text>
   <text x="444" y="682" class="m">repeated_failures · template_invalid</text>
-  <text x="444" y="700" class="m">creator_lost_access</text>
+  <text x="444" y="700" class="m">creator_lost_access · app_disconnected</text>
   <text x="444" y="724" class="s">push to the creator · Resume in the</text>
   <text x="444" y="740" class="s">dashboard · admins may take over</text>
 

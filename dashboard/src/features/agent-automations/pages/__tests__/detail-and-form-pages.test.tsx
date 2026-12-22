@@ -191,6 +191,18 @@ describe("AutomationDetailPage", () => {
     expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
   });
 
+  it("says a disconnected app paused the automation and offers Resume", () => {
+    state.automation = automation({
+      enabled: false,
+      pausedReason: "app_disconnected",
+    });
+    render(<AutomationDetailPage automationId="aut-1" />);
+    expect(screen.getByTestId("automation-paused-alert")).toHaveTextContent(
+      "connected app that created or last changed this automation was disconnected",
+    );
+    expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+  });
+
   it("an admin viewing another member's automation can take it over but not edit it", () => {
     state.creator = false;
     state.admin = true;

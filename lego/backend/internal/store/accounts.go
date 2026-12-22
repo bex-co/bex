@@ -451,6 +451,9 @@ func (s *PGStore) CleanupAccountSubject(ctx context.Context, subject, marker str
 			`UPDATE agent_skills SET updated_by = $2 WHERE updated_by = $1`,
 			`UPDATE agent_skill_versions SET created_by = $2 WHERE created_by = $1`,
 			`UPDATE agent_automations SET created_by = $2 WHERE created_by = $1`,
+			// oauth_revocations.subject moves to the same marker above, so the
+			// pair still matches.
+			`UPDATE agent_automations SET app_subject = $2 WHERE app_subject = $1`,
 			`UPDATE agent_sessions SET created_by = $2 WHERE created_by = $1`,
 			// Each data-use acknowledgement the account gave keeps its time and
 			// agent and names the marker (w9/m1018). A workspace's acks are a

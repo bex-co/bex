@@ -38,7 +38,7 @@ Everything else a Cloud Agent user does still needs the dashboard, the API or MC
   - it claims due rows with `SKIP LOCKED` and records `(automation_id, fire_at)`;
   - it re-authorizes as the creator, then calls `Service.Create` with `aut:<id>:<fire_at>` as the idempotency key;
   - overlapping fires are `skipped_overlap`;
-  - three failures auto-pause the automation, with `pausedReason` set to `repeated_failures`, `creator_lost_access` or `template_invalid`.
+  - three failures auto-pause the automation, with `pausedReason` set to `repeated_failures`, `creator_lost_access`, `template_invalid` or `app_disconnected`.
 - **Operations.** `list` (with `mine`), `get`, `create`, `update` (`ifVersion`), `delete`, `pause`, `resume`, `run` (run now, answers 201 with the settled run), `take-over` and `runs`, on REST, GraphQL and MCP.
 - **Run outcomes.** `claimed`, `started`, `skipped_overlap`, `failed_create` and `denied`.
 

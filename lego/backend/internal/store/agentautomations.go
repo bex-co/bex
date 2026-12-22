@@ -53,9 +53,29 @@ type AgentAutomation struct {
 	// a reason); PauseNotifiedAt when its creator was last told.
 	PausedAt        *time.Time
 	PauseNotifiedAt *time.Time
-	Version         int
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// App is the connected app that last created, changed or resumed the
+	// automation; nil when a person did it directly.
+	App       *AutomationApp
+	Version   int
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// AutomationApp is a third-party OAuth app that set an automation up: the
+// (Subject, ClientID) consent it acted under, the key OAuthRevokedAt reads,
+// and when.
+type AutomationApp struct {
+	Subject      string
+	ClientID     string
+	AuthorizedAt time.Time
+}
+
+// columns are the app_* column values; a nil app is three NULLs.
+func (a *AutomationApp) columns() (subject, clientID *string, authorizedAt *time.Time) {
+	if a == nil {
+		return nil, nil, nil
+	}
+	return &a.Subject, &a.ClientID, &a.AuthorizedAt
 }
 
 // Email notification settings of an automation (w9/m343).
@@ -69,12 +89,13 @@ const (
 // AutomationNotifyEmails are the email settings, in the order surfaces list them.
 var AutomationNotifyEmails = []string{AutomationNotifyAlways, AutomationNotifyOnFailure, AutomationNotifyOnSuccess, AutomationNotifyNever}
 
-// Reasons the platform pauses an automation (ADR101 D7); the migration 0209
-// CHECK lists the same three.
+// Reasons the platform pauses an automation (ADR101 D4, D7); the
+// agent_automations_paused_reason_check constraint lists the same ones.
 const (
 	AutomationPausedRepeatedFailures  = "repeated_failures"
 	AutomationPausedCreatorLostAccess = "creator_lost_access"
 	AutomationPausedTemplateInvalid   = "template_invalid"
+	AutomationPausedAppDisconnected   = "app_disconnected"
 )
 
 // Outcomes of an AgentAutomationRun.
@@ -144,17 +165,22 @@ var (
 const agentAutomationColumns = `id, workspace_id, name, enabled, created_by, triggers, template, overlap_policy,
 	next_fire_at, last_fire_at, coalesce(last_session_id, ''), coalesce(paused_reason, ''),
 	consecutive_failures, notify_email, notify_failure_streak, paused_at, pause_notified_at,
-	version, created_at, updated_at`
+	app_subject, app_client_id, app_authorized_at, version, created_at, updated_at`
 
 const agentAutomationRunColumns = `automation_id, fire_at, outcome, coalesce(session_id, ''), missed_ticks, error,
 	claimed_until, created_at, settled_at`
 
 func scanAgentAutomation(row pgx.Row) (AgentAutomation, error) {
 	var a AgentAutomation
+	var appSubject, appClientID *string
+	var appAuthorizedAt *time.Time
 	err := row.Scan(&a.ID, &a.WorkspaceID, &a.Name, &a.Enabled, &a.CreatedBy, &a.Triggers, &a.Template,
 		&a.OverlapPolicy, &a.NextFireAt, &a.LastFireAt, &a.LastSessionID, &a.PausedReason,
 		&a.ConsecutiveFailures, &a.NotifyEmail, &a.NotifyFailureStreak, &a.PausedAt, &a.PauseNotifiedAt,
-		&a.Version, &a.CreatedAt, &a.UpdatedAt)
+		&appSubject, &appClientID, &appAuthorizedAt, &a.Version, &a.CreatedAt, &a.UpdatedAt)
+	if err == nil && appClientID != nil {
+		a.App = &AutomationApp{Subject: *appSubject, ClientID: *appClientID, AuthorizedAt: *appAuthorizedAt}
+	}
 	return a, err
 }
 
@@ -194,13 +220,15 @@ func (s *PGStore) CreateAgentAutomation(ctx context.Context, in AgentAutomation)
 	if policy == "" {
 		policy = "skip"
 	}
+	appSubject, appClientID, appAuthorizedAt := in.App.columns()
 	out, err := scanAgentAutomation(s.Pool.QueryRow(ctx, `
 		INSERT INTO agent_automations (id, workspace_id, name, enabled, created_by, triggers, template,
-			overlap_policy, next_fire_at, paused_reason, notify_email)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), $11)
+			overlap_policy, next_fire_at, paused_reason, notify_email, app_subject, app_client_id, app_authorized_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), $11, $12, $13, $14)
 		RETURNING `+agentAutomationColumns,
 		in.ID, in.WorkspaceID, in.Name, in.Enabled, in.CreatedBy, orEmptyJSON(in.Triggers, "[]"),
-		orEmptyJSON(in.Template, "{}"), policy, in.NextFireAt, in.PausedReason, cmp.Or(in.NotifyEmail, AutomationNotifyOnFailure)))
+		orEmptyJSON(in.Template, "{}"), policy, in.NextFireAt, in.PausedReason, cmp.Or(in.NotifyEmail, AutomationNotifyOnFailure),
+		appSubject, appClientID, appAuthorizedAt))
 	if err != nil {
 		return AgentAutomation{}, classify("agent automation", err)
 	}
@@ -274,22 +302,26 @@ func clampLimit(limit int) int {
 // enabled, triggers, template, overlap policy, email setting, next fire time) when its
 // version is still ifVersion, and bumps the version. A stale version is
 // ErrAgentAutomationVersion, a missing row ErrNotFound and a taken name
-// ErrConflict. A non-empty CreatedBy replaces the creator (take-over, ADR101 D4).
+// ErrConflict. A non-empty CreatedBy replaces the creator (take-over, ADR101 D4),
+// and App replaces the recorded app, nil clearing it.
 // Pause state, counters and run history are not touched.
 func (s *PGStore) UpdateAgentAutomation(ctx context.Context, in AgentAutomation, ifVersion int) (AgentAutomation, error) {
 	policy := in.OverlapPolicy
 	if policy == "" {
 		policy = "skip"
 	}
+	appSubject, appClientID, appAuthorizedAt := in.App.columns()
 	out, err := scanAgentAutomation(s.Pool.QueryRow(ctx, `
 		UPDATE agent_automations
 		SET name=$3, enabled=$4, triggers=$5, template=$6, overlap_policy=$7, next_fire_at=$8,
 		    created_by=COALESCE(NULLIF($10, ''), created_by), notify_email=$11,
+		    app_subject=$12, app_client_id=$13, app_authorized_at=$14,
 		    version=version+1, updated_at=now()
 		WHERE id=$1 AND version=$2 AND workspace_id=$9
 		RETURNING `+agentAutomationColumns,
 		in.ID, ifVersion, in.Name, in.Enabled, orEmptyJSON(in.Triggers, "[]"), orEmptyJSON(in.Template, "{}"),
-		policy, in.NextFireAt, in.WorkspaceID, in.CreatedBy, in.NotifyEmail))
+		policy, in.NextFireAt, in.WorkspaceID, in.CreatedBy, in.NotifyEmail,
+		appSubject, appClientID, appAuthorizedAt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
 		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_automations WHERE id=$1 AND workspace_id=$2)`,
@@ -380,17 +412,18 @@ func (s *PGStore) SetAgentAutomationPaused(ctx context.Context, id string, pause
 
 // ResumeAgentAutomation atomically re-enables an automation when its version is
 // still ifVersion: it sets enabled=true, clears pause state and failure
-// counters, writes nextFireAt (and createdBy when non-empty, for take-over of a
+// counters, records app (nil clears it), writes nextFireAt (and createdBy when non-empty, for take-over of a
 // creator_lost_access pause), and bumps version by 1. A stale version is
 // ErrAgentAutomationVersion, a missing row (or wrong workspace) ErrNotFound,
 // and a zero nextFireAt ErrInvalid.
-func (s *PGStore) ResumeAgentAutomation(ctx context.Context, id, workspaceID string, ifVersion int, createdBy string, nextFireAt time.Time) (AgentAutomation, error) {
+func (s *PGStore) ResumeAgentAutomation(ctx context.Context, id, workspaceID string, ifVersion int, createdBy string, app *AutomationApp, nextFireAt time.Time) (AgentAutomation, error) {
 	if !textBindable(id) || !textBindable(workspaceID) {
 		return AgentAutomation{}, ErrNotFound
 	}
 	if nextFireAt.IsZero() || !textBindable(createdBy) {
 		return AgentAutomation{}, ErrInvalid
 	}
+	appSubject, appClientID, appAuthorizedAt := app.columns()
 	out, err := scanAgentAutomation(s.Pool.QueryRow(ctx, `
 		UPDATE agent_automations
 		SET enabled = true,
@@ -401,11 +434,12 @@ func (s *PGStore) ResumeAgentAutomation(ctx context.Context, id, workspaceID str
 		    notify_failure_streak = 0,
 		    created_by = COALESCE(NULLIF($4, ''), created_by),
 		    next_fire_at = $5,
+		    app_subject = $6, app_client_id = $7, app_authorized_at = $8,
 		    version = version + 1,
 		    updated_at = now()
 		WHERE id = $1 AND workspace_id = $2 AND version = $3
 		RETURNING `+agentAutomationColumns,
-		id, workspaceID, ifVersion, createdBy, nextFireAt))
+		id, workspaceID, ifVersion, createdBy, nextFireAt, appSubject, appClientID, appAuthorizedAt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
 		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_automations WHERE id=$1 AND workspace_id=$2)`,

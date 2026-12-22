@@ -51,6 +51,7 @@ const (
 	AutomationPausedRepeatedFailures  = store.AutomationPausedRepeatedFailures
 	AutomationPausedCreatorLostAccess = store.AutomationPausedCreatorLostAccess
 	AutomationPausedTemplateInvalid   = store.AutomationPausedTemplateInvalid
+	AutomationPausedAppDisconnected   = store.AutomationPausedAppDisconnected
 
 	// Named error codes.
 	CodeAutomationInvalid           = "AGENT_AUTOMATION_INVALID"
@@ -248,7 +249,9 @@ type AutomationStore interface {
 	UpdateAgentAutomation(ctx context.Context, in store.AgentAutomation, ifVersion int) (store.AgentAutomation, error)
 	DeleteAgentAutomation(ctx context.Context, id string) error
 	SetAgentAutomationPaused(ctx context.Context, id string, paused bool, reason string) (store.AgentAutomation, error)
-	ResumeAgentAutomation(ctx context.Context, id, workspaceID string, ifVersion int, createdBy string, nextFireAt time.Time) (store.AgentAutomation, error)
+	ResumeAgentAutomation(ctx context.Context, id, workspaceID string, ifVersion int, createdBy string, app *store.AutomationApp, nextFireAt time.Time) (store.AgentAutomation, error)
+	// OAuthRevokedAt is when the member last ended the app's consent.
+	OAuthRevokedAt(ctx context.Context, subject, clientID string) (time.Time, bool, error)
 
 	// The scheduler's side (ADR101 D3): claim due automations and stale runs,
 	// settle a run, read the run history and the latest started session's phase, and
@@ -438,8 +441,13 @@ func (s *Service) CreateAgentAutomation(ctx context.Context, ownerID string, in 
 	if in.Template == nil {
 		return AgentAutomation{}, automationInvalid("template", "an automation needs a template")
 	}
+	app, err := s.requestingApp(ctx)
+	if err != nil {
+		return AgentAutomation{}, err
+	}
 	row := store.AgentAutomation{
-		ID: ids.New(ids.AgentAutomation), WorkspaceID: workspaceID, Name: *in.Name, Enabled: in.Enabled == nil || *in.Enabled,
+		App: app,
+		ID:  ids.New(ids.AgentAutomation), WorkspaceID: workspaceID, Name: *in.Name, Enabled: in.Enabled == nil || *in.Enabled,
 		CreatedBy: caller, OverlapPolicy: automationOverlapSkip, NotifyEmail: store.AutomationNotifyOnFailure,
 	}
 	if err := validateAutomationName(row.Name); err != nil {
@@ -498,6 +506,9 @@ func (s *Service) UpdateAgentAutomation(ctx context.Context, ownerID, ref string
 	}
 	before := row
 	row.CreatedBy = caller
+	if row.App, err = s.requestingApp(ctx); err != nil {
+		return AgentAutomation{}, err
+	}
 	version := row.Version
 	if in.IfVersion != nil {
 		version = *in.IfVersion
@@ -642,7 +653,11 @@ func (s *Service) ResumeAgentAutomation(ctx context.Context, ownerID, ref string
 	if row.Enabled {
 		return s.namedAutomation(ctx, row)
 	}
-	return s.reactivate(ctx, workspaceID, row, "", ref)
+	app, err := s.requestingApp(ctx)
+	if err != nil {
+		return AgentAutomation{}, err
+	}
+	return s.reactivate(ctx, workspaceID, row, "", app, ref)
 }
 
 // TakeOverAgentAutomation makes the calling admin (can_manage) the creator of
@@ -668,8 +683,12 @@ func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref stri
 	if caller == "" {
 		return AgentAutomation{}, core.ErrForbidden
 	}
+	app, err := s.requestingApp(ctx)
+	if err != nil {
+		return AgentAutomation{}, err
+	}
 	if row.PausedReason == AutomationPausedCreatorLostAccess {
-		return s.reactivate(ctx, workspaceID, row, caller, ref)
+		return s.reactivate(ctx, workspaceID, row, caller, app, ref)
 	}
 	if row.CreatedBy == caller {
 		return s.namedAutomation(ctx, row)
@@ -681,7 +700,7 @@ func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref stri
 	if _, err := s.validateAutomationTemplate(ctx, workspaceID, view.Template); err != nil {
 		return AgentAutomation{}, err
 	}
-	row.CreatedBy = caller
+	row.CreatedBy, row.App = caller, app
 	if row.Enabled {
 		if row.NextFireAt, err = s.nextFireFor(row); err != nil {
 			return AgentAutomation{}, err
@@ -693,8 +712,8 @@ func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref stri
 
 // reactivate validates row, clears its pause and writes the new nextFireAt
 // (and createdBy when taking over a creator_lost_access pause) in one atomic
-// version-checked update.
-func (s *Service) reactivate(ctx context.Context, workspaceID string, row store.AgentAutomation, createdBy, ref string) (AgentAutomation, error) {
+// version-checked update that records app as what set the automation up.
+func (s *Service) reactivate(ctx context.Context, workspaceID string, row store.AgentAutomation, createdBy string, app *store.AutomationApp, ref string) (AgentAutomation, error) {
 	if err := s.validateStoredAutomation(ctx, workspaceID, row); err != nil {
 		return AgentAutomation{}, err
 	}
@@ -703,7 +722,7 @@ func (s *Service) reactivate(ctx context.Context, workspaceID string, row store.
 	if err != nil {
 		return AgentAutomation{}, err
 	}
-	resumed, err := s.Automations.ResumeAgentAutomation(ctx, row.ID, row.WorkspaceID, row.Version, createdBy, *next)
+	resumed, err := s.Automations.ResumeAgentAutomation(ctx, row.ID, row.WorkspaceID, row.Version, createdBy, app, *next)
 	return s.automationResult(ctx, resumed, err, ref)
 }
 
