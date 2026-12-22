@@ -662,7 +662,6 @@ export const pt = {
     cancel: "Cancelar",
     offline:
       "Offline. Exibindo o workspace atual sem dados de tenant em cache.",
-    loadingTitle: "Abrindo seu workspace",
     loadingBody: "Verificando sua participação no workspace do bex.",
     switchingTitle: "Trocando de workspace",
     switchingBody: "Limpando o workspace anterior antes de abrir o próximo.",

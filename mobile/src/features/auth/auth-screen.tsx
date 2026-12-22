@@ -70,6 +70,17 @@ export function AuthStateScreen({
   );
 }
 
+/** The one screen from launch until there is something to show. */
+export function OpeningScreen() {
+  return (
+    <AuthStateScreen
+      titleKey="auth.loadingTitle"
+      bodyKey="auth.loadingBody"
+      busy
+    />
+  );
+}
+
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   content: {

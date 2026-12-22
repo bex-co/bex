@@ -669,7 +669,6 @@ export const de = {
     cancel: "Abbrechen",
     offline:
       "Offline. Der aktuelle Workspace wird ohne zwischengespeicherte Tenant-Daten angezeigt.",
-    loadingTitle: "Dein Workspace wird geöffnet",
     loadingBody: "Deine bex-Workspace-Mitgliedschaft wird geprüft.",
     switchingTitle: "Workspace wird gewechselt",
     switchingBody:

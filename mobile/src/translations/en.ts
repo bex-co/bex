@@ -653,7 +653,6 @@ export const en = {
     cancel: "Cancel",
     offline:
       "Offline. Showing the current workspace without cached tenant data.",
-    loadingTitle: "Opening your workspace",
     loadingBody: "Checking your bex workspace membership.",
     switchingTitle: "Switching workspace",
     switchingBody: "Clearing the previous workspace before opening the next.",

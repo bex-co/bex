@@ -644,7 +644,6 @@ export const ko = {
     cancel: "취소",
     offline:
       "오프라인입니다. 캐시된 테넌트 데이터 없이 현재 워크스페이스를 표시합니다.",
-    loadingTitle: "워크스페이스 여는 중",
     loadingBody: "bex 워크스페이스 멤버십을 확인하는 중입니다.",
     switchingTitle: "워크스페이스 전환 중",
     switchingBody:

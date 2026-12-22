@@ -621,7 +621,6 @@ export const zh = {
     confirm: "切换",
     cancel: "取消",
     offline: "当前处于离线状态。不会显示缓存的租户数据。",
-    loadingTitle: "正在打开工作区",
     loadingBody: "正在检查你的 bex 工作区成员资格。",
     switchingTitle: "正在切换工作区",
     switchingBody: "正在清除上一个工作区的数据，然后打开下一个工作区。",

@@ -671,7 +671,6 @@ export const es = {
     cancel: "Cancelar",
     offline:
       "Sin conexión. Se muestra el espacio de trabajo actual sin datos del inquilino en caché.",
-    loadingTitle: "Abriendo tu espacio de trabajo",
     loadingBody: "Comprobando tu pertenencia al espacio de trabajo de bex.",
     switchingTitle: "Cambiando de espacio de trabajo",
     switchingBody:

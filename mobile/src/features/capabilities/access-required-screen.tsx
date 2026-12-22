@@ -9,6 +9,7 @@ import { DetailHeader } from "@/components/detail-header";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, space, useTheme } from "@/common/theme";
 import { RecoveryHoldContext } from "@/common/hooks/use-recovery";
+import { OpeningScreen } from "@/features/auth/auth-screen";
 import { useCapabilities } from "./capabilities-provider";
 import { useHeldAccess } from "./use-held-access";
 import { accessMessage, type CapabilityAction } from "./capability-policy";
@@ -96,6 +97,9 @@ export function AccessRequiredCard({ action }: { action: CapabilityAction }) {
 export function AccessRequiredScreen({ action }: { action: CapabilityAction }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  const { opening } = useCapabilities();
+  // Nothing is restricted before the first answer.
+  if (opening) return <OpeningScreen />;
   return (
     <SafeAreaView
       edges={["top", "bottom", "left", "right"]}

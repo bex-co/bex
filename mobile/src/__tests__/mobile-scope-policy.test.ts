@@ -162,6 +162,8 @@ const allowedGraphqlOperations: Record<string, string> = {
     "query|ownerId|coverage,degradedSources,kind,period,rows,services,state,through,total,usage",
   MobileViewerCapabilities:
     "query|fresh,ownerId|action,fresh,grants,outcome,reason,viewerCapabilities",
+  MobileWorkspaceAccess:
+    "query|ownerId|action,createdAt,fresh,grants,id,name,outcome,plan,reason,role,viewerCapabilities,workspaces",
   MobileWorkspaces: "query||createdAt,id,name,plan,role,workspaces",
 };
 

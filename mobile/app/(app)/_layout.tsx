@@ -1,6 +1,7 @@
+import { useRef } from "react";
 import { Redirect, Stack } from "expo-router";
 import { useTheme } from "@/common/theme";
-import { AuthStateScreen } from "@/features/auth/auth-screen";
+import { AuthStateScreen, OpeningScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
 import {
   useWorkspace,
@@ -21,26 +22,34 @@ export const unstable_settings = { initialRouteName: "(tabs)" };
 
 function WorkspaceStack() {
   const theme = useTheme().colorTheme;
-  const { status, offline, switching, retry } = useWorkspace();
+  const { status, selected, offline, switching, retry } = useWorkspace();
   const { signOut } = useAuth();
-  const { generation } = useCapabilities();
+  const { generation, opening } = useCapabilities();
+  const switched = useRef(false);
+  // Once a workspace's screens are up, a lost connection must not take them,
+  // and the link that opened them, away.
+  const shown = useRef<string | null>(null);
   // A failed or empty workspace load is otherwise a dead end (no drawer behind
   // the gate), so both offer sign-out — the only way to mint a fresh token when
   // the current session lacks capability scope (w11 auth contract).
   const signOutAction = () => void signOut().catch(() => undefined);
-  if (status === "loading" || switching) {
+  if (switching) switched.current = true;
+  if (
+    status === "loading" ||
+    switching ||
+    (opening && shown.current !== selected?.id)
+  ) {
+    shown.current = null;
+    if (!switched.current) return <OpeningScreen />;
     return (
       <AuthStateScreen
-        titleKey={
-          switching ? "workspace.switchingTitle" : "workspace.loadingTitle"
-        }
-        bodyKey={
-          switching ? "workspace.switchingBody" : "workspace.loadingBody"
-        }
+        titleKey="workspace.switchingTitle"
+        bodyKey="workspace.switchingBody"
         busy
       />
     );
   }
+  switched.current = false;
   if (status === "error") {
     return (
       <AuthStateScreen
@@ -74,6 +83,7 @@ function WorkspaceStack() {
       </SafeAreaView>
     );
   }
+  shown.current = selected?.id ?? null;
   return (
     <Stack
       key={generation}
@@ -91,13 +101,7 @@ function WorkspaceStack() {
 export default function AppLayout() {
   const { state } = useAuth();
   if (state.status === "loading") {
-    return (
-      <AuthStateScreen
-        titleKey="auth.loadingTitle"
-        bodyKey="auth.loadingBody"
-        busy
-      />
-    );
+    return <OpeningScreen />;
   }
   if (state.status !== "signedIn") return <Redirect href="/sign-in" />;
   return (

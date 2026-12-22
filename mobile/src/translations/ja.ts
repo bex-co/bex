@@ -655,7 +655,6 @@ export const ja = {
     cancel: "キャンセル",
     offline:
       "オフラインです。キャッシュされたテナントデータなしで、現在のワークスペースを表示しています。",
-    loadingTitle: "ワークスペースを開いています",
     loadingBody: "bex のワークスペースのメンバーシップを確認しています。",
     switchingTitle: "ワークスペースを切り替えています",
     switchingBody:
