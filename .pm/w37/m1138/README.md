@@ -1,12 +1,12 @@
 # w37 · m1138 — Cut static-site build, publish, and rollback deploy latency via slim publish-only OCI stages, concurrent Go S3 uploads, and server-side S3 `CopyObject` rollbacks
 
-**Worker:** worker37 **Goal:** shrink native static-site publish-carrier OCI images from full ~200–700 MB Node/toolchain roots down to a ~5 MB `busybox` + `$PUBLISH_PATH` final stage, replace the slow `aws-cli` S3 sync with a concurrent Go `/static-publish` binary + parallel variant encoder, and replace full download-and-reupload rollbacks with server-side S3 `CopyObject`. **Status:** todo (t002, t003 done)
+**Worker:** worker37 **Goal:** shrink native static-site publish-carrier OCI images from full ~200–700 MB Node/toolchain roots down to a ~5 MB `busybox` + `$PUBLISH_PATH` final stage, replace the slow `aws-cli` S3 sync with a concurrent Go `/static-publish` binary + parallel variant encoder, and replace full download-and-reupload rollbacks with server-side S3 `CopyObject`. **Status:** todo (t001, t002, t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Emit a slim `busybox` publish-only final OCI stage for native static sites in `nativeDockerfile` and fix `xdgBuildctl` base extraction](t001.md) | 1h45m | — |
+| t001 | [Emit a slim `busybox` publish-only final OCI stage for native static sites in `nativeDockerfile` and fix `xdgBuildctl` base extraction](done/t001.md) — **DONE** | 1h45m | — |
 | t002 | [Replace `aws s3 sync` with a concurrent Go `/static-publish` binary (with canonical bare-MIME parity) and parallelize `cmd/static-variants`](done/t002.md) — **DONE** | 2h | — |
 | t003 | [Replace `fetchContainer` download-and-reupload rollbacks with server-side S3 `CopyObject` inside `bex-build-job-shape` admission](done/t003.md) — **DONE** | 1h15m | w37/m1138/t002 |
 | t004 | [Measure live before/after deploy and rollback latency on a disposable Node static site in `bex-canary` and update `ADR029`](t004.md) | 30m | w37/m1138/t001, w37/m1138/t003 |

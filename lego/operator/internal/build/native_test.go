@@ -1679,9 +1679,11 @@ func TestStaticSiteBuildLeavesNoSecretFileInItsRoot(t *testing.T) {
 	if want := `RUN set -e; for name in -dash.txt .env .npmrc absent confdir; do [ -d "./$name" ] && [ ! -L "./$name" ] || rm -f "./$name"; done`; step != want {
 		t.Fatalf("unlink step = %q, want %q", step, want)
 	}
-	// The image's last step, after the build command.
-	if !strings.Contains(dockerfile, "RUN --mount=type=secret,id=render-env") || !strings.HasSuffix(dockerfile, "\n"+step+"\n") {
-		t.Fatalf("the unlink step does not end the static image after its build:\n%s", dockerfile)
+	// The build stage's last step, after the build command and right before
+	// the carrier stages the publish directory (nativeStaticCarrier).
+	carrier, _ := nativeStaticCarrier(o)
+	if !strings.Contains(dockerfile, "RUN --mount=type=secret,id=render-env") || !strings.HasSuffix(dockerfile, "\n"+step+"\n"+carrier) {
+		t.Fatalf("the unlink step does not end the static build after its command:\n%s", dockerfile)
 	}
 	script, _ := strings.CutPrefix(step, "RUN ")
 	root := t.TempDir()

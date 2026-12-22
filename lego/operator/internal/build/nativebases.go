@@ -188,8 +188,8 @@ func prependNativeRuntimeStage(dockerfile, finalImage, stage string) (string, er
 	if stage == "" {
 		return dockerfile, nil
 	}
-	from := "\nFROM " + finalImage + "\n"
-	if strings.Count(dockerfile, from) != 1 {
+	from, n := nativeBaseFrom(dockerfile, finalImage)
+	if n != 1 {
 		return "", fmt.Errorf("generated runtime stage lacks its unique final base")
 	}
 	return strings.Replace(dockerfile, from, "\n"+stage+from, 1), nil

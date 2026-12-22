@@ -215,7 +215,7 @@ func writeResolvedNativeDockerfile(dockerfilePath, rewritten, runtime string, re
 	if err := os.WriteFile(dockerfilePath, []byte(rewritten), 0o600); err != nil {
 		return fmt.Errorf("write generated Dockerfile: %w", err)
 	}
-	if err := writeNativeBaseAnnotations(dockerfilePath, runtime, reviewed, choice); err != nil {
+	if err := writeNativeBaseAnnotations(dockerfilePath, runtime, reviewed, choice, carriesStaticSite(rewritten)); err != nil {
 		return fmt.Errorf("write native base annotations: %w", err)
 	}
 	return nil
@@ -388,11 +388,25 @@ func nativePythonToolInstall(python, pkg, version string, commands ...string) st
 
 // afterNativeBase inserts lines right after the generated Dockerfile's FROM.
 func afterNativeBase(dockerfile, baseImage, lines string) (string, error) {
-	from := "\nFROM " + baseImage + "\n"
-	if !strings.Contains(dockerfile, from) {
+	from, n := nativeBaseFrom(dockerfile, baseImage)
+	if n == 0 {
 		return "", fmt.Errorf("generated Dockerfile does not carry the base %s", baseImage)
 	}
 	return strings.Replace(dockerfile, from, from+lines, 1), nil
+}
+
+// nativeBaseFrom is the line, with the newlines around it, on which the
+// generated Dockerfile's main stage starts from image: "FROM <image>", with
+// the static carrier's build-stage name when it has one
+// (nativeStaticBuildAlias), and how many such lines it holds.
+func nativeBaseFrom(dockerfile, image string) (from string, count int) {
+	for _, alias := range []string{"", nativeStaticBuildAlias} {
+		from = "\nFROM " + image + alias + "\n"
+		if count = strings.Count(dockerfile, from); count > 0 {
+			return from, count
+		}
+	}
+	return "", 0
 }
 
 // readEnvBundle decodes the preparer's KEY=base64 bundle. A later line wins,
@@ -471,13 +485,15 @@ func nodePackageJSON(sourceDir string) string {
 }
 
 // rewriteNativeBase swaps the generated Dockerfile's single FROM (the default
-// line) for the chosen line, refusing anything it did not generate.
+// line) for the chosen line, keeping its stage name, refusing anything it did
+// not generate.
 func rewriteNativeBase(dockerfile, defaultImage, image string) (string, error) {
-	want := "FROM " + defaultImage + "\n"
-	if strings.Count(dockerfile, "\n"+want) != 1 {
+	from, n := nativeBaseFrom(dockerfile, defaultImage)
+	if n != 1 {
 		return "", fmt.Errorf("generated Dockerfile does not carry the expected base %s", defaultImage)
 	}
-	return strings.Replace(dockerfile, "\n"+want, "\nFROM "+image+"\n", 1), nil
+	alias := strings.TrimSuffix(strings.TrimPrefix(from, "\nFROM "+defaultImage), "\n")
+	return strings.Replace(dockerfile, from, "\nFROM "+image+alias+"\n", 1), nil
 }
 
 // quietDefaultNodeNarration reports whether o's resolve phase omits the

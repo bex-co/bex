@@ -43,7 +43,7 @@ func TestNativeStaticBuildCarriesHugo(t *testing.T) {
 			node22, _ := nativeToolchains[nativeNodeRuntime].find("22")
 			reviewed = node22.image
 		}
-		base := strings.Index(df, "\nFROM "+expectedNativeBase(reviewed)+"\n")
+		base := strings.Index(df, "\nFROM "+expectedNativeBase(reviewed)+nativeStaticBuildAlias+"\n")
 		if base < 0 || strings.Count(df, lines) != 1 ||
 			strings.Index(df, lines) < base || strings.Index(df, lines) > strings.Index(df, "COPY . .") {
 			t.Fatalf("%s static build lacks the Hugo copy after its base and before its source:\n%s", nativeRuntime(o), df)

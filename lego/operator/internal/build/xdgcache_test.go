@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -749,6 +750,38 @@ func TestXDGBuildctlFindsTheFinalStagesBase(t *testing.T) {
 	export := r.calls()[len(r.calls())-1]
 	if callTarget(export) != "bex-xdg-export" || !strings.Contains(export, "build-arg:BEX_XDG_BASE="+nativeCommonBase+" ") {
 		t.Errorf("export runs on the wrong base: %s", export)
+	}
+}
+
+// A static carrier's last stage is busybox holding the site (w37/m1138): the
+// cache solves run on its build stage's base, and the dependencies' key is the
+// one the same recipe had before the stage was named, so a site's carrier
+// restores what its earlier builds saved.
+func TestXDGBuildctlRunsACarriersCacheOnItsBuildStage(t *testing.T) {
+	head := "# syntax=docker/dockerfile:1.7\nFROM node:14-bullseye@sha256:aa AS bex-node-build\nRUN make\n" +
+		"FROM " + nativeCommonBase + "%s\nCOPY --link --from=bex-node-build /usr/local/ /usr/local/\nWORKDIR /opt/render/project/src\nCOPY . .\n"
+	solves := func(dockerfile string) (base, key string) {
+		r := newWrapperRig(t, dockerfile)
+		writeFile(t, filepath.Join(r.xin, xdgCacheObject), "archive")
+		writeFile(t, filepath.Join(r.xin, "transfer"), "0 7 1\n")
+		if out, err := r.run(wrapperBuildArgs); err != nil {
+			t.Fatalf("wrapper: %v\n%s", err, out)
+		}
+		export := r.calls()[len(r.calls())-1]
+		if callTarget(export) != "bex-xdg-export" {
+			t.Fatalf("last call = %s", export)
+		}
+		_, b, _ := strings.Cut(export, "build-arg:BEX_XDG_BASE=")
+		_, k, _ := strings.Cut(export, "build-arg:BEX_DEPS_KEY=")
+		return strings.Fields(b)[0], strings.Fields(k)[0]
+	}
+	carrier := fmt.Sprintf(head, nativeStaticBuildAlias) + "RUN build\nFROM " + nativePreparerImage + "\nWORKDIR /opt/render/project/src\nCOPY --from=static-build /opt/bex/static-out/ /\n"
+	base, key := solves(carrier)
+	if base != nativeCommonBase {
+		t.Errorf("a carrier's cache runs on %q, want its build stage's base", base)
+	}
+	if _, before := solves(fmt.Sprintf(head, "") + "RUN build\n"); key == "" || key != before {
+		t.Errorf("the carrier's dependencies key = %q, want the unnamed recipe's %q", key, before)
 	}
 }
 

@@ -102,6 +102,9 @@ func NativeBaseAnnotations(runtime, line, version string, exact bool, baseImage,
 // build's default toolchain line before the resolve phase runs (used directly
 // when NativeResolverImage is unset, and overwritten by native-resolve otherwise).
 func DefaultNativeBaseAnnotations(o Options) map[string]string {
+	if _, carried := nativeStaticCarrier(o); carried {
+		return nil // the image is busybox and the site, on no toolchain base
+	}
 	runtime := nativeRuntime(o)
 	tc, ok := nativeToolchains[runtime]
 	if !ok {
@@ -138,8 +141,13 @@ func FormatNativeBaseAnnotations(anns map[string]string) (string, error) {
 }
 
 // writeNativeBaseAnnotations persists the resolved base annotations alongside
-// dockerfilePath so buildkit stamps them on the exported OCI manifest.
-func writeNativeBaseAnnotations(dockerfilePath, runtime string, reviewed, choice NativeChoice) error {
+// dockerfilePath so buildkit stamps them on the exported OCI manifest. A
+// static carrier's image is on no toolchain base, so it names none.
+func writeNativeBaseAnnotations(dockerfilePath, runtime string, reviewed, choice NativeChoice, carrier bool) error {
+	dest := filepath.Join(filepath.Dir(dockerfilePath), nativeBaseAnnotationsName)
+	if carrier {
+		return os.WriteFile(dest, nil, 0o600)
+	}
 	baseImage := choice.Image
 	primary, primaryArtifact := "", ""
 	if nativeCommonBase != "" {
@@ -154,7 +162,6 @@ func writeNativeBaseAnnotations(dockerfilePath, runtime string, reviewed, choice
 	if err != nil {
 		return err
 	}
-	dest := filepath.Join(filepath.Dir(dockerfilePath), nativeBaseAnnotationsName)
 	return os.WriteFile(dest, []byte(content), 0o600)
 }
 

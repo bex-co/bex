@@ -1,0 +1,262 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package build
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// carrierOptions is a Node static site publishing publishPath.
+func carrierOptions(publishPath string) Options {
+	o := nativeOptions()
+	o.StaticSite, o.Runtime, o.StartCommand, o.StaticPublishPath = true, "", "", publishPath
+	return o
+}
+
+// A static site's image is the carrier (w37/m1138): the build runs in a stage
+// named static-build, and the image is busybox holding the publish directory
+// at the path extract reads it from, in the working directory extract runs
+// in. A web service's recipe keeps its single unnamed stage.
+func TestAStaticSitesImageCarriesItsPublishDirectoryAlone(t *testing.T) {
+	o := carrierOptions("dist")
+	df := nativeDockerfile(o)
+	base := nativeToolchains[nativeNodeRuntime].defaultImage()
+	if strings.Count(df, "\nFROM ") != 2 || !strings.Contains(df, "\nFROM "+base+nativeStaticBuildAlias+"\n") {
+		t.Fatalf("a static recipe's stages are not the named build and the carrier:\n%s", df)
+	}
+	wantEnd := "FROM " + nativePreparerImage + "\nWORKDIR " + NativeWorkdir + "\nCOPY --from=static-build /opt/bex/static-out/ /\n"
+	if !strings.HasSuffix(df, wantEnd) {
+		t.Fatalf("the carrier stage is not the image's end:\n%s", df)
+	}
+	staging := df[strings.LastIndex(df, "\nRUN ")+1 : strings.Index(df, "\nFROM "+nativePreparerImage)]
+	if staging < "RUN [" || strings.Index(df, "RUN --mount=type=secret,id=render-env") > strings.Index(df, staging) {
+		t.Fatalf("the staging step is not an exec-form step after the build command:\n%s", df)
+	}
+	for _, unwanted := range []string{"CMD ", "ENV PORT", "ENTRYPOINT"} {
+		if strings.Contains(df[strings.Index(df, "\nFROM "+nativePreparerImage):], unwanted) {
+			t.Errorf("the carrier stage has %q", unwanted)
+		}
+	}
+	if web := nativeDockerfile(nativeOptions()); strings.Contains(web, nativeStaticBuildAlias) || strings.Count(web, "\nFROM ") != 1 {
+		t.Errorf("a web service's recipe changed:\n%s", web)
+	}
+	if DefaultNativeBaseAnnotations(o) != nil {
+		t.Error("the carrier names a toolchain base it is not on")
+	}
+}
+
+// A publish directory that does not resolve under the source tree (an
+// absolute path elsewhere, ".." above it, none at all) keeps the build's
+// whole filesystem as the image, where extract reads it as before.
+func TestAPublishDirectoryOutsideTheSourceTreeKeepsTheWholeImage(t *testing.T) {
+	for _, publishPath := range []string{"/", "/srv/site", "..", "../../x", "  ", ""} {
+		o := carrierOptions(publishPath)
+		if publishPath == ".." {
+			o.RootDir = ""
+		}
+		df := nativeDockerfile(o)
+		if strings.Contains(df, nativeStaticBuildAlias) || strings.Count(df, "\nFROM ") != 1 || DefaultNativeBaseAnnotations(o) == nil {
+			t.Errorf("publish path %q got the carrier:\n%s", publishPath, df)
+		}
+	}
+	for _, publishPath := range []string{"/opt/render/project/src/dist", "web/../dist", "."} {
+		if _, carried := nativeStaticCarrier(carrierOptions(publishPath)); !carried {
+			t.Errorf("publish path %q under the source tree kept the whole image", publishPath)
+		}
+	}
+	o := carrierOptions("..")
+	o.RootDir = "web"
+	if _, carried := nativeStaticCarrier(o); !carried {
+		t.Error("a root directory's parent is the source tree, which the carrier holds")
+	}
+}
+
+// extractScript is the publish Job's extract step, as it runs in the image.
+const extractScript = `set -e
+if [ ! -d "$PUBLISH_PATH" ]; then exit 65; fi
+cp -a "$PUBLISH_PATH"/. "$OUT"/`
+
+// The carrier holds what extract copies out of the whole image, whatever the
+// publish path: spaces, quotes, globs and $, a "..", a trailing slash, a
+// top-level symlink (followed) and links inside (kept), a root directory's
+// parent; and a publish directory that does not exist is missing from it, so
+// extract still fails with Render's exit. Each case builds the whole image's
+// tree on disk, runs the carrier's staging step in it, and runs extract in
+// both trees.
+func TestTheCarrierHoldsWhatExtractCopiesFromTheWholeImage(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash unavailable")
+	}
+	for name, tc := range map[string]struct {
+		rootDir, publishPath string
+	}{
+		"plain":            {"", "dist"},
+		"trailing slash":   {"", "./dist/"},
+		"quoted":           {"", `out dir/../site 'x' "y" $HOME`},
+		"glob":             {"", "glob*?[x]"},
+		"through a link":   {"", "via/../dist"},
+		"top-level link":   {"", "linked"},
+		"leading dash":     {"", "-dash"},
+		"root":             {"", "."},
+		"root dir":         {"web", "build"},
+		"root dir parent":  {"web", ".."},
+		"missing":          {"", "nope"},
+		"missing in link":  {"", "linked/nope"},
+		"absolute in tree": {"", NativeWorkdir + "/dist"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := carrierOptions(tc.publishPath)
+			o.RootDir = tc.rootDir
+			end, carried := nativeStaticCarrier(o)
+			if !carried {
+				t.Fatalf("publish path %q kept the whole image", tc.publishPath)
+			}
+			tmp := t.TempDir()
+			whole, out := filepath.Join(tmp, "whole"), filepath.Join(tmp, "out")
+			workdir := whole + nativeSourceDir(o)
+			repo := whole + NativeWorkdir
+			for name, body := range map[string]string{
+				"dist/index.html": "d", "dist/a/b.txt": "b", "out dir/x": "o", "site 'x' \"y\" $HOME/index.html": "q",
+				"glob*?[x]/g.html": "g", "-dash/i.html": "-", "build/out/o.html": "o", "web/build/w.html": "w",
+				"elsewhere/deep/k": "k", "README.md": "r",
+			} {
+				writeFile(t, filepath.Join(repo, filepath.FromSlash(name)), body)
+			}
+			must(t, os.Symlink("../index.html", filepath.Join(repo, "dist", "a", "up.html")))
+			must(t, os.Symlink("build/out", filepath.Join(repo, "linked")))
+			must(t, os.Symlink("elsewhere/deep", filepath.Join(repo, "via")))
+			must(t, os.MkdirAll(filepath.Join(repo, "elsewhere", "dist"), 0o755))
+			writeFile(t, filepath.Join(repo, "elsewhere", "dist", "e.html"), "through the link")
+
+			run := strings.ReplaceAll(stagingScript(t, end), nativeStaticOutDir, out)
+			if tc.publishPath == NativeWorkdir+"/dist" {
+				run = strings.ReplaceAll(run, "'"+NativeWorkdir+"/dist", "'"+whole+NativeWorkdir+"/dist")
+			}
+			cmd := exec.Command("bash", "-c", run)
+			cmd.Dir = workdir
+			if said, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("staging: %v\n%s", err, said)
+			}
+			carrierWorkdir := out + nativeSourceDir(o)
+			must(t, os.MkdirAll(carrierWorkdir, 0o755)) // the carrier's WORKDIR
+			publishPath := tc.publishPath
+			if strings.HasPrefix(publishPath, "/") {
+				publishPath = strings.TrimPrefix(publishPath, NativeWorkdir+"/")
+			}
+			wantTree, wantCode := extractFrom(t, workdir, publishPath)
+			gotTree, gotCode := extractFrom(t, carrierWorkdir, publishPath)
+			if gotCode != wantCode || !slices.Equal(gotTree, wantTree) {
+				t.Fatalf("extract from the carrier = %d %q, from the whole image = %d %q", gotCode, gotTree, wantCode, wantTree)
+			}
+			if wantCode == 0 && len(wantTree) == 0 {
+				t.Fatal("the case extracted nothing from the whole image")
+			}
+		})
+	}
+}
+
+// stagingScript is the shell the carrier's exec-form staging step runs.
+func stagingScript(t *testing.T, end string) string {
+	t.Helper()
+	line, _, _ := strings.Cut(end, "\n")
+	var argv []string
+	must(t, json.Unmarshal([]byte(strings.TrimPrefix(line, "RUN ")), &argv))
+	if len(argv) != 3 || argv[0] != "/bin/bash" || argv[1] != "-c" {
+		t.Fatalf("staging step = %q, want one bash -c script", line)
+	}
+	return argv[2]
+}
+
+// extractFrom runs extract in workdir and lists what it copied: each entry's
+// type, path, and its bytes or link target.
+func extractFrom(t *testing.T, workdir, publishPath string) ([]string, int) {
+	t.Helper()
+	out := t.TempDir()
+	cmd := exec.Command("sh", "-c", extractScript)
+	cmd.Dir = workdir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PUBLISH_PATH=" + publishPath, "OUT=" + out}
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatal(err)
+		}
+		return nil, exit.ExitCode()
+	}
+	var tree []string
+	must(t, filepath.Walk(out, func(p string, info os.FileInfo, err error) error {
+		if err != nil || p == out {
+			return err
+		}
+		rel, _ := filepath.Rel(out, p)
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, _ := os.Readlink(p)
+			tree = append(tree, "l "+rel+" -> "+target)
+		case info.IsDir():
+			tree = append(tree, "d "+rel)
+		default:
+			b, _ := os.ReadFile(p)
+			tree = append(tree, "f "+rel+" "+string(b))
+		}
+		return nil
+	}))
+	return tree, 0
+}
+
+// The resolve phase's rewrites find the carrier's named build stage and keep
+// its name: the base swap, the lines after the base and a runtime stage put
+// ahead of it.
+func TestTheResolverKeepsTheBuildStagesName(t *testing.T) {
+	df := "# syntax=docker/dockerfile:1.7\nFROM node:a@sha256:aa" + nativeStaticBuildAlias + "\nRUN build\nFROM " + nativePreparerImage + "\nCOPY --from=static-build /x /\n"
+	swapped, err := rewriteNativeBase(df, "node:a@sha256:aa", "base:b@sha256:bb")
+	must(t, err)
+	after, err := afterNativeBase(swapped, "base:b@sha256:bb", "RUN tools\n")
+	must(t, err)
+	staged, err := prependNativeRuntimeStage(after, "base:b@sha256:bb", "FROM donor AS bex-donor\n")
+	must(t, err)
+	want := "# syntax=docker/dockerfile:1.7\nFROM donor AS bex-donor\n\nFROM base:b@sha256:bb" + nativeStaticBuildAlias +
+		"\nRUN tools\nRUN build\nFROM " + nativePreparerImage + "\nCOPY --from=static-build /x /\n"
+	if staged != want {
+		t.Fatalf("rewritten =\n%s\nwant\n%s", staged, want)
+	}
+	if !carriesStaticSite(staged) || carriesStaticSite(nativeDockerfile(nativeOptions())) {
+		t.Error("carriesStaticSite misreads a recipe")
+	}
+}
+
+// The resolve phase writes the carrier no base annotations, where it writes
+// a service's.
+func TestTheCarrierNamesNoBase(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Dockerfile")
+	choice := NativeChoice{Image: nativeToolchains[nativeNodeRuntime].defaultImage(), Line: "24"}
+	for carrier, wantEmpty := range map[bool]bool{true: true, false: false} {
+		must(t, writeNativeBaseAnnotations(path, nativeNodeRuntime, choice, choice, carrier))
+		got, err := os.ReadFile(filepath.Join(dir, nativeBaseAnnotationsName))
+		must(t, err)
+		if (len(got) == 0) != wantEmpty {
+			t.Errorf("carrier %t wrote annotations %q", carrier, got)
+		}
+	}
+}

@@ -285,7 +285,11 @@ func TestCommonRubyQualificationCanonicalRecipes(t *testing.T) {
 func assertRubyQualificationRecipe(t *testing.T, tc nativeRubyQualificationCase, o Options, choices []NativeChoice, ruby, recipe string) {
 	t.Helper()
 	node, _ := nativeToolchains[nativeNodeRuntime].find("24")
-	if len(choices) != 2 || !strings.Contains(recipe, "\nFROM "+commonFixtureImage+"\n") || !strings.Contains(recipe, o.BuildCommand) {
+	from := "\nFROM " + commonFixtureImage + "\n"
+	if o.StaticSite {
+		from = "\nFROM " + commonFixtureImage + nativeStaticBuildAlias + "\n"
+	}
+	if len(choices) != 2 || !strings.Contains(recipe, from) || !strings.Contains(recipe, o.BuildCommand) {
 		t.Fatalf("canonical selection/command lost: %+v\n%s", choices, recipe)
 	}
 	rubyAt := strings.Index(recipe, "COPY --link --from="+ruby+" /usr/local/ /usr/local/\n")

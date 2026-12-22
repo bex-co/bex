@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -529,18 +530,23 @@ done < ` + nativeEnvSecretPath + "\n" + nativeOIDCExports(o) + nativeLockedBundl
 	installLines, installStep := nativeStaticInstall(o)
 	run := shellJSON(nativeEnvLoaderPrefix + installStep + nativePublishCheckStep(o) + o.BuildCommand)
 	hugo := nativeStaticTools(o)
+	from := nativeToolchains[nativeRuntime(o)].defaultImage()
+	carrier, carried := nativeStaticCarrier(o)
+	if carried {
+		from += nativeStaticBuildAlias
+	}
 	base := fmt.Sprintf(`# syntax=docker/dockerfile:1.7
 FROM %s
 %s%sCOPY <<'%s' %s
 %s%s
 %sARG RENDER_GIT_COMMIT
 %s%s %s
-%s`, nativeToolchains[nativeRuntime(o)].defaultImage(), nativeNodeTools(o)+nativeMediaTools+hugo+nativeBuildDefaults(o)+nativeXDGCacheDir, nativeSourceCopy(o), nativeEnvLoaderEOF, nativeEnvLoaderPath, loader, nativeEnvLoaderEOF,
+%s`, from, nativeNodeTools(o)+nativeMediaTools+hugo+nativeBuildDefaults(o)+nativeXDGCacheDir, nativeSourceCopy(o), nativeEnvLoaderEOF, nativeEnvLoaderPath, loader, nativeEnvLoaderEOF,
 		installLines, nativeEnvRunMount, fileMounts+nativeOIDCMounts(o)+nativeXDGCacheMount+depsMount, run, depsSave)
 	if o.StaticSite {
 		// No PORT/CMD: the image only carries the built site for the publish
 		// Job's extract initContainer (ADR029) and never runs as a workload.
-		return base + nativeSecretFileUnlinks(o)
+		return base + nativeSecretFileUnlinks(o) + carrier
 	}
 	base += nativeSecretFileLinks(o)
 	// nativeEntrypoint replaces the toolchain image's ENTRYPOINT (w8/m61).
@@ -599,6 +605,96 @@ func nativeBuildFileLinks(o Options) string {
 		return ""
 	}
 	return nativeRootFileLoop(o, nativeRootFileLink+" || exit 1") + "\n"
+}
+
+// The static carrier (w37/m1138): a static site's image is only the publish
+// Job's extract source, so its build runs in a stage of its own, named
+// nativeStaticBuildStage, and the image is a last stage of nativePreparerImage
+// holding the publish directory alone, at the path extract reads it from. The
+// publish Job then pulls a few megabytes and the site, not the toolchain, the
+// installed dependencies and the checkout, and the build pushes as little.
+// The stage's name has no bex- prefix: platformFetchFailure reads such a
+// stage as a helper naming its tool, and this one is the build's own.
+const (
+	nativeStaticBuildStage = "static-build"
+	nativeStaticBuildAlias = " AS " + nativeStaticBuildStage
+	// nativeStaticOutDir is where the build stage stages the publish
+	// directory, under the path extract reads it from.
+	nativeStaticOutDir = "/opt/bex/static-out"
+)
+
+// nativeStaticCarrier is the end of a static site's recipe when its image is
+// the carrier: the step that stages the publish directory after the secret
+// files are taken out (nativeSecretFileUnlinks), and the last stage. carried
+// is false for a site whose publish directory does not resolve under
+// NativeWorkdir (an absolute path elsewhere, a ".." above it): its image
+// stays the build's whole filesystem, where extract reads it as before.
+//
+// The step stages what extract would copy: the contents of the publish path
+// as the image's working directory resolves it, a top-level symlink followed
+// and every link inside kept (cp -a), into the same lexical path under
+// nativeStaticOutDir. Each directory the path names on the way is made too,
+// so a "sub/../dist" still resolves in the carrier, where every directory is
+// real and ".." is lexical. A publish directory that does not exist stages
+// nothing, so extract still fails in Render's sentence for it. The path rides
+// in an exec-form RUN, so no character of it reaches the Dockerfile parser.
+func nativeStaticCarrier(o Options) (end string, carried bool) {
+	dirs, ok := nativeStaticCarriedDirs(o)
+	if !ok {
+		return "", false
+	}
+	src := o.StaticPublishPath
+	if !strings.HasPrefix(src, "/") {
+		src = "./" + src // a path cannot read as an option
+	}
+	made := make([]string, len(dirs))
+	for i, dir := range dirs {
+		made[i] = shellSingleQuote(nativeStaticOutDir + dir)
+	}
+	script := "mkdir -p " + nativeStaticOutDir + " && if [ -d " + shellSingleQuote(src) + " ]; then mkdir -p " +
+		strings.Join(made, " ") + " && cp -a " + shellSingleQuote(src+"/.") + " " + made[len(made)-1] + "/; fi"
+	return "RUN " + shellJSON(script) + "\n" +
+		"FROM " + nativePreparerImage + "\n" +
+		"WORKDIR " + nativeSourceDir(o) + "\n" +
+		"COPY --from=" + nativeStaticBuildStage + " " + nativeStaticOutDir + "/ /\n", true
+}
+
+// nativeStaticCarriedDirs is every directory a static site's publish path
+// names from the image's working directory, as a lexical walk where ".."
+// stops at "/", the publish directory last; ok is false when that directory
+// is not NativeWorkdir or under it, or no publish path is set.
+func nativeStaticCarriedDirs(o Options) (dirs []string, ok bool) {
+	publishPath := o.StaticPublishPath
+	if !o.StaticSite || strings.TrimSpace(publishPath) == "" {
+		return nil, false
+	}
+	dir := nativeSourceDir(o)
+	if strings.HasPrefix(publishPath, "/") {
+		dir = "/"
+	}
+	for part := range strings.SplitSeq(publishPath, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			dir = path.Dir(dir)
+		default:
+			dir = path.Join(dir, part)
+			dirs = append(dirs, dir)
+		}
+	}
+	if dir != NativeWorkdir && !strings.HasPrefix(dir, NativeWorkdir+"/") {
+		return nil, false
+	}
+	if len(dirs) == 0 || dirs[len(dirs)-1] != dir {
+		dirs = append(dirs, dir)
+	}
+	return dirs, true
+}
+
+// carriesStaticSite reports whether a generated Dockerfile builds the static
+// carrier (nativeStaticCarrier), whose image is not on the toolchain's base.
+func carriesStaticSite(dockerfile string) bool {
+	return strings.Contains(dockerfile, nativeStaticBuildAlias+"\n")
 }
 
 // nativeSecretFileUnlinks is a static site's step after its build that takes
