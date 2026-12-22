@@ -996,6 +996,26 @@ const esUsage: Record<string, TranslationEntry> = {
     message: "Se factura al coste del proveedor del modelo + 30%.",
     description: "Pricing statement under the Agent model title",
   },
+  "usage.agentModelStopped": {
+    message: "Un turno detenido se cobra por lo que ya se había generado.",
+    description:
+      "Under the pricing statement: what a turn stopped midway costs",
+  },
+  "usage.agentModelEstimated_one": {
+    message: "Incluye {amount} estimado por {count} solicitud detenida",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
+  "usage.agentModelEstimated_many": {
+    message: "Incluye {amount} estimado por {count} de solicitudes detenidas",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
+  "usage.agentModelEstimated_other": {
+    message: "Incluye {amount} estimado por {count} solicitudes detenidas",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
   "usage.agentModelMonthToDate": {
     message: "Mes hasta la fecha",
     description: "Label of the current month's agent model total",

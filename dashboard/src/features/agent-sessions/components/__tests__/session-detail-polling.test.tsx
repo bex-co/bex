@@ -149,6 +149,7 @@ function mount(over: Partial<Session> = {}) {
                 turn: 3,
                 costUsd: "0.42",
                 requests: 1,
+                estimatedRequests: 0,
                 inputTokens: 1234,
                 outputTokens: 33,
                 cacheReadTokens: 15,

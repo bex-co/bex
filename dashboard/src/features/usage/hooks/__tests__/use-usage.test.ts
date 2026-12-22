@@ -173,6 +173,8 @@ describe("useUsage", () => {
                 outputTokens: 0,
                 cacheReadTokens: 0,
                 cacheWriteTokens: 4,
+                estimatedRequests: 1,
+                estimatedCostUsd: "0.02",
               },
             ],
           },
@@ -190,6 +192,8 @@ describe("useUsage", () => {
           outputTokens: 0,
           cacheReadTokens: 0,
           cacheWriteTokens: 4,
+          estimatedRequests: 1,
+          estimatedCostUsd: "0.02",
         },
       ],
     });

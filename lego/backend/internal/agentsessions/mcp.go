@@ -313,7 +313,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			out, err := s.Tree(ctx, in.ID)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session_model_cost", Title: "Get agent session model cost", Description: "Read what a cloud coding-agent session's bex-provided model requests cost: the model source (platform = bex-billed, byo = billed by the workspace's own provider), the total in USD rounded to the cent (billed at the model provider's cost + 30%) and each turn's cost, request count, input/output/cache tokens and models. A session on the workspace's own model key has no requests here; its provider bills it."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session_model_cost", Title: "Get agent session model cost", Description: "Read what a cloud coding-agent session's bex-provided model requests cost: the model source (platform = bex-billed, byo = billed by the workspace's own provider), the total in USD rounded to the cent (billed at the model provider's cost + 30%) and each turn's cost, request count, input/output/cache tokens and models. A stopped turn is charged for what was generated; estimatedRequests counts the stopped requests whose usage the provider never reported, estimated from the relayed text. A session on the workspace's own model key has no requests here; its provider bills it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in idArgs) (*mcp.CallToolResult, ModelCost, error) {
 			out, err := s.ModelCost(ctx, in.ID)
 			return nil, out, err

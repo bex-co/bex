@@ -56,6 +56,7 @@ type memUsageStore struct {
 	carriers    []store.App
 	rows        map[usageKey]store.HourlyRow
 	monthly     map[monthKey]monthlyVal
+	estimates   map[string]store.AgentModelEstimate
 	latestBy    map[string]time.Time // resourceKind/serviceID/kind -> latest window_start
 	compacts    []time.Time          // boundaries CompactUsage was called with
 	upsert      func(store.HourlyRow) error
@@ -450,6 +451,10 @@ func (m *memUsageStore) LatestUsageWindow(_ context.Context, resourceKind, servi
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.latestBy[store.NormalizeResourceKind(resourceKind)+"/"+serviceID+"/"+kind], nil
+}
+
+func (m *memUsageStore) AgentModelEstimates(context.Context, string, time.Time) (map[string]store.AgentModelEstimate, error) {
+	return m.estimates, nil
 }
 
 // UsageMonthToDate mirrors PGStore's two-table read: hourly rows in

@@ -57,7 +57,7 @@ var summarySelections = map[string]string{
 	"buildMinutes":      `buildMinutes { used included }`,
 	"includedBandwidth": `includedBandwidth { used included }`,
 	"customDomains":     `customDomains { used included unlimited }`,
-	"agentModel":        `agentModel { monthToDateUsd models { model costUsd inputTokens outputTokens cacheReadTokens cacheWriteTokens } }`,
+	"agentModel":        `agentModel { monthToDateUsd models { model costUsd inputTokens outputTokens cacheReadTokens cacheWriteTokens estimatedRequests estimatedCostUsd } }`,
 	"billing":           `billing { currentCost { amountUsd } invoices { id amountUsd } credits { availableUsd } }`,
 }
 

@@ -48,6 +48,20 @@ type AgentModelBreakdown struct {
 	OutputTokens     int64  `json:"outputTokens"`
 	CacheReadTokens  int64  `json:"cacheReadTokens"`
 	CacheWriteTokens int64  `json:"cacheWriteTokens"`
+	// EstimatedRequests were stopped before the provider reported their usage,
+	// so their tokens are estimated from the text that was relayed.
+	// EstimatedCostUSD is their part of CostUSD, to the cent.
+	EstimatedRequests int64  `json:"estimatedRequests"`
+	EstimatedCostUSD  string `json:"estimatedCostUsd"`
+}
+
+// markEstimates sets each model's estimated part.
+func (a AgentModelSummary) markEstimates(estimates map[string]store.AgentModelEstimate) {
+	for i := range a.Models {
+		e := estimates[a.Models[i].Model]
+		a.Models[i].EstimatedRequests = e.Requests
+		a.Models[i].EstimatedCostUSD = pricing.FormatUSD(float64(pricing.MicroUSDLineCents(e.PriceMicroUSD)) / 100)
+	}
 }
 
 // summariseAgentModel folds rows' agent_session token meters per model and
@@ -58,7 +72,7 @@ func summariseAgentModel(rows []store.UsageSummaryRow, est pricing.EstimatedCost
 	model := func(id string) *AgentModelBreakdown {
 		m := byModel[id]
 		if m == nil {
-			m = &AgentModelBreakdown{Model: id, CostUSD: "0.00"}
+			m = &AgentModelBreakdown{Model: id, CostUSD: "0.00", EstimatedCostUSD: "0.00"}
 			byModel[id] = m
 		}
 		return m

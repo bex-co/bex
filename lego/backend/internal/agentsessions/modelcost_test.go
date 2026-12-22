@@ -64,7 +64,7 @@ func TestModelCostIsTheSameOnEverySurface(t *testing.T) {
 		WorkspaceID: st.rows[id].WorkspaceID,
 		AgentConfig: []byte(`{"agent":"claude","modelEndpoint":"https://openrouter.ai/api"}`),
 		Turns: []store.AgentTurnModelUsage{
-			{Turn: 1, Requests: 3, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 5, PriceMicroUSD: 1_300_000, Models: []string{"m/a"}, FirstAt: at, LastAt: at.Add(time.Minute)},
+			{Turn: 1, Requests: 3, EstimatedRequests: 2, InputTokens: 100, OutputTokens: 20, CacheReadTokens: 5, PriceMicroUSD: 1_300_000, Models: []string{"m/a"}, FirstAt: at, LastAt: at.Add(time.Minute)},
 			{Turn: 2, Requests: 1, CacheWriteTokens: 7, PriceMicroUSD: 255_000, Models: []string{"m/a", "m/b"}, FirstAt: at.Add(time.Hour), LastAt: at.Add(time.Hour)},
 		},
 	}}
@@ -109,12 +109,12 @@ func TestModelCostIsTheSameOnEverySurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := graphql.Do(graphql.Params{Schema: schema, Context: caller("alice"), RequestString: `{ agentSessionModelCost(id:"` + id +
-		`") { sessionId modelSource costUsd requests turns { turn costUsd requests inputTokens outputTokens cacheReadTokens cacheWriteTokens models firstAt lastAt } } }`})
+		`") { sessionId modelSource costUsd requests turns { turn costUsd requests estimatedRequests inputTokens outputTokens cacheReadTokens cacheWriteTokens models firstAt lastAt } } }`})
 	if len(r.Errors) != 0 {
 		t.Fatalf("GraphQL errors = %#v", r.Errors)
 	}
 	got := asJSONString(r.Data)
-	for _, want := range []string{`"costUsd":"1.56"`, `"modelSource":"PLATFORM"`, `"requests":4`, `"models":["m/a","m/b"]`, `"firstAt":"2026-11-05T09:00:00Z"`, `"cacheWriteTokens":7`} {
+	for _, want := range []string{`"costUsd":"1.56"`, `"modelSource":"PLATFORM"`, `"requests":4`, `"models":["m/a","m/b"]`, `"firstAt":"2026-11-05T09:00:00Z"`, `"cacheWriteTokens":7`, `"estimatedRequests":2`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("GraphQL model cost = %s, missing %s", got, want)
 		}

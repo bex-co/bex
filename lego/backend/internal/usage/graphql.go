@@ -282,6 +282,10 @@ var agentModelBreakdownGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"outputTokens":     gqlutil.Typed(graphql.NewNonNull(graphql.Float), func(m AgentModelBreakdown) any { return m.OutputTokens }),
 		"cacheReadTokens":  gqlutil.Typed(graphql.NewNonNull(graphql.Float), func(m AgentModelBreakdown) any { return m.CacheReadTokens }),
 		"cacheWriteTokens": gqlutil.Typed(graphql.NewNonNull(graphql.Float), func(m AgentModelBreakdown) any { return m.CacheWriteTokens }),
+		"estimatedRequests": &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Description: "Requests stopped before the provider reported their usage: their tokens are estimated from the text that was relayed.",
+			Resolve: gqlutil.Field(func(m AgentModelBreakdown) any { return m.EstimatedRequests })},
+		"estimatedCostUsd": &graphql.Field{Type: graphql.NewNonNull(graphql.String), Description: "The estimated requests' part of costUsd, rounded to the cent.",
+			Resolve: gqlutil.Field(func(m AgentModelBreakdown) any { return m.EstimatedCostUSD })},
 	},
 })
 

@@ -1881,6 +1881,22 @@ const ruAgentSessions: Record<string, TranslationEntry> = {
     message: "{input} входных · {output} выходных · {cache} кэш-токенов",
     description: "A turn's token counts",
   },
+  "agentSessions.costTurnEstimated_one": {
+    message: "Включая {count} остановленный запрос, оплата по оценке",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
+  "agentSessions.costTurnEstimated_few": {
+    message: "Включая {count} остановленных запроса, оплата по оценке",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
+  "agentSessions.costTurnEstimated_many": {
+    message: "Включая {count} остановленных запросов, оплата по оценке",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
+  "agentSessions.costTurnEstimated_other": {
+    message: "Включая {count} остановленного запроса, оплата по оценке",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
   "agentSessions.costPricing": {
     message: "Оплата по стоимости поставщика модели + 30%.",
     description: "Pricing statement in the cost popover",

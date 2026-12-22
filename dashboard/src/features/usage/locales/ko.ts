@@ -982,6 +982,16 @@ const koUsage: Record<string, TranslationEntry> = {
     message: "모델 제공업체 비용 + 30%로 청구됩니다.",
     description: "Pricing statement under the Agent model title",
   },
+  "usage.agentModelStopped": {
+    message: "중지된 턴은 이미 생성된 만큼 청구됩니다.",
+    description:
+      "Under the pricing statement: what a turn stopped midway costs",
+  },
+  "usage.agentModelEstimated_other": {
+    message: "중지된 요청 {count}건의 추정 금액 {amount} 포함",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
   "usage.agentModelMonthToDate": {
     message: "이번 달 누적",
     description: "Label of the current month's agent model total",

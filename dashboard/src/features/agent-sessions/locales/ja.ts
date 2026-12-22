@@ -1680,6 +1680,10 @@ const jaAgentSessions: Record<string, TranslationEntry> = {
     message: "入力 {input} · 出力 {output} · キャッシュ {cache} トークン",
     description: "A turn's token counts",
   },
+  "agentSessions.costTurnEstimated_other": {
+    message: "停止したリクエスト {count} 件を含みます（推定で課金）",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
   "agentSessions.costPricing": {
     message: "モデルプロバイダーの原価 + 30% で請求されます。",
     description: "Pricing statement in the cost popover",

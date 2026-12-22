@@ -1671,6 +1671,10 @@ const koAgentSessions: Record<string, TranslationEntry> = {
     message: "입력 {input} · 출력 {output} · 캐시 {cache} 토큰",
     description: "A turn's token counts",
   },
+  "agentSessions.costTurnEstimated_other": {
+    message: "중지된 요청 {count}건 포함(추정치로 청구)",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
   "agentSessions.costPricing": {
     message: "모델 제공업체 비용 + 30%로 청구됩니다.",
     description: "Pricing statement in the cost popover",

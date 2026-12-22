@@ -16,7 +16,16 @@ limitations under the License.
 
 package modelproxy
 
-import "net/http"
+import (
+	"net/http"
+	"time"
+)
+
+// StoppedTimings shortens how long a stopped exchange is read on and how long
+// its cost lookup first waits.
+func StoppedTimings(drain, lookup time.Duration) func(*Broker) {
+	return func(b *Broker) { b.drainStopped, b.lookupDelay = drain, lookup }
+}
 
 // UpstreamTransport is a copy of the transport a broker with no HTTP seam
 // builds for its vendor hop, timeouts included, for a test to dial in memory.

@@ -524,6 +524,7 @@ query AgentSessionModelCost($id: String!) {
       turn
       costUsd
       requests
+      estimatedRequests
       inputTokens
       outputTokens
       cacheReadTokens

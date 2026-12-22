@@ -77,7 +77,11 @@ type ModelUsageReport struct {
 	// StartedAt is when the gateway sent the exchange upstream: the instant
 	// whose time-of-day price applies to a computed cost (ADR091 D2.2).
 	StartedAt time.Time `json:"startedAt,omitzero"`
-	Nonce     string    `json:"nonce,omitempty"`
+	// Estimated marks token counts the gateway worked out from the relayed
+	// text, because the exchange was stopped before its usage arrived and its
+	// cost could not be read.
+	Estimated bool   `json:"estimated,omitempty"`
+	Nonce     string `json:"nonce,omitempty"`
 }
 
 // ModelUsageResponse acknowledges a report; Duplicate is true when the
@@ -153,6 +157,9 @@ func (r *ModelUsageRecorder) price(rep ModelUsageReport, now time.Time) (upstrea
 			return 0, store.AgentModelCostUnpriced, 0
 		}
 		cost, source = computed, store.AgentModelCostComputed
+		if rep.Estimated {
+			source = store.AgentModelCostEstimated
+		}
 	}
 	markup := r.Markup
 	if markup == 0 {

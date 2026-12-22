@@ -24,7 +24,7 @@ import {
 import { Button } from "@/common/components/ui/button";
 import { cn } from "@/common/lib/utils/utils";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { money, usd } from "@/features/usage/lib/charges";
+import { money, sessionUsd, usd } from "@/features/usage/lib/charges";
 import { PricingWithTerms } from "@/features/legal/components/agent-model-terms-link";
 import type { AgentModelUsage } from "../hooks/use-usage";
 import { AgentModelCardSkeleton } from "./agent-model-card-skeleton";
@@ -39,7 +39,8 @@ const TOKEN_KINDS = [
 /**
  * The "Agent model" line of the billing page (ADR091 D6): the period's
  * bex-provided model spend, billed at the model provider's cost + 30%, with
- * an expandable breakdown by model and token kind. Always rendered (a
+ * an expandable breakdown by model and token kind, which marks the part
+ * estimated for stopped requests. Always rendered (a
  * workspace with no agent usage reads $0.00), so the page's geometry is
  * stable; the breakdown starts collapsed.
  */
@@ -68,6 +69,7 @@ export function AgentModelCard({
         <CardDescription>
           <PricingWithTerms pricing={t("usage.agentModelPricing")} />
         </CardDescription>
+        <CardDescription>{t("usage.agentModelStopped")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex items-baseline justify-between gap-4">
@@ -129,6 +131,19 @@ export function AgentModelCard({
                     </div>
                   ))}
                 </dl>
+                {m.estimatedRequests > 0 ? (
+                  <p className="text-muted-foreground text-xs">
+                    {t("usage.agentModelEstimated", {
+                      count: m.estimatedRequests,
+                      amount: sessionUsd(
+                        m.estimatedCostUsd,
+                        m.estimatedRequests,
+                        i18n.language,
+                        (value) => t("usage.lessThanAmount", { amount: value }),
+                      ),
+                    })}
+                  </p>
+                ) : null}
               </div>
             ))}
           </div>

@@ -215,6 +215,10 @@ export interface AgentModelBreakdown {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** Stopped requests whose usage never arrived, charged on an estimate. */
+  estimatedRequests: number;
+  /** Their part of `costUsd`. */
+  estimatedCostUsd: string;
 }
 
 /**
@@ -316,6 +320,8 @@ export function useUsage(
                     outputTokens: m.outputTokens,
                     cacheReadTokens: m.cacheReadTokens,
                     cacheWriteTokens: m.cacheWriteTokens,
+                    estimatedRequests: m.estimatedRequests,
+                    estimatedCostUsd: m.estimatedCostUsd,
                   })),
                 }
               : null,

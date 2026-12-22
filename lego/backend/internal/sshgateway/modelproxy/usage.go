@@ -18,6 +18,7 @@ package modelproxy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -174,6 +175,12 @@ type usageMeter struct {
 	seen     bool
 	tokens   [4]int64 // input, output, cache read, cache write
 	cost     *float64 // last reported non-negative usage.cost, USD
+	// final is set once the exchange's closing usage was read, failed once the
+	// provider reported an error; generation and output serve settling an
+	// exchange that ends before final (stopped.go).
+	final, failed bool
+	generation    string
+	output        int64 // bytes of generated text
 }
 
 func newUsageMeter(contentType string) *usageMeter {
@@ -221,13 +228,23 @@ var (
 	nullUsageMarker = []byte(`"usage":null`)
 )
 
-// sseLine handles one complete SSE line. Only data lines that mention usage
-// are decoded, so the many content deltas of a long turn cost a byte scan.
+// sseLine handles one complete SSE line: the text it adds, then its usage.
 func (m *usageMeter) sseLine(line []byte) {
 	data, ok := bytes.CutPrefix(line, []byte("data:"))
+	if !ok {
+		return
+	}
+	var delta streamDelta
+	if json.Unmarshal(bytes.TrimSpace(data), &delta) == nil {
+		m.output += delta.textBytes()
+		m.failed = m.failed || delta.failed()
+		if m.generation == "" {
+			m.generation = cmp.Or(delta.Message.ID, delta.ID)
+		}
+	}
 	// response.created / in_progress carry "usage":null on the whole
 	// response object: nothing to read, so it is not decoded.
-	if !ok || !bytes.Contains(data, usageMarker) || bytes.Contains(data, nullUsageMarker) {
+	if !bytes.Contains(data, usageMarker) || bytes.Contains(data, nullUsageMarker) {
 		return
 	}
 	var event struct {
@@ -250,15 +267,21 @@ func (m *usageMeter) sseLine(line []byte) {
 	case event.Type == "message_delta":
 		// Anthropic's message_delta usage is cumulative for the message, so a
 		// present count replaces the message_start one.
-		m.merge(decodeUsage("", event.Usage))
+		m.finish(decodeUsage("", event.Usage))
 	case event.Type == "response.completed", event.Type == "response.incomplete", event.Type == "response.failed":
 		// A Responses stream reports the whole exchange's usage once, on its
 		// terminal event.
-		m.merge(event.Response.Usage.anthropic())
+		m.finish(event.Response.Usage.anthropic())
 	case event.Object == "chat.completion.chunk":
 		// A Chat Completions stream reports it once, on its final chunk.
-		m.merge(decodeUsage(event.Object, event.Usage))
+		m.finish(decodeUsage(event.Object, event.Usage))
 	}
+}
+
+// finish merges the exchange's closing usage.
+func (m *usageMeter) finish(u *anthropicUsage) {
+	m.merge(u)
+	m.final = m.final || u != nil
 }
 
 func (m *usageMeter) merge(u *anthropicUsage) {
@@ -277,6 +300,15 @@ func (m *usageMeter) merge(u *anthropicUsage) {
 	}
 }
 
+// outputBytes is the generated text received so far. A JSON body cut short
+// counts up to the cut.
+func (m *usageMeter) outputBytes() int64 {
+	if m.sse {
+		return m.output
+	}
+	return textBytes(m.jsonBuf.Bytes(), answerTextKeys)
+}
+
 // result is the exchange's usage once the relay is done; ok is false when
 // none was found (unparsed is true when that is a loss, not a usage-free
 // response). cost is the reported USD cost, nil when the provider sent none.
@@ -288,11 +320,13 @@ func (m *usageMeter) result() (tokens [4]int64, cost *float64, ok, unparsed bool
 		var body struct {
 			Object string          `json:"object"`
 			Usage  json.RawMessage `json:"usage"`
+			Error  json.RawMessage `json:"error"`
 		}
 		if json.Unmarshal(m.jsonBuf.Bytes(), &body) != nil {
 			return tokens, nil, false, true
 		}
-		m.merge(decodeUsage(body.Object, body.Usage))
+		m.failed = present(body.Error)
+		m.finish(decodeUsage(body.Object, body.Usage))
 	}
 	if !m.seen {
 		return tokens, nil, false, true

@@ -1826,6 +1826,20 @@ const esAgentSessions: Record<string, TranslationEntry> = {
       "{input} de entrada · {output} de salida · {cache} de caché (tokens)",
     description: "A turn's token counts",
   },
+  "agentSessions.costTurnEstimated_one": {
+    message: "Incluye {count} solicitud detenida, cobrada según una estimación",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
+  "agentSessions.costTurnEstimated_many": {
+    message:
+      "Incluye {count} de solicitudes detenidas, cobradas según una estimación",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
+  "agentSessions.costTurnEstimated_other": {
+    message:
+      "Incluye {count} solicitudes detenidas, cobradas según una estimación",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
   "agentSessions.costPricing": {
     message: "Se factura al costo del proveedor del modelo + 30 %.",
     description: "Pricing statement in the cost popover",

@@ -996,6 +996,21 @@ const deUsage: Record<string, TranslationEntry> = {
     message: "Abgerechnet zu den Kosten des Modellanbieters + 30 %.",
     description: "Pricing statement under the Agent model title",
   },
+  "usage.agentModelStopped": {
+    message: "Ein gestoppter Turn wird für das bereits Generierte berechnet.",
+    description:
+      "Under the pricing statement: what a turn stopped midway costs",
+  },
+  "usage.agentModelEstimated_one": {
+    message: "Enthält {amount}, geschätzt für {count} gestoppte Anfrage",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
+  "usage.agentModelEstimated_other": {
+    message: "Enthält {amount}, geschätzt für {count} gestoppte Anfragen",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
   "usage.agentModelMonthToDate": {
     message: "Seit Monatsbeginn",
     description: "Label of the current month's agent model total",

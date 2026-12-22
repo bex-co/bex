@@ -40,6 +40,7 @@ export function AgentModelCardSkeleton() {
             placeholder
           />
         </CardDescription>
+        <CardDescription>{t("usage.agentModelStopped")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex items-baseline justify-between gap-4">

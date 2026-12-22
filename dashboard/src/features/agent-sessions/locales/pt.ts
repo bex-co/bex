@@ -1825,6 +1825,20 @@ const ptAgentSessions: Record<string, TranslationEntry> = {
       "{input} de entrada · {output} de saída · {cache} de cache (tokens)",
     description: "A turn's token counts",
   },
+  "agentSessions.costTurnEstimated_one": {
+    message: "Inclui {count} solicitação interrompida, cobrada por estimativa",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
+  "agentSessions.costTurnEstimated_many": {
+    message:
+      "Inclui {count} de solicitações interrompidas, cobradas por estimativa",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
+  "agentSessions.costTurnEstimated_other": {
+    message:
+      "Inclui {count} solicitações interrompidas, cobradas por estimativa",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
   "agentSessions.costPricing": {
     message: "Cobrado ao custo do provedor do modelo + 30%.",
     description: "Pricing statement in the cost popover",

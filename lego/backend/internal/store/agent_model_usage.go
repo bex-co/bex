@@ -49,6 +49,10 @@ const (
 	// AgentModelCostComputed is a cost computed from the cached OpenRouter
 	// /api/v1/models price table, overrides applied at request time.
 	AgentModelCostComputed = "computed"
+	// AgentModelCostEstimated is a computed cost whose token counts are
+	// themselves estimated from the relayed text: the exchange was stopped
+	// before its usage arrived.
+	AgentModelCostEstimated = "estimated"
 	// AgentModelCostUnpriced is neither: no reported cost and no price-table
 	// entry for the model. The request is recorded at zero and logged.
 	AgentModelCostUnpriced = "unpriced"
@@ -92,8 +96,7 @@ type AgentModelUsage struct {
 	CacheWriteTokens int64
 	// UpstreamCostMicroUSD is the provider cost bex paid, half-up micro-USD.
 	UpstreamCostMicroUSD int64
-	// CostSource is AgentModelCostReported, AgentModelCostComputed or
-	// AgentModelCostUnpriced.
+	// CostSource is one of the AgentModelCost* sources.
 	CostSource string
 	// PriceMicroUSD is the customer price (cost × markup), half-up micro-USD;
 	// a positive value is also metered as agent_model_cost_microusd.
@@ -271,16 +274,51 @@ func (s *PGStore) AgentSpendInputs(ctx context.Context, workspaceID string, now 
 	return in, nil
 }
 
+// AgentModelEstimate is the part of a model's spend that was estimated, because
+// the requests were stopped before their usage arrived (ADR091 D2).
+type AgentModelEstimate struct {
+	Requests      int64
+	PriceMicroUSD int64
+}
+
+// AgentModelEstimates reads workspaceID's estimated requests per model over
+// the calendar month (UTC) up to now, UsageMonthToDate's window. Events are
+// kept AgentModelEventRetentionMonths, so an older month reads none.
+func (s *PGStore) AgentModelEstimates(ctx context.Context, workspaceID string, now time.Time) (map[string]AgentModelEstimate, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT model, COUNT(*), SUM(price_microusd)::bigint
+		FROM agent_model_usage_events
+		WHERE workspace_id = $1 AND cost_source = 'estimated'
+		  AND window_start >= $2 AND window_start < $3
+		GROUP BY model`, workspaceID, MonthStartUTC(now), now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]AgentModelEstimate{}
+	for rows.Next() {
+		var model string
+		var e AgentModelEstimate
+		if err := rows.Scan(&model, &e.Requests, &e.PriceMicroUSD); err != nil {
+			return nil, err
+		}
+		out[model] = e
+	}
+	return out, rows.Err()
+}
+
 // AgentTurnModelUsage is one session turn's platform-route model usage
 // (ADR091 D6): the requests started while the turn was the session's latest,
 // summed. Turn is 0 for requests started before the session's first turn.
 type AgentTurnModelUsage struct {
-	Turn             int
-	Requests         int64
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
+	Turn     int
+	Requests int64
+	// EstimatedRequests are those recorded as AgentModelCostEstimated.
+	EstimatedRequests int64
+	InputTokens       int64
+	OutputTokens      int64
+	CacheReadTokens   int64
+	CacheWriteTokens  int64
 	// PriceMicroUSD is the customer price, agent_model_cost_microusd's unit.
 	PriceMicroUSD int64
 	// Models are the model ids the turn's requests used, sorted.
@@ -325,6 +363,7 @@ func (s *PGStore) AgentSessionModelUsage(ctx context.Context, sessionID string) 
 			JOIN session s ON e.workspace_id = s.workspace_id AND e.session_id = s.id
 		), per_turn AS (
 			SELECT COALESCE(t.turn, 0) AS turn, COUNT(*) AS requests,
+			       COUNT(*) FILTER (WHERE e.cost_source = 'estimated') AS estimated_requests,
 			       SUM(e.input_tokens)::bigint AS input_tokens, SUM(e.output_tokens)::bigint AS output_tokens,
 			       SUM(e.cache_read_tokens)::bigint AS cache_read_tokens, SUM(e.cache_write_tokens)::bigint AS cache_write_tokens,
 			       SUM(e.price_microusd)::bigint AS price_microusd,
@@ -335,7 +374,7 @@ func (s *PGStore) AgentSessionModelUsage(ctx context.Context, sessionID string) 
 			  ON e.at >= t.from_at AND (t.until_at IS NULL OR e.at < t.until_at)
 			GROUP BY 1
 		)
-		SELECT s.workspace_id, s.agent_config, p.turn, p.requests,
+		SELECT s.workspace_id, s.agent_config, p.turn, p.requests, p.estimated_requests,
 		       p.input_tokens, p.output_tokens, p.cache_read_tokens, p.cache_write_tokens,
 		       p.price_microusd, p.models, p.first_at, p.last_at
 		FROM session s
@@ -349,13 +388,14 @@ func (s *PGStore) AgentSessionModelUsage(ctx context.Context, sessionID string) 
 	found := false
 	for rows.Next() {
 		var (
-			turn                         *int
-			requests, in, outTok, cr, cw *int64
-			price                        *int64
-			models                       []string
-			firstAt, lastAt              *time.Time
+			turn                *int
+			requests, estimated *int64
+			in, outTok, cr, cw  *int64
+			price               *int64
+			models              []string
+			firstAt, lastAt     *time.Time
 		)
-		if err := rows.Scan(&out.WorkspaceID, &out.AgentConfig, &turn, &requests, &in, &outTok, &cr, &cw,
+		if err := rows.Scan(&out.WorkspaceID, &out.AgentConfig, &turn, &requests, &estimated, &in, &outTok, &cr, &cw,
 			&price, &models, &firstAt, &lastAt); err != nil {
 			return AgentSessionModelCost{}, err
 		}
@@ -364,7 +404,7 @@ func (s *PGStore) AgentSessionModelUsage(ctx context.Context, sessionID string) 
 			continue // the session has no requests
 		}
 		out.Turns = append(out.Turns, AgentTurnModelUsage{
-			Turn: *turn, Requests: *requests, InputTokens: *in, OutputTokens: *outTok,
+			Turn: *turn, Requests: *requests, EstimatedRequests: *estimated, InputTokens: *in, OutputTokens: *outTok,
 			CacheReadTokens: *cr, CacheWriteTokens: *cw, PriceMicroUSD: *price, Models: models,
 			FirstAt: *firstAt, LastAt: *lastAt,
 		})

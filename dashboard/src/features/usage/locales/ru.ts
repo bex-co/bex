@@ -992,6 +992,31 @@ const ruUsage: Record<string, TranslationEntry> = {
     message: "Оплата по стоимости провайдера модели + 30%.",
     description: "Pricing statement under the Agent model title",
   },
+  "usage.agentModelStopped": {
+    message: "За остановленный ход взимается плата за уже сгенерированное.",
+    description:
+      "Under the pricing statement: what a turn stopped midway costs",
+  },
+  "usage.agentModelEstimated_one": {
+    message: "Включая {amount} по оценке за {count} остановленный запрос",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
+  "usage.agentModelEstimated_few": {
+    message: "Включая {amount} по оценке за {count} остановленных запроса",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
+  "usage.agentModelEstimated_many": {
+    message: "Включая {amount} по оценке за {count} остановленных запросов",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
+  "usage.agentModelEstimated_other": {
+    message: "Включая {amount} по оценке за {count} остановленного запроса",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
   "usage.agentModelMonthToDate": {
     message: "С начала месяца",
     description: "Label of the current month's agent model total",

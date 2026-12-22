@@ -1773,6 +1773,14 @@ const deAgentSessions: Record<string, TranslationEntry> = {
     message: "{input} Input · {output} Output · {cache} Cache-Tokens",
     description: "A turn's token counts",
   },
+  "agentSessions.costTurnEstimated_one": {
+    message: "Enthält {count} gestoppte Anfrage, nach Schätzung berechnet",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
+  "agentSessions.costTurnEstimated_other": {
+    message: "Enthält {count} gestoppte Anfragen, nach Schätzung berechnet",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
   "agentSessions.costPricing": {
     message: "Abgerechnet zu den Kosten des Modellanbieters + 30 %.",
     description: "Pricing statement in the cost popover",

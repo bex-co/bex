@@ -767,6 +767,8 @@ var turnModelCostGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"turn":     &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Resolve: gqlutil.Field(func(v TurnModelCost) any { return v.Turn })},
 		"costUsd":  gqlutil.ReqStrField(func(v TurnModelCost) any { return v.CostUSD }),
 		"requests": &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Resolve: gqlutil.Field(func(v TurnModelCost) any { return v.Requests })},
+		"estimatedRequests": &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Description: "Requests stopped before the provider reported their usage: their tokens are estimated from the text that was relayed.",
+			Resolve: gqlutil.Field(func(v TurnModelCost) any { return v.EstimatedRequests })},
 		// Float, not Int: a long turn's token count can exceed 32 bits.
 		"inputTokens":      &graphql.Field{Type: graphql.NewNonNull(graphql.Float), Resolve: gqlutil.Field(func(v TurnModelCost) any { return v.InputTokens })},
 		"outputTokens":     &graphql.Field{Type: graphql.NewNonNull(graphql.Float), Resolve: gqlutil.Field(func(v TurnModelCost) any { return v.OutputTokens })},

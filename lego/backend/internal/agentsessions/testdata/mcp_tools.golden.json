@@ -5504,7 +5504,7 @@
       "readOnlyHint": true,
       "title": "Get agent session model cost"
     },
-    "description": "Read what a cloud coding-agent session's bex-provided model requests cost: the model source (platform = bex-billed, byo = billed by the workspace's own provider), the total in USD rounded to the cent (billed at the model provider's cost + 30%) and each turn's cost, request count, input/output/cache tokens and models. A session on the workspace's own model key has no requests here; its provider bills it.",
+    "description": "Read what a cloud coding-agent session's bex-provided model requests cost: the model source (platform = bex-billed, byo = billed by the workspace's own provider), the total in USD rounded to the cent (billed at the model provider's cost + 30%) and each turn's cost, request count, input/output/cache tokens and models. A stopped turn is charged for what was generated; estimatedRequests counts the stopped requests whose usage the provider never reported, estimated from the relayed text. A session on the workspace's own model key has no requests here; its provider bills it.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -5546,6 +5546,9 @@
               "costUsd": {
                 "type": "string"
               },
+              "estimatedRequests": {
+                "type": "integer"
+              },
               "firstAt": {
                 "type": "string"
               },
@@ -5578,6 +5581,7 @@
               "turn",
               "costUsd",
               "requests",
+              "estimatedRequests",
               "inputTokens",
               "outputTokens",
               "cacheReadTokens",

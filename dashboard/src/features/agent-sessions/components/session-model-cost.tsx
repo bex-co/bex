@@ -131,6 +131,13 @@ export function SessionModelCost({ session }: { session: AgentSessionView }) {
                     ),
                   })}
                 </p>
+                {turn.estimatedRequests > 0 ? (
+                  <p className="text-muted-foreground text-xs">
+                    {t("agentSessions.costTurnEstimated", {
+                      count: turn.estimatedRequests,
+                    })}
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>

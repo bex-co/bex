@@ -990,6 +990,16 @@ const jaUsage: Record<string, TranslationEntry> = {
     message: "モデルプロバイダーの原価 + 30% で課金されます。",
     description: "Pricing statement under the Agent model title",
   },
+  "usage.agentModelStopped": {
+    message: "停止したターンは、すでに生成された分が課金されます。",
+    description:
+      "Under the pricing statement: what a turn stopped midway costs",
+  },
+  "usage.agentModelEstimated_other": {
+    message: "停止したリクエスト {count} 件の推定額 {amount} を含みます",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
   "usage.agentModelMonthToDate": {
     message: "今月これまで",
     description: "Label of the current month's agent model total",

@@ -994,6 +994,27 @@ const ptUsage: Record<string, TranslationEntry> = {
     message: "Cobrado ao custo do provedor do modelo + 30%.",
     description: "Pricing statement under the Agent model title",
   },
+  "usage.agentModelStopped": {
+    message: "Um turno interrompido é cobrado pelo que já foi gerado.",
+    description:
+      "Under the pricing statement: what a turn stopped midway costs",
+  },
+  "usage.agentModelEstimated_one": {
+    message: "Inclui {amount} estimado para {count} solicitação interrompida",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
+  "usage.agentModelEstimated_many": {
+    message:
+      "Inclui {amount} estimado para {count} de solicitações interrompidas",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
+  "usage.agentModelEstimated_other": {
+    message: "Inclui {amount} estimado para {count} solicitações interrompidas",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
   "usage.agentModelMonthToDate": {
     message: "Mês até agora",
     description: "Label of the current month's agent model total",

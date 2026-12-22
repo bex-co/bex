@@ -13,6 +13,8 @@ const USAGE = {
       outputTokens: 3400,
       cacheReadTokens: 50000,
       cacheWriteTokens: 1200,
+      estimatedRequests: 0,
+      estimatedCostUsd: "0.00",
     },
     {
       model: "deepseek/deepseek-v4",
@@ -21,6 +23,8 @@ const USAGE = {
       outputTokens: 2,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      estimatedRequests: 2,
+      estimatedCostUsd: "0.00",
     },
   ],
 };
@@ -56,6 +60,21 @@ describe("AgentModelCard", () => {
     expect(screen.getByText("$1.23")).toBeInTheDocument();
     expect(screen.getAllByText("Cache read tokens")).toHaveLength(2);
     expect(screen.getByText("50,000")).toBeInTheDocument();
+  });
+
+  it("says a stopped turn is charged, and marks a model's estimated part", () => {
+    render(<AgentModelCard agentModel={USAGE} loading={false} current />);
+    expect(
+      screen.getByText(
+        "A stopped turn is charged for what was already generated.",
+      ),
+    ).toBeInTheDocument();
+    // Only the model with estimated requests is marked; a part under a cent
+    // never reads as free.
+    expect(screen.getAllByText(/estimated for/)).toHaveLength(1);
+    expect(
+      screen.getByText("Includes <$0.01 estimated for 2 stopped requests"),
+    ).toBeInTheDocument();
   });
 
   it("reads $0.00 with no usage, and a closed month's total", () => {
@@ -99,6 +118,11 @@ describe("AgentModelCard", () => {
       skeleton.getByText("Billed at the model provider's cost + 30%."),
     ).toBeInTheDocument();
     expect(skeleton.getByText("Terms")).toBeInTheDocument();
+    expect(
+      skeleton.getByText(
+        "A stopped turn is charged for what was already generated.",
+      ),
+    ).toBeInTheDocument();
     expect(skeleton.queryByRole("link")).toBeNull();
   });
 });

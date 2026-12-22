@@ -1761,6 +1761,14 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     message: "{input} input · {output} output · {cache} cache tokens",
     description: "A turn's token counts",
   },
+  "agentSessions.costTurnEstimated_one": {
+    message: "Includes {count} stopped request, charged on an estimate",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
+  "agentSessions.costTurnEstimated_other": {
+    message: "Includes {count} stopped requests, charged on an estimate",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
   "agentSessions.costPricing": {
     message: "Billed at the model provider's cost + 30%.",
     description: "Pricing statement in the cost popover",

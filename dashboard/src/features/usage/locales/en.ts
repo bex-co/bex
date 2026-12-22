@@ -979,6 +979,21 @@ const enUsage: Record<string, TranslationEntry> = {
     message: "Billed at the model provider's cost + 30%.",
     description: "Pricing statement under the Agent model title",
   },
+  "usage.agentModelStopped": {
+    message: "A stopped turn is charged for what was already generated.",
+    description:
+      "Under the pricing statement: what a turn stopped midway costs",
+  },
+  "usage.agentModelEstimated_one": {
+    message: "Includes {amount} estimated for {count} stopped request",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
+  "usage.agentModelEstimated_other": {
+    message: "Includes {amount} estimated for {count} stopped requests",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
   "usage.agentModelMonthToDate": {
     message: "Month to date",
     description: "Label of the current month's agent model total",

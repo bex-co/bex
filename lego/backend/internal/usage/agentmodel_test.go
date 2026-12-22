@@ -62,11 +62,12 @@ func TestSummariseAgentModelGroupsByModelAndTokenKind(t *testing.T) {
 		t.Fatalf("empty agentModel = %+v, want 0.00 and []", empty)
 	}
 	got.Models = got.Models[:2]
+	got.markEstimates(map[string]store.AgentModelEstimate{"m/big": {Requests: 2, PriceMicroUSD: 1_235_000}})
 	body, err := json.Marshal(toUsageResponse(Summary{AgentModel: got}).AgentModel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"monthToDateUsd":"12.35","models":[{"model":"m/big","costUsd":"12.34","inputTokens":0,"outputTokens":9,"cacheReadTokens":0,"cacheWriteTokens":3},{"model":"m/small","costUsd":"0.01","inputTokens":100,"outputTokens":0,"cacheReadTokens":7,"cacheWriteTokens":0}]}`; string(body) != want {
+	if want := `{"monthToDateUsd":"12.35","models":[{"model":"m/big","costUsd":"12.34","inputTokens":0,"outputTokens":9,"cacheReadTokens":0,"cacheWriteTokens":3,"estimatedRequests":2,"estimatedCostUsd":"1.24"},{"model":"m/small","costUsd":"0.01","inputTokens":100,"outputTokens":0,"cacheReadTokens":7,"cacheWriteTokens":0,"estimatedRequests":0,"estimatedCostUsd":"0.00"}]}`; string(body) != want {
 		t.Fatalf("agentModel JSON = %s, want %s", body, want)
 	}
 }

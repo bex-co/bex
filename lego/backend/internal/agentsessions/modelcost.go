@@ -60,16 +60,19 @@ type ModelCost struct {
 
 // TurnModelCost is one turn's model requests, summed.
 type TurnModelCost struct {
-	Turn             int       `json:"turn"`
-	CostUSD          string    `json:"costUsd"`
-	Requests         int       `json:"requests"`
-	InputTokens      int64     `json:"inputTokens"`
-	OutputTokens     int64     `json:"outputTokens"`
-	CacheReadTokens  int64     `json:"cacheReadTokens"`
-	CacheWriteTokens int64     `json:"cacheWriteTokens"`
-	Models           []string  `json:"models"`
-	FirstAt          time.Time `json:"firstAt"`
-	LastAt           time.Time `json:"lastAt"`
+	Turn     int    `json:"turn"`
+	CostUSD  string `json:"costUsd"`
+	Requests int    `json:"requests"`
+	// EstimatedRequests were stopped before the provider reported their usage,
+	// so their tokens are estimated from the text that was relayed.
+	EstimatedRequests int       `json:"estimatedRequests"`
+	InputTokens       int64     `json:"inputTokens"`
+	OutputTokens      int64     `json:"outputTokens"`
+	CacheReadTokens   int64     `json:"cacheReadTokens"`
+	CacheWriteTokens  int64     `json:"cacheWriteTokens"`
+	Models            []string  `json:"models"`
+	FirstAt           time.Time `json:"firstAt"`
+	LastAt            time.Time `json:"lastAt"`
 }
 
 // ModelCost reads sessionID's platform-route model cost per turn. Requests
@@ -112,7 +115,7 @@ func (s *Service) ModelCost(ctx context.Context, sessionID string) (ModelCost, e
 		total += r.PriceMicroUSD
 		out.Requests += int(r.Requests)
 		out.Turns = append(out.Turns, TurnModelCost{
-			Turn: r.Turn, CostUSD: microUSDString(r.PriceMicroUSD), Requests: int(r.Requests),
+			Turn: r.Turn, CostUSD: microUSDString(r.PriceMicroUSD), Requests: int(r.Requests), EstimatedRequests: int(r.EstimatedRequests),
 			InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
 			CacheReadTokens: r.CacheReadTokens, CacheWriteTokens: r.CacheWriteTokens,
 			Models: models, FirstAt: r.FirstAt.UTC(), LastAt: r.LastAt.UTC(),

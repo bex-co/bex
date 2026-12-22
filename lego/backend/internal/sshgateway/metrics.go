@@ -163,7 +163,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}, []string{"cause"}),
 		modelUsage: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "model_proxy_usage_reports_total",
-			Help: "Platform model route token-usage reports (w10/m14) by bounded result: reported, retried, unparsed, dropped_queue_full, dropped_failed.",
+			Help: "Platform model route token-usage reports (w10/m14) by bounded result: reported, retried, looked_up, estimated, unparsed, dropped_queue_full, dropped_failed.",
 		}, []string{"result"}),
 		egressConns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "egress_proxy_connections_total",

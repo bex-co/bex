@@ -350,6 +350,8 @@ export type AgentModelUsageBreakdown = {
   cacheReadTokens: Scalars['Float']['output'];
   cacheWriteTokens: Scalars['Float']['output'];
   costUsd: Scalars['String']['output'];
+  estimatedCostUsd: Scalars['String']['output'];
+  estimatedRequests: Scalars['Int']['output'];
   inputTokens: Scalars['Float']['output'];
   model: Scalars['String']['output'];
   outputTokens: Scalars['Float']['output'];
@@ -718,6 +720,7 @@ export type AgentSessionTurnModelCost = {
   cacheReadTokens: Scalars['Float']['output'];
   cacheWriteTokens: Scalars['Float']['output'];
   costUsd: Scalars['String']['output'];
+  estimatedRequests: Scalars['Int']['output'];
   firstAt: Maybe<Scalars['String']['output']>;
   inputTokens: Scalars['Float']['output'];
   lastAt: Maybe<Scalars['String']['output']>;

@@ -145,7 +145,7 @@ func eventually(t *testing.T, cond func() bool) {
 // platformHarness enables the platform route for tea-a and wires the real
 // mint, usage and auth-failure verbs behind the shared HMAC, with the
 // shipped spend caps (a fresh Hobby workspace: T0, $10).
-func platformHarness(t *testing.T, upstream *cannedTransport) (*httptest.Server, *usageStore) {
+func platformHarness(t *testing.T, upstream http.RoundTripper, tune ...func(*modelproxy.Broker)) (*httptest.Server, *usageStore) {
 	t.Helper()
 	if err := agentsession.EnablePlatformModelRoute(agentsession.DevModelRouteOpenRouter, "", "", platformKey); err != nil {
 		t.Fatal(err)
@@ -171,6 +171,9 @@ func platformHarness(t *testing.T, upstream *cannedTransport) (*httptest.Server,
 		Pods: fakePods{pod: sandboxPod("ags-one")},
 		API:  &agentsession.ModelClient{URL: api.URL + agentsession.InternalModelMintPath, Secret: secret, HTTP: api.Client()},
 		HTTP: &http.Client{Transport: upstream},
+	}
+	for _, f := range tune {
+		f(broker)
 	}
 	proxy := httptest.NewServer(broker.Handler())
 	t.Cleanup(proxy.Close)

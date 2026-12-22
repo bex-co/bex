@@ -1666,6 +1666,10 @@ const zhAgentSessions: Record<string, TranslationEntry> = {
     message: "输入 {input} · 输出 {output} · 缓存 {cache} token",
     description: "A turn's token counts",
   },
+  "agentSessions.costTurnEstimated_other": {
+    message: "包含 {count} 个已停止的请求，按估算计费",
+    description: "Marks a turn's requests stopped before their usage arrived",
+  },
   "agentSessions.costPricing": {
     message: "按模型提供方成本 + 30% 计费。",
     description: "Pricing statement in the cost popover",

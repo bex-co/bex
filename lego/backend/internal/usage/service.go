@@ -97,6 +97,7 @@ type UsageStore interface {
 	CronJobMonths(ctx context.Context, month time.Time) ([]store.CronJobMonth, error)
 	InsertCronMinimum(ctx context.Context, row store.HourlyRow) error
 	UsageMonthToDate(ctx context.Context, workspaceID string, now time.Time) ([]store.UsageSummaryRow, error)
+	AgentModelEstimates(ctx context.Context, workspaceID string, now time.Time) (map[string]store.AgentModelEstimate, error)
 	CompactUsage(ctx context.Context, before time.Time) (store.UsageCompaction, error)
 	// The retained-name record (w2/m96): billing lines outlive their resources,
 	// so names are read from here when the resource is gone and written back
@@ -416,6 +417,13 @@ func (s *Service) readSummary(ctx context.Context, ownerID, period string, now t
 		if parts.cost {
 			sum.EstimatedCost = pricing.Default.EstimateIncluding(rows, included)
 			sum.AgentModel = summariseAgentModel(rows, sum.EstimatedCost)
+			if len(sum.AgentModel.Models) > 0 {
+				estimates, err := s.Store.AgentModelEstimates(ctx, tenantID, now)
+				if err != nil {
+					return Summary{}, fmt.Errorf("usage agent model estimates: %w", err)
+				}
+				sum.AgentModel.markEstimates(estimates)
+			}
 			nameResourceEstimates(&sum.EstimatedCost, sum.Services)
 		}
 	}

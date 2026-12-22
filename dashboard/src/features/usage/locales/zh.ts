@@ -968,6 +968,16 @@ const zhUsage: Record<string, TranslationEntry> = {
     message: "按模型提供方成本 + 30% 计费。",
     description: "Pricing statement under the Agent model title",
   },
+  "usage.agentModelStopped": {
+    message: "已停止的轮次按已生成的内容计费。",
+    description:
+      "Under the pricing statement: what a turn stopped midway costs",
+  },
+  "usage.agentModelEstimated_other": {
+    message: "包含 {count} 个已停止请求的估算费用 {amount}",
+    description:
+      "Marks the part of a model's cost that was estimated, because the requests were stopped before their usage arrived",
+  },
   "usage.agentModelMonthToDate": {
     message: "本月至今",
     description: "Label of the current month's agent model total",

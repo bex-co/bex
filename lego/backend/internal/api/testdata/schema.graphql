@@ -317,6 +317,8 @@ type AgentModelUsageBreakdown {
   cacheReadTokens: Float!
   cacheWriteTokens: Float!
   costUsd: String!
+  estimatedCostUsd: String!
+  estimatedRequests: Int!
   inputTokens: Float!
   model: String!
   outputTokens: Float!
@@ -655,6 +657,7 @@ type AgentSessionTurnModelCost {
   cacheReadTokens: Float!
   cacheWriteTokens: Float!
   costUsd: String!
+  estimatedRequests: Int!
   firstAt: String
   inputTokens: Float!
   lastAt: String

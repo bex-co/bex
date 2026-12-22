@@ -76,6 +76,8 @@ query Usage($period: String, $ownerId: String) {
         outputTokens
         cacheReadTokens
         cacheWriteTokens
+        estimatedRequests
+        estimatedCostUsd
       }
     }
     estimatedCost {

@@ -882,6 +882,8 @@ describe("SessionDetailHeader model cost (ADR091 D6)", () => {
     turn: n,
     costUsd,
     requests: 2,
+    // Turn 2 was stopped before its last request reported its usage.
+    estimatedRequests: n === 2 ? 1 : 0,
     inputTokens: 1200,
     outputTokens: 300,
     cacheReadTokens: 40,
@@ -917,6 +919,10 @@ describe("SessionDetailHeader model cost (ADR091 D6)", () => {
     expect(list).toHaveTextContent(
       "1,200 input · 300 output · 42 cache tokens",
     );
+    // Only turn 2 is marked.
+    expect(
+      screen.getAllByText("Includes 1 stopped request, charged on an estimate"),
+    ).toHaveLength(1);
     expect(
       screen.getByText("Billed at the model provider's cost + 30%."),
     ).toBeInTheDocument();

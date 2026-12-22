@@ -24,6 +24,7 @@ package modelproxy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
@@ -96,6 +98,10 @@ type Broker struct {
 	// through API. usageRetryDelay overrides the first retry backoff.
 	Usage           usageAPI
 	usageRetryDelay time.Duration
+	// drainStopped and lookupDelay override stoppedDrain and
+	// generationLookupBaseDelay in tests.
+	drainStopped, lookupDelay time.Duration
+	lookups                   atomic.Int64 // generation lookups in flight
 
 	clientOnce sync.Once
 	client     *http.Client
@@ -250,7 +256,16 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, proxyUnavailable, http.StatusBadGateway)
 		return
 	}
-	request, err := http.NewRequestWithContext(r.Context(), r.Method, upstream, bytes.NewReader(body))
+	// A metered exchange outlives its client by a short bound, so that the
+	// usage of what was already generated still arrives. A BYO exchange ends
+	// with its client.
+	upstreamCtx, clientLeft := r.Context(), func() {}
+	if metered {
+		var cancelUpstream func()
+		upstreamCtx, clientLeft, cancelUpstream = outliveClient(r.Context(), b.maxDuration(), cmp.Or(b.drainStopped, stoppedDrain))
+		defer cancelUpstream()
+	}
+	request, err := http.NewRequestWithContext(upstreamCtx, r.Method, upstream, bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, proxyUnavailable, http.StatusBadGateway)
 		return
@@ -288,15 +303,19 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	// unchanged for the agent's normal retry, and its report only lets bex-api
 	// check why the turn failed if the agent gives up (w9/m1195). The vendor
 	// response is still relayed below so the sandbox sees a coherent status.
-	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-		b.Metrics.Authentication("vendor_auth_rejected")
-		b.reportAuthFailure(verified)
-	} else if agentsession.UpstreamModelFailure(response.StatusCode) {
-		b.reportUpstreamFailure(verified, response.StatusCode)
+	// Neither is reported once the client left: a stopped turn did not fail.
+	if r.Context().Err() == nil {
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			b.Metrics.Authentication("vendor_auth_rejected")
+			b.reportAuthFailure(verified)
+		} else if agentsession.UpstreamModelFailure(response.StatusCode) {
+			b.reportUpstreamFailure(verified, response.StatusCode)
+		}
 	}
 	copyResponseHeaders(w.Header(), response.Header)
 	w.WriteHeader(response.StatusCode)
-	src := io.LimitReader(response.Body, maxModelResponseBodyBytes)
+	limited := &io.LimitedReader{R: response.Body, N: maxModelResponseBodyBytes}
+	var src io.Reader = limited
 	var meter *usageMeter
 	if metered && response.StatusCode == http.StatusOK {
 		meter = newUsageMeter(response.Header.Get("Content-Type"))
@@ -308,29 +327,39 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 			src = io.TeeReader(src, meter)
 		}
 	}
-	flushingCopy(w, src)
+	writeFailed := false
+	flushingCopy(w, src, func() bool {
+		writeFailed = true
+		clientLeft()
+		return meter != nil
+	})
+	// The relay was cut short on this side, by the client or by a bound of the
+	// gateway, and not by the provider.
+	stopped := writeFailed || r.Context().Err() != nil || limited.N <= 0
 	b.Metrics.Authentication("accepted")
-	if meter != nil {
-		b.reportUsage(verified, credential.PinnedModel, started, meter)
-	}
-}
-
-// reportUsage queues the exchange's usage for bex-api. The response is
-// already relayed, so nothing here can delay or fail it.
-func (b *Broker) reportUsage(req agentsession.ModelMintRequest, model string, started time.Time, meter *usageMeter) {
-	tokens, cost, ok, unparsed := meter.result()
-	if !ok {
-		if unparsed {
-			b.Metrics.ModelUsageReport("unparsed")
-			log.Printf("agent model proxy: no usage found in a platform-route response (session=%s)", req.SessionID)
-		}
+	if meter == nil {
 		return
 	}
-	b.usageReporter().enqueue(agentsession.ModelUsageReport{
-		RequestID: id.New(id.AgentModelRequest), SessionID: req.SessionID, Workspace: req.Workspace, Model: model,
-		InputTokens: tokens[0], OutputTokens: tokens[1], CacheReadTokens: tokens[2], CacheWriteTokens: tokens[3],
-		UpstreamCostUSD: cost, StartedAt: started,
-	})
+	report := agentsession.ModelUsageReport{
+		RequestID: id.New(id.AgentModelRequest), SessionID: verified.SessionID, Workspace: verified.Workspace,
+		Model: credential.PinnedModel, StartedAt: started,
+	}
+	tokens, cost, ok, unparsed := meter.result()
+	report.InputTokens, report.OutputTokens, report.CacheReadTokens, report.CacheWriteTokens = tokens[0], tokens[1], tokens[2], tokens[3]
+	report.UpstreamCostUSD = cost
+	switch {
+	case stopped && !meter.final && !meter.failed:
+		b.settleStopped(stoppedExchange{
+			report: report, credential: credential, prompt: body, output: meter.outputBytes(),
+			generation: cmp.Or(response.Header.Get("X-Generation-Id"), meter.generation),
+		})
+	case ok:
+		// The response is already relayed, so nothing here can delay or fail it.
+		b.usageReporter().enqueue(report)
+	case unparsed:
+		b.Metrics.ModelUsageReport("unparsed")
+		log.Printf("agent model proxy: no usage found in a platform-route response (session=%s)", verified.SessionID)
+	}
 }
 
 func (b *Broker) usageReporter() *usageReporter {
@@ -754,16 +783,20 @@ func (b *Broker) httpClient() *http.Client {
 
 // flushingCopy streams the upstream body to the client, flushing after each
 // chunk so SSE tokens reach the agent as they arrive rather than being buffered.
-func flushingCopy(w http.ResponseWriter, src io.Reader) {
+// When a write fails the client is gone: writeFailed says whether to read src
+// on to its end without writing.
+func flushingCopy(w http.ResponseWriter, src io.Reader, writeFailed func() bool) {
 	flusher, _ := w.(http.Flusher)
 	buf := make([]byte, 32*1024)
+	writing := true
 	for {
 		n, err := src.Read(buf)
-		if n > 0 {
+		if n > 0 && writing {
 			if _, werr := w.Write(buf[:n]); werr != nil {
-				return
-			}
-			if flusher != nil {
+				if writing = false; !writeFailed() {
+					return
+				}
+			} else if flusher != nil {
 				flusher.Flush()
 			}
 		}
