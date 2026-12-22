@@ -136,6 +136,11 @@
   };
   const resolve = (name) => {
     switch (name) {
+      case "MobileWorkspaceAccess":
+        return {
+          ...resolve("MobileWorkspaces"),
+          ...resolve("MobileViewerCapabilities"),
+        };
       case "MobileWorkspaces":
         return {
           workspaces: f.workspaces.map((id) => ({
@@ -244,7 +249,9 @@
               fresh: operation.variables.fresh,
             });
             if (
-              operation.operationName === "MobileViewerCapabilities" &&
+              /^Mobile(ViewerCapabilities|WorkspaceAccess)$/.test(
+                operation.operationName,
+              ) &&
               f.holdCapabilities
             ) {
               f.pendingCapabilities.push({ observer, operation });
@@ -271,7 +278,9 @@
   f.release = () => {
     f.holdCapabilities = false;
     for (const request of f.pendingCapabilities.splice(0)) {
-      request.observer.next({ data: resolve("MobileViewerCapabilities") });
+      request.observer.next({
+        data: resolve(request.operation.operationName),
+      });
       request.observer.complete();
     }
   };

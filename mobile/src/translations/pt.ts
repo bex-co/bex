@@ -385,12 +385,19 @@ export const pt = {
     sourceUnavailable: "Esta fonte de insights não está configurada.",
     transportError:
       "Esta requisição de insights não conseguiu alcançar o servidor.",
+    blocked: {
+      suspended: "Retome o banco de dados para ver seus insights.",
+      starting:
+        "Os insights aparecem quando o banco de dados estiver disponível.",
+    },
     state: {
       loading: "Verificando",
       empty: "Sem observações",
       current: "Atual",
       stale: "Desatualizado",
       degraded: "Parcial",
+      suspended: "Suspenso",
+      starting: "Ainda não está pronto",
       "source-unavailable": "Fonte indisponível",
       "transport-error": "Erro de conexão",
     },
@@ -400,6 +407,8 @@ export const pt = {
       current: "O banco de dados respondeu",
       stale: "A última resposta está desatualizada",
       degraded: "Somente parte da verificação foi concluída",
+      suspended: "O banco de dados está suspenso",
+      starting: "O banco de dados ainda não está pronto",
       "source-unavailable": "Fonte de insights do banco de dados indisponível",
       "transport-error":
         "A verificação do banco de dados não conseguiu alcançar o servidor",
@@ -662,7 +671,6 @@ export const pt = {
     cancel: "Cancelar",
     offline:
       "Offline. Exibindo o workspace atual sem dados de tenant em cache.",
-    loadingTitle: "Abrindo seu workspace",
     loadingBody: "Verificando sua participação no workspace do bex.",
     switchingTitle: "Trocando de workspace",
     switchingBody: "Limpando o workspace anterior antes de abrir o próximo.",

@@ -1,12 +1,20 @@
 import fs from "fs";
 import path from "path";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { parse, visit } from "graphql";
 import {
   compactPostgresTableInsights,
   mergePostgresInsightState,
+  postgresInsightBlock,
   postgresInsightFailure,
+  postgresInsightRefusal,
   postgresInsightState,
 } from "../insights";
+
+const refusedWith = (sentence: string) =>
+  new CombinedGraphQLErrors({
+    errors: [{ message: `service unavailable: ${sentence}` }],
+  });
 
 describe("Postgres mobile insights", () => {
   it("distinguishes empty, stale, degraded, and failed observations", () => {
@@ -102,6 +110,85 @@ describe("Postgres mobile insights", () => {
     expect(postgresInsightFailure(null)).toBe(null);
   });
 
+  it("reads a stopped or starting database from its status, not as a failure", () => {
+    const cases = [
+      ["suspended", "suspended", "suspended"],
+      ["config_restart", "suspended", "suspended"],
+      ["config_restart", "not_suspended", "starting"],
+      ["creating", "not_suspended", "starting"],
+      ["upgrading", "not_suspended", "starting"],
+      ["recovery_in_progress", "not_suspended", "starting"],
+      ["available", "not_suspended", null],
+      ["unavailable", "not_suspended", null],
+      ["recovery_failed", "not_suspended", null],
+      [null, null, null],
+    ] as const;
+    for (const [status, suspended, expected] of cases) {
+      expect(postgresInsightBlock({ status, suspended })).toBe(expected);
+    }
+
+    const refusal = refusedWith("database is suspended; resume it to run SQL");
+    expect(postgresInsightFailure(refusal, "suspended")).toBe(null);
+    expect(postgresInsightFailure(refusal)).toBe("transport-error");
+    const outage = new Error("Network request failed");
+    expect(postgresInsightFailure(outage, "suspended")).toBe("transport-error");
+
+    // An observation from before the suspension is not the current answer.
+    const seen = { hasData: true, observedAt: 1_000, now: 1_000 };
+    expect(
+      postgresInsightState({ ...seen, failure: null, block: "suspended" }),
+    ).toBe("suspended");
+    expect(
+      postgresInsightState({
+        hasData: false,
+        observedAt: null,
+        failure: "transport-error",
+        block: "suspended",
+      }),
+    ).toBe("transport-error");
+  });
+
+  it("reads why the server refused from each sentence the backend can send", () => {
+    // The refusal has no code, so its wording is the contract: a changed
+    // sentence must fail here, not turn into a "Connection error".
+    const go = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "../lego/backend/internal/postgres/insights.go",
+      ),
+      "utf8",
+    );
+    const body = go.slice(go.indexOf("func requireQueryable("));
+    const source = body.slice(0, body.indexOf("\n}\n"));
+    const sentences = [...source.matchAll(/Errorf\("%w: ([^"]+)"/g)].map(
+      (match) => match[1],
+    );
+    const template = "database is %s; run SQL once it is available";
+    expect(sentences).toContain(template);
+    const states = [...source.matchAll(/:\s+"([^"]+)",/g)].map(
+      (match) => match[1],
+    );
+    expect(states.length).toBe(4);
+    for (const state of states) {
+      expect(
+        postgresInsightRefusal(refusedWith(template.replace("%s", state))),
+      ).toBe("starting");
+    }
+    const suspended = sentences.filter((text) => text.includes("suspended"));
+    expect(suspended.length).toBe(1);
+    expect(postgresInsightRefusal(refusedWith(suspended[0]))).toBe("suspended");
+    // The rest are failures, not a database that is stopped or starting.
+    const failures = sentences.filter(
+      (text) => text !== template && text !== suspended[0],
+    );
+    expect(failures.length > 0).toBe(true);
+    for (const text of failures)
+      expect(postgresInsightRefusal(refusedWith(text))).toBe(null);
+    expect(postgresInsightRefusal(new Error("Network request failed"))).toBe(
+      null,
+    );
+  });
+
   it("preserves composite insight-state precedence", () => {
     const cases = [
       ["source-unavailable", "loading", "source-unavailable"],
@@ -110,6 +197,8 @@ describe("Postgres mobile insights", () => {
       ["empty", "current", "degraded"],
       ["empty", "stale", "empty"],
       ["stale", "current", "stale"],
+      ["suspended", "suspended", "suspended"],
+      ["starting", "transport-error", "degraded"],
     ] as const;
     for (const [left, right, expected] of cases) {
       expect(mergePostgresInsightState(left, right)).toBe(expected);

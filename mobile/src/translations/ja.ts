@@ -380,12 +380,18 @@ export const ja = {
     sourceUnavailable: "このインサイトのソースが設定されていません。",
     transportError:
       "このインサイトのリクエストがサーバーに到達しませんでした。",
+    blocked: {
+      suspended: "インサイトを表示するには、データベースを再開してください。",
+      starting: "データベースが利用可能になるとインサイトが表示されます。",
+    },
     state: {
       loading: "確認中",
       empty: "観測データなし",
       current: "最新",
       stale: "古い情報",
       degraded: "一部のみ",
+      suspended: "一時停止中",
+      starting: "準備中",
       "source-unavailable": "ソースを利用できません",
       "transport-error": "接続エラー",
     },
@@ -395,6 +401,8 @@ export const ja = {
       current: "データベースが応答しました",
       stale: "最後の応答は古い情報です",
       degraded: "チェックの一部のみ完了しました",
+      suspended: "データベースは一時停止中です",
+      starting: "データベースは準備中です",
       "source-unavailable": "データベースのインサイトのソースを利用できません",
       "transport-error": "データベースのチェックがサーバーに到達しませんでした",
     },
@@ -655,7 +663,6 @@ export const ja = {
     cancel: "キャンセル",
     offline:
       "オフラインです。キャッシュされたテナントデータなしで、現在のワークスペースを表示しています。",
-    loadingTitle: "ワークスペースを開いています",
     loadingBody: "bex のワークスペースのメンバーシップを確認しています。",
     switchingTitle: "ワークスペースを切り替えています",
     switchingBody:

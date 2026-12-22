@@ -1,4 +1,7 @@
-import type { MobileWorkspacesQuery } from "@/generated-graphql";
+import type {
+  MobileViewerCapabilitiesQuery,
+  MobileWorkspacesQuery,
+} from "@/generated-graphql";
 
 export type MobileWorkspace = {
   id: string;
@@ -7,13 +10,28 @@ export type MobileWorkspace = {
   role: string | null;
 };
 
+/** What the server said about the caller's access when it listed workspaces. */
+export type WorkspaceAccess = {
+  workspaceId: string;
+  /** Null: the server could not answer. That is not a denial. */
+  capabilities: MobileViewerCapabilitiesQuery["viewerCapabilities"];
+  askedAt: number;
+  receivedAt: number;
+  /** The data boundary the question was asked in. */
+  generation: number;
+};
+
 const workspaceIdPattern = /^tea-[a-z0-9]+$/;
+
+export function isWorkspaceId(id: string | null): id is string {
+  return id !== null && workspaceIdPattern.test(id);
+}
 
 export function normalizeWorkspaces(
   rows: MobileWorkspacesQuery["workspaces"],
 ): MobileWorkspace[] {
   return (rows ?? []).flatMap((row) => {
-    if (!row?.id || !workspaceIdPattern.test(row.id)) return [];
+    if (!row?.id || !isWorkspaceId(row.id)) return [];
     return [
       {
         id: row.id,

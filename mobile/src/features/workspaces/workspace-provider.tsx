@@ -9,8 +9,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { ApolloClient } from "@apollo/client";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { useApolloClient } from "@apollo/client/react";
-import { MobileWorkspacesDocument } from "@/generated-graphql";
+import {
+  MobileWorkspaceAccessDocument,
+  MobileWorkspacesDocument,
+} from "@/generated-graphql";
 import {
   dataBoundary,
   initializeWorkspaceBoundary,
@@ -20,9 +25,11 @@ import { useAuth } from "@/features/auth/auth-provider";
 import { useNetworkState } from "@/common/apollo/network-state";
 import {
   chooseWorkspace,
+  isWorkspaceId,
   normalizeWorkspaces,
   workspaceSelectionKey,
   type MobileWorkspace,
+  type WorkspaceAccess,
 } from "./workspace-selection";
 
 type WorkspaceContextValue = {
@@ -33,8 +40,51 @@ type WorkspaceContextValue = {
   offline: boolean;
   switchWorkspace: (workspaceId: string) => Promise<void>;
   refreshMembership: () => Promise<MobileWorkspace | null>;
+  /**
+   * The access read with the last membership check, handed out once and only
+   * for the workspace and data boundary it was asked in.
+   */
+  takeAccess: (workspaceId: string) => WorkspaceAccess | null;
   retry: () => Promise<void>;
 };
+
+/** Reads the workspaces, and the caller's access to `expected` with them. */
+async function readMembership(client: ApolloClient, expected: string | null) {
+  if (!isWorkspaceId(expected)) {
+    const { data } = await client.query({
+      query: MobileWorkspacesDocument,
+      fetchPolicy: "no-cache",
+    });
+    return { rows: data, access: null };
+  }
+  const generation = dataBoundary.getGeneration();
+  const askedAt = Date.now();
+  const { data, error } = await client.query({
+    query: MobileWorkspaceAccessDocument,
+    variables: { ownerId: expected },
+    fetchPolicy: "no-cache",
+    errorPolicy: "all",
+  });
+  // Only the access may be missing. A partial list would read as a lost
+  // membership.
+  if (
+    error &&
+    !(
+      CombinedGraphQLErrors.is(error) &&
+      error.errors.every((item) => item.path?.[0] === "viewerCapabilities")
+    )
+  ) {
+    throw error;
+  }
+  const access: WorkspaceAccess = {
+    workspaceId: expected,
+    capabilities: data?.viewerCapabilities ?? null,
+    askedAt,
+    receivedAt: Date.now(),
+    generation,
+  };
+  return { rows: data, access };
+}
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
@@ -52,6 +102,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const revision = useRef(0);
   const selectionRequired = useRef(false);
   const flight = useRef<Promise<MobileWorkspace | null> | null>(null);
+  const access = useRef<WorkspaceAccess | null>(null);
 
   const refreshMembership = useCallback((): Promise<MobileWorkspace | null> => {
     if (flight.current) return flight.current;
@@ -60,18 +111,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const current = () => version === revision.current;
     const run = async () => {
       try {
-        const result = await client.query({
-          query: MobileWorkspacesDocument,
-          fetchPolicy: "no-cache",
-        });
-        if (!current()) return null;
-        if (!result.data) throw new Error("workspace check unavailable");
-        const available = normalizeWorkspaces(result.data.workspaces);
         const key = workspaceSelectionKey(sessionId);
         const persisted =
           selectedRef.current?.id ??
           (await AsyncStorage.getItem(key).catch(() => null));
         if (!current()) return null;
+        const read = await readMembership(client, persisted);
+        if (!current()) return null;
+        if (!read.rows) throw new Error("workspace check unavailable");
+        const available = normalizeWorkspaces(read.rows.workspaces);
         const removed =
           selectedRef.current !== null &&
           !available.some(
@@ -91,6 +139,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           initializeWorkspaceBoundary(next.id);
         }
         selectedRef.current = next;
+        access.current = read.access;
         setWorkspaces(available);
         setSelected(next);
         setStatus(next ? "ready" : available.length ? "choose" : "empty");
@@ -131,6 +180,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshMembership]);
 
+  const takeAccess = useCallback((workspaceId: string) => {
+    const taken = access.current;
+    access.current = null;
+    return taken?.workspaceId === workspaceId &&
+      taken.generation === dataBoundary.getGeneration()
+      ? taken
+      : null;
+  }, []);
+
   const switchWorkspace = useCallback(
     async (workspaceId: string) => {
       if (!sessionId || selectedRef.current?.id === workspaceId) return;
@@ -169,6 +227,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       offline: network === "offline",
       switchWorkspace,
       refreshMembership,
+      takeAccess,
       retry,
     }),
     [
@@ -178,6 +237,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       status,
       switchWorkspace,
       refreshMembership,
+      takeAccess,
       switching,
       workspaces,
     ],

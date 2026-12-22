@@ -3,6 +3,7 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -28,11 +29,15 @@ import {
 } from "@/features/metrics/series";
 import {
   compactPostgresTableInsights,
+  isPostgresInsightBlock,
   isPostgresInsightFailure,
   mergePostgresInsightState,
   POSTGRES_INSIGHT_STALE_AFTER_MS,
+  postgresInsightBlock,
   postgresInsightFailure,
+  postgresInsightRefusal,
   postgresInsightState,
+  type PostgresInsightBlock,
   type PostgresInsightState,
 } from "./insights";
 
@@ -45,8 +50,12 @@ export type PostgresInsightsCardHandle = { refresh: () => Promise<void> };
 
 export const PostgresInsightsCard = forwardRef<
   PostgresInsightsCardHandle,
-  { databaseId: string }
->(function PostgresInsightsCard({ databaseId }, ref) {
+  {
+    databaseId: string;
+    status: string | null | undefined;
+    suspended: boolean | string | null | undefined;
+  }
+>(function PostgresInsightsCard({ databaseId, status, suspended }, ref) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   // The disk and connection figures are metrics, Render's "View service
@@ -70,21 +79,30 @@ export const PostgresInsightsCard = forwardRef<
   });
   const sizes = useQuery(MobilePostgresSizesDocument, queryOptions);
   const scans = useQuery(MobilePostgresTableScansDocument, queryOptions);
-  useImperativeHandle(
-    ref,
-    () => ({
-      refresh: async () => {
-        await Promise.all([
-          refetchUnlessSkipped(!metrics.active, () =>
-            capacity.refetch({ id: databaseId }),
-          ),
-          sizes.refetch({ id: databaseId }),
-          scans.refetch({ id: databaseId }),
-        ]);
-      },
-    }),
-    [capacity, databaseId, metrics.active, scans, sizes],
-  );
+  const refresh = async () => {
+    await Promise.all([
+      refetchUnlessSkipped(!metrics.active, () =>
+        capacity.refetch({ id: databaseId }),
+      ),
+      sizes.refetch({ id: databaseId }),
+      scans.refetch({ id: databaseId }),
+    ]);
+  };
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useImperativeHandle(ref, () => ({ refresh: () => refreshRef.current() }), []);
+
+  // The page and these reads poll apart, so either can learn first that the
+  // database stopped; the page can also learn first that it runs again.
+  const pageBlock = postgresInsightBlock({ status, suspended });
+  const sizesBlock = pageBlock ?? postgresInsightRefusal(sizes.error);
+  const scansBlock = pageBlock ?? postgresInsightRefusal(scans.error);
+  const wasBlocked = useRef(false);
+  useEffect(() => {
+    if (wasBlocked.current && !pageBlock)
+      void refreshRef.current().catch(() => undefined);
+    wasBlocked.current = pageBlock !== null;
+  }, [pageBlock]);
 
   const capacityHasData = Boolean(
     capacity.data?.disk ||
@@ -95,11 +113,13 @@ export const PostgresInsightsCard = forwardRef<
     sizes.data?.databaseSizes != null,
     sizes.error,
     sizes.networkStatus,
+    sizesBlock,
   );
   const scansState = usePostgresInsightState(
     scans.data?.databaseTableScans != null,
     scans.error,
     scans.networkStatus,
+    scansBlock,
   );
 
   const disk = useMemo(
@@ -118,6 +138,7 @@ export const PostgresInsightsCard = forwardRef<
     capacityHasData,
     capacity.error,
     capacity.networkStatus,
+    sizesBlock,
     timestampMilliseconds(
       newestMetricTimestamp([disk, diskCapacity, connections]),
     ),
@@ -181,7 +202,11 @@ export const PostgresInsightsCard = forwardRef<
       </InsightSection>
 
       <InsightSection title={t("postgresInsights.tables")} state={tablesState}>
-        {tables.length ? (
+        {isPostgresInsightBlock(tablesState) ? (
+          <Text style={[styles.note, { color: theme.mutedForeground }]}>
+            {t(`postgresInsights.blocked.${tablesState}`)}
+          </Text>
+        ) : tables.length ? (
           tables.map((table) => (
             <View
               key={table.key}
@@ -277,9 +302,10 @@ function usePostgresInsightState(
   hasData: boolean,
   error: unknown,
   networkStatus: NetworkStatus,
+  block: PostgresInsightBlock | null,
   sourceObservedAt?: number | null,
 ): PostgresInsightState {
-  const failure = postgresInsightFailure(error);
+  const failure = postgresInsightFailure(error, block);
   const [receivedAt, setReceivedAt] = useState<number | null>(null);
   useEffect(() => {
     if (
@@ -300,6 +326,7 @@ function usePostgresInsightState(
     sourceObservedAt === null &&
     hasData &&
     !failure &&
+    !block &&
     networkStatus === NetworkStatus.ready
   ) {
     return "empty";
@@ -307,6 +334,7 @@ function usePostgresInsightState(
   return postgresInsightState({
     hasData,
     failure,
+    block,
     observedAt,
     now: observedAt == null ? undefined : observedAt + (freshness.ageMs ?? 0),
   });

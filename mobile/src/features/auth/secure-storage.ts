@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import type { DiscoveryDocument } from "expo-auth-session";
 import { AuthFailure } from "./errors";
 import { mobileConfig } from "./config";
 import {
@@ -7,6 +8,7 @@ import {
 } from "./session-validation";
 import type {
   AuthStorage,
+  DiscoveryStorage,
   PendingOAuthAuthorization,
   PendingOAuthStorage,
   StoredSession,
@@ -14,6 +16,7 @@ import type {
 
 const STORAGE_KEY = "bex.mobile.oauth.v1";
 const PENDING_STORAGE_KEY = "bex.mobile.oauth.pending.v1";
+const DISCOVERY_STORAGE_KEY = "bex.mobile.oauth.discovery.v1";
 const OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
   keychainService: "co.bex.mobile.oauth",
@@ -104,5 +107,40 @@ export class SecurePendingOAuthStorage implements PendingOAuthStorage {
 
   async clear(): Promise<void> {
     await SecureStore.deleteItemAsync(PENDING_STORAGE_KEY, OPTIONS);
+  }
+}
+
+/**
+ * The endpoints a refresh needs, so a launch does not wait for discovery.
+ * Nothing here is secret; one store for all of auth keeps the rule simple. A
+ * failure costs only the shortcut, so it never reaches the session.
+ */
+export class SecureDiscoveryStorage implements DiscoveryStorage {
+  async load(): Promise<DiscoveryDocument | null> {
+    const encoded = await SecureStore.getItemAsync(
+      DISCOVERY_STORAGE_KEY,
+      OPTIONS,
+    );
+    return encoded ? (JSON.parse(encoded) as DiscoveryDocument) : null;
+  }
+
+  async save(value: DiscoveryDocument): Promise<void> {
+    const metadata = value.discoveryDocument;
+    // The whole document is over SecureStore's 2 KB guidance.
+    const stored = {
+      discoveryDocument: {
+        issuer: metadata?.issuer,
+        code_challenge_methods_supported:
+          metadata?.code_challenge_methods_supported,
+      },
+      authorizationEndpoint: value.authorizationEndpoint,
+      tokenEndpoint: value.tokenEndpoint,
+      userInfoEndpoint: value.userInfoEndpoint,
+    };
+    await SecureStore.setItemAsync(
+      DISCOVERY_STORAGE_KEY,
+      JSON.stringify(stored),
+      OPTIONS,
+    );
   }
 }

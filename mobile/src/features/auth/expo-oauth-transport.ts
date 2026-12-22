@@ -12,13 +12,17 @@ import {
 import { getRandomBytes } from "expo-crypto";
 import { AuthFailure } from "./errors";
 import { mobileConfig, type MobileConfig } from "./config";
-import { SecurePendingOAuthStorage } from "./secure-storage";
+import {
+  SecureDiscoveryStorage,
+  SecurePendingOAuthStorage,
+} from "./secure-storage";
 import {
   authResponseFailure,
   validateIdTokenCorrelation,
   validatePendingOAuthCallback,
 } from "./session-validation";
 import type {
+  DiscoveryStorage,
   OAuthTokenSet,
   OAuthTransport,
   PendingOAuthAuthorization,
@@ -111,8 +115,22 @@ function oauthErrorCode(error: unknown): string | undefined {
   return undefined;
 }
 
+// RFC 6749 §5.2. Any other failure of the token endpoint says nothing about the
+// refresh token: a wrong address, a proxy or a lost connection answered.
+const TOKEN_ERRORS = new Set([
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+]);
+
 export class ExpoOAuthTransport implements OAuthTransport {
-  private discovery?: Promise<DiscoveryDocument>;
+  /** The document the issuer served to this process, never the stored one. */
+  private fetched?: Promise<DiscoveryDocument>;
+  /** A rotation whose subject UserInfo has not confirmed yet. */
+  private unconfirmed?: { replaces: string; token: TokenResponse };
   private completion?: {
     redirectUrl: string;
     result: Promise<OAuthTokenSet>;
@@ -121,23 +139,53 @@ export class ExpoOAuthTransport implements OAuthTransport {
   constructor(
     private readonly config = mobileConfig,
     private readonly pendingStorage: PendingOAuthStorage = new SecurePendingOAuthStorage(),
+    private readonly discoveryStorage: DiscoveryStorage = new SecureDiscoveryStorage(),
     private readonly now: () => number = Date.now,
   ) {}
 
-  private async discover(): Promise<DiscoveryDocument> {
-    this.discovery ??= fetchDiscoveryAsync(this.config.oauthIssuer).then(
-      (value) => {
+  private fetchDiscovery(): Promise<DiscoveryDocument> {
+    const request = fetchDiscoveryAsync(this.config.oauthIssuer)
+      .then((value) => {
         validateDiscovery(value, this.config);
+        void this.discoveryStorage.save(value).catch(() => undefined);
         return value;
-      },
-    );
+      })
+      .catch((error: unknown) => {
+        if (this.fetched === request) this.fetched = undefined;
+        throw error instanceof AuthFailure ? error : new AuthFailure("offline");
+      });
+    this.fetched = request;
+    return request;
+  }
+
+  private async storedDiscovery(): Promise<DiscoveryDocument | null> {
     try {
-      return await this.discovery;
-    } catch (error) {
-      this.discovery = undefined;
-      if (error instanceof AuthFailure) throw error;
-      throw new AuthFailure("offline");
+      const stored = await this.discoveryStorage.load();
+      if (stored) validateDiscovery(stored, this.config);
+      return stored;
+    } catch {
+      return null;
     }
+  }
+
+  /**
+   * What a refresh starts with: the document from the last launch, while the
+   * current one is fetched beside it. Sign-in never uses the stored one.
+   */
+  private async knownDiscovery(): Promise<DiscoveryDocument> {
+    if (this.fetched) return this.fetched;
+    const stored = await this.storedDiscovery();
+    const fetching = this.fetched ?? this.fetchDiscovery();
+    if (!stored) return fetching;
+    fetching.catch(() => undefined);
+    return stored;
+  }
+
+  private async newerDiscovery(
+    used: DiscoveryDocument,
+  ): Promise<DiscoveryDocument> {
+    const fetched = await this.fetched?.catch(() => undefined);
+    return fetched && fetched !== used ? fetched : this.fetchDiscovery();
   }
 
   private async subjectFor(
@@ -152,7 +200,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
   }
 
   async authorize(): Promise<OAuthTokenSet> {
-    const discovery = await this.discover();
+    const discovery = await this.fetchDiscovery();
     const nonce = randomHex();
     const state = randomHex();
     const request = new AuthRequest({
@@ -225,6 +273,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
   /** OAuthTransport.reset — see the interface doc. */
   reset(): void {
     this.completion = undefined;
+    this.unconfirmed = undefined;
   }
 
   private async exchangeRedirect(redirectUrl: string): Promise<OAuthTokenSet> {
@@ -246,7 +295,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
     }
     const code = callback.code;
 
-    const discovery = await this.discover();
+    const discovery = await (this.fetched ?? this.fetchDiscovery());
     let token: TokenResponse;
     try {
       token = await exchangeCodeAsync(
@@ -290,7 +339,50 @@ export class ExpoOAuthTransport implements OAuthTransport {
   }
 
   async refresh(refreshToken: string): Promise<OAuthTokenSet> {
-    const discovery = await this.discover();
+    const discovery = await this.knownDiscovery();
+    const token = await this.rotate(refreshToken, discovery);
+    const subject = await this.confirmSubject(token, discovery);
+    this.unconfirmed = undefined;
+    return normalizeTokenResponse(token, subject, refreshToken);
+  }
+
+  /**
+   * Spends the refresh token once. A rotation that UserInfo could not confirm
+   * is kept, so a later attempt asks UserInfo again instead of presenting a
+   * token Hydra has already replaced.
+   */
+  private async rotate(
+    refreshToken: string,
+    discovery: DiscoveryDocument,
+  ): Promise<TokenResponse> {
+    const held =
+      this.unconfirmed?.replaces === refreshToken
+        ? this.unconfirmed.token
+        : undefined;
+    if (
+      held?.expiresIn &&
+      (held.issuedAt + held.expiresIn) * 1000 > this.now() + 30_000
+    ) {
+      return held;
+    }
+    const newest = held?.refreshToken ?? refreshToken;
+    let token = await this.requestRotation(newest, discovery);
+    if (!token) {
+      const newer = await this.newerDiscovery(discovery);
+      if (newer.tokenEndpoint !== discovery.tokenEndpoint) {
+        token = await this.requestRotation(newest, newer);
+      }
+    }
+    if (!token) throw new AuthFailure("offline");
+    this.unconfirmed = { replaces: refreshToken, token };
+    return token;
+  }
+
+  /** Null when the endpoint gave neither a token nor an OAuth error. */
+  private async requestRotation(
+    refreshToken: string,
+    discovery: DiscoveryDocument,
+  ): Promise<TokenResponse | null> {
     try {
       const token = await refreshAsync(
         {
@@ -300,13 +392,32 @@ export class ExpoOAuthTransport implements OAuthTransport {
         },
         discovery,
       );
-      const subject = await this.subjectFor(token, discovery);
-      return normalizeTokenResponse(token, subject, refreshToken);
+      return token.accessToken ? token : null;
     } catch (error) {
-      if (error instanceof AuthFailure) throw error;
+      const code = oauthErrorCode(error);
+      if (!code || !TOKEN_ERRORS.has(code)) return null;
       throw new AuthFailure(
-        oauthErrorCode(error) === "invalid_grant" ? "invalid_grant" : "offline",
+        code === "invalid_grant" ? "invalid_grant" : "unavailable",
       );
+    }
+  }
+
+  private async confirmSubject(
+    token: TokenResponse,
+    discovery: DiscoveryDocument,
+  ): Promise<string> {
+    try {
+      return await this.subjectFor(token, discovery);
+    } catch {
+      try {
+        return await this.subjectFor(
+          token,
+          await this.newerDiscovery(discovery),
+        );
+      } catch {
+        // Unanswered is not a mismatch: the session stays, unopened.
+        throw new AuthFailure("offline");
+      }
     }
   }
 

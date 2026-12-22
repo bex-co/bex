@@ -226,7 +226,12 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
       actionsUnavailable={actionsState.status === "unavailable"}
     >
       {database?.id ? (
-        <PostgresInsightsCard ref={insightsRef} databaseId={database.id} />
+        <PostgresInsightsCard
+          ref={insightsRef}
+          databaseId={database.id}
+          status={database.status}
+          suspended={database.suspended}
+        />
       ) : null}
     </DatastoreDetailLayout>
   );

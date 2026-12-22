@@ -7,3 +7,22 @@ query MobileWorkspaces {
     createdAt
   }
 }
+
+# The list and the access of one workspace the app expects to open.
+query MobileWorkspaceAccess($ownerId: String!) {
+  workspaces {
+    id
+    name
+    plan
+    role
+    createdAt
+  }
+  viewerCapabilities(ownerId: $ownerId, fresh: true) {
+    fresh
+    grants {
+      action
+      outcome
+      reason
+    }
+  }
+}

@@ -21,6 +21,7 @@ export function installAccessCheck(check: typeof checkAccess): () => void {
 // They must remain usable before a workspace grant exists (including opt-out).
 const independentOperations = new Set([
   "MobileWorkspaces",
+  "MobileWorkspaceAccess",
   "MobileViewerCapabilities",
   "MobileReceivedInvites",
   "MobileAcceptWorkspaceInvite",

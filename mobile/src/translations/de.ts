@@ -388,12 +388,18 @@ export const de = {
     noTableData: "Es wurden keine Tabellenbeobachtungen zurückgegeben.",
     sourceUnavailable: "Diese Einblicksquelle ist nicht konfiguriert.",
     transportError: "Diese Einblicksanfrage konnte den Server nicht erreichen.",
+    blocked: {
+      suspended: "Setze die Datenbank fort, um ihre Einblicke zu sehen.",
+      starting: "Einblicke erscheinen, sobald die Datenbank verfügbar ist.",
+    },
     state: {
       loading: "Wird geprüft",
       empty: "Keine Beobachtungen",
       current: "Aktuell",
       stale: "Veraltet",
       degraded: "Teilweise",
+      suspended: "Pausiert",
+      starting: "Noch nicht bereit",
       "source-unavailable": "Quelle nicht verfügbar",
       "transport-error": "Verbindungsfehler",
     },
@@ -403,6 +409,8 @@ export const de = {
       current: "Datenbank hat geantwortet",
       stale: "Letzte Antwort ist veraltet",
       degraded: "Nur ein Teil der Prüfung wurde abgeschlossen",
+      suspended: "Die Datenbank ist pausiert",
+      starting: "Die Datenbank ist noch nicht bereit",
       "source-unavailable": "Datenbank-Einblicksquelle nicht verfügbar",
       "transport-error":
         "Die Datenbankprüfung konnte den Server nicht erreichen",
@@ -669,7 +677,6 @@ export const de = {
     cancel: "Abbrechen",
     offline:
       "Offline. Der aktuelle Workspace wird ohne zwischengespeicherte Tenant-Daten angezeigt.",
-    loadingTitle: "Dein Workspace wird geöffnet",
     loadingBody: "Deine bex-Workspace-Mitgliedschaft wird geprüft.",
     switchingTitle: "Workspace wird gewechselt",
     switchingBody:

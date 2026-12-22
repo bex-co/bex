@@ -16,6 +16,8 @@ on:
       - "lego/backend/internal/eventvocab/datastore.go"
       - "lego/backend/internal/store/*.go"
       - "lego/types/v1alpha1/app_types.go"
+      # src/features/postgres/__tests__/insights.test.ts reads this.
+      - "lego/backend/internal/postgres/insights.go"
       - ".github/workflows/mobile-test.yml"
   pull_request:
     paths:
@@ -31,6 +33,8 @@ on:
       - "lego/backend/internal/eventvocab/datastore.go"
       - "lego/backend/internal/store/*.go"
       - "lego/types/v1alpha1/app_types.go"
+      # src/features/postgres/__tests__/insights.test.ts reads this.
+      - "lego/backend/internal/postgres/insights.go"
       - ".github/workflows/mobile-test.yml"
 
 permissions:

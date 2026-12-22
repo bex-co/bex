@@ -1,3 +1,5 @@
+import type { DiscoveryDocument } from "expo-auth-session";
+
 export type StoredSession = {
   version: 1;
   sessionId: string;
@@ -50,6 +52,12 @@ export interface PendingOAuthStorage {
   load(): Promise<PendingOAuthAuthorization | null>;
   save(value: PendingOAuthAuthorization): Promise<void>;
   clear(): Promise<void>;
+}
+
+/** Public provider metadata only. The reader validates what `load` returns. */
+export interface DiscoveryStorage {
+  load(): Promise<DiscoveryDocument | null>;
+  save(value: DiscoveryDocument): Promise<void>;
 }
 
 export interface OAuthTransport {

@@ -25,6 +25,7 @@ import {
   useRecoveryEnvironment,
 } from "@/common/hooks/use-recovery";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
+import type { WorkspaceAccess } from "@/features/workspaces/workspace-selection";
 import {
   allowsAction,
   CAPABILITY_ACTIONS,
@@ -53,6 +54,8 @@ type CapabilitiesContextValue = {
   retains: (action: CapabilityAction) => boolean;
   /** Access is about to be confirmed again: no answer is missing yet. */
   rechecking: boolean;
+  /** A check is running and this workspace has never been answered. */
+  opening: boolean;
   generation: number;
   offline: boolean;
   retry: () => Promise<unknown>;
@@ -65,6 +68,7 @@ const CapabilitiesContext = createContext<CapabilitiesContextValue>({
   shows: () => false,
   retains: () => false,
   rechecking: false,
+  opening: false,
   generation: 0,
   offline: false,
   retry: async () => undefined,
@@ -81,7 +85,7 @@ export function useCapabilities(): CapabilitiesContextValue {
 }
 
 export function CapabilitiesProvider({ children }: { children: ReactNode }) {
-  const { selected, refreshMembership } = useWorkspace();
+  const { selected, refreshMembership, takeAccess } = useWorkspace();
   const workspaceId = selected?.id ?? null;
   const { t } = useTranslations();
   const client = useApolloClient();
@@ -95,6 +99,8 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<CapabilityState>(checkingCapabilities);
   const [clock, setClock] = useState(Date.now);
   const lastResolved = useRef(nothingResolved);
+  // Access asked for before the app was left is not a check of the return.
+  const leftAt = useRef(0);
   // Dispatch can occur between a recovery event and React's next commit.
   const eligibility = useRef({ state: checkingCapabilities, generation: -1 });
   const currentWorkspace = useRef(workspaceId);
@@ -126,28 +132,31 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
           const verified = await refreshMembership();
           if (!current() || verified?.id !== workspaceId) return;
         }
-        const result = await client.query({
-          query: MobileViewerCapabilitiesDocument,
-          variables: {
-            ownerId: workspaceId,
-            fresh:
-              reason !== "poll" ||
-              lastResolved.current.state.status !== "ready",
-          },
-          // A successful response renews receipt time even for identical grants.
-          // Apollo's structural sharing must not stand in for response freshness.
-          fetchPolicy: "no-cache",
-          context: { fetchOptions: { signal } },
-        });
-        if (!current()) return;
-        if (!result.data?.viewerCapabilities)
-          throw new Error("capability check unavailable");
+        const firstHand =
+          reason !== "poll" || lastResolved.current.state.status !== "ready";
+        // The membership check usually asked already. A running poll asks here.
+        const asked = firstHand ? takeAccess(workspaceId) : null;
+        let capabilities: WorkspaceAccess["capabilities"] | undefined;
+        let receivedAt: number | undefined;
+        if (asked && asked.askedAt >= leftAt.current) {
+          ({ capabilities, receivedAt } = asked);
+        } else {
+          const result = await client.query({
+            query: MobileViewerCapabilitiesDocument,
+            variables: { ownerId: workspaceId, fresh: firstHand },
+            // A successful response renews receipt time even for identical
+            // grants. Apollo's structural sharing must not stand in for
+            // response freshness.
+            fetchPolicy: "no-cache",
+            context: { fetchOptions: { signal } },
+          });
+          if (!current()) return;
+          capabilities = result.data?.viewerCapabilities;
+        }
+        if (!capabilities) throw new Error("capability check unavailable");
         const next: CapabilityState = {
           status: "ready",
-          snapshot: toSnapshot(
-            workspaceId,
-            result.data.viewerCapabilities.grants,
-          ),
+          snapshot: toSnapshot(workspaceId, capabilities.grants, receivedAt),
         };
         const previous = lastResolved.current.state;
         const changed =
@@ -223,6 +232,12 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     return recovery.cancel;
   }, [workspaceId, recovery.cancel, recovery.poll]);
 
+  const left =
+    environment.appState !== "active" || environment.connectivity === "offline";
+  useEffect(() => {
+    if (left) leftAt.current = Date.now();
+  }, [left]);
+
   useEffect(() => {
     if (!available) {
       eligibility.current = { state: checkingCapabilities, generation: -1 };
@@ -260,15 +275,20 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
   const rechecking =
     environment.connectivity !== "offline" &&
     (!available || resolved.status === "checking");
+  const answered =
+    navigation.status === "ready" &&
+    navigation.snapshot.workspaceId === workspaceId
+      ? navigation.snapshot.grants
+      : null;
+  const opening = rechecking && workspaceId !== null && answered === null;
   const value = useMemo<CapabilitiesContextValue>(() => {
     const shows = (action: CapabilityAction) =>
-      navigation.status === "ready" &&
-      navigation.snapshot.workspaceId === workspaceId &&
-      navigation.snapshot.grants[action] === "allowed";
+      answered?.[action] === "allowed";
     return {
       state: resolved,
       generation,
       rechecking,
+      opening,
       offline: environment.connectivity !== "online",
       retry: recovery.manualRetry,
       shows,
@@ -283,11 +303,12 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
     };
   }, [
     resolved,
-    navigation,
+    answered,
     navigationGeneration,
     workspaceId,
     available,
     rechecking,
+    opening,
     generation,
     environment.connectivity,
     recovery.manualRetry,

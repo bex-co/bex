@@ -3,14 +3,13 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
-const Module = require("node:module");
-const ts = require("typescript");
 const React = require("react");
 const { createRoot } = require("test-renderer");
 const { ApolloClient, ApolloLink, InMemoryCache } = require("@apollo/client");
 const { ApolloProvider } = require("@apollo/client/react");
 const { print } = require("graphql");
 const { Observable } = require("rxjs");
+const { loadAppWith } = require("./load-app");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const listeners = new Set();
 const announcements = [];
@@ -176,29 +175,7 @@ const adapters = {
       ),
   },
 };
-const originalLoad = Module._load;
-Module._load = function (request, parent, isMain) {
-  if (Object.hasOwn(adapters, request)) return adapters[request];
-  if (request.startsWith("@/")) request = path.resolve("src", request.slice(2));
-  return originalLoad.call(this, request, parent, isMain);
-};
-for (const extension of [".ts", ".tsx"]) {
-  require.extensions[extension] = (module, filename) => {
-    const { outputText } = ts.transpileModule(
-      fs.readFileSync(filename, "utf8"),
-      {
-        fileName: filename,
-        compilerOptions: {
-          module: ts.ModuleKind.CommonJS,
-          jsx: ts.JsxEmit.ReactJSX,
-          esModuleInterop: true,
-          target: ts.ScriptTarget.ES2022,
-        },
-      },
-    );
-    module._compile(outputText, filename);
-  };
-}
+loadAppWith(adapters);
 const {
   WorkspaceProvider,
   useWorkspace,
@@ -240,6 +217,16 @@ const capabilityData = (outcome = "allowed") => ({
       (action) => ({ action, outcome, reason: null }),
     ),
   },
+});
+/** One answer for the list and the access of the open workspace. */
+const accessData = (outcome, ids) => ({
+  ...workspaceData(ids),
+  ...capabilityData(outcome),
+});
+const refusal = (field, errorCode) => ({
+  message: "refused",
+  path: [field],
+  extensions: { errorCode },
 });
 async function appState(next) {
   await React.act(async () => {
@@ -290,7 +277,7 @@ test("mounted recovery serializes membership and distinguishes outage from denia
     assert.equal(f.observed.access.allows("can_operate"), false);
     assert.deepEqual(
       requests.map(({ operation }) => operation.operationName),
-      ["MobileWorkspaces"],
+      ["MobileWorkspaceAccess"],
     );
     await assert.rejects(
       client.query({
@@ -300,24 +287,21 @@ test("mounted recovery serializes membership and distinguishes outage from denia
       }),
       /not currently verified/,
     );
-    await reply("MobileWorkspaces", workspaceData());
-    const foreground = requests.shift();
-    assert.equal(
-      foreground.operation.operationName,
-      "MobileViewerCapabilities",
+    const foreground = await reply(
+      "MobileWorkspaceAccess",
+      { ...workspaceData(), viewerCapabilities: null },
+      [refusal("viewerCapabilities", "INTERNAL")],
     );
-    assert.equal(foreground.operation.variables.fresh, true);
-    await React.act(async () =>
-      foreground.observer.error(new Error("checker offline")),
-    );
+    assert.equal(foreground.operation.variables.ownerId, "tea-a");
+    assert.match(print(foreground.operation.query), /fresh: true/);
+    assert.equal(requests.length, 0);
     assert.equal(f.observed.access.allows("can_operate"), false);
     assert.equal(f.observed.access.shows("can_operate"), true);
     assert.equal(f.observed.access.state.status, "unavailable");
     assert.deepEqual(announcements, []);
     await appState("background");
     await appState("active");
-    await reply("MobileWorkspaces", workspaceData());
-    await reply("MobileViewerCapabilities", capabilityData("denied"));
+    await reply("MobileWorkspaceAccess", accessData("denied"));
     assert.equal(f.observed.access.denied("can_operate"), true);
     assert.equal(f.observed.access.shows("can_operate"), false);
     assert.deepEqual(announcements, [translate("access.changed")]);
@@ -325,7 +309,7 @@ test("mounted recovery serializes membership and distinguishes outage from denia
     assert.ok(dataBoundary.getGeneration() > 0);
     await appState("background");
     await appState("active");
-    await reply("MobileWorkspaces", workspaceData([]));
+    await reply("MobileWorkspaceAccess", accessData(undefined, []));
     assert.equal(f.observed.workspace.selected, null);
     assert.equal(f.observed.workspace.status, "empty");
     assert.equal(f.observed.access.allows("can_view"), false);
@@ -411,11 +395,11 @@ async function fixture(
       children = next;
       await React.act(async () => render());
     },
-    reply: async (name, data) => {
+    reply: async (name, data, errors) => {
       const request = requests.shift();
       assert.equal(request?.operation.operationName, name);
       await React.act(async () => {
-        request.observer.next({ data });
+        request.observer.next({ data, errors });
         request.observer.complete();
       });
       return request;
@@ -517,17 +501,15 @@ test("mounted logs and confirmation stop at recovery, reject late stream data, a
     await connection("online", "active");
     assert.deepEqual(
       f.requests.map((item) => item.operation.operationName),
-      ["MobileWorkspaces"],
+      ["MobileWorkspaceAccess"],
     );
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.reply("MobileWorkspaceAccess", accessData());
     assert.equal(sends, 0);
     assert.ok(treeText(f.root).includes("private log contents"));
     await React.act(async () => {
       void f.observed.access.retry();
     });
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData("unavailable"));
+    await f.reply("MobileWorkspaceAccess", accessData("unavailable"));
     assert.equal(f.observed.access.shows("can_operate"), true);
     assert.equal(f.observed.access.allows("can_operate"), false);
     assert.deepEqual(announcements, []);
@@ -535,8 +517,7 @@ test("mounted logs and confirmation stop at recovery, reject late stream data, a
     await React.act(async () => {
       void f.observed.access.retry();
     });
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData("denied"));
+    await f.reply("MobileWorkspaceAccess", accessData("denied"));
     assert.deepEqual(announcements, [translate("access.changed")]);
     await React.act(async () =>
       oldStream.callbacks.onLine({
@@ -600,8 +581,7 @@ test("confirmation checks the latest target, submits once, and preserves ambiguo
     await connection("offline");
     assert.ok(treeText(f.root).includes(translations.zh.access.offline));
     await connection("online");
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.reply("MobileWorkspaceAccess", accessData());
     assert.equal(sends, 1);
   } finally {
     await f.close();
@@ -710,10 +690,9 @@ test("a network that reports online after the workspaces arrive opens the app on
   const recheck = async () => {
     assert.deepEqual(
       f.requests.map(({ operation }) => operation.operationName),
-      ["MobileWorkspaces"],
+      ["MobileWorkspaceAccess"],
     );
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.reply("MobileWorkspaceAccess", accessData());
     assert.equal(f.requests.length, 0);
     assert.equal(f.observed.access.allows("can_view"), true);
   };
@@ -793,8 +772,7 @@ test("a newer boundary supersedes an access upgrade waiting for reset handlers",
     );
     await appState("background");
     await appState("active");
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.reply("MobileWorkspaceAccess", accessData());
     assert.equal(finishes.length, 1);
     let newerReset;
     await React.act(async () => {
@@ -822,7 +800,7 @@ test("membership removal requires explicit selection from verified remaining wor
     await f.reply("MobileViewerCapabilities", capabilityData());
     await appState("background");
     await appState("active");
-    await f.reply("MobileWorkspaces", workspaceData(["tea-b"]));
+    await f.reply("MobileWorkspaceAccess", accessData(undefined, ["tea-b"]));
     assert.equal(f.observed.workspace.status, "choose");
     assert.equal(f.observed.workspace.selected, null);
     assert.deepEqual(
@@ -835,6 +813,144 @@ test("membership removal requires explicit selection from verified remaining wor
     const request = await f.reply("MobileViewerCapabilities", capabilityData());
     assert.equal(request.operation.variables.ownerId, "tea-b");
     assert.equal(f.observed.workspace.selected.id, "tea-b");
+    assert.equal(f.observed.access.allows("can_view"), true);
+  } finally {
+    await f.close();
+  }
+});
+
+/** Opens tea-a of two workspaces, then returns to the app. */
+async function returning() {
+  const f = await fixture();
+  await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
+  await f.reply("MobileViewerCapabilities", capabilityData());
+  await appState("background");
+  await appState("active");
+  return f;
+}
+const both = (outcome) => accessData(outcome, ["tea-a", "tea-b"]);
+
+test("switching workspace during a combined read discards its answer", async () => {
+  const f = await returning();
+  try {
+    const late = f.requests.shift();
+    assert.equal(late.operation.operationName, "MobileWorkspaceAccess");
+    await React.act(async () => f.observed.workspace.switchWorkspace("tea-b"));
+    await React.act(async () => {
+      late.observer.next({ data: both() });
+      late.observer.complete();
+    });
+    assert.equal(f.observed.workspace.selected.id, "tea-b");
+    assert.equal(f.observed.access.allows("can_view"), false);
+    const own = await f.reply("MobileViewerCapabilities", capabilityData());
+    assert.equal(own.operation.variables.ownerId, "tea-b");
+    assert.equal(f.observed.access.allows("can_view"), true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("access is handed out once, for its own workspace and data boundary", async () => {
+  const f = await fixture();
+  const read = async () => {
+    await React.act(async () => void f.observed.workspace.retry());
+    await f.reply("MobileWorkspaceAccess", both());
+  };
+  const take = (id) => f.observed.workspace.takeAccess(id);
+  try {
+    await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await read();
+    assert.equal(take("tea-a").workspaceId, "tea-a");
+    assert.equal(take("tea-a"), null);
+    await read();
+    assert.equal(take("tea-b"), null);
+    await read();
+    await React.act(async () => dataBoundary.reset("tea-a"));
+    assert.equal(take("tea-a"), null);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a grant asked for before the app was left does not count as the check of the return", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  const f = await fixture(undefined, false, [
+    ["bex.mobile.workspace.test-session", "tea-a"],
+  ]);
+  try {
+    t.mock.timers.setTime(1_800_000_001_000);
+    await appState("background");
+    t.mock.timers.setTime(1_800_000_002_000);
+    await appState("active");
+    assert.equal(f.requests.length, 1, "the read under way is shared");
+    await f.reply("MobileWorkspaceAccess", both());
+    assert.equal(f.observed.workspace.selected.id, "tea-a");
+    assert.equal(f.observed.access.allows("can_view"), false);
+    const asked = await f.reply(
+      "MobileViewerCapabilities",
+      capabilityData("denied"),
+    );
+    assert.equal(asked.operation.variables.fresh, true);
+    assert.equal(f.observed.access.denied("can_view"), true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an unanswered access check keeps the workspaces and is not a denial", async () => {
+  for (const code of ["TWO_FACTOR_REQUIRED", "AUTHZ_UNAVAILABLE"]) {
+    const f = await returning();
+    try {
+      await f.reply(
+        "MobileWorkspaceAccess",
+        { ...both(), viewerCapabilities: null },
+        [refusal("viewerCapabilities", code)],
+      );
+      assert.equal(f.observed.workspace.status, "ready");
+      assert.equal(f.observed.workspace.selected.id, "tea-a");
+      assert.equal(f.observed.access.state.status, "unavailable");
+      assert.equal(f.observed.access.denied("can_view"), false);
+      assert.equal(f.observed.access.allows("can_view"), false);
+      assert.equal(f.requests.length, 0);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("a workspace list with an error is not a lost membership", async () => {
+  const f = await returning();
+  try {
+    await f.reply(
+      "MobileWorkspaceAccess",
+      { ...capabilityData(), workspaces: null },
+      [refusal("workspaces", "INTERNAL")],
+    );
+    assert.equal(f.observed.workspace.status, "ready");
+    assert.equal(f.observed.workspace.selected.id, "tea-a");
+    assert.equal(f.observed.access.state.status, "unavailable");
+    assert.equal(f.observed.access.allows("can_view"), false);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the running poll reads capabilities only", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"] });
+  const f = await fixture();
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await React.act(async () => t.mock.timers.tick(25_000));
+    const poll = await f.reply("MobileViewerCapabilities", capabilityData());
+    assert.equal(poll.operation.variables.fresh, false);
+    assert.equal(f.requests.length, 0);
+    // Pulling the workspace list to refresh leaves the poll its own question.
+    await React.act(async () => void f.observed.workspace.retry());
+    await f.reply("MobileWorkspaceAccess", accessData());
+    await React.act(async () => t.mock.timers.tick(25_000));
+    await f.reply("MobileViewerCapabilities", capabilityData());
     assert.equal(f.observed.access.allows("can_view"), true);
   } finally {
     await f.close();
@@ -962,9 +1078,12 @@ test("notification cold tap waits for the non-default workspace and access, then
   try {
     assert.deepEqual(routes, []);
     assert.ok(initialNotification);
-    await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
-    assert.deepEqual(routes, []);
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    const asked = await f.reply(
+      "MobileWorkspaceAccess",
+      accessData(undefined, ["tea-a", "tea-b"]),
+    );
+    assert.equal(asked.operation.variables.ownerId, "tea-b");
+    assert.equal(f.observed.workspace.selected.id, "tea-b");
     assert.deepEqual(routes, ["/services/srv-one"]);
     assert.equal(initialNotification, null);
     assert.equal(f.observed.notifications.items.length, 1);
@@ -1009,12 +1128,11 @@ test("notification revocation prunes persisted session content and blocks a reta
     await appState("background");
     await appState("active");
     assert.equal(f.observed.notifications.items.length, 0);
-    await f.reply("MobileWorkspaces", workspaceData());
-    const denied = capabilityData();
+    const denied = accessData();
     for (const grant of denied.viewerCapabilities.grants)
       if (grant.action === "can_operate" || grant.action === "can_create")
         grant.outcome = "denied";
-    await f.reply("MobileViewerCapabilities", denied);
+    await f.reply("MobileWorkspaceAccess", denied);
     await replyNotification(f, "MobileNotificationInbox", inboxData());
     assert.equal(f.observed.notifications.items.length, 0);
     assert.equal(notificationBadges.at(-1), 0);
@@ -1212,8 +1330,7 @@ test("refresh failure preserves authorized local history and reports recovery in
     });
     await appState("background");
     await appState("active");
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.reply("MobileWorkspaceAccess", accessData());
     const request = f.requests.shift();
     assert.equal(request.operation.operationName, "MobileNotificationInbox");
     await React.act(async () => request.observer.error(new Error("offline")));
@@ -1657,6 +1774,17 @@ async function refuse(f, name, error) {
     }
   });
 }
+function mockPollClock(t) {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout", "setInterval"],
+    now: 1_800_000_000_000,
+  });
+  // Apollo arms its poll from a setTimeout without a delay, which the mock
+  // clock would never fire.
+  const mockedTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay = 1, ...args) =>
+    mockedTimeout(callback, delay, ...args);
+}
 /** Answers every outstanding decision read with the state the server is in. */
 async function decisions(f, { suspended = false, deploying = false } = {}) {
   for (const [name, field, rows] of [
@@ -1798,15 +1926,7 @@ test("only a coded server refusal has a reason to show", () => {
 });
 
 test("a service suspended elsewhere offers Resume after one poll or a pull to refresh", async (t) => {
-  t.mock.timers.enable({
-    apis: ["Date", "setTimeout", "setInterval"],
-    now: 1_800_000_000_000,
-  });
-  // Apollo arms its poll from a setTimeout without a delay, which the mock
-  // clock would never fire.
-  const mockedTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = (callback, delay = 1, ...args) =>
-    mockedTimeout(callback, delay, ...args);
+  mockPollClock(t);
   const suspended = serviceRow({
     suspended: "suspended",
     phase: "suspended",
@@ -2083,7 +2203,7 @@ async function leaveAndReturn(f) {
   await appState("inactive");
   await appState("background");
   await appState("active");
-  assert.deepEqual(operations(f), ["MobileWorkspaces"]);
+  assert.deepEqual(operations(f), ["MobileWorkspaceAccess"]);
 }
 async function openLogs(workspaces) {
   const reads = { histories: [], streams: [] };
@@ -2134,10 +2254,9 @@ test("logs keep their search, pause and lines while access is checked again", as
     assert.ok(reads.streams.every((stream) => stream.closed));
     await leaveAndReturn(f);
     assert.ok(!treeText(f.root).includes(restricted()));
-    await f.reply("MobileWorkspaces", workspaceData());
     assertLogsKept(f);
     assert.equal(reads.histories.length, before, "nothing is read unconfirmed");
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.reply("MobileWorkspaceAccess", accessData());
     assertLogsKept(f);
     assert.equal(reads.histories.length, before + 1);
     assert.equal(reads.histories.at(-1).text, "private");
@@ -2155,8 +2274,7 @@ test("a screen whose access was lost closes after the check, and reads nothing b
   try {
     const before = reads.histories.length;
     await leaveAndReturn(f);
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData("denied"));
+    await f.reply("MobileWorkspaceAccess", accessData("denied"));
     assert.equal(reads.histories.length, before);
     assert.equal(inputs(f).length, 0);
     assert.deepEqual(session.snapshot().lines, []);
@@ -2181,7 +2299,7 @@ test("another workspace does not inherit the open screen", async () => {
     await f.reply("MobileViewerCapabilities", capabilityData());
     assert.equal(inputs(f)[0].props.value, "");
     await leaveAndReturn(f);
-    await f.reply("MobileWorkspaces", workspaceData(["tea-a"]));
+    await f.reply("MobileWorkspaceAccess", accessData(undefined, ["tea-a"]));
     assert.equal(f.observed.workspace.status, "choose");
     assert.equal(inputs(f).length, 0);
   } finally {
@@ -2216,8 +2334,7 @@ test("a check that fails covers the screen, and a later one gives it back", asyn
     await React.act(async () => retry.props.onPress());
     assert.ok(covered(), "a retry does not flash the screen");
     assert.equal(reads.histories.length, before);
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.reply("MobileWorkspaceAccess", accessData());
     assert.ok(!covered());
     assertLogsKept(f);
   } finally {
@@ -2260,8 +2377,7 @@ test("a task typed in the session composer survives leaving the app", async () =
     );
     await leaveAndReturn(f);
     assert.equal(taskInput().props.value, "fix the flaky test");
-    await f.reply("MobileWorkspaces", workspaceData());
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.reply("MobileWorkspaceAccess", accessData());
     assert.equal(taskInput().props.value, "fix the flaky test");
     assert.deepEqual(operations(f), ["MobileAgentSessions"]);
   } finally {
@@ -2499,9 +2615,7 @@ test("a service page re-reads everything once after a return, without an error",
     await leaveAndReturn(f);
     settled();
     assert.equal(disabled(f, label("restartService")), true);
-    await f.reply("MobileWorkspaces", workspaceData());
-    settled();
-    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.reply("MobileWorkspaceAccess", accessData());
     settled();
     assert.deepEqual(operations(f).sort(), [
       "MobileDeployActions",
@@ -2659,5 +2773,159 @@ test("a missing service opens one not-found screen; an outage keeps the page and
     assert.ok(treeText(outage.root).includes("Web"));
   } finally {
     await outage.close();
+  }
+});
+
+test("a suspended database's insights say so, and recover once it answers", async (t) => {
+  mockPollClock(t);
+  const row = (status, suspended = "not_suspended") => ({
+    __typename: "Database",
+    id: "dpg-a",
+    name: "orders",
+    status,
+    suspended,
+    version: "17",
+    plan: "free",
+    region: "fsn1",
+    updatedAt: "2026-12-21T00:00:00Z",
+  });
+  const reads = [
+    ["MobilePostgresSizes", "databaseSizes"],
+    ["MobilePostgresTableScans", "databaseTableScans"],
+  ];
+  const f = await fixture();
+  // What production answers while the database runs no queries.
+  const refuseReads = async (sentence) => {
+    for (const [name, field] of reads) {
+      const [request] = pendingReads(f, name);
+      assert.ok(request, `Missing ${name}`);
+      f.requests.splice(f.requests.indexOf(request), 1);
+      await React.act(async () => {
+        request.observer.next({
+          data: { [field]: null },
+          errors: [
+            { message: `service unavailable: ${sentence}`, path: [field] },
+          ],
+        });
+        request.observer.complete();
+      });
+    }
+  };
+  const answerReads = async () => {
+    await replyNotification(f, "MobilePostgresSizes", {
+      databaseSizes: {
+        __typename: "DatabaseSizes",
+        database: { __typename: "DatabaseSize", sizePretty: "7798 kB" },
+        tables: [],
+      },
+    });
+    await replyNotification(f, "MobilePostgresTableScans", {
+      databaseTableScans: [],
+    });
+  };
+  // Access is confirmed again within its 30 s, so the page keeps polling.
+  const nextPoll = async () => {
+    await React.act(async () => t.mock.timers.tick(25_000));
+    await replyNotification(f, "MobileViewerCapabilities", capabilityData());
+    await React.act(async () => t.mock.timers.tick(5_000));
+  };
+  const shows = (present, absent) => {
+    const text = treeText(f.root);
+    for (const key of present)
+      assert.ok(text.includes(translate(`postgresInsights.${key}`)), text);
+    for (const key of absent)
+      assert.ok(!text.includes(translate(`postgresInsights.${key}`)), text);
+  };
+  const alerts = () =>
+    f.root.container.queryAll(
+      (node) => node.props.accessibilityRole === "alert",
+    ).length;
+  const failed = ["state.transport-error", "transportError"];
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await f.update(() =>
+      React.createElement(PostgresDetailScreen, { databaseId: "dpg-a" }),
+    );
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("available"),
+    });
+    await answerReads();
+    shows(["connectionState.current"], failed);
+    await React.act(async () => t.mock.timers.tick(1));
+
+    // Suspended elsewhere: these reads learn it before the page's own read.
+    await nextPoll();
+    await refuseReads("database is suspended; resume it to run SQL");
+    shows(
+      ["state.suspended", "connectionState.suspended", "blocked.suspended"],
+      [...failed, "noTableData"],
+    );
+    assert.equal(alerts(), 0);
+
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("suspended", "suspended"),
+    });
+    shows(["connectionState.suspended", "blocked.suspended"], failed);
+
+    // Resumed: it restarts first, and refuses until it serves.
+    await nextPoll();
+    await refuseReads("database is restarting; run SQL once it is available");
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("config_restart"),
+    });
+    shows(["connectionState.starting", "blocked.starting"], failed);
+
+    // The page's next read finds it back before the insights are read again:
+    // no failure, and a new read without waiting for the poll after.
+    await nextPoll();
+    await refuseReads("database is restarting; run SQL once it is available");
+    await replyNotification(f, "MobilePostgresLifecycle", {
+      database: row("available"),
+    });
+    shows([], failed);
+    await React.act(async () => t.mock.timers.tick(1));
+    shows([], failed);
+    await answerReads();
+    shows(["connectionState.current"], [...failed, "blocked.starting"]);
+    assert.ok(treeText(f.root).includes("7798 kB"));
+  } finally {
+    await f.close();
+    t.mock.timers.reset();
+  }
+});
+
+test("an unreachable server is still a connection error, also for a suspended database", async () => {
+  for (const suspended of ["not_suspended", "suspended"]) {
+    const f = await fixture();
+    try {
+      await f.reply("MobileWorkspaces", workspaceData());
+      await f.reply("MobileViewerCapabilities", capabilityData());
+      await f.update(() =>
+        React.createElement(PostgresDetailScreen, { databaseId: "dpg-a" }),
+      );
+      await replyNotification(f, "MobilePostgresLifecycle", {
+        database: {
+          __typename: "Database",
+          id: "dpg-a",
+          name: "orders",
+          status: suspended === "suspended" ? "suspended" : "available",
+          suspended,
+          version: "17",
+          plan: "free",
+          region: "fsn1",
+          updatedAt: "2026-12-21T00:00:00Z",
+        },
+      });
+      for (const name of ["MobilePostgresSizes", "MobilePostgresTableScans"])
+        await refuse(f, name, new Error("Network request failed"));
+      const text = treeText(f.root);
+      assert.ok(
+        text.includes(translate("postgresInsights.state.transport-error")),
+        text,
+      );
+    } finally {
+      await f.close();
+    }
   }
 });
