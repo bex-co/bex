@@ -1,6 +1,6 @@
 # w42-routine · m1 — Mobile actions work in every workspace and say what happened
 
-**Worker:** worker42 **Goal:** a person can act on their services and databases from the phone in any workspace they belong to, and sees the result. **Status:** blocked: t001 and t003–t007 are done and the code for t002 shipped in `07618646de`; the production check in t002 and then t008 wait for the pin
+**Worker:** worker42 **Goal:** a person can act on their services and databases from the phone in any workspace they belong to, and sees the result. **Status:** blocked: t001 and t003–t007 are done and the code for t002 shipped in `daaae4add1`; the production check in t002 and then t008 wait for the pin
 
 ## Tasks (in order)
 
