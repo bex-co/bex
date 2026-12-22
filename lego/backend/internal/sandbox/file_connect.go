@@ -239,12 +239,7 @@ func (s *Service) ConnectFileHandler() http.Handler {
 		}
 		claims, err := s.verifyFileConnectToken(r.Context(), r)
 		if err != nil {
-			var status *connectStatusError
-			if errors.As(err, &status) {
-				core.WriteErrStatus(w, status.status, status.msg)
-			} else {
-				core.WriteErr(w, err)
-			}
+			writeConnectError(w, err)
 			return
 		}
 		ctx := core.WithIdentity(r.Context(), core.Identity{Subject: claims.Subject, Method: core.MethodSandboxFileConnect, AuditMethod: claims.MinterMethod})

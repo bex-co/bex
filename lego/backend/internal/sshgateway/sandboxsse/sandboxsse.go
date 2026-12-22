@@ -61,9 +61,13 @@ type Server struct {
 
 	SessionTimeout     time.Duration
 	RevalidateInterval time.Duration
-	// KeepAlive is the SSE comment interval while a command runs; zero uses
-	// keepAliveInterval.
+	// KeepAlive is the SSE comment interval, and a session's ping interval,
+	// while a command runs; zero uses keepAliveInterval.
 	KeepAlive time.Duration
+	// SessionStdinGrace is how long a session's command keeps its stdin
+	// after bex-api's side went; zero uses sessionStdinGrace (one minute,
+	// as Render's SDKs document).
+	SessionStdinGrace time.Duration
 }
 
 // keepAliveInterval: a command that printed nothing for longer than the
@@ -88,6 +92,9 @@ func (s *Server) defaults() {
 	if s.Nonces == nil {
 		s.Nonces = &sshgateway.NonceGuard{}
 	}
+	if s.SessionStdinGrace <= 0 {
+		s.SessionStdinGrace = sessionStdinGrace
+	}
 }
 
 // Enabled reports whether the sandbox-exec transport is configured.
@@ -110,42 +117,12 @@ func (s *Server) serveSandboxExec(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	claims, err := sandboxexec.Verify(s.Secret, r.Header.Get(sandboxexec.TicketHeader), time.Now())
-	if err != nil {
-		s.Metrics.Authentication("rejected_key")
-		http.Error(w, "invalid ticket", http.StatusUnauthorized)
-		return
-	}
-	if !s.Nonces.Consume(r.Context(), claims.Nonce, claims.NonceExpiry(), time.Now()) {
-		s.Metrics.Authentication("rejected_key")
-		http.Error(w, "ticket already used", http.StatusUnauthorized)
-		return
-	}
-
-	// The sandbox stream bound (w22/m623), not the SSH session limiter: bex-api
-	// answers this 429 with its own 429 and Retry-After.
-	end, admitted := s.Limits.Admit(s.Metrics, claims.Subject, sandboxexec.PlatformSubject(claims.Subject))
-	if !admitted {
-		http.Error(w, "sandbox stream limit reached", http.StatusTooManyRequests)
+	claims, end, ok := s.admit(w, r)
+	if !ok {
 		return
 	}
 	result := "closed"
 	defer func() { end(result) }()
-
-	// Redemption-time reauthorization (round-13 #3): the ticket froze bex-api's
-	// mint-time decision; re-run it here as the ticket's subject so a revocation
-	// inside the ticket's TTL+skew window is effective at the gateway too (the
-	// agentattach redemption pattern, round-6 #11). Refused before the SSE
-	// headers so the CLI sees a clean HTTP status.
-	if s.Revalidator != nil {
-		if err := s.Revalidator.RevalidateExec(r.Context(), claims); err != nil {
-			s.Metrics.Authentication("rejected_target")
-			result = "failed"
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-	}
-	s.Metrics.Authentication("accepted")
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -154,22 +131,7 @@ func (s *Server) serveSandboxExec(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	sse := &sseWriter{w: w, flusher: flusher}
-	// Live-stream revalidation (round-13 #3): without this watchdog an admitted
-	// exec ran to its disconnect or the 4h cap, so a membership/role revocation
-	// only took effect at the NEXT admission — the exact gap web shell, native
-	// SSH, and agent attach closed in round-9 #6. The watchdog re-runs the same
-	// redemption check every interval and cancels the exec context on refusal;
-	// a canceled execCtx under an unexpired timedCtx is unambiguously revoked.
-	// The exec does not end with the request: when the client goes, the stream
-	// may be read on to the command's end (detach, w1/223).
-	timedCtx, cancelTimeout := context.WithTimeout(context.WithoutCancel(r.Context()), s.SessionTimeout)
-	execCtx, cancelExec := sshgateway.WithRevalidation(timedCtx, s.RevalidateInterval, func(c context.Context) error {
-		if s.Revalidator == nil {
-			return nil
-		}
-		return s.Revalidator.RevalidateExec(c, claims)
-	})
-	cancel := func() { cancelExec(); cancelTimeout() }
+	execCtx, timedCtx, cancel := s.execContext(r, claims)
 	detached := false
 	defer func() {
 		if !detached {
@@ -177,13 +139,6 @@ func (s *Server) serveSandboxExec(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	target := apps.SSHInstanceTarget{
-		PodName:   claims.PodName(),
-		Namespace: claims.Namespace,
-		Container: sandboxexec.SandboxContainer,
-		ServiceID: claims.SandboxID,
-		OwnerID:   claims.Workspace,
-	}
 	// No TTY: separate stdout/stderr so each maps to its own SSE output stream; no
 	// stdin — `ea sandbox exec` runs one non-interactive command.
 	stopKeepAlive := sse.keepAlive(r.Context(), s.KeepAlive)
@@ -191,7 +146,7 @@ func (s *Server) serveSandboxExec(w http.ResponseWriter, r *http.Request) {
 	stdout, stderr := sse.stream("stdout"), sse.stream("stderr")
 	ran := make(chan execOutcome, 1)
 	go func() {
-		code, err := s.Executor.Execute(execCtx, target, claims.Command, false, nil, nil, stdout, stderr)
+		code, err := s.Executor.Execute(execCtx, execTarget(claims), claims.Command, false, nil, nil, stdout, stderr)
 		ran <- execOutcome{code, err}
 	}()
 	var out execOutcome
@@ -203,48 +158,130 @@ func (s *Server) serveSandboxExec(w http.ResponseWriter, r *http.Request) {
 		stopKeepAlive()
 		stdout.flush()
 		stderr.flush()
-		if detached = s.detach(claims, ran, execCtx, timedCtx, cancel); !detached {
-			cancel()
-			<-ran
-		}
+		detached = s.detachOrEnd(claims, ran, execCtx, timedCtx, cancel)
 		return
 	}
 	stopKeepAlive()
 	stdout.flush()
 	stderr.flush()
-	code, err := out.code, out.err
+	var failure *errorEvent
+	result, failure = s.outcome(claims, out, execCtx, timedCtx)
+	if failure != nil {
+		sse.emit("error", *failure)
+		return
+	}
+	sse.emit("exit", newExitEvent(sshgateway.ClampExit(out.code)))
+}
+
+// admit is the admission every exec transport of this server shares: the
+// ticket's signature and bounds, its single use, the sandbox stream bound
+// (w22/m623) and the redemption-time reauthorization. A refused request is
+// answered with its HTTP status, before any stream opens, and admit reports
+// false. An admitted one holds a stream slot until end is called with how it
+// ended.
+func (s *Server) admit(w http.ResponseWriter, r *http.Request) (sandboxexec.Claims, func(result string), bool) {
+	claims, err := sandboxexec.Verify(s.Secret, r.Header.Get(sandboxexec.TicketHeader), time.Now())
+	if err != nil {
+		s.Metrics.Authentication("rejected_key")
+		http.Error(w, "invalid ticket", http.StatusUnauthorized)
+		return claims, nil, false
+	}
+	if !s.Nonces.Consume(r.Context(), claims.Nonce, claims.NonceExpiry(), time.Now()) {
+		s.Metrics.Authentication("rejected_key")
+		http.Error(w, "ticket already used", http.StatusUnauthorized)
+		return claims, nil, false
+	}
+
+	// The sandbox stream bound (w22/m623), not the SSH session limiter: bex-api
+	// answers this 429 with its own 429 and Retry-After.
+	end, admitted := s.Limits.Admit(s.Metrics, claims.Subject, sandboxexec.PlatformSubject(claims.Subject))
+	if !admitted {
+		http.Error(w, "sandbox stream limit reached", http.StatusTooManyRequests)
+		return claims, nil, false
+	}
+
+	// Redemption-time reauthorization (round-13 #3): the ticket froze bex-api's
+	// mint-time decision; re-run it here as the ticket's subject so a revocation
+	// inside the ticket's TTL+skew window is effective at the gateway too (the
+	// agentattach redemption pattern, round-6 #11). Refused before the stream
+	// opens so the CLI sees a clean HTTP status.
+	if s.Revalidator != nil {
+		if err := s.Revalidator.RevalidateExec(r.Context(), claims); err != nil {
+			s.Metrics.Authentication("rejected_target")
+			end("failed")
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return claims, nil, false
+		}
+	}
+	s.Metrics.Authentication("accepted")
+	return claims, end, true
+}
+
+// execContext is the context an admitted exec runs in, and its cancel.
+// Live-stream revalidation (round-13 #3): without this watchdog an admitted
+// exec ran to its disconnect or the 4h cap, so a membership/role revocation
+// only took effect at the NEXT admission — the exact gap web shell, native
+// SSH, and agent attach closed in round-9 #6. The watchdog re-runs the same
+// redemption check every interval and cancels the exec context on refusal;
+// a canceled execCtx under an unexpired timedCtx is unambiguously revoked.
+// The exec does not end with the request: when the client goes, the stream
+// may be read on to the command's end (detach, w1/223).
+func (s *Server) execContext(r *http.Request, claims sandboxexec.Claims) (execCtx, timedCtx context.Context, cancel func()) {
+	timedCtx, cancelTimeout := context.WithTimeout(context.WithoutCancel(r.Context()), s.SessionTimeout)
+	execCtx, cancelExec := sshgateway.WithRevalidation(timedCtx, s.RevalidateInterval, func(c context.Context) error {
+		if s.Revalidator == nil {
+			return nil
+		}
+		return s.Revalidator.RevalidateExec(c, claims)
+	})
+	return execCtx, timedCtx, func() { cancelExec(); cancelTimeout() }
+}
+
+// execTarget is the sandbox container a ticket names.
+func execTarget(claims sandboxexec.Claims) apps.SSHInstanceTarget {
+	return apps.SSHInstanceTarget{
+		PodName:   claims.PodName(),
+		Namespace: claims.Namespace,
+		Container: sandboxexec.SandboxContainer,
+		ServiceID: claims.SandboxID,
+		OwnerID:   claims.Workspace,
+	}
+}
+
+// outcome is how an exec its client saw to the end ended: its result for the
+// stream metrics and, when the command did not exit, the error its client is
+// told instead of an exit.
+func (s *Server) outcome(claims sandboxexec.Claims, out execOutcome, execCtx, timedCtx context.Context) (string, *errorEvent) {
+	err := out.err
 	switch {
 	case err != nil && errors.Is(err, sshgateway.ErrTargetTerminated):
 		log.Printf("sandbox exec target terminal (sandbox=%s)", claims.SandboxID)
-		result = "failed"
 		event := newErrorEvent(http.StatusNotFound, "sandbox is no longer running", sandboxexec.ErrorCodeTargetTerminated)
 		var terminated *sshgateway.TargetTerminatedError
 		if errors.As(err, &terminated) {
 			event.TerminatedReason, event.TerminatedExitCode = terminated.Reason, terminated.ExitCode
 		}
-		sse.emit("error", event)
+		return "failed", &event
 	case err != nil && errors.Is(err, sshgateway.ErrTargetNotReady):
 		// A Pod on a NotReady or unreachable node still reads Running; its own
 		// code keeps bex-api from reading a node stall as a broken sandbox.
 		log.Printf("sandbox exec target not ready (sandbox=%s): %v", claims.SandboxID, err)
-		result = "failed"
-		sse.emit("error", newErrorEvent(http.StatusServiceUnavailable, "sandbox is not reachable right now: its pod is not ready", sandboxexec.ErrorCodeTargetUnavailable))
+		event := newErrorEvent(http.StatusServiceUnavailable, "sandbox is not reachable right now: its pod is not ready", sandboxexec.ErrorCodeTargetUnavailable)
+		return "failed", &event
 	case err != nil && execCtx.Err() != nil && timedCtx.Err() == nil:
 		// The watchdog ended the stream (revocation), not the client or the cap.
 		// Reported through the session vocabulary (result="revoked"), like the
 		// other transports — this exchange's authentications_total increment was
 		// already spent on "accepted" at admission (w1/m76/t005).
 		log.Printf("sandbox exec revoked mid-stream (sandbox=%s subject=%s): %v", claims.SandboxID, claims.Subject, err)
-		result = "revoked"
-		sse.emit("error", newErrorEvent(http.StatusForbidden, "access was revoked during this exec", ""))
+		event := newErrorEvent(http.StatusForbidden, "access was revoked during this exec", "")
+		return "revoked", &event
 	case err != nil:
 		log.Printf("sandbox exec stream failed (sandbox=%s): %v", claims.SandboxID, err)
-		result = "failed"
-		sse.emit("error", newErrorEvent(http.StatusServiceUnavailable, "exec failed to start in this sandbox", ""))
-	default:
-		result = "completed"
-		sse.emit("exit", newExitEvent(sshgateway.ClampExit(code)))
+		event := newErrorEvent(http.StatusServiceUnavailable, "exec failed to start in this sandbox", "")
+		return "failed", &event
 	}
+	return "completed", nil
 }
 
 // execOutcome is what one Executor.Execute call returned.
@@ -253,7 +290,7 @@ type execOutcome struct {
 	err  error
 }
 
-// detach reads an exec whose client left on to the command's end, dropping
+// detachOrEnd reads an exec whose client left on to the command's end, dropping
 // its output, and reports true; the exec is then its own and ends with the
 // command, a revocation or the session cap (w1/223). Render keeps a command
 // running after its client disconnects, and the exec wrapper copies its
@@ -261,11 +298,13 @@ type execOutcome struct {
 // reading a command's output once nobody reads its exec stream, and keeps
 // the pipes open: past what they hold, about 128 KiB on runc, the command
 // blocks. The stream gives up its caller slot (the handler's end) for one in
-// the detached pool. When that pool is full detach reports false, and the
-// exec is the handler's to end, as before.
-func (s *Server) detach(claims sandboxexec.Claims, ran <-chan execOutcome, execCtx, timedCtx context.Context, cancel func()) bool {
+// the detached pool. When that pool is full it ends the exec, as before,
+// waits for its executor to return, and reports false.
+func (s *Server) detachOrEnd(claims sandboxexec.Claims, ran <-chan execOutcome, execCtx, timedCtx context.Context, cancel func()) bool {
 	end, ok := s.Limits.Detach(s.Metrics)
 	if !ok {
+		cancel()
+		<-ran
 		return false
 	}
 	go func() {

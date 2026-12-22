@@ -124,15 +124,22 @@ type ExecRequest struct {
 	KeyAction string
 }
 
-// execTarget is the sandbox an exec resolved to, its workspace and public id,
-// and the execution record the command reports to. registered says the
-// wrapper records the command in the sandbox's command registry
-// (commands.go), so a stream that ends without the command's exit leaves its
-// record for reconcileCommands to close (w32/m381).
+// execTarget is the sandbox an exec resolved to, its workspace, public id
+// and OpenSandbox id, and the execution record the command reports to.
+// registered says the wrapper records the command in the sandbox's command
+// registry (commands.go), so a stream that ends without the command's exit
+// leaves its record for reconcileCommands to close (w32/m381).
 type execTarget struct {
 	workspace, sandboxID string
+	substrateID          string
 	executionID          string
 	registered           bool
+}
+
+// registersCommands says an exec in raw records its command in the
+// sandbox's command registry, so a stop or a signal can reach it.
+func (s *Service) registersCommands(raw osSandbox) bool {
+	return idleTracked(raw) && s.Executions != nil
 }
 
 // systemExecSubject is the ticket subject the trusted Completer's status read
@@ -194,24 +201,32 @@ rc=$?
 exit "$rc"`
 
 // execDispatch is the script an ordinary sandbox's exec runs. Where the pod
-// has the exec helper ($1, execHelper), it hands the command to it: one
-// static Go process that does what homeExecScript does without starting a
-// process for each step, so a command costs the sandbox about a quarter of
-// the CPU under gVisor (w22/m790, ADR104 D7). Everywhere else it runs
-// homeExecScript ($2) on the arguments after it.
+// has the exec helper ($1, execHelper), it hands the command to it under the
+// contract $2: one static Go process that does what homeExecScript does
+// without starting a process for each step, so a command costs the sandbox
+// about a quarter of the CPU under gVisor (w22/m790, ADR104 D7). Everywhere
+// else it runs homeExecScript ($3) on the arguments after it.
 //
 // The helper gets homeExecScript too. One that does not know the contract
 // named here hands back to it before the command starts, so a pod keeps the
 // helper it was created with while bex-api moves to a later contract, and
 // every contract keeps those first two arguments (cmd/bex-exec).
-const execDispatch = `h=$1 w=$2
-shift 2
-[ -x "$h" ] && exec "$h" ` + execHelperContract + ` "$w" "$@"
+const execDispatch = `h=$1 c=$2 w=$3
+shift 3
+[ -x "$h" ] && exec "$h" "$c" "$w" "$@"
 eval "$w"`
 
-// execHelperContract names the helper's argument layout: under v1, the
-// arguments homeExecScript takes, after it.
-const execHelperContract = "v1"
+// The helper's argument layouts. Under v1, the arguments homeExecScript
+// takes, after it. v2 takes the same, and its exit log also names the signal
+// that ended the command (cmd/bex-exec): a sandbox run session runs under it
+// to report a signal death (w22/m1208). Every other exec keeps v1, so a pod
+// whose helper predates v2 runs them through the helper still; only its
+// sessions fall back to the shell, whose exit log cannot tell a signal
+// death from an exit with the same code.
+const (
+	execHelperContract    = "v1"
+	sessionHelperContract = "v2"
+)
 
 // execHelper is where the execd-installer init container puts the helper in
 // every sandbox pod (deploy/opensandbox). A variable so this package's tests
@@ -292,7 +307,16 @@ const logLinePiece = "4000"
 // registry path or empty. The command stays one positional argument, never
 // interpolated into the wrapper's source, and the last one.
 func execArgv(command, registry string) []string {
-	return []string{"/bin/sh", "-c", execDispatch, "bex-exec", execHelper, homeExecScript, registry, commandStart, logCopyTarget, startDirRecord, command}
+	return helperArgv(execHelperContract, command, registry)
+}
+
+// sessionArgv is execArgv for a sandbox run session's command.
+func sessionArgv(command, registry string) []string {
+	return helperArgv(sessionHelperContract, command, registry)
+}
+
+func helperArgv(contract, command, registry string) []string {
+	return []string{"/bin/sh", "-c", execDispatch, "bex-exec", execHelper, contract, homeExecScript, registry, commandStart, logCopyTarget, startDirRecord, command}
 }
 
 // agentExecArgv is an agent-session sandbox's: its command starts in the
@@ -325,17 +349,37 @@ func (s *Service) execEnabled() bool {
 // The returned release ends the command's hold on the sandbox's idle timer
 // (holdActive); the caller runs it when the stream ends.
 func (s *Service) dialGateway(ctx context.Context, req ExecRequest) (*http.Response, func(), execTarget, error) {
+	var resp *http.Response
+	release, target, err := s.openGateway(ctx, req, execArgv, func(ctx context.Context, ticket string) (func(), error) {
+		r, err := s.postGateway(ctx, ticket)
+		if err != nil {
+			return nil, err
+		}
+		resp = r
+		return func() { _ = r.Body.Close() }, nil
+	})
+	return resp, release, target, err
+}
+
+// openGateway is dialGateway's gate, ticket and checks around a dial of the
+// gateway's own: the exec SSE stream's, or a run session's WebSocket. argv
+// builds an ordinary sandbox's wrapper; dial opens the gateway with the
+// ticket and returns how to close what it opened. It stays an unexported
+// method, not a generic function returning the connection, so the audit
+// verb its authorization records is still its exported caller's
+// (core.callerVerb walks past unexported methods only).
+func (s *Service) openGateway(ctx context.Context, req ExecRequest, argv func(command, registry string) []string, dial func(ctx context.Context, ticket string) (func(), error)) (func(), execTarget, error) {
 	var refusal error
 	if req.Command == "" {
 		refusal = errExecTargetRequired
 	}
 	ws, raw, err := s.authorizeExecTarget(ctx, req.OwnerID, req.SandboxID, refusal)
 	if err != nil {
-		return nil, nil, execTarget{}, err
+		return nil, execTarget{}, err
 	}
 	// A connect token's record a stop already closed never starts (w3/m749).
 	if err := s.stoppedBeforeStart(ctx, ws, canonicalID(raw), req.ExecutionID); err != nil {
-		return nil, nil, execTarget{}, err
+		return nil, execTarget{}, err
 	}
 	release := s.holdActive(ctx, ws, raw)
 	// The ticket binds the SUBSTRATE id, not the caller's: the gateway derives
@@ -343,25 +387,30 @@ func (s *Service) dialGateway(ctx context.Context, req ExecRequest) (*http.Respo
 	// public `sbx-` id (w9/m94).
 	// The record's id is known before the command starts: the wrapper names
 	// the command's registry entry after it.
-	target := execTarget{workspace: ws, sandboxID: canonicalID(raw), executionID: req.ExecutionID,
-		registered: idleTracked(raw) && s.Executions != nil}
+	target := execTarget{workspace: ws, sandboxID: canonicalID(raw), substrateID: raw.ID, executionID: req.ExecutionID,
+		registered: s.registersCommands(raw)}
 	if target.executionID == "" {
 		target.executionID = id.New(id.SandboxExecution)
 	}
-	argv := agentExecArgv(req.Command)
+	command := agentExecArgv(req.Command)
 	if idleTracked(raw) {
 		registry := ""
 		if target.registered {
 			registry = commandRegistry + "/" + target.executionID
 		}
-		argv = execArgv(req.Command, registry)
+		command = argv(req.Command, registry)
 	}
 	// A key's exec is held to its grant for as long as it runs (w9/125).
 	keyAction := cmp.Or(req.KeyAction, core.KeyStreamAction(ctx, ExecKeyAction))
-	resp, err := s.mintAndDial(ctx, ws, raw.ID, raw.Metadata[metadataAgentSession], keyAction, argv)
+	ticket, err := s.execTicket(ctx, ws, raw.ID, raw.Metadata[metadataAgentSession], keyAction, command)
 	if err != nil {
 		release()
-		return nil, nil, execTarget{}, err
+		return nil, execTarget{}, err
+	}
+	closeConn, err := dial(ctx, ticket)
+	if err != nil {
+		release()
+		return nil, execTarget{}, err
 	}
 	// A stop that landed after the pre-dial check closed the record without
 	// reaching a command (the registry never knew it): starting the command
@@ -370,10 +419,10 @@ func (s *Service) dialGateway(ctx context.Context, req ExecRequest) (*http.Respo
 	// carry no execution id, so this re-check is a no-op for them.
 	if err := s.stoppedBeforeStart(ctx, ws, canonicalID(raw), req.ExecutionID); err != nil {
 		release()
-		_ = resp.Body.Close()
-		return nil, nil, execTarget{}, err
+		closeConn()
+		return nil, execTarget{}, err
 	}
-	return resp, release, target, nil
+	return release, target, nil
 }
 
 // openExecution returns the record an exec reports to: the one its connect
@@ -471,11 +520,20 @@ func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID st
 // mintAndDial signs an exec ticket binding the exact pod/namespace/command and
 // opens the gateway SSE stream. It performs NO authorization or ownership check
 // — every caller (dialGateway for the public verb, ReadSessionStatus for the
-// trusted Completer) must gate the exact sandbox before calling it. keyAction
-// is the ticket's KeyAction: what a bex API key's exec is held to, "" for a
-// person's and for bex-api's own commands, which a key's later narrowing
-// must not stop (ADR118 § Accepted, by design).
+// trusted Completer) must gate the exact sandbox before calling it.
 func (s *Service) mintAndDial(ctx context.Context, ws, sandboxID, agentSessionID, keyAction string, command []string) (*http.Response, error) {
+	ticket, err := s.execTicket(ctx, ws, sandboxID, agentSessionID, keyAction, command)
+	if err != nil {
+		return nil, err
+	}
+	return s.postGateway(ctx, ticket)
+}
+
+// execTicket signs the exec ticket binding the exact pod/namespace/command.
+// keyAction is the ticket's KeyAction: what a bex API key's exec is held to,
+// "" for a person's and for bex-api's own commands, which a key's later
+// narrowing must not stop (ADR118 § Accepted, by design).
+func (s *Service) execTicket(ctx context.Context, ws, sandboxID, agentSessionID, keyAction string, command []string) (string, error) {
 	// A caller-facing exec (dialGateway) always carries an identity; the trusted
 	// Completer's status read runs in a system loop with none. The gateway rejects
 	// an empty-subject ticket as malformed (sandboxexec.Verify), so fall back to a
@@ -494,7 +552,7 @@ func (s *Service) mintAndDial(ctx context.Context, ws, sandboxID, agentSessionID
 	// namespace, m31/ADR043); deriving it from the RESOLVED workspace is what
 	// scopes exec to the caller's own sandboxes — a foreign sandbox id resolves
 	// to a pod that does not exist in this namespace.
-	ticket, err := sandboxexec.Mint(s.Exec.Secret, sandboxexec.Claims{
+	return sandboxexec.Mint(s.Exec.Secret, sandboxexec.Claims{
 		Subject:   subject,
 		SandboxID: sandboxID,
 		Namespace: ws + "-sandbox",
@@ -508,10 +566,10 @@ func (s *Service) mintAndDial(ctx context.Context, ws, sandboxID, agentSessionID
 		IssuedAt:       now.Unix(),
 		ExpiresAt:      now.Add(ttl).Unix(),
 	})
-	if err != nil {
-		return nil, err
-	}
+}
 
+// postGateway opens the gateway's exec SSE stream with ticket.
+func (s *Service) postGateway(ctx context.Context, ticket string) (*http.Response, error) {
 	greq, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Exec.GatewayURL, nil)
 	if err != nil {
 		return nil, err
@@ -535,16 +593,20 @@ func (s *Service) mintAndDial(ctx context.Context, ws, sandboxID, agentSessionID
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		switch resp.StatusCode {
-		case http.StatusUnauthorized, http.StatusForbidden:
-			return nil, core.ErrForbidden
-		case http.StatusTooManyRequests:
-			return nil, errStreamLimit
-		default:
-			return nil, unreachable(fmt.Sprintf("the exec gateway answered %d", resp.StatusCode))
-		}
+		return nil, gatewayRefusal(resp.StatusCode)
 	}
 	return resp, nil
+}
+
+// gatewayRefusal is the error of a gateway that refused an exec with status.
+func gatewayRefusal(status int) error {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return core.ErrForbidden
+	case http.StatusTooManyRequests:
+		return errStreamLimit
+	}
+	return unreachable(fmt.Sprintf("the exec gateway answered %d", status))
 }
 
 // StreamExec authorizes, opens the gateway stream, and copies its SSE response

@@ -45,10 +45,14 @@ import (
 // round-7 mint, w3/065) runs the one command its redeem names, under the
 // minter's identity and the same exec gate, once.
 const (
-	// ConnectOperationStream is the only run operation bex serves; the
-	// pinned client sends it for `ea sandboxes exec`. Render's `sync` and
-	// `session` are refused by name (checkRunOperation, w22/053).
+	// ConnectOperationStream is the run operation the pinned client sends
+	// for `ea sandboxes exec`, and both SDKs' exec. Render's `sync` is
+	// refused by name (checkRunOperation, w22/053).
 	ConnectOperationStream = "stream"
+	// ConnectOperationSession is the run operation of Render's SDKs'
+	// spawn(): a WebSocket that also carries the command's stdin and
+	// signals (connect_session.go, w22/m1208).
+	ConnectOperationSession = "session"
 	// ConnectStreamPattern is the redeem route, mounted on the root mux OUTSIDE
 	// the auth gate (internal/api/server.go) and classified in the always-public
 	// inventory. Its Bearer is the connect token minted by ConnectRun.
@@ -179,17 +183,36 @@ func (s *Service) ConnectRun(ctx context.Context, req ConnectRequest, baseURL st
 		Type: ExecutionTypeRuns, Operation: req.Operation, Command: req.Command,
 		Subject: s.actingSubject(ctx), StartedAt: now,
 	})
+	method := http.MethodPost
+	if req.Operation == ConnectOperationSession {
+		// Render's session answer: GET, on the WebSocket scheme of the API's
+		// origin (w22/m1208 choice 2).
+		method, baseURL = http.MethodGet, webSocketOrigin(baseURL)
+	}
 	return ConnectResponse{
 		ExecutionID: claims.ExecutionID,
 		ExpiresAt:   time.Unix(claims.ExpiresAt, 0).UTC(),
-		Method:      http.MethodPost,
+		Method:      method,
 		Token:       token,
-		URI:         connectStreamURI(baseURL, sandboxID, claims.ExecutionID),
+		URI:         connectRunURI(baseURL, sandboxID, claims.ExecutionID, req.Operation),
 	}, nil
 }
 
-func connectStreamURI(baseURL, sandboxID, executionID string) string {
-	return strings.TrimRight(baseURL, "/") + "/v1/sandboxes/" + url.PathEscape(sandboxID) + "/runs/" + url.PathEscape(executionID) + "/stream"
+// connectRunURI is the redeem route of one run: .../runs/{executionId}/stream
+// or .../session.
+func connectRunURI(baseURL, sandboxID, executionID, operation string) string {
+	return strings.TrimRight(baseURL, "/") + "/v1/sandboxes/" + url.PathEscape(sandboxID) + "/runs/" + url.PathEscape(executionID) + "/" + operation
+}
+
+// webSocketOrigin is an http(s) origin's ws(s) one.
+func webSocketOrigin(baseURL string) string {
+	if rest, ok := strings.CutPrefix(baseURL, "https://"); ok {
+		return "wss://" + rest
+	}
+	if rest, ok := strings.CutPrefix(baseURL, "http://"); ok {
+		return "ws://" + rest
+	}
+	return baseURL
 }
 
 // connectStatusError is a pre-stream redeem refusal with its exact HTTP status.
@@ -202,16 +225,26 @@ type connectStatusError struct {
 
 func (e *connectStatusError) Error() string { return e.msg }
 
-// verifyConnectToken checks a redeemed token against the route it was
-// presented on and the body it was presented with. It consumes the nonce, so
-// a token that passes here can never pass again on any replica. A token that
-// was minted for another sandbox, another execution, or another command is
-// refused BEFORE the nonce is consumed: misuse must not burn the legitimate
-// redemption. The command comparison is exact, not normalized — the token
-// binds bytes, and the gateway ticket is minted from the token's copy. An
-// unbound token (minted with no command) takes the redeem's command instead,
-// which must not be empty.
+// verifyConnectToken checks a redeemed stream token against the route it was
+// presented on and the body it was presented with, and spends it
+// (spendConnectToken). A token minted for another operation, sandbox,
+// execution, or command is refused BEFORE the nonce is consumed: misuse must
+// not burn the legitimate redemption.
 func (s *Service) verifyConnectToken(ctx context.Context, token, sandboxID, executionID, command string) (connectClaims, error) {
+	claims, err := s.openConnectToken(token, ConnectOperationStream, sandboxID, executionID)
+	if err != nil {
+		return claims, err
+	}
+	if err := bindConnectCommand(&claims, command); err != nil {
+		return claims, err
+	}
+	return claims, s.spendConnectToken(ctx, claims)
+}
+
+// openConnectToken checks a token's signature, bounds and claims against the
+// route it was presented on: its operation, sandbox and execution. It spends
+// nothing.
+func (s *Service) openConnectToken(token, operation, sandboxID, executionID string) (connectClaims, error) {
 	var claims connectClaims
 	if token == "" {
 		return claims, &connectStatusError{http.StatusUnauthorized, "a sandbox run connect token is required as the Bearer credential"}
@@ -229,23 +262,37 @@ func (s *Service) verifyConnectToken(ctx context.Context, token, sandboxID, exec
 	if claims.Subject == "" || claims.Workspace == "" || claims.SandboxID == "" || claims.ExecutionID == "" || claims.Nonce == "" {
 		return claims, &connectStatusError{http.StatusUnauthorized, "invalid sandbox run connect token"}
 	}
-	if claims.Operation != ConnectOperationStream || claims.SandboxID != sandboxID || claims.ExecutionID != executionID {
+	if claims.Operation != operation || claims.SandboxID != sandboxID || claims.ExecutionID != executionID {
 		return claims, &connectStatusError{http.StatusForbidden, "connect token was not minted for this sandbox run"}
 	}
+	return claims, nil
+}
+
+// bindConnectCommand settles the command a token runs. The comparison is
+// exact, not normalized — the token binds bytes, and the gateway ticket is
+// minted from the token's copy. An unbound token (minted with no command)
+// takes the redeem's command instead, which must not be empty.
+func bindConnectCommand(claims *connectClaims, command string) error {
 	switch {
 	case claims.Unbound && command == "":
-		return claims, &connectStatusError{http.StatusBadRequest, "this connect token was minted without a command; send the command to run in the request body"}
+		return &connectStatusError{http.StatusBadRequest, "this connect token was minted without a command; send the command to run in the request body"}
 	case claims.Unbound:
-		// One stream of the command the redeem names, still single-use and
+		// One run of the command the redeem names, still single-use and
 		// bounded by the token's lifetime.
 		claims.Command = command
 	case claims.Command != command:
-		return claims, &connectStatusError{http.StatusForbidden, "command does not match the one this connect token was minted for"}
+		return &connectStatusError{http.StatusForbidden, "command does not match the one this connect token was minted for"}
 	}
-	if !s.Exec.nonces().Consume(ctx, claims.Nonce, hmacticket.NonceExpiry(claims.ExpiresAt), now) {
-		return claims, &connectStatusError{http.StatusConflict, "sandbox run connect token already used; mint a new one"}
+	return nil
+}
+
+// spendConnectToken consumes the token's nonce, so a token that passes here
+// can never pass again on any replica.
+func (s *Service) spendConnectToken(ctx context.Context, claims connectClaims) error {
+	if !s.Exec.nonces().Consume(ctx, claims.Nonce, hmacticket.NonceExpiry(claims.ExpiresAt), s.Now()) {
+		return &connectStatusError{http.StatusConflict, "sandbox run connect token already used; mint a new one"}
 	}
-	return claims, nil
+	return nil
 }
 
 // ConnectStreamHandler serves ConnectStreamPattern: it redeems a run connect
@@ -271,28 +318,51 @@ func (s *Service) ConnectStreamHandler() http.Handler {
 		}
 		claims, err := s.verifyConnectToken(r.Context(), bearerToken(r), r.PathValue("id"), r.PathValue("executionId"), body.Command)
 		if err != nil {
-			var se *connectStatusError
-			if errors.As(err, &se) {
-				core.WriteErrStatus(w, se.status, se.msg)
-				return
-			}
-			core.WriteErr(w, err)
+			writeConnectError(w, err)
 			return
 		}
-		ctx := core.WithIdentity(r.Context(), core.Identity{Subject: claims.Subject, Method: core.MethodSandboxConnect, AuditMethod: claims.MinterMethod})
-		if claims.Unbound {
-			s.recordExecutionCommand(ctx, claims.Workspace, claims.ExecutionID, claims.Command)
-		}
+		ctx := claims.redeemContext(r.Context())
+		s.recordRedeemedCommand(ctx, claims)
 		flush := func() {
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
 		}
 		r = allowLongResume(w, r.WithContext(ctx))
-		if err := s.StreamExec(r.Context(), ExecRequest{OwnerID: claims.Workspace, SandboxID: claims.SandboxID, Command: claims.Command, ExecutionID: claims.ExecutionID, KeyAction: claims.KeyAction}, w, flush); err != nil {
+		if err := s.StreamExec(r.Context(), claims.execRequest(), w, flush); err != nil {
 			core.WriteErr(w, err)
 		}
 	})
+}
+
+// writeConnectError answers a redeem refused before its stream or session
+// opened.
+func writeConnectError(w http.ResponseWriter, err error) {
+	var se *connectStatusError
+	if errors.As(err, &se) {
+		core.WriteErrStatus(w, se.status, se.msg)
+		return
+	}
+	core.WriteErr(w, err)
+}
+
+// redeemContext is a redeem's context: the identity is the token's minter,
+// re-entering through the connect method.
+func (c connectClaims) redeemContext(ctx context.Context) context.Context {
+	return core.WithIdentity(ctx, core.Identity{Subject: c.Subject, Method: core.MethodSandboxConnect, AuditMethod: c.MinterMethod})
+}
+
+// execRequest is the exec the token was minted for.
+func (c connectClaims) execRequest() ExecRequest {
+	return ExecRequest{OwnerID: c.Workspace, SandboxID: c.SandboxID, Command: c.Command, ExecutionID: c.ExecutionID, KeyAction: c.KeyAction}
+}
+
+// recordRedeemedCommand writes an unbound token's command, known only at
+// its redeem, to its record.
+func (s *Service) recordRedeemedCommand(ctx context.Context, c connectClaims) {
+	if c.Unbound {
+		s.recordExecutionCommand(ctx, c.Workspace, c.ExecutionID, c.Command)
+	}
 }
 
 func bearerToken(r *http.Request) string {

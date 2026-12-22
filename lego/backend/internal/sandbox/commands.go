@@ -113,37 +113,27 @@ const commandProbe = `cd "$1" 2>/dev/null || exit 0
 shift
 ` + probeFuncs + probeReport
 
-// commandStop ends the command of one execution ($3) in the registry ($1)
-// and then reports on it as the probe does (w3/m749, Render's
-// stop-sandbox-execution). Render publishes neither the signal nor what it
-// reaches, so both are bex's: SIGTERM to the command's process group, then
-// SIGKILL after $2 seconds to whatever is left of it.
+// groupFuncs find what a signal to a registered command reaches.
 //
 // The wrapper starts the command in a session of its own (setsid, or the
 // exec helper's; w22/m790), so the command leads the process group it and its
 // children run in, and every live member of that group is signalled. The
 // wrapper is not in it: it sees the command end, logs its exit status and
-// ends the stream itself, so the record and the client both read the status
-// the command reported (143 for SIGTERM, 137 for SIGKILL, or its own when it
-// handled the signal). A command started without setsid (a slim image, or a
-// wrapper from before w22/m790) shares its wrapper's group: where the
+// ends the stream itself. A command started without setsid (a slim image, or
+// a wrapper from before w22/m790) shares its wrapper's group: where the
 // container runtime gave the exec a session of its own, the wrapper leads
 // that group and every live member but the wrapper is signalled, and in a
 // group bex did not start (a runtime that shares one) the command is
 // signalled alone. A process that left the group (setsid, a job-control
 // shell's jobs) is not reached, and one a finished command left behind is
-// not the command.
+// not the command. Zombies are skipped: a sandbox's PID 1 may never reap an
+// orphan.
 //
-// SIGTERM is sent once, since a second one makes many programs skip their
-// cleanup. The grace is counted in whole seconds of the sandbox's clock, so
-// it lasts up to a second longer, never less. Zombies are skipped: a
-// sandbox's PID 1 may never reap an orphan. Last, the wrapper gets up to two
-// seconds to log the end, so the report reads the exit, not a command that
-// looks alive because its wrapper still is.
-const commandStop = `cd "$1" 2>/dev/null || exit 0
-grace=$2
-shift 2
-` + probeFuncs + `pstat() {
+// target reads the registry entry of execution $1 into pid and start (the
+// command's) and ppid and pstart (its wrapper's). When the command runs, it
+// sets group to the group a signal reaches and keep to the member spared,
+// and succeeds. members then lists the group's live members in m.
+const groupFuncs = `pstat() {
   st= pg= line=
   read -r line 2>/dev/null </proc/$1/stat || return 1
   set -- ${line##*") "}
@@ -162,34 +152,75 @@ members() {
   done
   return 0
 }
+target() {
+  pid= start= ppid= pstart=
+  read -r pid start ppid pstart 2>/dev/null <"$1.run"
+  case "$pid$ppid" in *[!0-9]*) pid= ;; esac
+  [ -n "$pid" ] && alive "$pid" "$start" && pstat "$pid" && [ "$st" != Z ] || return 1
+  group=$pg keep=
+  case "$group" in
+    "$ppid") keep=$ppid ;;
+    "$pid") ;;
+    *) group= ;;
+  esac
+}
 nap() { sleep 0.1 2>/dev/null || sleep 1; }
-pid= start= ppid= pstart=
-read -r pid start ppid pstart 2>/dev/null <"$1.run"
-case "$pid$ppid" in *[!0-9]*) pid= ;; esac
+`
+
+// commandStop ends the command of one execution ($3) in the registry ($1)
+// and then reports on it as the probe does (w3/m749, Render's
+// stop-sandbox-execution). Render publishes neither the signal nor what it
+// reaches, so both are bex's: SIGTERM to the command's process group, then
+// SIGKILL after $2 seconds to whatever is left of it (groupFuncs). The
+// record and the client both read the status the command reported (143 for
+// SIGTERM, 137 for SIGKILL, or its own when it handled the signal).
+//
+// SIGTERM is sent once, since a second one makes many programs skip their
+// cleanup. The grace is counted in whole seconds of the sandbox's clock, so
+// it lasts up to a second longer, never less. Last, the wrapper gets up to
+// two seconds to log the end, so the report reads the exit, not a command
+// that looks alive because its wrapper still is.
+const commandStop = `cd "$1" 2>/dev/null || exit 0
+grace=$2
+shift 2
+` + probeFuncs + groupFuncs + `if target "$1"; then
+  members
+  [ -z "$m" ] || kill -s TERM $m 2>/dev/null
+  end=$(( $(date +%s) + grace + 1 ))
+  while members; [ -n "$m" ]; do
+    now=$(date +%s)
+    if [ "$now" -ge "$end" ]; then
+      [ "$now" -lt $(( end + 3 )) ] || break
+      kill -s KILL $m 2>/dev/null
+    fi
+    nap
+  done
+fi
 if [ -n "$pid" ]; then
-  if alive "$pid" "$start" && pstat "$pid" && [ "$st" != Z ]; then
-    group=$pg keep=
-    case "$group" in
-      "$ppid") keep=$ppid ;;
-      "$pid") ;;
-      *) group= ;;
-    esac
-    members
-    [ -z "$m" ] || kill -s TERM $m 2>/dev/null
-    end=$(( $(date +%s) + grace + 1 ))
-    while members; [ -n "$m" ]; do
-      now=$(date +%s)
-      if [ "$now" -ge "$end" ]; then
-        [ "$now" -lt $(( end + 3 )) ] || break
-        kill -s KILL $m 2>/dev/null
-      fi
-      nap
-    done
-  fi
   end=$(( $(date +%s) + 2 ))
   while [ -e "$1.run" ] && alive "$ppid" "$pstart" && [ "$(date +%s)" -lt "$end" ]; do nap; done
 fi
 ` + probeReport
+
+// commandSignal sends one signal ($2, a name kill -s takes, such as TERM) to
+// the command of one execution ($3) in the registry ($1), reaching what a
+// stop's SIGTERM reaches (groupFuncs), and returns at once: a sandbox run
+// session's `signal` frame (w22/m1208). A session's command is handed to the
+// sandbox when its client is told it started, so a signal sent at once may
+// come before the wrapper registered the command: it waits up to five
+// seconds for the entry.
+const commandSignal = `cd "$1" 2>/dev/null || exit 0
+sig=$2
+shift 2
+` + probeFuncs + groupFuncs + `if [ ! -e "$1.run" ]; then
+  end=$(( $(date +%s) + 5 ))
+  while [ ! -e "$1.run" ] && [ "$(date +%s)" -lt "$end" ]; do nap; done
+fi
+if target "$1"; then
+  members
+  [ -z "$m" ] || kill -s "$sig" $m 2>/dev/null
+fi
+exit 0`
 
 // maxProbedCommands bounds one probe's argv. The newest records are asked
 // about first.
@@ -204,10 +235,29 @@ const probeTimeout = 5 * time.Second
 // sandbox suspends as before, rather than bill for a pod bex cannot reach.
 const probeFailureGrace = time.Hour
 
+// commandExit is one command's end as the registry logged it: its exit
+// code as a shell reports it (128+n for signal n), and, where the exec
+// helper logged it under the session contract (v2), whether a signal ended
+// it. The shell's log cannot tell `kill -TERM` from `exit 143`.
 type commandExit struct {
 	id   string
 	code int
 	at   time.Time
+	// signal is the number of the signal that ended the command, 0 for
+	// none, or signalUnknown when its log line cannot say (only the
+	// session's helper contract, v2, logs it).
+	signal int
+}
+
+const signalUnknown = -1
+
+// exitCode is what the command's record keeps: -1 when a signal ended it,
+// as its session's exit frame reads (w22/m1208, choice 6), else its code.
+func (e commandExit) exitCode() int {
+	if e.signal > 0 {
+		return -1
+	}
+	return e.code
 }
 
 type commandReport struct {
@@ -225,29 +275,41 @@ const stopGrace = 5 * time.Second
 // round trip.
 const stopTimeout = stopGrace + 10*time.Second
 
-// probeCommands asks the sandbox's registry about ids.
-func (s *Service) probeCommands(ctx context.Context, ws string, raw osSandbox, ids []string) (commandReport, error) {
-	return s.askRegistry(ctx, ws, raw, probeTimeout, []string{commandProbe, "bex-probe", commandRegistry}, ids)
+// probeCommands asks the sandbox's registry about ids. sandboxID is the
+// sandbox's OpenSandbox id (osSandbox.ID), as for every registry script.
+func (s *Service) probeCommands(ctx context.Context, ws, sandboxID string, ids []string) (commandReport, error) {
+	return s.askRegistry(ctx, ws, sandboxID, probeTimeout, []string{commandProbe, "bex-probe", commandRegistry}, ids)
 }
 
 // stopCommand ends the command of one execution through the sandbox's
 // registry and reports on it (commandStop). It is not cancelled with the
 // request: a caller that hangs up has still asked for the stop, and the
 // record should read what came of it.
-func (s *Service) stopCommand(ctx context.Context, ws string, raw osSandbox, id string) (commandReport, error) {
+func (s *Service) stopCommand(ctx context.Context, ws, sandboxID, id string) (commandReport, error) {
 	grace := strconv.Itoa(int(stopGrace / time.Second))
-	return s.askRegistry(context.WithoutCancel(ctx), ws, raw, stopTimeout, []string{commandStop, "bex-stop", commandRegistry, grace}, []string{id})
+	return s.askRegistry(context.WithoutCancel(ctx), ws, sandboxID, stopTimeout, []string{commandStop, "bex-stop", commandRegistry, grace}, []string{id})
+}
+
+// signalTimeout bounds one signal: the script's five-second wait for the
+// command's entry, and the round trip.
+const signalTimeout = probeTimeout + 5*time.Second
+
+// signalCommand sends signal (one of sandboxexec.SessionSignals) to the
+// command of one execution through the sandbox's registry (commandSignal).
+func (s *Service) signalCommand(ctx context.Context, ws, sandboxID, id, signal string) error {
+	_, err := s.askRegistry(ctx, ws, sandboxID, signalTimeout, []string{commandSignal, "bex-signal", commandRegistry, strings.TrimPrefix(signal, "SIG")}, []string{id})
+	return err
 }
 
 // askRegistry runs one of the registry's scripts about ids in the sandbox
 // and reads its report. It runs as bex-api itself, under the workspace's
 // probe subject (whose authority is the ticket's HMAC), never as the caller
 // whose request triggered it, and holds nothing active.
-func (s *Service) askRegistry(ctx context.Context, ws string, raw osSandbox, timeout time.Duration, script, ids []string) (commandReport, error) {
+func (s *Service) askRegistry(ctx context.Context, ws, sandboxID string, timeout time.Duration, script, ids []string) (commandReport, error) {
 	ctx = core.WithIdentity(ctx, core.Identity{Subject: sandboxexec.ProbeSubjectPrefix + ws, Method: "sandbox-command-probe"})
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	res, err := s.systemExec(ctx, ws, raw.ID, "", slices.Concat([]string{"/bin/sh", "-c"}, script, ids))
+	res, err := s.systemExec(ctx, ws, sandboxID, "", slices.Concat([]string{"/bin/sh", "-c"}, script, ids))
 	if err != nil {
 		return commandReport{}, err
 	}
@@ -265,11 +327,17 @@ func (s *Service) askRegistry(ctx context.Context, ws string, raw osSandbox, tim
 		switch f := strings.Fields(line); {
 		case len(f) == 2 && f[0] == "running" && known[f[1]]:
 			running = append(running, f[1])
-		case len(f) == 4 && f[0] == "exited" && known[f[1]]:
+		case (len(f) == 4 || len(f) == 5) && f[0] == "exited" && known[f[1]]:
 			code, errCode := strconv.Atoi(f[2])
 			at, errAt := strconv.ParseInt(f[3], 10, 64)
 			if errCode == nil && errAt == nil {
-				report.exited = append(report.exited, commandExit{id: f[1], code: code, at: time.Unix(at, 0)})
+				e := commandExit{id: f[1], code: code, at: time.Unix(at, 0), signal: signalUnknown}
+				if len(f) == 5 {
+					if signal, err := strconv.Atoi(f[4]); err == nil && signal >= 0 {
+						e.signal = signal
+					}
+				}
+				report.exited = append(report.exited, e)
 				ended[f[1]] = true
 			}
 		}
@@ -296,7 +364,7 @@ func (s *Service) reconcileCommands(ctx context.Context, ws string, raw osSandbo
 	for i, o := range open {
 		ids[i] = o.ID
 	}
-	report, err := s.probeCommands(ctx, ws, raw, ids)
+	report, err := s.probeCommands(ctx, ws, raw.ID, ids)
 	if err != nil {
 		return false, time.Time{}, err
 	}
@@ -329,8 +397,30 @@ func (s *Service) closeExited(ctx context.Context, ws string, e commandExit, now
 	if at.After(now) {
 		at = now
 	}
-	s.stopExecutionAt(ctx, ws, e.id, at, &e.code)
+	code := e.exitCode()
+	s.stopExecutionAt(ctx, ws, e.id, at, &code)
 	return at
+}
+
+// linuxSignals are the names of Linux's signals by number (signal(7)): a
+// sandbox runs Linux whatever bex-api's own system is.
+var linuxSignals = [...]string{1: "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE",
+	"SIGKILL", "SIGUSR1", "SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGSTKFLT", "SIGCHLD", "SIGCONT",
+	"SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGURG", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH",
+	"SIGIO", "SIGPWR", "SIGSYS"}
+
+// maxLinuxSignal is Linux's highest signal number, SIGRTMAX.
+const maxLinuxSignal = 64
+
+// linuxSignalName is signal n's name, or SIGRTMIN+k for a real-time one.
+func linuxSignalName(n int) string {
+	switch {
+	case n > 0 && n < len(linuxSignals):
+		return linuxSignals[n]
+	case n >= 34 && n <= maxLinuxSignal:
+		return "SIGRTMIN+" + strconv.Itoa(n-34)
+	}
+	return "SIG" + strconv.Itoa(n)
 }
 
 // commandsKeepAwake is the idle sweeper's last check before it pauses a

@@ -267,16 +267,16 @@ func TestConnectRunRefusalsMintNothing(t *testing.T) {
 	}
 }
 
-// w22/053: Render's connect-sandbox-run also takes `sync` and `session`, which
-// bex does not serve. Each is refused by name, so a client can tell "not on
-// bex yet" from a bad request; any other value keeps the bad-request error,
-// and `stream` still mints a token whose redeem runs the command. A caller
-// without can_create is refused before the operation is judged.
+// w22/053: Render's connect-sandbox-run also takes `sync`, which bex does not
+// serve. It is refused by name, so a client can tell "not on bex yet" from a
+// bad request; any other value keeps the bad-request error, and `stream`
+// still mints a token whose redeem runs the command. A caller without
+// can_create is refused before the operation is judged. (`session` is served
+// since w22/m1208: connect_session_test.go.)
 func TestConnectRunRefusesTheOperationsBexDoesNotServeByName(t *testing.T) {
 	c := loadExecContract(t)
 	named := map[string]string{
-		"sync":    `buffered sandbox runs (operation "sync") are not available on bex yet: use the "stream" operation`,
-		"session": `sandbox run sessions over a WebSocket (operation "session") are not available on bex yet: use the "stream" operation`,
+		"sync": `buffered sandbox runs (operation "sync") are not available on bex yet: use the "stream" operation`,
 	}
 	f := newConnectFixture(t, "id-a", nil)
 	for operation, message := range named {
@@ -327,7 +327,7 @@ func TestARefusedRunOperationLeavesASuspendedSandboxAsleep(t *testing.T) {
 		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/sandboxes/os-1/runs/"+operation+"/token?ownerId=tea-a", strings.NewReader(`{"command":"true"}`)).WithContext(callerCtx()))
 		return rr
 	}
-	for _, operation := range []string{"sync", "session", "attach"} {
+	for _, operation := range []string{"sync", "attach"} {
 		if rr := mint(operation); rr.Code != http.StatusBadRequest {
 			t.Fatalf("%s = %d %s, want 400", operation, rr.Code, rr.Body)
 		}

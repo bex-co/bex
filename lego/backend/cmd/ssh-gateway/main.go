@@ -48,6 +48,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/proxyproto"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/agentattach"
@@ -568,6 +569,8 @@ func main() {
 	if sandbox.Enabled() {
 		execMux := http.NewServeMux()
 		execMux.Handle("POST /sandbox-exec", sandbox.Handler())
+		// A sandbox run session's command, with its stdin (w22/m1208).
+		execMux.Handle("GET "+sandboxexec.SessionPath, sandbox.SessionHandler())
 		files := &sandboxfilegateway.Server{
 			Secret:             sandbox.Secret,
 			Executor:           executor,

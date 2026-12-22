@@ -2151,6 +2151,9 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	if s.Sandbox != nil {
 		refused := s.sandboxConnectRateLimitMiddleware()
 		mux.Handle(sandbox.ConnectStreamPattern, refused(bodyLimit(s.Sandbox.ConnectStreamHandler())))
+		// Render's `session` run (w22/m1208): the same token, redeemed by a
+		// WebSocket upgrade, carries the command's stdin and signals.
+		mux.Handle(sandbox.ConnectSessionPattern, refused(s.Sandbox.ConnectSessionHandler()))
 		// File bodies have their own streaming bounds; the JSON request limit
 		// would truncate otherwise valid uploads before they reach the gateway.
 		files := refused(s.Sandbox.ConnectFileHandler())

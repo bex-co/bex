@@ -49,7 +49,7 @@ var (
 )
 
 // builtExecHelper is cmd/bex-exec built once for this package's tests, with
-// the contract it knows set to contract, or its own when that is empty. It
+// the contracts it knows set to contract, or its own when that is empty. It
 // skips the test where the helper cannot be built.
 func builtExecHelper(t *testing.T, contract string) string {
 	t.Helper()
@@ -78,7 +78,7 @@ func builtExecHelper(t *testing.T, contract string) string {
 	path := filepath.Join(dir, "bex-exec")
 	args := []string{"build", "-o", path}
 	if contract != "" {
-		args = append(args, "-ldflags", "-X main.contract="+contract)
+		args = append(args, "-ldflags", "-X main.contracts="+contract)
 	}
 	build := exec.Command(goBin, append(args, "github.com/bex-co/bex/lego/backend/cmd/bex-exec")...)
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")

@@ -37,20 +37,18 @@ const (
 // notOfferedRunOperations are the run operations of Render's
 // connect-sandbox-run that bex does not serve, each with the feature its
 // refusal names (w22/053). `sync` is a buffered response whose shape Render
-// does not document. `session` is a WebSocket that also carries the command's
-// stdin and signals, documented in Render's OpenAPI since 2026-12-09 and not
-// built on bex yet. No first-party Render client sends either: the CLI's and
-// both SDKs' exec mint `stream`.
+// does not document, and no first-party Render client sends it: the CLI's and
+// both SDKs' exec mint `stream`. `session`, which both SDKs' spawn() mint
+// since 2026-12-22, is served since w22/m1208 (connect_session.go).
 var notOfferedRunOperations = map[string]string{
 	ExecutionOperationSync: "buffered sandbox runs",
-	"session":              "sandbox run sessions over a WebSocket",
 }
 
-// checkRunOperation judges a run connect mint's {operation}: `stream` is
-// served, an operation in notOfferedRunOperations is refused by name, and any
-// other value is a bad request.
+// checkRunOperation judges a run connect mint's {operation}: `stream` and
+// `session` are served, an operation in notOfferedRunOperations is refused by
+// name, and any other value is a bad request.
 func checkRunOperation(operation string) error {
-	if operation == ConnectOperationStream {
+	if operation == ConnectOperationStream || operation == ConnectOperationSession {
 		return nil
 	}
 	if feature, ok := notOfferedRunOperations[operation]; ok {
@@ -58,5 +56,5 @@ func checkRunOperation(operation string) error {
 			fmt.Sprintf("%s (operation %q) are not available on bex yet: use the %q operation", feature, operation, ConnectOperationStream),
 			map[string]any{"operation": operation})
 	}
-	return fmt.Errorf("%w: unsupported run operation %q (only %q is supported)", core.ErrBadRequest, operation, ConnectOperationStream)
+	return fmt.Errorf("%w: unsupported run operation %q (only %q and %q are supported)", core.ErrBadRequest, operation, ConnectOperationStream, ConnectOperationSession)
 }

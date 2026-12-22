@@ -29,15 +29,16 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
-// w22/053: the run operations `sync` and `session` of the generated clients'
+// w22/053: the run operation `sync` of the generated clients'
 // connect-sandbox-run, as internal/sandbox/testdata/sdk-v1.16.0-contract.json
-// records them, go through the composed server and each gets the refusal the
+// records it, goes through the composed server and gets the refusal the
 // contract names: a sentence saying the operation is not offered, which both
-// SDKs raise as a ClientError carrying it. The pinned enum admits both
-// operations to the service, which refuses them before reading or resuming the
+// SDKs raise as a ClientError carrying it. The pinned enum admits the
+// operation to the service, which refuses it before reading or resuming the
 // sandbox. Shared filesystems are served since w6/m888
-// (TestSDKSharedFilesystemCallsAreServed), and sandbox ports since w22/m939
-// (TestSDKPortsCallsAreServed).
+// (TestSDKSharedFilesystemCallsAreServed), sandbox ports since w22/m939
+// (TestSDKPortsCallsAreServed), and the run operation `session` since
+// w22/m1208 (internal/sandbox/connect_session_test.go).
 //
 // Every refusal is a refused input of an operation bex serves (a create
 // field, a run operation), so it answers 400 on its own route: bex mounts no
@@ -66,6 +67,9 @@ func TestSDKNotOfferedCallsAreRefusedByName(t *testing.T) {
 	}
 	handler := notOfferedServer(t)
 	bind := strings.NewReplacer("$SANDBOX", "sbx-"+strings.Repeat("s", 20), "$OWNER", "tea-bex").Replace
+	if _, refused := c.NotOffered.Requests["runs.session"]; refused {
+		t.Error("the contract still refuses runs.session, which bex serves since w22/m1208")
+	}
 
 	for name, tc := range c.NotOffered.Requests {
 		if tc.Refusal.Status != http.StatusBadRequest {

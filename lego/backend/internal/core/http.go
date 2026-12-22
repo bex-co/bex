@@ -643,6 +643,8 @@ func statusErrID(code int) string {
 		return "too_many_requests"
 	case http.StatusServiceUnavailable:
 		return "unavailable"
+	case http.StatusNotImplemented:
+		return "not_implemented"
 	default:
 		return "internal_error"
 	}

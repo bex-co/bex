@@ -33,7 +33,12 @@ limitations under the License.
 // later contract keeps these first two arguments. Under v1 the arguments are
 // the wrapper's: the registry path or empty, the shell's recording script
 // (unused here), the log target, the starting-directory record and the
-// command.
+// command. v2 (w22/m1208) takes the same arguments, and the command's line
+// in the registry's exit log also names the signal that ended it, 0 when
+// none did, so bex-api can tell `kill -TERM` from `exit 143`: a sandbox run
+// session reports a signal death as Render does, exit code -1 and the
+// signal's name. bex-api asks for v2 for sessions alone, so a pod whose
+// helper predates it runs every other command through the helper still.
 //
 // It imports the standard library only, so the static binary stays small.
 package main
@@ -46,6 +51,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,9 +59,12 @@ import (
 	"time"
 )
 
-// contract is the argument layout this helper knows. A variable so a test
-// can build a helper of another contract.
-var contract = "v1"
+// contracts are the argument layouts this helper knows, separated by
+// spaces. A variable so a test can build a helper of other contracts.
+var contracts = "v1 v2"
+
+// signalContract is the contract whose exit log names the ending signal.
+const signalContract = "v2"
 
 const (
 	// logLinePiece is the longest piece of a line the log copy writes at
@@ -74,10 +83,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: bex-exec <contract> <fallback script> <arguments...>")
 		os.Exit(2)
 	}
-	if args[0] != contract || len(args) != 7 {
+	if !slices.Contains(strings.Fields(contracts), args[0]) || len(args) != 7 {
 		fallBack(args[1], args[2:])
 	}
-	os.Exit(run(args[1:]))
+	os.Exit(run(args[1:], args[0] == signalContract))
 }
 
 // fallBack hands the command to the shell wrapper. It never returns.
@@ -88,10 +97,10 @@ func fallBack(script string, args []string) {
 	os.Exit(127)
 }
 
-// run is the v1 contract, given the fallback script and its arguments. It
-// returns the command's exit code, or 128+n for a signal, as the shell
-// reports it.
-func run(args []string) int {
+// run is the v1 contract, given the fallback script and its arguments, or
+// the v2 one when logSignal is set. It returns the command's exit code, or
+// 128+n for a signal, as the shell reports it.
+func run(args []string, logSignal bool) int {
 	reg, logTarget, record, command := args[1], args[3], args[4], args[5]
 	handBack := func() { fallBack(args[0], args[1:]) }
 	env := enterStartDir(record)
@@ -167,25 +176,31 @@ exec "$@"`
 	for i, r := range readers {
 		copies.Go(func() { copyStream(r, streams[i], &lineLog{w: logFile, mark: "oe"[i]}) })
 	}
-	code := 127
+	code, signaled := 127, 0
 	if state, err := proc.Wait(); err == nil {
-		code = exitCode(state)
+		code, signaled = exitStatus(state)
 	}
-	logExit(dir, id, code)
+	// The command's end, `<id> <exit code> <unix seconds>` and under v2 the
+	// number of the signal that ended it (0 for none).
+	entry := fmt.Sprintf("%s %d %d", id, code, time.Now().Unix())
+	if logSignal {
+		entry += " " + strconv.Itoa(signaled)
+	}
+	logExit(dir, entry)
 	_ = os.Remove(reg + ".run")
 	copies.Wait()
 	return code
 }
 
-// logExit appends the command's end to the registry's exit log, which moves
-// to exits.1 at 1 MiB, as the shell's commandEnd does.
-func logExit(dir, id string, code int) {
+// logExit appends one line to the registry's exit log, which moves to
+// exits.1 at 1 MiB, as the shell's commandEnd does.
+func logExit(dir, entry string) {
 	exits := filepath.Join(dir, "exits")
 	f, err := os.OpenFile(exits, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o666)
 	if err != nil {
 		return
 	}
-	_, _ = fmt.Fprintf(f, "%s %d %d\n", id, code, time.Now().Unix())
+	_, _ = io.WriteString(f, entry+"\n")
 	info, err := f.Stat()
 	_ = f.Close()
 	if err == nil && info.Size() >= exitLogLimit {
@@ -193,12 +208,13 @@ func logExit(dir, id string, code int) {
 	}
 }
 
-// exitCode is the command's exit status as a shell reports it.
-func exitCode(state *os.ProcessState) int {
+// exitStatus is the command's exit status as a shell reports it, and the
+// number of the signal that ended it, 0 when none did.
+func exitStatus(state *os.ProcessState) (code, signal int) {
 	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		return 128 + int(ws.Signal())
+		return 128 + int(ws.Signal()), int(ws.Signal())
 	}
-	return state.ExitCode()
+	return state.ExitCode(), 0
 }
 
 // execCommand replaces this process with the command, as the shell's

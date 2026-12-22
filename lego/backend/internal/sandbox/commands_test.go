@@ -53,7 +53,13 @@ func needProc(t *testing.T) {
 // registry, started in a home directory with bash on PATH.
 func registeredCommand(t *testing.T, registry, command string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
-	argv := execArgv(command, registry)
+	return wrappedCommand(t, execArgv(command, registry))
+}
+
+// wrappedCommand runs a wrapper's argv in a home directory with bash on
+// PATH.
+func wrappedCommand(t *testing.T, argv []string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + pathWithBash(t) + ":/usr/bin:/bin"}
 	var out, errOut bytes.Buffer

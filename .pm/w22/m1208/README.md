@@ -1,20 +1,20 @@
 # w22 · m1208 — Render's sandbox run `session`: Render's SDK `spawn()` writes a command's stdin, signals it and reads its output and exit over a WebSocket on bex
 
-**Worker:** worker22 **Goal:** a client that follows Render's session flow runs an interactive command in a bex sandbox. `POST /sandboxes/{sandboxId}/runs/session/token` answers `GET` and a `wss` uri, and a WebSocket opened there with the subprotocol `render.sandbox-exec.v1` carries the command's stdin, stdin close and signals in, and its output, exit and errors out, in the frames Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `sandboxes.spawn()` send and read. Today bex refuses `session` by name with 400, so `spawn()` fails at its mint. **Status:** todo
+**Worker:** worker22 **Goal:** a client that follows Render's session flow runs an interactive command in a bex sandbox. `POST /sandboxes/{sandboxId}/runs/session/token` answers `GET` and a `wss` uri, and a WebSocket opened there with the subprotocol `render.sandbox-exec.v1` carries the command's stdin, stdin close and signals in, and its output, exit and errors out, in the frames Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `sandboxes.spawn()` send and read. Today bex refuses `session` by name with 400, so `spawn()` fails at its mint. **Status:** in progress (t001–t005 and t007–t009 done; t006, the production walk, waits for the deploy)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The mint answers `session` with `GET` and a `wss` uri, and its token opens only the session route | 45m | — |
-| [t002](t002.md) | The gateway runs a session's command with stdin attached and speaks Render's frames to bex-api | 2h | — |
-| [t003](t003.md) | bex-api's session redeem route upgrades with `render.sandbox-exec.v1`, starts the command from the `start` frame and relays the frames | 2h | t001, t002 |
-| [t004](t004.md) | A `signal` frame reaches the command's process group, and a signal death reads `exit_code: -1` with the signal's name | 1h30m | t003 |
-| [t005](t005.md) | ADR104, ADR018 and the SDK contract say `session` ships and `sync` stays refused | 40m | t004 |
+| [t001](done/t001.md) | The mint answers `session` with `GET` and a `wss` uri, and its token opens only the session route — **DONE** | 45m | — |
+| [t002](done/t002.md) | The gateway runs a session's command with stdin attached and speaks Render's frames to bex-api — **DONE** | 2h | — |
+| [t003](done/t003.md) | bex-api's session redeem route upgrades with `render.sandbox-exec.v1`, starts the command from the `start` frame and relays the frames — **DONE** | 2h | t001, t002 |
+| [t004](done/t004.md) | A `signal` frame reaches the command's process group, and a signal death reads `exit_code: -1` with the signal's name — **DONE** | 1h30m | t003 |
+| [t005](done/t005.md) | ADR104, ADR018 and the SDK contract say `session` ships and `sync` stays refused — **DONE** | 40m | t004 |
 | [t006](t006.md) | On production: Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `spawn()` run against a bex sandbox | 1h | t005, t009 |
-| [t007](t007.md) | Render parity | 40m | t005 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 1h | t007, t008 |
+| [t007](done/t007.md) | Render parity — **DONE** | 40m | t005 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 1h | t007, t008 |
 | [t010](t010.md) | Closeout | 10m | t006, t009 |
 
 Total: **10 tasks, about 10h05m**. t001 to t004 ship together: a mint whose uri nothing serves, or a session whose `kill()` does nothing, must not reach production.
@@ -60,3 +60,12 @@ The note's premise holds:
 4. **A frame bex does not know is ignored, and so is a signal outside the seven.** The SDKs ignore unknown server frames, and both refuse other signals before sending them. Render's server-side handling is unpublished. Report it.
 5. **A stdin frame over 1 MiB closes the connection with status 1009.** The SDKs keep each frame at most 256 KiB, "below the sandbox's 1 MiB limit". Report it.
 6. **What the execution record's `exitCode` holds after a signal death.** The `exit` frame reads -1 and the signal's name. Render's record for that case is unpublished. The record either keeps what a stream records today (the wrapper's 128+N) or follows the frame. t004 picks one, and the choice is reported.
+
+## What the workers chose (2026-12-22)
+
+- **Choices 1 to 5 as written.** stdin closes one minute after a drop (`sessionStdinGrace`, `sandboxsse/session.go`). The uri is on the API host. A sandbox whose commands keep no registry entry answers 501 (`registersCommands`: an agent session's, or a bex-api with no execution store). Unknown frames and signals are ignored. A stdin frame over 1 MiB closes with 1009 on both hops.
+- **Choice 6: the record follows the frame.** A command a signal ended keeps `exitCode: -1`, as its `exit` frame reads, and so does one `stop-sandbox-execution` ended. A stream's records are unchanged.
+- **The shell fallback.** A session runs its command under exec helper contract `v2`, which logs the ending signal as a fourth field of its exits line (0 for none). Where the shell wrapper runs it instead (a pod whose helper predates `v2`), 128+N reads as signal N only when the session itself sent N; any other 128+N stays a plain exit code.
+- **Signals.** The signal script waits up to 5 s for a command that has not registered yet. Signals go out one at a time beside the relay, those sent just before the client closes included, and pass up to eight stdin frames the command has not read.
+- **Errors and keep-alives.** An `error` frame carries bex's `code` beside Render's `message`. A command stopped before its `start` reads `{"type":"exit","exit_code":-1}` with no `started`. bex-api pings the client and the gateway pings bex-api every 15 s, and a failed ping is how either sees its peer go while a stdin write waits.
+- **Production needs a new sandbox-execd image** for the helper's `v2` field: until the image is rebuilt from `main` and its digest re-pinned in `deploy/opensandbox/sandbox-cluster.toml`, `sandbox-k8s.toml` and `sandbox.toml`, pods run the old helper, which accepts only `v1`, so sessions take the shell fallback.

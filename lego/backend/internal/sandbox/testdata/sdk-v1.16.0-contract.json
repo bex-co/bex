@@ -403,13 +403,13 @@
       "values": ["sync", "stream", "session"],
       "added": ["session"],
       "where": "the operation path parameter of POST /sandboxes/$SANDBOX/runs/{operation}/token (TypeScript paths and operations, Python ConnectSandboxRunOperation)",
-      "session": "a WebSocket at the token's uri (wss, subprotocol render.sandbox-exec.v1, method GET) that carries the command's stdin and signals; closing it kills the command, and a sandbox started before sessions existed answers the upgrade with 501",
-      "bex": "only stream is served, which is the one operation either SDK's exec sends; sync and session are refused by name (w22/053, notOffered requests runs.sync and runs.session)"
+      "session": "a WebSocket at the token's uri (wss, subprotocol render.sandbox-exec.v1, method GET) that carries the command's stdin and signals, opened by both SDKs' sandboxes.spawn() (TypeScript 1.18.0, Python 1.17.0); a dropped connection leaves the command running and its stdin closes after one minute (the SDKs' docstrings of 2026-12-22; the OpenAPI still says immediately), close() sends SIGKILL first, and a sandbox started before sessions existed answers the upgrade with 501",
+      "bex": "stream and session are served (session since w22/m1208, ADR104 § Run sessions); sync is refused by name (w22/053, notOffered request runs.sync)"
     },
     "executionOperations": {
       "added": ["session"],
       "where": "Python ExecutionOperation, read by list_sandbox_executions and retrieve_sandbox_execution",
-      "bex": "never sends it: bex records only the operations it serves (stream, sync for MCP sandbox_exec, upload, download), all in the enum since v1.13.0"
+      "bex": "records session for a run session since w22/m1208, beside the other operations it serves (stream, sync for MCP sandbox_exec, upload, download), all in the enum since v1.13.0"
     },
     "auditLogEvents": {
       "added": [
@@ -518,7 +518,7 @@
     ]
   },
   "notOffered": {
-    "_comment": "The alpha shared-filesystem calls of v1.13.0 (list, create, and a sandbox create that mounts one) are served since w6/m888 (requests). The run operations sync and session of the generated clients' connect-sandbox-run (generated.runOperations) are not offered either (w22/053): each is refused by name with 400 and the sentence alone, once the caller is authorized and before any sandbox is read; neither SDK's exec sends them. Both SDKs raise a ClientError that carries the message. Sandbox ports, refused here from w3/182, are served since w22/m939 (ports).",
+    "_comment": "The alpha shared-filesystem calls of v1.13.0 (list, create, and a sandbox create that mounts one) are served since w6/m888 (requests). The run operation sync of the generated clients' connect-sandbox-run (generated.runOperations) is not offered (w22/053): it is refused by name with 400 and the sentence alone, once the caller is authorized and before any sandbox is read; neither SDK sends it. Both SDKs raise a ClientError that carries the message. The run operation session, refused here from w22/053, is served since w22/m1208. Sandbox ports, refused here from w3/182, are served since w22/m939 (ports).",
     "requests": {
       "runs.sync": {
         "method": "POST",
@@ -526,14 +526,6 @@
         "refusal": {
           "status": 400,
           "message": "buffered sandbox runs (operation \"sync\") are not available on bex yet: use the \"stream\" operation"
-        }
-      },
-      "runs.session": {
-        "method": "POST",
-        "path": "/sandboxes/$SANDBOX/runs/session/token?ownerId=$OWNER",
-        "refusal": {
-          "status": 400,
-          "message": "sandbox run sessions over a WebSocket (operation \"session\") are not available on bex yet: use the \"stream\" operation"
         }
       }
     }

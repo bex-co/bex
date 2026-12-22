@@ -435,7 +435,7 @@ func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID stri
 	if !s.execEnabled() {
 		return core.ErrSandboxesUnavailable
 	}
-	report, err := s.stopCommand(ctx, h.workspace, *h.live, row.ID)
+	report, err := s.stopCommand(ctx, h.workspace, h.live.ID, row.ID)
 	if _, gone := TerminationOf(err); gone {
 		// The sandbox's container ended under the stop, and its commands with it.
 		s.stopExecution(ctx, h.workspace, row.ID, nil)
