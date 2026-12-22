@@ -34,6 +34,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -1054,6 +1055,75 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 		t.Fatalf("after upgrade: amcheck on the text index: %v %s", err, out)
 	}
 	verifyPostUpgradeExtensionFailureOnCNPG(t, ctx, cl, kubeconfig, ns)
+}
+
+// TestStandbyProbesASilentPrimaryOnCNPG checks patch 0006 (w1/m1202) on a real
+// CloudNativePG: a standby streams over a connection with keepalives, so a
+// failover never waits for a WAL receiver whose primary's node is gone. It then
+// switches over, because the old primary comes back only once the instance
+// manager itself has connected to the new one: PostgreSQL refuses that
+// connection if the keepalives are ever in it. The drill for the failover
+// itself is scripts/node-loss-drill.sh with DRILL_FAILURE=held.
+func TestStandbyProbesASilentPrimaryOnCNPG(t *testing.T) {
+	kubeconfig := os.Getenv("BEX_CNPG_KUBECONFIG")
+	if kubeconfig == "" {
+		t.Skip("set BEX_CNPG_KUBECONFIG to a cluster running CloudNativePG")
+	}
+	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, err := client.New(cfg, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyCNPGOperandController(t, cl, cfg.Host)
+
+	ctx := context.Background()
+	ns, _ := startCNPGDatabase(t, cl, kubeconfig, "bex-keepalives", "18", "orders_prod", "orders_app", nil)
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	cluster.SetName("pg")
+	cluster.SetNamespace(ns)
+	if err := cl.Patch(ctx, cluster, client.RawPatch(types.MergePatchType, []byte(`{"spec":{"instances":2}}`))); err != nil {
+		t.Fatal(err)
+	}
+
+	streamsWithKeepalives := func(standby string) {
+		t.Helper()
+		var conninfo string
+		waitFor(t, 5*time.Minute, standby+" to stream from the primary", func() bool {
+			out, err := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", standby, "-c", "postgres", "--",
+				"psql", "-X", "-At", "-c", "SELECT conninfo FROM pg_stat_wal_receiver WHERE status = 'streaming'").Output()
+			conninfo = strings.TrimSpace(string(out))
+			return err == nil && conninfo != ""
+		})
+		for _, want := range []string{"keepalives_idle=5", "keepalives_interval=1", "keepalives_count=5", "tcp_user_timeout=5000"} {
+			if !slices.Contains(strings.Fields(conninfo), want) {
+				t.Errorf("%s streams without %s: %s", standby, want, conninfo)
+			}
+		}
+	}
+	streamsWithKeepalives("pg-2")
+
+	waitFor(t, 5*time.Minute, "both instances to be ready", func() bool {
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); err != nil {
+			return false
+		}
+		ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+		return ready == 2
+	})
+	if err := cl.Status().Patch(ctx, cluster, client.RawPatch(types.MergePatchType, []byte(`{"status":{"targetPrimary":"pg-2"}}`))); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Minute, "pg-2 to be the primary", func() bool {
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); err != nil {
+			return false
+		}
+		primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+		return primary == "pg-2"
+	})
+	streamsWithKeepalives("pg-1")
 }
 
 // The databases a new cluster holds and the order and case rules of

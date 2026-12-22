@@ -37,6 +37,13 @@
 # body: on production's 100m-CPU instances an operator roll needed up to ten
 # tries and 16 minutes (w22/m1205). Every other endpoint keeps the 20 s.
 #
+# patches/0006-instance-probe-a-silent-primary-from-the-wal-receiver.patch puts
+# TCP keepalives in every standby's primary_conninfo. A WAL receiver whose
+# primary's node died while it was still connecting never ended, and
+# CloudNativePG starts no failover while one is left: production's sign-in
+# database waited 18 minutes, until a person ended it (w1/m1202). Now it ends
+# in about 6 s.
+#
 # Each patch comes out once an upstream release carries an equivalent fix.
 #
 # One binary is both the operator and the instance manager CloudNativePG copies
@@ -76,8 +83,14 @@ RUN for patch in /bex/patches/*.patch; do \
 RUN n=0; until go mod download; do n=$((n+1)); [ "$n" -ge 3 ] && exit 1; sleep $((n*15)); done
 # The patched packages' tests, upstream's and the patch's own.
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    go vet ./internal/controller/ ./internal/management/controller/ ./internal/management/immv/ ./internal/cmd/manager/instance/upgrade/execute/ ./pkg/management/postgres/webserver/ \
+    go vet ./internal/controller/ ./internal/management/controller/ ./internal/management/immv/ ./internal/cmd/manager/instance/upgrade/execute/ ./pkg/management/postgres/ ./pkg/management/postgres/webserver/ \
     && go test ./internal/controller/... ./internal/management/controller/... ./internal/management/immv/... ./internal/cmd/manager/instance/upgrade/execute/... ./pkg/postgres/... ./pkg/management/postgres/webserver/...
+# Upstream's "testing backup command" expects not to be able to create
+# /controller, so this package's tests do not run as root.
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    go test -c -o /tmp/postgres.test ./pkg/management/postgres/ \
+    && cd pkg/management/postgres \
+    && setpriv --reuid=65532 --regid=65532 --clear-groups /tmp/postgres.test
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
     && commit="$(printf %.9s "$CNPG_COMMIT")-bex.${BEX_REVISION}" \
     && date="$(git log -1 --pretty=format:%ad --date=short "$CNPG_COMMIT")" \

@@ -1,13 +1,13 @@
 # w1 · m1202 — A standby drops a primary whose node died while the standby was still connecting, so CloudNativePG promotes it with nobody's help
 
-**Worker:** worker1 **Goal:** the `primary_conninfo` CloudNativePG writes for every standby carries TCP keepalives, so a WAL receiver whose primary's node is gone ends within about 10 s at every stage of its connection, and the failover that waits for it goes ahead. **Status:** todo
+**Worker:** worker1 **Goal:** the `primary_conninfo` CloudNativePG writes for every standby carries TCP keepalives, so a WAL receiver whose primary's node is gone ends within about 10 s at every stage of its connection, and the failover that waits for it goes ahead. **Status:** in progress (t001, t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Runbook: recognise a failover held by a WAL receiver, and end that one process | 20m | — |
-| [t002](t002.md) | Patch 0006: the instance manager writes keepalives into `primary_conninfo`, and into no connection its own Go code opens | 1h | — |
+| [t001](done/t001.md) | Runbook: recognise a failover held by a WAL receiver, and end that one process — **DONE** | 20m | — |
+| [t002](done/t002.md) | Patch 0006: the instance manager writes keepalives into `primary_conninfo`, and into no connection its own Go code opens — **DONE** | 1h | — |
 | [t003](t003.md) | Drill on a local multi-node cluster: the stall on `bex.7`, then an unaided promotion on the patched build | 1h30m | t002 |
 | [t004](t004.md) | Publish build `bex.8`, qualify it as a candidate on both architectures, and pin it | 45m | t003 |
 | [t005](t005.md) | Production: every standby streams with keepalives, with no PostgreSQL restart | 30m | t004 |

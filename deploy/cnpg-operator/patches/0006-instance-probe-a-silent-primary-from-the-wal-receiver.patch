@@ -1,0 +1,225 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Mon, 21 Dec 2026 15:35:46 -0800
+Subject: [PATCH] fix(instance-manager): probe a silent primary from the WAL
+ receiver
+
+A failover waits until no standby has a WAL receiver. A receiver whose
+primary's node dies while the receiver is still setting up its
+connection never ends by itself, so the failover never starts:
+
+- wal_receiver_timeout is checked only once streaming has begun. The
+  steps before it (connecting, IDENTIFY_SYSTEM, the timeline history,
+  START_REPLICATION) wait with no timeout.
+- tcp_user_timeout, which primary_conninfo already carries, needs
+  unacknowledged data or a keepalive probe. Once the primary's kernel
+  has acknowledged the query nothing is outstanding, and the first probe
+  waits for the kernel's tcp_keepalive_time, two hours by default.
+
+pg_stat_wal_receiver shows such a receiver as "streaming", so it cannot
+be told from a healthy one by its state.
+
+UpdateReplicaConfiguration now puts keepalives_idle=5,
+keepalives_interval=1 and keepalives_count=5 in front of the connection
+string it writes to primary_conninfo, for standbys, designated primaries,
+joins, restores and demotions alike. With tcp_user_timeout at 5 seconds
+the kernel ends a silent connection about 6 seconds after the last
+packet, and with it at 0 after about 10. libpq keeps the last value of a
+repeated keyword, so a keepalive setting an external cluster carries
+still wins.
+
+The keywords are not in GetPrimaryConnInfo, because the instance manager
+opens its own connections from that string with pgx. pgx sends keywords
+it does not know to the server as settings, and PostgreSQL has no
+setting named keepalives_idle and refuses the connection.
+
+primary_conninfo is reloadable since PostgreSQL 13: an instance that
+adopts this manager reloads, and its WAL receiver reconnects, with no
+PostgreSQL restart.
+
+The tests show that the file written for a standby and for a designated
+primary carries the keepalives, that a second write changes nothing,
+that an external cluster's own keepalives_idle is kept, and that the
+strings the instance manager opens itself carry only settings PostgreSQL
+has.
+---
+ pkg/management/postgres/configuration.go      |  13 ++
+ .../postgres/instance_replica_test.go         | 139 ++++++++++++++++++
+ 2 files changed, 152 insertions(+)
+ create mode 100644 pkg/management/postgres/instance_replica_test.go
+
+diff --git a/pkg/management/postgres/configuration.go b/pkg/management/postgres/configuration.go
+index 9d835b5..e6f00d9 100644
+--- a/pkg/management/postgres/configuration.go
++++ b/pkg/management/postgres/configuration.go
+@@ -254,9 +254,22 @@ func (instance *Instance) RefreshPGIdent(
+ 	return postgresIdentChanged, err
+ }
+ 
++// walReceiverKeepalives makes the kernel probe a primary that has been silent
++// for 5 seconds. Neither wal_receiver_timeout nor tcp_user_timeout ends a WAL
++// receiver that waits for an answer while it is still setting up its
++// connection, and a failover waits for every WAL receiver to end.
++//
++// These are libpq keywords and not PostgreSQL settings: pgx would send them to
++// the server, which refuses the connection. They belong in primary_conninfo
++// only, and not in the connection strings the instance manager opens itself.
++const walReceiverKeepalives = "keepalives_idle=5 keepalives_interval=1 keepalives_count=5"
++
+ // UpdateReplicaConfiguration updates the override.conf or recovery.conf file for the proper version
+ // of PostgreSQL, using the specified connection string to connect to the primary server
+ func UpdateReplicaConfiguration(pgData, primaryConnInfo, slotName string) (changed bool, err error) {
++	// libpq keeps the last value of a repeated keyword, so a keepalive setting
++	// already in primaryConnInfo wins
++	primaryConnInfo = walReceiverKeepalives + " " + primaryConnInfo
+ 	changed, err = configurePostgresOverrideConfFile(pgData, primaryConnInfo, slotName)
+ 	if err != nil {
+ 		return changed, err
+diff --git a/pkg/management/postgres/instance_replica_test.go b/pkg/management/postgres/instance_replica_test.go
+new file mode 100644
+index 0000000..9532944
+--- /dev/null
++++ b/pkg/management/postgres/instance_replica_test.go
+@@ -0,0 +1,139 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package postgres
++
++import (
++	"os"
++	"path/filepath"
++	"strings"
++
++	"github.com/jackc/pgx/v5/pgconn"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"sigs.k8s.io/controller-runtime/pkg/client/fake"
++
++	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
++	"github.com/cloudnative-pg/cloudnative-pg/pkg/management/postgres/constants"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++var _ = Describe("keepalives of the connection to the primary", func() {
++	var (
++		instance *Instance
++		cluster  *apiv1.Cluster
++	)
++
++	// serverSettings returns the keywords of a connection string that are not
++	// connection options of pgx, which sends them to the server as settings.
++	// Like libpq, pgx keeps the last value of a repeated keyword.
++	serverSettings := func(connInfo string) map[string]string {
++		config, err := pgconn.ParseConfig(connInfo + " sslmode=disable sslcert='' sslkey='' sslrootcert=''")
++		Expect(err).ToNot(HaveOccurred())
++		return config.RuntimeParams
++	}
++
++	// refresh writes the replica configuration, and returns whether it changed
++	// and the primary_conninfo in it
++	refresh := func(ctx SpecContext) (bool, string) {
++		changed, err := instance.RefreshReplicaConfiguration(ctx, cluster, fake.NewClientBuilder().Build())
++		Expect(err).ToNot(HaveOccurred())
++
++		content, err := os.ReadFile(filepath.Join(instance.PgData, constants.PostgresqlOverrideConfigurationFile))
++		Expect(err).ToNot(HaveOccurred())
++		for line := range strings.Lines(string(content)) {
++			if value, found := strings.CutPrefix(line, "primary_conninfo = '"); found {
++				value = strings.TrimSuffix(strings.TrimSpace(value), "'")
++				return changed, strings.ReplaceAll(value, "''", "'")
++			}
++		}
++		Fail("no primary_conninfo in " + string(content))
++		return false, ""
++	}
++
++	BeforeEach(func() {
++		cluster = &apiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"}}
++		cluster.Status.TargetPrimary = "test-1"
++		instance = NewInstance().WithNamespace("default").WithClusterName("test").WithPodName("test-2")
++		instance.PgData = GinkgoT().TempDir()
++		instance.SetCluster(cluster)
++		for _, name := range []string{"postgresql.conf", "standby.signal"} {
++			Expect(os.WriteFile(filepath.Join(instance.PgData, name), nil, 0o600)).To(Succeed())
++		}
++	})
++
++	It("are in the primary_conninfo of a standby, once", func(ctx SpecContext) {
++		changed, connInfo := refresh(ctx)
++		Expect(changed).To(BeTrue())
++		Expect(serverSettings(connInfo)).To(And(
++			HaveKeyWithValue("keepalives_idle", "5"),
++			HaveKeyWithValue("keepalives_interval", "1"),
++			HaveKeyWithValue("keepalives_count", "5"),
++			HaveKeyWithValue("tcp_user_timeout", "5000"),
++		))
++		Expect(connInfo).To(HaveSuffix(instance.GetPrimaryConnInfo()))
++
++		changed, again := refresh(ctx)
++		Expect(changed).To(BeFalse())
++		Expect(again).To(Equal(connInfo))
++	})
++
++	Context("in a replica cluster", func() {
++		BeforeEach(func() {
++			cluster.Status.TargetPrimary = instance.GetPodName()
++			cluster.Spec.ReplicaCluster = &apiv1.ReplicaClusterConfiguration{Enabled: new(true), Source: "origin"}
++			cluster.Spec.ExternalClusters = []apiv1.ExternalCluster{{
++				Name:                 "origin",
++				ConnectionParameters: map[string]string{"host": "origin-rw", "user": "streaming_replica", "port": "5432"},
++			}}
++		})
++
++		It("are in the primary_conninfo of the designated primary", func(ctx SpecContext) {
++			_, connInfo := refresh(ctx)
++			Expect(connInfo).To(ContainSubstring("host='origin-rw'"))
++			Expect(serverSettings(connInfo)).To(And(
++				HaveKeyWithValue("keepalives_idle", "5"),
++				HaveKeyWithValue("keepalives_interval", "1"),
++				HaveKeyWithValue("keepalives_count", "5"),
++			))
++		})
++
++		It("do not replace the ones the external cluster sets", func(ctx SpecContext) {
++			cluster.Spec.ExternalClusters[0].ConnectionParameters["keepalives_idle"] = "60"
++			_, connInfo := refresh(ctx)
++			Expect(serverSettings(connInfo)).To(And(
++				HaveKeyWithValue("keepalives_idle", "60"),
++				HaveKeyWithValue("keepalives_interval", "1"),
++				HaveKeyWithValue("keepalives_count", "5"),
++			))
++		})
++	})
++
++	It("are not in the connection strings the instance manager opens itself", func() {
++		// PostgreSQL refuses a connection that sets a parameter it does not have
++		for _, connInfo := range []string{
++			instance.GetPrimaryConnInfo(),
++			InitInfo{ClusterName: "test", PodName: "test-2"}.GetPrimaryConnInfo(),
++		} {
++			Expect(serverSettings(connInfo)).To(And(
++				HaveLen(2), HaveKey("application_name"), HaveKey("tcp_user_timeout")))
++		}
++	})
++})
+-- 
+2.49.0
+

@@ -12,7 +12,9 @@
 # and taints them bex.co/drill=node-loss so no other pod lands there, and runs
 # its workloads in $DRILL_NS. `run` kills node A's container (no drain, no
 # shutdown: SIGKILL, as a power cut; or, with DRILL_FAILURE=hang, freezes it
-# as a hung kernel would) and polls until every kind answers again or
+# as a hung kernel would; or, with DRILL_FAILURE=held, cuts it while pg-ha's
+# standby waits for the answer to its new WAL receiver's first command, which
+# CloudNativePG without patch 0006 never fails over from, w1/m1202) and polls until every kind answers again or
 # $DRILL_TIMEOUT seconds pass. It prints each kind's time back, what held it,
 # and any moment a ReadWriteOnce volume was attached to two nodes.
 #
@@ -138,12 +140,44 @@ setup() {
   log "ready: every kind serves from $a; run: bash scripts/node-loss-drill.sh run"
 }
 
+pg_ha() { kubectl -n "$DRILL_NS" exec -i "$1" -c postgres -- "${@:2}"; }
+
+# hold_receiver PRIMARY STANDBY gives the standby a new WAL receiver whose
+# first command, IDENTIFY_SYSTEM, the primary's kernel acknowledges and its
+# PostgreSQL never answers. The walsender logs each command before it runs it
+# (log_replication_commands), so with the logger stopped and its pipe full it
+# waits there.
+hold_receiver() {
+  local primary=$1 standby=$2 held
+  # shellcheck disable=SC2016 # expands in the pod
+  pg_ha "$primary" bash -c 'for p in /proc/[0-9]*; do
+      case "$(tr "\0" " " <"$p/cmdline")" in "postgres: "*": logger "*) kill -STOP "${p#/proc/}" && exit ;; esac
+    done 2>/dev/null; exit 1' || die "no PostgreSQL logger to stop in $primary"
+  # Fills the pipe, then waits on it until the node is gone. Short lines, so
+  # that no room is left for the walsender's.
+  pg_ha "$primary" psql -qc "DO \$\$ BEGIN FOR i IN 1..5000 LOOP RAISE LOG ''; END LOOP; END \$\$" >/dev/null 2>&1 &
+  sleep 3
+  # Not pg_terminate_backend: it refuses an auxiliary process.
+  # shellcheck disable=SC2016 # expands in the pod
+  pg_ha "$standby" bash -c 'kill -TERM "$(psql -Atqc "SELECT pid FROM pg_stat_wal_receiver")"'
+  for _ in $(seq 1 30); do
+    held=$(pg_ha "$standby" psql -Atqc "SELECT w.pid FROM pg_stat_wal_receiver w JOIN pg_stat_activity USING (pid)
+      WHERE wait_event = 'LibpqwalreceiverReceive' AND now() - backend_start > '3s'
+        AND last_msg_receipt_time - backend_start < '2s'")
+    [ -z "$held" ] || { log "WAL receiver $held of $standby waits for an answer from $primary"; return; }
+    sleep 1
+  done
+  die "$standby's new WAL receiver is not held"
+}
+
 run() {
   local a b
   node_pair
   kubectl -n "$DRILL_NS" logs deploy/prober --tail=-1 2>/dev/null | all_up || die "not every kind is up"
   local primary
-  primary=$(kubectl -n "$DRILL_NS" get pods -l cnpg.io/cluster=pg-ha,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].spec.nodeName}')
+  primary=$(kubectl -n "$DRILL_NS" get pods -l cnpg.io/cluster=pg-ha,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].metadata.name} {.items[0].spec.nodeName}')
+  local pod=${primary% *} standby; primary=${primary#* }
+  standby=$(kubectl -n "$DRILL_NS" get pods -l cnpg.io/cluster=pg-ha,cnpg.io/instanceRole=replica -o jsonpath='{.items[0].metadata.name}')
   [ "$primary" = "$a" ] || log "warning: pg-ha's primary runs on $primary, not $a; its failover is not exercised"
   placement
 
@@ -154,13 +188,27 @@ run() {
   local follow=$!
   # shellcheck disable=SC2064 # $follow is meant to expand now
   trap "kill $follow 2>/dev/null || true" EXIT
+  local failure=${DRILL_FAILURE:-cut}
+  if [ "$failure" = held ]; then
+    [ "$primary" = "$a" ] || die "held needs pg-ha's primary on $a"
+    hold_receiver "$pod" "$standby"
+  fi
+  # The standby's WAL receiver, twice a second: CloudNativePG starts no
+  # failover while there is one.
+  pg_ha "$standby" psql -Atq -F ' ' >"$out/receiver.log" 2>/dev/null \
+    <<<'SELECT extract(epoch FROM now()), (SELECT pid FROM pg_stat_wal_receiver) \watch 0.5' &
+  # shellcheck disable=SC2064 # $follow and $! are meant to expand now
+  trap "kill $follow $! 2>/dev/null || true" EXIT
   local t0; t0=$(date -u +%s)
-  case "${DRILL_FAILURE:-cut}" in
-    cut)
+  case "$failure" in
+    cut | held)
       # A CAPD node restarts on failure; a power cut does not. Docker may
       # give up waiting for the exit of a node with many processes and
       # mounts; the container still dies.
       docker update --restart=no "$a" >/dev/null
+      # Off the network first, or its dying processes close their connections,
+      # which a power cut never does.
+      docker network disconnect -f kind "$a"
       docker kill "$a" >/dev/null 2>&1 || true
       ;;
     hang)
@@ -168,9 +216,9 @@ run() {
       # only a power-off ends it.
       docker pause "$a" >/dev/null
       ;;
-    *) die "DRILL_FAILURE must be cut or hang" ;;
+    *) die "DRILL_FAILURE must be cut, hang or held" ;;
   esac
-  log "${DRILL_FAILURE:-cut}: $a at $(iso "$t0")"
+  log "$failure: $a at $(iso "$t0")"
 
   local deadline=$((SECONDS + DRILL_TIMEOUT)) now=0 pods
   while [ "$SECONDS" -lt "$deadline" ]; do

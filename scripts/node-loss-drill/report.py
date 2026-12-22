@@ -4,7 +4,8 @@
 
 node.tsv, pods.tsv and attachments.tsv are the run's samples (seconds from t0
 first), prober.log the prober's up/down lines, events.tsv the namespace's
-events. Prints each kind's time back, what held it, any moment a volume was
+events, receiver.log the WAL receiver of pg-ha's standby (epoch, pid if any).
+Prints each kind's time back, what held it, any moment a volume was
 attached to two nodes, and each pod's changes.
 """
 
@@ -60,6 +61,13 @@ def main(out, t0, node, end):
         reasons = ", ".join(f"{reason}×{n}" for reason, n in sorted(held[kind].items())) or "-"
         when = f"t+{back[kind]}s" if kind in back else "not back"
         print(f"{kind:8} {when:>8}  {reasons}")
+
+    ended = None
+    for line in open(f"{out}/receiver.log"):
+        at, *pid = line.split() or ["0"]
+        if float(at) >= t0:
+            ended = None if pid else ended or float(at) - t0
+    print(f"pg-ha's standby: WAL receiver {'still there' if ended is None else f'gone at t+{ended:.0f}s'}")
 
     attached = collections.defaultdict(set)
     for t, pv, on in rows(out, "attachments.tsv"):

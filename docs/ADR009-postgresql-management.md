@@ -1044,6 +1044,22 @@ Render "automatically triggers a failover to your database's standby instance wh
 
 **A node that hangs or loses its network fails over after about 2 minutes, not 30 s.** CNPG 1.30 defers any failover while the primary's Pod is Ready ("Primary pod is Ready but /pg/status is failing", so that an operator-to-Pod network fault does not cost a failover). A Pod on a node that hangs or is cut off stays Ready until the node lifecycle controller finds the node's heartbeats 50 s old (`node-monitor-grace-period`, at its default in both cluster overlays) and marks its Pods not Ready. CNPG's 10 s status timeout and its requeues brought the start of the clock to 50–80 s, and the standby then took about 17 s to promote while it waited for its WAL receiver to stop. With no delay that was already 93–95 s; the 25 s brought it to 93–121 s. Reaching Render's 30 s here needs the primary's node to be found unresponsive within a few seconds: a lower `node-monitor-grace-period` on the control plane, which marks every Pod on a briefly silent node not Ready sooner and moves the node fence's clock ([ADR004 § A node that fails outright](ADR004-app-deployment.md#a-node-that-fails-outright-w10m779)), or a check of bex's own. That choice is the user's (w6/m1094's gate).
 
+#### A failover held by a WAL receiver (w1/m1202)
+
+CloudNativePG elects a new primary only once no standby has a row in `pg_stat_wal_receiver`. On 2026-12-15 production's `kratos-db` lost its primary's node, and its standby's receiver stayed in that view for 18 minutes, so sign-in was down until a person ended it.
+
+- **Cause.** The receiver had started while the node was failing. It had authenticated and was waiting for the answer to `IDENTIFY_SYSTEM`. PostgreSQL checks `wal_receiver_timeout` only once a receiver streams, and `tcp_user_timeout=5000` needs unacknowledged data or a keepalive probe, which the kernel first sends after two hours. The view shows such a receiver as `streaming` too.
+- **Fix.** bex's CloudNativePG build writes TCP keepalives into every `primary_conninfo` ([ADR092](ADR092-postgres-extension-supply.md#the-cloudnativepg-build-w21m606), patch `0006`, since `bex.8`), which covers HA standbys, the platform's own databases and read replicas.
+- **By hand,** on an older build: [runbooks/postgres-failover-stalled.md](runbooks/postgres-failover-stalled.md).
+- **Not shortened:** a frozen node whose kernel still answers acknowledges keepalives, so its receiver ends only when it streams (`wal_receiver_timeout`) or when the node fence powers the server off ([runbooks/node-fence.md](runbooks/node-fence.md)).
+
+**Drill (2026-12-21, kind with four nodes, PostgreSQL 18.6, `failoverDelay` 0).** `DRILL_FAILURE=held` in `scripts/node-loss-drill.sh` stops the primary's log collector with its pipe full, so the walsender blocks on logging `IDENTIFY_SYSTEM` before it runs it. It then ends the standby's receiver, waits for the new one to be held, and takes the primary's node off the network and kills it.
+
+| `held`, from the cut | `bex.7` | with patch `0006` |
+| --- | --- | --- |
+| receiver gone | never on its own: still there after 5 min 42 s, `targetPrimary: pending`, the operator repeating "Waiting for all WAL receivers to be down" | 4 s |
+| standby promoted | 19 s after a person ended the receiver | 74 s, with no manual step (the node is found `NotReady` at about 45 s) |
+
 ### Named read replicas
 
 - `spec.readReplicas: [{name}]` (Render's `readReplicas` create field) declares named read replicas. Each is its own one-instance CNPG replica cluster (`appv1alpha1.ReadReplicaClusterName`) streaming from the primary, with its own Service `<id>-ro-<name>` on its instance: the internal host, and under `<BEX_DB_DOMAIN>` the external one, which the proxy routes to that Service (w6/m467, [§ Per-replica readers and pools](#per-replica-readers-and-pools-one-replica-cluster-per-name-w6m467-decided-2026-11-18)). No replica URL reaches the primary or the HA standby.
