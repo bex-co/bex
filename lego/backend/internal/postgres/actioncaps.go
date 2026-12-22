@@ -122,6 +122,13 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	if recoveryFailed {
 		accessPre = core.PrecondRecoveryFailed
 	}
+	// The credential verbs run the same recovery refusal past authorization
+	// and protection (createUser, authorizeCredentialDelete), so the
+	// manage-credentials row names it too.
+	credentialsPre := ""
+	if recoveryFailed {
+		credentialsPre = core.PrecondRecoveryFailed
+	}
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
 	// A replica id: the primary-only verbs above refuse it at dispatch, so
 	// an allowed decision here would offer what the verb then 400s.
@@ -140,7 +147,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		core.DecideAction(core.ActionSuspend, suspend, suspendPre),
 		core.DecideAction(core.ActionResume, resume, resumePre),
 		core.DecideAction(core.ActionViewConnectionInfo, credentials, ""),
-		core.DecideAction(core.ActionManageCredentials, manageCredentials, ""),
+		core.DecideAction(core.ActionManageCredentials, manageCredentials, credentialsPre),
 		core.DecideAction(core.ActionUpdateIPAllowList, accessControl, accessPre),
 		core.DecideAction(core.ActionDelete, remove, ""),
 	}, nil

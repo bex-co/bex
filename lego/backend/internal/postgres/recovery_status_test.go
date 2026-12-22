@@ -217,6 +217,8 @@ func TestRecoveryFailedRefusesMutationsAndKeepsStatusWhenSuspended(t *testing.T)
 				{"CreateExport", func() error { _, err := svc.CreateExport(ctx, db.Name); return err }},
 				{"CreateUser", func() error { _, err := svc.CreateUser(ctx, db.Name, "qa_role"); return err }},
 				{"CreateCredential", func() error { _, err := svc.CreateCredential(ctx, db.Name, "qa_cred"); return err }},
+				{"DeleteUser", func() error { return svc.DeleteUser(ctx, db.Name, "qa_role") }},
+				{"DeleteCredential", func() error { _, err := svc.DeleteCredential(ctx, db.Name, "qa_cred"); return err }},
 				{"Recover", func() error {
 					_, err := svc.Recover(ctx, db.Name, RecoverRequest{Name: "from-dead-rec"})
 					return err
