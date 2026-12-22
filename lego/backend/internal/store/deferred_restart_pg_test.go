@@ -187,7 +187,9 @@ func TestPGCancelDeferredDeploy(t *testing.T) {
 }
 
 // w4/652: a deferred Rollback keeps its target, caller and request while it
-// waits, and its promotion records the restored image as already resolved.
+// waits, and its promotion records the restored image as already resolved. A
+// registry tag's row names the tag while it runs the digest its target pulled
+// (w41/006).
 func TestPGDeferredRollbackKeepsItsRequest(t *testing.T) {
 	ctx := context.Background()
 	st := openLifecyclePG(t)
@@ -199,10 +201,13 @@ func TestPGDeferredRollbackKeepsItsRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const img = "registry.example/acme/web:old"
-	d, deferred, err := st.CreateDeferredDeploy(ctx, Deploy{AppID: row.ID, Trigger: TriggerRollback, Image: img, RollbackOf: target.ID, TriggeredBy: "usr-a"},
+	const (
+		img    = "registry.example/acme/web:old"
+		pinned = "registry.example/acme/web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	)
+	d, deferred, err := st.CreateDeferredDeploy(ctx, Deploy{AppID: row.ID, Trigger: TriggerRollback, Image: img, ResolvedImage: pinned, RollbackOf: target.ID, TriggeredBy: "usr-a"},
 		DeferredRequest{DisableAutoDeploy: true})
-	if err != nil || !deferred || d.Status != DeployQueued || d.ResolvedImage != img {
+	if err != nil || !deferred || d.Status != DeployQueued || d.Image != img || d.ResolvedImage != pinned {
 		t.Fatalf("deferred rollback = %+v deferred=%v err=%v", d, deferred, err)
 	}
 	waiting, ok := readyOf(t, st, d.ID)
@@ -212,12 +217,12 @@ func TestPGDeferredRollbackKeepsItsRequest(t *testing.T) {
 	if _, err := st.TransitionDeploy(ctx, inFlight.ID, DeployLive, RanImage{}, "", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	promoted, err := st.CreateRollbackDeploy(WithDeferredDeploy(ctx, d.ID), row.ID, img, target.ID, target.Generation+2, CommitInfo{}, "")
+	promoted, err := st.CreateRollbackDeploy(WithDeferredDeploy(ctx, d.ID), row.ID, img, pinned, target.ID, target.Generation+2, CommitInfo{}, "")
 	if err != nil {
 		t.Fatalf("promote: %v", err)
 	}
 	if promoted.ID != d.ID || promoted.Status != DeployCreated || promoted.Deferred || promoted.Generation != target.Generation+2 ||
-		promoted.ResolvedImage != img || promoted.RollbackOf != target.ID || promoted.TriggeredBy != "usr-a" {
+		promoted.Image != img || promoted.ResolvedImage != pinned || promoted.RollbackOf != target.ID || promoted.TriggeredBy != "usr-a" {
 		t.Fatalf("promoted rollback = %+v", promoted)
 	}
 }

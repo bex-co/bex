@@ -369,7 +369,7 @@ func (f *fakeStore) CreateRestartDeploy(ctx context.Context, appID, image string
 	return f.CreateDeploy(ctx, appID, store.TriggerAPI, image, generation, commit, triggeredBy)
 }
 
-func (f *fakeStore) CreateRollbackDeploy(ctx context.Context, appID, image, rollbackOf string, generation int64, commit store.CommitInfo, triggeredBy string) (store.Deploy, error) {
+func (f *fakeStore) CreateRollbackDeploy(ctx context.Context, appID, image, resolved, rollbackOf string, generation int64, commit store.CommitInfo, triggeredBy string) (store.Deploy, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
@@ -400,7 +400,7 @@ func (f *fakeStore) CreateRollbackDeploy(ctx context.Context, appID, image, roll
 	}
 	f.nextID++
 	d := store.Deploy{
-		ID: fmt.Sprintf("dep-%d", f.nextID), AppID: appID, Trigger: "rollback", Image: image, ResolvedImage: image,
+		ID: fmt.Sprintf("dep-%d", f.nextID), AppID: appID, Trigger: "rollback", Image: image, ResolvedImage: resolved,
 		RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, BuildID: commit.BuildID, TriggeredBy: triggeredBy, Status: status, OverlapPending: status == store.DeployQueued, CreatedAt: now, UpdatedAt: now,
 		FreePlanTransition: store.FreePlanTransition(ctx), Plan: store.ReleasePlan(ctx),
 	}

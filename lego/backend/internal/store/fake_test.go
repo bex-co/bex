@@ -763,7 +763,7 @@ func (m *memStore) LatestDeployCommit(_ context.Context, appID string) (CommitIn
 	return CommitInfo{Hash: best.Commit, Message: best.CommitMessage, AuthorAt: best.CommitAuthorAt}, nil
 }
 
-func (m *memStore) CreateRollbackDeploy(_ context.Context, appID, image, rollbackOf string, generation int64, commit CommitInfo, triggeredBy string) (Deploy, error) {
+func (m *memStore) CreateRollbackDeploy(_ context.Context, appID, image, resolved, rollbackOf string, generation int64, commit CommitInfo, triggeredBy string) (Deploy, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.apps[appID]; !ok {
@@ -773,7 +773,7 @@ func (m *memStore) CreateRollbackDeploy(_ context.Context, appID, image, rollbac
 	id := ids.New(ids.Deploy)
 	status, cancelReason := m.prepareDeployCreate(appID, generation, supersededByReason(id), now)
 	d := Deploy{
-		ID: id, AppID: appID, Trigger: "rollback", Image: image, ResolvedImage: image,
+		ID: id, AppID: appID, Trigger: "rollback", Image: image, ResolvedImage: resolved,
 		RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, TriggeredBy: triggeredBy, Status: status, CancelReason: cancelReason, OverlapPending: status == DeployQueued, CreatedAt: now, UpdatedAt: now,
 	}
 	if status == DeployCanceled {

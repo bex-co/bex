@@ -57,9 +57,9 @@ type DeployStore interface {
 	// zero CommitInfo — rollout.Tracker carries it onto config_change rows.
 	LatestDeployCommit(ctx context.Context, appID string) (store.CommitInfo, error)
 	// CreateRollbackDeploy opens a "rollback"-triggered deploy row (w2/m10)
-	// restoring image, provenance-tagged with the source deploy id and the
-	// target's own commit metadata (w9/001).
-	CreateRollbackDeploy(ctx context.Context, appID, image, rollbackOf string, generation int64, commit store.CommitInfo, triggeredBy string) (store.Deploy, error)
+	// naming image and running resolved, provenance-tagged with the source
+	// deploy id and the target's own commit metadata (w9/001).
+	CreateRollbackDeploy(ctx context.Context, appID, image, resolved, rollbackOf string, generation int64, commit store.CommitInfo, triggeredBy string) (store.Deploy, error)
 	// CreateRestartDeploy opens a Restart's deploy row; a latest-pending row it
 	// replaces is canceled naming the restart and its undeployed change (w8/m119).
 	CreateRestartDeploy(ctx context.Context, appID, image string, generation int64, commit store.CommitInfo, triggeredBy string) (store.Deploy, error)
@@ -1848,7 +1848,7 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	// Render's Wait (w4/652): a rollback is "a new deploy using the target
 	// deploy's build artifact", so it waits behind the deploy in flight, and
 	// turns auto-deploy off as it is recorded (w4/m992).
-	if d, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerRollback, Image: selected.Image, RollbackOf: target.ID, TriggeredBy: s.ActingSubject(ctx)},
+	if d, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerRollback, Image: rollbackRowImage(target, selected.Image), ResolvedImage: selected.Image, RollbackOf: target.ID, TriggeredBy: s.ActingSubject(ctx)},
 		store.DeferredRequest{DisableAutoDeploy: true}, alwaysWaits); deferred || err != nil {
 		return d, err
 	}

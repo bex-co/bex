@@ -82,7 +82,7 @@ func TestPGEveryReleaseRowRecordsItsPlan(t *testing.T) {
 	settle(promoted)
 
 	gen++
-	rollback, err := st.CreateRollbackDeploy(ontoFree, row.ID, "img:1", deployed.ID, gen, CommitInfo{}, "")
+	rollback, err := st.CreateRollbackDeploy(ontoFree, row.ID, "img:1", "img:1", deployed.ID, gen, CommitInfo{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

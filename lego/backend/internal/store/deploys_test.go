@@ -302,7 +302,7 @@ func TestCreateRollbackDeployRecordsProvenanceAndResolvedImage(t *testing.T) {
 	app, _ := s.CreateApp(ctx, App{TenantID: ten.ID, Name: "web", Image: "img:1", Branch: "main", Port: 80, Replicas: 1, Tier: "free"})
 	first, _, _ := openDeployFor(ctx, s, app.ID)
 
-	rb, err := s.CreateRollbackDeploy(ctx, app.ID, "img:1", first.ID, 2, CommitInfo{}, "")
+	rb, err := s.CreateRollbackDeploy(ctx, app.ID, "img:1", "img:1", first.ID, 2, CommitInfo{}, "")
 	if err != nil {
 		t.Fatalf("create rollback deploy: %v", err)
 	}
@@ -550,7 +550,7 @@ func TestCreateDeployPersistsTriggeredBy(t *testing.T) {
 		t.Fatalf("unattributed triggeredBy = %q, want empty", anon.TriggeredBy)
 	}
 
-	rb, err := s.CreateRollbackDeploy(ctx, app.ID, "img:1", first.ID, 4, CommitInfo{}, "user-y")
+	rb, err := s.CreateRollbackDeploy(ctx, app.ID, "img:1", "img:1", first.ID, 4, CommitInfo{}, "user-y")
 	if err != nil {
 		t.Fatalf("rollback: %v", err)
 	}

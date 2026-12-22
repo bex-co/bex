@@ -108,7 +108,7 @@ func TestPGDeployRecordsItsAPIOriginOnInsert(t *testing.T) {
 		{"from the dashboard", sessionRequest, false, ""},
 	} {
 		gen++
-		d, err := st.CreateRollbackDeploy(tc.ctx, row.ID, "img:1", first.ID, gen, CommitInfo{}, "kratos-alice")
+		d, err := st.CreateRollbackDeploy(tc.ctx, row.ID, "img:1", "img:1", first.ID, gen, CommitInfo{}, "kratos-alice")
 		if err != nil {
 			t.Fatal(err)
 		}

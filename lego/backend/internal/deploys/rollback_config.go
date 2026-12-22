@@ -20,8 +20,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/opencontainers/go-digest"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -43,6 +45,10 @@ func (s *Service) targetReleaseConfig(ctx context.Context, a *appv1alpha1.App, t
 	image := target.ResolvedImage
 	if !restart {
 		image = rollbackImage(target)
+		if registryImage(target) && !strings.Contains(image, "@") {
+			logf.FromContext(ctx).Info("rollback pulls the target's tag again: the target deploy recorded no image digest",
+				"app", a.Name, "deploy", target.ID, "image", image)
+		}
 	}
 	selected := &appv1alpha1.ReleaseConfigReference{Image: image, PreserveGroupValues: restart}
 	if target.Generation <= 0 {
@@ -135,19 +141,56 @@ func (s *Service) refreshRegistryBinding(ctx context.Context, a *appv1alpha1.App
 }
 
 // rollbackImage is the image reference a rollback to target runs. Render
-// (render.com/docs/rollbacks § Registry-hosted Docker images): "The rollback
-// uses the same image tag or digest as the target deploy. With a tag, Render
-// pulls the latest image under that tag ... A digest always refers to the same
-// image." So a registry image rolls back to the reference the target deployed
-// (store.Deploy.Image), which the operator resolves again as a new release and
-// records on the rollback's own row when it goes live (w4/m432). A build bex
-// made from source is bex's own retained artifact: it runs the exact image the
+// (render.com/docs/rollbacks § Registry-hosted Docker image, read 2026-12-21):
+// "Render pulls the exact same image digest that was pulled for the target
+// deploy. This is true even if the target deploy specified its image with a
+// tag. The rollback fails if the image pull fails for any reason." So a
+// registry image rolls back to its repository at the digest its target
+// recorded (w41/006), which the operator pulls with the target's credential;
+// a registry that no longer serves it fails the rollback while the live
+// release keeps serving. A target recorded before bex kept its digest names
+// only its tag, which the operator resolves again (w4/m432). A build bex made
+// from source is bex's own retained artifact: it runs the exact image the
 // target ran (ResolvedImage), as Restart does.
 func rollbackImage(target store.Deploy) string {
-	if target.Image == "" || store.PlatformImage(target.Image) {
+	if !registryImage(target) {
 		return target.ResolvedImage
 	}
-	return target.Image
+	pinned := recordedDigest(target)
+	if pinned == "" || strings.Contains(target.Image, "@") {
+		return target.Image
+	}
+	return strings.TrimSuffix(target.Image, ":"+imageRef(target.Image)) + "@" + pinned
+}
+
+// recordedDigest is the manifest digest d pulled: its image.sha, else the
+// digest its resolved reference pins, "" when it recorded neither.
+func recordedDigest(d store.Deploy) string {
+	_, resolved, _ := strings.Cut(d.ResolvedImage, "@")
+	for _, candidate := range []string{d.ImageSHA, resolved} {
+		if digest.Digest(candidate).Validate() == nil {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// registryImage reports whether d deployed a prebuilt image from a registry,
+// not a build bex made and retains in its own.
+func registryImage(d store.Deploy) bool {
+	return d.Image != "" && !store.PlatformImage(d.Image)
+}
+
+// rollbackRowImage is the image a rollback's deploy row names (Render's
+// image.ref): a registry image's reference as its target deployed it, tag
+// included, while the release runs selected, the digest the target pulled,
+// which the row records as its image.sha once live (w41/006). Any other
+// target's row names the image its release runs.
+func rollbackRowImage(target store.Deploy, selected string) string {
+	if registryImage(target) {
+		return target.Image
+	}
+	return selected
 }
 
 // staticReleaseSelection selects a static_site target's retained publication
@@ -269,7 +312,7 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 		commit.BuildID = target.BuildID
 		switch o.rowTrigger {
 		case store.TriggerRollback:
-			return s.Store.CreateRollbackDeploy(ctx, appID, selected.Image, target.ID, release, commit, s.ActingSubject(ctx))
+			return s.Store.CreateRollbackDeploy(ctx, appID, rollbackRowImage(target, selected.Image), selected.Image, target.ID, release, commit, s.ActingSubject(ctx))
 		case store.TriggerRestart:
 			return s.Store.CreateRestartDeploy(ctx, appID, selected.Image, release, commit, s.ActingSubject(ctx))
 		case store.TriggerAPI, store.TriggerManual, store.TriggerDeployHook:

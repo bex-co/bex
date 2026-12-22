@@ -944,13 +944,14 @@ type Store interface {
 	// onto config_change re-rolls — CreateDeploy itself never inherits.
 	LatestDeployCommit(ctx context.Context, appID string) (CommitInfo, error)
 	// CreateRollbackDeploy opens a new deploy row for appID whose trigger is
-	// "rollback" and whose image/resolvedImage are the target being restored
-	// — Render models rollback as a fresh deploy, never a history rewrite
-	// (w2/m10). rollbackOf records provenance: the source deploy id being
-	// rolled back to; commit is the target's own commit metadata (w9/001),
-	// copied rather than re-resolved against a branch that has since moved.
+	// "rollback", naming image (its image.ref) and running resolved, the
+	// target being restored — Render models rollback as a fresh deploy, never
+	// a history rewrite (w2/m10). rollbackOf records provenance: the source
+	// deploy id being rolled back to; commit is the target's own commit
+	// metadata (w9/001), copied rather than re-resolved against a branch that
+	// has since moved.
 	// triggeredBy is core.Identity.Subject for the rollback caller (w4/072).
-	CreateRollbackDeploy(ctx context.Context, appID, image, rollbackOf string, generation int64, commit CommitInfo, triggeredBy string) (Deploy, error)
+	CreateRollbackDeploy(ctx context.Context, appID, image, resolved, rollbackOf string, generation int64, commit CommitInfo, triggeredBy string) (Deploy, error)
 	// CreateRestartDeploy opens a Restart's deploy row: CreateDeploy with
 	// trigger "api", except that a latest-pending row it replaces is canceled
 	// naming the restart and its undeployed change (w8/m119).
@@ -3287,7 +3288,7 @@ func (s *PGStore) CreateRestartDeploy(ctx context.Context, appID, image string, 
 // latest-pending row the new one replaces, given the new row's id.
 func (s *PGStore) createDeploy(ctx context.Context, appID, trigger, image string, generation int64, commit CommitInfo, triggeredBy string, replaced func(id string) string, clearCache bool) (Deploy, error) {
 	if id := DeferredDeployID(ctx); id != "" {
-		return s.promoteDeferredDeploy(ctx, id, appID, image, generation, commit)
+		return s.promoteDeferredDeploy(ctx, id, appID, image, image, generation, commit)
 	}
 	if id := AwaitingBuildDeployID(ctx); id != "" {
 		return s.promoteAwaitingBuildDeploy(ctx, id, appID, image, generation, commit, replaced)
@@ -3533,7 +3534,7 @@ func (s *PGStore) CreateDeferredDeploy(ctx context.Context, d Deploy, req Deferr
 		req.BuildDeployScope = d.BuildDeployScope
 	}
 	if d.Trigger == TriggerRollback {
-		d.ResolvedImage = d.Image
+		d.ResolvedImage = cmp.Or(d.ResolvedImage, d.Image)
 	}
 	stampTriggerOrigin(ctx, &d)
 	replaced := supersededByReason(d.ID)
@@ -3578,9 +3579,9 @@ func (s *PGStore) CreateDeferredDeploy(ctx context.Context, d Deploy, req Deferr
 
 // promoteDeferredDeploy turns a waiting deferred deploy into the release just
 // opened for it, keeping its id, trigger, trigger time, caller and rollback
-// target. It refuses if
-// the row stopped waiting or another deploy is in flight.
-func (s *PGStore) promoteDeferredDeploy(ctx context.Context, id, appID, image string, generation int64, commit CommitInfo) (Deploy, error) {
+// target; a rollback's resolved_image becomes resolved, the image its release
+// runs. It refuses if the row stopped waiting or another deploy is in flight.
+func (s *PGStore) promoteDeferredDeploy(ctx context.Context, id, appID, image, resolved string, generation int64, commit CommitInfo) (Deploy, error) {
 	var d Deploy
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		appRepo, appBranch, err := lockAppSource(ctx, tx, appID)
@@ -3593,7 +3594,7 @@ func (s *PGStore) promoteDeferredDeploy(ctx context.Context, id, appID, image st
 		promoRepo, promoBranch, promoRuntime := deploySourceAndRuntime(ctx, appRepo, appBranch, image, "")
 		d, err = scanDeploy(tx.QueryRow(ctx,
 			`UPDATE deploys
-			 SET image = $2, resolved_image = CASE WHEN trigger = $9 THEN $2 ELSE resolved_image END,
+			 SET image = $2, resolved_image = CASE WHEN trigger = $9 THEN $17 ELSE resolved_image END,
 			     repo = CASE WHEN trigger NOT IN ($9, $10) THEN $11 ELSE '' END,
 			     branch = CASE WHEN trigger NOT IN ($9, $10) THEN $12 ELSE '' END,
 			     runtime = CASE WHEN trigger NOT IN ($9, $10) THEN $14 ELSE '' END,
@@ -3605,7 +3606,7 @@ func (s *PGStore) promoteDeferredDeploy(ctx context.Context, id, appID, image st
 			 WHERE id = $1
 			 RETURNING `+deployColumns,
 			id, image, generation, commit.Hash, commit.Message, commit.AuthorAt, commit.BuildID, DeployCreated, TriggerRollback, TriggerRestart, promoRepo, promoBranch, BuildDeployScopeFrom(ctx), promoRuntime,
-			FreePlanTransition(ctx), ReleasePlan(ctx)))
+			FreePlanTransition(ctx), ReleasePlan(ctx), resolved))
 		return err
 	})
 	if err != nil {
@@ -3935,18 +3936,21 @@ func restartCanceledReason(id string) string {
 }
 
 // CreateRollbackDeploy opens a "rollback"-triggered deploy row (w2/m10):
-// unlike a normal trigger, resolved_image is set at open to the selected
-// reference. A build's exact image or a digest is already fully known; a
-// registry tag is re-resolved by the operator (w4/m432), and the reconciler's
-// live close overwrites resolved_image and image_sha with what it ran. commit is the
-// TARGET deploy's commit metadata (w9/001) — a rollback re-runs what the
-// restored deploy built, so its provenance is copied, never re-resolved
-// against a branch that has since moved.
-func (s *PGStore) CreateRollbackDeploy(ctx context.Context, appID, image, rollbackOf string, generation int64, commit CommitInfo, triggeredBy string) (Deploy, error) {
+// image is the reference the row names (image.ref) and, unlike a normal
+// trigger, resolved_image is set at open to resolved, the reference its
+// release runs. A build's exact image or a digest is already fully known, and
+// a registry tag's target runs the digest it pulled (w41/006); only a target
+// that recorded no digest leaves a tag for the operator to resolve again
+// (w4/m432). The reconciler's live close overwrites resolved_image and
+// image_sha with what it ran. commit is the TARGET deploy's commit metadata
+// (w9/001) — a rollback re-runs what the restored deploy built, so its
+// provenance is copied, never re-resolved against a branch that has since
+// moved.
+func (s *PGStore) CreateRollbackDeploy(ctx context.Context, appID, image, resolved, rollbackOf string, generation int64, commit CommitInfo, triggeredBy string) (Deploy, error) {
 	if id := DeferredDeployID(ctx); id != "" {
-		return s.promoteDeferredDeploy(ctx, id, appID, image, generation, commit)
+		return s.promoteDeferredDeploy(ctx, id, appID, image, resolved, generation, commit)
 	}
-	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: TriggerRollback, Image: image, ResolvedImage: image, RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, BuildID: commit.BuildID, TriggeredBy: triggeredBy,
+	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: TriggerRollback, Image: image, ResolvedImage: resolved, RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, BuildID: commit.BuildID, TriggeredBy: triggeredBy,
 		FreePlanTransition: FreePlanTransition(ctx), Plan: ReleasePlan(ctx), Status: DeployCreated}
 	stampTriggerOrigin(ctx, &d)
 	if err := s.awaitDeployAheadRecorded(ctx, appID); err != nil {
@@ -3961,9 +3965,9 @@ func (s *PGStore) CreateRollbackDeploy(ctx context.Context, appID, image, rollba
 		d.OverlapPending = status == DeployQueued
 		return tx.QueryRow(ctx,
 			`INSERT INTO deploys (id, app_id, trigger, image, resolved_image, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, finished_at, cancel_reason, build_id, triggered_with_api_key, trigger_user_agent, free_plan_transition, plan)
-			 VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $11 = $13 THEN clock_timestamp() END, $14, NULLIF($15, ''), $16, $17, $18, $19)
+			 VALUES ($1, $2, $3, $4, $20, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $11 = $13 THEN clock_timestamp() END, $14, NULLIF($15, ''), $16, $17, $18, $19)
 			 RETURNING created_at, updated_at, finished_at`,
-			d.ID, d.AppID, d.Trigger, image, rollbackOf, generation, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.OverlapPending, DeployCanceled, d.CancelReason, d.BuildID, d.TriggeredWithAPIKey, d.TriggerUserAgent, d.FreePlanTransition, d.Plan,
+			d.ID, d.AppID, d.Trigger, image, rollbackOf, generation, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.OverlapPending, DeployCanceled, d.CancelReason, d.BuildID, d.TriggeredWithAPIKey, d.TriggerUserAgent, d.FreePlanTransition, d.Plan, resolved,
 		).Scan(&d.CreatedAt, &d.UpdatedAt, &d.FinishedAt)
 	})
 	if err != nil {

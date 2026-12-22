@@ -332,16 +332,16 @@ func TestRollbackToAServiceResumedDeployRunsItsRecordedImage(t *testing.T) {
 }
 
 // rollbackImage depends only on the row's image fields, never its trigger: a
-// tag re-resolves, a digest (what a resume records) and a platform image run
-// pinned, and an empty image runs the resolved one.
+// tag runs the digest it pulled (w41/006), a digest (what a resume records)
+// and a platform image run pinned, and an empty image runs the resolved one.
 func TestRollbackImageIgnoresTheRowsTrigger(t *testing.T) {
 	for _, tc := range []struct {
 		name, image, resolved, want string
 	}{
-		{"registry tag", "registry.example.com/app:v3", "registry.example.com/app@sha256:3", "registry.example.com/app:v3"},
-		{"digest", "registry.example.com/app@sha256:3", "registry.example.com/app@sha256:3", "registry.example.com/app@sha256:3"},
-		{"platform image", "zot.svc.cluster.local/app:v1", "zot.svc.cluster.local/app@sha256:9", "zot.svc.cluster.local/app@sha256:9"},
-		{"empty image", "", "registry.example.com/app@sha256:4", "registry.example.com/app@sha256:4"},
+		{"registry tag", "registry.example.com/app:v3", "registry.example.com/app@" + digestA, "registry.example.com/app@" + digestA},
+		{"digest", "registry.example.com/app@" + digestA, "registry.example.com/app@" + digestA, "registry.example.com/app@" + digestA},
+		{"platform image", "zot.svc.cluster.local/app:v1", "zot.svc.cluster.local/app@" + digestB, "zot.svc.cluster.local/app@" + digestB},
+		{"empty image", "", "registry.example.com/app@" + digestB, "registry.example.com/app@" + digestB},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string

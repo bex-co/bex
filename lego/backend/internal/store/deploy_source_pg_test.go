@@ -176,9 +176,18 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 	}
 
 	// 5. Rollback and restart deploys record empty repo/branch.
-	dRollback, err := st.CreateRollbackDeploy(ctx, app.ID, "registry/app:2", d2.ID, 5, CommitInfo{Hash: "1111111aaaa"}, "user-1")
+	// A registry tag's rollback names the tag and runs the digest its target
+	// pulled (w41/006).
+	const pinned2 = "registry/app@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	dRollback, err := st.CreateRollbackDeploy(ctx, app.ID, "registry/app:2", pinned2, d2.ID, 5, CommitInfo{Hash: "1111111aaaa"}, "user-1")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if dRollback.Image != "registry/app:2" || dRollback.ResolvedImage != pinned2 {
+		t.Fatalf("rollback row image %q resolved %q, want the tag and the digest it runs", dRollback.Image, dRollback.ResolvedImage)
+	}
+	if got, err := st.GetDeploy(ctx, app.ID, dRollback.ID); err != nil || got.Image != "registry/app:2" || got.ResolvedImage != pinned2 {
+		t.Fatalf("stored rollback row image %q resolved %q (err %v)", got.Image, got.ResolvedImage, err)
 	}
 	assertSource("rollback", dRollback.ID, "", "")
 	if ok, err := st.TransitionDeploy(ctx, dRollback.ID, DeployLive, RanImage{Ref: "registry/app:2"}, "", "", "", nil); err != nil || !ok {
@@ -275,7 +284,7 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 	if ok, err := st.TransitionDeploy(ctx, promotedGit.ID, DeployLive, RanImage{Ref: "registry/app:8"}, "", "", "", nil); err != nil || !ok {
 		t.Fatalf("close promotedGit = (%v, %v)", ok, err)
 	}
-	promotedRB, err := st.CreateRollbackDeploy(WithDeferredDeploy(ctx, deferredRB.ID), app.ID, "registry/app:2", d2.ID, 11, CommitInfo{Hash: "1111111aaaa"}, "user-1")
+	promotedRB, err := st.CreateRollbackDeploy(WithDeferredDeploy(ctx, deferredRB.ID), app.ID, "registry/app:2", "registry/app:2", d2.ID, 11, CommitInfo{Hash: "1111111aaaa"}, "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}

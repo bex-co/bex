@@ -892,7 +892,7 @@ func (s *conformMutableDeployStore) CreateDeploy(_ context.Context, appID, trigg
 	return d, nil
 }
 
-func (s *conformMutableDeployStore) CreateRollbackDeploy(_ context.Context, appID, _, image string, generation int64, commit store.CommitInfo, _ string) (store.Deploy, error) {
+func (s *conformMutableDeployStore) CreateRollbackDeploy(_ context.Context, appID, image, _, _ string, generation int64, commit store.CommitInfo, _ string) (store.Deploy, error) {
 	return s.CreateDeploy(context.Background(), appID, store.TriggerRollback, image, generation, commit, "")
 }
 

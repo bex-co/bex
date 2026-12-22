@@ -75,7 +75,7 @@ func (s *conformDeployStore) LatestDeployCommit(_ context.Context, _ string) (st
 func (s *conformDeployStore) CreateRestartDeploy(_ context.Context, _, _ string, _ int64, _ store.CommitInfo, _ string) (store.Deploy, error) {
 	return store.Deploy{}, errors.New("conformDeployStore: CreateRestartDeploy not expected")
 }
-func (s *conformDeployStore) CreateRollbackDeploy(_ context.Context, _, _, _ string, _ int64, _ store.CommitInfo, _ string) (store.Deploy, error) {
+func (s *conformDeployStore) CreateRollbackDeploy(_ context.Context, _, _, _, _ string, _ int64, _ store.CommitInfo, _ string) (store.Deploy, error) {
 	return store.Deploy{}, errors.New("conformDeployStore: CreateRollbackDeploy not expected")
 }
 func (s *conformDeployStore) ListDeploys(_ context.Context, appID string, _ store.DeployFilter) ([]store.Deploy, error) {

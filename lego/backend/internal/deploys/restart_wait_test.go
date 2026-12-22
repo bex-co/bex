@@ -120,22 +120,26 @@ func (f deferringStore) CreateDeploy(ctx context.Context, appID, trigger, image 
 	if id == "" {
 		return f.fakeStore.CreateDeploy(ctx, appID, trigger, image, generation, commit, triggeredBy, clearCache...)
 	}
-	return f.promote(ctx, id, image, generation, commit)
+	return f.promote(ctx, id, image, image, generation, commit)
 }
 
 // CreateRollbackDeploy promotes the deferred rollback its context names.
-func (f deferringStore) CreateRollbackDeploy(ctx context.Context, appID, image, rollbackOf string, generation int64, commit store.CommitInfo, triggeredBy string) (store.Deploy, error) {
+func (f deferringStore) CreateRollbackDeploy(ctx context.Context, appID, image, resolved, rollbackOf string, generation int64, commit store.CommitInfo, triggeredBy string) (store.Deploy, error) {
 	id := store.DeferredDeployID(ctx)
 	if id == "" {
-		return f.fakeStore.CreateRollbackDeploy(ctx, appID, image, rollbackOf, generation, commit, triggeredBy)
+		return f.fakeStore.CreateRollbackDeploy(ctx, appID, image, resolved, rollbackOf, generation, commit, triggeredBy)
 	}
-	return f.promote(ctx, id, image, generation, commit)
+	return f.promote(ctx, id, image, resolved, generation, commit)
 }
 
-func (f deferringStore) promote(ctx context.Context, id, image string, generation int64, commit store.CommitInfo) (store.Deploy, error) {
+// promote mirrors PGStore's: a rollback's resolved image becomes resolved.
+func (f deferringStore) promote(ctx context.Context, id, image, resolved string, generation int64, commit store.CommitInfo) (store.Deploy, error) {
 	var promoted store.Deploy
 	f.set(id, func(d *store.Deploy) {
 		d.Status, d.OverlapPending, d.Deferred, d.Generation, d.Image, d.Commit = store.DeployCreated, false, false, generation, image, commit.Hash
+		if d.Trigger == store.TriggerRollback {
+			d.ResolvedImage = resolved
+		}
 		if d.BuildDeployScope == "" {
 			d.BuildDeployScope = store.BuildDeployScopeFrom(ctx)
 		}

@@ -167,13 +167,15 @@ func (m *movableTagRegistry) client() *http.Client {
 	})}
 }
 
-// w4/m432: bex-api's rollback of a registry image selects the target deploy's
-// own reference (Render, render.com/docs/rollbacks § Registry-hosted Docker
-// images: "With a tag, Render pulls the latest image under that tag ... A
-// digest always refers to the same image. If the image is no longer available
-// or reachable, the rollback fails."). The operator resolves that reference as
-// the rollback's own release.
-var _ = Describe("Rolling back to a registry image's reference (w4/m432)", func() {
+// w41/006: bex-api's rollback of a registry image selects the digest the
+// target deploy pulled, its repository at its recorded image.sha (Render,
+// render.com/docs/rollbacks § Registry-hosted Docker image, read 2026-12-21:
+// "Render pulls the exact same image digest that was pulled for the target
+// deploy. This is true even if the target deploy specified its image with a
+// tag. The rollback fails if the image pull fails for any reason."). A target
+// recorded before bex kept its digest selects its tag (w4/m432). The operator
+// resolves either as the rollback's own release.
+var _ = Describe("Rolling back to a registry image's reference (w4/m432, w41/006)", func() {
 	const (
 		repo = "docker.io/traefik/whoami"
 		v1   = repo + ":v1"
@@ -265,7 +267,7 @@ var _ = Describe("Rolling back to a registry image's reference (w4/m432)", func(
 		Expect(envtestApp(nn).Status.ActiveRevision).To(Equal("rev-2"))
 	})
 
-	It("pulls the image a tag names now, and records its digest", func() {
+	It("pulls the image a tag names now for a target that recorded no digest, and records its digest", func() {
 		digestB := registry.push("v1", "B")
 		gen := rollback(v1)
 		goLive()
@@ -279,11 +281,30 @@ var _ = Describe("Rolling back to a registry image's reference (w4/m432)", func(
 		Expect(app.Spec.Image).To(Equal(v2))
 	})
 
-	It("runs exactly a digest, whatever its tag names now", func() {
+	It("runs the digest the target pulled after a new image was pushed to its tag", func() {
 		registry.push("v1", "B")
-		rollback(repo + "@" + digestA)
+		gen := rollback(repo + "@" + digestA)
 		goLive()
 		serves(digestA)
+		app := envtestApp(nn)
+		Expect(app.Status.ImageDigest).NotTo(BeNil())
+		Expect(app.Status.ImageDigest.Digest).To(Equal(digestA))
+		Expect(app.Status.ImageDigest.Generation).To(Equal(gen))
+	})
+
+	It("fails when the registry no longer serves the target's digest, and the live release keeps serving", func() {
+		registry.forget(digestA)
+		served := envtestDeployment(nn).Spec.Template.DeepCopy()
+		gen := rollback(repo + "@" + digestA)
+		app := envtestApp(nn)
+		rollout := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)
+		Expect(rollout).NotTo(BeNil())
+		Expect(rollout.Status).To(Equal(metav1.ConditionFalse))
+		Expect(rollout.Reason).To(Equal(appv1alpha1.ReasonImagePullFailed))
+		Expect(rollout.ObservedGeneration).To(Equal(gen))
+		Expect(rollout.Message).To(ContainSubstring(repo + "@" + digestA))
+		Expect(app.Status.ActiveRevision).To(Equal("rev-2"))
+		Expect(equality.Semantic.DeepEqual(*served, envtestDeployment(nn).Spec.Template)).To(BeTrue())
 	})
 
 	It("fails when the tag no longer resolves, and the live release keeps serving", func() {

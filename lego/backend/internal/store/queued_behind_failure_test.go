@@ -197,7 +197,7 @@ func TestQueuedDeployBehindFailedBuildReachesTerminalStates(t *testing.T) {
 func TestRollbackQueuedBehindFailedBuildReachesTerminalState(t *testing.T) {
 	rec, st, desired, first, rollback := newQueuedBehindFailureFixture(t,
 		func(m *memStore, appID string) (Deploy, error) {
-			return m.CreateRollbackDeploy(context.Background(), appID, "web:v1", "dep-previous", 2, CommitInfo{}, "")
+			return m.CreateRollbackDeploy(context.Background(), appID, "web:v1", "web:v1", "dep-previous", 2, CommitInfo{}, "")
 		})
 	if rollback.Trigger != TriggerRollback {
 		t.Fatalf("fixture trigger = %q, want rollback", rollback.Trigger)

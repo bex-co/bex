@@ -36,7 +36,7 @@ func TestPGRollbackDeployStartedRowNamesItsTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rb, err := st.CreateRollbackDeploy(ctx, app.ID, "nginx:1", app.FirstDeployID, 2, CommitInfo{}, "user-x")
+	rb, err := st.CreateRollbackDeploy(ctx, app.ID, "nginx:1", "nginx:1", app.FirstDeployID, 2, CommitInfo{}, "user-x")
 	if err != nil {
 		t.Fatal(err)
 	}

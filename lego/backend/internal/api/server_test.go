@@ -148,7 +148,7 @@ func (deployHookStore) CreateRestartDeploy(context.Context, string, string, int6
 	return store.Deploy{}, errors.New("unexpected CreateRestartDeploy")
 }
 
-func (deployHookStore) CreateRollbackDeploy(context.Context, string, string, string, int64, store.CommitInfo, string) (store.Deploy, error) {
+func (deployHookStore) CreateRollbackDeploy(context.Context, string, string, string, string, int64, store.CommitInfo, string) (store.Deploy, error) {
 	return store.Deploy{}, errors.New("unexpected CreateRollbackDeploy")
 }
 
