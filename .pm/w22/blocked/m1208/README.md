@@ -1,6 +1,6 @@
 # w22 · m1208 — Render's sandbox run `session`: Render's SDK `spawn()` writes a command's stdin, signals it and reads its output and exit over a WebSocket on bex
 
-**Worker:** worker22 **Goal:** a client that follows Render's session flow runs an interactive command in a bex sandbox. `POST /sandboxes/{sandboxId}/runs/session/token` answers `GET` and a `wss` uri, and a WebSocket opened there with the subprotocol `render.sandbox-exec.v1` carries the command's stdin, stdin close and signals in, and its output, exit and errors out, in the frames Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `sandboxes.spawn()` send and read. Today bex refuses `session` by name with 400, so `spawn()` fails at its mint. **Status:** todo (t001–t005 and t007–t009 done in `a3a9eca85f`; production runs it, so t006 pins the exec helper's image and walks, and t010 closes after it)
+**Worker:** worker22 **Goal:** a client that follows Render's session flow runs an interactive command in a bex sandbox. `POST /sandboxes/{sandboxId}/runs/session/token` answers `GET` and a `wss` uri, and a WebSocket opened there with the subprotocol `render.sandbox-exec.v1` carries the command's stdin, stdin close and signals in, and its output, exit and errors out, in the frames Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `sandboxes.spawn()` send and read. Today bex refuses `session` by name with 400, so `spawn()` fails at its mint. **Status:** blocked (t001–t005 and t007–t009 done in `a3a9eca85f`; t006 passed on production except the execution record, which `aac485b12c` fixes and production does not run yet; t010 closes after it)
 
 ## Tasks (in order)
 
@@ -33,8 +33,8 @@ Total: **10 tasks, about 10h05m**. t001 to t004 ship together: a mint whose uri 
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/057](../done/057.md) (found by [w22/053](../done/053.md) on 2026-12-10, parked until Render published the frame format, unblocked by `628e4c21f0` on 2026-12-22).
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Render's `connect-sandbox-run` documents `session`, and both hand-written Render SDKs now open one from `sandboxes.spawn()`. That is ADR104 gap 17's trigger ("a first-party Render client sends one").
+- **Source:** promoted from [w22/057](../../done/057.md) (found by [w22/053](../../done/053.md) on 2026-12-10, parked until Render published the frame format, unblocked by `628e4c21f0` on 2026-12-22).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Render's `connect-sandbox-run` documents `session`, and both hand-written Render SDKs now open one from `sandboxes.spawn()`. That is ADR104 gap 17's trigger ("a first-party Render client sends one").
 - **Expected outcome:** code written against Render's SDK `spawn()` runs unchanged on bex: it writes stdin, closes it, signals the command and reads its output and exit. A dropped connection leaves the command running, and `stop-sandbox-execution` ends it.
 - **Why now:** both SDKs released `spawn()` on 2026-12-22, so a bex user upgrading the SDK meets a 400 at the first `spawn()`. The Render parity task is included: the change adds a REST mint answer and a redeem route, the execution reads on GraphQL and MCP show the new operation, and the dashboard's execution card reads `operation`.
 
@@ -48,7 +48,7 @@ The note's premise holds:
 
 **Render, re-read 2026-12-22:**
 
-- The frame format is the one [w22/057](../done/057.md) records. It comes from `typescript/src/sandboxes/process.ts` at `render-oss/sdk` tag `typescript/v1.18.0` and `python/render/sandbox/process.py` at `python/v1.17.0` (both tags at `af3a59589fad`, released 2026-12-22 00:54 UTC). `spawn()` mints with no body, so the token is unbound and the command arrives in the `start` frame. Both clients send the token as `Authorization: Bearer`, and the TypeScript client turns the `uri`'s `http` prefix into `ws`, which leaves a `wss` uri as it is.
+- The frame format is the one [w22/057](../../done/057.md) records. It comes from `typescript/src/sandboxes/process.ts` at `render-oss/sdk` tag `typescript/v1.18.0` and `python/render/sandbox/process.py` at `python/v1.17.0` (both tags at `af3a59589fad`, released 2026-12-22 00:54 UTC). `spawn()` mints with no body, so the token is unbound and the command arrives in the `start` frame. Both clients send the token as `Authorization: Bearer`, and the TypeScript client turns the `uri`'s `http` prefix into `ws`, which leaves a `wss` uri as it is.
 - Render's live OpenAPI (sha256 `a5782bb1d3b0…`, 279 operations) describes `session` with the text it had on 2026-12-09, including "its stdin closes immediately".
 - Render CLI v2.46.0 (2026-12-22) opens no session.
 
@@ -78,3 +78,35 @@ The note's premise holds:
 - **`bex-canary` does not require 2FA now.** w22/m1176 could not use it on 2026-12-22 because it required two-factor authentication. As the QA user, GraphQL now reads `requireTwoFactor: false` for `bex-canary` and `accountTwoFactorRequirements` `{enrolled: false, requiredBy: []}`, and `GET /v1/services?ownerId=<bex-canary>` answers 200. Nothing gates the walk.
 
 **Next:** t006 pins the image in `sandbox-cluster.toml`, the legacy Kubernetes config and the dev-N config, then walks once a new sandbox gets the new helper. t010 closes.
+
+## Production walk, part 1 (2026-12-22, t006)
+
+**The image pin.** `20a61e0cce` pinned `913b1e4cc0`'s execd image in `sandbox-cluster.toml`, `sandbox-k8s.toml`, the dev-N `sandbox-local.toml` and the gitops check. The Docker-runtime `sandbox.toml` keeps its own image, because that runtime still runs execd and the new image's execd exits at once (w22/m957). Argo synced `opensandbox-server` to `20a61e0cce` at 22:46:44Z, and the server restarted on the new `opensandbox-config`. The arm64 helper taken from the published layers logs signal 15 for a command `kill -TERM` ended, 0 for `exit 143`, and v1's three-field line under `v1`.
+
+**The fixture.** One sandbox, `sbx-dclfs8dnglic73a4sda0` (disposable), plan `1c-2g`, in `bex-canary`, created by the TypeScript SDK at 22:48:01Z and terminated at 23:01:35Z, after 13 min 34 s. Its pod's `execd-installer` ran the new image. Afterwards it reads `status: terminated` with its `terminatedAt`, as a terminated sandbox does, and its pod is gone. List price: $0.006 of memory (2 GiB for 814 s) and at most $0.019 of CPU, under $0.03 in all. The walk's API key, `qa-20261222-m1208-walk` (disposable), was revoked and answers 401. The QA user's session was logged out.
+
+**What passed, against `https://api.bex.co` with production's pin `ef22e67e8d9f` (it carries `a3a9eca85f`), as the QA user in `bex-canary`:**
+
+- **TypeScript SDK 1.18.0, unmodified (Node 24):**
+  - 1.1: `spawn("cat")`, `sendStdin("hello\n")`, `closeStdin()` and `wait()` give exit 0 and `hello\n`.
+  - 1.2: 300 KiB through `wc -c` in two 150 KiB chunks prints `307200`.
+  - 1.3: `echo out; echo err >&2` gives `out\n` and `err\n`.
+  - 1.4: `kill("SIGTERM")` on `sleep 600` gives `exitCode: -1, signal: "SIGTERM"`, and `exit 143` gives 143 with no signal. `close()` on another `sleep 600` makes `wait()` reject with `RenderError: Sandbox process was closed.`, and no `sleep 600` survives.
+  - 1.5: a client killed with SIGKILL right after `spawn("sleep 20; touch /tmp/m1208")` returned leaves the command running: the marker is written at 22:51:24Z, 20 s after the start. A dropped `cat > /tmp/in` ends at 22:52:39.3Z, 60.1 s after it started and was dropped (choice 1).
+- **Python SDK 1.17.0, unmodified (Python 3.12):** 1.1, 1.3 and 1.4 the same, `signal` reading `SIGTERM`. Its `close()` ends `sleep 600` too.
+- **The exec helper's v2.** The sandbox's `/run/bex-exec/exits` logs each `kill("SIGTERM")` as `143 … 15`, `exit 143` as `143 … 0` and each `close()` as `137 … 9`. So sessions ran under the new helper, not the shell fallback.
+- **On the wire (DoD 1 and 5).** The mint answers 201, `method: GET`, `uri` `wss://api.bex.co/v1/sandboxes/<id>/runs/<exe>/session`, its `executionId` and an `expiresAt` 59 s ahead. `sync` answers its named 400, and `bogus` answers 400. At the session route, an upgrade without `render.sandbox-exec.v1` is 400, a bad token 401, a stream token 403, a used token 409, and a token 95 s old 410. A token is refused only after its 60 s life plus `hmacticket.ClockSkew`'s 30 s; at 63 s it still opened, as a stream token does. A session token at `/stream` is 403. Neither refusal spent the token: the stream token then streamed 200 at `/stream`, and the session token opened 101. A raw session negotiated `render.sandbox-exec.v1` and read `started`, `0x01` `raw\n` and `{"type":"exit","exit_code":0}`.
+
+**What failed: the execution record (DoD 4, 6; steps 1.6, 1.7).** Every session's `GET /v1/sandboxes/{id}/execs/{execId}` read 404, the sandbox's `GET …/execs` listed nothing, and `stop-sandbox-execution` with a dropped session's id answered 404. bex-api logged `record execution exe-…: sandbox execution: invalid: sandbox_executions_operation_check` for each one. Migration 0217's check admitted only `sync`, `stream`, `upload` and `download`. The milestone's tests ran on an in-memory execution store, so none of them met the check. `aac485b12c` adds `session` in migration 0437. `TestSandboxExecutionRecordsASessionPG` records a session against Postgres, stops it with -1 and reads it back. Without the migration it fails with production's error. The commands themselves ran: only their records were refused.
+
+**Red main met:** gitops.yml's locale test failed on `c29d28ef3` because `cat … | grep -m1` died of SIGPIPE under pipefail. `12ae5d8f19` fixes it.
+
+## Parked (2026-12-22)
+
+**Gate:** production deploys at most every 6 hours, and the newest pin, `c4a373050d` at 22:33Z, predates `aac485b12c`. Nothing is needed from anyone. Once the pin carries `aac485b12c`, t006 finishes on a new sandbox (disposable) in `bex-canary`, as the QA user:
+
+1. Run `spawn("cat")` with the TypeScript SDK, and `kill("SIGTERM")` a `sleep 600`. `GET /v1/sandboxes/{id}/execs/{execId}` must read `operation: session`, the command and `exitCode` 0, then -1.
+2. Drop a `sleep 600` session. `POST …/execs/{id}/stop` must answer 204, the command must end, and the record must read `stoppedAt` (step 1.6).
+3. GraphQL's and MCP's execution reads must show the same record (DoD 6).
+
+Then t010 closes. Every other check in t006 passed above and need not run again.
