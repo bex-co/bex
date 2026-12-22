@@ -62,6 +62,18 @@ describe("DeployHookRows", () => {
     ).toBeInTheDocument();
   });
 
+  // The row that replaces it is 44px tall on a touch-size screen (w1/303).
+  it("loads under a bar as tall as the URL's row", () => {
+    mockUseDeployHook.mockReturnValue(hookResult({ url: null, loading: true }));
+    const { container } = render(<DeployHookRows serviceId="web" />);
+
+    expect(container.querySelector('[data-slot="skeleton"]')).toHaveClass(
+      "h-9",
+      "max-lg:h-11",
+      "pointer-coarse:h-11",
+    );
+  });
+
   it("copies the full URL even while the field is masked", async () => {
     const user = userEvent.setup();
     render(<DeployHookRows serviceId="web" />);

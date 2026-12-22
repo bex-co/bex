@@ -6,6 +6,8 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 import { CopyButton } from "@/common/components/copy-button";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
+import { cn } from "@/common/lib/utils/utils";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useDeployHook } from "@/features/services/hooks/use-deploy-hook";
@@ -39,7 +41,7 @@ export function DeployHookRows({ serviceId }: DeployHookRowsProps) {
   return (
     <>
       {loading && !url ? (
-        <Skeleton className="h-9 w-full" />
+        <Skeleton className={cn("h-9 w-full", TOUCH_TARGET_HEIGHT)} />
       ) : error && !url ? (
         <p className="text-sm text-destructive">
           {t("services.deployHookLoadError")}
