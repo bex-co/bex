@@ -1,13 +1,13 @@
 # w22 · m1209 — Each backend integration package tests against a database of its own, so the gate and CI run them four at a time
 
-**Worker:** worker22 **Goal:** `scripts/ship-gates.sh` and `backend-test.yml` run the 39 service-backed packages with `-p 4` instead of one at a time, with no edit to the roughly 200 test files that read `BEX_TEST_DB_URI`. **Status:** todo
+**Worker:** worker22 **Goal:** `scripts/ship-gates.sh` and `backend-test.yml` run the 39 service-backed packages with `-p 4` instead of one at a time, with no edit to the roughly 200 test files that read `BEX_TEST_DB_URI`. **Status:** todo (t001, t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Remove the two order hazards between packages | 30m | — |
-| [t002](t002.md) | Give each test binary a database cloned from a migrated template | 40m | t001 |
+| [t001](done/t001.md) | Remove the two order hazards between packages — **DONE** | 30m | — |
+| [t002](done/t002.md) | Give each test binary a database cloned from a migrated template — **DONE** | 40m | t001 |
 | [t003](t003.md) | Run the ship gate's serial packages four at a time | 40m | t002 |
 | [t004](t004.md) | Run each CI integration shard four at a time | 30m | t002 |
 | [t005](t005.md) | Record the packages' current times | 15m | t004 |

@@ -20,8 +20,9 @@ backend-test.yml splits the suite the same way (`--ci`):
     python3 -B scripts/backend_gate.py --ci integration N TOTAL  # shard N (from 1) of the rest
     python3 -B scripts/backend_gate.py --record GO_TEST_LOG      # re-record per-package seconds
 
-The packages that need Postgres, OpenFGA, OpenBao, Loki or promtool run one at
-a time against one set of services (`go test -p 1`), so they are the slow part.
+The packages that need Postgres, OpenFGA, OpenBao, Loki or promtool share one
+set of services, four at a time, each test binary on a database of its own
+(`go test -p 4 -exec testdb`, w22/m1209), and they are the slow part.
 Each integration shard gets its own services and a share of those packages,
 balanced longest-first by the seconds in backend_test_seconds.json; a package
 with no recorded time counts as the median. Every shard computes the same

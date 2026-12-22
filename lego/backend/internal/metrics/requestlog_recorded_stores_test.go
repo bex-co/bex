@@ -111,6 +111,13 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 		body = append(body, *s)
 		pushed += len(s.Values)
 	}
+	// Another namespace's request line that is not JSON, inside the window,
+	// as internal/logs' Loki test leaves one: the recorder reads only its
+	// own namespace, so the line fails no minute (w22/m1209).
+	body = append(body, stream{
+		Stream: map[string]string{"namespace": ns + "-other", "app": "web", "type": "request", "status": "200", "method": "GET"},
+		Values: [][2]string{{strconv.FormatInt(first.Add(10*time.Minute).UnixNano(), 10), "a plain request line"}},
+	})
 	payload, _ := json.Marshal(map[string]any{"streams": body})
 	resp, err := hc.Post(lokiBase+"/loki/api/v1/push", "application/json", bytes.NewReader(payload))
 	if err != nil {
@@ -143,7 +150,7 @@ func TestRecordedRequestReadsMatchLokiOnPinnedStores(t *testing.T) {
 
 	// Record every minute but one, in order.
 	missed := first.Add(22 * time.Minute)
-	recorder := &RequestLogRecorder{Loki: lokiBase, Write: promBase + "/api/v1/write", Client: hc, scope: scope}
+	recorder := &RequestLogRecorder{Loki: lokiBase, Write: promBase + "/api/v1/write", Client: hc, scope: scope, namespace: ns}
 	for m := first.Add(time.Minute); !m.After(last); m = m.Add(time.Minute) {
 		if m.Equal(missed) {
 			continue

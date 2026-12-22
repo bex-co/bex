@@ -180,7 +180,10 @@ cat >"$repo/scripts/backend-test-deps.sh" <<STUB
 #!/bin/sh
 echo "deps \$1" >>"$tmp/cli.log"
 echo "\$1 root=\$PWD exists=\$([ -d "\$PWD" ] && echo 1 || echo 0) owner=\${BEX_TEST_OWNER_PID:-}" >>"$tmp/deps-detail.log"
-[ "\$1" != env ] || echo "export BEX_TEST_DB_URI=stub"
+if [ "\$1" = env ]; then
+  echo "export BEX_TEST_DB_URI=stub"
+  [ -e "$tmp/deps-no-exec" ] || echo "export BEX_TEST_DB_EXEC=/stub/testdb"
+fi
 STUB
 for suite in cli product; do
   cat >"$repo/scripts/test_${suite}_analytics.py" <<PY
@@ -509,18 +512,18 @@ PACKAGES
   exit 0
 fi
 case "\$*" in
-  'test -count=1 -p 1 example/db')
+  'test -count=1 -p 4 -exec /stub/testdb example/db')
     [ "\$BEX_TEST_REQUIRE_DEPS:\$BEX_TEST_DB_URI:\$GOWORK" = 1:stub:off ] || exit 1 ;;
   'test -count=1 example/'*)
     [ "\$BEX_TEST_REQUIRE_DEPS:\$BEX_TEST_DB_URI:\$GOWORK" = 1::off ] || exit 1 ;;
 esac
 echo "\${PWD#$tmp/tree/} CI=\${CI:-} KUBECONFIG=\${KUBECONFIG:-} go \$*" >>"$tmp/cli.log"
-if [ "\$*" = 'test -count=1 -p 1 example/db' ] && [ -e "$tmp/backend-blocks" ]; then
+if [ "\$*" = 'test -count=1 -p 4 -exec /stub/testdb example/db' ] && [ -e "$tmp/backend-blocks" ]; then
   touch "$tmp/backend-blocked"
   /bin/sleep 30
   exit 0
 fi
-if [ "\$*" = 'test -count=1 -p 1 example/db' ] && [ -e "$tmp/check-overlap" ]; then
+if [ "\$*" = 'test -count=1 -p 4 -exec /stub/testdb example/db' ] && [ -e "$tmp/check-overlap" ]; then
   [ "\${BEX_TEST_DB_URI:-}" = stub ] || exit 1
   "$tmp/overlap" backend dashboard || exit 1
 fi
@@ -576,7 +579,7 @@ grep -q "deps " "$tmp/cli.log" && fail "a markdown note started the backend suit
 # change beside it no second run of the adapter packages.
 cli_push lego/backend/internal/api/x.txt "a backend input"
 cli_gate HEAD~1 || fail "a backend push failed the gate: $(cat "$tmp/err")"
-grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "the backend suite did not run: $(cat "$tmp/cli.log")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "the backend suite did not run: $(cat "$tmp/cli.log")"
 grep -q "lego/cli " "$tmp/cli.log" && fail "a backend-only push ran the CLI suite: $(cat "$tmp/cli.log")"
 echo "a CLI doc" >>"$repo/lego/cli/README.md"
 echo "more backend" >>"$repo/lego/backend/internal/api/x.txt"
@@ -585,7 +588,7 @@ rm -f "$tmp/cli.log"
 cli_gate HEAD~1 || fail "a CLI plus backend push failed the gate: $(cat "$tmp/err")"
 grep -qxF "lego/cli CI=true KUBECONFIG= go test ./..." "$tmp/cli.log" || fail "the CLI suite did not run beside the backend suite: $(cat "$tmp/cli.log")"
 grep -q "internal/cliauth" "$tmp/cli.log" && fail "the adapter packages ran twice: $(cat "$tmp/cli.log")"
-grep -q "go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "the backend suite did not run beside the CLI suite: $(cat "$tmp/cli.log")"
+grep -q "go test -count=1 -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "the backend suite did not run beside the CLI suite: $(cat "$tmp/cli.log")"
 
 # The analytics gate (gate 15, w21/117): a push that changes a file the two
 # analytics suites read runs them against a Postgres container of its own, from
@@ -826,7 +829,7 @@ echo "v1" >"$repo/lego/backend/internal/cachetest/a.txt"
 commit "backend change"
 rm -f "$tmp/cli.log"
 BEX_TEST_DB_URI=foreign cli_gate "$cache_base" || fail "initial backend run failed: $(cat "$tmp/err")"
-grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "initial backend run did not execute: $(cat "$tmp/cli.log")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "initial backend run did not execute: $(cat "$tmp/cli.log")"
 
 grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 example/leaf example/unit" "$tmp/cli.log" || fail "the unit partition did not run in parallel"
 [ "$(grep -c '^lego/backend ' "$tmp/cli.log")" = 2 ] || fail "unexpected backend test commands"
@@ -836,7 +839,7 @@ if CLI_FAIL='test -count=1 example/leaf example/unit' cli_gate "$cache_base"; th
 # Re-running on the exact same HEAD must NOT reuse the cache.
 rm -f "$tmp/cli.log"
 cli_gate "$cache_base" || fail "same-HEAD re-run failed: $(cat "$tmp/err")"
-grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "same-HEAD re-run unexpectedly hit cache: $(cat "$tmp/err")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "same-HEAD re-run unexpectedly hit cache: $(cat "$tmp/err")"
 
 # Simulate a rebase onto newer commits on origin/main: HEAD changes, the own
 # change does not -> no suite runs, and the fast gates (the secret scan here)
@@ -863,14 +866,14 @@ if [ -s "$tmp/cli.log" ]; then fail "a base commit touching backend inputs re-ra
 # BEX_SHIP_GATES_NO_CACHE=1 forces fresh execution even on the rebased commit.
 rebase_change docs/unrelated.md "another unrelated note"
 BEX_SHIP_GATES_NO_CACHE=1 cli_gate remote-sim || fail "NO_CACHE run failed: $(cat "$tmp/err")"
-grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "BEX_SHIP_GATES_NO_CACHE=1 did not force fresh run: $(cat "$tmp/err")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "BEX_SHIP_GATES_NO_CACHE=1 did not force fresh run: $(cat "$tmp/err")"
 
 # A failed run records no pass for its own change: rebased, it runs again.
 cli_push lego/backend/internal/cachetest/a.txt "local v2"
-if CLI_FAIL='test -count=1 -p 1 example/db' cli_gate remote-sim; then fail "a failing DB package passed the gate"; fi
+if CLI_FAIL='test -count=1 -p 4 -exec /stub/testdb example/db' cli_gate remote-sim; then fail "a failing DB package passed the gate"; fi
 rebase_change docs/unrelated.md "a third unrelated note"
 cli_gate remote-sim || fail "the run after a failure failed: $(cat "$tmp/err")"
-grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "an own change that only failed was reused after a rebase: $(cat "$tmp/err")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "an own change that only failed was reused after a rebase: $(cat "$tmp/err")"
 
 # Reusing a result does not extend its original full-pass TTL.
 cache_file="$tmp/tree.suites/backend-last"
@@ -891,7 +894,7 @@ cli_push lego/backend/internal/db/db.go "// db edit"
 cli_gate remote-sim || fail "incremental DB check failed: $(cat "$tmp/err")"
 [ "$(cat "$tmp/cli.log")" = "deps up
 deps env
-lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db
+lego/backend CI= KUBECONFIG= go test -count=1 -p 4 -exec /stub/testdb example/db
 deps down" ] || fail "incremental DB run must use fresh services: $(cat "$tmp/cli.log")"
 
 [ "$(sed -n 2p "$cache_file")" = "$original_time" ] || fail "incremental pass renewed reused packages"
@@ -975,7 +978,7 @@ rm -f "$tmp/backend.started" "$tmp/dashboard.started"
 if YARN_FAIL=test cli_gate HEAD~1; then fail "parallel dashboard failure was ignored"; fi
 [ -f "$tmp/backend.started" ] && [ -f "$tmp/dashboard.started" ] || fail "the failing dashboard run did not join both suites"
 rm -f "$tmp/backend.started" "$tmp/dashboard.started"
-if CLI_FAIL='test -count=1 -p 1 example/db' cli_gate HEAD~1; then fail "parallel backend failure was ignored"; fi
+if CLI_FAIL='test -count=1 -p 4 -exec /stub/testdb example/db' cli_gate HEAD~1; then fail "parallel backend failure was ignored"; fi
 [ -f "$tmp/backend.started" ] && [ -f "$tmp/dashboard.started" ] || fail "the failing backend run did not join both suites"
 rm -f "$tmp/check-overlap" "$tmp/backend.started" "$tmp/dashboard.started"
 
@@ -1009,7 +1012,7 @@ mkdir -p "$repo/lego/backend/internal/behind"
 echo "the push's own" >"$repo/lego/backend/internal/behind/own.txt"
 commit "a backend input, behind main"
 cli_gate "$newer" || fail "a backend push behind its base failed the gate: $(cat "$tmp/err")"
-grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 1 example/db" "$tmp/cli.log" || fail "a backend push behind its base did not run the backend suite: $(cat "$tmp/cli.log")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "a backend push behind its base did not run the backend suite: $(cat "$tmp/cli.log")"
 git -C "$repo" checkout -q main
 
 # The dependency bootstrap must reject low space on Docker's PGDATA mount
@@ -1044,6 +1047,8 @@ case "\$1" in
     fi
     ;;
   inspect)
+    # running(): every service is up.
+    [ "\$2" != -f ] || { echo true; exit 0; }
     printf '[{"Id":"exited-pg","Name":"/bex-test-dead0001-postgres","Created":"2026-12-10T00:00:00Z","State":{"Status":"exited"},"Config":{"Labels":{"bex.test-deps":"1","bex.test-root":"%s","bex.test-owner-pid":"99999999"}}}]\n' "$root"
     ;;
   rm)
@@ -1068,7 +1073,15 @@ cat >"$tmp/diskstub/promtool" <<'STUB'
 #!/bin/sh
 exit 0
 STUB
-chmod +x "$tmp/diskstub/docker" "$tmp/diskstub/curl" "$tmp/diskstub/promtool"
+# go build makes a testdb that logs what it was asked to do.
+cat >"$tmp/diskstub/go" <<STUB
+#!/bin/sh
+echo "go \$* in \$PWD GOWORK=\$GOWORK" >>"$tmp/disk.log"
+[ "\$1" = build ] && [ "\$2" = -o ] || exit 1
+printf '#!/bin/sh\necho "testdb \$*" "\$BEX_TEST_DB_URI" >>"$tmp/disk.log"\n' >"\$3"
+chmod +x "\$3"
+STUB
+chmod +x "$tmp/diskstub/docker" "$tmp/diskstub/curl" "$tmp/diskstub/promtool" "$tmp/diskstub/go"
 if PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" up --check-space 2>"$tmp/disk.err"; then
   fail "the backend dependencies started without enough Docker storage"
 fi
@@ -1084,7 +1097,9 @@ grep -q '^run -d ' "$tmp/disk.log" && fail "Docker started a test service despit
 # container started by backend-test-deps.sh carries the required labels.
 rm -f "$tmp/disk.log" "$tmp/df.count"
 touch "$tmp/disk-heals"
-BEX_TEST_OWNER_PID=42424 PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" up --check-space 2>"$tmp/disk-heal.err" \
+mkdir -p "$tmp/diskhome/tmp"
+deps_disk() { HOME="$tmp/diskhome" TMPDIR="$tmp/diskhome/tmp" PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" "$@"; }
+BEX_TEST_OWNER_PID=42424 deps_disk up --check-space 2>"$tmp/disk-heal.err" \
   || fail "check_postgres_disk did not recover after gc freed space: $(cat "$tmp/disk-heal.err")"
 grep -q 'rm -f -v bex-test-dead0001-postgres' "$tmp/disk.log" || fail "low-disk gc did not reap the dead container: $(cat "$tmp/disk.log")"
 [ "$(grep -c -- '^run -d ' "$tmp/disk.log")" -eq 5 ] || fail "expected 5 service containers started: $(cat "$tmp/disk.log")"
@@ -1092,6 +1107,15 @@ for svc in postgres openbao openfga loki prometheus; do
   grep -qE "^run -d --name bex-test-[0-9a-f]+-${svc} --label bex\.test-deps=1 --label bex\.test-root=${root} --label bex\.test-owner-pid=42424 " "$tmp/disk.log" \
     || fail "$svc container is missing required bex.test-* labels: $(cat "$tmp/disk.log")"
 done
+# up builds testdb and the migrated template on the server's postgres
+# database, and env hands testdb to go test -exec (w22/m1209).
+grep -qE "^go build -o $tmp/diskhome/tmp/bex-test-[0-9a-f]+/bin/testdb ./internal/testenv/cmd/testdb in $root/lego/backend GOWORK=off\$" "$tmp/disk.log" \
+  || fail "up did not build testdb from lego/backend: $(cat "$tmp/disk.log")"
+grep -qxF "testdb --template postgres://postgres:pw@127.0.0.1:54321/postgres?sslmode=disable" "$tmp/disk.log" \
+  || fail "up did not build the template: $(cat "$tmp/disk.log")"
+deps_disk env >"$tmp/disk-env" 2>&1 || fail "env failed after up: $(cat "$tmp/disk-env")"
+grep -qE "^export BEX_TEST_DB_EXEC='$tmp/diskhome/tmp/bex-test-[0-9a-f]+/bin/testdb'\$" "$tmp/disk-env" \
+  || fail "env does not hand testdb to go test: $(cat "$tmp/disk-env")"
 rm -f "$tmp/disk-heals"
 
 # backend-test-deps.sh gc safety (w36/m1123): removes exited, missing-root, and
@@ -1167,12 +1191,12 @@ commit "backend change for teardown tests"
 
 # 1. Default failure on reusable tree tears down deps.
 rm -f "$tmp/cli.log" "$tmp/deps-detail.log"
-if CLI_FAIL='test -count=1 -p 1 example/db' cli_gate HEAD~1; then fail "failing backend test must block"; fi
+if CLI_FAIL='test -count=1 -p 4 -exec /stub/testdb example/db' cli_gate HEAD~1; then fail "failing backend test must block"; fi
 grep -qxF "deps down" "$tmp/cli.log" || fail "failing backend test did not tear down backend-test-deps: $(cat "$tmp/cli.log")"
 
 # 2. BEX_TEST_KEEP_DEPS_ON_FAIL=1 preserves deps on a reusable tree failure.
 rm -f "$tmp/cli.log" "$tmp/deps-detail.log"
-if BEX_TEST_KEEP_DEPS_ON_FAIL=1 CLI_FAIL='test -count=1 -p 1 example/db' cli_gate HEAD~1; then fail "failing backend test with KEEP_DEPS must block"; fi
+if BEX_TEST_KEEP_DEPS_ON_FAIL=1 CLI_FAIL='test -count=1 -p 4 -exec /stub/testdb example/db' cli_gate HEAD~1; then fail "failing backend test with KEEP_DEPS must block"; fi
 grep -qxF "deps down" "$tmp/cli.log" && fail "BEX_TEST_KEEP_DEPS_ON_FAIL=1 tore down deps on reusable tree: $(cat "$tmp/cli.log")"
 grep -q "keeping backend test deps up for inspection" "$tmp/err" || fail "missing KEEP_DEPS notice: $(cat "$tmp/err")"
 
@@ -1186,7 +1210,7 @@ grep -qxF "deps down" "$tmp/cli.log" || fail "passing backend test did not tear 
 mkdir -p "$tmp/tree.lock"
 echo "$$" >"$tmp/tree.lock/pid"
 rm -f "$tmp/cli.log" "$tmp/deps-detail.log"
-if BEX_TEST_KEEP_DEPS_ON_FAIL=1 CLI_FAIL='test -count=1 -p 1 example/db' cli_gate HEAD~1; then
+if BEX_TEST_KEEP_DEPS_ON_FAIL=1 CLI_FAIL='test -count=1 -p 4 -exec /stub/testdb example/db' cli_gate HEAD~1; then
   rm -rf "$tmp/tree.lock"
   fail "failing throwaway backend test must block"
 fi
@@ -1197,6 +1221,17 @@ grep -q 'exists=1' <<<"$down_detail" || fail "throwaway down did not run before 
 throwaway_root=$(sed -n 's/^down root=\([^ ]*\) .*/\1/p' <<<"$down_detail")
 [ -n "$throwaway_root" ] && [ "$throwaway_root" != "$tmp/tree" ] || fail "expected throwaway worktree root, got: $down_detail"
 [ ! -e "$throwaway_root" ] || fail "throwaway worktree was not deleted after down: $throwaway_root"
+
+# 5. Integration packages run four at a time only on databases of their own:
+# deps that name no testdb fail the gate before any of them shares one
+# database (w22/m1209).
+touch "$tmp/deps-no-exec"
+rm -f "$tmp/cli.log" "$tmp/deps-detail.log"
+if cli_gate HEAD~1; then fail "the backend suite ran without testdb: $(cat "$tmp/err") $(cat "$tmp/cli.log")"; fi
+rm -f "$tmp/deps-no-exec"
+grep -q "printed no BEX_TEST_DB_EXEC" "$tmp/err" || fail "missing testdb error: $(cat "$tmp/err")"
+grep -q "go test -count=1 -p" "$tmp/cli.log" && fail "integration packages ran without testdb: $(cat "$tmp/cli.log")"
+grep -qxF "deps down" "$tmp/cli.log" || fail "a gate without testdb did not tear down deps: $(cat "$tmp/cli.log")"
 
 # 5. SIGTERM during backend suite tears down deps and releases the lock.
 rm -f "$tmp/cli.log" "$tmp/deps-detail.log" "$tmp/backend-blocked"

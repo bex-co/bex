@@ -14,8 +14,10 @@
 #      message. One read per workflow, no waiting.
 #   2. The push changes lego/backend, lego/types, the seeded authz model or
 #      scripts/backend_gate.py and the backend suite fails. Integration packages
-#      run serially against fresh Postgres, OpenFGA, OpenBao and Loki
-#      (scripts/backend-test-deps.sh). Pure packages run in parallel.
+#      run four at a time against fresh Postgres, OpenFGA, OpenBao and Loki
+#      (scripts/backend-test-deps.sh), each on a database of its own cloned
+#      from a migrated template (testdb, w22/m1209). Pure packages run in
+#      parallel.
 #      This one blocks: a failure here is the push's own defect, fixed before
 #      it ships.
 #   3. The push changes dashboard/ (markdown excluded) and the dashboard's own
@@ -931,7 +933,7 @@ run_backend_checks() (
   # A developer's cluster and provisioned services must never reach the
   # parallel tests. An overlooked integration test should fail loudly.
   unset KUBECONFIG BEX_TEST_DB_URI BEX_TEST_OPENFGA_URL BEX_TEST_LOKI_URL \
-    BEX_TEST_PROM_URL BEX_TEST_OPENBAO_KV_URL BEX_TEST_OPENBAO_KV_TOKEN
+    BEX_TEST_PROM_URL BEX_TEST_OPENBAO_KV_URL BEX_TEST_OPENBAO_KV_TOKEN BEX_TEST_DB_EXEC
   export GOWORK=off BEX_TEST_REQUIRE_DEPS=1
   while read -r phase args; do
     case "$phase" in
@@ -957,7 +959,13 @@ run_backend_checks() (
     deps_env=$(bash scripts/backend-test-deps.sh env)
     eval "$deps_env"
     deps_active=1
-    run_in_dir lego/backend go test -count=1 -p 1 "${serial[@]}"
+    # testdb runs each test binary on a database of its own, so packages that
+    # reset or sweep shared tables can run side by side.
+    if [ -z "${BEX_TEST_DB_EXEC:-}" ]; then
+      echo "ship-gates: backend-test-deps.sh env printed no BEX_TEST_DB_EXEC" >&2
+      exit 1
+    fi
+    run_in_dir lego/backend go test -count=1 -p 4 -exec "$BEX_TEST_DB_EXEC" "${serial[@]}"
     deps_active=0
     bash scripts/backend-test-deps.sh down
     printf 'down\n' >"$backend_deps_state"

@@ -180,7 +180,8 @@ concurrency:
 # Loki share one set of them. The suite now runs as scripts/backend_gate.py
 # splits it for ship-gates.sh: `unit` runs the packages that need no service in
 # parallel, and `integration` gives each of three shards its own services and a
-# share of the rest, balanced by recorded package times. `render-sdk` then
+# share of the rest, balanced by recorded package times, run four at a time
+# with each test binary on a database of its own (testdb, w22/m1209). `render-sdk` then
 # checks the whole Render response corpus the jobs recorded. deploy.yml calls
 # this workflow and still gets one result: it fails when any job fails.
 jobs:
@@ -478,6 +479,17 @@ jobs:
             [ "$i" -lt 3 ] || exit 1
             echo "go mod download attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
           done
+      # testdb (lego/backend/internal/testenv/cmd/testdb) migrates a template
+      # database once; as go test's -exec it then runs each test binary on a
+      # clone of its own (w22/m1209).
+      - name: build testdb and its migrated template database
+        working-directory: lego/backend
+        env:
+          BEX_TEST_DB_URI: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          go build -o "$RUNNER_TEMP/bin/testdb" ./internal/testenv/cmd/testdb
+          "$RUNNER_TEMP/bin/testdb" --template
       - name: go test (backend packages that need services, shard ${{ matrix.shard }} of 3)
         working-directory: lego/backend
         env:
@@ -492,13 +504,13 @@ jobs:
           # w5/m112), so the job can't quietly stop running it.
           BEX_TEST_REQUIRE_DEPS: "1"
           BEX_RENDERTEST_CORPUS: ${{ runner.temp }}/rendertest-corpus
-        # These packages share this job's one ephemeral database, and legacy
-        # store suites intentionally TRUNCATE their fixtures. Serialize package
-        # test binaries so those resets cannot erase another package's live
-        # rows; tests within each package remain normally parallelizable.
+        # Legacy store suites TRUNCATE their fixtures, so packages sharing one
+        # database would erase each other's live rows: testdb gives each test
+        # binary a clone of the template of its own, and four run at a time.
         run: |
+          echo "runner CPUs: $(nproc)"
           mapfile -t packages < <(cd ../.. && python3 -B scripts/backend_gate.py --ci integration "${{ matrix.shard }}" 3)
-          go test -p 1 "${packages[@]}"
+          go test -p 4 -count=1 -exec "$RUNNER_TEMP/bin/testdb" "${packages[@]}"
       - name: keep this job's share of the Render response corpus
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

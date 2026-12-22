@@ -138,10 +138,17 @@ var recordedLatencyTemplate = func() string {
 }()
 
 // recordedServicesQuery finds the services that had a request line in the
-// minute. Its series are services, so up to 500 of them (Loki's
-// max_query_series) can have lines in one minute; past that the minute fails
-// and stays unrecorded (ADR010).
-const recordedServicesQuery = `sum by (namespace, app) (count_over_time({type="request", app=~".+"}[1m]))`
+// minute, in every namespace or only in namespace when it is not empty. Its
+// series are services, so up to 500 of them (Loki's max_query_series) can
+// have lines in one minute; past that the minute fails and stays unrecorded
+// (ADR010).
+func recordedServicesQuery(namespace string) string {
+	sel := `type="request", app=~".+"`
+	if namespace != "" {
+		sel += fmt.Sprintf(", namespace=%q", namespace)
+	}
+	return "sum by (namespace, app) (count_over_time({" + sel + "}[1m]))"
+}
 
 // recordedSelector is one service's request streams, narrowed to one status
 // when status is not empty.
@@ -181,9 +188,12 @@ type RequestLogRecorder struct {
 	Grace       time.Duration
 	// Now overrides the clock in tests.
 	Now func() time.Time
-	// scope labels every sample it writes, so that tests sharing one
-	// Prometheus never write the same series; production leaves it empty.
-	scope map[string]string
+	// scope labels every sample it writes, and namespace narrows the lines
+	// it reads to one namespace, so that tests sharing one Prometheus and one
+	// Loki never write the same series or read each other's lines; production
+	// leaves both empty.
+	scope     map[string]string
+	namespace string
 }
 
 func (r *RequestLogRecorder) now() time.Time {
@@ -287,7 +297,7 @@ func (r *RequestLogRecorder) readMinute(ctx context.Context, end time.Time) ([]w
 	ctx, cancel := context.WithTimeout(ctx, requestLogRecordTimeout)
 	defer cancel()
 	hc := r.client()
-	services, err := lokiInstantVector(ctx, hc, r.Loki, recordedServicesQuery, end)
+	services, err := lokiInstantVector(ctx, hc, r.Loki, recordedServicesQuery(r.namespace), end)
 	if err != nil {
 		return nil, fmt.Errorf("services: %w", err)
 	}

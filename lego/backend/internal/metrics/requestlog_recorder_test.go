@@ -179,7 +179,7 @@ func vectorSample(value string, labels ...string) string {
 // twoServices answers as a Loki holding one minute of two services' lines.
 func twoServices(q string) string {
 	switch {
-	case q == recordedServicesQuery:
+	case q == recordedServicesQuery(""):
 		return vectorSample("5", "namespace", "tea-a", "app", "web") + "," + vectorSample("1", "namespace", "tea-b", "app", "api")
 	case q == recordedLinesQuery("tea-a", "web"):
 		return vectorSample("4", "status", "200", "method", "GET") + "," + vectorSample("1", "status", "500", "method", "POST")

@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -51,9 +52,10 @@ import (
 // Gated on BEX_TEST_DB_URI (a superuser connection, used to migrate + create the
 // role) — run unconditionally in CI against the ephemeral Postgres.
 //
-// The role name is fixed and torn down/recreated each run; the suite is
-// serialized package-by-package in CI (go test -p 1), so there is no cross-run
-// role collision.
+// The role name is fixed, and roles belong to the server rather than to one
+// database: no other package creates it, and the test drops it before it ends,
+// so the next run, against a database of its own on the same server, can
+// create it again (w22/m1209).
 const gatewayTestRole = "bex_ssh_gw_test"
 
 // sensitiveTables are control-plane tables the gateway has no business reading;
@@ -76,6 +78,21 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
 	}
 	ctx := context.Background()
+	// Registered first, so it runs after every other cleanup: a role left
+	// behind keeps its grants on this database, and a later run against
+	// another one cannot drop it.
+	t.Cleanup(func() {
+		conn, err := pgx.Connect(context.Background(), dbURI)
+		if err != nil {
+			t.Errorf("check the role was dropped: %v", err)
+			return
+		}
+		defer func() { _ = conn.Close(context.Background()) }()
+		var left bool
+		if err := conn.QueryRow(context.Background(), `SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)`, gatewayTestRole).Scan(&left); err != nil || left {
+			t.Errorf("role %s outlived the test (check error: %v)", gatewayTestRole, err)
+		}
+	})
 
 	if err := store.Migrate(dbURI); err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -84,7 +101,9 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin pool: %v", err)
 	}
-	defer admin.Close()
+	// Closed after the cleanups below, which drop the role and the seeded
+	// rows through it: a deferred Close would run before them.
+	t.Cleanup(admin.Close)
 
 	// (Re)create the role fresh and apply the shipped grant DDL. DROP OWNED BY
 	// clears the prior run's privileges so DROP ROLE cannot fail on a dependency.

@@ -20,9 +20,13 @@
 #   bash scripts/backend-test-deps.sh gc [--dry-run]    # reap dead labeled stacks
 #
 #   bash scripts/backend-test-deps.sh up && eval "$(bash scripts/backend-test-deps.sh env)"
-#   (cd lego/backend && GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 1 ./...)
+#   (cd lego/backend && GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 4 -exec "$BEX_TEST_DB_EXEC" ./...)
 #
-# -p 1 as in CI: the integration packages share one database and some reset it.
+# Packages run side by side, each test binary on a database of its own: `up`
+# builds testdb (lego/backend/internal/testenv/cmd/testdb) and a migrated
+# template database, and BEX_TEST_DB_EXEC, as go test's -exec, clones the
+# template for each binary (w22/m1209). Without -exec, use -p 1: the packages
+# would share one database, and some reset it.
 set -euo pipefail
 
 # The promtool shim and the suite's rule-file tempdirs are bind-mounted into a
@@ -62,6 +66,10 @@ pin() { # the first <pattern>@sha256 digest in backend-test.yml
 }
 
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
+
+db_uri() { # the server's postgres database, from which testdb clones the template
+  printf 'postgres://postgres:pw@127.0.0.1:%s/postgres?sslmode=disable' "$(port "$prefix-postgres" 5432)"
+}
 
 start() { # name, image, docker run args (before the image)..., -- image args...
   local name=$1 image=$2
@@ -167,8 +175,13 @@ up() {
   start "$prefix-prometheus" "$promtool_image" -p 127.0.0.1::9090 -- --config.file=/etc/prometheus/prometheus.yml \
     --storage.tsdb.path=/prometheus --web.enable-remote-write-receiver
 
+  # Built while the services warm up.
+  mkdir -p "$shim_dir"
+  (cd "$root/lego/backend" && GOWORK=off go build -o "$shim_dir/testdb" ./internal/testenv/cmd/testdb)
+
   # Over TCP: the image's init-time server listens only on its unix socket.
   wait_for postgres docker exec "$prefix-postgres" pg_isready -h 127.0.0.1 -U postgres
+  BEX_TEST_DB_URI=$(db_uri) "$shim_dir/testdb" --template
   local fga bao loki prom
   fga="http://127.0.0.1:$(port "$prefix-openfga" 8080)"
   bao="http://127.0.0.1:$(port "$prefix-openbao" 8200)"
@@ -184,7 +197,6 @@ up() {
     -H 'Content-Type: application/json' -d @"$root/deploy/gitops/authz/model.json" >/dev/null
 
   if ! command -v promtool >/dev/null; then
-    mkdir -p "$shim_dir"
     # promtool reads the rule file it is given; mount its directory. It runs
     # as the caller: the image's own user cannot read a test's 0700 tempdir
     # (w32/007).
@@ -220,7 +232,8 @@ print_env() {
     exit 1
   }
   cat <<EOF
-export BEX_TEST_DB_URI='postgres://postgres:pw@127.0.0.1:$(port "$prefix-postgres" 5432)/postgres?sslmode=disable'
+export BEX_TEST_DB_URI='$(db_uri)'
+export BEX_TEST_DB_EXEC='$shim_dir/testdb'
 export BEX_TEST_OPENFGA_URL='http://127.0.0.1:$(port "$prefix-openfga" 8080)'
 export BEX_TEST_OPENBAO_KV_URL='http://127.0.0.1:$(port "$prefix-openbao" 8200)'
 export BEX_TEST_OPENBAO_KV_TOKEN='$bao_token'
