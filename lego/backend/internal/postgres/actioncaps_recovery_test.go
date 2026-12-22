@@ -59,11 +59,11 @@ func recoveryFailedDatabase(name string, suspended bool) *appv1alpha1.Database {
 
 // TestActionCapabilities_RecoveryFailedNamesTheVerbRefusal pins the
 // preview-vs-execute agreement for a failed recovery (ADR009): the verbs
-// refuse Suspend, Resume, Restart and the IP-allow-list write with
-// POSTGRES_RECOVERY_FAILED before any state or billing check, so the
-// projection must name that refusal instead of offering the actions as
-// ready. The connection-info read and Delete stay open: the verb reads
-// them, and a failed recovery is deleted, not mutated.
+// refuse Suspend, Resume, Restart, the IP-allow-list write and every
+// credential mutation with POSTGRES_RECOVERY_FAILED before any state or
+// billing check, so the projection must name that refusal instead of
+// offering the actions as ready. The connection-info read and Delete stay
+// open: the verb reads them, and a failed recovery is deleted, not mutated.
 func TestActionCapabilities_RecoveryFailedNamesTheVerbRefusal(t *testing.T) {
 	for _, suspended := range []bool{false, true} {
 		db := recoveryFailedDatabase("dpg-dead-rec", suspended)
@@ -93,6 +93,21 @@ func TestActionCapabilities_RecoveryFailedNamesTheVerbRefusal(t *testing.T) {
 		} else {
 			assertRecoveryFailedConflict(t, "SetIPAllowList", err)
 		}
+		if _, err := svc.CreateCredential(ctx, db.Name, "qa_cred"); err == nil {
+			t.Errorf("suspended=%t: CreateCredential of a failed recovery succeeded, want the recovery refusal", suspended)
+		} else {
+			assertRecoveryFailedConflict(t, "CreateCredential", err)
+		}
+		if _, err := svc.DeleteCredential(ctx, db.Name, "qa_cred"); err == nil {
+			t.Errorf("suspended=%t: DeleteCredential of a failed recovery succeeded, want the recovery refusal", suspended)
+		} else {
+			assertRecoveryFailedConflict(t, "DeleteCredential", err)
+		}
+		if err := svc.DeleteUser(ctx, db.Name, "qa_role"); err == nil {
+			t.Errorf("suspended=%t: DeleteUser of a failed recovery succeeded, want the recovery refusal", suspended)
+		} else {
+			assertRecoveryFailedConflict(t, "DeleteUser", err)
+		}
 
 		acts, err := svc.ActionCapabilities(ctx, db.Name)
 		if err != nil {
@@ -103,6 +118,7 @@ func TestActionCapabilities_RecoveryFailedNamesTheVerbRefusal(t *testing.T) {
 			core.ActionSuspend,
 			core.ActionResume,
 			core.ActionUpdateIPAllowList,
+			core.ActionManageCredentials,
 		} {
 			r := actionByID(t, acts, action)
 			if r.Outcome != core.DecisionAllowed {

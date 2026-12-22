@@ -438,6 +438,9 @@ func (s *Service) authorizeCredentialDelete(ctx context.Context, name string) (c
 	if err := s.requireUnprotected(ctx, d, core.VerbManageCredentials); err != nil {
 		return ctx, nil, err
 	}
+	if err := RefuseRecoveryFailed(d); err != nil {
+		return ctx, nil, err
+	}
 	return ctx, d, nil
 }
 
