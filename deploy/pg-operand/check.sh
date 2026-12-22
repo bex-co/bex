@@ -208,9 +208,8 @@ if has postgis_tiger_geocoder; then
 fi
 has postgis && as app appdb "INSERT INTO spatial_ref_sys (srid, auth_name, auth_srid, proj4text) VALUES (990001, 'bex', 990001, '+proj=longlat +datum=WGS84 +no_defs')" >/dev/null
 if has pg_ivm; then
-  ivm="$(as app appdb "SELECT pronamespace::regnamespace FROM pg_proc WHERE proname = 'create_immv' LIMIT 1")"
   as app appdb "CREATE TABLE base (id int PRIMARY KEY, v int); INSERT INTO base VALUES (1, 10), (2, 20);
-    SELECT ${ivm}.create_immv('base_sum', 'SELECT sum(v) AS s FROM base'); INSERT INTO base VALUES (3, 30)" >/dev/null
+    SELECT pgivm.create_immv('base_sum', 'SELECT sum(v) AS s FROM base'); INSERT INTO base VALUES (3, 30)" >/dev/null
   expect 60 "SELECT s FROM base_sum"
 fi
 has pg_similarity && expect 0.57 "SELECT round(lev('kitten', 'sitting')::numeric, 2)"
@@ -617,6 +616,38 @@ for ext in ${carried//,/ }; do
   fi
   sample_memory
 done
+
+# An export's sidecar comes from the real pg_ivm alone, whatever an owner's own
+# schemas hold, and the restore reads it as SQL only: a psql command in it, or
+# another key's \unrestrict, fails the restore and leaves the target empty.
+if has pg_ivm; then
+  super "CREATE DATABASE src_names OWNER app; CREATE DATABASE con_names OWNER app"
+  as app src_names "CREATE TABLE kept (v int); INSERT INTO kept VALUES (7);
+    CREATE SCHEMA own; CREATE TABLE own.pg_extension (extname name); INSERT INTO own.pg_extension VALUES ('pg_ivm');
+    CREATE SCHEMA pgivm; CREATE FUNCTION pgivm.get_restore_immv_commands() RETURNS SETOF text LANGUAGE sql
+      AS \$\$ SELECT '\! touch $work/sidecar-ran' \$\$;
+    ALTER ROLE app IN DATABASE src_names SET search_path = own, pg_catalog, public" >/dev/null
+  PGDATABASE=src_names EXPORT_DIRECTORY=names EXPORT_FILENAME=names.tar.gz bex-postgres-export ||
+    fail "the export of a database with the owner's own pg_extension and pgivm failed"
+  [ ! -s "$BEX_POSTGRES_EXPORT_ROOT/names/pg_ivm_restore.sql" ] || fail "an export without pg_ivm has restore commands"
+  PGDATABASE=con_names bex-postgres-restore "$BEX_POSTGRES_EXPORT_ROOT/names/src_names" >/dev/null ||
+    fail "the restore of a database without pg_ivm failed"
+  [ "$(as app con_names "SELECT v FROM kept")" = 7 ] || fail "the restore of a database without pg_ivm lost its data"
+
+  cp -a "$BEX_POSTGRES_EXPORT_ROOT/owner-pg_ivm" "$work/sql-only"
+  super "CREATE DATABASE con_sql_only OWNER app"
+  for first in '' '\unrestrict another_key'; do
+    printf '%s\n\\! touch %s\n' "$first" "$work/sidecar-ran" >"$work/sql-only/pg_ivm_restore.sql"
+    ! PGDATABASE=con_sql_only bex-postgres-restore "$work/sql-only/src_pg_ivm" >"$work/sql-only.log" 2>&1 ||
+      fail "the restore accepted a psql command in the sidecar"
+    grep -Eq 'backslash commands are restricted|wrong key' "$work/sql-only.log" ||
+      { cat "$work/sql-only.log" >&2; fail "the sidecar was refused for another reason"; }
+    [ "$(as app con_sql_only "SELECT count(*) FROM pg_class WHERE relname = 'base'")" = 0 ] ||
+      fail "a refused sidecar left the dump in the target"
+  done
+  [ ! -e "$work/sidecar-ran" ] || fail "a psql command in a sidecar ran"
+  echo "export_sidecar_sql_only=PASS"
+fi
 
 # The platform's recovery of the combined database (every extension at once,
 # the coherent export the operator's Jobs take) is separate evidence: a

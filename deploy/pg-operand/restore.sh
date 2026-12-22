@@ -18,6 +18,13 @@ if ! test -f "$metadata" || ! test -r "$metadata"; then
   exit 2
 fi
 
+# The archive and the sidecar are read under psql's restricted mode, which
+# allows SQL only. A client without it stops here, before anything is read.
+if ! psql --help=commands | grep -Fq '\restrict' || ! pg_restore --help | grep -Fq -- '--restrict-key'; then
+  printf '%s\n' 'psql and pg_restore must support \restrict (13.22, 14.19, 15.14, 16.10, 17.6, 18 or later); no database changes were made.' >&2
+  exit 1
+fi
+
 umask 077
 restore_work=$(mktemp -d "${TMPDIR:-/tmp}/bex-postgres-restore.XXXXXX")
 cleanup() {
@@ -49,7 +56,21 @@ fi
 # for the accepted archive it emits SQL without reconnecting or committing.
 # Keep pg_dump's restrict/unrestrict commands intact for psql's own parser.
 pg_restore --no-owner --no-privileges --file="$restore_work/restore.sql" "$dump"
+# pg_dump's restriction ends with its own SQL, so the sidecar gets one of its
+# own, under a key made for this restore.
+restrict_key=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+if test "${#restrict_key}" -ne 64; then
+  echo 'Could not generate a restriction key; no database changes were made.' >&2
+  exit 1
+fi
+{
+  printf '\\restrict %s\n' "$restrict_key"
+  cat "$metadata"
+  printf '\n\\unrestrict %s\n' "$restrict_key"
+} > "$restore_work/pg_ivm_restore.sql"
 # One transaction includes both files. A failed sidecar must roll back the dump
-# rather than leave the original IMMV as an unmaintained ordinary table.
-psql -X --dbname="$PGDATABASE" --single-transaction --set=ON_ERROR_STOP=1 \
-  --file="$restore_work/restore.sql" --file="$metadata"
+# rather than leave the original IMMV as an unmaintained ordinary table. The
+# transaction is spelled out because psql 13 and 14 commit --single-transaction
+# after a failed psql command; here any failure ends psql before the COMMIT.
+psql -X --dbname="$PGDATABASE" --set=ON_ERROR_STOP=1 --command=BEGIN \
+  --file="$restore_work/restore.sql" --file="$restore_work/pg_ivm_restore.sql" --command=COMMIT

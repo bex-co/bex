@@ -7,6 +7,7 @@ SQL rollback, pg_ivm maintenance, and Timescale owner restore remain image gates
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -41,12 +42,16 @@ import json, os, pathlib, sys
 root = pathlib.Path(os.environ["TEST_ROOT"])
 tool = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
+if args[0].startswith("--help"):
+    if os.environ.get("OLD_CLIENT") != tool:
+        print({"psql": "  \\restrict RESTRICT_KEY", "pg_restore": "  --restrict-key=RESTRICT_KEY"}[tool])
+    sys.exit(0)
 event = {"tool": tool, "argv": args, "user": os.environ["PGUSER"],
          "database": os.environ["PGDATABASE"]}
 if tool == "psql":
     files = [pathlib.Path(arg.split("=", 1)[1]) for arg in args if arg.startswith("--file=")]
     event["files"] = [path.read_text() for path in files]
-    event["sql_mode"] = files[0].stat().st_mode & 0o777
+    event["modes"] = [path.stat().st_mode & 0o777 for path in files]
 with (root / "commands.jsonl").open("a") as log:
     log.write(json.dumps(event) + "\n")
 if tool == "pg_restore" and "--list" in args:
@@ -102,11 +107,17 @@ class RestoreProtocolTests(unittest.TestCase):
         path = self.root / "commands.jsonl"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    def assert_restricted(self, sidecar, metadata):
+        match = re.fullmatch(r"\\restrict ([0-9a-f]{64})\n(.*)\n\\unrestrict \1\n", sidecar, re.DOTALL)
+        self.assertIsNotNone(match, sidecar)
+        self.assertEqual(match.group(2), metadata.decode())
+        return match.group(1)
+
     def assert_clean(self):
         self.assertEqual(list(self.work.iterdir()), [])
         self.assertEqual((self.dump / "toc.dat").read_bytes(), b"directory dump control")
 
-    def test_dump_and_original_sidecar_share_one_transaction_and_selected_actor(self):
+    def test_dump_and_restricted_sidecar_share_one_transaction_and_selected_actor(self):
         result = self.restore(self.dump)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         listed, rendered, applied = self.commands()
@@ -115,13 +126,16 @@ class RestoreProtocolTests(unittest.TestCase):
         self.assertEqual(rendered["argv"][-1], str(self.dump))
         self.assertEqual(len(rendered["argv"]), 4)
         sql_file = rendered["argv"][2]
+        sidecar_file = "--file=" + str(Path(sql_file.split("=", 1)[1]).with_name("pg_ivm_restore.sql"))
         self.assertEqual(applied["argv"], [
             "-X", "--dbname=" + self.environment["PGDATABASE"],
-            "--single-transaction", "--set=ON_ERROR_STOP=1",
-            sql_file, "--file=" + str(self.metadata),
+            "--set=ON_ERROR_STOP=1", "--command=BEGIN",
+            sql_file, sidecar_file, "--command=COMMIT",
         ])
-        self.assertEqual(applied["files"], [DUMP_SQL.decode(), METADATA.decode()])
-        self.assertEqual(applied["sql_mode"], 0o600)
+        self.assertEqual(applied["files"][0], DUMP_SQL.decode())
+        self.assert_restricted(applied["files"][1], METADATA)
+        self.assertEqual(applied["modes"], [0o600, 0o600])
+        self.assertEqual(self.metadata.read_bytes(), METADATA)
         for command in (listed, rendered, applied):
             self.assertEqual(command["user"], "app_owner")
             self.assertEqual(command["database"], self.environment["PGDATABASE"])
@@ -131,8 +145,27 @@ class RestoreProtocolTests(unittest.TestCase):
         self.metadata.write_bytes(b"")
         result = self.restore(self.dump)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
-        self.assertEqual(self.commands()[-1]["files"], [DUMP_SQL.decode(), ""])
+        dump, sidecar = self.commands()[-1]["files"]
+        self.assertEqual(dump, DUMP_SQL.decode())
+        self.assert_restricted(sidecar, b"")
         self.assert_clean()
+
+    def test_every_restore_uses_a_fresh_key(self):
+        for _ in range(2):
+            self.assertEqual(self.restore(self.dump).returncode, 0)
+        applied = [command for command in self.commands() if command["tool"] == "psql"]
+        keys = {self.assert_restricted(command["files"][1], METADATA) for command in applied}
+        self.assertEqual(len(keys), 2)
+
+    def test_client_without_restricted_mode_is_refused_before_anything_is_read(self):
+        for tool in ("psql", "pg_restore"):
+            with self.subTest(tool=tool):
+                self.environment["OLD_CLIENT"] = tool
+                result = self.restore(self.dump)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b"must support \\restrict", result.stderr)
+                self.assertEqual(self.commands(), [])
+                self.assert_clean()
 
     def test_timescale_archive_is_rejected_before_any_target_connection(self):
         for suffix in ("", " ", " postgres"):
