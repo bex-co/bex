@@ -69,10 +69,11 @@ def changed_inputs(previous, head):
     return changed
 
 
-def list_packages():
-    fields = "Dir,ImportPath,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,Imports,TestImports,XTestImports"
-    raw = subprocess.check_output(["go", "list", "-json=" + fields, "./..."],
-                                  cwd=BACKEND, text=True, env=dict(os.environ, GOWORK="off"))
+def list_packages(module=BACKEND, patterns=("./...",)):
+    """go list of the packages patterns match, from module, by import path."""
+    fields = "Dir,ImportPath,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,Imports,TestImports,XTestImports,EmbedFiles"
+    raw = subprocess.check_output(["go", "list", "-json=" + fields, *patterns],
+                                  cwd=module, text=True, env=dict(os.environ, GOWORK="off"))
     decoder = json.JSONDecoder()
     packages = {}
     pos = 0
@@ -86,7 +87,7 @@ def list_packages():
             raise ValueError(f"unexpected go list package: {name!r}")
         packages[name] = pkg
     if not packages:
-        raise ValueError("go list returned no backend packages")
+        raise ValueError(f"go list returned no packages in {module}")
     return packages
 
 

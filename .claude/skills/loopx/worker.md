@@ -82,7 +82,7 @@ Do the actual engineering, task by task, in `depends_on` order:
 - Keep a running list of the user-visible choices you make ([Decisions the user will meet](#decisions-the-user-will-meet)) as you make them, not from memory at the end. Each goes in the result block's `decisions:`. Recording it in an ADR, a ledger or the item does not replace that.
 - Milestones ship features **end to end**: include the frontend tasks alongside the backend ones; do not stop at the API.
 - Run the suites the change touches and make them pass before considering a task done. Never mark a task complete on unverified code.
-  - `lego/operator/`, `lego/types/` → `make test` (from `lego/operator/`)
+  - `lego/operator/`, `lego/types/` → `make test` (from `lego/operator/`); the ship gate also runs the operator tests a push reaches, and a failing one stops the push
   - `lego/backend/` → `cd lego/backend && go test ./...`
   - `lego/cli/` → `cd lego/cli && go test ./...`
   - any Go module → `make lint` (from `lego/operator/`)

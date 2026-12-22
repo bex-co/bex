@@ -113,8 +113,15 @@
 #      workstream instead of as `wN/mN` or `wN/mN/tNNN`
 #      (scripts/board_ref_guard.py). Blocks: milestone numbers are per
 #      workstream, so a bare one names no one milestone.
+#  22. The push changes a path operator-test.yml runs on, or
+#      scripts/operator_gate.py, and an operator test it can reach fails
+#      (scripts/operator_gate.py selects them): internal/controller's Ginkgo
+#      suite, built once and run as CI's four shards at once, and the other
+#      tests of the packages it reaches, with the envtest control plane from a
+#      cache every run shares. Blocks: 888f91beb6 turned test (operator) red for
+#      ten pushes while CI's verdict came over an hour late (w22/m1207).
 #
-# Gates 2, 3, 5, 6, 14, 15, 19 and 20 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20 and 22 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -124,7 +131,7 @@
 # push's base when it has none, and runs only the changed packages and their
 # importers; a shared input (types, a migration, go.mod, ...) runs them all,
 # as does BEX_SHIP_GATES_NO_CACHE=1. Gates
-# 3, 5, 14 and 15 hash their complete input sets. Only a different commit
+# 3, 5, 14, 15 and 22 hash their complete input sets. Only a different commit
 # can reuse results. Same-HEAD runs and BEX_SHIP_GATES_NO_CACHE=1 run fresh.
 # A push whose own change (its diff from the merge base, hunk positions and
 # blob ids left out) already passed within the TTL reruns no suite at all: a
@@ -475,6 +482,10 @@ native_changed=$({
 # reads none of it.
 cli_triggered=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workflows/cli-test.yml <<<"$all_changed")
 cli_changed=$(grep -vxF -f <(printf '%s\n' "$backend_changed") <<<"$cli_triggered" || true)
+# Gate 22: the paths operator-test.yml runs on, from the workflow itself, and
+# the selector; scripts/operator_gate.py picks the tests they reach.
+operator_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workflows/operator-test.yml <<<"$all_changed")
+grep -qxF scripts/operator_gate.py <<<"$all_changed" && operator_changed+=$'\n'scripts/operator_gate.py
 # Gate 15: what the cli-analytics job's two test files read. gitops.yml's own
 # paths are all of lego/, scripts/ and deploy/ and would start Postgres on
 # nearly every push. The tests apply a fixed list of migrations, so only an
@@ -523,6 +534,7 @@ dashboard_pid=""
 analytics_pid=""
 cli_pid=""
 native_pid=""
+operator_pid=""
 interrupted=0
 on_signal() {
   local sig=$1 code=$2 pid
@@ -531,13 +543,15 @@ on_signal() {
   for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid"; do
     [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
   done
+  # A background subshell ignores SIGINT, and the operator tests stop on TERM.
+  [ -z "$operator_pid" ] || kill -TERM "$operator_pid" 2>/dev/null || true
   exit "$code"
 }
 release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
   local pid deps_state=""
-  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$operator_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
   # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
@@ -688,6 +702,12 @@ elif suite == "analytics":
     for path in blobs:
         if path in exact or path.startswith("lego/backend/internal/store/migrations/"):
             selected.add(path)
+elif suite == "operator":
+    pats = workflow_patterns(".github/workflows/operator-test.yml")
+    always.add("scripts/operator_gate.py")
+    for path in blobs:
+        if path in always or path.startswith(("lego/operator/", "lego/types/")) or matches_any(path, pats):
+            selected.add(path)
 elif suite == "native":
     exact = always | {p for p in native_sources_raw.splitlines() if p}
     native_re = re.compile(r"^\.github/(scripts/[^/]*native[^/]*|workflows/native-[^/]*)$")
@@ -746,7 +766,7 @@ own_change_passed() {
 own_reused=0
 if own_change_passed; then
   own_reused=1
-  analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed=""
+  analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed="" operator_changed=""
 fi
 
 # The Go files this push changes must be gofmt-clean: only the operator's
@@ -827,21 +847,25 @@ run_native_checks() (
   suite_cache_write native "$1"
 )
 
+# A suite subshell runs a long step as a background child and waits for it, so
+# its TERM trap stops the step at once; a foreground child would hold the trap
+# until it exits. child_pid names the child for that trap.
+run_in_dir() { # <dir> <command...>
+  local dir=$1 rc=0
+  shift
+  (cd "$dir" && exec "$@") &
+  child_pid=$!
+  wait "$child_pid" || rc=$?
+  child_pid=""
+  return "$rc"
+}
+
 run_backend_checks() (
   deps_active=0
   types_pid=""
   sub_interrupted=0
   unit_pid=""
   child_pid=""
-  run_in_dir() {
-    local dir=$1 rc=0
-    shift
-    (cd "$dir" && exec "$@") &
-    child_pid=$!
-    wait "$child_pid" || rc=$?
-    child_pid=""
-    return "$rc"
-  }
   cleanup_backend_deps() {
     local rc=$? pid
     for pid in "$child_pid" "$unit_pid" "$types_pid"; do
@@ -946,6 +970,101 @@ run_dashboard_checks() (
   suite_cache_write dashboard "$1"
 )
 
+# Started only in the background (run_operator_checks KEY &), so its body is
+# the background job itself and the TERM the gate sends on a signal reaches the
+# traps below; a ( ) body would run one process further down, out of reach.
+run_operator_checks() {
+  work=$(mktemp -d)
+  child_pid="" packages_pid="" shard_pids=""
+  stop_operator_tests() {
+    local rc=$? pid
+    # go test leads a process group of its own, so its test binaries stop
+    # with it; a Ginkgo shard stops its own envtest control plane on TERM.
+    [ -z "$packages_pid" ] || kill -TERM -- "-$packages_pid" 2>/dev/null || true
+    for pid in $child_pid $shard_pids; do kill -TERM "$pid" 2>/dev/null || true; done
+    for pid in $child_pid $packages_pid $shard_pids; do wait "$pid" 2>/dev/null || true; done
+    rm -rf "$work"
+    return "$rc"
+  }
+  trap stop_operator_tests EXIT
+  trap 'exit 143' TERM
+  # As CI's jobs run them: no cluster of the caller's, no opt-in Docker
+  # tests, and the module built standalone as the image builds it.
+  unset KUBECONFIG BEX_TEST_VALKEY BEX_TEST_ZOT
+  export GOWORK=off LC_ALL=C
+  plan=$(python3 -B scripts/operator_gate.py "$(git merge-base "$base" "$head")" "$head")
+  controller=0 packages=""
+  while read -r group args; do
+    case "$group" in
+      "") ;;
+      controller) controller=1 ;;
+      packages) packages=$args ;;
+      *) echo "ship-gates: invalid operator test plan" >&2; exit 1 ;;
+    esac
+  done <<<"$plan"
+  if [ "$controller" = 0 ] && [ -z "$packages" ]; then
+    echo "ship-gates: the operator inputs this push changes reach no operator test" >&2
+    suite_cache_write operator "$1"
+    exit 0
+  fi
+  # The worktree has no bin/k8s: the control plane comes from a cache every
+  # run shares, as CI restores it from its Actions cache.
+  run_in_dir lego/operator env ENVTEST_ASSETS_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/bex-envtest" \
+    make -s setup-envtest >"$work/envtest"
+  KUBEBUILDER_ASSETS=$(tail -n 1 "$work/envtest")
+  [ -d "$KUBEBUILDER_ASSETS" ] || {
+    echo "ship-gates: make setup-envtest named no envtest directory: $(cat "$work/envtest")" >&2
+    exit 1
+  }
+  export KUBEBUILDER_ASSETS
+  started=$SECONDS
+  if [ -n "$packages" ]; then
+    # shellcheck disable=SC2086 # one package per word
+    (cd lego/operator && exec python3 -B -c 'import os, sys
+os.setpgid(0, 0)
+os.execvp(sys.argv[1], sys.argv[1:])' go test -count=1 -timeout 30m -skip '^TestControllers$' $packages) &
+    packages_pid=$!
+  fi
+  if [ "$controller" = 1 ]; then
+    # One build for CI's four shards (lego/operator/hack/controller_shard.py),
+    # run at once; each runs where go test would, in the package directory.
+    run_in_dir lego/operator go test -c -o "$work/controller.test" ./internal/controller
+    for shard in 1 2 3 4; do
+      python3 -B lego/operator/hack/controller_shard.py "$shard" 4 >"$work/focus-$shard"
+      # shellcheck disable=SC2046 # one -ginkgo.focus-file flag per line, no spaces
+      (cd lego/operator/internal/controller && exec "$work/controller.test" -test.run '^TestControllers$' \
+        -test.timeout 30m -ginkgo.no-color $(cat "$work/focus-$shard")) >"$work/shard-$shard.log" 2>&1 &
+      shard_pids="$shard_pids $!"
+    done
+  fi
+  failed=0
+  if [ -n "$packages_pid" ]; then
+    wait "$packages_pid" || failed=1
+    packages_pid=""
+  fi
+  shard=0 failed_shards=""
+  for pid in $shard_pids; do
+    shard=$((shard + 1))
+    wait "$pid" || failed_shards="$failed_shards $shard"
+  done
+  shard_pids=""
+  for shard in $failed_shards; do
+    echo "ship-gates: operator controller shard $shard of 4 failed:" >&2
+    cat "$work/shard-$shard.log" >&2
+  done
+  if [ -n "$failed_shards" ]; then
+    echo "ship-gates: the operator controller specs that failed:" >&2
+    for shard in $failed_shards; do
+      sed -n '/^Summarizing [0-9]* Failure/,/^Ran [0-9]/p' "$work/shard-$shard.log" | grep -F '[FAIL]' >&2 \
+        || echo "  shard $shard ended before its summary; its output is above" >&2
+    done
+    failed=1
+  fi
+  [ "$failed" = 0 ] || exit 1
+  echo "ship-gates: operator tests passed in $((SECONDS - started))s" >&2
+  suite_cache_write operator "$1"
+}
+
 # Every suite reads the same detached candidate and runs at once. They write in
 # their own module directories, the backend dependency environment stays in its
 # subshell, and each Docker container has its own name.
@@ -987,8 +1106,15 @@ if [ -n "$dashboard_changed" ]; then
     dashboard_pid=$!
   fi
 fi
+if [ -n "$operator_changed" ]; then
+  operator_key=$(suite_cache_key operator)
+  if ! suite_cache_hit operator "$operator_key"; then
+    run_operator_checks "$operator_key" &
+    operator_pid=$!
+  fi
+fi
 suite_status=0
-for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid"; do
+for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$operator_pid"; do
   [ -z "$pid" ] || wait "$pid" || suite_status=$?
 done
 analytics_pid=""
@@ -996,6 +1122,7 @@ cli_pid=""
 native_pid=""
 backend_pid=""
 dashboard_pid=""
+operator_pid=""
 [ "$suite_status" -eq 0 ] || exit "$suite_status"
 security_rc=0
 wait "$security_pid" || security_rc=$?

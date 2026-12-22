@@ -12,6 +12,7 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 python3 -B "$root/scripts/test_backend_gate.py"
+python3 -B "$root/scripts/test_operator_gate.py"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Foreground runs record their verdict (w2/134): keep every run here out of the
@@ -133,7 +134,7 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 # and a push without dashboard changes runs nothing.
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
-cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
+cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$repo/scripts/"
 # The gate sources its ~/.local/toolchains lookup from scripts/lib/.
 mkdir -p "$repo/scripts/lib"
@@ -162,7 +163,7 @@ echo '{}' >"$repo/dashboard/package.json"
 # own trigger paths, gitops.yml's Postgres pin, the CLI pin check and the two
 # analytics suites, as stubs that log what ran and fail on demand, and the
 # backend dependencies' script.
-cp "$root/.github/workflows/"{cli,backend}-test.yml "$repo/.github/workflows/"
+cp "$root/.github/workflows/"{cli,backend,operator}-test.yml "$repo/.github/workflows/"
 mkdir -p "$repo/lego/backend/internal/"{leaf,unit,db}
 echo 'package leaf' >"$repo/lego/backend/internal/leaf/leaf.go"
 echo 'package db // BEX_TEST_DB_URI' >"$repo/lego/backend/internal/db/db_test.go"
@@ -192,6 +193,75 @@ class Analytics(unittest.TestCase):
         self.assertFalse(os.path.exists("$tmp/analytics-fails"))
 PY
 done
+# What the operator gate (gate 22) reads: an operator module whose controller
+# links leaf, the real shard split, and stubs on every gate's PATH. In
+# lego/operator `go list` answers that module, `go test -c` builds a stand-in
+# Ginkgo binary, `go test` stands in for the other packages' tests, and make
+# names an envtest directory; any other go call passes on to the next go on
+# PATH. Each logs what it ran and fails, or blocks until TERM, on demand.
+op="$repo/lego/operator"
+mkdir -p "$op/internal/controller" "$op/internal/leaf" "$op/internal/other" "$op/hack" "$tmp/opstub" "$tmp/envtest-assets"
+cp "$root/lego/operator/hack/controller_shard.py" "$op/hack/"
+echo '{}' >"$op/hack/controller-spec-seconds.json"
+for f in leaf/leaf.go other/other.go controller/controller.go; do echo "package ${f%%/*}" >"$op/internal/$f"; done
+for f in apps_test.go jobs_test.go broken_test.go suite_test.go; do echo 'package controller' >"$op/internal/controller/$f"; done
+cat >"$tmp/opstub/go" <<STUB
+#!/bin/sh
+case "\$PWD" in
+  */lego/operator)
+    case "\$1 \$2" in
+      "list "*)
+        [ "\$GOWORK" = off ] || exit 1
+        m=github.com/bex-co/bex/lego/operator/internal
+        cat <<JSON
+{"Dir":"\$PWD/internal/controller","ImportPath":"\$m/controller","GoFiles":["controller.go"],"TestGoFiles":["apps_test.go","broken_test.go","jobs_test.go","suite_test.go"],"Imports":["\$m/leaf"]}
+{"Dir":"\$PWD/internal/leaf","ImportPath":"\$m/leaf","GoFiles":["leaf.go"]}
+{"Dir":"\$PWD/internal/other","ImportPath":"\$m/other","GoFiles":["other.go"]}
+JSON
+        exit 0 ;;
+      "test -c")
+        echo "build \$*" >>"$tmp/operator.log"
+        cp "$tmp/fake-controller-test" "\$4"
+        exit 0 ;;
+      "test "*)
+        echo "packages GOWORK=\$GOWORK KUBECONFIG=\${KUBECONFIG:-} VALKEY=\${BEX_TEST_VALKEY:-} ASSETS=\$KUBEBUILDER_ASSETS \$*" >>"$tmp/operator.log"
+        if [ -e "$tmp/operator-blocks" ]; then
+          trap 'echo "packages stopped" >>"$tmp/operator.log"; exit 143' TERM
+          while :; do /bin/sleep 0.1; done
+        fi
+        if [ -e "$tmp/op-packages-fail" ]; then echo "--- FAIL: TestOnPurpose"; exit 1; fi
+        exit 0 ;;
+    esac ;;
+esac
+IFS=:
+for dir in \$PATH; do
+  [ "\$dir" = "\$(dirname "\$0")" ] || [ ! -x "\$dir/go" ] || exec "\$dir/go" "\$@"
+done
+exit 127
+STUB
+cat >"$tmp/opstub/make" <<STUB
+#!/bin/sh
+echo "make \${PWD##*/} ENVTEST_ASSETS_DIR=\$ENVTEST_ASSETS_DIR \$*" >>"$tmp/operator.log"
+[ ! -e "$tmp/envtest-fails" ] || exit 2
+echo "Setting up envtest binaries for Kubernetes version 1.37..."
+echo "$tmp/envtest-assets"
+STUB
+cat >"$tmp/fake-controller-test" <<STUB
+#!/bin/sh
+echo "shard \${PWD#*/tree/} ASSETS=\$KUBEBUILDER_ASSETS \$*" >>"$tmp/operator.log"
+if [ -e "$tmp/operator-blocks" ]; then
+  trap 'echo "shard stopped" >>"$tmp/operator.log"; exit 143' TERM
+  while :; do /bin/sleep 0.1; done
+fi
+case "\$*" in
+  *broken_test*)
+    if [ -e "$tmp/op-spec-fails" ]; then
+      printf 'Summarizing 1 Failure:\n  [FAIL] apps [It] fails on purpose\n  broken_test.go:1\n\nRan 1 of 4 Specs\n'
+      exit 1
+    fi ;;
+esac
+STUB
+chmod +x "$tmp/opstub/go" "$tmp/opstub/make" "$tmp/fake-controller-test"
 commit base
 stub "[$(r success completed 10)]"
 cat >"$tmp/yarn" <<YARN
@@ -217,7 +287,7 @@ echo "\$*" >>"$tmp/gitleaks.log"
 exit 0
 STUB
 chmod +x "$tmp/gitleaks"
-gate() { (cd "$repo" && BEX_SHIP_GATES_TREE="$tmp/tree" BEX_GITLEAKS_BIN="$tmp/gitleaks" PATH="$tmp:$PATH" bash scripts/ship-gates.sh "$@") 2>"$tmp/err"; }
+gate() { (cd "$repo" && BEX_SHIP_GATES_TREE="$tmp/tree" BEX_GITLEAKS_BIN="$tmp/gitleaks" PATH="$tmp:$tmp/opstub:$PATH" bash scripts/ship-gates.sh "$@") 2>"$tmp/err"; }
 echo 'docs' >"$repo/docs/a.md"
 commit docs
 rm -f "$tmp/yarn.log"
@@ -651,6 +721,98 @@ grep -q ".pm/w3/001.md:3 names t001 without its workstream and milestone" "$tmp/
 printf -- '# 001\n\nWhy: w3/m505/t001 first.\n' >"$repo/.pm/w3/001.md"
 commit "w3/001 names w3/m505/t001 whole"
 gate HEAD~1 || fail "whole references stopped the ship: $(cat "$tmp/err")"
+
+# The operator gate (gate 22, w22/m1207): a push that changes a path
+# operator-test.yml runs on runs the operator tests scripts/operator_gate.py
+# selects for it, as CI runs them: the controller's Ginkgo suite built once and
+# run as four shards at once from its package directory, the other packages'
+# tests beside it, no cluster or opt-in Docker test of the caller's, and the
+# envtest control plane from the shared cache. A failing spec or test blocks
+# and is named; an interrupted gate stops every test it started.
+op_gate() { KUBECONFIG=/live/cluster BEX_TEST_VALKEY=1 PATH="$tmp/gostub:$PATH" gate "$@"; }
+op_push() { # <path> <line>
+  echo "$2" >>"$repo/$1"
+  commit "$1"
+  rm -f "$tmp/operator.log"
+}
+op_ran() { grep -c "^$1" "$tmp/operator.log" 2>/dev/null || true; }
+op_push docs/operator-note.md "a note"
+op_gate HEAD~1 || fail "a docs push failed the operator gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/operator.log" ] || fail "a docs push started operator tests: $(cat "$tmp/operator.log")"
+op_push lego/operator/README.md "a readme line no test reads"
+op_gate HEAD~1 || fail "an operator readme push failed the gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/operator.log" ] || fail "a readme push started operator tests: $(cat "$tmp/operator.log")"
+grep -q "reach no operator test" "$tmp/err" || fail "an empty operator plan was not reported: $(cat "$tmp/err")"
+op_push lego/operator/internal/other/other.go "// other edit"
+op_gate HEAD~1 || fail "a passing operator push failed the gate: $(cat "$tmp/err")"
+grep -qxF "make operator ENVTEST_ASSETS_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/bex-envtest -s setup-envtest" "$tmp/operator.log" \
+  || fail "envtest did not come from the shared cache: $(cat "$tmp/operator.log")"
+grep -qxF "packages GOWORK=off KUBECONFIG= VALKEY= ASSETS=$tmp/envtest-assets test -count=1 -timeout 30m -skip ^TestControllers\$ github.com/bex-co/bex/lego/operator/internal/other" "$tmp/operator.log" \
+  || fail "the other package's tests did not run alone, as CI runs them: $(cat "$tmp/operator.log")"
+[ "$(op_ran build)$(op_ran shard)" = 00 ] || fail "a push that reaches no controller ran its suite: $(cat "$tmp/operator.log")"
+op_push lego/operator/internal/leaf/leaf.go "// leaf edit"
+op_gate HEAD~1 || fail "a controller push failed the gate: $(cat "$tmp/err")"
+[ "$(op_ran build)" = 1 ] && grep -q "^build test -c -o .*/controller.test ./internal/controller$" "$tmp/operator.log" \
+  || fail "the controller suite was not built once: $(cat "$tmp/operator.log")"
+[ "$(op_ran "shard lego/operator/internal/controller ASSETS=$tmp/envtest-assets -test.run ^TestControllers\$ -test.timeout 30m -ginkgo.no-color -ginkgo.focus-file=")" = 4 ] \
+  || fail "the suite did not run as four shards from its package directory: $(cat "$tmp/operator.log")"
+[ "$(grep -o 'focus-file=/[a-z_]*' "$tmp/operator.log" | sort -u | wc -l | tr -d ' ')" = 4 ] \
+  || fail "the shards did not split the suite's four files between them: $(cat "$tmp/operator.log")"
+grep -q "^packages .* -skip ^TestControllers\$ github.com/bex-co/bex/lego/operator/internal/controller github.com/bex-co/bex/lego/operator/internal/leaf$" "$tmp/operator.log" \
+  || fail "the reached packages' other tests did not run: $(cat "$tmp/operator.log")"
+touch "$tmp/op-spec-fails"
+if op_gate HEAD~1; then fail "a failing controller spec did not block the push"; fi
+rm "$tmp/op-spec-fails"
+grep -A1 "the operator controller specs that failed:" "$tmp/err" | grep -q "\[FAIL\] apps \[It\] fails on purpose" \
+  || fail "the failing spec was not named: $(cat "$tmp/err")"
+grep -q "ship-gates: ok" "$tmp/err" && fail "a failing controller spec still reported ok"
+touch "$tmp/op-packages-fail"
+if op_gate HEAD~1; then fail "a failing operator package test did not block the push"; fi
+rm "$tmp/op-packages-fail"
+touch "$tmp/envtest-fails"
+rm -f "$tmp/operator.log"
+if op_gate HEAD~1; then fail "an envtest that could not be set up let the push through"; fi
+rm "$tmp/envtest-fails"
+[ "$(op_ran packages)$(op_ran shard)" = 00 ] || fail "operator tests ran without envtest: $(cat "$tmp/operator.log")"
+# A passing run's verdict holds for the same operator inputs on another commit,
+# and a clean rebase over a base commit that changes them reruns nothing.
+op_gate HEAD~1 || fail "the operator push failed after its failures: $(cat "$tmp/err")"
+op_push docs/operator-note.md "another note"
+op_gate HEAD~2 || fail "an operator-identical commit failed the gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/operator.log" ] || fail "identical operator inputs re-ran its tests: $(cat "$tmp/operator.log")"
+grep -q "operator inputs unchanged since passing run" "$tmp/err" || fail "operator reuse was not reported: $(cat "$tmp/err")"
+git -C "$repo" branch -f op-base HEAD~2
+git -C "$repo" checkout -q op-base
+op_push lego/operator/internal/other/other.go "// a base commit"
+git -C "$repo" checkout -q main
+git -C "$repo" rebase -q op-base
+rm -f "$tmp/operator.log"
+op_gate op-base || fail "a rebased operator push failed the gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/operator.log" ] || fail "a clean rebase re-ran the operator tests: $(cat "$tmp/operator.log")"
+# An interrupted gate stops its shards and the package tests, removes their
+# scratch directory and releases the worktree.
+mkdir -p "$tmp/op-tmp"
+touch "$tmp/operator-blocks"
+op_push lego/operator/internal/leaf/leaf.go "// interrupted"
+(TMPDIR="$tmp/op-tmp" op_gate HEAD~1) &
+op_wrapper=$!
+for _ in $(seq 1 200); do
+  [ "$(op_ran shard)$(op_ran packages)" = 41 ] && break
+  /bin/sleep 0.05
+done
+[ "$(op_ran shard)$(op_ran packages)" = 41 ] || {
+  kill -TERM "$op_wrapper" 2>/dev/null || true
+  rm -f "$tmp/operator-blocks"
+  fail "the operator tests did not all start: $(cat "$tmp/operator.log" "$tmp/err")"
+}
+kill -TERM "$(cat "$tmp/tree.lock/pid")"
+op_rc=0
+wait "$op_wrapper" || op_rc=$?
+rm "$tmp/operator-blocks"
+[ "$op_rc" != 0 ] || fail "an interrupted operator gate passed"
+[ "$(op_ran "shard stopped")$(op_ran "packages stopped")" = 41 ] || fail "an interrupted gate left operator tests running: $(cat "$tmp/operator.log")"
+[ -z "$(find "$tmp/op-tmp" -name controller.test)" ] || fail "an interrupted gate left its controller binary behind"
+[ ! -e "$tmp/tree.lock" ] || fail "an interrupted operator gate left the worktree locked"
 
 # Heavy-suite caches. After a passing run, a rebase that leaves the push's own
 # change as it was reruns no suite, whatever the newer base commits touch,
