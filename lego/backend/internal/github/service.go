@@ -149,6 +149,9 @@ type Service struct {
 	// recentCommitsCache holds a branch's commit list for the commit picker
 	// (w2/m861) for recentCommitsTTL.
 	recentCommitsCache core.TTLCache[[]store.CommitInfo]
+	// repoEmptyCache holds whether a repository has no commits for
+	// repoEmptyTTL (w4/m995).
+	repoEmptyCache core.TTLCache[bool]
 	// Test-only transport seam; production always uses the anonymous SSRF-guarded client.
 	publicGitHTTPClient *http.Client
 }
@@ -191,6 +194,11 @@ const (
 	// recentCommitsTTL lets a commit picker reopened at once skip the read,
 	// while a push shows in the list seconds later (w2/m861).
 	recentCommitsTTL = 10 * time.Second
+	// repoEmptyTTL keeps the service pages' empty-repository read from
+	// spending the anonymous quota on every poll, while a first push clears
+	// the notice within seconds (w4/m995).
+	repoEmptyTTL          = 10 * time.Second
+	repoEmptyAnonymousTTL = 5 * time.Minute
 )
 
 // Connection is the neutral connection view every adapter renders. InstallURL is
@@ -1543,6 +1551,11 @@ func (t commitSource) ResolveCommit(ctx context.Context, workspaceID, repoURL, r
 	return t.s.resolveCommit(ctx, workspaceID, repoURL, ref)
 }
 
+// RepoEmpty satisfies deploys' and apps' repository-emptiness seam (w4/m995).
+func (t commitSource) RepoEmpty(ctx context.Context, workspaceID, repoURL string) (bool, error) {
+	return t.s.repoEmpty(ctx, workspaceID, repoURL)
+}
+
 // RecentCommits satisfies apps.CommitLister: apps authorizes the service the
 // list is read for.
 func (t commitSource) RecentCommits(ctx context.Context, workspaceID, repoURL, branch string, n int) ([]store.CommitInfo, error) {
@@ -1593,6 +1606,45 @@ func (s *Service) recentCommits(ctx context.Context, workspaceID, repoURL, branc
 		}
 		return out, nil
 	})
+}
+
+// repoEmpty reports whether a GitHub repository has no commits, which GitHub
+// answers with a 409 on its commit list (Render's `isGithubRepoEmpty`,
+// w4/m995), through the workspace's connection for the repository's account or
+// anonymously. A repository on another host, GitHub unconfigured, a repository
+// bex cannot see and every failed read answer false with the error: the caller
+// opens the deploy as it always has. Only a page's read (core.RepoEmptyPageRead)
+// is kept, for repoEmptyTTL; a deploy's and a create's read is always fresh.
+func (s *Service) repoEmpty(ctx context.Context, workspaceID, repoURL string) (bool, error) {
+	owner, repo, ok := githubOwnerRepo(repoURL)
+	if !ok || !s.configured() {
+		return false, nil
+	}
+	read := func(ctx context.Context) (bool, error) {
+		token, err := s.connectionToken(ctx, workspaceID, owner)
+		if err != nil {
+			return false, err
+		}
+		_, err = s.GitHub.ListCommits(ctx, token, owner, repo, "", 1)
+		switch {
+		case errors.Is(err, ErrEmptyRepository):
+			return true, nil
+		case errors.Is(err, ErrNoBranchCommits):
+			return false, nil
+		}
+		return false, err
+	}
+	if !core.RepoEmptyPageRead(ctx) {
+		return read(ctx)
+	}
+	// A read without a connection spends GitHub's anonymous quota (60/h per
+	// IP, shared with every public lookup), so it is kept longer.
+	ttl := repoEmptyTTL
+	if _, err := s.Store.GetGitConnectionByOwner(ctx, workspaceID, owner); errors.Is(err, store.ErrNotFound) {
+		ttl = repoEmptyAnonymousTTL
+	}
+	key := strings.Join([]string{workspaceID, strings.ToLower(owner + "/" + repo)}, "\x00")
+	return s.repoEmptyCache.Load(ctx, key, ttl, read)
 }
 
 // connectionToken mints an installation token from workspaceID's connection

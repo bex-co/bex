@@ -477,6 +477,18 @@ func IsBuildFailureReason(reason string) bool {
 	return false
 }
 
+// AnnotationRepoEmpty marks an App created from a Git repository that had no
+// commits (Render's isGithubRepoEmpty, w4/m995): its create opened no deploy,
+// and the operator starts no build, which could only fail at the clone, until
+// a deploy trigger or the first push removes it.
+const AnnotationRepoEmpty = "app.bex.co/repo-empty"
+
+// RepoEmptyMessage is what the held App's Ready condition reads.
+const RepoEmptyMessage = "The Git repository is empty. Make a commit to deploy."
+
+// ReasonRepoEmpty is the Ready reason of an App held on an empty repository.
+const ReasonRepoEmpty = "RepoEmpty"
+
 // AnnotationBuildMinutesExhausted marks an App whose workspace has used its
 // plan's included pipeline minutes this month and cannot buy more: no payment
 // method, or its pipeline spend limit is reached (w6/m308, w6/m309,

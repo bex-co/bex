@@ -834,10 +834,14 @@ func (c *Client) GetCommit(ctx context.Context, token, owner, repo, ref string) 
 // tells them apart) or a 409 for an empty repository.
 var ErrNoBranchCommits = errors.New("github: the branch has no commits")
 
+// ErrEmptyRepository is ListCommits' answer for GitHub's 409: the repository
+// has no commits at all. It is an ErrNoBranchCommits too.
+var ErrEmptyRepository = fmt.Errorf("%w: the repository is empty", ErrNoBranchCommits)
+
 // ListCommits reads branch's newest n commits, newest first (GET
 // /repos/{owner}/{repo}/commits?sha=<branch>&per_page=n), with an
 // installation token or anonymously when token is "". n is GitHub's page
-// size, 1 to 100.
+// size, 1 to 100. An empty branch reads the default branch.
 func (c *Client) ListCommits(ctx context.Context, token, owner, repo, branch string, n int) ([]Commit, error) {
 	var out []struct {
 		SHA    string `json:"sha"`
@@ -848,11 +852,16 @@ func (c *Client) ListCommits(ctx context.Context, token, owner, repo, branch str
 			} `json:"author"`
 		} `json:"commit"`
 	}
-	err := c.tokenJSON(ctx, token, http.MethodGet,
-		c.repoURL(owner, repo)+"/commits?sha="+neturl.QueryEscape(branch)+"&per_page="+strconv.Itoa(n),
-		nil, http.StatusOK, &out)
+	query := "?per_page=" + strconv.Itoa(n)
+	if branch != "" {
+		query = "?sha=" + neturl.QueryEscape(branch) + "&per_page=" + strconv.Itoa(n)
+	}
+	err := c.tokenJSON(ctx, token, http.MethodGet, c.repoURL(owner, repo)+"/commits"+query, nil, http.StatusOK, &out)
 	var apiErr *APIError
-	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict {
+		return nil, ErrEmptyRepository
+	}
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
 		return nil, ErrNoBranchCommits
 	}
 	if err != nil {

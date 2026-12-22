@@ -2299,6 +2299,20 @@ describe("ServiceEventsPage — Render's Free spin-down notice (w4/m727)", () =>
     expect(await screen.findByText("1 event")).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
   });
+
+  it("says why nothing deployed while the repository is empty, and stops once it has a commit (w4/m995)", async () => {
+    serviceWith({ plan: "starter", isGithubRepoEmpty: true });
+    const { unmount } = renderEvents("app");
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "Your service has not been deployed because the repository is empty",
+    );
+    unmount();
+
+    serviceWith({ plan: "starter", isGithubRepoEmpty: false });
+    renderEvents("app");
+    expect(await screen.findByText("1 event")).toBeInTheDocument();
+    expect(screen.queryByRole("note")).toBeNull();
+  });
 });
 
 // w1/260: an API deploy's row reads Render's sentence, naming the person its

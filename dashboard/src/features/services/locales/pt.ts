@@ -6917,6 +6917,24 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Não foi possível acionar o deploy.",
     description: "Toast after triggerDeploy fails",
   },
+  "services.repoEmptyNoticeService": {
+    message:
+      "Seu serviço não foi implantado porque o repositório está vazio. Faça um commit antes de tentar novamente.",
+    description:
+      "Deploys and Events pages notice for a service whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.repoEmptyNoticeCron": {
+    message:
+      "Seu cron job não foi executado porque o repositório está vazio. Faça um commit antes de tentar novamente.",
+    description:
+      "Deploys, Events and Runs pages notice for a cron job whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.deployRepoEmptyError": {
+    message:
+      "Não foi possível implantar seu serviço porque o repositório Git está vazio. Faça um commit antes de tentar novamente.",
+    description:
+      "Toast after Manual Deploy is refused because the Git repository has no commits",
+  },
   "services.cancelDeploySuccess": {
     message: "Deploy cancelado.",
     description: "Toast after cancelDeploy succeeds",

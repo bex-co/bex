@@ -112,3 +112,10 @@ func (r *nestedReads) RepoCommit(ctx context.Context, service, ref string) (*cor
 	}
 	return r.repoCommits.RepoCommit(ctx, service, ref)
 }
+
+func (r *nestedReads) RepoEmpty(ctx context.Context, service string) (bool, error) {
+	if err := r.spend(); err != nil {
+		return false, err
+	}
+	return r.repoCommits.RepoEmpty(ctx, service)
+}

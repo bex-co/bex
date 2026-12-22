@@ -879,7 +879,8 @@ func (s *Service) Rebuild(ctx context.Context, service string) (DeployView, erro
 // fails or is canceled leaves the service suspended.
 //
 // "" with opened false and a nil error opens nothing, and the caller resumes
-// the service at once: it is not store-managed. A deploy of this service's
+// the service at once: it is not store-managed, or its repository has no
+// commits to deploy (w4/m995). A deploy of this service's
 // resume already in flight is answered as its id with opened false: a
 // repeated Resume changes nothing. Any other deploy in flight does not bring
 // the service back (w37/m977): the suspension ended its rollout, or ends it
@@ -900,6 +901,9 @@ func (s *Service) ResumeDeploy(ctx context.Context, service string, a *appv1alph
 		}
 	}
 	d, err := s.triggerFetched(ctx, service, a, TriggerParams{resume: resume}, store.TriggerServiceResumed)
+	if errors.Is(err, core.ErrRepoEmpty) {
+		return "", false, nil
+	}
 	if err != nil {
 		return "", false, err
 	}
@@ -1237,6 +1241,11 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	// commit SHA specified in the ref query parameter was not found in the
 	// service's linked repository". A restart's commit is the running one.
 	commit, err := s.lookupCommit(ctx, a, p.CommitID)
+	// No commit resolved: a repository that has none is refused (w4/m995). A
+	// restart runs the live release again, so it is not asked.
+	if commit.Hash == "" && !p.restart && core.AppRepoEmpty(ctx, s.Commits, a.Labels[core.LabelTenant], a) {
+		return DeployView{}, core.ErrRepoEmpty
+	}
 	if err != nil && p.CommitID != "" && !p.restart {
 		repository := "the service's linked repository"
 		if core.IsBuildSource(a) {
@@ -1362,6 +1371,9 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		}
 		core.StampReleaseGeneration(a, release)
 		stampClearCacheRelease(a, release, p.ClearCache)
+		// A deploy the empty-repository check let through ends the wait
+		// (w4/m995).
+		delete(a.Annotations, appv1alpha1.AnnotationRepoEmpty)
 		disabledTrigger = ""
 		if p.DisableAutoDeploy {
 			disabledTrigger = disableAutoDeployWithReason(a, core.AutoDeployReasonManualDeploy)

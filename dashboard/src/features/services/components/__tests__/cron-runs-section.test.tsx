@@ -514,6 +514,14 @@ describe("CronRunsSection empty, error and loading states (w3/m556)", () => {
     expect(trigger).toHaveBeenCalledOnce();
   });
 
+  it("a cron job on an empty repository: has not been run, and why (w4/m995)", () => {
+    service = { type: "cron_job", isGithubRepoEmpty: true };
+    render(<CronRunsSection serviceId="crn-1" />);
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "Your cron job has not been run because the repository is empty",
+    );
+  });
+
   it("a cron job whose build never succeeded: hasn't run yet, with Trigger Run held for the build", () => {
     service = { ...service, revision: "" };
     render(<CronRunsSection serviceId="nightly" />);

@@ -64,6 +64,7 @@ function service(undeployedChanges: boolean): ServerQuery["server"] {
     autoDeploy: null,
     autoDeployTrigger: null,
     autoDeployDisabledReason: null,
+    isGithubRepoEmpty: false,
     environmentId: null,
     projectId: null,
     linkedEnvGroupIds: null,

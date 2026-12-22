@@ -236,6 +236,31 @@ describe("useTriggerDeploy", () => {
     expect(toastSuccess).not.toHaveBeenCalled();
   });
 
+  // Render's dashboard matches the refusal of an empty repository and shows its
+  // own copy (w4/m995).
+  it("shows the empty-repository error, and resolves null, when the repository has no commits", async () => {
+    const triggerDeploy = vi
+      .fn()
+      .mockRejectedValue(
+        uncodedGraphQLError(
+          "bad request: Your service could not be deployed because the Git repository is empty. Make a commit before retrying.",
+        ),
+      );
+    mockUseMutation.mockReturnValue([triggerDeploy, { loading: false }]);
+
+    const { result } = renderHook(() => useTriggerDeploy());
+    let id: string | null = "dep-should-be-overwritten";
+    await act(async () => {
+      id = await result.current.trigger("web");
+    });
+
+    expect(id).toBeNull();
+    expect(toastError).toHaveBeenCalledWith(
+      "Your service could not be deployed because the Git repository is empty. Make a commit before retrying.",
+      undefined,
+    );
+  });
+
   // Render's Manual Deploy toasts a deploy that waits and stays on the page
   // (w4/m993).
   it("toasts a queued deploy with a link to the deploys and resolves null, with onViewDeploys", async () => {

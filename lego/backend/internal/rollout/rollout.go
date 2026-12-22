@@ -154,7 +154,7 @@ func (t *Tracker) enforceBilling(ctx context.Context, before *Snapshot, a *appv1
 	if holds {
 		*slot = nil
 	}
-	if t == nil || t.RequireBillingMutation == nil || before.appID == "" || a.Spec.Suspended || before.saveOnly ||
+	if t == nil || t.RequireBillingMutation == nil || before.appID == "" || a.Spec.Suspended || before.saveOnly || before.heldOnEmptyRepo(a) ||
 		!appv1alpha1.SpecRollsRelease(before.spec, a.Spec) {
 		return nil
 	}
@@ -294,6 +294,15 @@ func beforeIn(ctx context.Context, a *appv1alpha1.App) Snapshot {
 	}
 }
 
+// heldOnEmptyRepo reports that a still waits for its repository's first commit
+// (AnnotationRepoEmpty, w4/m995) and the write left its source alone. The
+// operator builds nothing while a waits, so a deploy row the write opened would
+// never settle, and the first push would wait behind it.
+func (s *Snapshot) heldOnEmptyRepo(a *appv1alpha1.App) bool {
+	_, waiting := a.Annotations[appv1alpha1.AnnotationRepoEmpty]
+	return waiting && a.Spec.Repo == s.spec.Repo && a.Spec.Image == "" && a.Spec.BuildSource == nil
+}
+
 // Stamp reports whether the mutation a now carries rolls a new release, and
 // when it does stamps the release-generation annotation so the deploy row
 // created after the patch lands names the same release the operator will
@@ -306,7 +315,8 @@ func beforeIn(ctx context.Context, a *appv1alpha1.App) Snapshot {
 // write (WithSaveOnly), and for one billing enforcement held (WithBillingHold),
 // a rolling change is held for the next deploy instead (the pending-source
 // annotation), and Stamp reports false: nothing deploys while the service is
-// suspended, or until the caller deploys. A
+// suspended, or until the caller deploys. A service still waiting for its
+// repository's first commit (heldOnEmptyRepo) holds the change too. A
 // held change behind a deploy the operator has not adopted yet records that
 // deploy's spec (RecordRequestedRelease), so the deploy still runs it. A
 // release stamped over a held change restarts (restampHeldSaveRelease), and so
@@ -323,7 +333,7 @@ func (s *Snapshot) Stamp(ctx context.Context, a *appv1alpha1.App, lister DeployL
 	if a.Annotations == nil {
 		a.Annotations = map[string]string{}
 	}
-	if a.Spec.Suspended || s.saveOnly || s.held {
+	if a.Spec.Suspended || s.saveOnly || s.held || s.heldOnEmptyRepo(a) {
 		// A suspended service deploys nothing (Trigger and Rollback refuse it),
 		// so a write that would roll a release is held for the next deploy
 		// instead: no release stamp and no deploy row, which the reconciler
@@ -334,6 +344,8 @@ func (s *Snapshot) Stamp(ctx context.Context, a *appv1alpha1.App, lister DeployL
 		s.rolls = false
 		return false, RecordRequestedRelease(a, s.spec)
 	}
+	// Not held on an empty repository: the write gave the service another source.
+	delete(a.Annotations, appv1alpha1.AnnotationRepoEmpty)
 	// The release this write mints carries the env-group links staged while the
 	// service had Auto-Deploy off (w4/m239), its group refs in creation order
 	// (w4/m355), and any save-only environment or secret-file projections.

@@ -726,6 +726,14 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// core.RepoCommitReader the root injects (w2/m861).
 		"repoCommits": repoCommitsGQLField,
 		"repoCommit":  repoCommitGQLField,
+		// isGithubRepoEmpty is Render's server.isGithubRepoEmpty: the Git
+		// repository has no commits, so nothing has deployed and a deploy is
+		// refused until one is pushed (w4/m995). The Deploys and Events pages
+		// say so.
+		"isGithubRepoEmpty": &graphql.Field{
+			Type:    graphql.NewNonNull(graphql.Boolean),
+			Resolve: repoEmptyResolve,
+		},
 	},
 })
 
@@ -791,6 +799,21 @@ func repoCommitsResolve(p graphql.ResolveParams) (any, error) {
 		num = n
 	}
 	return r.RepoCommits(ctx, id, gqlutil.Str(p.Args, "branch"), num)
+}
+
+func repoEmptyResolve(p graphql.ResolveParams) (any, error) {
+	a, ok := p.Source.(AppView)
+	if !ok || a.Repo == "" {
+		return false, nil
+	}
+	r, ok := core.RepoCommitsFrom(p.Context)
+	if !ok {
+		return false, nil
+	}
+	// A read that fails is not empty: the field is non-null and rides every
+	// Server query, so an error here must not null the whole service.
+	empty, err := r.RepoEmpty(core.WithRepoEmptyPageRead(p.Context), a.ID)
+	return err == nil && empty, nil
 }
 
 func repoCommitResolve(p graphql.ResolveParams) (any, error) {

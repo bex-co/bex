@@ -44,6 +44,7 @@ import { useEnvironments } from "@/features/environments/hooks/use-environments"
 import { useServiceBase } from "@/features/services/lib/service-base";
 import { showsFreeSpinDownNotice } from "@/features/services/lib/auto-sleep";
 import { FreeSpinDownNotice } from "@/features/services/components/free-service-notices";
+import { RepoEmptyNotice } from "@/features/services/components/repo-empty-notice";
 import { useLocalDateTime } from "@/common/hooks/use-local-date";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import {
@@ -472,10 +473,14 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
       )}
     </Card>
   );
-  // Render's spin-down notice opens a Free web service's feed (w4/m727).
-  return showsFreeSpinDownNotice(service) ? (
+  // Render's spin-down notice opens a Free web service's feed (w4/m727), and
+  // its empty-repository notice follows (w4/m995).
+  const spinDown = showsFreeSpinDownNotice(service);
+  const repoEmpty = service?.isGithubRepoEmpty ? service : null;
+  return spinDown || repoEmpty ? (
     <div className="space-y-4">
-      <FreeSpinDownNotice serviceId={serviceId} />
+      {spinDown ? <FreeSpinDownNotice serviceId={serviceId} /> : null}
+      {repoEmpty ? <RepoEmptyNotice service={repoEmpty} /> : null}
       {feed}
     </div>
   ) : (

@@ -1350,6 +1350,12 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	if app.Spec.Repo == "" {
 		return halt(r.fail(ctx, app, "BadSpec", fmt.Errorf("one of spec.image or spec.repo is required")))
 	}
+	// A service created from a repository with no commits has nothing to clone:
+	// it waits for its first deploy instead of failing one (w4/m995).
+	if _, empty := app.Annotations[appv1alpha1.AnnotationRepoEmpty]; empty {
+		r.setPhaseWith(ctx, app, appv1alpha1.PhasePending, appv1alpha1.ReasonRepoEmpty, appv1alpha1.RepoEmptyMessage, false)
+		return halt(ctrl.Result{}, nil)
+	}
 	// A terminally failed build for THIS RELEASE generation is settled (w2/m82
 	// t006): the Build condition r.fail wrote is the durable marker. Everything
 	// below this gate dispatches or observes a build Job — and EnsureBuild is

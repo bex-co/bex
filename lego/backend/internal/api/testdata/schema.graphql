@@ -3865,6 +3865,7 @@ type Service {
   ipAllowList: [String]
   ipAllowListEntries: [IPAllowListEntry]
   ipAllowListProxiedDomains: [String!]
+  isGithubRepoEmpty: Boolean!
   lastSuccessfulRunAt: String
   latestDeployId: String
   linkedEnvGroupIds: [String]

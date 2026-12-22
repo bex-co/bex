@@ -233,6 +233,12 @@ export interface ServiceView {
    */
   autoDeployDisabledReason?: string | null;
   /**
+   * The service's Git repository has no commits, so nothing has deployed and a
+   * deploy is refused until one is pushed (Render's `isGithubRepoEmpty`,
+   * w4/m995); false when not selected (list query).
+   */
+  isGithubRepoEmpty?: boolean;
+  /**
    * The linked environment groups in PRECEDENCE order (w2/m94/t003): the order
    * the links were added, which is `spec.envFromSecrets` order. The operator
    * emits those Secrets as `envFrom` sources in this order and Kubernetes lets

@@ -6922,6 +6922,24 @@ const esServices: Record<string, TranslationEntry> = {
     message: "No se pudo iniciar el despliegue.",
     description: "Toast after triggerDeploy fails",
   },
+  "services.repoEmptyNoticeService": {
+    message:
+      "Tu servicio no se ha desplegado porque el repositorio está vacío. Haz un commit antes de volver a intentarlo.",
+    description:
+      "Deploys and Events pages notice for a service whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.repoEmptyNoticeCron": {
+    message:
+      "Tu cron job no se ha ejecutado porque el repositorio está vacío. Haz un commit antes de volver a intentarlo.",
+    description:
+      "Deploys, Events and Runs pages notice for a cron job whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.deployRepoEmptyError": {
+    message:
+      "No se pudo desplegar tu servicio porque el repositorio de Git está vacío. Haz un commit antes de volver a intentarlo.",
+    description:
+      "Toast after Manual Deploy is refused because the Git repository has no commits",
+  },
   "services.cancelDeploySuccess": {
     message: "Despliegue cancelado.",
     description: "Toast after cancelDeploy succeeds",

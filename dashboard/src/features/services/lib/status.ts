@@ -246,6 +246,7 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
       "autoDeployDisabledReason" in s
         ? (s.autoDeployDisabledReason ?? null)
         : null,
+    isGithubRepoEmpty: "isGithubRepoEmpty" in s && s.isGithubRepoEmpty === true,
     linkedEnvGroupIds:
       "linkedEnvGroupIds" in s
         ? ((s.linkedEnvGroupIds ?? []).filter(

@@ -148,7 +148,11 @@ export function useTriggerDeploy(): UseTriggerDeployResult {
     } catch (err) {
       if (err instanceof ProtectedConfirmationDismissed) return null;
       toast.error(
-        mutationErrorMessage(err, t("services.triggerDeployError")),
+        // Render's dashboard matches the refusal's sentence, and shows its
+        // own copy (w4/m995).
+        /git repository is empty/i.test(mutationErrorMessage(err, ""))
+          ? t("services.deployRepoEmptyError")
+          : mutationErrorMessage(err, t("services.triggerDeployError")),
         opts?.toastOnlyFailure
           ? { duration: Infinity, closeButton: true }
           : undefined,

@@ -6815,6 +6815,24 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "デプロイを開始できませんでした。",
     description: "Toast after triggerDeploy fails",
   },
+  "services.repoEmptyNoticeService": {
+    message:
+      "リポジトリが空のため、サービスはデプロイされていません。コミットしてから、もう一度お試しください。",
+    description:
+      "Deploys and Events pages notice for a service whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.repoEmptyNoticeCron": {
+    message:
+      "リポジトリが空のため、Cron ジョブは実行されていません。コミットしてから、もう一度お試しください。",
+    description:
+      "Deploys, Events and Runs pages notice for a cron job whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.deployRepoEmptyError": {
+    message:
+      "Git リポジトリが空のため、サービスをデプロイできませんでした。コミットしてから、もう一度お試しください。",
+    description:
+      "Toast after Manual Deploy is refused because the Git repository has no commits",
+  },
   "services.cancelDeploySuccess": {
     message: "デプロイをキャンセルしました。",
     description: "Toast after cancelDeploy succeeds",

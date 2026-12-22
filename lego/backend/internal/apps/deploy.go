@@ -5642,11 +5642,16 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	// release and filing a deploy row the reconciler would only close as
 	// canceled ("Canceled when the service was suspended"). Resume keeps the
 	// prior release serving; the next deploy rolls the saved change (w4/366).
-	suspendedHold := deploySpecChanged && existing.Spec.Suspended
+	hold := deploySpecChanged && existing.Spec.Suspended
+	// So does one still waiting for its repository's first commit; a sync that
+	// gives it a source with something to deploy ends that wait (w4/m995).
+	if _, waiting := existing.Annotations[appv1alpha1.AnnotationRepoEmpty]; waiting && deploySpecChanged && !hold {
+		hold = core.AppRepoEmpty(ctx, s.Commits, s.AppWorkspace(ctx, existing), final)
+	}
 	// Behind a deploy the operator has not adopted yet, the sync's release
 	// waits for that adoption and then pends behind it, rather than replacing
 	// it (Render's Wait, w8/390).
-	if deploySpecChanged && !suspendedHold {
+	if deploySpecChanged && !hold {
 		lister, _ := s.Store.(rollout.DeployLister)
 		if err := rollout.AwaitAdoption(ctx, s.Client, lister, existing, 0); err != nil {
 			return AppView{}, err
@@ -5668,10 +5673,11 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	}
 	oldCloneSecret := existing.Spec.CloneSecret
 	if deploySpecChanged {
-		if suspendedHold {
+		if hold {
 			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, strconv.FormatInt(existing.Generation+1, 10))
 		} else {
 			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(existing.Generation+1, 10))
+			delete(existing.Annotations, appv1alpha1.AnnotationRepoEmpty)
 		}
 		// final already holds desired applied over existing (the change probe
 		// above), so adopt it instead of running a second apply pass.
@@ -5713,7 +5719,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 			return AppView{}, err
 		}
 	}
-	if deploySpecChanged && !suspendedHold {
+	if deploySpecChanged && !hold {
 		// The redeploy builds the branch tip its deploy row records, as a
 		// deploy trigger does, never a commit an earlier deploy pinned; an
 		// unresolved tip builds the branch (w5/138).
@@ -5756,7 +5762,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 			log.Printf("apps: clear clone secret for %s after Blueprint build-source link: %v", existing.Name, err)
 		}
 	}
-	if deploySpecChanged && !suspendedHold {
+	if deploySpecChanged && !hold {
 		noteBlueprintDeploy(ctx, existing)
 	}
 	recordHostClaims(ctx, existing)

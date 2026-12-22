@@ -6775,6 +6775,24 @@ const koServices: Record<string, TranslationEntry> = {
     message: "배포를 시작하지 못했습니다.",
     description: "Toast after triggerDeploy fails",
   },
+  "services.repoEmptyNoticeService": {
+    message:
+      "저장소가 비어 있어 서비스가 배포되지 않았습니다. 커밋한 후 다시 시도하세요.",
+    description:
+      "Deploys and Events pages notice for a service whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.repoEmptyNoticeCron": {
+    message:
+      "저장소가 비어 있어 크론 잡이 실행되지 않았습니다. 커밋한 후 다시 시도하세요.",
+    description:
+      "Deploys, Events and Runs pages notice for a cron job whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.deployRepoEmptyError": {
+    message:
+      "Git 저장소가 비어 있어 서비스를 배포할 수 없습니다. 커밋한 후 다시 시도하세요.",
+    description:
+      "Toast after Manual Deploy is refused because the Git repository has no commits",
+  },
   "services.cancelDeploySuccess": {
     message: "배포를 취소했습니다.",
     description: "Toast after cancelDeploy succeeds",

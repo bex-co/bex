@@ -6811,6 +6811,24 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Couldn't trigger deploy.",
     description: "Toast after triggerDeploy fails",
   },
+  "services.repoEmptyNoticeService": {
+    message:
+      "Your service has not been deployed because the repository is empty. Make a commit before retrying.",
+    description:
+      "Deploys and Events pages notice for a service whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.repoEmptyNoticeCron": {
+    message:
+      "Your cron job has not been run because the repository is empty. Make a commit before retrying.",
+    description:
+      "Deploys, Events and Runs pages notice for a cron job whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.deployRepoEmptyError": {
+    message:
+      "Your service could not be deployed because the Git repository is empty. Make a commit before retrying.",
+    description:
+      "Toast after Manual Deploy is refused because the Git repository has no commits",
+  },
   "services.cancelDeploySuccess": {
     message: "Deploy canceled.",
     description: "Toast after cancelDeploy succeeds",

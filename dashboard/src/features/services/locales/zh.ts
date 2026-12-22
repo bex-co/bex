@@ -6645,6 +6645,23 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "无法触发部署。",
     description: "Toast after triggerDeploy fails",
   },
+  "services.repoEmptyNoticeService": {
+    message: "由于仓库为空，你的服务尚未部署。请先提交一次 commit，然后重试。",
+    description:
+      "Deploys and Events pages notice for a service whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.repoEmptyNoticeCron": {
+    message:
+      "由于仓库为空，你的 Cron Job 尚未运行。请先提交一次 commit，然后重试。",
+    description:
+      "Deploys, Events and Runs pages notice for a cron job whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.deployRepoEmptyError": {
+    message:
+      "由于 Git 仓库为空，无法部署你的服务。请先提交一次 commit，然后重试。",
+    description:
+      "Toast after Manual Deploy is refused because the Git repository has no commits",
+  },
   "services.cancelDeploySuccess": {
     message: "部署已取消。",
     description: "Toast after cancelDeploy succeeds",

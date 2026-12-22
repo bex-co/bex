@@ -980,3 +980,40 @@ func TestBillingEnforcementAsksOnlyAWriteThatWouldRoll(t *testing.T) {
 		}
 	}
 }
+
+// w4/m995: the operator builds nothing for a service waiting for its
+// repository's first commit, so a deploy row a settings or environment save
+// opened would never settle, and the first push would wait behind it. The save
+// is held for that push; one that gives the service another source ends the wait.
+func TestARollingWriteOnAnEmptyRepositoryIsHeldForTheFirstPush(t *testing.T) {
+	const repo = "https://github.com/octo/empty"
+	for name, tc := range map[string]struct {
+		mutate   func(*appv1alpha1.App)
+		wantHeld bool
+	}{
+		"a setting":        {func(a *appv1alpha1.App) { a.Spec.HealthCheckPath = "/healthz" }, true},
+		"another repo":     {func(a *appv1alpha1.App) { a.Spec.Repo = "https://github.com/octo/app" }, false},
+		"a prebuilt image": {func(a *appv1alpha1.App) { a.Spec.Repo, a.Spec.Image = "", "nginx:1" }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+			a.Spec.Repo, a.Spec.Image = repo, ""
+			a.Annotations = map[string]string{appv1alpha1.AnnotationRepoEmpty: "true"}
+			if err := cl.Update(context.Background(), a); err != nil {
+				t.Fatal(err)
+			}
+			ds := &fakeDeployStore{}
+			if err := (&Tracker{Store: ds}).PatchLocked(context.Background(), cl, a, store.TriggerConfigChange, func(a *appv1alpha1.App) error {
+				tc.mutate(a)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, waiting := a.Annotations[appv1alpha1.AnnotationRepoEmpty]
+			_, pending := a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]
+			if opened := len(ds.created) == 1; waiting != tc.wantHeld || pending != tc.wantHeld || opened == tc.wantHeld {
+				t.Errorf("waiting %v, pending %v, deploy opened %v; want held %v", waiting, pending, opened, tc.wantHeld)
+			}
+		})
+	}
+}

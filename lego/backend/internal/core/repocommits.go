@@ -19,6 +19,8 @@ package core
 import (
 	"context"
 	"time"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // GitCommit is Render's dashboard `GitCommit` as its `commitFields` fragment
@@ -55,6 +57,54 @@ const CodeRepoCommitsUnlistable = "REPO_COMMITS_UNLISTABLE"
 var ErrRepoCommitsUnlistable error = NewBadRequestError(CodeRepoCommitsUnlistable,
 	"bex can list the commits of a GitHub repository only; enter the commit's SHA", nil)
 
+// RepoEmptyChecker is the optional seam a commit resolver offers: whether a
+// service's Git repository has no commits (Render's `isGithubRepoEmpty`,
+// w4/m995). A repository it cannot read, or on a host it cannot ask, is not
+// empty: false with the error, so a deploy opens as it always has.
+type RepoEmptyChecker interface {
+	RepoEmpty(ctx context.Context, workspaceID, repoURL string) (bool, error)
+}
+
+type repoEmptyReadCtxKey struct{}
+
+// WithRepoEmptyPageRead marks a RepoEmpty read made for a page that polls it:
+// the answer may be a few seconds old, or minutes for a repository bex reads
+// anonymously. A deploy or a create asks without it and always reads fresh,
+// so a first push is never refused as empty.
+func WithRepoEmptyPageRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, repoEmptyReadCtxKey{}, true)
+}
+
+// RepoEmptyPageRead reports whether ctx came through WithRepoEmptyPageRead.
+func RepoEmptyPageRead(ctx context.Context) bool {
+	page, _ := ctx.Value(repoEmptyReadCtxKey{}).(bool)
+	return page
+}
+
+// AppRepoEmpty asks resolver, when it is a RepoEmptyChecker, whether a's own
+// Git repository, read through workspace's connection, has no commits. A
+// service with no repository of its own, a resolver that cannot say and a
+// failed read are not empty, so a deploy opens as it always has.
+func AppRepoEmpty(ctx context.Context, resolver any, workspace string, a *appv1alpha1.App) bool {
+	checker, ok := resolver.(RepoEmptyChecker)
+	if !ok || a.Spec.Repo == "" || a.Spec.BuildSource != nil || IsBuildSource(a) {
+		return false
+	}
+	empty, err := checker.RepoEmpty(ctx, workspace, a.Spec.Repo)
+	return err == nil && empty
+}
+
+// CodeRepoEmpty is the code of the refusal a deploy of an empty repository
+// answers.
+const CodeRepoEmpty = "repo_empty"
+
+// RepoEmptyDeployMessage is Render's refusal of a deploy of an empty
+// repository, which its dashboard matches as /git repository is empty/.
+const RepoEmptyDeployMessage = "Your service could not be deployed because the Git repository is empty. Make a commit before retrying."
+
+// ErrRepoEmpty is that refusal: 400 (Render publishes no status for it).
+var ErrRepoEmpty error = NewBadRequestError(CodeRepoEmpty, RepoEmptyDeployMessage, nil)
+
 // RepoCommitReader is the seam apps' Service GraphQL type nests a service's
 // commit reads through, Render's `server.repo.commits(branch, num)` and
 // `server.repo.commit(ref)`; the apps Service satisfies it. Its BuildSource
@@ -67,6 +117,8 @@ var ErrRepoCommitsUnlistable error = NewBadRequestError(CodeRepoCommitsUnlistabl
 type RepoCommitReader interface {
 	RepoCommits(ctx context.Context, service, branch string, num int) ([]GitCommit, error)
 	RepoCommit(ctx context.Context, service, ref string) (*GitCommit, error)
+	// RepoEmpty is Render's `server.isGithubRepoEmpty` (w4/m995).
+	RepoEmpty(ctx context.Context, service string) (bool, error)
 }
 
 type repoCommitReaderCtxKey struct{}

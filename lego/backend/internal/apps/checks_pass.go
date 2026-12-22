@@ -428,6 +428,9 @@ func (s *Service) dispatchCheckedCommit(ctx context.Context, a *appv1alpha1.App,
 			live.Annotations[resourcemeta.AnnotCheckedImageVersion] = strconv.FormatInt(rowVersion, 10)
 		}
 		core.StampReleaseGeneration(live, generation)
+		// The first push to a repository that had no commits ends the wait
+		// (w4/m995).
+		delete(live.Annotations, appv1alpha1.AnnotationRepoEmpty)
 		rollout.ActivatePendingProjectionReferences(live)
 		if cloneSecret != "" {
 			live.Spec.CloneSecret = cloneSecret

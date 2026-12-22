@@ -86,6 +86,34 @@ var _ = Describe("Build minutes exhausted (w6/m308)", func() {
 		Expect(appv1alpha1.IsBuildFailureReason(ready.Reason)).To(BeTrue(), "bex-api closes the deploy build_failed")
 	})
 
+	// w4/m995: a service created from a repository with no commits waits for its
+	// first deploy: no build, no failure, until the wait is removed.
+	It("holds an App on an empty repository without building or failing, and builds once the wait is removed", func() {
+		create("empty-repo", "")
+		a := envtestApp(nn("empty-repo"))
+		// A setting saved while it waits is held beside the wait
+		// (rollout.Snapshot.Stamp), and must not start a build either.
+		a.Annotations = map[string]string{
+			appv1alpha1.AnnotationRepoEmpty:               "true",
+			appv1alpha1.AnnotationReleaseGeneration:       "1",
+			appv1alpha1.AnnotationPendingSourceGeneration: "2",
+		}
+		Expect(k8sClient.Update(ctx, a)).To(Succeed())
+		reconcileN(r(), "empty-repo", 3)
+		Expect(jobExists("empty-repo")).To(BeFalse(), "no build may start on an empty repository")
+		a = envtestApp(nn("empty-repo"))
+		Expect(a.Status.Phase).To(Equal(appv1alpha1.PhasePending))
+		ready := meta.FindStatusCondition(a.Status.Conditions, appv1alpha1.ConditionReady)
+		Expect(ready.Reason).To(Equal(appv1alpha1.ReasonRepoEmpty))
+		Expect(appv1alpha1.IsBuildFailureReason(ready.Reason)).To(BeFalse())
+
+		delete(a.Annotations, appv1alpha1.AnnotationRepoEmpty)
+		a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "3"
+		Expect(k8sClient.Update(ctx, a)).To(Succeed())
+		reconcileN(r(), "empty-repo", 3)
+		Expect(jobExists("empty-repo")).To(BeTrue(), "the first deploy builds as any other")
+	})
+
 	It("ignores a mark from an earlier month", func() {
 		create("last-month", time.Now().UTC().AddDate(0, -1, 0).Format("2006-01"))
 		reconcileN(r(), "last-month", 3)

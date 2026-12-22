@@ -3760,6 +3760,13 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 	if s.Store != nil && tenantID != "" {
 		// The branch tip this create will build, resolved best-effort.
 		firstCommit := s.resolveDeployCommit(ctx, tenantID, req.Repo, a.Spec.Branch)
+		// A repository with no commits has nothing to build: the service waits
+		// for its first deploy instead of opening one that can only fail, as
+		// Render's isGithubRepoEmpty does (w4/m995).
+		repoEmpty := firstCommit.Hash == "" && core.AppRepoEmpty(ctx, s.Commits, tenantID, a)
+		if repoEmpty {
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationRepoEmpty, "true")
+		}
 		createCtx := ctx
 		if req.Repo != "" {
 			createCtx = store.WithDeployRuntime(ctx, core.EffectiveRuntime(a.Spec, a.Spec.Type))
@@ -3791,6 +3798,7 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 			EnvironmentID:        environment.ID,
 			// Provenance for the first deploy row CreateApp opens (w9/001).
 			FirstDeployCommit: firstCommit,
+			SkipFirstDeploy:   repoEmpty,
 			// Withheld from the projector until this create's own App exists
 			// (writeInitialApp completes it). A pass in between would create
 			// the App from the row's narrower projection, and this create's
@@ -5475,6 +5483,9 @@ func (s *Service) redeployFetched(ctx context.Context, a *appv1alpha1.App, commi
 	// commit provenance that a generic config_change row cannot carry.
 	v, err := s.patchUntracked(ctx, a, func(a *appv1alpha1.App) {
 		core.StampReleaseGeneration(a, previousGeneration+1)
+		// The first push to a repository that had no commits ends the wait
+		// (w4/m995).
+		delete(a.Annotations, appv1alpha1.AnnotationRepoEmpty)
 		// Env-group links staged on a Build Source carrier (or an Auto-Deploy-off
 		// service) ship in the next release, keeping group refs in creation order,
 		// and staged save-only env/file projection references activate into spec.
@@ -7865,8 +7876,8 @@ const (
 // Render's "A service on the free plan resumes without a new deploy": its
 // plan is the one it reports (spec.tier), so one with a paid plan saved comes
 // back through the deploy that applies it. So does a service ResumeDeploy
-// opens none for (the store is off): the plain write every other intent verb
-// makes.
+// opens none for (the store is off, or its repository has no commits): the
+// plain write every other intent verb makes.
 func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, lifted []string) (AppView, resumeOutcome, error) {
 	if id := managedAppID(a); s.ResumeDeploy != nil && s.Store != nil && id != "" && !core.FreeWebService(a.Spec.Type, a.Spec.Tier) {
 		if err := core.NotFoundIfDeleting(a); err != nil {

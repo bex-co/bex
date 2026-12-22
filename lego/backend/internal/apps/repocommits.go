@@ -107,6 +107,23 @@ func (s *Service) RepoCommit(ctx context.Context, name, ref string) (*core.GitCo
 	return &commit, nil
 }
 
+// RepoEmpty is Render's `server.isGithubRepoEmpty` (w4/m995): whether the
+// service's Git repository has no commits, so nothing can deploy yet. A Viewer
+// may read it, as they may read the service. A service with no Git repository
+// of its own, or a resolver that cannot say, is not empty.
+func (s *Service) RepoEmpty(ctx context.Context, name string) (bool, error) {
+	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
+	if err != nil {
+		return false, err
+	}
+	// A service that has served a release was built from a commit: its pages
+	// poll this field, so they spend no GitHub read on it.
+	if releaseServed(a) {
+		return false, nil
+	}
+	return core.AppRepoEmpty(ctx, s.Commits, s.AppWorkspace(ctx, a), a), nil
+}
+
 // commitPickerSource refuses, by name, a service Render offers no Deploy a
 // specific commit for: one that deploys a Build Source's builds, an image or
 // a cron job's schedule, and an image-backed build source, which Render

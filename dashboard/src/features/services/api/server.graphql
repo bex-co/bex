@@ -128,6 +128,10 @@ query Server($id: String!) {
     # dashboard rollback or specific-commit deploy's switch-off stands, as
     # Render's server.autoDeployDisabledReason; the header's banner reads it.
     autoDeployDisabledReason
+    # isGithubRepoEmpty (w4/m995): the Git repository has no commits, so
+    # nothing has deployed; the Deploys, Events and Runs pages say so, as
+    # Render's server.isGithubRepoEmpty does.
+    isGithubRepoEmpty
     # environmentId is the service's authoritative Environment scope; null means
     # workspace-scoped (no Environment). The Environment tab's env-groups panel
     # decides link compatibility and Create's initial scope from it rather than

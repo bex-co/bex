@@ -2,6 +2,7 @@ import { AutoDeployOffBanner } from "@/features/deploys/components/auto-deploy-o
 import { DeploysListPage } from "@/features/deploys/components/deploys-list-page";
 import { showsManualOnlyBanner } from "@/features/deploys/lib/auto-deploy-off";
 import { FreeSpinDownNotice } from "@/features/services/components/free-service-notices";
+import { RepoEmptyNotice } from "@/features/services/components/repo-empty-notice";
 import { useServer } from "@/features/services/hooks/use-server";
 import { showsFreeSpinDownNotice } from "@/features/services/lib/auto-sleep";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
@@ -43,11 +44,14 @@ export function DeployHistoryView({
   // Render's Deploys page (`HW`) has no auto-deploy-off banner; keep only
   // w10/m375's manual-only notice for unreachable repositories (w35/m1083).
   const bannered = showsManualOnlyBanner(service);
+  // Render's notice while the repository has no commit to deploy (w4/m995).
+  const repoEmpty = service?.isGithubRepoEmpty ? service : null;
   return (
     <ActivityGate>
-      {spinDown || bannered ? (
+      {spinDown || bannered || repoEmpty ? (
         <div className="space-y-4">
           {spinDown ? <FreeSpinDownNotice serviceId={serviceId} /> : null}
+          {repoEmpty ? <RepoEmptyNotice service={repoEmpty} /> : null}
           {bannered ? <AutoDeployOffBanner /> : null}
           {list}
         </div>

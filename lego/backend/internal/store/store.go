@@ -221,6 +221,10 @@ type App struct {
 	// commit metadata (image-backed app, or no GitHub connection to resolve
 	// the branch through).
 	FirstDeployCommit CommitInfo `json:"-"`
+	// SkipFirstDeploy is CreateApp INPUT only (w4/m995): open no first deploy,
+	// for a service whose Git repository has no commits to build. The first
+	// push or deploy trigger opens the first one.
+	SkipFirstDeploy bool `json:"-"`
 	// FirstDeployID is CreateApp OUTPUT only (w3/m14): the id minted for the
 	// first deploy row. Callers use it to navigate straight to the deploy page.
 	// Not stored on the app row — only populated by CreateApp, never read back.
@@ -1689,7 +1693,9 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 			if deployRepo != "" {
 				deployRuntime = DeployRuntimeFrom(ctx)
 			}
-			if _, err := tx.Exec(ctx,
+			if a.SkipFirstDeploy {
+				deployID = ""
+			} else if _, err := tx.Exec(ctx,
 				// The resolved commit's author time and build, as every other
 				// deploy insert writes them (w4/638).
 				// The first release runs the plan the service is created on.

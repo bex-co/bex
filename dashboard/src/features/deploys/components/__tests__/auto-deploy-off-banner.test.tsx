@@ -31,6 +31,7 @@ const serverState: {
   type?: string;
   plan?: string | null;
   suspended?: boolean;
+  isGithubRepoEmpty?: boolean;
 } = { repo: null, autoDeploy: null, branch: null };
 vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => ({
@@ -107,7 +108,31 @@ describe("deploys manual-only banner (w10/m375, w35/m1083)", () => {
       type: "web_service",
       plan: "starter",
       suspended: false,
+      isGithubRepoEmpty: false,
     });
+  });
+
+  // w4/m995: Render's notice while the repository has no commit to deploy.
+  it("opens the history with Render's empty-repository notice, a cron job's in its own words, and drops it once a commit is pushed", async () => {
+    Object.assign(serverState, { isGithubRepoEmpty: true });
+    const { unmount } = renderAt("/services/web/deploys");
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "Your service has not been deployed because the repository is empty",
+    );
+    expect(screen.getByTestId("deploy-list")).toBeInTheDocument();
+    unmount();
+
+    Object.assign(serverState, { type: "cron_job" });
+    const cron = renderAt("/services/web/deploys");
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "Your cron job has not been run because the repository is empty",
+    );
+    cron.unmount();
+
+    Object.assign(serverState, { isGithubRepoEmpty: false });
+    renderAt("/services/web/deploys");
+    expect(await screen.findByTestId("deploy-list")).toBeInTheDocument();
+    expect(screen.queryByRole("note")).toBeNull();
   });
 
   it("flags only a repo-backed service whose auto-deploy is off", () => {

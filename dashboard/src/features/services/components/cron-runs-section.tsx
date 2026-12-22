@@ -38,6 +38,7 @@ import {
 } from "@/features/services/components/cron-runs-frame";
 import { useCronRuns } from "@/features/services/hooks/use-cron-runs";
 import { useServer } from "@/features/services/hooks/use-server";
+import { RepoEmptyNotice } from "@/features/services/components/repo-empty-notice";
 import {
   CRON_RUN_STATUS_WORD,
   type CronRunStatus,
@@ -166,7 +167,10 @@ function CronRuns({ serviceId }: { serviceId: string }) {
   }
 
   let body;
-  if (runs.length === 0) {
+  if (runs.length === 0 && service?.isGithubRepoEmpty) {
+    // Render's `empty-repo` state: nothing can run before the first commit.
+    body = <RepoEmptyNotice service={service} />;
+  } else if (runs.length === 0) {
     // Render's two empty states: a cron job whose build never succeeded has
     // never run; one with a build has not run lately.
     const built = !service || hasServed(service);

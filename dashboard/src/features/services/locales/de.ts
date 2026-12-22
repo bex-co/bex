@@ -6913,6 +6913,24 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Deployment konnte nicht ausgelöst werden.",
     description: "Toast after triggerDeploy fails",
   },
+  "services.repoEmptyNoticeService": {
+    message:
+      "Dein Service wurde nicht bereitgestellt, weil das Repository leer ist. Erstelle einen Commit und versuche es erneut.",
+    description:
+      "Deploys and Events pages notice for a service whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.repoEmptyNoticeCron": {
+    message:
+      "Dein Cron-Job wurde nicht ausgeführt, weil das Repository leer ist. Erstelle einen Commit und versuche es erneut.",
+    description:
+      "Deploys, Events and Runs pages notice for a cron job whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.deployRepoEmptyError": {
+    message:
+      "Dein Service konnte nicht bereitgestellt werden, weil das Git-Repository leer ist. Erstelle einen Commit und versuche es erneut.",
+    description:
+      "Toast after Manual Deploy is refused because the Git repository has no commits",
+  },
   "services.cancelDeploySuccess": {
     message: "Deployment abgebrochen.",
     description: "Toast after cancelDeploy succeeds",

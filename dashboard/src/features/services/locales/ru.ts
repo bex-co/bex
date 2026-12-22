@@ -6928,6 +6928,24 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Не удалось запустить деплой.",
     description: "Toast after triggerDeploy fails",
   },
+  "services.repoEmptyNoticeService": {
+    message:
+      "Ваш сервис не был развёрнут, так как репозиторий пуст. Сделайте коммит и повторите попытку.",
+    description:
+      "Deploys and Events pages notice for a service whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.repoEmptyNoticeCron": {
+    message:
+      "Ваше cron-задание не было выполнено, так как репозиторий пуст. Сделайте коммит и повторите попытку.",
+    description:
+      "Deploys, Events and Runs pages notice for a cron job whose Git repository has no commits (Render's isGithubRepoEmpty)",
+  },
+  "services.deployRepoEmptyError": {
+    message:
+      "Не удалось развернуть ваш сервис, так как Git-репозиторий пуст. Сделайте коммит и повторите попытку.",
+    description:
+      "Toast after Manual Deploy is refused because the Git repository has no commits",
+  },
   "services.cancelDeploySuccess": {
     message: "Деплой отменён.",
     description: "Toast after cancelDeploy succeeds",

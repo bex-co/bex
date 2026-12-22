@@ -171,9 +171,75 @@ func TestClientListCommits(t *testing.T) {
 			t.Errorf("status %d err = %v, want ErrNoBranchCommits", s, err)
 		}
 	}
+	// Only the 409 says the repository has no commits at all (w4/m995).
+	status, body = http.StatusConflict, `{"message":"Git Repository is empty."}`
+	if _, err := c.ListCommits(context.Background(), "", "octo", "app", "", 1); !errors.Is(err, ErrEmptyRepository) {
+		t.Errorf("409 err = %v, want ErrEmptyRepository", err)
+	}
+	if got := asked[len(asked)-1]; got != "/repos/octo/app/commits?per_page=1 " {
+		t.Errorf("an empty branch asked %q, want the default branch (no sha)", got)
+	}
+	status, body = http.StatusNotFound, `{"message":"Not Found"}`
+	if _, err := c.ListCommits(context.Background(), "", "octo", "app", "gone", 10); errors.Is(err, ErrEmptyRepository) {
+		t.Errorf("404 err = %v, a missing branch is not an empty repository", err)
+	}
 	status = http.StatusForbidden
 	var apiErr *APIError
 	if _, err := c.ListCommits(context.Background(), "", "octo", "app", "main", 10); !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
 		t.Fatalf("403 err = %v, want an *APIError", err)
+	}
+}
+
+// w4/m995: Render's isGithubRepoEmpty. Only GitHub's 409 is an empty
+// repository; a branch it lacks, a repository bex cannot see and a host that
+// is not GitHub are not, and a failed read is an error the callers open the
+// deploy through.
+func TestRepoEmptyReadsOnlyAnEmptyGitHubRepository(t *testing.T) {
+	ctx := context.Background()
+	const repo = "https://github.com/octo/app"
+	for name, tc := range map[string]struct {
+		err       error
+		repo      string
+		want      bool
+		wantErr   bool
+		wantReads int
+	}{
+		"no commits":      {err: ErrEmptyRepository, repo: repo, want: true, wantReads: 1},
+		"a missing ref":   {err: ErrNoBranchCommits, repo: repo, wantReads: 1},
+		"has commits":     {repo: repo, wantReads: 1},
+		"GitHub is down":  {err: &APIError{Status: http.StatusBadGateway}, repo: repo, wantErr: true, wantReads: 1},
+		"another host":    {err: ErrEmptyRepository, repo: "https://gitlab.com/octo/app"},
+		"not a repo path": {err: ErrEmptyRepository, repo: "https://github.com/octo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cl := &fakeClient{token: "inst-token", listCommitsErr: tc.err}
+			got, err := commitService(cl, true).DeployCommitSource().RepoEmpty(ctx, "default", tc.repo)
+			if got != tc.want || (err != nil) != tc.wantErr {
+				t.Fatalf("RepoEmpty = %v, %v; want %v, error=%v", got, err, tc.want, tc.wantErr)
+			}
+			if len(cl.gotListCommits) != tc.wantReads {
+				t.Fatalf("ListCommits reads = %v, want %d", cl.gotListCommits, tc.wantReads)
+			}
+		})
+	}
+	// An answer is kept briefly and a failed read is not.
+	cl := &fakeClient{token: "inst-token", listCommitsErr: ErrEmptyRepository}
+	svc := commitService(cl, true)
+	for range 3 {
+		if empty, _ := svc.DeployCommitSource().RepoEmpty(core.WithRepoEmptyPageRead(ctx), "default", repo); !empty {
+			t.Fatal("want empty")
+		}
+	}
+	if len(cl.gotListCommits) != 1 {
+		t.Errorf("page reads = %d, want 1 within the TTL", len(cl.gotListCommits))
+	}
+	// A deploy's read is never kept: a first push must not be refused as empty.
+	cl.listCommitsErr = nil
+	if empty, _ := svc.DeployCommitSource().RepoEmpty(ctx, "default", repo); empty {
+		t.Error("a deploy's read answered from the page cache")
+	}
+	unconfigured := &Service{Base: &core.Base{Namespace: "default"}}
+	if empty, err := unconfigured.DeployCommitSource().RepoEmpty(ctx, "default", repo); empty || err != nil {
+		t.Errorf("unconfigured GitHub = %v, %v; want not empty", empty, err)
 	}
 }
