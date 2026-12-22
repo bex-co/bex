@@ -27,8 +27,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -44,18 +46,23 @@ import (
 // (w34-routine/300, 299, 282).
 
 // refusedApplyFixture is the workspace each case starts from: a project and
-// environment a group can move into, and a paid web service a file can
-// re-declare. The env group cfg exists at workspace scope.
+// environment a group can move into, holding a paid web service and a paid
+// Key Value a file can re-declare. The env group cfg exists at workspace
+// scope.
 const refusedApplyFixture = `projects:
   - name: ops
     environments:
       - name: prod
-services:
-  - name: legacy
-    type: web
-    runtime: image
-    image: {url: nginx:1}
-    plan: starter
+        services:
+          - name: legacy
+            type: web
+            runtime: image
+            image: {url: nginx:1}
+            plan: starter
+          - type: keyvalue
+            name: sessions
+            plan: starter
+            ipAllowList: []
 `
 
 // refusedApplyResources is written before any service of a refused file: a
@@ -106,6 +113,9 @@ func newRefusedApplyWorkspace(t *testing.T) refusedApplyWorkspace {
 	svc.EnvSeeder = &fakeSeeder{}
 	svc.Blueprints = newFakeBlueprintStore()
 	svc.Checks = &fakeChecks{permitted: true}
+	svc.RegistryCreds = hostBoundCredentials{"rcr-hub": "docker.io"}
+	svc.ExitGuards = refusedApplyExitGuards(svc, st)
+	svc.EnvironmentProtection = groupingProtection{st}
 	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: refusedApplyFixture}); err != nil {
 		t.Fatalf("deploy the fixture: %v", err)
 	}
@@ -162,7 +172,19 @@ type refusedApplyCase struct {
 	change func(t *testing.T, w refusedApplyWorkspace)
 	// refusal is in validate's located error and the apply's.
 	refusal, path string
+	// exempt are the callers the refusal does not bind, who still apply the
+	// file: an Admin, a push's own sync.
+	exempt []string
+	// writeCheckElsewhere names where the write's own check is tested when
+	// the harness's fakes do not model it
+	// (TestTheApplyStillRefusesWhatChangesAfterItsPlan).
+	writeCheckElsewhere string
 }
+
+const (
+	anAdmin      = "an Admin"
+	aPushOwnSync = "a push's own sync"
+)
 
 func refusedApplyCases() []refusedApplyCase {
 	return []refusedApplyCase{
@@ -182,6 +204,8 @@ func refusedApplyCases() []refusedApplyCase {
 				}
 			},
 			refusal: core.WorkspaceResourceLimitCode, path: "services[2]",
+			// The fake client admits every create.
+			writeCheckElsewhere: "the tenant quota's admission",
 		},
 		{
 			name: "a fromGroup link to a group scoped to another environment",
@@ -198,6 +222,7 @@ func refusedApplyCases() []refusedApplyCase {
 				w.groups.environments["cfg"] = storageEnvID(t, w.st, "ops", "prod")
 			},
 			refusal: "ENV_GROUP_SERVICE_ENVIRONMENT_MISMATCH", path: "services[1].envVars[0]",
+			writeCheckElsewhere: "envgroups.LinkService (validateGroupServiceEnvironment)",
 		},
 		{
 			name: "checksPass on a repository without the Checks permission",
@@ -214,6 +239,346 @@ func refusedApplyCases() []refusedApplyCase {
 			},
 			refusal: "Checks: read", path: "services[1].autoDeployTrigger",
 		},
+		{
+			// w22/m1210: the binding a creds-less image change keeps.
+			name: "an existing service's image moved off its registry credential's host",
+			manifest: refusedApplyResources + `  - {name: legacy, type: web, runtime: image, image: {url: ghcr.io/acme/legacy:2}, plan: starter}
+`,
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				w.editApp(t, "legacy", func(a *appv1alpha1.App) { a.Spec.RegistryCredentialID = strPtr("rcr-hub") })
+			},
+			refusal: `registry credential "rcr-hub" is for docker.io, not ghcr.io`, path: "services[1]",
+		},
+		{
+			// a page URL the service kept, on a host the file adds.
+			name: "a kept maintenance page on a domain the file adds",
+			manifest: refusedApplyResources + `  - {name: legacy, type: web, runtime: image, image: {url: nginx:1}, plan: starter, domains: [status.acme.dev]}
+`,
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				w.editApp(t, "legacy", func(a *appv1alpha1.App) {
+					a.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{URI: "https://status.acme.dev/"}
+				})
+			},
+			refusal: "maintenanceMode.uri cannot point to the same service", path: "services[1].maintenanceMode",
+		},
+		{
+			// a non-Admin's change to a protected service's variables.
+			name: "a non-Admin's change to a protected service's environment variables",
+			manifest: refusedApplyResources + `  - name: legacy
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter
+    envVars:
+      - {key: MODE, value: live}
+`,
+			change:  protectOps,
+			refusal: core.ProtectedPlacementCode, path: "services[1]",
+			exempt: []string{anAdmin, aPushOwnSync},
+		},
+		{
+			name: "a non-Admin's maintenance toggle on a protected service",
+			manifest: refusedApplyResources + `  - {name: legacy, type: web, runtime: image, image: {url: nginx:1}, plan: starter, maintenanceMode: {enabled: true}}
+`,
+			change:  protectOps,
+			refusal: core.ProtectedPlacementCode, path: "services[1]",
+			exempt: []string{anAdmin, aPushOwnSync},
+		},
+		{
+			name: "a non-Admin's change to a protected service's inbound IP rules",
+			manifest: refusedApplyResources + `  - name: legacy
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter
+    ipAllowList: [{source: 203.0.113.7/32, description: office}]
+`,
+			change:  protectOps,
+			refusal: core.ProtectedPlacementCode, path: "services[1]",
+			exempt: []string{anAdmin, aPushOwnSync},
+		},
+		{
+			// the datastore's own access rules.
+			name: "a non-Admin's change to a protected Key Value's inbound IP rules",
+			manifest: refusedApplyResources + `  - {type: keyvalue, name: sessions, plan: starter, ipAllowList: [{source: 203.0.113.7/32, description: office}]}
+`,
+			change:  protectOps,
+			refusal: core.ProtectedPlacementCode, path: "services[1]",
+			exempt: []string{anAdmin, aPushOwnSync},
+		},
+		{
+			// leaving an isolated environment is its Admin's action,
+			// protected or not.
+			name: "a non-Admin's move out of an isolated environment",
+			manifest: refusedApplyResources + `ungrouped:
+  services:
+    - {name: legacy, type: web, runtime: image, image: {url: nginx:1}, plan: starter}
+`,
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				w.setOpsACL(t, core.ProtectedStatusUnprotected, true)
+				asNonAdmin(w.svc)
+			},
+			refusal: "forbidden", path: "ungrouped.services[0]",
+			exempt: []string{anAdmin},
+		},
+		{
+			// an existing environment's own controls.
+			name: "a non-Admin's change to an existing environment's isolation",
+			manifest: "projects:\n  - name: ops\n    environments:\n      - name: prod\n        networking: {isolation: enabled}\n" +
+				strings.TrimPrefix(refusedApplyResources, "projects:\n"),
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				asNonAdmin(w.svc)
+			},
+			refusal: "forbidden", path: "projects[0].environments[0].networking.isolation",
+			exempt: []string{anAdmin},
+		},
+		{
+			// the workspace's grouping limit, over the whole file.
+			name: "a project past the workspace's grouping limit",
+			manifest: refusedApplyResources + `  - {name: api, type: web, runtime: image, image: {url: nginx:1}, plan: starter}
+`,
+			change: func(_ *testing.T, w refusedApplyWorkspace) {
+				w.svc.MaxGroupings = 1
+			},
+			refusal: "BLUEPRINT_GROUPING_LIMIT", path: "projects[0].environments[0]",
+		},
+		{
+			// a protected environment's group is an Admin's to write.
+			name: "a non-Admin's variables for a group in a protected environment",
+			manifest: "projects:\n  - name: ops\n    environments:\n      - name: prod\n        envVarGroups:\n          - name: cfg\n            envVars:\n              - {key: MODE, value: live}\n" +
+				strings.TrimPrefix(refusedApplyResources, "projects:\n"),
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				w.setOpsACL(t, core.ProtectedStatusProtected, false)
+				ops := storageEnvID(t, w.st, "ops", "prod")
+				w.groups.environments["cfg"] = ops
+				w.groups.adminOnly = func(ctx context.Context, name string) error {
+					if name != "cfg" {
+						return nil
+					}
+					return core.ProtectedAdminError(ops, core.VerbEnvironmentVariables, w.svc.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject("tea-a")))
+				}
+				asNonAdmin(w.svc)
+			},
+			refusal: core.ProtectedPlacementCode, path: "projects[0].environments[0].envVarGroups[0]",
+			exempt: []string{anAdmin, aPushOwnSync},
+		},
+		{
+			// A link adds the group's values to the service's variables.
+			name: "a non-Admin's new group link on a protected service",
+			manifest: refusedApplyResources + `  - name: legacy
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter
+    envVars:
+      - {fromGroup: cfg}
+`,
+			change: func(t *testing.T, w refusedApplyWorkspace) {
+				t.Helper()
+				protectOps(t, w)
+				w.groups.environments["cfg"] = storageEnvID(t, w.st, "ops", "prod")
+			},
+			refusal: core.ProtectedPlacementCode, path: "services[1]",
+			exempt:              []string{anAdmin, aPushOwnSync},
+			writeCheckElsewhere: "TestProtectedEnvGroupVerbsNeedAnAdmin (envgroups.LinkService)",
+		},
+		{
+			// the workspace's group limit, over every group the file
+			// creates.
+			name: "a group past the workspace's group limit",
+			manifest: refusedApplyResources + `  - {name: api, type: web, runtime: image, image: {url: nginx:1}, plan: starter}
+`,
+			change: func(_ *testing.T, w refusedApplyWorkspace) {
+				w.groups.maxGroups = 2
+				w.svc.EnvGroupCreatesFit = w.groups.createsFit
+			},
+			// The apply creates the workspace's groups first, so the
+			// environment's is the first past the limit.
+			refusal: "ENV_GROUP_LIMIT", path: "projects[0].environments[0].envVarGroups[0]",
+		},
+		{
+			// a group's variable limits, on the variables it keeps.
+			name: "a group's variables past its limits once merged",
+			manifest: refusedApplyResources[:strings.Index(refusedApplyResources, "envVarGroups:\n  - name: shared")] +
+				"envVarGroups:\n  - name: cfg\n    envVars:\n      - {key: MODE, value: live}\n" +
+				refusedApplyResources[strings.Index(refusedApplyResources, "buildSources:"):],
+			change: func(_ *testing.T, w refusedApplyWorkspace) {
+				w.groups.refuseWrites = map[string]error{"cfg": core.NewBadRequestError(secrets.EnvVarLimitCode, "environment variable limit of 500 exceeded", nil)}
+			},
+			refusal: secrets.EnvVarLimitCode, path: "envVarGroups[0]",
+		},
+		{
+			// a service's variable limits, on the variables it holds.
+			name: "a service's seeded variables past its limits once merged",
+			manifest: refusedApplyResources + `  - name: legacy
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter
+    envVars:
+      - {key: SECRET, generateValue: true}
+`,
+			change: func(_ *testing.T, w refusedApplyWorkspace) {
+				full := core.NewBadRequestError(secrets.EnvVarLimitCode, "environment variable limit of 500 exceeded", nil)
+				w.svc.EnvSeeder = &fakeSeeder{err: full}
+				w.svc.EnvSeedsFit = func(context.Context, string, map[string]string, []string) error { return full }
+			},
+			refusal: secrets.EnvVarLimitCode, path: "services[1]",
+		},
+		{
+			// the workspace's custom-domain limit, over the file.
+			name: "two services' domains that fit the workspace's limit alone and not together",
+			manifest: refusedApplyResources + `  - {name: api, type: web, runtime: image, image: {url: nginx:1}, plan: starter, domains: [a.acme.dev, b.acme.dev]}
+  - {name: www, type: web, runtime: image, image: {url: nginx:1}, plan: starter, domains: [c.acme.dev, d.acme.dev]}
+`,
+			change: func(_ *testing.T, w refusedApplyWorkspace) {
+				w.svc.MaxCustomDomainsPerWorkspace = 3
+				w.svc.Store = domainCountingStore{blueprintGroupingTestStore: w.st, cl: w.svc.Client}
+			},
+			refusal: "CUSTOM_DOMAIN_LIMIT", path: "services[2].domains",
+		},
+	}
+}
+
+// protectOps makes ops/prod protected and the caller a Developer.
+func protectOps(t *testing.T, w refusedApplyWorkspace) {
+	t.Helper()
+	w.setOpsACL(t, core.ProtectedStatusProtected, false)
+	asNonAdmin(w.svc)
+}
+
+// setOpsACL sets ops/prod's protection and isolation, and the protection its
+// members' rows report.
+func (w refusedApplyWorkspace) setOpsACL(t *testing.T, protectedStatus string, isolated bool) {
+	t.Helper()
+	if err := w.st.SetEnvironmentACL(context.Background(), storageEnvID(t, w.st, "ops", "prod"), protectedStatus, isolated, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The fake store's rows share an id, so legacy's row placement is
+	// recorded by hand, as the PG store holds it.
+	legacy := managedAppID(w.app(t, "legacy"))
+	w.st.protectedStatus = map[string]string{legacy: protectedStatus}
+	project, environment, _ := strings.Cut(groupingAt(t, w.st, "ops", "prod"), "/")
+	w.st.placements = map[string][2]string{legacy: {project, environment}}
+}
+
+// domainCountingStore counts the workspace's custom domains as the hosts its
+// services store, as PGStore counts their claims.
+type domainCountingStore struct {
+	*blueprintGroupingTestStore
+	cl client.Client
+}
+
+func (s domainCountingStore) CountWorkspaceDomainClaims(ctx context.Context, workspaceID string) (int, error) {
+	var apps appv1alpha1.AppList
+	if err := s.cl.List(ctx, &apps); err != nil {
+		return 0, err
+	}
+	count := 0
+	for i := range apps.Items {
+		if apps.Items[i].Labels[core.LabelTenant] == workspaceID {
+			count += claimedHostCount(&apps.Items[i])
+		}
+	}
+	return count, nil
+}
+
+// groupingProtection answers an environment's protection from the grouping
+// store, as the PG store does.
+type groupingProtection struct{ st *blueprintGroupingTestStore }
+
+func (p groupingProtection) GetEnvironmentProtectedStatus(_ context.Context, id string) (string, error) {
+	for _, e := range p.st.environments {
+		if e.ID == id {
+			return e.ProtectedStatus, nil
+		}
+	}
+	return "", store.ErrNotFound
+}
+
+func (w refusedApplyWorkspace) app(t *testing.T, name string) *appv1alpha1.App {
+	t.Helper()
+	return getTenantApp(t, w.svc.Client, "tea-a", name)
+}
+
+// editApp changes a service as an edit outside the file would.
+func (w refusedApplyWorkspace) editApp(t *testing.T, name string, edit func(*appv1alpha1.App)) {
+	t.Helper()
+	a := w.app(t, name)
+	edit(a)
+	if err := w.svc.Client.Update(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hostBoundCredentials is a PullSecretSource whose credentials, by id, each
+// authenticate to one registry host, as registrycreds' refuse another's.
+type hostBoundCredentials map[string]string
+
+func (c hostBoundCredentials) check(image string, credentialID *string) (bool, error) {
+	if credentialID == nil || *credentialID == "" {
+		return false, nil
+	}
+	host, _, _ := strings.Cut(image, "/")
+	if !strings.ContainsAny(host, ".:") {
+		host = "docker.io"
+	}
+	if c[*credentialID] != host {
+		return false, fmt.Errorf("%w: registry credential %q is for %s, not %s", core.ErrBadRequest, *credentialID, c[*credentialID], host)
+	}
+	return true, nil
+}
+
+func (c hostBoundCredentials) ValidatePullSecret(_ context.Context, _, image string, credentialID *string) error {
+	_, err := c.check(image, credentialID)
+	return err
+}
+
+func (c hostBoundCredentials) MaterializePullSecret(_ context.Context, _ string, a *appv1alpha1.App, image string, credentialID *string) (string, bool, error) {
+	ok, err := c.check(image, credentialID)
+	if !ok || err != nil {
+		return "", false, err
+	}
+	return a.Name + "-registry-pull", true, nil
+}
+
+func (hostBoundCredentials) ResolveCredentialNames(context.Context, string, []string) map[string]string {
+	return nil
+}
+
+func (hostBoundCredentials) FindCredentialIDByName(context.Context, string, string) (string, bool, error) {
+	return "", false, nil
+}
+
+// refusedApplyExitGuards is environments.loadExitGuard over the grouping
+// store: leaving a protected, isolated or allow-listed environment needs the
+// workspace's fresh can_manage, a protected one's waived in a Blueprint's own
+// sync.
+func refusedApplyExitGuards(svc *Service, st *blueprintGroupingTestStore) core.ExitGuardLoader {
+	return func(ctx context.Context, workspaceID string) (core.EnvironmentExitGuard, error) {
+		admin := svc.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID))
+		return func(environmentIDs ...string) error {
+			for _, id := range environmentIDs {
+				for _, e := range st.environments {
+					if e.ID != id || !e.ACLBearing() {
+						continue
+					}
+					if e.ProtectedStatus == core.ProtectedStatusProtected {
+						if core.BlueprintSync(ctx) {
+							continue
+						}
+						return core.PlacementRefusal(id, admin)
+					}
+					return admin
+				}
+			}
+			return nil
+		}, nil
 	}
 }
 
@@ -313,6 +678,75 @@ func TestEveryBlueprintApplyRefusesWhatValidateRefusesBeforeItWrites(t *testing.
 			}
 		})
 	}
+}
+
+// TestTheCallersABlueprintRefusalExemptsStillApply is the other half of
+// the preflights above: the plan refuses only the caller the apply would, so
+// an Admin and a push's own sync still validate and apply what they may.
+func TestTheCallersABlueprintRefusalExemptsStillApply(t *testing.T) {
+	for _, tc := range refusedApplyCases() {
+		for _, caller := range tc.exempt {
+			t.Run(tc.name+"/"+caller, func(t *testing.T) {
+				w := newRefusedApplyWorkspace(t)
+				tc.change(t, w)
+				ctx := w.ctx
+				switch caller {
+				default:
+					t.Fatalf("unknown caller %q", caller)
+				case anAdmin:
+					asAdmin(w.svc)
+					if v, err := w.svc.ValidateBlueprint(ctx, "tea-a", tc.manifest, ""); err != nil || !v.Valid {
+						t.Fatalf("validate = %+v, %v; want valid", v.Errors, err)
+					}
+				case aPushOwnSync:
+					// A push's sync carries no member and validates nothing; it
+					// runs unauthorized, as TestBlueprintSyncChangesAProtected-
+					// DatastoresRulesForADeveloper runs it.
+					w.svc.Authz = nil
+					ctx = core.WithBlueprintSync(core.WithActingTenant(context.Background(), "tea-a"))
+				}
+				if _, err := w.svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: tc.manifest}); err != nil {
+					t.Fatalf("deploy = %v, want applied", err)
+				}
+			})
+		}
+	}
+}
+
+// TestTheApplyStillRefusesWhatChangesAfterItsPlan keeps the write-time
+// checks the plan's preflights repeat: a workspace that changes after the
+// plan, here as the apply opens its groupings' transaction, is refused at the
+// resource's own write, as it was before the plan judged it (w22/m1210).
+func TestTheApplyStillRefusesWhatChangesAfterItsPlan(t *testing.T) {
+	for _, tc := range refusedApplyCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.writeCheckElsewhere != "" {
+				t.Skipf("the fakes do not model the write's own check: %s", tc.writeCheckElsewhere)
+			}
+			w := newRefusedApplyWorkspace(t)
+			w.svc.BlueprintGroupsTx = changeOnGroupingTx{passThroughGroupingTx{groups: w.st}, func() { tc.change(t, w) }, new(bool)}
+			_, err := w.svc.DeployStack(w.ctx, DeployRequest{OwnerID: "tea-a", Manifest: tc.manifest})
+			if !refusedBy(tc.refusal, err) {
+				t.Fatalf("deploy = %v, want refused with %q", err, tc.refusal)
+			}
+		})
+	}
+}
+
+// changeOnGroupingTx runs change once, as the apply opens its first
+// groupings' transaction: after the plan, before any resource's write.
+type changeOnGroupingTx struct {
+	passThroughGroupingTx
+	change  func()
+	changed *bool
+}
+
+func (c changeOnGroupingTx) RunGroupingTx(ctx context.Context, fn func(store.GroupingStore) error) error {
+	if !*c.changed {
+		*c.changed = true
+		c.change()
+	}
+	return c.passThroughGroupingTx.RunGroupingTx(ctx, fn)
 }
 
 func assertUnwritten(t *testing.T, w refusedApplyWorkspace, before string) {

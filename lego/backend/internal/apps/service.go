@@ -329,6 +329,12 @@ type Service struct {
 	// envgroups.GroupWritesOwed; nil plans every existing group's variables
 	// as changed, failing closed.
 	EnvGroupWritesOwed func(ctx context.Context, name string, literals map[string]string, generates []string) (bool, error)
+	// EnvGroupCreatesFit reports how many of creates new groups fit under
+	// the workspace's group limit, and the refusal the first past it gets,
+	// so a plan refuses a file whose groups fit one at a time but not
+	// together before the sync's first write (w22/m1210). The composition
+	// root wires envgroups.GroupCreatesFit; nil leaves the limit to the apply.
+	EnvGroupCreatesFit func(ctx context.Context, creates int) (int, error)
 	// EnvGroupRename renames the env group groupID, for a Blueprint sync that
 	// gives a group it applied its declared name back after a rename outside
 	// the file (w8/382). The composition root wires envgroups.GroupRename;
@@ -351,6 +357,14 @@ type Service struct {
 	// not read the service's values. The composition root wires
 	// secrets.BlueprintEnvHeld; nil compares spec.Env alone, as before.
 	EnvStoreHeld func(ctx context.Context, service string, literals map[string]string) (matches, names map[string]bool, err error)
+	// EnvSeedsFit reports whether an existing service's sync:false and
+	// generateValue variables fit its variable limits once merged with the
+	// variables it holds, with the seed's own refusal when not, so a plan
+	// refuses them before the sync's first write (w22/m1210).
+	// core.ErrForbidden means the caller may not read the service's values.
+	// The composition root wires secrets.BlueprintSeedsFit; nil leaves the
+	// limits to the apply.
+	EnvSeedsFit func(ctx context.Context, service string, literals map[string]string, generates []string) error
 	// EnvNames lists a service's mutable-store env var NAMES for Blueprint
 	// generation (w8/m22) — never values. nil ⇒ those vars are omitted from
 	// generated manifests.

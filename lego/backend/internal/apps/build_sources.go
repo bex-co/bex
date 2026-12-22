@@ -1581,6 +1581,25 @@ func buildSourceLinkImage(link *appv1alpha1.BuildSourceLink) string {
 	return link.Image
 }
 
+// requireLinkKeyGrants refuses a scoped API key that may not link a service to
+// a build source.
+func (s *Service) requireLinkKeyGrants(ctx context.Context) error {
+	return s.RequireMissingKeyGrants(ctx, core.KeyBuildSourcesManage, core.KeyServicesManage)
+}
+
+// refuseLinkBuildSource is refuseServicePatch for a patch that names a build
+// source: refusal, once the caller is authorized as LinkBuildSource would
+// authorize it.
+func (s *Service) refuseLinkBuildSource(ctx context.Context, name string, refusal error) error {
+	if err := s.requireLinkKeyGrants(ctx); err != nil {
+		return err
+	}
+	if _, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbLinkBuildSource, core.RelCanCreate, name); err != nil {
+		return err
+	}
+	return refusal
+}
+
 // LinkBuildSource is Render's PATCH buildSourceId: the service now builds and
 // deploys from build source buildSourceID, which provides all its source and
 // build configuration. startCommand (nil: Render's default — see
@@ -1588,7 +1607,7 @@ func buildSourceLinkImage(link *appv1alpha1.BuildSourceLink) string {
 // the link is saved without deploying: a deploy picks it up. dryRun runs every
 // check and writes nothing.
 func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID string, startCommand *string, dryRun bool) (AppView, error) {
-	if err := s.RequireMissingKeyGrants(ctx, core.KeyBuildSourcesManage, core.KeyServicesManage); err != nil {
+	if err := s.requireLinkKeyGrants(ctx); err != nil {
 		return AppView{}, err
 	}
 	a, err := s.linkableService(ctx, name)

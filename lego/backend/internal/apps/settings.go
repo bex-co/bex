@@ -862,6 +862,24 @@ func (s *Service) ApplyServicePatch(ctx context.Context, id string, p ServicePat
 	return result, err
 }
 
+// refuseServicePatch is the answer to a patch of service id whose adapter
+// could not turn the request into a ServicePatch: refusal, once the caller is
+// authorized as the patch itself would be. A caller with no access reads the
+// authz refusal (with its denied audit row) and a service that does not exist
+// is not found, whatever the arguments.
+func (s *Service) refuseServicePatch(ctx context.Context, id string, dryRun bool, refusal error) error {
+	verb, rel := "apps.ApplyServicePatch", core.RelCanCreate
+	if dryRun {
+		verb, rel = "apps.ApplyServicePatchDryRun", core.RelCanView
+	} else {
+		ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	}
+	if _, err := s.AuthorizeAppAs(ctx, verb, rel, id); err != nil {
+		return err
+	}
+	return refusal
+}
+
 func (s *Service) publishServicePatch(ctx context.Context, id string, p ServicePatch, read *appv1alpha1.App) (AppView, error) {
 	// Every row saves only, as Render's Update Service does (rollout.WithSaveOnly,
 	// w8/m135): "Changes will not be deployed automatically". A plan change

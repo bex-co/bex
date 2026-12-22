@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -222,4 +223,86 @@ func TestBlueprintCreateAndDeployAuthorizeBeforeJudgingArguments(t *testing.T) {
 			}
 		})
 	}
+}
+
+// PATCH /v1/services/{id} authorizes before it judges its body: a caller with
+// no access reads 403, with one denied audit row naming the verb, a service
+// that does not exist is 404, and an authorized caller keeps the 400, which
+// records no allowed row and writes nothing (w34-routine/206).
+func TestPatchServiceAuthorizesBeforeJudgingItsBody(t *testing.T) {
+	const patchVerb, dryRunVerb = "apps.ApplyServicePatch", "apps.ApplyServicePatchDryRun"
+	patch := func(svc *Service, ctx context.Context, path, body string) (int, string) {
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/services/"+path, strings.NewReader(body)).WithContext(ctx))
+		return rec.Code, rec.Body.String()
+	}
+	newPatchSvc := func(authz core.Checker) (*Service, *captureAuditSink) {
+		svc, _ := newService(nil, sampleApp("web"))
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+		if authz != nil {
+			svc.Authz = authz
+		}
+		return svc, sink
+	}
+	ctx := listAuthzIdentityCtx()
+	for _, tc := range []struct{ name, verb, query, body, want string }{
+		{"autoDeploy with autoDeployTrigger", patchVerb, "", `{"autoDeploy":"yes","autoDeployTrigger":"commit"}`, "autoDeployTrigger"},
+		{"unsupported previews", patchVerb, "", `{"serviceDetails":{"previews":{"generation":"automatic"}}}`, "previews is not supported"},
+		{"incomplete maintenanceMode", patchVerb, "", `{"serviceDetails":{"maintenanceMode":{"enabled":true}}}`, "maintenanceMode requires enabled and uri"},
+		{"null ipAllowList", patchVerb, "", `{"serviceDetails":{"ipAllowList":null}}`, "ipAllowList must be an array"},
+		{"dry-run in the query", dryRunVerb, "?dryRun=true", `{"autoDeploy":"yes","autoDeployTrigger":"commit"}`, "autoDeployTrigger"},
+		{"dry-run in the body", dryRunVerb, "", `{"dryRun":true,"serviceDetails":{"previews":{"generation":"automatic"}}}`, "previews is not supported"},
+		{"buildSourceId with another field", core.AuditVerbLinkBuildSource, "", `{"buildSourceId":"bds-1","name":"extra"}`, "name cannot be combined with buildSourceId"},
+		{"buildSourceId with another detail", core.AuditVerbLinkBuildSource, "", `{"buildSourceId":"bds-1","serviceDetails":{"plan":"starter"}}`, "serviceDetails.plan cannot be combined with buildSourceId"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			denied, sink := newPatchSvc(denyAllAppsLists{})
+			if code, got := patch(denied, ctx, "web"+tc.query, tc.body); code != http.StatusForbidden || strings.Contains(got, tc.want) {
+				t.Errorf("unauthorized => %d %s, want 403", code, got)
+			}
+			if len(sink.events) != 1 || sink.events[0].Verb != tc.verb || sink.events[0].Outcome != core.AuditDenied {
+				t.Errorf("unauthorized recorded %+v, want one denied %s", sink.events, tc.verb)
+			}
+
+			// Only a dry-run is a viewer's to make.
+			viewer, _ := newPatchSvc(&relationChecker{allow: map[string]bool{core.RelCanView: true}})
+			wantViewer := http.StatusForbidden
+			if tc.verb == dryRunVerb {
+				wantViewer = http.StatusBadRequest
+			}
+			if code, got := patch(viewer, ctx, "web"+tc.query, tc.body); code != wantViewer {
+				t.Errorf("viewer => %d %s, want %d", code, got, wantViewer)
+			}
+
+			allowed, sink := newPatchSvc(nil)
+			before := getApp(t, allowed.Client, "web").Spec
+			if code, got := patch(allowed, ctx, "srv-00000000000000000000"+tc.query, tc.body); code != http.StatusNotFound {
+				t.Errorf("missing service => %d %s, want 404", code, got)
+			}
+			if code, got := patch(allowed, ctx, "web"+tc.query, tc.body); code != http.StatusBadRequest || !strings.Contains(got, tc.want) {
+				t.Errorf("authorized => %d %s, want 400 %q", code, got, tc.want)
+			}
+			for _, ev := range sink.events {
+				if ev.Outcome == core.AuditAllowed {
+					t.Errorf("a refused patch recorded an allowed row: %+v", ev)
+				}
+			}
+			if !reflect.DeepEqual(before, getApp(t, allowed.Client, "web").Spec) {
+				t.Error("a refused patch changed the service")
+			}
+		})
+	}
+
+	t.Run("a key that may not link reads its grant refusal", func(t *testing.T) {
+		svc, _ := newPatchSvc(nil)
+		svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries([]string{"services:read_write"})}
+		keyCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", ClientID: "key-link", Method: core.MethodOAuth2})
+		code, got := patch(svc, keyCtx, "web", `{"buildSourceId":"bds-1","name":"extra"}`)
+		if code != http.StatusForbidden || !strings.Contains(got, "not granted the permission") {
+			t.Errorf("under-scoped link => %d %s, want the key-grant refusal", code, got)
+		}
+	})
 }

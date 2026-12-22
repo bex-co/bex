@@ -2613,10 +2613,70 @@ func (s *Service) validateBlueprintServices(ctx context.Context, st parsedStack,
 		}
 		problems = append(problems, blueprintResourceError{kind: BlueprintResourceService, name: svc.req.Name, err: err})
 	}
+	overDomains, err := s.stackDomainQuotaProblem(ctx, st, appsByName, problems)
+	if err != nil {
+		return err
+	}
+	problems = append(problems, overDomains...)
 	if len(problems) == 0 {
 		return nil
 	}
 	return problems
+}
+
+// stackDomainQuotaProblem is the workspace's custom-domain limit
+// (checkWorkspaceDomainQuotaForApp) judged over the whole file: each service
+// is judged at its own write against the claims the earlier writes left, so
+// two services that each fit alone, and not together, passed validate and
+// the apply wrote the first before refusing the second (w22/m1210). It walks
+// the services in the apply's order, each one that declares domains moving
+// the count from its stored claims to the hosts it declares, and refuses the
+// first past the limit that its own check did not already refuse.
+func (s *Service) stackDomainQuotaProblem(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, refused blueprintResourceErrors) (blueprintResourceErrors, error) {
+	counter, ok := s.Store.(workspaceDomainCounter)
+	tenantID := s.resolveTenantID(ctx)
+	if s.MaxCustomDomainsPerWorkspace <= 0 || !ok || tenantID == "" {
+		return nil, nil
+	}
+	count, counted := 0, false
+	for _, svc := range referencedFirst(st.services, appsByName) {
+		current := appsByName[svc.req.Name]
+		if current != nil && !declaresBlueprintDomains(svc.fields) {
+			continue // it keeps the domains it has
+		}
+		desired, err := blueprintReadSpec(ctx, withCurrentSettings(svc.req, current))
+		if err != nil {
+			continue // the service's own checks report it
+		}
+		probe := &appv1alpha1.App{Spec: desired}
+		if current != nil {
+			probe = current.DeepCopy()
+			probe.Spec = desired
+		}
+		s.pruneUnpairableSiblings(&probe.Spec, s.ownPlatformHost(current))
+		held, err := s.heldDomainClaims(ctx, current)
+		if err != nil {
+			return nil, err
+		}
+		if claimedHostCount(probe) == held {
+			continue
+		}
+		if !counted {
+			if count, err = counter.CountWorkspaceDomainClaims(ctx, tenantID); err != nil {
+				return nil, fmt.Errorf("count workspace domain claims: %w", err)
+			}
+			counted = true
+		}
+		if count += claimedHostCount(probe) - held; count <= s.MaxCustomDomainsPerWorkspace {
+			continue
+		}
+		if refused.refuses(BlueprintResourceService, svc.req.Name) {
+			return nil, nil
+		}
+		return blueprintResourceErrors{{kind: BlueprintResourceService, name: svc.req.Name,
+			err: fmt.Errorf("service %q: %w", svc.req.Name, errCustomDomainLimit("this workspace", count, s.MaxCustomDomainsPerWorkspace))}}, nil
+	}
+	return nil, nil
 }
 
 // currentStateCopyProblems re-derives each seed- or group-derived envVarKey
@@ -2892,6 +2952,11 @@ type blueprintResourceErrors []blueprintResourceError
 
 func (e blueprintResourceErrors) Error() string { return e[0].Error() }
 func (e blueprintResourceErrors) Unwrap() error { return e[0] }
+
+// refuses reports whether e already refuses the resource of kind named name.
+func (e blueprintResourceErrors) refuses(kind BlueprintResourceKind, name string) bool {
+	return slices.ContainsFunc(e, func(r blueprintResourceError) bool { return r.kind == kind && r.name == name })
+}
 
 // applyBlueprintGroupings resolves or creates the Project/Environment rows
 // named by the canonical Render Blueprint nesting. It runs after the stateless
@@ -5235,18 +5300,8 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 			return AppView{}, err
 		}
 	}
-	if final.Spec.MaintenanceMode != nil {
-		// A service already on Free keeps a page URL it stored before the
-		// rule; a paid service the sync moves to Free does not (w5/m931).
-		nextMode := maintenanceModeView(final.Spec.MaintenanceMode)
-		preservedLegacyFree := !nextMode.Enabled &&
-			(existing.Spec.Tier == "" || existing.Spec.Tier == "free") &&
-			maintenanceModeView(existing.Spec.MaintenanceMode) == nextMode
-		if !preservedLegacyFree {
-			if err := s.validateMaintenanceMode(ctx, final, nextMode); err != nil {
-				return AppView{}, err
-			}
-		}
+	if err := s.checkStackMaintenanceMode(ctx, existing, final); err != nil {
+		return AppView{}, err
 	}
 	assignment, environmentChanged, err := s.stackEnvironmentChange(ctx, req, existing)
 	if err != nil {
@@ -5257,26 +5312,11 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 	if !specChanged && !domainsChanged && !environmentChanged && !markHookRan && !initialHookChanged {
 		return s.view(existing), nil
 	}
-	// Member-authenticated Blueprint deploys enforce Render's protected-environment
-	// Admin rules before any CR or store mutation runs (w31/220). Automated push
-	// auto-sync workers marked with core.WithBlueprintSync keep Render's
-	// render.yaml exception (docs/ADR032-environments.md).
-	if !core.BlueprintSync(ctx) {
-		if !reflect.DeepEqual(existing.Spec.Env, final.Spec.Env) || len(req.storeEnvKeys) > 0 {
-			if err := s.requireUnprotected(ctx, existing, core.VerbEnvironmentVariables); err != nil {
-				return AppView{}, err
-			}
-		}
-		if maintenanceModeView(existing.Spec.MaintenanceMode).Enabled != maintenanceModeView(final.Spec.MaintenanceMode).Enabled {
-			if err := s.requireUnprotected(ctx, existing, core.VerbToggleMaintenanceMode); err != nil {
-				return AppView{}, err
-			}
-		}
-		if !slices.Equal(existing.Spec.EffectiveIPAllowListEntries(), final.Spec.EffectiveIPAllowListEntries()) {
-			if err := s.requireUnprotected(ctx, existing, core.VerbChangeAccessControl); err != nil {
-				return AppView{}, err
-			}
-		}
+	// The plan ran these on the spec it previewed, before the apply's first
+	// write (w22/m1210); they run again here, on the App as it is now.
+	envChanged := !reflect.DeepEqual(existing.Spec.Env, final.Spec.Env) || len(req.storeEnvKeys) > 0
+	if err := s.requireUnprotectedStackChange(ctx, existing, final, envChanged); err != nil {
+		return AppView{}, err
 	}
 	return s.patchChangedStackService(ctx, req, existing, final, stackChanges{
 		specChanged:        specChanged,
@@ -5287,6 +5327,65 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 		domainsChanged:     domainsChanged,
 		domainClaims:       domainClaims,
 	})
+}
+
+// checkStackMaintenanceMode judges the maintenance page final keeps or
+// declares, as a create judges a declared one: a page on a host the update
+// gives the service itself, or another service, is refused. A service already
+// on Free keeps a page URL it stored before the rule; a paid service the sync
+// moves to Free does not (w5/m931). The plan runs it on the spec it previews,
+// so a kept page a sync refuses is refused before the sync's first write
+// (w22/m1210).
+func (s *Service) checkStackMaintenanceMode(ctx context.Context, existing, final *appv1alpha1.App) error {
+	if final.Spec.MaintenanceMode == nil {
+		return nil
+	}
+	nextMode := maintenanceModeView(final.Spec.MaintenanceMode)
+	if !nextMode.Enabled && (existing.Spec.Tier == "" || existing.Spec.Tier == "free") &&
+		maintenanceModeView(existing.Spec.MaintenanceMode) == nextMode {
+		return nil
+	}
+	return s.validateMaintenanceMode(ctx, final, nextMode)
+}
+
+// requireUnprotectedStackChange is Render's protected-environment Admin rule
+// for an update of an existing service: its environment variables, its
+// maintenance toggle and its inbound IP rules are an Admin's to change
+// (w31/220). Automated push auto-sync workers marked with
+// core.WithBlueprintSync keep Render's render.yaml exception
+// (docs/ADR032-environments.md). The plan runs it before the apply's first
+// write and the apply again before its own (w22/m1210).
+func (s *Service) requireUnprotectedStackChange(ctx context.Context, existing, final *appv1alpha1.App, envChanged bool) error {
+	if core.BlueprintSync(ctx) {
+		return nil
+	}
+	if envChanged {
+		if err := s.requireUnprotected(ctx, existing, core.VerbEnvironmentVariables); err != nil {
+			return err
+		}
+	}
+	if maintenanceModeView(existing.Spec.MaintenanceMode).Enabled != maintenanceModeView(final.Spec.MaintenanceMode).Enabled {
+		if err := s.requireUnprotected(ctx, existing, core.VerbToggleMaintenanceMode); err != nil {
+			return err
+		}
+	}
+	if !slices.Equal(existing.Spec.EffectiveIPAllowListEntries(), final.Spec.EffectiveIPAllowListEntries()) {
+		return s.requireUnprotected(ctx, existing, core.VerbChangeAccessControl)
+	}
+	return nil
+}
+
+// checkStackRegistryCredential is the registry credential check a changed
+// service's redeploy runs as it materializes its pull Secret
+// (patchChangedStackService), read-only: an image change that keeps a
+// credential for another registry host is refused before the apply's first
+// write (w22/m1210). A suspended service's change deploys nothing, and a
+// maintenance-only change deploys nothing either.
+func (s *Service) checkStackRegistryCredential(ctx context.Context, existing, final *appv1alpha1.App) error {
+	if final.Spec.RegistryCredentialID == nil || existing.Spec.Suspended || serviceSpecChangedOnlyByMaintenance(existing.Spec, final.Spec) {
+		return nil
+	}
+	return s.validateExternalRegistryCredential(ctx, final)
 }
 
 // currentStackService reads listed, a declared service's App, afresh: services
@@ -6089,12 +6188,11 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 			if _, err := ApplyBlueprintDatabaseSpec(next, db.spec, db.fields, now); err != nil {
 				return StackDatabaseView{}, fmt.Errorf("%w: database %q %v", core.ErrBadRequest, db.name, err)
 			}
-			if !slices.Equal(existing.Spec.IPAllowList, next.Spec.IPAllowList) || existing.Spec.Public != next.Spec.Public {
-				if err := s.requireDatastoreAccessAdmin(ctx, existing.Labels[core.LabelEnvironment], func() error {
+			if err := s.requireStackDatastoreAccess(ctx, existing.Labels[core.LabelEnvironment],
+				datastoreAccess{existing.Spec.IPAllowList, existing.Spec.Public}, datastoreAccess{next.Spec.IPAllowList, next.Spec.Public}, func() error {
 					return s.AuthorizeDatabaseFresh(ctx, core.RelCanManage, existing)
 				}); err != nil {
-					return StackDatabaseView{}, err
-				}
+				return StackDatabaseView{}, err
 			}
 		}
 		base, err := s.regroupPatchBase(ctx, existing, groupingChanged, assignment.ID)
@@ -6201,12 +6299,11 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 			if err := settleBlueprintKeyValue(existing, &next, kv.fields); err != nil {
 				return StackKeyValueView{}, fmt.Errorf("key-value %q: %w", kv.name, err)
 			}
-			if !slices.Equal(existing.Spec.IPAllowList, next.IPAllowList) || existing.Spec.Public != next.Public {
-				if err := s.requireDatastoreAccessAdmin(ctx, existing.Labels[core.LabelEnvironment], func() error {
+			if err := s.requireStackDatastoreAccess(ctx, existing.Labels[core.LabelEnvironment],
+				datastoreAccess{existing.Spec.IPAllowList, existing.Spec.Public}, datastoreAccess{next.IPAllowList, next.Public}, func() error {
 					return s.AuthorizeKeyValueFresh(ctx, core.RelCanManage, existing)
 				}); err != nil {
-					return StackKeyValueView{}, err
-				}
+				return StackKeyValueView{}, err
 			}
 		}
 		base, err := s.regroupPatchBase(ctx, existing, groupingChanged, assignment.ID)

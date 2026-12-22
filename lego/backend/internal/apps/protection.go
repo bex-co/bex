@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -154,4 +155,23 @@ func (s *Service) requireDatastoreAccessAdmin(ctx context.Context, environmentID
 		return nil
 	}
 	return core.RequireEnvironmentAdmin(ctx, s.environmentProtectionStore(), environmentID, core.VerbChangeAccessControl, admin)
+}
+
+// datastoreAccess is a Postgres's or Key Value's inbound access: its IP rules
+// and whether it is public.
+type datastoreAccess struct {
+	rules  []appv1alpha1.IPAllowEntry
+	public bool
+}
+
+// requireStackDatastoreAccess is requireDatastoreAccessAdmin for a Blueprint
+// update of a Postgres or Key Value in environmentID, asked only when the
+// update changes its access. The plan asks it of the spec it previews, before
+// the apply's first write, and the apply again of the spec it writes
+// (w22/m1210).
+func (s *Service) requireStackDatastoreAccess(ctx context.Context, environmentID string, from, to datastoreAccess, admin func() error) error {
+	if slices.Equal(from.rules, to.rules) && from.public == to.public {
+		return nil
+	}
+	return s.requireDatastoreAccessAdmin(ctx, environmentID, admin)
 }

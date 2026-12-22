@@ -68,6 +68,7 @@ What a Blueprint apply (`deployParsedStack`) refuses before or at each resource'
 3. **New datastores** get one plan step shared with the apply, ending in `DryRunCreate` with the interactive creates' count-cap mapping (t003).
 4. **Count caps** are checked across the stack: the workspace's `tenant-quota` enforced hard and used counts, against the resources the stack creates. The first resource of a kind past the cap is refused with the message its create would get (t004). A workspace with no quota yet has none to bind; every plan's caps are at least 1, so each create's own dry-run still covers the first resource.
 5. **The protected-environment confirmation stays apply-only,** like `fromGroup`. It authorizes the apply rather than refusing the manifest, and preview has no confirmation to carry. As an error it would mark the preview invalid and disable the dashboard's Deploy, whose refusal is what opens the confirmation dialog. ADR018's Blueprint row says so (t005).
+   **Amended by w22/m1210 (2026-12-21).** The confirmation is gone: w31/220 removed the dead `deploy` check, and what stays is the Admin rule, which no dialog answers. A non-Admin's change in a protected environment is now refused by validate and by every plan before the apply's first write ([ADR032](../../../../docs/ADR032-environments.md)).
 
 ## Evidence — 2026-10-06
 

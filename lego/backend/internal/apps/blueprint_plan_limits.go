@@ -18,19 +18,24 @@ package apps
 
 import (
 	"context"
+	"errors"
+	"sync"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // blueprintPlanLimitErrors reports, at each authored environment, every
-// workspace-plan refusal applyBlueprintGroupingsWith would hit: an environment
-// past the plan's per-project cap (Hobby: two), network isolation turned on
-// below Pro (w8/m138 t013) and protection turned on below Pro (w41/m3), each
-// with the refusal's machine code. It counts existing environments first and
-// the manifest's new ones in document order, as the apply does. A store read
-// failure leaves the check to the apply, as validateWorkspaceReferences does.
-func (s *Service) blueprintPlanLimitErrors(ctx context.Context, source *BlueprintSource, groupings []parsedGrouping) []BlueprintValidationError {
+// refusal applyBlueprintGroupingsWith would hit, with the refusal's machine
+// code: an environment past the plan's per-project cap (Hobby: two), network
+// isolation turned on below Pro (w8/m138 t013), protection turned on below Pro
+// (w41/m3), a project or environment past the workspace's grouping limit, and
+// a non-Admin's change to an existing environment's protection or isolation
+// (w22/m1210). It counts existing projects and environments first and the
+// manifest's new ones in document order, as the apply does. A store or
+// authorization read failure leaves the check to the apply, as
+// validateWorkspaceReferences does.
+func (s *Service) blueprintPlanLimitErrors(ctx context.Context, source *BlueprintSource, groupings []parsedGrouping, snap *workspaceSnapshot) []BlueprintValidationError {
 	if len(groupings) == 0 || s.BlueprintGroups == nil {
 		return nil
 	}
@@ -39,54 +44,86 @@ func (s *Service) blueprintPlanLimitErrors(ctx context.Context, source *Blueprin
 		return nil
 	}
 	plan, planned, err := s.WorkspacePlanOf(ctx, tenantID)
-	if err != nil || !planned ||
-		(core.MaxEnvironmentsPerProject(plan) == 0 && core.PlanAllows(plan, core.FeatureNetworkIsolation) && core.PlanAllows(plan, core.FeatureEnvironmentProtection)) {
-		return nil
-	}
-	projects, err := s.BlueprintGroups.ListProjects(ctx, tenantID)
+	planLimited := err == nil && planned &&
+		(core.MaxEnvironmentsPerProject(plan) != 0 || !core.PlanAllows(plan, core.FeatureNetworkIsolation) || !core.PlanAllows(plan, core.FeatureEnvironmentProtection))
+	rows, err := snap.groupings(ctx)
 	if err != nil {
 		return nil
 	}
-	projectIDs := make(map[string]string, len(projects))
-	for _, project := range projects {
+	projectIDs := make(map[string]string, len(rows.projects))
+	for _, project := range rows.projects {
 		projectIDs[project.Name] = project.ID
 	}
 	environments := map[string]map[string]store.Environment{}
+	for _, e := range rows.environments {
+		if environments[e.ProjectID] == nil {
+			environments[e.ProjectID] = map[string]store.Environment{}
+		}
+		environments[e.ProjectID][e.Name] = e
+	}
+	projectCount, environmentCount := len(rows.projects), len(rows.environments)
 	var out []BlueprintValidationError
 	refuse := func(err error, pointer string) {
 		entry := blueprintLocatedError(source, blueprintValidationMessage(err), pointer)
 		entry.Code = blueprintRefusalCode(err)
 		out = append(out, entry)
 	}
+	// The apply's can_manage check of a change to an existing environment's
+	// controls, asked once, fresh and unaudited, as the exit guard asks it.
+	admin := sync.OnceValue(func() error {
+		return s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(tenantID))
+	})
 	for _, grouping := range groupings {
-		existing, listed := environments[grouping.projectName]
-		if !listed {
-			existing = map[string]store.Environment{}
-			if id := projectIDs[grouping.projectName]; id != "" {
-				rows, err := s.BlueprintGroups.ListEnvironments(ctx, id)
-				if err != nil {
-					return nil
-				}
-				for _, row := range rows {
-					existing[row.Name] = row
-				}
+		projectID, projectExists := projectIDs[grouping.projectName]
+		if !projectExists {
+			if err := s.blueprintGroupingQuota(projectCount+1, environmentCount); err != nil {
+				refuse(err, grouping.pointer)
+				return out
 			}
-			environments[grouping.projectName] = existing
+			projectCount++
+			projectID = "new:" + grouping.projectName
+			projectIDs[grouping.projectName] = projectID
+		}
+		existing := environments[projectID]
+		if existing == nil {
+			existing = map[string]store.Environment{}
+			environments[projectID] = existing
 		}
 		current, exists := existing[grouping.environmentName]
 		if !exists {
-			if err := core.EnvironmentCapacityRefusal(plan, len(existing)); err != nil {
+			if err := s.blueprintGroupingQuota(projectCount, environmentCount+1); err != nil {
 				refuse(err, grouping.pointer)
-				continue
+				return out
 			}
+			if planLimited {
+				if err := core.EnvironmentCapacityRefusal(plan, len(existing)); err != nil {
+					refuse(err, grouping.pointer)
+					continue
+				}
+			}
+			environmentCount++
 			existing[grouping.environmentName] = store.Environment{Name: grouping.environmentName}
 		}
 		desired := grouping.controls(current)
-		if err := core.EnvironmentProtectionRefusal(plan, desired.protected(), current.ProtectedStatus == core.ProtectedStatusProtected); err != nil {
-			refuse(err, grouping.pointer+"/permissions/protection")
+		refused := len(out)
+		if planLimited {
+			if err := core.EnvironmentProtectionRefusal(plan, desired.protected(), current.ProtectedStatus == core.ProtectedStatusProtected); err != nil {
+				refuse(err, grouping.pointer+"/permissions/protection")
+			}
+			if err := core.NetworkIsolationRefusal(plan, desired.isolated, current.NetworkIsolationEnabled); err != nil {
+				refuse(err, grouping.pointer+"/networking/isolation")
+			}
 		}
-		if err := core.NetworkIsolationRefusal(plan, desired.isolated, current.NetworkIsolationEnabled); err != nil {
-			refuse(err, grouping.pointer+"/networking/isolation")
+		protectionChanged, isolationChanged := desired.protectionChanged(current), desired.isolationChanged(current)
+		if !exists || len(out) > refused || !(protectionChanged || isolationChanged) {
+			continue
+		}
+		if err := admin(); errors.Is(err, core.ErrForbidden) {
+			pointer := grouping.pointer + "/networking/isolation"
+			if protectionChanged {
+				pointer = grouping.pointer + "/permissions/protection"
+			}
+			refuse(err, pointer)
 		}
 	}
 	return out

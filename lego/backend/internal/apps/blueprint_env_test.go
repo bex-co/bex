@@ -65,6 +65,15 @@ type fakeEnvGroups struct {
 	// refuseValues is GroupEnvValue's answer for each named group: a caller
 	// who may not read that group's values.
 	refuseValues map[string]error
+	// refuseWrites is each named group's refusal of a write, as ApplyEnvGroup
+	// gives it and GroupWritesOwed reports it: the group's variable limits.
+	refuseWrites map[string]error
+	// adminOnly is a protected environment's Admin rule on the named group's
+	// writes, for the caller ctx carries; ApplyEnvGroup waives it in a push's
+	// own sync and GroupWritesOwed does not.
+	adminOnly func(ctx context.Context, name string) error
+	// maxGroups, when set, is the workspace's group limit a create meets.
+	maxGroups int
 }
 
 func newFakeEnvGroups(preexisting ...string) *fakeEnvGroups {
@@ -129,7 +138,16 @@ func (f *fakeEnvGroups) GroupIDsByName(context.Context) (map[string]string, erro
 	return out, nil
 }
 
-func (f *fakeEnvGroups) ApplyEnvGroup(_ context.Context, name string, literals map[string]string, generates []string) (func(context.Context, map[string]bool) error, error) {
+func (f *fakeEnvGroups) ApplyEnvGroup(ctx context.Context, name string, literals map[string]string, generates []string) (func(context.Context, map[string]bool) error, error) {
+	ids, _ := f.GroupIDsByName(ctx)
+	if _, exists := ids[name]; !exists && f.maxGroups > 0 && len(ids) >= f.maxGroups {
+		return nil, fakeGroupLimit(len(ids), f.maxGroups)
+	}
+	if owed, _ := f.owes(ctx, name, literals, generates); owed {
+		if err := f.writeRefusal(ctx, name, core.BlueprintSync(ctx)); err != nil {
+			return nil, err
+		}
+	}
 	f.applied[name] = appliedGroup{literals: literals, generates: generates}
 	if f.stored == nil {
 		f.stored = map[string]map[string]string{}
@@ -160,7 +178,49 @@ func (f *fakeEnvGroups) ApplyEnvGroup(_ context.Context, name string, literals m
 
 // writesOwed is envgroups.GroupWritesOwed's answer over stored: an absent
 // group, a literal absent or different, or a generate absent owes a write.
+// writesOwed is envgroups.GroupWritesOwed: the group's Admin rule, asked of
+// every caller, then the diff, then the write's own refusals.
 func (f *fakeEnvGroups) writesOwed(ctx context.Context, name string, literals map[string]string, generates []string) (bool, error) {
+	if f.adminOnly != nil {
+		if err := f.adminOnly(ctx, name); err != nil {
+			return false, err
+		}
+	}
+	owed, err := f.owes(ctx, name, literals, generates)
+	if err != nil || !owed {
+		return owed, err
+	}
+	return true, f.writeRefusal(ctx, name, true)
+}
+
+// writeRefusal is the refusal a write the named group owes meets:
+// ApplyEnvGroup's Admin rule, unless waived, then the group's limits.
+func (f *fakeEnvGroups) writeRefusal(ctx context.Context, name string, waiveAdmin bool) error {
+	if f.adminOnly != nil && !waiveAdmin {
+		if err := f.adminOnly(ctx, name); err != nil {
+			return err
+		}
+	}
+	return f.refuseWrites[name]
+}
+
+// createsFit is envgroups.GroupCreatesFit over maxGroups.
+func (f *fakeEnvGroups) createsFit(ctx context.Context, creates int) (int, error) {
+	ids, _ := f.GroupIDsByName(ctx)
+	if f.maxGroups <= 0 || len(ids)+creates <= f.maxGroups {
+		return creates, nil
+	}
+	fits := max(f.maxGroups-len(ids), 0)
+	return fits, fakeGroupLimit(len(ids)+fits, f.maxGroups)
+}
+
+// fakeGroupLimit is envgroups' refusal of a create in a workspace that owns
+// count groups of limit.
+func fakeGroupLimit(count, limit int) error {
+	return core.NewConflictError("ENV_GROUP_LIMIT", fmt.Sprintf("workspace already owns %d environment groups (limit %d)", count, limit), nil)
+}
+
+func (f *fakeEnvGroups) owes(ctx context.Context, name string, literals map[string]string, generates []string) (bool, error) {
 	ids, err := f.GroupIDsByName(ctx)
 	if _, exists := ids[name]; err != nil || !exists {
 		return !exists, err
@@ -222,9 +282,16 @@ type seedCall struct {
 	generates []string
 }
 
-type fakeSeeder struct{ seeds []seedCall }
+type fakeSeeder struct {
+	seeds []seedCall
+	// err, when set, refuses every seed, as a full store's limits do.
+	err error
+}
 
 func (f *fakeSeeder) SeedEnvVars(_ context.Context, service string, literals map[string]string, generates []string) error {
+	if f.err != nil {
+		return f.err
+	}
 	f.seeds = append(f.seeds, seedCall{service: service, literals: literals, generates: generates})
 	return nil
 }

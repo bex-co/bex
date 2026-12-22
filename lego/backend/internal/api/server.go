@@ -1561,10 +1561,12 @@ func NewServer(base *core.Base, d Deps) *Server {
 	appsSvc.EnvironmentKeys = secrets.EnvironmentKeysAccess(secretsSvc)
 	if d.Secrets != nil {
 		appsSvc.EnvStoreHeld = secrets.BlueprintEnvHeld(secretsSvc)
+		appsSvc.EnvSeedsFit = secrets.BlueprintSeedsFit(secretsSvc)
 	}
 	if envGroupApplier != nil {
 		appsSvc.EnvGroupPlacements = envgroups.GroupPlacements(envGroupsSvc)
 		appsSvc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(envGroupsSvc)
+		appsSvc.EnvGroupCreatesFit = envgroups.GroupCreatesFit(envGroupsSvc)
 		appsSvc.EnvGroupRename = envgroups.GroupRename(envGroupsSvc)
 	}
 	agentStops := &agentsessions.StopSignal{}

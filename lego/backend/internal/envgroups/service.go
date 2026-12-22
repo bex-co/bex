@@ -2310,8 +2310,11 @@ func blueprintVarWrites(env, literals map[string]string, generates []string) ([]
 // GroupWritesOwed is s's answer to the Blueprint plan's question for an
 // existing group: would ApplyEnvGroup(ctx, name, literals, generates) write
 // any of its variables (w8/376)? It runs the apply's own diff
-// (blueprintVarWrites) and returns no values. Whether a declared value
-// matches the stored one is itself a fact about the value, so a caller who
+// (blueprintVarWrites) and returns no values. Writes the group's variable
+// limits refuse once merged with the variables it keeps are refused here
+// with the apply's refusal, which names counts, never a value (w22/m1210).
+// Whether a declared value matches the stored one is itself a fact about the
+// value, so a caller who
 // may not read the group's values (no can_view_sensitive, or a key not
 // granted them) is refused with core.ErrForbidden, from a probe that records
 // nothing; the plan then cannot tell, rather than learning whether a guess
@@ -2350,8 +2353,15 @@ func GroupWritesOwed(s *Service) func(ctx context.Context, name string, literals
 				return err
 			}
 			writes, err := blueprintVarWrites(env, literals, generates)
-			owed = len(writes) > 0
-			return err
+			if err != nil || len(writes) == 0 {
+				return err
+			}
+			owed = true
+			next := core.CloneStringMap(env)
+			if err := core.ApplyEnvVarPatch(next, writes); err != nil {
+				return err
+			}
+			return secrets.ValidatePatchEnvMapQuota(env, next)
 		})
 		return owed, err
 	}
@@ -2543,22 +2553,49 @@ func (s *Service) shown(ctx context.Context) func(EnvGroupView, error) (EnvGroup
 }
 
 // envGroupQuota refuses a create that would push workspace past its env-group
-// cap. MaxEnvGroups > 0 enables (production wires the env default of 100; 0
-// leaves tests uncapped).
+// cap.
 func (s *Service) envGroupQuota(ctx context.Context, workspace string) error {
+	_, err := s.envGroupRoom(ctx, workspace, 1)
+	return err
+}
+
+// envGroupRoom is how many of creates new groups fit under workspace's
+// env-group cap and, when fewer than all, the refusal the first past it
+// gets. MaxEnvGroups > 0 enables (production wires the env default of 100; 0
+// leaves tests uncapped).
+func (s *Service) envGroupRoom(ctx context.Context, workspace string, creates int) (int, error) {
 	if s.MaxEnvGroups <= 0 {
-		return nil
+		return creates, nil
 	}
 	count, err := s.Groups.CountEnvGroups(ctx, workspace)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if count >= s.MaxEnvGroups {
-		return core.NewConflictError("ENV_GROUP_LIMIT",
-			fmt.Sprintf("workspace already owns %d environment groups (limit %d); delete unused groups or raise the limit", count, s.MaxEnvGroups),
-			map[string]any{"count": count, "limit": s.MaxEnvGroups})
+	fits := max(min(creates, s.MaxEnvGroups-count), 0)
+	if fits == creates {
+		return creates, nil
 	}
-	return nil
+	return fits, core.NewConflictError("ENV_GROUP_LIMIT",
+		fmt.Sprintf("workspace already owns %d environment groups (limit %d); delete unused groups or raise the limit", count+fits, s.MaxEnvGroups),
+		map[string]any{"count": count + fits, "limit": s.MaxEnvGroups})
+}
+
+// GroupCreatesFit is s's answer to a Blueprint plan that creates creates new
+// groups in the acting workspace: how many fit under its group limit, and,
+// when fewer than all, the refusal ApplyEnvGroup gives the first that does
+// not. The apply creates its groups one at a time, so each create's own check
+// passed a file whose groups together are past the limit until the first
+// past it, after the file's projects, environments and earlier groups were
+// written (w22/m1210). Counts only. A function, not a Service method, so the
+// verb sweeps do not take it for a verb.
+func GroupCreatesFit(s *Service) func(ctx context.Context, creates int) (int, error) {
+	return func(ctx context.Context, creates int) (int, error) {
+		workspace, ok := s.Tenant(ctx)
+		if !ok || creates == 0 {
+			return creates, nil
+		}
+		return s.envGroupRoom(ctx, workspace, creates)
+	}
 }
 
 // validateEnvironment proves that an optional Environment belongs to the same

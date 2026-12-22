@@ -1933,18 +1933,29 @@ func (s *Service) checkWorkspaceDomainQuotaForApp(ctx context.Context, app *appv
 	if err != nil {
 		return fmt.Errorf("count workspace domain claims: %w", err)
 	}
-	existingForApp := 0
-	if claims, appID, managed := s.managedDomainClaims(app); managed {
-		rows, err := claims.ListDomainClaims(ctx, appID)
-		if err != nil {
-			return fmt.Errorf("list domain claims: %w", err)
-		}
-		existingForApp = len(rows)
+	existingForApp, err := s.heldDomainClaims(ctx, app)
+	if err != nil {
+		return err
 	}
 	if projected := count - existingForApp + claimedHostCount(app); projected > s.MaxCustomDomainsPerWorkspace {
 		return errCustomDomainLimit("this workspace", projected, s.MaxCustomDomainsPerWorkspace)
 	}
 	return nil
+}
+
+// heldDomainClaims counts the domain claims app's store row holds, which a
+// write replacing its hosts gives back: none for an App the store does not
+// manage, or none at all.
+func (s *Service) heldDomainClaims(ctx context.Context, app *appv1alpha1.App) (int, error) {
+	claims, appID, managed := s.managedDomainClaims(app)
+	if !managed {
+		return 0, nil
+	}
+	rows, err := claims.ListDomainClaims(ctx, appID)
+	if err != nil {
+		return 0, fmt.Errorf("list domain claims: %w", err)
+	}
+	return len(rows), nil
 }
 
 // claimedHostCount counts the App's declared custom hosts — spec.host plus the
