@@ -2078,9 +2078,6 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 		if err := core.DecodeJSON(r, &body); err != nil {
 			return nil, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 		}
-		if strings.TrimSpace(body.BexYAML) == "" {
-			return nil, fmt.Errorf("%w: bexYaml: must not be blank", core.ErrBadRequest)
-		}
 		return s.DeployStack(r.Context(), DeployRequest{
 			OwnerID: body.OwnerID, Repo: body.Repo, Branch: body.Branch, Manifest: body.BexYAML, Confirm: body.Confirm,
 		})

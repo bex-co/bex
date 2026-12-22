@@ -323,10 +323,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"exposedPorts": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(sandboxPortInput))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				env, err := envFromArgs(p.Args["env"])
-				if err != nil {
-					return nil, err
-				}
+				env, envErr := envFromArgs(p.Args["env"])
 				var policy *NetworkPolicy
 				if raw, ok := p.Args["networkPolicy"].(map[string]any); ok {
 					policy = networkPolicyFromArgs(raw)
@@ -341,6 +338,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Name:               gqlutil.Str(p.Args, "name"),
 					NetworkPolicy:      policy,
 					Env:                env,
+					envErr:             envErr,
 					SandboxGroupID:     gqlutil.Str(p.Args, "sandboxGroupId"),
 					BuildID:            gqlutil.Str(p.Args, "buildId"),
 					BuildName:          gqlutil.Str(p.Args, "buildName"),

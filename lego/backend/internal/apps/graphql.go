@@ -2666,16 +2666,14 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"resourceSuffix":    gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				values, err := blueprintEnvVarValues(p.Args["envVarValues"])
-				if err != nil {
-					return nil, err
-				}
+				values, valuesErr := blueprintEnvVarValues(p.Args["envVarValues"])
 				return s.CreateBlueprint(p.Context, gqlutil.Str(p.Args, "ownerId"), CreateBlueprintRequest{
 					Repo:              p.Args["repo"].(string),
 					Branch:            gqlutil.Str(p.Args, "branch"),
 					Path:              gqlutil.Str(p.Args, "path"),
 					Name:              gqlutil.Str(p.Args, "name"),
 					EnvVarValues:      values,
+					envVarValuesErr:   valuesErr,
 					Confirm:           gqlutil.Str(p.Args, "confirm"),
 					ExistingResources: gqlutil.Str(p.Args, "existingResources"),
 					ResourceSuffix:    gqlutil.Str(p.Args, "resourceSuffix"),

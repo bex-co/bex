@@ -277,3 +277,42 @@ func TestCreateMergesTheTemplateEnvUnderTheCallers(t *testing.T) {
 		t.Error("a caller's env leaked into the shared template")
 	}
 }
+
+// createSandbox authorizes before it judges env: a caller with no access reads
+// FORBIDDEN, with one denied audit row, and an authorized one keeps the 400
+// (w34-routine/204).
+func TestGraphQLCreateSandboxAuthorizesBeforeJudgingEnv(t *testing.T) {
+	create := func(t *testing.T, svc *Service, env string) string {
+		t.Helper()
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+			Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := graphql.Do(graphql.Params{Schema: schema, Context: identityCtx("id-a"),
+			RequestString: `mutation { createSandbox(ownerId: "tea-a", env: [` + env + `]) { id } }`})
+		if len(res.Errors) != 1 {
+			t.Fatalf("createSandbox(%s) = %v, %v; want one error", env, res.Data, res.Errors)
+		}
+		return res.Errors[0].Message
+	}
+	for env, want := range map[string]string{
+		`{key: "A", generateValue: true}`:                "generateValue is not supported for sandboxes",
+		`{key: "A", value: "1"}, {key: "A", value: "2"}`: "is given more than once",
+	} {
+		denied := groupLimitService()
+		rows := &executionAuditRows{}
+		denied.Authz, denied.Audit = denyAll{}, rows
+		if got := create(t, denied, env); !strings.Contains(strings.ToLower(got), "forbidden") || strings.Contains(got, want) {
+			t.Errorf("unauthorized env [%s] => %q, want forbidden", env, got)
+		}
+		if len(rows.events) != 1 || rows.events[0].Verb != "sandbox.Create" || rows.events[0].Outcome != core.AuditDenied {
+			t.Errorf("unauthorized env [%s] recorded %+v, want one denied sandbox.Create", env, rows.events)
+		}
+		if got := create(t, groupLimitService(), env); !strings.Contains(got, want) {
+			t.Errorf("authorized env [%s] => %q, want %q", env, got, want)
+		}
+	}
+}

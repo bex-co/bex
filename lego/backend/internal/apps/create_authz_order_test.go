@@ -168,3 +168,58 @@ func TestServiceCreatesAuthorizeBeforeJudgingArguments(t *testing.T) {
 		}
 	})
 }
+
+// A Blueprint create or deploy authorizes before it judges its arguments: a
+// caller with no access reads FORBIDDEN, with a denied audit row naming the
+// verb, and an authorized one keeps the argument's 400 (w34-routine/204).
+func TestBlueprintCreateAndDeployAuthorizeBeforeJudgingArguments(t *testing.T) {
+	ctx := listAuthzIdentityCtx()
+	rest := func(t *testing.T, svc *Service) string {
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/deploy", strings.NewReader(`{"bexYaml":" "}`)).WithContext(ctx))
+		return rec.Body.String()
+	}
+	mcpDeploy := func(t *testing.T, svc *Service) string {
+		res, err := listAuthzMCPSession(t, ctx, svc).CallTool(ctx, &mcp.CallToolParams{Name: "deploy", Arguments: map[string]any{"bexYaml": " "}})
+		return mcpAppsCallText(res, err)
+	}
+	gql := func(entries string) func(*testing.T, *Service) string {
+		return func(t *testing.T, svc *Service) string {
+			res := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ctx,
+				RequestString: `mutation { createBlueprint(repo: "https://github.com/a/app", envVarValues: [` + entries + `]) { id } }`})
+			raw, err := json.Marshal(res.Errors)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(raw)
+		}
+	}
+	for _, tc := range []struct {
+		name, verb, want string
+		call             func(*testing.T, *Service) string
+	}{
+		{"REST deploy, blank bexYaml", "apps.DeployStack", "bexYaml: must not be blank", rest},
+		{"MCP deploy, blank bexYaml", "apps.DeployStack", "bexYaml: must not be blank", mcpDeploy},
+		{"GraphQL createBlueprint, empty key", "apps.CreateBlueprint", "envVarValues key is required", gql(`{key: "", value: "x"}`)},
+		{"GraphQL createBlueprint, repeated key", "apps.CreateBlueprint", "envVarValues contains duplicate key", gql(`{key: "A", value: "x"}, {key: "A", value: "y"}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			denied, _ := newService(nil)
+			sink := &captureAuditSink{}
+			denied.Audit, denied.Authz = sink, denyAllAppsLists{}
+			if got := tc.call(t, denied); !strings.Contains(got, "FORBIDDEN") || strings.Contains(got, tc.want) {
+				t.Errorf("unauthorized => %s, want FORBIDDEN", got)
+			}
+			if len(sink.events) != 1 || sink.events[0].Verb != tc.verb || sink.events[0].Outcome != core.AuditDenied {
+				t.Errorf("unauthorized recorded %+v, want one denied %s", sink.events, tc.verb)
+			}
+
+			allowed, _ := newService(nil)
+			if got := tc.call(t, allowed); !strings.Contains(got, tc.want) {
+				t.Errorf("authorized => %s, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -718,7 +718,11 @@ type CreateBlueprintRequest struct {
 	Path         string            // defaults to render.yaml
 	Name         string            // defaults to repo basename
 	EnvVarValues map[string]string // values for sync:false env vars
-	Confirm      string
+	// envVarValuesErr is why the caller's surface could not decode
+	// EnvVarValues. CreateBlueprint refuses with it after authorizing, so a
+	// caller with no access never reads it.
+	envVarValuesErr error
+	Confirm         string
 	// ExistingResources is Render's existingResources for this one-step
 	// create: "" or adopt manages the resources the file names, create_new a
 	// separate set whose names carry this Blueprint's suffix (w8/m153).
@@ -1575,6 +1579,9 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	// records none, while a denial is still recorded here (w4/679).
 	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
 		return BlueprintView{}, err
+	}
+	if req.envVarValuesErr != nil {
+		return BlueprintView{}, req.envVarValuesErr
 	}
 	if s.Blueprints == nil {
 		return BlueprintView{}, ErrBlueprintsUnavailable

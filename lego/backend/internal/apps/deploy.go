@@ -975,6 +975,9 @@ func (s *Service) DeployStack(ctx context.Context, req DeployRequest) (StackResu
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return StackResult{}, err
 	}
+	if strings.TrimSpace(req.Manifest) == "" {
+		return StackResult{}, fmt.Errorf("%w: bexYaml: must not be blank", core.ErrBadRequest)
+	}
 	req.Repo = strings.TrimSpace(req.Repo)
 	if req.Repo != "" && !store.ValidRepo(req.Repo) {
 		return StackResult{}, fmt.Errorf("%w: %s", core.ErrBadRequest, store.RepoRule)

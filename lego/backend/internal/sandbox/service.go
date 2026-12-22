@@ -323,6 +323,10 @@ type CreateRequest struct {
 	// Env is Render's create-time `env`: injected into the sandbox, never
 	// returned by a read.
 	Env map[string]string
+	// envErr is why the caller's surface could not decode Env. Create refuses
+	// with it after authorizing, so a caller with no access never reads it
+	// and the create metrics count both refusals.
+	envErr error
 	// SandboxGroupID is the group to create in (Render's `sandboxGroupId`); empty
 	// means the workspace's default group.
 	SandboxGroupID string
@@ -990,6 +994,9 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return Sandbox{}, err
+	}
+	if req.envErr != nil {
+		return Sandbox{}, req.envErr
 	}
 	ports, err := createPorts(req.ExposedPorts)
 	if err != nil {
