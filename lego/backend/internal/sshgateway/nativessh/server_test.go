@@ -146,6 +146,38 @@ func TestGatewayCryptographicPolicyRejectsLegacyRSASHA1(t *testing.T) {
 	}
 }
 
+// TestGatewayKeyExchanges pins the offered list and connects with a client
+// limited to each entry: x/crypto drops a name it does not implement without an
+// error, so the list alone does not prove an exchange is offered.
+func TestGatewayKeyExchanges(t *testing.T) {
+	offered := []string{"mlkem768x25519-sha256", "curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256"}
+	clientSigner := signer(t)
+	var config *ssh.ServerConfig
+	addr, stop := startGatewayConfigured(t, &gatewaytest.FakeStore{}, &gatewaytest.FakeResolver{}, &gatewaytest.FakeExecutor{}, clientSigner, func(s *Server) {
+		var err error
+		if config, err = s.config(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	defer stop()
+	if !slices.Equal(config.KeyExchanges, offered) {
+		t.Fatalf("key exchanges = %v, want %v", config.KeyExchanges, offered)
+	}
+	for _, exchange := range offered {
+		t.Run(exchange, func(t *testing.T) {
+			client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
+				Config: ssh.Config{KeyExchanges: []string{exchange}},
+				User:   "srv-abcdeabcdeabcdeabcde", Auth: []ssh.AuthMethod{ssh.PublicKeys(clientSigner)},
+				HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 2 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("a client that offers only %s: %v", exchange, err)
+			}
+			_ = client.Close()
+		})
+	}
+}
+
 func TestGatewayAcceptsRSASHA2AndRejectsRSASHA1OnTheWire(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
