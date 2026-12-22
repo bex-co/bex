@@ -112,7 +112,7 @@ Total: **8 tasks, ~4h40m**.
   - The rebuild also put bex-api back on `bex-operator@sha256:82f2faa1…`, the image of `8332ebf9be91` (`24477b2f38`), which does not carry `b495df8daa`. So from the rebuild production ran the old headroom and inventory statements again, without `jit=off`, until Argo applied `dbce7dcd7a03` (`c0dad54d74`, 2026-12-20T00:37Z, `sha256:f46d6fdb…`), the first pin after the rebuild with `b495df8daa`. The three pins since (`36945351f56d`, `391bac72e236`, `b30b6c89aab8`) have it too.
   - Points 2 and 3 therefore measure the 24 hours from R, the moment both bex-api pods first ran `sha256:f46d6fdb…`, shortly after 2026-12-20T00:37Z. Those 24 hours are over, so t005 needs one sitting, not a second reading a day later.
 - **Filed from the first reading (t005 step 3, early):** four statements were over point 4's bar in the 2026-12-15 reading (02:04Z to 20:59Z), and none of them depends on this milestone's change. Each has its own note, with its call site, cadence and likely cause:
-  - [w22/104](../../blocked/104.md): the build-minutes and bandwidth sweeps' month-to-date sum (`8152776990037249119`, mean 222.15 ms, 14.5% of the total).
+  - [w22/104](../104.md): the build-minutes and bandwidth sweeps' month-to-date sum (`8152776990037249119`, mean 222.15 ms, 14.5% of the total).
   - [w22/105](../../blocked/105.md): the free-hours sweep's month-to-date sum (`4995344169805827889`, mean 83.42 ms).
   - [w22/106](../../blocked/106.md): the billing outbox's metrics read (`-2413446845474912080`, mean 507.95 ms).
   - [w22/107](../../blocked/107.md): the usage coverage read (`-9109876686145189767`, mean 203.42 ms).
