@@ -474,6 +474,9 @@ func backupStatus(phase string) string {
 // object-store backups to a point in time (Render's recover) — the source is
 // never touched. The new Database defaults to the source's plan/version.
 func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) (PostgresView, error) {
+	if err := s.authorizeDatadogAPIKey(ctx, req.DatadogAPIKey); err != nil {
+		return PostgresView{}, err
+	}
 	if strings.TrimSpace(req.EnvironmentID) != "" {
 		// Placing a recovered database into an explicit environment composes
 		// projects.move on top of postgres.manage; omitted environmentId

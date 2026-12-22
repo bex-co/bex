@@ -172,6 +172,40 @@ func TestSetIPAllowList_TakesTheExportClass(t *testing.T) {
 	}
 }
 
+// An org workspace's privacy takes the export class: a connected agent and a
+// key with no recorded creator change neither way, and write no tuple or
+// event; an attributed key, the bex CLI and the person can.
+func TestSetWorkspacePrivacy_TakesTheExportClass(t *testing.T) {
+	svc, st, tuples, sink, _, ws := newPrivacyTestService(t)
+	svc.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+	bindAPIKey(svc.Base, st.fakeStore, ws, "key-owner", "user-owner")
+	bindAPIKey(svc.Base, st.fakeStore, ws, "orphan-key", "")
+
+	refused := map[string]context.Context{"connected agent": asConnectedAgent("user-owner"), "unattributed key": ctxAsAPIKey("orphan-key")}
+	next := core.PrivacyInviteOnly
+	for who, ctx := range map[string]context.Context{
+		"attributed key": ctxAsAPIKey("key-owner"), "bex CLI": asPlatformClient("user-owner"), "session": ctxAs("user-owner"),
+	} {
+		calls, writes, events := st.setPrivacyCalls, len(tuples.writes)+len(tuples.deletes), len(sink.events)
+		for name, ctx := range refused {
+			if _, err := svc.SetWorkspacePrivacy(ctx, ws, next); !errors.Is(err, core.ErrForbidden) {
+				t.Errorf("%s setting %s = %v, want ErrForbidden", name, next, err)
+			}
+		}
+		if st.setPrivacyCalls != calls || len(tuples.writes)+len(tuples.deletes) != writes || len(sink.events) != events {
+			t.Fatalf("a refused change to %s reached the store, a tuple or the audit log", next)
+		}
+		if v, err := svc.SetWorkspacePrivacy(ctx, ws, next); err != nil || v.Privacy != next {
+			t.Errorf("%s setting %s = %q, %v", who, next, v.Privacy, err)
+		}
+		if next == core.PrivacyPublic {
+			next = core.PrivacyInviteOnly
+		} else {
+			next = core.PrivacyPublic
+		}
+	}
+}
+
 // Where invoices go takes the export class: a connected agent cannot send
 // them elsewhere; an attributed key and the person can.
 func TestSetBillingEmail_TakesTheExportClass(t *testing.T) {

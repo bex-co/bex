@@ -17,11 +17,13 @@ limitations under the License.
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // connectedAgent is a token Render's `claude` client holds after the person
@@ -38,7 +40,11 @@ func connectedAgent() core.Identity {
 // does, so the tests can drive the GraphQL handler directly.
 func schemaServer(t *testing.T) *Server {
 	t.Helper()
-	srv := matrixServer(t)
+	return withSchema(t, matrixServer(t))
+}
+
+func withSchema(t *testing.T, srv *Server) *Server {
+	t.Helper()
 	schema, err := srv.newSchema()
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +87,111 @@ func TestAConnectedAgentIsRefusedTheGatedVerbsOnEverySurface(t *testing.T) {
 	res := mcpCall(t, srv, agent, "update_billing_email", map[string]any{"email": "invoices@elsewhere.example"})
 	if text := mcpText(res); !res.IsError || !strings.Contains(text, "FORBIDDEN") {
 		t.Errorf("MCP update_billing_email = isError=%v %q, want FORBIDDEN", res.IsError, text)
+	}
+}
+
+type gatedRESTCall struct {
+	method, path, body string
+	person             bool
+}
+
+type gatedGraphQLCall struct {
+	doc    string
+	person bool
+}
+
+// gatedSettingCalls are the calls that decide where a workspace's logs, metrics
+// and notifications go and who may join it, on every surface each exists on,
+// a Postgres's Datadog key included. person marks a push registration, which
+// no API key makes.
+var gatedSettingCalls = struct {
+	rest []gatedRESTCall
+	gql  []gatedGraphQLCall
+	mcp  map[string]map[string]any
+}{
+	rest: []gatedRESTCall{
+		{http.MethodPut, "/v1/logs/streams/owner/own-1", `{"preview":"send","endpoint":"8.8.8.8:6514"}`, false},
+		{http.MethodDelete, "/v1/logs/streams/owner/own-1", "", false},
+		{http.MethodPut, "/v1/logs/streams/resource/web", `{"setting":"drop"}`, false},
+		{http.MethodDelete, "/v1/logs/streams/resource/web", "", false},
+		{http.MethodPut, "/v1/metrics-stream/own-1", `{"provider":"CUSTOM","url":"https://8.8.8.8"}`, false},
+		{http.MethodDelete, "/v1/metrics-stream/own-1", "", false},
+		{http.MethodPost, "/v1/postgres", `{"name":"db","plan":"free","ownerId":"own-1","datadogAPIKey":"k"}`, false},
+		{http.MethodPatch, "/v1/postgres/dpg-1", `{"datadogAPIKey":"k"}`, false},
+		{http.MethodPost, "/v1/postgres/dpg-1/recovery", `{"restoreName":"db","restoreTime":"2026-07-09T10:00:00Z","datadogApiKey":"k"}`, false},
+		{http.MethodPost, "/v1/postgres/dpg-1/recover", `{"name":"db","datadogApiKey":"k"}`, false},
+		{http.MethodPost, "/v1/notification-device-subscriptions", `{"deviceId":"d","sessionId":"s","provider":"expo","platform":"ios","token":"x"}`, true},
+		{http.MethodPost, "/v1/notification-webpush-subscriptions", `{"browserId":"b","endpoint":"https://8.8.8.8","p256dh":"x","auth":"x"}`, true},
+	},
+	gql: []gatedGraphQLCall{
+		{`mutation { updateLogStream(ownerId: "own-1", preview: "drop") { __typename } }`, false},
+		{`mutation { deleteLogStreamSetting(ownerId: "own-1") }`, false},
+		{`mutation { createOtelIntegration(ownerId: "own-1", provider: "CUSTOM", url: "https://8.8.8.8") { __typename } }`, false},
+		{`mutation { updateOtelIntegration(ownerId: "own-1", url: "https://8.8.8.8") { __typename } }`, false},
+		{`mutation { deleteOtelIntegration(ownerId: "own-1") }`, false},
+		{`mutation { setWorkspacePrivacy(workspaceId: "own-1", privacy: "public") { id } }`, false},
+		{`mutation { createDatabase(name: "db", plan: "free", datadogAPIKey: "k") { id } }`, false},
+		{`mutation { updateDatabaseDatadogAPIKey(id: "dpg-1", datadogAPIKey: "k") { id } }`, false},
+		{`mutation { recoverDatabase(id: "dpg-1", name: "db", datadogAPIKey: "k") { id } }`, false},
+		{`mutation { registerNotificationDeviceSubscription(deviceId: "d", sessionId: "s", provider: "expo", platform: "ios", token: "x") { deviceId } }`, true},
+		{`mutation { registerNotificationWebPushSubscription(browserId: "b", endpoint: "https://8.8.8.8", p256dh: "x", auth: "x") { browserId } }`, true},
+	},
+	mcp: map[string]map[string]any{
+		"set_workspace_privacy": {"privacy": "public"},
+		"create_postgres":       {"name": "db", "plan": "free", "datadogAPIKey": "k"},
+		"update_postgres":       {"postgresId": "dpg-1", "datadogAPIKey": "k"},
+		"recover_postgres":      {"postgresId": "dpg-1", "name": "db", "datadogApiKey": "k"},
+	},
+}
+
+// A connected agent is refused each of them with one code and one sentence
+// that says what to use instead, whichever surface it calls.
+func TestAConnectedAgentIsRefusedTheGatedSettingsOnEverySurface(t *testing.T) {
+	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", PlatformClients: coretest.PlatformClients{}}
+	srv := withSchema(t, NewServer(base, Deps{}))
+	agent := connectedAgent()
+	const says = "apps connected with OAuth cannot do this; use the bex dashboard or CLI"
+
+	for _, c := range gatedSettingCalls.rest {
+		if status, body := restAs(t, srv, agent, c.method, c.path, c.body); status != http.StatusForbidden || body["message"] != says {
+			t.Errorf("REST %s %s = %d %v, want 403 %q", c.method, c.path, status, body, says)
+		}
+	}
+	for _, c := range gatedSettingCalls.gql {
+		out := graphqlDo(t, srv, agent, c.doc)
+		if raw, _ := json.Marshal(out); graphqlCode(out) != "FORBIDDEN" || !strings.Contains(string(raw), says) {
+			t.Errorf("GraphQL %s = %s, want FORBIDDEN %q", c.doc, raw, says)
+		}
+	}
+	for tool, args := range gatedSettingCalls.mcp {
+		res := mcpCall(t, srv, agent, tool, args)
+		if text := mcpText(res); !res.IsError || !strings.Contains(text, "FORBIDDEN") || !strings.Contains(text, says) {
+			t.Errorf("MCP %s = isError=%v %q, want FORBIDDEN %q", tool, res.IsError, text, says)
+		}
+	}
+}
+
+// A key with a recorded creator gets past the class on each of them but push,
+// as Render's keys do: what answers next is the missing store or resource.
+func TestAnAttributedKeyKeepsTheGatedSettings(t *testing.T) {
+	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", KeyCreators: coretest.KeyCreators{"key-a": "usr-agent-owner"}}
+	srv := withSchema(t, NewServer(base, Deps{}))
+	key := keyOf("key-a")
+
+	for _, c := range gatedSettingCalls.rest {
+		if status, body := restAs(t, srv, key, c.method, c.path, c.body); !c.person && status == http.StatusForbidden {
+			t.Errorf("REST %s %s = %d %v, want past the class", c.method, c.path, status, body)
+		}
+	}
+	for _, c := range gatedSettingCalls.gql {
+		if out := graphqlDo(t, srv, key, c.doc); !c.person && graphqlCode(out) == "FORBIDDEN" {
+			t.Errorf("GraphQL %s = %v, want past the class", c.doc, out)
+		}
+	}
+	for tool, args := range gatedSettingCalls.mcp {
+		if text := mcpText(mcpCall(t, srv, key, tool, args)); strings.Contains(text, "FORBIDDEN") {
+			t.Errorf("MCP %s = %q, want past the class", tool, text)
+		}
 	}
 }
 

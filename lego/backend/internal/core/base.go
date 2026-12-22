@@ -1443,7 +1443,7 @@ func (b *Base) AuthorizeMintClass(ctx context.Context) error {
 			return ErrAuthzUnavailable
 		}
 		if !platform {
-			return ErrForbidden
+			return errConnectedApp
 		}
 		return nil
 	default:

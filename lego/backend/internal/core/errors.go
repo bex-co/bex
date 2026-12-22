@@ -127,6 +127,14 @@ var (
 	// than the wording (w5/m128). A more specific refusal (NewForbiddenError)
 	// wraps it and keeps its own code.
 	ErrForbidden error = &CodedError{Code: "FORBIDDEN", msg: "forbidden"}
+	// errConnectedApp is a class gate's refusal of an app a person connected
+	// over OAuth, and errUnattributedKey the export gate's of an API key with
+	// no recorded creator (ADR012 §7). Each keeps ErrForbidden's code and says
+	// what the caller can do instead: no role would change the answer.
+	errConnectedApp error = &CodedError{Code: "FORBIDDEN", sentinel: ErrForbidden,
+		msg: "apps connected with OAuth cannot do this; use the bex dashboard or CLI"}
+	errUnattributedKey error = &CodedError{Code: "FORBIDDEN", sentinel: ErrForbidden,
+		msg: "this API key has no recorded creator, which this action needs; create a new API key"}
 	// ErrConflict is returned when a verb refuses because of the resource's
 	// current state (e.g. triggering a deploy on a suspended service); adapters
 	// map it to 409.

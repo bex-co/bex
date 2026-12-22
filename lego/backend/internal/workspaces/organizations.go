@@ -322,8 +322,12 @@ func (s *Service) writeOrgTuples(ctx context.Context, writes, deletes []core.Tup
 // SetWorkspacePrivacy sets an org workspace's privacy, Public or Invite-only.
 // A workspace admin's setting (Render: "Workspace admins can change a
 // workspace's privacy setting"). A standalone workspace has none:
-// ORGANIZATION_WORKSPACE_REQUIRED.
+// ORGANIZATION_WORKSPACE_REQUIRED. Like the workspace's sign-in rules it takes
+// the export class (ADR012 §7): who may join outlives the caller's own access.
 func (s *Service) SetWorkspacePrivacy(ctx context.Context, workspaceID, privacy string) (WorkspaceView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return WorkspaceView{}, err
+	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, workspaceID)
 	if err != nil {

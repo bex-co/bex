@@ -267,6 +267,26 @@ var scopeClassOverrides = map[string]string{
 	"GQL Mutation.setWorkspaceBillingEmail":               core.OpClassMint,
 	"MCP update_billing_email":                            core.OpClassMint,
 	"REST PUT /v1/workspaces/{workspaceId}/billing/email": core.OpClassMint,
+	// Where a workspace's logs and metrics are sent, who may join it (the
+	// export gate), and which devices and browsers receive its notifications
+	// (the mint gate).
+	"REST PUT /v1/logs/streams/owner/{ownerId}":            core.OpClassMint,
+	"REST DELETE /v1/logs/streams/owner/{ownerId}":         core.OpClassMint,
+	"REST PUT /v1/logs/streams/resource/{resourceId}":      core.OpClassMint,
+	"REST DELETE /v1/logs/streams/resource/{resourceId}":   core.OpClassMint,
+	"GQL Mutation.updateLogStream":                         core.OpClassMint,
+	"GQL Mutation.deleteLogStreamSetting":                  core.OpClassMint,
+	"REST PUT /v1/metrics-stream/{ownerId}":                core.OpClassMint,
+	"REST DELETE /v1/metrics-stream/{ownerId}":             core.OpClassMint,
+	"GQL Mutation.createOtelIntegration":                   core.OpClassMint,
+	"GQL Mutation.updateOtelIntegration":                   core.OpClassMint,
+	"GQL Mutation.deleteOtelIntegration":                   core.OpClassMint,
+	"GQL Mutation.setWorkspacePrivacy":                     core.OpClassMint,
+	"MCP set_workspace_privacy":                            core.OpClassMint,
+	"REST POST /v1/notification-device-subscriptions":      core.OpClassMint,
+	"GQL Mutation.registerNotificationDeviceSubscription":  core.OpClassMint,
+	"REST POST /v1/notification-webpush-subscriptions":     core.OpClassMint,
+	"GQL Mutation.registerNotificationWebPushSubscription": core.OpClassMint,
 	// Creating a workspace makes its creator a durable admin, and has taken
 	// the mint gate since round 24; its two reads ask can_create too, so they
 	// are mint, not read (w34-routine/210).

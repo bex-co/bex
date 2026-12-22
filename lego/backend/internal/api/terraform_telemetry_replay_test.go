@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -60,8 +61,10 @@ func TestTerraformProviderTelemetryReplay(t *testing.T) {
 			Client:    fakeClient(app, db, kv),
 			Namespace: "default",
 			Workspace: fakeWorkspace{"client-1": ws},
-			Clock:     func() time.Time { return conformEpoch },
-			Plans:     core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return store.PlanScale, nil }),
+			// Stream writes take the export class: a key with a recorded creator.
+			KeyCreators: coretest.KeyCreators{"client-1": "user-1"},
+			Clock:       func() time.Time { return conformEpoch },
+			Plans:       core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return store.PlanScale, nil }),
 		},
 		Deps{
 			Secrets: newMemSecretStore(), LogStreamStore: newConformLogStreamStore(),

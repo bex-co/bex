@@ -141,6 +141,9 @@ func CheckURLForm(raw string) (string, error) {
 // while a denial is written at once under the same verb Put records, so
 // every path audits as metricsstream.Put. The checks run in Put's own order.
 func (s *Service) authorizePutCreate(ctx context.Context, ownerID string) (context.Context, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return ctx, err
+	}
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if _, err := s.AuthorizeWorkspaceAs(core.WithDeferredAllowedWriteAudit(ctx), AuditVerbPut, core.RelCanManage, ownerID); err != nil {
 		return ctx, err
@@ -172,7 +175,13 @@ func (s *Service) Get(ctx context.Context, ownerID string) (View, error) {
 // omitted url or provider keeps the stored one; an omitted token keeps the
 // stored token unless the provider or url changed, which drops it: a token
 // meant for one provider is never sent to another. Datadog needs a token.
+//
+// It takes the export class first (ADR012 §7): a stream outlives the
+// caller's own access.
 func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return View{}, err
+	}
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbPut, core.RelCanManage, ownerID)
 	if err != nil {
 		return View{}, err
@@ -246,8 +255,11 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 }
 
 // Delete removes the workspace's stream and its token, which stops the export.
-// Admin only.
+// Admin only, on the export class, as setting it is.
 func (s *Service) Delete(ctx context.Context, ownerID string) error {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return err
+	}
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbDelete, core.RelCanManage, ownerID)
 	if err != nil {
 		return err

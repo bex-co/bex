@@ -1208,14 +1208,18 @@ func rollbackSecondFreeDatabaseFor(ctx context.Context, b *core.Base, tenantID s
 
 // CreatePostgres provisions a managed Postgres (a Database CR the operator
 // projects to a CNPG Cluster).
-// authorizeCreatePostgres is CreatePostgres's authorize head: the scoped-key
-// grant an environment placement composes, then the workspace can_create
-// check, under deferred allowed-write audit so a denial records at once
-// under the create verb and an allowed head stays silent for the verb's own
-// row. Adapters that judge arguments before calling the verb (MCP's
-// diskSizeGb checks) run it first, so unauthorized callers read the authz
-// refusal instead of the argument's 400.
+// authorizeCreatePostgres is CreatePostgres's authorize head: the export
+// class for a request that sets a Datadog key, the scoped-key grant an
+// environment placement composes, then the workspace can_create check, under
+// deferred allowed-write audit so a denial records at once under the create
+// verb and an allowed head stays silent for the verb's own row.
+// Adapters that judge arguments before calling the verb (MCP's diskSizeGb
+// checks) run it first, so unauthorized callers read the authz refusal
+// instead of the argument's 400.
 func (s *Service) authorizeCreatePostgres(ctx context.Context, req CreatePostgresRequest) (context.Context, error) {
+	if err := s.authorizeDatadogAPIKey(ctx, req.DatadogAPIKey); err != nil {
+		return ctx, err
+	}
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "postgres.CreatePostgres")
 	if strings.TrimSpace(req.EnvironmentID) != "" {
@@ -2291,6 +2295,9 @@ func (s *Service) UpdatePostgresDryRun(ctx context.Context, name string, patch P
 }
 
 func (s *Service) updatePostgres(ctx context.Context, name string, patch PostgresPatch, dryRun bool) (PostgresView, error) {
+	if err := s.authorizeDatadogAPIKey(ctx, patch.DatadogAPIKey); err != nil {
+		return PostgresView{}, err
+	}
 	ctx, d, err := s.fetchToChange(ctx, name, dryRun)
 	if err != nil {
 		return PostgresView{}, err

@@ -170,8 +170,12 @@ func (s *Service) GetOwner(ctx context.Context, ownerID string) (OwnerView, erro
 // silent (the fetched tail records the one row once the write lands) while a
 // denial is written at once under logstreams.PutOwner, so every path audits
 // as PutOwner does. The checks after authorization run in PutOwner's own
-// order.
+// order. The export class comes first (ADR012 §7): a stream outlives the
+// caller's own access.
 func (s *Service) authorizeOwnerWrite(ctx context.Context, ownerID string) (context.Context, string, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return ctx, "", err
+	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbPutOwner, core.RelCanManage, ownerID)
 	return ctx, ws, err
@@ -249,8 +253,12 @@ func (s *Service) writeToken(ctx context.Context, ws, resourceID string, token *
 	}
 }
 
-// DeleteOwner removes the workspace's default stream and its token. Admin only.
+// DeleteOwner removes the workspace's default stream and its token. Admin
+// only, on the export class, as setting it is.
 func (s *Service) DeleteOwner(ctx context.Context, ownerID string) error {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return err
+	}
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbDeleteOwner, core.RelCanManage, ownerID)
 	if err != nil {
 		return err
@@ -315,9 +323,13 @@ func (s *Service) resolveResource(ctx context.Context, verb, relation, id string
 	}
 }
 
-// authorizeResourceWrite resolves a resource the caller can see and then
-// requires the workspace Admin role on its workspace.
+// authorizeResourceWrite takes the export class, as the workspace's default
+// stream does, resolves a resource the caller can see and then requires the
+// workspace Admin role on its workspace.
 func (s *Service) authorizeResourceWrite(ctx context.Context, verb, id string) (string, string, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return "", "", err
+	}
 	ws, canonical, err := s.resolveResource(ctx, verb, core.RelCanView, id)
 	if err != nil {
 		return "", "", err

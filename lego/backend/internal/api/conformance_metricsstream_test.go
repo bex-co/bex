@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -64,8 +65,10 @@ func metricsStreamServer(t *testing.T, plan string) (http.Handler, *memSecretSto
 			Client:    fakeClient(),
 			Namespace: "default",
 			Workspace: fakeWorkspace{"client-1": "tea-conform"},
-			Clock:     func() time.Time { return conformEpoch },
-			Plans:     core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil }),
+			// Stream writes take the export class: a key with a recorded creator.
+			KeyCreators: coretest.KeyCreators{"client-1": "user-1"},
+			Clock:       func() time.Time { return conformEpoch },
+			Plans:       core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil }),
 		},
 		Deps{Secrets: secrets, MetricsStreamStore: &conformMetricsStreamStore{rows: map[string]store.MetricsStreamSetting{}}, Region: "fsn1", DashboardURL: "https://dashboard.bex.co"},
 	)

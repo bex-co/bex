@@ -87,6 +87,17 @@ func checkDatadogAPIKey(key string) error {
 	return nil
 }
 
+// authorizeDatadogAPIKey takes the export class when a request sets a Datadog
+// key (ADR012 §7): the setting outlives the caller's own access. Every other
+// request passes: an empty key removes the monitoring, and a recovery that
+// names no key keeps its source's.
+func (s *Service) authorizeDatadogAPIKey(ctx context.Context, key *string) error {
+	if key == nil || *key == "" {
+		return nil
+	}
+	return s.AuthorizeExportClass(ctx)
+}
+
 // datadogAPIKeySecretName is the key's Secret for database id. Its name is a
 // digest of the id and the key, so the same key keeps its Secret, a new key
 // gets a new one (and the Database a new name, which restarts it), and two

@@ -263,7 +263,8 @@ func TestKeyPermissionSensitiveGuardReportsTheShellOnAWriteAlone(t *testing.T) {
 // bex API key holding the documented catalog action can legitimately call them
 // (w9/m481 webhooks create, w9/117 Postgres user create, w9/116 workspace
 // member role change, w31/276 environment ACL, w33/m975 a workspace's sign-in
-// rules, name, IP rules and billing email). Every other OpClassMint operation
+// rules, name, IP rules and billing email, its privacy, and its log and
+// metrics streams). Every other OpClassMint operation
 // calls AuthorizeMintClass and refuses every API key, so it must map to
 // {core.KeyNoGrant} (w34-routine/043). classGateCensus keeps this list equal
 // to the operations only an export gate reaches.
@@ -296,6 +297,19 @@ var exportClassMintOps = map[string][]core.KeyAction{
 	"GQL Mutation.setWorkspaceBillingEmail":                    {core.KeyWorkspaceSettingsManage},
 	"MCP update_billing_email":                                 {core.KeyWorkspaceSettingsManage},
 	"REST PUT /v1/workspaces/{workspaceId}/billing/email":      {core.KeyWorkspaceSettingsManage},
+	"REST PUT /v1/logs/streams/owner/{ownerId}":                {core.KeyWorkspaceStreamsManage},
+	"REST DELETE /v1/logs/streams/owner/{ownerId}":             {core.KeyWorkspaceStreamsManage},
+	"REST PUT /v1/logs/streams/resource/{resourceId}":          {core.KeyWorkspaceStreamsManage},
+	"REST DELETE /v1/logs/streams/resource/{resourceId}":       {core.KeyWorkspaceStreamsManage},
+	"GQL Mutation.updateLogStream":                             {core.KeyWorkspaceStreamsManage},
+	"GQL Mutation.deleteLogStreamSetting":                      {core.KeyWorkspaceStreamsManage},
+	"REST PUT /v1/metrics-stream/{ownerId}":                    {core.KeyWorkspaceStreamsManage},
+	"REST DELETE /v1/metrics-stream/{ownerId}":                 {core.KeyWorkspaceStreamsManage},
+	"GQL Mutation.createOtelIntegration":                       {core.KeyWorkspaceStreamsManage},
+	"GQL Mutation.updateOtelIntegration":                       {core.KeyWorkspaceStreamsManage},
+	"GQL Mutation.deleteOtelIntegration":                       {core.KeyWorkspaceStreamsManage},
+	"GQL Mutation.setWorkspacePrivacy":                         {core.KeyWorkspaceSettingsManage},
+	"MCP set_workspace_privacy":                                {core.KeyWorkspaceSettingsManage},
 }
 
 // Every OpClassMint operation outside the documented AuthorizeExportClass set

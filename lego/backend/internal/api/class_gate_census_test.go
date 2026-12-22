@@ -157,7 +157,28 @@ var classGateCensus = map[string]classGate{
 	"environments.Service.SetACL": {gate: exportGate, ops: []string{
 		"REST PATCH /v1/environments/{id}/acl", "GQL Mutation.setEnvironmentACL"}},
 
+	"workspaces.Service.SetWorkspacePrivacy": {gate: exportGate, ops: []string{
+		"GQL Mutation.setWorkspacePrivacy", "MCP set_workspace_privacy"}},
+
+	// Where a workspace's logs, metrics and notifications are sent.
+	"logstreams.Service.authorizeOwnerWrite": {gate: exportGate, ops: []string{
+		"REST PUT /v1/logs/streams/owner/{ownerId}", "GQL Mutation.updateLogStream"}},
+	"logstreams.Service.DeleteOwner": {gate: exportGate, ops: []string{
+		"REST DELETE /v1/logs/streams/owner/{ownerId}", "GQL Mutation.deleteLogStreamSetting"}},
+	"logstreams.Service.authorizeResourceWrite": {gate: exportGate, ops: []string{
+		"REST PUT /v1/logs/streams/resource/{resourceId}", "REST DELETE /v1/logs/streams/resource/{resourceId}",
+		"GQL Mutation.updateLogStream", "GQL Mutation.deleteLogStreamSetting"}},
+	"metricsstream.Service.authorizePutCreate": {gate: exportGate, ops: []string{"GQL Mutation.createOtelIntegration"}},
+	"metricsstream.Service.Put": {gate: exportGate, ops: []string{
+		"REST PUT /v1/metrics-stream/{ownerId}", "GQL Mutation.createOtelIntegration", "GQL Mutation.updateOtelIntegration"}},
+	"metricsstream.Service.Delete": {gate: exportGate, ops: []string{
+		"REST DELETE /v1/metrics-stream/{ownerId}", "GQL Mutation.deleteOtelIntegration"}},
+	"notifications.Service.authorizePushRegistration": {gate: mintGate, ops: []string{
+		"REST POST /v1/notification-device-subscriptions", "GQL Mutation.registerNotificationDeviceSubscription",
+		"REST POST /v1/notification-webpush-subscriptions", "GQL Mutation.registerNotificationWebPushSubscription"}},
+
 	// Gates on one branch of a write.
+	"postgres.Service.authorizeDatadogAPIKey": {gate: exportGate, branch: "a create, update or recovery that sets a Datadog key"},
 	"webhooks.Service.Update":                 {gate: exportGate, branch: "a new destination URL (w9/m481)"},
 	"projects.Service.createWithEnvironments": {gate: exportGate, branch: "environments created with access-control settings (w31/276)"},
 	"projects.Service.authorizeCreateWithEnvironments": {gate: exportGate,

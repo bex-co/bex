@@ -234,7 +234,7 @@ func (b *Base) AuthorizeExportClass(ctx context.Context) error {
 			return err
 		}
 		if !attributed {
-			return ErrForbidden
+			return errUnattributedKey
 		}
 		return nil
 	}

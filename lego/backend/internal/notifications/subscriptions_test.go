@@ -48,12 +48,12 @@ func (r *auditRecorder) Record(_ context.Context, ev core.AuditEvent) error {
 }
 
 func subscriptionService(st NotificationsStore, ws core.WorkspaceResolver, audit core.AuditSink) *Service {
-	return &Service{Base: &core.Base{Workspace: ws, Audit: audit}, Store: st}
+	return &Service{Base: &core.Base{Workspace: ws, Audit: audit, PlatformClients: coretest.PlatformClients{"bex-mobile": true}}, Store: st}
 }
 
 func identity(subject string) context.Context {
 	return core.WithIdentity(context.Background(), core.Identity{
-		Subject: subject, Method: "oauth2", Human: true, PlatformClient: true,
+		Subject: subject, Method: "oauth2", Human: true, ClientID: "bex-mobile", PlatformClient: true,
 		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite + " " + core.ScopeSensitive,
 	})
 }

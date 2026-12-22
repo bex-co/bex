@@ -198,6 +198,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		headCtx, err := s.authorizeCreatePostgres(ctx, CreatePostgresRequest{
 			OwnerID:       core.NamedWorkspace(ctx),
 			EnvironmentID: in.EnvironmentID,
+			DatadogAPIKey: in.DatadogAPIKey,
 		})
 		if err != nil {
 			return nil, renderPostgres{}, err

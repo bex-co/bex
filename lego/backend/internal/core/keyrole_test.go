@@ -363,6 +363,22 @@ func TestAuthorizeExportClassAdmitsOnlyAttributedKeysBeyondTheMintClass(t *testi
 			}
 		}
 	}
+	// A refusal no role would change says what to use instead, under
+	// ErrForbidden's own code.
+	b.PlatformClients = platformClients{}
+	for name, tc := range map[string]struct {
+		id   Identity
+		says string
+	}{
+		"connected app":       {cases[4].id, "use the bex dashboard or CLI"},
+		"key with no creator": {cases[2].id, "create a new API key"},
+	} {
+		err := b.AuthorizeExportClass(WithIdentity(context.Background(), tc.id))
+		var coded *CodedError
+		if !errors.As(err, &coded) || coded.Code != "FORBIDDEN" || !strings.Contains(err.Error(), tc.says) || IsRoleRefusal(err) {
+			t.Errorf("%s = %v, want a FORBIDDEN that says %q", name, err, tc.says)
+		}
+	}
 	b.KeyCreators = keyCreators{err: errors.New("hydra down")}
 	if err := b.AuthorizeExportClass(keyContext("key-a")); !errors.Is(err, ErrAuthzUnavailable) {
 		t.Errorf("Hydra down = %v, want ErrAuthzUnavailable", err)
@@ -527,4 +543,15 @@ func TestActingSubjectNamesAnAttributedKeysCreator(t *testing.T) {
 			t.Errorf("%s: Base.ActingSubject = %q, want %q", tc.name, got, tc.want)
 		}
 	}
+}
+
+// platformClients is the operator's registry: a client id in it is bex's own.
+type platformClients map[string]bool
+
+func (p platformClients) IsPlatformClient(_ context.Context, clientID string) (bool, error) {
+	return p[clientID], nil
+}
+
+func (p platformClients) IsPlatformClientFresh(ctx context.Context, clientID string) (bool, error) {
+	return p.IsPlatformClient(ctx, clientID)
 }
