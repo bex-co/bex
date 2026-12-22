@@ -162,7 +162,7 @@ if [ -f "$LOGSHIP" ]; then
     '__meta_kubernetes_pod_label_cnpg_io_cluster' \
     'target_label  = "database"' \
     'regex         = "postgres|major-upgrade"' \
-    'values = { type = "postgres" }'; do
+    'values = { type = "app" }'; do
     grep -qF "$required" <<<"$vals" \
       || { echo "FAIL: log-shipper.yaml managed-Postgres pipeline lost required attribution rule: $required" >&2; fail=1; }
   done
