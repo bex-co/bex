@@ -378,6 +378,8 @@ export const ja = {
     id: "リソース ID",
     loadError:
       "このデータストアを更新できませんでした。表示中の状態は古い可能性があります。下に引っ張って、もう一度お試しください。",
+    notFoundTitle: "データストアが見つかりません",
+    notFoundBody: "このデータストアは存在しないか、アクセス権がありません。",
   },
   postgresInsights: {
     title: "Postgres のインサイト",

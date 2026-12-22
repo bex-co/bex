@@ -387,6 +387,9 @@ export const de = {
     id: "Ressourcen-ID",
     loadError:
       "Dieser Datastore konnte nicht aktualisiert werden. Der angezeigte Zustand ist möglicherweise veraltet; zieh nach unten, um es erneut zu versuchen.",
+    notFoundTitle: "Datastore nicht gefunden",
+    notFoundBody:
+      "Dieser Datastore existiert nicht oder du hast keinen Zugriff darauf.",
   },
   postgresInsights: {
     title: "Postgres-Einblicke",

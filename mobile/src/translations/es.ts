@@ -388,6 +388,8 @@ export const es = {
     id: "ID del recurso",
     loadError:
       "No se pudo actualizar este almacén de datos. El estado visible puede estar desactualizado; desliza hacia abajo para intentarlo de nuevo.",
+    notFoundTitle: "Almacén de datos no encontrado",
+    notFoundBody: "Este almacén de datos no existe o no tienes acceso a él.",
   },
   postgresInsights: {
     title: "Información de Postgres",

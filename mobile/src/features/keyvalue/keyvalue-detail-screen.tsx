@@ -20,6 +20,11 @@ import {
 } from "@/generated-graphql";
 import { DatastoreDetailLayout } from "@/features/resources/datastore-detail-layout";
 import {
+  MissingResourceBoundary,
+  useReportMissing,
+  type OnMissing,
+} from "@/features/resources/missing-resource";
+import {
   executableSnapshot,
   useKeyValueActions,
 } from "@/features/capabilities/api/use-resource-actions";
@@ -44,6 +49,26 @@ const suspendKeyValue = defineSafeAction("suspend-key-value", "key-value");
 const resumeKeyValue = defineSafeAction("resume-key-value", "key-value");
 
 export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
+  return (
+    <MissingResourceBoundary
+      id={keyValueId}
+      titleKey="datastores.notFoundTitle"
+      bodyKey="datastores.notFoundBody"
+    >
+      {(onMissing) => (
+        <KeyValueDetail keyValueId={keyValueId} onMissing={onMissing} />
+      )}
+    </MissingResourceBoundary>
+  );
+}
+
+function KeyValueDetail({
+  keyValueId,
+  onMissing,
+}: {
+  keyValueId: string;
+  onMissing: OnMissing;
+}) {
   const { t } = useTranslations();
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
@@ -54,6 +79,7 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
+  useReportMissing(keyValueId, query.error, onMissing);
   // Authoritative lifecycle eligibility (keyValueActions) — same shared
   // semantics as Postgres: server preconditions replace the local
   // status/suspended presentation predicates.

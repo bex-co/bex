@@ -21,6 +21,11 @@ import {
 } from "@/generated-graphql";
 import { DatastoreDetailLayout } from "@/features/resources/datastore-detail-layout";
 import {
+  MissingResourceBoundary,
+  useReportMissing,
+  type OnMissing,
+} from "@/features/resources/missing-resource";
+import {
   executableSnapshot,
   useDatabaseActions,
 } from "@/features/capabilities/api/use-resource-actions";
@@ -46,6 +51,26 @@ const suspendDatabase = defineSafeAction("suspend-database", "database");
 const resumeDatabase = defineSafeAction("resume-database", "database");
 
 export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
+  return (
+    <MissingResourceBoundary
+      id={databaseId}
+      titleKey="datastores.notFoundTitle"
+      bodyKey="datastores.notFoundBody"
+    >
+      {(onMissing) => (
+        <PostgresDetail databaseId={databaseId} onMissing={onMissing} />
+      )}
+    </MissingResourceBoundary>
+  );
+}
+
+function PostgresDetail({
+  databaseId,
+  onMissing,
+}: {
+  databaseId: string;
+  onMissing: OnMissing;
+}) {
   const { t } = useTranslations();
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
@@ -56,6 +81,7 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
+  useReportMissing(databaseId, query.error, onMissing);
   // Authoritative lifecycle eligibility (databaseActions): the server's
   // protected-environment and billing preconditions replace the local
   // status/suspended presentation predicates.

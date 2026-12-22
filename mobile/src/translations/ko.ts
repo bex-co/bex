@@ -375,6 +375,8 @@ export const ko = {
     id: "리소스 ID",
     loadError:
       "이 데이터스토어를 새로 고치지 못했습니다. 표시된 상태가 오래되었을 수 있습니다. 아래로 당겨 다시 시도하세요.",
+    notFoundTitle: "데이터스토어를 찾을 수 없습니다",
+    notFoundBody: "이 데이터스토어가 존재하지 않거나 접근 권한이 없습니다.",
   },
   postgresInsights: {
     title: "Postgres 인사이트",

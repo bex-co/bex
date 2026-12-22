@@ -383,6 +383,8 @@ export const pt = {
     id: "ID do recurso",
     loadError:
       "Este datastore não pôde ser atualizado. O estado exibido pode estar desatualizado; puxe para baixo para tentar novamente.",
+    notFoundTitle: "Datastore não encontrado",
+    notFoundBody: "Este datastore não existe ou você não tem acesso a ele.",
   },
   postgresInsights: {
     title: "Insights do Postgres",

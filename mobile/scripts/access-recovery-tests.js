@@ -190,6 +190,12 @@ const { createAccessLink } = require("../src/common/apollo/access-link");
 const { MobileResourceStatusDocument } = require("../src/generated-graphql");
 translations = {
   en: require("../src/translations/en").en,
+  de: require("../src/translations/de").de,
+  es: require("../src/translations/es").es,
+  ja: require("../src/translations/ja").ja,
+  ko: require("../src/translations/ko").ko,
+  pt: require("../src/translations/pt").pt,
+  ru: require("../src/translations/ru").ru,
   zh: require("../src/translations/zh").zh,
 };
 const {
@@ -2874,6 +2880,97 @@ test("a missing service opens one not-found screen; an outage keeps the page and
     assert.ok(treeText(outage.root).includes("Web"));
   } finally {
     await outage.close();
+  }
+});
+
+test("a missing database opens one not-found screen in every language; an outage keeps the page and its refresh", async () => {
+  for (const [id, screen, idProp, readName, field, typename] of [
+    [
+      "dpg-a",
+      PostgresDetailScreen,
+      "databaseId",
+      "MobilePostgresLifecycle",
+      "database",
+      "Database",
+    ],
+    [
+      "red-a",
+      KeyValueDetailScreen,
+      "keyValueId",
+      "MobileKeyValueLifecycle",
+      "keyValue",
+      "KeyValue",
+    ],
+  ]) {
+    const open = async () => {
+      const f = await fixture();
+      await f.reply("MobileWorkspaces", workspaceData());
+      await f.reply("MobileViewerCapabilities", capabilityData());
+      await f.update(() => React.createElement(screen, { [idProp]: id }));
+      return f;
+    };
+    const row = {
+      __typename: typename,
+      id,
+      name: "orders",
+      status: "available",
+      suspended: "not_suspended",
+      version: "17",
+      plan: "starter",
+      region: "fsn1",
+      updatedAt: "2026-12-21T00:00:00Z",
+    };
+    const gone = {
+      message: "not found",
+      extensions: { code: 404, errorCode: "NOT_FOUND" },
+    };
+    const page = ["datastores.overview", "safeActions.cardTitle"];
+    const assertMissing = (f) => {
+      const text = treeText(f.root);
+      for (const key of ["datastores.notFoundTitle", "datastores.notFoundBody"])
+        assert.ok(text.includes(translate(key)), text);
+      for (const key of [...page, "datastores.loadError"])
+        assert.ok(!text.includes(translate(key)), key);
+    };
+
+    for (const language of Object.keys(translations)) {
+      const missing = await open();
+      try {
+        locale = language;
+        await refuse(missing, readName, gone);
+        assertMissing(missing);
+        await press(missing, translate("common.backToStatus"));
+        assert.deepEqual(routes, ["/"]);
+      } finally {
+        await missing.close();
+      }
+    }
+
+    const outage = await open();
+    try {
+      await refuse(outage, readName, new Error("connection lost"));
+      const text = treeText(outage.root);
+      for (const key of [...page, "datastores.loadError"])
+        assert.ok(text.includes(translate(key)), text);
+      assert.ok(!text.includes(translate("datastores.notFoundTitle")), text);
+      const pull = async () => {
+        const [scroll] = outage.root.container.queryAll(
+          (node) => node.props.refreshControl,
+        );
+        await React.act(async () => {
+          scroll.props.refreshControl.props.onRefresh();
+        });
+      };
+      await pull();
+      await replyNotification(outage, readName, { [field]: row });
+      assert.ok(treeText(outage.root).includes("orders"));
+      // Deleted while its page is open.
+      await pull();
+      await refuse(outage, readName, gone);
+      assertMissing(outage);
+    } finally {
+      await outage.close();
+    }
   }
 });
 

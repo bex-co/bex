@@ -380,6 +380,9 @@ export const en = {
     id: "Resource ID",
     loadError:
       "This datastore could not refresh. Visible state may be stale; pull down to try again.",
+    notFoundTitle: "Datastore not found",
+    notFoundBody:
+      "This datastore does not exist, or you do not have access to it.",
   },
   postgresInsights: {
     title: "Postgres insights",

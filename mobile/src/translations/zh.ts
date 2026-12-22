@@ -373,6 +373,8 @@ export const zh = {
     region: "区域",
     id: "资源 ID",
     loadError: "无法刷新此数据存储。当前状态可能已过期；请下拉重试。",
+    notFoundTitle: "未找到数据存储",
+    notFoundBody: "此数据存储不存在，或者你没有访问权限。",
   },
   postgresInsights: {
     title: "Postgres 洞察",
