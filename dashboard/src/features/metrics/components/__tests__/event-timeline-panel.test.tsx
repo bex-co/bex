@@ -93,6 +93,8 @@ describe("EventTimelinePanel with 2,000 events", () => {
     expect(rows()).toHaveLength(2 * EVENT_TIMELINE_ROWS);
   });
 
+  // Back mounts 1,300 rows, and each role query reads every one of them: about
+  // 20 s on a host other test runs share, past the 10 s default.
   it("returns Back to an event past the mounted rows, focused", async () => {
     render(<Timeline initial={MARKERS[1_234].time} />);
     expect(
@@ -101,16 +103,11 @@ describe("EventTimelinePanel with 2,000 events", () => {
 
     await userEvent.keyboard("{Escape}");
 
-    // Asked of the focused row alone: naming every mounted row would cost
-    // over a thousand accessible-name computations.
-    const row = document.activeElement;
-    expect(panel()).toContainElement(row as HTMLElement);
-    expect(row).toHaveRole("button");
-    expect(row).toHaveAccessibleName(/Event 1234$/);
-    const mounted = rows().length;
-    expect(mounted).toBeLessThan(MAX_EVENT_TIMELINE_EVENTS);
-    expect(mounted).toBeGreaterThan(1_234);
-  });
+    const row = within(panel()).getByRole("button", { name: /Event 1234$/ });
+    expect(row).toHaveFocus();
+    expect(rows().length).toBeLessThan(MAX_EVENT_TIMELINE_EVENTS);
+    expect(rows().length).toBeGreaterThan(1_234);
+  }, 60_000);
 
   it("names a hovered row's event and clears it on leaving the panel", async () => {
     const onHover = vi.fn();
