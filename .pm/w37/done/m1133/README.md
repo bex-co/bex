@@ -1,6 +1,6 @@
 # w37 · m1133 — Instrument `static-server` with Prometheus performance telemetry, alerts, and Grafana panels
 
-**Worker:** worker37 **Goal:** make static-hosting cache hit ratio, Wasabi origin latency and egress, compression busy fallbacks, and admission/503 shedding observable per pod with low-noise alerts and Grafana panels before and after optimization work. **Status:** blocked (t001–t005 done)
+**Worker:** worker37 **Goal:** make static-hosting cache hit ratio, Wasabi origin latency and egress, compression busy fallbacks, and admission/503 shedding observable per pod with low-noise alerts and Grafana panels before and after optimization work. **Status:** done
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | t003 | [Add `StaticServerOriginHighErrorRate` and `StaticServerShedding` alerts, rule tests, Grafana panels, and ADR010 notes](done/t003.md) — **DONE** | 45m | w37/m1133/t002 |
 | t004 | [Simplify](done/t004.md) — **DONE** | 15m | w37/m1133/t003 |
 | t005 | [Test coverage](done/t005.md) — **DONE** | 30m | w37/m1133/t003 |
-| t006 | [Closeout](t006.md) | 10m | w37/m1133/t004, w37/m1133/t005 |
+| t006 | [Closeout](done/t006.md) — **DONE** | 10m | w37/m1133/t004, w37/m1133/t005 |
 
 ## Definition of done
 
@@ -33,3 +33,12 @@
 t001–t005 shipped in `3128f2910b`. Every Definition of Done item that can be checked before a deploy holds: the `:9090`-only exposition in both modes, the closed labels, both fetch paths and every shed reason, the unchanged probe and Service, the scrape job, both alerts under `promtool test rules`, and the panels, with `scripts/obs-coverage-check.sh`, `scripts/obs-scrape-keep-check.sh`, `python3 scripts/test_platform_metrics.py`, `scripts/gitops-validate.sh` and `go test -race ./cmd/staticserver/... ./internal/staticserver/...` all green. Still open is t006's live check, which waits for production to run the commit.
 
 **Next (t006):** once production's pin carries `3128f2910b`, fetch the app kubeconfig (`bash scripts/fetch-app-kubeconfig.sh <path outside the repo>`). On production Prometheus, check that `up{job="bex-static-server"}` reads 1 for each `bex-static-server` pod (two, by `pod`) and that `sum by (pod) (rate(bex_static_server_requests_total[5m]))` carries their traffic. Then check that `curl https://<a bex-canary static site>/metrics` still answers the site, not the exposition, and that the bex-api + gateways dashboard's static-server panels draw. Then close the milestone.
+
+## Unblocked and closed 2026-12-22
+
+- **Gate (verified evidence):** production's pin `d5815b32e711` (`7c3fdbc5b3`) carries `3128f2910b` (`git merge-base --is-ancestor 3128f2910b d5815b32e711`). Since w37/m1136 the static server has its own pin, `static-server=` in `deploy/gitops/base/bex.yaml`. That pin commit moved it to `sha256:3d8d35d6df20…`, and both `bex-static-server` pods (`-6qpsz` and `-9b786`, started 15:39Z) run that digest, Ready.
+- **Live check (t006), 21:03–21:14 UTC:** on production Prometheus (`prometheus-server` in `monitoring`), `up{job="bex-static-server"}` reads 1 for both pods, and `bex_static_server_peers` reads 2 on each. The pods had carried no traffic for the past hour. So a free static site `qa-20261222-m1133-static` (`srv-dclec416g8gc73asrbbg`) (disposable) was created in `bex-canary`, from `examples/static-site` with publish path `.` and a `/* → /index.html` rewrite, and was live 30 s later. 212 requests to it moved `sum by (pod) (rate(bex_static_server_requests_total[5m]))` to 0.46 and 0.18 req/s. The hits and misses rose on both pods (`-6qpsz` +159/+2, `-9b786` +50/+1), and the replica that did not own a path counted it in `bex_static_server_peer_forwards_total{result="forwarded"}` (w37/m1135).
+- **`/metrics` is the site's:** `curl https://qa-20261222-m1133-static.onbex.co/metrics` answered 200 `text/html` with the same ETag and `<title>bex static site</title>` as `/`, the site's own headers (HSTS, `nosniff`, `public, max-age=0, s-maxage=300`) and no `# HELP` line. The `bex-static-server` Service and the headless `bex-static-server-peers` Service expose only `http=8080`. The readiness probe is still `tcpSocket: 8080`.
+- **Panels and alerts:** Grafana's provisioned `grafana-dashboards-platform` ConfigMap holds `bex-api-gateways.json` (uid `bex-api-gateways`) with its eight static-server panels, and Grafana logs no provisioning error. Each of the panels' 15 queries answered `success` with series on production Prometheus. The counters with no events read 0: evictions, sheds and fallbacks. `StaticServerOriginHighErrorRate` and `StaticServerShedding` are loaded with `health: ok`, both `inactive`. Grafana's own UI was not opened: its basic auth is off and its login goes through OAuth.
+- **Fixture:** `srv-dclec416g8gc73asrbbg` (disposable, Free plan, $0 at list price) lived 9 minutes (21:05:20–21:14:28Z). After the delete, `GET /v1/services/srv-dclec416g8gc73asrbbg` answers 404 and its host answers 404. The run's API key was revoked and its QA session logged out.
+- **Next:** none. Every Definition of Done item holds, so t006 closes the milestone.
