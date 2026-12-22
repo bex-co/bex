@@ -494,7 +494,10 @@ func TestATransferWithNoRoomInTheBudgetIsRefused(t *testing.T) {
 	h, _, release, dir := newStallingCache(t, Config{MaxBytes: 64 * mib, MaxObjectBytes: mib, MaxFillBytes: mib + mib/2})
 	filled := make(chan *bodyCheck, 1)
 	go func() { filled <- serveLarge(h, "GET", fmt.Sprintf("http://app.test/slow.bin?size=%d", mib), 0, nil) }()
-	eventually(t, "the slow fill holding its announced MiB", func() bool { return h.fillBytes.used.Load() == mib })
+	// The fill reserves its budget before its file exists.
+	eventually(t, "the slow fill holding its announced MiB and its file", func() bool {
+		return h.fillBytes.used.Load() == mib && len(files(t, dir)) == 1
+	})
 	// 10.0.0.1 is leaving: it may push.
 	h.SetPeers("10.0.0.2:80", []string{"10.0.0.1:80", "10.0.0.2:80"})
 	h.SetPeers("10.0.0.2:80", []string{"10.0.0.2:80"})
