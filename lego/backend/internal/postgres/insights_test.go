@@ -1230,6 +1230,15 @@ func TestReplicaInsightsDialTheReplica(t *testing.T) {
 			t.Errorf("Processes on the primary dialed %q, a replica host", uri)
 		}
 	}
+	// A renamed replica is dialed under the id it was created with.
+	renameEastInCR(t, svc, primaryID, "reports")
+	dialed = nil
+	if _, err := svc.Processes(ctx, eastID); err != nil {
+		t.Errorf("Processes on a renamed replica => %v, want the replica dialed", err)
+	}
+	if len(dialed) != 1 || !strings.Contains(dialed[0], "@"+replicaHost+":5432/") {
+		t.Errorf("Processes on a renamed replica dialed %d URIs, want one at %s", len(dialed), replicaHost)
+	}
 	// An unknown replica name 404s before any dial.
 	dialed = nil
 	if _, err := svc.Processes(ctx, core.ReadReplicaID(primaryID, "nope")); !errors.Is(err, core.ErrNotFound) {

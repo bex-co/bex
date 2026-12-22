@@ -206,7 +206,7 @@ GROUP BY usename`
 func (s *Service) credentialConnections(ctx context.Context, d *appv1alpha1.Database) (map[string]int, bool) {
 	ctx, cancel := context.WithTimeout(ctx, credentialConnectionsTimeout)
 	defer cancel()
-	res, err := s.runAuthorizedInsight(ctx, d, "", sqlCredentialConnections, false)
+	res, err := s.runAuthorizedInsight(ctx, d, nil, sqlCredentialConnections, false)
 	if err != nil {
 		return nil, false
 	}
