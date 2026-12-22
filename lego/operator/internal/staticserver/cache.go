@@ -118,7 +118,11 @@ const (
 // is charged because a body read whole can carry spare capacity that stays
 // allocated while the entry lives. newEntry adds what a filed entry costs.
 func entryCharge(key string, obj Object) int64 {
-	return int64(cap(obj.Body)) + int64(len(key)) + int64(len(obj.ContentType)) + int64(len(obj.etag)) + int64(len(obj.StoreETag)) + entryOverhead
+	charge := int64(cap(obj.Body)) + int64(len(key)) + int64(len(obj.ContentType)) + int64(len(obj.etag)) + int64(len(obj.StoreETag)) + entryOverhead
+	if obj.manifest != nil {
+		charge += obj.manifest.charge()
+	}
+	return charge
 }
 
 // fileCharge is the disk cost of a file of n bytes: its blocks, one at least.
@@ -241,10 +245,10 @@ func newDiskCache(dir string, diskBytes, indexBytes int64) (*cache, error) {
 
 // newEntry is obj as an entry under key, with what it is charged: in memory
 // its metadata, and its body unless the body is filed; on disk its file's
-// blocks.
+// blocks. A manifest is held in memory, where each lookup reads it.
 func (c *cache) newEntry(key string, obj Object) *cacheEntry {
 	e := &cacheEntry{key: key, obj: obj}
-	if c.dir != "" && obj.Open == nil && !obj.negative {
+	if c.dir != "" && obj.Open == nil && !obj.negative && obj.manifest == nil {
 		e.obj.Body, e.obj.Size = nil, int64(len(obj.Body))
 		e.disk = fileCharge(e.obj.Size)
 		e.ram = fileEntryOverhead
@@ -285,6 +289,15 @@ func (c *cache) get(key string) (Object, bool) {
 	}
 	obj.file = &cachedFile{File: f, c: c, e: e}
 	return obj, true
+}
+
+// manifestBudget is the most a revision's manifest may cost the cache
+// (manifestIndex.charge): a quarter of its site's share, within
+// maxManifestBytes, so a site's manifest leaves room for its objects. It is
+// 0 when the cache keeps nothing, and no manifest is read then: each would be
+// read again for every miss.
+func (c *cache) manifestBudget() int64 {
+	return min(maxManifestBytes, c.perSiteBudget/4)
 }
 
 // has reports whether key is cached, without opening its file.

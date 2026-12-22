@@ -204,6 +204,19 @@ func StaticVariantPrefix(revisionPrefix string) string {
 	return strings.TrimSuffix(revisionPrefix, "/") + ".encoded/"
 }
 
+// StaticManifestName is the name of a revision's manifest, the list of its
+// files and stored variants (w37/m1137, docs/ADR029-static-sites.md §
+// Revision manifest), under its StaticVariantPrefix beside the variants' br/
+// and gzip/ trees.
+const StaticManifestName = "manifest.gz"
+
+// StaticManifestKey is where a publish stores the manifest of a revision:
+// "tea-x/web/rev-7/" → "tea-x/web/rev-7.encoded/manifest.gz". Under the
+// variant prefix, no request path names it, and the purge removes it.
+func StaticManifestKey(revisionPrefix string) string {
+	return StaticVariantPrefix(revisionPrefix) + StaticManifestName
+}
+
 // LegacyStaticPrefix is the pre-m75 full prefix for revision.
 func (id Identity) LegacyStaticPrefix(revision string) string {
 	if revision == "" {

@@ -364,8 +364,7 @@ func (h *Handler) negotiatedBody(r *http.Request, site Site, servedPath string, 
 // the publish's bounds), or the fetch was shed or failed. Only a confirmed
 // miss is cached.
 func (h *Handler) storedVariant(ctx context.Context, site Site, servedPath, coding string) (variant Object, ok bool) {
-	key := site.variantKeyFor(coding, servedPath)
-	variant, err := h.getKey(ctx, site.AppID, key, site.cacheKeyOf(key), nil)
+	variant, err := h.getKey(ctx, site, manifestName(coding, servedPath), site.variantKeyFor(coding, servedPath), nil)
 	return variant, err == nil
 }
 

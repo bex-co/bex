@@ -241,3 +241,19 @@ func TestStaticVariantPrefixSitsBesideTheRevisionUnderThePurge(t *testing.T) {
 		t.Errorf("%q has a revision prefix's shape, so a rollback could copy it", got)
 	}
 }
+
+// A revision's manifest sits beside its variants (w37/m1137), so it too is
+// outside the revision and under the purge, whether or not the prefix ends
+// with a slash.
+func TestStaticManifestKeySitsBesideTheVariants(t *testing.T) {
+	for _, revision := range []string{"ws/app/rev-1/", "ws/app/rev-1"} {
+		if got := StaticManifestKey(revision); got != "ws/app/rev-1.encoded/manifest.gz" {
+			t.Errorf("StaticManifestKey(%q) = %q", revision, got)
+		}
+	}
+	id := ForApp("web", "tea-x")
+	revision := id.StaticPrefix("rev-7")
+	if got := StaticManifestKey(revision); !strings.HasPrefix(got, StaticVariantPrefix(revision)) || strings.HasPrefix(got, revision) {
+		t.Errorf("StaticManifestKey(%q) = %q, want it under the variant prefix and outside the revision", revision, got)
+	}
+}

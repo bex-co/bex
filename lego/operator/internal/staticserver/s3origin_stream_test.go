@@ -19,6 +19,7 @@ package staticserver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -39,12 +40,13 @@ const bigObjectPath = "/bex-static/site/rev-1/big.txt"
 
 // fakeS3Object serves one object of size bytes (byte i is 'a'+i%26) at
 // bigObjectPath with tag as its ETag and lastModified as its Last-Modified,
-// honoring a single closed Range and If-Match as S3 does. It records each
-// GET's Range and If-Match.
+// honoring a single closed Range and If-Match as S3 does, and HEAD. It
+// records each GET's Range and If-Match, and each HEAD as "HEAD".
 type fakeS3Object struct {
-	size        int64
-	tag         string
-	contentType string
+	size            int64
+	tag             string
+	contentType     string
+	contentEncoding string
 	// ignoreRange answers a ranged GET with the whole object, as a store
 	// without range support would.
 	ignoreRange bool
@@ -66,14 +68,21 @@ func (f *fakeS3Object) bytes(start, end int64) []byte {
 }
 
 func (f *fakeS3Object) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet || r.URL.Path != bigObjectPath {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead || r.URL.Path != bigObjectPath {
 		http.NotFound(w, r)
 		return
 	}
 	rng, ifMatch := r.Header.Get("Range"), r.Header.Get("If-Match")
 	f.mu.Lock()
-	f.gets = append(f.gets, rng+"|"+ifMatch)
+	if r.Method == http.MethodHead {
+		f.gets = append(f.gets, "HEAD")
+	} else {
+		f.gets = append(f.gets, rng+"|"+ifMatch)
+	}
 	f.mu.Unlock()
+	if f.contentEncoding != "" {
+		w.Header().Set("Content-Encoding", f.contentEncoding)
+	}
 	if ifMatch != "" && ifMatch != f.tag {
 		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(http.StatusPreconditionFailed)
@@ -97,6 +106,9 @@ func (f *fakeS3Object) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
 	w.WriteHeader(status)
+	if r.Method == http.MethodHead {
+		return
+	}
 	// The client may close early (a streamed object's metadata read stops
 	// after its prefix); a failed write then ends the copy.
 	_, _ = io.CopyN(w, &alphabetReader{offset: start}, end-start+1)
@@ -152,6 +164,73 @@ func TestS3OriginStreamsAnObjectPastTheBound(t *testing.T) {
 	reqs := store.requests()
 	if len(reqs) != 2 || reqs[0] != "|" || reqs[1] != "bytes=1000-1099|"+store.tag {
 		t.Errorf("store GETs (Range|If-Match) = %q, want the metadata GET then only the range, held to the tag", reqs)
+	}
+}
+
+// Head reads an object past the bound by its metadata alone: one HEAD, then
+// only the ranges its responses send. An identity text type that names no
+// charset has its first utf8PrefixBytes read in one ranged request, held to
+// the tag, to declare UTF-8 as Get does; a declared charset, a binary type
+// and a stored variant's encoded bytes need none.
+func TestS3OriginHeadReadsALargeObjectByItsMetadata(t *testing.T) {
+	const tag = `"5d41402abc4b2a76b9719d911017c592-7"`
+	modified := time.Date(2026, time.December, 20, 9, 30, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, contentType, encoding, want string
+		sniff                             bool
+	}{
+		{name: "binary", contentType: "video/mp4", want: "video/mp4"},
+		{name: "text without a charset", contentType: "text/plain", want: "text/plain; charset=utf-8", sniff: true},
+		{name: "text with a charset", contentType: "text/plain; charset=iso-8859-1", want: "text/plain; charset=iso-8859-1"},
+		{name: "a stored variant", contentType: "text/plain", encoding: "br", want: "text/plain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeS3Object{size: maxOriginObjectBytes + 1, tag: tag, contentType: tc.contentType, contentEncoding: tc.encoding, lastModified: modified}
+			obj, err := newTestS3Origin(t, store).Head(t.Context(), "site/rev-1/big.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if obj.Body != nil || obj.Open == nil || obj.Size != maxOriginObjectBytes+1 || obj.StoreETag != tag || !obj.LastModified.Equal(modified) {
+				t.Fatalf("Head = %d-byte body, opener %t, size %d, tag %q, modified %v; want the streamed object's metadata",
+					len(obj.Body), obj.Open != nil, obj.Size, obj.StoreETag, obj.LastModified)
+			}
+			if obj.ContentType != tc.want {
+				t.Errorf("ContentType = %q, want %q", obj.ContentType, tc.want)
+			}
+			want := []string{"HEAD"}
+			if tc.sniff {
+				want = append(want, fmt.Sprintf("bytes=0-%d|%s", utf8PrefixBytes-1, tag))
+			}
+			if reqs := store.requests(); !slices.Equal(reqs, want) {
+				t.Errorf("store requests = %q, want %q", reqs, want)
+			}
+			body, err := obj.Open(t.Context(), 26, 30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := io.ReadAll(body)
+			_ = body.Close()
+			if string(got) != "abcde" {
+				t.Errorf("Open(26, 30) read %q, want the object's bytes", got)
+			}
+		})
+	}
+}
+
+// An object Head finds within the bound after all is read whole by Get, so
+// only an object past the bound streams; a missing one is ErrNotFound.
+func TestS3OriginHeadReadsAnObjectWithinTheBoundWhole(t *testing.T) {
+	store := &fakeS3Object{size: 64, tag: `"small"`, contentType: "application/octet-stream"}
+	origin := newTestS3Origin(t, store)
+	obj, err := origin.Head(t.Context(), "site/rev-1/big.txt")
+	if err != nil || obj.Open != nil || len(obj.Body) != 64 {
+		t.Fatalf("Head = %d bytes (opener %t), %v; want the whole 64-byte body", len(obj.Body), obj.Open != nil, err)
+	}
+	if reqs := store.requests(); !slices.Equal(reqs, []string{"HEAD", "|"}) {
+		t.Errorf("store requests = %q, want the HEAD, then one GET", reqs)
+	}
+	if _, err := origin.Head(t.Context(), "site/rev-1/missing.txt"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Head(missing) = %v, want ErrNotFound", err)
 	}
 }
 

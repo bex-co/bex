@@ -251,7 +251,9 @@ func main() {
 			setupLog.Error(err, "build the first static-site snapshot")
 			os.Exit(1)
 		}
-		h := staticserver.New(resolver, origin, cacheBytes)
+		// Each revision's manifest answers a path its site has no file for
+		// without a store request (w37/m1137).
+		h := staticserver.New(resolver, origin, cacheBytes).UseManifests()
 		if cacheDir != "" {
 			if err := h.UseDiskCache(cacheDir, diskBytes, indexBytes); err != nil {
 				setupLog.Error(err, "cache directory unusable; caching in memory", "dir", cacheDir)

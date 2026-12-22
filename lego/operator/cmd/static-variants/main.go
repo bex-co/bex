@@ -24,6 +24,16 @@ limitations under the License.
 // file (staticserver.Precompressed) once per deploy, and the upload stores
 // them beside the revision (identity.StaticVariantPrefix).
 //
+// Beside them it writes the revision's manifest (staticserver.Manifest,
+// w37/m1137): every file the upload stores, and every variant this run
+// wrote, with their sizes, so the server answers a path the site has no file
+// for without asking the store. It lists every file even once the budgets
+// stop the variants, and only the variants actually written. Git metadata,
+// which the server never serves, gets neither. A walk that could not read
+// every directory, or a site the manifest cannot describe (a path that is
+// not UTF-8, more files than its bound), gets no manifest, and is served as
+// a revision published before it.
+//
 // Usage: static-variants -site <dir> -out <dir> -staging <dir> [-max-bytes N] [-max-duration D]
 //
 // The staged site is tenant output: only regular files are read, through an
@@ -34,8 +44,8 @@ limitations under the License.
 //
 // It never fails the publish. A file it cannot read, and every file once its
 // byte or time budget is spent, has no variant and is served identity; it
-// always exits 0. It prints nothing unless it stopped early: Render's build
-// log says nothing about compression.
+// always exits 0. It prints nothing unless the variants stopped early:
+// Render's build log says nothing about compression, nor about a manifest.
 package main
 
 import (
@@ -49,6 +59,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 )
 
@@ -96,7 +107,8 @@ type budget struct {
 }
 
 // run writes the variants of every file under siteDir that gets them into
-// outDir. It returns the error that stopped it early, if any.
+// outDir, and the revision's manifest. It returns the error that stopped the
+// variants early, if any.
 func run(siteDir, outDir, stagingDir string, b *budget) error {
 	// The upload syncs outDir whether or not any file gets a variant.
 	for _, dir := range []string{outDir, stagingDir} {
@@ -109,27 +121,54 @@ func run(siteDir, outDir, stagingDir string, b *budget) error {
 		return err
 	}
 	defer func() { _ = site.Close() }()
-	return fs.WalkDir(site.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
-		// An unreadable directory's files, and every entry but a regular
-		// file (a symlink, a device), are left out.
-		if err != nil || !d.Type().IsRegular() {
+	var manifest staticserver.Manifest
+	listed := true // whether the manifest lists every file
+	var stopped error
+	// Every error is judged here, so the walk itself never fails.
+	_ = fs.WalkDir(site.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		// An unreadable directory's files are left out, and so the
+		// manifest; every entry but a regular file (a symlink, a device) is
+		// left out of both, as the upload leaves it out.
+		if err != nil {
+			listed = false
+			return nil
+		}
+		if d.Name() == ".git" {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || !staticserver.Precompressed("/"+rel, info.Size()) {
+		if err != nil {
+			listed = false
+			return nil
+		}
+		manifest.AddFile(rel, info.Size())
+		if stopped != nil || !staticserver.Precompressed("/"+rel, info.Size()) {
 			return nil
 		}
 		for _, coding := range staticserver.VariantCodings {
-			err := writeVariant(site, rel, coding, outDir, stagingDir, b)
+			n, err := writeVariant(site, rel, coding, outDir, stagingDir, b)
 			if errors.Is(err, errUnreadable) {
 				return nil
 			}
 			if err != nil {
-				return err
+				stopped = err
+				return nil
 			}
+			manifest.AddVariant(coding, rel, n)
 		}
 		return nil
 	})
+	if listed {
+		// Without it the revision is served as one published before it.
+		_ = place(filepath.Join(outDir, identity.StaticManifestName), stagingDir, manifest.Write)
+	}
+	return stopped
 }
 
 // errUnreadable is a site file that cannot be opened as a regular file: it
@@ -137,18 +176,35 @@ func run(siteDir, outDir, stagingDir string, b *budget) error {
 var errUnreadable = errors.New("not a readable regular file")
 
 // writeVariant encodes the site file at rel in coding and moves the result to
-// its place under outDir. Any other failure than errUnreadable leaves nothing
-// behind and stops the step.
-func writeVariant(site *os.Root, rel, coding, outDir, stagingDir string, b *budget) (err error) {
+// its place under outDir, and returns its size. Any other failure than
+// errUnreadable leaves nothing behind and stops the variants.
+func writeVariant(site *os.Root, rel, coding, outDir, stagingDir string, b *budget) (int64, error) {
 	src, err := site.Open(rel)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errUnreadable, err)
+		return 0, fmt.Errorf("%w: %v", errUnreadable, err)
 	}
 	defer func() { _ = src.Close() }()
 	if info, err := src.Stat(); err != nil || !info.Mode().IsRegular() {
-		return errUnreadable
+		return 0, errUnreadable
 	}
-	partial, err := os.CreateTemp(stagingDir, "variant-*")
+	var written int64
+	final := filepath.Join(outDir, filepath.FromSlash(staticserver.VariantPath(coding, rel)))
+	err = place(final, stagingDir, func(w io.Writer) error {
+		dst := &budgetWriter{w: w, b: b}
+		defer func() { written = dst.written }()
+		if err := staticserver.EncodeVariant(dst, &deadlineReader{r: src, deadline: b.deadline}, coding); err != nil {
+			return fmt.Errorf("%s variant of %s: %w", coding, rel, err)
+		}
+		return nil
+	})
+	return written, err
+}
+
+// place writes a file to final with write: under stagingDir until it is
+// complete, then moved, so the upload never stores part of it. It leaves
+// nothing behind when it fails.
+func place(final, stagingDir string, write func(io.Writer) error) (err error) {
+	partial, err := os.CreateTemp(stagingDir, "partial-*")
 	if err != nil {
 		return err
 	}
@@ -159,9 +215,8 @@ func writeVariant(site *os.Root, rel, coding, outDir, stagingDir string, b *budg
 		}
 	}()
 	buffered := bufio.NewWriterSize(partial, 64<<10)
-	dst, in := &budgetWriter{w: buffered, b: b}, &deadlineReader{r: src, deadline: b.deadline}
-	if err := staticserver.EncodeVariant(dst, in, coding); err != nil {
-		return fmt.Errorf("%s variant of %s: %w", coding, rel, err)
+	if err := write(buffered); err != nil {
+		return err
 	}
 	if err := buffered.Flush(); err != nil {
 		return err
@@ -172,7 +227,6 @@ func writeVariant(site *os.Root, rel, coding, outDir, stagingDir string, b *budg
 	if err := partial.Close(); err != nil {
 		return err
 	}
-	final := filepath.Join(outDir, filepath.FromSlash(staticserver.VariantPath(coding, rel)))
 	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
 		return err
 	}
@@ -182,8 +236,9 @@ func writeVariant(site *os.Root, rel, coding, outDir, stagingDir string, b *budg
 // budgetWriter charges what it writes to its budget and refuses a write past
 // it.
 type budgetWriter struct {
-	w io.Writer
-	b *budget
+	w       io.Writer
+	b       *budget
+	written int64
 }
 
 func (w *budgetWriter) Write(p []byte) (int, error) {
@@ -192,6 +247,7 @@ func (w *budgetWriter) Write(p []byte) (int, error) {
 	}
 	n, err := w.w.Write(p)
 	w.b.left -= int64(n)
+	w.written += int64(n)
 	return n, err
 }
 

@@ -163,10 +163,17 @@ func TestAFailedVariantsStepNamesItself(t *testing.T) {
 	}
 }
 
+// The aws calls runUpload's fake CLI can fail.
+const (
+	failNothing  = ""
+	failVariants = "variants"
+	failRemoval  = "removal"
+)
+
 // runUpload executes the upload container's own script against a fake aws
-// CLI that logs each call and fails the variants sync when told to. It
-// returns the logged calls and the exit code.
-func runUpload(t *testing.T, failVariants bool) ([]string, int) {
+// CLI that logs each call and fails the one named by fail. It returns the
+// logged calls and the exit code.
+func runUpload(t *testing.T, fail string) ([]string, int) {
 	t.Helper()
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
@@ -177,8 +184,11 @@ func runUpload(t *testing.T, failVariants bool) ([]string, int) {
 		t.Fatal(err)
 	}
 	stub := "#!/bin/sh\necho \"$*\" >> \"$CALLS\"\n"
-	if failVariants {
+	switch fail {
+	case failVariants:
 		stub += "case \"$4\" in *.encoded/) echo 'upload failed' >&2; exit 1;; esac\n"
+	case failRemoval:
+		stub += "case \"$2\" in rm) echo 'delete failed' >&2; exit 1;; esac\n"
 	}
 	stub += "exit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "aws"), []byte(stub), 0o755); err != nil {
@@ -202,28 +212,43 @@ func runUpload(t *testing.T, failVariants bool) ([]string, int) {
 	return strings.Split(strings.TrimSpace(string(logged)), "\n"), code
 }
 
-// The upload syncs the site to the revision, then the variants beside it,
-// both with --delete and neither following a symlink; the variants sync
-// prints only errors and stores no guessed type.
+// The upload removes the revision's manifest, then syncs the site to the
+// revision, then the variants and the new manifest beside it, both with
+// --delete and neither following a symlink; the removal and the variants
+// sync print only errors, and the sync stores no guessed type.
 func TestTheUploadSyncsTheSiteThenItsVariants(t *testing.T) {
-	calls, code := runUpload(t, false)
-	if code != 0 || len(calls) != 2 {
-		t.Fatalf("upload = %d calls %q, exit %d; want two syncs and success", len(calls), calls, code)
+	calls, code := runUpload(t, failNothing)
+	if code != 0 || len(calls) != 3 {
+		t.Fatalf("upload = %d calls %q, exit %d; want the removal, two syncs and success", len(calls), calls, code)
 	}
-	if want := "s3 sync /out s3://bex-static/mysite/rev-3/ --endpoint-url https://s3.eu-central-2.wasabisys.com --no-follow-symlinks --delete"; calls[0] != want {
-		t.Errorf("first sync = %q, want %q", calls[0], want)
+	if want := "s3 rm s3://bex-static/mysite/rev-3.encoded/manifest.gz --endpoint-url https://s3.eu-central-2.wasabisys.com --only-show-errors"; calls[0] != want {
+		t.Errorf("first call = %q, want the manifest's removal %q", calls[0], want)
 	}
-	if want := "s3 sync " + variantsTree + " s3://bex-static/mysite/rev-3.encoded/ --endpoint-url https://s3.eu-central-2.wasabisys.com --no-follow-symlinks --delete --no-guess-mime-type --only-show-errors"; calls[1] != want {
-		t.Errorf("second sync = %q, want %q", calls[1], want)
+	if want := "s3 sync /out s3://bex-static/mysite/rev-3/ --endpoint-url https://s3.eu-central-2.wasabisys.com --no-follow-symlinks --delete"; calls[1] != want {
+		t.Errorf("site sync = %q, want %q", calls[1], want)
+	}
+	if want := "s3 sync " + variantsTree + " s3://bex-static/mysite/rev-3.encoded/ --endpoint-url https://s3.eu-central-2.wasabisys.com --no-follow-symlinks --delete --no-guess-mime-type --only-show-errors"; calls[2] != want {
+		t.Errorf("variants sync = %q, want %q", calls[2], want)
 	}
 }
 
 // A failure to store the variants leaves the site published: its files are
-// served identity.
+// served identity, and the revision has no manifest an earlier attempt
+// stored, which the removal took away first.
 func TestAFailedVariantsUploadStillPublishesTheSite(t *testing.T) {
-	calls, code := runUpload(t, true)
-	if code != 0 || len(calls) != 2 {
-		t.Fatalf("upload with a failing variants sync = %d calls, exit %d; want both tried and success", len(calls), code)
+	calls, code := runUpload(t, failVariants)
+	if code != 0 || len(calls) != 3 {
+		t.Fatalf("upload with a failing variants sync = %d calls, exit %d; want all three tried and success", len(calls), code)
+	}
+}
+
+// A manifest that cannot be removed fails the attempt before the site is
+// synced, so no manifest of an earlier attempt's files describes this one's:
+// the Job tries again.
+func TestAFailedManifestRemovalFailsTheAttempt(t *testing.T) {
+	calls, code := runUpload(t, failRemoval)
+	if code == 0 || len(calls) != 1 {
+		t.Fatalf("upload with a failing removal = %d calls %q, exit %d; want it to stop there and fail", len(calls), calls, code)
 	}
 }
 

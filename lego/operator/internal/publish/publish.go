@@ -832,6 +832,14 @@ func PublishJob(o Options) *batchv1.Job {
 // variants are synced with --delete too, and a failure to store them leaves
 // the site published: a file with no variant is served identity. That sync
 // prints only errors, so the publish logs no line Render's would not.
+//
+// The revision's manifest (identity.StaticManifestKey, w37/m1137) is removed
+// before the site is synced. The static server takes a name the manifest
+// does not list for a miss, so a manifest an earlier attempt stored for
+// other files (a branch that moved between attempts) must not outlive a
+// variants sync that fails: then the revision has none, and is served as one
+// published before manifests. A removal that fails fails the attempt, as the
+// site's own sync would.
 func addVariantsStep(pod *corev1.PodSpec, upload *corev1.Container, o Options) {
 	pod.Volumes = append(pod.Volumes, corev1.Volume{
 		Name:         variantsVolume,
@@ -861,10 +869,12 @@ func addVariantsStep(pod *corev1.PodSpec, upload *corev1.Container, o Options) {
 	})
 	// The site's own sync keeps its arguments, as "$@".
 	upload.Command = []string{"sh", "-c", `set -e
+aws s3 rm "$MANIFEST_URI" --endpoint-url "$ENDPOINT" --only-show-errors
 aws "$@"
 aws s3 sync ` + variantsTree + ` "$VARIANTS_URI" --endpoint-url "$ENDPOINT" --no-follow-symlinks --delete --no-guess-mime-type --only-show-errors || true`, "upload"}
 	upload.Env = append(upload.Env,
 		corev1.EnvVar{Name: "VARIANTS_URI", Value: o.variantsURI()},
+		corev1.EnvVar{Name: "MANIFEST_URI", Value: o.Store.uri(identity.StaticManifestKey(o.Prefix()))},
 		corev1.EnvVar{Name: "ENDPOINT", Value: o.Store.Endpoint},
 	)
 	upload.VolumeMounts = append(upload.VolumeMounts, corev1.VolumeMount{Name: variantsVolume, MountPath: variantsMount, ReadOnly: true})

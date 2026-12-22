@@ -19,17 +19,21 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/andybalholm/brotli"
 
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 )
 
@@ -83,7 +87,8 @@ func (d dirs) runStep(t *testing.T, extra ...string) string {
 	return stderr.String()
 }
 
-// written lists the files under the output directory, slash-separated.
+// written lists the variants under the output directory, slash-separated:
+// every file there but the manifest.
 func (d dirs) written(t *testing.T) []string {
 	t.Helper()
 	var files []string
@@ -91,8 +96,7 @@ func (d dirs) written(t *testing.T) []string {
 		if err != nil {
 			return err
 		}
-		if !e.IsDir() {
-			rel, _ := filepath.Rel(d.out, p)
+		if rel, _ := filepath.Rel(d.out, p); !e.IsDir() && rel != identity.StaticManifestName {
 			files = append(files, filepath.ToSlash(rel))
 		}
 		return nil
@@ -102,6 +106,60 @@ func (d dirs) written(t *testing.T) []string {
 	}
 	slices.Sort(files)
 	return files
+}
+
+// manifest is what the manifest the step wrote lists, name to size, read as
+// the format documents it (docs/ADR029-static-sites.md § Revision manifest),
+// or nil when it wrote none.
+func (d dirs) manifest(t *testing.T) map[string]int64 {
+	t.Helper()
+	gz, err := os.ReadFile(filepath.Join(d.out, identity.StaticManifestName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(decode(t, "gzip", gz))
+	records, ok := strings.CutPrefix(text, "bex-static-manifest 1\n")
+	if !ok {
+		t.Fatalf("manifest begins %.40q, want its header", text)
+	}
+	listed := map[string]int64{}
+	prev := ""
+	for records != "" {
+		name, rest, _ := strings.Cut(records, "\x00")
+		digits, rest, ok := strings.Cut(rest, "\n")
+		size, err := strconv.ParseInt(digits, 10, 64)
+		if !ok || err != nil || name <= prev {
+			t.Fatalf("malformed or unsorted manifest record %q after %q", name, prev)
+		}
+		listed[name], prev, records = size, name, rest
+	}
+	return listed
+}
+
+// sizes is what the manifest lists for files: each path's length.
+func sizes(files map[string][]byte) map[string]int64 {
+	listed := map[string]int64{}
+	for rel, body := range files {
+		listed[rel] = int64(len(body))
+	}
+	return listed
+}
+
+// variantSizes adds the variants the step wrote under the output directory
+// to listed, as the manifest names them: "/<coding>/<path>".
+func (d dirs) variantSizes(t *testing.T, listed map[string]int64) map[string]int64 {
+	t.Helper()
+	for _, rel := range d.written(t) {
+		info, err := os.Stat(filepath.Join(d.out, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed["/"+rel] = info.Size()
+	}
+	return listed
 }
 
 func (d dirs) assertNoPartial(t *testing.T) {
@@ -165,6 +223,9 @@ func TestTheStepWritesVariantsOfLargeCompressibleFilesOnly(t *testing.T) {
 	if got := d.written(t); !slices.Equal(got, want) {
 		t.Fatalf("variants written = %q, want %q", got, want)
 	}
+	if got, want := d.manifest(t), d.variantSizes(t, sizes(files)); !maps.Equal(got, want) {
+		t.Errorf("manifest = %v, want every file and variant with its size, %v", got, want)
+	}
 	for _, rel := range []string{"Build/WebBuild.wasm", "data/large.json"} {
 		for _, coding := range staticserver.VariantCodings {
 			encoded, err := os.ReadFile(filepath.Join(d.out, filepath.FromSlash(staticserver.VariantPath(coding, rel))))
@@ -209,6 +270,29 @@ func TestTheStepNeverFollowsASymlink(t *testing.T) {
 	if entries, _ := os.ReadDir(outside); len(entries) != 2 {
 		t.Errorf("the directory outside the site now holds %d entries, want its 2", len(entries))
 	}
+	listed := d.variantSizes(t, map[string]int64{"real.json": threshold + 1})
+	if got := d.manifest(t); !maps.Equal(got, listed) {
+		t.Errorf("manifest = %v, want the regular file and its variants only, %v", got, listed)
+	}
+}
+
+// Git metadata, which the server never serves, is neither listed nor
+// compressed, whether a directory or a submodule's .git file.
+func TestTheStepLeavesGitMetadataOut(t *testing.T) {
+	d := newDirs(t)
+	writeFile(t, d.site, ".git/objects/pack/huge.json", compressible(threshold+1))
+	writeFile(t, d.site, ".git/HEAD", []byte("ref: refs/heads/main\n"))
+	writeFile(t, d.site, "vendor/lib/.git", []byte("gitdir: ../../.git/modules/lib\n"))
+	writeFile(t, d.site, "vendor/lib/lib.js", []byte("lib()"))
+	writeFile(t, d.site, ".github/workflow.yml", []byte("on: push"))
+	d.runStep(t)
+	if got := d.written(t); len(got) != 0 {
+		t.Errorf("variants written = %q, want none for git metadata", got)
+	}
+	want := map[string]int64{"vendor/lib/lib.js": 5, ".github/workflow.yml": 8}
+	if got := d.manifest(t); !maps.Equal(got, want) {
+		t.Errorf("manifest = %v, want %v", got, want)
+	}
 }
 
 // Past the byte budget the step stops: whatever fit is kept whole, the
@@ -237,6 +321,11 @@ func TestTheStepStopsCleanlyAtItsByteBudget(t *testing.T) {
 	if !strings.Contains(printed, "byte budget") {
 		t.Errorf("the step printed %q, want the byte budget named", printed)
 	}
+	// Every file is listed, and only the variants written.
+	want := d.variantSizes(t, map[string]int64{"a.json": threshold + 1, "b.json": threshold + 1})
+	if got := d.manifest(t); !maps.Equal(got, want) {
+		t.Errorf("manifest = %v, want every file and only the variants written, %v", got, want)
+	}
 	d.assertNoPartial(t)
 }
 
@@ -251,7 +340,53 @@ func TestTheStepStopsCleanlyAtItsTimeBudget(t *testing.T) {
 	if !strings.Contains(printed, "time budget") {
 		t.Errorf("the step printed %q, want the time budget named", printed)
 	}
+	if got, want := d.manifest(t), map[string]int64{"a.json": threshold + 1}; !maps.Equal(got, want) {
+		t.Errorf("manifest = %v, want the file and no variant, %v", got, want)
+	}
 	d.assertNoPartial(t)
+}
+
+// A site the manifest cannot describe gets none, silently, and nothing half
+// written: a path that is not UTF-8, which the store would hold under no
+// name the manifest can be sure of, and a directory the walk cannot read,
+// whose files the manifest would leave out. Its variants are written as
+// before.
+func TestTheStepWritesNoManifestItCannotBeSureOf(t *testing.T) {
+	t.Run("a path that is not UTF-8", func(t *testing.T) {
+		d := newDirs(t)
+		writeFile(t, d.site, "caf\xe9.html", []byte("menu"))
+		writeFile(t, d.site, "large.json", compressible(threshold+1))
+		if printed := d.runStep(t); printed != "" {
+			t.Errorf("the step printed %q, want nothing", printed)
+		}
+		if got := d.manifest(t); got != nil {
+			t.Errorf("manifest = %v, want none", got)
+		}
+		if got := d.written(t); len(got) != len(staticserver.VariantCodings) {
+			t.Errorf("variants written = %q, want large.json's", got)
+		}
+		d.assertNoPartial(t)
+	})
+	t.Run("an unreadable directory", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads a directory whatever its mode")
+		}
+		d := newDirs(t)
+		writeFile(t, d.site, "index.html", []byte("home"))
+		writeFile(t, d.site, "locked/page.html", []byte("page"))
+		locked := filepath.Join(d.site, "locked")
+		if err := os.Chmod(locked, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+		if printed := d.runStep(t); printed != "" {
+			t.Errorf("the step printed %q, want nothing", printed)
+		}
+		if got := d.manifest(t); got != nil {
+			t.Errorf("manifest = %v, want none", got)
+		}
+		d.assertNoPartial(t)
+	})
 }
 
 // A file the step cannot read gets no variant, and the others still do.

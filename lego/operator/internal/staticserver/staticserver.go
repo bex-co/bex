@@ -160,6 +160,9 @@ type Object struct {
 	// opened for the one request that read it, which closes it once it is
 	// answered (requestFiles). Body is then empty.
 	file *cachedFile
+	// manifest is a revision's manifest, read from its manifest key
+	// (manifest.go). The cache keeps it in memory.
+	manifest *manifestIndex
 }
 
 // size is the length of obj's bytes, buffered, filed or streamed.
@@ -182,6 +185,15 @@ func (obj Object) reader() io.ReadSeeker {
 type Origin interface {
 	// Get returns the object at key, or ErrNotFound if it does not exist.
 	Get(ctx context.Context, key string) (Object, error)
+}
+
+// headOrigin is an Origin that can read an object past maxOriginObjectBytes
+// by its metadata alone (S3Origin.Head), which the handler asks for once a
+// revision's manifest lists the object past that bound (Handler.read).
+type headOrigin interface {
+	// Head returns what Get would, without starting a body it would not
+	// read.
+	Head(ctx context.Context, key string) (Object, error)
 }
 
 // Site is the serving config for one static_site App, keyed by request host.
@@ -331,6 +343,9 @@ type Handler struct {
 	// peers, when set (UsePeers), are the replicas a request is routed among
 	// (peers.go).
 	peers *Peers
+	// manifests, when set (UseManifests), has each revision's manifest read
+	// before its objects are asked of the store (manifest.go).
+	manifests bool
 }
 
 // New builds a Handler over a Resolver and Origin. cacheBytes caps the in-memory
@@ -406,7 +421,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 	}
 	files := &requestFiles{}
 	defer files.close()
-	r = r.WithContext(withRequestFiles(withClient(r.Context(), clientKey(r)), files))
+	r = r.WithContext(h.withManifestRead(withRequestFiles(withClient(r.Context(), clientKey(r)), files)))
 
 	// requestPath is the visitor's normalized path and stays immutable: custom
 	// headers match against it on every response (Render's request-path
@@ -1053,22 +1068,29 @@ func (h *Handler) get(ctx context.Context, site Site, reqPath string) (Object, e
 		// No rewrite destination reaches git metadata either.
 		return Object{}, ErrNotFound
 	}
-	key := site.keyFor(reqPath)
-	return h.getKey(ctx, site.AppID, key, site.cacheKeyOf(key), func(obj *Object) {
+	return h.getKey(ctx, site, manifestName("", reqPath), site.keyFor(reqPath), func(_ context.Context, obj Object) (Object, error) {
 		if servedType := contentType(reqPath, obj.ContentType); obj.Open != nil {
 			obj.etag = streamETag(obj.StoreETag, servedType)
 		} else {
 			obj.etag = contentETag(obj.Body, servedType)
 		}
+		return obj, nil
 	})
 }
 
-// getKey is get for an object key of appID's site, cached under ck. tag, when
-// set, gives a fetched object its entity tag before it is cached; a stored
-// variant (storedVariant) has none of its own.
-func (h *Handler) getKey(ctx context.Context, appID, key, ck string, tag func(*Object)) (Object, error) {
+// getKey is get for an object key of site, which its revision's manifest
+// lists as name. A name the manifest does not list is a miss with no store
+// request (manifest.go). finish, when set, gives a fetched object its entity
+// tag before it is cached; a stored variant (storedVariant) has none of its
+// own.
+func (h *Handler) getKey(ctx context.Context, site Site, name, key string, finish func(context.Context, Object) (Object, error)) (Object, error) {
+	ck := site.cacheKeyOf(key)
 	obj, hit, err := h.cachedOrShared(ctx, ck, func(recheck bool) (Object, error) {
-		return h.fetchKey(ctx, appID, key, ck, tag, recheck)
+		size, ok := h.listed(ctx, site, name)
+		if !ok {
+			return unlisted, nil
+		}
+		return h.fetchKey(ctx, site.AppID, key, ck, size, finish, recheck)
 	})
 	if errors.Is(err, errCachedMeanwhile) {
 		return Object{}, ErrOverloaded // evicted as soon as it was cached, twice over
@@ -1081,9 +1103,13 @@ func (h *Handler) getKey(ctx context.Context, appID, key, ck string, tag func(*O
 }
 
 // fetchKey is getKey's miss: one origin fetch for ck, shared by every request
-// that misses it meanwhile, which reads it as fetched. recheck first looks
-// whether a prior fetch for the key has just cached it.
-func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, tag func(*Object), recheck bool) (Object, error) {
+// that misses it meanwhile, which reads it as fetched. size is what the
+// revision's manifest lists for key, -1 when unknown (read). finish, when set,
+// makes what the store sent into what is cached, still holding the fetch's
+// bytes (reserveFetchBytes); an error it returns is the fetch's, and nothing
+// is cached. recheck first looks whether a prior fetch for the key has just
+// cached it.
+func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, size int64, finish func(context.Context, Object) (Object, error), recheck bool) (Object, error) {
 	client := clientFrom(ctx)
 	return h.fetches.do(ctx, ck, func(fetchCtx context.Context) (Object, error) {
 		if recheck && h.cache.has(ck) {
@@ -1098,8 +1124,9 @@ func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, tag func(
 		// The body's bytes stay reserved until it is cached below.
 		lease := h.gate.lease()
 		defer lease.release()
+		leased := withFetchLease(fetchCtx, lease)
 		start := time.Now()
-		obj, gerr := h.origin.Get(withFetchLease(fetchCtx, lease), key)
+		obj, gerr := h.read(leased, key, size)
 		// The store has answered: caching what it sent, a file write
 		// included, holds no fetch slot.
 		release()
@@ -1123,14 +1150,28 @@ func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, tag func(
 		if gerr != nil {
 			return Object{}, gerr
 		}
-		if tag != nil {
-			tag(&obj)
+		if finish != nil {
+			if obj, gerr = finish(leased, obj); gerr != nil {
+				return Object{}, gerr
+			}
 		}
 		// A streamed object caches its metadata only; its bytes stay in the
 		// store.
 		h.cache.put(appID, ck, obj)
 		return obj, nil
 	})
+}
+
+// read asks the store for key, size bytes long by its revision's manifest
+// (-1 when unknown). An object the manifest lists past maxOriginObjectBytes
+// streams whatever Get finds, so a store that can answer its metadata alone
+// (headOrigin) is asked for that: Get would start its body only to drop it.
+// Without a manifest Get answers in the one request either way.
+func (h *Handler) read(ctx context.Context, key string, size int64) (Object, error) {
+	if o, ok := h.origin.(headOrigin); ok && size > maxOriginObjectBytes {
+		return o.Head(ctx, key)
+	}
+	return h.origin.Get(ctx, key)
 }
 
 // admit reserves what one origin fetch needs: a slot of its client's cap (when

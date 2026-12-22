@@ -157,8 +157,7 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 			ct = declareUTF8Text(ct, validUTF8Prefix(prefix))
 		}
 		_ = out.Body.Close()
-		storeTag := aws.ToString(out.ETag)
-		return Object{ContentType: ct, Size: size, StoreETag: storeTag, LastModified: aws.ToTime(out.LastModified), Open: o.opener(key, storeTag)}, nil
+		return o.streamed(key, ct, size, aws.ToString(out.ETag), aws.ToTime(out.LastModified)), nil
 	}
 	// A body of unknown length may be as large as the bound.
 	reserve := size
@@ -177,6 +176,51 @@ func (o *S3Origin) Get(ctx context.Context, key string) (Object, error) {
 		ct = declareUTF8Text(ct, body)
 	}
 	return Object{Body: body, ContentType: ct, LastModified: aws.ToTime(out.LastModified)}, nil
+}
+
+// streamed is the object at key past maxOriginObjectBytes, as the store
+// described it: no body, and an opener for each response's bytes.
+func (o *S3Origin) streamed(key, contentType string, size int64, storeTag string, lastModified time.Time) Object {
+	return Object{ContentType: contentType, Size: size, StoreETag: storeTag, LastModified: lastModified, Open: o.opener(key, storeTag)}
+}
+
+// Head is Get for an object its revision's manifest lists past
+// maxOriginObjectBytes (Handler.read): the store is asked for the object's
+// metadata alone, so no body is started and dropped, which costs the
+// connection it came on. An identity text type that names no charset still
+// has its first utf8PrefixBytes read, in one ranged request, for
+// declareUTF8Text to judge, as Get reads them. An object no longer past the
+// bound is read by Get, so only those past it stream.
+func (o *S3Origin) Head(ctx context.Context, key string) (Object, error) {
+	out, err := o.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(o.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		if isNotFound(err) {
+			return Object{}, ErrNotFound
+		}
+		return Object{}, fmt.Errorf("staticserver: head %q: %w", key, err)
+	}
+	size := aws.ToInt64(out.ContentLength)
+	if size <= maxOriginObjectBytes {
+		return o.Get(ctx, key)
+	}
+	obj := o.streamed(key, aws.ToString(out.ContentType), size, aws.ToString(out.ETag), aws.ToTime(out.LastModified))
+	if aws.ToString(out.ContentEncoding) != "" || !undeclaredText(obj.ContentType) {
+		return obj, nil
+	}
+	body, err := obj.Open(ctx, 0, utf8PrefixBytes-1)
+	if err != nil {
+		return Object{}, err
+	}
+	defer func() { _ = body.Close() }()
+	prefix, err := io.ReadAll(body)
+	if err != nil {
+		return Object{}, fmt.Errorf("staticserver: read %q: %w", key, err)
+	}
+	obj.ContentType = declareUTF8Text(obj.ContentType, validUTF8Prefix(prefix))
+	return obj, nil
 }
 
 // errUnboundedBody is drain's answer to a body past maxOriginObjectBytes whose
@@ -287,6 +331,14 @@ func declareUTF8Text(contentType string, body []byte) string {
 		return utf8Type
 	}
 	return contentType
+}
+
+// undeclaredText reports whether contentType is a text type that names no
+// charset, which declareUTF8Text declares from the bytes.
+func undeclaredText(contentType string) bool {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	_, declared := params["charset"]
+	return err == nil && strings.HasPrefix(mediaType, "text/") && !declared
 }
 
 // isNotFound recognizes a missing-key error across the typed errors and the
