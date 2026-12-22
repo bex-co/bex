@@ -2,7 +2,7 @@
 name: rt-remove-dead-code
 metadata:
   internal: true
-description: "Delete provably unreachable code found by deadcode (Go) and knip (dashboard), after cross-language reachability checks. Use for the rt-remove-dead-code routine or a dead-code sweep."
+description: "Delete provably unreachable code via deadcode (Go), knip (dashboard) and a scripts/ reference sweep, after reachability checks. Use for the rt-remove-dead-code routine or a dead-code sweep."
 ---
 
 # Routine: Dead-Code Removal
@@ -17,12 +17,22 @@ Follow the shared contract in [`../../rt-shared-contract.md`](../../rt-shared-co
 
 ## Phase 1 — Scope
 
-Parse `$ARGUMENTS`: `go` | `dashboard` | a path. Empty = both sides.
+Parse `$ARGUMENTS`: `go` | `dashboard` | `scripts` | a path. Empty = all three.
 
 ## Phase 2 — Run the analyzers
 
 - **Go** — exactly what CI runs: `cd lego/operator && make deadcode && bash hack/deadcode.sh "$PWD/bin/deadcode"` (the pinned `deadcode`, run per module with `-tags=e2e -test` and the shared `types` findings intersected; see the script header). `make lint` runs the same script after golangci-lint.
 - **Dashboard** — `cd dashboard && yarn lint:unused` (knip; config in `dashboard/knip.jsonc`).
+- **Scripts** — no analyzer sees a script's callers, so list each one nothing else names by file name or stem (its own tests and closed board history aside; about a minute):
+
+  ```bash
+  git ls-files 'scripts/**' | grep -vE '/(fixtures|lib)/|\.test\.(sh|mjs)$|/test_[^/]*\.py$|\.(json|txt|sql|yaml|yml|md|go|toml)$' |
+  while read -r p; do
+    stem=$(basename "${p%.*}")
+    git grep -lF -e "$stem" -- ':!.pm/**/done/**' |
+      grep -vxF -e "$p" -e "${p%.*}.test.sh" -e "$(dirname "$p")/test_${stem//-/_}.py" | grep -q . || echo "$p"
+  done
+  ```
 
 ## Phase 3 — Triage every hit
 
@@ -31,10 +41,11 @@ Before deleting anything:
 - Public API surface, CRD types, generated code (`zz_generated*`, codegen outputs), and entry points → skip.
 - Helpers used only by the env-gated `t.Skip` tests (envtest/e2e/live guards) are NOT dead; check the skipped tests before believing the tool.
 - Grep the symbol repo-wide, including cross-language edges the analyzers can't see: dashboard clients, `scripts/`, workflow YAML, docs examples.
+- A script the sweep lists may still run: a workflow can build its path from a variable (`sandbox-measure.yml` runs `scripts/ops/measure-sandbox-${leg}.sh`), so grep its name's parts too. A one-shot milestone proof or a finished migration is dead. An installer that is the only way to recreate a production Secret, or a verifier someone runs by hand, is not: name it in the doc that describes what it acts on, and keep it.
 
 ## Phase 4 — Delete
 
-Remove confirmed-dead symbols and files together with their now-orphaned tests and imports. Re-run both analyzers; repeat until the output is clean or every remaining hit has a one-line skip reason.
+Remove confirmed-dead symbols and files together with their now-orphaned tests and imports; for a script, also its entries in `scripts/run_tests.py` and in scripts.yml's shellcheck list. Re-run both analyzers; repeat until the output is clean or every remaining hit has a one-line skip reason.
 
 ## Phase 5 — Verify and report
 

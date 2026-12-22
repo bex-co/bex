@@ -235,6 +235,17 @@ BEX_VERIFY_HOSTED_URL_FILE="$verify_dir/hosted.json" \
 
 The script refuses a non-`tea-*` target, requires readiness `mode=test` with one Customer and one complete Subscription, compares normalized REST/GraphQL/MCP results, and validates only the returned Stripe HTTPS hosts. It never prints the Kratos session token or hosted-session URLs. When `BEX_VERIFY_HOSTED_URL_FILE` is set, the script exclusively creates that previously nonexistent file with mode `0600`; use its `checkoutUrl` in a private browser, complete Checkout with a documented Stripe test payment method, then `unlink "$verify_dir/hosted.json" && rmdir "$verify_dir"`. Re-run without the output-file variable and with `BEX_VERIFY_REQUIRE_PAYMENT_READY=1` to prove webhook completion bound the default payment method, then clean up the disposable workspace, Customer, and Subscription.
 
+Steps 11–14 check each lifecycle state the same way. After advancing the workspace's Stripe test clock, assert the state it should now be in:
+
+```bash
+BEX_VERIFY_SESSION_TOKEN=<out-of-band disposable admin session> \
+BEX_VERIFY_WORKSPACE_ID=tea-... \
+BEX_VERIFY_EXPECT_STATUS=grace \
+  scripts/stripe-billing-lifecycle-verify.sh
+```
+
+`BEX_VERIFY_EXPECT_STATUS` is one of `healthy`, `grace`, `enforcing`, `enforced`, `recovering`, `excluded` or `comped`; REST, GraphQL and MCP must all report it. With `BEX_VERIFY_KUBE_NAMESPACE`, it also checks the disposable App CRs: `BEX_VERIFY_RECOVERED_APP` must be billing-owned and then resumed, and `BEX_VERIFY_PRESERVED_APP`, suspended beforehand, must stay unowned and suspended. It never receives a Stripe key.
+
 ## 5. Operations: reconciliation and repair
 
 All commands in this section run against the production deployment but permit only Stripe test-mode keys. Start a local port-forward to the authenticated control-plane API without printing its bearer token, then set `BEX_CP_URL`, `BEX_CP_TOKEN`, and the dedicated `rk_test_*` in a history-disabled shell.
