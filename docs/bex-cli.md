@@ -50,7 +50,7 @@ The browser login stores an access token that lasts seven days and a refresh tok
 
 ## Configuration
 
-These are Bex-owned inputs. An explicitly set corresponding `RENDER_*` variable wins, as an intentional escape hatch for upstream CLI developers; do not set `RENDER_*` in normal Bex use. A non-empty `RENDER_CLI_CONFIG_DIR` relocates both `cli.yaml` and `state/`. A non-empty `RENDER_CLI_CONFIG_PATH` selects an exact config file without writing siblings next to it; state still follows the Bex directory default unless a directory override is also set.
+These are Bex-owned inputs. An explicitly set corresponding `RENDER_*` variable wins, as an intentional escape hatch for upstream CLI developers; do not set `RENDER_*` in normal Bex use. The one exception is a Render API key: Render's docs tell its users to export theirs (`rnd_…`) as `RENDER_API_KEY`, and bex never sends it to a bex host. With such a key in the environment, bex signs in with `BEX_API_KEY`, `BEX_ACCESS_TOKEN` or the login `bex login` stored, as if the variable were unset, unless `RENDER_HOST` names a host other than bex's (w8-routine/481). The programs `bex glm`, `bex code` and `bex edit` start still see the user's `RENDER_API_KEY`. A non-empty `RENDER_CLI_CONFIG_DIR` relocates both `cli.yaml` and `state/`. A non-empty `RENDER_CLI_CONFIG_PATH` selects an exact config file without writing siblings next to it; state still follows the Bex directory default unless a directory override is also set.
 
 | Bex variable | Effect |
 | --- | --- |
@@ -117,7 +117,7 @@ In GitHub Actions, keep the key in a repository secret and pass it to the step t
   run: bex deploys create ${{ secrets.BEX_SERVICE_ID }} --wait --confirm -o json
 ```
 
-- **Precedence.** The launcher sends the first of these that is set and not empty: `RENDER_API_KEY` (left untouched, as every explicit `RENDER_*` variable is), `BEX_API_KEY`, `BEX_ACCESS_TOKEN`, then the login `bex login` stored.
+- **Precedence.** The launcher sends the first of these that is set and not empty: `RENDER_API_KEY` (left untouched, as every explicit `RENDER_*` variable is, except a Render-issued `rnd_…` key, which is never sent to a bex host: see [Configuration](#configuration)), `BEX_API_KEY`, `BEX_ACCESS_TOKEN`, then the login `bex login` stored.
 - **`BEX_ACCESS_TOKEN` still works.** It carries an OAuth access token. It also takes a key, because both variables are sent as the bearer.
 - **Keep the key secret.** Do not print it, enable shell tracing around it, make it a job artifact or write it to `cli.yaml`.
 - **Humans should use device login** in a terminal.
@@ -639,7 +639,7 @@ At the current pin (**v2.44.0**, `63b32e555741`), the inventory includes the fol
 
 Tests: `internal/branding/runtime_test.go` (the reference rule, JSON/YAML/text next-step rewrites, error unwrapping, the product-name phrases, the wizard screen, the opening heading) and `runtime_copy_test.go`. The latter drives the built binary against a stub API: `blueprints create` and the hidden `ea blueprints create` in text, JSON and YAML, `keyvalues create` and `kv create` in text, interactive, JSON and YAML, `workspace current` with no workspace, and render-shaped data (`render-x`, `render.yaml`, `render.com`, `RENDER_*`, a Key Value named after the heading) that must survive.
 
-**Run-time copy about a variable names the one the user set (w32/009).** When the upstream variable is unset, the launcher fills `RENDER_API_KEY` from `BEX_API_KEY`, or from `BEX_ACCESS_TOKEN` when that is unset too (w7/m426), and `RENDER_OUTPUT` from `BEX_OUTPUT`. Upstream's messages then name its own variable, which is not in the user's environment. `bridge.FilledFromBex` records what the launcher filled in this process, and `branding.NameBexInputs` renames those variables in upstream's exact phrases:
+**Run-time copy about a variable names the one the user set (w32/009).** When the upstream variable is unset (or holds a Render-issued key the launcher withheld), the launcher fills `RENDER_API_KEY` from `BEX_API_KEY`, or from `BEX_ACCESS_TOKEN` when that is unset too (w7/m426), and `RENDER_OUTPUT` from `BEX_OUTPUT`. Upstream's messages then name its own variable, which is not in the user's environment. `bridge.FilledFromBex` records what the launcher filled in this process, and `branding.NameBexInputs` renames those variables in upstream's exact phrases:
 
 - **`logout` stdout** (`cmd/logout.go:34,73,79`): "via the RENDER_API_KEY environment variable." and both "Note: RENDER_API_KEY is still set in your environment." notes name the variable the launcher used, `BEX_API_KEY` or `BEX_ACCESS_TOKEN`.
 - **The output-format check** (`pkg/command/outputresolver.go:107`): "invalid RENDER_OUTPUT value: …" names `BEX_OUTPUT`. Upstream prints it to stderr from the root `PersistentPreRunE`, before any `RunE`, so neither seam above reaches it. The launcher wraps that hook and rewrites stderr for that call only. It does not validate `BEX_OUTPUT` itself: as with upstream, `--help` still answers when the value is bad.

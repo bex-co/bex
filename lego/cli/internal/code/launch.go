@@ -31,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bex-co/bex/lego/cli/internal/bridge"
 	"golang.org/x/term"
 )
 
@@ -60,7 +61,7 @@ func launch(p Provider, args []string, errOut io.Writer, beforeExec func()) erro
 	if len(args) > 0 {
 		switch args[0] {
 		case "-h", "--help", "-v", "--version":
-			return execClaude(claudePath, args, launchEnv(os.Environ(), p, configDir, ""), beforeExec)
+			return execClaude(claudePath, args, launchEnv(bridge.Environ(), p, configDir, ""), beforeExec)
 		}
 	}
 
@@ -76,7 +77,7 @@ func launch(p Provider, args []string, errOut io.Writer, beforeExec func()) erro
 		}
 	}
 
-	return execClaude(claudePath, args, launchEnv(os.Environ(), p, configDir, key), beforeExec)
+	return execClaude(claudePath, args, launchEnv(bridge.Environ(), p, configDir, key), beforeExec)
 }
 
 // launchEnv builds the child environment: the provider's Anthropic-compatible

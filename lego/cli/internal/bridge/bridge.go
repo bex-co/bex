@@ -8,6 +8,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/render-oss/cli/pkg/cfg"
 )
@@ -40,6 +42,12 @@ const (
 	renderOutput     = "RENDER_OUTPUT"
 	renderAPIKey     = "RENDER_API_KEY"
 
+	// Render issues its API keys as `rnd_…`; bex's are `bex_<id>_<secret>`.
+	// Render's CLI and Sandboxes docs have Render users export theirs as
+	// RENDER_API_KEY, where bex finds it though it was never meant for bex
+	// (w8-routine/481).
+	renderKeyPrefix = "rnd_"
+
 	// Upstream telemetry opt-outs. The imported CLI resolves consent itself:
 	// either its own RENDER_CLI_DISABLE_ANALYTICS or the cross-tool
 	// DO_NOT_TRACK convention denies it. An explicit upstream setting is
@@ -59,6 +67,9 @@ const (
 )
 
 // Apply installs Bex defaults only when their upstream equivalents are absent.
+// The one upstream input it takes away is a Render-issued RENDER_API_KEY bound
+// for bex (withholdsRenderKey); programs the launcher starts get it back
+// (Environ).
 //
 // Config and persistent state (installation id, analytics notice marker) both
 // live under ConfigDir. Mapping a Bex directory onto RENDER_CLI_CONFIG_PATH
@@ -69,9 +80,31 @@ const (
 func Apply() error {
 	userUpdateNotifier, userUpdateNotifierSet = os.LookupEnv(renderDisableUpdateNotifier)
 	userDisabledUpdateNotifier = cfg.UpdateNotifierDisabled()
+	userAPIKey = os.Getenv(renderAPIKey)
 	var err error
-	filledFromBex, err = apply(os.LookupEnv, os.Setenv, os.UserHomeDir)
+	filledFromBex, err = apply(os.LookupEnv, os.Setenv, os.Unsetenv, os.UserHomeDir)
 	return err
+}
+
+// userAPIKey is RENDER_API_KEY as the user set it, before Apply withheld a
+// Render-issued key from this process.
+var userAPIKey string
+
+// Environ is the environment for a program the launcher starts (the coding
+// agent `bex glm` or `bex code` execs, the editor `bex edit` opens): this
+// process's, with RENDER_API_KEY as the user set it. Apply withholds a
+// Render-issued key from bex's own requests only, so a `render` CLI or Render
+// SDK that program runs reads the key the user exported, and a bex it runs
+// withholds it again.
+func Environ() []string {
+	environment := os.Environ()
+	if userAPIKey == "" {
+		return environment
+	}
+	environment = slices.DeleteFunc(environment, func(item string) bool {
+		return strings.HasPrefix(item, renderAPIKey+"=")
+	})
+	return append(environment, renderAPIKey+"="+userAPIKey)
 }
 
 var filledFromBex map[string]string
@@ -112,20 +145,35 @@ func RestoreUpdateNotifier() {
 // was set, or → BEX_ACCESS_TOKEN when only that was, and
 // RENDER_CLI_DISABLE_ANALYTICS → BEX_CLI_DISABLE_ANALYTICS. An upstream
 // variable the user set themselves is absent, so a message about it can keep
-// upstream's name (w32/009).
+// upstream's name (w32/009). A Render-issued RENDER_API_KEY that Apply
+// withheld counts as unset, so the variable filled in its place is named.
 func FilledFromBex() map[string]string {
 	return maps.Clone(filledFromBex)
 }
 
 type lookupEnv func(string) (string, bool)
 type setEnv func(string, string) error
+type unsetEnv func(string) error
 type userHomeDir func() (string, error)
 
 // apply returns the upstream variables it filled from a Bex input, each
 // mapped to that input's name.
-func apply(lookup lookupEnv, set setEnv, home userHomeDir) (map[string]string, error) {
+func apply(lookup lookupEnv, set setEnv, unset unsetEnv, home userHomeDir) (map[string]string, error) {
 	if err := applyConfigLocation(lookup, set, home); err != nil {
 		return nil, err
+	}
+
+	// A key Render issued cannot sign in to bex, and it is a credential for
+	// another service: bex never sends it. The user's bex credential then
+	// applies as when the variable is absent (w8-routine/481).
+	withheld := withholdsRenderKey(lookup)
+	if withheld {
+		if err := unset(renderAPIKey); err != nil {
+			return nil, fmt.Errorf("unset %s: %w", renderAPIKey, err)
+		}
+	}
+	userSet := func(key string) bool {
+		return (!withheld || key != renderAPIKey) && isSet(lookup, key)
 	}
 
 	// In order: where two Bex inputs map to one upstream variable, the first
@@ -138,7 +186,7 @@ func apply(lookup lookupEnv, set setEnv, home userHomeDir) (map[string]string, e
 		{renderAPIKey, bexAPIKey},
 		{renderAPIKey, bexAccess},
 	} {
-		if filled[mapping.upstream] != "" || isSet(lookup, mapping.upstream) {
+		if filled[mapping.upstream] != "" || userSet(mapping.upstream) {
 			continue
 		}
 		if value, exists := lookup(mapping.bex); exists && value != "" {
@@ -171,6 +219,31 @@ func apply(lookup lookupEnv, set setEnv, home userHomeDir) (map[string]string, e
 		}
 	}
 	return filled, nil
+}
+
+// withholdsRenderKey reports whether RENDER_API_KEY holds a key Render issued
+// and this process would send it to bex: RENDER_HOST is unset, so the launcher
+// points it at bex, or names bex's host itself (BEX_HOST, or DefaultHost), as
+// in a program a bex launcher started. A RENDER_HOST naming any other host is
+// the escape hatch for upstream CLI developers and keeps every RENDER_* input
+// as given; any other key (a `bex_…` key, an OAuth token) is always kept.
+func withholdsRenderKey(lookup lookupEnv) bool {
+	key, _ := lookup(renderAPIKey)
+	if !strings.HasPrefix(key, renderKeyPrefix) {
+		return false
+	}
+	host, _ := lookup(renderHost)
+	if host == "" {
+		return true
+	}
+	bex, _ := lookup(bexHost)
+	return sameHost(host, DefaultHost) || bex != "" && sameHost(host, bex)
+}
+
+// sameHost compares two API base URLs as upstream joins paths onto them, with
+// or without a trailing slash.
+func sameHost(a, b string) bool {
+	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
 
 func applyConfigLocation(lookup lookupEnv, set setEnv, home userHomeDir) error {

@@ -36,6 +36,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/bex-co/bex/lego/cli/internal/bridge"
 	"github.com/bex-co/bex/lego/cli/internal/telemetry"
 )
 
@@ -82,7 +83,7 @@ func osSystem() system {
 			return !cfg.IsCI() && (term.IsTerminal(int(os.Stdout.Fd())) || term.IsTerminal(int(os.Stderr.Fd())))
 		},
 		exec: func(path string, argv []string) error {
-			return syscall.Exec(path, argv, os.Environ())
+			return syscall.Exec(path, argv, bridge.Environ())
 		},
 		session: sessionSSHAddress,
 	}

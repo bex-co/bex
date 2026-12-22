@@ -107,13 +107,15 @@ func TestBexBinaryUsesBexConfigurationForRequests(t *testing.T) {
 // w7/m426: an API key is one variable, as RENDER_API_KEY is for Render's CLI.
 // The launcher sends it as the bearer with no login and no exchange: the only
 // request is the command's own. Highest first: the user's own RENDER_API_KEY,
-// BEX_API_KEY, BEX_ACCESS_TOKEN, then a stored login.
+// BEX_API_KEY, BEX_ACCESS_TOKEN, then a stored login. A key Render issued is
+// never the user's bex credential (w8-routine/481).
 func TestBexBinarySendsAnAPIKeyAsTheBearer(t *testing.T) {
 	const (
-		bexKey    = "BEX_API_KEY=bex_test-key-id_test-key-secret"
-		bexToken  = "BEX_ACCESS_TOKEN=test-access-token"
-		renderKey = "RENDER_API_KEY=rnd_user"
-		keyBearer = "Bearer bex_test-key-id_test-key-secret"
+		bexKey      = "BEX_API_KEY=bex_test-key-id_test-key-secret"
+		bexToken    = "BEX_ACCESS_TOKEN=test-access-token"
+		renderKey   = "RENDER_API_KEY=bex_user-key-id_user-key-secret"
+		renderIssue = "RENDER_API_KEY=rnd_user"
+		keyBearer   = "Bearer bex_test-key-id_test-key-secret"
 	)
 	for _, tc := range []struct {
 		name   string
@@ -125,7 +127,9 @@ func TestBexBinarySendsAnAPIKeyAsTheBearer(t *testing.T) {
 		{name: "an API key outranks a stored login", stored: true, env: []string{bexKey}, want: keyBearer},
 		{name: "an API key outranks an access token", env: []string{bexToken, bexKey}, want: keyBearer},
 		{name: "a blank API key leaves the access token in force", env: []string{bexToken, "BEX_API_KEY="}, want: "Bearer test-access-token"},
-		{name: "the user's own upstream key outranks both", env: []string{bexToken, bexKey, renderKey}, want: "Bearer rnd_user"},
+		{name: "the user's own upstream key outranks both", env: []string{bexToken, bexKey, renderKey}, want: "Bearer bex_user-key-id_user-key-secret"},
+		{name: "a Render-issued key gives way to the API key", env: []string{bexKey, renderIssue}, want: keyBearer},
+		{name: "a Render-issued key gives way to a stored login", stored: true, env: []string{renderIssue}, want: "Bearer stored-bex-token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests []string
@@ -159,6 +163,108 @@ func TestBexBinarySendsAnAPIKeyAsTheBearer(t *testing.T) {
 				t.Errorf("output did not include the workspace: %s", output)
 			}
 		})
+	}
+}
+
+// w8-routine/481: Render's docs have its users export their Render API key as
+// RENDER_API_KEY. bex never sends such a key: `login` starts the device flow
+// instead of answering "already authenticated", `whoami` and `logout` use the
+// login it stored, and a program `bex glm` starts still reads the user's key.
+// With RENDER_HOST naming another host, the escape hatch, the key is sent.
+func TestBexBinaryNeverSendsARenderIssuedKeyToBex(t *testing.T) {
+	const renderKey = "rnd_DUMMYdummyDUMMYdummy0000"
+	var (
+		mu      sync.Mutex
+		bearers []string
+		revoked string
+	)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		bearers = append(bearers, r.URL.Path+" "+r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/device-grant":
+			_, _ = w.Write([]byte(`{"device_code":"device","user_code":"BEX-123","verification_uri":"https://dashboard.example.test/auth/device","verification_uri_complete":"https://dashboard.example.test/auth/device?user_code=BEX-123","expires_in":30,"interval":1}`))
+		case "/v1/device-token":
+			_, _ = w.Write([]byte(`{"access_token":"device-access-token","token_type":"Bearer","expires_in":3600,"refresh_token":"device-refresh-token"}`))
+		case "/v1/users":
+			_, _ = w.Write([]byte(`{"id":"usr-bex","name":"Bex QA","email":"qa@example.test"}`))
+		case "/v1/oauth/revoke":
+			mu.Lock()
+			revoked = r.Header.Get("Authorization")
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(api.Close)
+	openerDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(openerDir, "open"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	environment := append(withoutRenderEnv(os.Environ()),
+		"HOME="+home, "BEX_HOST="+api.URL+"/v1/", "BEX_NO_UPDATE_NOTIFIER=1",
+		"PATH="+openerDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"RENDER_API_KEY="+renderKey)
+	bex := func(env []string, args ...string) string {
+		t.Helper()
+		command := exec.Command(buildBex(), args...)
+		command.Env = env
+		output, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("bex %s: %v\n%s", strings.Join(args, " "), err, output)
+		}
+		return string(output)
+	}
+
+	if output := bex(environment, "login"); !strings.Contains(output, "Complete login in the Bex dashboard with code: BEX-123") ||
+		!strings.Contains(output, "Login successful!") || strings.Contains(output, "already authenticated") {
+		t.Fatalf("login with a Render key exported did not run the device flow:\n%s", output)
+	}
+	if output := bex(environment, "whoami", "-o", "json"); !strings.Contains(output, "qa@example.test") {
+		t.Errorf("whoami did not print the signed-in user:\n%s", output)
+	}
+	if output := bex(environment, "logout"); !strings.Contains(output, "Successfully logged out of Bex.") || strings.Contains(output, "RENDER_API_KEY") {
+		t.Errorf("logout did not log the stored login out plainly:\n%s", output)
+	}
+	mu.Lock()
+	if revoked != "Bearer device-access-token" {
+		t.Errorf("logout revoked %q, want the stored login's token", revoked)
+	}
+	if !slices.Contains(bearers, "/v1/users Bearer device-access-token") {
+		t.Errorf("whoami did not send the stored login; requests: %q", bearers)
+	}
+	for _, request := range bearers {
+		if strings.Contains(request, renderKey) {
+			t.Errorf("the Render key reached bex: %s", request)
+		}
+	}
+	bearers = nil
+	mu.Unlock()
+
+	// A coding agent `bex glm` starts reads the key the user exported.
+	childKey := filepath.Join(t.TempDir(), "child-key")
+	claudeDir := t.TempDir()
+	stub := "#!/bin/sh\nprintf '%s' \"$RENDER_API_KEY\" > '" + childKey + "'\n"
+	if err := os.WriteFile(filepath.Join(claudeDir, "claude"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bex(append(environment, "PATH="+claudeDir+string(os.PathListSeparator)+os.Getenv("PATH"), "ZAI_API_KEY=test-provider-key"), "glm")
+	if got, err := os.ReadFile(childKey); err != nil || string(got) != renderKey {
+		t.Errorf("the agent bex glm started read RENDER_API_KEY %q (err %v), want the user's", got, err)
+	}
+
+	// The escape hatch: RENDER_HOST names a host that is not bex's.
+	escape := append(withoutRenderEnv(os.Environ()), "HOME="+t.TempDir(), "BEX_NO_UPDATE_NOTIFIER=1",
+		"RENDER_HOST="+api.URL+"/v1/", "RENDER_API_KEY="+renderKey)
+	bex(escape, "whoami", "-o", "json")
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"/v1/users Bearer " + renderKey}; !slices.Equal(bearers, want) {
+		t.Errorf("with RENDER_HOST set the requests were %q, want %q", bearers, want)
 	}
 }
 

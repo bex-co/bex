@@ -5,12 +5,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
 func TestApplyUsesBexDefaults(t *testing.T) {
 	env := map[string]string{}
-	_, err := apply(lookupFrom(env), setInto(env), func() (string, error) { return "/home/alice", nil })
+	_, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil })
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -35,7 +37,7 @@ func TestApplyAlwaysTurnsUpstreamsUpdateNoticeOff(t *testing.T) {
 		if preset != unset {
 			env[renderDisableUpdateNotifier] = preset
 		}
-		if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) { return "/home/alice", nil }); err != nil {
+		if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil }); err != nil {
 			t.Fatalf("apply: %v", err)
 		}
 		if got := env[renderDisableUpdateNotifier]; got != "1" {
@@ -55,17 +57,7 @@ func TestApplyKeepsTheUsersUpdateNotifierSetting(t *testing.T) {
 		"1": true, "true": true, "TRUE": true,
 	} {
 		t.Run(preset, func(t *testing.T) {
-			// Apply writes the process environment: start every variable it
-			// reads or writes unset, and have the test put each one back.
-			t.Setenv("HOME", t.TempDir())
-			for _, name := range []string{
-				renderConfigDir, renderConfigPath, renderHost, renderWorkspace, renderOutput,
-				renderAPIKey, renderDisableAnalytics, renderDisableUpdateNotifier,
-				bexConfigDir, bexConfigPath, bexHost, bexWorkspace, bexOutput, bexAPIKey, bexAccess, bexDisableAnalytics,
-			} {
-				t.Setenv(name, "")
-				_ = os.Unsetenv(name)
-			}
+			clearApplyEnv(t)
 			if preset != unset {
 				t.Setenv(renderDisableUpdateNotifier, preset)
 			}
@@ -87,6 +79,73 @@ func TestApplyKeepsTheUsersUpdateNotifierSetting(t *testing.T) {
 	}
 }
 
+// clearApplyEnv starts every variable Apply reads or writes unset in the
+// process environment, and has the test put each one back.
+func clearApplyEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	for _, name := range []string{
+		renderConfigDir, renderConfigPath, renderHost, renderWorkspace, renderOutput,
+		renderAPIKey, renderDisableAnalytics, renderDisableUpdateNotifier,
+		bexConfigDir, bexConfigPath, bexHost, bexWorkspace, bexOutput, bexAPIKey, bexAccess, bexDisableAnalytics,
+	} {
+		t.Setenv(name, "")
+		_ = os.Unsetenv(name)
+	}
+}
+
+// w8-routine/481: Apply withholds a Render-issued key from this process only.
+// A program the launcher starts (a coding agent, the editor) gets the user's
+// RENDER_API_KEY back, once, and otherwise the variable as Apply left it.
+func TestEnvironGivesProgramsTheUsersKey(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		env         map[string]string
+		wantProcess string // RENDER_API_KEY in this process, "" for unset
+		wantProgram string // RENDER_API_KEY in Environ, "" for absent
+	}{
+		{name: "nothing set"},
+		{name: "a Render-issued key", env: map[string]string{renderAPIKey: "rnd_x"}, wantProgram: "rnd_x"},
+		{
+			name:        "a Render-issued key beside BEX_API_KEY",
+			env:         map[string]string{renderAPIKey: "rnd_x", bexAPIKey: "bex_id_secret"},
+			wantProcess: "bex_id_secret", wantProgram: "rnd_x",
+		},
+		{
+			name:        "BEX_API_KEY alone, as before",
+			env:         map[string]string{bexAPIKey: "bex_id_secret"},
+			wantProcess: "bex_id_secret", wantProgram: "bex_id_secret",
+		},
+		{
+			name:        "a kept key",
+			env:         map[string]string{renderAPIKey: "bex_user_key"},
+			wantProcess: "bex_user_key", wantProgram: "bex_user_key",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearApplyEnv(t)
+			for name, value := range tc.env {
+				t.Setenv(name, value)
+			}
+			if err := Apply(); err != nil {
+				t.Fatal(err)
+			}
+			if got := os.Getenv(renderAPIKey); got != tc.wantProcess {
+				t.Errorf("this process reads %s = %q, want %q", renderAPIKey, got, tc.wantProcess)
+			}
+			var program []string
+			for _, item := range Environ() {
+				if name, value, _ := strings.Cut(item, "="); name == renderAPIKey {
+					program = append(program, value)
+				}
+			}
+			if want := []string{tc.wantProgram}; tc.wantProgram == "" && len(program) != 0 || tc.wantProgram != "" && !slices.Equal(program, want) {
+				t.Errorf("Environ carries %s %q, want %q", renderAPIKey, program, tc.wantProgram)
+			}
+		})
+	}
+}
+
 func TestApplyMapsBexOverrides(t *testing.T) {
 	env := map[string]string{
 		bexConfigPath: "/tmp/bex.yaml",
@@ -95,7 +154,7 @@ func TestApplyMapsBexOverrides(t *testing.T) {
 		bexOutput:     "json",
 		bexAccess:     "short-lived-access-token",
 	}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) { return "/home/alice", nil }); err != nil {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil }); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	for upstream, want := range map[string]string{
@@ -114,7 +173,7 @@ func TestApplyMapsBexOverrides(t *testing.T) {
 
 func TestApplyMapsBexConfigDirectoryToUpstreamDir(t *testing.T) {
 	env := map[string]string{bexConfigDir: "/tmp/bex-config"}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) {
 		t.Fatal("home lookup must not happen for BEX_CLI_CONFIG_DIR")
 		return "", nil
 	}); err != nil {
@@ -141,7 +200,7 @@ func TestApplyNeverOverridesExplicitRenderConfiguration(t *testing.T) {
 		bexOutput:        "json",
 		bexAccess:        "bex-access-token",
 	}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) {
 		t.Fatal("home lookup must not happen when Render config is explicit")
 		return "", nil
 	}); err != nil {
@@ -165,7 +224,7 @@ func TestApplyLeavesRenderConfigDirUnsetSoUpstreamHonorsIt(t *testing.T) {
 		renderConfigDir: "/tmp/rdir",
 		bexConfigDir:    "/tmp/bex-config",
 	}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) {
 		t.Fatal("home lookup must not happen when RENDER_CLI_CONFIG_DIR is set")
 		return "", nil
 	}); err != nil {
@@ -181,7 +240,7 @@ func TestApplyLeavesRenderConfigDirUnsetSoUpstreamHonorsIt(t *testing.T) {
 
 func TestApplyRenderConfigDirAloneDoesNotPinDefaultBexPath(t *testing.T) {
 	env := map[string]string{renderConfigDir: "/tmp/rdir"}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) {
 		t.Fatal("home lookup must not happen when RENDER_CLI_CONFIG_DIR is set")
 		return "", nil
 	}); err != nil {
@@ -194,7 +253,7 @@ func TestApplyRenderConfigDirAloneDoesNotPinDefaultBexPath(t *testing.T) {
 
 func TestApplyBlankRenderConfigDirIsUnset(t *testing.T) {
 	env := map[string]string{renderConfigDir: "", bexConfigDir: "/tmp/bex-config"}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) {
 		t.Fatal("home lookup must not happen for BEX_CLI_CONFIG_DIR")
 		return "", nil
 	}); err != nil {
@@ -214,7 +273,7 @@ func TestApplyTreatsBlankRenderVariablesAsUnset(t *testing.T) {
 		renderHost:       "",
 		bexHost:          "http://127.0.0.1:8090/v1/",
 	}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) { return "/home/alice", nil }); err != nil {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil }); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if got, want := env[renderConfigDir], "/home/alice/.bex"; got != want {
@@ -232,7 +291,7 @@ func TestApplySendsTelemetryToBexByDefault(t *testing.T) {
 	// Telemetry flows to bex-api (the bridge repoints the API base at Bex, so
 	// the imported sender already targets us) unless the user opts out.
 	env := map[string]string{bexHost: "http://127.0.0.1:8090/v1/"}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) { return "/home/alice", nil }); err != nil {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil }); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if got, exists := env[renderDisableAnalytics]; exists {
@@ -242,7 +301,7 @@ func TestApplySendsTelemetryToBexByDefault(t *testing.T) {
 
 func TestApplyMapsBexAnalyticsOptOut(t *testing.T) {
 	env := map[string]string{bexDisableAnalytics: "1"}
-	filled, err := apply(lookupFrom(env), setInto(env), func() (string, error) { return "/home/alice", nil })
+	filled, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil })
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -260,7 +319,7 @@ func TestApplyKeepsExplicitAnalyticsSetting(t *testing.T) {
 	// to the imported CLI directly, so the launcher must not override it.
 	for _, explicit := range []string{"0", "1"} {
 		env := map[string]string{renderDisableAnalytics: explicit, bexDisableAnalytics: "1"}
-		if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) { return "/home/alice", nil }); err != nil {
+		if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil }); err != nil {
 			t.Fatalf("apply: %v", err)
 		}
 		if got := env[renderDisableAnalytics]; got != explicit {
@@ -273,7 +332,7 @@ func TestApplyTreatsBlankAnalyticsOptOutAsUnset(t *testing.T) {
 	// A profile that exports BEX_CLI_DISABLE_ANALYTICS= (blank) has not opted
 	// out — blank counts as unset throughout, so telemetry still flows.
 	env := map[string]string{bexDisableAnalytics: "", doNotTrack: ""}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) { return "/home/alice", nil }); err != nil {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil }); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if got, exists := env[renderDisableAnalytics]; exists {
@@ -284,7 +343,7 @@ func TestApplyTreatsBlankAnalyticsOptOutAsUnset(t *testing.T) {
 func TestApplyLeavesAnalyticsAloneUnderDoNotTrack(t *testing.T) {
 	// DO_NOT_TRACK already denies consent upstream, so there is nothing to add.
 	env := map[string]string{doNotTrack: "1"}
-	if _, err := apply(lookupFrom(env), setInto(env), func() (string, error) { return "/home/alice", nil }); err != nil {
+	if _, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil }); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if got, exists := env[renderDisableAnalytics]; exists {
@@ -309,9 +368,14 @@ func TestApplyReportsWhatItFilledFromBex(t *testing.T) {
 		},
 		{
 			"the user's own upstream variable wins and is not reported",
-			map[string]string{bexAccess: "token", renderAPIKey: "rnd_user", bexOutput: "json", renderOutput: "yaml",
+			map[string]string{bexAccess: "token", renderAPIKey: "bex_user-id_user-secret", bexOutput: "json", renderOutput: "yaml",
 				bexDisableAnalytics: "1", renderDisableAnalytics: "0"},
 			map[string]string{},
+		},
+		{
+			"a Render-issued key is withheld, so the bex input that takes its place is reported",
+			map[string]string{bexAccess: "token", renderAPIKey: "rnd_user"},
+			map[string]string{renderAPIKey: bexAccess},
 		},
 		{
 			"a blank upstream variable counts as unset, a blank bex input as absent",
@@ -320,7 +384,7 @@ func TestApplyReportsWhatItFilledFromBex(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			filled, err := apply(lookupFrom(tc.env), setInto(tc.env), home)
+			filled, err := apply(lookupFrom(tc.env), setInto(tc.env), unsetFrom(tc.env), home)
 			if err != nil {
 				t.Fatalf("apply: %v", err)
 			}
@@ -333,7 +397,8 @@ func TestApplyReportsWhatItFilledFromBex(t *testing.T) {
 
 // w7/m426: an API key is one variable, as RENDER_API_KEY is for Render's CLI.
 // Highest first: the user's own RENDER_API_KEY, BEX_API_KEY, BEX_ACCESS_TOKEN.
-// A blank variable counts as unset at every level.
+// A blank variable counts as unset at every level, and so does a key Render
+// issued (TestApplyWithholdsARenderIssuedKeyFromBex).
 func TestApplyCredentialPrecedence(t *testing.T) {
 	home := func() (string, error) { return "/home/alice", nil }
 	for _, tc := range []struct {
@@ -352,18 +417,23 @@ func TestApplyCredentialPrecedence(t *testing.T) {
 		},
 		{
 			"RENDER_API_KEY beside BEX_API_KEY is left untouched",
-			map[string]string{renderAPIKey: "rnd_user", bexAPIKey: "bex_id_secret"},
-			"rnd_user", "",
+			map[string]string{renderAPIKey: "bex_user_key", bexAPIKey: "bex_id_secret"},
+			"bex_user_key", "",
 		},
 		{
 			"RENDER_API_KEY beside BEX_ACCESS_TOKEN is left untouched",
-			map[string]string{renderAPIKey: "rnd_user", bexAccess: "ory_at_token"},
-			"rnd_user", "",
+			map[string]string{renderAPIKey: "bex_user_key", bexAccess: "ory_at_token"},
+			"bex_user_key", "",
 		},
 		{
 			"RENDER_API_KEY beside both is left untouched",
-			map[string]string{renderAPIKey: "rnd_user", bexAPIKey: "bex_id_secret", bexAccess: "ory_at_token"},
-			"rnd_user", "",
+			map[string]string{renderAPIKey: "bex_user_key", bexAPIKey: "bex_id_secret", bexAccess: "ory_at_token"},
+			"bex_user_key", "",
+		},
+		{
+			"a Render-issued RENDER_API_KEY gives way to BEX_ACCESS_TOKEN",
+			map[string]string{renderAPIKey: "rnd_user", bexAccess: "ory_at_token"},
+			"ory_at_token", bexAccess,
 		},
 		{
 			"a blank BEX_API_KEY falls through to BEX_ACCESS_TOKEN",
@@ -388,7 +458,7 @@ func TestApplyCredentialPrecedence(t *testing.T) {
 		{"every credential blank", map[string]string{renderAPIKey: "", bexAPIKey: "", bexAccess: ""}, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			filled, err := apply(lookupFrom(tc.env), setInto(tc.env), home)
+			filled, err := apply(lookupFrom(tc.env), setInto(tc.env), unsetFrom(tc.env), home)
 			if err != nil {
 				t.Fatalf("apply: %v", err)
 			}
@@ -402,12 +472,64 @@ func TestApplyCredentialPrecedence(t *testing.T) {
 	}
 }
 
+// w8-routine/481: Render's docs have its users export their Render API key
+// (`rnd_…`) as RENDER_API_KEY, and the launcher points RENDER_HOST at bex
+// whenever the user did not. Such a key cannot sign in to bex, so apply
+// withholds it, and BEX_API_KEY or the stored login applies as when it is
+// absent. A RENDER_HOST naming another host (the escape hatch for upstream CLI
+// developers) keeps it; one naming bex's host, as a program `bex glm` starts
+// inherits, does not. Any other key is kept wherever it goes.
+func TestApplyWithholdsARenderIssuedKeyFromBex(t *testing.T) {
+	const (
+		unset      = "<unset>"
+		renderKey  = "rnd_x"
+		bexKey     = "bex_x"
+		bexAPIVal  = "bex_id_secret"
+		localBex   = "http://127.0.0.1:8090/v1/"
+		renderAPI  = "https://api.render.com/v1/"
+		defaultBex = "https://api.bex.co/v1" // DefaultHost without its slash
+	)
+	for _, key := range []string{unset, renderKey, bexKey} {
+		for _, host := range []string{unset, renderAPI, DefaultHost, defaultBex, localBex} {
+			for _, apiKey := range []string{unset, bexAPIVal} {
+				env := map[string]string{bexHost: localBex}
+				for name, value := range map[string]string{renderAPIKey: key, renderHost: host, bexAPIKey: apiKey} {
+					if value != unset {
+						env[name] = value
+					}
+				}
+				withheld := key == renderKey && host != renderAPI
+				wantBearer, wantFilled := key, ""
+				if key == unset || withheld {
+					wantBearer = apiKey
+					if apiKey != unset {
+						wantFilled = bexAPIKey
+					}
+				}
+				t.Run(key+" to "+host+" beside BEX_API_KEY "+apiKey, func(t *testing.T) {
+					filled, err := apply(lookupFrom(env), setInto(env), unsetFrom(env), func() (string, error) { return "/home/alice", nil })
+					if err != nil {
+						t.Fatalf("apply: %v", err)
+					}
+					got, exists := env[renderAPIKey]
+					if wantBearer == unset && exists || wantBearer != unset && got != wantBearer {
+						t.Errorf("%s = %q (set %v), want %q", renderAPIKey, got, exists, wantBearer)
+					}
+					if got := filled[renderAPIKey]; got != wantFilled {
+						t.Errorf("filled[%s] = %q, want %q", renderAPIKey, got, wantFilled)
+					}
+				})
+			}
+		}
+	}
+}
+
 // The precedence is apply's own: it must not depend on a write to the
 // environment being visible to the next lookup.
 func TestApplyCredentialPrecedenceDoesNotReadItsOwnWrites(t *testing.T) {
 	env := map[string]string{bexAPIKey: "bex_id_secret", bexAccess: "ory_at_token"}
 	written := map[string]string{}
-	filled, err := apply(lookupFrom(env), setInto(written), func() (string, error) { return "/home/alice", nil })
+	filled, err := apply(lookupFrom(env), setInto(written), unsetFrom(written), func() (string, error) { return "/home/alice", nil })
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -420,7 +542,7 @@ func TestApplyCredentialPrecedenceDoesNotReadItsOwnWrites(t *testing.T) {
 }
 
 func TestApplyReportsHomeLookupFailure(t *testing.T) {
-	_, err := apply(lookupFrom(map[string]string{}), setInto(map[string]string{}), func() (string, error) {
+	_, err := apply(lookupFrom(map[string]string{}), setInto(map[string]string{}), unsetFrom(map[string]string{}), func() (string, error) {
 		return "", errors.New("home unavailable")
 	})
 	if err == nil || err.Error() != "resolve home directory: home unavailable" {
@@ -429,7 +551,7 @@ func TestApplyReportsHomeLookupFailure(t *testing.T) {
 }
 
 func TestApplyReportsEnvironmentFailure(t *testing.T) {
-	_, err := apply(lookupFrom(map[string]string{}), func(string, string) error { return errors.New("read-only") }, func() (string, error) {
+	_, err := apply(lookupFrom(map[string]string{}), func(string, string) error { return errors.New("read-only") }, unsetFrom(map[string]string{}), func() (string, error) {
 		return "/home/alice", nil
 	})
 	if err == nil || err.Error() != "set RENDER_CLI_CONFIG_DIR: read-only" {
@@ -447,6 +569,13 @@ func lookupFrom(env map[string]string) lookupEnv {
 func setInto(env map[string]string) setEnv {
 	return func(key, value string) error {
 		env[key] = value
+		return nil
+	}
+}
+
+func unsetFrom(env map[string]string) unsetEnv {
+	return func(key string) error {
+		delete(env, key)
 		return nil
 	}
 }

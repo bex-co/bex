@@ -330,12 +330,14 @@ func TestLogoutRevokeFailureNamesBex(t *testing.T) {
 // w32/009: `logout` names the variable the user set. The launcher fills
 // RENDER_API_KEY from BEX_API_KEY or BEX_ACCESS_TOKEN (w7/m426), and
 // upstream's copy named its own variable, which such a user cannot find in
-// their environment. A RENDER_API_KEY the user did set keeps upstream's name.
+// their environment. A RENDER_API_KEY the user did set keeps upstream's name,
+// unless Render issued it: bex withholds that one (w8-routine/481).
 func TestLogoutNamesTheVariableTheUserSet(t *testing.T) {
 	const (
-		bexKey    = "BEX_API_KEY=bex_test-key-id_test-key-secret"
-		bexToken  = "BEX_ACCESS_TOKEN=test-access-token"
-		renderKey = "RENDER_API_KEY=rnd_user"
+		bexKey      = "BEX_API_KEY=bex_test-key-id_test-key-secret"
+		bexToken    = "BEX_ACCESS_TOKEN=test-access-token"
+		renderKey   = "RENDER_API_KEY=bex_user-key-id_user-key-secret"
+		renderIssue = "RENDER_API_KEY=rnd_user"
 	)
 	for _, tc := range []struct {
 		name   string
@@ -374,6 +376,15 @@ func TestLogoutNamesTheVariableTheUserSet(t *testing.T) {
 			absent: "RENDER_API_KEY"},
 		{name: "bex api key and a stored login, revoke fails", stored: true, revoke: http.StatusNotFound, env: []string{bexKey},
 			want:   "settings#cli-tokens\nNote: BEX_API_KEY is still set in your environment.\n",
+			absent: "RENDER_API_KEY"},
+		{name: "a Render-issued key and a stored login, revoked", stored: true, revoke: http.StatusNoContent, env: []string{renderIssue},
+			want:   "Successfully logged out of Bex.\n",
+			absent: "RENDER_API_KEY"},
+		{name: "a Render-issued key beside bex token: the token is the one in force", env: []string{bexToken, renderIssue},
+			want:   "You are authenticated via the BEX_ACCESS_TOKEN environment variable.\n",
+			absent: "RENDER_API_KEY"},
+		{name: "a Render-issued key alone", env: []string{renderIssue},
+			want:   "You are not currently logged in. Run `bex login` to authenticate.\n",
 			absent: "RENDER_API_KEY"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

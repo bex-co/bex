@@ -73,7 +73,7 @@ Like `services`, the commands `postgres list`, `keyvalues list`, `projects`, `sa
   run: bex deploys create ${{ secrets.BEX_SERVICE_ID }} --wait --confirm -o json
 ```
 
-The launcher sends the first of these that is set: `RENDER_API_KEY`, `BEX_API_KEY`, `BEX_ACCESS_TOKEN`, then the stored login. `BEX_ACCESS_TOKEN` still works, for an OAuth access token or a key. `BEX_API_KEY` works since `bex` v0.8.0 (`bex --version`): v0.7.0 and older ignore it and ask for `bex login`. With those, `BEX_ACCESS_TOKEN=<key>` (or `RENDER_API_KEY=<key>`) does the same thing, because each is sent as the bearer. A caller that wants a 15-minute token can still exchange the key's id and secret (`client_credentials`); see [CI and automation](../../docs/bex-cli.md#ci-and-automation).
+The launcher sends the first of these that is set: `RENDER_API_KEY`, `BEX_API_KEY`, `BEX_ACCESS_TOKEN`, then the stored login. A Render API key (`rnd_…`) in `RENDER_API_KEY` is never sent to a bex host: it counts as unset unless `RENDER_HOST` names another host, and the programs `bex glm`, `bex code` and `bex edit` start still see it. `BEX_ACCESS_TOKEN` still works, for an OAuth access token or a key. `BEX_API_KEY` works since `bex` v0.8.0 (`bex --version`): v0.7.0 and older ignore it and ask for `bex login`. With those, `BEX_ACCESS_TOKEN=<key>` (or `RENDER_API_KEY=<key>`) does the same thing, because each is sent as the bearer. A caller that wants a 15-minute token can still exchange the key's id and secret (`client_credentials`); see [CI and automation](../../docs/bex-cli.md#ci-and-automation).
 
 The login uses Bex's device-verification flow. It persists the upstream YAML schema under `~/.bex/cli.yaml` with mode `0600`; it does not touch `~/.render/cli.yaml` in normal use.
 
