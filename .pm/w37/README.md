@@ -81,4 +81,5 @@
 - [ ] **036** — [Relax `TestASlowSaveStillRecordsItsImage`'s 150 ms settle timeout to eliminate load flakes](036.md) (~20m) ← /recap-fix-by-the-way of `/loopx w37`, 2026-12-14
 - [ ] **037** — [Start `edge()` before closing the probe listener in `TestProxyNoListenerIs502` to eliminate port-reuse 503 flakes](037.md) (~15m) ← /recap-fix-by-the-way of `/loopx w37`, 2026-12-14
 - [ ] **038** — [Expire or flag stale non-hook session marks in `scripts/loopx-guard.py`](038.md) (~30m) ← /recap-fix-by-the-way of `/loopx w37`, 2026-12-14
+- [ ] **039** — [A static site goes live within seconds of its build command's end, as Render's does](039.md) (~2h; may promote) ← follow-up from w37/m1138/t004's live check, 2026-12-22
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259
