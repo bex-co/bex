@@ -113,6 +113,9 @@ func TestPlanFeatureTable(t *testing.T) {
 		{FeatureTwoFactorEnforcement, "hobby", false}, {FeatureTwoFactorEnforcement, "pro", true},
 		{FeatureTwoFactorEnforcement, "scale", true}, {FeatureTwoFactorEnforcement, "enterprise", true},
 		{FeatureWebhooks, "future-plan", true},
+		// w41/m3: Render's update-environment.
+		{FeatureEnvironmentProtection, "hobby", false}, {FeatureEnvironmentProtection, "pro", true},
+		{FeatureEnvironmentProtection, "scale", true}, {FeatureEnvironmentProtection, "enterprise", true},
 	} {
 		if got := PlanAllows(tc.plan, tc.feature); got != tc.want {
 			t.Errorf("PlanAllows(%q, %q) = %v, want %v", tc.plan, tc.feature, got, tc.want)
@@ -182,15 +185,31 @@ func TestPlanFeatureTable(t *testing.T) {
 	}
 }
 
+// w41/m3: protecting an environment and turning its isolation on below Pro
+// are refused as forbidden, Render's 403; leaving either off, turning it off
+// and re-sending it are accepted on every plan, and Pro takes both.
 func TestRequireNetworkIsolationAndEnvironmentCapacity(t *testing.T) {
 	ctx := context.Background()
 	hobby := &Base{Plans: planIs("hobby")}
-	if err := hobby.RequireNetworkIsolation(ctx, "tea-a", true, false); !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "Pro plan") {
-		t.Fatalf("isolation on: want the Pro-plan refusal, got %v", err)
-	}
-	for _, c := range [][2]bool{{false, false}, {false, true}, {true, true}} {
-		if err := hobby.RequireNetworkIsolation(ctx, "tea-a", c[0], c[1]); err != nil {
-			t.Errorf("next=%v current=%v must pass: %v", c[0], c[1], err)
+	pro := &Base{Plans: planIs("pro")}
+	for name, gate := range map[string]func(*Base, bool, bool) error{
+		"isolation": func(b *Base, next, current bool) error {
+			return b.RequireNetworkIsolation(ctx, "tea-a", next, current)
+		},
+		"protection": func(b *Base, next, current bool) error {
+			return b.RequireEnvironmentProtection(ctx, "tea-a", next, current)
+		},
+	} {
+		if err := gate(hobby, true, false); !errors.Is(err, ErrForbidden) || errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "Pro plan") {
+			t.Errorf("%s on: want the forbidden Pro-plan refusal, got %v", name, err)
+		}
+		for _, c := range [][2]bool{{false, false}, {false, true}, {true, true}} {
+			if err := gate(hobby, c[0], c[1]); err != nil {
+				t.Errorf("%s next=%v current=%v must pass: %v", name, c[0], c[1], err)
+			}
+		}
+		if err := gate(pro, true, false); err != nil {
+			t.Errorf("%s on Pro must pass: %v", name, err)
 		}
 	}
 	for existing, refused := range map[int]bool{0: false, 1: false, 2: true, 3: true} {
@@ -212,20 +231,27 @@ func TestPlanRefusalsCarryCodes(t *testing.T) {
 	ctx := context.Background()
 	hobby := &Base{Plans: planIs("hobby")}
 	isolation := hobby.RequireNetworkIsolation(ctx, "tea-a", true, false)
+	protection := hobby.RequireEnvironmentProtection(ctx, "tea-a", true, false)
 	capacity := hobby.RequireEnvironmentCapacity(ctx, "tea-a", 2)
 	feature := hobby.RequirePlanFeature(ctx, "tea-a", FeatureWebhooks)
 	for _, tc := range []struct {
 		err     error
+		status  int
 		code    string
 		message string
 		params  map[string]any
 	}{
-		{isolation, PlanFeatureRequiredCode, "bad request: networkIsolationEnabled: network-isolated environments require the Pro plan or higher; this workspace is on Hobby",
+		// Render's update-environment: "Requests that fail this plan check
+		// return 403" (w41/m3).
+		{isolation, http.StatusForbidden, PlanFeatureRequiredCode, "networkIsolationEnabled: network-isolated environments require the Pro plan or higher; this workspace is on Hobby",
 			map[string]any{"plan": "hobby", "feature": "networkIsolation", "requiredPlan": "pro", "field": "networkIsolationEnabled"}},
-		{fmt.Errorf("invalid request body at /environments: %w", capacity), PlanLimitCode,
+		{fmt.Errorf("invalid request body at /environments/0/protectedStatus: %w", protection), http.StatusForbidden, PlanFeatureRequiredCode,
+			"invalid request body at /environments/0/protectedStatus: protectedStatus: protected environments require the Pro plan or higher; this workspace is on Hobby",
+			map[string]any{"plan": "hobby", "feature": "environmentProtection", "requiredPlan": "pro", "field": "protectedStatus"}},
+		{fmt.Errorf("invalid request body at /environments: %w", capacity), http.StatusBadRequest, PlanLimitCode,
 			"invalid request body at /environments: bad request: environments: a Hobby workspace is limited to 2 environments per project; upgrade the plan to add more",
 			map[string]any{"plan": "hobby", "limit": float64(2), "field": "environments"}},
-		{feature, PlanFeatureRequiredCode, "bad request: webhooks require the Pro plan or higher; this workspace is on Hobby",
+		{feature, http.StatusBadRequest, PlanFeatureRequiredCode, "bad request: webhooks require the Pro plan or higher; this workspace is on Hobby",
 			map[string]any{"plan": "hobby", "feature": "webhooks", "requiredPlan": "pro"}},
 	} {
 		rec := httptest.NewRecorder()
@@ -238,8 +264,8 @@ func TestPlanRefusalsCarryCodes(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		if rec.Code != http.StatusBadRequest || body.Code != tc.code || body.Message != tc.message || !reflect.DeepEqual(body.Params, tc.params) {
-			t.Errorf("REST %d %+v, want 400 %s %q %v", rec.Code, body, tc.code, tc.message, tc.params)
+		if rec.Code != tc.status || body.Code != tc.code || body.Message != tc.message || !reflect.DeepEqual(body.Params, tc.params) {
+			t.Errorf("REST %d %+v, want %d %s %q %v", rec.Code, body, tc.status, tc.code, tc.message, tc.params)
 		}
 		var coded *CodedError
 		if !errors.As(tc.err, &coded) || coded.Extensions()["code"] != tc.code || coded.Extensions()["plan"] != "hobby" {

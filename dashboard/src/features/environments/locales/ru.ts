@@ -658,6 +658,12 @@ const ruEnvironments: Record<string, TranslationEntry> = {
     description:
       "Notice on the Cross-Environment Connections card below Pro; {plan} is the Pro plan's name (Render's words, w1/m683)",
   },
+  "environments.permissionsPaywall": {
+    message:
+      "Защищённые окружения и командная работа доступны на тарифе {plan}.",
+    description:
+      "Notice on the Permissions card below Pro, unless the environment is already protected; {plan} is the Pro plan's name (Render's words, w41/m3)",
+  },
   "environments.upgrade": {
     message: "Повысить тариф",
     description:

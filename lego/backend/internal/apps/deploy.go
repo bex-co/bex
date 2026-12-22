@@ -678,6 +678,11 @@ func (g parsedGrouping) controls(current store.Environment) environmentControls 
 	return c
 }
 
+// protected reports whether c protects the environment.
+func (c environmentControls) protected() bool {
+	return c.protectedStatus == core.ProtectedStatusProtected
+}
+
 func (c environmentControls) protectionChanged(current store.Environment) bool {
 	return cmp.Or(c.protectedStatus, core.ProtectedStatusUnprotected) != cmp.Or(current.ProtectedStatus, core.ProtectedStatusUnprotected)
 }
@@ -3083,6 +3088,9 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		// network-isolation label below. The plan compares the same controls,
 		// so it lists every change this applies (w9/095).
 		desired := grouping.controls(environment)
+		if err := s.RequireEnvironmentProtection(ctx, tenantID, desired.protected(), environment.ProtectedStatus == core.ProtectedStatusProtected); err != nil {
+			return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
+		}
 		if err := s.RequireNetworkIsolation(ctx, tenantID, desired.isolated, environment.NetworkIsolationEnabled); err != nil {
 			return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 		}

@@ -51,6 +51,18 @@ export function isolationGated(
   return !isolated && !proFeaturesPlan(plan);
 }
 
+/**
+ * Whether protecting the environment is behind Render's plan gate: below Pro
+ * (w41/m3, Render's update-environment), unless it is already protected,
+ * which bex always lets turn off.
+ */
+export function protectionGated(
+  plan: string | null | undefined,
+  isProtected: boolean,
+): boolean {
+  return !isProtected && !proFeaturesPlan(plan);
+}
+
 /** The environment settings page's route, which the chrome recognizes it by. */
 export const ENVIRONMENT_SETTINGS_ROUTE_ID =
   "/project/$projectId/environment/$environmentId/settings";

@@ -636,6 +636,12 @@ const esEnvironments: Record<string, TranslationEntry> = {
     description:
       "Notice on the Cross-Environment Connections card below Pro; {plan} is the Pro plan's name (Render's words, w1/m683)",
   },
+  "environments.permissionsPaywall": {
+    message:
+      "Los entornos protegidos y la colaboración en equipo están disponibles en el plan {plan}.",
+    description:
+      "Notice on the Permissions card below Pro, unless the environment is already protected; {plan} is the Pro plan's name (Render's words, w41/m3)",
+  },
   "environments.upgrade": {
     message: "Mejorar plan",
     description:

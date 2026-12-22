@@ -256,7 +256,13 @@ function LockedRulesSkeleton({ rules }: { rules: IPAllowListEntryDraft[] }) {
  * environment's is shown.
  */
 export function EnvironmentSettingsCardsSkeleton({
-  access: { sections, connectionsGated, belowScale, deleteReason },
+  access: {
+    sections,
+    permissionsGated,
+    connectionsGated,
+    belowScale,
+    deleteReason,
+  },
   known,
 }: {
   access: EnvironmentSettingsAccess;
@@ -296,6 +302,16 @@ export function EnvironmentSettingsCardsSkeleton({
           }),
         ]}
         options={PROTECTION_OPTIONS}
+        gate={
+          permissionsGated
+            ? {
+                text: t("environments.permissionsPaywall", {
+                  plan: t("workspaces.planProName"),
+                }),
+                button: t("environments.upgrade"),
+              }
+            : undefined
+        }
       />
     ),
     "cross-environment-connections": (

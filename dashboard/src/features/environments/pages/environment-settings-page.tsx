@@ -54,6 +54,7 @@ export function EnvironmentSettingsPage() {
     createReason,
     renameReason,
     deleteReason,
+    permissionsGated,
     connectionsGated,
     belowScale,
   } = useEnvironmentSettingsAccess(environment);
@@ -83,6 +84,7 @@ export function EnvironmentSettingsPage() {
       <EnvironmentPermissionsCard
         key={environment.protectedStatus}
         environment={environment}
+        gated={permissionsGated}
       />
     ),
     "cross-environment-connections": (

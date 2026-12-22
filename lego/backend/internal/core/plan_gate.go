@@ -47,6 +47,12 @@ const (
 	FeatureRequestLogs      PlanFeature = "HTTP request logs"
 	FeatureAuditLogs        PlanFeature = "audit logs"
 	FeatureLatencyMetrics   PlanFeature = "response latency metrics"
+	// FeatureEnvironmentProtection is protecting an environment: "Enabling
+	// environment protection or network isolation requires Pro or higher"
+	// (Render's update-environment, pinned 2026-12-21; w41/m3). Its pricing
+	// page still ticks "Protected environments" on Hobby; bex follows the API
+	// reference, which Render's dashboard paywall agrees with (w1/180).
+	FeatureEnvironmentProtection PlanFeature = "protected environments"
 	// FeatureRequestFilters is HTTP request metrics narrowed to a host or a
 	// path, or broken down by host (w37/m924): "Certain features of HTTP
 	// request metrics require a Pro workspace plan or higher", namely "filter
@@ -123,6 +129,8 @@ var planFeatures = map[PlanFeature]struct {
 	FeatureAuditLogs:        {minimum: planPro, key: "auditLogs"},
 	FeatureLatencyMetrics:   {minimum: planPro, key: "latencyMetrics"},
 	FeatureRequestFilters:   {minimum: planPro, key: "requestFilters"},
+	// Render's update-environment (pinned 2026-12-21, w41/m3).
+	FeatureEnvironmentProtection: {minimum: planPro, key: "environmentProtection"},
 	// render.com/docs/scaling (read 2026-11-16): "Autoscaling: Available only
 	// for Pro workspaces and higher" (w7/m429).
 	FeatureAutoscaling: {minimum: planPro, key: "autoscaling", singular: true},
@@ -159,6 +167,13 @@ const (
 // validation errors read ("bad request: type: HTTP request logs require …"),
 // so the text is byte-identical to the uncoded refusal it replaced.
 func NewPlanFeatureError(field, plan string, feature PlanFeature) *CodedError {
+	msg, params := planFeatureRefusal(field, plan, feature)
+	return NewBadRequestError(PlanFeatureRequiredCode, ErrBadRequest.Error()+": "+msg, params)
+}
+
+// planFeatureRefusal is a PLAN_FEATURE_REQUIRED refusal's message and params,
+// the message prefixed by field when it is set.
+func planFeatureRefusal(field, plan string, feature PlanFeature) (string, map[string]any) {
 	msg := PlanFeatureMessage(plan, feature)
 	gate := planFeatures[feature]
 	params := map[string]any{"plan": plan, "feature": gate.key, "requiredPlan": gate.minimum}
@@ -166,7 +181,7 @@ func NewPlanFeatureError(field, plan string, feature PlanFeature) *CodedError {
 		msg = field + ": " + msg
 		params["field"] = field
 	}
-	return NewBadRequestError(PlanFeatureRequiredCode, ErrBadRequest.Error()+": "+msg, params)
+	return msg, params
 }
 
 // PlanAllows reports whether plan includes feature. An unknown plan is treated
@@ -739,6 +754,33 @@ func (b *Base) RequireWorkspaceInboundIPRules(ctx context.Context, workspaceID s
 // accepted, so a client that round-trips a whole ACL never trips on a legacy
 // isolated environment.
 func (b *Base) RequireNetworkIsolation(ctx context.Context, workspaceID string, next, current bool) error {
+	return b.requireEnvironmentFeature(ctx, workspaceID, next, current, NetworkIsolationRefusal)
+}
+
+// NetworkIsolationRefusal is RequireNetworkIsolation for a plan already read:
+// nil unless next turns isolation on below Pro.
+func NetworkIsolationRefusal(plan string, next, current bool) error {
+	return environmentFeatureRefusal(plan, "networkIsolationEnabled", FeatureNetworkIsolation, next, current)
+}
+
+// RequireEnvironmentProtection refuses protecting an environment below Pro
+// (w41/m3), with RequireNetworkIsolation's rules: leaving it unprotected,
+// unprotecting it, or re-sending the protection it already has is always
+// accepted, so an environment protected before the gate stays protected and
+// editable. next and current report protectedStatus "protected".
+func (b *Base) RequireEnvironmentProtection(ctx context.Context, workspaceID string, next, current bool) error {
+	return b.requireEnvironmentFeature(ctx, workspaceID, next, current, EnvironmentProtectionRefusal)
+}
+
+// EnvironmentProtectionRefusal is RequireEnvironmentProtection for a plan
+// already read: nil unless next protects the environment below Pro.
+func EnvironmentProtectionRefusal(plan string, next, current bool) error {
+	return environmentFeatureRefusal(plan, "protectedStatus", FeatureEnvironmentProtection, next, current)
+}
+
+// requireEnvironmentFeature reads the workspace plan only for a change that
+// turns an environment setting on, and judges it with refusal.
+func (b *Base) requireEnvironmentFeature(ctx context.Context, workspaceID string, next, current bool, refusal func(plan string, next, current bool) error) error {
 	if !next || current {
 		return nil
 	}
@@ -746,16 +788,20 @@ func (b *Base) RequireNetworkIsolation(ctx context.Context, workspaceID string, 
 	if err != nil || !ok {
 		return err
 	}
-	return NetworkIsolationRefusal(plan, next, current)
+	return refusal(plan, next, current)
 }
 
-// NetworkIsolationRefusal is RequireNetworkIsolation for a plan already read:
-// nil unless next turns isolation on below Pro.
-func NetworkIsolationRefusal(plan string, next, current bool) error {
-	if !next || current || PlanAllows(plan, FeatureNetworkIsolation) {
+// environmentFeatureRefusal refuses turning an environment's feature on below
+// its plan with 403, the status Render's update-environment documents for
+// protection and network isolation ("Requests that fail this plan check
+// return 403"), where every other plan-gated feature answers 400. GraphQL and
+// MCP carry the same PLAN_FEATURE_REQUIRED code and params.
+func environmentFeatureRefusal(plan, field string, feature PlanFeature, next, current bool) error {
+	if !next || current || PlanAllows(plan, feature) {
 		return nil
 	}
-	return NewPlanFeatureError("networkIsolationEnabled", plan, FeatureNetworkIsolation)
+	msg, params := planFeatureRefusal(field, plan, feature)
+	return NewForbiddenError(PlanFeatureRequiredCode, msg, params)
 }
 
 // RequireEnvironmentCapacity refuses a project's next environment once the

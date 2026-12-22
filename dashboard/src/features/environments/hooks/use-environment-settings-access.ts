@@ -8,6 +8,7 @@ import {
 import {
   environmentSettingsSections,
   isolationGated,
+  protectionGated,
   type EnvironmentSettingsSection,
 } from "@/features/environments/lib/settings";
 import { useWorkspace } from "@/features/workspaces/context";
@@ -21,6 +22,8 @@ export interface EnvironmentSettingsAccess {
   renameReason?: string;
   /** Why the caller may not delete the environment, when they may not. */
   deleteReason?: string;
+  /** The Permissions card shows Render's plan gate in place of Edit. */
+  permissionsGated: boolean;
   /** The Connections card shows Render's plan gate in place of Edit. */
   connectionsGated: boolean;
   /** The Networking card offers only the reset to allow all. */
@@ -58,6 +61,7 @@ export function useEnvironmentSettingsAccess(
       (adminDenied && environment !== undefined && aclBearing(environment)
         ? t("environments.protectedDeleteAdminOnly")
         : undefined),
+    permissionsGated: protectionGated(plan, protectedEnvironment(environment)),
     connectionsGated: isolationGated(
       plan,
       environment?.networkIsolationEnabled ?? false,

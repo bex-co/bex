@@ -25,11 +25,11 @@ import (
 
 // blueprintPlanLimitErrors reports, at each authored environment, every
 // workspace-plan refusal applyBlueprintGroupingsWith would hit: an environment
-// past the plan's per-project cap (Hobby: two) and network isolation turned on
-// below Pro (w8/m138 t013), each with the refusal's machine code. It counts
-// existing environments first and the manifest's new ones in document order,
-// as the apply does. A store read failure leaves the check to the apply, as
-// validateWorkspaceReferences does.
+// past the plan's per-project cap (Hobby: two), network isolation turned on
+// below Pro (w8/m138 t013) and protection turned on below Pro (w41/m3), each
+// with the refusal's machine code. It counts existing environments first and
+// the manifest's new ones in document order, as the apply does. A store read
+// failure leaves the check to the apply, as validateWorkspaceReferences does.
 func (s *Service) blueprintPlanLimitErrors(ctx context.Context, source *BlueprintSource, groupings []parsedGrouping) []BlueprintValidationError {
 	if len(groupings) == 0 || s.BlueprintGroups == nil {
 		return nil
@@ -40,7 +40,7 @@ func (s *Service) blueprintPlanLimitErrors(ctx context.Context, source *Blueprin
 	}
 	plan, planned, err := s.WorkspacePlanOf(ctx, tenantID)
 	if err != nil || !planned ||
-		(core.MaxEnvironmentsPerProject(plan) == 0 && core.PlanAllows(plan, core.FeatureNetworkIsolation)) {
+		(core.MaxEnvironmentsPerProject(plan) == 0 && core.PlanAllows(plan, core.FeatureNetworkIsolation) && core.PlanAllows(plan, core.FeatureEnvironmentProtection)) {
 		return nil
 	}
 	projects, err := s.BlueprintGroups.ListProjects(ctx, tenantID)
@@ -81,7 +81,11 @@ func (s *Service) blueprintPlanLimitErrors(ctx context.Context, source *Blueprin
 			}
 			existing[grouping.environmentName] = store.Environment{Name: grouping.environmentName}
 		}
-		if err := core.NetworkIsolationRefusal(plan, grouping.desiredIsolation(current.NetworkIsolationEnabled), current.NetworkIsolationEnabled); err != nil {
+		desired := grouping.controls(current)
+		if err := core.EnvironmentProtectionRefusal(plan, desired.protected(), current.ProtectedStatus == core.ProtectedStatusProtected); err != nil {
+			refuse(err, grouping.pointer+"/permissions/protection")
+		}
+		if err := core.NetworkIsolationRefusal(plan, desired.isolated, current.NetworkIsolationEnabled); err != nil {
 			refuse(err, grouping.pointer+"/networking/isolation")
 		}
 	}

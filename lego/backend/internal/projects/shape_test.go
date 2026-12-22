@@ -317,11 +317,20 @@ func TestCreateWithEnvironmentsFollowsThePlan(t *testing.T) {
 		t.Fatalf("isolated environment on Hobby: err = %v", err)
 	}
 	requirePlanCode(t, err, core.PlanFeatureRequiredCode, "networkIsolation")
+	if !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("isolation refusal %v is not Render's 403", err)
+	}
+	// w41/m3: protection joins isolation behind Pro, also as a 403.
+	_, err = svc.CreateWithEnvironments(ctx, workspace.ID, "protected", []EnvironmentInput{{Name: "a"}, {Name: "b", ProtectedStatus: core.ProtectedStatusProtected}})
+	if err == nil || err.Error() != "invalid request body at /environments/1/protectedStatus: protectedStatus: protected environments require the Pro plan or higher; this workspace is on Hobby" || !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("protected environment on Hobby: err = %v", err)
+	}
+	requirePlanCode(t, err, core.PlanFeatureRequiredCode, "environmentProtection")
 	projects, err := st.ListProjects(ctx, workspace.ID)
 	if err != nil || len(projects) != 0 {
 		t.Fatalf("a refused create left %d projects (%v)", len(projects), err)
 	}
-	if _, err := svc.CreateWithEnvironments(ctx, workspace.ID, "two", []EnvironmentInput{{Name: "production"}, {Name: "staging"}}); err != nil {
+	if _, err := svc.CreateWithEnvironments(ctx, workspace.ID, "two", []EnvironmentInput{{Name: "production", ProtectedStatus: core.ProtectedStatusUnprotected}, {Name: "staging"}}); err != nil {
 		t.Fatalf("two environments on Hobby: %v", err)
 	}
 }

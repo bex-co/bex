@@ -191,6 +191,17 @@ describe("EnvironmentSettingsPageSkeleton (w1/m683)", () => {
     ).not.toContain(PAYWALL);
   });
 
+  it("below Pro draws the Permissions gate unless the environment is protected (w41/m3)", () => {
+    const gate =
+      "Protected environments and team collaboration are available on the Pro plan.";
+    expect(frame([other, environment()], "hobby").text).toContain(gate);
+    expect(
+      frame([other, environment({ protectedStatus: "protected" })], "hobby")
+        .text,
+    ).not.toContain(gate);
+    expect(frame([other, environment()], "pro").text).not.toContain(gate);
+  });
+
   it("draws the Delete card a member will get", () => {
     viewer.capabilities = mockCapabilities({
       role: "DEVELOPER",

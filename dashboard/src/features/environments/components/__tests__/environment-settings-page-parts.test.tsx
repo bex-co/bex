@@ -136,7 +136,12 @@ describe("environment settings sections (w1/m683)", () => {
       const sections = environmentSettingsSections(adminDenied);
       const { container } = render(
         <EnvironmentSettingsCardsSkeleton
-          access={{ sections, connectionsGated: false, belowScale: false }}
+          access={{
+            sections,
+            permissionsGated: false,
+            connectionsGated: false,
+            belowScale: false,
+          }}
           known={null}
         />,
       );
@@ -151,7 +156,12 @@ describe("environment settings sections (w1/m683)", () => {
     const sections = environmentSettingsSections(false);
     const { container, rerender } = render(
       <EnvironmentSettingsCardsSkeleton
-        access={{ sections, connectionsGated: true, belowScale: true }}
+        access={{
+          sections,
+          permissionsGated: true,
+          connectionsGated: true,
+          belowScale: true,
+        }}
         known={null}
       />,
     );
@@ -159,14 +169,23 @@ describe("environment settings sections (w1/m683)", () => {
     expect(text()).toContain(
       "Block cross-environment connections by upgrading to the Pro plan.",
     );
+    expect(text()).toContain(
+      "Protected environments and team collaboration are available on the Pro plan.",
+    );
     expect(text()).toContain("Open to all source IPs");
     rerender(
       <EnvironmentSettingsCardsSkeleton
-        access={{ sections, connectionsGated: false, belowScale: false }}
+        access={{
+          sections,
+          permissionsGated: false,
+          connectionsGated: false,
+          belowScale: false,
+        }}
         known={null}
       />,
     );
     expect(text()).not.toContain("by upgrading to the Pro plan");
+    expect(text()).not.toContain("available on the Pro plan");
     expect(text()).not.toContain("Open to all source IPs");
   });
 });

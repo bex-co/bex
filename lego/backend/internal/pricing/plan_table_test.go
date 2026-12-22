@@ -122,6 +122,21 @@ func gateBoth(first, second core.PlanFeature) planDisposition {
 	}}
 }
 
+// gateByAPIReference is gate for a row the pricing table ticks on every plan
+// while Render's API reference keeps the feature to minimum and higher:
+// "Protected environments" is ticked on Hobby, and update-environment says
+// "Enabling environment protection or network isolation requires Pro or
+// higher" (pinned 2026-12-21). bex follows the API reference (w41/m3, ADR030
+// § The Protected environments row). The check fails once the table stops
+// ticking every plan, when gate(feature) applies instead.
+func gateByAPIReference(feature core.PlanFeature, minimum, ref string) planDisposition {
+	return planDisposition{kind: "gate", ref: "core.planFeatures " + string(feature) + "; " + ref, check: func(t reporter, row planRow) {
+		t.Helper()
+		same(ref).check(t, row)
+		minimumGate(feature).check(t, planRow{key: row.key + " (" + ref + ")", values: []string{minimum}})
+	}}
+}
+
 // minimumGate checks a features-by-plan row's lowest plan against
 // core.PlanAllows.
 func minimumGate(feature core.PlanFeature) planDisposition {
@@ -327,7 +342,7 @@ var planDispositions = map[string]planDisposition{
 	"pricing: Instant rollbacks":                    numbered("limit", "ADR060, core.KeptBuilds", leadingNumber, keptBuilds),
 	"pricing: Projects":                             same("ADR018 Projects"),
 	"pricing: Environments":                         numbered("limit", "core.MaxEnvironmentsPerProject", leadingNumber, func(p string) int64 { return unlimitedAtZero(core.MaxEnvironmentsPerProject(p)) }),
-	"pricing: Protected environments":               same("ADR018 Protected environments"),
+	"pricing: Protected environments":               gateByAPIReference(core.FeatureEnvironmentProtection, store.PlanPro, "Render's update-environment, w41/m3"),
 	"pricing: Infrastructure as code":               same("ADR049"),
 	// Monitoring
 	"pricing: SSH access":                   same("ADR035"),

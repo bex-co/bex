@@ -693,7 +693,7 @@ func TestEnvironmentInboundIPRulesNeedScalePlan(t *testing.T) {
 			}
 			// Re-sending the default allow-all pair is not a restriction.
 			defaults := core.DefaultEnvironmentAllowList()
-			if _, err := svc.SetACL(ctx, e.ID, ProtectedStatusProtected, false, defaults); err != nil {
+			if _, err := svc.SetACL(ctx, e.ID, ProtectedStatusUnprotected, false, defaults); err != nil {
 				t.Fatalf("allow-all must stay settable: %v", err)
 			}
 		})
@@ -732,7 +732,7 @@ func TestHobbyEnvironmentLimitsAndIsolation(t *testing.T) {
 			}
 
 			_, onErr := svc.SetACL(ctx, first.ID, ProtectedStatusUnprotected, true, core.DefaultEnvironmentAllowList())
-			if hobby != (onErr != nil) || (hobby && onErr.Error() != "bad request: networkIsolationEnabled: network-isolated environments require the Pro plan or higher; this workspace is on Hobby") {
+			if hobby != (onErr != nil) || (hobby && (!errors.Is(onErr, core.ErrForbidden) || onErr.Error() != "networkIsolationEnabled: network-isolated environments require the Pro plan or higher; this workspace is on Hobby")) {
 				t.Fatalf("isolation on err = %v, hobby=%v", onErr, hobby)
 			}
 			on := true
@@ -764,6 +764,89 @@ func TestHobbyEnvironmentLimitsAndIsolation(t *testing.T) {
 			}
 			if _, err := svc.SetACL(ctx, first.ID, ProtectedStatusUnprotected, false, core.DefaultEnvironmentAllowList()); err != nil {
 				t.Fatalf("turning isolation off must pass: %v", err)
+			}
+		})
+	}
+}
+
+// w41/m3: below Pro, protecting an environment is refused on every service
+// write path (create, PATCH, the full ACL) with the forbidden
+// PLAN_FEATURE_REQUIRED refusal and nothing written; Pro protects. An
+// environment protected before the gate re-sends its protection, renames and
+// unprotects on Hobby.
+func TestEnvironmentProtectionNeedsProPlan(t *testing.T) {
+	for _, plan := range []string{"hobby", "pro", "scale"} {
+		t.Run(plan, func(t *testing.T) {
+			hobby := plan == "hobby"
+			st := newFakeStore()
+			st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+			svc, _ := newServiceWithClient(st)
+			svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil })
+			ctx := ctxAs("user-a")
+			defaults := core.DefaultEnvironmentAllowList()
+			refused := func(what string, err error) {
+				t.Helper()
+				if hobby != (err != nil) {
+					t.Fatalf("%s: err = %v, want refused=%v", what, err, hobby)
+				}
+				if !hobby {
+					return
+				}
+				if !errors.Is(err, core.ErrForbidden) || errors.Is(err, core.ErrBadRequest) ||
+					err.Error() != "protectedStatus: protected environments require the Pro plan or higher; this workspace is on Hobby" {
+					t.Fatalf("%s: want the forbidden Pro-plan refusal, got %v", what, err)
+				}
+				requirePlanCode(t, err, core.PlanFeatureRequiredCode, "environmentProtection")
+			}
+
+			_, createErr := svc.CreateWithACL(ctx, CreateEnvironmentRequest{ProjectID: "prj-1", Name: "production", ProtectedStatus: ProtectedStatusProtected})
+			refused("create", createErr)
+			if hobby && len(st.envs) != 0 {
+				t.Fatalf("a refused create left %d environments", len(st.envs))
+			}
+			open, err := svc.CreateWithACL(ctx, CreateEnvironmentRequest{ProjectID: "prj-1", Name: "staging", ProtectedStatus: ProtectedStatusUnprotected})
+			if err != nil {
+				t.Fatalf("an unprotected create must pass on every plan: %v", err)
+			}
+			protect := ProtectedStatusProtected
+			_, patchErr := svc.Update(ctx, open.ID, EnvironmentPatch{ProtectedStatus: &protect})
+			refused("Update", patchErr)
+			if hobby {
+				_, setErr := svc.SetACL(ctx, open.ID, ProtectedStatusProtected, false, defaults)
+				refused("SetACL", setErr)
+				if got, _ := st.GetEnvironment(ctx, open.ID); got.ProtectedStatus == ProtectedStatusProtected {
+					t.Fatal("a refused protection was written")
+				}
+			}
+			// Leaving it unprotected, re-sent as a whole ACL, passes everywhere.
+			if _, err := svc.SetACL(ctx, open.ID, ProtectedStatusUnprotected, false, defaults); err != nil {
+				t.Fatalf("re-sending unprotected must pass: %v", err)
+			}
+			if !hobby {
+				return
+			}
+
+			// An environment protected before the gate keeps working.
+			key := id.EnvironmentStorageID(open.ID)
+			legacy := st.envs[key]
+			legacy.ProtectedStatus = ProtectedStatusProtected
+			st.envs[key] = legacy
+			if _, err := svc.Update(ctx, open.ID, EnvironmentPatch{ProtectedStatus: &protect}); err != nil {
+				t.Fatalf("re-sending the existing protection must pass: %v", err)
+			}
+			if _, err := svc.SetACL(ctx, open.ID, ProtectedStatusProtected, false, defaults); err != nil {
+				t.Fatalf("re-sending the whole ACL must pass: %v", err)
+			}
+			renamed := "stage"
+			if _, err := svc.Update(ctx, open.ID, EnvironmentPatch{Name: &renamed}); err != nil {
+				t.Fatalf("renaming a protected environment must pass: %v", err)
+			}
+			unprotect := ProtectedStatusUnprotected
+			if _, err := svc.Update(ctx, open.ID, EnvironmentPatch{ProtectedStatus: &unprotect}); err != nil {
+				t.Fatalf("unprotecting must pass: %v", err)
+			}
+			if got, _ := st.GetEnvironment(ctx, open.ID); got.ProtectedStatus != ProtectedStatusUnprotected {
+				t.Fatalf("unprotect left %q", got.ProtectedStatus)
 			}
 		})
 	}

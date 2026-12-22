@@ -9,7 +9,10 @@ import {
   EnvironmentNameCard,
   EnvironmentPermissionsCard,
 } from "@/features/environments/components/environment-settings-cards";
-import { isolationGated } from "@/features/environments/lib/settings";
+import {
+  isolationGated,
+  protectionGated,
+} from "@/features/environments/lib/settings";
 
 const navigate = vi.fn();
 const invalidate = vi.fn();
@@ -186,7 +189,7 @@ describe("EnvironmentNameCard (w1/m683)", () => {
 describe("EnvironmentPermissionsCard (w1/m683)", () => {
   it("protects an environment without asking", async () => {
     const user = userEvent.setup();
-    render(<EnvironmentPermissionsCard environment={staging} />);
+    render(<EnvironmentPermissionsCard environment={staging} gated={false} />);
     const protectedOption = screen.getByRole("radio", { name: /Protected/ });
     expect(protectedOption).toBeDisabled();
 
@@ -205,6 +208,7 @@ describe("EnvironmentPermissionsCard (w1/m683)", () => {
     render(
       <EnvironmentPermissionsCard
         environment={{ ...staging, protectedStatus: "protected" }}
+        gated={false}
       />,
     );
     expect(screen.getByRole("radio", { name: /Protected/ })).toBeChecked();
@@ -231,7 +235,7 @@ describe("EnvironmentPermissionsCard (w1/m683)", () => {
       ok: false,
       error: refusal("FORBIDDEN", "forbidden: only an admin may"),
     });
-    render(<EnvironmentPermissionsCard environment={staging} />);
+    render(<EnvironmentPermissionsCard environment={staging} gated={false} />);
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await user.click(screen.getByRole("radio", { name: /Protected/ }));
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -240,6 +244,29 @@ describe("EnvironmentPermissionsCard (w1/m683)", () => {
       "Forbidden: only an admin may",
     );
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  });
+
+  it("is Render's plan gate below Pro: no Edit, its sentence, and Upgrade (w41/m3)", () => {
+    render(<EnvironmentPermissionsCard environment={staging} gated />);
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.getByRole("radio", { name: /Protected/ })).toBeDisabled();
+    expect(
+      screen.getByText(
+        "Protected environments and team collaboration are available on the Pro plan.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Upgrade" })).toHaveAttribute(
+      "href",
+      "/billing/update-plan",
+    );
+  });
+
+  it("gates only protecting below Pro: a protected environment can always be unprotected (w41/m3)", () => {
+    expect(protectionGated("hobby", false)).toBe(true);
+    expect(protectionGated("hobby", true)).toBe(false);
+    expect(protectionGated("pro", false)).toBe(false);
+    expect(protectionGated("scale", false)).toBe(false);
+    expect(protectionGated(undefined, false)).toBe(false);
   });
 });
 

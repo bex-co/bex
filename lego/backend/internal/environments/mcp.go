@@ -47,8 +47,8 @@ type environmentIDArgs struct {
 type createEnvironmentArgs struct {
 	Name                    string                  `json:"name" jsonschema:"the environment name (unique within the project)"`
 	ProjectID               string                  `json:"projectId" jsonschema:"the project id (prj-…) to create the environment under"`
-	ProtectedStatus         string                  `json:"protectedStatus,omitempty" jsonschema:"optional 'protected' or 'unprotected' status"`
-	NetworkIsolationEnabled bool                    `json:"networkIsolationEnabled,omitempty" jsonschema:"when true, isolate member service network traffic to this environment"`
+	ProtectedStatus         string                  `json:"protectedStatus,omitempty" jsonschema:"optional 'protected' or 'unprotected' status; protected needs a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro)"`
+	NetworkIsolationEnabled bool                    `json:"networkIsolationEnabled,omitempty" jsonschema:"when true, isolate member service network traffic to this environment; needs a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro)"`
 	IPAllowList             []core.IPAllowListEntry `json:"ipAllowList,omitempty" jsonschema:"optional {cidrBlock,description} entries propagated to member datastores"`
 }
 
@@ -64,8 +64,8 @@ type createEnvironmentArgs struct {
 type updateEnvironmentArgs struct {
 	ID                      string                   `json:"id" jsonschema:"the environment id (evm-…)"`
 	Name                    *string                  `json:"name,omitempty" jsonschema:"new environment name; omit to leave unchanged"`
-	ProtectedStatus         *string                  `json:"protectedStatus,omitempty" jsonschema:"'protected' or 'unprotected' — protected blocks unguarded delete/suspend/direct-deploy-override on member services; omit to leave unchanged"`
-	NetworkIsolationEnabled *bool                    `json:"networkIsolationEnabled,omitempty" jsonschema:"when true, member services' NetworkPolicy is scoped to only other services in this environment; omit to leave unchanged"`
+	ProtectedStatus         *string                  `json:"protectedStatus,omitempty" jsonschema:"'protected' or 'unprotected' — protected blocks unguarded delete/suspend/direct-deploy-override on member services; protecting needs a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro); omit to leave unchanged"`
+	NetworkIsolationEnabled *bool                    `json:"networkIsolationEnabled,omitempty" jsonschema:"when true, member services' NetworkPolicy is scoped to only other services in this environment; turning it on needs a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro); omit to leave unchanged"`
 	IPAllowList             *[]core.IPAllowListEntry `json:"ipAllowList,omitempty" jsonschema:"replaces the full CIDR allowlist propagated to member Postgres/KeyValue resources with these {cidrBlock, description} entries; omit to leave unchanged, pass [] to deny all"`
 	IPAllowListCidrs        *[]string                `json:"ipAllowListCidrs,omitempty" jsonschema:"the plain-CIDR-string form of ipAllowList, for callers with no descriptions to keep; setting both to conflicting values is rejected"`
 	ServiceIDs              *[]string                `json:"serviceIds,omitempty" jsonschema:"public service ids (normally srv-... or crn-...; the id field returned by list_services) assigned to the environment — REPLACES the full list and also joins them to the environment's project; a service the list leaves out leaves the project too and is ungrouped; omit to leave membership unchanged, pass [] to clear it"`
@@ -265,10 +265,8 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 				return EnvironmentPatch{}, err
 			}
 		}
-		if patch.NetworkIsolationEnabled != nil {
-			if err := s.RequireNetworkIsolation(authCtx, e.TenantID, *patch.NetworkIsolationEnabled, e.NetworkIsolationEnabled); err != nil {
-				return EnvironmentPatch{}, err
-			}
+		if err := s.requireACLPlan(authCtx, e, status, isolated); err != nil {
+			return EnvironmentPatch{}, err
 		}
 		proposed.ProtectedStatus = status
 		proposed.NetworkIsolationEnabled = isolated

@@ -142,7 +142,7 @@ The dashboard's project page draws this page, with these differences:
 The section's ••• menu and `/project/<id>/environment/<envId>/settings` are Render's, as read above, with these differences:
 
 - **Who sees what.** Render's permission levels become bex roles: Permissions, Connections and Networking (and the menu's toggle) show only to an Admin, the one role bex-api lets change them; Name and the delete card follow `can_create`, and deleting a protected, isolated or IP-restricted environment needs an Admin.
-- **Plans.** Isolation is Pro and higher and inbound IP rules Scale and higher (ADR030); an already isolated environment can always turn it off, and below Scale the rules stay listed with Render's reset to allow all. Protection has no plan gate on bex (w1/180).
+- **Plans.** Isolation and protection are Pro and higher and inbound IP rules Scale and higher (ADR030); an already isolated or protected environment can always turn it off, and below Scale the rules stay listed with Render's reset to allow all. A refused protection or isolation is Render's 403 on REST (update-environment, pinned 2026-12-21), and below Pro the Permissions card reads "Protected environments and team collaboration are available on the Pro plan." with Upgrade (w41/m3).
 - **No Dedicated IPs card**: dedicated IPs are a recorded non-goal.
 - **Delete.** The dialog adds that the environment's env groups are kept (bex detaches them). bex-api does not refuse deleting a project's last environment; the dashboard does (w1/181).
 - **Other environment pages**: one path segment, as Render's `:environmentPage`; a deeper path gets the not-found page.

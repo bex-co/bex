@@ -591,6 +591,9 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 	for i := range environments {
 		e := &environments[i]
 		if e.ProtectedStatus != "" || e.NetworkIsolationEnabled || e.IPAllowList != nil {
+			if err := s.RequireEnvironmentProtection(ctx, workspaceID, e.ProtectedStatus == core.ProtectedStatusProtected, false); err != nil {
+				return ProjectView{}, "", fmt.Errorf("invalid request body at /environments/%d/protectedStatus: %w", i, err)
+			}
 			if err := s.RequireNetworkIsolation(ctx, workspaceID, e.NetworkIsolationEnabled, false); err != nil {
 				return ProjectView{}, "", fmt.Errorf("invalid request body at /environments/%d/networkIsolationEnabled: %w", i, err)
 			}

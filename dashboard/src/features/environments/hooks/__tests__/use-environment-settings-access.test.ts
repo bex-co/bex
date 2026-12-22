@@ -5,8 +5,9 @@ import type { EnvironmentView } from "@/features/environments/hooks/use-environm
 import { useEnvironmentSettingsAccess } from "@/features/environments/hooks/use-environment-settings-access";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 
+const workspace = { plan: "scale" };
 vi.mock("@/features/workspaces/context", () => ({
-  useWorkspace: () => ({ currentWorkspace: { plan: "scale" } }),
+  useWorkspace: () => ({ currentWorkspace: workspace }),
 }));
 
 const baseEnv: EnvironmentView = {
@@ -91,4 +92,26 @@ describe("useEnvironmentSettingsAccess renameReason (w6/m815)", () => {
       "This action is limited to admins.",
     );
   });
+});
+
+describe("useEnvironmentSettingsAccess permissionsGated (w41/m3)", () => {
+  afterEach(() => {
+    workspace.plan = "scale";
+  });
+
+  it.each([
+    ["hobby", "unprotected", true],
+    ["hobby", "protected", false],
+    ["pro", "unprotected", false],
+    ["scale", "unprotected", false],
+  ])(
+    "on %s, the Permissions card of an environment %s is gated: %s",
+    (plan, protectedStatus, gated) => {
+      workspace.plan = plan;
+      const { result } = renderHook(() =>
+        useEnvironmentSettingsAccess({ ...baseEnv, protectedStatus }),
+      );
+      expect(result.current.permissionsGated).toBe(gated);
+    },
+  );
 });

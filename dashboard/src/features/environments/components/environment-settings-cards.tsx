@@ -352,6 +352,23 @@ function useChoiceEdit<T extends string>(
   };
 }
 
+/** Render's Pro plan gate on a choice card: its sentence and Upgrade. */
+function ProPlanGate({ text }: { text: string }) {
+  const { t } = useTranslations();
+  return (
+    <PlanGateRow
+      text={text}
+      action={
+        <Button asChild size="sm">
+          <UpgradePlanLink plan="pro">
+            {t("environments.upgrade")}
+          </UpgradePlanLink>
+        </Button>
+      }
+    />
+  );
+}
+
 /** A choice card's Cancel · Save while editing, else its Edit. */
 function ChoiceActions({
   edit,
@@ -380,12 +397,16 @@ function ChoiceActions({
  * Render's Permissions card: Default ("For staging and development") or
  * Protected ("Best for production"). Saving over a protected environment
  * first asks "Remove restrictions". The page shows the card only to an Admin,
- * as Render shows it only to a member who may change the protection.
+ * as Render shows it only to a member who may change the protection. `gated`
+ * is Render's plan gate (below Pro, unless the environment is already
+ * protected).
  */
 export function EnvironmentPermissionsCard({
   environment,
+  gated,
 }: {
   environment: EnvironmentView;
+  gated: boolean;
 }) {
   const { t } = useTranslations();
   const current: Protection =
@@ -441,11 +462,23 @@ export function EnvironmentPermissionsCard({
               />
             }
             actions={
-              <ChoiceActions edit={edit} unchanged={edit.choice === current} />
+              gated ? null : (
+                <ChoiceActions
+                  edit={edit}
+                  unchanged={edit.choice === current}
+                />
+              )
             }
           />
         </form>
         {edit.error ? <CardError message={edit.error} /> : null}
+        {gated ? (
+          <ProPlanGate
+            text={t("environments.permissionsPaywall", {
+              plan: t("workspaces.planProName"),
+            })}
+          />
+        ) : null}
       </CardContent>
       <ConfirmDialog
         open={edit.confirming}
@@ -529,17 +562,10 @@ export function EnvironmentConnectionsCard({
         </form>
         {edit.error ? <CardError message={edit.error} /> : null}
         {gated ? (
-          <PlanGateRow
+          <ProPlanGate
             text={t("environments.connectionsPaywall", {
               plan: t("workspaces.planProName"),
             })}
-            action={
-              <Button asChild size="sm">
-                <UpgradePlanLink plan="pro">
-                  {t("environments.upgrade")}
-                </UpgradePlanLink>
-              </Button>
-            }
           />
         ) : null}
       </CardContent>

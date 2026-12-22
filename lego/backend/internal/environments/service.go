@@ -941,6 +941,9 @@ func (s *Service) createWithACL(ctx context.Context, req CreateEnvironmentReques
 			return EnvironmentView{}, "", err
 		}
 	}
+	if err := s.RequireEnvironmentProtection(ctx, p.TenantID, req.ProtectedStatus == ProtectedStatusProtected, false); err != nil {
+		return EnvironmentView{}, "", err
+	}
 	if err := s.RequireNetworkIsolation(ctx, p.TenantID, req.NetworkIsolationEnabled, false); err != nil {
 		return EnvironmentView{}, "", err
 	}
@@ -1149,10 +1152,8 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 			return EnvironmentView{}, err
 		}
 	}
-	if patch.NetworkIsolationEnabled != nil {
-		if err := s.RequireNetworkIsolation(ctx, e.TenantID, *patch.NetworkIsolationEnabled, e.NetworkIsolationEnabled); err != nil {
-			return EnvironmentView{}, err
-		}
+	if err := s.requireACLPlan(ctx, e, status, isolated); err != nil {
+		return EnvironmentView{}, err
 	}
 	if patch.Name != nil && name != e.Name {
 		if err := s.Store.RenameEnvironment(ctx, e.ID, name); err != nil {
@@ -2334,10 +2335,21 @@ func (s *Service) SetACL(ctx context.Context, id, protectedStatus string, networ
 	if err := s.RequireInboundIPRules(ctx, e.TenantID, ipAllowList, e.IPAllowList); err != nil {
 		return EnvironmentView{}, err
 	}
-	if err := s.RequireNetworkIsolation(ctx, e.TenantID, networkIsolationEnabled, e.NetworkIsolationEnabled); err != nil {
+	if err := s.requireACLPlan(ctx, e, protectedStatus, networkIsolationEnabled); err != nil {
 		return EnvironmentView{}, err
 	}
 	return s.applyACLRecorded(ctx, core.RelCanManage, e, protectedStatus, networkIsolationEnabled, ipAllowList)
+}
+
+// requireACLPlan refuses a change to e that protects it or turns its network
+// isolation on below Pro (w41/m3). Re-sending e's own settings and turning
+// either off are accepted on every plan, so an environment protected or
+// isolated before the gate keeps both.
+func (s *Service) requireACLPlan(ctx context.Context, e store.Environment, protectedStatus string, isolated bool) error {
+	if err := s.RequireEnvironmentProtection(ctx, e.TenantID, protectedStatus == ProtectedStatusProtected, e.ProtectedStatus == ProtectedStatusProtected); err != nil {
+		return err
+	}
+	return s.RequireNetworkIsolation(ctx, e.TenantID, isolated, e.NetworkIsolationEnabled)
 }
 
 // applyACLRecorded is applyACL for a change to an existing environment
