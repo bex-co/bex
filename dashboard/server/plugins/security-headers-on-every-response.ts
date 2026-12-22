@@ -14,9 +14,10 @@ import {
 // pages and is set where it belongs (`html-never-public.ts`, `assets-miss.ts`).
 //
 // A rendered document names the nonce its scripts carry in CSP_NONCE_HEADER
-// (`src/start.ts`). The route rules' policies are the same for every response,
-// so the nonce is written into the strict one here, last: h3 merges the rules'
-// headers over a rendered page, which would replace a policy the page set.
+// (`src/start.ts`). The route rules' policy is the same for every response, so
+// the nonce is written into it here, last: h3 merges the rules' headers over a
+// rendered page, which would replace a policy the page set itself. A response
+// without a nonce keeps a policy that runs no script.
 
 // What Nitro keeps for a matched `headers` route rule at runtime (nitro-nightly
 // 3.0.1-20260310): the rule's record, with the header map under `options`. The
@@ -30,11 +31,6 @@ interface EventWithRouteRules {
 
 // The nonce `createCspNonce` mints: 16 bytes, base64.
 const NONCE = /^[A-Za-z0-9+/]{22}==$/;
-
-const POLICIES = [
-  "content-security-policy",
-  "content-security-policy-report-only",
-];
 
 export default definePlugin((nitroApp) => {
   nitroApp.hooks?.hook("response", (response, event) => {
@@ -50,9 +46,12 @@ export default definePlugin((nitroApp) => {
     if (nonce === null) return;
     response.headers.delete(CSP_NONCE_HEADER);
     if (!NONCE.test(nonce)) return;
-    for (const name of POLICIES) {
-      const policy = response.headers.get(name);
-      if (policy) response.headers.set(name, withScriptNonce(policy, nonce));
+    const policy = response.headers.get("content-security-policy");
+    if (policy) {
+      response.headers.set(
+        "content-security-policy",
+        withScriptNonce(policy, nonce),
+      );
     }
   });
 });

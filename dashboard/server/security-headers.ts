@@ -17,32 +17,17 @@ export const SECURITY_HEADER_NAMES: ReadonlySet<string> = new Set([
   "x-content-type-options",
   "x-frame-options",
   "content-security-policy",
-  "content-security-policy-report-only",
   "strict-transport-security",
 ]);
 
 /** The response header through which the SSR renderer (`src/start.ts`) hands
  * the response-header plugin the nonce its document's scripts carry. The
- * plugin removes it and writes the nonce into the response's strict policy. */
+ * plugin removes it and writes the nonce into the response's policy. */
 export const CSP_NONCE_HEADER = "x-bex-csp-nonce";
 
-/**
- * `policy` with `nonce` among its script sources, when its `script-src` has
- * `'strict-dynamic'`. Such a policy runs no script without a nonce (its host
- * sources only serve browsers that predate `'strict-dynamic'`), so a document
- * needs its own; a policy without it is returned unchanged, because a nonce
- * there would switch off its `'unsafe-inline'`.
- */
+/** `policy` with `nonce` first among its script sources: a document's own. */
 export function withScriptNonce(policy: string, nonce: string): string {
-  return policy
-    .split("; ")
-    .map((directive) =>
-      directive.startsWith("script-src ") &&
-      directive.split(" ").includes("'strict-dynamic'")
-        ? directive.replace("script-src ", `script-src 'nonce-${nonce}' `)
-        : directive,
-    )
-    .join("; ");
+  return policy.replace(/(^|; )script-src /, `$1script-src 'nonce-${nonce}' `);
 }
 
 // The production bex-api's browser-facing Web Shell WebSocket (BEX_SHELL_WS_URL,
@@ -170,11 +155,16 @@ export function buildSecurityHeaders(
       "connect-src 'self' https: wss:")
     : "connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*";
 
-  const scriptHosts = `https://js.stripe.com ${[...scriptOrigins].join(" ")}`;
-  const policy = (scriptSrc: string, extra: string[] = []) =>
-    [
+  const headers: Record<string, string> = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": [
       "default-src 'self'",
-      scriptSrc,
+      // A script runs only with its document's per-request nonce, which the
+      // response plugin writes in (`withScriptNonce`), or when a script that
+      // has one added it ('strict-dynamic'); no other inline script or event
+      // handler runs. Browsers that predate 'strict-dynamic' use the hosts.
+      `script-src 'strict-dynamic' 'self' https://js.stripe.com ${[...scriptOrigins].join(" ")}`,
       // Inline styles come from Tailwind and shadcn/Radix.
       "style-src 'self' 'unsafe-inline'",
       // Agent-session attachment thumbnails load from presigned URLs on the
@@ -190,24 +180,8 @@ export function buildSecurityHeaders(
       // the redirect chain after a form POST, and the consent and device
       // decisions redirect to an OAuth client's own callback.
       "base-uri 'self'",
-      ...extra,
-    ].join("; ");
-
-  const headers: Record<string, string> = {
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    // TanStack Start SSR injects inline hydration scripts.
-    "Content-Security-Policy": policy(
-      `script-src 'self' 'unsafe-inline' ${scriptHosts}`,
-    ),
-    // The strict script policy, reported while the one above is enforced: a
-    // script runs only with its document's per-request nonce (the response
-    // plugin writes it in, `withScriptNonce`) or when a script that has one
-    // added it. Browsers that predate 'strict-dynamic' use the host list.
-    "Content-Security-Policy-Report-Only": policy(
-      `script-src 'strict-dynamic' 'self' ${scriptHosts}`,
-      ["object-src 'none'"],
-    ),
+      "object-src 'none'",
+    ].join("; "),
   };
   // HSTS only in production (NODE_ENV=production) — the dashboard runs over
   // plain HTTP in dev, so setting HSTS there would break the dev server.

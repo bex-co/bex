@@ -15,6 +15,7 @@ import { preloadContextualRailForMatches } from "@/common/components/dashboard-l
 import { getActiveI18n } from "@/i18n/request-scope";
 import { hydrateDocumentLanguage } from "@/i18n/hydrate-language";
 import { documentCspNonce } from "@/common/lib/csp-nonce";
+import { restoreCloudflareEmails } from "@/common/lib/cloudflare-email";
 
 export type { RouterContext } from "@/common/types/router-context";
 
@@ -64,6 +65,9 @@ export function getRouter() {
     },
     hydrate: async (data) => {
       // console.log("hydrate", data.apolloState);
+      // The edge may have obfuscated the page's email addresses with a
+      // decoder the script policy refuses; React must hydrate its own markup.
+      restoreCloudflareEmails();
       client.cache.restore(data.apolloState as Record<string, string>);
       // Initial hydration trusts the server's beforeLoad result and does not
       // rerun it. The server cannot read tab storage: a pending link's invite

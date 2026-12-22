@@ -278,13 +278,14 @@ describe("the enforced connect-src", () => {
         .filter((d) => !d.startsWith("connect-src ")),
     ).toEqual([
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://js.stripe.com https://auth.bex.co https://static.cloudflareinsights.com",
+      "script-src 'strict-dynamic' 'self' https://js.stripe.com https://auth.bex.co https://static.cloudflareinsights.com",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: https://*.stripe.com https://s3.eu-central-2.wasabisys.com https://en.gravatar.com https://api.bex.co",
       "font-src 'self'",
       "frame-src https://js.stripe.com https://hooks.stripe.com",
       "frame-ancestors 'none'",
       "base-uri 'self'",
+      "object-src 'none'",
     ]);
   });
 
@@ -338,12 +339,11 @@ describe("the enforced connect-src", () => {
   });
 });
 
-// The strict script policy: a script runs with its document's per-request
-// nonce, or when a script that has one added it ('strict-dynamic'). It is
-// reported beside the enforced policy until a browser sweep shows no page
-// needs anything else.
-describe("the strict script policy", () => {
-  const STRICT = "Content-Security-Policy-Report-Only";
+// The script policy: a script runs with its document's per-request nonce, or
+// when a script that has one added it ('strict-dynamic'), so an inline script
+// or event handler that markup smuggles in does not run. A browser sweep of
+// every route ran it report-only first.
+describe("the script policy", () => {
   const headers = (() => {
     vi.stubEnv("NODE_ENV", "production");
     try {
@@ -351,71 +351,59 @@ describe("the strict script policy", () => {
         "https://auth.bex.co",
         "https://auth.bex.co",
         undefined,
-        {
-          apiURL: "https://api.bex.co/graphql",
-          googleAnalytics: true,
-        },
+        { apiURL: "https://api.bex.co/graphql", googleAnalytics: true },
       );
     } finally {
       vi.unstubAllEnvs();
     }
   })();
-  const sources = (policy: string) =>
-    (policy.split("; ").find((d) => d.startsWith("script-src ")) ?? "")
+  const policy = headers["Content-Security-Policy"];
+  const sources = (csp: string) =>
+    (csp.split("; ").find((d) => d.startsWith("script-src ")) ?? "")
       .split(" ")
       .slice(1);
 
-  it("runs no inline script on its own: no 'unsafe-inline', no hash, 'strict-dynamic'", () => {
-    const script = sources(headers[STRICT]);
+  it("runs no inline script of its own accord", () => {
+    const script = sources(policy);
     expect(script[0]).toBe("'strict-dynamic'");
-    expect(script).not.toContain("'unsafe-inline'");
-    expect(script).not.toContain("'unsafe-eval'");
-    expect(script).not.toContain("'unsafe-hashes'");
+    for (const keyword of [
+      "'unsafe-inline'",
+      "'unsafe-eval'",
+      "'unsafe-hashes'",
+      "*",
+      "https:",
+      "data:",
+      "blob:",
+    ]) {
+      expect(script).not.toContain(keyword);
+    }
     expect(script.filter((s) => /^'(nonce|sha\d+)-/.test(s))).toEqual([]);
-    // A browser without 'strict-dynamic' falls back to the enforced host list.
-    expect(script.slice(1)).toEqual(
-      sources(headers["Content-Security-Policy"]).filter(
-        (s) => s !== "'unsafe-inline'",
-      ),
-    );
-  });
-
-  it("refuses plugins and keeps every other directive of the enforced policy", () => {
-    const enforced = headers["Content-Security-Policy"].split("; ");
-    const strict = headers[STRICT].split("; ");
-    expect(strict.filter((d) => !enforced.includes(d))).toEqual([
-      expect.stringMatching(/^script-src /),
-      "object-src 'none'",
-    ]);
-    expect(enforced.filter((d) => !strict.includes(d))).toEqual([
-      expect.stringMatching(/^script-src /),
+    // What a browser without 'strict-dynamic' falls back to.
+    expect(script.slice(1)).toEqual([
+      "'self'",
+      "https://js.stripe.com",
+      "https://auth.bex.co",
+      "https://static.cloudflareinsights.com",
+      "https://*.googletagmanager.com",
     ]);
   });
 
-  it("takes a document's nonce first among its script sources", () => {
-    const nonced = withScriptNonce(headers[STRICT], "bm9uY2Vub25jZW5vbmNlbg==");
+  it("refuses plugins", () => {
+    expect(directive(headers, "object-src")).toBe("object-src 'none'");
+  });
+
+  it("is the only policy: none is merely reported", () => {
+    expect(headers).not.toHaveProperty("Content-Security-Policy-Report-Only");
+  });
+
+  it("takes a document's nonce first among its script sources and changes nothing else", () => {
+    const nonced = withScriptNonce(policy, "bm9uY2Vub25jZW5vbmNlbg==");
     expect(sources(nonced)).toEqual([
       "'nonce-bm9uY2Vub25jZW5vbmNlbg=='",
-      ...sources(headers[STRICT]),
+      ...sources(policy),
     ]);
-    expect(
-      nonced.split("; ").filter((d) => !d.startsWith("script-src ")),
-    ).toEqual(
-      headers[STRICT].split("; ").filter((d) => !d.startsWith("script-src ")),
-    );
-  });
-
-  // A nonce in a policy that allows 'unsafe-inline' would switch that off.
-  it("leaves a policy without 'strict-dynamic' as it is", () => {
-    const enforced = headers["Content-Security-Policy"];
-    expect(withScriptNonce(enforced, "bm9uY2Vub25jZW5vbmNlbg==")).toBe(
-      enforced,
-    );
-    expect(
-      withScriptNonce(
-        "default-src 'self'; style-src 'strict-dynamic'",
-        "bm9uY2Vub25jZW5vbmNlbg==",
-      ),
-    ).toBe("default-src 'self'; style-src 'strict-dynamic'");
+    const others = (csp: string) =>
+      csp.split("; ").filter((d) => !d.startsWith("script-src "));
+    expect(others(nonced)).toEqual(others(policy));
   });
 });

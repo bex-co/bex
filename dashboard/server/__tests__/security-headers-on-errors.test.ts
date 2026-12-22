@@ -19,7 +19,6 @@ const SECURITY = [
   "x-content-type-options",
   "x-frame-options",
   "content-security-policy",
-  "content-security-policy-report-only",
   "strict-transport-security",
 ];
 
@@ -100,16 +99,16 @@ describe("the security headers on every response", () => {
 });
 
 // A rendered document names the nonce its scripts carry; the plugin writes it
-// into the strict policy, whatever the status, and the nonce header itself
-// never leaves the server.
+// into the policy, whatever the status, and the nonce header itself never
+// leaves the server.
 describe("a document's script nonce", () => {
   const NONCE = "bm9uY2Vub25jZW5vbmNlbg==";
-  const strict = rules["Content-Security-Policy-Report-Only"];
-  const scriptSrc = (policy: string | null) =>
-    policy?.split("; ").find((d) => d.startsWith("script-src ")) ?? "";
+  const policy = rules["Content-Security-Policy"];
+  const scriptSrc = (csp: string | null) =>
+    csp?.split("; ").find((d) => d.startsWith("script-src ")) ?? "";
 
   it.each([200, 404, 500])(
-    "a %i document's strict policy takes its nonce",
+    "a %i document's policy takes its nonce",
     (status) => {
       // An ok page arrives with the route rules' headers merged in by h3; an
       // error page with none of them.
@@ -123,31 +122,22 @@ describe("a document's script nonce", () => {
         },
       });
       expect(res.headers.has(CSP_NONCE_HEADER)).toBe(false);
-      expect(
-        scriptSrc(res.headers.get("content-security-policy-report-only")),
-      ).toBe(
-        scriptSrc(strict).replace(
+      expect(scriptSrc(res.headers.get("content-security-policy"))).toBe(
+        scriptSrc(policy).replace(
           "script-src ",
           `script-src 'nonce-${NONCE}' `,
         ),
       );
-      // The enforced policy still allows inline scripts, which a nonce in it
-      // would switch off.
-      expect(res.headers.get("content-security-policy")).toBe(
-        rules["Content-Security-Policy"],
-      );
     },
   );
 
-  it("gives a response without a nonce the strict policy with none", () => {
+  it("leaves a response without a nonce a policy that names none", () => {
     const res = respond({
       status: 200,
       headers: { "content-type": "text/html" },
     });
-    expect(res.headers.get("content-security-policy-report-only")).toBe(strict);
-    expect(
-      res.headers.get("content-security-policy-report-only"),
-    ).not.toContain("'nonce-");
+    expect(res.headers.get("content-security-policy")).toBe(policy);
+    expect(policy).not.toContain("'nonce-");
   });
 
   it("writes in nothing but a nonce it minted", () => {
@@ -157,9 +147,7 @@ describe("a document's script nonce", () => {
         headers: { "content-type": "text/html", [CSP_NONCE_HEADER]: nonce },
       });
       expect(res.headers.has(CSP_NONCE_HEADER)).toBe(false);
-      expect(res.headers.get("content-security-policy-report-only")).toBe(
-        strict,
-      );
+      expect(res.headers.get("content-security-policy")).toBe(policy);
     }
   });
 });
