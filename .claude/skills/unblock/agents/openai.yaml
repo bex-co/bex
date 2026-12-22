@@ -1,4 +1,4 @@
 interface:
   display_name: "Unblock"
-  short_description: "用中文讨论你能怎样帮 worker 解阻，确认决定后写回 board 并交接 loopx"
+  short_description: "用中文讨论你能怎样帮 worker 解阻，重新分诊并清理失效项，确认决定后写回 board 并交接 loopx"
   default_prompt: "使用 $unblock w4，用中文告诉我能怎样帮 worker 解阻，讨论需要我作出的决定，确认后写回 board，再交接给 loopx。"
