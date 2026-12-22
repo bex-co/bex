@@ -34,7 +34,8 @@
 #                     logged into (they are then also exported to the CLI).
 #
 # Knobs:
-#   BASE_DOMAIN       required safe app-hosting Public Suffix (URL = <name>.<BASE_DOMAIN>)
+#   BASE_DOMAIN       required: the target's BEX_BASE_DOMAIN, onbex.co on production
+#                     (URL = <name>.<BASE_DOMAIN>)
 #   REPO / BRANCH     repo-backed create source, default https://github.com/bex-co/bex, main
 #   PLAN              instance plan for created web services, default free
 #   PAID_PLAN         plan for paid-only types (cron job, worker), default starter
@@ -50,13 +51,19 @@
 #   PRECLEAN=1        delete a pre-existing service of the same name before deploy
 #   KEEP=1            skip the delete/verify-gone legs (leave the service running)
 #   DRY_RUN=1         print each CLI/REST call instead of executing
-#   RESIDUE_KUBE=1    opt in to the cluster residue check in verify-gone (leftover
-#                     pods, reg-pull-<name> Secret, app-<name> htpasswd user). Only
-#                     set it with kubectl/KUBECONFIG pointed at the SAME bex cluster
-#                     the services were created on — a wrong context would falsely
-#                     report "no residue". Unset ⇒ API-only checks (documented
-#                     degrade, per t002).
-#   APPS_NAMESPACE    tenant App namespace for the kubeconfig residue checks, default default
+#   RESIDUE_KUBE=1    opt in to the cluster residue check in verify-gone: the App's
+#                     pods, its reg-pull Secret (and the build namespace's copy),
+#                     build pods and its Zot htpasswd user. Deploy reads where the
+#                     operator put the App from GET /v1/services/{id}: namespace =
+#                     ownerId, object name = <ownerId>-<immutableName>. Only set it
+#                     with kubectl/KUBECONFIG pointed at the SAME bex cluster the
+#                     services were created on — a wrong context would falsely
+#                     report "no residue". Unset ⇒ API-only checks; set, every
+#                     check that cannot look (no cluster, a kubectl error, an
+#                     unresolved App) FAILs instead of reading as gone.
+#   APPS_NAMESPACE    namespace of an App the API reports no ownerId for (an
+#                     unlabeled App on a store-less cluster), default default
+#   BUILD_NS          build namespace holding the reg-pull copy, default bex-build
 #   REGISTRY_NS       Zot registry namespace for the htpasswd residue check, default bex-registry
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -67,7 +74,7 @@ cd "$(dirname "$0")/.."
 RENDER_BIN="${RENDER_BIN:-render}"
 BASE_DOMAIN="${BASE_DOMAIN:-}"
 [ -n "$BASE_DOMAIN" ] || {
-  echo "error: BASE_DOMAIN is required; shared onbex.co tenant hosts are disabled" >&2
+  echo "error: BASE_DOMAIN is required: the suffix the target bex serves services under (its BEX_BASE_DOMAIN; onbex.co on production)" >&2
   exit 2
 }
 REPO="${REPO:-https://github.com/bex-co/bex}"
@@ -81,6 +88,7 @@ CRON_SCHEDULE="${CRON_SCHEDULE:-*/5 * * * *}"   # cron-demo schedule (sweep may 
 CRON_WINDOW="${CRON_WINDOW:-330}"               # seconds to watch for a suspended cron NOT firing (one+ schedule window)
 NAME_SUFFIX="${NAME_SUFFIX:-}"
 APPS_NAMESPACE="${APPS_NAMESPACE:-default}"
+BUILD_NS="${BUILD_NS:-bex-build}"
 REGISTRY_NS="${REGISTRY_NS:-bex-registry}"
 CLI_YAML="${RENDER_CLI_CONFIG_PATH:-$HOME/.render/cli.yaml}"
 
@@ -215,13 +223,13 @@ except SystemExit: pass
 
 # --------------------------------------------------------------------------- #
 # per-sample spec — sets globals: SVC_NAME SVC_TYPE HAS_URL HEALTH_PATH
-#                    EXPECTED_BODY CREATE_ARGS[] IS_CRON IS_STACK
+#                    EXPECTED_BODY CREATE_ARGS[] IS_STACK
 # --------------------------------------------------------------------------- #
 SAMPLES="hello-go hello-node hello-python whoami static-site cron-demo stack-demo"
 
 load_spec() {
   local sample="$1"
-  SVC_TYPE="web_service"; HAS_URL=1; HEALTH_PATH="/"; IS_CRON=0; IS_STACK=0
+  SVC_TYPE="web_service"; HAS_URL=1; HEALTH_PATH="/"; IS_STACK=0
   EXPECTED_BODY="$RUN_TOKEN"
   local msg="bex-lifecycle $sample $RUN_TOKEN"
   SVC_NAME="${sample}${NAME_SUFFIX}"
@@ -261,7 +269,7 @@ load_spec() {
                    --publish-directory .) ;;
     cron-demo)
       # No URL — up = scheduled CronJob; a run emits MESSAGE to logs.
-      SVC_TYPE="cron_job"; HAS_URL=0; IS_CRON=1; EXPECTED_BODY="$RUN_TOKEN"
+      SVC_TYPE="cron_job"; HAS_URL=0; EXPECTED_BODY="$RUN_TOKEN"
       # The Render CLI requires BOTH --cron-schedule AND --cron-command (client-side
       # validation), even though cron-demo's image already has its own ENTRYPOINT
       # (/cron-demo). Pass that same binary as the command (documented CLI gap: an
@@ -323,6 +331,7 @@ leg_deploy() {
   [ -z "$CREATED_ID" ] && CREATED_ID="$(service_id_by_name "$SVC_NAME" || true)"
   [ -z "$CREATED_ID" ] && { fail "created but could not resolve service id from output"; return 1; }
   log "service id: $CREATED_ID"
+  resolve_residue_identity "$CREATED_ID"
   # Wait for the deploy to reach live (repo samples build first; the CLI's own
   # `deploys create --wait` gates on the same terminal state, but create already
   # kicked the first deploy — poll the service until its URL serves, below).
@@ -484,6 +493,7 @@ stack_deploy() {
     --env-var "ROLE=worker" --env-var "DATABASE_URL=$conn" 2>&1)" || { fail "worker create failed: $wkout"; return 1; }
   STACK_WORKER_ID="$(printf '%s' "$wkout" | json_find_id srv-)"
   [ -z "$CREATED_ID" ] && { fail "web service id unresolved"; return 1; }
+  resolve_residue_identity "$CREATED_ID"
   pass "stack deploy accepted (db=$STACK_DB_ID web=$CREATED_ID worker=${STACK_WORKER_ID:-?})"
 }
 STACK_CONN=""
@@ -526,8 +536,66 @@ stack_resume() {
 }
 
 # --------------------------------------------------------------------------- #
-# cluster residue (verify-gone step 3) — degrades to API-only w/o a kubeconfig
+# cluster residue (verify-gone step 3) — opt-in with RESIDUE_KUBE, else API-only
 # --------------------------------------------------------------------------- #
+# Where the operator put the service's App, read at deploy while the service
+# still exists: RES_NS/RES_CR are its namespace and object name, RES_WS its
+# workspace (empty for an unlabeled App), RES_ID its srv- id.
+RES_ID=""; RES_WS=""; RES_NS=""; RES_CR=""
+
+# resolve_residue_identity <srv-id> — fill RES_* from GET /v1/services/{id}. A
+# store-backed App lives in its workspace's namespace, ownerId
+# (store.WorkspaceNamespace), named "<ownerId>-<immutableName>" (core.CRName).
+# An App with no ownerId is unlabeled: its bare name in $APPS_NAMESPACE. Leaves
+# RES_CR empty when the API does not describe this service, which
+# verify_no_residue reports as a failure.
+resolve_residue_identity() {
+  RES_ID="$1"; RES_WS=""; RES_NS=""; RES_CR=""
+  [ -n "${RESIDUE_KUBE:-}" ] && [ -z "${DRY_RUN:-}" ] || return 0
+  local got
+  got="$(rest_json GET "/v1/services/$1" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+if isinstance(d, dict) and d.get("id") == sys.argv[1]:
+    print((d.get("ownerId") or "") + "/" + (d.get("immutableName") or d.get("name") or ""))
+' "$1" 2>/dev/null || true)"
+  local ws="${got%%/*}" name="${got#*/}"
+  [ -n "$got" ] && [ -n "$name" ] || { note "residue: GET /v1/services/$1 did not describe the service"; return 0; }
+  if [ -n "$ws" ]; then
+    RES_WS="$ws"; RES_NS="$ws"; RES_CR="$ws-$name"
+  else
+    RES_NS="$APPS_NAMESPACE"; RES_CR="$name"
+  fi
+  log "residue: the App is $RES_NS/$RES_CR"
+}
+
+# _residue_absent <what> <kubectl get args...> — FAIL while the selection lists
+# an object, and when kubectl cannot tell (anything but NotFound): an error is
+# not "gone".
+_residue_absent() {
+  local what="$1" out found; shift
+  if ! out="$(kubectl get "$@" --ignore-not-found -o name 2>&1)"; then
+    fail "residue: could not read $what: ${out//$'\n'/ }"; return 0
+  fi
+  found="$(printf '%s\n' "$out" | grep -E '^[a-z0-9.]+/[^ ]+$' | tr '\n' ' ' || true)"
+  if [ -n "$found" ]; then fail "residue: $what still present: ${found% }"; else pass "gone: no $what"; fi
+}
+
+# _residue_htpasswd_user <user> — FAIL while the Zot htpasswd file lists user,
+# or when the file cannot be read (an empty one is not the platform's: it
+# always holds bex-builder).
+_residue_htpasswd_user() {
+  local user="$1" raw users
+  if ! raw="$(kubectl -n "$REGISTRY_NS" get secret zot-htpasswd -o jsonpath='{.data.htpasswd}' 2>&1)" ||
+    ! users="$(printf '%s' "$raw" | base64 -d 2>/dev/null | cut -d: -f1)" || [ -z "$users" ]; then
+    fail "residue: could not read the htpasswd file $REGISTRY_NS/zot-htpasswd: ${raw//$'\n'/ }"; return 0
+  fi
+  if grep -qxF -- "$user" <<<"$users"; then fail "residue: htpasswd user $user still present"; else pass "gone: no htpasswd user $user"; fi
+}
+
 verify_no_residue() {
   # Opt-in only: the residue check must run against the SAME cluster the services
   # were created on. A laptop's default kube context (e.g. a local kind cluster) is
@@ -539,22 +607,25 @@ verify_no_residue() {
   fi
   if [ -n "${DRY_RUN:-}" ]; then echo "  ${C_DIM}(dry-run) would kubectl-check pods/reg-pull/htpasswd for $SVC_NAME${C_OFF}"; return 0; fi
   if ! command -v kubectl >/dev/null 2>&1 || ! kubectl version >/dev/null 2>&1; then
-    note "RESIDUE_KUBE set but no reachable kubeconfig — residue check limited to the API"
+    fail "residue: RESIDUE_KUBE is set but kubectl reaches no cluster; nothing was checked"
+    return 0
+  fi
+  if [ -z "$RES_CR" ]; then
+    fail "residue: where the operator put ${RES_ID:-$SVC_NAME} was not read from the API at deploy; nothing was checked"
     return 0
   fi
   log "residue check against kube context: $(kubectl config current-context 2>/dev/null || echo '?')"
-  local n="$SVC_NAME"
-  # pods for the App
-  local pods; pods="$(kubectl -n "$APPS_NAMESPACE" get pods -l "app.bex.co/name=$n" --no-headers 2>/dev/null | wc -l | tr -d ' ')"
-  [ "${pods:-0}" -eq 0 ] && pass "gone: no pods for $n in ns/$APPS_NAMESPACE" || fail "gone: $pods pod(s) still present for $n"
-  # reg-pull-<name> Secret
-  if kubectl -n "$APPS_NAMESPACE" get secret "reg-pull-$n" >/dev/null 2>&1; then fail "gone: reg-pull-$n Secret still present"; else pass "gone: no reg-pull-$n Secret"; fi
-  # app-<name> htpasswd user (Zot htpasswd Secret in the registry ns)
-  if kubectl -n "$REGISTRY_NS" get secret zot-htpasswd -o jsonpath='{.data.htpasswd}' 2>/dev/null | base64 -d 2>/dev/null | grep -q "^app-$n:"; then
-    fail "gone: app-$n htpasswd user still present"
-  else
-    pass "gone: no app-$n htpasswd user"
-  fi
+  # The App's own pods (instances and the Jobs it runs, all labeled with its
+  # object name), its instances wherever they run, and its build pods.
+  _residue_absent "pods of App $RES_NS/$RES_CR" pods -n "$RES_NS" -l "app.bex.co/app=$RES_CR"
+  _residue_absent "pods of service $RES_ID in any namespace" pods -A -l "bex.co/app-id=$RES_ID"
+  _residue_absent "build pods of $RES_CR in ns/$BUILD_NS" pods -n "$BUILD_NS" -l "app.bex.co/build=$RES_CR"
+  # The pull Secret and the Zot user (identity.PullSecretName and ZotUsername:
+  # "<workspace>-" before the object name for a workspace's App).
+  local scoped="${RES_WS:+$RES_WS-}$RES_CR"
+  _residue_absent "Secret $RES_NS/reg-pull-$scoped" secret "reg-pull-$scoped" -n "$RES_NS"
+  _residue_absent "Secret $BUILD_NS/reg-pull-$scoped" secret "reg-pull-$scoped" -n "$BUILD_NS"
+  _residue_htpasswd_user "app-$scoped"
 }
 
 # --------------------------------------------------------------------------- #
@@ -618,14 +689,16 @@ run_one() {
 main() {
   local arg="${1:-}"
   case "$arg" in
-    ""|-h|--help) sed -n '2,60p' "$0"; exit 0 ;;
+    ""|-h|--help) awk 'NR > 1 && !/^#/ {exit} NR > 1' "$0"; exit 0 ;;
     list) echo "$SAMPLES" | tr ' ' '\n'; exit 0 ;;
     all)
       local rc=0
       for s in $SAMPLES; do run_one "$s" || rc=1; done
-      echo; [ "$rc" -eq 0 ] && pass "ALL samples GREEN" || fail "one or more samples had failures"
+      echo
+      if [ "$rc" -eq 0 ]; then pass "ALL samples GREEN"; else fail "one or more samples had failures"; fi
       exit "$rc" ;;
     *) run_one "$arg"; exit $?;;
   esac
 }
-main "$@"
+# Sourced (scripts/samples-lifecycle.test.sh), it only defines the functions.
+[ "${BASH_SOURCE[0]}" != "$0" ] || main "$@"

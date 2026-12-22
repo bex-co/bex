@@ -237,6 +237,11 @@ jobs:
       # file:// list, stubbed node/go/kubectl.
       - name: Static-site PSL gate self-test
         run: bash scripts/verify-static-site-security.test.sh
+      # w5/233: the samples lifecycle's residue check looks for a deleted App
+      # under production's naming (fake bex-api, fake kubectl over a fixture
+      # cluster), and a check that cannot look never reads as gone.
+      - name: Samples lifecycle residue check unit tests
+        run: bash scripts/samples-lifecycle.test.sh
       # w21/089: the QA login helper (curl replaced by a scripted mock) decodes the
       # percent-encoded login challenge Hydra's redirect carries before it encodes it.
       - name: QA login helper self-test
@@ -564,6 +569,7 @@ jobs:
           scripts/ops/verify-sandbox-isolation-live.sh scripts/ops/verify-sandbox-isolation-live.test.sh
           scripts/ops/sandbox-measure.test.sh
           scripts/verify-static-site-security.sh scripts/verify-static-site-security.test.sh
+          scripts/samples-lifecycle.sh scripts/samples-lifecycle.test.sh
           scripts/stale-key-name-validate.sh scripts/stale-key-name-validate.test.sh
           scripts/mock-cluster.sh scripts/mock-cluster.test.sh scripts/lib/helm-isolated.sh
           scripts/build-toolchain-freshness.sh scripts/build-toolchain-freshness.test.sh
