@@ -222,6 +222,25 @@ describe("CustomDomainsSection", () => {
     expect(screen.queryByText("No custom domains")).toBeNull();
   });
 
+  // w1/288: a placeholder here pushed every section below it down and back up
+  // on a service with no domains.
+  it("holds the empty card's shape until the first read brings a list", () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    const empty = render(<CustomDomainsSection serviceId="web" />);
+    const emptyCard = empty.container.innerHTML;
+    empty.unmount();
+
+    mockUseCustomDomains.mockReturnValue(domainsResult([], { loading: true }));
+    const { container, rerender } = render(
+      <CustomDomainsSection serviceId="web" />,
+    );
+    expect(container.innerHTML).toBe(emptyCard);
+
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    rerender(<CustomDomainsSection serviceId="web" />);
+    expect(screen.getByRole("table")).toBeInTheDocument();
+  });
+
   // w4/849: Render's Add button sits under the list, above the usage line,
   // and the header holds only the title and description.
   it("puts the Add button after the title when there are no domains", () => {

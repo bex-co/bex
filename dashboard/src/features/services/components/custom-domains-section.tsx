@@ -37,7 +37,6 @@ import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { Badge } from "@/common/components/ui/badge";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
@@ -164,7 +163,7 @@ export function CustomDomainsSection({
   };
 }) {
   const { t } = useTranslations();
-  const { domains, loading, error, refetch } = useCustomDomains(serviceId);
+  const { domains, error, refetch } = useCustomDomains(serviceId);
   const owner = useCustomDomainOwner(ownerId);
   const refetchOwner = owner.refetch;
   // A write can change what the workspace counts and so whether the next
@@ -244,8 +243,6 @@ export function CustomDomainsSection({
   const sortDirection = (key: DomainSortKey) =>
     sort.key === key ? sort.direction : null;
 
-  const initialLoading = loading && domains.length === 0 && !error;
-
   return (
     <Card>
       <CardHeader>
@@ -266,10 +263,10 @@ export function CustomDomainsSection({
             />
             {t("services.domainsLoadError")}
           </p>
-        ) : initialLoading ? (
-          <TableSkeleton />
         ) : domains.length === 0 ? null : (
-          // Render's list: no domains, no list, and the Add button alone.
+          // Render's list: no domains, no list, and the Add button alone. The
+          // first read draws none either, as in the page's loading frame, so
+          // the sections below move at most once, when a list arrives (w1/288).
           <div className="space-y-4">
             <DomainSearch value={query} onChange={search} />
             {rows.length === 0 ? (
@@ -1579,19 +1576,5 @@ function DomainHeldBy({ holder }: { holder: DomainHolder }) {
       </Link>
       {after}
     </>
-  );
-}
-
-function TableSkeleton() {
-  return (
-    <div className="space-y-2">
-      {[0, 1].map((i) => (
-        <div key={i} className="flex items-center gap-4">
-          <Skeleton className="h-6 flex-1" />
-          <Skeleton className="h-6 w-24" />
-          <Skeleton className="h-6 w-24" />
-        </div>
-      ))}
-    </div>
   );
 }
