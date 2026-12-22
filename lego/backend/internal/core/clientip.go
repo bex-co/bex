@@ -56,11 +56,28 @@ func ParseTrustedProxies(csv string) (TrustedProxies, error) {
 	return out, nil
 }
 
-// trusted reports whether addr is inside any configured CIDR.
+// canonicalIP is the one spelling of an address every path here agrees on:
+// an IPv4-mapped IPv6 address is the IPv4 address, and a zone names an
+// interface, not a client. netip.Prefix.Contains does neither mapping, so an
+// address spelled ::ffff:10.0.0.1 is outside 10.0.0.0/8 until it is unmapped —
+// which made the same client count under a different key, or a trusted hop
+// read as the client, according to which header carried it.
+func canonicalIP(addr netip.Addr) netip.Addr {
+	return addr.Unmap().WithZone("")
+}
+
+// trusted reports whether addr is inside any configured CIDR, however addr
+// (or the CIDR) is spelled.
 func (p TrustedProxies) trusted(addr netip.Addr) bool {
+	addr = canonicalIP(addr)
 	for _, prefix := range p {
 		if prefix.Contains(addr) {
 			return true
+		}
+		if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+			if netip.PrefixFrom(canonicalIP(prefix.Addr()), prefix.Bits()-96).Contains(addr) {
+				return true
+			}
 		}
 	}
 	return false
@@ -109,7 +126,7 @@ func (p TrustedProxies) ClientIP(r *http.Request) string {
 		return peer
 	}
 	if addr, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get(trueClientIPHeader))); err == nil {
-		return addr.Unmap().WithZone("").String()
+		return canonicalIP(addr).String()
 	}
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		parts := strings.Split(xff, ",")
@@ -121,13 +138,13 @@ func (p TrustedProxies) ClientIP(r *http.Request) string {
 				break
 			}
 			if !p.trusted(entry) || i == 0 {
-				return entry.String()
+				return canonicalIP(entry).String()
 			}
 		}
 	}
 	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
 		if xriAddr, err := netip.ParseAddr(xri); err == nil {
-			return xriAddr.String()
+			return canonicalIP(xriAddr).String()
 		}
 	}
 	return peer
