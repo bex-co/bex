@@ -287,6 +287,70 @@ func TestStaticSiteRollbackCapabilityMatchesTheVerb(t *testing.T) {
 	}
 }
 
+// buildAvailable (BuildGone) is the per-row projection the dashboard and
+// mobile offer Rollback from: a deactivated row reads available exactly when
+// the verb will restore it. A static target with no retained publication is
+// refused by the verb (w4/m197), so its row must read gone like a registry
+// build that is no longer stored (w8/m156) — otherwise the row offers a
+// rollback the confirm then refuses. The service-wide deployActions
+// projection already agrees (TestStaticRollbackRefuses...); List and Get
+// must agree too, cell for cell against the real verb.
+func TestStaticDeployListMarksAnUnretainedPublicationGone(t *testing.T) {
+	foreign := staticSite()
+	foreign.UID = "a-deleted-predecessor"
+	for name, tc := range map[string]struct {
+		objs   []client.Object
+		gone   bool
+		refuse bool
+	}{
+		"no record":      {nil, true, true},
+		"foreign record": {[]client.Object{staticRecord(foreign, 1, "tea-1/site/rev-1/")}, true, true},
+		"bad prefix":     {[]client.Object{staticRecord(staticSite(), 1, "../other/rev-1/")}, true, true},
+		"retained":       {[]client.Object{staticRecord(staticSite(), 1, "tea-1/site/rev-1/")}, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			ds := newFakeStore()
+			older, _ := liveStaticDeploys(t, ds)
+			app := staticSite()
+			svc, _ := newService(ds, append([]client.Object{app}, tc.objs...)...)
+
+			rows, err := svc.List(ctx, "site", ListFilter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, r := range rows {
+				if r.ID == older.ID {
+					found = true
+					if r.BuildGone != tc.gone {
+						t.Errorf("List BuildGone = %v, want %v", r.BuildGone, tc.gone)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("List did not return the older deploy %s", older.ID)
+			}
+			one, err := svc.Get(ctx, "site", older.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if one.BuildGone != tc.gone {
+				t.Errorf("Get BuildGone = %v, want %v", one.BuildGone, tc.gone)
+			}
+
+			_, err = svc.Rollback(ctx, "site", older.ID)
+			if tc.refuse {
+				if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), "no retained static publication") {
+					t.Fatalf("Rollback = %v, want a named not-retained conflict", err)
+				}
+			} else if err != nil {
+				t.Fatalf("Rollback to a retained publication = %v, want it opened", err)
+			}
+		})
+	}
+}
+
 // A static site's rollback turns auto-deploy off too (w41/004).
 func TestStaticRollbackTurnsAutoDeployOff(t *testing.T) {
 	ds := newFakeStore()

@@ -137,10 +137,11 @@ type DeployView struct {
 	Runtime string
 	// BuildGone reports that the build this deploy ran on is no longer kept,
 	// so it cannot be rolled back to: the registry does not hold it
-	// (BuildStored, w8/m156), or the service is a Free web service and the
-	// deploy is older than its two most recent previous ones (w8/262). Set by
-	// List and Get, which have the service at hand; false wherever that is
-	// unknown.
+	// (BuildStored, w8/m156), the service is a Free web service and the
+	// deploy is older than its two most recent previous ones (w8/262), or a
+	// static site's deploy has no retained publication to restore
+	// (staticPublicationGone, w4/m197). Set by List and Get, which have the
+	// service at hand; false wherever that is unknown.
 	BuildGone      bool
 	CommitAuthorAt *time.Time
 	CreatedAt      time.Time
@@ -642,7 +643,8 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, filter Li
 	for i, d := range deploys {
 		out[i] = view(a, d)
 		out[i].BuildGone = !BuildStored(a, d) ||
-			(limited && d.Status == store.DeployDeactivated && !slices.Contains(freeIDs, d.ID))
+			(limited && d.Status == store.DeployDeactivated && !slices.Contains(freeIDs, d.ID)) ||
+			s.staticPublicationGone(ctx, a, d)
 	}
 	return out, nil
 }
@@ -677,7 +679,7 @@ func (s *Service) getFetched(ctx context.Context, a *appv1alpha1.App, deployID s
 		return DeployView{}, err
 	}
 	v := view(a, d)
-	v.BuildGone = !BuildStored(a, d) || s.beyondFreeDepth(ctx, a, d)
+	v.BuildGone = !BuildStored(a, d) || s.beyondFreeDepth(ctx, a, d) || s.staticPublicationGone(ctx, a, d)
 	return v, nil
 }
 
