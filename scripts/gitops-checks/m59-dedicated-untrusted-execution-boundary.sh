@@ -32,7 +32,7 @@ for manifest in lego/operator/config/manager/manager.yaml lego/operator/config/a
 done
 
 # w1/m68 F3: bex-api is deployed behind Traefik, so it MUST know which peers may
-# assert a client IP. Unset, every IP-keyed budget (above all the m67 pre-auth
+# assert a client IP. Unset, every IP-keyed budget (above all the w1/m67 pre-auth
 # failure limiter) keys on the Traefik pod IP, giving the whole internet one
 # shared bucket — an anonymous flood then 429s every uncached login. The value
 # must equal the cluster's pod CIDR; an empty or drifted value is the bug.
@@ -103,7 +103,7 @@ if [ "$ssh_unavailable" != "0" ] || [ "$ssh_ready_path" != "/readyz" ]; then
 fi
 
 # w2/m90: the Web Shell Ingress and the shared bex-shell-ticket Secret wiring are
-# one activation contract. The route alone is not enough (m55 shipped it; the
+# one activation contract. The route alone is not enough (w2/m55 shipped it; the
 # edge stayed dark until the Secret existed). Keep the public host/path, the
 # gateway listener addr, and both Deployments' optional Secret refs in lockstep
 # so a future manifest edit cannot silently strand wss://ssh.bex.co/shell again.

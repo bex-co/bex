@@ -109,7 +109,7 @@ batchsandbox_shape="$(yq -N \
 [ "$batchsandbox_shape" = "sandbox:sandbox:gvisor:false:sandbox:bex.co/sandbox:true:NoSchedule" ] \
   || { echo "FAIL: BatchSandbox security shape is '$batchsandbox_shape'" >&2; fail=1; }
 # A sandbox rides out a 300 s node stall instead of the cluster's 45 s, under
-# the sandbox MachineHealthCheck's 600 s (w9/m349 t006).
+# the sandbox MachineHealthCheck's 600 s (w9/m349/t006).
 batchsandbox_stall="$(yq -N \
   '[.spec.template.spec.tolerations[] | select(.effect == "NoExecute") | .key + "=" + (.tolerationSeconds | tostring)] | sort | join(",")' \
   deploy/opensandbox/batchsandbox-template.yaml | tr -d '\n')"
@@ -226,7 +226,7 @@ fi
 controller_args="$(yq -N \
   'select(.kind == "Deployment" and .metadata.name == "opensandbox-controller-manager") |
     .spec.template.spec.containers[0].args[]' - <<<"$opensandbox_controller_render")"
-# w3/m405 t004: a platform-node drain never leaves the controller with no
+# w3/m405/t004: a platform-node drain never leaves the controller with no
 # replica: two of them, one leader, and a budget that evicts one at a time.
 controller_ha="$(for kind in Deployment PodDisruptionBudget; do
   yq -N "select(.kind == \"$kind\" and .metadata.name == \"opensandbox-controller-manager\") |
@@ -252,7 +252,7 @@ for required in \
   grep -qFx -- "$required" <<<"$controller_args" \
     || { echo "FAIL: production OpenSandbox controller lost: $required" >&2; fail=1; }
 done
-# w3/m42 t002: snapshot transport is ENABLED with per-workspace scoping — the
+# w3/m42/t002: snapshot transport is ENABLED with per-workspace scoping — the
 # push credential lives only in the privileged job namespace and each tenant's
 # resume-pull Secret is minted per `<ws>-sandbox` by the operator
 # (SandboxNamespaceRegistryReconciler). The resume secret name must stay in

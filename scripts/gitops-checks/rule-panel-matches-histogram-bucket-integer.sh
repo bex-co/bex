@@ -2,7 +2,7 @@
 # Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
-# w5/m503 t007: Prometheus 3 stores a scraped classic-histogram bucket le="5"
+# w5/m503/t007: Prometheus 3 stores a scraped classic-histogram bucket le="5"
 # as le="5.0", so a rule or panel matching le="5" reads nothing, and
 # BexApiLogsReadSlow sat silent on production while promtool's unit test
 # (whose input keeps le="5") passed. Match a bucket as le=~"5|5\\.0".

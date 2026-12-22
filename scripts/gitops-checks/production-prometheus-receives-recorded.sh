@@ -545,7 +545,7 @@ sandbox-tcp-443||false|1|envoy.filters.network.tcp_proxy|bex-system/bex-ssh-gate
       || { echo "FAIL: lego/backend/internal/sessionegress/sandbox.go must name the broker listener of $BROKER: $listener_ref" >&2; fail=1; }
   done
 
-  # Sandbox Broker CA private key custody (w2/m535 t001): cert-manager issues
+  # Sandbox Broker CA private key custody (w2/m535/t001): cert-manager issues
   # bex-sandbox-broker-ca in bex-system and ONLY bex-ssh-gateway mounts it;
   # bex-api, operator, and sandbox templates must never reference that Secret,
   # and port 8086 must never be exposed on any external Ingress/IngressRoute.

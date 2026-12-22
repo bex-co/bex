@@ -22,7 +22,7 @@ if ! yq -e '
 fi
 
 # w5/m95: an alert rule that evaluates a series Prometheus never scrapes is worse
-# than no rule -- it reports health it cannot observe (the m86 death-layer
+# than no rule -- it reports health it cannot observe (the w5/m86 death-layer
 # lesson). Every bex_* family an alert reads must therefore survive the bex-api
 # scrape job's keep-list. Checked by name because the keep-list is one regex:
 # editing it to drop a family is a one-character change with no other signal.

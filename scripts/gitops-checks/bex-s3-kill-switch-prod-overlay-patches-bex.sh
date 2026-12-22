@@ -2,7 +2,7 @@
 # Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
-# The bex-s3 kill switch (w21/m498 t014, docs/runbooks/objectgw-kill-switch.md "The S3 API
+# The bex-s3 kill switch (w21/m498/t014, docs/runbooks/objectgw-kill-switch.md "The S3 API
 # switch"): a plain replica count in the prod overlay's own patch, which Argo CD's selfHeal
 # makes the only switch that holds, and the runbook shows exactly that patch. The value may be
 # 0 during an incident, so only its shape is asserted. A switch the runbook describes and the
@@ -36,8 +36,8 @@ grep -qF -- '### D3 — The S3-compatible API: SigV4 verified by bex' docs/ADR11
 # The scrape is one target per pod (pod discovery in bex-system, the objectgw
 # component's pod IP on :9090, a pod label), never the Service: the counters
 # are per replica and a scrape of the ClusterIP reads one pod's series only, so
-# the "Public gateway" panels showed about half of the traffic (the w21/m417
-# t008 walk on production).
+# the "Public gateway" panels showed about half of the traffic (the
+# w21/m417/t008 walk on production).
 objectgw_scrape="$(yq -N -o=json -I=0 '
   .spec.source.helm.values | from_yaml |
   .serverFiles."prometheus.yml".scrape_configs[] |

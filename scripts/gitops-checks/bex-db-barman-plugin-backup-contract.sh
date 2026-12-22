@@ -2,7 +2,7 @@
 # Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
-# bex-db plugin backup contract (w1/m56 t006/t008): Cluster WAL archiving and
+# bex-db plugin backup contract (w1/m56/t006, w1/m56/t008): Cluster WAL archiving and
 # ScheduledBackup use the one declared ObjectStore and preserve the 04:00 UTC
 # schedule. The exact plugin-only object shape is asserted below.
 echo "==> bex-db Barman plugin backup contract"

@@ -119,7 +119,7 @@ if [ "$ssh_prod_port" != '2222:22:true:TCP' ]; then
   fail=1
 fi
 
-# Platform-side tenant-isolation lockdown shape (w6/m6 t004, docs/ADR022-tenant-isolation.md
+# Platform-side tenant-isolation lockdown shape (w6/m6/t004, docs/ADR022-tenant-isolation.md
 # §platform-side). Each platform namespace must carry a default-deny-ingress
 # NetworkPolicy (empty podSelector + policyTypes [Ingress]) and none may name the
 # tenant apps namespace ("default") in an allow-list. This is the cluster-less,
