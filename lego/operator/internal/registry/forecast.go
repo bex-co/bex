@@ -302,8 +302,14 @@ func (f *Forecaster) classify(repo string, appCounts map[string]int) (string, in
 	return ForecastOther, 0
 }
 
+// pushConfigKey is where scripts/registry-secrets.sh writes the builder's
+// docker config in bex-registry-push, an Opaque Secret BuildKit mounts as a
+// file. Its kpack copy is a dockerconfigjson Secret, with that type's own key.
+const pushConfigKey = "config.json"
+
 // builderAuthorization is the builder's Basic header on registryHost from the
-// push Secret key, or "" for an anonymous registry (an empty Name).
+// push Secret key, or "" for an anonymous registry (an empty Name). Either
+// docker config key is read, as the build paths read this Secret.
 func builderAuthorization(ctx context.Context, c client.Client, key client.ObjectKey, registryHost string) (string, error) {
 	if key.Name == "" {
 		return "", nil
@@ -312,7 +318,11 @@ func builderAuthorization(ctx context.Context, c client.Client, key client.Objec
 	if err := c.Get(ctx, key, &sec); err != nil {
 		return "", fmt.Errorf("read the registry push Secret %s: %w", key, err)
 	}
-	user, password, ok := BasicAuthFromDockerConfig(sec.Data[corev1.DockerConfigJsonKey], registryHost)
+	cfg := sec.Data[corev1.DockerConfigJsonKey]
+	if len(cfg) == 0 {
+		cfg = sec.Data[pushConfigKey]
+	}
+	user, password, ok := BasicAuthFromDockerConfig(cfg, registryHost)
 	if !ok {
 		return "", fmt.Errorf("the registry push Secret %s has no credential for %s", key, registryHost)
 	}

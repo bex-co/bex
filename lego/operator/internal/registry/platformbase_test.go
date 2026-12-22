@@ -100,7 +100,7 @@ func newBaseSeeder(t *testing.T) (s *BaseSeeder, source *fakeRegistry, sourceHos
 	}})
 	cl := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(&corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "bex-build", Name: "bex-registry-push"},
-		Data:       map[string][]byte{corev1.DockerConfigJsonKey: cfg},
+		Data:       map[string][]byte{pushConfigKey: cfg},
 	}).Build()
 	image := pinnedBase(t, source, sourceHost, "v1")
 	return &BaseSeeder{

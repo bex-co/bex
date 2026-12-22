@@ -296,27 +296,36 @@ func TestForecastBelowAtAndAboveTheCount(t *testing.T) {
 	}
 }
 
+// Production's push Secret is Opaque with the key config.json
+// (scripts/registry-secrets.sh); its kpack copy is a dockerconfigjson Secret.
+// The forecast read only the second and never ran on production.
 func TestForecastReadsWithTheBuilderCredential(t *testing.T) {
-	reg := forecastFixture(t)
-	reg.auth = "Basic " + base64.StdEncoding.EncodeToString([]byte("bex-builder:s3cret"))
-	f := newForecaster(t, reg)
-	cfg, _ := json.Marshal(map[string]any{"auths": map[string]any{
-		f.Registry: map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte("bex-builder:s3cret"))},
-	}})
-	if err := f.Client.Create(context.Background(), &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "bex-build", Name: "bex-registry-push"},
-		Data:       map[string][]byte{corev1.DockerConfigJsonKey: cfg},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	f.PushSecret = client.ObjectKey{Namespace: "bex-build", Name: "bex-registry-push"}
-	if _, err := f.Forecast(context.Background()); err != nil {
-		t.Fatalf("forecast with the builder credential: %v", err)
-	}
+	const credential = "bex-builder:s3cret"
+	basic := base64.StdEncoding.EncodeToString([]byte(credential))
+	for _, key := range []string{"config.json", corev1.DockerConfigJsonKey} {
+		t.Run(key, func(t *testing.T) {
+			reg := forecastFixture(t)
+			reg.auth = "Basic " + basic
+			f := newForecaster(t, reg)
+			cfg, _ := json.Marshal(map[string]any{"auths": map[string]any{
+				f.Registry: map[string]string{"auth": basic},
+			}})
+			f.PushSecret = client.ObjectKey{Namespace: "bex-build", Name: "bex-registry-push"}
+			if err := f.Client.Create(context.Background(), &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: f.PushSecret.Namespace, Name: f.PushSecret.Name},
+				Data:       map[string][]byte{key: cfg},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Forecast(context.Background()); err != nil {
+				t.Fatalf("forecast with the builder credential: %v", err)
+			}
 
-	f.PushSecret.Name = "missing"
-	if _, err := f.Forecast(context.Background()); err == nil {
-		t.Fatal("a missing push Secret must fail the forecast, not read anonymously")
+			f.PushSecret.Name = "missing"
+			if _, err := f.Forecast(context.Background()); err == nil {
+				t.Fatal("a missing push Secret must fail the forecast, not read anonymously")
+			}
+		})
 	}
 }
 
