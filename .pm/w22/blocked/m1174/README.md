@@ -1,6 +1,6 @@
 # w22 · m1174 — A build's image push starts when the image export ends, not after the layer-cache export
 
-**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** blocked (t001, t002, t005, t006 done in `9e3d0fb1c7`; production has run it since 2026-12-15T10:05Z and t003's fixture builds hold definition of done 2; its 7-day reading for point 3 waits until 2026-12-22T10:18Z)
+**Worker:** worker22 **Goal:** a build reports success and its deploy starts as soon as the image is pushed; exporting the layer cache for the next build no longer sits between the two. **Status:** blocked (t001–t006 done; definition of done 2 holds, and point 3 holds for Dockerfile builds and the cache hit rate, but the native p50 fell 4.9 s of the 10 s asked; t007 waits for the user's call on that clause)
 
 ## Tasks (in order)
 
@@ -8,8 +8,8 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | The build runs an image-only solve and writes an `image.ready` marker, then the cache-export and cache-archive solves on the same daemon — **DONE** | 2h30 | — |
 | [t002](done/t002.md) | BuildKit runs as a regular container; push and cache-save wait on its markers, a failure marker included — **DONE** | 3h30 | t001 |
-| [t003](t003.md) | Production: a Dockerfile and a native fixture in `bex-canary`, then 7 days of builds | 1h | t002 |
-| [t004](t004.md) | Render parity | 30m | t003 |
+| [t003](done/t003.md) | Production: a Dockerfile and a native fixture in `bex-canary`, then 7 days of builds — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 30m | t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
@@ -74,6 +74,67 @@ Total: **7 tasks, ~8h35m**.
   - Layer cache restores: 78 hits and 197 misses (`bex_build_cache_phase_seconds_count{phase="cache-restore",kind="layer"}`).
   - So far after the change (10:05Z–22:35Z, the 4 fixture builds included): Dockerfile n=13, p50 3.8 s, p90 135.9 s; native n=4, p50 60.7 s. The layer cache had 5 hits and 10 misses, and all 15 saves stored a cache, none skipped. These are too few builds to compare yet.
 - **Remaining gate:** `date gate: 2026-12-22T10:18Z`, 7 days after the first build on the new path. **Next:** t003 step 2 reads the 7 days from 2026-12-15T10:17Z the same way, by the same lines and the same metric, against the before figures above, for definition of done 3. Then t004, then t007.
+
+## Reading (2026-12-22, `/loopx w22`): definition of done 3 holds for Dockerfile builds and the cache, not at the native p50
+
+- **Affected:** t003 (done), t004 (done), t007 (waits). **Source:** verified evidence; the open clause needs the user.
+- **The gate cleared.** Production's pin `d5815b32e711` (commit `7c3fdbc5b3`, 2026-12-22T15:34Z) carries `9e3d0fb1c7`, and the date gate passed.
+- **Only part of the window can be read.**
+  - The 2026-12-18 rebuild gave Loki and Prometheus new volumes. Loki is a filesystem store on `storage-loki-0`. Its first build line is from 2026-12-18T09:49:56Z, and Prometheus's first sample is from 07:57:57Z.
+  - So 2026-12-15T10:17Z to 2026-12-18T09:50Z is gone, and so is the before window. The reading covers 2026-12-18T09:50Z to 2026-12-22T10:17Z, 4 of the 7 days. The before figures stand as recorded above.
+  - Each build pod was read the same way as the before figures, by Loki's timestamps. Dockerfile: the first `#N exporting to` line → `Upload succeeded`. Native: `==> Uploading build...` → `Build successful`.
+
+| command end → verdict | before (7 days to 2026-12-15T10:05Z) | after (2026-12-18T09:50Z–2026-12-22T10:17Z) | fell by | definition of done 3 asks |
+| --- | --- | --- | --- | --- |
+| Dockerfile p50 | 63.7 s (n=42) | 16.9 s (n=66) | 46.8 s | ≥ 7 s: holds |
+| Dockerfile p90 | 272.0 s | 65.8 s | 206.2 s | ≥ 60 s: holds |
+| Dockerfile mean | 101.1 s | 30.1 s | 71.0 s | — |
+| native p50 | 64.6 s (n=153) | 59.7 s (n=66) | 4.9 s | ≥ 10 s: **does not hold** |
+| native p90 | 114.6 s | 101.6 s | 13.0 s | — |
+| native mean | 74.0 s | 58.8 s | 15.2 s | — |
+| layer cache restores, hits of hits + misses | 78 of 275 (28.4%) | 26 of 89 (29.2%) | — | unchanged: holds |
+
+- **The cache store was down after the rebuild, for a reason outside this change.**
+  - From 2026-12-18T10Z to 2026-12-20T00Z, 32 layer restores and 30 saves ended `error`.
+  - The `bex-build-cache-s3` Secret did not exist in `bex-build` until 2026-12-20T02:43Z, its creation time, so those builds ran uncached. Every restore and save since then has reached the store.
+  - Before the rebuild, every save stored a cache under this change (15 of 15, above). The hit rate in the table counts only the restores that reached the store.
+- **Why the native p50 falls short.**
+  - Native times form two clusters. A service's first build sends its whole image: `Uploaded in` reads 68–90 s on first deploys and 14–20 s on later ones ([w8-routine/478](../../../w8-routine/done/478.md), [w8-routine/m985](../../../w8-routine/blocked/m985/README.md)).
+  - Here 30 first builds read p50 86.7 s, and 36 later builds p50 21.8 s. The fleet p50 sits in whichever cluster holds the middle build, so it follows the share of first builds (45% here) more than the seconds this change removes.
+  - Read by time, the builds to 2026-12-22T04:52Z give p50 72.1 s (n=42), above the before figure. The 24 builds after that read lower, most of them QA redeploys.
+  - Per build, the seconds this change moved after the verdict are about what the before figures predicted. Prometheus holds 59 native builds:
+    - The cache export (`bex_build_export_seconds{part="cache"}`): p50 7.9 s, mean 6.8 s, p95 22.6 s.
+    - The `$XDG_CACHE_HOME` archive (`part="xdg"`): p50 2.8 s, mean 6.0 s, p95 42.3 s.
+    - The before figures were p50 10.9 s and 2.4 s.
+    - The two means add up to 12.8 s, close to the 15.2 s the fleet mean fell.
+  - A like-for-like fleet p50 cannot be read. The before window's builds can no longer be read to match their mix, and every build now takes the new path.
+  - Other changes inside the window:
+    - `106d9ec318` (workspace-scoped cache keys) and `888f91beb6` (bex's own cache-save) reached production with pin `c7652b19a3c4` (2026-12-21T13:58Z).
+    - `de5a1eb221` (a first native push links the common base) arrived with pin `882ad4b76eee` (2026-12-22T04:52Z). w8-routine/m985/t008 found that it did not shorten first uploads.
+- **t004, the status reads.** The QA user worked in `bex-canary` with a key minted for the run (`qa-20261222-24b880-mcp`, revoked). The services were:
+  - `qa-20261222-m1174-docker` (`srv-dclf31pmg86c73e8va10`, disposable): bex's `examples/hello-go`, Docker, built cold and then warm.
+  - `qa-20261222-m1174-node` (`srv-dclf4chmg86c73e8va5g`, disposable): `render-examples/express-hello-world`, `node`, built cold.
+  - About once a second, a poller read three surfaces together: REST `GET /v1/services/{id}/deploys/{id}`, GraphQL `deploy(serviceId, deployId)` (the query the dashboard's deploy page polls, `dashboard/src/features/deploys/hooks/use-deploy.ts`) and MCP `get_deploy`. Beside them it read the build pod's container states with `kubectl get pods` (read-only).
+
+| build | verdict line (push ends) | `==> Deploying...` | `update_in_progress` first read | BuildKit ends (cache exported) | `live` (`finishedAt`) |
+| --- | --- | --- | --- | --- | --- |
+| Dockerfile, cold | `Upload succeeded` 21:55:42.680 | — | 21:55:48.9 | 21:55:46 | 21:55:56.844 |
+| Dockerfile, warm | `Upload succeeded` 21:56:37.391 | 21:56:42.719 | 21:56:45.7 | 21:56:53 | 21:56:50.760 |
+| native, cold | `Build successful` 21:59:54.657 | 21:59:58.189 | 22:00:00.4 | 22:00:05 | 22:00:10.484 |
+
+- **What the reads showed.**
+  - All three surfaces moved `build_in_progress` → `update_in_progress` → `live` in the same polling round, with the same `finishedAt`. In one round MCP read `live` while REST and GraphQL still read `update_in_progress`: their requests landed on either side of the write, and the next round agreed.
+  - In the warm Dockerfile build and the native build, `update_in_progress` was read while BuildKit was still exporting the cache. The warm deploy went live 2 s before the export ended.
+  - The cold Dockerfile build's cache export took 4 s, less than the gap from the verdict to the deploy's start, so nothing could be read during it.
+- **t004, the logs.** Loki no longer holds a build log from before the change, so the before side comes from `9e3d0fb1c7`'s message and the code it replaced.
+  - **Native:** Render shows `==> Uploading build...`, `==> Uploaded in N.Ns. Compression took N.Ns`, `==> Build successful 🎉` and `==> Deploying...` (the captures cited in `docs/render-artifacts/live-deploy-following.md`). bex shows the same lines in the same order, before and after this change. Only the figure changed: it no longer counts the cache export (`Uploaded in 94.9s. Compression took 4.6s` on the cold fixture). No difference.
+  - **Dockerfile:** Render's log (openclaw/openclaw#3754) ends BuildKit's transcript with `#21 exporting cache to client directory` … `#21 DONE 19.3s`, then shows `Pushing image to registry...` and `Upload succeeded`. bex's log did the same before this change. It now goes from the image's `#13 DONE 0.1s` straight to `Pushing image to registry...`: the cache's step is gone from the log, and the verdict comes before it. Filed as [w22/117](../../117.md).
+- **Fixtures:** both free, $0 at list price. The Docker service lived 21:54:15–22:02:05 (8 min) and the Node service 21:57:06–22:02:05 (5 min). Each `DELETE` answered 204 and then `GET` 404. `bex-canary` lists only `hello-go` and `bex-canary`, no build pod or Job of theirs is left, and the QA session is logged out.
+- **Remaining gate, for the user (`/unblock w22`).** Definition of done 3 asks the native p50 to fall by at least 10 s, and it fell 4.9 s. Is the clause met by the per-build reading above?
+  - The verdict of every native build now precedes its cache export and archive: means 6.8 s + 6.0 s, p50 7.9 s + 2.8 s. The fleet mean fell 15.2 s.
+  - The p50 moves with the share of first builds, whose upload is w8-routine/m985's to shorten.
+  - Recommended: accept the per-build reading and close. No window that can still be read gives a like-for-like p50.
+  - **Next:** if the user accepts, t007 closes the milestone. If not, the user names the reading that settles it.
 
 ## Source + Goal linkage
 
