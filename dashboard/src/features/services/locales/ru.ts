@@ -121,6 +121,12 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
   },
+  "services.sshUnavailableApplyingPaidPlan": {
+    message:
+      "Для SSH нужен платный тариф вычислений, а этот сервис пока работает на Free. Сохранённый тариф вступит в силу, когда завершится текущий деплой.",
+    description:
+      "Why SSH is unavailable while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
+  },
   "services.sshRemedyResume": {
     message: "Возобновить сервис",
     description:
@@ -2920,6 +2926,12 @@ const ruServices: Record<string, TranslationEntry> = {
       "Этот сервис пока работает на Free. Выполните деплой, чтобы применить сохранённый тариф, затем включите режим обслуживания.",
     description:
       "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
+  "services.maintenanceModeApplyingPaidPlan": {
+    message:
+      "Этот сервис пока работает на Free. Включить режим обслуживания можно будет, когда завершится текущий деплой.",
+    description:
+      "Hint under the maintenance mode switch, disabled while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Переключить режим обслуживания",

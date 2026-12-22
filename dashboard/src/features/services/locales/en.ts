@@ -120,6 +120,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
   },
+  "services.sshUnavailableApplyingPaidPlan": {
+    message:
+      "SSH needs a paid compute plan, and this service still runs Free. Its saved compute plan takes effect when the current deploy finishes.",
+    description:
+      "Why SSH is unavailable while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
+  },
   "services.sshRemedyResume": {
     message: "Resume service",
     description:
@@ -2875,6 +2881,12 @@ const enServices: Record<string, TranslationEntry> = {
       "This service still runs Free. Deploy it to apply its saved compute plan, then turn on maintenance mode.",
     description:
       "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
+  "services.maintenanceModeApplyingPaidPlan": {
+    message:
+      "This service still runs Free. You can turn on maintenance mode when the current deploy finishes.",
+    description:
+      "Hint under the maintenance mode switch, disabled while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Toggle maintenance mode",

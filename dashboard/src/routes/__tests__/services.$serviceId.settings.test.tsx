@@ -3258,3 +3258,41 @@ describe("ServiceSettingsPage edge caching while a deploy applies the plan (w3-r
     },
   );
 });
+
+// w3-routine/270: the maintenance mode card and its loading frame do the same.
+describe("ServiceSettingsPage maintenance mode while a deploy applies the plan (w3-routine/270)", () => {
+  const applying =
+    "This service still runs Free. You can turn on maintenance mode when the current deploy finishes.";
+  const waiting =
+    "This service still runs Free. Deploy it to apply its saved compute plan, then turn on maintenance mode.";
+
+  it.each([
+    { flag: true, text: applying, other: waiting },
+    { flag: false, text: waiting, other: applying },
+  ])(
+    "upgrade with undeployedChangesApplying=$flag",
+    async ({ flag, text, other }) => {
+      const service = svc({
+        type: "web_service",
+        plan: "starter",
+        runningPlan: "free",
+        undeployedChanges: true,
+        undeployedChangesApplying: flag,
+      });
+      const { container, unmount } = render(
+        <ServiceSettingsSkeleton service={service} />,
+      );
+      expect(container).toHaveTextContent(text);
+      expect(container).not.toHaveTextContent(other);
+      unmount();
+
+      serverState.service = service;
+      renderSettings();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.queryByText(other)).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("switch", { name: /maintenance mode/i }),
+      ).toBeDisabled();
+    },
+  );
+});

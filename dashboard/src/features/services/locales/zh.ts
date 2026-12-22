@@ -117,6 +117,12 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
   },
+  "services.sshUnavailableApplyingPaidPlan": {
+    message:
+      "SSH 需要付费计算套餐，而此服务仍在 Free 套餐上运行。已保存的计算套餐将在当前部署完成后生效。",
+    description:
+      "Why SSH is unavailable while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
+  },
   "services.sshRemedyResume": {
     message: "恢复服务",
     description:
@@ -2796,6 +2802,11 @@ const zhServices: Record<string, TranslationEntry> = {
       "此服务仍在 Free 套餐上运行。请先部署以应用已保存的计算套餐，再开启维护模式。",
     description:
       "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
+  "services.maintenanceModeApplyingPaidPlan": {
+    message: "此服务仍在 Free 套餐上运行。当前部署完成后即可开启维护模式。",
+    description:
+      "Hint under the maintenance mode switch, disabled while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "切换维护模式",

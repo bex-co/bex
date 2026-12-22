@@ -449,6 +449,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             serviceName={service.name}
             plan={service.plan}
             runningPlan={service.runningPlan}
+            deployApplying={service.undeployedChangesApplying}
             maintenanceMode={service.maintenanceMode}
           />
         );

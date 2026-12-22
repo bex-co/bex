@@ -121,6 +121,12 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
   },
+  "services.sshUnavailableApplyingPaidPlan": {
+    message:
+      "SSH에는 유료 컴퓨팅 플랜이 필요하지만 이 서비스는 아직 무료 플랜으로 실행 중입니다. 저장된 컴퓨팅 플랜은 현재 배포가 끝나면 적용됩니다.",
+    description:
+      "Why SSH is unavailable while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
+  },
   "services.sshRemedyResume": {
     message: "서비스 재개",
     description:
@@ -2857,6 +2863,12 @@ const koServices: Record<string, TranslationEntry> = {
       "이 서비스는 아직 무료 플랜으로 실행 중입니다. 배포하여 저장된 컴퓨팅 플랜을 적용한 다음 유지 관리 모드를 켜세요.",
     description:
       "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
+  "services.maintenanceModeApplyingPaidPlan": {
+    message:
+      "이 서비스는 아직 무료 플랜으로 실행 중입니다. 현재 배포가 끝나면 유지 관리 모드를 켤 수 있습니다.",
+    description:
+      "Hint under the maintenance mode switch, disabled while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "유지 관리 모드 전환",

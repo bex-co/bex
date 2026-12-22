@@ -121,6 +121,12 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
   },
+  "services.sshUnavailableApplyingPaidPlan": {
+    message:
+      "SSH necesita un plan de cómputo de pago, y este servicio aún se ejecuta en Free. Su plan de cómputo guardado se aplicará cuando termine el despliegue en curso.",
+    description:
+      "Why SSH is unavailable while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
+  },
   "services.sshRemedyResume": {
     message: "Reanudar servicio",
     description:
@@ -2913,6 +2919,12 @@ const esServices: Record<string, TranslationEntry> = {
       "Este servicio aún se ejecuta en Free. Despliégalo para aplicar su plan de cómputo guardado y luego activa el modo de mantenimiento.",
     description:
       "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
+  "services.maintenanceModeApplyingPaidPlan": {
+    message:
+      "Este servicio aún se ejecuta en Free. Podrás activar el modo de mantenimiento cuando termine el despliegue en curso.",
+    description:
+      "Hint under the maintenance mode switch, disabled while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Alternar el modo de mantenimiento",

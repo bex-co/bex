@@ -1386,7 +1386,9 @@ function MaintenanceCardSkeleton({
               <ReservedText>
                 {t(
                   awaitsPaidDeploy
-                    ? "services.maintenanceModePendingPaidPlan"
+                    ? service.undeployedChangesApplying
+                      ? "services.maintenanceModeApplyingPaidPlan"
+                      : "services.maintenanceModePendingPaidPlan"
                     : "services.maintenanceModeSwitchHint",
                 )}
               </ReservedText>

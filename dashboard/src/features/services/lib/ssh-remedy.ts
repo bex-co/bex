@@ -19,7 +19,8 @@ import {
  *
  * The plan is the one the instances run (`runningPlanOf`), as bex-api's gate
  * reads it (w5/m928). A Free-running service with a paid plan saved for its
- * next deploy is told to deploy it, not to change a plan it already changed.
+ * next deploy is told to deploy it, not to change a plan it already changed,
+ * or to wait when the deploy in flight already carries that plan.
  */
 export interface SshRemedy {
   reason: keyof typeof en;
@@ -60,7 +61,10 @@ export function isCronShellEligible(
 }
 
 export function sshRemedy(
-  service: Pick<ServiceView, "suspended" | "plan" | "type" | "runningPlan">,
+  service: Pick<
+    ServiceView,
+    "suspended" | "plan" | "type" | "runningPlan" | "undeployedChangesApplying"
+  >,
 ): SshRemedy {
   if (!SSH_TYPES.has(service.type)) {
     return { reason: "services.sshUnavailableHint", action: null };
@@ -93,8 +97,14 @@ export function sshRemedy(
     };
   }
   if (running === "free" && isPaidComputePlan(service.plan)) {
-    // The header's Manual Deploy applies the saved plan; no link would.
-    return { reason: "services.sshUnavailablePendingPaidPlan", action: null };
+    // The deploy in flight, or else the header's Manual Deploy, applies the
+    // saved plan; no link would.
+    return {
+      reason: service.undeployedChangesApplying
+        ? "services.sshUnavailableApplyingPaidPlan"
+        : "services.sshUnavailablePendingPaidPlan",
+      action: null,
+    };
   }
   if (running === "free") {
     return {

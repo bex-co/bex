@@ -772,6 +772,29 @@ describe("ServiceDetailHeader", () => {
     ).not.toBeInTheDocument();
   });
 
+  // w3-routine/270: the deploy in flight already carries the saved plan.
+  it("does not ask for a deploy for SSH while one already carries the paid plan", async () => {
+    const user = userEvent.setup();
+    renderHeader(
+      svc({
+        sshAddress: null,
+        plan: "starter",
+        runningPlan: "free",
+        undeployedChanges: true,
+        undeployedChangesApplying: true,
+      }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+
+    expect(
+      screen.getByText(
+        "SSH needs a paid compute plan, and this service still runs Free. Its saved compute plan takes effect when the current deploy finishes.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Deploy it to apply/)).not.toBeInTheDocument();
+  });
+
   // w4/143: the reason used to sit in a hover-only title; it is visible text
   // now, with a link to the remedy the user can take.
   it("says a Free service needs a paid compute plan for SSH, and links to the plan", async () => {

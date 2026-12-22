@@ -121,6 +121,12 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
   },
+  "services.sshUnavailableApplyingPaidPlan": {
+    message:
+      "SSH erfordert einen kostenpflichtigen Compute-Plan, und dieser Service läuft noch auf Free. Sein gespeicherter Compute-Plan wird wirksam, sobald das aktuelle Deployment abgeschlossen ist.",
+    description:
+      "Why SSH is unavailable while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
+  },
   "services.sshRemedyResume": {
     message: "Service fortsetzen",
     description:
@@ -2911,6 +2917,12 @@ const deServices: Record<string, TranslationEntry> = {
       "Dieser Service läuft noch auf Free. Deploye ihn, um seinen gespeicherten Compute-Plan anzuwenden, und aktiviere dann den Wartungsmodus.",
     description:
       "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
+  "services.maintenanceModeApplyingPaidPlan": {
+    message:
+      "Dieser Service läuft noch auf Free. Du kannst den Wartungsmodus aktivieren, sobald das aktuelle Deployment abgeschlossen ist.",
+    description:
+      "Hint under the maintenance mode switch, disabled while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "Wartungsmodus umschalten",

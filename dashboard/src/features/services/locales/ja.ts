@@ -121,6 +121,12 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Why SSH is unavailable on a service that still runs Free while a paid plan saved through the API waits for its deploy (w5/m928)",
   },
+  "services.sshUnavailableApplyingPaidPlan": {
+    message:
+      "SSH には有料のコンピュートプランが必要ですが、このサービスはまだ Free で稼働しています。保存済みのコンピュートプランは、現在のデプロイが完了すると適用されます。",
+    description:
+      "Why SSH is unavailable while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
+  },
   "services.sshRemedyResume": {
     message: "サービスを再開",
     description:
@@ -2871,6 +2877,12 @@ const jaServices: Record<string, TranslationEntry> = {
       "このサービスはまだ Free で稼働しています。デプロイして保存済みのコンピュートプランを適用してから、メンテナンスモードをオンにしてください。",
     description:
       "Hint under the maintenance mode switch, disabled while the service still runs Free and a paid plan saved through the API waits for its deploy (w5/m928)",
+  },
+  "services.maintenanceModeApplyingPaidPlan": {
+    message:
+      "このサービスはまだ Free で稼働しています。現在のデプロイが完了すると、メンテナンスモードをオンにできます。",
+    description:
+      "Hint under the maintenance mode switch, disabled while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/270)",
   },
   "services.maintenanceModeToggleLabel": {
     message: "メンテナンスモードを切り替え",
