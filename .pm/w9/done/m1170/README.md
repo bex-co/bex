@@ -1,6 +1,6 @@
 # w9 · m1170 — The registry holds no sandbox image whose sandbox is gone, and the Zot volume has headroom again
 
-**Worker:** worker9 **Goal:** every repository under the sandbox registry prefix `snapshots/` belongs to something that still exists. The path that left 33 rootfs images with no owner is closed where it starts. The sweep that already deletes a deleted workspace's images also finds the images of gone sandboxes, in report mode first. A new ADR says who owns and who deletes each kind of registry content. Zot's volume is back under its 60–65% operating target, so build and deploy pushes do not start failing with 500. **Status:** blocked (production already carries `a3c9a90efe` (pin `b30b6c89aab8`), but this checkout cannot read the cluster since the 2026-12-18 rebuild: the user's post-rebuild `HCLOUD_TOKEN`, then t008; t001–t007, t009 and t010 done)
+**Worker:** worker9 **Goal:** every repository under the sandbox registry prefix `snapshots/` belongs to something that still exists. The path that left 33 rootfs images with no owner is closed where it starts. The sweep that already deletes a deleted workspace's images also finds the images of gone sandboxes, in report mode first. A new ADR says who owns and who deletes each kind of registry content. Zot's volume is back under its 60–65% operating target, so build and deploy pushes do not start failing with 500. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,10 +13,10 @@
 | t005 | [ADR130: every registry repository has an owner, and the registry's size is forecast](done/t005.md) — **DONE** | 1h30m | t003 |
 | t006 | [`OrphanSweeper` also finds the images of gone sandboxes in existing workspaces, in report mode](done/t006.md) — **DONE** | 3h | t005 |
 | t007 | [Every byte under `snapshots/` is attributed, and unowned bytes alert](done/t007.md) — **DONE** | 1h30m | t006 |
-| t008 | [Production: the space is back, the closed path leaves nothing, and the sweep's report reads clean](t008.md) | 45m | t001, t002, t004, t007 |
+| t008 | [Production: the space is back, the closed path leaves nothing, and the sweep's report reads clean](done/t008.md) — **DONE** | 45m | t001, t002, t004, t007 |
 | t009 | [Simplify](done/t009.md) — **DONE** | 15m | t008 |
 | t010 | [Test coverage](done/t010.md) — **DONE** | 45m | t008 |
-| t011 | [Closeout](t011.md) | 10m | t010 |
+| t011 | [Closeout](done/t011.md) — **DONE** | 10m | t010 |
 
 ## Definition of done
 
@@ -27,7 +27,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** item 1 of this session's `/recap-fix-by-the-way` (2026-12-14), the read-only investigation that followed, and the user's `/pm them to w9, including writing ADR`, which filed the plan from that investigation. [m1171](../m1171/README.md) holds the rest of the plan.
+- **Source:** item 1 of this session's `/recap-fix-by-the-way` (2026-12-14), the read-only investigation that followed, and the user's `/pm them to w9, including writing ADR`, which filed the plan from that investigation. [m1171](../../blocked/m1171/README.md) holds the rest of the plan.
 - **Measured on production 2026-12-14.** All reads were read-only: the kubelet stats summary, Zot's catalog and manifests through a loopback port-forward (the build-plane push credential was held in memory only), and `SELECT`s on the bex database. No repository, sandbox or workspace name is recorded here.
   - **Volume:** 72.7 of 98.3 GiB used (73.9%). It was 41.2 GiB on 2026-11-18. Reachable content, deduplicated, is 69.8 GiB, so GC is reclaiming what is unreferenced: the space is held by content that something still references.
   - **By kind** (each blob shared across repositories is split between them):
@@ -68,3 +68,10 @@
 - **Decision:** none. The milestone's scope and definition of done are unchanged.
 - **Remaining gate (the user's, `/unblock w9`):** the production read credentials issued after the rebuild, so that `scripts/ops/fetch-app-kubeconfig.sh` works. That means a `HCLOUD_TOKEN` the Hetzner API accepts, in this checkout's `.env` (mode 0600). If the rebuild replaced the `bex` SSH key or the control-plane host key, it also means that key and its pin (`~/.ssh/bex_cp_host_ed25519.pub` or a verified `BEX_SSH_KNOWN_HOSTS_FILE`).
 - **Next:** t008 reads step 1 again, because the rebuild may have restored Zot's volume and catalog from before 2026-12-15. It then runs steps 2–4 on production as written: a disposable `bex-canary` sandbox goes suspend → resume within one meter poll → terminate and leaves no tagged repository, and one report-mode round reads `owner_state="unowned"` under 1 GiB and names no repository that has an owner. t011 then closes.
+
+## Unblock record and close (2026-12-22 UTC)
+
+- **Affected:** w9/m1170 t008 and t011.
+- **Source:** verified evidence, `/loopx w9` dispatch. The gate of 2026-12-20 cleared: `scripts/ops/fetch-app-kubeconfig.sh` exits 0, production's API answers with 20 nodes Ready, and pin `96819d121ef8` carries `a3c9a90efe`.
+- **Decision:** none. The scope and the definition of done are unchanged.
+- **Outcome:** t008 ran on production and every line of the definition of done holds ([its evidence](done/t008.md)). The sweep's report mode is verified on 2026-12-22, and w9/m1171/t001 counts its week from that date.

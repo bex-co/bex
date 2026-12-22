@@ -1,6 +1,6 @@
 # w9 · m1171 — The sweep deletes what no one owns, the registry's size is forecast, and a firing warning reaches the board
 
-**Worker:** worker9 **Goal:** carry out ADR130 past [m1170](../m1170/README.md)'s report mode:
+**Worker:** worker9 **Goal:** carry out ADR130 past [m1170](../../done/m1170/README.md)'s report mode:
 
 - the sweep deletes the images of gone sandboxes;
 - Zot's size is forecast from each repository's plan count and bytes per build, with alerts on the forecast and on days to full;
@@ -31,7 +31,7 @@ The next leak, or the next plan upgrade that keeps 30 builds of a large image, i
 
 ## Source + Goal linkage
 
-- **Source:** the same investigation and request as [m1170](../m1170/README.md) (2026-12-14). Its README holds the measurements.
+- **Source:** the same investigation and request as [m1170](../../done/m1170/README.md) (2026-12-14). Its README holds the measurements.
 - **Goal linkage:** ADR130 D2–D5. Build and deploy pushes in every workspace depend on this volume ([ADR060](../../../../docs/ADR060-build-worker-reliability-and-performance.md) D4). Render's kept-build counts per plan stay as they are.
 - **Expected outcome:** a leak is deleted within a sweep round after its grace. The volume's need is known before it arrives, from the forecast rather than from 70% and 85% alerts. No warning fires for days unowned, as `ZotRegistryFillingUp` did from about 2026-12-07.
 - **Why now:** m1170 restores headroom, but by hand. Without these three, the next leak or plan upgrade repeats the same week.
@@ -46,7 +46,7 @@ The next leak, or the next plan upgrade that keeps 30 builds of a large image, i
 
 - **t002 and t003 shipped in `c448206e49`:** the registry forecast with its alerts, `scripts/alerts-unowned.sh` and the `alert-triage` routine. `01794b731e` fixed the red that m1170's alert left in the dashboard coverage check.
 - **t001 cannot start yet.**
-  - It depends on [m1170](../m1170/README.md) t008, which waits for production's pin to carry `a3c9a90efe`. Production's pin was `8332ebf9be91`, which does not carry it, so the sweep's report mode is not running yet.
+  - It depends on [m1170](../../done/m1170/README.md) t008, which waits for production's pin to carry `a3c9a90efe`. Production's pin was `8332ebf9be91`, which does not carry it, so the sweep's report mode is not running yet.
   - A clean week of reports cannot end before 2026-12-22.
 - **Next, once the gate clears:**
   - t001 reads the date m1170 t008 recorded. If seven days have not passed since then, it parks the milestone again with `date gate:` that date plus seven days.
