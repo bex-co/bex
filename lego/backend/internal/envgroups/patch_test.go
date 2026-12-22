@@ -96,6 +96,48 @@ func TestPatchEnvironmentStagesMixedOpaqueChangesAndDeploysOnce(t *testing.T) {
 	}
 }
 
+// w34-routine/281: a list a group save has nothing for is [], never null, on
+// REST and MCP, whose JSON is the result as marshaled.
+func TestPatchEnvironmentAnswersEmptyListsAsArrays(t *testing.T) {
+	for _, mode := range []SaveMode{SaveModeOnly, SaveModeDeploy} {
+		for name, links := range map[string][]string{"unlinked": nil, "linked": {"web"}} {
+			t.Run(string(mode)+"/"+name, func(t *testing.T) {
+				svc := newService(newFakeStore(), sampleApp("web"))
+				group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared", ServiceIDs: links})
+				if err != nil {
+					t.Fatal(err)
+				}
+				check := func(surface string, got map[string]any) {
+					t.Helper()
+					affected := make([]any, len(links))
+					for i, id := range links {
+						affected[i] = id
+					}
+					for key, want := range map[string][]any{
+						"envVarKeys": {}, "secretFileNames": {}, "failedServiceIds": {}, "affectedServiceIds": affected,
+					} {
+						if !reflect.DeepEqual(got[key], any(want)) {
+							t.Errorf("%s: %s = %#v, want %#v", surface, key, got[key], want)
+						}
+					}
+				}
+				rec := serveREST(svc, http.MethodPatch, "/v1/env-groups/"+group.ID+"/contents", `{"saveMode":"`+string(mode)+`"}`)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("REST = %d %s", rec.Code, rec.Body)
+				}
+				var got map[string]any
+				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+					t.Fatal(err)
+				}
+				check("REST", got)
+				got = nil
+				callTool(t, mcpSession(t, svc), "patch_env_group_environment", map[string]any{"id": group.ID, "saveMode": string(mode)}, &got)
+				check("MCP", got)
+			})
+		}
+	}
+}
+
 // w4/m195: on an unlinked group whose sorted DEST precedes SOURCE, deleting
 // DEST and renaming SOURCE into it is one revision-checked save that advances
 // the revision once and carries SOURCE's exact bytes.

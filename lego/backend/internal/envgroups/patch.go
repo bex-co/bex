@@ -21,7 +21,6 @@ import (
 	"errors"
 	"log"
 	"maps"
-	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -277,11 +276,13 @@ func (s *Service) patchContentsFromSnapshot(ctx context.Context, g store.EnvGrou
 	if current, err := s.readGroup(ctx, gid); err == nil {
 		g = current
 	}
+	// An empty list is a JSON array, never null.
 	result := EnvironmentPatchResult{
-		EnvVarKeys:         slices.Sorted(maps.Keys(next.env)),
-		SecretFileNames:    slices.Sorted(maps.Keys(next.files)),
+		EnvVarKeys:         core.SortedKeys(next.env),
+		SecretFileNames:    core.SortedKeys(next.files),
 		Revision:           encodeEnvGroupRevision(generation),
-		AffectedServiceIDs: slices.Clone(g.ServiceLinks),
+		AffectedServiceIDs: append([]string{}, g.ServiceLinks...),
+		FailedServiceIDs:   []string{},
 		stored:             op.EnvChanged || op.FilesChanged,
 	}
 	return result, nil

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +75,81 @@ func TestEnvironmentPatchRevisionAcrossSurfaces(t *testing.T) {
 	}
 }
 
+// w34-routine/281: a revision-checked save answers the service's secret files,
+// which it cannot change, exactly as a sparse save does, and [] for a service
+// that has none.
+func TestEnvironmentPatchAnswersHeldSecretFilesAcrossSurfaces(t *testing.T) {
+	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
+		for _, mode := range []SaveMode{SaveModeOnly, SaveModeDeploy} {
+			for _, held := range [][]any{{"a.pem", "b.txt"}, {}} {
+				t.Run(fmt.Sprintf("%s/%s/%d files", surface, mode, len(held)), func(t *testing.T) {
+					store := newVersionedFakeSecretStore()
+					store.m[envPath("web")] = map[string]string{"TOKEN": "initial"}
+					if len(held) > 0 {
+						store.m[filesPath("web")] = map[string]string{"b.txt": "b", "a.pem": "a"}
+					}
+					call := environmentPatchSurfaceCall(t, newService(store, sampleApp("web")), surface)
+					check := func(save string, result map[string]any) {
+						t.Helper()
+						if got := result["secretFileNames"]; !reflect.DeepEqual(got, held) {
+							t.Errorf("%s: secretFileNames = %#v, want %#v", save, got, held)
+						}
+						if got := result["envVarKeys"]; !reflect.DeepEqual(got, []any{"TOKEN"}) {
+							t.Errorf("%s: envVarKeys = %#v", save, got)
+						}
+					}
+					patch := func(value string) map[string]any {
+						return map[string]any{"saveMode": string(mode), "envVars": []map[string]any{{"key": "TOKEN", "value": value}}}
+					}
+					check("sparse", call(patch("sparse")))
+					snapshot, err := store.GetVersioned(context.Background(), envPath("web"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					revision := encodeEnvRevision(snapshot.Version)
+					// The second save stores the value already held.
+					for _, save := range []string{"changed", "unchanged"} {
+						args := patch("checked")
+						args["expectedEnvRevision"] = revision
+						result := call(args)
+						check(save, result)
+						revision = result["revision"].(string)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Secret files that cannot be read refuse the save before it writes anything,
+// so the caller's revision still stands for a retry.
+func TestEnvironmentCASUnreadableSecretFilesSaveNothing(t *testing.T) {
+	store := newVersionedFakeSecretStore()
+	store.m[envPath("web")] = map[string]string{"TOKEN": "initial"}
+	svc := newService(unreadableFilesStore{store}, sampleApp("web"))
+	revision := encodeEnvRevision(0)
+	_, err := svc.PatchEnvironment(auditCtx(), "web", EnvironmentPatch{
+		SaveMode: SaveModeDeploy, ExpectedEnvRevision: &revision,
+		EnvVars: []EnvVarPatch{{Key: "TOKEN", Value: "next"}},
+	})
+	if err == nil {
+		t.Fatal("the save answered without the secret files it could not read")
+	}
+	if store.versions[envPath("web")] != 0 || store.m[envPath("web")]["TOKEN"] != "initial" {
+		t.Fatalf("the refused save wrote: version %d, %v", store.versions[envPath("web")], store.m[envPath("web")])
+	}
+}
+
+// unreadableFilesStore fails every read of a secret-files map.
+type unreadableFilesStore struct{ *versionedFakeSecretStore }
+
+func (s unreadableFilesStore) Get(ctx context.Context, path string) (map[string]string, error) {
+	if path == filesPath("web") {
+		return nil, errors.New("store down")
+	}
+	return s.versionedFakeSecretStore.Get(ctx, path)
+}
+
 func environmentPatchSurfaceCall(t *testing.T, svc *Service, surface string) func(map[string]any) map[string]any {
 	t.Helper()
 	var call func(map[string]any) map[string]any
@@ -105,7 +181,7 @@ func environmentPatchSurfaceCall(t *testing.T, svc *Service, surface string) fun
 		call = func(args map[string]any) map[string]any {
 			variable := args["envVars"].([]map[string]any)[0]
 			result := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-				RequestString:  `mutation($mode:String!,$revision:String,$value:String!) { patchServiceEnvironment(serviceId:"web", saveMode:$mode, expectedEnvRevision:$revision, envVars:[{key:"TOKEN",value:$value}]) { revision rolledOut rolloutError } }`,
+				RequestString:  `mutation($mode:String!,$revision:String,$value:String!) { patchServiceEnvironment(serviceId:"web", saveMode:$mode, expectedEnvRevision:$revision, envVars:[{key:"TOKEN",value:$value}]) { envVarKeys secretFileNames revision rolledOut rolloutError } }`,
 				VariableValues: map[string]any{"mode": args["saveMode"], "revision": args["expectedEnvRevision"], "value": variable["value"]},
 			})
 			if len(result.Errors) != 0 {

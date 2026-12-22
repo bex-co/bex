@@ -539,10 +539,9 @@ func TestPatchEnvironmentCASAllowsOneWinnerAndDoesNotLeakConflict(t *testing.T) 
 	if projection.Annotations[envProjectionRevisionAnnotation] != encodeEnvRevision(1) {
 		t.Fatalf("projection owner annotation = %#v", projection.Annotations)
 	}
-	for _, path := range store.reads {
-		if path == filesPath("web") {
-			t.Fatalf("CAS path read secret files: %v", store.reads)
-		}
+	// It reads the secret files for its answer (w34-routine/281) and writes none.
+	if files, written := store.m[filesPath("web")]; written || store.versions[filesPath("web")] != 0 {
+		t.Fatalf("CAS path wrote secret files: %v", files)
 	}
 	restartedAt := getApp(t, counting, "web").Spec.RestartedAt
 

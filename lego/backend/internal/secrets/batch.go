@@ -405,7 +405,13 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 	if err := applyEnvPatch(env, patch.EnvVars); err != nil {
 		return EnvironmentPatchResult{}, err
 	}
-	result := environmentPatchResult(env, nil, false)
+	// The patch touches no secret file, but the answer lists them as the sparse
+	// path's does. Read before the write, so a failed read saves nothing.
+	files, err := s.readMap(ctx, filesPath(service))
+	if err != nil {
+		return EnvironmentPatchResult{}, err
+	}
+	result := environmentPatchResult(env, files, false)
 	held := moved
 	moved = preserveUnchangedBlueprintEnv(oldEnv, env, held, declaredByBlueprint(a))
 	if len(held) != 0 && len(moved) == 0 && maps.Equal(oldEnv, env) {
@@ -1035,10 +1041,12 @@ func patchWithinQuota(before, after map[string]string, q mapQuota) error {
 	return err
 }
 
+// environmentPatchResult lists the names env and files hold. An empty list is
+// a JSON array, never null.
 func environmentPatchResult(env, files map[string]string, rolledOut bool) EnvironmentPatchResult {
 	return EnvironmentPatchResult{
-		EnvVarKeys:      slices.Sorted(maps.Keys(env)),
-		SecretFileNames: slices.Sorted(maps.Keys(files)),
+		EnvVarKeys:      core.SortedKeys(env),
+		SecretFileNames: core.SortedKeys(files),
 		RolledOut:       rolledOut,
 	}
 }
