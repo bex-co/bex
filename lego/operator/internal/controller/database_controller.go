@@ -794,9 +794,10 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// `parameters` it is a "fixed configuration parameter" the admission webhook
 	// rejects outright.
 	// The logging, planner and memory settings Render's configuration file
-	// runs (logParameters, w6/312; plannerParameters, w6/310) and its worker
-	// counts (workerParameters, w6/311) sit under the tenant's parameters, so
-	// a legacy declared value of any spelling wins. Every image takes them:
+	// runs (logParameters, w6/312; plannerParameters, w6/310), its worker
+	// counts (workerParameters, w6/311) and its keepalives, standby delays and
+	// time zone (sessionParameters, w6/313) sit under the tenant's parameters,
+	// so a legacy declared value of any spelling wins. Every image takes them:
 	// they are PostgreSQL's own, and every major takes them. They reload, so
 	// an existing database adopts them without a restart, except
 	// max_worker_processes, which a running Cluster keeps until a restart it
@@ -804,6 +805,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	defaults := plannerParameters(p.plan)
 	maps.Copy(defaults, workerParameters())
 	maps.Copy(defaults, logParameters())
+	maps.Copy(defaults, sessionParameters())
 	pgParams := map[string]any{"pg_stat_statements.track": "all"}
 	for k, v := range p.parameters {
 		name := strings.ToLower(strings.TrimSpace(k))

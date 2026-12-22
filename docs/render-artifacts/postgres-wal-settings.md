@@ -37,15 +37,15 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `log_min_duration_statement` | 2000 ms | configuration file | — | 2000 ms | — |
 | `log_rotation_age` | 1440 min | configuration file | — | 0 | mechanism |
 | `log_rotation_size` | 10240 kB | configuration file | — | 0 | mechanism |
-| `log_timezone` | UTC | configuration file | — | `Etc/UTC` | [w6/313](../../.pm/w6/313.md) |
+| `log_timezone` | UTC | configuration file | — | `Etc/UTC`; `UTC` since [w6/313](../../.pm/w6/done/313.md) | — |
 | `log_truncate_on_rotation` | on | configuration file | — | off | mechanism |
 | `maintenance_work_mem` | 16 MB | configuration file | — | 64 MB; 16 MB, a sixteenth of the plan's RAM, since [w6/310](../../.pm/w6/done/310.md) | — |
 | `max_connections` | 103 | configuration file | 103 | 103 | — ([w6/m1152](../../.pm/w6/done/m1152/README.md)) |
 | `max_parallel_maintenance_workers` | 1 | configuration file | — | 2; 1 since [w6/311](../../.pm/w6/done/311.md) | — |
 | `max_parallel_workers` | 1 | configuration file | — | 32; 1 since [w6/311](../../.pm/w6/done/311.md) | — |
 | `max_parallel_workers_per_gather` | 1 | configuration file | — | 2; 1 since [w6/311](../../.pm/w6/done/311.md) | — |
-| `max_standby_archive_delay` | -1 | configuration file | — | 30 s | [w6/313](../../.pm/w6/313.md) |
-| `max_standby_streaming_delay` | -1 | configuration file | — | 30 s | [w6/313](../../.pm/w6/313.md) |
+| `max_standby_archive_delay` | -1 | configuration file | — | 30 s; -1 since [w6/313](../../.pm/w6/done/313.md) | — |
+| `max_standby_streaming_delay` | -1 | configuration file | — | 30 s; -1 since [w6/313](../../.pm/w6/done/313.md) | — |
 | `max_wal_senders` | 6 | configuration file | 6 | 10 | [w6/295](../../.pm/w6/blocked/295.md) |
 | `max_wal_size` | 128 MB | configuration file | 128 MB | 128 MB at 1 GB | — |
 | `max_worker_processes` | 8 | configuration file | — | 32; 8 since [w6/311](../../.pm/w6/done/311.md), from a running database's next restart | — |
@@ -54,11 +54,11 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `random_page_cost` | 1.1 | configuration file | — | 4; 1.1 since [w6/310](../../.pm/w6/done/310.md) | — |
 | `shared_buffers` | 64 MB | configuration file | 64 MB | 64 MB | — |
 | `ssl` | on | configuration file | — | on | — |
-| `tcp_keepalives_count` | 5 | configuration file | — | 0, the kernel's (9) | [w6/313](../../.pm/w6/313.md) |
-| `tcp_keepalives_idle` | 300 s | configuration file | — | 0, the kernel's (7200 s) | [w6/313](../../.pm/w6/313.md) |
-| `tcp_keepalives_interval` | 60 s | configuration file | — | 0, the kernel's (75 s) | [w6/313](../../.pm/w6/313.md) |
+| `tcp_keepalives_count` | 5 | configuration file | — | 0, the kernel's (9); 5 since [w6/313](../../.pm/w6/done/313.md) | — |
+| `tcp_keepalives_idle` | 300 s | configuration file | — | 0, the kernel's (7200 s); 300 s since [w6/313](../../.pm/w6/done/313.md) | — |
+| `tcp_keepalives_interval` | 60 s | configuration file | — | 0, the kernel's (75 s); 60 s since [w6/313](../../.pm/w6/done/313.md) | — |
 | `temp_buffers` | 8 MB | configuration file | — | 8 MB | — |
-| `TimeZone` | UTC | database | — | `Etc/UTC` | [w6/313](../../.pm/w6/313.md) |
+| `TimeZone` | UTC | database | — | `Etc/UTC`; `UTC` from the configuration file since [w6/313](../../.pm/w6/done/313.md) | — |
 | `unix_socket_permissions` | 0777 | configuration file | — | 0777 | — |
 | `wal_compression` | lz4 | configuration file | off (`default`) | off; lz4 on 15 and later since [w6/293](../../.pm/w6/done/293.md) | — |
 | `wal_level` | replica | configuration file | replica | logical | [w6/295](../../.pm/w6/blocked/295.md) |
@@ -88,6 +88,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 - **A read replica never cancels a query for a replay conflict.** Both `max_standby_*_delay` are -1, so replay waits for the query.
 - **Idle connections are probed after 5 minutes,** every 60 s, 5 times (`tcp_keepalives_*`).
 - **The time zone is UTC, spelled `UTC`.** The configuration file sets `log_timezone`, and an `ALTER DATABASE … SET TimeZone = 'utc'` on the application database sets `TimeZone` (`pg_db_role_setting`, all roles).
+- **bex runs the same three since w6/313,** with `TimeZone` from the configuration file rather than on the application database, which `SHOW` cannot tell apart ([ADR009 § Keepalives, standby delays and the time zone are Render's](../ADR009-postgresql-management.md#keepalives-standby-delays-and-the-time-zone-are-renders-w6313)).
 - **New passwords are stored as MD5.** `password_encryption` is `md5`, and `GET /v1/postgres/{postgresId}` answers `"passwordEncryption": "md5"` for the same database. Whether a database Render creates today starts on `md5` cannot be read without a create.
 - **Render loads `pg_stat_statements`, `pgaudit` and `timescaledb`.** Their settings appear in `pg_settings`, all at their defaults: `pg_stat_statements.track` `top`, `pgaudit.log` `none`. `shared_preload_libraries` itself answers `permission denied` without `pg_read_all_settings`. The application database has `citext`, `pg_stat_statements`, `plpgsql` and `uuid-ossp`.
 - **Render's own sessions leave no trace.** Five of Render's roles, a superuser among them, carry role settings that turn statement tracking, auditing, activity tracking and statement logging off for their own sessions: `pg_stat_statements.track=none`, `pgaudit.log=none`, `track_activities=off`, `log_min_duration_statement=-1`, `log_statement=none`. bex gets the same result in Query Insights by leaving its reserved roles out of `pg_stat_statements` (`lego/backend/internal/postgres/insights.go`).
