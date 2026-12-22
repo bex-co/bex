@@ -382,6 +382,17 @@ describe("Add variable › Datastore URL", () => {
     }
     expect(within(picker).queryByRole("option")).toBeNull();
 
+    // A query of spaces alone lists nothing and is named, as Render's is.
+    await user.clear(
+      within(picker).getByRole("combobox", { name: "Datastore search" }),
+    );
+    await user.type(
+      within(picker).getByRole("combobox", { name: "Datastore search" }),
+      " ",
+    );
+    expect(within(picker).getByText("No results for “ ”")).toBeVisible();
+    expect(within(picker).queryByRole("option")).toBeNull();
+
     // A search that matches one narrows the groups to it.
     await user.clear(
       within(picker).getByRole("combobox", { name: "Datastore search" }),

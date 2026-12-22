@@ -3,7 +3,6 @@ import {
   datastoreUrlKey,
   datastoreUrlOptions,
   groupDatastoreOptions,
-  matchesDatastoreSearch,
   type DatastoreUrlPermissions,
   type DatastoreUrlScope,
   type DatastoreUrlSources,
@@ -279,6 +278,8 @@ describe("Render's order and groups", () => {
 });
 
 describe("search", () => {
+  // w4/858: Render's `ee`, fuzzysort 3.1.0 at threshold 0.4 over the name,
+  // the environment's name and the project's name.
   const [staged] = datastoreUrlOptions(
     {
       projects,
@@ -288,20 +289,63 @@ describe("search", () => {
     scope(null),
     ADMIN,
   );
+  const matches = (query: string) =>
+    groupDatastoreOptions([staged], query).internal.includes(staged);
 
   it("matches the name, the environment or the project, in any case", () => {
     for (const query of ["ORDERS", "staging", "shop"]) {
-      expect(matchesDatastoreSearch(staged, query)).toBe(true);
+      expect(matches(query)).toBe(true);
     }
-    expect(matchesDatastoreSearch(staged, "billing")).toBe(false);
+    expect(matches("billing")).toBe(false);
+    expect(matches("bdro")).toBe(false);
   });
 
-  it("matches each word's characters in order, as Render's fuzzy search does", () => {
-    expect(matchesDatastoreSearch(staged, "ordb")).toBe(true);
-    expect(matchesDatastoreSearch(staged, "bdro")).toBe(false);
-    // Words split at spaces and slashes, as `ee` splits them; each must match.
-    expect(matchesDatastoreSearch(staged, "shop / staging")).toBe(true);
-    expect(matchesDatastoreSearch(staged, "shop/vault")).toBe(false);
+  // Each dropped query holds its characters in order in that key, which a
+  // match without fuzzysort's score kept.
+  it.each([
+    ["the name", "ordb", "orsb"],
+    ["the environment's name", "stag", "sng"],
+    ["the project's name", "sho", "shp"],
+  ])(
+    "keeps a match on %s scoring 0.4 or more and drops a scattered one",
+    (_, kept, dropped) => {
+      expect(matches(kept)).toBe(true);
+      expect(matches(dropped)).toBe(false);
+    },
+  );
+
+  it("scores the query's words together, split at spaces and slashes", () => {
+    expect(matches("shop / staging")).toBe(true);
+    expect(matches("shop/staging")).toBe(true);
+    expect(matches("shop/vault")).toBe(false);
+    // Each word is in order somewhere, but "sng" pulls the score under 0.4.
+    expect(matches("shop sng")).toBe(false);
+  });
+
+  it("keeps nothing for a query of spaces and slashes alone, as Render's does", () => {
+    expect(groupDatastoreOptions([staged], "")).toEqual({
+      internal: [staged],
+      external: [],
+    });
+    for (const query of [" ", " / "]) {
+      expect(groupDatastoreOptions([staged], query)).toEqual({
+        internal: [],
+        external: [],
+      });
+    }
+  });
+
+  it("keeps Render's order, not the score's", () => {
+    const options = datastoreUrlOptions(
+      { databases: [db("orders-db", null), db("old-orders", null)] },
+      scope(null),
+      ADMIN,
+    );
+    expect(options.map((o) => o.name)).toEqual(["old-orders", "orders-db"]);
+    // "orders-db" scores higher, and still comes second.
+    expect(
+      groupDatastoreOptions(options, "orders").internal.map((o) => o.name),
+    ).toEqual(["old-orders", "orders-db"]);
   });
 
   it("filters before grouping, so a search can empty both groups", () => {

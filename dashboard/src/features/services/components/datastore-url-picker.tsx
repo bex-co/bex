@@ -260,7 +260,8 @@ function DatastoreEmpty({ query }: { query: string }) {
         <Search aria-hidden="true" className="size-4" />
       </span>
       <div className="w-full max-w-md space-y-2">
-        {query.trim() ? (
+        {/* Render's `e&&e!==""`: a query of spaces alone is named too. */}
+        {query ? (
           <p className="truncate text-center font-semibold">
             {t("services.envDatastoreNoResults", { query })}
           </p>

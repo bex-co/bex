@@ -13,6 +13,7 @@
  * the same rules again.
  */
 
+import fuzzysort from "fuzzysort";
 import { nonNull } from "@/common/lib/non-null";
 import { isSuspended } from "@/features/services/lib/status";
 import { compareEnvName } from "@/features/services/lib/env-sort";
@@ -231,34 +232,37 @@ export function datastoreUrlOptions(
   return options.sort(compareOptions);
 }
 
-/** Whether every character of `word` appears in `text` in order. */
-function inOrder(word: string, text: string): boolean {
-  let at = 0;
-  for (const char of text) {
-    if (char === word[at]) at++;
-    if (at === word.length) return true;
-  }
-  return at === word.length;
-}
+/** The fields Render's search scores, its `keys` (w4/858). */
+const SEARCH_KEYS = [
+  "name",
+  "environmentName",
+  "projectName",
+] as const satisfies ReadonlyArray<keyof DatastoreOption>;
 
 /**
- * Render's search (`ee` over fuzzysort): the query's words, split at spaces
- * and slashes, each found in order in the name, the environment's name or the
- * project's name, without regard to case.
+ * Render's search: `ee` over fuzzysort 3.1.0, the version Render's bundle
+ * carries. The query's spaces and slashes collapse to one space, and a
+ * datastore is kept when fuzzysort scores the name, the environment's name and
+ * the project's name together at 0.4 or more. A query with nothing left after
+ * that keeps none, as Render's does. The options keep their own order: Render
+ * sorts the matches again (`dr`), so the score orders nothing.
  */
-export function matchesDatastoreSearch(
-  option: DatastoreOption,
+function searchDatastoreOptions(
+  options: readonly DatastoreOption[],
   query: string,
-): boolean {
-  const words = query
-    .toLowerCase()
-    .replace(/[\s/]+/g, " ")
-    .trim()
-    .split(" ");
-  const keys = [option.name, option.environmentName, option.projectName]
-    .filter((key): key is string => Boolean(key))
-    .map((key) => key.toLowerCase());
-  return words.every((word) => !word || keys.some((key) => inOrder(word, key)));
+): DatastoreOption[] {
+  const search = query.replace(/[\s/]+/g, " ").trim();
+  if (!search) return [];
+  const kept = new Set(
+    fuzzysort
+      .go(search, options, {
+        keys: SEARCH_KEYS,
+        threshold: 0.4,
+        limit: options.length,
+      })
+      .map((result) => result.obj),
+  );
+  return options.filter((option) => kept.has(option));
 }
 
 /** Render's `dr`: same-region datastores first, then the others. */
@@ -266,9 +270,8 @@ export function groupDatastoreOptions(
   options: readonly DatastoreOption[],
   query: string,
 ): DatastoreOptionGroups {
-  const matched = query.trim()
-    ? options.filter((option) => matchesDatastoreSearch(option, query))
-    : options;
+  // Render's `if(p)`: any typed query searches, even one of spaces alone.
+  const matched = query ? searchDatastoreOptions(options, query) : options;
   return {
     internal: matched.filter((option) => option.internal),
     external: matched.filter((option) => !option.internal),
