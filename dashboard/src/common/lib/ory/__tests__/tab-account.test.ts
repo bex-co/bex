@@ -16,6 +16,9 @@ function signedIn(account: string): Session {
   return { id: `ses-${account}`, identity: { id: account } } as Session;
 }
 
+/** `path` as an absolute URL on the tab's own origin. */
+const here = (path: string) => `${window.location.origin}${path}`;
+
 /** Long enough for a BroadcastChannel message to reach every listener. */
 const delivered = () => new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -59,7 +62,7 @@ describe("a tab's account", () => {
     otherTab.postMessage({ account: null });
 
     await vi.waitFor(() =>
-      expect(reload).toHaveBeenCalledWith("/services/srv-1?tab=logs"),
+      expect(reload).toHaveBeenCalledWith(here("/services/srv-1?tab=logs")),
     );
     expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
     expect(sessionStorage.getItem(HISTORY_KEY)).toBeNull();
@@ -72,7 +75,7 @@ describe("a tab's account", () => {
     otherTab.postMessage({ account: "usr-b" });
 
     await vi.waitFor(() =>
-      expect(reload).toHaveBeenCalledWith("/services/srv-1?tab=logs"),
+      expect(reload).toHaveBeenCalledWith(here("/services/srv-1?tab=logs")),
     );
   });
 
@@ -122,8 +125,32 @@ describe("a tab's account", () => {
       "/blueprints?view=list#top",
     );
 
-    expect(reload).toHaveBeenCalledWith("/blueprints?view=list");
+    expect(reload).toHaveBeenCalledWith(here("/blueprints?view=list"));
     expect(await stillHeld(navigation)).toBe(true);
+  });
+
+  it("reloads its own path on its own origin, whatever that path holds", async () => {
+    window.history.replaceState(null, "", "/.//other.example/x?tab=logs#top");
+    await holdTabToAccount(signedIn("usr-a"), "/other.example/x");
+
+    otherTab.postMessage({ account: "usr-b" });
+
+    await vi.waitFor(() =>
+      expect(reload).toHaveBeenCalledWith(here("//other.example/x?tab=logs")),
+    );
+  });
+
+  it.each([
+    ["//other.example/x", here("//other.example/x")],
+    ["/\\other.example/x", here("//other.example/x")],
+    ["https://other.example/x", here("/")],
+    ["other.example", here("/")],
+  ])("reloads the destination %s on its own origin", async (href, expected) => {
+    await holdTabToAccount(signedIn("usr-a"), "/services/srv-1");
+
+    void holdTabToAccount(signedIn("usr-b"), href);
+
+    expect(reload).toHaveBeenCalledWith(expected);
   });
 
   it("keeps its account through a signed-out answer, until another account appears", async () => {

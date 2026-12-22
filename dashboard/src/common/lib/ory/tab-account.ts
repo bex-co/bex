@@ -43,15 +43,29 @@ function isAnnouncement(data: unknown): data is Announcement {
   return account === null || typeof account === "string";
 }
 
-function withoutHash(href: string): string {
-  const hash = href.indexOf("#");
-  return hash < 0 ? href : href.slice(0, hash);
+/**
+ * The root-relative `href` as an absolute URL on this tab's own origin,
+ * without its hash, so the same URL loads afresh rather than only scrolling.
+ * Whatever the path holds, the URL stays on this origin: anything that would
+ * resolve elsewhere becomes the origin's root.
+ */
+function sameOriginHref(href: string): string {
+  const { origin } = window.location;
+  try {
+    const url = new URL(origin + href);
+    if (href.startsWith("/") && url.origin === origin) {
+      url.hash = "";
+      return url.href;
+    }
+  } catch {
+    // Not a URL: load the root instead.
+  }
+  return `${origin}/`;
 }
 
 /**
  * Forget what the tab holds for its account and load `href` as a new document.
- * The hash is dropped so the same URL still loads afresh rather than only
- * scrolling. Never resolves: the caller holds while the document is replaced.
+ * Never resolves: the caller holds while the document is replaced.
  */
 function leaveAccount(href: string): Promise<never> {
   if (!leaving) {
@@ -60,7 +74,7 @@ function leaveAccount(href: string): Promise<never> {
     // these two survive a reload in the tab's sessionStorage.
     forgetReauthDrafts();
     forgetSqlHistory();
-    reloadDocument(withoutHash(href));
+    reloadDocument(sameOriginHref(href));
   }
   return new Promise<never>(() => {});
 }
@@ -87,8 +101,9 @@ function announce(account: string | null): void {
 
 /**
  * Listen for the other tabs' announcements, once per page. `reload` loads an
- * href as a new document; the router passes one that skips the unsaved-changes
- * prompt, since those edits belong to the account that is no longer signed in.
+ * absolute URL on this origin as a new document; the router passes one that
+ * skips the unsaved-changes prompt, since those edits belong to the account
+ * that is no longer signed in.
  */
 export function installTabAccountSync(reload?: (href: string) => void): void {
   if (typeof window === "undefined" || channel) return;

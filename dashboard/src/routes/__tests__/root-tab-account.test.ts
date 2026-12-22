@@ -94,7 +94,9 @@ describe("the root route and the tab's account", () => {
     const rendered = vi.fn();
     void navigate("/services/srv-1?tab=logs#latest").then(rendered);
     await vi.waitFor(() =>
-      expect(reload).toHaveBeenCalledWith("/services/srv-1?tab=logs"),
+      expect(reload).toHaveBeenCalledWith(
+        `${window.location.origin}/services/srv-1?tab=logs`,
+      ),
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
