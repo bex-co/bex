@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -74,7 +75,13 @@ func clipText(s string) (out string, clipped, already bool) {
 }
 
 // capFullOutput bounds one full output at MaxFullOutputBytes, marking the cut.
+// The full copy is stored in a Postgres text column, which refuses NUL and
+// invalid UTF-8 (SQLSTATE 22021) and would roll back the whole transcript
+// append with the row, so the text is made storable first — the same strip
+// core.BoundText does for bounded diagnostics (w34-routine/250), kept local
+// because this package is a leaf the gateway tee imports.
 func capFullOutput(s string) string {
+	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "")
 	if len(s) <= MaxFullOutputBytes {
 		return s
 	}
