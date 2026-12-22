@@ -7,7 +7,7 @@
 - a warning that fires with no board item owning it becomes one;
 - the evidence decides whether `snapshots/` needs a volume of its own.
 
-The next leak, or the next plan upgrade that keeps 30 builds of a large image, is then caught weeks before any push can fail. **Status:** blocked (pin must carry `a3c9a90efe`, `c448206e49`; date gate: 2026-12-22; then t001, which waits for m1170 t008 and seven clean days of report mode; t002 and t003 done)
+The next leak, or the next plan upgrade that keeps 30 builds of a large image, is then caught weeks before any push can fail. **Status:** blocked (pin must carry `a757c5f7d9`; date gate: 2026-12-29, the end of t001's seven clean days of report mode; t002 and t003 done)
 
 ## Tasks (in order)
 
@@ -51,3 +51,12 @@ The next leak, or the next plan upgrade that keeps 30 builds of a large image, i
 - **Next, once the gate clears:**
   - t001 reads the date m1170 t008 recorded. If seven days have not passed since then, it parks the milestone again with `date gate:` that date plus seven days.
   - Otherwise t001 switches the sweep to `delete`. t004 and t005 follow.
+
+## Unblock record and parked again (2026-12-22)
+
+- **The old gate cleared.** Production's pin `96819d121ef8` carries `a3c9a90efe` and `c448206e49`, and w9/m1170/t008 verified the sweep's report mode on 2026-12-22 (UTC). t001's seven days end on 2026-12-29, so the sweep stays in `report`.
+- **The parts of t005 that do not need delete mode ran early** ([t005](t005.md) § Evidence).
+  - The `alert-triage` command found no unowned alert.
+  - The forecast had never run on production: `bex_registry_forecast_bytes` was absent. The operator looked for the push credential under `.dockerconfigjson`, but `scripts/registry-secrets.sh` writes `bex-registry-push` with the key `config.json`. `a757c5f7d9` reads either key.
+- **Open gap:** no alert fires when the forecast stops updating. `ZotRegistryForecastOverCapacity` has nothing to compare and stays silent, so this failure went unseen until the check. `bex_registry_forecast_success_timestamp_seconds` is there to alert on; t007 decides whether to.
+- **Next, once the gate clears:** t001 reads the week's reports and switches the sweep to `delete`. t005 then plants its orphan and compares the forecast series with a hand calculation.
