@@ -681,7 +681,7 @@ func FreeSlots(items []appv1alpha1.KeyValue, tenantID string) []core.FreeSlotIns
 			Name:        kv.Name,
 			DisplayName: name,
 			Plan:        kv.Spec.Plan,
-			CreatedAt:   kv.CreationTimestamp.Time,
+			CreatedAt:   core.CreatedAt(&kv),
 			Terminating: !kv.DeletionTimestamp.IsZero(),
 		}, true
 	})

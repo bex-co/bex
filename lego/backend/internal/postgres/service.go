@@ -1160,7 +1160,7 @@ func FreeSlots(items []appv1alpha1.Database, tenantID string) []core.FreeSlotIns
 			Name:        d.Name,
 			DisplayName: cmp.Or(d.Spec.Name, d.Name),
 			Plan:        d.Spec.Plan,
-			CreatedAt:   d.CreationTimestamp.Time,
+			CreatedAt:   core.CreatedAt(&d),
 			Terminating: !d.DeletionTimestamp.IsZero(),
 		}, true
 	})
