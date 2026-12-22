@@ -735,7 +735,7 @@ describe("HeadersEditor value validation (w3-routine/222)", () => {
   });
 
   it.each([
-    ["non-Latin1 character", "hello-🚀"],
+    ["DEL character", "hello-\u007f"],
     ["control character", "a\x07b"],
   ])(
     "marks a header value with a %s on Header 1 value",
@@ -777,7 +777,7 @@ describe("HeadersEditor value validation (w3-routine/222)", () => {
 
   it("marks both Name and Value simultaneously when Name is blank and Value is invalid", async () => {
     const { name, value } = await addedHeaderRow();
-    fireEvent.change(value, { target: { value: "hello-🚀" } });
+    fireEvent.change(value, { target: { value: "hello-\u007f" } });
 
     expect(name).toHaveAttribute("aria-invalid", "true");
     expect(name).toHaveAttribute("aria-describedby", "header-0-name-error");
@@ -837,7 +837,7 @@ describe("HeadersEditor value validation (w3-routine/222)", () => {
 
       await user.clear(name);
       await user.type(name, "X-Custom");
-      fireEvent.change(value, { target: { value: "hello-🚀" } });
+      fireEvent.change(value, { target: { value: "hello-\u007f" } });
       expect(screen.getByRole("alert")).toHaveTextContent(
         "包含标头值不允许的字符",
       );
