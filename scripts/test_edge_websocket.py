@@ -27,6 +27,7 @@ import base64
 import concurrent.futures
 import hashlib
 import http.server
+import itertools
 import os
 from pathlib import Path
 import shutil
@@ -49,6 +50,7 @@ PLUGIN = ROOT / "deploy/gitops/charts/traefik-plugins/websocketegress"
 PLUGIN_FILES = (".traefik.yml", "go.mod", "websocketegress.go")
 READ_TIMEOUT = 3
 HOLD = 4 * READ_TIMEOUT
+RAW_BYTES = 1 << 20
 APP_ID = "srv-edge-websocket-test"
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 
@@ -112,7 +114,8 @@ def read_frame(read):
 
 
 class Backend(http.server.BaseHTTPRequestHandler):
-    """The app: a WebSocket echo (pong for ping), and a POST that counts its body."""
+    """The app: a WebSocket echo (pong for ping), an upgrade to any other protocol,
+    an event stream, and a POST that counts its body."""
 
     protocol_version = "HTTP/1.1"
 
@@ -120,6 +123,27 @@ class Backend(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/raw":
+            self.send_response(101)
+            self.send_header("Upgrade", self.headers["Upgrade"])
+            self.send_header("Connection", "Upgrade")
+            self.end_headers()
+            self.close_connection = True
+            self.wfile.write(b"x" * RAW_BYTES)
+            return
+        if self.path in ("/events", "/known-length"):
+            self.send_response(200)
+            if self.path == "/events":
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
+            else:
+                self.send_header("Content-Length", str(len(b"data: one\n\ndata: two\n\n")))
+            self.end_headers()
+            self.wfile.write(b"data: one\n\n")
+            # The second event waits until the test has read the first.
+            self.server.first_event_read.wait(READ_TIMEOUT)
+            self.wfile.write(b"data: two\n\n")
+            return
         if self.headers.get("Upgrade", "").lower() != "websocket":
             self.reply(200, b"ok")
             return
@@ -279,6 +303,7 @@ class EdgeWebSocketTest(unittest.TestCase):
         cls.backend = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Backend)
         cls.backend.daemon_threads = True
         cls.backend.bodies = []
+        cls.backend.first_event_read = threading.Event()
         threading.Thread(target=cls.backend.serve_forever, daemon=True).start()
         cls.tmp = Path(tempfile.mkdtemp(prefix="bex-edge-websocket-"))
         cls.container = "bex-edge-websocket-" + uuid.uuid4().hex[:8]
@@ -363,10 +388,48 @@ class EdgeWebSocketTest(unittest.TestCase):
                 self.assertEqual(echo, (1, b"still here"))
         # The meter counted the frames, so they crossed the plugin's hijack
         # wrapper as a tenant route's do, not a route without it.
+        self.assertGreater(self.metered(), 0)
+
+    def metered(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.ports['9101']}/metrics", timeout=5) as response:
             metrics = response.read().decode()
         line = next(l for l in metrics.splitlines() if l.startswith(f'bex_websocket_egress_bytes_total{{app_id="{APP_ID}"}}'))
-        self.assertGreater(int(line.split()[-1]), 0, line)
+        return int(line.split()[-1])
+
+    def test_an_upgrade_to_any_protocol_is_metered_in_full(self):
+        for name, target in self.entrypoints().items():
+            for protocol in ("raw", "websocket/13"):
+                with self.subTest(entrypoint=name, protocol=protocol):
+                    before = self.metered()
+                    with connect(*target) as sock:
+                        sock.sendall(f"GET /raw HTTP/1.1\r\nHost: edge.test\r\nUpgrade: {protocol}\r\n"
+                                     "Connection: Upgrade\r\n\r\n".encode())
+                        answer = b""
+                        while chunk := sock.recv(65536):
+                            answer += chunk
+                    head, body = answer.split(b"\r\n\r\n", 1)
+                    self.assertIn(b" 101 ", head.split(b"\r\n", 1)[0])
+                    self.assertEqual(len(body), RAW_BYTES)
+                    self.assertEqual(self.metered() - before, RAW_BYTES)
+
+    def test_an_upgrade_the_app_declines_still_streams(self):
+        # A client may offer an upgrade the app ignores (recent Apache
+        # HttpClient versions offer TLS). Its answer must still arrive as written.
+        before = self.metered()
+        for (name, target), path in itertools.product(self.entrypoints().items(), ("/events", "/known-length")):
+            with self.subTest(entrypoint=name, path=path), connect(*target) as sock:
+                self.backend.first_event_read.clear()
+                sock.settimeout(READ_TIMEOUT - 1)
+                sock.sendall(f"GET {path} HTTP/1.1\r\nHost: edge.test\r\nUpgrade: TLS/1.2\r\nConnection: Upgrade\r\n\r\n".encode())
+                answer = b""
+                while b"data: one" not in answer:
+                    answer += sock.recv(4096)
+                self.assertIn(b" 200 ", answer.split(b"\r\n", 1)[0])
+                self.assertNotIn(b"data: two", answer)
+                self.backend.first_event_read.set()
+                while b"data: two" not in answer:
+                    answer += sock.recv(4096)
+        self.assertEqual(self.metered(), before)
 
     def test_the_edge_offers_no_http2_websockets(self):
         # A browser opens a WebSocket over HTTP/2 only where the server sets

@@ -14,8 +14,8 @@
 
 // Package websocketegress is a Traefik local HTTP middleware. It wraps only
 // hijacked downstream connections, so ordinary HTTP response bytes remain in
-// Traefik's router counter while WebSocket frames get their own exact-App
-// counters: server→client bytes (the billable egress meter) and, separately,
+// Traefik's router counter while an upgraded connection's bytes, WebSocket
+// frames or any other protocol's, get their own exact-App counters: server→client bytes (the billable egress meter) and, separately,
 // client→server bytes, which exist so the operator's idle check can see a
 // connection the client alone is feeding (w1/m161, from w1/102). It also counts
 // every request it receives, on arrival: Traefik counts a request only once
@@ -29,6 +29,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"sort"
@@ -43,6 +44,9 @@ const (
 	defaultMetricsAddr = ":9101"
 	maxHandshakeBytes  = 64 * 1024
 	maxAppCounters     = 16 * 1024
+	// proxyFlushInterval is Traefik's default responseForwarding.flushInterval:
+	// how often its proxy flushes a body of known length.
+	proxyFlushInterval = 100 * time.Millisecond
 )
 
 type Config struct {
@@ -113,25 +117,116 @@ func New(_ context.Context, next http.Handler, config *Config, _ string) (http.H
 
 func (m *middleware) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	m.starts.Add(1)
-	if !strings.EqualFold(strings.TrimSpace(request.Header.Get("Upgrade")), "websocket") {
+	// Traefik answers 101 only to a request that names a protocol, whichever it
+	// is, so every connection it can hijack gets the metered writer.
+	if request.Header.Get("Upgrade") == "" {
 		m.next.ServeHTTP(writer, request)
 		return
 	}
-	m.next.ServeHTTP(&hijackWriter{ResponseWriter: writer, counter: m.counter, ingress: m.ingress}, request)
+	wrapped := &hijackWriter{ResponseWriter: writer, rc: http.NewResponseController(writer), counter: m.counter, ingress: m.ingress}
+	defer wrapped.stop()
+	m.next.ServeHTTP(wrapped, request)
 }
 
+// hijackWriter meters the connection an upgrade hijacks. An app may also
+// answer the request as ordinary HTTP, and then the writer flushes for the
+// proxy: under Traefik's Yaegi interpreter compiled code sees an interpreted
+// ResponseWriter with Hijack but without Flush or Unwrap (yaegi
+// stdlib/wrapper-composed.go). It follows the proxy's own rules, as
+// clientipheaders' originServerWriter does: an event stream or a body of
+// unknown length is flushed after the head and every write, any other body
+// within proxyFlushInterval of them.
 type hijackWriter struct {
 	http.ResponseWriter
+	rc      *http.ResponseController
 	counter *atomic.Uint64
 	ingress *atomic.Uint64
+	// mu serializes the proxy's writes with the delayed flush's.
+	mu      sync.Mutex
+	started bool
+	stream  bool
+	// delayed is the pending flush of a body of known length; done stops it
+	// once the handler returns or the connection is hijacked.
+	delayed *time.Timer
+	done    bool
+}
+
+// start runs once, under mu, as the final head is written with code.
+func (w *hijackWriter) start(code int) {
+	if w.started {
+		return
+	}
+	w.started = true
+	// No body follows a 204 or 304, which the proxy does not flush either.
+	if code == http.StatusNoContent || code == http.StatusNotModified {
+		w.done = true
+		return
+	}
+	header := w.ResponseWriter.Header()
+	mediaType, _, _ := mime.ParseMediaType(header.Get("Content-Type"))
+	w.stream = header.Get("Content-Length") == "" || mediaType == "text/event-stream"
+}
+
+func (w *hijackWriter) WriteHeader(code int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ResponseWriter.WriteHeader(code)
+	// An informational answer (100, 103) precedes the real one.
+	if code >= 100 && code <= 199 {
+		return
+	}
+	w.start(code)
+	w.flushed()
+}
+
+func (w *hijackWriter) Write(payload []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.start(http.StatusOK)
+	written, err := w.ResponseWriter.Write(payload)
+	w.flushed()
+	return written, err
+}
+
+// flushed flushes a stream at once and schedules the delayed flush of any
+// other body, under mu.
+func (w *hijackWriter) flushed() {
+	switch {
+	case w.done:
+	case w.stream:
+		_ = w.rc.Flush()
+	case w.delayed == nil:
+		w.delayed = time.AfterFunc(proxyFlushInterval, w.delayedFlush)
+	}
+}
+
+func (w *hijackWriter) delayedFlush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.delayed = nil
+	if !w.done {
+		_ = w.rc.Flush()
+	}
+}
+
+// stop ends the delayed flush: nothing may write to the response once the
+// handler has returned or the connection is hijacked.
+func (w *hijackWriter) stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.done = true
+	if w.delayed != nil {
+		w.delayed.Stop()
+		w.delayed = nil
+	}
 }
 
 func (w *hijackWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *hijackWriter) Flush() {
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
-	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_ = w.rc.Flush()
 }
 
 func (w *hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -139,6 +234,7 @@ func (w *hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, fmt.Errorf("underlying response writer does not support hijacking")
 	}
+	w.stop()
 	conn, readWriter, err := hijacker.Hijack()
 	if err != nil {
 		return nil, nil, err
@@ -302,7 +398,7 @@ func serveMetricsConnection(conn net.Conn) {
 
 func metricsBody() string {
 	var body strings.Builder
-	body.WriteString("# HELP bex_websocket_egress_bytes_total WebSocket frame bytes written from an App router to public clients after upgrade.\n")
+	body.WriteString("# HELP bex_websocket_egress_bytes_total Bytes written from an App router to public clients on a connection after its upgrade, WebSocket or any other protocol.\n")
 	body.WriteString("# TYPE bex_websocket_egress_bytes_total counter\n")
 	var appIDs []string
 	processState.counters.Range(func(key, _ any) bool {
@@ -314,7 +410,7 @@ func metricsBody() string {
 		value, _ := processState.counters.Load(appID)
 		body.WriteString("bex_websocket_egress_bytes_total{app_id=" + strconv.Quote(appID) + "} " + strconv.FormatUint(value.(*atomic.Uint64).Load(), 10) + "\n")
 	}
-	body.WriteString("# HELP bex_websocket_ingress_bytes_total WebSocket frame bytes read from public clients on an App's hijacked connection after upgrade.\n")
+	body.WriteString("# HELP bex_websocket_ingress_bytes_total Bytes read from public clients on an App's connection after its upgrade, WebSocket or any other protocol.\n")
 	body.WriteString("# TYPE bex_websocket_ingress_bytes_total counter\n")
 	for _, appID := range appIDs {
 		var read uint64

@@ -41,12 +41,12 @@ Residuals: time that leaves no object behind bills nothing. A build canceled whi
 
 The HTTP component resolves a control-plane App row to its projected CR through the immutable `bex.co/app-id` label, reads that CR's actual operator-owned Ingress, and reproduces the router-key algorithm from the production-pinned Traefik v3.7.5. Prometheus selectors are anchored to the complete `router@kubernetes` labels; display-name substrings and backend Service names are never used for bandwidth attribution. This keeps ordinary services, custom domains, and shared-backend static sites separate. An App without public hosts has no Ingress and records a successful zero: a private App, or an exposed one whose subdomain is disabled and whose last custom domain was deleted (`AppSpec.HasPublicHosts`, w5/112). A missing projected CR, missing expected public Ingress, unsupported Ingress shape, ambiguous projection or cross-Ingress router label, Kubernetes failure, or Prometheus failure writes no row and is retried by the per-meter cursor.
 
-The contract follows Render's documented categories while keeping bex's source boundaries explicit. Traefik's HTTP response-size capture stops at connection hijack, so HTTP responses and WebSocket downstream frames are separate sources rather than one counter with an optimistic label:
+The contract follows Render's documented categories while keeping bex's source boundaries explicit. Traefik's HTTP response-size capture stops at connection hijack, so HTTP responses and the downstream bytes of an upgraded connection are separate sources rather than one counter with an optimistic label:
 
 | Traffic class | Counted source | Attribution | Excluded / double-count guard |
 | --- | --- | --- | --- |
 | App HTTP responses, including `static_site` | Traefik router response-byte counter | App Ingress/router identity | The App→Traefik private hop is not counted by the direct meter |
-| App WebSocket downstream frames after upgrade | dedicated metered edge connection wrapper | exact App router identity | handshake HTTP bytes stay in the router counter; client→App frames and the private backend hop are excluded |
+| App downstream bytes on an upgraded connection: WebSocket frames, or any other protocol named in `Upgrade` | dedicated metered edge connection wrapper | exact App router identity | handshake HTTP bytes stay in the router counter; client→App bytes and the private backend hop are excluded |
 | App-initiated TCP/UDP to a public destination | node-local post-policy netfilter eBPF meter | immutable Pod UID + Pod IP → `service` resource | cluster/private/link-local/node destinations, DNS-to-cluster, dropped packets |
 | Public managed-Postgres responses | Postgres-aware SNI proxy's backend→client copy counter | resolved parent `Database`: RW and pooler hosts under its id, each read replica's under the replica's id (w6/261), and the parent's row reads all of them (`resource_id=~"<id>(-ro-.+)?"`) | client→backend requests, internal DB clients, backups |
 | Public managed-Key-Value responses | metered SNI pass-through front door's backend→client copy counter | resolved `KeyValue` | client→backend requests and internal KV clients |
@@ -54,7 +54,7 @@ The contract follows Render's documented categories while keeping bex's source b
 The byte bases are intentionally explicit:
 
 - HTTP is Traefik's response-body bytes on the exact `router@kubernetes` counter. Response headers are not included.
-- WebSocket is the number of bytes successfully written on the hijacked public downstream connection after the `101` header. It includes WebSocket frame headers and payload, but not the HTTP handshake or client→server frames.
+- WebSocket is the number of bytes successfully written on the hijacked public downstream connection after the `101` header. It includes WebSocket frame headers and payload, but not the HTTP handshake or client→server frames. A connection upgraded to any other protocol is counted the same way and reported in this category.
 - Direct public traffic is L3 wire length at host `POST_ROUTING` after Cilium policy and before source NAT: IPv4 `total_length`, or the 40-byte IPv6 header plus `payload_len`. It includes IP and TCP/UDP headers, retransmissions that reach the hook, and payload; it excludes L2 framing.
 - Postgres and Key Value are encrypted backend→client TCP bytes successfully copied by the public SNI proxy after route selection. TLS records, including the backend TLS handshake, are included. The PostgreSQL proxy's synthetic one-byte `S` response and all client→backend bytes are excluded.
 

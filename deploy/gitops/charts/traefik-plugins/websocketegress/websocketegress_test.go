@@ -228,7 +228,9 @@ func TestMetricsExposeProcessStartForBoundaryResetDetection(t *testing.T) {
 	}
 }
 
-func TestMiddlewareWrapsOnlyWebSocketUpgrades(t *testing.T) {
+// Every protocol a request can upgrade to is metered; a request that names
+// none keeps the original writer.
+func TestMiddlewareWrapsEveryUpgrade(t *testing.T) {
 	wrapped := false
 	handler := &middleware{
 		next: http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -239,13 +241,73 @@ func TestMiddlewareWrapsOnlyWebSocketUpgrades(t *testing.T) {
 	}
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodConnect, "/", nil))
 	if wrapped {
-		t.Fatal("non-WebSocket hijack-capable request was wrapped")
+		t.Fatal("a request without an upgrade was wrapped")
 	}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
-	request.Header.Set("Upgrade", "websocket")
-	handler.ServeHTTP(httptest.NewRecorder(), request)
-	if !wrapped {
-		t.Fatal("WebSocket upgrade request was not wrapped")
+	for _, protocol := range []string{"websocket", "WebSocket", "websocket/13", "raw"} {
+		wrapped = false
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Header.Set("Upgrade", protocol)
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+		if !wrapped {
+			t.Errorf("an upgrade to %q was not wrapped", protocol)
+		}
+	}
+}
+
+// An app may answer an upgrade request as ordinary HTTP. The proxy behind an
+// interpreted writer cannot flush, so the writer does: a stream at once, a
+// body of known length after the proxy's interval, and nothing once the
+// handler has returned.
+func TestDeclinedUpgradeIsFlushedAsTheProxyWould(t *testing.T) {
+	for _, tc := range []struct {
+		name, contentType, contentLength string
+		code                             int
+		atOnce, later                    bool
+	}{
+		{name: "event stream", contentType: "text/event-stream; charset=utf-8", contentLength: "5", code: 200, atOnce: true, later: true},
+		{name: "unknown length", contentType: "application/x-ndjson", code: 200, atOnce: true, later: true},
+		{name: "known length", contentType: "text/plain", contentLength: "5", code: 200, later: true},
+		{name: "no body", code: 204},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			var writer *hijackWriter
+			var atOnce, later bool
+			handler := &middleware{
+				next: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					writer = w.(*hijackWriter)
+					flushed := func() bool {
+						writer.mu.Lock()
+						defer writer.mu.Unlock()
+						return recorder.Flushed
+					}
+					if tc.contentType != "" {
+						w.Header().Set("Content-Type", tc.contentType)
+					}
+					if tc.contentLength != "" {
+						w.Header().Set("Content-Length", tc.contentLength)
+					}
+					w.WriteHeader(tc.code)
+					atOnce = flushed()
+					time.Sleep(2 * proxyFlushInterval)
+					later = flushed()
+					if tc.code == http.StatusOK {
+						_, _ = w.Write([]byte("hello"))
+					}
+				}),
+				counter: &atomic.Uint64{},
+				starts:  &atomic.Uint64{},
+			}
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request.Header.Set("Upgrade", "TLS/1.2")
+			handler.ServeHTTP(recorder, request)
+			if atOnce != tc.atOnce || later != tc.later {
+				t.Errorf("flushed at once = %v, after the interval = %v; want %v, %v", atOnce, later, tc.atOnce, tc.later)
+			}
+			if !writer.done || writer.delayed != nil {
+				t.Error("a flush is still pending after the handler returned")
+			}
+		})
 	}
 }
 
