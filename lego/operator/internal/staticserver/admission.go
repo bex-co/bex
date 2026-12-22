@@ -17,6 +17,7 @@ limitations under the License.
 package staticserver
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"time"
@@ -54,6 +55,9 @@ type admission struct {
 	changed  chan struct{}
 	waiting  int
 	byClient map[string]int
+
+	// metrics, when set, times each wait.
+	metrics *Metrics
 }
 
 func newAdmission() *admission {
@@ -78,18 +82,24 @@ func (a *admission) notify() {
 }
 
 // enter registers a waiter, or refuses at once when the replica or the client
-// already has as many as it may.
-func (a *admission) enter(client string) bool {
+// already has as many as it may, naming which; a server that never waits
+// refuses with "".
+func (a *admission) enter(client string) (ok bool, full shedReason) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.wait <= 0 || a.waiting >= a.maxWaiters || (client != "" && a.byClient[client] >= a.maxPerClient) {
-		return false
+	switch {
+	case a.wait <= 0:
+		return false, ""
+	case a.waiting >= a.maxWaiters:
+		return false, shedWaiterGlobal
+	case client != "" && a.byClient[client] >= a.maxPerClient:
+		return false, shedWaiterClient
 	}
 	a.waiting++
 	if client != "" {
 		a.byClient[client]++
 	}
-	return true
+	return true, ""
 }
 
 func (a *admission) leave(client string) {
@@ -107,29 +117,38 @@ func (a *admission) leave(client string) {
 }
 
 // await calls try until it admits, the wait runs out, or ctx ends; try returns
-// the release for what it reserved. The wake-up channel is read before each try,
-// so a release between a failed try and the wait is not missed, and the first
-// try repeats the caller's own because a release may have come before enter.
-func (a *admission) await(ctx context.Context, client string, try func() (release func(), ok bool)) (func(), bool) {
-	if !a.enter(client) {
-		return nil, false
+// the release for what it reserved, or the cap that refused it. The wake-up
+// channel is read before each try, so a release between a failed try and the
+// wait is not missed, and the first try repeats the caller's own, which
+// refused names, because a release may have come before enter.
+//
+// A request it does not admit is refused for the full waiting room, or for
+// the cap its last try met when the wait ran out, so a client held to its own
+// cap stays apart from a replica out of capacity. One whose ctx ended is not
+// refused: it returns no release and no reason.
+func (a *admission) await(ctx context.Context, client string, refused shedReason, try func() (func(), shedReason)) (func(), shedReason) {
+	if ok, full := a.enter(client); !ok {
+		return nil, cmp.Or(full, refused)
 	}
 	defer a.leave(client)
+	defer func(start time.Time) { a.metrics.waited(time.Since(start)) }(time.Now())
 	timer := time.NewTimer(a.wait)
 	defer timer.Stop()
 	for {
 		a.mu.Lock()
 		changed := a.changed
 		a.mu.Unlock()
-		if release, ok := try(); ok {
-			return release, true
+		release, why := try()
+		if release != nil {
+			return release, ""
 		}
+		refused = why
 		select {
 		case <-changed:
 		case <-timer.C:
-			return nil, false
+			return nil, refused
 		case <-ctx.Done():
-			return nil, false
+			return nil, ""
 		}
 	}
 }

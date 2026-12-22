@@ -109,6 +109,9 @@ func newExternalProxy(unsafe func(net.IP) bool) *externalProxy {
 // the budget) or 503 (the site's or the server's proxies all in flight), and
 // a response over its budget is aborted.
 func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, site Site, requestPath string, target *url.URL) {
+	// Whatever the destination answers, or its failure, is the destination's,
+	// never the object store's.
+	noteOutcome(r, outcomeRewriteExternal)
 	if r.Header.Get(proxyHopHeader) != "" {
 		serveSiteError(w, site, requestPath, http.StatusLoopDetected, "rewrite loop")
 		return
@@ -121,7 +124,8 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 	}
 
 	if !h.external.gate.acquire(site.AppID) {
-		serveSiteBusy(w, site, requestPath)
+		h.metrics.shed(shedExternalProxy)
+		serveSiteBusy(w, r, site, requestPath)
 		return
 	}
 	defer h.external.gate.release(site.AppID)

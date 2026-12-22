@@ -42,6 +42,10 @@ type cache struct {
 	siteNegUsed    map[string]int64
 	entrySites     map[string]string
 	entries        map[string]Object
+	negatives      int // how many of entries are negative
+	// metrics, when set, reads the budget used and the entries after each
+	// change, and counts evictions.
+	metrics *Metrics
 }
 
 // entryOverhead is the fixed per-entry allocation charged on top of the body:
@@ -99,6 +103,8 @@ func (c *cache) put(site, key string, obj Object) {
 	if _, exists := c.entries[key]; exists {
 		return
 	}
+	// Under the lock, after whatever this put evicted or stored.
+	defer func() { c.metrics.cacheState(c.used, len(c.entries)-c.negatives, c.negatives) }()
 	if obj.negative {
 		if size > c.negativeBudget {
 			return
@@ -130,6 +136,7 @@ func (c *cache) put(site, key string, obj Object) {
 	c.siteUsed[site] += size
 	if obj.negative {
 		c.siteNegUsed[site] += size
+		c.negatives++
 	}
 	c.entrySites[key] = site
 }
@@ -152,7 +159,9 @@ func (c *cache) evictOne(site string, negativeOnly bool) bool {
 		release(c.siteUsed, entrySite, size)
 		if obj.negative {
 			release(c.siteNegUsed, entrySite, size)
+			c.negatives--
 		}
+		c.metrics.cacheEvicted(obj.negative)
 		return true
 	}
 	return false

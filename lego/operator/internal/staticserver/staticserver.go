@@ -296,6 +296,8 @@ type Handler struct {
 	// client (stream.go, w6/m737).
 	streams       *fetchGate
 	clientStreams *keyedLimiter
+	// metrics, when set (Instrument), is what the handler reports to.
+	metrics *Metrics
 }
 
 // New builds a Handler over a Resolver and Origin. cacheBytes caps the in-memory
@@ -318,10 +320,18 @@ func New(resolver Resolver, origin Origin, cacheBytes int64) *Handler {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.metrics != nil {
+		// Each answer below notes its outcome (noteOutcome); it is counted
+		// however the request ends, an aborted response included.
+		var outcome requestOutcome
+		r = r.WithContext(context.WithValue(r.Context(), outcomeKey{}, &outcome))
+		defer func(ctx context.Context) { h.metrics.request(ctx, outcome) }(r.Context())
+	}
 	// A published file replaces it in serveObject (cachestatus.go).
 	w.Header().Set(edgecache.StatusHeader, defaultCacheStatus(r.Method))
 	site, ok := h.resolver.Resolve(hostOnly(r.Host))
 	if !ok {
+		noteOutcome(r, outcomeUnknownHost)
 		http.Error(w, "no static site for host", http.StatusNotFound)
 		return
 	}
@@ -333,6 +343,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// origin keys and content type.
 	requestPath := normalizePath(r.URL.Path)
 	if site.Unavailable {
+		noteOutcome(r, outcomeSuspended)
 		serveSiteUnavailable(w, r, site, requestPath)
 		return
 	}
@@ -376,7 +387,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !errors.Is(err, ErrNotFound) {
-		serveOriginError(w, site, requestPath, err)
+		serveOriginError(w, r, site, requestPath, err)
 		return
 	}
 
@@ -388,6 +399,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if routeErr != nil {
+		noteOutcome(r, outcomeInvalidRule)
 		serveSiteError(w, site, requestPath, http.StatusBadRequest, "invalid rewrite target")
 		return
 	}
@@ -420,7 +432,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !errors.Is(err, ErrNotFound) {
-			serveOriginError(w, site, requestPath, err)
+			serveOriginError(w, r, site, requestPath, err)
 			return
 		}
 	}
@@ -463,6 +475,7 @@ func (h *Handler) serveOtherMethod(w http.ResponseWriter, r *http.Request, site 
 		h.serveExternalRewrite(w, r, site, requestPath, target)
 		return
 	}
+	noteOutcome(r, outcomeOtherMethod)
 	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(http.StatusOK)
 }
@@ -485,9 +498,11 @@ func serveRedirect(w http.ResponseWriter, r *http.Request, site Site, requestPat
 		location = target.String()
 	}
 	if expandErr != nil || !safeRedirectLocation(location, target) || hasControlByte(query) {
+		noteOutcome(r, outcomeInvalidRule)
 		serveSiteError(w, site, requestPath, http.StatusBadRequest, "invalid redirect target")
 		return
 	}
+	noteOutcome(r, outcomeRedirect)
 	if query != "" {
 		location = withVisitorQuery(target, strings.ReplaceAll(query, "#", "%23")).String()
 	}
@@ -521,6 +536,7 @@ func isExternalRewrite(act routeAction, target *url.URL) bool {
 // sends the page's tag and still answers a matching If-None-Match with the
 // full 404 (captured 2026-11-20 on four sites, w8/360).
 func (h *Handler) serveNotFound(w http.ResponseWriter, r *http.Request, site Site, requestPath string) {
+	noteOutcome(r, outcomeNotFound)
 	if !site.NoSPAFallback {
 		serveBareNotFound(w, r)
 		return
@@ -575,6 +591,7 @@ var (
 // varying by Accept-Encoding like every file it serves (w8/359), with a
 // Content-Length on its br form only (captured 2026-12-02, w6/214).
 func serveBareNotFound(w http.ResponseWriter, r *http.Request) {
+	noteOutcome(r, outcomeNotFound)
 	hdr := w.Header()
 	hdr.Set("Content-Type", "text/plain; charset=utf-8")
 	hdr.Set("X-Content-Type-Options", "nosniff")
@@ -637,11 +654,12 @@ func setFileHeaders(hdr http.Header, site Site, requestPath, servedType string, 
 // overload 503 + Retry-After, anything else 502. No object is refused for its
 // size: a large one streams (w6/m737). Custom headers still apply (w4/m101) —
 // a CORS/security rule must cover origin failures too.
-func serveOriginError(w http.ResponseWriter, site Site, requestPath string, err error) {
+func serveOriginError(w http.ResponseWriter, r *http.Request, site Site, requestPath string, err error) {
 	if errors.Is(err, ErrOverloaded) {
-		serveSiteBusy(w, site, requestPath)
+		serveSiteBusy(w, r, site, requestPath)
 		return
 	}
+	noteOutcome(r, outcomeOriginError)
 	serveSiteError(w, site, requestPath, http.StatusBadGateway, "origin error")
 }
 
@@ -666,6 +684,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
 	body, ranged, release := h.encodeBody(r, hdr, site, servedPath, obj, true)
 	defer release()
+	noteOutcome(r, fileOutcome(obj, body))
 
 	// A body past maxOriginObjectBytes, identity or a stored variant, streams
 	// from the store (stream.go), and answers several ranges with a multipart
@@ -703,6 +722,9 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// If-Unmodified-Since 412, as on Render, which sends a Last-Modified in
 	// its own form (setFileHeaders) and still answers 200 (w6/208).
 	http.ServeContent(fw, edge, servedPath, time.Time{}, content)
+	if fw.code == http.StatusNotModified {
+		noteOutcome(r, outcomeNotModified)
+	}
 	// A streamed body is past Go's chunking buffer, so only a buffered one
 	// needs the flush, and a failed stream's error answer keeps its framing.
 	if stream != nil {
@@ -710,6 +732,18 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	} else if fw.unframed {
 		flushUnframed(fw)
 	}
+}
+
+// fileOutcome is where the bytes of a published file obj, sent as body, come
+// from: the store for a streamed body, else the cache or this request's fetch.
+func fileOutcome(obj, body Object) requestOutcome {
+	switch {
+	case body.Open != nil:
+		return outcomeBypass
+	case obj.cached:
+		return outcomeHit
+	}
+	return outcomeMiss
 }
 
 // leaseBody holds a live-body lease on a buffered obj for the whole write:
@@ -728,7 +762,8 @@ func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, o
 	}
 	lease := int64(len(obj.Body))
 	if !h.liveBodies.TryAcquire(lease) {
-		serveSiteBusy(w, site, requestPath)
+		h.metrics.shed(shedLiveBodies)
+		serveSiteBusy(w, r, site, requestPath)
 		return nil, false
 	}
 	return func() { h.liveBodies.Release(lease) }, true
@@ -944,7 +979,10 @@ func (h *Handler) getKey(ctx context.Context, appID, key, ck string, tag func(*O
 			return Object{}, ErrOverloaded
 		}
 		defer release()
+		start := time.Now()
 		obj, gerr := h.origin.Get(fetchCtx, key)
+		h.metrics.originFetch(fetchCtx, originGet, gerr, time.Since(start))
+		h.metrics.originRead(originGet, len(obj.Body))
 		if errors.Is(gerr, ErrNotFound) {
 			// A confirmed miss is immutable within the revision too; cache it
 			// so it stops costing origin round trips and fetch-gate slots.
@@ -975,33 +1013,50 @@ func (h *Handler) getKey(ctx context.Context, appID, key, ck string, tag func(*O
 // the client is known) and a fetch-gate slot. A request that finds either at
 // capacity waits briefly for one to free (admission.go) before it is shed.
 func (h *Handler) admit(ctx context.Context, appID, client string) (release func(), ok bool) {
-	return h.admitTo(ctx, h.clients, h.gate, appID, client)
+	return h.admitTo(ctx, h.clients, h.gate, fetchSheds, appID, client)
 }
 
+// shedReasons names the caps of one kind of admission (a client cap before a
+// fetchGate) as sheds_total reads them.
+type shedReasons struct {
+	client, site, global, bytes shedReason
+}
+
+var (
+	fetchSheds  = shedReasons{client: shedFetchClient, site: shedFetchSite, global: shedFetchGlobal, bytes: shedFetchBytes}
+	streamSheds = shedReasons{client: shedStreamClient, site: shedStreamSite, global: shedStreamGlobal}
+)
+
 // admitTo is admit over a given client cap and gate: the origin fetches', or
-// the streams' (stream.go).
-func (h *Handler) admitTo(ctx context.Context, clients *keyedLimiter, gate *fetchGate, appID, client string) (release func(), ok bool) {
-	try := func() (func(), bool) { return h.tryAdmit(clients, gate, appID, client) }
-	if release, ok := try(); ok {
-		return release, true
+// the streams' (stream.go), whose caps sheds names. A request it refuses is
+// counted as shed by the cap that refused it last; one whose context ended
+// while it waited is not.
+func (h *Handler) admitTo(ctx context.Context, clients *keyedLimiter, gate *fetchGate, sheds shedReasons, appID, client string) (release func(), ok bool) {
+	try := func() (func(), shedReason) { return h.tryAdmit(clients, gate, sheds, appID, client) }
+	release, refused := try()
+	if release == nil {
+		release, refused = h.admission.await(ctx, client, refused, try)
 	}
-	return h.admission.await(ctx, client, try)
+	if release == nil && refused != "" {
+		h.metrics.shed(refused)
+	}
+	return release, release != nil
 }
 
 // tryAdmit is admitTo without waiting: the client cap first, then the gate.
 // When the gate refuses, the client slot taken a moment ago is given back and
 // the waiters are woken, since one of them may have been refused by that very
-// slot.
-func (h *Handler) tryAdmit(clients *keyedLimiter, gate *fetchGate, appID, client string) (release func(), ok bool) {
+// slot. A refusal names the cap that refused it.
+func (h *Handler) tryAdmit(clients *keyedLimiter, gate *fetchGate, sheds shedReasons, appID, client string) (release func(), refused shedReason) {
 	if client != "" && !clients.acquire(client) {
-		return nil, false
+		return nil, sheds.client
 	}
-	if !gate.acquire(appID) {
+	if full := gate.take(appID); full != capFree {
 		if client != "" {
 			clients.release(client)
 			h.admission.notify()
 		}
-		return nil, false
+		return nil, sheds.of(full)
 	}
 	return func() {
 		gate.release(appID)
@@ -1009,7 +1064,18 @@ func (h *Handler) tryAdmit(clients *keyedLimiter, gate *fetchGate, appID, client
 			clients.release(client)
 		}
 		h.admission.notify()
-	}, true
+	}, ""
+}
+
+// of is the shed reason of a gate's full cap.
+func (s shedReasons) of(full gateCap) shedReason {
+	switch full {
+	case capSite:
+		return s.site
+	case capBytes:
+		return s.bytes
+	}
+	return s.global
 }
 
 // contentETag is the strong entity tag for an object's bytes and served type:
@@ -1451,7 +1517,8 @@ func serveSiteError(w http.ResponseWriter, site Site, requestPath string, code i
 // serveSiteBusy is the shared 503 shed path (origin overload + live-body
 // exhaustion). Platform Retry-After is set after custom headers so a customer
 // rule cannot disable shedding backoff.
-func serveSiteBusy(w http.ResponseWriter, site Site, requestPath string) {
+func serveSiteBusy(w http.ResponseWriter, r *http.Request, site Site, requestPath string) {
+	noteOutcome(r, outcomeShed)
 	applyErrorHeaders(w.Header(), site.Headers, requestPath)
 	w.Header().Set("Retry-After", "1")
 	http.Error(w, "server busy", http.StatusServiceUnavailable)

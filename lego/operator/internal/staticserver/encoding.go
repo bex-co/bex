@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/net/http/httpguts"
 
@@ -346,6 +347,7 @@ func (h *Handler) negotiatedBody(r *http.Request, site Site, servedPath string, 
 		lease = 0
 	}
 	if !h.liveBodies.TryAcquire(lease) {
+		h.metrics.encodeFellBack(fallbackBodyLeaseBusy)
 		return obj, "", release
 	}
 	return enc, coding, func() { h.liveBodies.Release(lease) }
@@ -379,15 +381,23 @@ func (h *Handler) encodedVariant(coding, appID, key string, body []byte) (encode
 			return v, nil
 		}
 		if !h.encodes.acquire(appID) {
+			h.metrics.encodeFellBack(fallbackSlotBusy)
 			return nil, errEncodeBusy
 		}
 		defer h.encodes.release(appID)
 		lease := encodeLease(len(body))
 		if !h.liveBodies.TryAcquire(lease) {
+			h.metrics.encodeFellBack(fallbackEncodeLeaseBusy)
 			return nil, errEncodeBusy
 		}
 		defer h.liveBodies.Release(lease)
+		start := time.Now()
 		enc, encoded := encode(coding, body)
+		if encoded {
+			h.metrics.encoded(coding, time.Since(start))
+		} else {
+			h.metrics.encodeFellBack(fallbackEncodeError)
+		}
 		variant := Object{Body: enc, negative: !encoded}
 		h.cache.put(appID, vkey, variant)
 		return variant, nil
@@ -467,6 +477,8 @@ type fileResponseWriter struct {
 	bodyless bool
 	// unframed records a 200 sent without Content-Length.
 	unframed bool
+	// code is the status the response was sent with.
+	code int
 	// refuseEmpty answers ServeContent's 200 for a live Range on an empty
 	// body with the edge's empty 416 (serveObject).
 	refuseEmpty bool
@@ -474,6 +486,7 @@ type fileResponseWriter struct {
 
 func (w *fileResponseWriter) WriteHeader(code int) {
 	hdr := w.Header()
+	w.code = code
 	if code == http.StatusOK && w.refuseEmpty {
 		code = http.StatusRequestedRangeNotSatisfiable
 		hdr.Set("Content-Range", "bytes */0")

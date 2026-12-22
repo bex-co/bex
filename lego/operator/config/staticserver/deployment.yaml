@@ -67,11 +67,19 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          # http serves every tenant site; metrics is the internal Prometheus
+          # listener (w37/m1133), scraped per pod and kept off the Service, so
+          # no tenant host reaches it.
           ports:
-            - containerPort: 8080
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
           env:
             - name: BEX_STATIC_ADDR
               value: ":8080"
+            - name: BEX_STATIC_METRICS_ADDR
+              value: ":9090"
             # Soft memory cap below the 2 GiB cgroup limit: the Go GC ramps up
             # as heap approaches 1500 MiB instead of the kernel OOM-killing the
             # single replica at the hard limit (codex-security round 18).

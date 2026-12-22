@@ -69,6 +69,10 @@ const (
 	readTimeout       = 30 * time.Second
 	writeTimeout      = 120 * time.Second
 	idleTimeout       = 120 * time.Second
+
+	// shutdownGrace is how long in-flight responses get to finish after a
+	// stop, inside the pod's termination grace period.
+	shutdownGrace = 5 * time.Second
 )
 
 // newServer builds the static-server HTTP server with the bounding timeouts set
@@ -89,6 +93,48 @@ func newServer(addr string, site http.Handler) *http.Server {
 	}
 }
 
+// newMetricsServer is the internal listener (w37/m1133): the Prometheus
+// exposition at /metrics and nothing else. It is not on the Service, so no
+// tenant host reaches it, and the tenant listener never serves it: a site's
+// /metrics is the site's.
+func newMetricsServer(addr string, metrics http.Handler) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", metrics)
+	return &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      readTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+}
+
+// serve runs servers until ctx ends or one of them stops, then shuts every one
+// down in order, each waiting up to shutdownGrace for its in-flight responses,
+// so the site's listener drains while the metrics one still answers a scrape.
+// It returns the error a server stopped with, nil after a clean stop.
+func serve(ctx context.Context, servers ...*http.Server) error {
+	stopped := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() { stopped <- srv.ListenAndServe() }()
+	}
+	var err error
+	select {
+	case <-ctx.Done():
+	case err = <-stopped:
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
+	for _, srv := range servers {
+		_ = srv.Shutdown(shutdown)
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
 // newLogger is the static server's logger: zap's production mode (JSON at info
 // level, with sampling). It is not development mode, where a DPanic panics a
 // server that serves every static site on its replica.
@@ -100,6 +146,7 @@ func main() {
 	ctrl.SetLogger(newLogger(os.Stderr))
 
 	addr := env.Or("BEX_STATIC_ADDR", ":8080")
+	metricsAddr := env.Or("BEX_STATIC_METRICS_ADDR", ":9090")
 	namespace := os.Getenv("BEX_STATIC_NAMESPACE") // empty => all namespaces
 	baseDomain := os.Getenv("BEX_BASE_DOMAIN")
 	if err := hostingdomain.ValidateSharedSuffix(baseDomain); err != nil {
@@ -147,6 +194,9 @@ func main() {
 
 	ctx := ctrl.SetupSignalHandler()
 
+	// Both modes serve the metrics listener, so a local cluster's scrape
+	// target is up too.
+	metrics := staticserver.NewMetrics()
 	var site http.Handler
 	if !configured {
 		// Degraded mode: stay Ready (the TCP readiness probe needs only the
@@ -154,7 +204,7 @@ func main() {
 		// but answer every request with 503 until the object store is configured
 		// (BEX_STATIC_S3_ENDPOINT/BUCKET + the creds Secret).
 		setupLog.Info("static origin not configured; serving 503 until BEX_STATIC_S3_ENDPOINT/BUCKET are set")
-		site = http.HandlerFunc(originNotConfigured)
+		site = metrics.Degraded(http.HandlerFunc(originNotConfigured))
 	} else {
 		cfg, err := ctrl.GetConfig()
 		if err != nil {
@@ -184,19 +234,12 @@ func main() {
 			setupLog.Error(err, "build the first static-site snapshot")
 			os.Exit(1)
 		}
-		site = staticserver.New(resolver, origin, cacheBytes)
+		site = staticserver.New(resolver, origin, cacheBytes).Instrument(metrics)
 	}
 
-	srv := newServer(addr, site)
-	go func() {
-		<-ctx.Done()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutCtx)
-	}()
-
-	setupLog.Info("static-server listening", "addr", addr, "bucket", bucket, "namespace", namespace)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	setupLog.Info("static-server listening",
+		"addr", addr, "metricsAddr", metricsAddr, "bucket", bucket, "namespace", namespace)
+	if err := serve(ctx, newServer(addr, site), newMetricsServer(metricsAddr, metrics.Handler())); err != nil {
 		setupLog.Error(err, "serve")
 		os.Exit(1)
 	}

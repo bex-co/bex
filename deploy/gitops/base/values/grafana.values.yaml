@@ -4560,6 +4560,10 @@ dashboards:
     # keep-list (prometheus.yaml) admitting bex_(agent_session|webhooks|push|api)_* —
     # sustained No data there means the keep-list dropped them, which is
     # exactly the visible pressure ADR088 §6 wants a panel to apply.
+    # w37/m1133 adds the static-site origin's own row (bex_static_server_*,
+    # scraped per pod on :9090 by the bex-static-server job): outcomes, cache
+    # hit ratio and evictions, object-store latency, errors and egress, sheds
+    # and compression fallbacks.
     bex-api-gateways:
       json: |
         {
@@ -6185,6 +6189,204 @@ dashboards:
                  "refId": "A",
                  "expr": "min(bex_api_ssh_address_advertised)",
                  "legendFormat": "advertised"
+                }
+              ]
+            },
+            {
+             "id": 49,
+             "type": "timeseries",
+             "title": "Static server requests by outcome (5m)",
+             "description": "What every static-site request the static server answered ended in (bex_static_server_requests_total, w37/m1133): a published file is a hit when its bytes came from the pod's cache, a miss when this request fetched them from the object store and a bypass when they stream from it (files above 32 MiB). Shed (503 for capacity) and origin_error (502) are the platform's; not_found, redirect, invalid_rule, rewrite_external, suspended, unknown_host and other_method answer what the site asked for, client_canceled a visitor who left, degraded a server with no object store.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 214 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "reqps", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (outcome) (rate(bex_static_server_requests_total[5m]))",
+                 "legendFormat": "{{outcome}}"
+                }
+              ]
+            },
+            {
+             "id": 50,
+             "type": "timeseries",
+             "title": "Static server cache hit ratio + evictions (5m)",
+             "description": "The share of published files served from the pod's object cache (hit over hit + miss; streamed files never are), and on the right the entries evicted to make room, by kind. A deploy empties the cache of a site's new revision, so the ratio dips after one and climbs back; a ratio that stays low while evictions run means the 256 MiB budget (BEX_STATIC_CACHE_BYTES) is too small for the working set (w37/m1135).",
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 223 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+               "overrides": [
+                  {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "unit", "value": "ops"}, {"id": "custom.axisPlacement", "value": "right"}]}
+                ]
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum(rate(bex_static_server_requests_total{outcome=\"hit\"}[5m])) / sum(rate(bex_static_server_requests_total{outcome=~\"hit|miss\"}[5m]))",
+                 "legendFormat": "cache hit ratio"
+                },
+                {
+                 "refId": "B",
+                 "expr": "sum by (kind) (rate(bex_static_server_cache_evictions_total[5m]))",
+                 "legendFormat": "evicted {{kind}}"
+                }
+              ]
+            },
+            {
+             "id": 51,
+             "type": "timeseries",
+             "title": "Static server cache bytes + entries per replica",
+             "description": "What each replica's object cache charges against its budget, and on the right its entries: positive (objects and their compressed variants) and negative (confirmed misses and failed encodes, which have a small share of their own). Each replica fills its own cache, so the two differ.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 223 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "bytes", "min": 0 },
+               "overrides": [
+                  {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "unit", "value": "short"}, {"id": "custom.axisPlacement", "value": "right"}]}
+                ]
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "bex_static_server_cache_bytes",
+                 "legendFormat": "{{pod}}"
+                },
+                {
+                 "refId": "B",
+                 "expr": "bex_static_server_cache_entries",
+                 "legendFormat": "{{pod}} {{kind}}"
+                }
+              ]
+            },
+            {
+             "id": 52,
+             "type": "timeseries",
+             "title": "Static server origin fetch p50/p95 by path",
+             "description": "Object-store (Wasabi) latency of the static server's reads, canceled ones left out: get is a whole object up to 32 MiB (or a larger one's metadata), timed to its whole body; stream is one span of a larger file, timed to its response headers.",
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 232 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "s", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "histogram_quantile(0.5, sum by (le, path) (rate(bex_static_server_origin_fetch_duration_seconds_bucket[5m])))",
+                 "legendFormat": "p50 {{path}}"
+                },
+                {
+                 "refId": "B",
+                 "expr": "histogram_quantile(0.95, sum by (le, path) (rate(bex_static_server_origin_fetch_duration_seconds_bucket[5m])))",
+                 "legendFormat": "p95 {{path}}"
+                }
+              ]
+            },
+            {
+             "id": 53,
+             "type": "timeseries",
+             "title": "Static server origin fetches: error ratio + rate by result",
+             "description": "StaticServerOriginHighErrorRate's ratio, errors over the fetches that are neither a missing key (not_found) nor given up by every visitor (canceled), against its red 5% line (it warns after 10m above it with more than 0.1 fetches a second), and on the right every fetch by path and result.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 232 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "percentunit", "min": 0, "custom": { "axisSoftMax": 0.1 } },
+               "overrides": [
+                  {"matcher": {"id": "byName", "options": "alert threshold"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}, {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}]},
+                  {"matcher": {"id": "byFrameRefID", "options": "C"}, "properties": [{"id": "unit", "value": "reqps"}, {"id": "custom.axisPlacement", "value": "right"}]}
+                ]
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum(rate(bex_static_server_origin_fetches_total{result=\"error\"}[5m])) / sum(rate(bex_static_server_origin_fetches_total{result!~\"not_found|canceled\"}[5m]))",
+                 "legendFormat": "error ratio"
+                },
+                {
+                 "refId": "B",
+                 "expr": "vector(0.05)",
+                 "legendFormat": "alert threshold"
+                },
+                {
+                 "refId": "C",
+                 "expr": "sum by (path, result) (rate(bex_static_server_origin_fetches_total[5m]))",
+                 "legendFormat": "{{path}} {{result}}"
+                }
+              ]
+            },
+            {
+             "id": 54,
+             "type": "timeseries",
+             "title": "Static server object-store egress by path",
+             "description": "Body bytes the static server read from the object store a second, by path: what its cache misses and streamed files cost in Wasabi egress, which Wasabi's fair-use rule weighs against the bucket's size. Bytes served from the cache cost none.",
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 241 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "Bps", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (path) (rate(bex_static_server_origin_bytes_total[5m]))",
+                 "legendFormat": "{{path}}"
+                }
+              ]
+            },
+            {
+             "id": 55,
+             "type": "timeseries",
+             "title": "Static server sheds by reason + admission wait p95",
+             "description": "Fetches, streams and responses refused for capacity, by the cap that refused them (a waiter that timed out names the cap its last try met), and on the right how long an over-cap request waited for a slot. fetch_client, waiter_client and stream_client hold one visitor to its own share; every other reason is a site's or the replica's capacity and is what StaticServerShedding warns on after 10m.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 241 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "ops", "min": 0 },
+               "overrides": [
+                  {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "unit", "value": "s"}, {"id": "custom.axisPlacement", "value": "right"}]}
+                ]
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (reason) (rate(bex_static_server_sheds_total[5m]))",
+                 "legendFormat": "{{reason}}"
+                },
+                {
+                 "refId": "B",
+                 "expr": "histogram_quantile(0.95, sum by (le) (rate(bex_static_server_admission_wait_seconds_bucket[5m])))",
+                 "legendFormat": "admission wait p95"
+                }
+              ]
+            },
+            {
+             "id": 56,
+             "type": "timeseries",
+             "title": "Static server compression: identity fallbacks by reason + encode p95",
+             "description": "Compressible responses sent identity instead, by reason: no encode slot (two per replica, one per site), no live-body room for the encode's working set or for the encoded body, or a failed encode; and on the right how long one on-the-fly br or gzip encode takes. Each object is encoded once and cached, so encodes follow deploys.",
+             "gridPos": { "h": 9, "w": 24, "x": 0, "y": 250 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "ops", "min": 0 },
+               "overrides": [
+                  {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "unit", "value": "s"}, {"id": "custom.axisPlacement", "value": "right"}]}
+                ]
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (reason) (rate(bex_static_server_encode_fallbacks_total[5m]))",
+                 "legendFormat": "{{reason}}"
+                },
+                {
+                 "refId": "B",
+                 "expr": "histogram_quantile(0.95, sum by (le, coding) (rate(bex_static_server_encode_duration_seconds_bucket[5m])))",
+                 "legendFormat": "encode p95 {{coding}}"
                 }
               ]
             }

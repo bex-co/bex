@@ -1,0 +1,103 @@
+# w37/m1133: the static server's own alerts (docs/ADR010-observability.md#static-hosting-path).
+# The series are per replica and the rules sum over them; the firing cases run two
+# replicas so a rule that read only one would fail.
+rule_files:
+- alerting_rules.yml
+evaluation_interval: 1m
+tests:
+- name: object-store fetch errors over 5% of fetches fire after ten minutes
+  interval: 1m
+  input_series:
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-a",path="get",result="ok"}
+    values: 0+60x40
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-b",path="get",result="ok"}
+    values: 0+60x40
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-a",path="get",result="error"}
+    values: 0+15x40
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-b",path="stream",result="error"}
+    values: 0+15x40
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: StaticServerOriginHighErrorRate
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: StaticServerOriginHighErrorRate
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "20% of static-server object-store fetches are failing"
+        description: "More than 5% of the static server's reads from the object store failed for ten minutes, so static sites answer 502 for files the cache does not hold. See Static server origin fetches on the bex-api + gateways dashboard (get or stream) and the static-server log. Runbook: docs/ADR010-observability.md#static-hosting-path"
+- name: missing keys and given-up fetches neither count as errors nor dilute the ratio
+  interval: 1m
+  input_series:
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-a",path="get",result="ok"}
+    values: 0+60x40
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-a",path="get",result="error"}
+    values: 0+4x40
+  # 404 probes and visitors who left: 20 fetches a second that would put the
+  # 6.25% error ratio under 1% if they counted.
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-a",path="get",result="not_found"}
+    values: 0+600x40
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-b",path="stream",result="canceled"}
+    values: 0+600x40
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: StaticServerOriginHighErrorRate
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "6.25% of static-server object-store fetches are failing"
+        description: "More than 5% of the static server's reads from the object store failed for ten minutes, so static sites answer 502 for files the cache does not hold. See Static server origin fetches on the bex-api + gateways dashboard (get or stream) and the static-server log. Runbook: docs/ADR010-observability.md#static-hosting-path"
+- name: a quiet server cannot trip the ratio, and misses and cancels alone are no errors
+  interval: 1m
+  input_series:
+  # One failure a minute and nothing else: 100% of 0.017 fetches a second.
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-a",path="get",result="error"}
+    values: 0+1x40
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-b",path="get",result="not_found"}
+    values: 0+600x40
+  - series: bex_static_server_origin_fetches_total{job="bex-static-server",pod="static-b",path="stream",result="canceled"}
+    values: 0+600x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: StaticServerOriginHighErrorRate
+    exp_alerts: []
+- name: shedding for shared capacity fires after ten minutes, once per reason across replicas
+  interval: 1m
+  input_series:
+  - series: bex_static_server_sheds_total{job="bex-static-server",pod="static-a",reason="fetch_global"}
+    values: 0+5x30
+  - series: bex_static_server_sheds_total{job="bex-static-server",pod="static-b",reason="fetch_global"}
+    values: 0+5x30
+  - series: bex_static_server_sheds_total{job="bex-static-server",pod="static-b",reason="live_bodies"}
+    values: 0+0x30
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: StaticServerShedding
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: StaticServerShedding
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        reason: fetch_global
+      exp_annotations:
+        summary: "The static server is shedding for fetch_global"
+        description: "For ten minutes the static server has refused fetches, streams or responses because the fetch_global cap was full, which visitors read as 503 or, for a compressed variant, an identity body. See Static server sheds by reason on the bex-api + gateways dashboard. Runbook: docs/ADR010-observability.md#static-hosting-path"
+- name: one visitor held to its own caps, and a single shed, stay quiet
+  interval: 1m
+  input_series:
+  - series: bex_static_server_sheds_total{job="bex-static-server",pod="static-a",reason="fetch_client"}
+    values: 0+100x30
+  - series: bex_static_server_sheds_total{job="bex-static-server",pod="static-a",reason="waiter_client"}
+    values: 0+100x30
+  - series: bex_static_server_sheds_total{job="bex-static-server",pod="static-b",reason="stream_client"}
+    values: 0+100x30
+  - series: bex_static_server_sheds_total{job="bex-static-server",pod="static-b",reason="fetch_site"}
+    values: 0 1+0x29
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: StaticServerShedding
+    exp_alerts: []

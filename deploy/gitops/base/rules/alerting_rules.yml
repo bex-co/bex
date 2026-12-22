@@ -1606,6 +1606,32 @@ groups:
         annotations:
           summary: "{{ $labels.deployment }} has no available replica"
           description: "Every static site, or every wake/first-deploy/suspended response, is down. Runbook: docs/ADR010-observability.md#static-hosting-path"
+      # w37/m1133: the static server's object-store fetches failing. Only
+      # fetches count, so a suspended site, a shed request, an external
+      # rewrite and a degraded server never reach the ratio; a missing key and
+      # a fetch every visitor gave up are left out of both sides.
+      - alert: StaticServerOriginHighErrorRate
+        expr: |
+          sum(rate(bex_static_server_origin_fetches_total{result="error"}[5m]))
+            / sum(rate(bex_static_server_origin_fetches_total{result!~"not_found|canceled"}[5m])) > 0.05
+          and sum(rate(bex_static_server_origin_fetches_total{result!~"not_found|canceled"}[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of static-server object-store fetches are failing"
+          description: "More than 5% of the static server's reads from the object store failed for ten minutes, so static sites answer 502 for files the cache does not hold. See Static server origin fetches on the bex-api + gateways dashboard (get or stream) and the static-server log. Runbook: docs/ADR010-observability.md#static-hosting-path"
+      # w37/m1133: capacity a site or the replica shares ran out. The client
+      # caps (fetch_client, waiter_client, stream_client) hold back one
+      # visitor, a crawler say, and are left out.
+      - alert: StaticServerShedding
+        expr: sum by (reason) (rate(bex_static_server_sheds_total{reason!~"fetch_client|waiter_client|stream_client"}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The static server is shedding for {{ $labels.reason }}"
+          description: "For ten minutes the static server has refused fetches, streams or responses because the {{ $labels.reason }} cap was full, which visitors read as 503 or, for a compressed variant, an identity body. See Static server sheds by reason on the bex-api + gateways dashboard. Runbook: docs/ADR010-observability.md#static-hosting-path"
       # The SSH exec drain buffer (w6/099) is spent and output is going straight
       # to slow clients again, so kube-apiserver's slow-reader tail loss can
       # return for large `ssh srv-… cmd > file` exports (w6/101).

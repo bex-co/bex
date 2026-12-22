@@ -101,7 +101,7 @@ func (h *Handler) newStreamWriter(w http.ResponseWriter, r *http.Request, site S
 		r:              r,
 		site:           site,
 		requestPath:    requestPath,
-		body:           &streamBody{open: obj.Open, size: obj.Size, ctx: ctx, cancel: cancel},
+		body:           &streamBody{open: obj.Open, size: obj.Size, ctx: ctx, cancel: cancel, metrics: h.metrics},
 	}
 }
 
@@ -122,6 +122,8 @@ type streamBody struct {
 	size   int64
 	ctx    context.Context
 	cancel context.CancelFunc
+	// metrics, when set, counts each span's store request and bytes.
+	metrics *Metrics
 
 	mu     sync.Mutex
 	offset int64
@@ -220,9 +222,14 @@ func (b *streamBody) reach() error {
 // openSpan opens spans[next].
 func (b *streamBody) openSpan() error {
 	span := b.spans[b.next]
+	start := time.Now()
 	rc, err := b.open(b.ctx, span.First, span.Last)
 	if err != nil {
+		b.metrics.originFetch(b.ctx, originStream, err, time.Since(start))
 		return err
+	}
+	if b.metrics != nil {
+		rc = &originBody{ReadCloser: rc, m: b.metrics, ctx: b.ctx, latency: time.Since(start)}
 	}
 	b.next++
 	b.rc, b.at, b.end = rc, span.First, span.Last
@@ -299,7 +306,7 @@ func (s *streamWriter) WriteHeader(code int) {
 			hdr := s.Header()
 			clear(hdr)
 			hdr.Set(edgecache.StatusHeader, defaultCacheStatus(s.r.Method))
-			serveOriginError(s.ResponseWriter, s.site, s.requestPath, err)
+			serveOriginError(s.ResponseWriter, s.r, s.site, s.requestPath, err)
 			return
 		}
 	}
@@ -318,7 +325,7 @@ func (s *streamWriter) open(code int) error {
 		ranges = s.ranges
 	}
 	ctx := s.r.Context()
-	release, ok := s.h.admitTo(ctx, s.h.clientStreams, s.h.streams, s.site.AppID, clientFrom(ctx))
+	release, ok := s.h.admitTo(ctx, s.h.clientStreams, s.h.streams, streamSheds, s.site.AppID, clientFrom(ctx))
 	if !ok {
 		return ErrOverloaded
 	}

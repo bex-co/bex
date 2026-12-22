@@ -22,10 +22,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andybalholm/brotli"
 
@@ -256,5 +258,143 @@ func TestTheStaticServerLogsInProductionModeByDefault(t *testing.T) {
 	}
 	if record["msg"] != "serving" {
 		t.Fatalf("record = %v", record)
+	}
+}
+
+// fetch GETs url as host (none: the server's own) and returns the answer and
+// its body.
+func fetch(t *testing.T, method, url, host string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host != "" {
+		req.Host = host
+	}
+	res, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res, string(body)
+}
+
+// The startup construction over real connections (w37/m1133): the metrics
+// listener serves the exposition at /metrics and nothing else, and a site's own
+// /metrics on the tenant listener is the site's (w4/m162), here its SPA
+// fallback page.
+func TestTheMetricsListenerIsApartFromTheTenantListener(t *testing.T) {
+	metrics := staticserver.NewMetrics()
+	site := staticserver.New(hostResolver{siteHost: {Prefix: sitePrefix}}, publishedSite(nil), 1<<20).Instrument(metrics)
+	public := httptest.NewServer(newServer(":0", site).Handler)
+	defer public.Close()
+	internal := httptest.NewServer(newMetricsServer(":0", metrics.Handler()).Handler)
+	defer internal.Close()
+
+	res, body := fetch(t, http.MethodGet, public.URL+"/metrics", siteHost)
+	if res.StatusCode != http.StatusOK || body != indexHTML {
+		t.Fatalf("tenant GET /metrics = %d %q, want the site's index", res.StatusCode, body)
+	}
+	res, body = fetch(t, http.MethodGet, internal.URL+"/metrics", "")
+	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("internal GET /metrics = %d %q", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	for _, series := range []string{
+		`bex_static_server_requests_total{outcome="miss"} 1`,
+		`bex_static_server_origin_fetches_total{path="get",result="not_found"} 3`,
+		`bex_static_server_origin_fetches_total{path="get",result="ok"} 1`,
+		`bex_static_server_sheds_total{reason="fetch_global"} 0`,
+	} {
+		if !strings.Contains(body, series+"\n") {
+			t.Errorf("exposition lacks %s", series)
+		}
+	}
+	if strings.Contains(body, siteHost) || strings.Contains(body, sitePrefix) {
+		t.Error("the exposition names the site")
+	}
+	for _, path := range []string{"/", "/healthz", "/index.html"} {
+		if res, _ := fetch(t, http.MethodGet, internal.URL+path, siteHost); res.StatusCode != http.StatusNotFound {
+			t.Errorf("internal GET %s = %d, want 404: it serves no site", path, res.StatusCode)
+		}
+	}
+	if res, _ := fetch(t, http.MethodPost, internal.URL+"/metrics", ""); res.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("internal POST /metrics = %d, want 405", res.StatusCode)
+	}
+}
+
+// A local cluster's static server has no object store: it answers 503 on the
+// tenant listener and still serves its metrics, so its scrape target is up.
+func TestTheDegradedServerServesItsMetrics(t *testing.T) {
+	metrics := staticserver.NewMetrics()
+	public := httptest.NewServer(newServer(":0", metrics.Degraded(http.HandlerFunc(originNotConfigured))).Handler)
+	defer public.Close()
+	internal := httptest.NewServer(newMetricsServer(":0", metrics.Handler()).Handler)
+	defer internal.Close()
+
+	res, body := fetch(t, http.MethodGet, public.URL+"/metrics", siteHost)
+	if res.StatusCode != http.StatusServiceUnavailable || strings.Contains(body, "bex_static_server") {
+		t.Fatalf("degraded tenant GET /metrics = %d %q, want the degraded 503", res.StatusCode, body)
+	}
+	res, body = fetch(t, http.MethodGet, internal.URL+"/metrics", "")
+	degraded := `bex_static_server_requests_total{outcome="degraded"} 1` + "\n"
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, degraded) {
+		t.Fatalf("degraded internal GET /metrics = %d, want the degraded request counted:\n%s", res.StatusCode, body)
+	}
+}
+
+func TestServeShutsEveryListenerDownWhenStopped(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	site := newServer("127.0.0.1:0", http.NotFoundHandler())
+	internal := newMetricsServer("127.0.0.1:0", http.NotFoundHandler())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, site, internal) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve after a stop = %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not return after its context ended")
+	}
+	for _, srv := range []*http.Server{site, internal} {
+		if !shutDown(srv) {
+			t.Errorf("serve left %s listening", srv.Addr)
+		}
+	}
+}
+
+// shutDown reports whether srv was shut down: a server that was refuses to
+// serve again at once, and one that was not is closed here.
+func shutDown(srv *http.Server) bool {
+	served := make(chan error, 1)
+	go func() { served <- srv.ListenAndServe() }()
+	select {
+	case err := <-served:
+		return errors.Is(err, http.ErrServerClosed)
+	case <-time.After(2 * time.Second):
+		_ = srv.Close()
+		return false
+	}
+}
+
+// One listener that cannot serve stops the process, the other with it.
+func TestServeStopsWhenAListenerFails(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	site := newServer("127.0.0.1:0", http.NotFoundHandler())
+	if err := serve(t.Context(), site, newMetricsServer(taken.Addr().String(), http.NotFoundHandler())); err == nil {
+		t.Fatal("serve with a taken metrics address = nil, want its listen error")
+	}
+	if !shutDown(site) {
+		t.Error("serve left the site listener listening")
 	}
 }

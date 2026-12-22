@@ -240,8 +240,8 @@ func TestARefusedFetchWakesTheWaitersItBrieflyBlocked(t *testing.T) {
 	changed := h.admission.changed
 	h.admission.mu.Unlock()
 
-	release, ok := h.tryAdmit(h.clients, h.gate, "site", "198.51.100.1")
-	g.Expect(ok).To(BeFalse())
+	release, refused := h.tryAdmit(h.clients, h.gate, fetchSheds, "site", "198.51.100.1")
+	g.Expect(refused).To(Equal(shedFetchSite), "the site's share refused it")
 	g.Expect(release).To(BeNil())
 	g.Expect(changed).To(BeClosed(), "the waiters were woken")
 	g.Expect(h.clients.inflight).To(BeEmpty(), "and the client's slot is back")

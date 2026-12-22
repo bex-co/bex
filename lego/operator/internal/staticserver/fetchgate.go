@@ -70,27 +70,42 @@ func newFetchGate(maxConcurrent int, maxInflightBytes int64, perSite ...int) *fe
 	return g
 }
 
+// gateCap names the bound of a fetchGate that refused a take.
+type gateCap int
+
+const (
+	capFree   gateCap = iota // nothing refused: the slot is taken
+	capSite                  // the site's own share
+	capGlobal                // the gate's slots, shared by every site
+	capBytes                 // the byte budget, shared by every site
+)
+
 // acquire reserves one fetch slot and its byte reservation. It returns false
 // immediately when either bound is at capacity (the caller must not fetch).
 func (g *fetchGate) acquire(site string) bool {
+	return g.take(site) == capFree
+}
+
+// take is acquire, naming the bound that refused it.
+func (g *fetchGate) take(site string) gateCap {
 	if g == nil {
-		return true
+		return capFree
 	}
 	if !g.sites.acquire(site) {
-		return false
+		return capSite
 	}
 	select {
 	case g.slots <- struct{}{}:
 	default:
 		g.sites.release(site)
-		return false
+		return capGlobal
 	}
 	if g.bytes != nil && !g.bytes.TryAcquire(g.weight) {
 		<-g.slots
 		g.sites.release(site)
-		return false
+		return capBytes
 	}
-	return true
+	return capFree
 }
 
 // release returns a slot and its byte reservation acquired by acquire.

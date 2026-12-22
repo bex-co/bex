@@ -1,16 +1,16 @@
 # w37 · m1133 — Instrument `static-server` with Prometheus performance telemetry, alerts, and Grafana panels
 
-**Worker:** worker37 **Goal:** make static-hosting cache hit ratio, Wasabi origin latency and egress, compression busy fallbacks, and admission/503 shedding observable per pod with low-noise alerts and Grafana panels before and after optimization work. **Status:** todo
+**Worker:** worker37 **Goal:** make static-hosting cache hit ratio, Wasabi origin latency and egress, compression busy fallbacks, and admission/503 shedding observable per pod with low-noise alerts and Grafana panels before and after optimization work. **Status:** todo (t001–t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Add private-registry Prometheus `/metrics` listener on `:9090` in `cmd/staticserver` and `internal/staticserver`](t001.md) | 1h | — |
-| t002 | [Expose `:9090` on `static-server` pods and add per-pod `bex-static-server` scrape job in `prometheus.yaml`](t002.md) | 45m | w37/m1133/t001 |
-| t003 | [Add `StaticServerOriginHighErrorRate` and `StaticServerShedding` alerts, rule tests, Grafana panels, and ADR010 notes](t003.md) | 45m | w37/m1133/t002 |
-| t004 | [Simplify](t004.md) | 15m | w37/m1133/t003 |
-| t005 | [Test coverage](t005.md) | 30m | w37/m1133/t003 |
+| t001 | [Add private-registry Prometheus `/metrics` listener on `:9090` in `cmd/staticserver` and `internal/staticserver`](done/t001.md) — **DONE** | 1h | — |
+| t002 | [Expose `:9090` on `static-server` pods and add per-pod `bex-static-server` scrape job in `prometheus.yaml`](done/t002.md) — **DONE** | 45m | w37/m1133/t001 |
+| t003 | [Add `StaticServerOriginHighErrorRate` and `StaticServerShedding` alerts, rule tests, Grafana panels, and ADR010 notes](done/t003.md) — **DONE** | 45m | w37/m1133/t002 |
+| t004 | [Simplify](done/t004.md) — **DONE** | 15m | w37/m1133/t003 |
+| t005 | [Test coverage](done/t005.md) — **DONE** | 30m | w37/m1133/t003 |
 | t006 | [Closeout](t006.md) | 10m | w37/m1133/t004, w37/m1133/t005 |
 
 ## Definition of done
