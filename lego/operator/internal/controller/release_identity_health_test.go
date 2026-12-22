@@ -301,6 +301,44 @@ func TestRecordedSettingsMatchAcceptsLegacyRecords(t *testing.T) {
 	}
 }
 
+// TestRecordedSettingsMatchReadsAnEarlierRerunOfTheExplicitEmptyCredential:
+// an operator before w3-routine/256 projected a dashboard-created Docker
+// service's explicit empty registry credential as none when it recorded a
+// "Save and deploy" that reran the served build, so the record's settings
+// fingerprint names nil where the saved spec holds "". Both pull anonymously:
+// the record still names the saved settings, and the service reads nothing
+// pending without another deploy. A record of other settings still differs.
+func TestRecordedSettingsMatchReadsAnEarlierRerunOfTheExplicitEmptyCredential(t *testing.T) {
+	saved := appv1alpha1.AppSpec{Repo: "https://github.com/bex-co/bex", Branch: "main", RootDir: "examples/hello-go",
+		Runtime: runtimeDocker, RegistryCredentialID: new(""), Port: 10000, Tier: "free", EnvFromSecret: "web-env"}
+	built := buildSettingsFingerprint(saved)
+	projected := func(mutate func(*appv1alpha1.AppSpec)) string {
+		spec := saved
+		spec.RegistryCredentialID = nil // how the earlier operator projected the record's binding
+		mutate(&spec)
+		return selectedSettingsFingerprint(spec, built)
+	}
+	credentialed := saved
+	credentialed.RegistryCredentialID = new("rgc-saved")
+	for _, tc := range []struct {
+		name string
+		fp   string
+		spec appv1alpha1.AppSpec
+		want bool
+	}{
+		{"this operator's rerun record", selectedSettingsFingerprint(saved, built), saved, true},
+		{"an earlier operator's rerun record", projected(func(*appv1alpha1.AppSpec) {}), saved, true},
+		{"an earlier record of another start command", projected(func(s *appv1alpha1.AppSpec) { s.StartCommand = "./other" }), saved, false},
+		{"a saved credential is not the empty binding", projected(func(*appv1alpha1.AppSpec) {}), credentialed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := recordedSettingsMatch(appv1alpha1.ReleaseRecordSpec{SettingsFingerprint: tc.fp}, tc.spec); got != tc.want {
+				t.Fatalf("recordedSettingsMatch = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestProbedHealthCheckPathInvertsTheProjection keeps the evidence reader and
 // healthCheckHandler in step for both modes and for a probe-less worker.
 func TestProbedHealthCheckPathInvertsTheProjection(t *testing.T) {

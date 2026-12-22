@@ -45,11 +45,19 @@ import (
 // (w32/048). The rerun's record named the saved build settings, so the pending
 // build command read as deployed once the rerun served (w32/060).
 var _ = Describe("An environment Save and deploy keeps a saved build setting undeployed (w32/060)", func() {
-	const name = "rerun-build-settings"
-	nn := types.NamespacedName{Name: name, Namespace: "default"}
-	envSecret, groupSecret := name+"-env", "evg-"+name+"-env"
+	// Each spec has its own App: envtest runs no garbage collector, so a
+	// spec's release records and snapshots outlive its App.
+	var (
+		name, envSecret, groupSecret, filesSecret string
+		nn                                        types.NamespacedName
+		specs                                     int
+	)
 	var r *AppReconciler
 	BeforeEach(func() {
+		specs++
+		name = fmt.Sprintf("rerun-build-settings-%d", specs)
+		nn = types.NamespacedName{Name: name, Namespace: "default"}
+		envSecret, groupSecret, filesSecret = name+"-env", "evg-"+name+"-env", name+"-files"
 		// A registry, so the served image is a reference bex-api can select.
 		r = &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes, Registry: "zot.test:5000"}
 	})
@@ -149,7 +157,7 @@ var _ = Describe("An environment Save and deploy keeps a saved build setting und
 		background := client.PropagationPolicy(metav1.DeletePropagationBackground)
 		// envtest runs no garbage collector.
 		_ = k8sClient.Delete(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}}, background)
-		for _, s := range []string{envSecret, groupSecret} {
+		for _, s := range []string{envSecret, groupSecret, filesSecret} {
 			_ = k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: s, Namespace: "default"}})
 		}
 		for gen := range 16 {
@@ -199,5 +207,42 @@ var _ = Describe("An environment Save and deploy keeps a saved build setting und
 		expectUndeployed(true, appv1alpha1.UndeployedReasonSaved, "the saved build command is not deployed")
 		serve(deploy(), true)
 		expectUndeployed(false, "", "the deploy built the saved settings")
+	})
+
+	// The dashboard creates a repository Docker service binding no registry
+	// credential explicitly (registryCredentialId "", Render's explicit clear).
+	// The release record cannot spell that binding apart from none, and the
+	// rerun's record read it back as nil, so its settings fingerprint named
+	// other settings than the saved ones: every "Save and deploy" left the
+	// service reading saved changes (w3-routine/256).
+	It("reads a dashboard-created Docker service's Save and deploy as deployed (w3-routine/256)", func() {
+		setSecret(envSecret, "sf-one")
+		setSecret(filesSecret, "qa")
+		Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default",
+				Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+			Spec: appv1alpha1.AppSpec{Repo: "https://github.com/bex-co/bex", Branch: "main", RootDir: "examples/hello-go", Runtime: runtimeDocker,
+				AutoDeploy: true, RegistryCredentialID: new(""), Port: 10000, Replicas: 1, Tier: "free",
+				EnvFromSecret: envSecret, FilesFromSecrets: []string{filesSecret}},
+		})).To(Succeed())
+		serve(1, true)
+		expectUndeployed(false, "", "the first deploy is what is saved")
+
+		By("a Save and deploy of a variable, with nothing else saved")
+		setSecret(envSecret, "sf-two")
+		serve(rerun(func(*appv1alpha1.AppSpec) {}), false)
+		expectUndeployed(false, "", "the rerun deploys the variable, and nothing else is saved")
+
+		By("an environment group's deploy")
+		setSecret(groupSecret, "g1")
+		serve(rerun(func(s *appv1alpha1.AppSpec) { s.EnvFromSecrets = append(s.EnvFromSecrets, groupSecret) }), false)
+		expectUndeployed(false, "", "the group's deploy runs what is saved")
+
+		By("a saved Dockerfile path still waits through a Save and deploy (w32/060)")
+		saveOnly(func(s *appv1alpha1.AppSpec) { s.DockerfilePath = "Dockerfile.prod" })
+		expectUndeployed(true, appv1alpha1.UndeployedReasonSaved, "the saved Dockerfile path is not deployed")
+		setSecret(envSecret, "sf-three")
+		serve(rerun(func(*appv1alpha1.AppSpec) {}), false)
+		expectUndeployed(true, appv1alpha1.UndeployedReasonSaved, "the Save and deploy runs the serving build, not the saved Dockerfile path")
 	})
 })

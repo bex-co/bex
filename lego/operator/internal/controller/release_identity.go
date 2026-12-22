@@ -322,11 +322,26 @@ func selectedSettingsFingerprint(runtime appv1alpha1.AppSpec, built string) stri
 func recordedSettingsMatch(rec appv1alpha1.ReleaseRecordSpec, spec appv1alpha1.AppSpec) bool {
 	fp := rec.SettingsFingerprint
 	if fp == releaseSettingsFingerprint(spec) || fp == selectedSettingsFingerprint(spec, buildSettingsFingerprint(spec)) ||
-		cacheProfileFingerprint(fp, settingsIdentitySpec(spec)) || commandSettingsFingerprint(fp, spec) {
+		cacheProfileFingerprint(fp, settingsIdentitySpec(spec)) || commandSettingsFingerprint(fp, spec) ||
+		emptyCredentialSettingsFingerprint(fp, spec) {
 		return true
 	}
 	return rec.HealthCheckPath != nil && *rec.HealthCheckPath == spec.HealthCheckPath &&
 		fp == legacyReleaseFingerprint(settingsIdentitySpec(spec))
+}
+
+// emptyCredentialSettingsFingerprint reports whether fp is the settings
+// fingerprint an operator before w3-routine/256 recorded for a release that
+// runs spec's saved settings on their own build, when spec binds the explicit
+// empty registry credential: it projected that binding as none (nil), which
+// fingerprints apart from "" though both pull anonymously.
+func emptyCredentialSettingsFingerprint(fp string, spec appv1alpha1.AppSpec) bool {
+	if spec.RegistryCredentialID == nil || *spec.RegistryCredentialID != "" {
+		return false
+	}
+	built := buildSettingsFingerprint(spec)
+	spec.RegistryCredentialID = nil
+	return fp == selectedSettingsFingerprint(spec, built)
 }
 
 // commandSettingsFingerprint reports whether fp is a settings fingerprint an

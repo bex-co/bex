@@ -178,14 +178,21 @@ func (s AppSpec) RegistryBinding() *ReleaseRegistryBinding {
 	return binding
 }
 
-// ApplyTo runs spec with the recorded binding; nil leaves the saved one.
+// ApplyTo runs spec with the recorded binding; nil leaves the saved one. A
+// binding that names no credential keeps a saved explicit empty one (the
+// dashboard's registryCredentialId ""): the record cannot spell it apart from
+// nil, and the two fingerprint apart, so reading nil back made a release that
+// runs the saved settings look like one that does not (w3-routine/256).
 func (b *ReleaseRegistryBinding) ApplyTo(spec *AppSpec) {
 	if b == nil {
 		return
 	}
-	spec.ExternalRegistryPullSecret, spec.RegistryCredentialID = b.PullSecret, nil
-	if b.CredentialID != "" {
+	spec.ExternalRegistryPullSecret = b.PullSecret
+	switch {
+	case b.CredentialID != "":
 		spec.RegistryCredentialID = new(b.CredentialID)
+	case spec.RegistryCredentialID != nil && *spec.RegistryCredentialID != "":
+		spec.RegistryCredentialID = nil
 	}
 }
 

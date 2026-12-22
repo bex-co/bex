@@ -101,3 +101,47 @@ func TestGenerationAnnotationRejectsNonPositive(t *testing.T) {
 		}
 	}
 }
+
+// A recorded binding that names no credential runs the release anonymously.
+// The record cannot spell the saved explicit empty binding (the dashboard's
+// registryCredentialId "") apart from none, so applying it keeps that binding
+// rather than reading it back as nil, which fingerprints apart from it
+// (w3-routine/256). A saved credential the release did not pull with is still
+// dropped, and a recorded one still wins.
+func TestApplyToKeepsTheSavedExplicitEmptyCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		recorded *ReleaseRegistryBinding
+		saved    *string
+		want     *string
+	}{
+		{"none over none", &ReleaseRegistryBinding{}, nil, nil},
+		{"none over the explicit empty binding", &ReleaseRegistryBinding{}, new(""), new("")},
+		{"none over a saved credential", &ReleaseRegistryBinding{}, new("rgc-saved"), nil},
+		{"recorded over the explicit empty binding", &ReleaseRegistryBinding{CredentialID: "rgc-ran"}, new(""), new("rgc-ran")},
+		{"recorded over a saved credential", &ReleaseRegistryBinding{CredentialID: "rgc-ran"}, new("rgc-saved"), new("rgc-ran")},
+		{"no record keeps the saved", nil, new("rgc-saved"), new("rgc-saved")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := AppSpec{RegistryCredentialID: tc.saved, ExternalRegistryPullSecret: "saved-pull"}
+			tc.recorded.ApplyTo(&spec)
+			if got := spec.RegistryCredentialID; (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("RegistryCredentialID = %v, want %v", deref(got), deref(tc.want))
+			}
+			if tc.recorded != nil && spec.ExternalRegistryPullSecret != tc.recorded.PullSecret {
+				t.Fatalf("pull Secret = %q, want the recorded %q", spec.ExternalRegistryPullSecret, tc.recorded.PullSecret)
+			}
+			// What the release pulls with round-trips through its record.
+			if tc.recorded != nil && *spec.RegistryBinding() != *tc.recorded {
+				t.Fatalf("RegistryBinding = %+v, want the recorded %+v", *spec.RegistryBinding(), *tc.recorded)
+			}
+		})
+	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return "<nil>"
+	}
+	return `"` + *s + `"`
+}
