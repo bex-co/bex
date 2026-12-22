@@ -288,7 +288,10 @@ assert "xxl pool without an ephemeral-disk hint" 1 "$d" "tier pro-ultra requests
 # counts its Machine as capacity, so a pool ceiling the group cannot hold is
 # silent. Production hit exactly the first case on 2026-11-18.
 d="$(fixture burst-back-in-tenant-0)"
-yq -i '(select(.kind == "HCloudMachineTemplate" and .metadata.name == "bex-tenant-burst-k135-cx33-build") | .spec.template.spec.placementGroupName) = "tenant-0"' "$d/cluster.yaml"
+# The template the pool runs on, not a name: w5/m1151 rolled the pool onto a
+# new template, and an edit to the one it left changed nothing.
+N="$(yq -N 'select(.kind == "MachineDeployment" and .metadata.name == "bex-tenant-burst") | .spec.template.spec.infrastructureRef.name' "$d/cluster.yaml")" \
+yq -i '(select(.kind == "HCloudMachineTemplate" and .metadata.name == strenv(N)) | .spec.template.spec.placementGroupName) = "tenant-0"' "$d/cluster.yaml"
 assert "burst pool shares tenant-0 with bex-tenant-0 and lg" 1 "$d" "placement group tenant-0 needs 11 servers"
 
 d="$(fixture tenant-0-past-its-group)"
