@@ -26,6 +26,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func actionByID(t *testing.T, acts []core.ActionDecision, id string) core.ActionDecision {
@@ -109,6 +110,41 @@ func TestActionCapabilities_RollbackEligibilityMatchesVerb(t *testing.T) {
 	}
 	if c := actionByID(t, acts, core.ActionCancelDeploy); c.Precondition != "" {
 		t.Fatalf("cancel with an open deploy = %+v, want ready", c)
+	}
+}
+
+// A cron job's Cancel verb refuses outright (w4/m994), so its projection
+// reads cancel unavailable — but Rollback traces no cron refusal: REST,
+// GraphQL rollbackService and MCP rollback_deploy roll a cron job back
+// (ADR018 § Rollback). The projection must mirror the verb there too: with
+// an eligible live target it clears, exactly while the verb accepts it.
+func TestActionCapabilities_CronRollbackMatchesVerb(t *testing.T) {
+	ds := newFakeStore()
+	cron := sampleApp("cron", "srv-1")
+	cron.Spec.Type = appv1alpha1.TypeCronJob
+	svc, _ := newService(ds, cron)
+	ctx := context.Background()
+	now := fixedNow()
+
+	ds.byApp["srv-1"] = []store.Deploy{{
+		ID: "dep-live", AppID: "srv-1", Status: store.DeployLive, ResolvedImage: "img:1",
+		CreatedAt: now, UpdatedAt: now, FinishedAt: &now,
+	}, {
+		ID: "dep-open", AppID: "srv-1", Status: store.DeployBuildInProgress,
+		CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second),
+	}}
+	acts, err := svc.ActionCapabilities(ctx, "cron")
+	if err != nil {
+		t.Fatalf("ActionCapabilities: %v", err)
+	}
+	if c := actionByID(t, acts, core.ActionCancelDeploy); c.Precondition != core.PrecondUnavailable {
+		t.Fatalf("cron cancel with an open deploy = %+v, want unavailable (the verb refuses 400)", c)
+	}
+	if r := actionByID(t, acts, core.ActionRollback); r.Precondition != "" {
+		t.Fatalf("cron rollback with a live target = %+v, want ready", r)
+	}
+	if _, err := svc.Rollback(ctx, "cron", "dep-live"); err != nil {
+		t.Fatalf("Rollback of the cron job to its live target: %v — the verb and projection must agree", err)
 	}
 }
 
