@@ -159,6 +159,27 @@ A `free` or `basic-256mb` instance runs in a 512 Mi container, not in the plan's
   - A new `basic-256mb` ran 512 Mi, `shared_buffers` 64MB, `duckdb.max_memory` 32MB and `max_connections` 103. With `shared_buffers` warmed (`pg_prewarm` of a 94 MB table filled all 8,192 buffers), 110 concurrent tenant sessions over TLS (`select pg_sleep(60)`, launched 50 ms apart) connected 100, which held for 60 s. The other 10 read `FATAL: remaining connection slots are reserved for roles with the SUPERUSER attribute`, logged with SQLSTATE 53300. With 100 sessions the container held 193 MiB anonymous, 78 MiB shared and 43 MiB kernel memory, and its page cache was reclaimed at the 512 Mi limit. PostgreSQL kept its start time, with restart count 0 and `oom_kill` 0. A second run gave the same 100 and 10.
   - With dev-6's bex-api built from this change, REST `/v1/metrics/memory-limit`, GraphQL `MEMORY_LIMIT` (`datastoreMetrics` and `metrics`) and MCP `get_metrics` `memory_limit` read 268,435,456 bytes for both databases, the Memory chart read "Limit 256 MiB" and the Active Connections chart "Limit 100", and the memory percentage read up to 119 % while the second run held its sessions.
 
+### Planner and memory settings follow the plan (w6/310)
+
+Render's configuration file sets five planner and memory settings on its reference `basic_256mb` ([render-artifacts/postgres-wal-settings.md](render-artifacts/postgres-wal-settings.md#the-settings), read 2026-12-21): `effective_cache_size` 192 MB, `work_mem` 1654 kB, `maintenance_work_mem` 16 MB, `random_page_cost` 1.1 and `effective_io_concurrency` 200. bex ran PostgreSQL's defaults, 4 GB, 4 MB, 64 MB, 4 and 1 (16 on 18), so a 256 MB database planned as if it had 4 GB of cache and spinning disks. bex now runs Render's values.
+
+- **The rule** (`plannerParameters`, `lego/operator/internal/controller/database_memory.go`). The memory settings are shares of the plan's RAM, as `shared_buffers`' quarter is, never of the 512 Mi container a 256 MB plan runs in ([§ Instance container memory](#instance-container-memory-w6m1156-2026-12-21)): `effective_cache_size` three quarters, `maintenance_work_mem` a sixteenth, and `work_mem` Render's 1654 kB per 256 MB. `random_page_cost` 1.1 and `effective_io_concurrency` 200 are the same on every plan.
+
+  | plan | `effective_cache_size` | `work_mem` | `maintenance_work_mem` |
+  | --- | --- | --- | --- |
+  | `free`, `basic-256mb` | 192MB | 1654kB | 16MB |
+  | `basic-1gb` | 768MB | 6616kB | 64MB |
+  | `1c-2g` | 1536MB | 13232kB | 128MB |
+  | `pro-4gb`, `basic-4gb` | 3072MB | 26464kB | 256MB |
+
+- **Inferred from one plan.** No other Render plan has been read, because that takes a paid create on Render (w6/200's gate), and Render's Free database is unread too. 1654 kB is no simple share of 256 MB. Scaled with the RAM, it keeps the same share of memory for each connection to sort or hash in, since every bex plan runs 103 connections. A Render plan read later replaces this inference.
+- **On every image.** They are PostgreSQL's own settings, which every major from 13 to 19 takes, so `cnpgClusterSpec` projects them beside `log_lock_waits` and `log_min_duration_statement` ([§ Lock waits are logged](#lock-waits-are-logged-w7m430)), on a bex operand and an upstream image alike. `shared_buffers` is set only with a bex operand. A read replica copies its primary's settings.
+- **Under the tenant's parameters.** A legacy declared value in any spelling wins and gets no second entry beside it (`TestClusterSpecRunsRendersPlannerSettings`).
+- **No restart.** All five reload, so a running database takes them on the operator's next reconcile (`TestARunningClusterTakesThePlannerSettingsWithoutARoll`). Render applies its own changes to server settings at a database's next maintenance, which bex does not run ([ADR018 § Maintenance runs](ADR018/platform-events-integrations.md), signed off).
+- **Walked on dev-6 on 2026-12-22** (CloudNativePG 1.30.1, bex's 17.12 and 18.7 operands `f52e1cb7cf`). The shared cluster's manager ran its `bex-operator:dev`, then that image with `/manager` built from this change, then `bex-operator:dev` again.
+  - A `basic-256mb` on 17, created before the rollout, read 4GB, 4MB, 64MB, 4 and 1. After the rollout it read 192MB, 1654kB, 16MB, 1.1 and 200 from the configuration file. `pending_restart` was false on every setting, and the Pod UID, restart count 0 and `pg_postmaster_start_time()` stayed the same before and after, through a second forced reconcile as well.
+  - A new `basic-256mb` on 17 read the same five values. A new `basic-1gb` on 18 read 768MB, 6616kB, 64MB, 1.1 and 200.
+
 ### External connection admission (w6/m457, 2026-11-17)
 
 An allowlisted client outside the cluster gets its datastore's own connection limit, as on Render: Render documents one connection limit per plan ([compute plans](https://render.com/docs/compute-plans), read 2026-11-17) and no separate cap for external connections. Past the limit the client reads the server's own refusal, never a dropped connection. The same rule holds for `kv-sni-proxy` ([ADR021 § 9](ADR021-keyvalue-management.md#9-connection-limits-w6m456-2026-11-17)).
@@ -256,7 +277,7 @@ Reading Render's pricing carefully: Free and Basic-256mb are _identical specs_ (
 | durability | Barman Cloud `spec.plugins[]` + plugin `ScheduledBackup` | none, expires | daily | **WAL → PITR** |
 | storage | `spec.storage.size` (expand-only) | 1Gi bundled | bundled | metered |
 | version | `spec.imageName` / `ImageCatalog` (per-cluster) | any of 13–19 for a new database, 18 when none is named (w3-routine/m748) |  |  |
-| tuning | `spec.postgresql.parameters` (shared_buffers ~25% RAM; `max_connections` the plan's, [§ Server connection limit](#server-connection-limit-w6134-2026-11-17)) | per plan |  |  |
+| tuning | `spec.postgresql.parameters` (shared_buffers ~25% RAM; the planner and memory settings Render runs, [§ Planner and memory settings follow the plan](#planner-and-memory-settings-follow-the-plan-w6310); `max_connections` the plan's, [§ Server connection limit](#server-connection-limit-w6134-2026-11-17)) | per plan |  |  |
 
 Every Render Postgres feature (per-tenant version, daily backup, PITR, HA, pooling, hibernation) maps to a CNPG mechanism — so CNPG is sufficient for Render parity, and there is no case for switching to Crunchy (pgBackRest only wins at extreme scale) or a multi-engine strategy (Redis etc. is a _separate operator_, not a CNPG gap).
 

@@ -25,7 +25,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -421,8 +420,7 @@ func pgExtensionParameters(p clusterParams) map[string]any {
 	// Sized from the plan's RAM, as Render's 64 MB shared_buffers on a
 	// basic_256mb is, not from the larger container a 256 MB plan runs in
 	// (w6/m1156).
-	memory := resource.MustParse(p.plan.Memory)
-	memoryMB := memory.Value() / (1024 * 1024)
+	memoryMB := planMemoryMB(p.plan)
 	// Leave headroom for the mandatory preloads in the 256Mi Free instance.
 	// Preserve explicit user buffer tuning, including canonicalized names.
 	buffers := false

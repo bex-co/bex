@@ -232,3 +232,99 @@ func TestAReadReplicaFollowsItsPrimarysContainer(t *testing.T) {
 		}
 	}
 }
+
+// plannerSettings are the five planner and memory settings Render's
+// configuration file sets (w6/310).
+var plannerSettings = []string{"effective_cache_size", "work_mem", "maintenance_work_mem", "random_page_cost", "effective_io_concurrency"}
+
+// TestClusterSpecRunsRendersPlannerSettings: w6/310. A basic-256mb runs the
+// planner and memory settings Render's configuration file runs on its
+// basic_256mb (docs/render-artifacts/postgres-wal-settings.md, 2026-12-21),
+// where PostgreSQL's defaults plan for 4 GB of cache and spinning disks. A
+// larger plan's memory settings are the same shares of its RAM, never of the
+// 512Mi container a 256 MB plan runs in. Every image gets them, and a legacy
+// declared value of any spelling wins, with no second entry beside it.
+func TestClusterSpecRunsRendersPlannerSettings(t *testing.T) {
+	render := map[string]any{"effective_cache_size": "192MB", "work_mem": "1654kB", "maintenance_work_mem": "16MB", "random_page_cost": "1.1", "effective_io_concurrency": "200"}
+	want := map[string]map[string]any{
+		"free":        render,
+		"basic-256mb": render,
+		"basic-1gb":   {"effective_cache_size": "768MB", "work_mem": "6616kB", "maintenance_work_mem": "64MB", "random_page_cost": "1.1", "effective_io_concurrency": "200"},
+		"pro-4gb":     {"effective_cache_size": "3072MB", "work_mem": "26464kB", "maintenance_work_mem": "256MB", "random_page_cost": "1.1", "effective_io_concurrency": "200"},
+	}
+	parameters := func(id string, tenant map[string]string) map[string]any {
+		plan, gb := resolvePlan(appv1alpha1.DatabaseSpec{Plan: id})
+		spec := cnpgClusterSpec(clusterParams{plan: plan, storageGB: gb, version: "17", dbname: "app", owner: "app", parameters: tenant})
+		params, _, _ := unstructured.NestedMap(spec, "postgresql", "parameters")
+		return params
+	}
+	for _, operand := range []string{"upstream", "bex"} {
+		t.Run(operand, func(t *testing.T) {
+			operands := map[string]string{}
+			if operand == "bex" {
+				operands["17"] = memoryTestOperand
+			}
+			withBexOperands(t, operands)
+			for id, settings := range want {
+				params := parameters(id, nil)
+				for _, name := range plannerSettings {
+					if params[name] != settings[name] {
+						t.Errorf("%s: %s = %v, want %v", id, name, params[name], settings[name])
+					}
+				}
+			}
+			declared := map[string]string{"Work_Mem": "8MB", " random_page_cost": "4", "effective_cache_size": "1GB"}
+			params := parameters("basic-256mb", declared)
+			for key, value := range declared {
+				if params[key] != value {
+					t.Errorf("declared %q=%s: parameters[%q] = %v, want the tenant's value", key, value, key, params[key])
+				}
+			}
+			for _, name := range []string{"work_mem", "random_page_cost"} {
+				if v, ok := params[name]; ok {
+					t.Errorf("declared %s in another spelling: the platform's %v still projected beside it", name, v)
+				}
+			}
+			if params["maintenance_work_mem"] != "16MB" || params["effective_io_concurrency"] != "200" {
+				t.Errorf("an undeclared setting lost the platform's value: %v", params)
+			}
+		})
+	}
+}
+
+// TestARunningClusterTakesThePlannerSettingsWithoutARoll: w6/310. A
+// basic-256mb Cluster from before, on PostgreSQL's defaults and the plan's
+// 256Mi, takes all five on its next reconcile with nothing that rolls its
+// Pods: its resources and image stay. All five reload, so CloudNativePG
+// applies them with no restart.
+func TestARunningClusterTakesThePlannerSettingsWithoutARoll(t *testing.T) {
+	withBexOperands(t, map[string]string{"17": memoryTestOperand})
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-a", Namespace: "tea-a", UID: "db-uid"},
+		Spec:       appv1alpha1.DatabaseSpec{Plan: "basic-256mb", Version: "17"},
+	}
+	cl, reconcile := clusterReconcileHarness(t, db)
+	plan, gb := resolvePlan(db.Spec)
+	p := clusterParams{plan: plan, storageGB: gb, version: "17", dbname: "app", owner: "app", namespace: db.Namespace}
+	live := reconcile(p)
+	_ = unstructured.SetNestedField(live.Object, postgresResources("100m", "256Mi"), "spec", "resources")
+	for _, name := range plannerSettings {
+		unstructured.RemoveNestedField(live.Object, "spec", "postgresql", "parameters", name)
+	}
+	if err := cl.Update(context.Background(), live); err != nil {
+		t.Fatal(err)
+	}
+	got := reconcile(p)
+	params, _, _ := unstructured.NestedStringMap(got.Object, "spec", "postgresql", "parameters")
+	for _, name := range plannerSettings {
+		if params[name] == "" {
+			t.Errorf("the running Cluster did not take %s: %v", name, params)
+		}
+	}
+	if _, memory := clusterMemory(t, got.Object["spec"].(map[string]any)); memory != "256Mi" {
+		t.Errorf("the Cluster runs %s, want the 256Mi it ran: the settings rolled its Pods", memory)
+	}
+	if image, _, _ := unstructured.NestedString(got.Object, "spec", "imageName"); image != memoryTestOperand {
+		t.Errorf("imageName = %q, want %q kept", image, memoryTestOperand)
+	}
+}

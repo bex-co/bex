@@ -800,20 +800,21 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// longer as "duration: N ms  statement: …", Render's slow-query line
 	// (w4/721). Both are reloadable, so an existing database adopts them
 	// without a restart, and both sit under the tenant's parameters so a
-	// legacy declared value of any spelling wins.
-	logDefaults := map[string]any{
-		"log_lock_waits":             "on",
-		"log_min_duration_statement": "2000",
-	}
+	// legacy declared value of any spelling wins. So do the planner and memory
+	// settings Render's configuration file runs (plannerParameters, w6/310),
+	// on every image: they are PostgreSQL's own, and every major takes them.
+	defaults := plannerParameters(p.plan)
+	defaults["log_lock_waits"] = "on"
+	defaults["log_min_duration_statement"] = "2000"
 	pgParams := map[string]any{"pg_stat_statements.track": "all"}
 	for k, v := range p.parameters {
 		name := strings.ToLower(strings.TrimSpace(k))
 		if name != "shared_preload_libraries" && name != paramMaxConnections && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walParameter(name) && !logicalReplicationParameter(p, name) {
 			pgParams[k] = v
-			delete(logDefaults, name)
+			delete(defaults, name)
 		}
 	}
-	maps.Copy(pgParams, logDefaults)
+	maps.Copy(pgParams, defaults)
 	// Platform TLS floor and suites (ADR009 §3, w6/m723): reloadable on existing
 	// clusters; any legacy declared spelling is dropped above.
 	pgParams["ssl_min_protocol_version"] = postgresTLSMinProtocol

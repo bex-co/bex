@@ -21,8 +21,8 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `DateStyle` | ISO, MDY | configuration file | — | ISO, MDY | — |
 | `default_text_search_config` | `pg_catalog.english` | configuration file | — | `pg_catalog.english` (a `C` database too) | — |
 | `dynamic_shared_memory_type` | posix | configuration file | — | posix | — |
-| `effective_cache_size` | 192 MB | configuration file | — | 4 GB | [w6/310](../../.pm/w6/310.md) |
-| `effective_io_concurrency` | 200 | configuration file | — | 1 on 17, 16 on 18 | [w6/310](../../.pm/w6/310.md) |
+| `effective_cache_size` | 192 MB | configuration file | — | 4 GB; 192 MB, three quarters of the plan's RAM, since [w6/310](../../.pm/w6/done/310.md) | — |
+| `effective_io_concurrency` | 200 | configuration file | — | 1 on 17, 16 on 18; 200 since [w6/310](../../.pm/w6/done/310.md) | — |
 | `hot_standby` | on | configuration file | on | on | — |
 | `lc_messages`, `lc_monetary`, `lc_numeric`, `lc_time` | C | configuration file | — | C | — |
 | `listen_addresses` | `*` | configuration file | — | `*` | — |
@@ -39,7 +39,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `log_rotation_size` | 10240 kB | configuration file | — | 0 | mechanism |
 | `log_timezone` | UTC | configuration file | — | `Etc/UTC` | [w6/313](../../.pm/w6/313.md) |
 | `log_truncate_on_rotation` | on | configuration file | — | off | mechanism |
-| `maintenance_work_mem` | 16 MB | configuration file | — | 64 MB | [w6/310](../../.pm/w6/310.md) |
+| `maintenance_work_mem` | 16 MB | configuration file | — | 64 MB; 16 MB, a sixteenth of the plan's RAM, since [w6/310](../../.pm/w6/done/310.md) | — |
 | `max_connections` | 103 | configuration file | 103 | 103 | — ([w6/m1152](../../.pm/w6/done/m1152/README.md)) |
 | `max_parallel_maintenance_workers` | 1 | configuration file | — | 2 | [w6/311](../../.pm/w6/311.md) |
 | `max_parallel_workers` | 1 | configuration file | — | 32 | [w6/311](../../.pm/w6/311.md) |
@@ -51,7 +51,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `max_worker_processes` | 8 | configuration file | — | 32 | [w6/311](../../.pm/w6/311.md) |
 | `password_encryption` | md5 | configuration file | — | scram-sha-256 | [w6/295](../../.pm/w6/blocked/295.md) |
 | `port` | 5432 | configuration file | — | 5432 | — |
-| `random_page_cost` | 1.1 | configuration file | — | 4 | [w6/310](../../.pm/w6/310.md) |
+| `random_page_cost` | 1.1 | configuration file | — | 4; 1.1 since [w6/310](../../.pm/w6/done/310.md) | — |
 | `shared_buffers` | 64 MB | configuration file | 64 MB | 64 MB | — |
 | `ssl` | on | configuration file | — | on | — |
 | `tcp_keepalives_count` | 5 | configuration file | — | 0, the kernel's (9) | [w6/313](../../.pm/w6/313.md) |
@@ -63,7 +63,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `wal_compression` | lz4 | configuration file | off (`default`) | off; lz4 on 15 and later since [w6/293](../../.pm/w6/done/293.md) | — |
 | `wal_level` | replica | configuration file | replica | logical | [w6/295](../../.pm/w6/blocked/295.md) |
 | `wal_receiver_status_interval` | 10 s | configuration file | — | 10 s | — |
-| `work_mem` | 1654 kB | configuration file | — | 4 MB | [w6/310](../../.pm/w6/310.md) |
+| `work_mem` | 1654 kB | configuration file | — | 4 MB; 1654 kB, the same per 256 MB of the plan's RAM, since [w6/310](../../.pm/w6/done/310.md) | — |
 | `wal_keep_size` | 0 | default | 0 | 0 at 1 GB | — |
 | `min_wal_size` | 80 MB | default | 80 MB | 80 MB at 1 GB | — |
 | `max_slot_wal_keep_size` | -1 | default | -1 | -1 without a publisher | — |
@@ -82,7 +82,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 
 - **Render changed one setting between the captures.** `wal_compression` read `off` from PostgreSQL's default on 2026-12-01 and `lz4` from the configuration file on 2026-12-21, after a minor update from 17.9 to 17.12. This is the change Render's `postgresql-upgrading` page announced on 2026-12-14 and no longer stated on 2026-12-21. Every other setting the first capture read is unchanged. bex sets `lz4` on 15 and later since w6/293 ([ADR009 § WAL compression is lz4 from PostgreSQL 15](../ADR009-postgresql-management.md#wal-compression-is-lz4-from-postgresql-15-w6293)).
 - **A tenant can hold the plan's 100 connections.** `superuser_reserved_connections` is PostgreSQL's 3 and `reserved_connections` 0, so `max_connections` 103 is the 100 Render sells plus the 3 a superuser keeps (w6/m1152).
-- **The memory settings are fractions of the plan's 256 MB.** `shared_buffers` is a quarter, `effective_cache_size` three quarters and `maintenance_work_mem` a sixteenth. `work_mem`'s 1654 kB follows no ratio read here. Whether they follow the plan or are fixed cannot be read from one plan.
+- **The memory settings are fractions of the plan's 256 MB.** `shared_buffers` is a quarter, `effective_cache_size` three quarters and `maintenance_work_mem` a sixteenth. `work_mem`'s 1654 kB follows no ratio read here. Whether they follow the plan or are fixed cannot be read from one plan. bex takes the same shares of every plan's RAM, and 1654 kB of `work_mem` per 256 MB, since w6/310 ([ADR009 § Planner and memory settings follow the plan](../ADR009-postgresql-management.md#planner-and-memory-settings-follow-the-plan-w6310)).
 - **Parallel query is off.** `max_parallel_workers_per_gather`, `max_parallel_workers` and `max_parallel_maintenance_workers` are 1, and `max_worker_processes` is PostgreSQL's 8.
 - **Render logs every connection, disconnection and autovacuum run.** `log_connections`, `log_disconnections` and `log_checkpoints` are on, and `log_autovacuum_min_duration` is 0. Each line carries `[session-line] user=…,db=…,app=…,client=…,`, written to stderr and rotated daily or at 10 MB.
 - **A read replica never cancels a query for a replay conflict.** Both `max_standby_*_delay` are -1, so replay waits for the query.

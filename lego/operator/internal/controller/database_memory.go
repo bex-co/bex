@@ -17,10 +17,53 @@ limitations under the License.
 package controller
 
 import (
+	"strconv"
+
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/bex-co/bex/lego/types/tiers"
 )
+
+// planMemoryMB is the plan's RAM in MiB, which PostgreSQL's memory settings
+// are shares of: never the larger container a 256 MB plan runs in
+// (w6/m1156). 0 for a plan that names no memory.
+func planMemoryMB(plan tiers.PostgresTier) int64 {
+	memory, err := resource.ParseQuantity(plan.Memory)
+	if err != nil {
+		return 0
+	}
+	return memory.Value() / (1024 * 1024)
+}
+
+// renderWorkMemKB is the work_mem Render's configuration file runs on a
+// basic_256mb, in kB (docs/render-artifacts/postgres-wal-settings.md, read
+// 2026-12-21). It is no simple share of the 256 MB, and no other plan of
+// Render's has been read, so bex scales it with the plan's RAM.
+const renderWorkMemKB = 1654
+
+// plannerParameters are the planner and memory settings Render's
+// configuration file sets (w6/310): on a basic_256mb, effective_cache_size
+// 192MB, maintenance_work_mem 16MB, work_mem 1654kB, random_page_cost 1.1
+// and effective_io_concurrency 200, where PostgreSQL's defaults plan as if
+// the server had 4 GB of cache and spinning disks. The memory settings are
+// shares of the plan's RAM: three quarters, a sixteenth, and Render's 1654
+// kB per 256 MB. Every plan runs 103 connections, so work_mem keeps one
+// share of the RAM per connection on each. The other two are the same on
+// every plan. All five reload, so a running database takes them with no
+// restart.
+func plannerParameters(plan tiers.PostgresTier) map[string]any {
+	parameters := map[string]any{
+		"random_page_cost":         "1.1",
+		"effective_io_concurrency": "200",
+	}
+	if memoryMB := planMemoryMB(plan); memoryMB > 0 {
+		parameters["effective_cache_size"] = strconv.FormatInt(memoryMB*3/4, 10) + "MB"
+		parameters["maintenance_work_mem"] = strconv.FormatInt(memoryMB/16, 10) + "MB"
+		parameters["work_mem"] = strconv.FormatInt(memoryMB*renderWorkMemKB/256, 10) + "kB"
+	}
+	return parameters
+}
 
 // postgresResources is a CNPG Cluster's resources stanza: requests equal to
 // limits, so every instance Pod is Guaranteed.
