@@ -124,6 +124,7 @@ spec:
             - ^bex_caph_hcloudmachine_server_create_succeeded$
             - ^bex_cnpg_backup_stopped_at_seconds$
             - ^bex_cnpg_cluster_info$
+            - ^bex_cnpg_cluster_ready_instance$
             - ^kube_cronjob_created$
             - ^kube_cronjob_spec_suspend$
             - ^kube_cronjob_status_last_successful_time$
@@ -151,8 +152,8 @@ spec:
             - ^kube_secret_created$
             - ^kube_statefulset_replicas$
             - ^kube_statefulset_status_replicas_ready$
-          # CNPG Backup/Cluster objects for base-backup age (w3/m174, ADR031),
-          # and CAPH's HCloudMachines for the servers Hetzner refused
+          # CNPG Backup/Cluster objects for base-backup age (w3/m174, ADR031)
+          # and a failover that does not finish (w1/297, ADR009), and CAPH's HCloudMachines for the servers Hetzner refused
           # (w10/m1183). Neither holds a secret.
           rbac:
             extraRules:
@@ -201,6 +202,23 @@ spec:
                             labelsFromPath:
                               uid: [metadata, uid]
                               hibernation: [metadata, annotations, cnpg.io/hibernation]
+                              # PostgresHAWithoutPrimary reads the rest
+                              # (w1/297). target_primary is "pending" while
+                              # CNPG waits to elect a new primary.
+                              instances: [spec, instances]
+                              phase: [status, phase]
+                              current_primary: [status, currentPrimary]
+                              target_primary: [status, targetPrimary]
+                      # One sample per instance whose Pod is Ready: the list
+                      # holds Pod names, and an empty path is the name itself.
+                      - name: ready_instance
+                        help: "Instances of a CNPG Cluster whose Pod is Ready."
+                        each:
+                          type: Info
+                          info:
+                            path: [status, instancesStatus, healthy]
+                            labelsFromPath:
+                              pod: []
                   # A failed scale-up names its cause (w10/m1183): CAPH marks
                   # ServerCreateSucceeded False when Hetzner refuses a server,
                   # and the message quotes Hetzner's error ("error during
@@ -674,7 +692,7 @@ spec:
               # CronJob/StatefulSet status) that back the rule pack. Its Service is
               # a stable ClusterIP — a static target is enough.
               - job_name: kube-state-metrics
-                scrape_interval: 60s # every consuming alert is for: 5m+ — 60s is plenty
+                scrape_interval: 60s # every consuming alert waits 2m or more — 60s is plenty
                 static_configs:
                   - targets: [prometheus-kube-state-metrics.monitoring.svc:8080]
                 # A refused HCloudMachine's condition message (w10/m1183): keep

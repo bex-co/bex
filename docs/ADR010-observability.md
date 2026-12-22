@@ -419,7 +419,7 @@ Keep the existing PVC, WAL, three-day retention, scrape jobs and rules. Before c
 - **Two cores are enough.** Under that limit 7 of 80,307 periods were throttled.
 - **Rollout.** Changing either value replaces the pod once: Prometheus-backed charts and alerts pause while the server replays its WAL.
 
-**kube-state-metrics exports only what something reads (w27/m1135, 2026-12-20).** On 2026-12-14 it was the largest scrape job, 43,803 of production's 95,871 head series, and nothing in the repository read 38,021 of them. Most grew with every tenant namespace (`kube_resourcequota` alone held about 30 a namespace). `kube-state-metrics.metricAllowlist` in `deploy/gitops/base/prometheus.yaml` now names the 30 metrics that have a reader.
+**kube-state-metrics exports only what something reads (w27/m1135, 2026-12-20).** On 2026-12-14 it was the largest scrape job, 43,803 of production's 95,871 head series, and nothing in the repository read 38,021 of them. Most grew with every tenant namespace (`kube_resourcequota` alone held about 30 a namespace). `kube-state-metrics.metricAllowlist` in `deploy/gitops/base/prometheus.yaml` names the metrics that have a reader (30 that day).
 
 - **A new reader adds its metric to the list.** The exporter drops any other metric, and the reader goes quietly empty. `scripts/obs-scrape-keep-check.sh` therefore fails a rule, dashboard, source file or runbook that names a `kube_*` metric missing from the list.
 - **A query by hand finds only the listed metrics.** For any other object state, ask the API server; its history is no longer stored.
@@ -600,6 +600,7 @@ The groups carry actionable descriptions and links to diagnosis procedures:
 | `bex` | `ClusterAutoscalerMetricsMissing` | the `cluster-autoscaler` scrape is absent or down for 15m | warning |
 | `bex` | `DiskBackupPending` | a tenant disk-backup pod (`dskbak-*`) is still Pending 30m after it was created; it names the service and the node its serving pod runs on, the only node the backup can use (w10/m1179) | warning |
 | `bex` | `PlatformDatabaseBackupStale` | a platform CNPG primary's reported last archived WAL timestamp is older than 26h | critical |
+| `bex` | `PostgresHAWithoutPrimary` | a CNPG Cluster with a standby, the platform's or a tenant's, has had no primary for 3m: its current primary is not its target, or that instance's Pod is not Ready (`bex:postgres_ha_primary_ready`, [ADR009](ADR009-postgresql-management.md#a-failover-that-does-not-finish-w1297)) | critical |
 | `bex` | `PlatformDatabaseBackupTargetMissing` | an expected platform database has no successful primary scrape for 10m | warning |
 | `bex` | `PlatformDatabaseBackupTelemetryMissing` | an expected platform database has a successful primary scrape but no current archiver timestamp for 10m | warning |
 | `bex` | `ZotGarbageCollectionFailure` | the known missing-repository-metadata GC failure was freshly observed within the last 3h | warning |

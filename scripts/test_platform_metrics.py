@@ -235,16 +235,38 @@ def verify_info_metrics_have_samples(resources):
     """kube-state-metrics sends no sample for an Info whose own labelsFromPath
     yields nothing (registry_factory.go, compiledInfo.values), so a rule
     joining it never fires (w27/003). One label must come from a field that
-    every object has."""
+    every object has, or, for an Info of a list of names, be the name itself,
+    which is an empty path (w1/297)."""
     always = [["metadata", field] for field in ("uid", "name", "namespace", "creationTimestamp")]
     for family in custom_resource_families(resources):
         for metric in family["metrics"]:
             if metric["each"]["type"] != "Info":
                 continue
-            labels = metric["each"]["info"].get("labelsFromPath") or {}
-            assert any(path in always for path in labels.values()), \
+            info = metric["each"]["info"]
+            labels = info.get("labelsFromPath") or {}
+            assert any(path in always or (path == [] and info.get("path")) for path in labels.values()), \
                 f'{family["metricNamePrefix"]}_{metric["name"]} needs a label of its own that every object has, such as ' \
                 f"uid: [metadata, uid], or it has no sample; it sets {labels}"
+
+
+def verify_postgres_primary_signals(resources):
+    """PostgresHAWithoutPrimary compares Pod names from three places in a CNPG
+    Cluster's status (w1/297); its rule test feeds the labels itself, so a
+    renamed or dropped one here would silence it."""
+    metrics = {f'{family["metricNamePrefix"]}_{metric["name"]}': metric["each"]["info"]
+               for family in custom_resource_families(resources) if family["groupVersionKind"]["kind"] == "Cluster"
+               for metric in family["metrics"]}
+    want = {
+        "instances": ["spec", "instances"],
+        "phase": ["status", "phase"],
+        "current_primary": ["status", "currentPrimary"],
+        "target_primary": ["status", "targetPrimary"],
+        "hibernation": ["metadata", "annotations", "cnpg.io/hibernation"],
+    }
+    labels = metrics["bex_cnpg_cluster_info"]["labelsFromPath"]
+    assert {name: labels.get(name) for name in want} == want, labels
+    assert metrics["bex_cnpg_cluster_ready_instance"] == {
+        "path": ["status", "instancesStatus", "healthy"], "labelsFromPath": {"pod": []}}, metrics
 
 
 def verify_scale_up_failure_signals(apps, charts, temporary, prometheus, resources):
@@ -721,6 +743,7 @@ def main():
             verify_sandbox_pod_scrape(prometheus)
             verify_kube_state_metrics_lists(resources)
             verify_info_metrics_have_samples(resources)
+            verify_postgres_primary_signals(resources)
             verify_scale_up_failure_signals(apps, charts, temporary, prometheus, resources)
             (temporary / "platform_gitops_expected.yml").write_text(config["platform_gitops_expected.yml"])
             fixture = {

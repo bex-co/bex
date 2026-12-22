@@ -7617,6 +7617,43 @@ dashboards:
                  "legendFormat": "{{namespace}}/{{pod}}"
                 }
               ]
+            },
+            {
+             "id": 15,
+             "type": "timeseries",
+             "title": "HA Postgres primary ready (must be 1)",
+             "description": "1 while a CNPG Cluster with a standby has a primary: the instance CNPG calls the primary is also its target and its Pod is Ready. A failover holds it at 0 for up to about 2 minutes; PostgresHAWithoutPrimary pages after 3. Suspended databases, ones in a major upgrade and ones still bootstrapping are not drawn. The platform databases always are, so no data means the kube-state-metrics export is gone, not health.",
+             "gridPos": { "h": 8, "w": 24, "x": 0, "y": 55 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "min": 0,
+                 "max": 1,
+                 "custom": { "drawStyle": "line", "lineInterpolation": "stepAfter", "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "red", "value": null },
+                      { "color": "green", "value": 1 }
+                    ]
+                  }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "bex:postgres_ha_primary_ready",
+                 "legendFormat": "{{namespace}}/{{cnpg_io_cluster}}"
+                }
+              ],
+             "links": [
+              {
+               "title": "Stalled failover runbook",
+               "url": "https://github.com/bex-co/bex/blob/main/docs/runbooks/postgres-failover-stalled.md",
+               "targetBlank": true
+              }
+             ]
             }
           ]
         }

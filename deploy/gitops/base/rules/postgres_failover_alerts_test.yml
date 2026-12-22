@@ -1,0 +1,146 @@
+# w1/297: a Postgres with a standby that has had no primary for 3 minutes
+# pages; a failover that finishes, and every state with no primary by design,
+# does not. The label values are what CloudNativePG 1.30.1 wrote in
+# w1/m1202's and w1/297's drills. The default interval is 30 s, two samples a
+# minute.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 30s
+tests:
+  # The 2026-12-15 outage: the primary's Pod turns NotReady, the failover
+  # starts, and a WAL receiver holds it. A person ends the receiver at 18m.
+  - name: a failover that waits for a WAL receiver pages until the standby is promoted
+    interval: 30s
+    input_series:
+      - series: bex_cnpg_cluster_info{namespace="auth",cnpg_io_cluster="kratos-db",instances="2",phase="Cluster in healthy state",current_primary="kratos-db-1",target_primary="kratos-db-1"}
+        values: 1x4 stale
+      - series: bex_cnpg_cluster_info{namespace="auth",cnpg_io_cluster="kratos-db",instances="2",phase="Failing over",current_primary="kratos-db-1",target_primary="pending"}
+        values: _x5 1x31 stale
+      - series: bex_cnpg_cluster_info{namespace="auth",cnpg_io_cluster="kratos-db",instances="2",phase="Failing over",current_primary="kratos-db-2",target_primary="kratos-db-2"}
+        values: _x37 1x40
+      - series: bex_cnpg_cluster_ready_instance{namespace="auth",cnpg_io_cluster="kratos-db",pod="kratos-db-1"}
+        values: 1x3 stale
+      - series: bex_cnpg_cluster_ready_instance{namespace="auth",cnpg_io_cluster="kratos-db",pod="kratos-db-2"}
+        values: 1x80
+    promql_expr_test:
+      - expr: bex:postgres_ha_primary_ready
+        eval_time: 1m
+        exp_samples:
+          - labels: bex:postgres_ha_primary_ready{namespace="auth",cnpg_io_cluster="kratos-db"}
+            value: 1
+      - expr: bex:postgres_ha_primary_ready
+        eval_time: 4m
+        exp_samples:
+          - labels: bex:postgres_ha_primary_ready{namespace="auth",cnpg_io_cluster="kratos-db"}
+            value: 0
+    alert_rule_test:
+      - eval_time: 4m30s
+        alertname: PostgresHAWithoutPrimary
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: PostgresHAWithoutPrimary
+        exp_alerts: &kratos
+          - exp_labels:
+              severity: critical
+              namespace: auth
+              cnpg_io_cluster: kratos-db
+            exp_annotations:
+              summary: "Postgres auth/kratos-db has a standby but has had no primary for 3 minutes"
+              description: "The failover has not finished: writes fail, and nothing promotes the standby. Read where it stands: kubectl -n auth get cluster.postgresql.cnpg.io kratos-db -o jsonpath='{.status.phase} {.status.currentPrimary} {.status.targetPrimary}'. Do not delete the standby's Pod or volume: it may be the only copy left. Runbook: docs/runbooks/postgres-failover-stalled.md"
+      - eval_time: 18m
+        alertname: PostgresHAWithoutPrimary
+        exp_alerts: *kratos
+      - eval_time: 19m
+        alertname: PostgresHAWithoutPrimary
+        exp_alerts: []
+
+  # The slowest failover measured, 121 s from the fault, counted here as if
+  # the Pod had been NotReady from its start. The labels change three times,
+  # and the alert's clock must not outlive the promotion.
+  - name: a failover that finishes does not page
+    interval: 30s
+    input_series:
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-a",instances="2",phase="Cluster in healthy state",current_primary="dpg-a-1",target_primary="dpg-a-1"}
+        values: 1x6 stale
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-a",instances="2",phase="Failing over",current_primary="dpg-a-1",target_primary="pending"}
+        values: _x7 1 stale
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-a",instances="2",phase="Failing over",current_primary="dpg-a-1",target_primary="dpg-a-2"}
+        values: _x8 1 stale
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-a",instances="2",phase="Failing over",current_primary="dpg-a-2",target_primary="dpg-a-2"}
+        values: _x9 1x40
+      - series: bex_cnpg_cluster_ready_instance{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1"}
+        values: 1x3 stale
+      - series: bex_cnpg_cluster_ready_instance{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-2"}
+        values: 1x50
+    promql_expr_test:
+      - expr: bex:postgres_ha_primary_ready
+        eval_time: 3m
+        exp_samples:
+          - labels: bex:postgres_ha_primary_ready{namespace="tea-a",cnpg_io_cluster="dpg-a"}
+            value: 0
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PostgresHAWithoutPrimary
+        exp_alerts: []
+      - eval_time: 5m30s
+        alertname: PostgresHAWithoutPrimary
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: PostgresHAWithoutPrimary
+        exp_alerts: []
+
+  # Every tenant's Postgres pages too, whichever way it has no primary: a
+  # primary that is not Ready while CloudNativePG has not started a failover
+  # (a fenced or unelectable one), with no instance Ready, or a promotion that
+  # its target never finishes although the old primary is Ready.
+  - name: a primary that is not ready, and a switchover that never lands, page
+    interval: 30s
+    input_series:
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-b",instances="2",phase="Waiting for the instances to become active",current_primary="dpg-b-1",target_primary="dpg-b-1"}
+        values: 1x20
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-c",instances="3",phase="Switchover in progress",current_primary="dpg-c-1",target_primary="dpg-c-2"}
+        values: 1x20
+      - series: bex_cnpg_cluster_ready_instance{namespace="tea-a",cnpg_io_cluster="dpg-c",pod="dpg-c-1"}
+        values: 1x20
+      - series: bex_cnpg_cluster_ready_instance{namespace="tea-a",cnpg_io_cluster="dpg-c",pod="dpg-c-2"}
+        values: 1x20
+    promql_expr_test:
+      - expr: count by (cnpg_io_cluster, severity) (ALERTS{alertname="PostgresHAWithoutPrimary",alertstate="firing"})
+        eval_time: 5m
+        exp_samples:
+          - labels: '{cnpg_io_cluster="dpg-b",severity="critical"}'
+            value: 1
+          - labels: '{cnpg_io_cluster="dpg-c",severity="critical"}'
+            value: 1
+
+  - name: no standby, still bootstrapping, suspended, in a major upgrade, or a lost standby does not page
+    interval: 30s
+    input_series:
+      # No standby: nothing can be promoted.
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-single",instances="1",phase="Failing over",current_primary="dpg-single-1",target_primary="dpg-single-1"}
+        values: 1x40
+      # Its first primary is not up yet: a restore can take an hour.
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-new",instances="2",phase="Setting up primary",target_primary="dpg-new-1"}
+        values: 1x40
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-off",instances="2",hibernation="on",phase="Cluster in healthy state",current_primary="dpg-off-1",target_primary="dpg-off-1"}
+        values: 1x40
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-major",instances="2",phase="Upgrading Postgres major version",current_primary="dpg-major-1",target_primary="dpg-major-1"}
+        values: 1x40
+      # The standby is gone, the primary serves.
+      - series: bex_cnpg_cluster_info{namespace="tea-a",cnpg_io_cluster="dpg-alone",instances="2",phase="Creating a new replica",current_primary="dpg-alone-1",target_primary="dpg-alone-1"}
+        values: 1x40
+      - series: bex_cnpg_cluster_ready_instance{namespace="tea-a",cnpg_io_cluster="dpg-alone",pod="dpg-alone-1"}
+        values: 1x40
+      # Another namespace's instance of the same name is no primary of these.
+      - series: bex_cnpg_cluster_ready_instance{namespace="tea-b",cnpg_io_cluster="dpg-major",pod="dpg-major-1"}
+        values: 1x40
+    promql_expr_test:
+      - expr: bex:postgres_ha_primary_ready
+        eval_time: 20m
+        exp_samples:
+          - labels: bex:postgres_ha_primary_ready{namespace="tea-a",cnpg_io_cluster="dpg-alone"}
+            value: 1
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PostgresHAWithoutPrimary
+        exp_alerts: []

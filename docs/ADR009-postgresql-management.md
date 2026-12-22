@@ -1062,6 +1062,18 @@ CloudNativePG elects a new primary only once no standby has a row in `pg_stat_wa
 
 A plain `cut` and `hang`, where the receiver was streaming, are no slower with the patch. In every run the receiver ended 4–5 s after the failure, and the standby was promoted 21–23 s after CloudNativePG started the failover. The totals were 72 s (`cut`) and 107 s (`hang`) on `bex.7`, and 109 s and 101 s with the patch: the spread is how soon CloudNativePG saw the NotReady Pod, 2 s or 30 s, before it looks at any receiver.
 
+#### A failover that does not finish (w1/297)
+
+`PostgresHAWithoutPrimary` (critical) pages when a Cluster with a standby has had no primary for 3 minutes, whatever the cause, on the platform's four databases and on a tenant's. Until 2026-12-22 nothing did: the outage above was noticed by hand after 18 minutes.
+
+- **What it reads.** kube-state-metrics exports `status.currentPrimary`, `status.targetPrimary` and the instances whose Pod is Ready (`bex_cnpg_cluster_info`, `bex_cnpg_cluster_ready_instance`). `bex:postgres_ha_primary_ready` is 1 while the current primary is also the target and its Pod is Ready.
+- **Why 3 minutes.** The slowest failover measured above took 121 s from the fault, and its first 45 s or so pass before the Pod is NotReady and the clock starts. Kubernetes' detection, the 60 s scrape and the 60 s rule evaluation come on top, so the page arrives 5 to 6 minutes after the fault.
+- **A tenant's database pages too.** The warning tier is one email a day, too late for a database that is down.
+- **Not judged:** a database without a standby, one still bootstrapping, a suspended one, and one in a major upgrade, which stops every instance (`DatastoreStuckProvisioning` covers one that hangs).
+- **Late when the lost node also ran kube-state-metrics or Prometheus:** the clock starts once they run on another node.
+
+**Drill (2026-12-22, kind with three nodes, CloudNativePG 1.30.1 without patch `0006`, PostgreSQL 18.6, production's exporter configuration, rules and 60 s intervals).** Two HA Clusters had their primaries on one node, which was taken off the network and killed; one Cluster's WAL receiver was held first, as `DRILL_FAILURE=held` does. The other promoted its standby after about 92 s, and its alert never left inactive. The held one stayed at `targetPrimary: pending`, and its alert fired 5 min 49 s after the cut. Ending the receiver by the [runbook](runbooks/postgres-failover-stalled.md) promoted its standby within 20 s, and the alert cleared.
+
 ### Named read replicas
 
 - `spec.readReplicas: [{name}]` (Render's `readReplicas` create field) declares named read replicas. Each is its own one-instance CNPG replica cluster (`appv1alpha1.ReadReplicaClusterName`) streaming from the primary, with its own Service `<id>-ro-<name>` on its instance: the internal host, and under `<BEX_DB_DOMAIN>` the external one, which the proxy routes to that Service (w6/m467, [§ Per-replica readers and pools](#per-replica-readers-and-pools-one-replica-cluster-per-name-w6m467-decided-2026-11-18)). No replica URL reaches the primary or the HA standby.

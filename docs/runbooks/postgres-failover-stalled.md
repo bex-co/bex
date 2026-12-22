@@ -4,6 +4,16 @@
 
 A Cluster whose standbys run bex's CloudNativePG build `bex.8` or later ends such a receiver itself in about 6 s ([ADR092 § The CloudNativePG build](../ADR092-postgres-extension-supply.md#the-cloudnativepg-build-w21m606), patch `0006`). Expect this only on an older build, or on a standby whose `primary_conninfo` shows no `keepalives_idle` (the check below prints it).
 
+## The alert
+
+`PostgresHAWithoutPrimary` (critical) fires when a Cluster with a standby has had no primary for 3 minutes, on the platform's databases and on a tenant's. It says that a failover has not finished, whatever the cause. A failover held by a WAL receiver is the one cause seen so far, so run the check below first. When it does not match:
+
+- **`status.targetPrimary` names the standby**, and `status.currentPrimary` does not follow. The operator has chosen, and the standby is not finishing its promotion: read its log (`kubectl -n <namespace> logs <standby pod> -c postgres --tail=100`).
+- **`status.targetPrimary` still equals `status.currentPrimary`.** The operator has not started a failover. Read why in its log (`kubectl -n cnpg-system logs deploy/cnpg-operator-cloudnative-pg --tail=200`), and check that the standby's Pod is Ready: a standby that is down too cannot be promoted.
+- **`status.currentPrimary` changes by itself** while you look. The failover was slow, and the alert clears within 2 minutes.
+
+The alert reads the operator's view of the Cluster through kube-state-metrics, so it is late when the lost node also ran kube-state-metrics or Prometheus: it starts counting once they run elsewhere.
+
 ## The symptom
 
 - The Cluster has had no working primary for more than about 2 minutes, and `status.targetPrimary` is `pending`:

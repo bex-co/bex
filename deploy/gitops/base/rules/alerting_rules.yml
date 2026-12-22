@@ -1774,6 +1774,35 @@ groups:
           summary: "Tenant database {{ $labels.namespace }}/{{ $labels.cnpg_io_cluster }} has no completed base backup in >26h"
           description: "No completed base backup in over 26h for a backed-up tenant database. Runbook: docs/ADR031-platform-data-backup.md#base-backup-age"
 
+      # A database with a standby and no primary (w1/297, ADR009 § A failover
+      # that does not finish). 1 while the instance CNPG calls the primary is
+      # also its target and its Pod is Ready; 0 from the moment that Pod is
+      # not Ready until the promoted standby has taken over. Not judged: a
+      # Cluster still bootstrapping (no current primary), a suspended one, and
+      # one in a major upgrade, which stops every instance
+      # (DatastoreStuckProvisioning covers one that hangs).
+      - record: bex:postgres_ha_primary_ready
+        expr: |
+          max by (namespace, cnpg_io_cluster) (
+            label_replace(bex_cnpg_cluster_info{instances!~"|0|1", current_primary!="", hibernation!="on", phase!="Upgrading Postgres major version"}, "pod", "$1", "current_primary", "(.+)")
+            and on (namespace, cnpg_io_cluster, pod)
+              label_replace(bex_cnpg_cluster_info, "pod", "$1", "target_primary", "(.+)")
+            and on (namespace, cnpg_io_cluster, pod)
+              bex_cnpg_cluster_ready_instance
+          )
+          or on (namespace, cnpg_io_cluster)
+          max by (namespace, cnpg_io_cluster) (bex_cnpg_cluster_info{instances!~"|0|1", current_primary!="", hibernation!="on", phase!="Upgrading Postgres major version"}) * 0
+      # A failover after a lost node takes up to about 2 minutes, the first
+      # 45 s of them before Kubernetes marks the Pod NotReady.
+      - alert: PostgresHAWithoutPrimary
+        expr: bex:postgres_ha_primary_ready == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Postgres {{ $labels.namespace }}/{{ $labels.cnpg_io_cluster }} has a standby but has had no primary for 3 minutes"
+          description: "The failover has not finished: writes fail, and nothing promotes the standby. Read where it stands: kubectl -n {{ $labels.namespace }} get cluster.postgresql.cnpg.io {{ $labels.cnpg_io_cluster }} -o jsonpath='{.status.phase} {.status.currentPrimary} {.status.targetPrimary}'. Do not delete the standby's Pod or volume: it may be the only copy left. Runbook: docs/runbooks/postgres-failover-stalled.md"
+
       # Per-MEMBER seal detection off the openbao per-pod telemetry
       # scrape (vault_core_unsealed=0 ⇒ sealed). Not the round-robin
       # Service or readiness: the chart's readiness probe keeps a sealed
