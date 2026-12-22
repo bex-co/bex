@@ -1,4 +1,6 @@
 import { createStart, createMiddleware } from "@tanstack/react-start";
+import { CSP_NONCE_HEADER } from "../server/security-headers";
+import { createCspNonce } from "@/common/lib/csp-nonce";
 
 /**
  * Whether a request renders a document. Server functions (`/_serverFn/*`) and
@@ -37,6 +39,25 @@ const i18nRequestMiddleware = createMiddleware({
   return runWithRequestI18n(() => next());
 });
 
+/**
+ * Give every SSR document its own script nonce. The router stamps it on each
+ * script it renders (`router.tsx` `ssr.nonce`), and the response names it in
+ * CSP_NONCE_HEADER, from which the response-header plugin writes it into the
+ * document's strict policy (`server/plugins/security-headers-on-every-response.ts`).
+ */
+const cspNonceMiddleware = createMiddleware({
+  type: "request",
+}).server(async ({ next, pathname, handlerType }) => {
+  if (!rendersDocument({ pathname, handlerType })) return next();
+  const cspNonce = createCspNonce();
+  const result = await next({ context: { cspNonce } });
+  const { headers } = result.response;
+  if (/\btext\/html\b/i.test(headers.get("content-type") ?? "")) {
+    headers.set(CSP_NONCE_HEADER, cspNonce);
+  }
+  return result;
+});
+
 export const startInstance = createStart(() => ({
-  requestMiddleware: [i18nRequestMiddleware],
+  requestMiddleware: [i18nRequestMiddleware, cspNonceMiddleware],
 }));

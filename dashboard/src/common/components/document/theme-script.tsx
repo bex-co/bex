@@ -1,3 +1,4 @@
+import { useRouter } from "@tanstack/react-router";
 import { THEME_COLORS } from "@/common/providers/theme-provider/theme-color";
 import source from "./theme-script.js.txt?raw";
 
@@ -9,5 +10,8 @@ export const themeScript = source.replace(
 );
 
 export function ThemeScript() {
-  return <script dangerouslySetInnerHTML={{ __html: themeScript }} />;
+  const nonce = useRouter().options.ssr?.nonce;
+  return (
+    <script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeScript }} />
+  );
 }

@@ -6,13 +6,18 @@ import {
   buildRouteRules,
   buildSecurityHeaders,
   SECURITY_HEADER_NAMES,
+  withScriptNonce,
 } from "../security-headers";
 
 const missStatus = (path: string) =>
   assetsMiss({ url: new URL(`https://dashboard.bex.co${path}`) })?.status;
 
-function directive(headers: Record<string, string>, name: string): string {
-  const csp = headers["Content-Security-Policy"] ?? "";
+function directive(
+  headers: Record<string, string>,
+  name: string,
+  header = "Content-Security-Policy",
+): string {
+  const csp = headers[header] ?? "";
   return csp.split("; ").find((d) => d.startsWith(`${name} `)) ?? "";
 }
 
@@ -246,12 +251,6 @@ describe("the enforced connect-src", () => {
     expect(directive(headers, "connect-src")).not.toMatch(/ (https|wss):( |$)/);
   });
 
-  it("sends no report-only policy any more", () => {
-    expect(production(() => build())).not.toHaveProperty(
-      "Content-Security-Policy-Report-Only",
-    );
-  });
-
   // The browser uploads an attachment through bex-api, downloads by navigating
   // to the presigned URL and shows a thumbnail as an image, so the bucket is
   // an img-src origin only, whatever it is called.
@@ -336,5 +335,87 @@ describe("the enforced connect-src", () => {
     expect(directive(build(), "connect-src")).toBe(
       "connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
     );
+  });
+});
+
+// The strict script policy: a script runs with its document's per-request
+// nonce, or when a script that has one added it ('strict-dynamic'). It is
+// reported beside the enforced policy until a browser sweep shows no page
+// needs anything else.
+describe("the strict script policy", () => {
+  const STRICT = "Content-Security-Policy-Report-Only";
+  const headers = (() => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      return buildSecurityHeaders(
+        "https://auth.bex.co",
+        "https://auth.bex.co",
+        undefined,
+        {
+          apiURL: "https://api.bex.co/graphql",
+          googleAnalytics: true,
+        },
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  })();
+  const sources = (policy: string) =>
+    (policy.split("; ").find((d) => d.startsWith("script-src ")) ?? "")
+      .split(" ")
+      .slice(1);
+
+  it("runs no inline script on its own: no 'unsafe-inline', no hash, 'strict-dynamic'", () => {
+    const script = sources(headers[STRICT]);
+    expect(script[0]).toBe("'strict-dynamic'");
+    expect(script).not.toContain("'unsafe-inline'");
+    expect(script).not.toContain("'unsafe-eval'");
+    expect(script).not.toContain("'unsafe-hashes'");
+    expect(script.filter((s) => /^'(nonce|sha\d+)-/.test(s))).toEqual([]);
+    // A browser without 'strict-dynamic' falls back to the enforced host list.
+    expect(script.slice(1)).toEqual(
+      sources(headers["Content-Security-Policy"]).filter(
+        (s) => s !== "'unsafe-inline'",
+      ),
+    );
+  });
+
+  it("refuses plugins and keeps every other directive of the enforced policy", () => {
+    const enforced = headers["Content-Security-Policy"].split("; ");
+    const strict = headers[STRICT].split("; ");
+    expect(strict.filter((d) => !enforced.includes(d))).toEqual([
+      expect.stringMatching(/^script-src /),
+      "object-src 'none'",
+    ]);
+    expect(enforced.filter((d) => !strict.includes(d))).toEqual([
+      expect.stringMatching(/^script-src /),
+    ]);
+  });
+
+  it("takes a document's nonce first among its script sources", () => {
+    const nonced = withScriptNonce(headers[STRICT], "bm9uY2Vub25jZW5vbmNlbg==");
+    expect(sources(nonced)).toEqual([
+      "'nonce-bm9uY2Vub25jZW5vbmNlbg=='",
+      ...sources(headers[STRICT]),
+    ]);
+    expect(
+      nonced.split("; ").filter((d) => !d.startsWith("script-src ")),
+    ).toEqual(
+      headers[STRICT].split("; ").filter((d) => !d.startsWith("script-src ")),
+    );
+  });
+
+  // A nonce in a policy that allows 'unsafe-inline' would switch that off.
+  it("leaves a policy without 'strict-dynamic' as it is", () => {
+    const enforced = headers["Content-Security-Policy"];
+    expect(withScriptNonce(enforced, "bm9uY2Vub25jZW5vbmNlbg==")).toBe(
+      enforced,
+    );
+    expect(
+      withScriptNonce(
+        "default-src 'self'; style-src 'strict-dynamic'",
+        "bm9uY2Vub25jZW5vbmNlbg==",
+      ),
+    ).toBe("default-src 'self'; style-src 'strict-dynamic'");
   });
 });

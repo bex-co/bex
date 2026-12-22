@@ -147,6 +147,35 @@ test("a page stays private and revalidated", async () => {
   assert.equal(res.headers.get("cache-control"), "private, no-cache");
 });
 
+// Each document's scripts carry a nonce of its own, and its strict policy names
+// it (src/start.ts, server/plugins/security-headers-on-every-response.ts): the
+// strict policy runs no other inline script.
+test("every script of a page carries the nonce its strict policy names, new per request", async () => {
+  const nonces = [];
+  for (let i = 0; i < 2; i++) {
+    const res = await fetch(`${origin}/auth/error`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("x-bex-csp-nonce"), null);
+    const strict = [
+      res.headers.get("content-security-policy"),
+      res.headers.get("content-security-policy-report-only"),
+    ].filter((policy) => /script-src [^;]*'strict-dynamic'/.test(policy ?? ""));
+    assert.equal(strict.length, 1, "one policy has a strict script-src");
+    const scriptSrc = strict[0].match(/script-src ([^;]*)/)[1].split(" ");
+    assert.ok(!scriptSrc.includes("'unsafe-inline'"), strict[0]);
+    const named = scriptSrc.filter((source) => source.startsWith("'nonce-"));
+    assert.equal(named.length, 1, strict[0]);
+    const nonce = named[0].slice("'nonce-".length, -1);
+    const scripts = (await res.text()).match(/<script\b[^>]*>/g) ?? [];
+    assert.ok(scripts.length > 1, "the page renders scripts");
+    for (const tag of scripts) {
+      assert.ok(tag.includes(` nonce="${nonce}"`), `${tag} lacks the nonce`);
+    }
+    nonces.push(nonce);
+  }
+  assert.notEqual(nonces[0], nonces[1]);
+});
+
 test("an unrouted path opens the home fallback (redirecting unauthenticated visitors to login)", async () => {
   const res = await head("/does-not-exist-page");
   assert.equal(res.status, 307);

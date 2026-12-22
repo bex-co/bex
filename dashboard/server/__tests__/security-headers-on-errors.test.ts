@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import securityHeadersOnEveryResponse from "../plugins/security-headers-on-every-response";
-import { buildRouteRules, buildSecurityHeaders } from "../security-headers";
+import {
+  buildRouteRules,
+  buildSecurityHeaders,
+  CSP_NONCE_HEADER,
+} from "../security-headers";
 
 // The route rules set the security headers on `event.res`, which h3 does not
 // merge into a Response a handler returns itself: a redirect, a 401, a 404 left
@@ -15,6 +19,7 @@ const SECURITY = [
   "x-content-type-options",
   "x-frame-options",
   "content-security-policy",
+  "content-security-policy-report-only",
   "strict-transport-security",
 ];
 
@@ -91,5 +96,70 @@ describe("the security headers on every response", () => {
   it("does nothing when no rule matched", () => {
     const res = respond({ status: 404 }, null);
     for (const name of SECURITY) expect(res.headers.get(name)).toBeNull();
+  });
+});
+
+// A rendered document names the nonce its scripts carry; the plugin writes it
+// into the strict policy, whatever the status, and the nonce header itself
+// never leaves the server.
+describe("a document's script nonce", () => {
+  const NONCE = "bm9uY2Vub25jZW5vbmNlbg==";
+  const strict = rules["Content-Security-Policy-Report-Only"];
+  const scriptSrc = (policy: string | null) =>
+    policy?.split("; ").find((d) => d.startsWith("script-src ")) ?? "";
+
+  it.each([200, 404, 500])(
+    "a %i document's strict policy takes its nonce",
+    (status) => {
+      // An ok page arrives with the route rules' headers merged in by h3; an
+      // error page with none of them.
+      const merged = status === 200 ? rules : {};
+      const res = respond({
+        status,
+        headers: {
+          ...merged,
+          "content-type": "text/html",
+          [CSP_NONCE_HEADER]: NONCE,
+        },
+      });
+      expect(res.headers.has(CSP_NONCE_HEADER)).toBe(false);
+      expect(
+        scriptSrc(res.headers.get("content-security-policy-report-only")),
+      ).toBe(
+        scriptSrc(strict).replace(
+          "script-src ",
+          `script-src 'nonce-${NONCE}' `,
+        ),
+      );
+      // The enforced policy still allows inline scripts, which a nonce in it
+      // would switch off.
+      expect(res.headers.get("content-security-policy")).toBe(
+        rules["Content-Security-Policy"],
+      );
+    },
+  );
+
+  it("gives a response without a nonce the strict policy with none", () => {
+    const res = respond({
+      status: 200,
+      headers: { "content-type": "text/html" },
+    });
+    expect(res.headers.get("content-security-policy-report-only")).toBe(strict);
+    expect(
+      res.headers.get("content-security-policy-report-only"),
+    ).not.toContain("'nonce-");
+  });
+
+  it("writes in nothing but a nonce it minted", () => {
+    for (const nonce of ["abc", `${NONCE}' https:`, `${NONCE};script-src *`]) {
+      const res = respond({
+        status: 200,
+        headers: { "content-type": "text/html", [CSP_NONCE_HEADER]: nonce },
+      });
+      expect(res.headers.has(CSP_NONCE_HEADER)).toBe(false);
+      expect(res.headers.get("content-security-policy-report-only")).toBe(
+        strict,
+      );
+    }
   });
 });

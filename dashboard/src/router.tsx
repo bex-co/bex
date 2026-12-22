@@ -14,6 +14,7 @@ import { preloadAgentPage } from "@/features/agent-sessions/lib/client-chunks";
 import { preloadContextualRailForMatches } from "@/common/components/dashboard-layout/contextual-rails";
 import { getActiveI18n } from "@/i18n/request-scope";
 import { hydrateDocumentLanguage } from "@/i18n/hydrate-language";
+import { documentCspNonce } from "@/common/lib/csp-nonce";
 
 export type { RouterContext } from "@/common/types/router-context";
 
@@ -46,6 +47,9 @@ export function getRouter() {
     // RoutePending, held ≥150ms so it can't strobe for a single frame.
     defaultPendingMs: 150,
     defaultPendingMinMs: 150,
+    // Every script the router renders carries the document's nonce (CSP,
+    // `src/start.ts`); on the client the router reads it back from the page.
+    ssr: { nonce: documentCspNonce() },
     context: {
       client,
     },
