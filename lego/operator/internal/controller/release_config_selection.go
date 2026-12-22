@@ -572,7 +572,8 @@ func (r *AppReconciler) servedBuildRerunLaunch(ctx context.Context, app *appv1al
 // app container: through the shell, or by the artifact's own entrypoint.
 // launchUnknown when the record cannot tell: no template, no StartCommand, or
 // a command-less container running the saved prebuilt image, which operators
-// before w4/m202 also recorded for an image that kept native build settings.
+// before w4/m202, or before w1/301 for its pinned digest, also recorded for an
+// image that kept native build settings.
 // A cron Command that took precedence is read the same way (commandLaunch).
 func (rec *runtimeConfigRecord) launch(app *appv1alpha1.App) launchMode {
 	if rec.spec.Command != nil && *rec.spec.Command != "" {
@@ -588,7 +589,7 @@ func (rec *runtimeConfigRecord) launch(app *appv1alpha1.App) launchMode {
 		switch {
 		case len(c.Command) == 0 && slices.Equal(c.Args, nativeStartArgs(rec.spec.StartCommand)):
 			return launchNativeArgs
-		case len(c.Command) == 0 && app.Spec.Repo == "" && c.Image == app.Spec.Image:
+		case len(c.Command) == 0 && runsPrebuiltImage(app, c.Image):
 			return launchUnknown
 		case len(c.Command) == 0:
 			return launchImage

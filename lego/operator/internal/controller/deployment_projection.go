@@ -430,11 +430,33 @@ func shellRunsStartCommand(app *appv1alpha1.App, image string, recorded launchMo
 	case launchImage, launchNativeArgs:
 		return false
 	}
-	if app.Spec.Repo == "" && app.Spec.Image != "" && image == app.Spec.Image {
+	if runsPrebuiltImage(app, image) {
 		return true
 	}
 	b := effectiveBuilder(app.Spec)
 	return b != build.BuilderNative && b != build.BuilderBuildpack
+}
+
+// runsPrebuiltImage reports whether image is the App's saved prebuilt image: the
+// saved reference itself, or another one in its repository, such as the digest
+// a release pins its tag to (w1/301) or a deploy's image override. A native or
+// buildpack artifact lives in the platform registry's own repository.
+func runsPrebuiltImage(app *appv1alpha1.App, image string) bool {
+	return app.Spec.Repo == "" && app.Spec.Image != "" &&
+		(image == app.Spec.Image || sameExternalImageRepo(app.Spec.Image, image))
+}
+
+// servesImageProgram reports that stored is the serving release's template on
+// its prebuilt image, rendered without the saved command by an operator before
+// w1/301. The release keeps the program it runs, so the operator upgrade rolls
+// no service; its next deploy or Restart runs the command.
+func servesImageProgram(stored corev1.PodTemplateSpec, app *appv1alpha1.App, image string) bool {
+	if app.Spec.StartCommand == "" || app.Status.ActiveRevision != releaseRevision(app) || !runsPrebuiltImage(app, image) {
+		return false
+	}
+	return slices.ContainsFunc(stored.Spec.Containers, func(c corev1.Container) bool {
+		return c.Name == appContainerName && c.Image == image && containerLaunch(&c) == launchUnknown
+	})
 }
 
 // runsNativeEntrypoint reports whether a command run on image is passed to
@@ -881,6 +903,9 @@ func applyDeploymentSpec(dep *appsv1.Deployment, app *appv1alpha1.App, p deploym
 	p.openPortCheck = checksAnyOpenPort(dep.Spec.Template, app, p)
 	p.spread = spreadsAcrossNodes(app)
 	p.sshHelper = sshHelperEligible(app)
+	if p.launch == launchUnknown && servesImageProgram(dep.Spec.Template, app, p.image) {
+		p.launch = launchImage
+	}
 	if len(dep.Spec.Template.Spec.Containers) > 0 {
 		drain, p = keepStoredTemplate(dep, app, p, drain, probeHost)
 	}

@@ -31,6 +31,7 @@ import (
 
 const (
 	m202Busybox  = "docker.io/library/busybox:1.37"
+	m202Digest   = "docker.io/library/busybox@sha256:abc"
 	m202Native   = "zot.local:5000/hello:gen-3@sha256:abc"
 	m202Repo     = "https://github.com/bex-co/bex"
 	m202Command  = `sh -c 'exec httpd -f -p 3000 -h /tmp/www'`
@@ -76,6 +77,8 @@ func TestPrebuiltImageCommandAfterNativeSourceSwitch(t *testing.T) {
 		want  []string
 	}{
 		{"image + retained node/native", appv1alpha1.AppSpec{Image: m202Busybox, Runtime: "node", Builder: build.BuilderNative, RootDir: "examples/hello-node", StartCommand: m202Command}, m202Busybox, m202Shell},
+		{"image + retained native, the digest its tag resolved to", appv1alpha1.AppSpec{Image: m202Busybox, Runtime: "node", StartCommand: m202Command}, m202Digest, m202Shell},
+		{"image + retained native, an override of its tag", appv1alpha1.AppSpec{Image: m202Busybox, Runtime: "node", StartCommand: m202Command}, "busybox:1.36", m202Shell},
 		{"image + retained buildpack", appv1alpha1.AppSpec{Image: m202Busybox, Builder: build.BuilderBuildpack, StartCommand: m202Command}, m202Busybox, m202Shell},
 		{"image/auto control", appv1alpha1.AppSpec{Image: m202Busybox, Runtime: "image", Builder: build.BuilderAuto, StartCommand: m202Command}, m202Busybox, m202Shell},
 		{"image + retained native, no command keeps the image default", appv1alpha1.AppSpec{Image: m202Busybox, Runtime: "node"}, m202Busybox, nil},
@@ -155,6 +158,7 @@ func TestSelectedReleaseKeepsItsRecordedLaunch(t *testing.T) {
 		// A pre-fix operator recorded the bug itself — no command on the saved
 		// prebuilt image — which proves no baked launch: the source decides.
 		{"pre-fix record of the saved prebuilt image", imageSaved, m202Record(m202Command, m202Busybox, nil), m202Busybox, true},
+		{"pre-fix record of the saved image's digest (w1/301)", imageSaved, m202Record(m202Command, m202Digest, nil), m202Digest, true},
 		// No template says nothing about the launch: the saved spec decides,
 		// exactly as before records carried one.
 		{"origin-unknown record, saved image source", imageSaved, &runtimeConfigRecord{spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: m202Command}}, m202Busybox, true},
