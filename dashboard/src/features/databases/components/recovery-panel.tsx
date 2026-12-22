@@ -212,9 +212,11 @@ export function RecoveryPanel({
           </p>
         ) : (
           <>
-            <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-              {/* Exact restore-point boundaries, not relative ages — the
-                  user picks a point-in-time against these. */}
+            <dl className="xl:w-1/2">
+              {/* The exact start, not a relative age: the user picks a
+                  point-in-time against it. The end is a sentence, because
+                  latestRecoveryTime is the last base backup's end, which a
+                  restore reaches past (w3-routine/263). */}
               <Field
                 label={t("databases.recoveryEarliest")}
                 value={
@@ -224,16 +226,12 @@ export function RecoveryPanel({
                   />
                 }
               />
-              <Field
-                label={t("databases.recoveryLatest")}
-                value={
-                  <LocalDateTime
-                    value={info.latestRecoveryTime}
-                    fallback={t("databases.recoveryWindowNotEstablished")}
-                  />
-                }
-              />
             </dl>
+            {recoveryWindowEstablished ? (
+              <p className="text-sm text-muted-foreground">
+                {t("databases.recoveryWindowRange")}
+              </p>
+            ) : null}
             {retention ? (
               <p className="text-sm text-muted-foreground">{retention}</p>
             ) : null}

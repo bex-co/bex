@@ -977,9 +977,10 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "最早恢复点",
     description: "Recovery panel field (earliest recoverable time)",
   },
-  "databases.recoveryLatest": {
-    message: "最新恢复点",
-    description: "Recovery panel field (latest recoverable time)",
+  "databases.recoveryWindowRange": {
+    message: "可恢复到从该时间点到十分钟前之间的任意时间。",
+    description:
+      "Recovery panel text under the earliest restore point: how late a restore can go (ten minutes before now, w7/m453)",
   },
   "databases.recoveryWindowNotEstablished": {
     message: "尚未建立",

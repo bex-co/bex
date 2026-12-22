@@ -996,9 +996,10 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "가장 이른 복원 시점",
     description: "Recovery panel field (earliest recoverable time)",
   },
-  "databases.recoveryLatest": {
-    message: "가장 최근 복원 시점",
-    description: "Recovery panel field (latest recoverable time)",
+  "databases.recoveryWindowRange": {
+    message: "이 시점부터 10분 전까지 원하는 시간으로 복원할 수 있습니다.",
+    description:
+      "Recovery panel text under the earliest restore point: how late a restore can go (ten minutes before now, w7/m453)",
   },
   "databases.recoveryWindowNotEstablished": {
     message: "아직 설정되지 않음",

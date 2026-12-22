@@ -263,8 +263,12 @@ var databaseRecoveryInfoGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Fields: graphql.Fields{
 		"enabled":              gqlutil.BoolField(func(v RecoveryInfoView) any { return v.Enabled }),
 		"earliestRecoveryTime": gqlutil.StrField(func(v RecoveryInfoView) any { return v.EarliestRecoveryTime }),
-		"latestRecoveryTime":   gqlutil.StrField(func(v RecoveryInfoView) any { return v.LatestRecoveryTime }),
-		"backups":              gqlutil.Typed(graphql.NewList(databaseBackupGQLType), func(v RecoveryInfoView) any { return v.Backups }),
+		"latestRecoveryTime": &graphql.Field{
+			Type:        graphql.String,
+			Description: "The end of the last completed base backup, not the last restorable time: a recovery can also reach later changes.",
+			Resolve:     gqlutil.Field(func(v RecoveryInfoView) any { return v.LatestRecoveryTime }),
+		},
+		"backups": gqlutil.Typed(graphql.NewList(databaseBackupGQLType), func(v RecoveryInfoView) any { return v.Backups }),
 		// retention is null where no plan applies and without backups.
 		"retention": gqlutil.Typed(databaseRecoveryRetentionGQLType, func(v RecoveryInfoView) any { return v.Retention }),
 		// recoveryPlans is null without backups: the plans a recovery may

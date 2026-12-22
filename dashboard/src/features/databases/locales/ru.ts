@@ -1005,9 +1005,11 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Самая ранняя точка восстановления",
     description: "Recovery panel field (earliest recoverable time)",
   },
-  "databases.recoveryLatest": {
-    message: "Самая поздняя точка восстановления",
-    description: "Recovery panel field (latest recoverable time)",
+  "databases.recoveryWindowRange": {
+    message:
+      "Базу можно восстановить на любой момент с этой точки и до момента десять минут назад.",
+    description:
+      "Recovery panel text under the earliest restore point: how late a restore can go (ten minutes before now, w7/m453)",
   },
   "databases.recoveryWindowNotEstablished": {
     message: "Ещё не определена",

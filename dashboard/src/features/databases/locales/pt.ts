@@ -1005,9 +1005,11 @@ const ptDatabases: Record<string, TranslationEntry> = {
     message: "Ponto de restauração mais antigo",
     description: "Recovery panel field (earliest recoverable time)",
   },
-  "databases.recoveryLatest": {
-    message: "Ponto de restauração mais recente",
-    description: "Recovery panel field (latest recoverable time)",
+  "databases.recoveryWindowRange": {
+    message:
+      "Você pode restaurar qualquer momento desde então até dez minutos atrás.",
+    description:
+      "Recovery panel text under the earliest restore point: how late a restore can go (ten minutes before now, w7/m453)",
   },
   "databases.recoveryWindowNotEstablished": {
     message: "Ainda não estabelecido",

@@ -26,6 +26,14 @@ Every answer carried exactly the two fields of the pinned OpenAPI schema (`recov
 - A database whose last base backup is older than the floor answers `AVAILABLE` from that backup, and `recover` accepts a target after it. It no longer answers `BACKUP_NOT_READY` and refuses (`lego/backend/internal/postgres/recovery.go` `flooredAt`; `pitr_window_test.go`).
 - **Still different: a suspended database's window.** Render keeps the 7 days before the suspension (the start above). bex counts the floor back from now, so a database suspended longer than the plan's window starts at its last base backup. bex does not record when a database was suspended, and whether Render recovers a suspended database at all is a write on Render. Both are open in w7/075.
 
+## What Render's Recovery page says (w3-routine/263)
+
+Read 2026-12-22 from Render's public dashboard bundle, without sign-in (`index-BUhC__N2.js`, sha256 `b0aa227cfef5…`, the file [postgres-dashboard.md](postgres-dashboard.md) reads).
+
+- The page prints neither end of the window. Its Point-in-Time Recovery card reads "Recreate your database from a backup. You can choose to restore from any timestamp in the past 7 days." (3 on Hobby).
+- The restore dialog fills its date and time from `endsAt`, a field of the dashboard's own `databaseRecoveryInfo` query that the REST route does not carry, under "The point in time to restore to. The latest available time is shown below." What `endsAt` holds was not read: that takes a signed-in session.
+- bex's page shows the earliest point and says a restore can go up to ten minutes ago. It names no latest time, because `latestRecoveryTime` is the last base backup's end.
+
 ## Not captured: needs a write on Render
 
 - The status and `message` of `POST /v1/postgres/{id}/recovery` for a `restoreTime` before `startsAt`, and for one within ten minutes of now. If Render accepts either, it creates a billed database.

@@ -81,6 +81,10 @@ export interface RecoveryRetention {
 export interface RecoveryInfo {
   enabled: boolean;
   earliestRecoveryTime: string | null;
+  /**
+   * The end of the last completed base backup, not the last restorable moment:
+   * read it only to tell that the window is established (w3-routine/263).
+   */
   latestRecoveryTime: string | null;
   backups: BackupItem[];
   /** Null where no plan applies (local dev, no store). */

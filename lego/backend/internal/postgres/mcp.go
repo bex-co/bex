@@ -396,7 +396,7 @@ func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_postgres_recovery_info",
 		Title:       "Get Postgres recovery info",
-		Description: "Get the point-in-time recovery window (earliest/latest restorable time) and backup list for a managed Postgres database. The window covers the workspace plan's retention (3 days on Hobby, 7 on Pro and higher) and starts at the newest base backup completed at or before it, and a recovery target must be at least ten minutes ago. recoveryPlans lists the plans a recovery may choose: the source's and every higher tier. Returns enabled=false for plans without backups.",
+		Description: "Get the point-in-time recovery window and backup list for a managed Postgres database. earliestRecoveryTime is the first restorable time. latestRecoveryTime is the end of the last completed base backup, not the last restorable time: a recovery can also reach later changes. The window covers the workspace plan's retention (3 days on Hobby, 7 on Pro and higher) and starts at the newest base backup completed at or before it, and a recovery target must be at least ten minutes ago. recoveryPlans lists the plans a recovery may choose: the source's and every higher tier. Returns enabled=false for plans without backups.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, RecoveryInfoView, error) {
 		v, err := s.RecoveryInfo(ctx, in.PostgresID)
 		return nil, v, err

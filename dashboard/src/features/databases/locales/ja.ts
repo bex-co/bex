@@ -1004,9 +1004,10 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "最も古い復元ポイント",
     description: "Recovery panel field (earliest recoverable time)",
   },
-  "databases.recoveryLatest": {
-    message: "最新の復元ポイント",
-    description: "Recovery panel field (latest recoverable time)",
+  "databases.recoveryWindowRange": {
+    message: "この時点から 10 分前までの任意の時刻に復元できます。",
+    description:
+      "Recovery panel text under the earliest restore point: how late a restore can go (ten minutes before now, w7/m453)",
   },
   "databases.recoveryWindowNotEstablished": {
     message: "まだ確立されていません",

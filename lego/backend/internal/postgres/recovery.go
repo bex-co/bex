@@ -86,11 +86,15 @@ type RecoveryInfoView struct {
 	// Enabled is false for a no-backup plan (Free) — recovery isn't an error
 	// there, just unavailable, so a client can render a disabled state.
 	Enabled bool `json:"enabled"`
-	// EarliestRecoveryTime / LatestRecoveryTime bound the restorable window
-	// (RFC3339), as reported by the Barman Cloud ObjectStore for this database's
-	// exact backup server name. Where the workspace plan's recovery floor
-	// (w7/m453, core.PITRFloor) cuts the window, the earliest bound is the
-	// newest base backup completed at or before it, as on Render (w7/075).
+	// EarliestRecoveryTime is the first restorable moment and LatestRecoveryTime
+	// the end of the last completed base backup (RFC3339), as reported by the
+	// Barman Cloud ObjectStore for this database's exact backup server name.
+	// The latter is not the last restorable moment: a restore replays the WAL
+	// archived after it, up to recoveryMinimumAge ago (w3-routine/263). Both are
+	// set only once the window is established. Where the workspace plan's
+	// recovery floor (w7/m453, core.PITRFloor) cuts the window, the earliest
+	// bound is the newest base backup completed at or before it, as on Render
+	// (w7/075).
 	EarliestRecoveryTime string `json:"earliestRecoveryTime,omitempty"`
 	LatestRecoveryTime   string `json:"latestRecoveryTime,omitempty"`
 	// Backups is the visible backup history (base backups in object storage).

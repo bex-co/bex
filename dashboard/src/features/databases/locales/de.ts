@@ -1013,9 +1013,11 @@ const deDatabases: Record<string, TranslationEntry> = {
     message: "Frühester Wiederherstellungspunkt",
     description: "Recovery panel field (earliest recoverable time)",
   },
-  "databases.recoveryLatest": {
-    message: "Spätester Wiederherstellungspunkt",
-    description: "Recovery panel field (latest recoverable time)",
+  "databases.recoveryWindowRange": {
+    message:
+      "Du kannst jeden Zeitpunkt von da an bis vor zehn Minuten wiederherstellen.",
+    description:
+      "Recovery panel text under the earliest restore point: how late a restore can go (ten minutes before now, w7/m453)",
   },
   "databases.recoveryWindowNotEstablished": {
     message: "Noch nicht festgelegt",

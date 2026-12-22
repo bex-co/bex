@@ -569,7 +569,7 @@ Every workspace-scoped row below also accepts optional `workspaceId`; it is omit
 | `query_render_postgres` | `{postgresId, sql}` | `Query` | `{columns, rows}` |
 | `failover_postgres` (w1/m22, mirrors Render's `POST /postgres/{id}/failover`) | `{postgresId}` | `Failover` | `{accepted: true}` |
 | `suspend_postgres` / `resume_postgres` / `restart_postgres` | `{postgresId}` | `Suspend`/`Resume`/`Restart` | updated `postgres` |
-| `get_postgres_recovery_info` | `{postgresId}` | `RecoveryInfo` | `{enabled, earliestRecoveryTime, latestRecoveryTime, backups}` |
+| `get_postgres_recovery_info` | `{postgresId}` | `RecoveryInfo` | `{enabled, earliestRecoveryTime, latestRecoveryTime, backups}`; `latestRecoveryTime` is the end of the last completed base backup, not the last restorable moment (w3-routine/263) |
 | `recover_postgres` | `{postgresId, name, targetTime?, plan?, version?}` | `Recover` | new `postgres` |
 | `list_postgres_exports` / `create_postgres_export` | `{postgresId}` | `ListExports`/`CreateExport` | `{exports}` / export |
 | `get_postgres_ip_allow_list` | `{postgresId}` | `GetIPAllowList` | `{cidrs}` |

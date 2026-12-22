@@ -229,25 +229,30 @@ describe("RecoveryPanel restore window", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows exact restore-point boundaries once the window is established", () => {
+  it("names the earliest point and how late a restore can go, never the last base backup as the latest point (w3-routine/263)", () => {
+    // bex-api's latestRecoveryTime is the last base backup's end, hours old
+    // between backups, while a restore replays the WAL archived after it.
     render(<RecoveryPanel id="db" />);
 
     expect(
       screen.getByText(formatDateTime("2026-07-13T12:00:00Z")!),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(formatDateTime("2026-07-14T12:00:00Z")!),
+      screen.getByText(
+        "You can restore to any time from then until ten minutes ago.",
+      ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/latest restore point/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(formatDateTime("2026-07-14T12:00:00Z")!),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Restore to new instance" }),
     ).toBeEnabled();
   });
 
-  it("shows honest boundaries and disables restore until a window is established", async () => {
-    // The backend now omits latestRecoveryTime until the PITR window is actually
-    // open (w6/m117): the card must never name a precise "latest restore point"
-    // beside an unestablished earliest boundary and an empty backup list. Both
-    // boundaries share one fallback so they can never contradict each other.
+  it("claims no restore range and disables restore until a window is established", async () => {
+    // bex-api omits both bounds until the PITR window is open (w6/m117).
     state.info = {
       enabled: true,
       earliestRecoveryTime: null,
@@ -258,7 +263,9 @@ describe("RecoveryPanel restore window", () => {
     };
     render(<RecoveryPanel id="db" />);
 
-    expect(screen.getAllByText("Not established yet")).toHaveLength(2);
+    expect(screen.getByText("Not established yet")).toBeInTheDocument();
+    expect(screen.queryByText(/until ten minutes ago/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/latest restore point/i)).not.toBeInTheDocument();
     const restore = screen.getByRole("button", {
       name: "Restore to new instance",
     });
@@ -469,6 +476,9 @@ describe("RecoveryPanel plan window", () => {
     expect(
       screen.getByTestId("recovery-skeleton-retention"),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("recovery-skeleton")).toHaveTextContent(
+      "You can restore to any time from then until ten minutes ago.",
+    );
     // A database without backups resolves to one line, and so loads as one.
     rerender(<RecoveryPanel id="dpg-source" backupsEnabled={false} />);
     expect(

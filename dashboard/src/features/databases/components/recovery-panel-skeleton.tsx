@@ -15,18 +15,20 @@ import { useTranslations } from "@/common/hooks/use-translations";
 /**
  * The Recovery panel's content while its first read is in flight, shaped like
  * what it resolves to (a skeleton matches its ready state). A
- * database with backups gets the window's two bounds, the plan's retention
- * line (w7/m453), the Restore and Export actions, one backup row, the export
- * scope line when the panel names a database, and the export list's empty
+ * database with backups gets the window's start, the line saying how late a
+ * restore can go, the plan's retention line (w7/m453), the Restore and Export
+ * actions, one backup row, the export scope line when the panel names a
+ * database, and the export list's empty
  * line (exports are on demand and expire, so most databases have none). One
  * without backups gets the line its disabled state shows.
  *
  * Static copy is the ready panel's own text laid out invisibly, so it wraps
- * as the ready text does at every width and in every language (w3/121): the
- * actions, the list headings, the scope line (it names `exportScope`) and the
- * empty and disabled lines. Only the data the read decides is a bar: the
- * bounds and the retention line, measured in English against the ready panel
- * at 1440 px and 390 px (below `sm` each field label and the retention line
+ * as the ready text does at every width and in every language (w3/121): how
+ * late a restore can go, the actions, the list headings, the scope line (it
+ * names `exportScope`) and the empty and disabled lines. Only the data the
+ * read decides is a bar: the
+ * start and the retention line, measured in English against the ready panel
+ * at 1440 px and 390 px (below `sm` the field label and the retention line
  * take two lines), and the backup row, one line at every width.
  */
 export function RecoveryContentSkeleton({
@@ -48,14 +50,11 @@ export function RecoveryContentSkeleton({
   }
   return (
     <div data-testid="recovery-skeleton" className="space-y-4">
-      <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-        {[0, 1].map((i) => (
-          <div key={i} className="flex justify-between gap-4 border-b pb-2">
-            <Skeleton className="h-10 w-28 sm:h-5" />
-            <Skeleton className="h-5 w-36" />
-          </div>
-        ))}
+      <div className="flex justify-between gap-4 border-b pb-2 xl:w-1/2">
+        <Skeleton className="h-10 w-28 sm:h-5" />
+        <Skeleton className="h-5 w-36" />
       </div>
+      <ReservedLine>{t("databases.recoveryWindowRange")}</ReservedLine>
       <Skeleton
         data-testid="recovery-skeleton-retention"
         className="h-10 w-3/4 sm:h-5"
