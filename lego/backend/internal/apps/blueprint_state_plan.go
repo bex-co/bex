@@ -85,6 +85,9 @@ func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st pa
 	if err != nil {
 		return BlueprintPlan{}, false, err
 	}
+	if err := resolver.refuseStackMaintenancePages(ctx); err != nil {
+		return BlueprintPlan{}, false, err
+	}
 	if err := resolver.refuseMisscopedGroupLinks(ctx); err != nil {
 		return BlueprintPlan{}, false, err
 	}
@@ -156,6 +159,12 @@ type blueprintActionResolver struct {
 	ownersLoaded   bool
 	// envReaders memoizes readsEnvValues, keyed by buildSource.
 	envReaders map[bool]bool
+	// exit is the apply's environment exit guard, loaded once a move needs it
+	// (refuseEnvironmentExit).
+	exit core.EnvironmentExitGuard
+	// finals is the App the sync leaves each declared service as, a create's
+	// approximated from its declaration (refuseStackMaintenancePages).
+	finals map[string]*appv1alpha1.App
 }
 
 // readsEnvValues reports whether the plan's caller may read the values it
@@ -701,6 +710,13 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 						if err := r.service.checkBlueprintServicePlanGates(ctx, want, nil, nil); err != nil {
 							return BlueprintPlanAction{}, blueprintServiceResourceError(resource, err)
 						}
+						// The hosts it claims, under the name the create
+						// will give it.
+						if tenantID := r.service.resolveTenantID(ctx); tenantID != "" {
+							created := &appv1alpha1.App{Spec: want}
+							created.Name, created.Namespace = core.CRName(tenantID, resource.Name), r.service.AppNamespace(tenantID)
+							r.plannedFinal(resource.Name, created)
+						}
 					}
 				}
 				svcType := effectiveType(svc.req.Type)
@@ -872,6 +888,35 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			})
 			appendPlanMessage(&action, imageOverrideMessage(running, probe.Image))
 		}
+		// The update's own refusals (updateStackServiceIntent,
+		// patchChangedStackService, SeedEnvVars), judged here on the spec the
+		// sync leaves, so a sync refuses them before its first write rather
+		// than at the service's write, after the stack's earlier resources
+		// (w22/m1210). Whether the variables change is what the plan shows its
+		// caller: one who may not read the values has every declared literal
+		// count as a change, so a right and a wrong guess are refused alike.
+		// The registry credential is judged only on a change that deploys, as
+		// the apply judges it.
+		final := current.DeepCopy()
+		final.Spec = probe
+		r.plannedFinal(resource.Name, final)
+		if r.service != nil {
+			envChanged := masked || refsPending || len(svc.generatedCopies) > 0 || writes.any() ||
+				(readable && declaresEnv && changed && !reflect.DeepEqual(served.Env, probe.Env))
+			err := r.service.requireUnprotectedStackChange(ctx, current, final, envChanged)
+			if err == nil && changed {
+				err = r.service.checkStackRegistryCredential(ctx, current, final)
+			}
+			// A seed only adds keys: with none pending there is nothing to
+			// fit. A literal seed is asked anyway, since the store may lack a
+			// key the service's spec holds.
+			if err == nil && (writes.unread || len(writes.keys) > 0 || len(svc.seedLiterals) > 0) {
+				err = r.service.previewStackSeeds(ctx, current, svc)
+			}
+			if err != nil {
+				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: resource.Kind, name: resource.Name, err: err}}
+			}
+		}
 		if err := r.planMoves(ctx, &action, svc.grouping, svc.ungrouped, true, r.services[resource.Name].Labels); err != nil {
 			return BlueprintPlanAction{}, err
 		}
@@ -918,6 +963,17 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			if err := postgres.RefuseRecoveryFailed(live); err != nil {
 				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourcePostgres, name: resource.Name, err: err}}
 			}
+			// A non-Admin's change to a protected database's access is
+			// refused here as the apply refuses it, before its first write
+			// (w22/m1210).
+			if r.service != nil {
+				if err := r.service.requireStackDatastoreAccess(ctx, live.Labels[core.LabelEnvironment],
+					datastoreAccess{live.Spec.IPAllowList, live.Spec.Public}, datastoreAccess{probe.Spec.IPAllowList, probe.Spec.Public}, func() error {
+						return r.service.AuthorizeDatabaseFresh(ctx, core.RelCanManage, live)
+					}); err != nil {
+					return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourcePostgres, name: resource.Name, err: err}}
+				}
+			}
 			action.sheds = !postgres.DunningHolds(live, probe.Spec)
 			return action, nil
 		}
@@ -951,6 +1007,14 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			// change do (w5/m856).
 			if err := r.freeKeyValueRefusals[resource.Name]; err != nil {
 				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourceKeyValue, name: resource.Name, err: err}}
+			}
+			if r.service != nil {
+				if err := r.service.requireStackDatastoreAccess(ctx, live.Labels[core.LabelEnvironment],
+					datastoreAccess{live.Spec.IPAllowList, live.Spec.Public}, datastoreAccess{probe.IPAllowList, probe.Public}, func() error {
+						return r.service.AuthorizeKeyValueFresh(ctx, core.RelCanManage, live)
+					}); err != nil {
+					return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourceKeyValue, name: resource.Name, err: err}}
+				}
 			}
 			action.Operation = BlueprintPlanUpdate
 			liveSpec := live.Spec
@@ -1252,6 +1316,11 @@ func (r *blueprintActionResolver) planMoves(ctx context.Context, action *Bluepri
 	if len(moves) == 0 {
 		return nil
 	}
+	if slices.Contains(moves, "environment") {
+		if err := r.refuseEnvironmentExit(ctx, action, labels[core.LabelEnvironment]); err != nil {
+			return err
+		}
+	}
 	fromEnv := placements.envLabels[labels[core.LabelEnvironment]]
 	toEnv := blueprintPlacementDisplayName(grouping, ungrouped)
 	for _, path := range moves {
@@ -1297,7 +1366,20 @@ func (r *blueprintActionResolver) planEnvGroupVars(ctx context.Context, action *
 		owed, err = writesOwed(ctx, r.liveEnvGroupName(group.name), group.literals, group.generates)
 		switch {
 		case errors.Is(err, core.ErrForbidden):
+			// A protected environment's group is an Admin's to write, and its
+			// values are an Admin's to read: a non-Admin's declared variables
+			// are refused whether or not they differ, so a right and a wrong
+			// guess are refused alike, before the sync's first write rather
+			// than at the group's (w22/m1210). A push's own sync is exempt.
+			if blueprintRefusalCode(err) == core.ProtectedPlacementCode && !core.BlueprintSync(ctx) && len(group.literals)+len(group.generates) > 0 {
+				return blueprintResourceErrors{{kind: BlueprintResourceEnvVarGroup, name: group.name, err: err}}
+			}
 			owed = true
+		case blueprintManifestProblem(err):
+			// A write the apply refuses as the file's problem: a bad key, or
+			// variables past the group's limits once merged with the ones it
+			// keeps.
+			return blueprintResourceErrors{{kind: BlueprintResourceEnvVarGroup, name: group.name, err: err}}
 		case err != nil:
 			return err
 		default:
@@ -1348,6 +1430,9 @@ func (r *blueprintActionResolver) planEnvGroupMove(ctx context.Context, action *
 	if !unknown && envMoveToken(group.grouping, group.ungrouped, placements.targets, "") == envMoveToken("", false, placements.targets, current) {
 		return nil // stays put
 	}
+	if err := r.refuseEnvironmentExit(ctx, action, current); err != nil {
+		return err
+	}
 	// A move the apply would refuse for stranded links is refused here with
 	// the same code and guidance, judged on the workspace the file leaves:
 	// the apply moves services before groups (applyStackEnvGroupMoves runs
@@ -1364,6 +1449,38 @@ func (r *blueprintActionResolver) planEnvGroupMove(ctx context.Context, action *
 		To:   blueprintPlacementDisplayName(group.grouping, group.ungrouped),
 	})
 	return nil
+}
+
+// refuseEnvironmentExit refuses, at action's resource, a move out of
+// environmentID that the apply's exit guard refuses (environments'
+// loadExitGuard, w4/m232): leaving a protected, isolated or allow-listed
+// environment is its workspace Admin's, and only a Blueprint's own sync is
+// waived, for a protected one. The plan asks the guard the writers ask, so a
+// refused exit is refused before the sync's first write rather than at the
+// resource's, after the stack's earlier resources (w22/m1210).
+func (r *blueprintActionResolver) refuseEnvironmentExit(ctx context.Context, action *BlueprintPlanAction, environmentID string) error {
+	if environmentID == "" || r.service == nil {
+		return nil
+	}
+	if r.exit == nil {
+		exit, err := r.service.ExitGuards.Load(ctx, r.service.resolveTenantID(ctx))
+		if err != nil {
+			return err
+		}
+		r.exit = exit
+	}
+	if err := r.exit(environmentID); err != nil {
+		return blueprintResourceErrors{{kind: action.Kind, name: action.Name, err: err}}
+	}
+	return nil
+}
+
+// plannedFinal records final as the App the sync leaves service as.
+func (r *blueprintActionResolver) plannedFinal(service string, final *appv1alpha1.App) {
+	if r.finals == nil {
+		r.finals = map[string]*appv1alpha1.App{}
+	}
+	r.finals[service] = final
 }
 
 // envMoveToken is where the apply leaves a resource with the declaration's

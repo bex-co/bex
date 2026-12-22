@@ -977,39 +977,9 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 	var seedErr, quota error
 	changed := false
 	env, envWrite, err := s.updateMapCAS(ctx, envPath(service), func(current map[string]string) bool {
-		changed, seedErr, quota = false, nil, nil
-		seed := func(key string, write EnvVarWrite) error {
-			key = strings.TrimSpace(key)
-			if err := core.CheckEnvKey(key); err != nil {
-				return err
-			}
-			if _, ok := current[key]; ok {
-				return nil // seed-once: an already-set key keeps its live value
-			}
-			if _, ok := existing[key]; write.GenerateValue && ok {
-				return nil
-			}
-			v, err := resolveValue(key, write)
-			if err != nil {
-				return err
-			}
-			current[key] = v
-			changed = true
-			return nil
-		}
-		// Sort keys so a rand.Read failure (or a bad name) is deterministic across runs.
-		for _, key := range core.SortedKeys(literals) {
-			if seedErr = seed(key, EnvVarWrite{Value: literals[key], ValueSet: true}); seedErr != nil {
-				return false
-			}
-		}
-		for _, key := range generates {
-			if seedErr = seed(key, EnvVarWrite{GenerateValue: true}); seedErr != nil {
-				return false
-			}
-		}
-		if !changed {
-			return false // every key already seeded — no Secret write, no roll
+		quota = nil
+		if changed, seedErr = seedEnv(current, existing, literals, generates); seedErr != nil || !changed {
+			return false // a refused seed, or every key already seeded: no Secret write, no roll
 		}
 		// Round-11 #6: the merged map must fit the aggregate quota (a
 		// blueprint seeding onto an already-large map is the same
@@ -1037,6 +1007,45 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 	// re-apply that seeded nothing records nothing.
 	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSeedEnvVars, envChanges(envWrite, nil, env), false)
 	return nil
+}
+
+// seedEnv seeds literals and generates into current, seed-once: a key current
+// holds keeps its live value, and a generated key the service's spec already
+// supplies (spec, specEnv's index) is left alone. Keys go in sorted order, so
+// a rand.Read failure or a bad name is deterministic across runs. It reports
+// whether it added a key.
+func seedEnv(current, spec, literals map[string]string, generates []string) (bool, error) {
+	changed := false
+	seed := func(key string, write EnvVarWrite) error {
+		key = strings.TrimSpace(key)
+		if err := core.CheckEnvKey(key); err != nil {
+			return err
+		}
+		if _, ok := current[key]; ok {
+			return nil
+		}
+		if _, ok := spec[key]; write.GenerateValue && ok {
+			return nil
+		}
+		v, err := resolveValue(key, write)
+		if err != nil {
+			return err
+		}
+		current[key] = v
+		changed = true
+		return nil
+	}
+	for _, key := range core.SortedKeys(literals) {
+		if err := seed(key, EnvVarWrite{Value: literals[key], ValueSet: true}); err != nil {
+			return changed, err
+		}
+	}
+	for _, key := range generates {
+		if err := seed(key, EnvVarWrite{GenerateValue: true}); err != nil {
+			return changed, err
+		}
+	}
+	return changed, nil
 }
 
 // BlueprintEnvHeld is the Blueprint plan's and sync's seam onto a service's env
@@ -1081,6 +1090,40 @@ func BlueprintEnvHeld(s *Service) func(ctx context.Context, service string, lite
 
 // AuditVerbBlueprintEnvHeld is the audit verb of BlueprintEnvHeld's check.
 const AuditVerbBlueprintEnvHeld = "secrets.BlueprintEnvHeld"
+
+// BlueprintSeedsFit is s's answer to the Blueprint plan's question for an
+// existing service's sync:false and generateValue variables: would
+// SeedEnvVars(ctx, service, literals, generates) fit the service's variable
+// limits once merged with the variables it holds? It seeds as SeedEnvVars
+// does, a key the service already has keeping its value, and returns
+// SeedEnvVars' refusal, which names counts, never a value, so the plan refuses
+// before the sync's first write what the seed would refuse after the stack's
+// earlier resources (w22/m1210). It is asked with the access BlueprintEnvHeld
+// is, and nothing is written. A function, not a Service method, so the verb
+// sweeps do not take it for a verb.
+func BlueprintSeedsFit(s *Service) func(ctx context.Context, service string, literals map[string]string, generates []string) error {
+	return func(ctx context.Context, service string, literals map[string]string, generates []string) error {
+		if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
+			return err
+		}
+		env, app, _, err := s.readAuthorizedEnvAs(ctx, AuditVerbBlueprintSeedsFit, service)
+		if err != nil {
+			return err
+		}
+		var spec map[string]string
+		if len(generates) > 0 {
+			spec = specEnv(app)
+		}
+		next := core.CloneStringMap(env)
+		if changed, err := seedEnv(next, spec, literals, generates); err != nil || !changed {
+			return err // a seed SeedEnvVars refuses, or one that writes nothing
+		}
+		return envMapWithinQuota(next)
+	}
+}
+
+// AuditVerbBlueprintSeedsFit is the audit verb of BlueprintSeedsFit's check.
+const AuditVerbBlueprintSeedsFit = "secrets.BlueprintSeedsFit"
 
 // --- core.EnvVarReader: the seam apps' GraphQL uses to nest env vars ------------
 

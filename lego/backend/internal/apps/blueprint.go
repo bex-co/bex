@@ -951,9 +951,11 @@ func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, b
 		if entries := s.validateWorkspaceReferences(ctx, source, ir, st, snap); len(entries) > 0 {
 			return BlueprintValidation{Errors: entries}, nil
 		}
-		// The workspace plan's environment cap and network-isolation rule,
-		// which the apply enforces (w8/m138 t013).
-		if entries := s.blueprintPlanLimitErrors(ctx, source, st.groupings); len(entries) > 0 {
+		// The groupings' refusals the apply raises as it writes them: the
+		// workspace plan's environment cap, isolation and protection rules
+		// (w8/m138 t013), the grouping limit, and a non-Admin's change to an
+		// existing environment's controls (w22/m1210).
+		if entries := s.blueprintPlanLimitErrors(ctx, source, st.groupings, snap); len(entries) > 0 {
 			return BlueprintValidation{Errors: entries}, nil
 		}
 		// A non-Admin's create in, or move into or out of, a protected

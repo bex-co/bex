@@ -176,6 +176,11 @@ func (s *Service) previewStackCreates(ctx context.Context, st parsedStack, plan 
 			}
 		}
 	}
+	overGroups, err := s.previewEnvGroupCreates(ctx, st, creates[BlueprintResourceEnvVarGroup])
+	if err != nil {
+		return nil, err
+	}
+	refused = append(refused, overGroups...)
 	overCap, err := s.previewStackCountCaps(ctx, planned, refused)
 	if err != nil {
 		return nil, err
@@ -205,6 +210,32 @@ func (s *Service) refuseStackCreates(ctx context.Context, st parsedStack, action
 	return nil
 }
 
+// previewEnvGroupCreates refuses the first env group the stack creates past
+// the workspace's group limit (EnvGroupCreatesFit), in the order the apply
+// creates them. Each create's own check sees today's count, so a file whose
+// groups fit one at a time but not together passed until the first past the
+// limit, after the file's groupings and earlier groups were written
+// (w22/m1210).
+func (s *Service) previewEnvGroupCreates(ctx context.Context, st parsedStack, creates map[string]bool) (blueprintResourceErrors, error) {
+	if s.EnvGroupCreatesFit == nil || len(creates) == 0 {
+		return nil, nil
+	}
+	var names []string
+	for _, g := range st.envGroups {
+		if creates[g.name] {
+			names = append(names, g.name)
+		}
+	}
+	fits, err := s.EnvGroupCreatesFit(ctx, len(names))
+	if err == nil || fits >= len(names) {
+		return nil, nil
+	}
+	if !blueprintManifestProblem(err) {
+		return nil, err
+	}
+	return blueprintResourceErrors{{kind: BlueprintResourceEnvVarGroup, name: names[fits], err: err}}, nil
+}
+
 // previewBuildSourceCeiling refuses the first planned build source create past
 // the workspace's plan ceiling (QuotaCapsForPlan.BuildSources, BUILD_SOURCE_LIMIT).
 // When room <= 0, each create's own planNewApp already ran checkBuildSourceCeiling.
@@ -218,9 +249,7 @@ func (s *Service) previewBuildSourceCeiling(ctx context.Context, names []string,
 		return nil, err
 	}
 	first := names[room]
-	if slices.ContainsFunc(refused, func(r blueprintResourceError) bool {
-		return r.kind == BlueprintResourceBuildSource && r.name == first
-	}) {
+	if refused.refuses(BlueprintResourceBuildSource, first) {
 		return nil, nil
 	}
 	return blueprintResourceErrors{{
@@ -264,7 +293,7 @@ func (s *Service) previewStackCountCaps(ctx context.Context, planned map[Bluepri
 			continue
 		}
 		first := names[room]
-		if slices.ContainsFunc(refused, func(r blueprintResourceError) bool { return r.kind == kind.kind && r.name == first }) {
+		if refused.refuses(kind.kind, first) {
 			continue
 		}
 		overCap = append(overCap, blueprintResourceError{kind: kind.kind, name: first, err: kind.countCap.Exceeded(limit)})

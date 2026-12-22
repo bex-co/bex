@@ -88,10 +88,10 @@ var savedPlanReads = map[string]savedPlanRead{
 	"deploys.Service.RollbackComparison":     {1, "a rollback runs the saved plan, compared with the plan the target deploy ran (w5/m930)"},
 
 	// Blueprints: the export, and an entry that leaves out plan.
-	"apps.Service.generateServiceEntry":     {5, "a Blueprint export declares the saved plan, as Render's does"},
-	"apps.Service.stackAtKeptPlans":         {1, "an entry that leaves out plan keeps the saved plan its sync's deploy applies (w5/m931)"},
-	"apps.blueprintKeptTier":                {1, "an entry that leaves out plan keeps the saved plan its sync's deploy applies (w5/m931)"},
-	"apps.Service.updateStackServiceIntent": {2, "a service whose saved plan is already Free keeps a Maintenance Mode page URL stored before the rule (w5/m931)"},
+	"apps.Service.generateServiceEntry":      {5, "a Blueprint export declares the saved plan, as Render's does"},
+	"apps.Service.stackAtKeptPlans":          {1, "an entry that leaves out plan keeps the saved plan its sync's deploy applies (w5/m931)"},
+	"apps.blueprintKeptTier":                 {1, "an entry that leaves out plan keeps the saved plan its sync's deploy applies (w5/m931)"},
+	"apps.Service.checkStackMaintenanceMode": {2, "a service whose saved plan is already Free keeps a Maintenance Mode page URL stored before the rule (w5/m931)"},
 
 	// Not product code.
 	"rendertest.Stamped": {2, "a test fixture gets the plan bex-api's create saves when none is asked for"},
