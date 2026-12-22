@@ -214,6 +214,7 @@ User decision 2026-11-05: all five items of the sixth `/pm-brainstorm w5` propos
 - [x] **179** — [Render user ids are `usr-`; bex answers `own-`](done/179.md) ← found by w5/m267 — promoted to m277
 - [x] **180** — [Remove the retired per-tier Key Value items from live Subscriptions after 2026-11-16](done/180.md) ← w5/m266 D5 — **DONE 2026-12-21** (triage): its Done-when, live only, was verified on 2026-11-19. The 10 live Subscriptions dropped both retired items, both Prices are archived and their meters are inactive. The test-mode repeat is deferred to `.pm/FUTURE-MAYBE.md`: no test-mode Stripe credential is on any `/loopx` host. The live key's scope finding moved to [w5/232](blocked/232.md).
 - [ ] **232** — **BLOCKED (the Stripe account owner sets Prices, Products and Billing meters to Read on bex-api's live restricted key in the Stripe Dashboard; then a worker confirms writes to them are refused and billing still works)** — [The live Stripe runtime key has only the scopes the runbook grants](blocked/232.md) (~20m) ← w5/180's 2026-11-19 finding
+- [ ] **233** — [`samples-lifecycle.sh`'s cluster residue check finds production's Apps](233.md) (~40m) ← w5/m988's notes, 2026-12-21
 - [x] **m277** — [One `usr-` user id on every surface, as on Render](done/m277/README.md) (8 tasks; 5h15m total) ← promoted from w5/179 — **DONE 2026-11-05**: members, whoami, audit-log and events user ids answer `usr-`; mutations accept both spellings
 
 ## Approved queue — 2026-10-20 (brainstorm round 5, parity-first)
