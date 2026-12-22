@@ -120,7 +120,7 @@ spec:
       reason: Forbidden
       message: sandbox Pods may not run privileged, as a Windows host process, with an unmasked /proc, Unconfined seccomp or AppArmor, a custom SELinux user, role or type, or an unsafe sysctl
     - expression: >-
-        (object.spec.containers + object.spec.?initContainers.orValue([])).all(c,
+        (dyn(object.spec.containers) + dyn(object.spec.?initContainers.orValue([]))).all(c,
           c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0) &&
           c.?livenessProbe.?httpGet.?host.orValue('') == '' && c.?livenessProbe.?tcpSocket.?host.orValue('') == '' &&
           c.?readinessProbe.?httpGet.?host.orValue('') == '' && c.?readinessProbe.?tcpSocket.?host.orValue('') == '' &&
@@ -158,9 +158,11 @@ spec:
           !object.spec.?volumes.orValue([]).exists(v, v.name == m.name && has(v.persistentVolumeClaim)) ||
           m.?subPath.orValue('').matches('^sfs-[0-9a-v]{20}$'))) &&
         object.spec.?initContainers.orValue([]).all(c, c.?volumeMounts.orValue([]).all(m,
+          !object.spec.?volumes.orValue([]).exists(v, v.name == m.name && has(v.persistentVolumeClaim)))) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c, c.?volumeMounts.orValue([]).all(m,
           !object.spec.?volumes.orValue([]).exists(v, v.name == m.name && has(v.persistentVolumeClaim))))
       reason: Forbidden
-      message: a sandbox container mounts the shared-filesystems claim only at shared filesystems' directories (subPath sfs-<id>, one per mount), and init containers never mount it
+      message: a sandbox container mounts the shared-filesystems claim only at shared filesystems' directories (subPath sfs-<id>, one per mount), and init and ephemeral containers never mount it
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

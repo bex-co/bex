@@ -283,6 +283,20 @@ spec:
         !has(variables.target.spec.endpointSelector.matchExpressions)
       reason: Forbidden
       message: session egress policy identity or exact endpoint selector is invalid
+    # The policy holds no field bex-api does not render, named or not, now or in
+    # a later Cilium. dyn() because the fields are listed by name.
+    - expression: >-
+        request.operation == 'DELETE' ||
+        (dyn(variables.target).all(k, k in ['apiVersion', 'kind', 'metadata', 'spec', 'status']) &&
+         dyn(variables.target.spec).all(k, k in ['endpointSelector', 'egress']) &&
+         dyn(variables.target.spec.egress).all(rule,
+           rule.all(k, k in ['toFQDNs', 'toEndpoints', 'toPorts']) &&
+           rule.?toEndpoints.orValue([]).all(peer, peer.all(k, k == 'matchLabels')) &&
+           rule.toPorts.all(ports,
+             ports.all(k, k in (has(rule.toFQDNs) ? ['ports', 'serverNames'] : ['ports', 'rules'])) &&
+             ports.ports.all(port, port.all(k, k in ['port', 'protocol'])))))
+      reason: Forbidden
+      message: session egress policies may set only the fields bex-api renders
     - expression: >-
         request.operation == 'DELETE' ||
         (has(variables.target.spec.egress) && size(variables.target.spec.egress) == (variables.build ? 3 : 4) &&
@@ -427,6 +441,18 @@ spec:
         !has(variables.target.spec.endpointSelector.matchExpressions)
       reason: Forbidden
       message: sandbox egress policy identity or exact endpoint selector is invalid
+    # As in bex-api-session-egress: no field bex-api does not render.
+    - expression: >-
+        request.operation == 'DELETE' ||
+        (dyn(variables.target).all(k, k in ['apiVersion', 'kind', 'metadata', 'spec', 'status']) &&
+         dyn(variables.target.spec).all(k, k in ['endpointSelector', 'egress']) &&
+         dyn(variables.target.spec.egress).all(rule,
+           rule.all(k, k in ['toFQDNs', 'toEndpoints', 'toPorts']) &&
+           rule.toPorts.all(ports,
+             ports.all(k, k in (has(rule.toFQDNs) ? ['ports', 'serverNames', 'listener'] : ['ports', 'rules'])) &&
+             ports.ports.all(port, port.all(k, k in ['port', 'protocol'])))))
+      reason: Forbidden
+      message: sandbox egress policies may set only the fields bex-api renders
     - expression: >-
         request.operation == 'DELETE' ||
         (has(variables.target.spec.egress) && size(variables.target.spec.egress) == 2 &&

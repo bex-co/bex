@@ -39,8 +39,8 @@ import (
 // admits a sandbox Pod's own namespace's shared-filesystems claim at one
 // shared filesystem's directory, and refuses a host path, an inline NFS
 // volume, any other claim, and the claim mounted whole or in an init
-// container. Namespaces are per workspace, so a Pod cannot name another
-// workspace's store.
+// or ephemeral container. Namespaces are per workspace, so a Pod cannot name
+// another workspace's store.
 var _ = Describe("Sandbox Pod admission volumes", func() {
 	It("admits only the namespace's shared-filesystems claim at an sfs- subPath besides local volumes", func() {
 		admissionEnv := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir()}
@@ -129,5 +129,19 @@ var _ = Describe("Sandbox Pod admission volumes", func() {
 		} {
 			Expect(denied(bad)).To(BeTrue(), name)
 		}
+
+		// Nor does an ephemeral container mount it, at any path.
+		live := pod([]corev1.Volume{claim("shared-filesystems")}, sfsMount, nil)
+		Expect(admin.Create(ctx, live)).To(Succeed())
+		debug := func(mounts ...corev1.VolumeMount) error {
+			p := live.DeepCopy()
+			p.Spec.EphemeralContainers = []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+				Name: "debug", Image: "busybox", VolumeMounts: mounts,
+			}}}
+			return admin.SubResource("ephemeralcontainers").Update(ctx, p, client.DryRunAll)
+		}
+		Expect(debug(corev1.VolumeMount{Name: "sfs", MountPath: "/data"})).To(MatchError(ContainSubstring("bex-sandbox-pods")))
+		Expect(debug()).To(Succeed(), "an ephemeral container with no mounts")
+		Expect(debug(corev1.VolumeMount{Name: "opensandbox-bin", MountPath: "/bin2"})).To(Succeed(), "an ephemeral container with a local volume")
 	})
 })
