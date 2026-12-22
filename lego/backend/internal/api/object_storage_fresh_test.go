@@ -70,7 +70,8 @@ func TestObjectAdminWritesDecideUncached(t *testing.T) {
 }
 
 // A download URL is minted on an uncached decision; a refusal mints none and
-// records no view (w34-routine/214).
+// records no view (w34-routine/214), only the refused read's denial, which the
+// opening gate now decides uncached itself (w22/m1213).
 func TestRenderObjectDownloadDecidesUncached(t *testing.T) {
 	h := newObjectsHarness(t)
 	put := h.do(t, http.MethodPut, h.path("oregon", "k"), `{"sizeBytes":1}`)
@@ -89,8 +90,8 @@ func TestRenderObjectDownloadDecidesUncached(t *testing.T) {
 	if n := len(h.fake.Requests()) - before; n != 0 {
 		t.Errorf("a refused download caused %d Wasabi requests", n)
 	}
-	if len(sink.events) != 0 {
-		t.Errorf("a refused download recorded %+v", sink.events)
+	if len(sink.events) != 1 || sink.events[0].Outcome != core.AuditDenied || sink.events[0].Relation != core.RelCanViewSensitive {
+		t.Errorf("a refused download recorded %+v, want its one denial and no view", sink.events)
 	}
 	if got := h.do(t, http.MethodGet, h.path("oregon", ""), ""); got.Code != http.StatusOK {
 		t.Errorf("a list, which stays cached, = %d %s", got.Code, got.Raw)

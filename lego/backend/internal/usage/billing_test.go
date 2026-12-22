@@ -214,10 +214,10 @@ func TestBillingDetailsPerRole(t *testing.T) {
 	}
 }
 
-// A member revoked moments ago (cached positive on another replica) must not
-// receive the real Stripe projection — the reveal re-asserts can_view_billing
-// on the authoritative fresh path, the round-5 finding-4 class. The usage the
-// cached gate already admitted stays estimate-only.
+// A member revoked moments ago (cached positive on another replica) is
+// refused the whole read: the gate decides can_view_billing uncached
+// (w22/m1213), as it refuses a Contributor, and the billing reader is never
+// asked.
 type staleBillingChecker struct{ billingRoleChecker }
 
 func (c staleBillingChecker) CheckFresh(_ context.Context, _, relation, _ string) (bool, error) {
@@ -231,11 +231,51 @@ func TestBillingRevokedMidCacheWindow(t *testing.T) {
 	svc.Billing = reader
 
 	sum, err := svc.MonthToDate(withIdentity(context.Background()), "")
+	if !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("MonthToDate = %v, want ErrForbidden for a just-revoked member", err)
+	}
+	if sum.Billing != nil || sum.EstimatedCost.TotalUSD != "" || len(reader.calls) != 0 {
+		t.Fatalf("summary = %+v (reader calls %d), want nothing for a just-revoked member", sum, len(reader.calls))
+	}
+}
+
+// revokedAfterGateChecker allows the gate's uncached decision and refuses the
+// next one: a member revoked between the gate and the Stripe projection.
+type revokedAfterGateChecker struct {
+	billingRoleChecker
+	fresh *int
+}
+
+func (c revokedAfterGateChecker) CheckFresh(ctx context.Context, subject, relation, object string) (bool, error) {
+	*c.fresh++
+	if *c.fresh > 1 {
+		return false, nil
+	}
+	return c.Check(ctx, subject, relation, object)
+}
+
+// The reveal's own uncached re-check still degrades to the estimate: a
+// refusal there withholds the projection, never fails the read the gate
+// already admitted (round-13 #5).
+func TestBillingRevokedBeforeTheProjectionKeepsTheEstimate(t *testing.T) {
+	svc := svcWithTenant(seedStore(), "tea-001")
+	var fresh int
+	svc.Base.Authz = revokedAfterGateChecker{billingRoleChecker{role: "developer"}, &fresh}
+	reader := &fakeBillingReader{result: sampleBilling()}
+	svc.Billing = reader
+
+	sum, err := svc.MonthToDate(withIdentity(context.Background()), "")
 	if err != nil {
 		t.Fatalf("MonthToDate: %v", err)
 	}
+	if fresh != 2 {
+		t.Fatalf("made %d uncached decisions, want the gate's and the projection's", fresh)
+	}
 	if sum.Billing != nil || len(reader.calls) != 0 {
-		t.Fatalf("summary.Billing = %+v (reader calls %d), want no projection for a just-revoked member", sum.Billing, len(reader.calls))
+		t.Fatalf("summary.Billing = %+v (reader calls %d), want no projection", sum.Billing, len(reader.calls))
+	}
+	if sum.EstimatedCost.TotalUSD == "" {
+		t.Error("the estimate should remain when the projection is refused")
 	}
 }
 

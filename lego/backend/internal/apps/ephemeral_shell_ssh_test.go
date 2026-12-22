@@ -112,8 +112,8 @@ func TestResolveSSHSessionAuthorizesAnEphemeralShellLikeTheService(t *testing.T)
 	if _, err := service.ResolveSSHSession(core.WithIdentity(context.Background(), core.Identity{Subject: "user-1"}), shellID+"."+sshServiceID); err == nil {
 		t.Fatal("an unauthorized caller reached the shell")
 	}
-	if len(recorder.calls) == 0 || recorder.calls[0].relation != core.RelCanViewSensitive {
-		t.Fatalf("authz calls = %+v, want can_view_sensitive on the service, as its own instances", recorder.calls)
+	if len(recorder.freshCalls) == 0 || recorder.freshCalls[0].relation != core.RelCanViewSensitive {
+		t.Fatalf("authz calls = %+v, want can_view_sensitive on the service, as its own instances", recorder.freshCalls)
 	}
 }
 

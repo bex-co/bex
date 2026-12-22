@@ -142,19 +142,15 @@ func TestResolveSSHSessionAuthorizesCanViewSensitiveOnTargetWorkspace(t *testing
 	if _, err := service.ResolveSSHSession(ctxAs("user-a"), sshServiceID); err != nil {
 		t.Fatal(err)
 	}
-	// One cached decision from the auditing AuthorizeApp, one uncached
-	// re-assert from the round-7 F7 fresh gate — same relation, same workspace.
-	if len(recorder.calls) != 1 || recorder.calls[0] != (sshAuthzCall{
-		relation: core.RelCanViewSensitive,
-		object:   core.WorkspaceObject("tea-workspace"),
-	}) {
-		t.Fatalf("SSH authorization calls = %+v", recorder.calls)
+	// Two uncached decisions, same relation, same workspace: the auditing
+	// AuthorizeApp's (can_view_sensitive is decided fresh at every gate,
+	// w22/m1213) and the round-7 F7 re-assert beside the sink.
+	want := sshAuthzCall{relation: core.RelCanViewSensitive, object: core.WorkspaceObject("tea-workspace")}
+	if len(recorder.calls) != 0 {
+		t.Fatalf("SSH cached authorization calls = %+v, want none", recorder.calls)
 	}
-	if len(recorder.freshCalls) != 1 || recorder.freshCalls[0] != (sshAuthzCall{
-		relation: core.RelCanViewSensitive,
-		object:   core.WorkspaceObject("tea-workspace"),
-	}) {
-		t.Fatalf("SSH fresh re-assertion calls = %+v", recorder.freshCalls)
+	if len(recorder.freshCalls) != 2 || recorder.freshCalls[0] != want || recorder.freshCalls[1] != want {
+		t.Fatalf("SSH fresh authorization calls = %+v", recorder.freshCalls)
 	}
 
 	// A member who can see the target but lacks can_view_sensitive must fail
@@ -166,11 +162,8 @@ func TestResolveSSHSessionAuthorizesCanViewSensitiveOnTargetWorkspace(t *testing
 	if _, err := service.ResolveSSHSession(ctxAs("user-a"), sshServiceID); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("under-privileged resolution = %v, want forbidden", err)
 	}
-	if len(recorder.calls) != 1 || recorder.calls[0].relation != core.RelCanViewSensitive {
-		t.Fatalf("under-privileged authorization calls = %+v", recorder.calls)
-	}
-	if len(recorder.freshCalls) != 0 {
-		t.Fatalf("cached denial must not reach the fresh re-assertion: %+v", recorder.freshCalls)
+	if len(recorder.freshCalls) != 1 || recorder.freshCalls[0].relation != core.RelCanViewSensitive || len(recorder.calls) != 0 {
+		t.Fatalf("under-privileged authorization calls = %+v fresh, %+v cached; want the gate's one fresh denial", recorder.freshCalls, recorder.calls)
 	}
 }
 

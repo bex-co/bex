@@ -1869,6 +1869,21 @@ var writeRelations = map[string]bool{
 	RelCanJoinAsAdmin:   true,
 }
 
+// freshRelations are the relations every gate decides uncached
+// (checkAuthzFresh): each write relation, and the two reads whose answer is a
+// secret or a bill. A member removed or demoted on one replica loses those at
+// once on every replica, instead of up to PositiveTTL later (ADR064 §5,
+// w22/m1213). The other reads keep the positive cache. Kept apart from
+// writeRelations because that set also decides which allowed checks are
+// audited, and an allowed read still writes no row.
+var freshRelations = func() map[string]bool {
+	fresh := map[string]bool{RelCanViewSensitive: true, RelCanViewBilling: true}
+	for relation := range writeRelations {
+		fresh[relation] = true
+	}
+	return fresh
+}()
+
 // readVerbs are the verbs a write relation gates that change nothing: admin
 // and operator reads (the audit log itself, invites, keys, agent sessions).
 // The billing reads left this list in w9/m620: can_view_billing is a read

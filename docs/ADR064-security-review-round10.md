@@ -13,7 +13,7 @@
 | 2 | Caller-selected model endpoint receives reusable key | high | **Fixed** — agent profile resolves to a platform-registered provider origin |
 | 3 | Shipped manifests use direct model-key injection | high | **Fixed** — proxy mandatory, manifests wired, sandbox seam admits placeholders only |
 | 4 | Unbounded log resource fan-out | medium | **Fixed** — raw cap 20 + first-seen dedup before any authorization/upstream work |
-| 5 | Mutations consume stale positive authorization | medium | **Fixed** — all write relations use `CheckFresh` centrally |
+| 5 | Mutations consume stale positive authorization | medium | **Fixed** — all write relations use `CheckFresh` centrally; since 2026-12-22 the sensitive and billing reads too (§5) |
 | 6 | Unlimited active push-device registrations | medium | **Fixed** — race-safe subject/workspace quotas (10/1000) |
 | 7 | GET GraphQL bypasses body cap | medium | **Fixed** — GraphQL is mounted POST-only |
 | 8 | `onbex.co` lacks browser public-suffix isolation | medium | **Accepted external blocker** — seventh repeat; shared hosting needs PSL eligibility or a domain restructure |
@@ -61,6 +61,14 @@ Log `resource` arrays are rejected above 20 raw elements before deduplication, t
 ## 5 — authorization freshness: fixed at the shared seam
 
 Earlier rounds added sink-adjacent fresh checks one verb at a time, which made omission the recurring failure mode. `Base.authorizeAndRecord` now routes every relation classified in `writeRelations` through `CheckFresh`; read relations retain the positive cache. Existing explicit fresh checks remain defense in depth. The regression test models cached allow + authoritative deny and proves `Authorize(can_manage)` now refuses it while `Authorize(can_view)` still uses the read cache.
+
+**Amended 2026-12-22 (w22/m1213): the sensitive and billing reads are decided uncached too.** Keeping the read cache for every read left the same failure mode for the two reads whose answer is a secret or a bill: a verb behind `can_view_sensitive` or `can_view_billing` was safe only if it remembered its own `AuthorizeFresh`, and the verbs that forgot it kept being reported (w34-routine/215 and 257, the S3 gateway half of 214). The rule is now:
+
+- **What is decided fresh.** `core.freshRelations` (`lego/backend/internal/core/audit.go`) is every relation in `writeRelations` plus `can_view_sensitive` and `can_view_billing`. Every gate decides from it through `Base.checkAuthzFor`: `authorizeAndRecord` (and so `Authorize`, `AuthorizeOn`, `AuthorizeWorkspace`, `AuthorizeApp`, `AuthorizeDatabase`, `AuthorizeKeyValue` and their `…As` and `…Target` forms), the named-workspace branch of `AuthorizeOnScoped`, and the cross-workspace check behind `AuthorizeLabeled` (`GetApp`, an env group of another workspace), which until now decided even a write relation from the cache. A member removed or demoted loses secret values, exports and invoices on their next request on every replica, not up to `PositiveTTL` (30 s) later.
+- **What keeps the cache.** `can_view`, `can_view_logs` and `can_view_activity`, so lists, logs, events and metrics cost what they did. The response-shaping probes (`CanDecision`, `CanDecisionOn`) stay cached too, since they only draw the UI, except two that decide an action and now ask `HoldsFresh`: who may change a session's or an automation's `gh` binding (`agentsessions/githubcli.go`), and whether the agent environment shows its spend figures (`agentsessions/spend.go`).
+- **What did not change.** `freshRelations` is kept apart from `writeRelations`, which also decides auditing, so an allowed sensitive or billing read still writes no row and a refused one still writes its denial. The explicit `AuthorizeFresh*` calls beside a sink stay: most do work the opening gate does not (another object, a second relation, a check after a fetch), and the rest are defense in depth.
+- **What it costs.** One OpenFGA round trip on each such read where a cache hit cost nothing: 2.4 ms at the median and under 10 ms at p95 on production's checks ([ADR112](ADR112-object-storage.md) D6 records the measurement). A Blueprint generated from N resources makes N such checks. In an OpenFGA outage these reads answer 503 at once, where a positive cached before it carried them for up to 30 s; the other reads keep that grace.
+- **Tests.** `core/fresh_relations_test.go` models a cached allow and an authoritative deny on every gate above for both relations, pins that `can_view`, `can_view_logs` and `can_view_activity` and `CanDecisionOn` stay cached, and that an allowed read writes no row. `s3gw/fresh_test.go` pins one uncached check and a 503 for an S3 GET; `agentsessions/fresh_probe_test.go` the two probes.
 
 ## 6 — push-device cardinality: fixed
 

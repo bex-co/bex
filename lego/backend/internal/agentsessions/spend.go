@@ -204,9 +204,10 @@ func (s *Service) readSpend(ctx context.Context, workspaceID string) (agentsessi
 // the session's own failure reason would name the same cause. An API key
 // reads the figures as it reads usage (ADR012 § Billing details): its
 // creator's role views billing and its grant holds Workspaces Read. The
-// probe fails closed: a check that cannot be answered withholds the figures.
+// probe is asked uncached, as every billing read is (w22/m1213), and fails
+// closed: a check that cannot be answered withholds the figures.
 func (s *Service) spendFor(ctx context.Context, workspaceID string, view Environment, status agentsession.SpendStatus) Environment {
-	if s.CanDecisionOn(ctx, core.RelCanViewBilling, core.WorkspaceObject(workspaceID)).Allowed() {
+	if billing, _ := s.HoldsFresh(ctx, core.RelCanViewBilling, core.WorkspaceObject(workspaceID)); billing {
 		if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceSettings); err == nil && granted {
 			return withSpend(view, status)
 		}

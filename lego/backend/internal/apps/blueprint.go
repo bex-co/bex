@@ -1380,9 +1380,9 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	if err != nil {
 		return BlueprintPreview{}, err
 	}
-	// RelCanViewSensitive is a read relation, so Authorize uses the decision
-	// cache. Private repo contents are a sensitive sink: re-check uncached
-	// before any Git fetch (codex round-15 #4).
+	// Private repo contents are a sensitive sink: the opening gate already
+	// decided can_view_sensitive uncached (w22/m1213), and it is re-checked
+	// uncached right before any Git fetch as defense in depth (codex round-15 #4).
 	if err := s.AuthorizeFresh(ctx, core.RelCanViewSensitive); err != nil {
 		return BlueprintPreview{}, err
 	}
@@ -2048,10 +2048,10 @@ func (s *Service) blueprintView(ctx context.Context, b store.Blueprint) Blueprin
 // blanks Manifest for callers below that role (blueprintView, and list);
 // blueprint metadata stays viewer-readable.
 func (s *Service) canReadManifest(ctx context.Context) bool {
-	// RelCanViewSensitive is a read relation, so Can/Authorize would ride a
-	// stale positive. Get/list blank Manifest rather than failing the whole
-	// read: metadata stays viewer-readable (codex round-15 #4). A scoped API
-	// key needs the env-var values read too, as a preview does (w9/m496).
+	// Can would ride a stale positive, and Authorize would fail the whole read.
+	// Get/list blank Manifest instead: metadata stays viewer-readable (codex
+	// round-15 #4). A scoped API key needs the env-var values read too, as a
+	// preview does (w9/m496).
 	return s.readsSensitiveEnv(ctx, core.KeyServicesEnv)
 }
 

@@ -1062,7 +1062,7 @@ func (b *Base) AuthorizeOnOwnerAs(ctx context.Context, verb, relation, owner, ki
 //     or a store error). When owner is nil, relation is checked on object.
 //   - If owner returns W, relation is authorized on object directly (one FGA
 //     check and one audit row, identical to an unnamed call).
-//   - Otherwise, relation (fresh for write relations) and 2FA are checked on
+//   - Otherwise, relation (fresh for freshRelations) and 2FA are checked on
 //     workspace:W first so a caller unauthorized in W gets that refusal
 //     (audited against workspace:W) instead of distinguishing missing, invalid,
 //     and foreign IDs. Once authorized in W:
@@ -1104,12 +1104,7 @@ func (b *Base) authorizeOnScoped(ctx context.Context, verb, relation, object str
 	if ownerErr == nil && actualOwner == named {
 		return b.authorizeAndAudit(ctx, relation, object, "", verb, nil)
 	}
-	var authzErr error
-	if writeRelations[relation] {
-		authzErr = b.checkAuthzFresh(ctx, relation, namedObj)
-	} else {
-		authzErr = b.checkAuthz(ctx, relation, namedObj)
-	}
+	authzErr := b.checkAuthzFor(ctx, relation, namedObj)
 	if authzErr == nil {
 		authzErr = b.requireTwoFactor(ctx, namedObj)
 	}
@@ -1183,16 +1178,7 @@ func (b *Base) authorizeAndRecord(ctx context.Context, relation, object, target,
 	}
 	err := resolveErr
 	if err == nil {
-		// Mutations never consume a positive cache entry. Centralizing this at the
-		// same relation classification that drives write auditing prevents new
-		// service verbs from silently reopening the cross-replica revocation
-		// window; explicit sink-adjacent AuthorizeFresh calls remain defense in
-		// depth for especially sensitive operations.
-		if writeRelations[relation] {
-			err = b.checkAuthzFresh(ctx, relation, object)
-		} else {
-			err = b.checkAuthz(ctx, relation, object)
-		}
+		err = b.checkAuthzFor(ctx, relation, object)
 		if recorded != nil && errors.Is(err, ErrForbidden) {
 			err = admitRecorded(ctx, object, recorded, err)
 		}
@@ -1254,6 +1240,19 @@ func checkCapability(ctx context.Context, relation string) error {
 	return id.RequireCapability(relation)
 }
 
+// checkAuthzFor is the decision every gate makes: uncached for freshRelations,
+// so a mutation, a secret's reveal or a bill never rides a positive another
+// replica cached before a revoke, and cached for the other reads. Deciding it
+// here, from one set, keeps a new verb from reopening that window by
+// forgetting its own fresh check; the explicit AuthorizeFresh calls beside a
+// sink stay as defense in depth.
+func (b *Base) checkAuthzFor(ctx context.Context, relation, object string) error {
+	if freshRelations[relation] {
+		return b.checkAuthzFresh(ctx, relation, object)
+	}
+	return b.checkAuthz(ctx, relation, object)
+}
+
 // checkAuthz is the raw OpenFGA decision, no audit side effect: nil checker
 // allows (authorization not enforced); with a checker wired, no identity in
 // context or a negative check is ErrForbidden, and an unreachable checker
@@ -1309,7 +1308,7 @@ func (b *Base) checkAuthzFresh(ctx context.Context, relation, object string) err
 		return ErrForbidden
 	}
 	if !validFGAObject(object) {
-		return ErrForbidden // as checkAuthz: every write relation decides here (w4/518)
+		return ErrForbidden // as checkAuthz: every freshRelations gate decides here (w4/518)
 	}
 	allowed, err := fresh.CheckFresh(ctx, "user:"+id.Subject, relation, object)
 	if err != nil {
@@ -2627,7 +2626,7 @@ func (b *Base) checkWorkspaceAccess(ctx context.Context, relation, tenantID stri
 		return err
 	}
 	object := WorkspaceObject(tenantID)
-	if err := b.checkAuthz(ctx, relation, object); err != nil {
+	if err := b.checkAuthzFor(ctx, relation, object); err != nil {
 		return err
 	}
 	// Reaching another workspace is acting in it: its 2FA setting applies.

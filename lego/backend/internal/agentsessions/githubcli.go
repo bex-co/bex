@@ -96,7 +96,13 @@ func (s *Service) refuseGitHubCLIBinding(ctx context.Context, workspaceID string
 			return githubCLILocked(code, field)
 		}
 	}
-	if !s.CanDecisionOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)).Allowed() {
+	// Uncached, as this answer decides a write: an admin demoted a moment ago
+	// must not change gh on a positive another replica still caches (w22/m1213).
+	admin, err := s.HoldsFresh(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID))
+	if err != nil {
+		return err
+	}
+	if !admin {
 		return core.NewForbiddenError(code,
 			"only a workspace admin chooses or changes gh for an automation or a session; leave it out to inherit, or unchanged on an update",
 			map[string]any{"field": field, "reason": "admin_required"})
