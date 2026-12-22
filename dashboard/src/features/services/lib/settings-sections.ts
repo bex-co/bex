@@ -5,6 +5,7 @@ import {
   isWebServiceType,
   publiclyRoutable,
 } from "@/features/services/lib/service-type";
+import { isImageSettingsSource } from "@/features/services/lib/settings-source";
 import { proFeaturesPlan } from "@/features/workspaces/types";
 
 /** A section of a service's Settings page, named by its anchor id. */
@@ -143,4 +144,46 @@ export function serviceSettingsSections(
   // Delete then Suspend (or Resume), at the bottom as on Render.
   sections.push("delete-or-suspend");
   return sections;
+}
+
+/**
+ * The title of the card Render draws in place of a section for a member who
+ * may not change the service's settings (w1/m1200, w1/293), or null for a
+ * section that keeps its rows. Build and Deploy share one title, "Build &
+ * Deploy" ("Deploy" for an image-backed service); the others carry their own.
+ * A Free service's Maintenance Mode stays the paid-only section: Render asks
+ * for the plan before the permission.
+ */
+export function noPermissionCardTitleKey(
+  section: ServiceSettingsSectionId,
+  service: SettingsSectionsService & { plan?: string | null },
+): string | null {
+  switch (section) {
+    case "build":
+    case "source":
+    case "deploy":
+      return isImageSettingsSource(service, service.type)
+        ? "services.deployTitle"
+        : "services.buildAndDeployTitle";
+    case "domains":
+      return "services.domainsTitle";
+    case "networking":
+      return "services.networkingTitle";
+    case "maintenance":
+      return maintenanceModeEligible(service.plan)
+        ? "services.maintenanceModeTitle"
+        : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Whether a saved plan allows maintenance mode: bex-api refuses it for tier ""
+ * (untiered) and "free" alike (validateMaintenanceEligibility).
+ */
+export function maintenanceModeEligible(
+  plan: string | null | undefined,
+): boolean {
+  return plan !== "free" && plan !== "";
 }

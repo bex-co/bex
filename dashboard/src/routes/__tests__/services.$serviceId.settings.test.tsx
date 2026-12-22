@@ -261,10 +261,17 @@ vi.mock("@/features/services/hooks/use-service-notifications", () => ({
 }));
 
 // The row's "Use workspace default" label reads the workspace policy (w3/m271).
+const ownerNotifications = vi.hoisted(() => ({
+  settings: null,
+  loading: false,
+}));
 vi.mock(
   "@/features/notifications/hooks/use-owner-notification-settings",
   () => ({
-    useOwnerNotificationSettings: () => ({ settings: null, loading: true }),
+    useOwnerNotificationSettings: (ownerId: string | null | undefined) =>
+      ownerId === "tea-owner"
+        ? { settings: { notificationsToSend: "all" }, loading: false }
+        : ownerNotifications,
   }),
 );
 
@@ -721,10 +728,11 @@ describe("settings skeleton parity", () => {
   });
 });
 
-// Render draws its ProtectedElements card in place of each of Build and
-// Deploy for a member whose role may not change a service's settings
-// (w1/m1200): "Build & Deploy" ("Deploy" for an image-backed service) and a
-// lock whose tooltip carries the role's reason, with no rows.
+// Render draws its ProtectedElements card in place of some sections for a
+// member whose role may not change a service's settings: Build and Deploy
+// (w1/m1200), titled "Build & Deploy" ("Deploy" for an image-backed service),
+// and Custom Domains, Networking and Maintenance Mode (w1/293) under their own
+// names, each with a lock whose tooltip carries the role's reason and no rows.
 describe("a member without permission to change settings", () => {
   const contributor = () =>
     mockCapabilities({ role: "CONTRIBUTOR", canCreate: false });
@@ -742,14 +750,45 @@ describe("a member without permission to change settings", () => {
     [
       "a repo-backed web service",
       { repo: "https://github.com/acme/app", runtime: "node" },
-      ["build", "deploy"],
-      "Build & Deploy",
+      {
+        build: "Build & Deploy",
+        deploy: "Build & Deploy",
+        domains: "Custom Domains",
+        networking: "Networking",
+        maintenance: "Maintenance Mode",
+      },
+    ],
+    [
+      // Render asks for the plan first: Maintenance Mode stays paid-only.
+      "a Free web service",
+      { repo: "https://github.com/acme/app", runtime: "node", plan: "free" },
+      {
+        build: "Build & Deploy",
+        deploy: "Build & Deploy",
+        domains: "Custom Domains",
+        networking: "Networking",
+      },
+    ],
+    [
+      "a static site",
+      { type: "static_site", repo: "https://github.com/acme/site" },
+      {
+        build: "Build & Deploy",
+        deploy: "Build & Deploy",
+        domains: "Custom Domains",
+        networking: "Networking",
+      },
     ],
     [
       "an image-backed web service",
       { repo: null, imagePath: "docker.io/library/nginx:1" },
-      ["source", "deploy"],
-      "Deploy",
+      {
+        source: "Deploy",
+        deploy: "Deploy",
+        domains: "Custom Domains",
+        networking: "Networking",
+        maintenance: "Maintenance Mode",
+      },
     ],
     [
       "a repo-backed cron job",
@@ -761,22 +800,24 @@ describe("a member without permission to change settings", () => {
         schedule: "*/15 * * * *",
         command: "npm run report",
       },
-      ["build", "deploy"],
-      "Build & Deploy",
+      { build: "Build & Deploy", deploy: "Build & Deploy" },
     ],
   ] as const)(
-    "shows %s's Contributor the card in place of Build and Deploy",
-    async (_, overrides, ids, title) => {
+    "shows %s's Contributor the card in place of the sections Render locks",
+    async (_, overrides, titles: Record<string, string>) => {
+      const ids = Object.keys(titles);
       vi.mocked(useCapabilities).mockReturnValue(contributor());
       serverState.service = svc(overrides as Partial<ServiceView>);
       renderSettings();
 
       const user = userEvent.setup();
-      for (const section of await cardsIn([...ids])) {
+      for (const section of await cardsIn(ids)) {
         const card = section.querySelector(
           '[data-slot="settings-no-permission"]',
         )!;
-        expect(within(section).getByRole("heading").textContent).toBe(title);
+        expect(within(section).getByRole("heading").textContent).toBe(
+          titles[section.id],
+        );
         // The card holds only its title and the lock: no rows.
         expect(card.querySelector('[data-slot="card-content"]')).toBeNull();
         expect(within(section).queryByRole("textbox")).toBeNull();
@@ -789,7 +830,7 @@ describe("a member without permission to change settings", () => {
       }
       expect(screen.queryByText("Root Directory")).toBeNull();
       expect(screen.queryByText("Deploy Hook")).toBeNull();
-      // The index still lists Build (or Image) and Deploy.
+      // The index still lists every section a card stands in for.
       expect(await sectionHrefs()).toEqual(
         expect.arrayContaining(ids.map((id) => `#${id}`)),
       );
@@ -813,6 +854,12 @@ describe("a member without permission to change settings", () => {
     );
     renderSettings();
     expect(await screen.findByText("Root Directory")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add Custom Domain" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: "Toggle maintenance mode" }),
+    ).toBeInTheDocument();
     expect(
       document.querySelector('[data-slot="settings-no-permission"]'),
     ).toBeNull();
@@ -847,11 +894,41 @@ describe("a member without permission to change settings", () => {
           card.closest<HTMLElement>("[data-skeleton-region]")!.dataset
             .skeletonRegion,
       ),
-    ).toEqual(["build", "deploy"]);
+    ).toEqual(["build", "deploy", "domains", "networking", "maintenance"]);
     expect(cards.map((card) => card.textContent)).toEqual([
       "Build & Deploy",
       "Build & Deploy",
+      "Custom Domains",
+      "Networking",
+      "Maintenance Mode",
     ]);
+  });
+
+  // w1/293: the frame reserved an Admin's rows, so each section grew by the
+  // reason's line when the page drew.
+  it("reserves the role's reason under the frame's rows where the page draws it", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(contributor());
+    const service = svc({ plan: "starter" });
+    serverState.service = service;
+    const page = renderSettings();
+    await cardsIn(["source", "deploy", "domains", "networking", "maintenance"]);
+    const reasons = (root: ParentNode, attribute: string) =>
+      [...root.querySelectorAll<HTMLElement>(`[${attribute}]`)]
+        .filter((el) => within(el).queryAllByText(CREATE_REASON).length > 0)
+        .map((el) => el.getAttribute(attribute));
+    const held = ["general", "edge-caching", "notifications", "health-checks"];
+    const sections = document.querySelector(".service-settings-layout")!;
+    expect(reasons(sections, "id")).toEqual(held);
+    page.unmount();
+
+    const frame = render(<ServiceSettingsSkeleton service={service} />);
+    expect(reasons(frame.container, "data-skeleton-region")).toEqual(held);
+    frame.unmount();
+
+    // An Admin's frame reserves none.
+    vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
+    const admin = render(<ServiceSettingsSkeleton service={service} />);
+    expect(reasons(admin.container, "data-skeleton-region")).toEqual([]);
   });
 });
 
@@ -898,6 +975,41 @@ describe("plan-dependent sections in the frame and the loading page", () => {
       );
     },
   );
+
+  it("names the level of the service's own workspace in Notifications", async () => {
+    serverState.service = svc();
+    serverState.ownerId = "tea-owner";
+    try {
+      renderSettings();
+      await sectionHrefs();
+      expect(
+        within(document.getElementById("notifications")!).getByRole("combobox"),
+      ).toHaveTextContent("Use workspace default (All notifications)");
+    } finally {
+      serverState.ownerId = null;
+    }
+  });
+
+  it("keeps the frame's Notifications card until the workspace's level is read", async () => {
+    ownerNotifications.loading = true;
+    try {
+      serverState.service = svc();
+      const page = renderSettings();
+      await sectionHrefs();
+      const section = () => document.getElementById("notifications")!;
+      expect(section().querySelector('[data-slot="skeleton"]')).not.toBeNull();
+      expect(within(section()).queryByRole("combobox")).toBeNull();
+      page.unmount();
+
+      // A service with a level of its own waits for nothing.
+      serverState.service = svc({ notificationsToSend: "all" });
+      renderSettings();
+      await sectionHrefs();
+      expect(within(section()).getByRole("combobox")).toBeInTheDocument();
+    } finally {
+      ownerNotifications.loading = false;
+    }
+  });
 
   it("draws Scale's rule editor with a row per rule, as the page lists them", async () => {
     workspacePlan.plan = "scale";
@@ -2922,9 +3034,7 @@ describe("An untiered web service's Pre-Deploy Command (w1/m1126)", () => {
         ),
       ].find((row) => row.textContent?.includes("Pre-Deploy Command"));
       expect(frameRow).toBeDefined();
-      expect(
-        frameRow?.querySelector('[data-touch-spacer]'),
-      ).not.toBeNull();
+      expect(frameRow?.querySelector("[data-touch-spacer]")).not.toBeNull();
     },
   );
 });

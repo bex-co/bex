@@ -8,37 +8,8 @@ vi.mock("@/features/services/hooks/use-service-notifications", () => ({
   useServiceNotifications: () => ({ setNotificationsToSend, busy: false }),
 }));
 
-const owner = vi.hoisted(() => ({
-  level: "failure" as string | null,
-  ownerIds: [] as Array<string | null | undefined>,
-}));
-vi.mock(
-  "@/features/notifications/hooks/use-owner-notification-settings",
-  () => ({
-    useOwnerNotificationSettings: (ownerId: string | null | undefined) => {
-      owner.ownerIds.push(ownerId);
-      return {
-        settings:
-          owner.level == null
-            ? null
-            : {
-                __typename: "OwnerNotificationSettings",
-                ownerId: ownerId ?? "",
-                emailEnabled: true,
-                notificationsToSend: owner.level,
-                slackEnabled: false,
-                previewNotificationsEnabled: false,
-              },
-        loading: owner.level == null,
-      };
-    },
-  }),
-);
-
 beforeEach(() => {
   setNotificationsToSend.mockClear();
-  owner.level = "failure";
-  owner.ownerIds = [];
 });
 
 const trigger = () =>
@@ -49,7 +20,7 @@ describe("ServiceNotificationsRow", () => {
     render(
       <ServiceNotificationsRow
         serviceId="srv-1"
-        ownerId="tea-1"
+        workspaceLevel="failure"
         notificationsToSend={null}
       />,
     );
@@ -57,18 +28,16 @@ describe("ServiceNotificationsRow", () => {
     expect(trigger()).toHaveTextContent(
       "Use workspace default (Only failure notifications)",
     );
-    expect(owner.ownerIds).toContain("tea-1");
     expect(
       screen.queryByRole("button", { name: "Save changes" }),
     ).not.toBeInTheDocument();
   });
 
   it("names the workspace's saved level, not a hard-coded one (w3/m271)", () => {
-    owner.level = "all";
     const { rerender } = render(
       <ServiceNotificationsRow
         serviceId="srv-1"
-        ownerId="tea-1"
+        workspaceLevel="all"
         notificationsToSend="default"
       />,
     );
@@ -76,11 +45,10 @@ describe("ServiceNotificationsRow", () => {
       "Use workspace default (All notifications)",
     );
 
-    owner.level = "none";
     rerender(
       <ServiceNotificationsRow
         serviceId="srv-1"
-        ownerId="tea-1"
+        workspaceLevel="none"
         notificationsToSend="default"
       />,
     );
@@ -88,11 +56,10 @@ describe("ServiceNotificationsRow", () => {
   });
 
   it("claims no level while the workspace policy is unknown", () => {
-    owner.level = null;
     render(
       <ServiceNotificationsRow
         serviceId="srv-1"
-        ownerId="tea-1"
+        workspaceLevel={null}
         notificationsToSend={null}
       />,
     );
@@ -104,7 +71,7 @@ describe("ServiceNotificationsRow", () => {
     render(
       <ServiceNotificationsRow
         serviceId="srv-1"
-        ownerId="tea-1"
+        workspaceLevel="failure"
         notificationsToSend="default"
       />,
     );
@@ -142,7 +109,7 @@ describe("ServiceNotificationsRow", () => {
     render(
       <ServiceNotificationsRow
         serviceId="srv-1"
-        ownerId="tea-1"
+        workspaceLevel="failure"
         notificationsToSend={null}
         cron={cron}
       />,

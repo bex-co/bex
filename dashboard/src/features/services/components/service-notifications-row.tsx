@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useServiceNotifications } from "@/features/services/hooks/use-service-notifications";
-import { useOwnerNotificationSettings } from "@/features/notifications/hooks/use-owner-notification-settings";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { SERVICE_NOTIFICATION_LEVEL_LABEL_KEYS } from "@/features/notifications/lib/notification-levels";
 
@@ -17,8 +16,9 @@ const OPTIONS = [
 
 export interface ServiceNotificationsRowProps {
   serviceId: string;
-  /** The service's own workspace, whose notification policy "default" follows. */
-  ownerId: string | null | undefined;
+  /** The saved level of the service's workspace, which "default" follows;
+   *  unset while it is unknown. */
+  workspaceLevel: string | null | undefined;
   notificationsToSend: string | null | undefined;
   /** A cron job: Render names the row by its type (w1/m1125). */
   cron?: boolean;
@@ -31,7 +31,7 @@ export interface ServiceNotificationsRowProps {
  *  "Service Notifications" for every other type (w1/m1125). */
 export function ServiceNotificationsRow({
   serviceId,
-  ownerId,
+  workspaceLevel,
   notificationsToSend,
   cron = false,
 }: ServiceNotificationsRowProps) {
@@ -39,9 +39,7 @@ export function ServiceNotificationsRow({
   const { setNotificationsToSend, busy } = useServiceNotifications();
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
-  const { settings } = useOwnerNotificationSettings(ownerId);
   const current = notificationsToSend || "default";
-  const workspaceLevel = settings?.notificationsToSend;
   // Stable identity so the row's focus effect doesn't re-run on every render.
   const options = useMemo(() => {
     const levelKey =

@@ -36,6 +36,7 @@ import { PublishDirectoryRow } from "@/features/services/components/static-site-
 import { SettingsNoPermissionCard } from "@/features/services/components/settings-no-permission-card";
 import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
 import { HealthCheckPathRow } from "@/features/services/components/health-check-path-row";
+import { useOwnerNotificationSettings } from "@/features/notifications/hooks/use-owner-notification-settings";
 import { ServiceNotificationsRow } from "@/features/services/components/service-notifications-row";
 import { DisplayNameRow } from "@/features/services/components/display-name-row";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
@@ -55,6 +56,7 @@ import {
 import {
   hasRegistryCredentialRow,
   logStreamPlan,
+  noPermissionCardTitleKey,
   serviceSettingsSections,
   SETTINGS_ROW_ANCHORS,
   type ServiceSettingsSectionId,
@@ -99,6 +101,10 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
       ? logStreamPlan(plan)
       : logStreams.eligibility.canDrop || logStreams.eligibility.canRedirect,
   });
+  const workspaceNotifications = useOwnerNotificationSettings(ownerId);
+  const defaultNotificationLevelLoading =
+    workspaceNotifications.loading &&
+    (service?.notificationsToSend || "default") === "default";
   const { source: linkedSource, loading: linkedSourceLoading } = useBuildSource(
     service?.buildSourceId ?? null,
   );
@@ -108,15 +114,9 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
     ? isImageSettingsSource(service, service.type)
     : false;
   // A member whose role may not change settings sees Render's card in place
-  // of each of Build and Deploy (w1/m1200); while the role is checked, the
-  // rows are drawn held, as before.
+  // of some sections (w1/m1200, w1/293); while the role is checked, their rows
+  // are drawn held, as before.
   const settingsDenied = useSettingsDenied();
-  const noPermissionCard = (
-    <SettingsNoPermissionCard
-      imageSource={imageSource}
-      reason={settingsDenied.reason}
-    />
-  );
   // Log Stream's place is known once the shell knows the plan or the
   // eligibility read answers; a hash scrolled to before that would be pushed
   // down when the section appears (a direct load, w1/m1200).
@@ -148,6 +148,18 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   // A section's content. The list holds the sections that read the loaded
   // service only once it has loaded; the guards narrow its type.
   function renderSection(id: ServiceSettingsSectionId): ReactNode {
+    const noPermissionTitleKey =
+      service && settingsDenied.denied
+        ? noPermissionCardTitleKey(id, service)
+        : null;
+    if (noPermissionTitleKey) {
+      return (
+        <SettingsNoPermissionCard
+          title={t(noPermissionTitleKey)}
+          reason={settingsDenied.reason}
+        />
+      );
+    }
     switch (id) {
       case "general":
         return (
@@ -228,7 +240,6 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         );
       case "deploy": {
         if (!service) return null;
-        if (settingsDenied.denied) return noPermissionCard;
         // A linked service's command copy depends on its source: hold the
         // card's skeleton until the source arrives rather than flip labels.
         if (
@@ -295,11 +306,9 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
       }
       case "source":
         if (!sourceProps) return null;
-        if (settingsDenied.denied) return noPermissionCard;
         return <ServiceSourceCard {...sourceProps} />;
       case "build":
         if (!service?.repo || !sourceProps) return null;
-        if (settingsDenied.denied) return noPermissionCard;
         return (
           <BuildSection
             serviceId={serviceId}
@@ -375,7 +384,17 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
           />
         );
       case "notifications":
-        // The per-service deploy-failure override (w4/m21).
+        // The per-service deploy-failure override (w4/m21). "Use workspace
+        // default" names the workspace's level: until that is read, the
+        // frame's card, which holds the longer label's height (w1/293).
+        if (service && defaultNotificationLevelLoading) {
+          return (
+            <SettingsSectionSkeleton
+              section="notifications"
+              service={service}
+            />
+          );
+        }
         return (
           <Card>
             <CardHeader>
@@ -387,7 +406,9 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             <CardContent>
               <ServiceNotificationsRow
                 serviceId={serviceId}
-                ownerId={ownerId}
+                workspaceLevel={
+                  workspaceNotifications.settings?.notificationsToSend
+                }
                 notificationsToSend={service?.notificationsToSend}
                 cron={cron}
               />

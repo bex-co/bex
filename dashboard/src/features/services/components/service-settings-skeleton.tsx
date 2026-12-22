@@ -72,6 +72,8 @@ import { SettingsNoPermissionCard } from "@/features/services/components/setting
 import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
 import {
   hasRegistryCredentialRow,
+  maintenanceModeEligible,
+  noPermissionCardTitleKey,
   type ServiceSettingsSectionId,
   type SettingsSectionsService,
 } from "@/features/services/lib/settings-sections";
@@ -285,12 +287,23 @@ function EditableFieldRowSkeleton({
   );
 }
 
+/**
+ * What a row held by the caller's role takes: no pencil and, under it, the
+ * role's reason, as `EditableFieldRow` draws them for a member known to lack
+ * can_create (w1/293). Nothing while the role is unknown or allowed.
+ */
+function useHeldRow(): { disabled: boolean; underRowText?: string } {
+  const { denied, reason } = useSettingsDenied();
+  return { disabled: denied, underRowText: reason };
+}
+
 function GeneralCardSkeleton({
   service,
 }: {
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
+  const heldRow = useHeldRow();
   const staticSite = isStaticSiteType(service.type);
   const cron = isCronType(service.type);
   const showDataCenter = Boolean(service.dataCenter);
@@ -309,6 +322,7 @@ function GeneralCardSkeleton({
             hint={t("services.displayNameHint", {
               id: service.id || PLACEHOLDER_SERVICE_ID,
             })}
+            {...heldRow}
           />
           {showDataCenter ? (
             <EditableFieldRowSkeleton
@@ -1116,6 +1130,7 @@ function NotificationsCardSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
+  const heldRow = useHeldRow();
   const current = service.notificationsToSend || "default";
   const cron = isCronType(service.type);
   const levelKey =
@@ -1149,6 +1164,7 @@ function NotificationsCardSkeleton({
               : "services.notificationsHint",
           )}
           selectLabel={selectLabel}
+          {...heldRow}
         />
       </CardContent>
     </Card>
@@ -1157,6 +1173,7 @@ function NotificationsCardSkeleton({
 
 function HealthChecksCardSkeleton() {
   const { t } = useTranslations();
+  const heldRow = useHeldRow();
   return (
     <Card>
       <CardHeadingSkeleton
@@ -1167,6 +1184,7 @@ function HealthChecksCardSkeleton() {
         <EditableFieldRowSkeleton
           label={t("services.settingsHealthCheckPath")}
           hint={t("services.settingsHealthCheckPathHint")}
+          {...heldRow}
         />
       </CardContent>
     </Card>
@@ -1261,6 +1279,7 @@ function EdgeCachingCardSkeleton({
     pendingStop,
     pendingActivate,
   } = edgeCachePlanState(service);
+  const heldRow = useHeldRow();
 
   return (
     <Card>
@@ -1274,7 +1293,8 @@ function EdgeCachingCardSkeleton({
             label={t("services.edgeCachingFileTypesLabel")}
             hint={<EdgeCachingFileTypesHelp />}
             selectLabel={t(EDGE_CACHE_PROFILE_COPY[savedProfile].labelKey)}
-            disabled={!savedPaid}
+            // A Free plan's locked field explains itself in the strip below.
+            {...(savedPaid ? heldRow : { disabled: true })}
           />
           {pendingStop ? (
             <p className="relative w-fit text-sm">
@@ -1334,10 +1354,9 @@ function MaintenanceCardSkeleton({
 }) {
   const { t } = useTranslations();
   const enabled = service.maintenanceMode?.enabled ?? false;
-  // Mirrors MaintenanceModeSection: "" (untiered) is gated like "free", and
-  // a paid plan saved on Free-running instances waits for its deploy
-  // (w5/m928).
-  const eligible = service.plan !== "free" && service.plan !== "";
+  // Mirrors MaintenanceModeSection: a paid plan saved on Free-running
+  // instances waits for its deploy (w5/m928).
+  const eligible = maintenanceModeEligible(service.plan);
   const awaitsPaidDeploy =
     eligible && !enabled && runningPlanOf(service) === "free";
   return (
@@ -1436,18 +1455,15 @@ export function SettingsSectionSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { type } = service;
-  // Build and Deploy are Render's no-permission card for a member whose role
-  // is known to lack can_create, as the page draws them (w1/m1200).
+  const { t } = useTranslations();
+  // Render's no-permission card for a member whose role is known to lack
+  // can_create, where the page draws it (w1/m1200, w1/293).
   const settingsDenied = useSettingsDenied();
-  if (
-    settingsDenied.denied &&
-    (section === "build" || section === "source" || section === "deploy")
-  ) {
-    return (
-      <SettingsNoPermissionCard
-        imageSource={isImageSettingsSource(service, type)}
-      />
-    );
+  const noPermissionTitleKey = settingsDenied.denied
+    ? noPermissionCardTitleKey(section, service)
+    : null;
+  if (noPermissionTitleKey) {
+    return <SettingsNoPermissionCard title={t(noPermissionTitleKey)} />;
   }
   switch (section) {
     case "general":

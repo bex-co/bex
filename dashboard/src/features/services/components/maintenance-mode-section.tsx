@@ -22,6 +22,7 @@ import { useServerActions } from "@/features/capabilities/hooks/use-resource-act
 import { projectionReason } from "@/features/capabilities/lib/resource-actions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { runningPlanOf } from "@/features/services/lib/instance-type";
+import { maintenanceModeEligible } from "@/features/services/lib/settings-sections";
 
 export interface MaintenanceModeSectionProps {
   serviceId: string;
@@ -66,10 +67,7 @@ export function MaintenanceModeSection({
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
   const enabled = maintenanceMode?.enabled ?? false;
-  // bex-api refuses maintenance mode for tier "" or "free" alike
-  // (validateMaintenanceEligibility), and an untiered service's plan
-  // arrives as "": both draw the paid-only gate.
-  const eligible = plan !== "free" && plan !== "";
+  const eligible = maintenanceModeEligible(plan);
   // A paid plan saved on Free-running instances (w6/m609) turns it on only
   // after the deploy that applies it, as bex-api refuses before then
   // (w5/m928); turning it off stays open.
