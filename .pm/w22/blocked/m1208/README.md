@@ -1,6 +1,6 @@
 # w22 · m1208 — Render's sandbox run `session`: Render's SDK `spawn()` writes a command's stdin, signals it and reads its output and exit over a WebSocket on bex
 
-**Worker:** worker22 **Goal:** a client that follows Render's session flow runs an interactive command in a bex sandbox. `POST /sandboxes/{sandboxId}/runs/session/token` answers `GET` and a `wss` uri, and a WebSocket opened there with the subprotocol `render.sandbox-exec.v1` carries the command's stdin, stdin close and signals in, and its output, exit and errors out, in the frames Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `sandboxes.spawn()` send and read. Today bex refuses `session` by name with 400, so `spawn()` fails at its mint. **Status:** in progress (t001–t005 and t007–t009 done; t006, the production walk, waits for the deploy)
+**Worker:** worker22 **Goal:** a client that follows Render's session flow runs an interactive command in a bex sandbox. `POST /sandboxes/{sandboxId}/runs/session/token` answers `GET` and a `wss` uri, and a WebSocket opened there with the subprotocol `render.sandbox-exec.v1` carries the command's stdin, stdin close and signals in, and its output, exit and errors out, in the frames Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `sandboxes.spawn()` send and read. Today bex refuses `session` by name with 400, so `spawn()` fails at its mint. **Status:** blocked (t001–t005 and t007–t009 done in `a3a9eca85f`; t006, the production walk, waits for production to run it, and t010 closes after it)
 
 ## Tasks (in order)
 
@@ -33,8 +33,8 @@ Total: **10 tasks, about 10h05m**. t001 to t004 ship together: a mint whose uri 
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/057](../done/057.md) (found by [w22/053](../done/053.md) on 2026-12-10, parked until Render published the frame format, unblocked by `628e4c21f0` on 2026-12-22).
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Render's `connect-sandbox-run` documents `session`, and both hand-written Render SDKs now open one from `sandboxes.spawn()`. That is ADR104 gap 17's trigger ("a first-party Render client sends one").
+- **Source:** promoted from [w22/057](../../done/057.md) (found by [w22/053](../../done/053.md) on 2026-12-10, parked until Render published the frame format, unblocked by `628e4c21f0` on 2026-12-22).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Render's `connect-sandbox-run` documents `session`, and both hand-written Render SDKs now open one from `sandboxes.spawn()`. That is ADR104 gap 17's trigger ("a first-party Render client sends one").
 - **Expected outcome:** code written against Render's SDK `spawn()` runs unchanged on bex: it writes stdin, closes it, signals the command and reads its output and exit. A dropped connection leaves the command running, and `stop-sandbox-execution` ends it.
 - **Why now:** both SDKs released `spawn()` on 2026-12-22, so a bex user upgrading the SDK meets a 400 at the first `spawn()`. The Render parity task is included: the change adds a REST mint answer and a redeem route, the execution reads on GraphQL and MCP show the new operation, and the dashboard's execution card reads `operation`.
 
@@ -48,7 +48,7 @@ The note's premise holds:
 
 **Render, re-read 2026-12-22:**
 
-- The frame format is the one [w22/057](../done/057.md) records. It comes from `typescript/src/sandboxes/process.ts` at `render-oss/sdk` tag `typescript/v1.18.0` and `python/render/sandbox/process.py` at `python/v1.17.0` (both tags at `af3a59589fad`, released 2026-12-22 00:54 UTC). `spawn()` mints with no body, so the token is unbound and the command arrives in the `start` frame. Both clients send the token as `Authorization: Bearer`, and the TypeScript client turns the `uri`'s `http` prefix into `ws`, which leaves a `wss` uri as it is.
+- The frame format is the one [w22/057](../../done/057.md) records. It comes from `typescript/src/sandboxes/process.ts` at `render-oss/sdk` tag `typescript/v1.18.0` and `python/render/sandbox/process.py` at `python/v1.17.0` (both tags at `af3a59589fad`, released 2026-12-22 00:54 UTC). `spawn()` mints with no body, so the token is unbound and the command arrives in the `start` frame. Both clients send the token as `Authorization: Bearer`, and the TypeScript client turns the `uri`'s `http` prefix into `ws`, which leaves a `wss` uri as it is.
 - Render's live OpenAPI (sha256 `a5782bb1d3b0…`, 279 operations) describes `session` with the text it had on 2026-12-09, including "its stdin closes immediately".
 - Render CLI v2.46.0 (2026-12-22) opens no session.
 
