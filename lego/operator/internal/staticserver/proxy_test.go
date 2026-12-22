@@ -33,7 +33,6 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w8/184: a rewrite whose destination is a public URL serves that URL's content
@@ -41,8 +40,8 @@ import (
 
 func externalSite(destination string) Site {
 	return Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: destination}},
-		Headers: []appv1alpha1.StaticHeader{
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: destination}},
+		Headers: []StaticHeader{
 			{Path: "/*", Name: "X-Site", Value: "yes"},
 		},
 	}
@@ -109,7 +108,7 @@ func TestExternalRewriteNeverShadowsAFile(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer upstream.Close()
 	host := strings.TrimPrefix(upstream.URL, "http://")
-	site := Site{Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "http://" + host + "/*"}}}
+	site := Site{Routes: []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "http://" + host + "/*"}}}
 	h, _ := newTestHandler(t, site, map[string]Object{
 		key("app.js"):     {Body: []byte("JS")},
 		key("index.html"): {Body: []byte("HOME")},
@@ -141,11 +140,11 @@ func TestExternalRewriteAppliesAtTheRoot(t *testing.T) {
 	}))
 	defer upstream.Close()
 	for source, wantPath := range map[string]string{"/": "/landing", "/*": "/landing/"} {
-		route := appv1alpha1.StaticRoute{Type: "rewrite", Source: source, Destination: upstream.URL + "/landing"}
+		route := StaticRoute{Type: "rewrite", Source: source, Destination: upstream.URL + "/landing"}
 		if source == "/*" {
 			route.Destination += "/*"
 		}
-		h, _ := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{route}}, nil)
+		h, _ := newTestHandler(t, Site{Routes: []StaticRoute{route}}, nil)
 		h.external = newExternalProxy(func(net.IP) bool { return false }) // the test dials loopback
 
 		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
@@ -384,8 +383,8 @@ func TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS(t *testing.T) 
 	defer upstream.Close()
 
 	h := newDualHostExternalHandler(Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/*"}},
-		Headers: []appv1alpha1.StaticHeader{
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/*"}},
+		Headers: []StaticHeader{
 			{Path: "/api/rule/*", Name: "Strict-Transport-Security", Value: "max-age=60"},
 		},
 	})
@@ -507,8 +506,8 @@ func TestExternalRewriteStripsPlatformEdgeHeaders(t *testing.T) {
 	defer upstream.Close()
 
 	h := newDualHostExternalHandler(Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/*"}},
-		Headers: []appv1alpha1.StaticHeader{
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/*"}},
+		Headers: []StaticHeader{
 			{Path: "/*", Name: "X-Site", Value: "yes"},
 			{Path: "/*", Name: "x-render-routing", Value: "no-server"},
 			{Path: "/*", Name: "cf-ray", Value: "rule-ray"},

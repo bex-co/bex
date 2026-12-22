@@ -20,7 +20,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
 )
 
@@ -52,7 +52,7 @@ func defaultCacheStatus(method string) string {
 // a Set-Cookie or a Vary past Accept-Encoding), which Render's edge reports as
 // BYPASS. A HEAD, a 304 and a 206 read as the file they answer for.
 func fileCacheStatus(cached bool, hdr http.Header) string {
-	if ttl, status := edgecache.ResponseTTL(http.StatusOK, hdr); ttl <= 0 {
+	if ttl, status := cachepolicy.ResponseTTL(http.StatusOK, hdr); ttl <= 0 {
 		return status
 	}
 	if cached {
@@ -70,7 +70,7 @@ func fileCacheStatus(cached bool, hdr http.Header) string {
 // external-rewrite upstream's copy is stripped so it cannot spoof platform
 // routing or duplicate edge tracing headers.
 var edgeOwnedHeaders = map[string]struct{}{
-	http.CanonicalHeaderKey(edgecache.StatusHeader):   {},
+	http.CanonicalHeaderKey(cachepolicy.StatusHeader): {},
 	http.CanonicalHeaderKey(notserving.RoutingHeader): {},
 	"Cf-Ray":                 {},
 	"Rndr-Id":                {},

@@ -21,8 +21,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w8/324, w4/758: Render's redirect rules (captured on wc3v, perf-email, vue,
@@ -36,8 +34,8 @@ import (
 func redirectSite(t *testing.T) *Handler {
 	t.Helper()
 	h, _ := newTestHandler(t, Site{
-		Headers: []appv1alpha1.StaticHeader{{Path: "/*", Name: "X-Frame-Options", Value: "SAMEORIGIN"}},
-		Routes: []appv1alpha1.StaticRoute{
+		Headers: []StaticHeader{{Path: "/*", Name: "X-Frame-Options", Value: "SAMEORIGIN"}},
+		Routes: []StaticRoute{
 			{Type: "redirect", Source: "/ext/*", Destination: "https://cdn.example.com/ext/*"},
 			{Type: "redirect", Source: "/ext-exact", Destination: "https://cdn.example.com/rss"},
 			{Type: "redirect", Source: "/loc/*", Destination: "/target/*"},
@@ -153,8 +151,8 @@ func TestExternalRedirectAnswersEveryMethod(t *testing.T) {
 func TestLocalRedirectLeavesOtherMethodsBareOK(t *testing.T) {
 	h := redirectSite(t)
 	catchAll, _ := newTestHandler(t, Site{
-		Headers: []appv1alpha1.StaticHeader{{Path: "/*", Name: "X-Frame-Options", Value: "SAMEORIGIN"}},
-		Routes:  []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/*", Destination: "/index.html"}},
+		Headers: []StaticHeader{{Path: "/*", Name: "X-Frame-Options", Value: "SAMEORIGIN"}},
+		Routes:  []StaticRoute{{Type: "redirect", Source: "/*", Destination: "/index.html"}},
 	}, map[string]Object{key("index.html"): {Body: []byte("HOME"), ContentType: "text/html"}})
 	readMethods := []string{http.MethodGet, http.MethodHead}
 	otherMethods := []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodOptions}

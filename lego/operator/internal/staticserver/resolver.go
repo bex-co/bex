@@ -27,11 +27,10 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/appwatch"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// CachedResolver serves the host→Site map by listing static_site Apps and
-// atomically swapping an immutable snapshot. It rebuilds on every App change
+// CachedResolver serves the host→Site map by listing static_site Apps (the
+// view in crd.go) and atomically swapping an immutable snapshot. It rebuilds on every App change
 // signalled by a watch-backed cache (internal/appwatch), with a periodic
 // backstop, so a first publish is servable before the operator hands it the
 // host (w4/m235). Only Apps that are static_site and already published
@@ -69,13 +68,13 @@ func (c *CachedResolver) Resolve(host string) (Site, bool) {
 	if s, ok := c.sites[host]; ok {
 		return s, true
 	}
-	s, ok := c.sites[appv1alpha1.WildcardHostFor(host)]
+	s, ok := c.sites[wildcardHostFor(host)]
 	return s, ok
 }
 
 // Refresh rebuilds the host→Site snapshot from the current static_site Apps.
 func (c *CachedResolver) Refresh(ctx context.Context) error {
-	var list appv1alpha1.AppList
+	var list AppList
 	opts := []client.ListOption{}
 	if c.namespace != "" {
 		opts = append(opts, client.InNamespace(c.namespace))
@@ -89,7 +88,7 @@ func (c *CachedResolver) Refresh(ctx context.Context) error {
 	next := map[string]Site{}
 	for i := range list.Items {
 		app := &list.Items[i]
-		if app.Spec.Type != appv1alpha1.TypeStaticSite {
+		if app.Spec.Type != TypeStaticSite {
 			continue
 		}
 		if app.Status.ActiveRevision == "" {
@@ -103,15 +102,15 @@ func (c *CachedResolver) Refresh(ctx context.Context) error {
 			Routes:            app.Spec.Routes,
 			Headers:           app.Spec.Headers,
 			Unavailable:       app.Spec.Suspended,
-			PlatformSuspended: app.PlatformSuspended(),
+			PlatformSuspended: app.platformSuspended(),
 			// Render's miss handling for sites created after the cutoff (w8/183).
 			NoSPAFallback: !app.CreationTimestamp.Time.Before(SPAFallbackCutoff),
 		}
 		platformHost := ""
-		if app.Spec.UsesPlatformHost(c.baseDomain) {
-			platformHost = strings.ToLower(app.Spec.PlatformSubdomain(app.Name) + "." + c.baseDomain)
+		if app.Spec.usesPlatformHost(c.baseDomain) {
+			platformHost = strings.ToLower(app.Spec.platformSubdomain(app.Name) + "." + c.baseDomain)
 		}
-		for _, h := range app.Spec.EffectiveHosts(app.Name, c.baseDomain) {
+		for _, h := range app.Spec.effectiveHosts(app.Name, c.baseDomain) {
 			h = strings.ToLower(h)
 			site.PlatformHost = h == platformHost
 			next[h] = site
@@ -151,6 +150,6 @@ func (c *CachedResolver) Run(ctx context.Context, interval time.Duration, change
 // lives under. Status.StaticPrefix is authoritative after a post-m75 publish;
 // empty falls back to the legacy "<name>/<revision>/" so already-published
 // sites keep serving without a republish (docs/ADR074 dual-read).
-func staticServePrefix(app *appv1alpha1.App) string {
+func staticServePrefix(app *App) string {
 	return identity.ServedStaticPrefix(app.Status.StaticPrefix, app.Name, app.Status.ActiveRevision)
 }

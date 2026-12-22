@@ -29,7 +29,6 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/operator/internal/byterange"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // largeFileBytes is the length of the large test file: past the in-memory
@@ -358,12 +357,12 @@ func TestStoreSpansReadNeighborsTogetherAndCutAtTheWidestGaps(t *testing.T) {
 
 func TestLargeFileFollowsTheSiteHeaderRulesAndRoutes(t *testing.T) {
 	h, _, _ := newLargeFileHandler(t, Site{
-		Headers: []appv1alpha1.StaticHeader{
+		Headers: []StaticHeader{
 			{Path: "/*", Name: "Cache-Control", Value: "public, max-age=3600"},
 			{Path: "/movie", Name: "X-Frame-Options", Value: "DENY"},
 			{Path: "/big.bin", Name: "X-Frame-Options", Value: "must-not-apply"},
 		},
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/movie", Destination: "/big.bin"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/movie", Destination: "/big.bin"}},
 	})
 	rec := doWith(h, http.MethodGet, "/movie", http.Header{"Accept-Encoding": {"br, gzip"}})
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), largeFile()) {

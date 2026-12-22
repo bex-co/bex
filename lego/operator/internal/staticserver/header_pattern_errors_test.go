@@ -22,7 +22,6 @@ import (
 	"strings"
 	"testing"
 
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -53,7 +52,7 @@ func TestWildcardHeaderSelectorsPreserveErrorResponses(t *testing.T) {
 					continue
 				}
 				t.Run(selector.pattern+"/"+scenario.name+"/"+method, func(t *testing.T) {
-					site := Site{Headers: []appv1alpha1.StaticHeader{
+					site := Site{Headers: []StaticHeader{
 						{Path: selector.pattern, Name: "X-Selected", Value: "request-file"},
 						{Path: selector.pattern, Name: "Content-Type", Value: "text/wrong"},
 						{Path: selector.pattern, Name: "Content-Length", Value: "999"},
@@ -64,9 +63,9 @@ func TestWildcardHeaderSelectorsPreserveErrorResponses(t *testing.T) {
 					objectPath := strings.TrimPrefix(selector.path, "/")
 					switch {
 					case scenario.status == http.StatusBadRequest:
-						site.Routes = []appv1alpha1.StaticRoute{{Type: "redirect", Source: selector.path, Destination: "//unsafe.example"}}
+						site.Routes = []StaticRoute{{Type: "redirect", Source: selector.path, Destination: "//unsafe.example"}}
 					case scenario.rewrite:
-						site.Routes = []appv1alpha1.StaticRoute{{Type: "rewrite", Source: selector.path, Destination: "/served.html"}}
+						site.Routes = []StaticRoute{{Type: "rewrite", Source: selector.path, Destination: "/served.html"}}
 						objectPath = "served.html"
 					}
 					h, origin := newTestHandler(t, site, nil)

@@ -99,19 +99,19 @@ import (
 	"errors"
 	"io"
 	"math"
-	"mime"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
 
 // Profiles, named as Render's API names them (serviceDetails.cache.profile).
@@ -122,17 +122,18 @@ const (
 )
 
 // StatusHeader is the response header Render reports cache status in, and
-// these its values.
+// these its values (cachepolicy, which the static server reports them from
+// too).
 const (
-	StatusHeader      = "CF-Cache-Status"
-	statusHit         = "HIT"
-	statusMiss        = "MISS"
-	statusExpired     = "EXPIRED"
-	statusRevalidated = "REVALIDATED"
-	statusUpdating    = "UPDATING"
-	statusStale       = "STALE"
-	statusBypass      = "BYPASS"
-	statusDynamic     = "DYNAMIC"
+	StatusHeader      = cachepolicy.StatusHeader
+	statusHit         = cachepolicy.StatusHit
+	statusMiss        = cachepolicy.StatusMiss
+	statusExpired     = cachepolicy.StatusExpired
+	statusRevalidated = cachepolicy.StatusRevalidated
+	statusUpdating    = cachepolicy.StatusUpdating
+	statusStale       = cachepolicy.StatusStale
+	statusBypass      = cachepolicy.StatusBypass
+	statusDynamic     = cachepolicy.StatusDynamic
 )
 
 const (
@@ -165,21 +166,6 @@ func init() {
 	for ext := range strings.FieldsSeq("7z apk avi avif bin bmp bz2 class css csv dmg doc docx eot ejs eps exe flac gif gz ico iso jar jpeg jpg js mid midi mkv mp3 mp4 ogg otf pdf pict pls png ppt pptx ps rar svg svgz swf tar tif tiff ttf webm webp woff woff2 xls xlsx zip zst") {
 		staticExtensions[ext] = true
 	}
-}
-
-// defaultTTL is Render's default TTL for a default-cacheable status when the
-// response provides no explicit freshness directive (s-maxage, max-age, or
-// Expires); zero means the status is not default-cacheable.
-func defaultTTL(status int) time.Duration {
-	switch status {
-	case http.StatusOK, http.StatusPartialContent, http.StatusMovedPermanently:
-		return 120 * time.Minute
-	case http.StatusFound, http.StatusSeeOther:
-		return 20 * time.Minute
-	case http.StatusNotFound, http.StatusGone:
-		return 3 * time.Minute
-	}
-	return 0
 }
 
 // Config bounds one cache.
@@ -284,15 +270,6 @@ type Handler struct {
 	reloaded []*entry
 }
 
-// responsePolicy is the parsed freshness and revalidation policy for a
-// cacheable response.
-type responsePolicy struct {
-	ttl                  time.Duration
-	staleWhileRevalidate time.Duration
-	staleIfError         time.Duration
-	mustRevalidate       bool
-}
-
 type entry struct {
 	key    string
 	status int
@@ -340,8 +317,8 @@ func hasOriginValidators(header http.Header) bool {
 	return strings.TrimSpace(header.Get("ETag")) != "" || strings.TrimSpace(header.Get("Last-Modified")) != ""
 }
 
-func newEntry(key string, status int, header http.Header, body []byte, file string, size int64, now time.Time, pol responsePolicy) *entry {
-	expires := now.Add(pol.ttl)
+func newEntry(key string, status int, header http.Header, body []byte, file string, size int64, now time.Time, pol cachepolicy.Policy) *entry {
+	expires := now.Add(pol.TTL)
 	return &entry{
 		key:                  key,
 		status:               status,
@@ -349,24 +326,24 @@ func newEntry(key string, status int, header http.Header, body []byte, file stri
 		body:                 body,
 		file:                 file,
 		size:                 size,
-		born:                 now.Add(-upstreamAge(header)),
+		born:                 now.Add(-cachepolicy.Age(header)),
 		expires:              expires,
-		staleWhileRevalidate: pol.staleWhileRevalidate,
-		staleIfError:         pol.staleIfError,
-		mustRevalidate:       pol.mustRevalidate,
+		staleWhileRevalidate: pol.StaleWhileRevalidate,
+		staleIfError:         pol.StaleIfError,
+		mustRevalidate:       pol.MustRevalidate,
 		retainUntil:          computeRetainUntil(expires, header, pol),
 	}
 }
 
-func computeRetainUntil(expires time.Time, header http.Header, p responsePolicy) time.Time {
+func computeRetainUntil(expires time.Time, header http.Header, p cachepolicy.Policy) time.Time {
 	until := expires
-	if !p.mustRevalidate && p.staleWhileRevalidate > 0 {
-		if t := expires.Add(p.staleWhileRevalidate); t.After(until) {
+	if !p.MustRevalidate && p.StaleWhileRevalidate > 0 {
+		if t := expires.Add(p.StaleWhileRevalidate); t.After(until) {
 			until = t
 		}
 	}
-	if p.staleIfError > 0 {
-		if t := expires.Add(p.staleIfError); t.After(until) {
+	if p.StaleIfError > 0 {
+		if t := expires.Add(p.StaleIfError); t.After(until) {
 			until = t
 		}
 	}
@@ -480,7 +457,7 @@ type fill struct {
 	rangedResp      *rangedResponse
 	fallbackStatus  string
 	keep            bool
-	policy          responsePolicy
+	policy          cachepolicy.Policy
 	status          int
 	header          http.Header
 	// The copy kept for storing, at most maxBody bytes: in body, or in disk
@@ -667,7 +644,7 @@ func New(upstream *url.URL, cfg Config) (*Handler, error) {
 			return nil, err
 		}
 	case cfg.Dir != "":
-		if err := EmptyDir(cfg.Dir); err != nil {
+		if err := cachepolicy.EmptyDir(cfg.Dir); err != nil {
 			return nil, err
 		}
 	}
@@ -720,24 +697,6 @@ func (p *bufferPool) Get() []byte {
 }
 
 func (p *bufferPool) Put(b []byte) { p.Pool.Put(&b) }
-
-// EmptyDir creates dir and removes everything in it: a cache that does not
-// persist (Config.Persist) starts empty, as the static server's does.
-func EmptyDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	names, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if err := os.RemoveAll(filepath.Join(dir, name.Name())); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 // setForwarded sets the X-Forwarded-For, -Host and -Proto the app sees.
 // ReverseProxy strips the inbound ones. Traefik sets them and is the only edge
@@ -1421,10 +1380,10 @@ func (h *Handler) decide(resp *http.Response) error {
 	if isStaleIfErrorStatus(resp.StatusCode) && st.stale != nil && st.stale.canServeSIE(now) {
 		return errServeStaleIfError
 	}
-	pol, status := responsePolicyAt(resp.StatusCode, resp.Header, now)
+	pol, status := cachepolicy.ResponsePolicy(resp.StatusCode, resp.Header, now)
 	// Never store an upstream 206 Partial Content under the un-ranged resource
 	// key: partial bytes must not poison full 200 hits or other byte ranges.
-	cacheable := pol.ttl > 0 && resp.StatusCode != http.StatusPartialContent && resp.ContentLength <= h.cfg.MaxObjectBytes
+	cacheable := pol.TTL > 0 && resp.StatusCode != http.StatusPartialContent && resp.ContentLength <= h.cfg.MaxObjectBytes
 	// Never store a response whose Content-Encoding is unsupported, multi-coded,
 	// or outside the fill bucket's accepted codings (cross-encoding poisoning
 	// guard, w2/m769).
@@ -1553,12 +1512,12 @@ func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time
 	resp.Body = http.NoBody
 
 	merged := mergeNotModifiedHeaders(st.stale.header, resp.Header)
-	pol, _ := responsePolicyAt(st.stale.status, merged, now)
+	pol, _ := cachepolicy.ResponsePolicy(st.stale.status, merged, now)
 	// The 304 carries no representation, so a Content-Encoding it names can
 	// never describe the stored bytes: refreshing or answering with it would
 	// relabel those bytes for the wrong codec (w2/m769 poisoning guard).
 	// Only a match keeps the stored labeling byte-true.
-	if pol.ttl > 0 && codingFitsBucket(merged, st.bucket) && sameContentEncoding(st.stale.header, merged) {
+	if pol.TTL > 0 && codingFitsBucket(merged, st.bucket) && sameContentEncoding(st.stale.header, merged) {
 		refreshed := newEntry(st.key, st.stale.status, merged, st.stale.body, st.stale.file, st.stale.size, now, pol)
 		refreshed.stamps = st.stamps
 		if h.storeForFlight(refreshed, st.generation, refreshed.file != "", st.flight) {
@@ -1725,7 +1684,7 @@ func notModified(reqHeader http.Header, status int, header http.Header) bool {
 		return false
 	}
 	if inm := strings.Join(reqHeader.Values("If-None-Match"), ","); inm != "" {
-		return NoneMatch(inm, header.Get("ETag"))
+		return cachepolicy.NoneMatch(inm, header.Get("ETag"))
 	}
 	ims := reqHeader.Values("If-Modified-Since")
 	if len(ims) != 1 {
@@ -1739,49 +1698,6 @@ func notModified(reqHeader http.Header, status int, header http.Header) bool {
 	return err == nil && !modified.After(since)
 }
 
-// NoneMatch reports whether an If-None-Match value is "*" or names etag by weak
-// comparison (RFC 9110 §8.8.3.2, §13.1.2), scanning entity-tags as net/http's
-// file server does: an entity-tag may hold a comma, and a malformed one
-// (unquoted, unterminated, or holding a byte etagc excludes) ends the value.
-// A request's field lines are one list: join them with commas (§5.3).
-func NoneMatch(tags, etag string) bool {
-	etag = strings.TrimPrefix(etag, "W/")
-	for {
-		tags = strings.TrimLeft(tags, " \t,")
-		if tags == "" {
-			return false
-		}
-		if tags[0] == '*' {
-			return true
-		}
-		tag, rest, ok := cutOpaqueTag(strings.TrimPrefix(tags, "W/"))
-		if !ok {
-			return false
-		}
-		if tag == etag {
-			return true
-		}
-		tags = rest
-	}
-}
-
-// cutOpaqueTag splits s after the quoted opaque-tag it starts with: a DQUOTE,
-// etagc bytes (%x21 / %x23-7E / obs-text, RFC 9110 §8.8.3) and a DQUOTE.
-func cutOpaqueTag(s string) (tag, rest string, ok bool) {
-	if !strings.HasPrefix(s, `"`) {
-		return "", "", false
-	}
-	for i := 1; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == '"':
-			return s[:i+1], s[i+1:], true
-		case c != 0x21 && (c < 0x23 || c > 0x7e) && c < 0x80:
-			return "", "", false
-		}
-	}
-	return "", "", false
-}
-
 // notModifiedHeader trims a 2xx's header to its 304's, as net/http's file
 // server does (RFC 9110 §15.4.5): no representation metadata beyond what
 // updates the client's stored copy, so Last-Modified stays only without an
@@ -1793,124 +1709,6 @@ func notModifiedHeader(header http.Header) {
 	if header.Get("ETag") != "" {
 		header.Del("Last-Modified")
 	}
-}
-
-// upstreamAge is the Age the upstream gave a response (RFC 9111 §5.1): none,
-// or one that is not a count of seconds, is zero, and one too large counts as
-// 2^31 - 1 seconds (§1.2.2).
-func upstreamAge(header http.Header) time.Duration {
-	d, _ := parseDeltaSeconds(strings.TrimSpace(header.Get("Age")))
-	return d
-}
-
-// ResponseTTL is the response half of Render's rules for an answer with code
-// and header: how long to keep it, and the status to report when it is not
-// kept. The static server reads it too, for a static site's files (w4/m703).
-func ResponseTTL(code int, header http.Header) (time.Duration, string) {
-	return responseTTLAt(code, header, time.Now())
-}
-
-func responseTTLAt(code int, header http.Header, now time.Time) (time.Duration, string) {
-	pol, status := responsePolicyAt(code, header, now)
-	return pol.ttl, status
-}
-
-func responsePolicyAt(code int, header http.Header, now time.Time) (responsePolicy, string) {
-	// 1xx, 5xx (never cached regardless of Cache-Control), 304 (must never be
-	// stored standalone), and 401 (authentication challenge) always bypass.
-	if code < 200 || code >= 500 || code == http.StatusNotModified || code == http.StatusUnauthorized {
-		return responsePolicy{}, statusBypass
-	}
-	if len(header.Values("Set-Cookie")) > 0 {
-		return responsePolicy{}, statusBypass
-	}
-	for _, v := range header.Values("Vary") {
-		for field := range strings.SplitSeq(v, ",") {
-			if f := strings.TrimSpace(field); f != "" && !strings.EqualFold(f, "Accept-Encoding") {
-				return responsePolicy{}, statusBypass
-			}
-		}
-	}
-	if ct, _, _ := mime.ParseMediaType(header.Get("Content-Type")); ct == "text/event-stream" {
-		return responsePolicy{}, statusDynamic
-	}
-
-	cdn := parseCacheControl(header.Values("CDN-Cache-Control"))
-	active := cdn
-	var cc cacheDirectives
-	if !cdn.hasControl() {
-		cc = parseCacheControl(header.Values("Cache-Control"))
-		active = cc
-	}
-	if active.disablesCache() {
-		return responsePolicy{}, statusBypass
-	}
-
-	pol := responsePolicy{
-		staleWhileRevalidate: active.staleWhileRevalidate,
-		staleIfError:         active.staleIfError,
-		mustRevalidate:       active.mustRevalidate,
-	}
-	if !cdn.hasControl() {
-		if cdn.hasSWR {
-			pol.staleWhileRevalidate = cdn.staleWhileRevalidate
-		}
-		if cdn.hasSIE {
-			pol.staleIfError = cdn.staleIfError
-		}
-		if cdn.mustRevalidate {
-			pol.mustRevalidate = true
-		}
-	}
-
-	if ttl, ok := active.freshness(); ok {
-		if ttl <= 0 || !statusAllowsExplicitCache(code, active.public) {
-			return responsePolicy{}, statusBypass
-		}
-		pol.ttl = ttl
-		return pol, ""
-	}
-
-	if ttl, ok := parseExpires(header, now); ok {
-		// Only the governing header's public counts: reaching here means
-		// CDN-Cache-Control carries no opt-out or freshness, so Cache-Control
-		// governs (active == cc) and a TTL-less CDN-Cache-Control (e.g. bare
-		// "public") stays inert, as in the max-age branch above.
-		if ttl <= 0 || !statusAllowsExplicitCache(code, active.public) {
-			return responsePolicy{}, statusBypass
-		}
-		pol.ttl = ttl
-		return pol, ""
-	}
-
-	if ttl := defaultTTL(code); ttl > 0 {
-		pol.ttl = ttl
-		return pol, ""
-	}
-	return responsePolicy{}, statusBypass
-}
-
-// statusAllowsExplicitCache reports whether a response with status code
-// (already filtered to 200..499 excluding 304 and 401) may be cached when an
-// explicit positive freshness lifetime is present. Default-cacheable statuses
-// and RFC 9110/9111 cacheable statuses require only explicit freshness; other
-// non-5xx statuses (such as 403 or 429) require an explicit public directive
-// per RFC 9111 §3.
-func statusAllowsExplicitCache(code int, public bool) bool {
-	if defaultTTL(code) > 0 {
-		return true
-	}
-	switch code {
-	case http.StatusNonAuthoritativeInfo,
-		http.StatusNoContent,
-		http.StatusMultipleChoices,
-		http.StatusTemporaryRedirect,
-		http.StatusPermanentRedirect,
-		http.StatusMethodNotAllowed,
-		http.StatusRequestURITooLong:
-		return true
-	}
-	return public
 }
 
 // teeWriter passes a leader's response through and gives its fill a copy of

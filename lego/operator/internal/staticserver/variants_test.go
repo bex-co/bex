@@ -31,7 +31,6 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestPrecompressedSelectsCompressibleFilesPastTheServerEncodeBound(t *testing.T) {
@@ -386,7 +385,7 @@ func TestAFileWithoutStoredVariantsIsServedIdentity(t *testing.T) {
 // variant: it is served identity with the weak tag, never an error.
 func TestAFileRetypedCompressibleByAHeaderRuleIsServedIdentity(t *testing.T) {
 	body := compressibleFile(maxBrotliBytes + 1)
-	h, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{{Path: "/*.bin", Name: "Content-Type", Value: "application/json"}}},
+	h, _ := newTestHandler(t, Site{Headers: []StaticHeader{{Path: "/*.bin", Name: "Content-Type", Value: "application/json"}}},
 		map[string]Object{key("data.bin"): {Body: body}})
 	rec := doWith(h, http.MethodGet, "/data.bin", offerHeader("br, gzip"))
 	assertIdentity(t, "retyped", rec, body)
@@ -399,13 +398,13 @@ func TestAFileRetypedCompressibleByAHeaderRuleIsServedIdentity(t *testing.T) {
 // or Cache-Control: no-transform), or one a rule retypes as uncompressed,
 // keeps one representation at any size, and its variants are never looked up.
 func TestAnAuthoredEncodingOrNoTransformSkipsTheStoredVariants(t *testing.T) {
-	for _, rule := range []appv1alpha1.StaticHeader{
+	for _, rule := range []StaticHeader{
 		{Path: "/*", Name: "Content-Encoding", Value: "gzip"},
 		{Path: "/*", Name: "Cache-Control", Value: "public, no-transform"},
 		{Path: "/*", Name: "Content-Type", Value: "image/png"},
 	} {
 		f := newVariantFixture(t, mustFile(t, jsonFile), "/data/large.json", "application/json", false, false, true,
-			Site{Headers: []appv1alpha1.StaticHeader{rule}})
+			Site{Headers: []StaticHeader{rule}})
 		rec := doWith(f.h, http.MethodGet, "/data/large.json", offerHeader("br, gzip", "Range", "bytes=0-99"))
 		if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), f.file.identity[:100]) {
 			t.Errorf("%s: a range => %d with %d bytes, want 206 of the published bytes", rule.Name, rec.Code, rec.Body.Len())

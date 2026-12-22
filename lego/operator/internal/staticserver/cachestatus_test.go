@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w4/m703: every answer reads the CF-Cache-Status Render's static sites
@@ -35,11 +34,11 @@ import (
 // file, the 404.html page, a route redirect and an error; DYNAMIC for any
 // other method. A header rule naming the header changes nothing.
 func TestEveryAnswerReadsRendersCacheStatus(t *testing.T) {
-	rule := appv1alpha1.StaticHeader{Path: "/*", Name: "cf-cache-status", Value: "FORGED"}
+	rule := StaticHeader{Path: "/*", Name: "cf-cache-status", Value: "FORGED"}
 	h, origin := newTestHandler(t, Site{
 		NoSPAFallback: true,
-		Headers:       []appv1alpha1.StaticHeader{rule},
-		Routes: []appv1alpha1.StaticRoute{
+		Headers:       []StaticHeader{rule},
+		Routes: []StaticRoute{
 			{Type: "redirect", Source: "/old", Destination: "/new"},
 			{Type: "redirect", Source: "/ext/*", Destination: "https://cdn.example.com/ext/*"},
 			{Type: "rewrite", Source: "/app/*", Destination: "/index.html"},
@@ -110,38 +109,38 @@ func TestBareNotFoundAndSPAFallbackReadTheirStatus(t *testing.T) {
 func TestAFileThatOptsOutOfCachingReadsBypass(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		headers []appv1alpha1.StaticHeader
+		headers []StaticHeader
 		status  string
 	}{
-		{"no-store", []appv1alpha1.StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "no-store"}}, "BYPASS"},
-		{"private", []appv1alpha1.StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "private, max-age=600"}}, "BYPASS"},
-		{"no lifetime", []appv1alpha1.StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "public, max-age=0"}}, "BYPASS"},
-		{"a Vary past Accept-Encoding", []appv1alpha1.StaticHeader{{Path: "/*", Name: "Vary", Value: "Origin"}}, "BYPASS"},
-		{"a year", []appv1alpha1.StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "public, max-age=31536000, immutable"}}, "HIT"},
-		{"Expires 0 without max-age or s-maxage", []appv1alpha1.StaticHeader{
+		{"no-store", []StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "no-store"}}, "BYPASS"},
+		{"private", []StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "private, max-age=600"}}, "BYPASS"},
+		{"no lifetime", []StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "public, max-age=0"}}, "BYPASS"},
+		{"a Vary past Accept-Encoding", []StaticHeader{{Path: "/*", Name: "Vary", Value: "Origin"}}, "BYPASS"},
+		{"a year", []StaticHeader{{Path: "/*", Name: "Cache-Control", Value: "public, max-age=31536000, immutable"}}, "HIT"},
+		{"Expires 0 without max-age or s-maxage", []StaticHeader{
 			{Path: "/*", Name: "Cache-Control", Value: "public"},
 			{Path: "/*", Name: "Expires", Value: "0"},
 		}, "BYPASS"},
-		{"past Expires without max-age or s-maxage", []appv1alpha1.StaticHeader{
+		{"past Expires without max-age or s-maxage", []StaticHeader{
 			{Path: "/*", Name: "Cache-Control", Value: "public"},
 			{Path: "/*", Name: "Expires", Value: "Thu, 01 Jan 1970 00:00:00 GMT"},
 		}, "BYPASS"},
-		{"default s-maxage=300 overrides Expires 0", []appv1alpha1.StaticHeader{
+		{"default s-maxage=300 overrides Expires 0", []StaticHeader{
 			{Path: "/*", Name: "Expires", Value: "0"},
 		}, "HIT"},
-		{"max-age overrides Expires 0", []appv1alpha1.StaticHeader{
+		{"max-age overrides Expires 0", []StaticHeader{
 			{Path: "/*", Name: "Cache-Control", Value: "public, max-age=60"},
 			{Path: "/*", Name: "Expires", Value: "0"},
 		}, "HIT"},
-		{"CDN-Cache-Control no-store overrides Cache-Control", []appv1alpha1.StaticHeader{
+		{"CDN-Cache-Control no-store overrides Cache-Control", []StaticHeader{
 			{Path: "/*", Name: "CDN-Cache-Control", Value: "no-store"},
 			{Path: "/*", Name: "Cache-Control", Value: "public, max-age=3600"},
 		}, "BYPASS"},
-		{"CDN-Cache-Control public does not discard Cache-Control no-store", []appv1alpha1.StaticHeader{
+		{"CDN-Cache-Control public does not discard Cache-Control no-store", []StaticHeader{
 			{Path: "/*", Name: "CDN-Cache-Control", Value: "public"},
 			{Path: "/*", Name: "Cache-Control", Value: "no-store"},
 		}, "BYPASS"},
-		{"CDN-Cache-Control max-age overrides Cache-Control no-store", []appv1alpha1.StaticHeader{
+		{"CDN-Cache-Control max-age overrides Cache-Control no-store", []StaticHeader{
 			{Path: "/*", Name: "CDN-Cache-Control", Value: "max-age=60"},
 			{Path: "/*", Name: "Cache-Control", Value: "no-store"},
 		}, "HIT"},
@@ -217,7 +216,7 @@ func TestACollapsedFetchReadsMissForEveryWaiter(t *testing.T) {
 // suspend, DYNAMIC, and Render's 243-byte platform HTML page for every method,
 // with no Retry-After or Cache-Control, whatever custom header rules say.
 func TestASuspendedSiteReadsBypass(t *testing.T) {
-	rules := []appv1alpha1.StaticHeader{
+	rules := []StaticHeader{
 		{Path: "/*", Name: "CF-Cache-Status", Value: "HIT"},
 		{Path: "/*", Name: "X-Render-Routing", Value: "forged"},
 		{Path: "/*", Name: "Retry-After", Value: "60"},
@@ -272,7 +271,7 @@ func TestAnExternalRewriteReadsDynamic(t *testing.T) {
 	}))
 	defer upstream.Close()
 	site := externalSite(upstream.URL + "/v1/*")
-	site.Headers = []appv1alpha1.StaticHeader{{Path: "/*", Name: "CF-Cache-Status", Value: "MISS"}}
+	site.Headers = []StaticHeader{{Path: "/*", Name: "CF-Cache-Status", Value: "MISS"}}
 	h, _ := newTestHandler(t, site, nil)
 	h.external = newExternalProxy(func(net.IP) bool { return false })
 	for _, method := range []string{http.MethodGet, http.MethodPost} {

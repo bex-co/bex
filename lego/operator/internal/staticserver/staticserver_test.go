@@ -29,8 +29,6 @@ import (
 	"testing"
 
 	"golang.org/x/sync/semaphore"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // fakeOrigin is an in-memory object store keyed by full object key; it counts
@@ -187,7 +185,7 @@ func TestServesNestedAsset(t *testing.T) {
 
 func TestRedirectRoute(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}},
+		Routes: []StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}},
 	}, map[string]Object{})
 	rec := do(h, http.MethodGet, "/old")
 	if rec.Code != http.StatusMovedPermanently {
@@ -200,7 +198,7 @@ func TestRedirectRoute(t *testing.T) {
 
 func TestWildcardRedirectRejectsUnsafeExpandedLocation(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/old/*", Destination: "/:splat"}},
+		Routes: []StaticRoute{{Type: "redirect", Source: "/old/*", Destination: "/:splat"}},
 	}, map[string]Object{})
 	for _, path := range []string{"/old/%5Cevil.example", "/old/%5C%5Cevil.example"} {
 		rec := do(h, http.MethodGet, path)
@@ -215,7 +213,7 @@ func TestWildcardRedirectRejectsUnsafeExpandedLocation(t *testing.T) {
 
 func TestRewriteRoute(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/app.html"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/app.html"}},
 	}, map[string]Object{
 		key("app.html"): {Body: []byte("APP"), ContentType: "text/html"},
 	})
@@ -234,7 +232,7 @@ func TestRewriteNeverFetchesAnUpstreamURL(t *testing.T) {
 	// as a path and asks the S3 Origin seam for that object key. It never creates
 	// an HTTP request to the apparent host.
 	h, origin := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{
+		Routes: []StaticRoute{{
 			Type:        "rewrite",
 			Source:      "/internal",
 			Destination: "/http://bex-api.bex-system.svc:8091/private",
@@ -253,7 +251,7 @@ func TestRewriteNeverFetchesAnUpstreamURL(t *testing.T) {
 // carries a .json name.
 func TestSplatRewrite(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/docs/*", Destination: "/help/:splat"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/docs/*", Destination: "/help/:splat"}},
 	}, map[string]Object{
 		key("help/intro.json"): {Body: []byte("INTRO"), ContentType: "application/json"},
 	})
@@ -266,7 +264,7 @@ func TestSplatRewrite(t *testing.T) {
 func TestSPAFallbackRoute(t *testing.T) {
 	// The canonical SPA rule: rewrite everything to /index.html.
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
 	}, map[string]Object{
 		key("index.html"): {Body: []byte("SPA"), ContentType: "text/html"},
 	})
@@ -328,7 +326,7 @@ func TestOverlongPathIs404NotOriginError(t *testing.T) {
 
 func TestCustomHeaderApplied(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Headers: []appv1alpha1.StaticHeader{
+		Headers: []StaticHeader{
 			{Path: "/*", Name: "X-Frame-Options", Value: "DENY"},
 			{Path: "/assets/*", Name: "X-Asset", Value: "yes"},
 		},
@@ -366,7 +364,7 @@ func TestUnknownHost404(t *testing.T) {
 func TestOtherMethodsGetABareOK(t *testing.T) {
 	// A local rewrite or local redirect serves GET/HEAD only; external rules
 	// handle other methods (TestExternalRedirectAnswersEveryMethod).
-	h, _ := newTestHandler(t, Site{Headers: markerHeaders(), NoSPAFallback: true, Routes: []appv1alpha1.StaticRoute{
+	h, _ := newTestHandler(t, Site{Headers: markerHeaders(), NoSPAFallback: true, Routes: []StaticRoute{
 		{Type: "rewrite", Source: "/*", Destination: "/index.html"},
 	}}, map[string]Object{
 		key("index.html"): {Body: []byte("HOME"), ContentType: "text/html"},
@@ -413,7 +411,7 @@ func TestCacheServesFromMemory(t *testing.T) {
 
 func TestRedirectFirstMatchWins(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{
+		Routes: []StaticRoute{
 			{Type: "redirect", Source: "/a", Destination: "/first"},
 			{Type: "redirect", Source: "/a", Destination: "/second"},
 		},
@@ -457,7 +455,7 @@ func TestKeyForLegacyFallback(t *testing.T) {
 func TestExistingObjectWinsOverCatchAllRewrite(t *testing.T) {
 	yaml := "services:\n  - type: web\n"
 	h, origin := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
 	}, map[string]Object{
 		key("render.yaml"): {Body: []byte(yaml), ContentType: "binary/octet-stream"},
 		key("index.html"):  {Body: []byte("<h1>SPA</h1>"), ContentType: "text/html"},
@@ -497,7 +495,7 @@ func TestExistingObjectWinsOverCatchAllRewrite(t *testing.T) {
 func TestExistingObjectWinsOverMatchingRedirect(t *testing.T) {
 	yaml := "services: []\n"
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{
+		Routes: []StaticRoute{
 			{Type: "redirect", Source: "/render.yaml", Destination: "/index.html"},
 			{Type: "redirect", Source: "/qa-old", Destination: "/index.html"},
 		},
@@ -528,8 +526,8 @@ func TestExistingObjectWinsOverMatchingRedirect(t *testing.T) {
 // onto rewritten requests.
 func TestHeadersMatchOriginalRequestPathUnderRewrite(t *testing.T) {
 	site := Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
-		Headers: []appv1alpha1.StaticHeader{
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
+		Headers: []StaticHeader{
 			{Path: "/qa-route", Name: "X-QA-Path", Value: "request-path"},
 			{Path: "/*", Name: "X-QA-All", Value: "all-paths"},
 			{Path: "/index.html", Name: "X-QA-Dest", Value: "destination-only"},
@@ -566,7 +564,7 @@ func TestHeadersMatchOriginalRequestPathUnderRewrite(t *testing.T) {
 // fallback already matched headers on the request path. Keep it that way.
 func TestHeadersMatchRequestPathOnImplicitFallback(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Headers: []appv1alpha1.StaticHeader{
+		Headers: []StaticHeader{
 			{Path: "/qa-route", Name: "X-QA-Path", Value: "request-path"},
 			{Path: "/index.html", Name: "X-QA-Dest", Value: "destination-only"},
 		},
@@ -601,7 +599,7 @@ func TestOriginFailureDoesNotFallThroughToRules(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, origin := newTestHandler(t, Site{
-				Routes: []appv1alpha1.StaticRoute{
+				Routes: []StaticRoute{
 					{Type: "redirect", Source: "/render.yaml", Destination: "/index.html"},
 					{Type: "rewrite", Source: "/*", Destination: "/index.html"},
 				},
@@ -628,7 +626,7 @@ func TestOriginFailureDoesNotFallThroughToRules(t *testing.T) {
 // (with extension) is a 404, not a silent fallback.
 func TestRewriteTargetFailureClasses(t *testing.T) {
 	h, origin := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/app.html"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/app.html"}},
 	}, map[string]Object{})
 	origin.errs[key("app.html")] = ErrOverloaded
 	if rec := do(h, http.MethodGet, "/app"); rec.Code != http.StatusServiceUnavailable {
@@ -644,7 +642,7 @@ func TestRewriteTargetFailureClasses(t *testing.T) {
 // rewrite saved: /docs/ serves docs/index.html, not the rewrite destination.
 func TestDirectoryIndexWinsOverCatchAllRewrite(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
 	}, map[string]Object{
 		key("docs/index.html"): {Body: []byte("DOCS"), ContentType: "text/html"},
 		key("index.html"):      {Body: []byte("ROOT"), ContentType: "text/html"},
@@ -661,7 +659,7 @@ func TestDirectoryIndexWinsOverCatchAllRewrite(t *testing.T) {
 // for the lookup-before-rules order).
 func TestConfirmedMissIsNegativelyCached(t *testing.T) {
 	h, origin := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{
+		Routes: []StaticRoute{
 			{Type: "redirect", Source: "/qa-old", Destination: "/index.html"},
 			{Type: "rewrite", Source: "/*", Destination: "/index.html"},
 		},
@@ -705,8 +703,8 @@ func TestTransientOriginFailureIsNotNegativelyCached(t *testing.T) {
 
 // --- w4/m101: custom headers on every resolved-site response class ---
 
-func markerHeaders() []appv1alpha1.StaticHeader {
-	return []appv1alpha1.StaticHeader{
+func markerHeaders() []StaticHeader {
+	return []StaticHeader{
 		{Path: "/*", Name: "X-Qa-Marker", Value: "m101"},
 		{Path: "/*", Name: "Content-Type", Value: "text/evil"},
 		{Path: "/*", Name: "Content-Length", Value: "999"},
@@ -753,7 +751,7 @@ func TestErrorResponsesCarryCustomHeaders(t *testing.T) {
 	t.Run("400 invalid redirect", func(t *testing.T) {
 		h, _ := newTestHandler(t, Site{
 			Headers: markerHeaders(),
-			Routes:  []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/go", Destination: "//evil.example"}},
+			Routes:  []StaticRoute{{Type: "redirect", Source: "/go", Destination: "//evil.example"}},
 		}, nil)
 		rec := do(h, http.MethodGet, "/go")
 		if rec.Code != http.StatusBadRequest {
@@ -774,7 +772,7 @@ func TestErrorResponsesCarryCustomHeaders(t *testing.T) {
 		dest := "/" + strings.Repeat("b", pad+1-len(".html")) + ".html"
 		h, _ := newTestHandler(t, Site{
 			Headers: markerHeaders(),
-			Routes:  []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/short", Destination: dest}},
+			Routes:  []StaticRoute{{Type: "rewrite", Source: "/short", Destination: dest}},
 		}, nil)
 		assertBareNotFound(t, do(h, http.MethodGet, "/short"))
 	})

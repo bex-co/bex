@@ -21,12 +21,10 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestHeaderPatternsServedResponses(t *testing.T) {
-	rules := []appv1alpha1.StaticHeader{
+	rules := []StaticHeader{
 		{Path: "/*", Name: "X-All", Value: "yes"},
 		{Path: "/render.yaml", Name: "X-Exact", Value: "yes"},
 		{Path: "/nested/*", Name: "X-Subtree", Value: "yes"},
@@ -99,14 +97,14 @@ func TestHeaderPatternsServedResponses(t *testing.T) {
 // included (render.com/docs/redirects-rewrites § Wildcards, w4/m698).
 func TestHeaderPatternsPreserveRouteContract(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Headers: []appv1alpha1.StaticHeader{
+		Headers: []StaticHeader{
 			{Path: "/*", Name: "X-Policy", Value: "global"},
 			{Path: "/**/*.yaml", Name: "X-Policy", Value: "nested"},
 			{Path: "/*.yaml", Name: "X-Root", Value: "yes"},
 			{Path: "/index.html", Name: "X-Destination", Value: "yes"},
 			{Path: "/yaml.html", Name: "X-Destination", Value: "yes"},
 		},
-		Routes: []appv1alpha1.StaticRoute{
+		Routes: []StaticRoute{
 			{Type: "redirect", Source: "/old/*", Destination: "/archive/:splat"},
 			{Type: "rewrite", Source: "/*.yaml", Destination: "/yaml.html"},
 			{Type: "rewrite", Source: "/*", Destination: "/index.html"},
@@ -171,7 +169,7 @@ func TestHeaderPatternsEncodedNamesAndLiteralMetacharacters(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{{Path: tc.pattern, Name: "X-Selected", Value: "yes"}}}, map[string]Object{
+			h, _ := newTestHandler(t, Site{Headers: []StaticHeader{{Path: tc.pattern, Name: "X-Selected", Value: "yes"}}}, map[string]Object{
 				key(strings.TrimPrefix(decoded, "/")): {Body: []byte("original file")},
 			})
 			response := do(h, http.MethodGet, tc.path)

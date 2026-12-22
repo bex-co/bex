@@ -19,12 +19,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestRouteNamedPlaceholders(t *testing.T) {
-	routes := []appv1alpha1.StaticRoute{
+	routes := []StaticRoute{
 		{Type: "redirect", Source: "/blog/posts/:postid", Destination: "/blog/:postid"},
 		{Type: "redirect", Source: "/updates/:month/:year", Destination: "/changelog/:year/:month"},
 		{Type: "rewrite", Source: "/item/:id", Destination: "/other.html"},
@@ -57,7 +55,7 @@ func TestRouteNamedPlaceholders(t *testing.T) {
 }
 
 func TestRouteNamedPlaceholderEncodedSegmentStaysPathData(t *testing.T) {
-	routes := []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/blog/:id", Destination: "/blog/:id"}}
+	routes := []StaticRoute{{Type: "redirect", Source: "/blog/:id", Destination: "/blog/:id"}}
 	_, target, err := matchRoutes(routes, "/blog/a?b", false)
 	if err != nil || target == nil {
 		t.Fatalf("target=%v err=%v", target, err)
@@ -68,7 +66,7 @@ func TestRouteNamedPlaceholderEncodedSegmentStaysPathData(t *testing.T) {
 }
 
 func TestRouteNamedPlaceholderUndeclaredStaysLiteral(t *testing.T) {
-	routes := []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/a/:x", Destination: "/b/:y"}}
+	routes := []StaticRoute{{Type: "redirect", Source: "/a/:x", Destination: "/b/:y"}}
 	_, target, err := matchRoutes(routes, "/a/1", false)
 	if err != nil || target == nil || target.Path != "/b/:y" {
 		t.Fatalf("target=%v err=%v, want literal /b/:y", target, err)
@@ -76,7 +74,7 @@ func TestRouteNamedPlaceholderUndeclaredStaysLiteral(t *testing.T) {
 }
 
 func TestRouteNamedPlaceholderExpansionBudget(t *testing.T) {
-	routes := []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/a/:x", Destination: "/" + strings.Repeat(":x/", 250)}}
+	routes := []StaticRoute{{Type: "redirect", Source: "/a/:x", Destination: "/" + strings.Repeat(":x/", 250)}}
 	if _, _, err := matchRoutes(routes, "/a/"+strings.Repeat("a", 100), false); err == nil {
 		t.Fatal("oversized named-capture expansion accepted")
 	}
@@ -92,7 +90,7 @@ func TestHeaderPatternTreatsNamedPlaceholderLiterally(t *testing.T) {
 }
 
 func TestRouteNamedPlaceholderLosesToExistingObject(t *testing.T) {
-	h, _ := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{
+	h, _ := newTestHandler(t, Site{Routes: []StaticRoute{
 		{Type: "rewrite", Source: "/item/:id", Destination: "/other.html"},
 	}}, map[string]Object{
 		key("item/7"):     {Body: []byte("real")},

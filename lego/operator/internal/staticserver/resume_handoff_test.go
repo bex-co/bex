@@ -86,7 +86,7 @@ func newHandoffFixture(t *testing.T) *handoffFixture {
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).
 		WithStatusSubresource(&appv1alpha1.App{}).Build()
-	reader := &failingReader{Reader: cl}
+	reader := &failingReader{Reader: asServed(cl)}
 	resolver := NewCachedResolver(reader, app.Namespace, "onbex.co")
 	origin := newFakeOrigin(map[string]Object{
 		handoffPrefix + "index.html":  {Body: []byte("QA_A520_ROOT\n"), ContentType: "text/html"},

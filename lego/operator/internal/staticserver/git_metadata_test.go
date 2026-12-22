@@ -23,8 +23,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w4/565: a site that published its repository's .git (every direct publish of
@@ -43,7 +41,7 @@ func TestGitMetadataIsNeverServed(t *testing.T) {
 	}
 	for _, site := range []Site{
 		{},
-		{NoSPAFallback: true, Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}}},
+		{NoSPAFallback: true, Routes: []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}}},
 	} {
 		h, origin := newTestHandler(t, site, objs)
 		for _, p := range []string{"/.git/HEAD", "/.git/config", "/.git/", "/.git", "/sub/.git/config", "/theme/.git", "/x/../.git/HEAD"} {
@@ -68,7 +66,7 @@ func TestGitMetadataIsNeverServed(t *testing.T) {
 	// A rewrite whose destination is git metadata misses like any absent file.
 	h, _ := newTestHandler(t, Site{
 		NoSPAFallback: true,
-		Routes:        []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/head", Destination: "/.git/HEAD"}},
+		Routes:        []StaticRoute{{Type: "rewrite", Source: "/head", Destination: "/.git/HEAD"}},
 	}, objs)
 	if rec := do(h, http.MethodGet, "/head"); rec.Code != http.StatusNotFound {
 		t.Errorf("GET /head (rewritten to /.git/HEAD) => %d %q, want 404", rec.Code, rec.Body)
@@ -89,7 +87,7 @@ func TestGitMetadataPathsMatchNoRuleOnAnyMethod(t *testing.T) {
 	host := strings.TrimPrefix(upstream.URL, "http://")
 	site := Site{
 		NoSPAFallback: true,
-		Routes: []appv1alpha1.StaticRoute{
+		Routes: []StaticRoute{
 			{Type: "rewrite", Source: "/*", Destination: "http://" + host + "/v1/*"},
 			{Type: "redirect", Source: "/redir/*", Destination: "https://elsewhere.example/next/*"},
 		},

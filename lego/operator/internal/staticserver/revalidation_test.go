@@ -26,8 +26,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/semaphore"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // renderCacheControl is the success policy every response without a matching
@@ -92,7 +90,7 @@ func TestRepublishedURLServesNewBytesAndRevalidates(t *testing.T) {
 // no extension or content-hash heuristic may grant long freshness.
 func TestSuccessResponsesDefaultToRevalidation(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/assets/app.3f9a1c7e.js"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/assets/app.3f9a1c7e.js"}},
 	}, map[string]Object{
 		key("index.html"):               {Body: []byte("<h1>home</h1>"), ContentType: "text/html"},
 		key("docs/index.html"):          {Body: []byte("<h1>docs</h1>"), ContentType: "text/html"},
@@ -138,8 +136,8 @@ func TestSuccessResponsesDefaultToRevalidation(t *testing.T) {
 func TestExplicitCacheControlOverridesDefault(t *testing.T) {
 	const immutable = "public, max-age=31536000, immutable"
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/assets/app.js"}},
-		Headers: []appv1alpha1.StaticHeader{
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/assets/app.js"}},
+		Headers: []StaticHeader{
 			{Path: "/*", Name: "Cache-Control", Value: "no-cache"},
 			{Path: "/assets/*", Name: "Cache-Control", Value: immutable},
 		},
@@ -171,7 +169,7 @@ func TestExplicitCacheControlOverridesDefault(t *testing.T) {
 // redirects and origin failures keep their own headers.
 func TestNonSuccessResponsesCarryNoDefaultCachePolicy(t *testing.T) {
 	h, origin := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}},
+		Routes: []StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}},
 	}, nil)
 	origin.errs[key("denied.bin")] = errors.New("api error AccessDenied")
 	origin.errs[key("busy.bin")] = ErrOverloaded
@@ -202,7 +200,7 @@ func TestARevalidationLeasesEncodesAndFetchesNothing(t *testing.T) {
 	tagged := Site{AppID: appID, Revision: rev}
 	bigVariant := tagged.variantKeyFor(codingBrotli, "/big.js")
 	untagged := &fakeStream{data: largeFile()}
-	h, origin := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{{Path: "/*", Name: "X-Frame-Options", Value: "DENY"}}}, map[string]Object{
+	h, origin := newTestHandler(t, Site{Headers: []StaticHeader{{Path: "/*", Name: "X-Frame-Options", Value: "DENY"}}}, map[string]Object{
 		// Encoded on request.
 		key("app.css"): {Body: repeated(".hot { color: red; }\n"), ContentType: "text/css", LastModified: modified},
 		// Past maxBrotliBytes: its publish stored the br variant.

@@ -27,8 +27,6 @@ import (
 	"testing"
 
 	"github.com/andybalholm/brotli"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // The QA a895 file: 57 UTF-8 bytes the uploader stored as a bare text/plain.
@@ -140,8 +138,8 @@ func TestStaticUTF8TextIsServedAsUTF8(t *testing.T) {
 	})
 	h := New(staticResolver{host: testHost, site: Site{
 		AppID: appID, Revision: rev,
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/friendly", Destination: "/files/hello.txt"}},
-		Headers: []appv1alpha1.StaticHeader{
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/friendly", Destination: "/files/hello.txt"}},
+		Headers: []StaticHeader{
 			{Path: "/override/*", Name: "Content-Type", Value: "text/plain; charset=iso-8859-1"},
 		},
 	}}, origin, 1<<20)

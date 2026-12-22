@@ -25,7 +25,7 @@ import (
 )
 
 // TestEffectiveHostsPrefersSubdomain mirrors controller.TestEffectiveHosts'
-// w4/m19 cases: the static-site resolver must agree with the controller's own
+// w4/m19 cases on the view the resolver reads: the static-site resolver must agree with the controller's own
 // Ingress-host resolution, or a site's Ingress and its serving proxy would
 // route different hostnames for the same App.
 func TestEffectiveHostsPrefersSubdomain(t *testing.T) {
@@ -55,7 +55,7 @@ func TestEffectiveHostsPrefersSubdomain(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tc.app.Spec.EffectiveHosts(tc.app.Name, tc.baseDomain)
+			got := served(t, tc.app).Spec.effectiveHosts(tc.app.Name, tc.baseDomain)
 			if len(got) != len(tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}

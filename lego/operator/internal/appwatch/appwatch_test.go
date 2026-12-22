@@ -59,7 +59,7 @@ func TestSignallerSkipsIrrelevantApps(t *testing.T) {
 		}
 	}
 	changed := make(chan struct{}, 1)
-	signaller(changed, nil).OnAdd(app(appv1alpha1.TypeWebService), false)
+	signaller[*appv1alpha1.App](changed, nil).OnAdd(app(appv1alpha1.TypeWebService), false)
 	if len(changed) != 1 {
 		t.Error("with no filter every App signals")
 	}

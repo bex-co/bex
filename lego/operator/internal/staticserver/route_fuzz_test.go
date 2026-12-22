@@ -26,7 +26,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/types/routepattern"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // routeFuzzSeeds are the real route shapes the package's tests exercise, plus
@@ -88,7 +87,7 @@ func routeFuzzSeeds(f *testing.F) {
 func FuzzMatchRoutes(f *testing.F) {
 	routeFuzzSeeds(f)
 	f.Fuzz(func(t *testing.T, typ, source, dest, reqPath string) {
-		routes := []appv1alpha1.StaticRoute{{Type: typ, Source: source, Destination: dest}}
+		routes := []StaticRoute{{Type: typ, Source: source, Destination: dest}}
 		action, target, err := matchRoutes(routes, reqPath, renderUnrewrittenExtensions[path.Ext(reqPath)])
 		if err != nil {
 			return

@@ -18,8 +18,6 @@ package staticserver
 import (
 	"net/http"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w4/384: a directory requested without its trailing slash used to fall into
@@ -35,9 +33,9 @@ func directoryIndexObjects() map[string]Object {
 
 func TestADirectoryWithoutItsSlashServesItsIndexInPlace(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Headers: []appv1alpha1.StaticHeader{{Path: "/blog", Name: "X-Blog-Bare", Value: "yes"}, {Path: "/blog/index.html", Name: "X-Index", Value: "leaked"}},
+		Headers: []StaticHeader{{Path: "/blog", Name: "X-Blog-Bare", Value: "yes"}, {Path: "/blog/index.html", Name: "X-Index", Value: "leaked"}},
 		// A catch-all SPA rewrite must not claim a published directory.
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
 	}, directoryIndexObjects())
 	slash := do(h, http.MethodGet, "/blog/")
 	if slash.Code != http.StatusOK || slash.Body.String() != "BLOG" {
@@ -52,7 +50,7 @@ func TestADirectoryWithoutItsSlashServesItsIndexInPlace(t *testing.T) {
 
 func TestRewriteToADirectoryServesItsIndexInPlace(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/x", Destination: "/blog"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/x", Destination: "/blog"}},
 	}, directoryIndexObjects())
 	if rec := do(h, http.MethodGet, "/x"); rec.Code != http.StatusOK || rec.Body.String() != "BLOG" {
 		t.Fatalf("rewrite /x -> /blog => %d %q, want 200 BLOG", rec.Code, rec.Body)

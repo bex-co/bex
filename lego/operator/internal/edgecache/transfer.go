@@ -28,6 +28,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
 
 // Keys move between a tier's replicas whenever one leaves or joins (w9/m850):
@@ -215,7 +217,7 @@ func (h *Handler) admit(e *entry) bool {
 // under (filling).
 func (h *Handler) readThrough(w http.ResponseWriter, r *http.Request, f *flight, generation uint64, filling stamps) bool {
 	set := h.peers.Load()
-	if set == nil || h.cfg.Now().Sub(set.changed) >= readThroughWindow || Rendezvous(resourceKey(r), set.addrs) != set.self {
+	if set == nil || h.cfg.Now().Sub(set.changed) >= readThroughWindow || cachepolicy.Rendezvous(resourceKey(r), set.addrs) != set.self {
 		return false
 	}
 	for _, peer := range set.others() {
@@ -297,7 +299,7 @@ func (h *Handler) Handoff(ctx context.Context) (taken, missed int) {
 				break
 			}
 			pushed[e] = true
-			if h.push(ctx, Rendezvous(resourceOf(e.key), others), e) {
+			if h.push(ctx, cachepolicy.Rendezvous(resourceOf(e.key), others), e) {
 				taken++
 			} else {
 				missed++

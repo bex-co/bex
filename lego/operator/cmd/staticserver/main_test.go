@@ -37,7 +37,6 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 const (
@@ -116,7 +115,7 @@ func TestHealthPathsReachTheSite(t *testing.T) {
 // the target's normal headers, a published /healthz object wins over it, and a
 // custom header rule for the path applies.
 func TestHealthPathRulesObjectsAndHeaders(t *testing.T) {
-	rewrite := staticserver.Site{Routes: []appv1alpha1.StaticRoute{
+	rewrite := staticserver.Site{Routes: []staticserver.StaticRoute{
 		{Type: "rewrite", Source: "/healthz", Destination: "/render.yaml"},
 	}}
 	direct := serveSite(rewrite, publishedSite(nil), http.MethodGet, "/render.yaml")
@@ -135,7 +134,9 @@ func TestHealthPathRulesObjectsAndHeaders(t *testing.T) {
 		t.Fatalf("published /healthz = %d %q, want the object over the rule", rr.Code, rr.Body.String())
 	}
 
-	headers := staticserver.Site{Headers: []appv1alpha1.StaticHeader{{Path: "/healthz", Name: "X-Probe", Value: "tenant"}}}
+	headers := staticserver.Site{Headers: []staticserver.StaticHeader{
+		{Path: "/healthz", Name: "X-Probe", Value: "tenant"},
+	}}
 	rr = serveSite(headers, publishedSite(nil), http.MethodGet, "/healthz")
 	if got := rr.Header().Get("X-Probe"); got != "tenant" {
 		t.Fatalf("custom header on /healthz = %q, want tenant", got)

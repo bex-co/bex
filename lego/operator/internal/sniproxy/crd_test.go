@@ -18,11 +18,7 @@ package sniproxy
 
 import (
 	"bytes"
-	"cmp"
-	"crypto/sha256"
 	"encoding/json"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -33,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 
+	"github.com/bex-co/bex/lego/operator/internal/pintest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -54,72 +51,10 @@ func TestTheViewsReadTheCRDContract(t *testing.T) {
 		if view.Name() != crd.Name() {
 			t.Errorf("view %s registers kind %q, the CRD's is %q", view, view.Name(), crd.Name())
 		}
-		for _, problem := range viewMismatches(view.Name(), view, crd) {
+		for _, problem := range pintest.Mismatches(view.Name(), view, crd) {
 			t.Error(problem)
 		}
 	}
-}
-
-// viewMismatches lists each field of view, a struct, that crd lacks at the
-// same JSON name or holds with another kind.
-func viewMismatches(path string, view, crd reflect.Type) []string {
-	var problems []string
-	for field := range view.Fields() {
-		at := path + "." + cmp.Or(jsonName(field), field.Name)
-		got, ok := crdField(crd, field)
-		if !ok {
-			problems = append(problems, at+": the CRD has no such field")
-			continue
-		}
-		problems = append(problems, typeMismatches(at, field.Type, got.Type)...)
-	}
-	return problems
-}
-
-func typeMismatches(path string, view, crd reflect.Type) []string {
-	switch {
-	case view == crd:
-		return nil
-	case view.Kind() != crd.Kind():
-		return []string{path + ": the view reads a " + view.Kind().String() + ", the CRD holds a " + crd.Kind().String()}
-	case view.Kind() == reflect.Struct:
-		return viewMismatches(path, view, crd)
-	case view.Kind() == reflect.Slice || view.Kind() == reflect.Pointer:
-		return typeMismatches(path+"[]", view.Elem(), crd.Elem())
-	}
-	return nil
-}
-
-func jsonName(field reflect.StructField) string {
-	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-	return name
-}
-
-func inlined(field reflect.StructField) bool {
-	return field.Anonymous && jsonName(field) == ""
-}
-
-// crdField finds the field of crd that decodes what the view's field does:
-// the same JSON name, looked up inside the structs crd inlines too, or for an
-// inlined view field (metav1.TypeMeta) an inlined field of the same type.
-func crdField(crd reflect.Type, view reflect.StructField) (reflect.StructField, bool) {
-	for field := range crd.Fields() {
-		switch {
-		case inlined(view):
-			if inlined(field) && field.Type == view.Type {
-				return field, true
-			}
-		case !inlined(field):
-			if jsonName(field) == jsonName(view) {
-				return field, true
-			}
-		case field.Type.Kind() == reflect.Struct:
-			if inner, ok := crdField(field.Type, view); ok {
-				return inner, true
-			}
-		}
-	}
-	return reflect.StructField{}, false
 }
 
 // TestTheViewsDecodeWhatTheAPIServerSends: a CRD object as the API server
@@ -303,11 +238,10 @@ var proxyBexPackages = []string{
 // lego/types/tiers either.
 func TestACRDFieldEditLeavesBothProxiesByteIdentical(t *testing.T) {
 	t.Parallel()
-	b := newProxyBuilder(t)
+	b := pintest.NewBuilder(t, filepath.Join("..", ".."), proxyCommands...)
 	for _, command := range proxyCommands {
-		for dep := range strings.FieldsSeq(b.goTool("list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", command)) {
-			if strings.HasPrefix(dep, "github.com/bex-co/") && !strings.HasPrefix(dep, "github.com/bex-co/bex/lego/operator/cmd/") &&
-				!slices.Contains(proxyBexPackages, dep) {
+		for _, dep := range b.Links(command) {
+			if !slices.Contains(proxyBexPackages, dep) {
 				t.Errorf("%s links %s: each edit there would roll it (ADR021 § 10)", command, dep)
 			}
 		}
@@ -315,13 +249,13 @@ func TestACRDFieldEditLeavesBothProxiesByteIdentical(t *testing.T) {
 
 	// The synthetic edit: one field more in each spec, through a build overlay
 	// so the tree stays as it is.
-	types := b.packageDir("github.com/bex-co/bex/lego/types/v1alpha1")
+	types := b.PackageDir("github.com/bex-co/bex/lego/types/v1alpha1")
 	field := "\tSyntheticW6150 string `json:\"syntheticW6150,omitempty\"`\n"
-	overlay := b.overlay("crd", map[string][][2]string{
+	overlay := b.Overlay("crd", map[string][][2]string{
 		filepath.Join(types, "keyvalue_types.go"): {{"type KeyValueSpec struct {\n", "type KeyValueSpec struct {\n" + field}},
 		filepath.Join(types, "database_types.go"): {{"type DatabaseSpec struct {\n", "type DatabaseSpec struct {\n" + field}},
 	})
-	before, after := b.build("before", ""), b.build("after", overlay)
+	before, after := b.Build("before", ""), b.Build("after", overlay)
 	for name, was := range before {
 		if is := after[name]; is != was {
 			t.Errorf("/%s changed with a field no proxy reads (%x → %x): the deploy would move its pin", name, was, is)
@@ -337,10 +271,10 @@ func TestACRDFieldEditLeavesBothProxiesByteIdentical(t *testing.T) {
 // routes with the proxies' next roll.
 func TestACatalogEditLeavesBothProxiesByteIdentical(t *testing.T) {
 	t.Parallel()
-	b := newProxyBuilder(t)
-	catalog := b.packageDir("github.com/bex-co/bex/lego/types/tiers")
-	limits := b.packageDir("github.com/bex-co/bex/lego/types/tiers/connlimit")
-	catalogEdit := b.overlay("catalog", map[string][][2]string{
+	b := pintest.NewBuilder(t, filepath.Join("..", ".."), proxyCommands...)
+	catalog := b.PackageDir("github.com/bex-co/bex/lego/types/tiers")
+	limits := b.PackageDir("github.com/bex-co/bex/lego/types/tiers/connlimit")
+	catalogEdit := b.Overlay("catalog", map[string][][2]string{
 		// The free compute tier's CPU, and pro-plus's serving pool.
 		filepath.Join(catalog, "tiers.yaml"): {
 			{"      renderPlan: free\n      cpu: 100m\n", "      renderPlan: free\n      cpu: 200m\n"},
@@ -348,10 +282,10 @@ func TestACatalogEditLeavesBothProxiesByteIdentical(t *testing.T) {
 		},
 		filepath.Join(catalog, "tiers.go"): {{"\nfunc mustLoad(", "\nfunc syntheticW6154() {}\n\nfunc mustLoad("}},
 	})
-	limitEdit := b.overlay("limit", map[string][][2]string{
+	limitEdit := b.Overlay("limit", map[string][][2]string{
 		filepath.Join(limits, "connlimit.go"): {{"\t\"starter\":   250,\n", "\t\"starter\":   300,\n"}},
 	})
-	before, afterCatalog, afterLimit := b.build("before", ""), b.build("catalog", catalogEdit), b.build("limit", limitEdit)
+	before, afterCatalog, afterLimit := b.Build("before", ""), b.Build("catalog", catalogEdit), b.Build("limit", limitEdit)
 	for name, was := range before {
 		if is := afterCatalog[name]; is != was {
 			t.Errorf("/%s changed with a catalog edit no route reads (%x → %x): the deploy would move its pin", name, was, is)
@@ -360,103 +294,4 @@ func TestACatalogEditLeavesBothProxiesByteIdentical(t *testing.T) {
 			t.Errorf("/%s did not change with a connection limit: its routes would keep the old figure", name)
 		}
 	}
-}
-
-// proxyBuilder builds both SNI proxies from the operator module, as the image
-// does, before or after a synthetic source edit.
-type proxyBuilder struct {
-	t    *testing.T
-	root string
-	work string
-}
-
-func newProxyBuilder(t *testing.T) *proxyBuilder {
-	root, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &proxyBuilder{t: t, root: root, work: t.TempDir()}
-}
-
-func (b *proxyBuilder) goTool(args ...string) string {
-	b.t.Helper()
-	cmd := exec.Command("go", args...)
-	cmd.Dir = b.root
-	out, err := cmd.Output()
-	if err != nil {
-		stderr := ""
-		if exit, ok := err.(*exec.ExitError); ok {
-			stderr = string(exit.Stderr)
-		}
-		b.t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, stderr)
-	}
-	return string(out)
-}
-
-// packageDir is the source directory of the package at importPath.
-func (b *proxyBuilder) packageDir(importPath string) string {
-	b.t.Helper()
-	return strings.TrimSpace(b.goTool("list", "-f", "{{.Dir}}", importPath))
-}
-
-// overlay writes a build overlay that replaces each file with a copy in which
-// each of its old/new pairs was replaced once, so the tree stays as it is, and
-// returns the overlay's path.
-func (b *proxyBuilder) overlay(name string, edits map[string][][2]string) string {
-	b.t.Helper()
-	dir := filepath.Join(b.work, name)
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		b.t.Fatal(err)
-	}
-	replace := map[string]string{}
-	for file, pairs := range edits {
-		source, err := os.ReadFile(file)
-		if err != nil {
-			b.t.Fatal(err)
-		}
-		for _, pair := range pairs {
-			if !bytes.Contains(source, []byte(pair[0])) {
-				b.t.Fatalf("%s no longer holds %q; edit something else here", file, pair[0])
-			}
-			source = bytes.Replace(source, []byte(pair[0]), []byte(pair[1]), 1)
-		}
-		edited := filepath.Join(dir, filepath.Base(file))
-		if err := os.WriteFile(edited, source, 0o600); err != nil {
-			b.t.Fatal(err)
-		}
-		replace[file] = edited
-	}
-	overlay, err := json.Marshal(map[string]any{"Replace": replace})
-	if err != nil {
-		b.t.Fatal(err)
-	}
-	path := filepath.Join(dir, "overlay.json")
-	if err := os.WriteFile(path, overlay, 0o600); err != nil {
-		b.t.Fatal(err)
-	}
-	return path
-}
-
-// build builds both proxies, through overlay when it is set, and returns each
-// binary's sha256 by name.
-func (b *proxyBuilder) build(name, overlay string) map[string][sha256.Size]byte {
-	b.t.Helper()
-	dir := filepath.Join(b.work, name+"-bin")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		b.t.Fatal(err)
-	}
-	args := []string{"build", "-o", dir + string(filepath.Separator)}
-	if overlay != "" {
-		args = append(args, "-overlay", overlay)
-	}
-	b.goTool(append(args, proxyCommands...)...)
-	sums := map[string][sha256.Size]byte{}
-	for _, command := range proxyCommands {
-		data, err := os.ReadFile(filepath.Join(dir, filepath.Base(command)))
-		if err != nil {
-			b.t.Fatal(err)
-		}
-		sums[filepath.Base(command)] = sha256.Sum256(data)
-	}
-	return sums
 }

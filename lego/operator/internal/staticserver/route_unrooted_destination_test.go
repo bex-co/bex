@@ -18,8 +18,6 @@ package staticserver
 import (
 	"net/http"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w33/007: bex-api stores a destination that is neither rooted nor a URL, as
@@ -30,7 +28,7 @@ import (
 func TestUnrootedDestinationIsNeverServed(t *testing.T) {
 	for _, action := range []string{"rewrite", "redirect"} {
 		t.Run(action, func(t *testing.T) {
-			h, origin := newTestHandler(t, Site{NoSPAFallback: true, Routes: []appv1alpha1.StaticRoute{
+			h, origin := newTestHandler(t, Site{NoSPAFallback: true, Routes: []StaticRoute{
 				{Type: action, Source: "/.redwood/functions/*", Destination: "replace_with_api_url/*"},
 				{Type: "rewrite", Source: "/*", Destination: "/index.html"},
 			}}, map[string]Object{key("index.html"): {Body: []byte("SPA"), ContentType: "text/html"}})

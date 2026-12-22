@@ -26,8 +26,6 @@ import (
 	"testing"
 
 	"golang.org/x/sync/semaphore"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w4/341: the m160 default makes browsers revalidate every view, but with no
@@ -43,7 +41,7 @@ import (
 // carries the strong form.
 func TestEveryServePathCarriesTheGeneratedETag(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/app.html"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/app", Destination: "/app.html"}},
 	}, map[string]Object{
 		key("index.html"): {Body: []byte("<h1>spa</h1>"), ContentType: "text/html"},
 		key("app.html"):   {Body: []byte("<h1>app</h1>"), ContentType: "text/html"},

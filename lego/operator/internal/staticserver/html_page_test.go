@@ -21,8 +21,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w8/317: a prerendered site (SvelteKit adapter-static, Next.js export, Astro
@@ -42,9 +40,9 @@ func htmlPageObjects() map[string]Object {
 func TestAnExtensionlessPathServesItsHTMLPageInPlace(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
 		NoSPAFallback: true,
-		Headers:       []appv1alpha1.StaticHeader{{Path: "/about", Name: "X-About", Value: "yes"}, {Path: "/about.html", Name: "X-File", Value: "leaked"}},
+		Headers:       []StaticHeader{{Path: "/about", Name: "X-About", Value: "yes"}, {Path: "/about.html", Name: "X-File", Value: "leaked"}},
 		// A catch-all SPA rewrite must not claim a published page.
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
 	}, htmlPageObjects())
 	file := do(h, http.MethodGet, "/about.html")
 	if file.Code != http.StatusOK || file.Body.String() != "ABOUT" {
@@ -106,7 +104,7 @@ func TestAPageAndADirectoryEachAnswerTheirOwnForm(t *testing.T) {
 func TestARewriteToAnExtensionlessPathServesItsPage(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
 		NoSPAFallback: true,
-		Routes:        []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/team", Destination: "/about"}},
+		Routes:        []StaticRoute{{Type: "rewrite", Source: "/team", Destination: "/about"}},
 	}, htmlPageObjects())
 	if rec := do(h, http.MethodGet, "/team"); rec.Code != http.StatusOK || rec.Body.String() != "ABOUT" {
 		t.Fatalf("rewrite /team -> /about => %d %q, want 200 ABOUT", rec.Code, rec.Body)
@@ -121,7 +119,7 @@ func TestAPageWinsOverABrokenRule(t *testing.T) {
 	objs[key(name+".html")] = Object{Body: []byte("LONG"), ContentType: "text/html"}
 	h, _ := newTestHandler(t, Site{
 		NoSPAFallback: true,
-		Routes:        []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/*", Destination: "/" + strings.Repeat(":splat/", 250)}},
+		Routes:        []StaticRoute{{Type: "redirect", Source: "/*", Destination: "/" + strings.Repeat(":splat/", 250)}},
 	}, objs)
 	if rec := do(h, http.MethodGet, "/"+name); rec.Code != http.StatusOK || rec.Body.String() != "LONG" {
 		t.Fatalf("/%s => %d %q, want the page", name, rec.Code, rec.Body)
@@ -135,7 +133,7 @@ func TestAPageWinsOverABrokenRule(t *testing.T) {
 // rewrite; it never degrades into a rule or the root page.
 func TestAPageOriginFailureIsNotAMiss(t *testing.T) {
 	h, origin := newTestHandler(t, Site{
-		Routes: []appv1alpha1.StaticRoute{
+		Routes: []StaticRoute{
 			{Type: "rewrite", Source: "/team", Destination: "/about"},
 			{Type: "rewrite", Source: "/*", Destination: "/index.html"},
 		},

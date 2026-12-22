@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package edgecache
+package cachepolicy
 
 import (
 	"errors"
@@ -26,7 +26,7 @@ import (
 )
 
 // maxFreshnessTTL is the RFC 9111 §1.2.2 upper bound for delta-seconds
-// (2^31 - 1 seconds, matching upstreamAge's 31-bit clamp).
+// (2^31 - 1 seconds, matching Age's 31-bit clamp).
 const maxFreshnessTTL = time.Duration(math.MaxInt32) * time.Second
 
 // cacheDirectives holds the parsed RFC 9111 §5.2 / RFC 5861 response

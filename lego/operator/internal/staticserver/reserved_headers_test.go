@@ -21,8 +21,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestReservedHeaderRulesCannotBreakResponses is w4/204: a saved
@@ -31,7 +29,7 @@ import (
 // real server is used because a recorder does not enforce body framing.
 func TestReservedHeaderRulesCannotBreakResponses(t *testing.T) {
 	body := "<!doctype html><h1>home</h1>"
-	h, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{
+	h, _ := newTestHandler(t, Site{Headers: []StaticHeader{
 		{Path: "/*", Name: "Content-Length", Value: "1"},
 		{Path: "/*", Name: "connection", Value: "close"},
 		{Path: "/*", Name: "TE", Value: "trailers"},
@@ -58,7 +56,7 @@ func TestReservedHeaderRulesCannotBreakResponses(t *testing.T) {
 }
 
 func TestCrossTenantSetCookieRulesAreNotEmitted(t *testing.T) {
-	headers := []appv1alpha1.StaticHeader{
+	headers := []StaticHeader{
 		{Path: "/*", Name: "Set-Cookie", Value: "a=1; Path=/"},
 		{Path: "/*", Name: "Set-Cookie", Value: "bad1=1; Domain=onbex.co"},
 		{Path: "/*", Name: "Set-Cookie", Value: "bad2=1; Domain = onbex.co"},
@@ -95,7 +93,7 @@ func TestCrossTenantSetCookieRulesAreNotEmitted(t *testing.T) {
 }
 
 func TestEdgeOwnedHeaderRulesAreNotEmitted(t *testing.T) {
-	headers := []appv1alpha1.StaticHeader{
+	headers := []StaticHeader{
 		{Path: "/*", Name: "x-render-routing", Value: "suspend-by-user"},
 		{Path: "/*", Name: "CF-Cache-Status", Value: "HIT"},
 		{Path: "/*", Name: " cf-ray ", Value: "forged-ray"},
@@ -103,7 +101,7 @@ func TestEdgeOwnedHeaderRulesAreNotEmitted(t *testing.T) {
 		{Path: "/*", Name: "x-render-origin-server", Value: "forged-origin"},
 		{Path: "/*", Name: "X-Kept", Value: "yes"},
 	}
-	for label, apply := range map[string]func(http.Header, []appv1alpha1.StaticHeader, string){
+	for label, apply := range map[string]func(http.Header, []StaticHeader, string){
 		"applyHeaders":      applyHeaders,
 		"applyErrorHeaders": applyErrorHeaders,
 	} {

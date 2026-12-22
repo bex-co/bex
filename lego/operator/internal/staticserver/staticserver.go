@@ -29,7 +29,10 @@ limitations under the License.
 // The handler is decoupled from Kubernetes and S3 via two seams — Resolver
 // (host → Site) and Origin (key → bytes) — so the edge-rule behavior is unit
 // tested with fakes (staticserver_test.go); the real wiring lives in resolver.go
-// (a controller-runtime cache over static_site Apps) and s3origin.go.
+// (a controller-runtime cache over static_site Apps, read through the App view
+// in crd.go, which is no API, so controller-gen renders no CRD from this
+// package) and s3origin.go.
+// +kubebuilder:skip
 package staticserver
 
 import (
@@ -53,11 +56,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/byterange"
-	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
 	"github.com/bex-co/bex/lego/types/netutil"
 	"github.com/bex-co/bex/lego/types/routepattern"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // ErrNotFound is what an Origin returns when the requested key does not exist.
@@ -184,11 +186,11 @@ type Origin interface {
 
 // Site is the serving config for one static_site App, keyed by request host.
 type Site struct {
-	AppID    string                     // first object-key segment (legacy sites)
-	Revision string                     // last key segment (e.g. "rev-7"); immutable per revision
-	Prefix   string                     // full object-key prefix including trailing slash when known
-	Routes   []appv1alpha1.StaticRoute  // ordered redirect/rewrite rules
-	Headers  []appv1alpha1.StaticHeader // custom response headers by path
+	AppID    string         // first object-key segment (legacy sites)
+	Revision string         // last key segment (e.g. "rev-7"); immutable per revision
+	Prefix   string         // full object-key prefix including trailing slash when known
+	Routes   []StaticRoute  // ordered redirect/rewrite rules
+	Headers  []StaticHeader // custom response headers by path
 	// Incarnation is the App's UID. Object keys restart at rev-1 when a site is
 	// deleted and recreated under its name, so the cache keys by it too
 	// (cacheKey, w8/146).
@@ -396,7 +398,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 		defer func(ctx context.Context) { h.metrics.request(ctx, outcome) }(r.Context())
 	}
 	// A published file replaces it in serveObject (cachestatus.go).
-	w.Header().Set(edgecache.StatusHeader, defaultCacheStatus(r.Method))
+	w.Header().Set(cachepolicy.StatusHeader, defaultCacheStatus(r.Method))
 	if !ok {
 		noteOutcome(r, outcomeUnknownHost)
 		http.Error(w, "no static site for host", http.StatusNotFound)
@@ -750,7 +752,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	hdr := w.Header()
 	servedType := contentType(servedPath, obj.ContentType)
 	setFileHeaders(hdr, site, requestPath, servedType, obj)
-	hdr.Set(edgecache.StatusHeader, fileCacheStatus(obj.cached, hdr))
+	hdr.Set(cachepolicy.StatusHeader, fileCacheStatus(obj.cached, hdr))
 	tag, lastModified := hdr.Get("Etag"), hdr.Get("Last-Modified")
 
 	// A revalidation of the file the visitor holds is answered before any body
@@ -759,7 +761,7 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 	// The tag setFileHeaders settled is the one a 304 carries in any coding
 	// (encodeBody only weakens it, which the weak comparison ignores), so this
 	// is the 304 http.ServeContent would answer below.
-	if inm := r.Header.Values("If-None-Match"); len(inm) > 0 && edgecache.NoneMatch(strings.Join(inm, ","), tag) {
+	if inm := r.Header.Values("If-None-Match"); len(inm) > 0 && cachepolicy.NoneMatch(strings.Join(inm, ","), tag) {
 		writeNotModified(w)
 		noteOutcome(r, outcomeNotModified)
 		return
@@ -855,7 +857,7 @@ func (h *Handler) leaseBody(w http.ResponseWriter, r *http.Request, site Site, o
 		h.metrics.shed(shedLiveBodies)
 		hdr := w.Header()
 		clear(hdr)
-		hdr.Set(edgecache.StatusHeader, defaultCacheStatus(r.Method))
+		hdr.Set(cachepolicy.StatusHeader, defaultCacheStatus(r.Method))
 		serveSiteBusy(w, r, site, requestPath)
 		return nil, false
 	}
@@ -1244,7 +1246,7 @@ const (
 // source grammar; expandDestCaptures puts what it captured into the
 // destination. skipLocalRewrites passes over every same-site rewrite, so a
 // later rule may still match (renderUnrewrittenExtensions).
-func matchRoutes(routes []appv1alpha1.StaticRoute, reqPath string, skipLocalRewrites bool) (routeAction, *url.URL, error) {
+func matchRoutes(routes []StaticRoute, reqPath string, skipLocalRewrites bool) (routeAction, *url.URL, error) {
 	for _, rt := range routes {
 		stars, names, ok := matchRouteSource(rt.Source, reqPath)
 		if !ok {
@@ -1587,9 +1589,9 @@ func matchHeaderPattern(pattern, reqPath string) bool {
 // attribute) is skipped: the API refuses it, but a rule saved before that
 // check or a hand-applied CR must not abort responses or leak cookies across
 // shared-hosting tenants (w4/204, w34-routine/090).
-func applyHeaders(h http.Header, headers []appv1alpha1.StaticHeader, reqPath string) {
+func applyHeaders(h http.Header, headers []StaticHeader, reqPath string) {
 	for _, rule := range headers {
-		if appv1alpha1.ReservedStaticHeader(rule.Name) || edgeOwnedHeader(rule.Name) || appv1alpha1.CrossTenantSetCookie(rule.Name, rule.Value) {
+		if reservedStaticHeader(rule.Name) || edgeOwnedHeader(rule.Name) || crossTenantSetCookie(rule.Name, rule.Value) {
 			continue
 		}
 		if matchHeaderPattern(rule.Path, reqPath) {
@@ -1611,9 +1613,9 @@ var errorBodyHeaderNames = map[string]struct{}{
 // response, skipping body-identity names and cross-tenant Set-Cookie rules.
 // Callers that need a platform Retry-After must set it after this helper (see
 // serveSiteBusy).
-func applyErrorHeaders(h http.Header, headers []appv1alpha1.StaticHeader, reqPath string) {
+func applyErrorHeaders(h http.Header, headers []StaticHeader, reqPath string) {
 	for _, rule := range headers {
-		if _, blocked := errorBodyHeaderNames[http.CanonicalHeaderKey(rule.Name)]; blocked || edgeOwnedHeader(rule.Name) || appv1alpha1.CrossTenantSetCookie(rule.Name, rule.Value) {
+		if _, blocked := errorBodyHeaderNames[http.CanonicalHeaderKey(rule.Name)]; blocked || edgeOwnedHeader(rule.Name) || crossTenantSetCookie(rule.Name, rule.Value) {
 			continue
 		}
 		if matchHeaderPattern(rule.Path, reqPath) {

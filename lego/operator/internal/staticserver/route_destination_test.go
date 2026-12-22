@@ -19,8 +19,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestRouteDestinationExpansionBudget(t *testing.T) {
@@ -59,7 +57,7 @@ func TestRouteDestinationExpansionBudget(t *testing.T) {
 func TestRouteDestinationBudgetRejectsBeforeFallback(t *testing.T) {
 	for _, action := range []string{"redirect", "rewrite"} {
 		t.Run(action, func(t *testing.T) {
-			h, origin := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{
+			h, origin := newTestHandler(t, Site{Routes: []StaticRoute{{
 				Type: action, Source: "/jump/*", Destination: "/" + strings.Repeat(":splat/", 250),
 			}}}, map[string]Object{key("index.html"): {Body: []byte("SPA fallback")}})
 			requestPath := "/jump/" + strings.Repeat("a", 100)

@@ -1,12 +1,12 @@
 # w37 · m1136 — Decouple `static-server` binary dependencies and add a binary-diff image pin so operator deploys stop wiping its cache
 
-**Worker:** worker37 **Goal:** eliminate unnecessary `bex-static-server` pod restarts (and cache wipes) during unrelated operator deploys by decoupling `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache`, then pinning `static-server` independently via binary-diff in `scripts/ops/operator-pins.sh` using the safe two-commit GitOps rollout. **Status:** todo
+**Worker:** worker37 **Goal:** eliminate unnecessary `bex-static-server` pod restarts (and cache wipes) during unrelated operator deploys by decoupling `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache`, then pinning `static-server` independently via binary-diff in `scripts/ops/operator-pins.sh` using the safe two-commit GitOps rollout. **Status:** in progress (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Decouple `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache` and add a binary-identity regression test](t001.md) | 1h45m | — |
+| t001 | [Decouple `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache` and add a binary-identity regression test](done/t001.md) — **DONE** | 1h45m | — |
 | t002 | [Add `static-server` (`/staticserver`) binary-diff pin and Deployment rollout support, and land Commit 1 initializing the pin in `bex.yaml`](t002.md) | 1h30m | w37/m1136/t001 |
 | t003 | [Land Commit 2 switching `config/staticserver/deployment.yaml` to `static-server:latest` and updating pin validators after Argo syncs Commit 1](t003.md) | 45m | w37/m1136/t002 |
 | t004 | [Verify in production that a subsequent non-`staticserver` operator deploy holds the `static-server` pin and rolls zero pods](t004.md) | 30m | w37/m1136/t003 |
@@ -20,6 +20,16 @@
 - `scripts/ops/operator-pins.sh`, `scripts/ops/deploy-superseded.sh`, `.github/workflows/deploy.yml`, `lego/operator/config/deploy/kustomization.yaml`, `lego/operator/Makefile`, `scripts/image-pin-validate.sh`, and `scripts/gitops-validate.sh` support the `static-server` pin mapped to `/staticserver` with Deployment rollout awareness (without breaking the `DaemonSet` `wait_for_proxies` contract pinned by `gitops-validate.sh`).
 - Rollout strictly follows the two-commit GitOps sequence (`docs/ADR021-keyvalue-management.md`): Commit 1 adds `static-server=ghcr.io/bex-co/bex-operator@sha256:<current>` to `deploy/gitops/base/bex.yaml` and syncs cleanly; only afterward does Commit 2 change `config/staticserver/deployment.yaml` from `controller:latest` to `static-server:latest` (zero `ImagePullBackOff`).
 - Live production verification confirms a non-`staticserver` operator deploy bumps `controller` while holding `static-server` on its existing digest and keeping `bex-static-server` pods unrolled (preserving their cache across deploys).
+
+## Triage (2026-12-22, worker37)
+
+**Work.** The premise held on `363405b411`: `go list -deps ./cmd/staticserver` named `lego/types/v1alpha1` and `internal/edgecache`, and `config/staticserver/deployment.yaml` ran `controller:latest`, so every operator deploy rolled `bex-static-server` whatever its binary. Of the 35 production deploys from 2026-12-08 to 2026-12-22, 24 changed a non-test file of a package `/staticserver` linked, most of them `lego/types/v1alpha1`; at most 9 touch one it links after t001. Re-checked against w37/m1133, w37/m1134 and w37/m1135: w37/m1135 made a roll costlier, not cheaper. Each replica's 4 GiB disk cache is an `emptyDir`, so a roll empties both, peer ownership re-hashes onto the new pod IPs, and a roll takes two surge-and-drain cycles (10 s drain, 25 s grace). Production showed it: both pods started 2026-12-22 07:16Z, when Argo synced w37/m1135's manifest onto the old image.
+
+Deviations from the plan, all following its intent:
+
+- The coupling was wider than t001 named. `internal/staticserver` itself read `v1alpha1` (the resolver, the route and header types, three header rules), `internal/appwatch` and `internal/edgecache` both linked `v1alpha1`, `internal/notserving` linked `edgecache`, and w37/m1134 and w37/m1135 had added `edgecache.NoneMatch`, `Rendezvous` and `EmptyDir` to the static server's needs.
+- Render's cache rules moved into `internal/cachepolicy` (status header, response TTL policy, directives, `NoneMatch`, `Rendezvous`, `EmptyDir`), which `edgecache` now builds on, instead of a header-only leaf. The App view lives in `internal/staticserver/crd.go`, beside the resolver that reads it, not in `cmd/staticserver`. The view copies the two header rules too (`ReservedStaticHeader`, `CrossTenantSetCookie`), pinned by a drift test, so the push touches neither `lego/types` nor bex-api. The SNI proxies' view checker and binary builder became `internal/pintest`, shared by both proofs.
+- The SNI pins are `kv-sni-proxy`/`pg-sni-proxy`, not `postgres-proxy`/`keyvalue-proxy`.
 
 ## Source + Goal linkage
 

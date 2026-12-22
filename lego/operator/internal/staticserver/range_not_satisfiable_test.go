@@ -25,8 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // Render answers a range past the end of a file with that file's headers and
@@ -35,7 +33,7 @@ import (
 // Range addresses, with the site's rules (captured 2026-12-02 on two sites,
 // docs/render-artifacts/static-site-large-files.md, w6/213).
 
-var rangeSiteRules = []appv1alpha1.StaticHeader{
+var rangeSiteRules = []StaticHeader{
 	{Path: "/*", Name: "X-Frame-Options", Value: "DENY"},
 	{Path: "/logo.png", Name: "Cache-Control", Value: "public, max-age=3600"},
 }

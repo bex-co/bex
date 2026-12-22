@@ -28,7 +28,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/byterange"
-	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
 
 // Objects larger than maxOriginObjectBytes (w6/m737, ADR029 § Files above the
@@ -305,7 +305,7 @@ func (s *streamWriter) WriteHeader(code int) {
 			s.failed = true
 			hdr := s.Header()
 			clear(hdr)
-			hdr.Set(edgecache.StatusHeader, defaultCacheStatus(s.r.Method))
+			hdr.Set(cachepolicy.StatusHeader, defaultCacheStatus(s.r.Method))
 			serveOriginError(s.ResponseWriter, s.r, s.site, s.requestPath, err)
 			return
 		}

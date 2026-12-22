@@ -34,8 +34,6 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // peerSite is the site a test pool serves.
@@ -282,7 +280,7 @@ func TestAForwardKeepsTheVisitorsRequest(t *testing.T) {
 	release := func() { once.Do(func() { close(events) }) }
 	defer release()
 	site := peerSite
-	site.Routes = []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/:splat"}}
+	site.Routes = []StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/:splat"}}
 	origin := newFakeOrigin(map[string]Object{})
 	var ownerGot atomic.Pointer[http.Request]
 	pool := newPool(t, 2, site, origin, func(i int, next http.Handler) http.Handler {
@@ -567,7 +565,7 @@ func TestAHandlerWithoutPeersDropsTheMarker(t *testing.T) {
 		got.Store("hop", r.Header.Get(peerHopHeader))
 	}))
 	defer upstream.Close()
-	site := Site{Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/:splat"}}}
+	site := Site{Routes: []StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/:splat"}}}
 	h, _ := newTestHandler(t, site, nil)
 	h.external = newExternalProxy(func(net.IP) bool { return false })
 	doWith(h, http.MethodGet, "/api/x", http.Header{peerHopHeader: {"1"}})

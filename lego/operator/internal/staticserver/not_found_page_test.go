@@ -37,7 +37,7 @@ import (
 func TestMissServes404HTMLWithStatus404(t *testing.T) {
 	site := Site{
 		NoSPAFallback: true,
-		Headers:       []appv1alpha1.StaticHeader{{Path: "/*", Name: "X-Site", Value: "yes"}},
+		Headers:       []StaticHeader{{Path: "/*", Name: "X-Site", Value: "yes"}},
 	}
 	h, _ := newTestHandler(t, site, map[string]Object{
 		key("index.html"): {Body: []byte("HOME"), ContentType: "text/html"},
@@ -75,7 +75,7 @@ func TestMissServes404HTMLWithStatus404(t *testing.T) {
 // w6/214), and on the platform host Render's HSTS replaces the site's
 // (w6/206).
 func TestThe404PageTakesTheSitesRulesAsAFileDoes(t *testing.T) {
-	h, _ := newTestHandler(t, Site{NoSPAFallback: true, Headers: []appv1alpha1.StaticHeader{
+	h, _ := newTestHandler(t, Site{NoSPAFallback: true, Headers: []StaticHeader{
 		{Path: "/*", Name: "Cache-Control", Value: "no-store"},
 		{Path: "/*", Name: "Strict-Transport-Security", Value: "max-age=60"},
 		{Path: "/*", Name: "Content-Type", Value: "text/plain; charset=utf-8"},
@@ -170,7 +170,7 @@ func TestMissWithoutA404PageIsAPlain404(t *testing.T) {
 func TestSPARewriteStillServesTheIndex(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
 		NoSPAFallback: true,
-		Routes:        []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
+		Routes:        []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}},
 	}, map[string]Object{
 		key("index.html"): {Body: []byte("HOME"), ContentType: "text/html"},
 		key("404.html"):   {Body: []byte("custom 404"), ContentType: "text/html"},
@@ -199,7 +199,7 @@ func TestResolverGivesNewSitesRendersMissHandling(t *testing.T) {
 			t.Fatal(err)
 		}
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
-		resolver := NewCachedResolver(cl, "bex-system", "onbex.co")
+		resolver := NewCachedResolver(asServed(cl), "bex-system", "onbex.co")
 		if err := resolver.Refresh(context.Background()); err != nil {
 			t.Fatal(err)
 		}

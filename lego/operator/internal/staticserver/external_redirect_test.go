@@ -18,15 +18,13 @@ package staticserver
 import (
 	"net/http"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // A redirect may name a fixed external host, as on Render, and a capture can
 // never change the host (w8/162). (A rewrite may too since w8/184; see
 // proxy_test.go.)
 func TestRedirectToExternalHost(t *testing.T) {
-	routes := []appv1alpha1.StaticRoute{
+	routes := []StaticRoute{
 		{Type: "redirect", Source: "/maps/*", Destination: "https://cdn.example.com/maps/*"},
 		{Type: "redirect", Source: "/old", Destination: "https://example.org/new?x=1"},
 		{Type: "redirect", Source: "/at/*", Destination: "https://cdn.example.com/:splat"},

@@ -24,7 +24,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
 
 func TestSuspendedPageMatchesRenderCapture(t *testing.T) {
@@ -107,8 +107,8 @@ func TestWriteSuspendedMatrix(t *testing.T) {
 				if got := rec.Header().Get(RoutingHeader); got != tc.wantRouting {
 					t.Errorf("%s = %q, want %q", RoutingHeader, got, tc.wantRouting)
 				}
-				if got := rec.Header().Get(edgecache.StatusHeader); got != tc.wantCache {
-					t.Errorf("%s = %q, want %q", edgecache.StatusHeader, got, tc.wantCache)
+				if got := rec.Header().Get(cachepolicy.StatusHeader); got != tc.wantCache {
+					t.Errorf("%s = %q, want %q", cachepolicy.StatusHeader, got, tc.wantCache)
 				}
 				if got := rec.Header().Get("Vary"); got != tc.wantVary {
 					t.Errorf("Vary = %q, want %q", got, tc.wantVary)

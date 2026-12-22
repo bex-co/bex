@@ -22,8 +22,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func routeURLRequest(t *testing.T, server *httptest.Server, method, target string) (*http.Response, string) {
@@ -57,7 +55,7 @@ func TestRouteURLRedirectPreservesCapturedFilename(t *testing.T) {
 			for _, tc := range cases {
 				objects[key("docs/"+tc.decoded)] = Object{Body: []byte(tc.decoded), ContentType: "application/yaml"}
 			}
-			h, _ := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: destination}}, Headers: []appv1alpha1.StaticHeader{{Path: "/jump/*", Name: "X-Original", Value: "yes"}}}, objects)
+			h, _ := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: destination}}, Headers: []StaticHeader{{Path: "/jump/*", Name: "X-Original", Value: "yes"}}}, objects)
 			server := httptest.NewServer(h)
 			defer server.Close()
 			for _, tc := range cases {
@@ -104,7 +102,7 @@ func TestRouteURLRewriteResolvesConfiguredURLPath(t *testing.T) {
 		{"/docs/a%255Cb.yaml", "docs/a%5Cb.yaml"},
 	} {
 		t.Run(tc.destination, func(t *testing.T) {
-			h, origin := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/rewrite.yaml", Destination: tc.destination}}, Headers: []appv1alpha1.StaticHeader{{Path: "/rewrite.yaml", Name: "X-Original", Value: "yes"}, {Path: "/docs/*", Name: "X-Destination", Value: "no"}}}, map[string]Object{key(tc.object): {Body: []byte("original " + tc.object), ContentType: "application/yaml"}})
+			h, origin := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "rewrite", Source: "/rewrite.yaml", Destination: tc.destination}}, Headers: []StaticHeader{{Path: "/rewrite.yaml", Name: "X-Original", Value: "yes"}, {Path: "/docs/*", Name: "X-Destination", Value: "no"}}}, map[string]Object{key(tc.object): {Body: []byte("original " + tc.object), ContentType: "application/yaml"}})
 			server := httptest.NewServer(h)
 			defer server.Close()
 			parsed, err := url.Parse(tc.destination)

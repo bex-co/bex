@@ -49,7 +49,6 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/hostingdomain"
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 	"github.com/bex-co/bex/lego/types/env"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 var setupLog = ctrl.Log.WithName("staticserver")
@@ -204,7 +203,9 @@ func main() {
 		setupLog.Error(err, "add client-go scheme")
 		os.Exit(1)
 	}
-	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+	// The App view, never lego/types/v1alpha1: a CRD edit then leaves this
+	// binary byte-identical, so a deploy keeps its pin (w37/m1136).
+	if err := staticserver.AddToScheme(scheme); err != nil {
 		setupLog.Error(err, "add app scheme")
 		os.Exit(1)
 	}
@@ -228,9 +229,8 @@ func main() {
 			setupLog.Error(err, "load kube config")
 			os.Exit(1)
 		}
-		apps, changed, err := appwatch.Start(ctx, cfg, scheme, namespace, func(app *appv1alpha1.App) bool {
-			return app.Spec.Type == appv1alpha1.TypeStaticSite
-		})
+		static := func(app *staticserver.App) bool { return app.Spec.Type == staticserver.TypeStaticSite }
+		apps, changed, err := appwatch.Start(ctx, cfg, scheme, namespace, &staticserver.App{}, static)
 		if err != nil {
 			setupLog.Error(err, "watch apps")
 			os.Exit(1)

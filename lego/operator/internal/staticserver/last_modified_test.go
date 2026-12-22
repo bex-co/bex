@@ -24,8 +24,6 @@ import (
 	"strconv"
 	"testing"
 	"time"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // Render sends every file, and a site's 404.html page, its own upload time as
@@ -53,7 +51,7 @@ var logoBytes = bytes.Repeat([]byte{0x89, 'P', 'N', 'G', 0, 1, 2, 3}, 512)
 func lastModifiedSite(t *testing.T, site Site) (*Handler, *fakeOrigin) {
 	t.Helper()
 	site.NoSPAFallback = true
-	site.Routes = append(site.Routes, appv1alpha1.StaticRoute{Type: "rewrite", Source: "/about", Destination: "/index.html"})
+	site.Routes = append(site.Routes, StaticRoute{Type: "rewrite", Source: "/about", Destination: "/index.html"})
 	return newTestHandler(t, site, map[string]Object{
 		key("index.html"):  {Body: repeated("<p>home</p>\n"), ContentType: "text/html", LastModified: pageUploaded},
 		key("style.css"):   {Body: []byte("body{margin:0}"), ContentType: "text/css", LastModified: assetUploaded},
@@ -245,7 +243,7 @@ func TestACachedObjectKeepsItsUploadTime(t *testing.T) {
 // replaces the generated tag (w4/272), and its 304 keeps the rule's value.
 func TestALastModifiedRuleReplacesTheUploadTime(t *testing.T) {
 	const ruled = "Fri, 01 Jan 2021 00:00:00 GMT"
-	h, _ := lastModifiedSite(t, Site{Headers: []appv1alpha1.StaticHeader{{Path: "/style.css", Name: "Last-Modified", Value: ruled}}})
+	h, _ := lastModifiedSite(t, Site{Headers: []StaticHeader{{Path: "/style.css", Name: "Last-Modified", Value: ruled}}})
 	first := do(h, http.MethodGet, "/style.css")
 	if got := first.Header().Get("Last-Modified"); got != ruled {
 		t.Fatalf("Last-Modified = %q, want the rule's %q", got, ruled)

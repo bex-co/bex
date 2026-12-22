@@ -76,7 +76,7 @@ func TestPublishedSiteSuspendResumeWhileNewerBuildHeld(t *testing.T) {
 			if err := cl.Get(ctx, client.ObjectKeyFromObject(app), app); err != nil {
 				t.Fatal(err)
 			}
-			resolver := NewCachedResolver(cl, app.Namespace, "onbex.co")
+			resolver := NewCachedResolver(asServed(cl), app.Namespace, "onbex.co")
 			origin := newFakeOrigin(map[string]Object{
 				publishedPrefix + "index.html": {Body: []byte("published page"), ContentType: "text/html"},
 				publishedPrefix + "app.js":     {Body: []byte("published asset")},
@@ -150,7 +150,7 @@ func TestPublishedSiteSuspendResumeWhileNewerBuildHeld(t *testing.T) {
 }
 
 func TestStaticServePrefixRecordedThenLegacy(t *testing.T) {
-	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web"}}
+	app := &App{ObjectMeta: metav1.ObjectMeta{Name: "web"}}
 	app.Status.ActiveRevision = "rev-1"
 	if got, want := staticServePrefix(app), "web/rev-1/"; got != want {
 		t.Errorf("legacy fallback = %q, want %q", got, want)
@@ -196,7 +196,7 @@ func TestHeaderSnapshotRefreshPreservesPublicationAcrossHosts(t *testing.T) {
 		Status: appv1alpha1.AppStatus{ActiveRevision: rev, StaticPrefix: appID + "/" + rev + "/"},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).WithStatusSubresource(app).Build()
-	resolver := NewCachedResolver(cl, app.Namespace, "onbex.co")
+	resolver := NewCachedResolver(asServed(cl), app.Namespace, "onbex.co")
 	origin := newFakeOrigin(map[string]Object{key("theme.css"): {Body: []byte("original"), ContentType: "text/css"}})
 	h := New(resolver, origin, 1<<20)
 	assertPolicy := func(want string) {
@@ -259,7 +259,7 @@ func TestRunReloadsOnAnAppChange(t *testing.T) {
 			defer lists.Add(1)
 			return c.List(ctx, list, opts...)
 		}}).Build()
-	resolver := NewCachedResolver(cl, app.Namespace, "onbex.co")
+	resolver := NewCachedResolver(asServed(cl), app.Namespace, "onbex.co")
 	changed := make(chan struct{}, 1)
 	go resolver.Run(t.Context(), time.Hour, changed, nil)
 	for lists.Load() == 0 {
@@ -296,7 +296,7 @@ func TestStartServesLiveHostsBeforeAnyBackgroundRefresh(t *testing.T) {
 		Status:     appv1alpha1.AppStatus{ActiveRevision: rev, StaticPrefix: appID + "/" + rev + "/"},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).WithStatusSubresource(app).Build()
-	resolver := NewCachedResolver(cl, app.Namespace, "onbex.co")
+	resolver := NewCachedResolver(asServed(cl), app.Namespace, "onbex.co")
 	never := make(chan struct{})
 	if err := resolver.Start(t.Context(), time.Hour, never, func(err error) { t.Error(err) }); err != nil {
 		t.Fatal(err)
@@ -310,7 +310,7 @@ func TestStartServesLiveHostsBeforeAnyBackgroundRefresh(t *testing.T) {
 // listener with an empty host map.
 func TestStartFailsWhenTheFirstSnapshotCannotBeBuilt(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).Build() // App kind unregistered: List fails
-	resolver := NewCachedResolver(cl, "apps", "onbex.co")
+	resolver := NewCachedResolver(asServed(cl), "apps", "onbex.co")
 	if err := resolver.Start(t.Context(), time.Hour, make(chan struct{}), nil); err == nil {
 		t.Fatal("Start succeeded without a snapshot")
 	}

@@ -17,7 +17,10 @@ limitations under the License.
 // Package appwatch keeps a watch-backed, in-memory copy of every App and
 // signals each change, so the public host indexes in the activator and the
 // static-server learn a new or changed service within one watch event instead
-// of one poll interval (w4/m235).
+// of one poll interval (w4/m235). Each reads the App through its own type: the
+// activator through lego/types/v1alpha1, the static server through the view in
+// internal/staticserver, so this package links neither and /staticserver
+// stays byte-identical across a CRD edit (w37/m1136).
 package appwatch
 
 import (
@@ -30,16 +33,15 @@ import (
 	toolscache "k8s.io/client-go/tools/cache"
 	crcache "sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// Start syncs an App cache (every namespace, or only namespace when set) and
-// returns it with a channel that receives after an App that relevant accepts
-// (every App when nil) is added, changed or deleted. Signals coalesce: a reader
-// that is busy sees one pending signal, not one per event, and rebuilds from
-// the cache, which costs no API call.
-func Start(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, namespace string, relevant func(*appv1alpha1.App) bool) (client.Reader, <-chan struct{}, error) {
+// Start syncs an App cache (every namespace, or only namespace when set) of
+// app's type, which scheme registers under the App kind, and returns it with a
+// channel that receives after an App that relevant accepts (every App when
+// nil) is added, changed or deleted. Signals coalesce: a reader that is busy
+// sees one pending signal, not one per event, and rebuilds from the cache,
+// which costs no API call.
+func Start[T client.Object](ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, namespace string, app T, relevant func(T) bool) (client.Reader, <-chan struct{}, error) {
 	opts := crcache.Options{Scheme: scheme, DefaultTransform: crcache.TransformStripManagedFields()}
 	if namespace != "" {
 		opts.DefaultNamespaces = map[string]crcache.Config{namespace: {}}
@@ -48,7 +50,7 @@ func Start(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, namesp
 	if err != nil {
 		return nil, nil, fmt.Errorf("appwatch: new cache: %w", err)
 	}
-	informer, err := apps.GetInformer(ctx, &appv1alpha1.App{})
+	informer, err := apps.GetInformer(ctx, app)
 	if err != nil {
 		return nil, nil, fmt.Errorf("appwatch: app informer: %w", err)
 	}
@@ -82,13 +84,13 @@ func Start(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, namesp
 // signaller sends one coalesced signal on changed for each event that touches
 // an App relevant accepts (every App when nil); an update counts when either
 // its old or new state is relevant, so an App leaving the set is seen too.
-func signaller(changed chan<- struct{}, relevant func(*appv1alpha1.App) bool) toolscache.ResourceEventHandlerFuncs {
+func signaller[T client.Object](changed chan<- struct{}, relevant func(T) bool) toolscache.ResourceEventHandlerFuncs {
 	signal := func(objs ...any) {
 		for _, obj := range objs {
 			if tombstone, ok := obj.(toolscache.DeletedFinalStateUnknown); ok {
 				obj = tombstone.Obj
 			}
-			if app, ok := obj.(*appv1alpha1.App); !ok || relevant == nil || relevant(app) {
+			if app, ok := obj.(T); !ok || relevant == nil || relevant(app) {
 				select {
 				case changed <- struct{}{}:
 				default:

@@ -33,7 +33,7 @@ import (
 // (w8/322). A saved header rule replaces nosniff, but not HSTS: Render's
 // default replaces the site's own HSTS rule there (w6/206).
 func TestStaticResponsesCarryRendersSecurityHeaders(t *testing.T) {
-	h, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{
+	h, _ := newTestHandler(t, Site{Headers: []StaticHeader{
 		{Path: "/custom/*", Name: "Strict-Transport-Security", Value: "max-age=60"},
 		{Path: "/custom/*", Name: "X-Content-Type-Options", Value: "custom"},
 	}}, map[string]Object{
@@ -92,7 +92,7 @@ func TestOnlyThePlatformHostCarriesRendersHSTSDefault(t *testing.T) {
 		},
 		Status: appv1alpha1.AppStatus{ActiveRevision: rev, StaticPrefix: appID + "/" + rev + "/"},
 	}
-	resolver := NewCachedResolver(fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build(), "", "onbex.co")
+	resolver := NewCachedResolver(asServed(fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()), "", "onbex.co")
 	if err := resolver.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}

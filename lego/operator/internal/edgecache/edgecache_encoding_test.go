@@ -28,6 +28,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
 
 // multiCodingOrigin negotiates zstd > br > gzip > identity from the request's
@@ -387,7 +389,7 @@ func TestLookupGuardNeverServesUnacceptedCachedEntry(t *testing.T) {
 		"",
 		int64(len("corrupt-br")),
 		h.cfg.Now(),
-		responsePolicy{ttl: 10 * time.Minute},
+		cachepolicy.Policy{TTL: 10 * time.Minute},
 	)
 	if !h.store(poisoned, h.generation.Load(), false) {
 		t.Fatal("failed to inject test entry")

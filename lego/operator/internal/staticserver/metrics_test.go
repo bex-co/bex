@@ -35,8 +35,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 	"golang.org/x/sync/semaphore"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w37/m1133: the static server's own telemetry. Each test reads the counters
@@ -189,11 +187,11 @@ func TestEveryAnswerCountsItsOutcomeOnce(t *testing.T) {
 		{name: "a streamed file", objs: map[string]Object{key("big.bin"): (&fakeStream{data: largeFile()}).object("application/octet-stream", `"big"`)},
 			requests: []string{"/big.bin"}, header: http.Header{"Range": {"bytes=0-99"}}, code: 206,
 			want: map[requestOutcome]float64{outcomeBypass: 1}},
-		{name: "a redirect rule", site: Site{Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}}},
+		{name: "a redirect rule", site: Site{Routes: []StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}}},
 			requests: []string{"/old"}, code: 301, want: map[requestOutcome]float64{outcomeRedirect: 1}},
-		{name: "an unsafe redirect", site: Site{Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/old/*", Destination: "/:splat"}}},
+		{name: "an unsafe redirect", site: Site{Routes: []StaticRoute{{Type: "redirect", Source: "/old/*", Destination: "/:splat"}}},
 			requests: []string{"/old/%5Cevil.example"}, code: 400, want: map[requestOutcome]float64{outcomeInvalidRule: 1}},
-		{name: "an unrooted rewrite", site: Site{Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/fn/*", Destination: "replace_with_api_url/*"}}},
+		{name: "an unrooted rewrite", site: Site{Routes: []StaticRoute{{Type: "rewrite", Source: "/fn/*", Destination: "replace_with_api_url/*"}}},
 			requests: []string{"/fn/graphql"}, code: 400, want: map[requestOutcome]float64{outcomeInvalidRule: 1}},
 		{name: "an external rewrite", site: externalSite(upstream.URL + "/*"),
 			prepare:  func(h *Handler, _ *fakeOrigin) { h.external = newExternalProxy(func(net.IP) bool { return false }) },
@@ -567,7 +565,7 @@ func TestAWaiterWhoLeavesIsNotShed(t *testing.T) {
 
 // No series a request moves carries its host, path or object key.
 func TestNoLabelNamesATenantHostOrPath(t *testing.T) {
-	h, origin, m := instrumentedHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}}},
+	h, origin, m := instrumentedHandler(t, Site{Routes: []StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}}},
 		map[string]Object{key("page.html"): {Body: []byte("page"), ContentType: "text/html"}})
 	origin.errs[key("boom.css")] = errors.New("store down")
 	for _, p := range []string{"/page.html", "/page.html", "/missing.css", "/boom.css", "/old"} {

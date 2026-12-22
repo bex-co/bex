@@ -29,9 +29,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 	"github.com/bex-co/bex/lego/types/netutil"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // External rewrites (w8/184). Render's redirects-and-rewrites page says a
@@ -181,7 +180,7 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 	}
 	// Not one of the site's files: Render's edge reports such an answer as
 	// it reports a web service's, whatever the destination sent (w4/m703).
-	hdr.Set(edgecache.StatusHeader, "DYNAMIC")
+	hdr.Set(cachepolicy.StatusHeader, "DYNAMIC")
 	w.WriteHeader(resp.StatusCode)
 	if r.Method == http.MethodHead {
 		return
@@ -209,7 +208,7 @@ func copyProxyResponseHeaders(dst, src http.Header, platformHost bool) {
 		}
 		if canon == "Set-Cookie" && platformHost {
 			for _, v := range values {
-				if !appv1alpha1.CrossTenantSetCookie(canon, v) {
+				if !crossTenantSetCookie(canon, v) {
 					dst[canon] = append(dst[canon], v)
 				}
 			}

@@ -20,8 +20,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w4/272: a saved ETag rule was emitted, but the handler answered every
@@ -38,11 +36,11 @@ const (
 func conditionalSite(t *testing.T) *Handler {
 	t.Helper()
 	h, _ := newTestHandler(t, Site{
-		Headers: []appv1alpha1.StaticHeader{
+		Headers: []StaticHeader{
 			{Path: "/*", Name: "ETag", Value: savedETag},
 			{Path: "/*", Name: "Cache-Control", Value: savedCache},
 		},
-		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/v", Destination: "/version.txt"}},
+		Routes: []StaticRoute{{Type: "rewrite", Source: "/v", Destination: "/version.txt"}},
 	}, map[string]Object{
 		key("version.txt"): {Body: []byte(versionBytes), ContentType: "text/plain"},
 		key("index.html"):  {Body: []byte(versionBytes), ContentType: "text/html"},
@@ -196,8 +194,8 @@ func TestAContentTypeRuleChangesTheGeneratedETag(t *testing.T) {
 		t.Fatal("no generated ETag without a rule")
 	}
 
-	rule := appv1alpha1.StaticHeader{Path: "/*.dat", Name: "Content-Type", Value: "application/wasm"}
-	typed, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{rule}}, objects)
+	rule := StaticHeader{Path: "/*.dat", Name: "Content-Type", Value: "application/wasm"}
+	typed, _ := newTestHandler(t, Site{Headers: []StaticHeader{rule}}, objects)
 	got := do(typed, http.MethodGet, "/module.dat")
 	tag := got.Header().Get("ETag")
 	// wasm is compressible, so its identity body sends the new tag's weak form
@@ -212,8 +210,8 @@ func TestAContentTypeRuleChangesTheGeneratedETag(t *testing.T) {
 		t.Errorf("revalidating with the new tag => %d, want 304", rec.Code)
 	}
 
-	saved := appv1alpha1.StaticHeader{Path: "/*", Name: "ETag", Value: savedETag}
-	pinned, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{rule, saved}}, objects)
+	saved := StaticHeader{Path: "/*", Name: "ETag", Value: savedETag}
+	pinned, _ := newTestHandler(t, Site{Headers: []StaticHeader{rule, saved}}, objects)
 	if rec := doWith(pinned, http.MethodGet, "/module.dat", http.Header{"If-None-Match": {savedETag}}); rec.Code != http.StatusNotModified || rec.Header().Get("ETag") != savedETag {
 		t.Errorf("a saved ETag rule => %d ETag %q, want 304 under %s", rec.Code, rec.Header().Get("ETag"), savedETag)
 	}

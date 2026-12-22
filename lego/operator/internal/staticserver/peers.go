@@ -31,7 +31,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
 
 // Peer routing (w37/m1135). The Service in front of the static-server
@@ -40,7 +40,7 @@ import (
 // object: the pool would hold one replica's worth of distinct objects and
 // fetch each of them once per replica. A replica therefore forwards a
 // request for a site's path to the replica that owns the path, by rendezvous
-// hashing (edgecache.Rendezvous, as the web services' cache tier routes) over
+// hashing (cachepolicy.Rendezvous, as the web services' cache tier routes) over
 // the replicas the headless peers Service lists, and that replica serves it
 // from its cache. The owner is the path's, whatever the coding asked for, so
 // the pool fetches each object once and keeps one copy of it and its
@@ -227,7 +227,7 @@ func (p *Peers) owner(key string) string {
 	if len(down) > 0 {
 		addrs = slices.DeleteFunc(slices.Clone(addrs), func(addr string) bool { return now.Before(down[addr]) })
 	}
-	if owner := edgecache.Rendezvous(key, addrs); owner != "" {
+	if owner := cachepolicy.Rendezvous(key, addrs); owner != "" {
 		return owner
 	}
 	return p.self

@@ -36,14 +36,14 @@ func TestHeaderPatternsResolvedErrors(t *testing.T) {
 		originErr error
 	}{{400, nil}, {404, nil}, {502, errors.New("origin denied")}, {503, ErrOverloaded}} {
 		t.Run(strconv.Itoa(tc.code), func(t *testing.T) {
-			headers := make([]appv1alpha1.StaticHeader, 1, 5)
-			headers[0] = appv1alpha1.StaticHeader{Path: "/**/*.yaml", Name: "X-Selected", Value: "nested"}
+			headers := make([]StaticHeader, 1, 5)
+			headers[0] = StaticHeader{Path: "/**/*.yaml", Name: "X-Selected", Value: "nested"}
 			for _, name := range []string{"Content-Type", "Content-Length", "Transfer-Encoding", "Retry-After"} {
-				headers = append(headers, appv1alpha1.StaticHeader{Path: "/**/*.yaml", Name: name, Value: "999"})
+				headers = append(headers, StaticHeader{Path: "/**/*.yaml", Name: name, Value: "999"})
 			}
 			site := Site{Headers: headers}
 			if tc.code == 400 {
-				site.Routes = []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/nested/missing.yaml", Destination: "//unsafe.example"}}
+				site.Routes = []StaticRoute{{Type: "redirect", Source: "/nested/missing.yaml", Destination: "//unsafe.example"}}
 			}
 			h, origin := newTestHandler(t, site, nil)
 			if tc.originErr != nil {
@@ -100,7 +100,7 @@ func TestHeaderPatternsDoNotExposeNonStaticApps(t *testing.T) {
 			}
 			app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: appID, Namespace: "apps"}, Spec: appv1alpha1.AppSpec{Type: kind, Host: testHost, Headers: []appv1alpha1.StaticHeader{{Path: "/*", Name: "X-All", Value: "all"}, {Path: "/*.yaml", Name: "X-Root", Value: "root"}}}, Status: appv1alpha1.AppStatus{ActiveRevision: rev}}
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
-			resolver := NewCachedResolver(cl, app.Namespace, "onbex.co")
+			resolver := NewCachedResolver(asServed(cl), app.Namespace, "onbex.co")
 			if err := resolver.Refresh(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -120,7 +120,7 @@ func TestHeaderPatternsDoNotExposeNonStaticApps(t *testing.T) {
 }
 
 func TestHeaderPatternsDecodeSlashExactlyOnce(t *testing.T) {
-	h, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{
+	h, _ := newTestHandler(t, Site{Headers: []StaticHeader{
 		{Path: "/*.yaml", Name: "X-Root", Value: "root"},
 		{Path: "/**/*.yaml", Name: "X-Nested", Value: "nested"},
 	}}, map[string]Object{

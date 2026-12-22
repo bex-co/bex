@@ -48,7 +48,7 @@ func TestHostLookupIgnoresLetterCase(t *testing.T) {
 		Status: appv1alpha1.AppStatus{ActiveRevision: "rev-1", StaticPrefix: prefix},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
-	resolver := NewCachedResolver(cl, "apps", "onbex.co")
+	resolver := NewCachedResolver(asServed(cl), "apps", "onbex.co")
 	if err := resolver.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}

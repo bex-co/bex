@@ -26,7 +26,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
 
 // Render's X-Render-Routing header and its suspension values (captured
@@ -79,7 +79,7 @@ func WriteSuspended(w http.ResponseWriter, r *http.Request, opts SuspendedOption
 	hdr.Del("Retry-After")
 	hdr.Del("Cache-Control")
 	hdr.Set(RoutingHeader, routing)
-	hdr.Set(edgecache.StatusHeader, cacheStatus)
+	hdr.Set(cachepolicy.StatusHeader, cacheStatus)
 	hdr.Set("Content-Type", "text/html; charset=utf-8")
 	hdr.Set("Content-Length", strconv.Itoa(len(page)))
 	w.WriteHeader(http.StatusServiceUnavailable)

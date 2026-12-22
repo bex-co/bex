@@ -18,14 +18,14 @@ package edgecache
 
 import (
 	"context"
-	"hash/fnv"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
 
 // The replicas of a service's cache tier (w3/m489) share one cache by key
@@ -121,27 +121,10 @@ func (h *Handler) owner(key string) string {
 	if set == nil {
 		return ""
 	}
-	if best := Rendezvous(key, set.addrs); best != set.self {
+	if best := cachepolicy.Rendezvous(key, set.addrs); best != set.self {
 		return best
 	}
 	return ""
-}
-
-// Rendezvous is the address among addrs that owns key, "" with none: the one
-// whose fnv-1a hash of key, a NUL and its address is highest. The static
-// server's replicas route by it too (staticserver/peers.go).
-func Rendezvous(key string, addrs []string) string {
-	best, bestScore := "", uint64(0)
-	for _, addr := range addrs {
-		hash := fnv.New64a()
-		_, _ = io.WriteString(hash, key)
-		_, _ = hash.Write([]byte{0})
-		_, _ = io.WriteString(hash, addr)
-		if score := hash.Sum64(); best == "" || score > bestScore {
-			best, bestScore = addr, score
-		}
-	}
-	return best
 }
 
 // others is every peer but this replica.

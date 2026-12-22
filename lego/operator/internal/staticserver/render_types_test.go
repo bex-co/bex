@@ -19,8 +19,6 @@ package staticserver
 import (
 	"net/http"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w8/326: .js, .xml and .webmanifest are served Render's type whatever the
@@ -61,7 +59,7 @@ func TestRenderExtensionTypes(t *testing.T) {
 func TestRenderExtensionTypesServed(t *testing.T) {
 	js, xml, manifest := repeated("console.log('render');\n"), repeated("<url><loc>/a</loc></url>\n"), repeated(`{"name":"a"}`+"\n")
 	h, _ := newTestHandler(t, Site{
-		Headers: []appv1alpha1.StaticHeader{{Path: "/custom/*", Name: "Content-Type", Value: "text/javascript; charset=utf-8"}},
+		Headers: []StaticHeader{{Path: "/custom/*", Name: "Content-Type", Value: "text/javascript; charset=utf-8"}},
 	}, map[string]Object{
 		key("app.js"):                  {Body: js, ContentType: "text/javascript; charset=utf-8"},
 		key("sitemap.xml"):             {Body: xml, ContentType: "text/xml; charset=utf-8"},

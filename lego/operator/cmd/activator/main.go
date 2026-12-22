@@ -120,7 +120,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "activator: k8s client: %v\n", err)
 		os.Exit(1)
 	}
-	apps, changed, err := appwatch.Start(context.Background(), cfg, scheme, "", nil)
+	apps, changed, err := appwatch.Start(context.Background(), cfg, scheme, "", &appv1alpha1.App{}, nil)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "activator: %v\n", err)
 		os.Exit(1)

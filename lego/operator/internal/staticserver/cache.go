@@ -29,7 +29,7 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 )
 
 // cache is a byte-budgeted object cache. Keys are Site.cacheKey: the App's
@@ -226,7 +226,7 @@ func newDiskCache(dir string, diskBytes, indexBytes int64) (*cache, error) {
 	if dir == "" || diskBytes <= 0 {
 		return nil, errors.New("staticserver: a disk cache needs a directory and a byte budget")
 	}
-	if err := edgecache.EmptyDir(dir); err != nil {
+	if err := cachepolicy.EmptyDir(dir); err != nil {
 		return nil, err
 	}
 	for i := range fileShards {

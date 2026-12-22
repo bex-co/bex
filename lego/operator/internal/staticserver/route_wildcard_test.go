@@ -22,8 +22,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // Render: "In Source, * matches any string that appears starting at that
@@ -127,7 +125,7 @@ func TestRouteDestinationWildcardExpandsInPlace(t *testing.T) {
 		// also declares a ":splat" segment.
 		{"/*/:splat", "/:splat", "/a/b", "/a"},
 	} {
-		routes := []appv1alpha1.StaticRoute{{Type: "redirect", Source: tc.source, Destination: tc.destination}}
+		routes := []StaticRoute{{Type: "redirect", Source: tc.source, Destination: tc.destination}}
 		act, target, err := matchRoutes(routes, tc.path, false)
 		if err != nil || act != actRedirect || target == nil || target.Path != tc.want {
 			t.Errorf("%s → %s on %s: act=%v target=%v err=%v, want %q", tc.source, tc.destination, tc.path, act, target, err, tc.want)
@@ -148,7 +146,7 @@ func TestRouteDestinationWildcardKeepsTheExpansionBudget(t *testing.T) {
 		{name: "repeated star amplification", destination: "/" + strings.Repeat("*/", 250), capture: 100, invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			routes := []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: tc.destination}}
+			routes := []StaticRoute{{Type: "rewrite", Source: "/*", Destination: tc.destination}}
 			_, target, err := matchRoutes(routes, "/"+strings.Repeat("a", tc.capture), false)
 			if tc.invalid {
 				if err == nil {
@@ -167,7 +165,7 @@ func TestRouteDestinationWildcardKeepsTheExpansionBudget(t *testing.T) {
 // to the expanded destination, a rewrite serving it at the visitor's path, and
 // a path the source does not match falling through to the 404.
 func TestRouteWildcardRulesServeLikeRender(t *testing.T) {
-	h, _ := newTestHandler(t, Site{NoSPAFallback: true, Routes: []appv1alpha1.StaticRoute{
+	h, _ := newTestHandler(t, Site{NoSPAFallback: true, Routes: []StaticRoute{
 		{Type: "redirect", Source: "/old-*", Destination: "/new-*"},
 		{Type: "rewrite", Source: "/guides/*", Destination: "/*/index.html"},
 		{Type: "rewrite", Source: "/*.htm", Destination: "/*.html"},

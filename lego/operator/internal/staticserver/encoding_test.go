@@ -34,8 +34,6 @@ import (
 	"github.com/andybalholm/brotli"
 	"golang.org/x/net/http/httpguts"
 	"golang.org/x/sync/semaphore"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w8/m79: Render serves eligible static text/JS/CSS br-encoded; every one of
@@ -367,8 +365,8 @@ func TestBrotliOnEveryServingCaller(t *testing.T) {
 	page := repeated("<p>index</p>\n")
 	docs := repeated("<p>docs</p>\n")
 	h, _ := newTestHandler(t, Site{
-		Routes:  []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/alias.mjs", Destination: "/app.js"}}, // a missing .js is not rewritten (w8-routine/432)
-		Headers: []appv1alpha1.StaticHeader{{Path: "/client/*", Name: "X-Route", Value: "spa"}},
+		Routes:  []StaticRoute{{Type: "rewrite", Source: "/alias.mjs", Destination: "/app.js"}}, // a missing .js is not rewritten (w8-routine/432)
+		Headers: []StaticHeader{{Path: "/client/*", Name: "X-Route", Value: "spa"}},
 	}, map[string]Object{
 		key("index.html"):      {Body: page},
 		key("docs/index.html"): {Body: docs},
@@ -407,7 +405,7 @@ func TestBrotliIneligibleResponsesStayExact(t *testing.T) {
 		t.Fatal(err)
 	}
 	png := append([]byte("\x89PNG\r\n\x1a\n"), repeated("pixels")...)
-	h, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{
+	h, _ := newTestHandler(t, Site{Headers: []StaticHeader{
 		{Path: "/pre/*", Name: "Content-Encoding", Value: "gzip"},
 		{Path: "/raw/*", Name: "Cache-Control", Value: "public, max-age=60, No-Transform"},
 	}}, map[string]Object{
@@ -450,7 +448,7 @@ func TestBrotliIneligibleResponsesStayExact(t *testing.T) {
 // TestBrotliKeepsAuthoredVary merges Accept-Encoding into an authored Vary and
 // leaves "Vary: *" alone.
 func TestBrotliKeepsAuthoredVary(t *testing.T) {
-	h, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{
+	h, _ := newTestHandler(t, Site{Headers: []StaticHeader{
 		{Path: "/a.css", Name: "Vary", Value: "Origin"},
 		{Path: "/b.css", Name: "Vary", Value: "*"},
 		{Path: "/c.css", Name: "Vary", Value: "origin, accept-encoding"},
@@ -729,7 +727,7 @@ func TestBrotliVariantKeyIsNotAddressable(t *testing.T) {
 // saved tag's weak form.
 func TestBrotliPreconditionsAndHead(t *testing.T) {
 	body := repeated(versionBytes)
-	h, _ := newTestHandler(t, Site{Headers: []appv1alpha1.StaticHeader{{Path: "/*", Name: "ETag", Value: savedETag}}},
+	h, _ := newTestHandler(t, Site{Headers: []StaticHeader{{Path: "/*", Name: "ETag", Value: savedETag}}},
 		map[string]Object{key("version.txt"): {Body: body, ContentType: "text/plain"}})
 
 	get := doWith(h, http.MethodGet, "/version.txt", offerHeader("br"))

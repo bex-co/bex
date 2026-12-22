@@ -21,8 +21,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestRouteCaptureRedirectURLComponents(t *testing.T) {
@@ -40,7 +38,7 @@ func TestRouteCaptureRedirectURLComponents(t *testing.T) {
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
 				t.Run(alias+"/"+method+"/"+tc.encoded, func(t *testing.T) {
 					destination := "/docs/" + alias + "?download=1#section"
-					h, _ := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: destination}}}, map[string]Object{
+					h, _ := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: destination}}}, map[string]Object{
 						key("docs/" + tc.decoded): {Body: []byte("intended file")},
 					})
 					response := do(h, method, "/jump/"+tc.encoded+"?visitor=kept")
@@ -78,7 +76,7 @@ func TestRouteCaptureRewriteUsesDecodedPathOnce(t *testing.T) {
 		} {
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
 				t.Run(destination+"/"+method+tc.encoded, func(t *testing.T) {
-					h, origin := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/source/*", Destination: destination}}}, map[string]Object{
+					h, origin := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "rewrite", Source: "/source/*", Destination: destination}}}, map[string]Object{
 						key("docs/" + tc.decoded): {Body: []byte("intended file")},
 					})
 					response := do(h, method, "/source/"+tc.encoded)
@@ -99,7 +97,7 @@ func TestRouteCaptureRewriteUsesDecodedPathOnce(t *testing.T) {
 		}
 	}
 	t.Run("encoded configured path", func(t *testing.T) {
-		h, _ := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/source", Destination: "/docs/a%3Fb.yaml?download=1#section"}}}, map[string]Object{key("docs/a?b.yaml"): {Body: []byte("configured file")}})
+		h, _ := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "rewrite", Source: "/source", Destination: "/docs/a%3Fb.yaml?download=1#section"}}}, map[string]Object{key("docs/a?b.yaml"): {Body: []byte("configured file")}})
 		response := do(h, http.MethodGet, "/source")
 		if response.Code != http.StatusOK || response.Body.String() != "configured file" {
 			t.Fatalf("configured rewrite=%d %q", response.Code, response.Body.String())
@@ -110,7 +108,7 @@ func TestRouteCaptureRewriteUsesDecodedPathOnce(t *testing.T) {
 func TestRouteCaptureRedirectRetainsLocalTargetGuard(t *testing.T) {
 	for _, capture := range []string{"%5Cevil.example", "%5C%5Cevil.example"} {
 		for _, alias := range []string{":splat", "*"} {
-			h, _ := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: "/" + alias}}}, nil)
+			h, _ := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: "/" + alias}}}, nil)
 			response := do(h, http.MethodGet, "/jump/"+capture)
 			if response.Code != http.StatusBadRequest || response.Header().Get("Location") != "" {
 				t.Fatalf("unsafe %s via%s: %d %q", capture, alias, response.Code, response.Header().Get("Location"))
@@ -118,7 +116,7 @@ func TestRouteCaptureRedirectRetainsLocalTargetGuard(t *testing.T) {
 		}
 	}
 	// An encoded percent is literal filename text, not another decoding pass.
-	h, _ := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: "/docs/:splat"}}}, nil)
+	h, _ := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: "/docs/:splat"}}}, nil)
 	response := do(h, http.MethodGet, "/jump/%255Cevil.yaml")
 	if response.Code != http.StatusMovedPermanently || !strings.Contains(response.Header().Get("Location"), "%255Cevil.yaml") {
 		t.Fatalf("literal percent redecoded: %d %q", response.Code, response.Header().Get("Location"))
@@ -126,7 +124,7 @@ func TestRouteCaptureRedirectRetainsLocalTargetGuard(t *testing.T) {
 }
 
 func TestRouteCaptureDoesNotExpandQueryOrFragmentTokens(t *testing.T) {
-	h, _ := newTestHandler(t, Site{Routes: []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: "/docs/:splat?q=:splat/*#:splat/*"}}}, nil)
+	h, _ := newTestHandler(t, Site{Routes: []StaticRoute{{Type: "redirect", Source: "/jump/*", Destination: "/docs/:splat?q=:splat/*#:splat/*"}}}, nil)
 	response := do(h, http.MethodGet, "/jump/a%3Fb.yaml?incoming=appended")
 	location, err := url.Parse(response.Header().Get("Location"))
 	if err != nil {
@@ -148,7 +146,7 @@ func TestRouteCaptureRejectsMalformedDirectCRDestinations(t *testing.T) {
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
 				t.Run(kind+"/"+method+destination, func(t *testing.T) {
 					h, origin := newTestHandler(t, Site{
-						Routes: []appv1alpha1.StaticRoute{{Type: kind, Source: "/source.yaml", Destination: destination}},
+						Routes: []StaticRoute{{Type: kind, Source: "/source.yaml", Destination: destination}},
 					}, nil)
 					response := do(h, method, "/source.yaml")
 					if response.Code != http.StatusBadRequest || response.Header().Get("Location") != "" {
@@ -165,7 +163,7 @@ func TestRouteCaptureRejectsMalformedDirectCRDestinations(t *testing.T) {
 	}
 	t.Run("ordinary local rewrite miss remains not found", func(t *testing.T) {
 		h, origin := newTestHandler(t, Site{
-			Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/source.yaml", Destination: "/missing.yaml"}},
+			Routes: []StaticRoute{{Type: "rewrite", Source: "/source.yaml", Destination: "/missing.yaml"}},
 		}, nil)
 		response := do(h, http.MethodGet, "/source.yaml")
 		if response.Code != http.StatusNotFound || response.Header().Get("Location") != "" || origin.gets[key("missing.yaml")] != 1 {
