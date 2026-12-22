@@ -53,9 +53,11 @@ var deployGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// loader adds no read (w1/m659).
 		"canceledBy":         gqlutil.UserRefField(func(d DeployView) *core.UserRef { return d.CancelUser }),
 		"canceledWithApiKey": gqlutil.ReqBoolField(func(d DeployView) any { return d.CanceledWithAPIKey }),
-		// buildAvailable is false when the registry no longer holds the build
-		// this deploy ran on (w8/m156; Render: "You can only roll back to a
-		// particular deploy if its build artifact is still available"). The
+		// buildAvailable is false when the build this deploy ran on is no
+		// longer kept — the registry does not hold it (w8/m156; Render: "You
+		// can only roll back to a particular deploy if its build artifact is
+		// still available"), or a static site's publication was never
+		// retained (w4/m197). The
 		// dashboard offers Rollback only where it is not false. A bex
 		// extension: Render's deploy object has no such field.
 		"buildAvailable": &graphql.Field{

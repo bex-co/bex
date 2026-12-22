@@ -271,6 +271,23 @@ func (s *Service) restorableRollbackTarget(ctx context.Context, a *appv1alpha1.A
 	return err == nil && prefix != ""
 }
 
+// staticPublicationGone reports whether a static site's deploy has no
+// retained publication to restore (w4/m197) — the verb's refusal, which
+// restorableRollbackTarget already folds into the service-wide projection.
+// List/Get fold it into BuildGone too, so the per-row buildAvailable the
+// dashboard and mobile offer Rollback from cannot disagree with the verb:
+// a row with no publication reads gone, like a registry build no longer
+// stored. Only a definite absence counts: an unreadable record keeps the
+// row available and the verb decides, as List treats an unreadable Free
+// depth. A store without a client cannot read the record at all.
+func (s *Service) staticPublicationGone(ctx context.Context, a *appv1alpha1.App, d store.Deploy) bool {
+	if a.Spec.Type != appv1alpha1.TypeStaticSite || s.Client == nil {
+		return false
+	}
+	prefix, err := s.retainedStaticPublication(ctx, a, d)
+	return err == nil && prefix == ""
+}
+
 // eligibilityScanLimit bounds the projection's deploy-history scan. The verb
 // validates the exact NAMED target; the projection only answers "is there
 // anything to act on", so a recent-history page is the honest cost bound — a
