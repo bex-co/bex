@@ -44,13 +44,13 @@ import (
 
 const (
 	// InternalModelMintPath lives only on bex-api's cluster-internal :8091
-	// listener, alongside InternalMintPath. Domain-separated by path; both hops
-	// are authenticated by the same gateway-only HMAC secret.
+	// listener, alongside InternalMintPath. Both are authenticated by the
+	// same gateway-only HMAC secret, each under its own kind (signature.go).
 	InternalModelMintPath = "/v1/agent-session-model-credentials"
 	// InternalModelAuthFailurePath is the sibling verb the gateway model proxy
 	// calls when the vendor rejects the injected BYO key (HTTP 401/403 on the
-	// gateway→vendor hop). Same :8091 listener, same gateway-only HMAC, path-
-	// domain-separated; it terminalizes the session fast so a bad/expired key does
+	// gateway→vendor hop). Same :8091 listener, same gateway-only HMAC
+	// under its own kind; it terminalizes the session fast so a bad/expired key does
 	// not ride the agent CLI's full retry/backoff (~3min observed) — w5/m80 t003.
 	InternalModelAuthFailurePath = InternalModelMintPath + "/auth-failure"
 	// ModelProxyPath is the gateway model proxy's listen path prefix. The agent's
@@ -667,7 +667,7 @@ func (h *ModelHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.Minter != nil {
 		mint = h.Minter.Mint
 	}
-	serveSignedMint(w, r, h.Secret, h.now(), h.Nonce, func(req ModelMintRequest) string { return req.Nonce }, mint)
+	serveSignedMint(w, r, h.Secret, modelCredentialKind, h.now(), h.Nonce, func(req ModelMintRequest) string { return req.Nonce }, mint)
 }
 
 func (h *ModelHandler) now() time.Time {
@@ -692,7 +692,7 @@ func (h *ModelAuthFailureHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	if h.Failer != nil {
 		fail = h.Failer.Fail
 	}
-	serveSignedMint(w, r, h.Secret, h.now(), h.Nonce, func(req ModelMintRequest) string { return req.Nonce }, fail)
+	serveSignedMint(w, r, h.Secret, modelAuthFailureKind, h.now(), h.Nonce, func(req ModelMintRequest) string { return req.Nonce }, fail)
 }
 
 func (h *ModelAuthFailureHandler) now() time.Time {

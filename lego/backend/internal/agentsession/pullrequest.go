@@ -543,7 +543,7 @@ func (h *PullRequestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.Now != nil {
 		now = h.Now()
 	}
-	req, ok := readSignedRequest(w, r, h.Secret, now, h.Nonce, maxPullRequestInternalBody, func(req PullRequestRequest) string { return req.Nonce })
+	req, ok := readSignedRequest(w, r, h.Secret, pullRequestKind, now, h.Nonce, maxPullRequestInternalBody, func(req PullRequestRequest) string { return req.Nonce })
 	if !ok {
 		return
 	}

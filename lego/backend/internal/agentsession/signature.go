@@ -27,6 +27,24 @@ import (
 
 const signatureVersion = "bex-agent-credential-v1"
 
+// The kinds of the verbs whose body names none (carriesVerbKind refuses one
+// that does). Each is only the domain its verb's signature is made in
+// (kindMACInput), and no two verbs share a kind.
+const (
+	gitCredentialKind         = "git-credential"
+	gitHubReadCredentialKind  = "github-read-credential"
+	gitHubWriteCredentialKind = "github-write-credential"
+	pullRequestKind           = "pull-request"
+	modelCredentialKind       = "model-credential"
+	modelAuthFailureKind      = "model-auth-failure"
+	modelUpstreamFailureKind  = "model-upstream-failure"
+	modelUsageKind            = "model-usage"
+	egressGrantKind           = "egress-grant"
+	emailVerificationKind     = "email-verification"
+	twoFactorKind             = "two-factor"
+	keyGrantKind              = "api-key-grant"
+)
+
 // Sign authenticates the gateway→bex-api hop with the already-shared sandbox
 // exec secret, domain-separated from sandbox-exec tickets. The timestamp bounds
 // capture/replay without adding any credential to the guest.
@@ -63,4 +81,14 @@ func Verify(secret, body []byte, timestamp, signature string, now time.Time, max
 		return ErrForbidden
 	}
 	return nil
+}
+
+// verifyVerb is Verify for a verb whose body names no kind: the signature
+// covers the body in kind's domain, or the bare body, which is what a gateway
+// that does not yet sign the kind sends.
+func verifyVerb(secret []byte, kind string, body []byte, timestamp, signature string, now time.Time, maxSkew time.Duration) error {
+	if Verify(secret, kindMACInput(kind, body), timestamp, signature, now, maxSkew) == nil {
+		return nil
+	}
+	return Verify(secret, body, timestamp, signature, now, maxSkew)
 }

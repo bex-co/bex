@@ -76,7 +76,7 @@ func (h *KeyGrantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.Grants != nil {
 		answer = h.answer
 	}
-	serveSignedMint(w, r, h.Secret, h.now(), h.Nonce, func(req KeyGrantRequest) string { return req.Nonce }, answer)
+	serveSignedMint(w, r, h.Secret, keyGrantKind, h.now(), h.Nonce, func(req KeyGrantRequest) string { return req.Nonce }, answer)
 }
 
 func (h *KeyGrantHandler) answer(ctx context.Context, req KeyGrantRequest) (KeyGrantResponse, error) {

@@ -105,7 +105,7 @@ func (h *TwoFactorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.Policy != nil {
 		answer = h.answer
 	}
-	serveSignedMint(w, r, h.Secret, h.now(), h.Nonce, func(req TwoFactorRequest) string { return req.Nonce }, answer)
+	serveSignedMint(w, r, h.Secret, twoFactorKind, h.now(), h.Nonce, func(req TwoFactorRequest) string { return req.Nonce }, answer)
 }
 
 func (h *TwoFactorHandler) answer(ctx context.Context, req TwoFactorRequest) (TwoFactorResponse, error) {

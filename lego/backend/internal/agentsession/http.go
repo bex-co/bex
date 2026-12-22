@@ -65,11 +65,11 @@ func newNonce() string {
 
 // serveSignedMint is the shared HMAC-authenticated mint HTTP envelope for every
 // gateway→bex-api credential verb (the Git and model flavors). It verifies the
-// signed request, unmarshals Req, runs the flavor's mint, and maps the domain
-// error to a status — so the skew window, body cap, and status mapping live in
-// exactly one place (one implementation per verb). A nil mint (an unwired
-// Minter) reports the feature unavailable.
-func serveSignedMint[Req, Resp any](w http.ResponseWriter, r *http.Request, secret []byte, now time.Time, claimer NonceClaimer, nonceOf func(Req) string, mint func(context.Context, Req) (Resp, error)) {
+// request signed for kind, unmarshals Req, runs the flavor's mint, and maps the
+// domain error to a status — so the skew window, body cap, and status mapping
+// live in exactly one place (one implementation per verb). A nil mint (an
+// unwired Minter) reports the feature unavailable.
+func serveSignedMint[Req, Resp any](w http.ResponseWriter, r *http.Request, secret []byte, kind string, now time.Time, claimer NonceClaimer, nonceOf func(Req) string, mint func(context.Context, Req) (Resp, error)) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -78,7 +78,7 @@ func serveSignedMint[Req, Resp any](w http.ResponseWriter, r *http.Request, secr
 		http.Error(w, "agent credentials unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	req, ok := readSignedRequest(w, r, secret, now, claimer, maxCredentialBody, nonceOf)
+	req, ok := readSignedRequest(w, r, secret, kind, now, claimer, maxCredentialBody, nonceOf)
 	if !ok {
 		return
 	}
@@ -120,17 +120,17 @@ func serveSignedMint[Req, Resp any](w http.ResponseWriter, r *http.Request, secr
 }
 
 // readSignedRequest is the verification half of every signed gateway→bex-api
-// verb: it bounds the body, checks the HMAC within the clock skew, decodes
-// Req, and claims its body-bound nonce once. On any failure it writes the
-// response itself and reports false.
-func readSignedRequest[Req any](w http.ResponseWriter, r *http.Request, secret []byte, now time.Time, claimer NonceClaimer, maxBody int64, nonceOf func(Req) string) (Req, bool) {
+// verb: it bounds the body, checks the HMAC for the verb's kind (verifyVerb)
+// within the clock skew, decodes Req, and claims its body-bound nonce once. On
+// any failure it writes the response itself and reports false.
+func readSignedRequest[Req any](w http.ResponseWriter, r *http.Request, secret []byte, kind string, now time.Time, claimer NonceClaimer, maxBody int64, nonceOf func(Req) string) (Req, bool) {
 	var req Req
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil || int64(len(body)) > maxBody {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return req, false
 	}
-	if err := Verify(secret, body, r.Header.Get(TimestampHeader), r.Header.Get(SignatureHeader), now, mintClockSkew); err != nil {
+	if err := verifyVerb(secret, kind, body, r.Header.Get(TimestampHeader), r.Header.Get(SignatureHeader), now, mintClockSkew); err != nil {
 		http.Error(w, "invalid signature", http.StatusUnauthorized)
 		return req, false
 	}
@@ -423,16 +423,16 @@ type Handler struct {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, (*Minter).Mint)
+	h.serve(w, r, gitCredentialKind, (*Minter).Mint)
 }
 
-// serve answers one signed mint request with the Minter verb mint.
-func (h *Handler) serve(w http.ResponseWriter, r *http.Request, mint func(*Minter, context.Context, MintRequest) (MintResponse, error)) {
+// serve answers one mint request signed for kind with the Minter verb mint.
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, kind string, mint func(*Minter, context.Context, MintRequest) (MintResponse, error)) {
 	var verb func(context.Context, MintRequest) (MintResponse, error)
 	if h.Minter != nil {
 		verb = func(ctx context.Context, req MintRequest) (MintResponse, error) { return mint(h.Minter, ctx, req) }
 	}
-	serveSignedMint(w, r, h.Secret, h.now(), h.Nonce, func(req MintRequest) string { return req.Nonce }, verb)
+	serveSignedMint(w, r, h.Secret, kind, h.now(), h.Nonce, func(req MintRequest) string { return req.Nonce }, verb)
 }
 
 // GitHubReadHandler is bex-api's internal mint verb for the gateway's
@@ -441,7 +441,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, mint func(*Minte
 type GitHubReadHandler Handler
 
 func (h *GitHubReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	(*Handler)(h).serve(w, r, (*Minter).MintGitHubRead)
+	(*Handler)(h).serve(w, r, gitHubReadCredentialKind, (*Minter).MintGitHubRead)
 }
 
 // GitHubWriteHandler is the same envelope on the write verb's path
@@ -449,7 +449,7 @@ func (h *GitHubReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type GitHubWriteHandler Handler
 
 func (h *GitHubWriteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	(*Handler)(h).serve(w, r, (*Minter).MintGitHubWrite)
+	(*Handler)(h).serve(w, r, gitHubWriteCredentialKind, (*Minter).MintGitHubWrite)
 }
 
 func (h *Handler) now() time.Time {

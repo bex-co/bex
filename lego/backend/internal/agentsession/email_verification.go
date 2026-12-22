@@ -77,7 +77,7 @@ func (h *EmailVerificationHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 			return EmailVerificationResponse{Subject: req.Subject, Human: human, Verified: verified}, nil
 		}
 	}
-	serveSignedMint(w, r, h.Secret, h.now(), h.Nonce, func(req EmailVerificationRequest) string { return req.Nonce }, answer)
+	serveSignedMint(w, r, h.Secret, emailVerificationKind, h.now(), h.Nonce, func(req EmailVerificationRequest) string { return req.Nonce }, answer)
 }
 
 // EmailVerificationClient is the gateway's caller for the verb.

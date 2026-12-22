@@ -48,11 +48,11 @@ const (
 	GitHubAPIProxySegment = "github-api"
 	// InternalGitHubReadMintPath lives only on bex-api's cluster-internal
 	// :8091 listener, beside InternalMintPath, under the same gateway-only HMAC
-	// and domain-separated from it by path, as the model mint is.
+	// secret and a kind of its own, as the model mint is.
 	InternalGitHubReadMintPath = "/v1/agent-session-github-read-credentials"
 	// InternalGitHubWriteMintPath is the credential verb of one admitted `gh`
-	// write (w10/m522), beside the read verb under the same HMAC and
-	// domain-separated from it by path.
+	// write (w10/m522), beside the read verb under the same HMAC secret
+	// and a kind of its own.
 	InternalGitHubWriteMintPath = "/v1/agent-session-github-write-credentials"
 )
 

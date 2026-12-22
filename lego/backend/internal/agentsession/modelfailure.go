@@ -100,7 +100,7 @@ type ModelUpstreamFailureHandler struct {
 }
 
 func (h *ModelUpstreamFailureHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	serveSignedMint(w, r, h.Secret, time.Now(), h.Nonce, func(rep ModelUpstreamFailureReport) string { return rep.Nonce }, h.Recorder.Record)
+	serveSignedMint(w, r, h.Secret, modelUpstreamFailureKind, time.Now(), h.Nonce, func(rep ModelUpstreamFailureReport) string { return rep.Nonce }, h.Recorder.Record)
 }
 
 // ReportUpstreamFailure tells bex-api the provider answered one of the

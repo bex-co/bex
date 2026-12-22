@@ -261,7 +261,7 @@ func (h *ModelUsageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.Now != nil {
 		now = h.Now()
 	}
-	serveSignedMint(w, r, h.Secret, now, h.Nonce, func(req ModelUsageReport) string { return req.Nonce }, record)
+	serveSignedMint(w, r, h.Secret, modelUsageKind, now, h.Nonce, func(req ModelUsageReport) string { return req.Nonce }, record)
 }
 
 // ReportUsage posts one exchange's usage to bex-api's usage verb. It signs a

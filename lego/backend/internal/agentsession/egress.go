@@ -41,7 +41,7 @@ import (
 
 const (
 	// InternalEgressGrantPath lives only on bex-api's cluster-internal :8091
-	// listener, path-domain-separated from the mints under the same HMAC.
+	// listener, under the mints' HMAC secret and a kind of its own.
 	InternalEgressGrantPath = "/v1/agent-session-egress-grants"
 	// AuditVerbGrantEgress records each grant decision (allowed or denied).
 	AuditVerbGrantEgress = "agentsessions.GrantEgress"
@@ -206,7 +206,7 @@ func (h *EgressGrantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.Now != nil {
 		now = h.Now()
 	}
-	serveSignedMint(w, r, h.Secret, now, h.Nonce, func(req ModelMintRequest) string { return req.Nonce }, grant)
+	serveSignedMint(w, r, h.Secret, egressGrantKind, now, h.Nonce, func(req ModelMintRequest) string { return req.Nonce }, grant)
 }
 
 // EgressGrantClient is the gateway's HMAC-authenticated caller for the grant.

@@ -85,13 +85,13 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 		makeReq := signedMintRequest(t, secret, body, now)
 
 		rec1 := httptest.NewRecorder()
-		serveSignedMint(rec1, makeReq(), secret, now, claimer, nonceOf, mint)
+		serveSignedMint(rec1, makeReq(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
 		if rec1.Code != http.StatusOK {
 			t.Fatalf("first mint code = %d, want 200", rec1.Code)
 		}
 
 		rec2 := httptest.NewRecorder()
-		serveSignedMint(rec2, makeReq(), secret, now, claimer, nonceOf, mint)
+		serveSignedMint(rec2, makeReq(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
 		if rec2.Code != http.StatusUnauthorized {
 			t.Fatalf("replay code = %d, want 401", rec2.Code)
 		}
@@ -106,7 +106,7 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			body, _ := json.Marshal(MintRequest{SessionID: "ags-1", Nonce: newNonce()})
 			rec := httptest.NewRecorder()
-			serveSignedMint(rec, signedMintRequest(t, secret, body, now)(), secret, now, claimer, nonceOf, mint)
+			serveSignedMint(rec, signedMintRequest(t, secret, body, now)(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("call %d code = %d, want 200", i, rec.Code)
 			}
@@ -121,7 +121,7 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 		mint, calls := newMint()
 		body, _ := json.Marshal(MintRequest{SessionID: "ags-1"}) // no nonce
 		rec := httptest.NewRecorder()
-		serveSignedMint(rec, signedMintRequest(t, secret, body, now)(), secret, now, claimer, nonceOf, mint)
+		serveSignedMint(rec, signedMintRequest(t, secret, body, now)(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("absent-nonce code = %d, want 401", rec.Code)
 		}
@@ -135,7 +135,7 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 		mint, calls := newMint()
 		body, _ := json.Marshal(MintRequest{SessionID: "ags-1", Nonce: newNonce()})
 		rec := httptest.NewRecorder()
-		serveSignedMint(rec, signedMintRequest(t, secret, body, now)(), secret, now, claimer, nonceOf, mint)
+		serveSignedMint(rec, signedMintRequest(t, secret, body, now)(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("store-error code = %d, want 401", rec.Code)
 		}
@@ -150,9 +150,9 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 		makeReq := signedMintRequest(t, secret, body, now)
 
 		rec1 := httptest.NewRecorder()
-		serveSignedMint(rec1, makeReq(), secret, now, nil, nonceOf, mint)
+		serveSignedMint(rec1, makeReq(), secret, gitCredentialKind, now, nil, nonceOf, mint)
 		rec2 := httptest.NewRecorder()
-		serveSignedMint(rec2, makeReq(), secret, now, nil, nonceOf, mint)
+		serveSignedMint(rec2, makeReq(), secret, gitCredentialKind, now, nil, nonceOf, mint)
 		if rec1.Code != http.StatusOK || rec2.Code != http.StatusOK {
 			t.Fatalf("nil-claimer codes = %d/%d, want 200/200", rec1.Code, rec2.Code)
 		}

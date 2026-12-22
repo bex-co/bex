@@ -1694,7 +1694,7 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 			Nonce:   st,
 		})
 		// ADR062: the model-credential mint. Same gateway-only HMAC + internal-only
-		// listener as the Git mint, path-domain-separated. Wired only when OpenBao is
+		// listener as the Git mint, under a kind of its own. Wired only when OpenBao is
 		// reachable (modelMinter non-nil), so a deployment without the BYO key store
 		// simply 503s the model proxy and never falls back to sandbox key injection.
 		if modelMinter != nil {
