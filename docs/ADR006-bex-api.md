@@ -765,7 +765,7 @@ Exemptions: `GET /healthz` (liveness), `POST /v1/webhooks/git` and `/v1/webhooks
 
 **Pre-auth admission (w1/m67 F1).** The per-caller bucket above runs _inside_ the auth gate — it keys on the resolved Identity, so it structurally cannot bound the work of **resolving** an Identity. Inactive tokens are deliberately never cached (a negative cache would mask a revocation) and singleflight only coalesces _identical_ tokens, so before m67 every unique invalid bearer or session credential bought exactly one Hydra introspection or Kratos whoami, from an anonymous caller, with nothing in the request path able to stop it.
 
-The bound deliberately meters **failures, not traffic**. A per-request IP budget in front of the gate would have been wrong: the dashboard's SSR calls all arrive from one pod IP carrying each user's forwarded session, and Kratos sessions are not positively cached, so such a budget would throttle the whole dashboard under load.
+The bound deliberately meters **failures, not traffic**. A per-request IP budget in front of the gate would have been wrong: the dashboard's SSR calls all arrive from its two pods' IPs carrying each user's forwarded session, and Kratos sessions are not positively cached, so such a budget would throttle the whole dashboard under load.
 
 | Bound | Default | Env var |
 | --- | --- | --- |

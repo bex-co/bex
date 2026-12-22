@@ -15,6 +15,7 @@ on:
       # for retired code. obs-scrape-keep-check.sh greps all four and the
       # runbooks for kube-state-metrics readers (w27/m1135).
       - "deploy/**"
+      - "dashboard/deploy/**"
       - "lego/**"
       - "scripts/**"
       - ".github/**"
@@ -39,6 +40,7 @@ on:
       # for retired code. obs-scrape-keep-check.sh greps all four and the
       # runbooks for kube-state-metrics readers (w27/m1135).
       - "deploy/**"
+      - "dashboard/deploy/**"
       - "lego/**"
       - "scripts/**"
       - ".github/**"

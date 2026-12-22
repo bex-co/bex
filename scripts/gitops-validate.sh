@@ -1508,6 +1508,7 @@ helm template traefik "${chart_archives[traefik]}" -n traefik \
   -f deploy/gitops/overlays/prod/values/traefik.values.yaml >"$tmp/traefik-prod.yaml"
 kubectl kustomize deploy/gitops/overlays/prod >"$tmp/prod-apps.yaml"
 kubectl kustomize lego/operator/config/prod >"$tmp/bex-operator-prod.yaml"
+kubectl kustomize dashboard/deploy >"$tmp/dashboard.yaml"
 
 # bex's Hydra build (deploy/hydra, w4/m743): stock v26.2.0 never matches
 # Claude Code's http://localhost:<random>/callback, so production's Hydra and
@@ -1897,6 +1898,24 @@ check_request_path_ha kratos "$tmp/kratos-prod.yaml" kratos "$tmp/kratos-prod.ya
 check_request_path_ha openfga "$tmp/openfga-prod.yaml" openfga "$tmp/prod-apps.yaml" openfga
 check_request_path_ha traefik "$tmp/traefik-prod.yaml" traefik "$tmp/traefik-prod.yaml" traefik
 check_request_path_ha bex-api "$tmp/bex-operator-prod.yaml" bex-api "$tmp/bex-operator-prod.yaml" bex-api
+check_request_path_ha dashboard "$tmp/dashboard.yaml" dashboard "$tmp/dashboard.yaml" dashboard
+
+# w1/290: the function above also takes a preferred anti-affinity, which does
+# not guarantee two nodes, so pin the dashboard's spread exactly
+# (dashboard/deploy/deployment.yaml says why each field is there) and the
+# PodDisruptionBudget's selector to the pods' own labels.
+dashboard_labels="$(yq -N -o=json -I=0 'select(.kind == "Deployment") | .spec.template.metadata.labels | sort_keys(..)' "$tmp/dashboard.yaml")"
+dashboard_pdb_labels="$(yq -N -o=json -I=0 'select(.kind == "PodDisruptionBudget") | .spec.selector.matchLabels | sort_keys(..)' "$tmp/dashboard.yaml")"
+dashboard_spread="$(yq -N -o=json -I=0 'select(.kind == "Deployment") | .spec.template.spec.topologySpreadConstraints | sort_keys(..)' "$tmp/dashboard.yaml")"
+want_spread="[{\"labelSelector\":{\"matchLabels\":$dashboard_labels},\"matchLabelKeys\":[\"pod-template-hash\"],\"maxSkew\":1,\"nodeTaintsPolicy\":\"Honor\",\"topologyKey\":\"kubernetes.io/hostname\",\"whenUnsatisfiable\":\"DoNotSchedule\"}]"
+if [ "$dashboard_spread" != "$want_spread" ]; then
+  echo "FAIL: dashboard topology spread is '$dashboard_spread', want '$want_spread'" >&2
+  fail=1
+fi
+if [ "$dashboard_pdb_labels" != "$dashboard_labels" ]; then
+  echo "FAIL: dashboard PDB selects '$dashboard_pdb_labels', want the pods' labels '$dashboard_labels'" >&2
+  fail=1
+fi
 
 # The authz model ships as DSL (model.fga, human-edited) + JSON (model.json,
 # applied) — guard the pair against drift when the fga CLI is available.

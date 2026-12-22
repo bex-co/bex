@@ -6,10 +6,11 @@ metadata:
     app.kubernetes.io/name: bex-dashboard
     app.kubernetes.io/component: dashboard
 spec:
-  replicas: 1
-  # w1/m52: explicit surge-then-kill (the replicas=1 default already resolves
-  # to 0/1 — pinned so a future replica bump can't reintroduce kill-first) and
-  # a short soak before a new pod is trusted with the handover.
+  # Two replicas on different platform nodes (the spread below) behind pdb.yaml,
+  # so losing or draining one node leaves dashboard.bex.co a pod (w1/290).
+  replicas: 2
+  # w1/m52: explicit surge-then-kill and a short soak before a new pod is
+  # trusted with the handover.
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -32,6 +33,22 @@ spec:
           operator: Equal
           value: "true"
           effect: NoSchedule
+      # A hard rule, so the two pods never end a roll on one node; a preferred
+      # anti-affinity only weighs in the scheduler's score, and a required one
+      # strands the surge pod on three nodes (w2/029). matchLabelKeys counts
+      # only the revision being rolled out, and nodeTaintsPolicy leaves out a
+      # drained or dead node, whose zero pods would otherwise be the count the
+      # others may not exceed by more than one (w1/290).
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: bex-dashboard
+          matchLabelKeys:
+            - pod-template-hash
       securityContext:
         runAsNonRoot: true
         # node:22-alpine's `node` user (Dockerfile's USER node) — Kubernetes

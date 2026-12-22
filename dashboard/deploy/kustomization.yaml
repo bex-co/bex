@@ -6,5 +6,6 @@
 namespace: dashboard
 resources:
   - deployment.yaml
+  - pdb.yaml
   - service.yaml
   - ingress.yaml
