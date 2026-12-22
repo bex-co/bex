@@ -57,7 +57,7 @@ A failed build carries a `failureCode` and a reason:
 A build is queued for a repository whose environment has setup steps when:
 
 - its environment is saved and the setup steps changed (D7);
-- a repo-scoped secret for that repository is set or changed (Devin rebuilds when "a repository secret" is added). Workspace-scoped secrets do not trigger builds, as Devin's organization secrets do not;
+- a repo-scoped secret for that repository is set, changed, rescoped away or deleted (Devin rebuilds when a repository secret changes). Workspace-scoped secrets do not trigger builds, as Devin's organization secrets do not;
 - an admin asks for one ("Build now" in the dashboard, the API or MCP);
 - its newest successful build is about 24 hours old (the daily refresh; the scheduler adds jitter so a workspace's refreshes spread out). The refresh also builds a repository that never built, or whose newest build is of an older version because the save's own trigger was refused, and one whose newest success ran an older agent image (D4).
 

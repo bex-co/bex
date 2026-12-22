@@ -327,8 +327,13 @@ func (s *Service) SetAgentSecret(ctx context.Context, ownerID, name string, in A
 			return AgentSecret{}, core.HideCause(core.NewAgentSessionDependencyUnavailableError(), err)
 		}
 	}
-	// A repository secret set or changed rebuilds its repository's
-	// environment, as Devin's does (ADR111 D3); workspace secrets do not.
+	// A repository secret set, rotated, rescoped or deleted rebuilds each
+	// affected repository's environment, as Devin's does (ADR111 D3);
+	// workspace secrets do not.
+	if exists && stored.Scope == store.AgentSecretScopeRepo &&
+		(next.Scope != store.AgentSecretScopeRepo || next.Repo != stored.Repo) {
+		s.triggerBuild(ctx, workspaceID, stored.Repo, buildTriggerSecretChanged)
+	}
 	if next.Scope == store.AgentSecretScopeRepo && (in.Value != "" || next != stored) {
 		s.triggerBuild(ctx, workspaceID, next.Repo, buildTriggerSecretChanged)
 	}
@@ -418,6 +423,16 @@ func (s *Service) DeleteAgentSecret(ctx context.Context, ownerID, name string) e
 	if !slices.Contains(names, name) {
 		return errSecretNotFound(name)
 	}
+	// Which repository to rebuild is read before the scope row goes. A failed
+	// read costs only that rebuild: it never stops a secret being revoked.
+	var stored store.AgentSecretScope
+	if s.buildsEnabled() {
+		scopes, err := s.secretScopes(ctx, workspaceID)
+		if err != nil {
+			log.Printf("agent secrets: scope read failed before delete (workspace=%s name=%s): %v", workspaceID, name, err)
+		}
+		stored = storedScope(name, scopes)
+	}
 	if err := s.ModelKeys.Delete(ctx, workspaceSecretPath(workspaceID, name)); err != nil {
 		return secretStoreFailure("delete", workspaceID, err)
 	}
@@ -427,6 +442,9 @@ func (s *Service) DeleteAgentSecret(ctx context.Context, ownerID, name string) e
 		if err := s.SecretScopes.DeleteAgentSecretScope(ctx, workspaceID, name); err != nil {
 			log.Printf("agent secrets: scope row delete failed (workspace=%s name=%s): %v", workspaceID, name, err)
 		}
+	}
+	if stored.Scope == store.AgentSecretScopeRepo {
+		s.triggerBuild(ctx, workspaceID, stored.Repo, buildTriggerSecretChanged)
 	}
 	return nil
 }

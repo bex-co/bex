@@ -452,6 +452,116 @@ func TestRepoEnvironmentBuildTriggers(t *testing.T) {
 	}
 }
 
+// ADR111 D3 & D6: rescoping a repo-scoped secret away from its repository or
+// deleting it queues a secret_changed rebuild that replaces any queued build
+// for the affected repository, and the rebuilt sandbox runs without the
+// removed secret.
+func TestRepoEnvironmentBuildTriggersOnSecretRescopeAndDelete(t *testing.T) {
+	e := newBuildEnv(t, "secret-rescope-delete")
+	root := caller("root")
+	e.setEnvironment("acme/api", depsStep, nil)
+	e.setEnvironment("acme/web", depsStep, nil)
+
+	assertReplaced := func(label, repo, prevID string) string {
+		t.Helper()
+		rows := e.builds(repo)
+		if len(rows) == 0 || rows[0].ID == prevID || rows[0].Trigger != buildTriggerSecretChanged || rows[0].Status != store.AgentRepoEnvironmentBuildQueued {
+			t.Fatalf("%s (%s): latest build = %+v (prev %s)", label, repo, rows, prevID)
+		}
+		if prev := e.build(prevID); prev.Status != store.AgentRepoEnvironmentBuildCancelled {
+			t.Fatalf("%s (%s): prior queued build %s status = %s, want cancelled", label, repo, prevID, prev.Status)
+		}
+		return rows[0].ID
+	}
+
+	repoScope := store.AgentSecretScopeRepo
+	explicitScope := store.AgentSecretScopeExplicit
+	workspaceScope := store.AgentSecretScopeWorkspace
+
+	apiPrev := e.builds("acme/api")[0].ID
+	webPrev := e.builds("acme/web")[0].ID
+
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Value: "tok-1", Scope: &repoScope, Repo: "acme/api"}); err != nil {
+		t.Fatal(err)
+	}
+	apiPrev = assertReplaced("set repo secret", "acme/api", apiPrev)
+
+	// Rescope away to explicit cancels the prior queued build on acme/api.
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &explicitScope}); err != nil {
+		t.Fatal(err)
+	}
+	apiPrev = assertReplaced("rescope repo -> explicit", "acme/api", apiPrev)
+
+	// Re-attach to acme/api, then move to acme/web: both repos rebuild.
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &repoScope, Repo: "acme/api"}); err != nil {
+		t.Fatal(err)
+	}
+	apiPrev = assertReplaced("reattach to acme/api", "acme/api", apiPrev)
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &repoScope, Repo: "acme/web"}); err != nil {
+		t.Fatal(err)
+	}
+	apiPrev = assertReplaced("move api -> web (old repo)", "acme/api", apiPrev)
+	webPrev = assertReplaced("move api -> web (new repo)", "acme/web", webPrev)
+
+	// Rescope away to workspace rebuilds acme/web without touching acme/api.
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &workspaceScope}); err != nil {
+		t.Fatal(err)
+	}
+	webPrev = assertReplaced("rescope web -> workspace", "acme/web", webPrev)
+	if latest := e.builds("acme/api")[0]; latest.ID != apiPrev {
+		t.Fatalf("rescoping web -> workspace unexpectedly rebuilt acme/api: %+v", latest)
+	}
+
+	// Re-attach to acme/web and delete: queues a replacement secret_changed build.
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Scope: &repoScope, Repo: "acme/web"}); err != nil {
+		t.Fatal(err)
+	}
+	webPrev = assertReplaced("reattach to acme/web", "acme/web", webPrev)
+	if err := e.svc.DeleteAgentSecret(root, e.ws, "NPM_TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	webDeleteBuild := assertReplaced("delete repo secret", "acme/web", webPrev)
+
+	// Execute both queued builds and confirm acme/web's post-delete build runs
+	// without NPM_TOKEN in its environment.
+	e.runOnce()
+	e.runOnce()
+	if got := e.build(webDeleteBuild); got.Status != store.AgentRepoEnvironmentBuildSuccess {
+		t.Fatalf("post-delete build = %+v", got)
+	}
+	var webBuilder *fakeBuilder
+	for i := range e.builders.created {
+		if e.builders.created[i].buildID == webDeleteBuild {
+			webBuilder = &e.builders.created[i]
+			break
+		}
+	}
+	if webBuilder == nil {
+		t.Fatalf("post-delete build %s never started a builder", webDeleteBuild)
+	}
+	if _, leaked := webBuilder.env["NPM_TOKEN"]; leaked {
+		t.Fatal("deleted repo secret reached the post-delete rebuild")
+	}
+
+	// Workspace and explicit secret deletes trigger no build.
+	apiCount, webCount := len(e.builds("acme/api")), len(e.builds("acme/web"))
+	for _, tc := range []struct {
+		name, scope string
+	}{{"WS_ONLY", workspaceScope}, {"EXP_ONLY", explicitScope}} {
+		s := tc.scope
+		if _, err := e.svc.SetAgentSecret(root, e.ws, tc.name, AgentSecretInput{Value: "v", Scope: &s}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.svc.DeleteAgentSecret(root, e.ws, tc.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(e.builds("acme/api")) != apiCount || len(e.builds("acme/web")) != webCount {
+		t.Fatalf("non-repo secret delete queued a build: api=%d->%d web=%d->%d",
+			apiCount, len(e.builds("acme/api")), webCount, len(e.builds("acme/web")))
+	}
+}
+
 // ADR111 D3: builds share the workspace's agent sandbox limit with sessions,
 // in both directions.
 func TestRepoEnvironmentBuildsShareTheSandboxLimit(t *testing.T) {

@@ -17,10 +17,18 @@ limitations under the License.
 package agentsessions
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -140,4 +148,269 @@ func slotStart(workspaceID, repo string) time.Time {
 	spread := int64(repoEnvironmentRefreshSpread)
 	base := time.Unix(0, time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC).UnixNano()/spread*spread).UTC()
 	return base.Add(refreshJitter(workspaceID, repo).Truncate(buildRefreshSlot) + time.Minute)
+}
+
+func (r *recordingRepoBuilds) drain() []store.NewAgentRepoEnvironmentBuild {
+	out := r.queued
+	r.queued = nil
+	return out
+}
+
+type deleteErrModelKeys struct {
+	*fakeModelKeys
+	deleteErr error
+}
+
+func (k *deleteErrModelKeys) Delete(ctx context.Context, path string) error {
+	if k.deleteErr != nil {
+		return k.deleteErr
+	}
+	return k.fakeModelKeys.Delete(ctx, path)
+}
+
+func secretBuildTriggerFixture() (*Service, *deleteErrModelKeys, *fakeSecretScopes, *recordingRepoBuilds) {
+	svc, rawKeys := secretService()
+	keys := &deleteErrModelKeys{fakeModelKeys: rawKeys}
+	scopes := newFakeSecretScopes()
+	builds := &recordingRepoBuilds{}
+	svc.ModelKeys = keys
+	svc.SecretScopes = scopes
+	svc.RepoEnvs = newFakeRepoEnvs()
+	svc.RepoBuilds = builds
+	svc.Builders = &fakeBuilders{base: "agent:1"}
+	return svc, keys, scopes, builds
+}
+
+func assertSecretChangedBuilds(t *testing.T, label string, got []store.NewAgentRepoEnvironmentBuild, wantRepos ...string) {
+	t.Helper()
+	gotRepos := make([]string, 0, len(got))
+	for _, b := range got {
+		if b.WorkspaceID != "tea-a" || b.Trigger != buildTriggerSecretChanged || b.IfIdle {
+			t.Fatalf("%s: unexpected queued build %+v", label, b)
+		}
+		gotRepos = append(gotRepos, b.Repo)
+	}
+	if !slices.Equal(gotRepos, wantRepos) {
+		t.Fatalf("%s: queued secret_changed builds for %v, want %v", label, gotRepos, wantRepos)
+	}
+}
+
+// ADR111 D3 & D6: creating, rotating, rescoping away from a repo, moving
+// between repos, or deleting a repo-scoped secret triggers secret_changed on
+// every affected repository; workspace and explicit secrets trigger none.
+func TestRepoSecretRescopeAndDeleteTriggerBuilds(t *testing.T) {
+	svc, keys, scopes, builds := secretBuildTriggerFixture()
+	admin := caller("admin")
+
+	// Control: creating a repo secret triggers secret_changed on its repo.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Value: "v1", Scope: scopePtr("repo"), Repo: "acme/a"}); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "create repo secret", builds.drain(), "acme/a")
+
+	// No-op rescope (same repo after normalization, empty value) triggers nothing.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: "Acme/A.git"}); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "no-op rescope", builds.drain())
+
+	// Rotating value on the same repo (scope omitted) triggers once on acme/a.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Value: "v2"}); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "rotate repo secret", builds.drain(), "acme/a")
+
+	// Rescoping repo A -> explicit triggers secret_changed on repo A.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("explicit")}); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "rescope repo -> explicit", builds.drain(), "acme/a")
+
+	// Rescoping explicit -> repo A triggers secret_changed on repo A.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: "acme/a"}); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "rescope explicit -> repo", builds.drain(), "acme/a")
+
+	// Rescoping repo A -> workspace triggers secret_changed on repo A.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("workspace")}); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "rescope repo -> workspace", builds.drain(), "acme/a")
+
+	// Rescoping workspace -> repo A triggers secret_changed on repo A.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: "acme/a"}); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "rescope workspace -> repo", builds.drain(), "acme/a")
+
+	// Rescoping repo A -> repo B triggers secret_changed on both A and B.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("repo"), Repo: "acme/b"}); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "rescope repo A -> repo B", builds.drain(), "acme/a", "acme/b")
+
+	// Rescoping repo B -> repo C while rotating value triggers both B and C once.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REPO_SEC", AgentSecretInput{Value: "v3", Scope: scopePtr("repo"), Repo: "acme/c"}); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "rescope+rotate repo B -> repo C", builds.drain(), "acme/b", "acme/c")
+
+	// Unauthorized developer cannot rescope or delete, and triggers nothing.
+	if _, err := svc.SetAgentSecret(caller("dev"), "tea-a", "REPO_SEC", AgentSecretInput{Scope: scopePtr("explicit")}); err == nil {
+		t.Fatal("developer rescoped a secret")
+	}
+	if err := svc.DeleteAgentSecret(caller("dev"), "tea-a", "REPO_SEC"); err == nil {
+		t.Fatal("developer deleted a secret")
+	}
+	assertSecretChangedBuilds(t, "unauthorized calls", builds.drain())
+
+	// Failed OpenBao delete does not delete the scope row or trigger a build.
+	keys.deleteErr = errors.New("openbao down")
+	if err := svc.DeleteAgentSecret(admin, "tea-a", "REPO_SEC"); err == nil {
+		t.Fatal("expected delete failure when secret store fails")
+	}
+	keys.deleteErr = nil
+	if scopes.rows["tea-a"]["REPO_SEC"].Repo != "acme/c" {
+		t.Fatalf("scope row mutated on failed secret delete: %+v", scopes.rows["tea-a"]["REPO_SEC"])
+	}
+	assertSecretChangedBuilds(t, "failed secret delete", builds.drain())
+
+	// Deleting a repo-scoped secret triggers secret_changed on its repo.
+	if err := svc.DeleteAgentSecret(admin, "tea-a", "REPO_SEC"); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "delete repo secret", builds.drain(), "acme/c")
+
+	// Deleting a missing secret returns not found and triggers nothing.
+	if err := svc.DeleteAgentSecret(admin, "tea-a", "REPO_SEC"); codeOf(err) != codeSecretNotFound {
+		t.Fatalf("delete missing secret = %v", err)
+	}
+	assertSecretChangedBuilds(t, "delete missing secret", builds.drain())
+
+	// A scope-store read blip must not block revoking a secret from OpenBao.
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "REVOKE_ME", AgentSecretInput{Value: "v1", Scope: scopePtr("repo"), Repo: "acme/d"}); err != nil {
+		t.Fatal(err)
+	}
+	builds.drain()
+	scopes.listErr = errors.New("postgres read blip")
+	if err := svc.DeleteAgentSecret(admin, "tea-a", "REVOKE_ME"); err != nil {
+		t.Fatalf("scope read failure blocked secret revocation: %v", err)
+	}
+	scopes.listErr = nil
+	if _, ok := keys.data[workspaceSecretPath("tea-a", "REVOKE_ME")]; ok {
+		t.Fatal("secret value remained in store after delete")
+	}
+	assertSecretChangedBuilds(t, "delete with scope read failure", builds.drain())
+
+	// Workspace, explicit, and legacy (no scope row) secrets trigger no builds
+	// on create, rotate, rescope between each other, or delete.
+	keys.data[workspaceSecretPath("tea-a", "LEGACY_SEC")] = map[string]string{agentSecretValueField: "legacy"}
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "WS_SEC", AgentSecretInput{Value: "w1", Scope: scopePtr("workspace")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "WS_SEC", AgentSecretInput{Value: "w2"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "WS_SEC", AgentSecretInput{Scope: scopePtr("explicit")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "WS_SEC", AgentSecretInput{Scope: scopePtr("workspace")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteAgentSecret(admin, "tea-a", "WS_SEC"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "EXP_SEC", AgentSecretInput{Value: "e1", Scope: scopePtr("explicit")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteAgentSecret(admin, "tea-a", "EXP_SEC"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteAgentSecret(admin, "tea-a", "LEGACY_SEC"); err != nil {
+		t.Fatal(err)
+	}
+	assertSecretChangedBuilds(t, "non-repo secrets", builds.drain())
+}
+
+// REST, GraphQL, and MCP all share Service.SetAgentSecret and
+// Service.DeleteAgentSecret, so rescoping away and deleting a repo-scoped
+// secret trigger secret_changed consistently on every surface.
+func TestRepoSecretRescopeAndDeleteTriggersAcrossSurfaces(t *testing.T) {
+	svc, _, _, builds := secretBuildTriggerFixture()
+	admin := caller("admin")
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	serve := func(method, path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(admin))
+		return rec
+	}
+	schema := environmentSchema(t, svc)
+	client := newMCPClient(t, admin, svc)
+
+	// REST: set repo -> rescope to explicit -> reattach repo -> delete.
+	if rec := serve(http.MethodPut, "/v1/agent-secrets/REST_SEC?ownerId=tea-a", `{"value":"v1","scope":"repo","repo":"acme/rest"}`); rec.Code != http.StatusOK {
+		t.Fatalf("REST create = %d %s", rec.Code, rec.Body.String())
+	}
+	assertSecretChangedBuilds(t, "REST create", builds.drain(), "acme/rest")
+	if rec := serve(http.MethodPut, "/v1/agent-secrets/REST_SEC?ownerId=tea-a", `{"scope":"explicit"}`); rec.Code != http.StatusOK {
+		t.Fatalf("REST rescope = %d %s", rec.Code, rec.Body.String())
+	}
+	assertSecretChangedBuilds(t, "REST rescope -> explicit", builds.drain(), "acme/rest")
+	if rec := serve(http.MethodPut, "/v1/agent-secrets/REST_SEC?ownerId=tea-a", `{"scope":"repo","repo":"acme/rest"}`); rec.Code != http.StatusOK {
+		t.Fatalf("REST reattach = %d %s", rec.Code, rec.Body.String())
+	}
+	builds.drain()
+	if rec := serve(http.MethodDelete, "/v1/agent-secrets/REST_SEC?ownerId=tea-a", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("REST delete = %d %s", rec.Code, rec.Body.String())
+	}
+	assertSecretChangedBuilds(t, "REST delete", builds.drain(), "acme/rest")
+
+	// GraphQL: set repo -> move repo A to repo B -> delete.
+	res := graphql.Do(graphql.Params{Schema: schema, Context: admin,
+		RequestString: `mutation { setAgentSecret(ownerId: "tea-a", name: "GQL_SEC", value: "v1", scope: "repo", repo: "acme/gql-a") { name } }`})
+	if len(res.Errors) != 0 {
+		t.Fatalf("GraphQL create = %v", res.Errors)
+	}
+	assertSecretChangedBuilds(t, "GraphQL create", builds.drain(), "acme/gql-a")
+	res = graphql.Do(graphql.Params{Schema: schema, Context: admin,
+		RequestString: `mutation { setAgentSecret(ownerId: "tea-a", name: "GQL_SEC", scope: "repo", repo: "acme/gql-b") { name } }`})
+	if len(res.Errors) != 0 {
+		t.Fatalf("GraphQL move = %v", res.Errors)
+	}
+	assertSecretChangedBuilds(t, "GraphQL move repo A -> B", builds.drain(), "acme/gql-a", "acme/gql-b")
+	res = graphql.Do(graphql.Params{Schema: schema, Context: admin,
+		RequestString: `mutation { deleteAgentSecret(ownerId: "tea-a", name: "GQL_SEC") }`})
+	if len(res.Errors) != 0 {
+		t.Fatalf("GraphQL delete = %v", res.Errors)
+	}
+	assertSecretChangedBuilds(t, "GraphQL delete", builds.drain(), "acme/gql-b")
+
+	// MCP: set repo -> rescope to workspace -> reattach repo -> delete.
+	mcpRes, err := client.CallTool(admin, &mcp.CallToolParams{Name: "set_agent_secret",
+		Arguments: map[string]any{"ownerId": "tea-a", "name": "MCP_SEC", "value": "v1", "scope": "repo", "repo": "acme/mcp"}})
+	if err != nil || mcpRes.IsError {
+		t.Fatalf("MCP create = %+v %v", mcpRes, err)
+	}
+	assertSecretChangedBuilds(t, "MCP create", builds.drain(), "acme/mcp")
+	mcpRes, err = client.CallTool(admin, &mcp.CallToolParams{Name: "set_agent_secret",
+		Arguments: map[string]any{"ownerId": "tea-a", "name": "MCP_SEC", "scope": "workspace"}})
+	if err != nil || mcpRes.IsError {
+		t.Fatalf("MCP rescope = %+v %v", mcpRes, err)
+	}
+	assertSecretChangedBuilds(t, "MCP rescope -> workspace", builds.drain(), "acme/mcp")
+	mcpRes, err = client.CallTool(admin, &mcp.CallToolParams{Name: "set_agent_secret",
+		Arguments: map[string]any{"ownerId": "tea-a", "name": "MCP_SEC", "scope": "repo", "repo": "acme/mcp"}})
+	if err != nil || mcpRes.IsError {
+		t.Fatalf("MCP reattach = %+v %v", mcpRes, err)
+	}
+	builds.drain()
+	mcpRes, err = client.CallTool(admin, &mcp.CallToolParams{Name: "delete_agent_secret",
+		Arguments: map[string]any{"ownerId": "tea-a", "name": "MCP_SEC"}})
+	if err != nil || mcpRes.IsError {
+		t.Fatalf("MCP delete = %+v %v", mcpRes, err)
+	}
+	assertSecretChangedBuilds(t, "MCP delete", builds.drain(), "acme/mcp")
 }
