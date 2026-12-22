@@ -315,16 +315,31 @@ func idsByProject(ctx context.Context, idx resourceIndex, workspaceID string) (m
 // for an id in another workspace — cannot drift between verbs.
 func (s *Service) authorizedProject(ctx context.Context, relation, id string) (store.Project, error) {
 	if s.Store == nil {
-		return store.Project{}, ErrProjectsUnavailable
+		return store.Project{}, s.unresolvedID(ctx, relation, ErrProjectsUnavailable)
 	}
 	p, err := s.Store.GetProject(ctx, id)
 	if err != nil {
-		return store.Project{}, store.MapError(err)
+		return store.Project{}, s.unresolvedID(ctx, relation, store.MapError(err))
 	}
 	if err := s.AuthorizeOnOwner(ctx, relation, p.TenantID, "project"); err != nil {
 		return store.Project{}, err
 	}
 	return p, nil
+}
+
+// unresolvedID is the answer to an id that resolved to no row, for lookupErr.
+// With no row there is no owning workspace to authorize on, so a not-found (or
+// a store that is not wired) authorizes relation on the workspace the caller
+// acts in first, as authorizeDisk and AuthorizeApp do: a caller without it is
+// refused, with a denied audit row. An allowed write records nothing, because
+// it changes nothing. Any other lookup failure is returned as it is.
+func (s *Service) unresolvedID(ctx context.Context, relation string, lookupErr error) error {
+	if errors.Is(lookupErr, core.ErrNotFound) || errors.Is(lookupErr, ErrProjectsUnavailable) {
+		if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), relation); err != nil {
+			return err
+		}
+	}
+	return lookupErr
 }
 
 // bareViews is ps as API views with empty membership — what every list surface
@@ -1278,9 +1293,6 @@ func (s *Service) preflightResourceMembers(ctx context.Context, idx resourceInde
 // project's environments as SetServices does, then re-labels only the
 // difference.
 func (s *Service) setResourceMembers(ctx context.Context, verb string, idx resourceIndex, id string, wantIDs []string) (ProjectView, error) {
-	if s.Store == nil || idx == nil {
-		return ProjectView{}, ErrProjectsUnavailable
-	}
 	p, err := s.authorizedProject(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, id)
 	if err != nil {
 		return ProjectView{}, err

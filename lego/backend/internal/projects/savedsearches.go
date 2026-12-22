@@ -108,11 +108,11 @@ func (s *Service) SavedSearch(ctx context.Context, id string) (SavedSearchView, 
 func (s *Service) authorizedSavedSearch(ctx context.Context, relation, id string) (savedSearchStore, store.SavedSearch, error) {
 	st, err := s.savedSearches()
 	if err != nil {
-		return nil, store.SavedSearch{}, err
+		return nil, store.SavedSearch{}, s.unresolvedID(ctx, relation, err)
 	}
 	row, err := st.GetSavedSearch(ctx, id)
 	if err != nil {
-		return nil, store.SavedSearch{}, store.MapError(err)
+		return nil, store.SavedSearch{}, s.unresolvedID(ctx, relation, store.MapError(err))
 	}
 	if err := s.AuthorizeOnOwner(core.WithDeferredAllowedWriteAudit(ctx), relation, row.TenantID, "saved search"); err != nil {
 		return nil, store.SavedSearch{}, err
@@ -354,7 +354,8 @@ func (s *Service) ProjectLogResources(ctx context.Context, projectID string) (st
 
 // ProjectScopeResources resolves the resources of a project, an environment,
 // or an environment within a project for Render's project-scoped logs and
-// metrics reads (w4/m596). An unknown project or environment returns 404; one
+// metrics reads (w4/m596). An unknown project or environment returns 404 to a
+// caller who may view the workspace they act in (unresolvedID); one
 // in a workspace the caller may not view is refused as that scope's own read
 // is (forbidden unnamed, not found in a named workspace — ADR072's by-id
 // matrix, pinned by TestProjectScopeResourcesDecisionMatrix); an environment
@@ -374,11 +375,11 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 	if projectID == "" {
 		getter, ok := s.Store.(projectEnvironmentGetter)
 		if !ok {
-			return "", nil, ErrProjectsUnavailable
+			return "", nil, s.unresolvedID(ctx, core.RelCanView, ErrProjectsUnavailable)
 		}
 		env, err := getter.GetEnvironment(ctx, environmentID)
 		if err != nil {
-			return "", nil, store.MapError(err)
+			return "", nil, s.unresolvedID(ctx, core.RelCanView, store.MapError(err))
 		}
 		if err := s.AuthorizeOnOwner(ctx, core.RelCanView, env.TenantID, "environment"); err != nil {
 			return "", nil, err

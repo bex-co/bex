@@ -206,9 +206,6 @@ func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (st
 // and every supplied membership list read-only before applyProjectPatch commits
 // its first write (w31/086, w31/303).
 func (s *Service) preflightProjectPatch(ctx context.Context, in updateProjectArgs) error {
-	if s.Store == nil {
-		return ErrProjectsUnavailable
-	}
 	authCtx := core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "projects.Update")
 	p, err := s.authorizedProject(authCtx, core.RelCanCreate, in.ID)
 	if err != nil {

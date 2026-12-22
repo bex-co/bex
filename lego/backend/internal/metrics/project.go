@@ -147,7 +147,7 @@ func (s *Service) loadMetricScopeResources(ctx context.Context, projectID, envir
 	}
 	workspace, all, err := s.Projects.ProjectScopeResources(ctx, projectID, environmentID)
 	if err != nil {
-		return "", nil, err
+		return "", nil, s.unresolvedScope(ctx, err)
 	}
 	if err := s.authorizeScopeActivity(ctx, workspace); err != nil {
 		return "", nil, err
@@ -183,6 +183,21 @@ func (s *Service) resolveMetricScope(ctx context.Context, req savedsearch.ScopeR
 // per-resource read can turn the refusal into an empty answer.
 func (s *Service) authorizeScopeActivity(ctx context.Context, workspace string) error {
 	return s.AuthorizeOnOwner(core.WithAuditVerb(ctx, AuditVerbMetrics), core.RelCanViewActivity, workspace, "project")
+}
+
+// unresolvedScope is the answer to a project or environment scope that did not
+// load, for loadErr. One that exists nowhere has no workspace for
+// authorizeScopeActivity to judge, so the caller needs can_view_activity in
+// the workspace they act in before they read its not-found. One outside a
+// workspace the request names keeps ADR072's not-found: the projects read has
+// already recorded that denial.
+func (s *Service) unresolvedScope(ctx context.Context, loadErr error) error {
+	if errors.Is(loadErr, core.ErrNotFound) && !errors.Is(loadErr, core.ErrNotInNamedWorkspace) {
+		if err := s.AuthorizeAs(ctx, AuditVerbMetrics, core.RelCanViewActivity); err != nil {
+			return err
+		}
+	}
+	return loadErr
 }
 
 // readableMetricResourceIDs drops resources in a project/environment scope that
@@ -325,7 +340,7 @@ func (s *Service) loadProjectMetricsResources(ctx context.Context, project strin
 	}
 	workspace, all, err := s.Projects.ProjectLogResources(ctx, project)
 	if err != nil {
-		return "", nil, err
+		return "", nil, s.unresolvedScope(ctx, err)
 	}
 	if err := s.authorizeScopeActivity(ctx, workspace); err != nil {
 		return "", nil, err

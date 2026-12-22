@@ -1046,6 +1046,40 @@ func (sweepProjectStore) UpdateSavedSearch(_ context.Context, v store.SavedSearc
 }
 func (sweepProjectStore) DeleteSavedSearch(context.Context, string) error { return nil }
 
+// missingIDProjectStore is a projects store in which no by-id read finds a row.
+// sweepProjectStore answers every id, so it never reaches a not-found.
+type missingIDProjectStore struct{ sweepProjectStore }
+
+func (missingIDProjectStore) GetProject(context.Context, string) (store.Project, error) {
+	return store.Project{}, fmt.Errorf("project: %w", store.ErrNotFound)
+}
+
+func (missingIDProjectStore) GetSavedSearch(context.Context, string) (store.SavedSearch, error) {
+	return store.SavedSearch{}, fmt.Errorf("saved search: %w", store.ErrNotFound)
+}
+
+func (missingIDProjectStore) GetEnvironment(context.Context, string) (store.Environment, error) {
+	return store.Environment{}, fmt.Errorf("environment: %w", store.ErrNotFound)
+}
+
+// missingIDDiskStore is an apps store that holds no disk.
+type missingIDDiskStore struct{ apps.IntentStore }
+
+func (missingIDDiskStore) GetDisk(context.Context, string) (store.Disk, error) {
+	return store.Disk{}, fmt.Errorf("disk: %w", store.ErrNotFound)
+}
+
+// missingIDServices are the services whose by-id verbs read their store before
+// they can authorize on the row's own workspace, over a store in which every
+// such read finds nothing, or over none at all.
+func missingIDServices(base *core.Base) []any {
+	return []any{
+		&projects.Service{Base: base, Store: missingIDProjectStore{}},
+		&projects.Service{Base: base},
+		&apps.Service{Base: base, Store: missingIDDiskStore{}},
+	}
+}
+
 func sweepableServices(base *core.Base) []any {
 	return []any{
 		&apps.Service{Base: base},
@@ -1497,6 +1531,27 @@ func TestAuthzGuardsEveryVerb(t *testing.T) {
 		}
 	})
 	assertSweptVerbCount(t, swept)
+}
+
+// TestAuthzGuardsEveryVerbOnAMissingID is TestAuthzGuardsEveryVerb where the
+// id a verb is given resolves to no row: a caller without access reads the
+// same refusal, with one denied audit row.
+func TestAuthzGuardsEveryVerbOnAMissingID(t *testing.T) {
+	sink := &fakeAuditSink{}
+	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", Authz: &fakeChecker{allow: false}, Audit: sink}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "client-1", Method: "session"})
+
+	seen := 0
+	sweepEveryVerb(t, ctx, missingIDServices(base), func(serviceName, method string, err error) {
+		rows := sink.events[seen:]
+		seen = len(sink.events)
+		if !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s.%s(missing id) = %v, want ErrForbidden", serviceName, method, err)
+		}
+		if len(rows) != 1 || rows[0].Outcome != core.AuditDenied {
+			t.Errorf("%s.%s(missing id) audit = %+v, want one denied row", serviceName, method, rows)
+		}
+	})
 }
 
 // fakeAuditSink records every event handed to it (w4/m10, t004's acceptance

@@ -67,9 +67,6 @@ var notRefusedFirst = map[string]string{
 	"GQL Mutation.createObjectAccessKey":                        "this fixture builds no access-key store (no OpenBao)",
 	"GQL Mutation.revokeObjectAccessKey":                        "this fixture builds no access-key store (no OpenBao)",
 	"REST POST /v1/shared-filesystems":                          "Render's request gate refuses a missing or repeated ownerId before there is a workspace to authorize on (sandbox.requireOwnerID); authorizeFirstRows sends one",
-	"GQL Mutation.deleteSavedSearch":                            "this fixture's project store keeps no saved searches",
-	"GQL Mutation.duplicateSavedSearch":                         "this fixture's project store keeps no saved searches",
-	"GQL Mutation.updateSavedSearch":                            "this fixture's project store keeps no saved searches",
 }
 
 // judgesArgumentsFirst is every operation the sweep found answering about its
@@ -80,7 +77,7 @@ var judgesArgumentsFirst = map[string]string{}
 // authorizeFirstSweptOps is how many non-read operations the sweep showed
 // refused first when it was last counted. Reaching fewer fails: the sweep
 // stopped reaching operations it used to.
-const authorizeFirstSweptOps = 736
+const authorizeFirstSweptOps = 739
 
 type answerKind int
 

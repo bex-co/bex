@@ -58,7 +58,7 @@ The severity profile keeps falling (round 5: 8 high / 7 medium; round 6: 2 high 
 | No owner named; the id lives in W; the caller holds the verb's relation in W | acts in W |
 | No owner named; the caller is a member of W without the relation | 403, audited in W |
 | No owner named; the caller is not a member of W | 403, audited in W |
-| No owner named; the id exists nowhere | 404 |
+| No owner named; the id exists nowhere | 404 for a caller who holds the verb's relation in the workspace they act in; otherwise 403, audited there. Projects, their observability views and project or environment metrics scopes answer this too (w34-routine/218, 2026-12-22) |
 | The id lives in several workspaces (a service event, a push notification) | the caller's default if among them, else the only one they belong to; two or more of theirs → 409 `OWNER_AMBIGUOUS` (name the workspace); none of theirs → the first, where the verb refuses with 403 |
 | A by-parent-id create (an environment under a project) | the parent's workspace, authorized once there; a named workspace that does not hold the parent → 404 |
 

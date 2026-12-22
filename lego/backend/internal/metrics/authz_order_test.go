@@ -30,7 +30,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 )
 
 // TestRESTMetricsAuthorizesBeforeArgValidation pins the metrics authz
@@ -365,5 +367,87 @@ func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 		if got := callMCP(openSvc, tc.tool, tc.args); !strings.Contains(got, "RFC3339") {
 			t.Errorf("authorized control MCP %s(%v) = %q, want RFC3339 error", tc.tool, tc.args, got)
 		}
+	}
+}
+
+// missingScopeChecker holds only the listed relations, and only on tea-a.
+type missingScopeChecker map[string]bool
+
+func (c missingScopeChecker) Check(_ context.Context, _, relation, object string) (bool, error) {
+	return object == core.WorkspaceObject("tea-a") && c[relation], nil
+}
+
+// TestAMissingMetricScopeNeedsActivityAccess pins what a project or
+// environment scope that exists nowhere answers on every surface: a member
+// without can_view_activity (Billing) is refused with one denied metrics row,
+// exactly as a scope that exists refuses them, and a member who holds it reads
+// the not-found and leaves no row.
+func TestAMissingMetricScopeNeedsActivityAccess(t *testing.T) {
+	billing := missingScopeChecker{core.RelCanView: true, core.RelCanViewBilling: true}
+	viewer := missingScopeChecker{core.RelCanView: true, core.RelCanViewActivity: true}
+	setup := func(authz core.Checker) (*Service, *metricsAuditRows) {
+		svc, _ := projectFixture(t)
+		rows := &metricsAuditRows{}
+		svc.Authz, svc.Audit, svc.Workspace = authz, rows, coretest.Workspaces{"tea-a"}
+		return svc, rows
+	}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession})
+	keepAll := func(savedsearch.Resource) bool { return true }
+
+	reads := map[string]func(*Service) error{
+		"project": func(s *Service) error {
+			_, err := s.resolveMetricScope(ctx, savedsearch.ScopeRequest{Project: "prj-missing"}, maxMetricResources, keepAll)
+			return err
+		},
+		"environment": func(s *Service) error {
+			_, err := s.resolveMetricScope(ctx, savedsearch.ScopeRequest{Environment: "evm-missing"}, maxMetricResources, keepAll)
+			return err
+		},
+		"project view": func(s *Service) error {
+			s.Projects = fakeProjects{err: core.NotFound("project")}
+			_, err := s.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-missing", Metric: MetricCPU})
+			return err
+		},
+	}
+	for name, read := range reads {
+		svc, rows := setup(billing)
+		if err := read(svc); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s without activity access = %v, want forbidden", name, err)
+		}
+		if len(rows.events) != 1 || rows.events[0].Outcome != core.AuditDenied || rows.events[0].Verb != AuditVerbMetrics ||
+			rows.events[0].Resource != core.WorkspaceObject("tea-a") {
+			t.Errorf("%s audit = %+v, want one denied %s row on tea-a", name, rows.events, AuditVerbMetrics)
+		}
+
+		svc, rows = setup(viewer)
+		if err := read(svc); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("%s with activity access = %v, want not found", name, err)
+		}
+		if rows.count() != 0 {
+			t.Errorf("%s audit = %+v, want no row", name, rows.events)
+		}
+	}
+
+	// REST answers the same refusal for a missing scope as for a real one.
+	svc, _ := setup(billing)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	for _, scope := range []string{"project=prj-x", "project=prj-missing", "environment=evm-missing"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/metrics/cpu?"+scope, nil).WithContext(ctx))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("GET /v1/metrics/cpu?%s = %d %s, want 403", scope, rec.Code, rec.Body)
+		}
+	}
+
+	// A scope outside the workspace the request names keeps ADR072's
+	// not-found, which the projects read already recorded.
+	svc, rows := setup(billing)
+	svc.Projects = fakeProjects{err: core.ErrNotInNamedWorkspace}
+	if err := reads["project"](svc); !errors.Is(err, core.ErrNotInNamedWorkspace) {
+		t.Errorf("a scope outside the named workspace = %v, want not found there", err)
+	}
+	if rows.count() != 0 {
+		t.Errorf("a scope outside the named workspace audit = %+v, want no second row", rows.events)
 	}
 }
