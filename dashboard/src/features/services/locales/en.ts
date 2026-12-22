@@ -884,11 +884,23 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
   },
+  "services.computePlanApplyingDeploy": {
+    message:
+      "Currently running {runningPlan}. {savedPlan} takes effect when the current deploy finishes.",
+    description:
+      "Notice in the Compute section while an in-flight deploy already carries the saved compute plan (w3-routine/265)",
+  },
   "services.scalingPendingPaidDeploy": {
     message:
       "This service is still running on the Free plan. Deploy the saved compute plan to enable autoscaling.",
     description:
       "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingApplyingPaidDeploy": {
+    message:
+      "This service is still running on the Free plan. The saved compute plan takes effect when the current deploy finishes.",
+    description:
+      "Autoscaling card explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/265)",
   },
   "services.scalingPendingFreeDeploy": {
     message:
@@ -896,17 +908,35 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
   },
+  "services.scalingApplyingFreeDeploy": {
+    message:
+      "A downgrade to the Free plan takes effect when the current deploy finishes. Autoscaling is unavailable on the Free plan.",
+    description:
+      "Autoscaling card explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/265)",
+  },
   "services.scalingManualPendingPaidDeploy": {
     message:
       "This service is still running a single Free instance. Deploy the saved compute plan to scale to multiple instances.",
     description:
       "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
   },
+  "services.scalingManualApplyingPaidDeploy": {
+    message:
+      "This service is still running a single Free instance. You can scale to multiple instances when the current deploy finishes.",
+    description:
+      "Manual Scaling card description while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/265)",
+  },
   "services.scalingManualPendingFreeDeploy": {
     message:
       "A downgrade to the Free plan is saved for the next deploy. Scaling past one instance is unavailable while a Free downgrade is pending.",
     description:
       "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualApplyingFreeDeploy": {
+    message:
+      "A downgrade to the Free plan takes effect when the current deploy finishes. Scaling past one instance is unavailable while a Free downgrade is pending.",
+    description:
+      "Manual Scaling card description while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/265)",
   },
   "services.scalingPaidOnlyInactive": {
     message:

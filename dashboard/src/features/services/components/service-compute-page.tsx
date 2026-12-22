@@ -65,6 +65,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
   const { currentWorkspace } = useWorkspace();
 
   const { canScale } = scalingPlanState(service?.plan, service?.runningPlan);
+  const deployApplying = service?.undeployedChangesApplying;
 
   if (!service && loading) {
     return <CachedServiceComputeSkeleton serviceId={serviceId} />;
@@ -76,6 +77,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
         serviceId={serviceId}
         currentPlan={service?.plan ?? null}
         runningPlan={service?.runningPlan ?? null}
+        deployApplying={deployApplying}
         serviceType={service?.type ?? null}
         instances={service?.replicas ?? 1}
         autoscalingEnabled={autoscaling.enabled}
@@ -111,6 +113,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
                   runningInstances={service.runningInstances ?? null}
                   plan={service.plan}
                   runningPlan={service.runningPlan}
+                  deployApplying={deployApplying}
                   workspacePlan={currentWorkspace?.plan}
                 />
               </AnchoredSectionSlot>
@@ -122,6 +125,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
                   <ManualScalingSkeleton
                     plan={service.plan}
                     runningPlan={service.runningPlan}
+                    deployApplying={deployApplying}
                   />
                 ) : !autoscaling.enabled || !canScale ? (
                   <ManualScalingSection
@@ -129,6 +133,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
                     replicas={service.replicas ?? 1}
                     plan={service.plan}
                     runningPlan={service.runningPlan}
+                    deployApplying={deployApplying}
                   />
                 ) : null}
               </AnchoredSectionSlot>

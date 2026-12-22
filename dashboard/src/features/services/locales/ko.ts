@@ -886,11 +886,23 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
   },
+  "services.computePlanApplyingDeploy": {
+    message:
+      "현재 {runningPlan} 요금제로 실행 중입니다. {savedPlan} 요금제는 현재 배포가 끝나면 적용됩니다.",
+    description:
+      "Notice in the Compute section while an in-flight deploy already carries the saved compute plan (w3-routine/265)",
+  },
   "services.scalingPendingPaidDeploy": {
     message:
       "이 서비스는 아직 Free 요금제로 실행 중입니다. 자동 확장을 활성화하려면 저장된 컴퓨팅 요금제를 배포하세요.",
     description:
       "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingApplyingPaidDeploy": {
+    message:
+      "이 서비스는 아직 Free 요금제로 실행 중입니다. 저장된 컴퓨팅 요금제는 현재 배포가 끝나면 적용됩니다.",
+    description:
+      "Autoscaling card explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/265)",
   },
   "services.scalingPendingFreeDeploy": {
     message:
@@ -898,17 +910,35 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
   },
+  "services.scalingApplyingFreeDeploy": {
+    message:
+      "현재 배포가 끝나면 Free 요금제로 다운그레이드됩니다. Free 요금제에서는 자동 확장을 사용할 수 없습니다.",
+    description:
+      "Autoscaling card explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/265)",
+  },
   "services.scalingManualPendingPaidDeploy": {
     message:
       "이 서비스는 아직 단일 Free 인스턴스로 실행 중입니다. 여러 인스턴스로 확장하려면 저장된 컴퓨팅 요금제를 배포하세요.",
     description:
       "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
   },
+  "services.scalingManualApplyingPaidDeploy": {
+    message:
+      "이 서비스는 아직 단일 Free 인스턴스로 실행 중입니다. 현재 배포가 끝나면 여러 인스턴스로 확장할 수 있습니다.",
+    description:
+      "Manual Scaling card description while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/265)",
+  },
   "services.scalingManualPendingFreeDeploy": {
     message:
       "다음 배포에서 Free 요금제로 다운그레이드되도록 저장되었습니다. Free 다운그레이드가 대기 중인 동안에는 1개를 초과하는 인스턴스로 확장할 수 없습니다.",
     description:
       "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualApplyingFreeDeploy": {
+    message:
+      "현재 배포가 끝나면 Free 요금제로 다운그레이드됩니다. Free 다운그레이드가 대기 중인 동안에는 1개를 초과하는 인스턴스로 확장할 수 없습니다.",
+    description:
+      "Manual Scaling card description while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/265)",
   },
   "services.scalingPaidOnlyInactive": {
     message:

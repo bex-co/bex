@@ -22,6 +22,8 @@ export interface ManualScalingSectionProps {
   plan?: string | null;
   /** Running Render plan spelling (`App.RunningTier`), distinct during a save-only plan change. */
   runningPlan?: string | null;
+  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  deployApplying?: boolean;
 }
 
 /**
@@ -38,6 +40,7 @@ export function ManualScalingSection({
   replicas,
   plan,
   runningPlan,
+  deployApplying,
 }: ManualScalingSectionProps) {
   const { t } = useTranslations();
   const { scaleService, busy } = useScaleService();
@@ -75,6 +78,7 @@ export function ManualScalingSection({
         isFree={isFree}
         pendingPaidDeploy={pendingPaidDeploy}
         pendingFreeDeploy={pendingFreeDeploy}
+        deployApplying={deployApplying}
       />
       <CardContent>
         {/* The count control keeps a control's measure on a wide screen:

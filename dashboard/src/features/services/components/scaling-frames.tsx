@@ -50,10 +50,13 @@ export function AutoscalingLockedNotice({
   planGated,
   pendingPaidDeploy = false,
   pendingFreeDeploy = false,
+  deployApplying = false,
 }: {
   planGated: boolean;
   pendingPaidDeploy?: boolean;
   pendingFreeDeploy?: boolean;
+  /** The deploy in flight already carries the saved plan. */
+  deployApplying?: boolean;
 }) {
   const { t } = useTranslations();
   return (
@@ -63,9 +66,17 @@ export function AutoscalingLockedNotice({
           {t("services.scalingProPlanOnly")} <PlanBillingLink />
         </>
       ) : pendingPaidDeploy ? (
-        t("services.scalingPendingPaidDeploy")
+        t(
+          deployApplying
+            ? "services.scalingApplyingPaidDeploy"
+            : "services.scalingPendingPaidDeploy",
+        )
       ) : pendingFreeDeploy ? (
-        t("services.scalingPendingFreeDeploy")
+        t(
+          deployApplying
+            ? "services.scalingApplyingFreeDeploy"
+            : "services.scalingPendingFreeDeploy",
+        )
       ) : (
         t("services.scalingPaidOnly")
       )}
@@ -85,10 +96,12 @@ export function AutoscalingLoadingCard({
   plan,
   runningPlan,
   workspacePlan,
+  deployApplying,
 }: {
   plan: string | null | undefined;
   runningPlan?: string | null;
   workspacePlan: string | null | undefined;
+  deployApplying?: boolean;
 }) {
   const { t } = useTranslations();
   const { locked, planGated, pendingPaidDeploy, pendingFreeDeploy } =
@@ -116,6 +129,7 @@ export function AutoscalingLoadingCard({
             planGated={planGated}
             pendingPaidDeploy={pendingPaidDeploy}
             pendingFreeDeploy={pendingFreeDeploy}
+            deployApplying={deployApplying}
           />
         </CardContent>
       )}
@@ -128,16 +142,27 @@ export function ManualScalingHeader({
   isFree,
   pendingPaidDeploy = false,
   pendingFreeDeploy = false,
+  deployApplying = false,
 }: {
   isFree: boolean;
   pendingPaidDeploy?: boolean;
   pendingFreeDeploy?: boolean;
+  /** The deploy in flight already carries the saved plan. */
+  deployApplying?: boolean;
 }) {
   const { t } = useTranslations();
   const description = pendingPaidDeploy
-    ? t("services.scalingManualPendingPaidDeploy")
+    ? t(
+        deployApplying
+          ? "services.scalingManualApplyingPaidDeploy"
+          : "services.scalingManualPendingPaidDeploy",
+      )
     : pendingFreeDeploy
-      ? t("services.scalingManualPendingFreeDeploy")
+      ? t(
+          deployApplying
+            ? "services.scalingManualApplyingFreeDeploy"
+            : "services.scalingManualPendingFreeDeploy",
+        )
       : isFree
         ? t("services.scalingManualDescriptionFree")
         : t("services.scalingManualDescription");
@@ -159,9 +184,11 @@ export function ManualScalingHeader({
 export function ManualScalingSkeleton({
   plan,
   runningPlan,
+  deployApplying,
 }: {
   plan?: string | null;
   runningPlan?: string | null;
+  deployApplying?: boolean;
 }) {
   const { t } = useTranslations();
   const { canScale, pendingPaidDeploy, pendingFreeDeploy } = scalingPlanState(
@@ -175,6 +202,7 @@ export function ManualScalingSkeleton({
         isFree={isFree}
         pendingPaidDeploy={pendingPaidDeploy}
         pendingFreeDeploy={pendingFreeDeploy}
+        deployApplying={deployApplying}
       />
       <CardContent>
         <div className="max-w-xl space-y-3">

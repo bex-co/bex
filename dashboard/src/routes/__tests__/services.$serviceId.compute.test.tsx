@@ -1092,6 +1092,100 @@ describe("ServiceComputePage save-only runningPlan parity (w6/m795)", () => {
   });
 });
 
+// w3-routine/265: while a deploy already carries the saved plan, the cards say so
+// instead of asking for a second one; the controls stay locked as they were.
+describe("ServiceComputePage plan change carried by the running deploy (w3-routine/265)", () => {
+  const cases = [
+    {
+      change: "upgrade",
+      plan: "starter",
+      runningPlan: "free",
+      applying: {
+        plan: "Currently running free. Starter takes effect when the current deploy finishes.",
+        autoscaling:
+          "This service is still running on the Free plan. The saved compute plan takes effect when the current deploy finishes.",
+        manual:
+          "This service is still running a single Free instance. You can scale to multiple instances when the current deploy finishes.",
+      },
+      waiting: {
+        plan: "Currently running free. Starter takes effect on the next deploy.",
+        autoscaling:
+          "This service is still running on the Free plan. Deploy the saved compute plan to enable autoscaling.",
+        manual:
+          "This service is still running a single Free instance. Deploy the saved compute plan to scale to multiple instances.",
+      },
+    },
+    {
+      change: "downgrade",
+      plan: "free",
+      runningPlan: "starter",
+      applying: {
+        plan: "Currently running Starter. free takes effect when the current deploy finishes.",
+        autoscaling:
+          "A downgrade to the Free plan takes effect when the current deploy finishes. Autoscaling is unavailable on the Free plan.",
+        manual:
+          "A downgrade to the Free plan takes effect when the current deploy finishes. Scaling past one instance is unavailable while a Free downgrade is pending.",
+      },
+      waiting: {
+        plan: "Currently running Starter. free takes effect on the next deploy.",
+        autoscaling:
+          "A downgrade to the Free plan is saved for the next deploy. Autoscaling is unavailable on the Free plan.",
+        manual:
+          "A downgrade to the Free plan is saved for the next deploy. Scaling past one instance is unavailable while a Free downgrade is pending.",
+      },
+    },
+  ].flatMap(({ change, plan, runningPlan, applying, waiting }) => [
+    { change, plan, runningPlan, flag: true, text: applying },
+    { change, plan, runningPlan, flag: false, text: waiting },
+  ]);
+
+  it.each(cases)(
+    "$change with undeployedChangesApplying=$flag: ready cards",
+    async ({ plan, runningPlan, flag, text }) => {
+      serverState.service = svc({
+        plan,
+        runningPlan,
+        replicas: 1,
+        undeployedChanges: true,
+        undeployedChangesApplying: flag,
+      });
+      renderCompute();
+
+      expect(
+        await screen.findByTestId("compute-plan-pending-deploy"),
+      ).toHaveTextContent(text.plan);
+      expect(screen.getByText(text.autoscaling)).toBeInTheDocument();
+      expect(screen.getByText(text.manual)).toBeInTheDocument();
+      expect(screen.getByRole("switch")).toBeDisabled();
+      expect(
+        screen.getByRole("spinbutton", { name: "Instances" }),
+      ).toBeDisabled();
+    },
+  );
+
+  it.each(cases)(
+    "$change with undeployedChangesApplying=$flag: loading cards",
+    async ({ plan, runningPlan, flag, text }) => {
+      serverState.service = svc({
+        plan,
+        runningPlan,
+        replicas: 1,
+        undeployedChanges: true,
+        undeployedChangesApplying: flag,
+      });
+      autoscalingState.loading = true;
+      renderCompute();
+
+      expect(
+        await screen.findByTestId("autoscaling-loading"),
+      ).toHaveTextContent(text.autoscaling);
+      expect(screen.getByTestId("manual-scaling-loading")).toHaveTextContent(
+        text.manual,
+      );
+    },
+  );
+});
+
 // w10/m802: ServiceComputePage threads service.runningInstances into AutoscalingSection
 // so an autoscaled service shows its live pod count beside the min–max range.
 describe("ServiceComputePage live autoscaled runningInstances (w10/m802)", () => {

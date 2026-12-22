@@ -277,6 +277,7 @@ export function AutoscalingSection({
   runningInstances = null,
   plan,
   runningPlan,
+  deployApplying,
   workspacePlan,
 }: {
   autoscaling: UseAutoscalingResult;
@@ -288,6 +289,8 @@ export function AutoscalingSection({
   plan?: string | null;
   /** Running compute plan (`App.RunningTier`), distinct during a save-only plan change. */
   runningPlan?: string | null;
+  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  deployApplying?: boolean;
   /**
    * The workspace plan: Render offers autoscaling on Pro workspaces and
    * higher (w7/m429). Unknown (still loading) reads as included; the API
@@ -475,6 +478,7 @@ export function AutoscalingSection({
         plan={plan}
         runningPlan={runningPlan}
         workspacePlan={workspacePlan}
+        deployApplying={deployApplying}
       />
     );
   }
@@ -520,6 +524,7 @@ export function AutoscalingSection({
               planGated={planGated}
               pendingPaidDeploy={pendingPaidDeploy}
               pendingFreeDeploy={pendingFreeDeploy}
+              deployApplying={deployApplying}
             />
           )}
         </CardContent>

@@ -888,11 +888,23 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
   },
+  "services.computePlanApplyingDeploy": {
+    message:
+      "現在 {runningPlan} で稼働中です。{savedPlan} は現在のデプロイが完了すると適用されます。",
+    description:
+      "Notice in the Compute section while an in-flight deploy already carries the saved compute plan (w3-routine/265)",
+  },
   "services.scalingPendingPaidDeploy": {
     message:
       "このサービスは現在 Free プランで稼働しています。オートスケーリングを有効にするには、保存済みのコンピュートプランをデプロイしてください。",
     description:
       "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingApplyingPaidDeploy": {
+    message:
+      "このサービスは現在 Free プランで稼働しています。保存済みのコンピュートプランは、現在のデプロイが完了すると適用されます。",
+    description:
+      "Autoscaling card explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/265)",
   },
   "services.scalingPendingFreeDeploy": {
     message:
@@ -900,17 +912,35 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
   },
+  "services.scalingApplyingFreeDeploy": {
+    message:
+      "現在のデプロイが完了すると Free プランへダウングレードされます。Free プランではオートスケーリングは利用できません。",
+    description:
+      "Autoscaling card explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/265)",
+  },
   "services.scalingManualPendingPaidDeploy": {
     message:
       "このサービスは現在 Free インスタンス 1 台で稼働しています。複数インスタンスへスケールするには、保存済みのコンピュートプランをデプロイしてください。",
     description:
       "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
   },
+  "services.scalingManualApplyingPaidDeploy": {
+    message:
+      "このサービスは現在 Free インスタンス 1 台で稼働しています。現在のデプロイが完了すると、複数インスタンスへスケールできます。",
+    description:
+      "Manual Scaling card description while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/265)",
+  },
   "services.scalingManualPendingFreeDeploy": {
     message:
       "次回のデプロイで Free プランへダウングレードされる予定です。Free へのダウングレードが保留中の間は 2 インスタンス以上へスケールできません。",
     description:
       "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualApplyingFreeDeploy": {
+    message:
+      "現在のデプロイが完了すると Free プランへダウングレードされます。Free へのダウングレードが保留中の間は 2 インスタンス以上へスケールできません。",
+    description:
+      "Manual Scaling card description while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/265)",
   },
   "services.scalingPaidOnlyInactive": {
     message:

@@ -20,6 +20,8 @@ export interface ComputePlanSectionProps {
   currentPlan: string | null;
   /** The App's currently running plan (`App.RunningTier`), distinct while a save-only plan waits for deploy. */
   runningPlan?: string | null;
+  /** A deploy in flight already carries the saved plan (`undeployedChangesApplying`), so no other deploy is asked for. */
+  deployApplying?: boolean;
   /** The service's type — a paid-only type is never offered Free. */
   serviceType: string | null;
   /** Current manual instance count; > 1 without autoscaling adds Additional instances to the review (w3/132). */
@@ -45,6 +47,7 @@ export function ComputePlanSection({
   serviceId,
   currentPlan,
   runningPlan = null,
+  deployApplying = false,
   serviceType,
   instances = 1,
   autoscalingEnabled = false,
@@ -98,10 +101,15 @@ export function ComputePlanSection({
           data-testid="compute-plan-pending-deploy"
           className="text-sm text-muted-foreground"
         >
-          {t("services.computePlanPendingDeploy", {
-            runningPlan: planLabel(runningPlan),
-            savedPlan: planLabel(currentPlan),
-          })}
+          {t(
+            deployApplying
+              ? "services.computePlanApplyingDeploy"
+              : "services.computePlanPendingDeploy",
+            {
+              runningPlan: planLabel(runningPlan),
+              savedPlan: planLabel(currentPlan),
+            },
+          )}
         </p>
       ) : null}
     </ComputePlanSectionFrame>

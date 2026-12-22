@@ -892,11 +892,23 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
   },
+  "services.computePlanApplyingDeploy": {
+    message:
+      "Сейчас работает тариф {runningPlan}. Тариф {savedPlan} вступит в силу, когда завершится текущий деплой.",
+    description:
+      "Notice in the Compute section while an in-flight deploy already carries the saved compute plan (w3-routine/265)",
+  },
   "services.scalingPendingPaidDeploy": {
     message:
       "Этот сервис всё ещё работает на тарифе Free. Выполните деплой сохранённого вычислительного тарифа, чтобы включить автомасштабирование.",
     description:
       "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingApplyingPaidDeploy": {
+    message:
+      "Этот сервис всё ещё работает на тарифе Free. Сохранённый вычислительный тариф вступит в силу, когда завершится текущий деплой.",
+    description:
+      "Autoscaling card explanation while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/265)",
   },
   "services.scalingPendingFreeDeploy": {
     message:
@@ -904,17 +916,35 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
   },
+  "services.scalingApplyingFreeDeploy": {
+    message:
+      "Понижение до тарифа Free вступит в силу, когда завершится текущий деплой. Автомасштабирование недоступно на тарифе Free.",
+    description:
+      "Autoscaling card explanation while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/265)",
+  },
   "services.scalingManualPendingPaidDeploy": {
     message:
       "Этот сервис всё ещё работает на одном инстансе Free. Выполните деплой сохранённого вычислительного тарифа, чтобы масштабировать сервис до нескольких инстансов.",
     description:
       "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
   },
+  "services.scalingManualApplyingPaidDeploy": {
+    message:
+      "Этот сервис всё ещё работает на одном инстансе Free. Масштабировать его до нескольких инстансов можно будет, когда завершится текущий деплой.",
+    description:
+      "Manual Scaling card description while an in-flight deploy already carries a Free-running service's paid upgrade (w3-routine/265)",
+  },
   "services.scalingManualPendingFreeDeploy": {
     message:
       "Понижение до тарифа Free сохранено для следующего деплоя. Масштабирование более чем до одного инстанса недоступно, пока ожидается переход на Free.",
     description:
       "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualApplyingFreeDeploy": {
+    message:
+      "Понижение до тарифа Free вступит в силу, когда завершится текущий деплой. Масштабирование более чем до одного инстанса недоступно, пока ожидается переход на Free.",
+    description:
+      "Manual Scaling card description while an in-flight deploy already carries a paid-running service's Free downgrade (w3-routine/265)",
   },
   "services.scalingPaidOnlyInactive": {
     message:
