@@ -646,7 +646,8 @@ export const en = {
       "The invitation was accepted, but the workspace list could not refresh. Reopening Status will retry it.",
     openWorkspace: "Open Status",
     failedTitle: "Invitation unavailable",
-    empty: "This route does not contain a pending invitation.",
+    empty:
+      "There is no pending invitation here. Open the link in your invitation email.",
     failures: {
       invalid: "This invitation link is invalid or no longer exists.",
       expired:

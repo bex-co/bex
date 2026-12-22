@@ -1,24 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useLinkingURL } from "expo-linking";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import {
-  ActivityIndicator,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ActivityIndicator, StyleSheet, Text } from "react-native";
 import { Button } from "@/components/button";
+import { MessageScreen } from "@/components/message-screen";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { Translate } from "@/common/vocabulary";
-import {
-  fontSizes,
-  fontWeights,
-  gutter,
-  space,
-  useTheme,
-} from "@/common/theme";
+import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { useAuth } from "@/features/auth/auth-provider";
 import { authFailureCode } from "@/features/auth/errors";
 import { useInvite } from "./invite-provider";
@@ -38,7 +26,6 @@ type InviteNavigation = {
 export function InviteScreen() {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
-  const { width } = useWindowDimensions();
   const router = useRouter();
   const navigation = useNavigation<InviteNavigation>();
   const params = useLocalSearchParams<InviteRouteParameters>();
@@ -100,11 +87,11 @@ export function InviteScreen() {
       ? () => void invite.accept()
       : invite.state.status === "retryable" && auth.status === "signedIn"
         ? () => void invite.accept()
-        : (invite.state.status === "accepted" ||
-              invite.state.status === "terminal" ||
-              invite.state.status === "empty") &&
-            auth.status === "signedIn"
-          ? () => router.replace("/(app)")
+        : invite.state.status === "accepted" ||
+            invite.state.status === "terminal" ||
+            invite.state.status === "empty"
+          ? () =>
+              router.replace(auth.status === "signedIn" ? "/(app)" : "/sign-in")
           : (invite.state.status === "ready" ||
                 invite.state.status === "retryable") &&
               auth.status !== "loading"
@@ -120,42 +107,34 @@ export function InviteScreen() {
             : undefined;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
-      <View
-        accessibilityRole="summary"
-        style={[
-          styles.content,
-          { width: Math.min(Math.max(0, width - gutter * 2), 560) },
-        ]}
-      >
-        {busy ? <ActivityIndicator color={theme.primary} size="large" /> : null}
-        <Text style={[styles.title, { color: theme.foreground }]}>
-          {content.title}
+    <MessageScreen>
+      {busy ? <ActivityIndicator color={theme.primary} size="large" /> : null}
+      <Text style={[styles.title, { color: theme.foreground }]}>
+        {content.title}
+      </Text>
+      <Text style={[styles.body, { color: theme.mutedForeground }]}>
+        {content.body}
+      </Text>
+      {invite.state.status === "accepted" && invite.state.refreshFailed ? (
+        <Text
+          accessibilityRole="alert"
+          style={[styles.note, { color: theme.warning }]}
+        >
+          {t("invite.refreshFailed")}
         </Text>
-        <Text style={[styles.body, { color: theme.mutedForeground }]}>
-          {content.body}
-        </Text>
-        {invite.state.status === "accepted" && invite.state.refreshFailed ? (
-          <Text
-            accessibilityRole="alert"
-            style={[styles.note, { color: theme.warning }]}
-          >
-            {t("invite.refreshFailed")}
-          </Text>
-        ) : null}
-        {content.action && action ? (
-          <Button
-            style={styles.action}
-            onPress={action}
-            disabled={busy}
-            loading={busy}
-            accessibilityLabel={content.action}
-          >
-            {content.action}
-          </Button>
-        ) : null}
-      </View>
-    </SafeAreaView>
+      ) : null}
+      {content.action && action ? (
+        <Button
+          style={styles.action}
+          onPress={action}
+          disabled={busy}
+          loading={busy}
+          accessibilityLabel={content.action}
+        >
+          {content.action}
+        </Button>
+      ) : null}
+    </MessageScreen>
   );
 }
 
@@ -176,6 +155,10 @@ function inviteContent(
       ? "invite.organizationTitle"
       : "invite.title",
   );
+  // No invitation is left to act on, so the way on is out of this screen.
+  const leave = t(
+    authStatus === "signedIn" ? "common.backToStatus" : "auth.signInAction",
+  );
   if (state.status === "accepted") {
     return {
       title: t("invite.acceptedTitle"),
@@ -189,14 +172,14 @@ function inviteContent(
     return {
       title: t("invite.failedTitle"),
       body: t(inviteFailureKey(state.failure)),
-      action: authStatus === "signedIn" ? t("common.backToStatus") : undefined,
+      action: leave,
     };
   }
   if (state.status === "empty") {
     return {
       title: t("invite.failedTitle"),
       body: t("invite.empty"),
-      action: authStatus === "signedIn" ? t("common.backToStatus") : undefined,
+      action: leave,
     };
   }
   if (authStatus !== "signedIn") {
@@ -224,13 +207,6 @@ function inviteContent(
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  content: {
-    flex: 1,
-    alignSelf: "center",
-    justifyContent: "center",
-    gap: space.md,
-  },
   title: {
     fontSize: fontSizes.xxl,
     fontWeight: fontWeights.medium,

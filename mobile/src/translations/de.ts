@@ -661,7 +661,8 @@ export const de = {
       "Die Einladung wurde angenommen, aber die Workspace-Liste konnte nicht aktualisiert werden. Beim erneuten Öffnen von Status wird es noch einmal versucht.",
     openWorkspace: "Status öffnen",
     failedTitle: "Einladung nicht verfügbar",
-    empty: "Diese Route enthält keine ausstehende Einladung.",
+    empty:
+      "Hier gibt es keine ausstehende Einladung. Öffne den Link in deiner Einladungs-E-Mail.",
     failures: {
       invalid: "Dieser Einladungslink ist ungültig oder existiert nicht mehr.",
       expired:

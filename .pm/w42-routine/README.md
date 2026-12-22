@@ -15,6 +15,6 @@
 - [x] [004](done/004.md) — Mobile: a missing Postgres or Key Value database reads as a load error
 - [x] [005](done/005.md) — Dashboard: a suspended Postgres database's Insights say in red that it "may still be provisioning"
 - [x] [006](done/006.md) — Dashboard and mobile: "may be undercounted" and "degraded sources" lines list raw source ids
-- [ ] [007](007.md) — Mobile: full-screen messages lose their button at large text, and a bad invitation link has no way out
+- [x] [007](done/007.md) — Mobile: full-screen messages lose their button at large text, and a bad invitation link has no way out
 - [ ] [008](008.md) — Mobile: a Key Value store that is restarting shows its connection health as "Unknown"
 - [ ] [009](009.md) — Mobile QA tooling: say when the Mac is locked, and fix two driver limits

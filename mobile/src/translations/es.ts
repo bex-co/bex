@@ -662,7 +662,8 @@ export const es = {
       "La invitación se aceptó, pero no se pudo actualizar la lista de espacios de trabajo. Al volver a abrir Estado se reintentará.",
     openWorkspace: "Abrir Estado",
     failedTitle: "Invitación no disponible",
-    empty: "Esta ruta no contiene ninguna invitación pendiente.",
+    empty:
+      "No hay ninguna invitación pendiente. Abre el enlace de tu correo de invitación.",
     failures: {
       invalid: "Este enlace de invitación no es válido o ya no existe.",
       expired:

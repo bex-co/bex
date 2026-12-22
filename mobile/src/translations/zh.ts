@@ -617,7 +617,7 @@ export const zh = {
       "邀请已接受，但无法刷新工作区列表。重新打开“状态”时会再次刷新。",
     openWorkspace: "打开状态",
     failedTitle: "邀请不可用",
-    empty: "此路由没有待处理的邀请。",
+    empty: "没有待处理的邀请。请打开邀请邮件中的链接。",
     failures: {
       invalid: "此邀请链接无效或已不存在。",
       expired: "此邀请已过期。请让工作区管理员重新发送。",

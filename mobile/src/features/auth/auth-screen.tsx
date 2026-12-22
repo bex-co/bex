@@ -1,15 +1,9 @@
 import type { ReactNode } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import {
-  fontSizes,
-  fontWeights,
-  gutter,
-  space,
-  useTheme,
-} from "@/common/theme";
+import { ActivityIndicator, StyleSheet, Text } from "react-native";
+import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/components/button";
+import { MessageScreen } from "@/components/message-screen";
 
 export function AuthStateScreen({
   titleKey,
@@ -33,40 +27,38 @@ export function AuthStateScreen({
   const theme = useTheme().colorTheme;
   const { t } = useTranslations();
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
-      <View style={styles.content} accessibilityRole="summary">
-        {busy ? <ActivityIndicator color={theme.primary} size="large" /> : null}
-        <Text style={[styles.title, { color: theme.foreground }]}>
-          {t(titleKey)}
-        </Text>
-        <Text style={[styles.body, { color: theme.mutedForeground }]}>
-          {t(bodyKey)}
-        </Text>
-        {children}
-        {actionKey && onAction ? (
-          <Button
-            style={styles.action}
-            onPress={onAction}
-            disabled={busy}
-            loading={busy}
-            accessibilityLabel={t(actionKey)}
-          >
-            {t(actionKey)}
-          </Button>
-        ) : null}
-        {secondaryActionKey && onSecondaryAction ? (
-          <Button
-            type="outline"
-            style={styles.action}
-            onPress={onSecondaryAction}
-            disabled={busy}
-            accessibilityLabel={t(secondaryActionKey)}
-          >
-            {t(secondaryActionKey)}
-          </Button>
-        ) : null}
-      </View>
-    </SafeAreaView>
+    <MessageScreen>
+      {busy ? <ActivityIndicator color={theme.primary} size="large" /> : null}
+      <Text style={[styles.title, { color: theme.foreground }]}>
+        {t(titleKey)}
+      </Text>
+      <Text style={[styles.body, { color: theme.mutedForeground }]}>
+        {t(bodyKey)}
+      </Text>
+      {children}
+      {actionKey && onAction ? (
+        <Button
+          style={styles.action}
+          onPress={onAction}
+          disabled={busy}
+          loading={busy}
+          accessibilityLabel={t(actionKey)}
+        >
+          {t(actionKey)}
+        </Button>
+      ) : null}
+      {secondaryActionKey && onSecondaryAction ? (
+        <Button
+          type="outline"
+          style={styles.action}
+          onPress={onSecondaryAction}
+          disabled={busy}
+          accessibilityLabel={t(secondaryActionKey)}
+        >
+          {t(secondaryActionKey)}
+        </Button>
+      ) : null}
+    </MessageScreen>
   );
 }
 
@@ -82,16 +74,6 @@ export function OpeningScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  content: {
-    flex: 1,
-    justifyContent: "center",
-    paddingHorizontal: gutter,
-    gap: space.md,
-    maxWidth: 560,
-    width: "100%",
-    alignSelf: "center",
-  },
   title: {
     fontSize: fontSizes.display,
     fontWeight: fontWeights.medium,

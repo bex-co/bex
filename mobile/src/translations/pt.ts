@@ -655,7 +655,8 @@ export const pt = {
       "O convite foi aceito, mas a lista de workspaces não pôde ser atualizada. Reabrir Status tentará novamente.",
     openWorkspace: "Abrir Status",
     failedTitle: "Convite indisponível",
-    empty: "Esta rota não contém um convite pendente.",
+    empty:
+      "Não há nenhum convite pendente. Abra o link no seu e-mail de convite.",
     failures: {
       invalid: "Este link de convite é inválido ou não existe mais.",
       expired:

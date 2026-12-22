@@ -20,6 +20,8 @@ let connectivity = "online";
 let locale = "en";
 let fontScale = 1;
 let auth = {};
+const readyInvite = { status: "ready", kind: "workspace" };
+let inviteState = readyInvite;
 let translations;
 const translate = (key) =>
   translations
@@ -44,7 +46,10 @@ const notificationIdentity = {
   status: "signedIn",
   session: { subject: "test-subject", sessionId: "test-session" },
 };
-const notificationRouter = { push: (route) => routes.push(route) };
+const notificationRouter = {
+  push: (route) => routes.push(route),
+  replace: (route) => routes.push(route),
+};
 const adapters = {
   "react-native": {
     Platform: { OS: "ios", select: (values) => values.ios ?? values.default },
@@ -119,7 +124,7 @@ const adapters = {
   },
   "expo-linking": { useLinkingURL: () => null },
   "./invite-provider": {
-    useInvite: () => ({ state: { status: "ready", kind: "workspace" } }),
+    useInvite: () => ({ state: inviteState }),
   },
   "expo-crypto": { randomUUID: () => "11111111-1111-4111-8111-111111111111" },
   "expo-notifications": {
@@ -2785,6 +2790,64 @@ test("canceling sign-in returns to the plain screen; a failure still says so", a
     }
   }
   auth = {};
+});
+
+test("a full-screen message scrolls, and a bad invitation link leads on", async () => {
+  const { default: SignInScreen } = require("../app/sign-in");
+  const { InviteScreen } = require("../src/features/invites/invite-screen");
+  const { StyleSheet } = adapters["react-native"];
+  const cases = [
+    [SignInScreen, "signedOut", readyInvite, "auth.signInAction"],
+    [InviteScreen, "signedOut", readyInvite, "invite.signIn"],
+  ];
+  for (const state of [
+    { status: "terminal", failure: "invalid" },
+    { status: "empty" },
+  ]) {
+    cases.push(
+      [InviteScreen, "signedOut", state, "auth.signInAction", "/sign-in"],
+      [InviteScreen, "expired", state, "auth.signInAction", "/sign-in"],
+      [InviteScreen, "signedIn", state, "common.backToStatus", "/(app)"],
+    );
+  }
+  try {
+    for (const [Screen, status, state, actionKey, target] of cases) {
+      auth = status === "signedIn" ? {} : { state: { status } };
+      inviteState = state;
+      const f = await fixture(() => React.createElement(Screen));
+      const name = `${Screen.name} ${status} ${state.status}`;
+      try {
+        const scrolls = f.root.container.queryAll(
+          (node) => node.type === "ScrollView",
+        );
+        assert.equal(scrolls.length, 1, name);
+        const [scroll] = scrolls;
+        // Short content is centered; long content grows past the screen.
+        const container = StyleSheet.flatten([
+          scroll.props.contentContainerStyle,
+        ]);
+        assert.equal(container.flexGrow, 1, name);
+        assert.equal(container.flex, undefined, name);
+        assert.equal(container.justifyContent, "center", name);
+        const within = (type) =>
+          scroll.queryAll((node) => node.type === type).length;
+        const all = (type) =>
+          f.root.container.queryAll((node) => node.type === type).length;
+        assert.equal(within("Text"), all("Text"), name);
+        assert.equal(within("Pressable"), 1, name);
+        assert.equal(disabled(f, translate(actionKey)), false, name);
+        if (target) {
+          await press(f, translate(actionKey));
+          assert.deepEqual(routes, [target], name);
+        }
+      } finally {
+        await f.close();
+      }
+    }
+  } finally {
+    auth = {};
+    inviteState = readyInvite;
+  }
 });
 
 test("a log line shows the device's local time, above the message at large text sizes", async () => {
