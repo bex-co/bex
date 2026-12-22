@@ -13,10 +13,13 @@ cd "$(dirname "$0")/.."
 
 script=scripts/gitops-validate.sh
 preamble="$(sed '/^\. scripts\/gitops-checks\//,$d' "$script")"
-expected_line="$(cat "$script" scripts/gitops-checks/*.sh | grep -m1 '^expected_alias_binding_shape=')" || {
+# grep reads the files itself: behind `cat … | grep -m1`, pipefail failed the
+# capture whenever cat was still writing when grep stopped at its match.
+expected_line="$(grep -h '^expected_alias_binding_shape=' "$script" scripts/gitops-checks/*.sh)" || {
   echo "FAIL: $script and its checks no longer spell out expected_alias_binding_shape; point this test at another sorted comparison" >&2
   exit 1
 }
+expected_line="${expected_line%%$'\n'*}"
 expected_alias_binding_shape=""
 eval "$expected_line"
 c_order="$(printf '%s\n' "$expected_alias_binding_shape" | LC_ALL=C sort)"
