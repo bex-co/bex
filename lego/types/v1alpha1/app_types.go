@@ -131,12 +131,6 @@ const OverlappingDeployPolicyOverride = "override"
 // that is not a positive count is read as absent.
 const LabelKeptBuilds = "app.bex.co/kept-builds"
 
-// AnnotationReleaseConfigScaled records an explicit scale during a selected
-// historical release. Its value is that release generation, so even scaling to
-// the already-saved count supersedes the initial historical instance count
-// without changing the selected image/environment or opening another deploy.
-const AnnotationReleaseConfigScaled = "app.bex.co/release-config-scaled"
-
 // AnnotationPendingSourceGeneration marks a generation whose release-relevant
 // change is saved but not deployed: Update Source (repo/branch/image), a
 // rolling write on a suspended service, and every Render-shaped Update

@@ -58,7 +58,7 @@ func TestDollarCommandsKeepCurrentAndHistoricalLaunchClassification(t *testing.T
 				if got := rec.launch(app); got != launchShell {
 					t.Fatalf("historical command=%v classified%q, want shell", argv, got)
 				}
-				projected := appContainer(rec.projectRuntimeApp(app, 1), deploymentParams{image: "historic-image", port: 10000, launch: rec.launch(app)}, "")
+				projected := appContainer(rec.projectRuntimeApp(app), deploymentParams{image: "historic-image", port: 10000, launch: rec.launch(app)}, "")
 				raw := rawShellCommand(command)
 				if len(projected.Command) != len(raw) {
 					t.Fatalf("projected argv=%v, want%v", projected.Command, raw)
@@ -87,7 +87,7 @@ func TestLiteralReleaseRecordKeepsAuthoredValuesThroughRepeatedProjection(t *tes
 		if loaded.spec.StartCommand != command || len(loaded.spec.Env) != 1 || loaded.spec.Env[0].Value != literal {
 			t.Fatalf("record contains wire escaping: %+v", loaded.spec)
 		}
-		effective := loaded.projectRuntimeApp(app, 1)
+		effective := loaded.projectRuntimeApp(app)
 		projected := appContainer(effective, deploymentParams{image: "historic-image", port: 10000, launch: loaded.launch(app)}, "")
 		if got := executiontest.Expand(envMap(projected.Env)["MARK"], map[string]string{"PORT": "injected"}); got != literal {
 			t.Fatalf("materialized env=%q, want%q", got, literal)

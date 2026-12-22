@@ -22,7 +22,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -104,10 +103,10 @@ type comparisonFixture struct {
 }
 
 // newComparisonFixture: D1 (generation 1) is the target and D2 (generation 2)
-// serves. Between them the start command, health check path and instance
-// count changed, env vars and secret files were added, deleted and changed,
-// group A was unlinked and group B linked, a group D1 linked was deleted, and
-// the plan went from pro down to starter.
+// serves. Between them the start command and health check path changed, env
+// vars and secret files were added, deleted and changed, group A was unlinked
+// and group B linked, a group D1 linked was deleted, and the plan went from pro
+// down to starter. Three instances are saved.
 func newComparisonFixture(t *testing.T) comparisonFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -125,10 +124,11 @@ func newComparisonFixture(t *testing.T) comparisonFixture {
 	app.Spec.Image = ""
 	app.Spec.Runtime = "node"
 	app.Spec.Tier = "starter"
+	app.Spec.Replicas = 3
 	app.Labels[core.LabelTenant] = "tea-a"
 	objs := []client.Object{app}
 	objs = append(objs, releaseObjects("web", 1, comparisonRelease{
-		spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "npm start -- --v1", HealthCheckPath: new("/old"), Replicas: new(int32(1)),
+		spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "npm start -- --v1", HealthCheckPath: new("/old"),
 			EnvFromSecret: "web-env", EnvFromSecrets: []string{groupA + "-env", gone + "-env"}, FilesFromSecrets: []string{groupA + "-files", "web-files"},
 			Runtime: &appv1alpha1.ReleaseRuntimeSettings{PreDeployCommand: "npm run migrate"}},
 		tier:  "pro",
@@ -136,7 +136,7 @@ func newComparisonFixture(t *testing.T) comparisonFixture {
 		files: map[string]string{"a.txt": "file-one", "b.txt": "file-same", "gone.txt": "file-gone"},
 	})...)
 	objs = append(objs, releaseObjects("web", 2, comparisonRelease{
-		spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "npm start -- --v2", HealthCheckPath: new("/healthz"), Replicas: new(int32(3)),
+		spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "npm start -- --v2", HealthCheckPath: new("/healthz"),
 			EnvFromSecret: "web-env", EnvFromSecrets: []string{groupB + "-env"}, FilesFromSecrets: []string{"web-files"},
 			Runtime: &appv1alpha1.ReleaseRuntimeSettings{PreDeployCommand: "npm run migrate"}},
 		tier:  "starter",
@@ -174,7 +174,7 @@ func TestRollbackComparisonListsWhatChangedSinceTheDeploy(t *testing.T) {
 		t.Errorf("live snapshot = %+v\nwant %+v", *live, wantLive)
 	}
 	wantOld := ServiceConfigSnapshot{RunCommand: "npm start -- --v1", PreDeployCommand: "npm run migrate", HealthCheckPath: "/old",
-		Instances: new(int32(1)), Plan: "pro", EnvGroups: []SnapshotEnvGroup{{ID: f.groupA, Name: "group-a"}}, DeletedEnvGroupCount: 1,
+		Instances: new(int32(3)), Plan: "pro", EnvGroups: []SnapshotEnvGroup{{ID: f.groupA, Name: "group-a"}}, DeletedEnvGroupCount: 1,
 		EnvVarChanges: EnvVarChanges{
 			CreatedVarKeys: []string{"ADDED"}, DeletedVarKeys: []string{"GONE"}, UpdatedVarKeys: []string{"KEEP"},
 			CreatedFileKeys: []string{"new.txt"}, DeletedFileKeys: []string{"gone.txt"}, UpdatedFileKeys: []string{"a.txt"},
@@ -256,7 +256,7 @@ func TestRollbackComparisonOfAnUnchangedDeployIsEmpty(t *testing.T) {
 		}
 	}
 	same := comparisonRelease{
-		spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "./run", HealthCheckPath: new(""), Replicas: new(int32(0)), EnvFromSecret: "web-env"},
+		spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "./run", HealthCheckPath: new(""), EnvFromSecret: "web-env"},
 		tier: "starter", env: map[string]string{"KEY": "same-value"},
 	}
 	app := sampleApp("web", "srv-1")
@@ -275,7 +275,7 @@ func TestRollbackComparisonOfAnUnchangedDeployIsEmpty(t *testing.T) {
 		t.Errorf("unchanged deploy compared as %+v against %+v (plan warning %v)", *got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot, got.CurrentPlanLower)
 	}
 	// An image-backed service's start command is its Docker Command, and a
-	// zero replica count is the default single instance.
+	// zero saved count is the default single instance.
 	if s := got.Deploy.Snapshot; s.DockerCommand != "./run" || s.RunCommand != "" || s.Instances == nil || *s.Instances != 1 {
 		t.Errorf("image service snapshot = %+v, want dockerCommand ./run and 1 instance", *s)
 	}
@@ -385,7 +385,7 @@ func TestRollbackComparisonFollowsTheServiceType(t *testing.T) {
 		t.Fatal(err)
 	}
 	cron, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "ignored", Command: new("./report --daily"),
-		HealthCheckPath: new("/old"), Replicas: new(int32(1)), EnvFromSecret: "web-env", FilesFromSecrets: []string{"web-files"},
+		HealthCheckPath: new("/old"), EnvFromSecret: "web-env", FilesFromSecrets: []string{"web-files"},
 		Runtime: &appv1alpha1.ReleaseRuntimeSettings{PreDeployCommand: "npm run migrate"}})
 	rec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: appv1alpha1.ReleaseRecordName("web", 1)}, Data: map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: cron}}
 	if err := f.svc.Client.Update(context.Background(), rec); err != nil {
@@ -612,210 +612,91 @@ func TestRollbackComparisonAuthorization(t *testing.T) {
 	}
 }
 
-// A rollback keeps the saved instance count when it moved on since the
-// A rollback restores the target release's historical instance count even
-// when the saved count moved on since: the operator stamps the new
-// selection's SavedReplicas with the saved count as it commits
-// (writeRuntimeConfigRecord), so the guard that keeps a moved-on saved count
-// for a live release never fires for it — only an explicit scale stamped on
-// the new selection, or a save moving on after, keeps the saved count
-// (TestSelectedReplicaCountAllowsLaterOperationalScale,
-// TestRollbackSelectionPreservesSavedConfiguration). Here D1 ran on 1
-// instance, the service was scaled to 4 (D2 runs 4), and a rollback to D1
-// runs 1 again, so the comparison must preview that change, not hide it.
-func TestRollbackComparisonTargetInstancesRestoreTheHistoricalCount(t *testing.T) {
-	ctx := context.Background()
-	ds := newFakeStore()
-	d1, _ := ds.CreateDeploy(ctx, "srv-1", "create", "", 1, store.CommitInfo{}, "")
-	if _, err := ds.CloseDeploy(ctx, d1.ID, store.DeployLive, "web@sha256:1"); err != nil {
-		t.Fatal(err)
-	}
-	d2, _ := ds.CreateDeploy(ctx, "srv-1", "config_change", "", 2, store.CommitInfo{}, "")
-	if _, err := ds.CloseDeploy(ctx, d2.ID, store.DeployLive, "web@sha256:2"); err != nil {
-		t.Fatal(err)
-	}
-	same := map[string]string{"KEEP": "same-value"}
-	var objs []client.Object
-	objs = append(objs, releaseObjects("web", 1, comparisonRelease{
-		spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "./run", HealthCheckPath: new("/healthz"),
-			Replicas: new(int32(1)), SavedReplicas: new(int32(1)), EnvFromSecret: "web-env"},
-		env: same,
-	})...)
-	objs = append(objs, releaseObjects("web", 2, comparisonRelease{
-		spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "./run", HealthCheckPath: new("/healthz"),
-			Replicas: new(int32(4)), SavedReplicas: new(int32(4)), EnvFromSecret: "web-env"},
-		env: same,
-	})...)
-	app := sampleApp("web", "srv-1")
-	app.Spec.Image = ""
-	app.Spec.Runtime = "node"
-	app.Spec.Tier = "starter"
-	app.Spec.Replicas = 4
-	objs = append(objs, app)
-	svc, _ := newService(ds, objs...)
-	got, err := svc.RollbackComparison(ctx, "web", d1.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.CurrentLiveDeploy == nil || got.CurrentLiveDeploy.Snapshot == nil || got.Deploy.Snapshot == nil {
-		t.Fatalf("live=%v target=%v, want both snapshots", got.CurrentLiveDeploy, got.Deploy.Snapshot)
-	}
-	if n := *got.Deploy.Snapshot.Instances; n != 1 {
-		t.Errorf("target instances = %d, want 1: the rollback restores the target's historical count", n)
-	}
-	if n := *got.CurrentLiveDeploy.Snapshot.Instances; n != 4 {
-		t.Errorf("live instances = %d, want 4", n)
-	}
-	want := *got.CurrentLiveDeploy.Snapshot
-	want.Instances = got.Deploy.Snapshot.Instances
-	if !reflect.DeepEqual(*got.Deploy.Snapshot, want) {
-		t.Errorf("target compared as %+v against live %+v, want only the Instances row to differ", *got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot)
-	}
-}
-
-// The live side shows the count live runs: when live is itself a selected
-// release (a rollback serving) that was explicitly scaled, it runs the
-// saved count, not its record's. A later rollback to an older deploy still
-// restores that deploy's historical count (its own selection is stamped
-// fresh), so the Instances row shows the change the rollback will make.
-func TestRollbackComparisonSelectedLiveShowsTheRunningCount(t *testing.T) {
-	ctx := context.Background()
-	ds := newFakeStore()
-	d1, _ := ds.CreateDeploy(ctx, "srv-1", "create", "", 1, store.CommitInfo{}, "")
-	if _, err := ds.CloseDeploy(ctx, d1.ID, store.DeployLive, "web@sha256:1"); err != nil {
-		t.Fatal(err)
-	}
-	d2, _ := ds.CreateDeploy(ctx, "srv-1", "rollback", "", 2, store.CommitInfo{}, "")
-	if _, err := ds.CloseDeploy(ctx, d2.ID, store.DeployLive, "web@sha256:2"); err != nil {
-		t.Fatal(err)
-	}
-	same := map[string]string{"KEEP": "same-value"}
-	var objs []client.Object
-	for gen := int64(1); gen <= 2; gen++ {
-		objs = append(objs, releaseObjects("web", gen, comparisonRelease{
-			spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "./run", HealthCheckPath: new("/healthz"),
-				Replicas: new(int32(2)), SavedReplicas: new(int32(2)), EnvFromSecret: "web-env"},
-			env: same,
-		})...)
-	}
-	app := sampleApp("web", "srv-1")
-	app.Spec.Image = ""
-	app.Spec.Runtime = "node"
-	app.Spec.Tier = "starter"
-	app.Spec.Replicas = 6
-	app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 2, SourceGeneration: 1, Image: "web@sha256:2"}
-	app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseConfigScaled: strconv.FormatInt(2, 10)}
-	app.Status.ReleaseGeneration = 2
-	app.Status.SelectedReleaseGeneration = 2
-	objs = append(objs, app)
-	svc, _ := newService(ds, objs...)
-	got, err := svc.RollbackComparison(ctx, "web", d1.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.CurrentLiveDeploy == nil || got.CurrentLiveDeploy.Snapshot == nil || got.Deploy.Snapshot == nil {
-		t.Fatalf("live=%v target=%v, want both snapshots", got.CurrentLiveDeploy, got.Deploy.Snapshot)
-	}
-	if n := *got.CurrentLiveDeploy.Snapshot.Instances; n != 6 {
-		t.Errorf("live instances = %d, want 6: the scaled selection runs the saved count", n)
-	}
-	if n := *got.Deploy.Snapshot.Instances; n != 2 {
-		t.Errorf("target instances = %d, want 2: the rollback restores the target's historical count", n)
-	}
-}
-
-// In-place scaling (apps.Service.Scale) updates spec.replicas without opening
-// a new deploy. When an unselected live deploy was scaled from 2 to 4, live
-// runs 4 — but a rollback to the older deploy restores its historical 2, so
-// Confirm Rollback must list that 4→2 change, not a no-change row.
-func TestRollbackComparisonUnselectedLiveFollowsInPlaceScale(t *testing.T) {
-	ctx := context.Background()
-	ds := newFakeStore()
-	d1, _ := ds.CreateDeploy(ctx, "srv-1", "create", "", 1, store.CommitInfo{}, "")
-	if _, err := ds.CloseDeploy(ctx, d1.ID, store.DeployLive, "web@sha256:1"); err != nil {
-		t.Fatal(err)
-	}
-	d2, _ := ds.CreateDeploy(ctx, "srv-1", "manual", "", 2, store.CommitInfo{}, "")
-	if _, err := ds.CloseDeploy(ctx, d2.ID, store.DeployLive, "web@sha256:2"); err != nil {
-		t.Fatal(err)
-	}
-	same := map[string]string{"KEEP": "same-value"}
-	var objs []client.Object
-	for gen := int64(1); gen <= 2; gen++ {
-		objs = append(objs, releaseObjects("web", gen, comparisonRelease{
-			spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "./run", HealthCheckPath: new("/healthz"),
-				Replicas: new(int32(2)), SavedReplicas: new(int32(2)), EnvFromSecret: "web-env"},
-			env: same,
-		})...)
-	}
-	app := sampleApp("web", "srv-1")
-	app.Spec.Image = ""
-	app.Spec.Runtime = "node"
-	app.Spec.Tier = "starter"
-	app.Spec.Replicas = 4 // scaled in-place after D2 went live
-	objs = append(objs, app)
-	svc, _ := newService(ds, objs...)
-	got, err := svc.RollbackComparison(ctx, "web", d1.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := *got.CurrentLiveDeploy.Snapshot.Instances; n != 4 {
-		t.Errorf("live instances = %d, want 4: in-place scale moved live to the saved count", n)
-	}
-	if n := *got.Deploy.Snapshot.Instances; n != 2 {
-		t.Errorf("target instances = %d, want 2: the rollback restores the target's historical count", n)
-	}
-	want := *got.CurrentLiveDeploy.Snapshot
-	want.Instances = got.Deploy.Snapshot.Instances
-	if !reflect.DeepEqual(*got.Deploy.Snapshot, want) {
-		t.Errorf("target compared as %+v against live %+v, want only the Instances row to differ", *got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot)
-	}
-}
-
-// previewInstanceCount mirrors the operator's runtime count cell for cell:
-// the record's count runs unless an explicit scale stamped this selected
-// release or the saved count moved on since the record was written (including
-// an in-place Scale on an unselected live deploy). A not-yet-written record
-// (freshStamp, the rollback target's future selection) always runs the
-// record's count: the commit stamps SavedReplicas with the saved count, and
-// no current stamp can name its unknown generation.
-func TestPreviewInstanceCountMirrorsTheSelectionGuard(t *testing.T) {
-	app := func(saved int32, scaled string) *appv1alpha1.App {
-		a := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Replicas: saved}}
-		if scaled != "" {
-			a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseConfigScaled: scaled}
-		}
-		return a
-	}
-	record := func(count int32, savedAt *int32) appv1alpha1.ReleaseRecordSpec {
-		return appv1alpha1.ReleaseRecordSpec{Replicas: new(count), SavedReplicas: savedAt}
-	}
+// A rollback runs the service's saved instance count, as Render's does
+// ("Uses the service's current saved configuration", render.com/docs/rollbacks,
+// read 2026-12-21, w41/005), and Render's Confirm Rollback page still has its
+// Instances row. Both sides answer the saved count, so the row lists no
+// change, whatever count the target ran and whether the live release is
+// itself a rollback. Here D1 ran 1 instance, D2 ran 2, and the service was
+// scaled in place to 3 since. The records are written as before w41/005, with
+// the count each release ran and the saved count then; nothing reads them.
+func TestRollbackComparisonShowsTheSavedInstanceCountOnBothSides(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		a       *appv1alpha1.App
-		spec    appv1alpha1.ReleaseRecordSpec
-		preview previewInstances
-		want    int32
-	}{
-		{"an unselected side follows an in-place saved scale", app(4, ""), record(1, new(int32(1))), previewInstances{}, 4},
-		{"an unselected side keeps the record while saved matches", app(4, ""), record(4, new(int32(4))), previewInstances{}, 4},
-		{"an unselected legacy record without saved replicas keeps the record", app(4, ""), record(3, nil), previewInstances{}, 3},
-		{"a selection keeps the record while saved matches", app(1, ""), record(1, new(int32(1))), previewInstances{selected: true}, 1},
-		{"a selection follows a later saved scale", app(4, ""), record(1, new(int32(1))), previewInstances{selected: true}, 4},
-		{"a selection follows an explicit scale", app(4, "2"), record(1, new(int32(1))), previewInstances{selected: true, scaledRelease: 2}, 4},
-		{"a scale stamp on another release is ignored", app(4, "3"), record(1, new(int32(4))), previewInstances{selected: true, scaledRelease: 2}, 1},
-		{"a legacy record without saved replicas keeps the record", app(4, ""), record(1, nil), previewInstances{selected: true}, 1},
-		{"a zero record is the one-instance default", app(0, ""), record(0, nil), previewInstances{selected: true}, 1},
-		{"a future selection runs the record despite a stale stamp", app(4, ""), record(1, new(int32(1))), previewInstances{selected: true, freshStamp: true}, 1},
-		{"a future selection ignores a stale scale stamp", app(4, "2"), record(1, new(int32(1))), previewInstances{selected: true, freshStamp: true}, 1},
-		{"a future selection keeps the record while saved matches", app(1, ""), record(1, new(int32(1))), previewInstances{selected: true, freshStamp: true}, 1},
-	} {
+		name         string
+		liveRollback bool
+	}{{"a live deploy", false}, {"a live rollback", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := previewInstanceCount(tc.a, tc.spec, tc.preview); got != tc.want {
-				t.Errorf("previewInstanceCount = %d, want %d", got, tc.want)
+			ctx := context.Background()
+			ds := newFakeStore()
+			d1, _ := ds.CreateDeploy(ctx, "srv-1", "create", "", 1, store.CommitInfo{}, "")
+			if _, err := ds.CloseDeploy(ctx, d1.ID, store.DeployLive, "web@sha256:1"); err != nil {
+				t.Fatal(err)
+			}
+			trigger := "config_change"
+			if tc.liveRollback {
+				trigger = "rollback"
+			}
+			d2, _ := ds.CreateDeploy(ctx, "srv-1", trigger, "", 2, store.CommitInfo{}, "")
+			if _, err := ds.CloseDeploy(ctx, d2.ID, store.DeployLive, "web@sha256:2"); err != nil {
+				t.Fatal(err)
+			}
+			var objs []client.Object
+			for gen := int64(1); gen <= 2; gen++ {
+				release := releaseObjects("web", gen, comparisonRelease{
+					spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "./run", HealthCheckPath: new("/healthz"), EnvFromSecret: "web-env"},
+					env:  map[string]string{"KEEP": "same-value"},
+				})
+				objs = append(objs, withPreW41Replicas(t, release, int32(gen))...)
+			}
+			app := sampleApp("web", "srv-1")
+			app.Spec.Image = ""
+			app.Spec.Runtime = "node"
+			app.Spec.Tier = "starter"
+			app.Spec.Replicas = 3
+			if tc.liveRollback {
+				app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 2, SourceGeneration: 1, Image: "web@sha256:2"}
+				app.Status.ReleaseGeneration = 2
+				app.Status.SelectedReleaseGeneration = 2
+			}
+			svc, _ := newService(ds, append(objs, app)...)
+			got, err := svc.RollbackComparison(ctx, "web", d1.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.CurrentLiveDeploy == nil || got.CurrentLiveDeploy.Snapshot == nil || got.Deploy.Snapshot == nil {
+				t.Fatalf("live=%v target=%v, want both snapshots", got.CurrentLiveDeploy, got.Deploy.Snapshot)
+			}
+			for side, snap := range map[string]*ServiceConfigSnapshot{"live": got.CurrentLiveDeploy.Snapshot, "target": got.Deploy.Snapshot} {
+				if snap.Instances == nil {
+					t.Errorf("%s has no instance count, want the saved 3", side)
+				} else if *snap.Instances != 3 {
+					t.Errorf("%s instances = %d, want the saved 3", side, *snap.Instances)
+				}
+			}
+			if !reflect.DeepEqual(*got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot) {
+				t.Errorf("target compared as %+v against live %+v, want no row", *got.Deploy.Snapshot, *got.CurrentLiveDeploy.Snapshot)
 			}
 		})
 	}
+}
+
+// withPreW41Replicas adds to a release record (releaseObjects' first object)
+// the keys a record written before w41/005 carries: the count its release ran
+// and the saved count then.
+func withPreW41Replicas(t *testing.T, release []client.Object, ran int32) []client.Object {
+	t.Helper()
+	rec := release[0].(*corev1.Secret)
+	var spec map[string]any
+	if err := json.Unmarshal(rec.Data[appv1alpha1.ReleaseRecordSpecKey], &spec); err != nil {
+		t.Fatal(err)
+	}
+	spec["replicas"], spec["savedReplicas"] = ran, ran
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Data[appv1alpha1.ReleaseRecordSpecKey] = raw
+	return release
 }
 
 // w5/m930: the plan warning compares the plan the rollback runs, the saved

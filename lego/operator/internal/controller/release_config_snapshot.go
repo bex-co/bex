@@ -550,9 +550,8 @@ func (r *AppReconciler) recordReleasePodTemplate(ctx context.Context, app *appv1
 	if adopted != nil {
 		// The saved spec is a newer release's; keep the stamps this release was
 		// adopted with.
-		spec := releaseRecordSpec(adopted.projectRuntimeApp(app, gen))
-		spec.SavedReplicas, spec.SettingsFingerprint = adopted.spec.SavedReplicas, adopted.spec.SettingsFingerprint
-		spec.BuildSettingsFingerprint = adopted.spec.BuildSettingsFingerprint
+		spec := releaseRecordSpec(adopted.projectRuntimeApp(app))
+		spec.SettingsFingerprint, spec.BuildSettingsFingerprint = adopted.spec.SettingsFingerprint, adopted.spec.BuildSettingsFingerprint
 		spec.ImageSource = r.releaseImageSource(ctx, app, tmpl)
 		return r.persistRuntimeConfigRecord(ctx, app, gen, &runtimeConfigRecord{spec: spec, template: tmpl})
 	}

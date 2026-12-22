@@ -97,7 +97,7 @@ func (r *AppReconciler) portRuntimeApp(ctx context.Context, app *appv1alpha1.App
 	if err != nil {
 		return nil, fmt.Errorf("read selected release %d: %w", ref.SourceGeneration, err)
 	}
-	runtime = record.projectRuntimeApp(app, ref.SourceGeneration)
+	runtime = record.projectRuntimeApp(app)
 	runtime.Status.ConfigSnapshotGeneration = 0
 	runtime.Spec.EnvFromSecrets = slices.Clone(runtime.Spec.EnvFromSecrets)
 	for i, source := range runtime.Spec.EnvFromSecrets {

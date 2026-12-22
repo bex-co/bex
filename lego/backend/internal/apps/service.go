@@ -6243,7 +6243,7 @@ func (s *Service) scale(ctx context.Context, a *appv1alpha1.App, replicas int32)
 			return AppView{}, err
 		}
 	}
-	if replicas == fromReplicas && a.ActiveReleaseConfig() == nil {
+	if replicas == fromReplicas {
 		return s.view(a), nil
 	}
 	result, err := s.writeThroughStoreFetched(ctx, a,
@@ -6266,17 +6266,7 @@ func (s *Service) scale(ctx context.Context, a *appv1alpha1.App, replicas int32)
 			_, err := s.Store.SetAppReplicas(ctx, id, replicas)
 			return err
 		},
-		func(a *appv1alpha1.App) {
-			a.Spec.Replicas = replicas
-			// Explicit scaling supersedes a rollback's historical count even when
-			// the requested count already equals the saved configuration.
-			if ref := a.ActiveReleaseConfig(); ref != nil {
-				if a.Annotations == nil {
-					a.Annotations = map[string]string{}
-				}
-				a.Annotations[appv1alpha1.AnnotationReleaseConfigScaled] = strconv.FormatInt(ref.Generation, 10)
-			}
-		})
+		func(a *appv1alpha1.App) { a.Spec.Replicas = replicas })
 	if err != nil {
 		return AppView{}, err
 	}

@@ -2609,19 +2609,30 @@ func (r *recordingStore) DeleteDisk(_ context.Context, id string) error {
 	return nil
 }
 
-func TestScaleSavedCountOverridesRollbackCountWithoutDeployingSavedConfig(t *testing.T) {
+// A rollback runs the saved instance count (w41/005), so a scale while one
+// serves is the same scale as at any other time: to the saved count it writes
+// nothing, and to another count it changes only the count, keeping the
+// rollback's selection and the saved start command and opening no deploy.
+func TestScaleWhileARollbackServesChangesOnlyTheCount(t *testing.T) {
 	a := sampleApp("web")
 	a.Generation = 3
 	a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "3"}
 	a.Spec.StartCommand = "saved-B"
 	a.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 3, SourceGeneration: 1, Image: "web:A"}
 	svc, cl := newService(nil, a)
-	if _, err := svc.Scale(context.Background(), "web", a.Spec.Replicas); err != nil {
+	before := getApp(t, cl, "web")
+	if _, err := svc.Scale(context.Background(), "web", before.Spec.Replicas); err != nil {
+		t.Fatal(err)
+	}
+	if got := getApp(t, cl, "web"); got.ResourceVersion != before.ResourceVersion {
+		t.Fatal("a scale to the saved count wrote the App")
+	}
+	if _, err := svc.Scale(context.Background(), "web", 1); err != nil {
 		t.Fatal(err)
 	}
 	got := getApp(t, cl, "web")
-	if got.Annotations[appv1alpha1.AnnotationReleaseConfigScaled] != "3" {
-		t.Fatal("same-saved explicit scale did not override historical count")
+	if got.Spec.Replicas != 1 {
+		t.Fatalf("replicas = %d, want 1", got.Spec.Replicas)
 	}
 	if got.Spec.ReleaseConfig == nil || got.Spec.ReleaseConfig.SourceGeneration != 1 || got.Annotations[appv1alpha1.AnnotationReleaseGeneration] != "3" || got.Spec.RestartedAt != "" || got.Spec.StartCommand != "saved-B" {
 		t.Fatal("scaling replaced the rollback's runtime selection or deployed saved config")

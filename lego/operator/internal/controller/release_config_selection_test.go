@@ -34,8 +34,8 @@ import (
 )
 
 // selectedReleaseFixture is an image service whose release 3, a Restart or
-// rollback, selects release 1 (image:A, echo A, /A, two instances, literal and
-// Secret values A) while the saved spec holds B. Each of mutate applies to the
+// rollback, selects release 1 (image:A, echo A, /A, one instance, literal and
+// Secret values A) while the saved spec holds B and three instances. Each of mutate applies to the
 // saved spec and to release 1's, after release 1's own values.
 func selectedReleaseFixture(t *testing.T, mutate ...func(*appv1alpha1.AppSpec)) (*AppReconciler, *appv1alpha1.App) {
 	t.Helper()
@@ -59,7 +59,7 @@ func selectedReleaseFixture(t *testing.T, mutate ...func(*appv1alpha1.AppSpec)) 
 	target.Spec.Image = "image:A"
 	target.Spec.StartCommand = "echo A"
 	target.Spec.HealthCheckPath = "/A"
-	target.Spec.Replicas = 2
+	target.Spec.Replicas = 1
 	target.Spec.Env[0].Value = "A"
 	for _, m := range mutate {
 		m(&target.Spec)
@@ -72,7 +72,7 @@ func selectedReleaseFixture(t *testing.T, mutate ...func(*appv1alpha1.AppSpec)) 
 		}
 	}
 	dep := &appsv1.Deployment{}
-	applyDeploymentSpec(dep, target, deploymentParams{image: "image:A", port: 3000, replicas: 2})
+	applyDeploymentSpec(dep, target, deploymentParams{image: "image:A", port: 3000, replicas: 1})
 	if err := r.recordReleasePodTemplate(context.Background(), target, dep.Spec.Template); err != nil {
 		t.Fatal(err)
 	}
@@ -142,8 +142,8 @@ func TestRollbackSelectionPreservesSavedConfiguration(t *testing.T) {
 	if c.Image != "image:A" || strings.Join(c.Command, " ") != "echo A" {
 		t.Fatalf("runtime image/command = %s %v", c.Image, c.Command)
 	}
-	if c.ReadinessProbe.HTTPGet.Path != "/A" || *dep.Spec.Replicas != 2 {
-		t.Fatalf("runtime health/count = %s %d", c.ReadinessProbe.HTTPGet.Path, *dep.Spec.Replicas)
+	if c.ReadinessProbe.HTTPGet.Path != "/A" || *dep.Spec.Replicas != 3 {
+		t.Fatalf("runtime health/count = %s %d, want /A and the saved 3", c.ReadinessProbe.HTTPGet.Path, *dep.Spec.Replicas)
 	}
 	for name, want := range map[string]string{"api-env-r3": "A", "api-files-r3": "file-A", "api-evg-shared-env-r3": "group-B", "api-env": "B", "api-files": "file-B", "evg-shared-env": "group-B"} {
 		if got := selectedTestValue(t, r, name); got != want {
@@ -299,7 +299,6 @@ func TestIdenticalRestartDoesNotReportUndeployedChanges(t *testing.T) {
 	app.Spec.Image = "image:A"
 	app.Spec.StartCommand = target.spec.StartCommand
 	app.Spec.HealthCheckPath = *target.spec.HealthCheckPath
-	app.Spec.Replicas = *target.spec.Replicas
 	app.Spec.Env = target.spec.Env
 	app.Spec.ReleaseConfig.PreserveGroupValues = true
 	if err := r.Update(context.Background(), app); err != nil {
@@ -319,7 +318,6 @@ func TestEnvOnlyRollbackReportsUndeployedChanges(t *testing.T) {
 	app.Spec.Image = "image:A"
 	app.Spec.StartCommand = "echo A"
 	app.Spec.HealthCheckPath = "/A"
-	app.Spec.Replicas = 2
 	app.Spec.Env[0].Value = "A"
 	if err := r.Update(context.Background(), app); err != nil {
 		t.Fatal(err)
@@ -358,7 +356,7 @@ func TestASelectionKeepsSavedBuildSettingsUndeployed(t *testing.T) {
 			t.Fatal(err)
 		}
 		app.Spec.StartCommand, app.Spec.HealthCheckPath = target.spec.StartCommand, *target.spec.HealthCheckPath
-		app.Spec.Replicas, app.Spec.Env = *target.spec.Replicas, target.spec.Env
+		app.Spec.Env = target.spec.Env
 		if target.spec.BuildSettingsFingerprint != buildSettingsFingerprint(app.Spec) {
 			t.Fatal("precondition: release 1's record names the build settings it was built from")
 		}
@@ -461,7 +459,7 @@ func TestASelectionKeepsSavedBuildSettingsUndeployed(t *testing.T) {
 			t.Fatal(err)
 		}
 		app.Spec.StartCommand, app.Spec.HealthCheckPath = target.spec.StartCommand, *target.spec.HealthCheckPath
-		app.Spec.Replicas, app.Spec.Env, app.Spec.BuildCommand = *target.spec.Replicas, target.spec.Env, "make b"
+		app.Spec.Env, app.Spec.BuildCommand = target.spec.Env, "make b"
 		app.Spec.ReleaseConfig.PreserveGroupValues = true
 		if err := r.Update(t.Context(), app); err != nil {
 			t.Fatal(err)
@@ -511,7 +509,7 @@ func TestAHeldReleaseRecordKeepsItsAdoptedStamps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.spec.SettingsFingerprint != releaseSettingsFingerprint(adopted) || *rec.spec.SavedReplicas != 1 {
+	if rec.spec.SettingsFingerprint != releaseSettingsFingerprint(adopted) {
 		t.Fatal("the held release's record took the newer saved settings")
 	}
 	if rec.spec.BuildSettingsFingerprint != buildSettingsFingerprint(adopted) {
@@ -556,7 +554,70 @@ func TestSelectedSettingsFingerprintOfTheSavedBuildIsTheSavedSettings(t *testing
 	}
 }
 
-func TestSelectedReplicaCountAllowsLaterOperationalScale(t *testing.T) {
+// A rollback or Restart runs the service's saved instance count, not the one
+// the release it selects ran: Render's rollback "Uses the service's current
+// saved configuration" for the instance count (render.com/docs/rollbacks,
+// read 2026-12-21, w41/005). Release 1 ran one instance and three are saved.
+// A record written before w41/005 carries the count its release ran and the
+// saved count it was written under, which made a selection run the record's
+// count while the saved one had not moved; it runs the saved count too.
+func TestASelectedReleaseRunsTheSavedInstanceCount(t *testing.T) {
+	for _, serviceType := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker} {
+		for _, tc := range []struct {
+			name             string
+			restart, stamped bool
+		}{{"rollback", false, false}, {"restart", true, false}, {"rollback to a record stamped before w41/005", false, true}} {
+			t.Run(serviceType+"/"+tc.name, func(t *testing.T) {
+				r, app := selectedReleaseFixture(t, func(s *appv1alpha1.AppSpec) { s.Type = serviceType })
+				app.Spec.ReleaseConfig.PreserveGroupValues = tc.restart
+				if tc.stamped {
+					stampPreW41RecordReplicas(t, r, app, 1)
+				}
+				dep := materializeSelectedTestRelease(t, r, app)
+				if *dep.Spec.Replicas != 3 {
+					t.Fatalf("the selected release runs %d instances, want the saved 3", *dep.Spec.Replicas)
+				}
+				if strings.Join(dep.Spec.Template.Spec.Containers[0].Command, " ") != "echo A" {
+					t.Fatal("the selection lost release 1's start command")
+				}
+				plan, _, halted, err := r.planReplicas(t.Context(), app, releaseObservation{}, false)
+				if err != nil || halted {
+					t.Fatalf("planReplicas halted=%v err=%v", halted, err)
+				}
+				if plan.replicas != 3 {
+					t.Fatalf("the pass plans %d replicas, want the saved 3", plan.replicas)
+				}
+			})
+		}
+	}
+}
+
+// stampPreW41RecordReplicas rewrites release 1's record as w5/m107 wrote it:
+// with the count the release ran and the saved count at the time, equal.
+func stampPreW41RecordReplicas(t *testing.T, r *AppReconciler, app *appv1alpha1.App, ran int32) {
+	t.Helper()
+	rec := &corev1.Secret{}
+	if err := r.Get(t.Context(), client.ObjectKey{Namespace: app.Namespace, Name: appv1alpha1.ReleaseRecordName(app.Name, 1)}, rec); err != nil {
+		t.Fatal(err)
+	}
+	var spec map[string]any
+	if err := json.Unmarshal(rec.Data[appv1alpha1.ReleaseRecordSpecKey], &spec); err != nil {
+		t.Fatal(err)
+	}
+	spec["replicas"], spec["savedReplicas"] = ran, ran
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Data[appv1alpha1.ReleaseRecordSpecKey] = raw
+	if err := r.Update(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A scale while a selected release serves changes the count it runs and
+// keeps the rest of the selection.
+func TestASelectedReleaseFollowsALaterScale(t *testing.T) {
 	r, app := selectedReleaseFixture(t)
 	materializeSelectedTestRelease(t, r, app)
 	app.Spec.Replicas = 4
@@ -566,30 +627,14 @@ func TestSelectedReplicaCountAllowsLaterOperationalScale(t *testing.T) {
 	}
 	dep := materializeSelectedTestRelease(t, r, app)
 	if *dep.Spec.Replicas != 4 {
-		t.Fatalf("explicit scale was overwritten by historical count: %d", *dep.Spec.Replicas)
+		t.Fatalf("the scale to 4 runs %d instances", *dep.Spec.Replicas)
 	}
 	if strings.Join(dep.Spec.Template.Spec.Containers[0].Command, " ") != "echo A" {
 		t.Fatal("scale expired historical runtime configuration")
 	}
 }
 
-func TestSelectedReplicaCountAllowsExplicitAlreadySavedCount(t *testing.T) {
-	r, app := selectedReleaseFixture(t)
-	materializeSelectedTestRelease(t, r, app)
-	app.Annotations[appv1alpha1.AnnotationReleaseConfigScaled] = "3"
-	if err := r.Update(context.Background(), app); err != nil {
-		t.Fatal(err)
-	}
-	dep := materializeSelectedTestRelease(t, r, app)
-	if *dep.Spec.Replicas != 3 {
-		t.Fatalf("same-saved scale left historical count %d", *dep.Spec.Replicas)
-	}
-	if strings.Join(dep.Spec.Template.Spec.Containers[0].Command, " ") != "echo A" {
-		t.Fatal("scale expired historical runtime configuration")
-	}
-}
-
-func TestLegacySelectionDerivesTCPHealthAndKeepsUnknownReplicas(t *testing.T) {
+func TestLegacySelectionDerivesTCPHealthAndRunsSavedReplicas(t *testing.T) {
 	r, app := selectedReleaseFixture(t)
 	rec := &corev1.Secret{}
 	if err := r.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: appv1alpha1.ReleaseRecordName(app.Name, 1)}, rec); err != nil {
@@ -615,7 +660,7 @@ func TestLegacySelectionDerivesTCPHealthAndKeepsUnknownReplicas(t *testing.T) {
 		t.Fatal("legacy TCP target inherited saved HTTP health path")
 	}
 	if *dep.Spec.Replicas != 3 {
-		t.Fatal("legacy record invented unavailable target replicas")
+		t.Fatal("legacy record did not run the saved instance count")
 	}
 }
 
@@ -687,6 +732,8 @@ func TestASelectedConfigsAutoscalerWritesThePassApp(t *testing.T) {
 	if err := r.ensureReleaseConfigSnapshot(context.Background(), app); err != nil {
 		t.Fatal(err)
 	}
+	// A selection runs the saved count (w41/005): two here.
+	app.Spec.Replicas = 2
 	app.Spec.Autoscaling = &appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 5, TargetCPUPercent: new(int32(80))}
 	limit, _ := tierLimits(app.Spec.Tier)
 	r.MetricsReader = func(context.Context, string, string) ([]PodUsage, error) {
@@ -699,7 +746,7 @@ func TestASelectedConfigsAutoscalerWritesThePassApp(t *testing.T) {
 		t.Fatalf("planReplicas halted=%v err=%v", halted, err)
 	}
 	if plan.replicas != 3 {
-		t.Fatalf("planned %d replicas, want 3 from the selected config's 2", plan.replicas)
+		t.Fatalf("planned %d replicas, want 3 from the saved 2", plan.replicas)
 	}
 	if got := app.Status.Autoscaling; got == nil || got.State != appv1alpha1.AutoscalingTransitionStarted || got.FromReplicas != 2 || got.ToReplicas != 3 {
 		t.Fatalf("the pass's App records autoscaling %+v, want Started 2→3", got)
@@ -833,7 +880,7 @@ func TestInFlightReleaseCarriesSavedConfiguration(t *testing.T) {
 			t.Fatal(err)
 		}
 		app.Spec.Image, app.Spec.StartCommand = "image:A", rec.spec.StartCommand
-		app.Spec.HealthCheckPath, app.Spec.Replicas, app.Spec.Env = *rec.spec.HealthCheckPath, *rec.spec.Replicas, rec.spec.Env
+		app.Spec.HealthCheckPath, app.Spec.Env = *rec.spec.HealthCheckPath, rec.spec.Env
 		setSelectedTestSecret(t, r, "api-env", "A")
 		setSelectedTestSecret(t, r, "api-files", "file-A")
 		setSelectedTestSecret(t, r, "evg-shared-env", "group-A")
@@ -920,7 +967,6 @@ func TestConfiguredPortTagRestartDoesNotReportUndeployedChanges(t *testing.T) {
 			gen1.Spec.ReleaseConfig = nil
 			gen1.Spec.StartCommand = target.spec.StartCommand
 			gen1.Spec.HealthCheckPath = *target.spec.HealthCheckPath
-			gen1.Spec.Replicas = *target.spec.Replicas
 			gen1.Spec.Env = target.spec.Env
 			gen1.Status.ReleaseGeneration = 1
 			gen1.Status.ConfigSnapshotGeneration = 1
@@ -933,7 +979,6 @@ func TestConfiguredPortTagRestartDoesNotReportUndeployedChanges(t *testing.T) {
 			// Align saved spec with generation 1 and restart with the resolved digest.
 			app.Spec.StartCommand = target.spec.StartCommand
 			app.Spec.HealthCheckPath = *target.spec.HealthCheckPath
-			app.Spec.Replicas = *target.spec.Replicas
 			app.Spec.Env = target.spec.Env
 			app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{
 				Generation: 3, SourceGeneration: 1, Image: digest, PreserveGroupValues: true,
@@ -1035,13 +1080,13 @@ func TestDigestResolvedFromTag(t *testing.T) {
 func TestRuntimeRecordOfASelectionHaltedBeforeDispatch(t *testing.T) {
 	ctx := context.Background()
 	r, app := selectedReleaseFixture(t)
-	if _, _, err := r.runtimeRecord(ctx, app); !apierrors.IsNotFound(err) {
+	if _, err := r.runtimeRecord(ctx, app); !apierrors.IsNotFound(err) {
 		t.Fatalf("an unmaterialized selection in flight: err=%v, want not found", err)
 	}
 	app.Status.Phase = appv1alpha1.PhaseDeploying
 	meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reasonImageRegistryUnavailable})
-	rec, gen, err := r.runtimeRecord(ctx, app)
-	if err != nil || rec != nil || gen != 0 {
-		t.Fatalf("registry wait: rec=%v gen=%d err=%v, want the saved spec", rec, gen, err)
+	rec, err := r.runtimeRecord(ctx, app)
+	if err != nil || rec != nil {
+		t.Fatalf("registry wait: rec=%v err=%v, want the saved spec", rec, err)
 	}
 }

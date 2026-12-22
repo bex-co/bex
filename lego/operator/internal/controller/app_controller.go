@@ -155,7 +155,8 @@ const (
 )
 
 // generationOrDeletionPredicate adds App's explicit registry-credential rotation
-// and historical-release scaling edges to the shared lifecycle predicate.
+// and the other stamps that bump no generation to the shared lifecycle
+// predicate.
 type generationOrDeletionPredicate struct {
 	generationDeletionOrFinalizerPredicate
 }
@@ -164,8 +165,6 @@ func (p generationOrDeletionPredicate) Update(e event.UpdateEvent) bool {
 	rotationRequested := e.ObjectNew != nil &&
 		e.ObjectNew.GetAnnotations()[annotRotateRegistryCreds] == registryCredentialRotateTrue &&
 		(e.ObjectOld == nil || e.ObjectOld.GetAnnotations()[annotRotateRegistryCreds] != registryCredentialRotateTrue)
-	scaledSelection := e.ObjectNew != nil && e.ObjectOld != nil &&
-		e.ObjectNew.GetAnnotations()[appv1alpha1.AnnotationReleaseConfigScaled] != e.ObjectOld.GetAnnotations()[appv1alpha1.AnnotationReleaseConfigScaled]
 	// An Environment's isolation toggle and a membership move change only the
 	// environment labels, which bump no generation: the event was filtered and
 	// a saved boundary waited for an unrelated reconcile, up to a Free
@@ -200,7 +199,7 @@ func (p generationOrDeletionPredicate) Update(e event.UpdateEvent) bool {
 	certRetryChanged := e.ObjectNew != nil && e.ObjectOld != nil &&
 		e.ObjectNew.GetAnnotations()[appv1alpha1.AnnotationCertRetryRequests] != e.ObjectOld.GetAnnotations()[appv1alpha1.AnnotationCertRetryRequests]
 	return p.generationDeletionOrFinalizerPredicate.Update(e) ||
-		rotationRequested || scaledSelection || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged ||
+		rotationRequested || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged ||
 		resumeRollingChanged || certRetryChanged
 }
 

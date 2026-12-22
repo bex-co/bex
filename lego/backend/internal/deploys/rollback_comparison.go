@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -43,6 +42,10 @@ import (
 // dashboard's Confirm Rollback page can list what changes before anyone
 // confirms. Commands, the health check path and the instance count are
 // values; env vars and secret files are compared here and leave as names only.
+// The instance count is the service's saved one on both sides: a rollback runs
+// it, as Render's does ("Uses the service's current saved configuration",
+// render.com/docs/rollbacks, read 2026-12-21), and Render's page still has the
+// Instances row (w41/005), so the row lists no change.
 
 // RollbackComparison is the answer: the live deploy and the target, each with
 // the configuration its release record holds (nil when it holds none), and
@@ -170,21 +173,11 @@ func (s *Service) RollbackComparison(ctx context.Context, service, deployID stri
 			return RollbackComparison{}, err
 		}
 	}
-	// The live side shows the count live runs: the record's, unless live is
-	// itself a selected release (a rollback or restart serving), which the
-	// operator renders through the selection guard below. The target side
-	// always shows what a rollback will run: a rollback materializes through
-	// that guard, and its future generation can match no scale stamp on the
-	// App today.
-	liveSelected := false
-	if ref := a.ActiveReleaseConfig(); ref != nil && ref.SourceGeneration > 0 && ref.Generation == live.Generation {
-		liveSelected = true
-	}
-	current, err := s.recordedRelease(ctx, a, liveGeneration, groups, previewInstances{selected: liveSelected, scaledRelease: live.Generation})
+	current, err := s.recordedRelease(ctx, a, liveGeneration, groups)
 	if err != nil {
 		return RollbackComparison{}, err
 	}
-	old, err := s.recordedRelease(ctx, a, targetGeneration, groups, previewInstances{selected: true, freshStamp: true})
+	old, err := s.recordedRelease(ctx, a, targetGeneration, groups)
 	if err != nil {
 		return RollbackComparison{}, err
 	}
@@ -257,30 +250,10 @@ func (s *Service) workspaceGroupNames(ctx context.Context, a *appv1alpha1.App) (
 	return names, nil
 }
 
-// previewInstances tells recordedSnapshot which instance count a release
-// from the record runs under the App's current saved state. selected is
-// whether this side materializes through the operator's selection guard
-// (projectRuntimeApp): a rollback always does; the live side only when the
-// live release is itself a selection. scaledRelease is the release
-// generation an explicit scale must stamp to supersede the record; 0
-// disables the arm, which is also how the target side previews: its future
-// selection generation does not exist yet, so no current stamp can name it.
-// freshStamp is whether the record is still to be written: a selection
-// adopts the target's settings and the operator stamps SavedReplicas with
-// the saved count as it commits (writeRuntimeConfigRecord), so the guard
-// that keeps a moved-on saved count for a live release never fires for it
-// and the record's count runs. The stale SavedReplicas the target's own
-// record carries must not flip the preview to the saved count.
-type previewInstances struct {
-	selected      bool
-	scaledRelease int64
-	freshStamp    bool
-}
-
 // recordedRelease reads generation's record and the service's own env and
 // file copies. nil, with no error, when any of them is gone or the record
 // predates version 1: half a configuration would list changes that are not.
-func (s *Service) recordedRelease(ctx context.Context, a *appv1alpha1.App, generation int64, groups map[string]string, preview previewInstances) (*recordedRelease, error) {
+func (s *Service) recordedRelease(ctx context.Context, a *appv1alpha1.App, generation int64, groups map[string]string) (*recordedRelease, error) {
 	if generation <= 0 {
 		return nil, nil
 	}
@@ -297,7 +270,7 @@ func (s *Service) recordedRelease(ctx context.Context, a *appv1alpha1.App, gener
 	if spec.Version < 1 {
 		return nil, nil
 	}
-	r := &recordedRelease{snapshot: recordedSnapshot(a, spec, preview), env: map[string]string{}, files: map[string]string{}}
+	r := &recordedRelease{snapshot: recordedSnapshot(a, spec), env: map[string]string{}, files: map[string]string{}}
 	// A static site runs no instances, so it has no plan to compare.
 	if a.Spec.Type != appv1alpha1.TypeStaticSite {
 		r.tier = recordedTier(rec[appv1alpha1.ReleaseRecordPodTemplateKey])
@@ -372,15 +345,14 @@ func (s *Service) secretData(ctx context.Context, a *appv1alpha1.App, name strin
 	return sec.Data, nil
 }
 
-// recordedSnapshot is the record's commands, health check path and instance
-// count, in the fields Render's snapshot names, for the rows that apply to a's
-// type: a static site has none of them, only the environment its build read;
-// a cron job runs a command and has no instances, health check or pre-deploy
-// step; and only a web service has an HTTP health check path.
-// The instance count is the one the release runs under the App's current
-// saved state (previewInstanceCount), so the page never lists a change the
-// rollback will not make.
-func recordedSnapshot(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec, preview previewInstances) ServiceConfigSnapshot {
+// recordedSnapshot is the record's commands and health check path, and the
+// instance count, in the fields Render's snapshot names, for the rows that
+// apply to a's type: a static site has none of them, only the environment its
+// build read; a cron job runs a command and has no instances, health check or
+// pre-deploy step; and only a web service has an HTTP health check path.
+// The instance count is the saved one, which every release runs (w41/005);
+// zero saved is the default single instance (the operator's effectiveReplicas).
+func recordedSnapshot(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec) ServiceConfigSnapshot {
 	none := []string{}
 	snap := ServiceConfigSnapshot{EnvVarChanges: EnvVarChanges{none, none, none, none, none, none}}
 	if a.Spec.Type == appv1alpha1.TypeStaticSite {
@@ -418,37 +390,8 @@ func recordedSnapshot(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec, pr
 	if (a.Spec.Type == "" || a.Spec.Type == appv1alpha1.TypeWebService) && spec.HealthCheckPath != nil {
 		snap.HealthCheckPath = *spec.HealthCheckPath
 	}
-	if spec.Replicas != nil {
-		snap.Instances = new(previewInstanceCount(a, spec, preview))
-	}
+	snap.Instances = new(max(a.Spec.Replicas, 1))
 	return snap
-}
-
-// previewInstanceCount is the instance count a release from spec's record
-// runs under a's current saved state. A normal (unselected) live deploy runs
-// the App's current saved count directly when Scale() moved it past the
-// record's SavedReplicas; a selected release (rollback/restart) mirrors the
-// operator's selection guard (projectRuntimeApp in release_config_selection.go):
-// the record's count runs unless an explicit scale stamped this release, or the
-// saved count moved on since the record was written — then the saved count wins.
-// A rollback target's record is not written yet: the operator stamps its
-// SavedReplicas with the saved count as the selection commits, so the
-// moved-on arm never fires for it (freshStamp) and the record's historical
-// count runs. Legacy records that predate SavedReplicas keep the record's
-// count. Zero is the default: one instance (the operator's effectiveReplicas).
-func previewInstanceCount(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec, preview previewInstances) int32 {
-	count := int32(1)
-	if spec.Replicas != nil {
-		count = max(*spec.Replicas, 1)
-	}
-	if preview.selected && preview.scaledRelease > 0 &&
-		a.Annotations[appv1alpha1.AnnotationReleaseConfigScaled] == strconv.FormatInt(preview.scaledRelease, 10) {
-		return max(a.Spec.Replicas, 1)
-	}
-	if !preview.freshStamp && spec.SavedReplicas != nil && *spec.SavedReplicas != a.Spec.Replicas {
-		return max(a.Spec.Replicas, 1)
-	}
-	return count
 }
 
 // recordedTier is the compute tier whose CPU and memory the recorded pod

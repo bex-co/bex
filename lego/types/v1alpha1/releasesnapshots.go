@@ -103,21 +103,21 @@ const (
 
 // ReleaseRecordSpec is the part of a release's spec that Render restores on a
 // rollback besides its image and environment ("the start command matches the target
-// deploy"; render.com/docs/rollbacks). Plan, custom domains and disks are
-// deliberately absent: Render keeps the current ones, and so does bex.
+// deploy"; render.com/docs/rollbacks). Plan, custom domains, disks, the
+// instance count and autoscaling are deliberately absent: Render keeps the
+// current ones ("Uses the service's current saved configuration"), and so does
+// bex (w41/005). Records written before w41/005 also carry the count the
+// release ran with ("replicas") and the saved count it was written under
+// ("savedReplicas"); nothing reads them.
 type ReleaseRecordSpec struct {
 	// Version 1 records source membership and literal env in addition to the
 	// original start command. Version 0 derives those from its pod template.
 	Version      int    `json:"version,omitempty"`
 	StartCommand string `json:"startCommand,omitempty"`
 	// Pointers distinguish an explicitly empty value from a legacy record that
-	// predates these fields. Legacy replicas cannot be reconstructed from a pod.
-	Command         *string `json:"command,omitempty"`
-	HealthCheckPath *string `json:"healthCheckPath,omitempty"`
-	Replicas        *int32  `json:"replicas,omitempty"`
-	// SavedReplicas is the saved count when this template was applied. It lets
-	// a later operational scale supersede a rollback's initial historical count.
-	SavedReplicas    *int32   `json:"savedReplicas,omitempty"`
+	// predates these fields.
+	Command          *string  `json:"command,omitempty"`
+	HealthCheckPath  *string  `json:"healthCheckPath,omitempty"`
 	Env              []EnvVar `json:"env,omitempty"`
 	EnvFromSecret    string   `json:"envFromSecret,omitempty"`
 	EnvFromSecrets   []string `json:"envFromSecrets,omitempty"`

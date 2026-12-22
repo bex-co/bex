@@ -368,11 +368,11 @@ func TestNativeCronCommandFingerprintIsAdopted(t *testing.T) {
 func TestNativeCronRunsReadTheSavedCommand(t *testing.T) {
 	recorded := &runtimeConfigRecord{spec: appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: w350Start, Command: new("node old.js")}}
 	native := w350Cron(func(s *appv1alpha1.AppSpec) { s.Command = m866Edited })
-	if got := recorded.projectRuntimeApp(native, 2).Spec.Command; got != m866Edited {
+	if got := recorded.projectRuntimeApp(native).Spec.Command; got != m866Edited {
 		t.Errorf("native cron selected release runs %q, want the saved %q", got, m866Edited)
 	}
 	docker := w350Cron(func(s *appv1alpha1.AppSpec) { s.Runtime, s.Command = "docker", m866Edited })
-	if got := recorded.projectRuntimeApp(docker, 2).Spec.Command; got != "node old.js" {
+	if got := recorded.projectRuntimeApp(docker).Spec.Command; got != "node old.js" {
 		t.Errorf("docker cron selected release runs %q, want its recorded command", got)
 	}
 

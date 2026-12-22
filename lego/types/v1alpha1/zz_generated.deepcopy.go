@@ -1634,16 +1634,6 @@ func (in *ReleaseRecordSpec) DeepCopyInto(out *ReleaseRecordSpec) {
 		*out = new(string)
 		**out = **in
 	}
-	if in.Replicas != nil {
-		in, out := &in.Replicas, &out.Replicas
-		*out = new(int32)
-		**out = **in
-	}
-	if in.SavedReplicas != nil {
-		in, out := &in.SavedReplicas, &out.SavedReplicas
-		*out = new(int32)
-		**out = **in
-	}
 	if in.Env != nil {
 		in, out := &in.Env, &out.Env
 		*out = make([]EnvVar, len(*in))

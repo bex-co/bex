@@ -201,7 +201,7 @@ func (r *AppReconciler) ensureSelectedReleaseConfig(ctx context.Context, app *ap
 	// The persisted record is the commit point. On retry its copies are reused;
 	// changed saved/group values cannot rewrite an already selected release.
 	app.Status.ConfigSnapshotGeneration = ref.Generation
-	effectiveApp := rec.projectRuntimeApp(app, ref.Generation)
+	effectiveApp := rec.projectRuntimeApp(app)
 	for _, source := range releaseConfigSources(effectiveApp) {
 		if _, err := r.readMaterializedConfiguration(ctx, effectiveApp, source); err != nil {
 			return err
@@ -342,7 +342,7 @@ func (r *AppReconciler) selectedRuntimeApp(ctx context.Context, app *appv1alpha1
 // selectedRuntimeAppFrom is selectedRuntimeApp with the record it projects
 // (runtimeRecord): nil when the pass renders the saved spec.
 func (r *AppReconciler) selectedRuntimeAppFrom(ctx context.Context, app *appv1alpha1.App) (*appv1alpha1.App, *runtimeConfigRecord, error) {
-	rec, gen, err := r.runtimeRecord(ctx, app)
+	rec, err := r.runtimeRecord(ctx, app)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -350,31 +350,31 @@ func (r *AppReconciler) selectedRuntimeAppFrom(ctx context.Context, app *appv1al
 		runtime, err := r.retainReleaseSources(ctx, app)
 		return runtime, nil, err
 	}
-	return rec.projectRuntimeApp(app, gen), rec, nil
+	return rec.projectRuntimeApp(app), rec, nil
 }
 
-// runtimeRecord is the record this pass renders the release from, and its
-// generation: a held release's adoption record, or a selected release's
-// (Restart, rollback, environment reuse). nil renders the saved spec.
-func (r *AppReconciler) runtimeRecord(ctx context.Context, app *appv1alpha1.App) (*runtimeConfigRecord, int64, error) {
+// runtimeRecord is the record this pass renders the release from: a held
+// release's adoption record, or a selected release's (Restart, rollback,
+// environment reuse). nil renders the saved spec.
+func (r *AppReconciler) runtimeRecord(ctx context.Context, app *appv1alpha1.App) (*runtimeConfigRecord, error) {
 	if rec, err := r.heldReleaseRecord(ctx, app); err != nil || rec != nil {
-		return rec, app.Status.ReleaseGeneration, err
+		return rec, err
 	}
 	ref := app.ActiveReleaseConfig()
 	if ref == nil || ref.SourceGeneration == 0 || canceledOverServed(app) {
-		return nil, 0, nil
+		return nil, nil
 	}
 	rec, err := r.readRuntimeConfigRecord(ctx, app, ref.Generation)
 	if apierrors.IsNotFound(err) && selectionHaltedBeforeDispatch(app) {
 		// The selection never reached its commit point: its image read was
 		// refused or waits on the registry (a rollback to a tag, w4/m432). The
 		// held serving release renders as a refused override's does (w32/m419).
-		return nil, 0, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, 0, fmt.Errorf("read materialized release %d: %w", ref.Generation, err)
+		return nil, fmt.Errorf("read materialized release %d: %w", ref.Generation, err)
 	}
-	return rec, ref.Generation, nil
+	return rec, nil
 }
 
 // selectionHaltedBeforeDispatch reports that the current release stopped at
@@ -411,8 +411,11 @@ func (r *AppReconciler) heldReleaseRecord(ctx context.Context, app *appv1alpha1.
 // keeps its saved command, which each run reads whatever release serves
 // (appv1alpha1.CronCommandOperational, w10/m866): a Restart or rollback
 // brings back the build, environment and start command of the release it
-// selects, and a command edit still reaches the next run.
-func (rec *runtimeConfigRecord) projectRuntimeApp(app *appv1alpha1.App, generation int64) *appv1alpha1.App {
+// selects, and a command edit still reaches the next run. The instance count
+// and autoscaling stay the saved ones: Render's rollback "Uses the service's
+// current saved configuration" for both (render.com/docs/rollbacks, read
+// 2026-12-21, w41/005).
+func (rec *runtimeConfigRecord) projectRuntimeApp(app *appv1alpha1.App) *appv1alpha1.App {
 	effectiveApp := app.DeepCopy()
 	effectiveApp.Spec.StartCommand = rec.spec.StartCommand
 	if rec.spec.Command != nil && !appv1alpha1.CronCommandOperational(app.Spec) {
@@ -420,10 +423,6 @@ func (rec *runtimeConfigRecord) projectRuntimeApp(app *appv1alpha1.App, generati
 	}
 	if rec.spec.HealthCheckPath != nil {
 		effectiveApp.Spec.HealthCheckPath = *rec.spec.HealthCheckPath
-	}
-	explicitScale := app.Annotations[appv1alpha1.AnnotationReleaseConfigScaled] == strconv.FormatInt(generation, 10)
-	if rec.spec.Replicas != nil && !explicitScale && (rec.spec.SavedReplicas == nil || *rec.spec.SavedReplicas == app.Spec.Replicas) {
-		effectiveApp.Spec.Replicas = *rec.spec.Replicas
 	}
 	effectiveApp.Spec.Env = rec.spec.Env
 	rec.spec.Runtime.ApplyTo(&effectiveApp.Spec)
@@ -439,11 +438,11 @@ func (rec *runtimeConfigRecord) projectRuntimeApp(app *appv1alpha1.App, generati
 // artifact rolled back after a switch to an image keeps its baked launch, and an
 // image one after a switch back to Git its shell launch (w4/m202).
 func (r *AppReconciler) selectedRuntime(ctx context.Context, app *appv1alpha1.App) (*appv1alpha1.App, launchMode, error) {
-	if rec, gen, err := r.runtimeRecord(ctx, app); err != nil || rec != nil {
+	if rec, err := r.runtimeRecord(ctx, app); err != nil || rec != nil {
 		if err != nil {
 			return nil, launchUnknown, err
 		}
-		return rec.projectRuntimeApp(app, gen), rec.launch(app), nil
+		return rec.projectRuntimeApp(app), rec.launch(app), nil
 	}
 	// A held release on its view runs its own new artifact, not the served one
 	// a staged source switch keeps (w8/m121).
@@ -639,7 +638,7 @@ func releaseRecordSpec(app *appv1alpha1.App) appv1alpha1.ReleaseRecordSpec {
 		files = append(files, name)
 	}
 	return appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: app.Spec.StartCommand, Command: new(app.Spec.Command),
-		HealthCheckPath: new(app.Spec.HealthCheckPath), Replicas: new(app.Spec.Replicas), Env: app.Spec.Env,
+		HealthCheckPath: new(app.Spec.HealthCheckPath), Env: app.Spec.Env,
 		EnvFromSecret: runtimeEnvSecret(app), EnvFromSecrets: app.Spec.EnvFromSecrets, FilesFromSecrets: files,
 		Runtime: app.Spec.RuntimeSettings(), Registry: app.Spec.RegistryBinding()}
 }
@@ -657,20 +656,19 @@ func releaseRuntimeSpec(app *appv1alpha1.App) appv1alpha1.AppSpec {
 }
 
 // writeRuntimeConfigRecord stores record for generation, stamped with the saved
-// settings (replicas, settings and build settings fingerprints) app holds as it
-// is written. A selected record keeps the build settings of the image it runs,
+// settings (settings and build settings fingerprints) app holds as it is
+// written. A selected record keeps the build settings of the image it runs,
 // and its settings fingerprint names them with its own recorded settings and
 // the saved plan and disk (selectedSettingsFingerprint, w32/058, w32/060). One
 // whose target's record predates build settings knows none, and names the
 // saved settings, as before.
 func (r *AppReconciler) writeRuntimeConfigRecord(ctx context.Context, app *appv1alpha1.App, generation int64, record *runtimeConfigRecord) error {
-	record.spec.SavedReplicas = new(app.Spec.Replicas)
 	switch built := record.spec.BuildSettingsFingerprint; {
 	case !record.selected:
 		record.spec.SettingsFingerprint = releaseSettingsFingerprint(app.Spec)
 		record.spec.BuildSettingsFingerprint = buildSettingsFingerprint(app.Spec)
 	case built != "":
-		record.spec.SettingsFingerprint = selectedSettingsFingerprint(record.projectRuntimeApp(app, generation).Spec, built)
+		record.spec.SettingsFingerprint = selectedSettingsFingerprint(record.projectRuntimeApp(app).Spec, built)
 	default:
 		record.spec.SettingsFingerprint = releaseSettingsFingerprint(app.Spec)
 	}

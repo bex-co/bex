@@ -66,7 +66,6 @@ func (savedConfigurationPredicate) Update(e event.UpdateEvent) bool {
 	for _, key := range []string{appv1alpha1.AnnotationSavedConfigRevision,
 		appv1alpha1.PendingEnvSecretAnnotation, appv1alpha1.PendingFilesSecretAnnotation,
 		appv1alpha1.AnnotationCanceledReleaseGeneration, appv1alpha1.AnnotationSurvivingReleaseGeneration,
-		appv1alpha1.AnnotationReleaseConfigScaled,
 		// A staged env-group link or unlink is a saved change the next release
 		// ships (w4/536).
 		appv1alpha1.AnnotationPendingGroupLinks,
@@ -248,7 +247,7 @@ func (r *AppReconciler) inFlightCarriesSavedConfiguration(ctx context.Context, a
 	if err != nil {
 		return false, err
 	}
-	runtime := rec.projectRuntimeApp(app, pending)
+	runtime := rec.projectRuntimeApp(app)
 	runtime.Status.ConfigSnapshotGeneration = pending
 	differs, err := r.savedConfigurationDiffers(ctx, app, runtime)
 	return !differs && err == nil, err
@@ -324,7 +323,7 @@ func (r *AppReconciler) servingConfigurationDiffers(ctx context.Context, app *ap
 	if app.Status.ConfigSnapshotGeneration == 0 && len(releaseConfigSources(app)) > 0 {
 		return savedChangePending(app), false, nil
 	}
-	runtime := rec.projectRuntimeApp(app, gen)
+	runtime := rec.projectRuntimeApp(app)
 	runtime.Status.ConfigSnapshotGeneration = gen
 	var compareErr error
 	different, compareErr = r.savedConfigurationDiffers(ctx, app, runtime)
