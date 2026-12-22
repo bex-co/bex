@@ -27,15 +27,16 @@ import (
 const paramMaxConnections = "max_connections"
 
 // holdRestartParameter keeps a running Cluster's value of name, a setting
-// PostgreSQL applies only at a restart, in desired: max_connections (w6/m1152)
-// and max_worker_processes (w6/311). CloudNativePG restarts an instance by
-// itself once pending_restart turns true, so writing the plan's figure into
-// every running Cluster would restart them all at once. The caller holds it
-// only for an update that takes no restart of its own (clusterPodsRoll); a new
-// operand image, a plan change, an added instance, the restart verb and
-// hibernation each carry the figure with the restart they take anyway. unset
-// is the figure a Cluster whose spec names none runs, which it keeps; with 0,
-// a floor is always written into such a spec.
+// PostgreSQL applies only at a restart, in desired: max_connections
+// (w6/m1152), max_worker_processes (w6/311) and max_replication_slots
+// (w6/315). CloudNativePG restarts an instance by itself once pending_restart
+// turns true, so writing the plan's figure into every running Cluster would
+// restart them all at once. The caller holds it only for an update that takes
+// no restart of its own (clusterPodsRoll); a new operand image, a plan change,
+// an added instance, the restart verb and hibernation each carry the figure
+// with the restart they take anyway. unset is the figure a Cluster whose spec
+// names none runs, which it keeps; with 0, a floor is always written into
+// such a spec.
 //
 // floor, when positive, is the lowest figure desired may keep: for a read
 // replica, its primary's, because a hot standby running a lower

@@ -389,7 +389,8 @@ func effectiveReplicaRestartedAt(primaryAt, replicaAt string) string {
 // reports that it waits (holdConnectionPreload). The plan's max_connections
 // reaches a replica with a restart it takes anyway (replicaServerConnections),
 // and a lower max_worker_processes only once its primary runs it
-// (replicaWorkerProcesses).
+// (replicaWorkerProcesses). Its primary's max_replication_slots reaches it
+// with a restart it takes anyway.
 func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db *appv1alpha1.Database, replica appv1alpha1.DatabaseReadReplica, src readReplicaSource) (cluster *unstructured.Unstructured, ready, preloadHeld bool, err error) {
 	cluster = &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
@@ -419,6 +420,9 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 		restarts := clusterPodsRoll(cluster, spec, db.Spec.Suspended, restartedAt)
 		replicaServerConnections(cluster, spec, server, restarts)
 		replicaWorkerProcesses(cluster, spec, src.workersBefore, restarts)
+		if !restarts {
+			holdRestartParameter(cluster, spec, paramMaxReplicationSlots, cnpgReplicationSlots, 0)
+		}
 		if preloadHeld, err = r.holdConnectionPreload(ctx, cluster, spec); err != nil {
 			return cluster, false, false, err
 		}

@@ -825,7 +825,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 		switch {
 		case name == paramStatementTracking:
 			pgParams[paramStatementTracking] = p.parameters[k]
-		case name != "shared_preload_libraries" && name != paramMaxConnections && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walParameter(name) && !logicalReplicationParameter(p, name):
+		case name != "shared_preload_libraries" && name != paramMaxConnections && name != paramMaxReplicationSlots && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walParameter(name) && !logicalReplicationParameter(p, name):
 			pgParams[k] = p.parameters[k]
 			delete(defaults, name)
 		}
@@ -847,6 +847,12 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// Cluster keeps its figure until a restart it takes anyway
 	// (holdRestartParameter).
 	pgParams[paramMaxConnections] = strconv.Itoa(int(p.plan.ServerMaxConnections()))
+	// max_replication_slots is Render's 10, or CloudNativePG's 32 where the
+	// tenant's subscriptions set the count (replicationSlotsParameter). It is
+	// the platform's too, a legacy declared value of any spelling dropped
+	// above, and a running Cluster keeps its figure until a restart it takes
+	// anyway (holdRestartParameter).
+	pgParams[paramMaxReplicationSlots] = replicationSlotsParameter(p)
 	// The WAL the database keeps follows its storage (walSizeParameters,
 	// w6/m735), so a 1 GB database is not half WAL. A legacy declared value
 	// of any spelling is dropped above; all three reload, and a storage
@@ -1601,6 +1607,7 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 			holdReadinessTiming(cluster, spec)
 			holdRestartParameter(cluster, spec, paramMaxConnections, 0, 0)
 			holdRestartParameter(cluster, spec, paramMaxWorkerProcesses, cnpgWorkerProcesses, 0)
+			holdRestartParameter(cluster, spec, paramMaxReplicationSlots, cnpgReplicationSlots, 0)
 		} else if memoryHeld {
 			spec["resources"] = projected
 		}

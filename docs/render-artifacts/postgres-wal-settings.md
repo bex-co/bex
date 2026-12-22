@@ -72,7 +72,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `wal_segment_size` | 16 MB | default | 16 MB | 16 MB | — |
 | `wal_log_hints` | off | default | off | on | [w6/295](../../.pm/w6/blocked/295.md) |
 | `full_page_writes` | on | default | on | on | — |
-| `max_replication_slots` | 10 | default | 10 | 32 | [w6/315](../../.pm/w6/315.md) |
+| `max_replication_slots` | 10 | default | 10 | 32; 10 since [w6/315](../../.pm/w6/done/315.md), from a running database's next restart, and 32 on a publisher and on a subscriber below 18 | — |
 | `superuser_reserved_connections` | 3 | default | — | 3 | — |
 | `reserved_connections` | 0 | default | — | 0 | — |
 | `data_checksums` | on | (initdb) | on | off on 13–17; on for every new database since [w6/294](../../.pm/w6/done/294.md) | [w6/295](../../.pm/w6/blocked/295.md), for databases made before |
