@@ -3166,6 +3166,41 @@ test("a suspended database's insights say so, and recover once it answers", asyn
   }
 });
 
+test("a resumed Key Value store reads as restarting until it is available", async () => {
+  const { StyleSheet } = adapters["react-native"];
+  const { colorTheme } = require("../src/common/theme").themes.light;
+  const {
+    KeyValueInsightsCard,
+  } = require("../src/features/keyvalue/keyvalue-insights-card");
+  const f = await fixture();
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    for (const [status, suspended, health, color] of [
+      ["suspended", "suspended", "suspended", colorTheme.mutedForeground],
+      ["config_restart", "not_suspended", "restarting", colorTheme.warning],
+      ["available", "not_suspended", "available", colorTheme.success],
+      ["not_a_status", "not_suspended", "unknown", colorTheme.mutedForeground],
+    ]) {
+      await f.update(() =>
+        React.createElement(KeyValueInsightsCard, {
+          resourceId: "red-a",
+          status,
+          suspended,
+        }),
+      );
+      const label = translate(`keyValueInsights.health.${health}`);
+      const [shown] = f.root.container.queryAll(
+        (node) => node.type === "Text" && node.children.join("") === label,
+      );
+      assert.ok(shown, `${status}: ${treeText(f.root)}`);
+      assert.equal(StyleSheet.flatten(shown.props.style).color, color, status);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test("an unreachable server is still a connection error, also for a suspended database", async () => {
   for (const suspended of ["not_suspended", "suspended"]) {
     const f = await fixture();

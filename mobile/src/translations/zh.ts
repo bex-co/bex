@@ -429,6 +429,7 @@ export const zh = {
     health: {
       available: "可用",
       creating: "创建中",
+      restarting: "重启中",
       unavailable: "不可用",
       suspended: "已暂停",
       unknown: "未知",

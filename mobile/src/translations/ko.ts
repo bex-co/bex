@@ -430,6 +430,7 @@ export const ko = {
     health: {
       available: "사용 가능",
       creating: "생성 중",
+      restarting: "다시 시작 중",
       unavailable: "사용 불가",
       suspended: "일시 중지됨",
       unknown: "알 수 없음",

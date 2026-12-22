@@ -434,6 +434,7 @@ export const ja = {
     health: {
       available: "利用可能",
       creating: "作成中",
+      restarting: "再起動中",
       unavailable: "利用不可",
       suspended: "一時停止中",
       unknown: "不明",

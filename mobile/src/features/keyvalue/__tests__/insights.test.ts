@@ -32,6 +32,53 @@ describe("Key Value mobile read-only insights", () => {
     ).toBe("unknown");
   });
 
+  it("has a health for every status the server gives a store", () => {
+    const read = (file: string) =>
+      fs.readFileSync(
+        path.resolve(process.cwd(), "../lego/backend/internal", file),
+        "utf8",
+      );
+    const shared = read("core/datastore_status.go");
+    const body = (source: string, name: string) => {
+      const start = source.indexOf(`func ${name}(`);
+      if (start === -1) throw new Error(`Go source no longer has ${name}`);
+      return source.slice(start, source.indexOf("\n}\n", start));
+    };
+    // Each return is a literal, a core constant, or a core helper that returns
+    // constants. Any other form fails here instead of going unread.
+    const answers = (source: string): string[] =>
+      [...source.matchAll(/\breturn (.+)/g)].flatMap(([, value]) => {
+        const literal = value.match(/^"([^"]+)"$/);
+        if (literal) return [literal[1]];
+        const name = value.match(/^(?:core\.)?(Datastore\w+)(\()?/);
+        if (name?.[2]) return answers(body(shared, name[1]));
+        const constant =
+          name && shared.match(new RegExp(`\\b${name[1]}\\s*=\\s*"([^"]+)"`));
+        if (!constant) throw new Error(`cannot read "return ${value}"`);
+        return [constant[1]];
+      });
+    const statuses = [
+      ...new Set(answers(body(read("keyvalue/service.go"), "kvStatus"))),
+    ];
+    expect(statuses.length >= 4).toBe(true);
+    expect(
+      statuses.filter(
+        (status) =>
+          keyValueConnectionHealth({ status, suspended: "not_suspended" }) ===
+          "unknown",
+      ),
+    ).toEqual([]);
+    expect(
+      keyValueConnectionHealth({ status: "config_restart", suspended: false }),
+    ).toBe("restarting");
+    expect(
+      keyValueConnectionHealth({
+        status: "config_restart",
+        suspended: "suspended",
+      }),
+    ).toBe("suspended");
+  });
+
   it("keeps real latest samples and never invents capacity or freshness", () => {
     const snapshot = buildKeyValueInsightSnapshot({
       disk: [series("bytes", [["2026-08-02T10:00:00Z", 25]])],

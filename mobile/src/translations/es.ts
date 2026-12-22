@@ -447,6 +447,7 @@ export const es = {
     health: {
       available: "Disponible",
       creating: "Creándose",
+      restarting: "Reiniciándose",
       unavailable: "No disponible",
       suspended: "Suspendido",
       unknown: "Desconocido",

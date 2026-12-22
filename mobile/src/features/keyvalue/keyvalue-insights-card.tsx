@@ -83,7 +83,7 @@ export const KeyValueInsightsCard = forwardRef<
       ? theme.success
       : health === "unavailable"
         ? theme.error
-        : health === "creating"
+        : health === "creating" || health === "restarting"
           ? theme.warning
           : theme.mutedForeground;
   const refreshing =

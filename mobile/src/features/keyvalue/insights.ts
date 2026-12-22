@@ -7,7 +7,12 @@ import {
 import { isLifecycleSuspended } from "../services/lifecycle";
 
 export type KeyValueConnectionHealth =
-  "available" | "creating" | "unavailable" | "suspended" | "unknown";
+  | "available"
+  | "creating"
+  | "restarting"
+  | "unavailable"
+  | "suspended"
+  | "unknown";
 
 export type KeyValueInsightMetric =
   "disk" | "diskCapacity" | "memory" | "connections";
@@ -39,6 +44,8 @@ export function keyValueConnectionHealth(resource: {
       return "available";
     case "creating":
       return "creating";
+    case "config_restart":
+      return "restarting";
     case "unavailable":
       return "unavailable";
     default:

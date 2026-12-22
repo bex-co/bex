@@ -442,6 +442,7 @@ export const pt = {
     health: {
       available: "Disponível",
       creating: "Criando",
+      restarting: "Reiniciando",
       unavailable: "Indisponível",
       suspended: "Suspenso",
       unknown: "Desconhecido",

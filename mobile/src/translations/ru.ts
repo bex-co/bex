@@ -433,6 +433,7 @@ export const ru = {
     health: {
       available: "Доступен",
       creating: "Создаётся",
+      restarting: "Перезапускается",
       unavailable: "Недоступен",
       suspended: "Приостановлен",
       unknown: "Неизвестно",

@@ -19,6 +19,8 @@ on:
       - "lego/types/v1alpha1/app_types.go"
       # src/features/postgres/__tests__/insights.test.ts reads this.
       - "lego/backend/internal/postgres/insights.go"
+      # src/features/keyvalue/__tests__/insights.test.ts reads this.
+      - "lego/backend/internal/keyvalue/service.go"
       - ".github/workflows/mobile-test.yml"
   pull_request:
     paths:
@@ -37,6 +39,8 @@ on:
       - "lego/types/v1alpha1/app_types.go"
       # src/features/postgres/__tests__/insights.test.ts reads this.
       - "lego/backend/internal/postgres/insights.go"
+      # src/features/keyvalue/__tests__/insights.test.ts reads this.
+      - "lego/backend/internal/keyvalue/service.go"
       - ".github/workflows/mobile-test.yml"
 
 permissions:
