@@ -15,15 +15,26 @@
 #   FAIL  fewer than 2 free: a dual-stack server cannot be created, so no node
 #         can be added or replaced (exit 1)
 #   SKIP  HCLOUD_TOKEN is unset (exit 0)
-# Unassigned Primary IPs (held by no server) count against the limit too, and
-# are named on the line. Counts only: no address, id or token is printed.
+# Unassigned Primary IPs (held by nothing) count against the limit too, and
+# are named on the line. Those a load balancer holds are counted and named as
+# well: a load balancer's public addresses are now listed as Primary IPs
+# (assignee_type load_balancer, which the API reference's enum does not list
+# yet), and the project's two hold four. Whether the limit counts them, the
+# console's Limits page shows. Counts only: no address, id or token is printed.
 #
 # Env: HCLOUD_TOKEN                 Hetzner Cloud API token; it reaches curl on
 #                                   stdin, never its argv (scripts/ops/lib/curl-auth.sh)
 #      BEX_HCLOUD_PRIMARY_IP_LIMIT  the project's Primary IP limit (default 40,
-#                                   the limit on 2026-12-14). The Cloud API
-#                                   does not report it: the console's project
-#                                   Limits page does. Set it when it changes.
+#                                   the limit on 2026-12-14). The project has
+#                                   held more since: 21 dual-stack servers at
+#                                   once on 2026-12-20, 42 Primary IPs on
+#                                   servers and 46 with the load balancers'.
+#                                   The Cloud API does not report the limit
+#                                   (no endpoint does, and a 403
+#                                   resource_limit_exceeded names the limit,
+#                                   not its value): the console's project
+#                                   Limits page does. Set it when it changes
+#                                   (w5/m1151).
 #      BEX_PRIMARY_IP_SURGE_MARGIN  Primary IPs to keep free (default 4: two
 #                                   dual-stack servers, a roll's surge node
 #                                   plus one scale-up or replacement beside it)
@@ -47,7 +58,7 @@ fi
 # shellcheck source=scripts/ops/lib/curl-auth.sh
 source "$here/lib/curl-auth.sh"
 
-total=0 ipv4=0 ipv6=0 unassigned=0 page=1
+total=0 ipv4=0 ipv6=0 on_lb=0 unassigned=0 page=1
 while :; do
   body="$(bex_curl_bearer HCLOUD_TOKEN --fail --silent --show-error \
     "https://api.hetzner.cloud/v1/primary_ips?per_page=50&page=$page")" \
@@ -56,11 +67,12 @@ while :; do
     | [($ips | length),
        ([$ips[] | select(.type == "ipv4")] | length),
        ([$ips[] | select(.type == "ipv6")] | length),
+       ([$ips[] | select(.assignee_type == "load_balancer")] | length),
        ([$ips[] | select(.assignee_id == null)] | length),
        (.meta.pagination.next_page // 0)] | @tsv' <<<"$body" 2>/dev/null)" \
     || unusable "GET /v1/primary_ips (page $page) answered without a primary_ips list"
-  read -r n v4 v6 idle next <<<"$counts"
-  total=$((total + n)) ipv4=$((ipv4 + v4)) ipv6=$((ipv6 + v6)) unassigned=$((unassigned + idle))
+  read -r n v4 v6 lb idle next <<<"$counts"
+  total=$((total + n)) ipv4=$((ipv4 + v4)) ipv6=$((ipv6 + v6)) on_lb=$((on_lb + lb)) unassigned=$((unassigned + idle))
   [ "$next" -ne 0 ] || break
   [ "$next" -gt "$page" ] || unusable "GET /v1/primary_ips page $page points back to page $next"
   page="$next"
@@ -69,7 +81,7 @@ done
 [ "$total" -le "$limit" ] \
   || unusable "the project holds $total Primary IPs, above BEX_HCLOUD_PRIMARY_IP_LIMIT=$limit: set it to the limit the console's project Limits page shows"
 free=$((limit - total))
-line="$total/$limit used ($ipv4 IPv4, $ipv6 IPv6; $unassigned held by no server), $free free"
+line="$total/$limit used ($ipv4 IPv4, $ipv6 IPv6; $on_lb on load balancers, $unassigned held by nothing), $free free"
 if [ "$free" -lt "$server_cost" ]; then
   echo "FAIL: primary-ips: $line: a dual-stack server takes $server_cost, so Hetzner refuses any new node, a roll's surge node or a replacement included (w5/m1151)" >&2
   exit 1
