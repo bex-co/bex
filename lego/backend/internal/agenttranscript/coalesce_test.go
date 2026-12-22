@@ -446,3 +446,38 @@ func TestFullOutputIsCappedAtOneMiB(t *testing.T) {
 		t.Fatal("a full output at exactly 1 MiB was altered")
 	}
 }
+
+// A clipped output's full copy is stored in a Postgres text column
+// (agent_session_tool_outputs.output), which refuses NUL (SQLSTATE 22021)
+// and would roll back the whole transcript append with it. A tool output
+// carrying NUL bytes (binary output the harness JSON-encoded as \u0000)
+// must store with the NULs dropped, like every other bounded text write
+// (core.BoundText, w34-routine/250).
+func TestFullOutputDropsNulForStorage(t *testing.T) {
+	big := strings.Repeat("a", 9_000) + "\x00mid\x00" + strings.Repeat("z", 9_000)
+	output, _ := json.Marshal(big)
+	items := agenttranscript.Coalesce(chunks(
+		`{"type":"tool-input-available","toolCallId":"nul","toolName":"Bash","input":{},"dynamic":true}`,
+		`{"type":"tool-output-available","toolCallId":"nul","output":`+string(output)+`,"dynamic":true}`,
+	))
+	if len(items) != 1 || len(items[0].FullOutputs) != 1 {
+		t.Fatalf("items = %d", len(items))
+	}
+	want := strings.ReplaceAll(big, "\x00", "")
+	if got := items[0].FullOutputs[0].Text; got != want || strings.ContainsRune(got, 0) || !utf8.ValidString(got) {
+		t.Fatalf("full output = %q…, want the original with NULs dropped", got[:min(len(got), 40)])
+	}
+
+	// Over the 1 MiB cap the strip happens before the cut, so the kept text
+	// is storable and still a prefix of the stripped original.
+	over := strings.Repeat("a", agenttranscript.MaxFullOutputBytes) + "\x00" + strings.Repeat("z", 100)
+	output, _ = json.Marshal(over)
+	items = agenttranscript.Coalesce(chunks(
+		`{"type":"tool-input-available","toolCallId":"nul2","toolName":"Bash","input":{},"dynamic":true}`,
+		`{"type":"tool-output-available","toolCallId":"nul2","output":`+string(output)+`,"dynamic":true}`,
+	))
+	kept, _, ok := strings.Cut(items[0].FullOutputs[0].Text, "\n\n[bex: full output capped at 1 MiB, ")
+	if !ok || strings.ContainsRune(kept, 0) || !utf8.ValidString(kept) || !strings.HasPrefix(strings.ReplaceAll(over, "\x00", ""), kept) {
+		t.Fatalf("over-cap full output kept %q…, want a storable prefix of the stripped original", kept[:min(len(kept), 40)])
+	}
+}
