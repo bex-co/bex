@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -191,6 +192,7 @@ func TestProxyNotFound(t *testing.T) {
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodHead} {
 			req, _ := http.NewRequest(method, srv.URL+"/app.js", nil)
 			req.Host = h
+			req.Header.Set("Rndr-Id", testRndrID)
 			resp, err := srv.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
@@ -210,6 +212,8 @@ func TestProxyNotFound(t *testing.T) {
 				"X-Content-Type-Options": "nosniff",
 				"X-Render-Routing":       "no-server",
 				"Cache-Control":          "",
+				"Cf-Cache-Status":        "DYNAMIC",
+				"Rndr-Id":                "",
 			} {
 				if got := resp.Header.Get(header); got != want {
 					t.Errorf("%s %s (%s) %s = %q, want %q", method, h, name, header, got, want)
@@ -221,6 +225,65 @@ func TestProxyNotFound(t *testing.T) {
 	if n := r.calls.Load(); n != 2 {
 		t.Fatalf("resolver asked %d times, want 2 (a non-sandbox host never asks)", n)
 	}
+}
+
+// testRndrID is a request id as Traefik's entrypoint sets one.
+const testRndrID = "64b2fa58-6745-733c"
+
+// Only the edge's 404 loses the request's Rndr-Id and gains a cf-cache-status
+// (w9/163): a live port's answer (an app's own no-server 404 and a WebSocket's
+// 101 included) and the edge's 502 and 503 name the request and add no status.
+func TestProxyNamesTheRequestOnEveryOtherAnswer(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Render-Routing", "no-server")
+		if r.URL.Path == "/own-id" {
+			w.Header().Set("Rndr-Id", "the-apps-own")
+		}
+		http.Error(w, "Not Found", http.StatusNotFound)
+	}))
+	t.Cleanup(app.Close)
+	appPort := app.Listener.Addr().(*net.TCPAddr).Port
+	wsPort, _ := sandboxServer(t)
+	r := &fakeResolver{targets: map[int]sandboxhost.Target{
+		appPort: *running(), wsPort: *running(), 1: *suspended(),
+		sandboxhost.ExecdPort: {Status: "running", NoListener: true},
+	}}
+	srv := edge(t, &Proxy{Resolver: r})
+	check := func(name string, resp *http.Response, code int, ids ...string) {
+		t.Helper()
+		if got := resp.Header.Values("Rndr-Id"); resp.StatusCode != code || !slices.Equal(got, ids) || resp.Header.Get("Cf-Cache-Status") != "" {
+			t.Errorf("%s = %d Rndr-Id %q Cf-Cache-Status %q, want %d %q and none",
+				name, resp.StatusCode, got, resp.Header.Get("Cf-Cache-Status"), code, ids)
+		}
+	}
+	for _, tc := range []struct {
+		name, path string
+		port, code int
+		ids        []string
+	}{
+		{"an app's own 404", "/", appPort, http.StatusNotFound, []string{testRndrID}},
+		// As before: the edge's id first, the app's after it.
+		{"an app that sends a Rndr-Id", "/own-id", appPort, http.StatusNotFound, []string{testRndrID, "the-apps-own"}},
+		{"a suspended sandbox", "/", 1, http.StatusServiceUnavailable, []string{testRndrID}},
+		{"no listener", "/", sandboxhost.ExecdPort, http.StatusBadGateway, []string{testRndrID}},
+	} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+tc.path, nil)
+		req.Host = host(tc.port)
+		req.Header.Set("Rndr-Id", testRndrID)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		check(tc.name, resp, tc.code, tc.ids...)
+	}
+	conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"),
+		http.Header{"Host": {host(wsPort)}, "Rndr-Id": {testRndrID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	check("a WebSocket", resp, http.StatusSwitchingProtocols, testRndrID)
 }
 
 // A suspended sandbox answers 503 and never reaches the sandbox; once it

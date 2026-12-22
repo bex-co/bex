@@ -29,6 +29,8 @@ spec:
     - kind: Rule
       priority: 10000
       match: HostRegexp(`^sbx-[0-9a-v]{20}--[1-9][0-9]{0,4}\.onbex\.co$`)
+      middlewares:
+        - name: sandbox-ports-rndr-id # kustomize rewrites to bex-sandbox-ports-rndr-id
       services:
         - name: sandbox-ports # kustomize rewrites to bex-sandbox-ports (namePrefix)
           port: 8080
@@ -53,3 +55,21 @@ spec:
       services:
         - name: sandbox-ports
           port: 8080
+---
+# The Middleware takes the entrypoint's Rndr-Id off the response before the
+# edge answers. The edge puts the request's back on every answer but its own
+# 404, which carries none on Render (w9/163): only it can tell that 404 from an
+# app's. Synced a wave ahead of the route, because Traefik disables a router
+# whose middleware is missing.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sandbox-ports-rndr-id
+  namespace: bex-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  plugin:
+    bexClientIPHeaders:
+      httpsRedirect: true
+      dropRndrID: true

@@ -4574,11 +4574,18 @@ for render in "$tmp/bex-operator-prod.yaml" "$tmp/bex-operator-default.yaml"; do
      "services": [.spec.routes[0].services[] | .name + ":" + (.port | tostring)],
      "middlewares": [.spec.routes[0].middlewares[]?.name], "tls": .spec.tls}' "$render" | jq -cS . | sort | tr '\n' ' ')"
   want_sp_match="HostRegexp(\`^sbx-[0-9a-v]{20}--[1-9][0-9]{0,4}\\.${objectgw_domain//./\\.}\$\`)"
-  want_sp_routes="$(jq -cnS --arg m "$want_sp_match" '{"name":"bex-sandbox-ports-public","entryPoints":["websecure"],"match":$m,"highPriority":true,"services":["bex-sandbox-ports:8080"],"middlewares":[],"tls":{}}')"
+  want_sp_routes="$(jq -cnS --arg m "$want_sp_match" '{"name":"bex-sandbox-ports-public","entryPoints":["websecure"],"match":$m,"highPriority":true,"services":["bex-sandbox-ports:8080"],"middlewares":["bex-sandbox-ports-rndr-id"],"tls":{}}')"
   want_sp_routes_http="$(jq -cnS --arg m "$want_sp_match" '{"name":"bex-sandbox-ports-public-http","entryPoints":["web"],"match":$m,"highPriority":true,"services":["bex-sandbox-ports:8080"],"middlewares":["bex-platform-host-fallback-https"],"tls":null}')"
   [ "$sp_routes" = "$(printf '%s\n%s\n' "$want_sp_routes" "$want_sp_routes_http" | sort | tr '\n' ' ')" ] || {
-    echo "FAIL: sbx- IngressRoutes in $render_name are $sp_routes, want match '$want_sp_match' on websecure (tls: {}) and web (redirect middleware), priority >= 1000, service bex-sandbox-ports:8080" >&2
+    echo "FAIL: sbx- IngressRoutes in $render_name are $sp_routes, want match '$want_sp_match' on websecure (tls: {}, rndr-id middleware) and web (redirect middleware), priority >= 1000, service bex-sandbox-ports:8080" >&2
     echo "      the host suffix is BEX_BASE_DOMAIN ('$objectgw_domain'); keep lego/operator/config/sandbox-ports/ingressroute.yaml in sync with it" >&2
+    fail=1
+  }
+  # The edge answers with the request's Rndr-Id itself, on all but its 404
+  # (w9/163), so the route must drop the entrypoint's and exist before it.
+  sp_rndr="$(yq -N -o=json -I=0 'select(.kind == "Middleware" and .metadata.name == "bex-sandbox-ports-rndr-id") | {"plugin": .spec.plugin, "wave": .metadata.annotations["argocd.argoproj.io/sync-wave"]}' "$render" | jq -cS .)"
+  [ "$sp_rndr" = '{"plugin":{"bexClientIPHeaders":{"dropRndrID":true,"httpsRedirect":true}},"wave":"-1"}' ] || {
+    echo "FAIL: bex-sandbox-ports-rndr-id Middleware in $render_name is '$sp_rndr', want httpsRedirect with dropRndrID at sync wave -1" >&2
     fail=1
   }
   sp_resolve="$(yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "bex-api")' "$render" | jq -cS '

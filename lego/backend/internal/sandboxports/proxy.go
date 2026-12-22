@@ -101,6 +101,12 @@ const (
 	overCapacityBody = "Sandbox URLs are busy right now. Try again shortly.\n"
 )
 
+// rndrIDHeader is Render's request id. Traefik's entrypoint puts a fresh one
+// on every request, over a caller's, and the route takes it back off the
+// response (config/sandbox-ports' sandbox-ports-rndr-id Middleware), so the
+// edge decides which of its answers name it: every one but notFound's.
+const rndrIDHeader = "Rndr-Id"
+
 type portKey struct {
 	sandbox string
 	port    int
@@ -227,6 +233,9 @@ func (p *Proxy) watchInterval() time.Duration {
 // ServeHTTP answers one request for a sandbox port's host.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.init()
+	if id := r.Header.Get(rndrIDHeader); id != "" {
+		w.Header().Set(rndrIDHeader, id)
+	}
 	if !p.admit() {
 		w.Header().Set("Retry-After", strconv.Itoa(overCapacityRetryAfter))
 		p.refuse(w, http.StatusServiceUnavailable, overCapacityBody, resultOverCapacity)
@@ -265,10 +274,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // notFound is Render's answer for a host its edge serves nothing at, byte for
 // byte as an unknown onrender.run sandbox host answered on 2026-12-10 (w9/151):
 // 404, text/plain; charset=utf-8, nosniff, X-Render-Routing: no-server,
-// "Not Found\n", and no Cache-Control. A port that is not exposed answers the
-// same as a sandbox that does not exist, so a URL tells a visitor nothing.
+// "Not Found\n", and no Cache-Control. Render's CDN marks it DYNAMIC and its
+// proxy never names it a request, so it has no Rndr-Id (w9/163). A port that
+// is not exposed answers the same as a sandbox that does not exist, so a URL
+// tells a visitor nothing.
 func (p *Proxy) notFound(w http.ResponseWriter) {
 	p.Metrics.answered(resultNotExposed)
+	w.Header().Del(rndrIDHeader)
+	w.Header().Set("Cf-Cache-Status", "DYNAMIC")
 	w.Header().Set("X-Render-Routing", "no-server")
 	http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 }

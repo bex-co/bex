@@ -308,3 +308,77 @@ func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 		})
 	}
 }
+
+// TestSandboxPortsRndrIDOnTheDeployedTraefik is w9/163's actual-proxy gate:
+// behind the sandbox-ports route's Middleware (config/sandbox-ports, the
+// suspended web service's spec), an answer reads the Rndr-Id the edge gave it
+// and nothing else. The edge gives the request's back on every answer but its
+// own 404, so a live port's answer, a WebSocket's 101 included, has exactly
+// one, and the 404 has none. Opt-in: needs Docker.
+func TestSandboxPortsRndrIDOnTheDeployedTraefik(t *testing.T) {
+	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
+		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the sandbox-ports route on the deployed Traefik release")
+	}
+	// The edge's contract (lego/backend/internal/sandboxports Proxy).
+	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		id := req.Header.Get("Rndr-Id")
+		switch req.URL.Path {
+		case "/none":
+			rw.Header().Set("Cf-Cache-Status", "DYNAMIC")
+			rw.Header().Set("X-Render-Routing", "no-server")
+			http.Error(rw, "Not Found", http.StatusNotFound)
+		case "/ws":
+			conn, _, err := http.NewResponseController(rw).Hijack()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nRndr-Id: "+id+"\r\n\r\n")
+		default:
+			rw.Header().Set("Rndr-Id", id)
+			rw.Header().Set("X-Seen-Rndr-Id", id)
+			_, _ = io.WriteString(rw, "app")
+		}
+	})
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
+		label: "sandbox-ports", chain: []string{"sandbox-ports-rndr-id"}, tls: true,
+		middlewares: tenantEdgeMiddlewares(map[string]any{"sandbox-ports-rndr-id": suspendedWebRedirectSpec}),
+		readyPath:   "/", readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
+	})
+	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}
+	for _, tc := range []struct {
+		path, status string
+		code, ids    int
+	}{
+		{"/none", "DYNAMIC", http.StatusNotFound, 0},
+		{"/", "", http.StatusOK, 1},
+		{"/ws", "", http.StatusSwitchingProtocols, 1},
+	} {
+		req, err := http.NewRequest(http.MethodGet, tlsBase+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "sbx-0123456789abcdefghij--8080.onbex.co"
+		if tc.code == http.StatusSwitchingProtocols {
+			req.Header = http.Header{
+				"Connection": {"Upgrade"}, "Upgrade": {"websocket"},
+				"Sec-Websocket-Version": {"13"}, "Sec-Websocket-Key": {"dGhlIHNhbXBsZSBub25jZQ=="},
+			}
+		}
+		resp, err := transport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		ids := resp.Header.Values("Rndr-Id")
+		if resp.StatusCode != tc.code || len(ids) != tc.ids || resp.Header.Get("Cf-Cache-Status") != tc.status ||
+			!cfRayShape.MatchString(resp.Header.Get("Cf-Ray")) {
+			t.Errorf("%s = %d %v; want %d, %d Rndr-Id, cf-cache-status %q", tc.path, resp.StatusCode, resp.Header, tc.code, tc.ids, tc.status)
+		}
+		if seen := resp.Header.Get("X-Seen-Rndr-Id"); seen != "" && ids[0] != seen {
+			t.Errorf("%s answered Rndr-Id %q, the edge saw %q", tc.path, ids[0], seen)
+		}
+	}
+}
