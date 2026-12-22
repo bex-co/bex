@@ -1789,13 +1789,15 @@ if [ "$kv_regional_mount" != "bex-kv-regional-tls,true,true" ]; then
 fi
 
 # w6/m470: each SNI proxy DaemonSet takes its own operator pin, which
-# deploy.yml holds while the proxy's binary is unchanged. Render config/prod
-# under three distinct digests, applied above it as Argo applies bex.yaml's
+# deploy.yml holds while the proxy's binary is unchanged, and so does the
+# static server's Deployment (w37/m1136). Render config/prod under four
+# distinct digests, applied above it as Argo applies bex.yaml's
 # `kustomize.images`, and check each lands on its own workloads. A placeholder
 # reverted to controller:latest, or a config/default entry that renames one
-# before the outer edit can match it, would make the DaemonSet follow
-# controller= again, and the deploy's wait for the held digest would time out.
-echo "==> each SNI proxy DaemonSet takes its own operator pin (w6/m470)"
+# before the outer edit can match it, would make the workload follow
+# controller= again: every operator deploy would roll it, and the deploy's
+# wait for a held proxy digest would time out.
+echo "==> each SNI proxy DaemonSet and the static server take their own operator pin (w6/m470, w37/m1136)"
 operator_pins="$(yq -N 'select(.kind == "Application" and .metadata.name == "bex-operator") | .spec.source.kustomize.images[] | sub("=.*"; "")' deploy/gitops/base/bex.yaml | paste -sd, -)"
 if [ "$operator_pins" != controller,kv-sni-proxy,pg-sni-proxy,static-server ]; then
   echo "FAIL: deploy/gitops/base/bex.yaml pins '$operator_pins', want controller,kv-sni-proxy,pg-sni-proxy,static-server" >&2
@@ -1818,15 +1820,18 @@ images:
   - name: pg-sni-proxy
     newName: ghcr.io/bex-co/bex-operator
     digest: sha256:$(printf 'c%.0s' {1..64})
+  - name: static-server
+    newName: ghcr.io/bex-co/bex-operator
+    digest: sha256:$(printf 'd%.0s' {1..64})
 EOF
 sni_pin_images="$(kubectl kustomize "$tmp/sni-pins/overlay" | yq -N '
   select(.kind == "Deployment" or .kind == "DaemonSet" or .kind == "StatefulSet") |
   .metadata.name + "=" + ([(.spec.template.spec.initContainers // [])[], .spec.template.spec.containers[] |
     .image | select(test("^ghcr.io/bex-co/bex-operator@sha256:")) |
     sub("^ghcr.io/bex-co/bex-operator@sha256:(....).*$"; "${1}")] | join(";"))' |
-  grep -E 'bbbb|cccc' | sort | paste -sd, -)"
-if [ "$sni_pin_images" != bex-kv-sni-proxy=bbbb,bex-pg-sni-proxy=cccc ]; then
-  echo "FAIL: the SNI proxy pins reach '$sni_pin_images', want exactly bex-kv-sni-proxy=bbbb,bex-pg-sni-proxy=cccc (w6/m470)" >&2
+  grep -E 'bbbb|cccc|dddd' | sort | paste -sd, -)"
+if [ "$sni_pin_images" != bex-kv-sni-proxy=bbbb,bex-pg-sni-proxy=cccc,bex-static-server=dddd ]; then
+  echo "FAIL: the held pins reach '$sni_pin_images', want exactly bex-kv-sni-proxy=bbbb,bex-pg-sni-proxy=cccc,bex-static-server=dddd (w6/m470, w37/m1136)" >&2
   fail=1
 fi
 

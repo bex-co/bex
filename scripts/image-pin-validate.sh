@@ -121,7 +121,7 @@ lego/operator/config/manager/manager.yaml	controller:latest	kustomize `images:` 
 lego/operator/config/api/deployment.yaml	controller:latest	same manager image, /api entrypoint; rewritten by the same kustomize edit
 lego/operator/config/ssh/deployment.yaml	controller:latest	same manager image, /ssh-gateway entrypoint; rewritten by the same kustomize edit
 lego/operator/config/activator/deployment.yaml	controller:latest	same manager image, /activator entrypoint; rewritten by the same kustomize edit
-lego/operator/config/staticserver/deployment.yaml	controller:latest	same manager image, /staticserver entrypoint; rewritten by the same kustomize edit
+lego/operator/config/staticserver/deployment.yaml	static-server:latest	kustomize `images:` placeholder for the manager image's /staticserver entrypoint under its own pin (w37/m1136) — deploy/gitops/base/bex.yaml rewrites it to an operator digest deploy.yml pushed, held while the binary is unchanged
 lego/operator/config/objectgw/deployment.yaml	controller:latest	same manager image, /objectgw entrypoint; rewritten by the same kustomize edit
 lego/operator/config/s3gw/deployment.yaml	controller:latest	same manager image, /s3gw entrypoint; rewritten by the same kustomize edit (config/default includes ../s3gw)
 lego/operator/config/sandbox-ports/deployment.yaml	controller:latest	same manager image, /sandbox-ports entrypoint; rewritten by the same kustomize edit (config/default includes ../sandbox-ports, w22/m937)

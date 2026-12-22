@@ -66,7 +66,12 @@ spec:
             sizeLimit: 5376Mi
       containers:
         - name: static-server
-          image: controller:latest # overridden by kustomize; same image as the manager, different entrypoint
+          # Its own placeholder, not controller:latest: deploy/gitops/base/bex.yaml
+          # pins static-server= separately and the deploy holds it while
+          # /staticserver is byte-identical, so an operator deploy that leaves the
+          # static server's code alone rolls neither replica and keeps their caches
+          # (w37/m1136). Same image as the manager, different entrypoint.
+          image: static-server:latest
           command: ["/staticserver"]
           # Memory budgets the server self-enforces (staticserver.go): the
           # 128 MiB index of the disk cache (256 MiB for a cache in memory) +

@@ -1,13 +1,13 @@
 # w37 · m1136 — Decouple `static-server` binary dependencies and add a binary-diff image pin so operator deploys stop wiping its cache
 
-**Worker:** worker37 **Goal:** eliminate unnecessary `bex-static-server` pod restarts (and cache wipes) during unrelated operator deploys by decoupling `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache`, then pinning `static-server` independently via binary-diff in `scripts/ops/operator-pins.sh` using the safe two-commit GitOps rollout. **Status:** in progress (t001 done)
+**Worker:** worker37 **Goal:** eliminate unnecessary `bex-static-server` pod restarts (and cache wipes) during unrelated operator deploys by decoupling `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache`, then pinning `static-server` independently via binary-diff in `scripts/ops/operator-pins.sh` using the safe two-commit GitOps rollout. **Status:** in progress (t001, t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [Decouple `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache` and add a binary-identity regression test](done/t001.md) — **DONE** | 1h45m | — |
-| t002 | [Add `static-server` (`/staticserver`) binary-diff pin and Deployment rollout support, and land Commit 1 initializing the pin in `bex.yaml`](t002.md) | 1h30m | w37/m1136/t001 |
+| t002 | [Add `static-server` (`/staticserver`) binary-diff pin and Deployment rollout support, and land Commit 1 initializing the pin in `bex.yaml`](done/t002.md) — **DONE** | 1h30m | w37/m1136/t001 |
 | t003 | [Land Commit 2 switching `config/staticserver/deployment.yaml` to `static-server:latest` and updating pin validators after Argo syncs Commit 1](t003.md) | 45m | w37/m1136/t002 |
 | t004 | [Verify in production that a subsequent non-`staticserver` operator deploy holds the `static-server` pin and rolls zero pods](t004.md) | 30m | w37/m1136/t003 |
 | t005 | [Simplify](t005.md) | 15m | w37/m1136/t003 |
