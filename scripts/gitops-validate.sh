@@ -4066,6 +4066,7 @@ operator_workload_admission_objects="$(yq -N '
     (.metadata.name == "bex-operator-workloads" or
      .metadata.name == "bex-operator-service-namespaces" or
      .metadata.name == "bex-operator-object-namespaces" or
+     .metadata.name == "bex-operator-daemonsets" or
      .metadata.name == "bex-operator-daytoday-workloads" or
      .metadata.name == "bex-build-job-shape")) |
   [.kind, .metadata.name,
@@ -4073,7 +4074,7 @@ operator_workload_admission_objects="$(yq -N '
    (.spec.failurePolicy // ""),
    ((.spec.validationActions // []) | sort | join(","))] | join(":")' \
   - <<<"$BASE_RENDER" | sed '/^[[:space:]]*$/d' | sort)"
-expected_operator_workload_admission_objects=$'ValidatingAdmissionPolicy:bex-build-job-shape:-3:Fail:\nValidatingAdmissionPolicy:bex-operator-daytoday-workloads:-3:Fail:\nValidatingAdmissionPolicy:bex-operator-object-namespaces:-3:Fail:\nValidatingAdmissionPolicy:bex-operator-service-namespaces:-3:Fail:\nValidatingAdmissionPolicy:bex-operator-workloads:-3:Fail:\nValidatingAdmissionPolicyBinding:bex-build-job-shape:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-operator-daytoday-workloads:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-operator-object-namespaces:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-operator-service-namespaces:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-operator-workloads:-2::Audit,Deny'
+expected_operator_workload_admission_objects=$'ValidatingAdmissionPolicy:bex-build-job-shape:-3:Fail:\nValidatingAdmissionPolicy:bex-operator-daemonsets:-3:Fail:\nValidatingAdmissionPolicy:bex-operator-daytoday-workloads:-3:Fail:\nValidatingAdmissionPolicy:bex-operator-object-namespaces:-3:Fail:\nValidatingAdmissionPolicy:bex-operator-service-namespaces:-3:Fail:\nValidatingAdmissionPolicy:bex-operator-workloads:-3:Fail:\nValidatingAdmissionPolicyBinding:bex-build-job-shape:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-operator-daemonsets:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-operator-daytoday-workloads:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-operator-object-namespaces:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-operator-service-namespaces:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-operator-workloads:-2::Audit,Deny'
 [ "$operator_workload_admission_objects" = "$expected_operator_workload_admission_objects" ] || {
   echo "FAIL: operator workload admission policy/binding shape drifted" >&2
   fail=1

@@ -382,6 +382,11 @@ spec:
            namespaceObject.metadata.name == variables.workspace)))
       reason: Forbidden
       message: the bex operator may mutate Services only in canonical tenant hosting, isolated execution, or legacy bootstrap namespaces
+    # The legacy bootstrap namespace also holds the API server's own Service.
+    - expression: >-
+        variables.target.metadata.namespace != 'default' || variables.target.metadata.name != 'kubernetes'
+      reason: Forbidden
+      message: the bex operator may not mutate the API server's Service
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -410,11 +415,11 @@ spec:
       - apiGroups: ["app.bex.co"]
         apiVersions: ["v1alpha1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
-        resources: ["apps", "databases", "keyvalues"]
+        resources: ["apps", "appjobs", "databases", "keyvalues"]
       - apiGroups: ["app.bex.co"]
         apiVersions: ["v1alpha1"]
         operations: ["UPDATE"]
-        resources: ["apps/*", "databases/*", "keyvalues/*"]
+        resources: ["apps/*", "appjobs/*", "databases/*", "keyvalues/*"]
       # UPDATE alone covered the KeyValue expander, whose claims a StatefulSet
       # creates on its behalf. The App controller creates and deletes a
       # persistent service disk's claim itself (docs/ADR082-persistent-disks.md),
@@ -454,8 +459,16 @@ spec:
         resources: ["clusters/*"]
       - apiGroups: ["barmancloud.cnpg.io"]
         apiVersions: ["v1"]
-        operations: ["DELETE"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["objectstores"]
+      - apiGroups: ["discovery.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["endpointslices"]
+      - apiGroups: ["policy"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["poddisruptionbudgets"]
       - apiGroups: ["traefik.io"]
         apiVersions: ["v1alpha1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
@@ -481,14 +494,27 @@ spec:
            namespaceObject.metadata.name == variables.workspace)))
       reason: Forbidden
       message: the bex operator may mutate managed objects only in canonical tenant hosting, isolated execution, or legacy bootstrap namespaces
+    # GitOps owns every backup store outside the tenant namespaces, the source
+    # copy in the bootstrap namespace included (reconcileTenantBackupStore).
     - expression: >-
         request.resource.group != 'barmancloud.cnpg.io' ||
-        (namespaceObject != null &&
+        (variables.target.metadata.name == 'bex-tenant-postgres' && namespaceObject != null &&
          namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'hosting' &&
          variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
          namespaceObject.metadata.name == variables.workspace)
       reason: Forbidden
-      message: the bex operator may delete projected backup stores only in canonical tenant hosting namespaces
+      message: the bex operator may write only the projected bex-tenant-postgres backup store, in canonical tenant hosting namespaces
+    # The one EndpointSlice the operator writes is a pooled database's
+    # (pooledEndpointSlice). Both sides of an update are held to its shape, so
+    # a slice another controller manages cannot be turned into one.
+    - expression: >-
+        request.resource.resource != 'endpointslices' ||
+        [variables.target, oldObject != null ? oldObject : object].all(o,
+          o.metadata.?labels['endpointslice.kubernetes.io/managed-by'].orValue('') == 'operator.bex.co' &&
+          o.metadata.name == o.metadata.?labels['kubernetes.io/service-name'].orValue('') + '-pgbouncer' &&
+          (o.metadata.namespace != 'default' || o.metadata.name != 'kubernetes-pgbouncer'))
+      reason: Forbidden
+      message: the bex operator may write only its own PgBouncer EndpointSlices
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -500,9 +526,62 @@ spec:
   policyName: bex-operator-object-namespaces
   validationActions: [Deny, Audit]
 ---
+# The operator patches two platform DaemonSets, the SNI proxies, to stamp
+# app.bex.co/new-pods-ready (NewPodsReadyAnnotation) for Argo CD's health
+# check. RBAC names the two objects but cannot narrow a patch to one
+# annotation, so this policy does: everything else about them is GitOps'.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-operator-daemonsets
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["daemonsets", "daemonsets/*"]
+  matchConditions:
+    - name: bex-operator-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:bex-system:bex-controller-manager'
+  variables:
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: oldAnnotations
+      expression: oldObject.metadata.?annotations.orValue({})
+  validations:
+    - expression: >-
+        request.operation == 'UPDATE' && object.metadata.namespace == 'bex-system' &&
+        object.metadata.name in ['bex-kv-sni-proxy', 'bex-pg-sni-proxy']
+      reason: Forbidden
+      message: the bex operator may update only the two SNI proxy DaemonSets
+    - expression: >-
+        request.operation == 'UPDATE' && object.spec == oldObject.spec &&
+        object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        variables.annotations.all(k, k == 'app.bex.co/new-pods-ready' ||
+          (k in variables.oldAnnotations && variables.annotations[k] == variables.oldAnnotations[k])) &&
+        variables.oldAnnotations.all(k, k == 'app.bex.co/new-pods-ready' || k in variables.annotations)
+      reason: Forbidden
+      message: the bex operator may change only the app.bex.co/new-pods-ready annotation of a DaemonSet
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-operator-daemonsets
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-operator-daemonsets
+  validationActions: [Deny, Audit]
+---
 # ADR057 #4 residual 1 (w2/022): the day-to-day ops credential
 # (system:serviceaccount:kube-system:bex-operator, operator-daytoday-rbac.yaml)
-# is matched by none of the three policies above. Its current grant is read +
+# is matched by none of the policies above. Its current grant is read +
 # pods/exec + pods/jobs delete only, but if that ClusterRole is ever broadened
 # to author workloads, RBAC still cannot express the Pod grammar — the exact
 # gap ADR061 #2 flagged. This parallel policy binds the SAME canonical-namespace
