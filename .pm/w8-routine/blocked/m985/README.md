@@ -1,6 +1,6 @@
 # w8-routine · m985 — A new service's first native build uploads in seconds, as its later builds do: its push links the platform's common base instead of sending it again
 
-**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** blocked (t001–t007 shipped in `de5a1eb221`; t008, the production walk, waits for a production pin that carries it)
+**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** blocked (t001–t007 shipped in `de5a1eb221`; on production pin `882ad4b76eee`, t008's walk found each new service's first push still sending the base; t009, the production diagnosis and fix, needs production cluster access, then t008 walks again)
 
 ## Tasks (in order)
 
@@ -13,9 +13,10 @@
 | [t005](done/t005.md) | Amend ADR060 D4 and ADR022 § Registry access control for the platform repository and the mount — **DONE** | 30m | t003, t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
-| [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t007 |
+| [t009](t009.md) | On production, find why a new App's repository lacks the platform base at its first push, and fix it | 2h | t007 |
+| [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t009 |
 
-Total: **8 tasks, about 8h50m**.
+Total: **9 tasks, about 10h50m**.
 
 ## Definition of done
 
@@ -85,6 +86,34 @@ t001–t007 shipped in `de5a1eb221`. t008 is a walk on production, so it needs p
 
 - **Gate:** pin must carry `de5a1eb221`.
 - **Next, once it does:** t008 as written. As the QA user in `bex-canary`, create the disposable free Python and Node services, give each a first and a second deploy and the Python one a `--clear-cache` deploy, read each `Uploaded in`, delete both by id and confirm `404`.
+
+## Unblocked (2026-12-22)
+
+- **Affected:** t008. **Source:** verified evidence, the gate's own form. The newest `chore(deploy): pin platform images to 882ad4b76eee` (`3e3347e944`, 2026-12-22 04:52 UTC) carries `de5a1eb221` (`git merge-base --is-ancestor de5a1eb221 882ad4b76eee`).
+- **Next:** t008 as written. As the QA user in `bex-canary`, create the disposable free Python and Node services, give each a first and a second deploy and the Python one a `--clear-cache` deploy, read each `Uploaded in`, delete both by id and confirm `404`.
+
+## Production walk (2026-12-22, pin `882ad4b76eee`): the first push still sends the base
+
+t008's walk, 05:47–06:02 UTC, as the QA user in `bex-canary` with `bex` built at `c711f5ed9c`. Production rolled onto `882ad4b76eee` at 04:58–05:01 UTC (deploy run 50964335546), so the operator had run the seeder for about 50 minutes before the first deploy.
+
+| service | deploy | `Uploaded in` |
+| --- | --- | --- |
+| Python, `qa-20261222-m985-py` | first, `dep-dcl0tni7i63s73c2edig` | **78.2s**. Compression took 8.6s |
+| Python | second, cached, `dep-dcl0vgne2svs73fm0gj0` | 16.5s. Compression took 0.2s |
+| Python | third, `--clear-cache`, `dep-dcl10aq7i63s73c2edog` | 26.2s. Compression took 6.2s |
+| Node, `qa-20261222-m985-node` | first, `dep-dcl11i27i63s73c2eds0` | **87.5s**. Compression took 8.6s |
+| Node | second, cached, `dep-dcl13ai7i63s73c2ee00` | 18.1s. Compression took 3.9s |
+
+- **Definition of done point 3 does not hold.** Each first deploy is 62 s (Python) and 69 s (Node) behind its second, as on pin `c7652b19a3c4` (90.1 s and 67.6 s, w8-routine/478). Python's first deploy is also 52 s behind its `--clear-cache` deploy, which rebuilt every layer the build makes. So the gap is not Python's own build layers: the base still goes up on a first push, and the milestone's own mechanism did not take effect on production.
+- **Fixtures,** both deleted by id, `GET /v1/services/<id>` `404` at 06:02 UTC (a read-only control, `hello-go`, answered `200`): `qa-20261222-m985-py` (`srv-dcl0tni7i63s73c2edi0`, disposable), free, 15 minutes; `qa-20261222-m985-node` (`srv-dcl11i27i63s73c2edrg`, disposable), free, 6 minutes. List-price total: $0.
+- **The code works against the real base off the cluster.** A local probe (a throwaway test beside t003's, not committed) ran the pinned Zot under `EnsureCredsFor`'s config, then `SeedPlatformBase` for the pinned `nativeCommonBase` from `ghcr.io` with production's own clients (`NewExternalRegistryClient`, `boundedhttp.Shared`): seeded in 27 s directly and in 41 s through a local `image-pull-proxy`, an OCI manifest of 20 gzip layers (the largest 387 MB). `LinkPlatformBase`, with the link's 10 s budget, linked all 20 layers into an App's repository in 0.2 s, and that App's own credential then read all 20 with `HEAD`. So the seed, the link and the App's `HEAD` all work outside the cluster. What fails on production is not visible from a tenant's side.
+- **Not readable here:** the operator's log and Zot. This checkout's `.env` has no `HCLOUD_TOKEN`, so `bash scripts/ops/fetch-app-kubeconfig.sh` stops on `HCLOUD_TOKEN is required` (as for w8-routine/m781 and w8-routine/m984). The seeder logs `the platform's copy of the native base is not seeded` on an error, and the link logs `native base not linked` or `native base not linked whole`.
+- **Candidates for t009, all unverified:** (a) the seed's commit of a large blob to production Zot. `streamingHTTPClient` raises only the client's total timeout, and the shared transport keeps its 3 s `ResponseHeaderTimeout` (`lego/operator/internal/httpclient/httpclient.go`, `newDirectTransport`). Zot verifies a committed blob's digest before it answers the `PUT`, and on its Hetzner volume that may take longer than 3 s for the 387 MB layer. (b) The seed's `ghcr.io` read through `bex-image-pull-proxy` and the egress gateway. (c) The link failing or running out of its 10 s on production, for example while Zot reloads a new App's credentials. (d) The base layers in production's exported image differing from the platform copy's.
+
+## Parked again (2026-12-22)
+
+- **Gate:** the user: production cluster access from this host, as for w8-routine/m781 and w8-routine/m984, meaning a `HCLOUD_TOKEN` the Hetzner API accepts in this checkout's `.env` (`/unblock w8-routine`). Production already carries `de5a1eb221` (pin `882ad4b76eee`).
+- **Next, with access:** t009. Read the operator's seed and link lines, read `bex_native-base` in Zot, and compare a new App's pushed layers with the platform copy's. Fix the cause with a regression test that fails without the fix, ship it, and once a pin carries the fix, walk t008 again.
 
 ## Source + Goal linkage
 
