@@ -6,6 +6,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type ListRenderItemInfo,
 } from "react-native";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -42,6 +43,8 @@ export function LogViewer({
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  // Beside a large-text time the message would have no room left.
+  const stacked = useWindowDimensions().fontScale > 1.3;
   const list = useRef<FlatList<LogLine>>(null);
   const [selectedType, setSelectedType] = useState<LogType | "all">(
     initialType,
@@ -62,11 +65,24 @@ export function LogViewer({
   const state = useLogSession(session, filters);
 
   const renderLine = ({ item }: ListRenderItemInfo<LogLine>) => (
-    <View style={[styles.line, { borderBottomColor: theme.border }]}>
+    <View
+      style={[
+        styles.line,
+        stacked && styles.lineStacked,
+        { borderBottomColor: theme.border },
+      ]}
+    >
       <Text style={[styles.time, { color: theme.mutedForeground }]}>
         {formatLogTime(item.timestamp)}
       </Text>
-      <Text selectable style={[styles.message, { color: theme.foreground }]}>
+      <Text
+        selectable
+        style={[
+          styles.message,
+          !stacked && styles.messageBeside,
+          { color: theme.foreground },
+        ]}
+      >
         {requestLead(item)}
         <LogMessage message={item.message} isDark={theme.isDark} />
       </Text>
@@ -208,10 +224,12 @@ export function createLogViewerSession(
   return new LogSession(transport, 500);
 }
 
+/** The device's local time, always 12 characters so the column lines up. */
 export function formatLogTime(timestamp: string): string {
   const parsed = new Date(timestamp);
   if (Number.isNaN(parsed.getTime())) return timestamp;
-  return parsed.toISOString().slice(11, 23);
+  const local = parsed.getTime() - parsed.getTimezoneOffset() * 60_000;
+  return new Date(local).toISOString().slice(11, 23);
 }
 
 const styles = StyleSheet.create({
@@ -256,14 +274,16 @@ const styles = StyleSheet.create({
     paddingVertical: space.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  lineStacked: { flexDirection: "column", gap: 0 },
+  // As wide as its text: a fixed width wraps when the font or its size changes.
   time: {
-    width: 92,
+    flexShrink: 0,
     fontFamily: fonts.mono,
     fontSize: monoMinFontSize,
     lineHeight: 20,
   },
+  messageBeside: { flex: 1 },
   message: {
-    flex: 1,
     fontFamily: fonts.mono,
     fontSize: monoMinFontSize,
     lineHeight: 20,

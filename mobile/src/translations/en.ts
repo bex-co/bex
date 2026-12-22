@@ -159,6 +159,9 @@ export const en = {
     partialError:
       "Some service evidence could not refresh. Visible data may be stale.",
     loadError: "Service evidence could not be loaded.",
+    notFoundTitle: "Service not found",
+    notFoundBody:
+      "This service does not exist, or you do not have access to it.",
   },
   cron: {
     title: "Cron run history",

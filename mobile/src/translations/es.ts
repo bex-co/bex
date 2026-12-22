@@ -162,6 +162,8 @@ export const es = {
     partialError:
       "No se pudo actualizar parte de la evidencia del servicio. Los datos visibles pueden estar desactualizados.",
     loadError: "No se pudo cargar la evidencia del servicio.",
+    notFoundTitle: "Servicio no encontrado",
+    notFoundBody: "Este servicio no existe o no tienes acceso a él.",
   },
   cron: {
     title: "Historial de ejecuciones de cron",

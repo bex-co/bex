@@ -155,6 +155,8 @@ export const zh = {
     latestDeploy: "最新部署",
     partialError: "部分服务证据无法刷新。当前显示的数据可能已过期。",
     loadError: "无法加载服务证据。",
+    notFoundTitle: "未找到服务",
+    notFoundBody: "此服务不存在，或者你没有访问权限。",
   },
   cron: {
     title: "定时任务运行记录",

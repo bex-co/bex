@@ -155,6 +155,8 @@ export const ko = {
     partialError:
       "일부 서비스 정보를 새로 고치지 못했습니다. 표시된 데이터가 오래되었을 수 있습니다.",
     loadError: "서비스 정보를 불러오지 못했습니다.",
+    notFoundTitle: "서비스를 찾을 수 없습니다",
+    notFoundBody: "이 서비스가 존재하지 않거나 접근 권한이 없습니다.",
   },
   cron: {
     title: "Cron 실행 기록",

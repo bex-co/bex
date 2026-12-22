@@ -158,6 +158,8 @@ export const ja = {
     partialError:
       "サービスの一部の情報を更新できませんでした。表示中のデータは古い可能性があります。",
     loadError: "サービスの情報を読み込めませんでした。",
+    notFoundTitle: "サービスが見つかりません",
+    notFoundBody: "このサービスは存在しないか、アクセス権がありません。",
   },
   cron: {
     title: "Cron 実行履歴",

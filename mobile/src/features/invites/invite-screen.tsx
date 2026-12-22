@@ -20,6 +20,7 @@ import {
   useTheme,
 } from "@/common/theme";
 import { useAuth } from "@/features/auth/auth-provider";
+import { authFailureCode } from "@/features/auth/errors";
 import { useInvite } from "./invite-provider";
 import { inviteFailureKey, type InviteFlowState } from "./invite-controller";
 import {
@@ -111,7 +112,9 @@ export function InviteScreen() {
                 setSigningIn(true);
                 setSignInFailed(false);
                 signIn()
-                  .catch(() => setSignInFailed(true))
+                  .catch((error) =>
+                    setSignInFailed(authFailureCode(error) !== "cancelled"),
+                  )
                   .finally(() => setSigningIn(false));
               }
             : undefined;

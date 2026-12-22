@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Redirect } from "expo-router";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
+import { authFailureCode } from "@/features/auth/errors";
 
 export default function SignInScreen() {
   const { state, signIn, retryRestore } = useAuth();
@@ -43,7 +44,7 @@ export default function SignInScreen() {
         setBusy(true);
         setFailed(false);
         signIn()
-          .catch(() => setFailed(true))
+          .catch((error) => setFailed(authFailureCode(error) !== "cancelled"))
           .finally(() => setBusy(false));
       }}
     />

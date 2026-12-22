@@ -1,3 +1,5 @@
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
+
 /**
  * A GraphQL error's code from its extensions: the string bex-api writes under
  * `errorCode` (Render's field), else a string `code`. bex-api's `code` turns
@@ -11,4 +13,14 @@ export function errorCodeOf(record: Record<string, unknown>): string | null {
     if (typeof code === "string") return code;
   }
   return null;
+}
+
+/** The server's own answer that the resource does not exist, not an outage. */
+export function isNotFoundError(error: unknown): boolean {
+  return (
+    CombinedGraphQLErrors.is(error) &&
+    error.errors.some(
+      ({ extensions }) => errorCodeOf(extensions ?? {}) === "NOT_FOUND",
+    )
+  );
 }

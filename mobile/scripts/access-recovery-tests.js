@@ -19,6 +19,8 @@ const storage = new Map();
 const networkListeners = new Set();
 let connectivity = "online";
 let locale = "en";
+let fontScale = 1;
+let auth = {};
 let translations;
 const translate = (key) =>
   translations
@@ -64,7 +66,7 @@ const adapters = {
     RefreshControl: "RefreshControl",
     KeyboardAvoidingView: "KeyboardAvoidingView",
     Linking: { openURL: async () => undefined },
-    useWindowDimensions: () => ({ width: 390, height: 844 }),
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale }),
     Modal: ({ visible = true, ...props }) =>
       visible ? React.createElement("Modal", props) : null,
     FlatList: ({ data, renderItem, ...props }) =>
@@ -87,6 +89,8 @@ const adapters = {
   "expo-router": {
     router: { replace: (route) => routes.push(route) },
     useRouter: () => notificationRouter,
+    useNavigation: () => ({ setParams: () => undefined }),
+    useLocalSearchParams: () => ({}),
   },
   "expo-router/build/react-navigation/bottom-tabs": {
     BottomTabBarHeightContext: React.createContext(undefined),
@@ -108,6 +112,10 @@ const adapters = {
   "expo-secure-store": {
     getItemAsync: async () => null,
     setItemAsync: async () => undefined,
+  },
+  "expo-linking": { useLinkingURL: () => null },
+  "./invite-provider": {
+    useInvite: () => ({ state: { status: "ready", kind: "workspace" } }),
   },
   "expo-crypto": { randomUUID: () => "11111111-1111-4111-8111-111111111111" },
   "expo-notifications": {
@@ -145,7 +153,7 @@ const adapters = {
     },
   },
   "@/features/auth/auth-provider": {
-    useAuth: () => ({ state: notificationIdentity }),
+    useAuth: () => ({ state: notificationIdentity, ...auth }),
     authManager: {
       getState: () => notificationIdentity,
       registerSessionClearHook: (hook) => {
@@ -2505,5 +2513,151 @@ test("a service page re-reads everything once after a return, without an error",
     assert.equal(disabled(f, label("restartService")), false);
   } finally {
     await f.close();
+  }
+});
+
+// --- Sign-in, log times and a missing service (w42-routine/001) ---
+test("canceling sign-in returns to the plain screen; a failure still says so", async () => {
+  const { default: SignInScreen } = require("../app/sign-in");
+  const { InviteScreen } = require("../src/features/invites/invite-screen");
+  const { AuthFailure } = require("../src/features/auth/errors");
+  let outcome;
+  auth = {
+    state: { status: "signedOut" },
+    signIn: () => Promise.reject(outcome),
+  };
+  for (const [Screen, area, actionKey] of [
+    [SignInScreen, "auth", "auth.signInAction"],
+    [InviteScreen, "invite", "invite.signIn"],
+  ]) {
+    const f = await fixture(() => React.createElement(Screen));
+    const attempt = async (error) => {
+      outcome = error;
+      await press(f, translate(actionKey));
+      assert.equal(disabled(f, translate(actionKey)), false);
+      return treeText(f.root);
+    };
+    try {
+      for (const [error, shown, hidden] of [
+        [new AuthFailure("cancelled"), "signInBody", "signInError"],
+        [new AuthFailure("offline"), "signInError", "signInBody"],
+        [new Error("unexpected"), "signInError", "signInBody"],
+        // A cancel after a failure clears the failure.
+        [new AuthFailure("cancelled"), "signInBody", "signInError"],
+      ]) {
+        const text = await attempt(error);
+        assert.ok(text.includes(translate(`${area}.${shown}`)), text);
+        assert.ok(!text.includes(translate(`${area}.${hidden}`)), text);
+      }
+    } finally {
+      await f.close();
+    }
+  }
+  auth = {};
+});
+
+test("a log line shows the device's local time, above the message at large text sizes", async () => {
+  const { formatLogTime } = require("../src/features/logs/log-viewer");
+  const zone = process.env.TZ;
+  try {
+    for (const [name, want] of [
+      ["America/Los_Angeles", "20:12:05.007"],
+      ["Asia/Kolkata", "09:42:05.007"],
+    ]) {
+      process.env.TZ = name;
+      assert.equal(formatLogTime("2026-12-21T04:12:05.007Z"), want);
+    }
+    assert.equal(formatLogTime("not a time"), "not a time");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+
+  const { StyleSheet } = adapters["react-native"];
+  const layout = async (scale) => {
+    fontScale = scale;
+    const { f } = await openLogs();
+    try {
+      const message = f.root.container.queryAll(
+        (node) => node.type === "Text" && node.props.selectable === true,
+      )[0];
+      const [time] = message.parent.children;
+      return {
+        line: StyleSheet.flatten([message.parent.props.style]),
+        time: StyleSheet.flatten([time.props.style]),
+      };
+    } finally {
+      fontScale = 1;
+      await f.close();
+    }
+  };
+  const normal = await layout(1);
+  assert.equal(normal.line.flexDirection, "row");
+  // Sized by its text, never narrower: nothing to wrap in.
+  assert.equal(normal.time.width, undefined);
+  assert.equal(normal.time.flexShrink, 0);
+  assert.equal((await layout(3)).line.flexDirection, "column");
+});
+
+test("a missing service opens one not-found screen; an outage keeps the page and its refresh", async () => {
+  const open = async () => {
+    const f = await fixture();
+    await f.reply("MobileWorkspaces", workspaceData());
+    const access = capabilityData();
+    access.viewerCapabilities.grants.push({
+      action: "can_view_activity",
+      outcome: "allowed",
+      reason: null,
+    });
+    await f.reply("MobileViewerCapabilities", access);
+    await f.update(() =>
+      React.createElement(ServiceDetailScreen, { serviceId: "srv-a" }),
+    );
+    return f;
+  };
+  const cards = ["metrics.title", "logs.title", "activity.timelineTitle"];
+
+  for (const extensions of [
+    { code: "NOT_FOUND", errorCode: "NOT_FOUND" },
+    { code: 404, errorCode: "NOT_FOUND" },
+  ]) {
+    const missing = await open();
+    try {
+      await refuse(missing, "MobileServiceSupervision", {
+        message: "not found",
+        extensions,
+      });
+      const text = treeText(missing.root);
+      assert.ok(text.includes(translate("service.notFoundTitle")), text);
+      for (const key of [...cards, "service.loadError"])
+        assert.ok(!text.includes(translate(key)), key);
+      await press(missing, translate("common.backToStatus"));
+      assert.deepEqual(routes, ["/"]);
+    } finally {
+      await missing.close();
+    }
+  }
+
+  const outage = await open();
+  try {
+    await refuse(
+      outage,
+      "MobileServiceSupervision",
+      new Error("connection lost"),
+    );
+    const text = treeText(outage.root);
+    assert.ok(text.includes(translate("service.loadError")), text);
+    assert.ok(!text.includes(translate("service.notFoundTitle")), text);
+    for (const key of cards) assert.ok(text.includes(translate(key)), key);
+    const [scroll] = outage.root.container.queryAll(
+      (node) => node.props.refreshControl,
+    );
+    await React.act(async () => {
+      scroll.props.refreshControl.props.onRefresh();
+    });
+    await replyNotification(outage, "MobileServiceSupervision", serviceRow());
+    assert.ok(treeText(outage.root).includes("Web"));
+  } finally {
+    await outage.close();
   }
 });

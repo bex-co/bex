@@ -162,6 +162,9 @@ export const de = {
     partialError:
       "Einige Service-Nachweise konnten nicht aktualisiert werden. Angezeigte Daten sind möglicherweise veraltet.",
     loadError: "Service-Nachweise konnten nicht geladen werden.",
+    notFoundTitle: "Service nicht gefunden",
+    notFoundBody:
+      "Dieser Service existiert nicht oder du hast keinen Zugriff darauf.",
   },
   cron: {
     title: "Cron-Ausführungsverlauf",

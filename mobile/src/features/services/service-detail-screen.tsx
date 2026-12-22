@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
 import { router } from "expo-router";
@@ -9,7 +9,9 @@ import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { DetailHeader } from "@/components/detail-header";
 import { Button } from "@/components/button";
+import { isNotFoundError } from "@/common/apollo/error-code";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { AuthStateScreen } from "@/features/auth/auth-screen";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
   useForegroundPollInterval,
@@ -45,6 +47,28 @@ import type { ServiceLifecycleResource } from "./lifecycle";
 import { useServiceActivity } from "./use-service-activity";
 
 export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
+  const [missingId, setMissingId] = useState<string | null>(null);
+  // Unmounting the page ends its polls, so the answer stays on screen.
+  if (missingId === serviceId) {
+    return (
+      <AuthStateScreen
+        titleKey="service.notFoundTitle"
+        bodyKey="service.notFoundBody"
+        actionKey="common.backToStatus"
+        onAction={() => router.replace("/")}
+      />
+    );
+  }
+  return <ServiceDetail serviceId={serviceId} onMissing={setMissingId} />;
+}
+
+function ServiceDetail({
+  serviceId,
+  onMissing,
+}: {
+  serviceId: string;
+  onMissing: (serviceId: string) => void;
+}) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const actionsRef = useRef<ServiceActionsCardHandle>(null);
@@ -65,6 +89,10 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
     notifyOnNetworkStatusChange: true,
     pollInterval,
   });
+  const missing = isNotFoundError(serviceQuery.error);
+  useLayoutEffect(() => {
+    if (missing) onMissing(serviceId);
+  }, [missing, onMissing, serviceId]);
   const activity = useServiceActivity({
     serviceId,
     enabled: showActivity,
