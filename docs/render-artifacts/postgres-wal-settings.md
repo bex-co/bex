@@ -76,7 +76,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `superuser_reserved_connections` | 3 | default | — | 3 | — |
 | `reserved_connections` | 0 | default | — | 0 | — |
 | `data_checksums` | on | (initdb) | on | off on 13–17; on for every new database since [w6/294](../../.pm/w6/done/294.md) | [w6/295](../../.pm/w6/blocked/295.md), for databases made before |
-| `pg_stat_statements.track` | top | default | — | all | [w6/314](../../.pm/w6/314.md) |
+| `pg_stat_statements.track` | top | default | — | all; top since [w6/314](../../.pm/w6/done/314.md) | — |
 
 ## What the settings show
 
@@ -90,7 +90,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 - **The time zone is UTC, spelled `UTC`.** The configuration file sets `log_timezone`, and an `ALTER DATABASE … SET TimeZone = 'utc'` on the application database sets `TimeZone` (`pg_db_role_setting`, all roles).
 - **bex runs the same three since w6/313,** with `TimeZone` from the configuration file rather than on the application database, which `SHOW` cannot tell apart ([ADR009 § Keepalives, standby delays and the time zone are Render's](../ADR009-postgresql-management.md#keepalives-standby-delays-and-the-time-zone-are-renders-w6313)).
 - **New passwords are stored as MD5.** `password_encryption` is `md5`, and `GET /v1/postgres/{postgresId}` answers `"passwordEncryption": "md5"` for the same database. Whether a database Render creates today starts on `md5` cannot be read without a create.
-- **Render loads `pg_stat_statements`, `pgaudit` and `timescaledb`.** Their settings appear in `pg_settings`, all at their defaults: `pg_stat_statements.track` `top`, `pgaudit.log` `none`. `shared_preload_libraries` itself answers `permission denied` without `pg_read_all_settings`. The application database has `citext`, `pg_stat_statements`, `plpgsql` and `uuid-ossp`.
+- **Render loads `pg_stat_statements`, `pgaudit` and `timescaledb`.** Their settings appear in `pg_settings`, all at their defaults: `pg_stat_statements.track` `top`, `pgaudit.log` `none`. bex runs `top` too since w6/314 ([ADR009 § Top-level statements are tracked, as on Render](../ADR009-postgresql-management.md#top-level-statements-are-tracked-as-on-render-w6314)). `shared_preload_libraries` itself answers `permission denied` without `pg_read_all_settings`. The application database has `citext`, `pg_stat_statements`, `plpgsql` and `uuid-ossp`.
 - **Render's own sessions leave no trace.** Five of Render's roles, a superuser among them, carry role settings that turn statement tracking, auditing, activity tracking and statement logging off for their own sessions: `pg_stat_statements.track=none`, `pgaudit.log=none`, `track_activities=off`, `log_min_duration_statement=-1`, `log_statement=none`. bex gets the same result in Query Insights by leaving its reserved roles out of `pg_stat_statements` (`lego/backend/internal/postgres/insights.go`).
 - **WAL:** at 1 GB Render keeps no WAL for streaming (`wal_keep_size` 0, `max_slot_wal_keep_size` unbounded) and sets `max_wal_size` to 128 MB, an eighth of the storage. `min_wal_size` is PostgreSQL's 80 MB. Archiving runs at least every 5 minutes (`archive_timeout` 300 s), with `wal_level` replica, so logical decoding stays off until Render support enables it.
 - **Unread:** whether the 128 MB follows the storage, follows the plan (256 MB of RAM, with `shared_buffers` a quarter of it) or is fixed for every database. One database cannot tell.

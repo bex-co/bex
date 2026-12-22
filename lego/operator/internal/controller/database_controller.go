@@ -674,6 +674,13 @@ func noteReservedRoles(db *appv1alpha1.Database, owner string) {
 	})
 }
 
+// paramStatementTracking is pg_stat_statements' choice of which statements it
+// records. A pg_stat_statements.* parameter is also CloudNativePG's switch to
+// preload the library and create the extension in every database, matched by
+// a case-sensitive prefix (ManagedExtension.IsUsed), so every Cluster carries
+// it under this spelling.
+const paramStatementTracking = "pg_stat_statements.track"
+
 // cnpgClusterSpec builds the CloudNativePG Cluster .spec for a Database. Pure
 // (no client) so the plan->Cluster projection is unit-testable. When p.recovery
 // is set (with a backup store), the cluster bootstraps through the Barman Cloud
@@ -806,11 +813,20 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	maps.Copy(defaults, workerParameters())
 	maps.Copy(defaults, logParameters())
 	maps.Copy(defaults, sessionParameters())
-	pgParams := map[string]any{"pg_stat_statements.track": "all"}
-	for k, v := range p.parameters {
+	// pg_stat_statements records top-level statements, PostgreSQL's default
+	// and Render's (w6/314): Query Insights lists what a client sends, and a
+	// statement a function or procedure runs counts toward the call that ran
+	// it, not as a row of its own. A tenant's legacy declared value of any
+	// spelling wins, written as paramStatementTracking; the keys are sorted
+	// so two spellings resolve the same way on every reconcile.
+	pgParams := map[string]any{paramStatementTracking: "top"}
+	for _, k := range slices.Sorted(maps.Keys(p.parameters)) {
 		name := strings.ToLower(strings.TrimSpace(k))
-		if name != "shared_preload_libraries" && name != paramMaxConnections && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walParameter(name) && !logicalReplicationParameter(p, name) {
-			pgParams[k] = v
+		switch {
+		case name == paramStatementTracking:
+			pgParams[paramStatementTracking] = p.parameters[k]
+		case name != "shared_preload_libraries" && name != paramMaxConnections && !postgresTLSParameter(name) && !managedExtensionParameter(name) && !walParameter(name) && !logicalReplicationParameter(p, name):
+			pgParams[k] = p.parameters[k]
 			delete(defaults, name)
 		}
 	}

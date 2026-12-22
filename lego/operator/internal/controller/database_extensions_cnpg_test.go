@@ -538,9 +538,11 @@ func (m *operandMove) verifyPartman(migration string) {
 // limits through duckdb.raw_query, which upstream grants to PUBLIC, as it can
 // raise work_mem.) After each run the owner reads every statement text
 // pg_stat_statements holds, as Top Queries does, under the cluster's
-// track = all: pg_duckdb before v1.2.3 recorded its scan with freed text
-// (duckdb/pg_duckdb#1150, fixed by #1153), and every read then failed with
-// invalid byte sequence for encoding "UTF8" (w8/m109 t001).
+// track = top; the image gate (deploy/pg-operand/check.sh) reads them under
+// track = all, which records the scan itself. pg_duckdb before v1.2.3
+// recorded its scan with freed text (duckdb/pg_duckdb#1150, fixed by #1153),
+// and every read then failed with invalid byte sequence for encoding "UTF8"
+// (w8/m109 t001).
 func (m *operandMove) verifyDuckdb(analytics string) {
 	t := m.t
 	if !carriesPgDuckdb(m.major) {

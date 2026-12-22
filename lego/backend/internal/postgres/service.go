@@ -2215,7 +2215,7 @@ var operatorManagedParameters = map[string]bool{
 	"log_rotation_size":        true,
 	"log_truncate_on_rotation": true,
 	// The insights surface's own switch: every reconcile projects
-	// pg_stat_statements.track=all (ADR009 § legacy query-insights
+	// pg_stat_statements.track=top, Render's (ADR009 § legacy query-insights
 	// convergence), and the merge above lets a tenant value overwrite it —
 	// which would blank the top-queries panel with no other sign.
 	"pg_stat_statements.track": true,

@@ -54,8 +54,9 @@ listen_addresses = ''
 unix_socket_directories = '/tmp'
 # CloudNativePG's default; wal2json's logical slots need it.
 wal_level = logical
-# The operator's, for query insights (database_controller.go): nested
-# statements are recorded too, pg_duckdb's internal scans among them.
+# Stricter than the operator's top, Render's (database_controller.go), and
+# what a database's legacy declared all still selects: nested statements are
+# recorded too, pg_duckdb's internal scans among them.
 pg_stat_statements.track = all
 EOF
 # Production's projection, with production's allowlist.

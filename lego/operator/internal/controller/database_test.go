@@ -787,7 +787,7 @@ func TestLegacyDatabaseGainsPgStatStatements(t *testing.T) {
 	}
 	params, _, _ := unstructured.NestedStringMap(got.Object, "spec", "postgresql", "parameters")
 	preload, _, _ := unstructured.NestedStringSlice(got.Object, "spec", "postgresql", "shared_preload_libraries")
-	if params["pg_stat_statements.track"] != "all" || !reflect.DeepEqual(preload, []string{"pg_stat_statements"}) {
+	if params[paramStatementTracking] != "top" || !reflect.DeepEqual(preload, []string{"pg_stat_statements"}) {
 		t.Fatalf("legacy cluster did not gain managed pg_stat_statements config: params=%v preload=%v", params, preload)
 	}
 	firstSpec, _, _ := unstructured.NestedMap(got.Object, "spec")
@@ -803,6 +803,74 @@ func TestLegacyDatabaseGainsPgStatStatements(t *testing.T) {
 	secondSpec, _, _ := unstructured.NestedMap(again.Object, "spec")
 	if !reflect.DeepEqual(firstSpec, secondSpec) {
 		t.Fatalf("pg_stat_statements backfill is not idempotent:\nfirst=%v\nsecond=%v", firstSpec, secondSpec)
+	}
+}
+
+// TestClusterSpecTracksTopLevelStatements: w6/314. Every tenant Postgres, on
+// any image and on a read replica, runs pg_stat_statements.track = top,
+// PostgreSQL's default and Render's, where it ran all, which listed each
+// statement a function ran as a Top Queries row of its own. A tenant's legacy
+// declared value of any spelling wins, under the one spelling CloudNativePG's
+// managed-extension switch matches, with no second entry beside it.
+func TestClusterSpecTracksTopLevelStatements(t *testing.T) {
+	for _, operand := range []string{"upstream", "bex"} {
+		t.Run(operand, func(t *testing.T) {
+			if operand == "bex" {
+				withBexOperands(t, map[string]string{"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-abc@sha256:0123"})
+			}
+			if _, _, params := clusterPostgresql(t, "18", nil); params[paramStatementTracking] != "top" {
+				t.Errorf("%s = %v, want Render's top", paramStatementTracking, params[paramStatementTracking])
+			}
+			for _, declared := range []string{paramStatementTracking, " PG_Stat_Statements.Track "} {
+				_, _, params := clusterPostgresql(t, "18", map[string]string{declared: "all", "work_mem": "8MB"})
+				var spellings []string
+				for name := range params {
+					if strings.EqualFold(strings.TrimSpace(name), paramStatementTracking) {
+						spellings = append(spellings, name)
+					}
+				}
+				if params[paramStatementTracking] != "all" || len(spellings) != 1 || params["work_mem"] != "8MB" {
+					t.Errorf("declared %q=all: parameters = %v, want the tenant's all as %s alone and work_mem kept", declared, params, paramStatementTracking)
+				}
+			}
+		})
+	}
+	plan, gb := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "basic-1gb"})
+	primary := cnpgClusterSpec(clusterParams{plan: plan, storageGB: gb, version: "18", dbname: "app", owner: "app"})
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: replicaDB, Namespace: "tea-a"},
+		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-1gb", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}}}
+	if replica, _, _ := unstructured.NestedStringMap(readReplicaClusterSpec(db, "a", primary, nil), "postgresql", "parameters"); replica[paramStatementTracking] != "top" {
+		t.Errorf("read replica: %s = %q, want top", paramStatementTracking, replica[paramStatementTracking])
+	}
+}
+
+// TestARunningClusterTracksTopLevelStatementsWithoutARoll: w6/314. A Cluster
+// that ran all takes top on its next reconcile with its image and container
+// kept: the setting reloads, so the operator rollout restarts no database.
+func TestARunningClusterTracksTopLevelStatementsWithoutARoll(t *testing.T) {
+	withBexOperands(t, map[string]string{"17": memoryTestOperand})
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-a", Namespace: "tea-a", UID: "db-uid"},
+		Spec:       appv1alpha1.DatabaseSpec{Plan: "basic-256mb", Version: "17"},
+	}
+	cl, project := clusterReconcileHarness(t, db)
+	plan, gb := resolvePlan(db.Spec)
+	p := clusterParams{plan: plan, storageGB: gb, version: "17", dbname: "app", owner: "app", namespace: db.Namespace}
+	live := project(p)
+	_ = unstructured.SetNestedField(live.Object, postgresResources("100m", "256Mi"), "spec", "resources")
+	_ = unstructured.SetNestedField(live.Object, "all", "spec", "postgresql", "parameters", paramStatementTracking)
+	if err := cl.Update(context.Background(), live); err != nil {
+		t.Fatal(err)
+	}
+	got := project(p)
+	if tracking, _, _ := unstructured.NestedString(got.Object, "spec", "postgresql", "parameters", paramStatementTracking); tracking != "top" {
+		t.Errorf("the running Cluster runs %s = %q, want top", paramStatementTracking, tracking)
+	}
+	if _, memory := clusterMemory(t, got.Object["spec"].(map[string]any)); memory != "256Mi" {
+		t.Errorf("the Cluster runs %s, want the 256Mi it ran: the setting rolled its Pods", memory)
+	}
+	if image, _, _ := unstructured.NestedString(got.Object, "spec", "imageName"); image != memoryTestOperand {
+		t.Errorf("imageName = %q, want %q kept", image, memoryTestOperand)
 	}
 }
 
