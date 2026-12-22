@@ -12,8 +12,9 @@ import type { OverlappingDeployPolicy } from "@/features/workspaces/lib/overlapp
 export interface UseOverlappingDeployPolicyResult {
   /** The saved policy, or null while unread or when the read failed. */
   policy: OverlappingDeployPolicy | null;
-  /** The first read is in flight and there is nothing to show yet. */
+  /** A read is in flight and there is no policy to show yet. */
   loading: boolean;
+  refetch: () => void;
   saving: boolean;
   /** Saves the policy; resolves true on success. */
   save: (policy: OverlappingDeployPolicy) => Promise<boolean>;
@@ -29,10 +30,10 @@ export function useOverlappingDeployPolicy(
   workspaceId: string,
 ): UseOverlappingDeployPolicyResult {
   const { t } = useTranslations();
-  const { data, loading } = useQuery(WorkspaceOverlappingDeployPolicyDocument, {
-    variables: { id: workspaceId },
-    errorPolicy: "all",
-  });
+  const { data, loading, refetch } = useQuery(
+    WorkspaceOverlappingDeployPolicyDocument,
+    { variables: { id: workspaceId }, errorPolicy: "all" },
+  );
   const [mutate] = useMutation(SetWorkspaceOverlappingDeployPolicyDocument);
   const [saving, setSaving] = useState(false);
 
@@ -59,9 +60,11 @@ export function useOverlappingDeployPolicy(
   );
 
   const saved = data?.workspace?.overlappingDeployPolicy;
+  const policy = saved === "wait" || saved === "override" ? saved : null;
   return {
-    policy: saved === "wait" || saved === "override" ? saved : null,
-    loading: loading && data === undefined,
+    policy,
+    loading: loading && policy === null,
+    refetch: () => void refetch(),
     saving,
     save,
   };

@@ -53,13 +53,13 @@ vi.mock("@/features/keyvalue/hooks/use-set-key-value-persistence-mode", () => ({
   }),
 }));
 // The exercised private store with no rules.
-const networkingState: { isPublic: boolean | undefined; loading: boolean } = {
-  isPublic: false,
-  loading: false,
+const networkingState: { allowList: [] | null; allowListPending: boolean } = {
+  allowList: [],
+  allowListPending: false,
 };
 vi.mock("@/features/keyvalue/hooks/use-key-value-networking", () => ({
   useKeyValueNetworking: () => ({
-    allowList: [],
+    isPublic: false,
     ...networkingState,
     // A store that has never had external access (w4/m233).
     externalAccessRestarts: true,
@@ -383,12 +383,12 @@ describe("Key Value policy previews (w4/299)", () => {
 
 describe("Key Value Networking preview (w4/303)", () => {
   afterEach(() => {
-    Object.assign(networkingState, { isPublic: false, loading: false });
+    Object.assign(networkingState, { allowList: [], allowListPending: false });
   });
 
   it("keeps the preview while the panel's own allowlist read is pending", () => {
     const pending = card(<KeyValueInfoSkeleton />, "networking");
-    Object.assign(networkingState, { isPublic: undefined, loading: true });
+    Object.assign(networkingState, { allowList: null, allowListPending: true });
     const loadingCard = card(<KeyValueNetworkingPanel id={keyValue.id} />);
     expect(loadingCard.hasAttribute("inert")).toBe(true);
     expect(shape(loadingCard)).toBe(shape(pending));

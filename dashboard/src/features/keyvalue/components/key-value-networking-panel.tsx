@@ -6,6 +6,7 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
+import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { InboundIPLevels } from "@/common/components/inbound-ip-levels";
 import { ipAllowListEntryKey } from "@/common/lib/ip-allow-list";
 import { useRef, useState } from "react";
@@ -68,16 +69,32 @@ export function KeyValueNetworkingPanel({ id }: { id: string }) {
   // The page's Key Value read can settle before this card's own allowlist
   // read. Until then the status line is unknown, so keep the route preview
   // rather than drawing a shorter card that regrows (w4/303).
-  if (networking.loading && networking.isPublic === undefined) {
+  if (networking.allowListPending) {
     return <KeyValueNetworkingPreview />;
+  }
+
+  const header = (
+    <CardHeader>
+      <CardTitle>{t("keyvalue.networkingTitle")}</CardTitle>
+      <CardDescription>{t("keyvalue.networkingDescription")}</CardDescription>
+    </CardHeader>
+  );
+  const { allowList } = networking;
+  // A save replaces the whole list, so an unread one offers no edit (w35/m1144).
+  if (allowList === null) {
+    return (
+      <Card>
+        {header}
+        <CardContent>
+          <ResourceLoadError onRetry={networking.retryAllowList} />
+        </CardContent>
+      </Card>
+    );
   }
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>{t("keyvalue.networkingTitle")}</CardTitle>
-        <CardDescription>{t("keyvalue.networkingDescription")}</CardDescription>
-      </CardHeader>
+      {header}
       <CardContent className="space-y-2">
         {networking.isPublic === false ? (
           <p className="text-xs text-muted-foreground">
@@ -88,15 +105,15 @@ export function KeyValueNetworkingPanel({ id }: { id: string }) {
             rules also apply (w4/m710). */}
         <InboundIPLevels
           environmentId={networking.environmentId}
-          saved={networking.allowList}
-          draft={draft ?? networking.allowList}
+          saved={allowList}
+          draft={draft ?? allowList}
           ownType={t("keyvalue.resourceType")}
         />
         {/* key remounts the editable draft from the server list whenever it
             changes (e.g. after a save), avoiding an effect-based state sync. */}
         <IPAllowListEditor
-          key={ipAllowListEntryKey(networking.allowList)}
-          entries={networking.allowList}
+          key={ipAllowListEntryKey(allowList)}
+          entries={allowList}
           onDraftChange={setDraft}
           saving={networking.savingAllowList}
           onSave={requestSave}

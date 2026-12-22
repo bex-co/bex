@@ -10,6 +10,7 @@ import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
 } from "@/common/lib/polling";
+import { useAllowListRead } from "@/common/hooks/use-allow-list-read";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import { graphQLErrorExtensions } from "@/common/lib/graphql-error";
@@ -49,11 +50,15 @@ export function useKeyValueNetworking(id: string) {
 
   // Entries, not bare CIDRs: each carries the operator-facing description a
   // human gave it, which persists end to end (w4/m24).
-  const allowList: IPAllowListEntryDraft[] = (
-    allowListQuery.data?.keyValue?.ipAllowListEntries ?? []
-  )
-    .filter((e): e is NonNullable<typeof e> => e != null)
-    .map((e) => ({ cidrBlock: e.cidrBlock, description: e.description ?? "" }));
+  const {
+    resource: keyValue,
+    allowList,
+    pending: allowListPending,
+  } = useAllowListRead(
+    id,
+    allowListQuery.data?.keyValue,
+    allowListQuery.loading,
+  );
 
   const saveAllowList = useCallback(
     async (
@@ -81,15 +86,17 @@ export function useKeyValueNetworking(id: string) {
     [setAllowListMut, allowListQuery, id, t],
   );
 
-  const keyValue = allowListQuery.data?.keyValue;
   return {
+    /** Null until a read has answered; an empty list is `[]`. */
     allowList,
+    /** The first read is in flight, so a null list has not failed. */
+    allowListPending,
+    retryAllowList: () => void allowListQuery.refetch(),
     isPublic: keyValue?.public,
     // The environment whose inbound IP rules also apply (w4/m710).
     environmentId: keyValue?.environmentId ?? null,
     // Enabling external access restarts the store (its first enable, w4/m233).
     externalAccessRestarts: keyValue?.externalAccessRestarts === true,
-    loading: allowListQuery.loading,
     savingAllowList,
     saveAllowList,
   };

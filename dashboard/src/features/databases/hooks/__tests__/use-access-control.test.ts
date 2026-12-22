@@ -46,10 +46,9 @@ describe("useAccessControl allowListPending", () => {
     ).toBe(false);
 
     queryState = { loading: false };
-    expect(
-      renderHook(() => useAccessControl("dpg-1")).result.current
-        .allowListPending,
-    ).toBe(false);
+    const { result } = renderHook(() => useAccessControl("dpg-1"));
+    expect(result.current.allowListPending).toBe(false);
+    expect(result.current.allowList).toBeNull();
   });
 });
 

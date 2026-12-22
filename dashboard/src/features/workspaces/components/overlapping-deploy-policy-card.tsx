@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
+import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCardRadioGroup } from "@/common/hooks/use-card-radio-group";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -27,22 +28,32 @@ export function OverlappingDeployPolicyCard({
 }) {
   const { t } = useTranslations();
   const { canManage } = useCapabilities();
-  const { policy, loading, saving, save } =
+  const { policy, loading, refetch, saving, save } =
     useOverlappingDeployPolicy(workspaceId);
   // null follows the saved policy, so a save (or a refetch) re-syncs it.
   const [draft, setDraft] = useState<OverlappingDeployPolicy | null>(null);
-  const saved = policy ?? "wait";
-  const selected = draft ?? saved;
-  const locked = !canManage || saving || policy === null;
+  const selected = draft ?? policy;
+  const locked = !canManage || saving;
   const radio = useCardRadioGroup(
     OVERLAPPING_DEPLOY_POLICIES,
-    selected,
+    selected ?? undefined,
     setDraft,
     locked,
   );
 
   if (loading) {
     return <OverlappingDeployPolicyCardSkeleton canManage={canManage} />;
+  }
+  // Neither option is known to be the saved one (w35/m1144).
+  if (policy === null || selected === null) {
+    return (
+      <Card>
+        <OverlappingDeployPolicyCardHeader />
+        <CardContent>
+          <ResourceLoadError onRetry={refetch} />
+        </CardContent>
+      </Card>
+    );
   }
   return (
     <Card>
@@ -72,7 +83,7 @@ export function OverlappingDeployPolicyCard({
         {canManage ? (
           <Button
             size="sm"
-            disabled={locked || selected === saved}
+            disabled={locked || selected === policy}
             onClick={async () => {
               if (await save(selected)) setDraft(null);
             }}

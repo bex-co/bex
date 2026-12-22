@@ -13,6 +13,7 @@ import { Badge } from "@/common/components/ui/badge";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
+import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { InboundIPLevels } from "@/common/components/inbound-ip-levels";
 import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels-skeleton";
 import {
@@ -91,6 +92,18 @@ function AllowListSection({
 }) {
   const { t } = useTranslations();
   const [draft, setDraft] = useState<IPAllowListEntryDraft[] | null>(null);
+  // A save replaces the whole list, so an unread one offers no edit (w35/m1144).
+  if (access.allowList === null && !access.allowListPending) {
+    return (
+      <section className="space-y-2">
+        <h3 className="text-sm font-medium">
+          {t("databases.accessAllowList")}
+        </h3>
+        <ResourceLoadError onRetry={access.retryAllowList} />
+      </section>
+    );
+  }
+  const allowList = access.allowList ?? [];
   return (
     <section className="space-y-2">
       <h3 className="text-sm font-medium">{t("databases.accessAllowList")}</h3>
@@ -109,14 +122,14 @@ function AllowListSection({
       ) : (
         <InboundIPLevels
           environmentId={access.environmentId}
-          saved={access.allowList}
-          draft={draft ?? access.allowList}
+          saved={allowList}
+          draft={draft ?? allowList}
           ownType={t("common.inboundIpTypePostgres")}
           headingLevel="h4"
         />
       )}
       <IPAllowListEditor
-        entries={access.allowList}
+        entries={allowList}
         onDraftChange={setDraft}
         // A dashboard-created database is public by default, so its unknown
         // list previews the effective allow-all pair (0.0.0.0/0, ::/0).

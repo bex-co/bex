@@ -3,7 +3,7 @@ export interface IPAllowListEntryDraft {
   description: string;
 }
 
-export function ipAllowListEntryKey(entries: IPAllowListEntryDraft[]) {
+export function ipAllowListEntryKey(entries: IPAllowListEntryDraft[] | null) {
   return JSON.stringify(entries);
 }
 
@@ -61,9 +61,7 @@ export function admitsAllIPv4Rule(cidrBlock: string): boolean {
 function isIPv6Address(address: string): boolean {
   const sides = address.split("::");
   if (sides.length > 2) return false;
-  const groups = sides.flatMap((side) =>
-    side === "" ? [] : side.split(":"),
-  );
+  const groups = sides.flatMap((side) => (side === "" ? [] : side.split(":")));
   if (groups.length === 0) return sides.length === 2;
   if (
     groups.some((group) => !/^[0-9a-fA-F]{1,4}$/.test(group)) ||

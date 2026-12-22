@@ -14,6 +14,7 @@ import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
 } from "@/common/lib/polling";
+import { useAllowListRead } from "@/common/hooks/use-allow-list-read";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
@@ -58,11 +59,15 @@ export function useAccessControl(id: string) {
 
   // Entries, not bare CIDRs: each carries the operator-facing description a
   // human gave it, which persists end to end (w4/m24).
-  const allowList: IPAllowListEntryDraft[] = (
-    allowListQuery.data?.database?.ipAllowListEntries ?? []
-  )
-    .filter((e): e is NonNullable<typeof e> => e != null)
-    .map((e) => ({ cidrBlock: e.cidrBlock, description: e.description ?? "" }));
+  const {
+    resource: database,
+    allowList,
+    pending: allowListPending,
+  } = useAllowListRead(
+    id,
+    allowListQuery.data?.database,
+    allowListQuery.loading,
+  );
 
   const credentials = (credentialsQuery.data?.databaseCredentials ?? []).filter(
     (
@@ -156,15 +161,16 @@ export function useAccessControl(id: string) {
   );
 
   return {
+    /** Null until a read has answered; an empty list is `[]`. */
     allowList,
-    isPublic: allowListQuery.data?.database?.public,
+    isPublic: database?.public,
     // The environment whose inbound IP rules also apply (w4/m710).
-    environmentId: allowListQuery.data?.database?.environmentId ?? null,
+    environmentId: database?.environmentId ?? null,
     // The page's database read settles before this panel's own allowlist
     // read, which is batched with the slower insight queries. Until it lands
     // the list is unknown, not empty (w4/m315).
-    allowListPending:
-      allowListQuery.loading && allowListQuery.data?.database == null,
+    allowListPending,
+    retryAllowList: () => void allowListQuery.refetch(),
     credentials,
     // Every Postgres has its default credential, so an unread list is one
     // row the panel can preview, not an empty list (w4/681).
