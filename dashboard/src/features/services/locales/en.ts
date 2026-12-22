@@ -3543,15 +3543,20 @@ const enServices: Record<string, TranslationEntry> = {
       "Build & Deploy: build-command field label (all service types' settings + the New Service form)",
   },
   "services.buildCommandHint": {
-    message:
-      "The command that builds your service (e.g., npm run build). Leave blank to use the runtime default.",
+    message: "bex runs this command to build your app before each deploy.",
     description:
-      "Build & Deploy: build-command help text — shown for every service type, so it must not assume static-site output",
+      "Build & Deploy: build-command help text for every type but a static site, whose command may not be blank (Render's words)",
   },
-  "services.buildCommandConfirmEmpty": {
-    message: "Runtime default",
+  "services.buildCommandHintStatic": {
+    message:
+      "bex runs this command to build your app before each deploy. Leave blank to skip the build command.",
     description:
-      "Build & Deploy: empty build-command phrase in confirmation title",
+      "Build & Deploy and New Static Site: build-command help text for a static site. A blank skips the command only; dependencies still install",
+  },
+  "services.buildCommandConfirmRemoveTitle": {
+    message: "Remove the Build Command?",
+    description:
+      "Build & Deploy: confirmation title when a static site's build command is cleared",
   },
   "services.buildCommandBlank": {
     message: "Cannot be blank",

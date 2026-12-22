@@ -3524,15 +3524,20 @@ const koServices: Record<string, TranslationEntry> = {
       "Build & Deploy: build-command field label (all service types' settings + the New Service form)",
   },
   "services.buildCommandHint": {
-    message:
-      "서비스를 빌드하는 명령입니다(예: npm run build). 비워 두면 런타임 기본값을 사용합니다.",
+    message: "bex는 배포할 때마다 먼저 이 명령을 실행해 앱을 빌드합니다.",
     description:
-      "Build & Deploy: build-command help text — shown for every service type, so it must not assume static-site output",
+      "Build & Deploy: build-command help text for every type but a static site, whose command may not be blank (Render's words)",
   },
-  "services.buildCommandConfirmEmpty": {
-    message: "런타임 기본값",
+  "services.buildCommandHintStatic": {
+    message:
+      "bex는 배포할 때마다 먼저 이 명령을 실행해 앱을 빌드합니다. 비워 두면 빌드 명령을 건너뜁니다.",
     description:
-      "Build & Deploy: empty build-command phrase in confirmation title",
+      "Build & Deploy and New Static Site: build-command help text for a static site. A blank skips the command only; dependencies still install",
+  },
+  "services.buildCommandConfirmRemoveTitle": {
+    message: "빌드 명령을 제거하시겠습니까?",
+    description:
+      "Build & Deploy: confirmation title when a static site's build command is cleared",
   },
   "services.buildCommandBlank": {
     message: "비워 둘 수 없습니다",

@@ -1996,6 +1996,9 @@ describe("NewServicePage", () => {
       await pickRepo(user);
       await chooseType(router, "static_site");
       expect(screen.getByLabelText("Publish Directory")).toBeInTheDocument();
+      expect(
+        screen.getByText(/Leave blank to skip the build command\./),
+      ).toBeInTheDocument();
       // The publish directory resolves from the Root Directory (w4/642).
       expect(
         screen.getByText(/or \. for the Root Directory itself/),

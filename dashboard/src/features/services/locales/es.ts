@@ -3591,14 +3591,20 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.buildCommandHint": {
     message:
-      "El comando que compila tu servicio (p. ej., npm run build). Déjalo en blanco para usar el valor predeterminado del runtime.",
+      "bex ejecuta este comando para compilar tu aplicación antes de cada despliegue.",
     description:
-      "Build & Deploy: build-command help text — shown for every service type, so it must not assume static-site output",
+      "Build & Deploy: build-command help text for every type but a static site, whose command may not be blank (Render's words)",
   },
-  "services.buildCommandConfirmEmpty": {
-    message: "Valor predeterminado del runtime",
+  "services.buildCommandHintStatic": {
+    message:
+      "bex ejecuta este comando para compilar tu aplicación antes de cada despliegue. Déjalo en blanco para omitir el comando de build.",
     description:
-      "Build & Deploy: empty build-command phrase in confirmation title",
+      "Build & Deploy and New Static Site: build-command help text for a static site. A blank skips the command only; dependencies still install",
+  },
+  "services.buildCommandConfirmRemoveTitle": {
+    message: "¿Quitar el comando de build?",
+    description:
+      "Build & Deploy: confirmation title when a static site's build command is cleared",
   },
   "services.buildCommandBlank": {
     message: "No puede estar vacío",

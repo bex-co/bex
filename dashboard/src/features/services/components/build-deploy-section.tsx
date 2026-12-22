@@ -435,7 +435,11 @@ export function BuildSection({
         {showBuildCommand && (
           <EditableFieldRow
             label={t("services.buildCommandLabel")}
-            hint={t("services.buildCommandHint")}
+            hint={t(
+              staticSite
+                ? "services.buildCommandHintStatic"
+                : "services.buildCommandHint",
+            )}
             // Render's root-directory affordance (w5/m48/t004, w5/m51): the
             // command runs from rootDir, so the input carries an "<rootDir>/ $"
             // prompt (bare "$" when no root dir is set).
@@ -459,14 +463,15 @@ export function BuildSection({
             busy={buildCommandBusy}
             confirm={{
               title: (value) =>
-                t("services.buildCommandConfirmTitle", { value }),
+                value === ""
+                  ? t("services.buildCommandConfirmRemoveTitle")
+                  : t("services.buildCommandConfirmTitle", { value }),
               body: rebuildBody({
                 live: "services.buildCommandConfirmBody",
                 liveStatic: "services.buildCommandConfirmBodyStatic",
                 cron: "services.buildCommandConfirmBodyCron",
                 neverLive: "services.buildCommandConfirmBodyNeverLive",
               }),
-              emptyValue: t("services.buildCommandConfirmEmpty"),
             }}
             disabled={createDisabled}
             disabledReason={createReason}

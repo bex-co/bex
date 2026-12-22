@@ -165,7 +165,7 @@ const ROWS = [
     document: SetBuildCommandDocument,
     renderRow: renderBuildCommand,
     sent: setter,
-    clearTitle: "Change the Build Command to Runtime default?",
+    clearTitle: "Remove the Build Command?",
   },
   {
     name: "Pre-Deploy Command",

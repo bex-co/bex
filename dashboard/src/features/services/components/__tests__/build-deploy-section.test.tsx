@@ -1230,6 +1230,36 @@ describe("BuildDeploySection", () => {
     expect(setBuildCommand).toHaveBeenCalledWith("app", "yarn build");
   });
 
+  // w3-routine/261: only a static site's command may be blank, and a blank runs
+  // no command rather than a default one.
+  it.each([
+    ["a native service", false],
+    ["a static site", true],
+  ])(
+    "offers a blank Build Command only where it saves: %s",
+    (_, staticSite) => {
+      render(
+        <BuildDeploySection
+          serviceId="app"
+          rootDir={null}
+          buildCommand="npm run build"
+          autoDeploy={false}
+          preDeployCommand={null}
+          showPreDeployCommand={false}
+          showBuildCommand
+          staticSite={staticSite}
+        />,
+      );
+      const help =
+        "bex runs this command to build your app before each deploy.";
+      expect(
+        screen.getByText(
+          staticSite ? `${help} Leave blank to skip the build command.` : help,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
   // w6/m782: Render's Settings refuse a blank Build Command on every type but
   // a static site ("Cannot be blank"), though its API and bex-api take one.
   it.each([

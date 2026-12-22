@@ -3594,14 +3594,20 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.buildCommandHint": {
     message:
-      "Der Befehl, der deinen Service baut (z. B. npm run build). Lass das Feld leer, um den Standard der Runtime zu verwenden.",
+      "bex führt diesen Befehl aus, um deine App vor jedem Deploy zu bauen.",
     description:
-      "Build & Deploy: build-command help text — shown for every service type, so it must not assume static-site output",
+      "Build & Deploy: build-command help text for every type but a static site, whose command may not be blank (Render's words)",
   },
-  "services.buildCommandConfirmEmpty": {
-    message: "Runtime-Standard",
+  "services.buildCommandHintStatic": {
+    message:
+      "bex führt diesen Befehl aus, um deine App vor jedem Deploy zu bauen. Lass das Feld leer, um den Build-Befehl zu überspringen.",
     description:
-      "Build & Deploy: empty build-command phrase in confirmation title",
+      "Build & Deploy and New Static Site: build-command help text for a static site. A blank skips the command only; dependencies still install",
+  },
+  "services.buildCommandConfirmRemoveTitle": {
+    message: "Build-Befehl entfernen?",
+    description:
+      "Build & Deploy: confirmation title when a static site's build command is cleared",
   },
   "services.buildCommandBlank": {
     message: "Darf nicht leer sein",

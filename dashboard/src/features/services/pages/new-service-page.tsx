@@ -631,7 +631,7 @@ export function NewServicePage({
                   value={form.staticBuildCommand}
                   onChange={(staticBuildCommand) => set({ staticBuildCommand })}
                   placeholder={t("services.buildCommandPlaceholder")}
-                  description={t("services.buildCommandHint")}
+                  description={t("services.buildCommandHintStatic")}
                 />
               ) : null}
 

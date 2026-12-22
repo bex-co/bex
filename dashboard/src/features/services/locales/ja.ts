@@ -3545,14 +3545,20 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.buildCommandHint": {
     message:
-      "サービスをビルドするコマンドです（例: npm run build）。空欄にすると、ランタイムのデフォルトを使用します。",
+      "bex は各デプロイの前にこのコマンドを実行してアプリをビルドします。",
     description:
-      "Build & Deploy: build-command help text — shown for every service type, so it must not assume static-site output",
+      "Build & Deploy: build-command help text for every type but a static site, whose command may not be blank (Render's words)",
   },
-  "services.buildCommandConfirmEmpty": {
-    message: "ランタイムのデフォルト",
+  "services.buildCommandHintStatic": {
+    message:
+      "bex は各デプロイの前にこのコマンドを実行してアプリをビルドします。空欄にすると、ビルドコマンドをスキップします。",
     description:
-      "Build & Deploy: empty build-command phrase in confirmation title",
+      "Build & Deploy and New Static Site: build-command help text for a static site. A blank skips the command only; dependencies still install",
+  },
+  "services.buildCommandConfirmRemoveTitle": {
+    message: "ビルドコマンドを削除しますか？",
+    description:
+      "Build & Deploy: confirmation title when a static site's build command is cleared",
   },
   "services.buildCommandBlank": {
     message: "空欄にはできません",

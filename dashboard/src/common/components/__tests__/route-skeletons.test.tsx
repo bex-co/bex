@@ -2323,6 +2323,17 @@ describe("service settings structural card skeletons (w3/175)", () => {
     );
   });
 
+  it("reserves the Build Command help the loaded row will show (w3-routine/261)", () => {
+    const skip = "Leave blank to skip the build command.";
+    const native = settingsCard(web, "build");
+    expect(native?.textContent).toContain("bex runs this command to build");
+    expect(native?.textContent).not.toContain(skip);
+    expect(
+      settingsCard({ type: "static_site", ...nativeSource }, "build")
+        ?.textContent,
+    ).toContain(skip);
+  });
+
   it("reserves Cron Deploy schedule preview and Optional badge on non-native commands only", () => {
     const nativeCron = settingsCard(
       { type: "cron_job", ...nativeSource, schedule: "0 * * * *" },

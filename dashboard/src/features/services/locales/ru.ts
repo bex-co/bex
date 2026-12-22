@@ -3592,14 +3592,20 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.buildCommandHint": {
     message:
-      "Команда, которая собирает ваш сервис (напр. npm run build). Оставьте пустым, чтобы использовать значение среды выполнения по умолчанию.",
+      "bex выполняет эту команду, чтобы собрать ваше приложение перед каждым деплоем.",
     description:
-      "Build & Deploy: build-command help text — shown for every service type, so it must not assume static-site output",
+      "Build & Deploy: build-command help text for every type but a static site, whose command may not be blank (Render's words)",
   },
-  "services.buildCommandConfirmEmpty": {
-    message: "Значение среды выполнения по умолчанию",
+  "services.buildCommandHintStatic": {
+    message:
+      "bex выполняет эту команду, чтобы собрать ваше приложение перед каждым деплоем. Оставьте пустым, чтобы пропустить команду сборки.",
     description:
-      "Build & Deploy: empty build-command phrase in confirmation title",
+      "Build & Deploy and New Static Site: build-command help text for a static site. A blank skips the command only; dependencies still install",
+  },
+  "services.buildCommandConfirmRemoveTitle": {
+    message: "Удалить команду сборки?",
+    description:
+      "Build & Deploy: confirmation title when a static site's build command is cleared",
   },
   "services.buildCommandBlank": {
     message: "Не может быть пустым",

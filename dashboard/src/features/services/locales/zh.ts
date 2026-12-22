@@ -3454,14 +3454,19 @@ const zhServices: Record<string, TranslationEntry> = {
       "Build & Deploy: build-command field label (all service types' settings + the New Service form)",
   },
   "services.buildCommandHint": {
-    message: "构建此服务的命令（例如 npm run build）。留空则使用运行时默认值。",
+    message: "bex 会在每次部署前运行此命令来构建您的应用。",
     description:
-      "Build & Deploy: build-command help text — shown for every service type, so it must not assume static-site output",
+      "Build & Deploy: build-command help text for every type but a static site, whose command may not be blank (Render's words)",
   },
-  "services.buildCommandConfirmEmpty": {
-    message: "运行时默认值",
+  "services.buildCommandHintStatic": {
+    message: "bex 会在每次部署前运行此命令来构建您的应用。留空则跳过构建命令。",
     description:
-      "Build & Deploy: empty build-command phrase in confirmation title",
+      "Build & Deploy and New Static Site: build-command help text for a static site. A blank skips the command only; dependencies still install",
+  },
+  "services.buildCommandConfirmRemoveTitle": {
+    message: "移除构建命令？",
+    description:
+      "Build & Deploy: confirmation title when a static site's build command is cleared",
   },
   "services.buildCommandBlank": {
     message: "不能为空",

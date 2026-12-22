@@ -3589,14 +3589,20 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.buildCommandHint": {
     message:
-      "O comando que faz o build do seu serviço (ex.: npm run build). Deixe em branco para usar o padrão do runtime.",
+      "O bex executa este comando para fazer o build do seu app antes de cada deploy.",
     description:
-      "Build & Deploy: build-command help text — shown for every service type, so it must not assume static-site output",
+      "Build & Deploy: build-command help text for every type but a static site, whose command may not be blank (Render's words)",
   },
-  "services.buildCommandConfirmEmpty": {
-    message: "Padrão do runtime",
+  "services.buildCommandHintStatic": {
+    message:
+      "O bex executa este comando para fazer o build do seu app antes de cada deploy. Deixe em branco para pular o comando de build.",
     description:
-      "Build & Deploy: empty build-command phrase in confirmation title",
+      "Build & Deploy and New Static Site: build-command help text for a static site. A blank skips the command only; dependencies still install",
+  },
+  "services.buildCommandConfirmRemoveTitle": {
+    message: "Remover o comando de build?",
+    description:
+      "Build & Deploy: confirmation title when a static site's build command is cleared",
   },
   "services.buildCommandBlank": {
     message: "Não pode ficar em branco",

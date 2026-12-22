@@ -850,7 +850,11 @@ function BuildSectionSkeleton({
         {showBuildCommand ? (
           <EditableFieldRowSkeleton
             label={t("services.buildCommandLabel")}
-            hint={t("services.buildCommandHint")}
+            hint={t(
+              staticSite
+                ? "services.buildCommandHintStatic"
+                : "services.buildCommandHint",
+            )}
             valuePrefix={commandPromptPrefix(service.rootDir)}
             optional={staticSite}
           />
