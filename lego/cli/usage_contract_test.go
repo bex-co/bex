@@ -17,8 +17,11 @@ limitations under the License.
 package main_test
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -139,20 +142,66 @@ func TestImportedCommandsKeepRenderUsageExitCodes(t *testing.T) {
 // Render CLI v2.45.0 removed `--region` from `sandboxes create` ("The flag
 // never had an effect: a sandbox runs in its group's region"), so a script
 // that still passes it stops before any request, as with Render's CLI: exit 1
-// with cobra's unknown flag and the usage, which names bex and no longer
-// lists the flag (w6/m1159).
+// with cobra's unknown flag and the usage, which no longer lists the flag
+// (w6/m1159). The usage is the pinned Render CLI's line for line once branded:
+// testdata/sandboxes-create-unknown-flag-usage.txt is what v2.46.0, built from
+// its own module, prints for this command line, with `render ` read as `bex `.
+// Its flag lines hold the pflag bex builds with to Render's: v1.1.0 drew
+// `-h, --help[=true|false]`, `--wait[=true|false]` and
+// `--confirm[=true|false]`, and widened the columns to fit (w6/324).
 func TestSandboxesCreateRegionIsAnUnknownFlag(t *testing.T) {
 	t.Parallel()
+	want, err := os.ReadFile(filepath.Join("testdata", "sandboxes-create-unknown-flag-usage.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	code, stdout, stderr := runBexCode(t, "sandboxes", "create", "--region", "oregon")
 	if code != 1 || stdout != "" {
 		t.Fatalf("exit %d, want 1 with an empty stdout\nstdout %s\nstderr %s", code, stdout, stderr)
 	}
-	for _, want := range []string{"Error: unknown flag: --region\n", "\n  bex sandboxes create [flags]\n", "--plan string"} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr lacks %q:\n%s", want, stderr)
-		}
+	if stderr != string(want) {
+		t.Errorf("stderr is not the pinned Render CLI's usage, branded:\n%s\nwant:\n%s", stderr, want)
 	}
 	if strings.Contains(stderr, "render ") || strings.Contains(stderr, "--region string") {
 		t.Errorf("the usage names render or still lists --region:\n%s", stderr)
+	}
+}
+
+// The usage a flag error prints, and a help page's flags, are drawn by
+// spf13/pflag, so bex builds with the pflag the pinned Render CLI's go.mod
+// requires, held by the replace in lego/cli/go.mod against the newer pflag
+// other modules ask for (w6/324). A pin bump that moves upstream's pflag fails
+// here until the replace follows it.
+func TestPflagIsThePinnedRenderCLIs(t *testing.T) {
+	t.Parallel()
+	goList := func(format, module string) string {
+		out, err := exec.Command("go", "list", "-m", "-f", format, module).Output()
+		if err != nil {
+			t.Fatalf("go list -m %s: %v", module, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	built := goList("{{with .Replace}}{{.Version}}{{else}}{{.Version}}{{end}}", "github.com/spf13/pflag")
+	out, err := exec.Command("go", "mod", "edit", "-json", goList("{{.GoMod}}", "github.com/render-oss/cli")).Output()
+	if err != nil {
+		t.Fatalf("read the pinned Render CLI's go.mod: %v", err)
+	}
+	var upstream struct {
+		Require []struct{ Path, Version string }
+	}
+	if err := json.Unmarshal(out, &upstream); err != nil {
+		t.Fatal(err)
+	}
+	want := ""
+	for _, r := range upstream.Require {
+		if r.Path == "github.com/spf13/pflag" {
+			want = r.Version
+		}
+	}
+	if want == "" {
+		t.Fatal("the pinned Render CLI's go.mod no longer requires github.com/spf13/pflag")
+	}
+	if built != want {
+		t.Errorf("bex builds with spf13/pflag %s, the pinned Render CLI with %s: set the replace in lego/cli/go.mod to %s", built, want, want)
 	}
 }

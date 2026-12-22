@@ -1,0 +1,26 @@
+Error: unknown flag: --region
+Usage:
+  bex sandboxes create [flags]
+
+Flags:
+      --allow-egress-https stringArray   Allow outbound HTTPS to a domain, e.g. api.example.com or *.example.com. Repeat for multiple domains. Implies --network-policy=allow-list
+      --env-file strings                 Path to an env file to load. Repeat to load multiple files (later files override earlier ones). Every listed file must exist.
+      --env-var stringArray              Set environment variables in KEY=VALUE format (can be specified multiple times). Inline values override values loaded from --env-file.
+      --expose-ports ints                Expose these ports at public URLs when the sandbox starts, e.g. 8080,6080. Up to 10 ports. Change them later with "bex sandboxes ports"
+      --from string                      Start from a snapshot ID or name
+      --group string                     Sandbox group ID. Omit to use the workspace default group
+  -h, --help                             help for create
+      --idle-timeout int                 Seconds of inactivity before suspension. 0 disables automatic idle suspension (default 900)
+      --image string                     Start from an imported image instead of the base image, by image ID or name. A name uses the newest succeeded image with that name in the sandbox group
+      --name string                      Label the sandbox, e.g. my-agent. Names aren't unique; use the ID to address the sandbox. Up to 64 characters, and can't start with sbx-
+      --network-policy string            Outbound network policy: allow-all, deny-all, allow-list
+      --plan string                      Compute plan: 1c-2g, 2c-4g, 4c-8g, 8c-16g, 16c-32g, 32c-64g, 32c-128g
+      --shared-filesystem stringArray    Mount a shared filesystem as NAME:MOUNT_PATH, e.g. data:/data. Repeat to mount several. The first sandbox to use a name creates the filesystem; later sandboxes in the workspace share it. Shared filesystems are currently in alpha and the API is subject to change.
+      --snapshot-id string               Start from this snapshot instead of the base image. The snapshot must be available and in the same sandbox group. A runtime snapshot requires --plan to match its plan.
+      --timeout int                      Maximum sandbox lifetime in seconds, up to 2592000 (30 days). 0 means no timeout. Omit to use the default of 86400 (24 hours)
+      --wait                             Wait until the sandbox is running, up to 60 seconds, instead of returning while it's still creating
+
+Global Flags:
+      --confirm         Skip all confirmation prompts
+  -o, --output string   Set output format to interactive, json, yaml, or text. Auto-switches to text on non-TTY (default "interactive")
+

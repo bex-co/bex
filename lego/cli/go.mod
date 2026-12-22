@@ -153,3 +153,11 @@ require (
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 )
+
+// The flag usage a command prints on an error, and in its help, comes from
+// spf13/pflag, so bex builds with the pflag the pinned Render CLI builds with.
+// v1.1.0 lists a boolean flag as `--wait[=true|false]` where Render's CLI
+// prints `--wait` (w6/324). A replace holds the version against the newer
+// pflag other modules require, in this module and across the lego/go.work
+// workspace the release builds in. Move it with the pin: UPSTREAM_RENDER_CLI.md.
+replace github.com/spf13/pflag => github.com/spf13/pflag v1.0.9

@@ -130,6 +130,12 @@ updates:
     cooldown:
       default-days: 30
       semver-major-days: 90
+    ignore:
+      # The Render CLI pin owns spf13/pflag: lego/cli/go.mod replaces it with
+      # the version the pinned upstream builds with, because pflag draws the
+      # flags of every usage and help page (w6/324). It moves with the pin
+      # (lego/cli/UPSTREAM_RENDER_CLI.md), never ahead of it.
+      - dependency-name: "github.com/spf13/pflag"
     groups:
       go:
         patterns:
