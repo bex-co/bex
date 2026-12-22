@@ -739,6 +739,8 @@ export const en = {
     storeUnavailable: "These log filters require the durable log store.",
     unavailable: "Logs are unavailable. Check your connection and try again.",
     empty: "No log lines in this range.",
+    updating: "Updating results…",
+    skipped: "Too many lines arrived while paused. Only the newest are shown.",
     type: {
       all: "All",
       app: "App",

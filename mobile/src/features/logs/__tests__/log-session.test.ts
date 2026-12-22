@@ -261,9 +261,11 @@ describe("LogSession", () => {
     const resumed = subject.start(filters);
     expect(shown(subject)).toEqual([10, 11, 12]);
     await resumed;
-    expect(shown(subject)).toEqual([10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(shown(subject)).toEqual([10, 11, 12]);
     expect(subject.snapshot().paused).toBe(true);
     expect(subject.snapshot().unseen).toBe(5);
+    subject.setPaused(false);
+    expect(shown(subject)).toEqual([10, 11, 12, 13, 14, 15, 16, 17]);
     expect(transport.historyFilters?.startTime).toBe("next-start");
     expect(transport.historyFilters?.endTime).toBe("next-end");
     expect(transport.historyFilters?.text).toBe("line");
@@ -297,5 +299,166 @@ describe("LogSession", () => {
     expect(shown(subject)).toEqual([2]);
     subject.stop(true);
     expect(shown(subject)).toEqual([]);
+  });
+
+  const searching = async () => {
+    const transport = new FakeTransport();
+    transport.page = pageOf(newestFirst(3, 1));
+    const subject = new LogSession(transport, 50, () => new Date(boundary));
+    await subject.start({ resource: "srv-1", types: ["app"] });
+    const search: LogFilters = {
+      resource: "srv-1",
+      types: ["app"],
+      text: "x",
+      textMode: "display",
+    };
+    return { transport, subject, search };
+  };
+
+  it("shows the old lines, marked, until the results of another text are in", async () => {
+    const { transport, subject, search } = await searching();
+    transport.page = pageOf([numbered(9)]);
+    const started = subject.start(search);
+    expect(shown(subject)).toEqual([1, 2, 3]);
+    expect(subject.snapshot().updating).toBe(true);
+    await started;
+    expect(shown(subject)).toEqual([9]);
+    expect(subject.snapshot().updating).toBe(false);
+  });
+
+  it("does not mix the old lines into a search that was interrupted", async () => {
+    const { transport, subject, search } = await searching();
+    const interrupted = subject.start(search);
+    subject.stop();
+    await interrupted;
+    expect(shown(subject)).toEqual([1, 2, 3]);
+    transport.page = pageOf([numbered(9)]);
+    await subject.start(search);
+    expect(transport.historyFilters?.startTime).toBe(undefined);
+    expect(shown(subject)).toEqual([9]);
+  });
+
+  it("clears the old lines when the new search fails, or for another type or resource", async () => {
+    const { transport, subject, search } = await searching();
+    transport.history = async () => {
+      throw new LogApiError("network", "lost");
+    };
+    subject.setPaused(true);
+    await subject.start(search);
+    expect(subject.snapshot().phase).toBe("error");
+    expect(subject.snapshot().updating).toBe(false);
+    expect(shown(subject)).toEqual([]);
+
+    for (const other of [
+      { types: ["build" as const] },
+      { resource: "srv-2" },
+    ]) {
+      const next = await searching();
+      void next.subject.start({ ...next.search, ...other });
+      expect(shown(next.subject)).toEqual([]);
+      expect(next.subject.snapshot().updating).toBe(false);
+    }
+  });
+
+  it("replaces the held lines with the results of another text, and clears them on reset", async () => {
+    const { transport, subject, search } = await searching();
+    subject.setPaused(true);
+    transport.callbacks?.onLine(numbered(4));
+    transport.page = pageOf([numbered(9)]);
+    await subject.start(search);
+    expect(shown(subject)).toEqual([9]);
+    expect(subject.snapshot().unseen).toBe(0);
+    transport.callbacks?.onLine(numbered(10));
+    subject.stop(true);
+    expect(shown(subject)).toEqual([]);
+    expect(subject.snapshot().unseen).toBe(0);
+  });
+
+  it("resumes the stream from the newest line, not from the held ones", async () => {
+    const transport = new FakeTransport();
+    let reconnect = () => {};
+    const subject = new LogSession(
+      transport,
+      50,
+      () => new Date(boundary),
+      (callback) => {
+        reconnect = callback;
+        return () => {};
+      },
+    );
+    await subject.start({ resource: "srv-1" });
+    subject.setPaused(true);
+    transport.callbacks?.onLine(numbered(120));
+    transport.callbacks?.onClose();
+    reconnect();
+    expect(transport.subscriptions[1].startTime).toBe(numbered(90).timestamp);
+  });
+
+  it("shows the first line at once and a burst at most 10 times a second", async () => {
+    for (const capacity of [500, 2_000]) {
+      const transport = new FakeTransport();
+      transport.page = pageOf([]);
+      const subject = new LogSession(
+        transport,
+        capacity,
+        () => new Date(boundary),
+      );
+      await subject.start({ resource: "srv-1" });
+      let latest: number[] = [];
+      let updates = -1;
+      subject.subscribe(() => {
+        updates += 1;
+        latest = shown(subject);
+      });
+      transport.callbacks?.onLine(numbered(1));
+      expect(latest).toEqual([1]);
+      const from = Date.now();
+      for (let second = 2; second <= 1_000; second += 1) {
+        transport.callbacks?.onLine(numbered(second));
+        if (second % 50 === 0)
+          await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(updates <= 2 + (Date.now() - from) / 100).toBe(true);
+      const kept = Math.min(capacity, 1_000);
+      expect(latest).toEqual(
+        Array.from({ length: kept }, (_, index) => 1_001 - kept + index),
+      );
+    }
+  });
+
+  it("shows a pause, an error and a clear at once during a burst", async () => {
+    const { transport, subject } = await searching();
+    let latest = subject.snapshot();
+    let updates = -1;
+    subject.subscribe((snapshot) => {
+      latest = snapshot;
+      updates += 1;
+    });
+    transport.callbacks?.onLine(numbered(4));
+    transport.callbacks?.onLine(numbered(5));
+    expect(updates).toBe(1);
+    subject.setPaused(true);
+    expect(latest.paused).toBe(true);
+    transport.callbacks?.onLine(numbered(6));
+    transport.callbacks?.onError(new LogApiError("network", "lost"));
+    expect(latest.phase).toBe("reconnecting");
+    expect(latest.unseen).toBe(1);
+    transport.callbacks?.onLine(numbered(7));
+    transport.callbacks?.onLine(numbered(8));
+    subject.stop(true);
+    expect(latest.lines).toEqual([]);
+    const cleared = updates;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(updates).toBe(cleared);
+
+    // The next stream does not wait for the burst before it.
+    subject.setPaused(false);
+    const filters: LogFilters = { resource: "srv-1" };
+    await subject.start(filters);
+    transport.callbacks?.onLine(numbered(20));
+    await subject.start(filters);
+    transport.callbacks?.onLine(numbered(21));
+    expect(latest.lines.at(-1)?.id).toBe("line-21");
   });
 });

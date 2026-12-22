@@ -762,6 +762,9 @@ export const de = {
     unavailable:
       "Logs sind nicht verfügbar. Prüfe deine Verbindung und versuche es erneut.",
     empty: "Keine Log-Zeilen in diesem Zeitraum.",
+    updating: "Ergebnisse werden aktualisiert…",
+    skipped:
+      "Während der Pause kamen zu viele Zeilen an. Nur die neuesten werden angezeigt.",
     type: {
       all: "Alle",
       app: "App",

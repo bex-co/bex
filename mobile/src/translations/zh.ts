@@ -705,6 +705,8 @@ export const zh = {
     storeUnavailable: "这些日志筛选条件需要持久日志存储。",
     unavailable: "日志不可用。请检查网络连接后重试。",
     empty: "此时间范围内没有日志。",
+    updating: "正在更新结果…",
+    skipped: "暂停期间新增的日志过多，仅显示最新的部分。",
     type: {
       all: "全部",
       app: "应用",

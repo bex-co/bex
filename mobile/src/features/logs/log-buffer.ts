@@ -1,9 +1,12 @@
 import type { LogLine } from "./types";
 
 export type LogBufferSnapshot = {
+  /** What to show: while paused, the lines there were when it was paused. */
   lines: readonly LogLine[];
   paused: boolean;
   unseen: number;
+  /** The last pause outlasted the buffer, so lines nobody saw are gone. */
+  skipped: boolean;
 };
 
 type Instant = { milliseconds: number; fraction: string };
@@ -25,10 +28,13 @@ function isLater(left: Instant, right: Instant): boolean {
 /** Log lines in time order, each id once, the newest `capacity` of them. */
 export class LogBuffer {
   private entries: { line: LogLine; at: Instant }[] = [];
-  private lines: readonly LogLine[] = [];
+  private newest: readonly LogLine[] = [];
+  /** Set while paused. `newest` is never mutated, so holding it is enough. */
+  private held?: readonly LogLine[];
   private ids = new Set<string>();
-  private paused = false;
   private unseen = 0;
+  private gap = false;
+  private skipped = false;
 
   constructor(readonly capacity = 500) {
     if (!Number.isInteger(capacity) || capacity < 1) {
@@ -36,13 +42,31 @@ export class LogBuffer {
     }
   }
 
+  /** The newest lines, also while paused. */
+  get lines(): readonly LogLine[] {
+    return this.newest;
+  }
+
+  /** Other results: they are shown at once, also while paused. */
   replace(lines: readonly LogLine[]): void {
+    this.load(lines);
+    this.unseen = 0;
+    this.gap = false;
+    this.skipped = false;
+    if (this.held) this.held = this.newest;
+  }
+
+  /** Newer lines of the same results, with a gap before them. */
+  skipTo(lines: readonly LogLine[]): void {
+    this.load(lines);
+    this.gap = true;
+  }
+
+  private load(lines: readonly LogLine[]): void {
     this.entries = [];
-    this.lines = [];
+    this.newest = [];
     this.ids.clear();
-    this.unseen = 0;
     this.append(lines);
-    this.unseen = 0;
   }
 
   append(lines: readonly LogLine[]): number {
@@ -64,17 +88,25 @@ export class LogBuffer {
         this.ids.delete(entries.shift()!.line.id);
     }
     // A new array: a list that was handed the previous one sees the change.
-    if (added > 0) this.lines = entries.map(({ line }) => line);
-    if (this.paused) this.unseen += added;
+    if (added > 0) this.newest = entries.map(({ line }) => line);
+    if (this.held) this.unseen += added;
     return added;
   }
 
   setPaused(paused: boolean): void {
-    this.paused = paused;
-    if (!paused) this.unseen = 0;
+    if (paused === (this.held !== undefined)) return;
+    this.held = paused ? this.newest : undefined;
+    this.skipped = !paused && (this.gap || this.unseen > this.capacity);
+    this.gap = false;
+    this.unseen = 0;
   }
 
   snapshot(): LogBufferSnapshot {
-    return { lines: this.lines, paused: this.paused, unseen: this.unseen };
+    return {
+      lines: this.held ?? this.newest,
+      paused: this.held !== undefined,
+      unseen: this.unseen,
+      skipped: this.skipped,
+    };
   }
 }

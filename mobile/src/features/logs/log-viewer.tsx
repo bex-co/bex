@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -7,7 +7,6 @@ import {
   TextInput,
   View,
   useWindowDimensions,
-  type ListRenderItemInfo,
 } from "react-native";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -18,6 +17,7 @@ import {
   space,
   useTheme,
 } from "@/common/theme";
+import type { ColorTheme } from "@/types/theme-props";
 import { ansiSpanStyle, needsAnsiParse, parseAnsi } from "./ansi";
 import { LogSession } from "./log-session";
 import { requestLead } from "./request-line";
@@ -31,6 +31,8 @@ const filterTypes: Array<LogType | "all"> = [
   "predeploy",
   "request",
 ];
+
+const SEARCH_DELAY_MS = 300;
 
 export function LogViewer({
   resource,
@@ -50,44 +52,25 @@ export function LogViewer({
     initialType,
   );
   const [text, setText] = useState("");
-  const trimmedText = text.trim();
+  const typed = text.trim();
+  const [searched, setSearched] = useState("");
+  useEffect(() => {
+    if (typed === searched) return;
+    const timer = setTimeout(() => setSearched(typed), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [typed, searched]);
   const filters = useMemo<LogFilters>(
     () => ({
       resource,
       types: selectedType === "all" ? undefined : [selectedType],
-      text: trimmedText || undefined,
-      textMode: trimmedText ? "display" : undefined,
+      text: searched || undefined,
+      textMode: searched ? "display" : undefined,
       direction: "backward",
       limit: 100,
     }),
-    [resource, selectedType, trimmedText],
+    [resource, selectedType, searched],
   );
   const state = useLogSession(session, filters);
-
-  const renderLine = ({ item }: ListRenderItemInfo<LogLine>) => (
-    <View
-      style={[
-        styles.line,
-        stacked && styles.lineStacked,
-        { borderBottomColor: theme.border },
-      ]}
-    >
-      <Text style={[styles.time, { color: theme.mutedForeground }]}>
-        {formatLogTime(item.timestamp)}
-      </Text>
-      <Text
-        selectable
-        style={[
-          styles.message,
-          !stacked && styles.messageBeside,
-          { color: theme.foreground },
-        ]}
-      >
-        {requestLead(item)}
-        <LogMessage message={item.message} isDark={theme.isDark} />
-      </Text>
-    </View>
-  );
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
@@ -97,7 +80,10 @@ export function LogViewer({
           placeholder={t("logs.searchPlaceholder")}
           placeholderTextColor={theme.mutedForeground}
           value={text}
-          onChangeText={setText}
+          onChangeText={(value) => {
+            setText(value);
+            if (!value.trim()) setSearched("");
+          }}
           autoCapitalize="none"
           autoCorrect={false}
           style={[
@@ -122,7 +108,10 @@ export function LogViewer({
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
                 accessibilityLabel={t(`logs.type.${item}`)}
-                onPress={() => setSelectedType(item)}
+                onPress={() => {
+                  setSelectedType(item);
+                  setSearched(typed);
+                }}
                 style={[
                   styles.typeChip,
                   {
@@ -146,7 +135,9 @@ export function LogViewer({
         <Text style={{ color: theme.mutedForeground }}>
           {state.tailBlockedByStoreOnlyFilters
             ? t("logs.historyOnly")
-            : t(`logs.phase.${state.phase}`)}
+            : state.updating
+              ? t("logs.updating")
+              : t(`logs.phase.${state.phase}`)}
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -165,10 +156,19 @@ export function LogViewer({
         </Pressable>
       </View>
 
+      {state.skipped ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.notice, { color: theme.mutedForeground }]}
+        >
+          {t("logs.skipped")}
+        </Text>
+      ) : null}
+
       {state.error ? (
         <Text
           accessibilityRole="alert"
-          style={[styles.error, { color: theme.error }]}
+          style={[styles.notice, { color: theme.error }]}
         >
           {state.error.code === "store_unavailable"
             ? t("logs.storeUnavailable")
@@ -180,7 +180,10 @@ export function LogViewer({
         ref={list}
         data={state.lines as LogLine[]}
         keyExtractor={(item) => item.id}
-        renderItem={renderLine}
+        renderItem={({ item }) => (
+          <LogRow line={item} theme={theme} stacked={stacked} />
+        )}
+        style={state.updating && styles.updating}
         initialNumToRender={30}
         maxToRenderPerBatch={30}
         windowSize={9}
@@ -199,6 +202,42 @@ export function LogViewer({
     </View>
   );
 }
+
+/** Memoized, so a new line does not redraw and parse the ones on screen. */
+const LogRow = memo(function LogRow({
+  line,
+  theme,
+  stacked,
+}: {
+  line: LogLine;
+  theme: ColorTheme;
+  stacked: boolean;
+}) {
+  return (
+    <View
+      style={[
+        styles.line,
+        stacked && styles.lineStacked,
+        { borderBottomColor: theme.border },
+      ]}
+    >
+      <Text style={[styles.time, { color: theme.mutedForeground }]}>
+        {formatLogTime(line.timestamp)}
+      </Text>
+      <Text
+        selectable
+        style={[
+          styles.message,
+          !stacked && styles.messageBeside,
+          { color: theme.foreground },
+        ]}
+      >
+        {requestLead(line)}
+        <LogMessage message={line.message} isDark={theme.isDark} />
+      </Text>
+    </View>
+  );
+});
 
 function LogMessage({ message, isDark }: { message: string; isDark: boolean }) {
   if (!needsAnsiParse(message)) return <>{message}</>;
@@ -265,7 +304,8 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: space.md,
   },
-  error: { paddingHorizontal: gutter, paddingVertical: space.sm },
+  notice: { paddingHorizontal: gutter, paddingVertical: space.sm },
+  updating: { opacity: 0.5 },
   empty: { padding: gutter, textAlign: "center" },
   line: {
     flexDirection: "row",

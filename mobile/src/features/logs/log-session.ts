@@ -22,6 +22,9 @@ export type LogSessionSnapshot = {
   lines: ReturnType<LogBuffer["snapshot"]>["lines"];
   paused: boolean;
   unseen: number;
+  skipped: boolean;
+  /** The lines are still those of the search before this one. */
+  updating: boolean;
   reconnectAttempt: number;
   tailBlockedByStoreOnlyFilters: boolean;
   error?: LogApiError;
@@ -34,6 +37,10 @@ type Listener = (snapshot: LogSessionSnapshot) => void;
 // several instances arrive out of order. The tail therefore starts before the
 // last line on screen; LogBuffer drops the repeats and sorts the late ones in.
 const TAIL_OVERLAP_MS = 30_000;
+
+// A burst is shown 10 times a second: drawing every line took three times the
+// processor time.
+const LINE_UPDATE_MS = 100;
 
 const defaultScheduler: Scheduler = (callback, delayMs) => {
   const id = setTimeout(callback, delayMs);
@@ -50,8 +57,11 @@ export class LogSession {
   private abort?: AbortController;
   private connection?: LogTailConnection;
   private cancelReconnect?: () => void;
+  private cancelLineUpdate?: () => void;
+  private linesPending = false;
   private generation = 0;
   private activeFilters?: LogFilters;
+  private updating = false;
 
   constructor(
     private readonly transport: LogTransport,
@@ -75,6 +85,8 @@ export class LogSession {
       lines: buffer.lines,
       paused: buffer.paused,
       unseen: buffer.unseen,
+      skipped: buffer.skipped,
+      updating: this.updating,
       reconnectAttempt: this.reconnectAttempt,
       tailBlockedByStoreOnlyFilters: this.tailBlockedByStoreOnlyFilters,
       error: this.error,
@@ -83,19 +95,24 @@ export class LogSession {
 
   /**
    * Loads history and follows the live tail. Called again with the filters it
-   * already shows, it keeps the lines and loads what was written since.
+   * already shows, it keeps the lines and loads what was written since. When
+   * only the search text changed, the old lines stay until the new ones are in.
    */
   async start(filters: LogFilters): Promise<void> {
     this.stopActive();
     const generation = ++this.generation;
-    const shown =
-      this.activeFilters === filters ? this.newestTimestamp() : undefined;
+    const previous = this.activeFilters;
     this.activeFilters = filters;
+    if (previous !== filters) {
+      if (previous && differOnlyInText(previous, filters))
+        this.updating = this.buffer.lines.length > 0;
+      else this.showResults([]);
+    }
+    const shown = this.updating ? undefined : this.newestTimestamp();
     this.error = undefined;
     this.reconnectAttempt = 0;
     this.tailBlockedByStoreOnlyFilters = false;
     this.phase = "catching_up";
-    if (shown === undefined) this.buffer.replace([]);
     this.emit();
     const abort = new AbortController();
     this.abort = abort;
@@ -107,7 +124,7 @@ export class LogSession {
           abort.signal,
         );
         if (abort.signal.aborted) return;
-        this.buffer.replace(oldestFirst(filters, page.logs));
+        this.showResults(oldestFirst(filters, page.logs));
       } else if (!(await this.catchUp(filters, shown, handoff, abort.signal)))
         return;
       if (hasStoreOnlyTailFilters(filters)) {
@@ -151,15 +168,20 @@ export class LogSession {
       if (complete || missed.length >= this.buffer.capacity) {
         missed.reverse();
         if (complete) this.buffer.append(missed);
-        else this.buffer.replace(missed);
+        else this.buffer.skipTo(missed);
         return true;
       }
       window = { startTime: page.nextStartTime, endTime: page.nextEndTime };
     }
   }
 
+  private showResults(lines: readonly LogLine[]): void {
+    this.buffer.replace(lines);
+    this.updating = false;
+  }
+
   private newestTimestamp(): string | undefined {
-    return this.buffer.snapshot().lines.at(-1)?.timestamp;
+    return this.buffer.lines.at(-1)?.timestamp;
   }
 
   /**
@@ -167,7 +189,7 @@ export class LogSession {
    * never from before a full buffer, which would drop those lines.
    */
   private tailStart(boundary: string): string {
-    const { lines } = this.buffer.snapshot();
+    const { lines } = this.buffer;
     const overlap = overlapped(boundary);
     const isBefore = (line: LogLine) =>
       Date.parse(line.timestamp) < Date.parse(overlap);
@@ -187,7 +209,7 @@ export class LogSession {
     ++this.generation;
     this.stopActive();
     this.phase = "idle";
-    if (clear) this.buffer.replace([]);
+    if (clear) this.showResults([]);
     this.emit();
   }
 
@@ -205,8 +227,12 @@ export class LogSession {
             if (generation !== this.generation) return;
             // A repeat from the overlap shows nothing new, and a stream that
             // only ever repeats must keep backing off.
-            if (this.buffer.append([line]) > 0) this.reconnectAttempt = 0;
-            else if (this.phase === "live") return;
+            const added = this.buffer.append([line]) > 0;
+            if (added) this.reconnectAttempt = 0;
+            if (this.phase === "live") {
+              if (added) this.emitLines();
+              return;
+            }
             this.error = undefined;
             this.phase = "live";
             this.emit();
@@ -273,6 +299,7 @@ export class LogSession {
   private fail(error: unknown): void {
     this.error = asLogError(error);
     this.phase = "error";
+    if (this.updating) this.showResults([]);
     this.connection?.close();
     this.connection = undefined;
     this.emit();
@@ -281,16 +308,38 @@ export class LogSession {
   private stopActive(): void {
     this.cancelReconnect?.();
     this.cancelReconnect = undefined;
+    this.cancelLineUpdate?.();
+    this.cancelLineUpdate = undefined;
     this.connection?.close();
     this.connection = undefined;
     this.abort?.abort();
     this.abort = undefined;
   }
 
+  /** Shows a new line at once, and the ones right after it together. */
+  private emitLines(): void {
+    if (this.cancelLineUpdate) {
+      this.linesPending = true;
+      return;
+    }
+    this.emit();
+    this.cancelLineUpdate = defaultScheduler(() => {
+      this.cancelLineUpdate = undefined;
+      if (this.linesPending) this.emitLines();
+    }, LINE_UPDATE_MS);
+  }
+
   private emit(): void {
+    this.linesPending = false;
     const snapshot = this.snapshot();
     for (const listener of this.listeners) listener(snapshot);
   }
+}
+
+function differOnlyInText(left: LogFilters, right: LogFilters): boolean {
+  const rest = (filters: LogFilters) =>
+    JSON.stringify({ ...filters, text: undefined, textMode: undefined });
+  return rest(left) === rest(right);
 }
 
 function overlapped(timestamp: string): string {

@@ -767,6 +767,9 @@ export const es = {
     unavailable:
       "Los logs no están disponibles. Comprueba tu conexión e inténtalo de nuevo.",
     empty: "No hay líneas de log en este intervalo.",
+    updating: "Actualizando resultados…",
+    skipped:
+      "Llegaron demasiadas líneas durante la pausa. Solo se muestran las más recientes.",
     type: {
       all: "Todos",
       app: "App",

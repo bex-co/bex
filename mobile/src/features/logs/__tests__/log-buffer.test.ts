@@ -20,14 +20,54 @@ describe("LogBuffer", () => {
     ]);
   });
 
-  it("keeps collecting while paused and reports unseen lines", () => {
+  const view = (subject: LogBuffer) => {
+    const { lines, unseen, skipped } = subject.snapshot();
+    return { ids: lines.map(({ id }) => id).join(""), unseen, skipped };
+  };
+
+  it("holds the shown lines while paused, and shows the newest after", () => {
+    const subject = new LogBuffer(3);
+    subject.replace([line("1"), line("2")]);
+    subject.setPaused(true);
+    subject.append([line("3"), line("3"), line("4"), line("5")]);
+    expect(view(subject)).toEqual({ ids: "12", unseen: 3, skipped: false });
+    expect(subject.lines.map(({ id }) => id)).toEqual(["3", "4", "5"]);
+    // Pausing again must not swap the held lines for newer ones.
+    subject.setPaused(true);
+    expect(view(subject)).toEqual({ ids: "12", unseen: 3, skipped: false });
+    subject.setPaused(false);
+    expect(view(subject)).toEqual({ ids: "345", unseen: 0, skipped: false });
+  });
+
+  it("says so when more arrived in a pause than it can hold", () => {
     const subject = new LogBuffer(3);
     subject.replace([line("1")]);
     subject.setPaused(true);
-    subject.append([line("2"), line("2"), line("3")]);
-    expect(subject.snapshot().unseen).toBe(2);
+    subject.append(["2", "3", "4", "5"].map(line));
+    expect(view(subject)).toEqual({ ids: "1", unseen: 4, skipped: false });
     subject.setPaused(false);
-    expect(subject.snapshot().unseen).toBe(0);
+    expect(view(subject)).toEqual({ ids: "345", unseen: 0, skipped: true });
+    subject.setPaused(true);
+    subject.setPaused(false);
+    expect(view(subject).skipped).toBe(false);
+  });
+
+  it("keeps the held lines over a gap, and drops them for other results", () => {
+    const subject = new LogBuffer(3);
+    subject.replace([line("1")]);
+    subject.setPaused(true);
+    subject.skipTo([line("6"), line("7")]);
+    expect(view(subject)).toEqual({ ids: "1", unseen: 2, skipped: false });
+    subject.setPaused(false);
+    expect(view(subject)).toEqual({ ids: "67", unseen: 0, skipped: true });
+
+    subject.setPaused(true);
+    subject.append([line("8")]);
+    subject.replace([line("2"), line("3")]);
+    expect(view(subject)).toEqual({ ids: "23", unseen: 0, skipped: false });
+    expect(subject.snapshot().paused).toBe(true);
+    subject.setPaused(false);
+    expect(view(subject).skipped).toBe(false);
   });
 
   it("puts a late line in its place, to the nanosecond", () => {

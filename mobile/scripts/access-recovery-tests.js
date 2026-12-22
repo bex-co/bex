@@ -1561,9 +1561,7 @@ test("LogViewer renders ANSI display vectors cleanly, colours Render forms, and 
     const searchInput = f.root.container.queryAll(
       (node) => node.type === "TextInput",
     )[0];
-    await React.act(async () => {
-      searchInput.props.onChangeText("==> Deploying...");
-    });
+    await searchLogs(f, "==> Deploying...");
     assert.equal(historyCalls.at(-1).text, "==> Deploying...");
     assert.equal(historyCalls.at(-1).textMode, "display");
     assert.equal(subscribeCalls.at(-1).text, "==> Deploying...");
@@ -2205,6 +2203,11 @@ async function leaveAndReturn(f) {
   await appState("active");
   assert.deepEqual(operations(f), ["MobileWorkspaceAccess"]);
 }
+/** Types a log search and waits until it is sent. */
+async function searchLogs(f, text) {
+  await React.act(async () => inputs(f)[0].props.onChangeText(text));
+  await React.act(() => new Promise((resolve) => setTimeout(resolve, 310)));
+}
 async function openLogs(workspaces) {
   const reads = { histories: [], streams: [] };
   const line = (second) => ({
@@ -2233,7 +2236,7 @@ async function openLogs(workspaces) {
   );
   await f.reply("MobileWorkspaces", workspaceData(workspaces));
   await f.reply("MobileViewerCapabilities", capabilityData());
-  await React.act(async () => inputs(f)[0].props.onChangeText("private"));
+  await searchLogs(f, "private");
   await press(f, translate("logs.pause"));
   return { f, reads, session };
 }
@@ -2243,7 +2246,7 @@ function assertLogsKept(f) {
 }
 
 test("logs keep their search, pause and lines while access is checked again", async () => {
-  const { f, reads } = await openLogs();
+  const { f, reads, session } = await openLogs();
   try {
     const before = reads.histories.length;
     await appState("inactive");
@@ -2261,11 +2264,109 @@ test("logs keep their search, pause and lines while access is checked again", as
     assert.equal(reads.histories.length, before + 1);
     assert.equal(reads.histories.at(-1).text, "private");
     assert.equal(reads.streams.filter((stream) => !stream.closed).length, 1);
+    assert.ok(treeText(f.root).includes(`private line ${before}`));
+    // Still paused: the missed line is counted, and shown once following.
+    assert.ok(!treeText(f.root).includes(`private line ${before + 1}`));
+    assert.ok(treeText(f.root).includes(`${translate("logs.follow")} (1)`));
+    await React.act(async () => session.setPaused(false));
     const text = treeText(f.root);
     assert.ok(text.includes(`private line ${before}`), text);
     assert.ok(text.includes(`private line ${before + 1}`), text);
   } finally {
     await f.close();
+  }
+});
+
+test("log search waits for a pause in typing and keeps the lines until the results are in", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout"],
+    now: 1_800_000_000_000,
+  });
+  const histories = [];
+  let tails = 0;
+  const session = new LogSession({
+    history: (filters) =>
+      new Promise((resolve, reject) => {
+        histories.push({
+          filters,
+          fail: () => reject(new Error("lost")),
+          answer: (message) =>
+            resolve({
+              logs: [
+                {
+                  id: message,
+                  message,
+                  timestamp: "2026-12-21T12:00:00Z",
+                  labels: [],
+                },
+              ],
+              hasMore: false,
+            }),
+        });
+      }),
+    subscribe: async () => {
+      tails += 1;
+      return { close: () => undefined };
+    },
+  });
+  const f = await fixture(() =>
+    React.createElement(LogViewer, { resource: "srv-a", session }),
+  );
+  const type = (text) =>
+    React.act(async () => inputs(f)[0].props.onChangeText(text));
+  const wait = (ms) => React.act(async () => t.mock.timers.tick(ms));
+  const last = (method, message) =>
+    React.act(async () => histories.at(-1)[method](message));
+  const shows = (text) => treeText(f.root).includes(text);
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    assert.equal(histories.length, 1, "the first load does not wait");
+    await last("answer", "first result");
+
+    for (const text of ["t", "ti", "tim", "time", "timeo", "timeou"]) {
+      await type(text);
+      await wait(299);
+    }
+    await type("timeout");
+    await wait(299);
+    assert.equal(histories.length, 1);
+    await wait(1);
+    assert.equal(histories.length, 2);
+    assert.equal(histories[1].filters.text, "timeout");
+    assert.ok(shows("first result"));
+    assert.ok(shows(translate("logs.updating")));
+    await last("answer", "timeout result");
+    assert.ok(shows("timeout result"));
+    assert.ok(!shows("first result"));
+    assert.ok(!shows(translate("logs.updating")));
+    assert.equal(tails, 2);
+
+    await type("timeouts");
+    await press(f, translate("logs.type.build"));
+    assert.equal(histories.length, 3, "a type is applied at once");
+    assert.deepEqual(histories[2].filters.types, ["build"]);
+    assert.equal(histories[2].filters.text, "timeouts");
+    assert.ok(!shows("timeout result"));
+    await last("answer", "build result");
+    await wait(300);
+    assert.equal(histories.length, 3, "the text went with the type");
+
+    await type("");
+    assert.equal(histories.length, 4, "clearing the search does not wait");
+    assert.equal(histories[3].filters.text, undefined);
+    assert.ok(shows("build result"));
+    await last("fail");
+    assert.ok(!shows("build result"));
+    assert.ok(shows(translate("logs.unavailable")));
+
+    await type("late");
+    await React.act(async () => dataBoundary.reset("tea-a"));
+    await wait(1_000);
+    assert.equal(histories.length, 4, "a reset drops the waiting search");
+  } finally {
+    await f.close();
+    t.mock.timers.reset();
   }
 });
 

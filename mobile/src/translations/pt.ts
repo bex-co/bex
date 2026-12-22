@@ -755,6 +755,9 @@ export const pt = {
     unavailable:
       "Os logs estão indisponíveis. Verifique sua conexão e tente novamente.",
     empty: "Nenhuma linha de log neste intervalo.",
+    updating: "Atualizando resultados…",
+    skipped:
+      "Chegaram linhas demais durante a pausa. Apenas as mais recentes são exibidas.",
     type: {
       all: "Todos",
       app: "App",
