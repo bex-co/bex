@@ -74,6 +74,7 @@ const (
 
 	KeySharedFilesystemsView   KeyAction = "sharedfilesystems.view"
 	KeySharedFilesystemsCreate KeyAction = "sharedfilesystems.create"
+	KeySharedFilesystemsDelete KeyAction = "sharedfilesystems.delete"
 
 	KeyDeploysView     KeyAction = "deploys.view"
 	KeyDeploysRun      KeyAction = "deploys.run"
@@ -228,6 +229,7 @@ var KeyActions = []KeyActionInfo{
 
 	{KeySharedFilesystemsView, "List shared filesystems", false},
 	{KeySharedFilesystemsCreate, "Create shared filesystems", false},
+	{KeySharedFilesystemsDelete, "Delete shared filesystems", false},
 
 	{KeyDeploysView, "View deploys, their status, and history", false},
 	{KeyDeploysRun, "Trigger and cancel deploys", false},
@@ -340,12 +342,14 @@ var KeyPermissionCatalog = []KeyArea{
 		}},
 	}},
 	// Render's Shared filesystems area (w6/m888, render.com/docs/api-keys
-	// re-read 2026-12-09): one permission, List at Read and at Read & write,
-	// Create at Read & write only.
+	// re-read 2026-12-09 and 2026-12-22): one permission, List at Read and at
+	// Read & write, Create at Read & write only. The page names no delete;
+	// Render's delete (CLI v2.46.0, w8-routine/m986) is a write, so it is
+	// Read & write's too.
 	{ID: "shared_filesystems", Name: "Shared filesystems", Permissions: []KeyPermission{
 		{ID: "shared_filesystems", Name: "Shared filesystems", Levels: []KeyPermissionLevel{
 			lvl(KeyLevelRead, rels(RelCanView), KeySharedFilesystemsView),
-			lvl(KeyLevelReadWrite, rels(RelCanView, RelCanCreate), KeySharedFilesystemsView, KeySharedFilesystemsCreate),
+			lvl(KeyLevelReadWrite, rels(RelCanView, RelCanCreate), KeySharedFilesystemsView, KeySharedFilesystemsCreate, KeySharedFilesystemsDelete),
 		}},
 	}},
 	{ID: "deploys", Name: "Deploys", Permissions: []KeyPermission{

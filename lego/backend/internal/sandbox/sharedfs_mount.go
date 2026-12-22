@@ -39,7 +39,13 @@ import (
 // same name share that filesystem." The mount path is "Absolute path in the
 // sandbox where the filesystem is mounted. Must not be `/` or inside a system
 // directory such as `/proc`, `/etc`, or `/usr`." A sandbox's read answers its
-// mounts, "Absent when there are none".
+// mounts, "Absent when there are none". Since Render CLI v2.46.0 and SDK
+// 1.17.0/1.18.0 (2026-12-22, w8-routine/m986) a mount takes `readOnly`:
+// "Whether the sandbox can only read the filesystem. Writes to a read-only
+// mount fail. Other sandboxes can still mount the same filesystem read-write.
+// Defaults to false." (CLI pkg/client/sandboxes/sandboxes_gen.go
+// SandboxSharedFilesystem, `readOnly *bool` with omitempty on the request and
+// on every read).
 //
 // The store (ADR104 § Shared filesystems) is one NFS export that each
 // workspace's `<workspace>-sandbox` namespace sees as the ReadWriteMany claim
@@ -49,10 +55,13 @@ import (
 // only an sfs- subPath in the sandbox container.
 
 // SandboxSharedFilesystem is Render's SandboxSharedFilesystem: a shared
-// filesystem a sandbox mounts, by the name it has in the workspace.
+// filesystem a sandbox mounts, by the name it has in the workspace. A read
+// answers readOnly only for a read-only mount, as Render's clients omit it
+// when false.
 type SandboxSharedFilesystem struct {
 	Name      string `json:"name"`
 	MountPath string `json:"mountPath"`
+	ReadOnly  bool   `json:"readOnly,omitempty"`
 }
 
 const (
@@ -179,7 +188,7 @@ func validateSharedFilesystemMounts(mounts []SandboxSharedFilesystem) ([]Sandbox
 					map[string]any{"mountPath": mountPath, "otherMountPath": prev.MountPath})
 			}
 		}
-		out = append(out, SandboxSharedFilesystem{Name: m.Name, MountPath: mountPath})
+		out = append(out, SandboxSharedFilesystem{Name: m.Name, MountPath: mountPath, ReadOnly: m.ReadOnly})
 	}
 	return out, nil
 }
@@ -242,7 +251,9 @@ func (s *Service) requireSharedFilesystemMounts() error {
 // resolveSharedFilesystemMounts resolves a validated create's mounts in
 // workspace ws: each name to the workspace's shared filesystem, created when
 // the workspace has none by that name, then its directory and quota on the
-// store, and the volume OpenSandbox mounts it from.
+// store, and the volume OpenSandbox mounts it from, read-only when the mount
+// asks for it. A read-only mount of a name the workspace does not have
+// creates the filesystem, as a read-write one does.
 //
 // Permission: the caller has can_create on ws, which a sandbox create
 // already checked, and that is all a mount needs, the creation of a missing
@@ -274,18 +285,22 @@ func (s *Service) resolveSharedFilesystemMounts(ctx context.Context, ws string, 
 		if err := s.SharedFilesystemAgent.Ensure(ctx, ws, fs.ID); err != nil {
 			return nil, nil, err
 		}
-		resolved = append(resolved, store.SandboxSharedFilesystemMount{SharedFilesystemID: fs.ID, Name: fs.Name, MountPath: m.MountPath})
-		volumes = append(volumes, sharedFilesystemVolume(fs.ID, m.MountPath))
+		resolved = append(resolved, store.SandboxSharedFilesystemMount{SharedFilesystemID: fs.ID, Name: fs.Name, MountPath: m.MountPath, ReadOnly: m.ReadOnly})
+		volumes = append(volumes, sharedFilesystemVolume(fs.ID, m.MountPath, m.ReadOnly))
 	}
 	return resolved, volumes, nil
 }
 
 // sharedFilesystemVolume is the OpenSandbox volume that mounts shared
-// filesystem sfsID at mountPath, read-write: its directory (subPath) of the
-// namespace's shared-filesystems claim, which OpenSandbox creates on the
-// namespace's first mount with the store's StorageClass and never deletes.
-// The volume is named after the filesystem, a DNS label unique in the pod.
-func sharedFilesystemVolume(sfsID, mountPath string) osVolume {
+// filesystem sfsID at mountPath, read-only or read-write: its directory
+// (subPath) of the namespace's shared-filesystems claim, which OpenSandbox
+// creates on the namespace's first mount with the store's StorageClass and
+// never deletes. The volume is named after the filesystem, a DNS label unique
+// in the pod. The read-only bit is the container mount's: the pod volume of
+// the claim is read-write unless every mount of it is read-only
+// (deploy/opensandbox/patches/server-shared-claim-read-only.py), so one
+// sandbox mounts one filesystem read-only and another read-write.
+func sharedFilesystemVolume(sfsID, mountPath string, readOnly bool) osVolume {
 	return osVolume{
 		Name: sfsID,
 		PVC: &osPVC{
@@ -296,6 +311,7 @@ func sharedFilesystemVolume(sfsID, mountPath string) osVolume {
 			AccessModes:       []string{"ReadWriteMany"},
 		},
 		MountPath: mountPath,
+		ReadOnly:  readOnly,
 		SubPath:   sfsID,
 	}
 }
@@ -307,7 +323,7 @@ func mountViews(mounts []store.SandboxSharedFilesystemMount) []SandboxSharedFile
 	}
 	out := make([]SandboxSharedFilesystem, 0, len(mounts))
 	for _, m := range mounts {
-		out = append(out, SandboxSharedFilesystem{Name: m.Name, MountPath: m.MountPath})
+		out = append(out, SandboxSharedFilesystem{Name: m.Name, MountPath: m.MountPath, ReadOnly: m.ReadOnly})
 	}
 	return out
 }

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -66,11 +67,14 @@ type SandboxRecord struct {
 }
 
 // SandboxSharedFilesystemMount is one shared filesystem a sandbox mounts: the
-// filesystem's id and name and where in the sandbox it is mounted.
+// filesystem's id and name, where in the sandbox it is mounted, and whether
+// the sandbox may only read it (w8-routine/m986; absent in a record written
+// before, which mounted read-write).
 type SandboxSharedFilesystemMount struct {
 	SharedFilesystemID string `json:"id"`
 	Name               string `json:"name"`
 	MountPath          string `json:"mountPath"`
+	ReadOnly           bool   `json:"readOnly,omitempty"`
 }
 
 // RecordSandbox writes a sandbox's record: a live one at create, an ended one
@@ -81,20 +85,54 @@ type SandboxSharedFilesystemMount struct {
 // becomes live again. The shared filesystems are written with the record, so
 // an ending write, which carries none, keeps the ones written at create. The
 // agent session is the one written first, or the end's when none was.
+//
+// A live record that mounts shared filesystems is written only while every one
+// of them still exists, read under a share lock in the same transaction
+// (ErrSharedFilesystemDeleted otherwise): DeleteSharedFilesystem locks the row
+// it deletes before it reads the mounts, so a create and a delete of the same
+// filesystem never both succeed.
 func (s *PGStore) RecordSandbox(ctx context.Context, r SandboxRecord) error {
-	var mounts any // SQL NULL for a sandbox that mounts none
-	if len(r.SharedFilesystems) > 0 {
-		raw, err := json.Marshal(r.SharedFilesystems)
-		if err != nil {
-			return fmt.Errorf("encode the shared filesystems of sandbox %s: %w", r.SandboxID, err)
-		}
-		mounts = raw
-	}
-	_, err := s.Pool.Exec(ctx, `
+	const write = `
 		INSERT INTO sandbox_records (workspace_id, sandbox_id, owner, view, terminated_at, expires_at, creating_until, shared_filesystems, agent_session_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (workspace_id, sandbox_id) DO UPDATE SET terminated_at = EXCLUDED.terminated_at,
 		  agent_session_id = COALESCE(NULLIF(sandbox_records.agent_session_id, ''), EXCLUDED.agent_session_id)
-		WHERE sandbox_records.terminated_at IS NULL`, r.WorkspaceID, r.SandboxID, r.Owner, r.View, r.TerminatedAt, r.ExpiresAt, r.CreatingUntil, mounts, r.AgentSessionID)
+		WHERE sandbox_records.terminated_at IS NULL`
+	if len(r.SharedFilesystems) == 0 {
+		// SQL NULL for a sandbox that mounts none.
+		_, err := s.Pool.Exec(ctx, write, r.WorkspaceID, r.SandboxID, r.Owner, r.View, r.TerminatedAt, r.ExpiresAt, r.CreatingUntil, nil, r.AgentSessionID)
+		return classify("sandbox record", err)
+	}
+	mounts, err := json.Marshal(r.SharedFilesystems)
+	if err != nil {
+		return fmt.Errorf("encode the shared filesystems of sandbox %s: %w", r.SandboxID, err)
+	}
+	ids := make([]string, 0, len(r.SharedFilesystems))
+	for _, m := range r.SharedFilesystems {
+		ids = append(ids, m.SharedFilesystemID)
+	}
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if r.TerminatedAt == nil {
+			rows, err := tx.Query(ctx, `
+				SELECT id FROM shared_filesystems WHERE workspace_id = $1 AND id = ANY($2::text[]) FOR SHARE`, r.WorkspaceID, ids)
+			if err != nil {
+				return err
+			}
+			found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				if !slices.Contains(found, id) {
+					return fmt.Errorf("sandbox %s: %w: %s", r.SandboxID, ErrSharedFilesystemDeleted, id)
+				}
+			}
+		}
+		_, err := tx.Exec(ctx, write, r.WorkspaceID, r.SandboxID, r.Owner, r.View, r.TerminatedAt, r.ExpiresAt, r.CreatingUntil, mounts, r.AgentSessionID)
+		return err
+	})
+	if errors.Is(err, ErrSharedFilesystemDeleted) {
+		return err
+	}
 	return classify("sandbox record", err)
 }
 

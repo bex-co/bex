@@ -131,6 +131,24 @@ func TestHTTPAPIShapes(t *testing.T) {
 	}
 }
 
+// w8-routine/m986: one SFS's DELETE answers 204 with no body, removes that
+// SFS alone, and is done again when it is already gone.
+func TestHTTPDeletesOneFilesystem(t *testing.T) {
+	s := storeWith(t, newFakeKernel(), 100*gib, 200*gib)
+	h := NewHandler(s, quietLogger())
+	mustPut(t, s, wsA, sfs1)
+	mustPut(t, s, wsA, sfs2)
+	for range 2 {
+		if rec := serve(t, h, http.MethodDelete, "/v1/workspaces/"+wsA+"/filesystems/"+sfs2); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+			t.Fatalf("DELETE a filesystem = %d %q, want 204 and no body", rec.Code, rec.Body)
+		}
+	}
+	filesystems, _ := decode(t, serve(t, h, http.MethodGet, "/v1/workspaces/"+wsA))["filesystems"].([]any)
+	if len(filesystems) != 1 || filesystems[0].(map[string]any)["id"] != sfs1 {
+		t.Fatalf("GET workspace after one filesystem's DELETE lists %v, want only %s", filesystems, sfs1)
+	}
+}
+
 func TestHTTPRefusesBadIDsAndTouchesNothing(t *testing.T) {
 	k := newFakeKernel()
 	s := storeWith(t, k, 100*gib, 200*gib)
@@ -152,6 +170,10 @@ func TestHTTPRefusesBadIDsAndTouchesNothing(t *testing.T) {
 		{http.MethodDelete, "/v1/workspaces/..%2F" + filepath.Base(s.cfg.Root)},
 		{http.MethodDelete, "/v1/workspaces/" + wsA + "%2F" + sfs1},
 		{http.MethodDelete, "/v1/workspaces/" + wsA + "-sandbox"},
+		{http.MethodDelete, "/v1/workspaces/" + wsA + "/filesystems/sfs-x"},
+		{http.MethodDelete, "/v1/workspaces/" + wsA + "/filesystems/..%2F" + sfs1},
+		{http.MethodDelete, "/v1/workspaces/" + wsA + "/filesystems/%2E%2E"},
+		{http.MethodDelete, "/v1/workspaces/..%2F..%2Fetc/filesystems/" + sfs1},
 	} {
 		rec := serve(t, h, c.method, c.path)
 		if rec.Code != http.StatusBadRequest {
@@ -192,8 +214,8 @@ func TestHTTPUnknownRoutesAndMethods(t *testing.T) {
 		{http.MethodGet, "/v1/workspaces/" + wsA + "/filesystems", http.StatusNotFound, ""},
 		{http.MethodPost, "/v1/workspaces", http.StatusMethodNotAllowed, "GET"},
 		{http.MethodPut, "/v1/workspaces/" + wsA, http.StatusMethodNotAllowed, "GET, DELETE"},
-		{http.MethodGet, "/v1/workspaces/" + wsA + "/filesystems/" + sfs1, http.StatusMethodNotAllowed, "PUT"},
-		{http.MethodDelete, "/v1/workspaces/" + wsA + "/filesystems/" + sfs1, http.StatusMethodNotAllowed, "PUT"},
+		{http.MethodGet, "/v1/workspaces/" + wsA + "/filesystems/" + sfs1, http.StatusMethodNotAllowed, "PUT, DELETE"},
+		{http.MethodPost, "/v1/workspaces/" + wsA + "/filesystems/" + sfs1, http.StatusMethodNotAllowed, "PUT, DELETE"},
 	} {
 		rec := serve(t, h, c.method, c.path)
 		if rec.Code != c.code || rec.Header().Get("Allow") != c.allow {

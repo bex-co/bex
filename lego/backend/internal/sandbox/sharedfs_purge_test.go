@@ -30,6 +30,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w6/m888 t006: a workspace's shared filesystems' data goes with the
@@ -270,5 +271,68 @@ func TestSharedFilesystemsAreNotMetered(t *testing.T) {
 	}
 	if calls, _ := f.agent.recorded(); slices.ContainsFunc(calls, func(c string) bool { return !strings.HasPrefix(c, "tea-a/") }) {
 		t.Fatalf("store agent calls = %v, want only the PUTs of the create and the resume", calls)
+	}
+}
+
+// sweepRows is the orphan sweep's read of a workspace's shared filesystem
+// rows: the ids each workspace has, or err.
+type sweepRows struct {
+	rows map[string][]string
+	err  error
+}
+
+func (r *sweepRows) SharedFilesystems(_ context.Context, ws string) ([]store.SharedFilesystem, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	out := []store.SharedFilesystem{}
+	for _, id := range r.rows[ws] {
+		out = append(out, store.SharedFilesystem{ID: id, WorkspaceID: ws})
+	}
+	return out, nil
+}
+
+// w8-routine/m986: in a workspace that exists, the sweep deletes the
+// directory of each filesystem the store holds and no row names (a delete
+// whose purge did not finish), and none that has a row. A failed read of the
+// rows deletes nothing and counts. Without the rows, existing workspaces are
+// left alone, as before.
+func TestOrphanSweepDeletesTheDataOfDeletedSharedFilesystems(t *testing.T) {
+	live, gone := ids.New(ids.Workspace), ids.New(ids.Workspace)
+	kept, deleted := ids.New(ids.SharedFilesystem), ids.New(ids.SharedFilesystem)
+	agent, client := newSFSAgent(t, nil)
+	agent.holdFilesystems(live, kept, deleted, "not-an-sfs-id")
+	agent.hold(gone)
+	clock := &sweepClock{now: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)}
+	metrics := NewStorageMetrics(prometheus.NewRegistry())
+	rows := &sweepRows{rows: map[string][]string{live: {kept}}}
+	s := &OrphanSweeper{SharedFilesystems: client, Workspaces: &fakeWorkspaces{exist: map[string]bool{live: true}}, Metrics: metrics, Now: clock.Now}
+
+	s.Sweep(context.Background())
+	if calls, _ := agent.recorded(); !slices.Equal(deleteCalls(calls), []string{"DELETE " + gone}) {
+		t.Fatalf("without the rows the sweep deleted %v, want only the gone workspace", deleteCalls(calls))
+	}
+
+	s.Filesystems = rows
+	rows.err = errors.New("database down")
+	clock.now = clock.now.Add(orphanSweepInterval)
+	failed := testutil.ToFloat64(metrics.orphanFailures)
+	s.Sweep(context.Background())
+	if calls, _ := agent.recorded(); len(deleteCalls(calls)) != 1 {
+		t.Fatalf("a failed read of the rows deleted %v", deleteCalls(calls))
+	}
+	if testutil.ToFloat64(metrics.orphanFailures) <= failed {
+		t.Fatal("the failed read of the rows was not counted")
+	}
+
+	rows.err = nil
+	clock.now = clock.now.Add(orphanSweepInterval)
+	s.Sweep(context.Background())
+	calls, _ := agent.recorded()
+	if got := deleteCalls(calls); !slices.Equal(got, sortedCopy([]string{"DELETE " + gone, "DELETE " + live + "/" + deleted})) {
+		t.Fatalf("deletes = %v, want the gone workspace, then only %s's deleted filesystem", got, live)
+	}
+	if held := agent.heldFilesystems(live); !slices.Equal(held, []string{kept, "not-an-sfs-id"}) {
+		t.Fatalf("the store holds %v of %s, want the kept filesystem and what is not an sfs- id", held, live)
 	}
 }

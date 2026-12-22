@@ -170,6 +170,12 @@ const (
 // workspace read deletes nothing, a workspace that exists or is being created
 // is never touched, and a round deletes at most
 // orphanMaxSharedFilesystemWorkspaces. Either step runs without the other.
+// With Filesystems set, it also deletes, in a workspace that exists, the
+// directory of each filesystem whose row a delete removed and whose purge did
+// not finish (w8-routine/m986): the store lists the directories first and the
+// rows are read after, and a row is always written before its directory, so a
+// directory with no row is one a delete left. That deletion counts toward the
+// same bound.
 //
 // With Owners and Live set, a round also attributes every repository under the
 // snapshot namespace of a workspace that exists (ADR130 D2, w9/m1170): owned
@@ -184,6 +190,11 @@ type OrphanSweeper struct {
 	// step.
 	SharedFilesystems *SharedFilesystemAgent
 	Workspaces        WorkspaceLookup
+	// Filesystems lists a workspace's shared filesystem rows; nil leaves the
+	// directories of existing workspaces alone. *store.PGStore satisfies it.
+	Filesystems interface {
+		SharedFilesystems(ctx context.Context, workspaceID string) ([]store.SharedFilesystem, error)
+	}
 	// Metrics, when set, counts the repositories reaped and the failures.
 	Metrics *StorageMetrics
 	// Owners and Live, both set, turn on the attribution of existing
@@ -274,7 +285,7 @@ func (s *OrphanSweeper) Sweep(ctx context.Context) {
 			log.Printf("sandbox orphan sweep: shared filesystem step skipped, nothing deleted: %v", err)
 		}
 		if deleted > 0 {
-			log.Printf("sandbox orphan sweep: deleted the shared filesystems of %d deleted workspaces", deleted)
+			log.Printf("sandbox orphan sweep: deleted the shared filesystem data of %d deleted workspaces or filesystems", deleted)
 		}
 	}
 }
@@ -299,27 +310,62 @@ func (s *OrphanSweeper) sweepSharedFilesystems(ctx context.Context) (int, error)
 	if err != nil {
 		return 0, fmt.Errorf("look up the workspaces: %w", err)
 	}
+	limit := cmp.Or(s.maxSharedFilesystemWorkspaces, orphanMaxSharedFilesystemWorkspaces)
 	deleted, consecutive := 0, 0
-	for _, workspaceID := range candidates {
-		if exist[workspaceID] {
-			continue
-		}
-		if err := s.SharedFilesystems.DeleteWorkspace(ctx, workspaceID); err != nil {
+	// done counts one deletion's outcome and reports whether the round ends:
+	// at the bound, or after storageRegistryFailures failures in a row.
+	done := func(err error, what string) bool {
+		if err != nil {
 			s.Metrics.orphanSweepFailed()
-			log.Printf("sandbox orphan sweep: delete the shared filesystems of %s (the workspace is gone): %v", workspaceID, err)
-			if consecutive++; consecutive >= storageRegistryFailures {
-				return deleted, nil
-			}
-			continue
+			log.Printf("sandbox orphan sweep: delete %s: %v", what, err)
+			consecutive++
+			return consecutive >= storageRegistryFailures
 		}
 		consecutive = 0
 		deleted++
-		log.Printf("sandbox orphan sweep: deleted the shared filesystems of %s (the workspace no longer exists)", workspaceID)
-		if deleted >= cmp.Or(s.maxSharedFilesystemWorkspaces, orphanMaxSharedFilesystemWorkspaces) {
+		log.Printf("sandbox orphan sweep: deleted %s", what)
+		return deleted >= limit
+	}
+	for _, workspaceID := range candidates {
+		if exist[workspaceID] {
+			if s.Filesystems == nil {
+				continue
+			}
+			orphans, err := s.deletedFilesystems(ctx, workspaceID)
+			if err != nil {
+				s.Metrics.orphanSweepFailed()
+				log.Printf("sandbox orphan sweep: shared filesystems of %s skipped, nothing deleted: %v", workspaceID, err)
+				continue
+			}
+			for _, id := range orphans {
+				if done(s.SharedFilesystems.Delete(ctx, workspaceID, id), "the data of deleted shared filesystem "+id+" of "+workspaceID) {
+					return deleted, nil
+				}
+			}
+			continue
+		}
+		if done(s.SharedFilesystems.DeleteWorkspace(ctx, workspaceID), "the shared filesystems of "+workspaceID+" (the workspace no longer exists)") {
 			return deleted, nil
 		}
 	}
 	return deleted, nil
+}
+
+// deletedFilesystems are the filesystems of an existing workspace that the
+// store holds a directory of and that have no row: the store is read first,
+// the rows after.
+func (s *OrphanSweeper) deletedFilesystems(ctx context.Context, workspaceID string) ([]string, error) {
+	held, err := s.SharedFilesystems.Filesystems(ctx, workspaceID)
+	if err != nil || len(held) == 0 {
+		return nil, err
+	}
+	rows, err := s.Filesystems.SharedFilesystems(ctx, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list the shared filesystems of %s: %w", workspaceID, err)
+	}
+	return slices.DeleteFunc(held, func(id string) bool {
+		return !ids.Is(ids.SharedFilesystem, id) || slices.ContainsFunc(rows, func(fs store.SharedFilesystem) bool { return fs.ID == id })
+	}), nil
 }
 
 // orphanRepository is a repository under a workspace's sandbox namespace.

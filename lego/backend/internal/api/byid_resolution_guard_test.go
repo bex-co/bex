@@ -85,6 +85,7 @@ var byIDResolutions = map[string]byIDResolution{
 	"objects":                            {"", "", "reads nothing: every operation answers not offered (ADR018, w6/097)", nil},
 	"object-storage":                     {"", "", "no resource is addressed by an id that names its workspace: every route carries ownerId and is authorized on it; a key is revoked within the workspace the route names, and a bucket by name inside it (ADR112 D3)", nil},
 	"sandbox-groups":                     {"sandbox", "ScopeByVisibleID", "sandbox_groups workspace routing read, visible-only so a foreign group reads not-found (w22/m311)", []string{"scopeGroup"}},
+	"shared-filesystems":                 {"sandbox", "ScopeByVisibleID", "shared_filesystems workspace routing read, visible-only so a foreign filesystem's delete reads not-found as an unknown id does (w8-routine/m986)", []string{"scopeSharedFilesystem"}},
 	"build-sources":                      {"apps", "AuthorizeApp", "a build source is a carrier App, resolved under core.WithBuildSources (ADR097)", nil},
 	"notification-device-subscriptions":  {"notifications", "ScopeByID", "the caller's own device, in the workspace it was registered in (w5/m115)", []string{"scopeDevice"}},
 	"notification-webpush-subscriptions": {"", "", "the caller's own browser registration", nil},

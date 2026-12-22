@@ -27,6 +27,7 @@ import (
 // is {"error": "..."}.
 //
 //	PUT    /v1/workspaces/{workspaceId}/filesystems/{sfsId}  200 {workspaceId, id, usedBytes, limitBytes}
+//	DELETE /v1/workspaces/{workspaceId}/filesystems/{sfsId}  204, also when already absent
 //	GET    /v1/workspaces/{workspaceId}                      200 {workspaceId, usedBytes, filesystems: [{id, usedBytes, limitBytes}]}, 404
 //	GET    /v1/workspaces                                    200 {workspaces: [{workspaceId, usedBytes}]}
 //	DELETE /v1/workspaces/{workspaceId}                      204, also when already absent
@@ -90,20 +91,27 @@ func (h *handler) workspace(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) filesystem(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut {
-		methodNotAllowed(w, http.MethodPut)
-		return
+	ws, sfs := r.PathValue("workspaceId"), r.PathValue("sfsId")
+	switch r.Method {
+	case http.MethodPut:
+		f, err := h.store.Put(ws, sfs)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			WorkspaceID string `json:"workspaceId"`
+			Filesystem
+		}{ws, f})
+	case http.MethodDelete:
+		if err := h.store.DeleteFilesystem(ws, sfs); err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		methodNotAllowed(w, http.MethodPut+", "+http.MethodDelete)
 	}
-	ws := r.PathValue("workspaceId")
-	f, err := h.store.Put(ws, r.PathValue("sfsId"))
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, struct {
-		WorkspaceID string `json:"workspaceId"`
-		Filesystem
-	}{ws, f})
 }
 
 func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {

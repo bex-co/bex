@@ -462,6 +462,7 @@ REST DELETE /v1/services/{id}/headers/{headerId} | delete or revoke: removes a r
 REST DELETE /v1/services/{id}/routes/{routeId} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/services/{id}/runs | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/services/{id}/secret-files/{name} | delete or revoke: removes a resource and takes no field to compare
+REST DELETE /v1/shared-filesystems/{sharedFilesystemId} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/ssh-keys/{id} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/users | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/webhooks/{id} | delete or revoke: removes a resource and takes no field to compare

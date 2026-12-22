@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +40,9 @@ type memSharedFilesystems struct {
 	mu     sync.Mutex
 	rows   []store.SharedFilesystem
 	writes int
+	// inUse are the ids a sandbox that has not ended mounts, which a delete
+	// refuses as the store's mount read would.
+	inUse map[string]bool
 }
 
 func (m *memSharedFilesystems) EnsureSharedFilesystem(_ context.Context, workspaceID, region, name string) (store.SharedFilesystem, bool, error) {
@@ -53,6 +57,33 @@ func (m *memSharedFilesystems) EnsureSharedFilesystem(_ context.Context, workspa
 	fs := store.SharedFilesystem{ID: ids.New(ids.SharedFilesystem), WorkspaceID: workspaceID, Name: name, Region: region, CreatedAt: time.Now().UTC()}
 	m.rows = append(m.rows, fs)
 	return fs, true, nil
+}
+
+func (m *memSharedFilesystems) SharedFilesystemWorkspace(_ context.Context, id string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, fs := range m.rows {
+		if fs.ID == id {
+			return fs.WorkspaceID, nil
+		}
+	}
+	return "", store.ErrNotFound
+}
+
+func (m *memSharedFilesystems) DeleteSharedFilesystem(_ context.Context, workspaceID, id string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, fs := range m.rows {
+		if fs.WorkspaceID != workspaceID || fs.ID != id {
+			continue
+		}
+		if m.inUse[id] {
+			return store.ErrSharedFilesystemInUse
+		}
+		m.rows = slices.Delete(m.rows, i, i+1)
+		return nil
+	}
+	return store.ErrNotFound
 }
 
 func (m *memSharedFilesystems) SharedFilesystems(_ context.Context, workspaceID string) ([]store.SharedFilesystem, error) {
@@ -290,13 +321,14 @@ func (viewerChecker) Check(_ context.Context, _, relation, _ string) (bool, erro
 	return relation == core.RelCanView, nil
 }
 
-// With the store off, both routes answer 503 by name, after authorization.
+// With the store off, every route answers 503 by name, after authorization.
 func TestSharedFilesystemsNeedTheStore(t *testing.T) {
 	f := newSharedFilesystemFixture(t)
 	f.svc.SharedFilesystems = nil
 	for _, rec := range []*httptest.ResponseRecorder{
 		f.create("tea-a", "data"),
 		f.serve(http.MethodGet, "/v1/shared-filesystems?ownerId=tea-a", ""),
+		f.deleteFS(ids.New(ids.SharedFilesystem), ""),
 	} {
 		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusServiceUnavailable || code != CodeSharedFilesystemsUnavailable {
 			t.Errorf("store off = %d %s, want 503 %s", rec.Code, rec.Body, CodeSharedFilesystemsUnavailable)
@@ -327,5 +359,124 @@ func TestSharedFilesystemNameInAnotherRegionIsAConflict(t *testing.T) {
 	if err := json.Unmarshal(list.Body.Bytes(), &listed); err != nil || len(listed) != 2 ||
 		listed[0].Region != "frankfurt" || listed[1].Name != "data" || listed[1].Region != "oregon" {
 		t.Fatalf("list = %s, want scratch in frankfurt, then data in oregon", list.Body)
+	}
+}
+
+// deleteFS sends Render's delete-shared-filesystem for id, with query
+// appended as sent ("" for none, as Render's clients send it).
+func (f *sharedFilesystemFixture) deleteFS(id, query string) *httptest.ResponseRecorder {
+	return f.serve(http.MethodDelete, "/v1/shared-filesystems/"+id+query, "")
+}
+
+// w8-routine/m986: Render's delete-shared-filesystem. A filesystem the
+// workspace has answers 204 with no body and leaves the list; a second delete
+// of it, an id that exists nowhere and one that is no sfs- id answer the 404
+// Render's clients read as not found ("shared filesystem not found"). The
+// name is free at once: a create of it makes a new filesystem with a new id.
+// The delete is a write, audited with the filesystem's id.
+func TestSharedFilesystemDeleteAnswersAsRenders(t *testing.T) {
+	f := newSharedFilesystemFixture(t)
+	var created SharedFilesystem
+	if rec := f.create("tea-a", "data"); rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+
+	rec := f.deleteFS(created.ID, "")
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("delete = %d %q, want 204 and no body", rec.Code, rec.Body)
+	}
+	list := f.serve(http.MethodGet, "/v1/shared-filesystems?ownerId=tea-a", "")
+	if strings.TrimSpace(list.Body.String()) != "[]" {
+		t.Fatalf("list after the delete = %d %s, want []", list.Code, list.Body)
+	}
+	for _, id := range []string{created.ID, ids.New(ids.SharedFilesystem), "sfs-nope", "srv-" + strings.Repeat("a", 20)} {
+		rec := f.deleteFS(id, "")
+		if _, code, msg := errorBody(t, rec); rec.Code != http.StatusNotFound || code != CodeSharedFilesystemNotFound || msg != "shared filesystem not found" {
+			t.Errorf("delete of %s = %d %s, want 404 %s \"shared filesystem not found\"", id, rec.Code, rec.Body, CodeSharedFilesystemNotFound)
+		}
+	}
+
+	var again SharedFilesystem
+	if rec := f.create("tea-a", "data"); rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &again) != nil || again.ID == created.ID {
+		t.Fatalf("a create of the deleted name = %d %s, want 201 with a new id (not %s)", rec.Code, rec.Body, created.ID)
+	}
+
+	f.audit.mu.Lock()
+	defer f.audit.mu.Unlock()
+	var deletes []core.AuditEvent
+	for _, ev := range f.audit.events {
+		if ev.Verb == "sandbox.DeleteSharedFilesystem" {
+			deletes = append(deletes, ev)
+		}
+	}
+	if len(deletes) != 5 || deletes[0].Outcome != core.AuditAllowed || deletes[0].Target != created.ID || deletes[0].Resource != core.WorkspaceObject("tea-a") {
+		t.Fatalf("delete audit rows = %+v, want one allowed row per delete, the first naming %s on tea-a", deletes, created.ID)
+	}
+}
+
+// A filesystem a sandbox that has not ended mounts is Render's 409
+// shared_filesystem_in_use, with its message, and stays; once nothing that
+// has not ended mounts it, the delete answers 204.
+func TestSharedFilesystemDeleteInUseIsRenders409(t *testing.T) {
+	f := newSharedFilesystemFixture(t)
+	var created SharedFilesystem
+	if rec := f.create("tea-a", "data"); json.Unmarshal(rec.Body.Bytes(), &created) != nil {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	f.store.inUse = map[string]bool{created.ID: true}
+	rec := f.deleteFS(created.ID, "")
+	_, code, msg := errorBody(t, rec)
+	if rec.Code != http.StatusConflict || code != "shared_filesystem_in_use" ||
+		msg != "shared filesystem is mounted by a sandbox that has not ended; terminate those sandboxes before deleting it" {
+		t.Fatalf("delete of a mounted filesystem = %d %s, want Render's 409 shared_filesystem_in_use", rec.Code, rec.Body)
+	}
+	if listed, _ := f.store.SharedFilesystems(context.Background(), "tea-a"); len(listed) != 1 {
+		t.Fatalf("a refused delete removed the filesystem: %+v", listed)
+	}
+	f.store.inUse = nil
+	if rec := f.deleteFS(created.ID, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete once nothing mounts it = %d %s, want 204", rec.Code, rec.Body)
+	}
+}
+
+// Another workspace's filesystem id answers the same 404 as an id that
+// exists nowhere and is not deleted: the delete finds a filesystem only in
+// the caller's own workspaces. Naming that workspace with ownerId is the 403
+// of any workspace the caller does not belong to, audited, and a repeated or
+// empty ownerId is Render's invalid_owner_id. A viewer of the caller's own
+// workspace is refused the delete, a write.
+func TestSharedFilesystemDeleteStaysInTheCallersWorkspaces(t *testing.T) {
+	f := newSharedFilesystemFixture(t)
+	theirs, _, err := f.store.EnsureSharedFilesystem(context.Background(), "tea-b", "oregon", "theirs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := f.deleteFS(theirs.ID, "")
+	if _, code, msg := errorBody(t, rec); rec.Code != http.StatusNotFound || code != CodeSharedFilesystemNotFound || msg != "shared filesystem not found" {
+		t.Fatalf("delete of tea-b's filesystem = %d %s, want the unknown id's 404", rec.Code, rec.Body)
+	}
+	if rec := f.deleteFS(theirs.ID, "?ownerId=tea-b"); rec.Code != http.StatusForbidden {
+		t.Fatalf("delete naming tea-b = %d %s, want 403", rec.Code, rec.Body)
+	}
+	for _, query := range []string{"?ownerId=", "?ownerId=tea-a&ownerId=tea-a"} {
+		if rec := f.deleteFS(theirs.ID, query); rec.Code != http.StatusBadRequest {
+			t.Errorf("delete with %s = %d %s, want 400 %s", query, rec.Code, rec.Body, CodeInvalidOwnerID)
+		}
+	}
+	if left, _ := f.store.SharedFilesystems(context.Background(), "tea-b"); len(left) != 1 {
+		t.Fatalf("tea-b's filesystem was deleted: %+v", left)
+	}
+
+	var ours SharedFilesystem
+	if rec := f.create("tea-a", "data"); json.Unmarshal(rec.Body.Bytes(), &ours) != nil {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	f.svc.Authz = viewerChecker{}
+	if rec := f.deleteFS(ours.ID, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("a viewer's delete = %d %s, want 403", rec.Code, rec.Body)
+	}
+	f.svc.Authz = nil
+	if rec := f.deleteFS(ours.ID, "?ownerId=tea-a"); rec.Code != http.StatusNoContent {
+		t.Fatalf("a developer's delete naming tea-a = %d %s, want 204", rec.Code, rec.Body)
 	}
 }

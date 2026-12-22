@@ -45,8 +45,9 @@ type SharedFilesystemAgent struct {
 }
 
 // sfsAgentTimeout bounds one call: the agent makes a directory and sets its
-// quota, which takes milliseconds. A delete removes a workspace's whole tree,
-// which takes longer for a large one, so it has its own bound.
+// quota, which takes milliseconds. A delete removes a workspace's whole tree
+// or one filesystem's, which takes longer for a large one, so it has its own
+// bound.
 const (
 	sfsAgentTimeout       = 10 * time.Second
 	sfsAgentDeleteTimeout = 2 * time.Minute
@@ -137,14 +138,58 @@ func (a *SharedFilesystemAgent) Ensure(ctx context.Context, workspaceID, sfsID s
 // The agent's `DELETE /v1/workspaces/{workspaceId}` answers 204, also for a
 // workspace it holds nothing of, so a repeat is a success.
 func (a *SharedFilesystemAgent) DeleteWorkspace(ctx context.Context, workspaceID string) error {
-	status, body, err := a.call(ctx, http.MethodDelete, "/v1/workspaces/"+url.PathEscape(workspaceID), sfsAgentDeleteTimeout)
+	return a.delete(ctx, "/v1/workspaces/"+url.PathEscape(workspaceID), "workspace "+workspaceID)
+}
+
+// delete sends one of the agent's deletes, whose 204 (or 200) is done.
+func (a *SharedFilesystemAgent) delete(ctx context.Context, path, what string) error {
+	status, body, err := a.call(ctx, http.MethodDelete, path, sfsAgentDeleteTimeout)
 	if err != nil {
-		return fmt.Errorf("shared filesystem store: delete workspace %s: %w", workspaceID, err)
+		return fmt.Errorf("shared filesystem store: delete %s: %w", what, err)
 	}
 	if status != http.StatusNoContent && status != http.StatusOK {
-		return fmt.Errorf("shared filesystem store: delete workspace %s: %d %s", workspaceID, status, agentError(body))
+		return fmt.Errorf("shared filesystem store: delete %s: %d %s", what, status, agentError(body))
 	}
 	return nil
+}
+
+// Delete deletes workspaceID's shared filesystem sfsID from the store: its
+// directory, its data and its quota (w8-routine/m986). The agent's `DELETE
+// /v1/workspaces/{workspaceId}/filesystems/{sfsId}` answers 204, also for a
+// filesystem it holds nothing of, so a repeat is a success.
+func (a *SharedFilesystemAgent) Delete(ctx context.Context, workspaceID, sfsID string) error {
+	return a.delete(ctx, "/v1/workspaces/"+url.PathEscape(workspaceID)+"/filesystems/"+url.PathEscape(sfsID), sfsID+" in "+workspaceID)
+}
+
+// Filesystems is the ids of every shared filesystem of workspaceID the store
+// holds a directory of: the agent's `GET /v1/workspaces/{workspaceId}`, whose
+// 404 is a workspace it holds nothing of. An answer that does not parse is an
+// error, never an empty list.
+func (a *SharedFilesystemAgent) Filesystems(ctx context.Context, workspaceID string) ([]string, error) {
+	status, body, err := a.call(ctx, http.MethodGet, "/v1/workspaces/"+url.PathEscape(workspaceID), sfsAgentTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("shared filesystem store: list the filesystems of %s: %w", workspaceID, err)
+	}
+	if status == http.StatusNotFound {
+		return []string{}, nil
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("shared filesystem store: list the filesystems of %s: %d %s", workspaceID, status, agentError(body))
+	}
+	var w struct {
+		WorkspaceID string `json:"workspaceId"`
+		Filesystems *[]struct {
+			ID string `json:"id"`
+		} `json:"filesystems"`
+	}
+	if err := json.Unmarshal(body, &w); err != nil || w.Filesystems == nil || w.WorkspaceID != workspaceID {
+		return nil, fmt.Errorf("shared filesystem store: list the filesystems of %s answered %s", workspaceID, truncate(body))
+	}
+	out := make([]string, 0, len(*w.Filesystems))
+	for _, f := range *w.Filesystems {
+		out = append(out, f.ID)
+	}
+	return out, nil
 }
 
 // ListWorkspaces is every workspace the store holds data of: the agent's

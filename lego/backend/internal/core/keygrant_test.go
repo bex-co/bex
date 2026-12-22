@@ -56,7 +56,7 @@ var rendersTables = []struct {
 	// Added on Render's page by 2026-12-09 (w6/m888), after Sandboxes.
 	{"Shared filesystems", "Shared filesystems", map[KeyLevel][]string{
 		KeyLevelRead:      {"List shared filesystems"},
-		KeyLevelReadWrite: {"List shared filesystems", "Create shared filesystems"},
+		KeyLevelReadWrite: {"List shared filesystems", "Create shared filesystems", "Delete shared filesystems"},
 	}},
 	// Render's Deploys table shares Read and Run columns across both rows, so
 	// "Deployment information" marks View deploys under Read only while "Run

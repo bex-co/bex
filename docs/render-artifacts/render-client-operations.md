@@ -12,7 +12,7 @@ Path parameters are compared by position, not by name, so bex's `{id}` matches R
 
 The enum values, fields and parameters the same clients know inside the operations bex serves have their own ledger, [render-client-vocabulary.md](render-client-vocabulary.md) (w22/m904).
 
-Read 2026-12-04: render-oss/cli v2.40.0 and render-oss/sdk v1.13.0 send 27 operations outside the pinned OpenAPI. Re-read 2026-12-05 at the v2.41.1 pin (w8-routine/m783): the same 27, with `POST /shared-filesystems` now sent by the CLI too (`shared-filesystems create`); its other new operation, `stop-sandbox-execution`, is in the pinned OpenAPI.
+Read 2026-12-04: render-oss/cli v2.40.0 and render-oss/sdk v1.13.0 send 27 operations outside the pinned OpenAPI. Re-read 2026-12-05 at the v2.41.1 pin (w8-routine/m783): the same 27, with `POST /shared-filesystems` now sent by the CLI too (`shared-filesystems create`); its other new operation, `stop-sandbox-execution`, is in the pinned OpenAPI. Re-read 2026-12-22 (w8-routine/m986): render-oss/sdk python/v1.17.0 and typescript/v1.18.0, and render-oss/cli v2.46.0, send `DELETE /shared-filesystems/{sharedFilesystemId}` (`sharedFilesystems.delete`, `shared-filesystems delete`). bex serves it, and the shared-filesystem list and create, on routes of their own; the three rows stay `omitted` because none is in `renderCLIOperationsOutsideSpec` yet: the pinned CLI (v2.44.0) does not send the delete, which the drift check requires of that map, and the list and create keep bex's own error codes, which that map would drop. ADR018's row says what bex answers.
 
 ## Dispositions
 
@@ -47,3 +47,4 @@ Read 2026-12-04: render-oss/cli v2.40.0 and render-oss/sdk v1.13.0 send 27 opera
 | `POST /hosted-repos/{hostedRepoId}/git-credentials` | omitted | ADR018 § Render operation omissions: Render Hosted Git |
 | `GET /shared-filesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems |
 | `POST /shared-filesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems |
+| `DELETE /shared-filesystems/{sharedFilesystemId}` | omitted | ADR018 § Render operation omissions: Render shared filesystems |

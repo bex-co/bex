@@ -28,8 +28,19 @@ import (
 )
 
 // Render's shared filesystems (w6/m888, migration 0392): a workspace's named
-// directory its sandboxes mount by name. A name is unique in its workspace,
-// and Render has no delete.
+// directory its sandboxes mount by name. A name is unique in its workspace. A
+// filesystem no sandbox that has not ended mounts can be deleted
+// (w8-routine/m986), which frees its name at once.
+
+var (
+	// ErrSharedFilesystemInUse refuses deleting a filesystem that a sandbox
+	// that has not ended (creating, running or suspended) mounts: Render's
+	// 409 shared_filesystem_in_use.
+	ErrSharedFilesystemInUse = errors.New("shared filesystem is mounted by a sandbox that has not ended")
+	// ErrSharedFilesystemDeleted refuses recording a sandbox that mounts a
+	// filesystem a delete removed after the sandbox's create resolved it.
+	ErrSharedFilesystemDeleted = errors.New("a shared filesystem the sandbox mounts was deleted")
+)
 
 // SharedFilesystem is one row of shared_filesystems.
 type SharedFilesystem struct {
@@ -50,8 +61,9 @@ func scanSharedFilesystem(row pgx.Row) (SharedFilesystem, error) {
 
 // ensureSharedFilesystemAttempts bounds EnsureSharedFilesystem's
 // insert-then-read loop. The read after a conflicting insert sees the row the
-// conflict waited for, and no row is ever deleted, so one round answers; the
-// bound only keeps an impossible state from spinning.
+// conflict waited for, so one round answers; a delete that commits between the
+// two takes another, whose insert then finds the name free. The bound only
+// keeps an impossible state from spinning.
 const ensureSharedFilesystemAttempts = 3
 
 // EnsureSharedFilesystem returns the workspace's filesystem called name,
@@ -108,4 +120,57 @@ func (s *PGStore) SharedFilesystems(ctx context.Context, workspaceID string) ([]
 		out = append(out, fs)
 	}
 	return out, rows.Err()
+}
+
+// SharedFilesystemWorkspace is the workspace holding shared filesystem id,
+// the routing read behind a by-id delete; ErrNotFound when none does.
+func (s *PGStore) SharedFilesystemWorkspace(ctx context.Context, id string) (string, error) {
+	if !textBindable(id) {
+		return "", fmt.Errorf("shared filesystem: %w", ErrNotFound)
+	}
+	var ws string
+	err := s.Pool.QueryRow(ctx, `SELECT workspace_id FROM shared_filesystems WHERE id = $1`, id).Scan(&ws)
+	return ws, classify("shared filesystem", err)
+}
+
+// liveMountOf is the SQL condition, with the workspace as $1, the filesystem
+// id as $2 and now as $3, for a sandbox record of the workspace that mounts
+// the filesystem and has not ended at now: a create in flight, a running or a
+// suspended sandbox. A settled record past its lifetime deadline has ended
+// (pastDeadline), though the sweep has not written its end yet.
+const liveMountOf = `workspace_id = $1 AND terminated_at IS NULL
+	AND (creating_until IS NOT NULL OR expires_at IS NULL OR expires_at > $3)
+	AND shared_filesystems @> jsonb_build_array(jsonb_build_object('id', $2::text))`
+
+// DeleteSharedFilesystem deletes workspaceID's shared filesystem id, unless a
+// sandbox that has not ended at now mounts it
+// (ErrSharedFilesystemInUse). A filesystem the workspace does not have,
+// another workspace's included, is ErrNotFound. The row is locked before the
+// mounts are read, and RecordSandbox reads the rows a create mounts under a
+// share lock, so a sandbox create racing the delete is either recorded first,
+// and the delete refused, or refused itself. A create or mount by the name
+// after the delete commits makes a new filesystem with a new id
+// (EnsureSharedFilesystem).
+func (s *PGStore) DeleteSharedFilesystem(ctx context.Context, workspaceID, id string, now time.Time) error {
+	if !textBindable(id) {
+		return fmt.Errorf("shared filesystem: %w", ErrNotFound)
+	}
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var locked string
+		if err := tx.QueryRow(ctx, `
+			SELECT id FROM shared_filesystems
+			WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, workspaceID, id).Scan(&locked); err != nil {
+			return classify("shared filesystem", err)
+		}
+		var inUse bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sandbox_records WHERE `+liveMountOf+`)`,
+			workspaceID, id, now).Scan(&inUse); err != nil {
+			return err
+		}
+		if inUse {
+			return ErrSharedFilesystemInUse
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM shared_filesystems WHERE id = $1`, id)
+		return err
+	})
 }

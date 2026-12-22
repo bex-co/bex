@@ -170,7 +170,8 @@ var callerScopedRoutes = map[string]bool{
 	// workspace by ownerId (required) and gate on can_view and can_create of
 	// that exact workspace, so a non-member ownerId is denied
 	// (sandbox.TestSharedFilesystemsInAForeignWorkspaceAreForbiddenAndAudited).
-	// No route takes an sfs- id.
+	// The delete takes an sfs- id (w8-routine/m986) and is in the wildcard
+	// deny matrix.
 	"GET /v1/shared-filesystems":  true,
 	"POST /v1/shared-filesystems": true,
 	// Caller/workspace-scoped readiness projection (w11/m6 t001): scoped by

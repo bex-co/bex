@@ -871,6 +871,7 @@ var classifiedOps = map[string]string{
 	"REST DELETE /v1/services/{id}/routes/{routeId}":                                   core.OpClassWrite,
 	"REST DELETE /v1/services/{id}/runs":                                               core.OpClassWrite,
 	"REST DELETE /v1/services/{id}/secret-files/{name}":                                core.OpClassWrite,
+	"REST DELETE /v1/shared-filesystems/{sharedFilesystemId}":                          core.OpClassWrite,
 	"REST DELETE /v1/ssh-keys/{id}":                                                    core.OpClassMint,
 	"REST DELETE /v1/users":                                                            core.OpClassWrite,
 	"REST DELETE /v1/webhooks/{id}":                                                    core.OpClassWrite,

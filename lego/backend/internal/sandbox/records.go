@@ -107,10 +107,18 @@ func (s *Service) recordCreating(ctx context.Context, ws string, box Sandbox, mo
 	until := s.Now().Add(createLease).UTC()
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordWriteTimeout)
 	defer cancel()
-	return s.Records.RecordSandbox(writeCtx, store.SandboxRecord{
+	err = s.Records.RecordSandbox(writeCtx, store.SandboxRecord{
 		WorkspaceID: ws, SandboxID: box.ID, Owner: box.Owner, View: view, ExpiresAt: expiresAt, CreatingUntil: &until,
 		SharedFilesystems: mounts, AgentSessionID: box.agentSession,
 	})
+	if errors.Is(err, store.ErrSharedFilesystemDeleted) {
+		// A delete of a filesystem this create mounts committed after the
+		// create resolved it (w8-routine/m986): nothing was started.
+		return core.NewConflictError(CodeSharedFilesystemDeleted,
+			"a shared filesystem this sandbox mounts was deleted while the sandbox was created; create the sandbox again to mount a new, empty filesystem by that name",
+			map[string]any{"field": "sharedFilesystems", "flag": "--shared-filesystem"})
+	}
+	return err
 }
 
 // recordExpiry moves a live sandbox's recorded lifetime deadline, as a suspend

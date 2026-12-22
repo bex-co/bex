@@ -21,7 +21,8 @@ limitations under the License.
 // Each SFS directory is its own XFS project with a hard block limit, so a
 // write past it fails with ENOSPC. The agent, a sidecar of the store's pod,
 // creates those directories and limits for bex-api, holds each workspace to
-// its total, deletes a workspace's tree, and exports the usage gauge.
+// its total, deletes one SFS or a workspace's whole tree, and exports the
+// usage gauge.
 package sfsstore
 
 import (
@@ -524,6 +525,49 @@ func (s *Store) Delete(ws string) error {
 		return err
 	}
 	s.log.Info("deleted workspace's shared filesystems", "workspace", ws, "filesystems", len(ids))
+	return nil
+}
+
+// DeleteFilesystem clears one SFS's project limit, removes its directory and
+// gives what it used back to the workspace's other SFSs (Render's
+// delete-shared-filesystem, w8-routine/m986). An absent SFS is already
+// deleted. As in Delete, the limit is cleared and the directory removed under
+// the lock, so no project id it held is handed out while files charged to it
+// remain.
+func (s *Store) DeleteFilesystem(ws, sfs string) error {
+	dir, err := s.filesystemDir(ws, sfs)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsDir() && s.cfg.Kernel != nil {
+		id, err := s.cfg.Kernel.ProjectID(dir)
+		if err != nil {
+			return err
+		}
+		if id != 0 {
+			if err := s.cfg.Kernel.SetLimit(id, 0); err != nil {
+				return fmt.Errorf("clear %s/%s's limit: %w", ws, sfs, err)
+			}
+		}
+	}
+	// RemoveAll drops a stray non-directory without following it.
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	s.log.Info("deleted shared filesystem", "workspace", ws, "filesystem", sfs)
+	if _, err := s.rebalanceLocked(ws); err != nil {
+		s.rebalanceErrors.Add(1)
+		s.log.Error("rebalance after a delete failed; the next pass retries it", "workspace", ws, "error", err)
+	}
 	return nil
 }
 

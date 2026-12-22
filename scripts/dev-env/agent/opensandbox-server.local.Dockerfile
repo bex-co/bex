@@ -39,7 +39,8 @@ RUN grep -qx "opensandbox-server==${OPENSANDBOX_SERVER_VERSION}" /tmp/opensandbo
 # "/" (w3-routine/m833), its env is exactly the create's (w22/m1088),
 # status.lastTransitionAt dates the state's BatchSandbox condition, and
 # [kubernetes.sandbox_docker] can add Docker's capabilities and data volume
-# (w9/m1116).
+# (w9/m1116), and one sandbox mounts shared filesystems read-only and
+# read-write together (w8-routine/m986).
 COPY patches/server-execd-installer-bex-exec.py /tmp/server-execd-installer-bex-exec.py
 RUN python3 /tmp/server-execd-installer-bex-exec.py \
     && rm /tmp/server-execd-installer-bex-exec.py
@@ -55,6 +56,9 @@ RUN python3 /tmp/server-status-last-transition.py \
 COPY patches/server-sandbox-docker.py /tmp/server-sandbox-docker.py
 RUN python3 /tmp/server-sandbox-docker.py \
     && rm /tmp/server-sandbox-docker.py
+COPY patches/server-shared-claim-read-only.py /tmp/server-shared-claim-read-only.py
+RUN python3 /tmp/server-shared-claim-read-only.py \
+    && rm /tmp/server-shared-claim-read-only.py
 
 RUN useradd --create-home --uid 10001 opensandbox
 USER 10001

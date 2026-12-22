@@ -2077,12 +2077,13 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 			go deps.SandboxMeter.Run(ctx)
 			// The orphan sweep deletes the registry images, and the shared
 			// filesystem store's data (w6/m888 t006), of workspaces whose row is
-			// gone, so it is for the control plane that owns the registry and the
-			// store alone: with another identity on the same ones it would see its
-			// neighbour's workspaces as gone (ADR043 D9 scopes every prune the
-			// same way).
+			// gone, and the data a deleted shared filesystem's purge left
+			// (w8-routine/m986), so it is for the control plane that owns the
+			// registry and the store alone: with another identity on the same
+			// ones it would see its neighbour's workspaces as gone (ADR043 D9
+			// scopes every prune the same way).
 			if (registryReaper != nil || deps.SandboxSharedFilesystemAgent != nil) && (cfg.CPIdentity == "" || cfg.CPIdentity == store.DefaultControlPlaneIdentity) {
-				sweeper := &sandbox.OrphanSweeper{Reaper: registryReaper, SharedFilesystems: deps.SandboxSharedFilesystemAgent, Workspaces: st, Metrics: deps.SandboxMeter.StorageMetrics}
+				sweeper := &sandbox.OrphanSweeper{Reaper: registryReaper, SharedFilesystems: deps.SandboxSharedFilesystemAgent, Workspaces: st, Filesystems: st, Metrics: deps.SandboxMeter.StorageMetrics}
 				// It also attributes every image of a workspace that exists,
 				// reporting (or, when switched on, deleting) the ones nothing
 				// owns (ADR130 D2, w9/m1170).

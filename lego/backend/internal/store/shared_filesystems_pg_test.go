@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
@@ -128,5 +129,195 @@ func TestSharedFilesystemConcurrentEnsureReturnsOneIDPG(t *testing.T) {
 	wg.Wait()
 	if len(seen) != 1 || creates != 1 {
 		t.Fatalf("%d concurrent ensures returned ids %v with %d creates, want one id, created once", callers, seen, creates)
+	}
+}
+
+// w8-routine/m986: a delete removes the workspace's filesystem and frees its
+// name at once (an ensure by the name makes a new id); a filesystem the
+// workspace does not have, another workspace's included, is not found and
+// stays; one that a sandbox that has not ended mounts is refused, whether the
+// sandbox's create is in flight, it runs or it is suspended, and a sandbox
+// that ended, or whose lifetime deadline passed, no longer holds it.
+func TestDeleteSharedFilesystemPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sfs-del").ID
+	other := lifecycleTenant(t, st, "sfs-del-other").ID
+	now := time.Now().UTC()
+
+	data, _, err := st.EnsureSharedFilesystem(ctx, ws, "oregon", "data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, _, err := st.EnsureSharedFilesystem(ctx, other, "oregon", "theirs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.SharedFilesystemWorkspace(ctx, theirs.ID); err != nil || got != other {
+		t.Fatalf("SharedFilesystemWorkspace(%s) = %q, %v; want %s", theirs.ID, got, err, other)
+	}
+	for _, id := range []string{theirs.ID, ids.New(ids.SharedFilesystem), "sfs-\x00"} {
+		if err := st.DeleteSharedFilesystem(ctx, ws, id, now); !errors.Is(err, ErrNotFound) {
+			t.Errorf("delete of %q in %s = %v, want not found", id, ws, err)
+		}
+	}
+	if left, _ := st.SharedFilesystems(ctx, other); len(left) != 1 {
+		t.Fatalf("another workspace's delete of its id left %+v, want it kept", left)
+	}
+
+	// Each record shape a sandbox that has not ended leaves holds the
+	// filesystem; each ended one does not.
+	hour := time.Hour
+	at := func(d time.Duration) *time.Time { v := now.Add(d); return &v }
+	mount := []SandboxSharedFilesystemMount{{SharedFilesystemID: data.ID, Name: "data", MountPath: "/data"}}
+	for _, tc := range []struct {
+		name  string
+		rec   SandboxRecord
+		inUse bool
+	}{
+		{"creating", SandboxRecord{CreatingUntil: at(hour), ExpiresAt: at(-hour)}, true},
+		{"running", SandboxRecord{ExpiresAt: at(hour)}, true},
+		{"running with no deadline", SandboxRecord{}, true},
+		{"suspended", SandboxRecord{ExpiresAt: at(30 * 24 * hour)}, true},
+		{"terminated", SandboxRecord{TerminatedAt: at(-hour)}, false},
+		{"past its deadline", SandboxRecord{ExpiresAt: at(-time.Minute)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.rec
+			r.WorkspaceID, r.SandboxID, r.Owner, r.View = ws, ids.New(ids.Sandbox), "id-a", []byte(`{}`)
+			r.SharedFilesystems = mount
+			terminated := r.TerminatedAt
+			r.TerminatedAt = nil
+			if err := st.RecordSandbox(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if terminated != nil {
+				if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: r.SandboxID, Owner: "id-a", View: []byte(`{}`), TerminatedAt: terminated}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() {
+				_, _ = st.Pool.Exec(ctx, `DELETE FROM sandbox_records WHERE workspace_id = $1 AND sandbox_id = $2`, ws, r.SandboxID)
+			})
+			err := st.DeleteSharedFilesystem(ctx, ws, data.ID, now)
+			if tc.inUse {
+				if !errors.Is(err, ErrSharedFilesystemInUse) {
+					t.Fatalf("delete with a %s sandbox mounting it = %v, want in use", tc.name, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("delete with only a %s sandbox mounting it = %v, want deleted", tc.name, err)
+			}
+			// Make it again for the next case: the name is free at once, with a
+			// new id.
+			again, created, err := st.EnsureSharedFilesystem(ctx, ws, "oregon", "data")
+			if err != nil || !created || again.ID == data.ID {
+				t.Fatalf("an ensure of the deleted name = %+v created=%v err=%v, want a new filesystem", again, created, err)
+			}
+			data = again
+			mount[0].SharedFilesystemID = data.ID
+		})
+	}
+
+	if err := st.DeleteSharedFilesystem(ctx, ws, data.ID, now); err != nil {
+		t.Fatalf("delete of %s = %v", data.ID, err)
+	}
+	if left, _ := st.SharedFilesystems(ctx, ws); len(left) != 0 {
+		t.Fatalf("the workspace lists %+v after the delete, want none", left)
+	}
+	if err := st.DeleteSharedFilesystem(ctx, ws, data.ID, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a second delete = %v, want not found", err)
+	}
+	if _, err := st.SharedFilesystemWorkspace(ctx, data.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SharedFilesystemWorkspace of a deleted filesystem = %v, want not found", err)
+	}
+}
+
+// w8-routine/m986: a live sandbox record that mounts a filesystem is written
+// only while the filesystem exists, and the two race safely: a record write
+// waiting on a delete's row lock is refused once the delete commits, and a
+// delete waiting on a record write's share lock sees the record and is
+// refused. An ending write, which carries no mounts, is never refused.
+func TestSandboxRecordAndSharedFilesystemDeleteRacePG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sfs-race-del").ID
+	now := time.Now().UTC()
+	record := func(fsID string) SandboxRecord {
+		return SandboxRecord{
+			WorkspaceID: ws, SandboxID: ids.New(ids.Sandbox), Owner: "id-a", View: []byte(`{}`),
+			SharedFilesystems: []SandboxSharedFilesystemMount{{SharedFilesystemID: fsID, Name: "data", MountPath: "/data"}},
+		}
+	}
+
+	gone := record(ids.New(ids.SharedFilesystem))
+	if err := st.RecordSandbox(ctx, gone); !errors.Is(err, ErrSharedFilesystemDeleted) {
+		t.Fatalf("a record mounting a filesystem that does not exist = %v, want refused", err)
+	}
+	ended := gone
+	ended.TerminatedAt = &now
+	if err := st.RecordSandbox(ctx, ended); err != nil {
+		t.Fatalf("an ending write = %v, want written whatever it names", err)
+	}
+
+	// A delete holds the row; the record waits on it and is refused.
+	data, _, err := st.EnsureSharedFilesystem(ctx, ws, "oregon", "data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM shared_filesystems WHERE id = $1 FOR UPDATE`, data.ID); err != nil {
+		t.Fatal(err)
+	}
+	waiting := make(chan error, 1)
+	go func() { waiting <- st.RecordSandbox(ctx, record(data.ID)) }()
+	select {
+	case err := <-waiting:
+		t.Fatalf("the record write did not wait for the delete's lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM shared_filesystems WHERE id = $1`, data.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-waiting; !errors.Is(err, ErrSharedFilesystemDeleted) {
+		t.Fatalf("the record write after the delete committed = %v, want refused", err)
+	}
+
+	// A record write holds the share lock; the delete waits on it and sees it.
+	data, _, err = st.EnsureSharedFilesystem(ctx, ws, "oregon", "data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := record(data.ID)
+	tx, err = st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM shared_filesystems WHERE id = $1 FOR SHARE`, data.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO sandbox_records (workspace_id, sandbox_id, owner, view, shared_filesystems) VALUES ($1, $2, 'id-a', '{}', $3)`,
+		ws, r.SandboxID, `[{"id":"`+data.ID+`","name":"data","mountPath":"/data"}]`); err != nil {
+		t.Fatal(err)
+	}
+	deleting := make(chan error, 1)
+	go func() { deleting <- st.DeleteSharedFilesystem(ctx, ws, data.ID, now) }()
+	select {
+	case err := <-deleting:
+		t.Fatalf("the delete did not wait for the record write's lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleting; !errors.Is(err, ErrSharedFilesystemInUse) {
+		t.Fatalf("the delete after the record committed = %v, want in use", err)
 	}
 }

@@ -451,6 +451,75 @@ func TestDeleteClearsLimitsAndRemovesTheTree(t *testing.T) {
 	}
 }
 
+// w8-routine/m986: one SFS's delete clears its limit and removes its directory
+// with its data, leaves the workspace's other SFSs and other workspaces as
+// they are, gives what it used back to the workspace's remainder, and is done
+// again for an SFS that is already gone.
+func TestDeleteFilesystemRemovesOneSFSAndFreesItsShare(t *testing.T) {
+	for _, quota := range []bool{true, false} {
+		t.Run(fmt.Sprintf("quota=%v", quota), func(t *testing.T) {
+			var k *fakeKernel
+			if quota {
+				k = newFakeKernel()
+			}
+			s := storeWith(t, k, 100*gib, 150*gib)
+			mustPut(t, s, wsA, sfs1)
+			mustPut(t, s, wsA, sfs2)
+			mustPut(t, s, wsB, sfs1)
+			var p1, p2 uint32
+			if quota {
+				p1, p2 = k.project(t, s, wsA, sfs1), k.project(t, s, wsA, sfs2)
+				k.use(t, s, wsA, sfs1, 90*gib)
+				k.use(t, s, wsA, sfs2, 50*gib)
+				if _, err := s.Put(wsA, sfs2); err != nil {
+					t.Fatal(err)
+				}
+				if k.limits[p2] != 60*gib {
+					t.Fatalf("before the delete sfs2's limit = %d, want 60 GiB (50 used + the 10 left)", k.limits[p2])
+				}
+			}
+			data := filepath.Join(s.cfg.Root, wsA+"-sandbox", sfs1, "repo")
+			if err := os.MkdirAll(data, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(data, "f"), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.DeleteFilesystem(wsA, sfs1); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(s.cfg.Root, wsA+"-sandbox", sfs1)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the deleted SFS's directory is still there: %v", err)
+			}
+			w, err := s.Workspace(wsA)
+			if err != nil || len(w.Filesystems) != 1 || w.Filesystems[0].ID != sfs2 {
+				t.Fatalf("Workspace(wsA) after the delete = %+v, %v; want only %s", w, err, sfs2)
+			}
+			if b, err := s.Workspace(wsB); err != nil || len(b.Filesystems) != 1 || b.Filesystems[0].ID != sfs1 {
+				t.Fatalf("the other workspace's %s = %+v, %v; want it untouched", sfs1, b, err)
+			}
+			if quota {
+				if k.limits[p1] != 0 {
+					t.Fatalf("the deleted SFS's limit = %d, want cleared", k.limits[p1])
+				}
+				if k.limits[p2] != 100*gib {
+					t.Fatalf("sfs2's limit after the delete = %d, want the filesystem cap: the deleted SFS's 90 GiB came back", k.limits[p2])
+				}
+			}
+			if err := s.DeleteFilesystem(wsA, sfs1); err != nil {
+				t.Fatalf("a second DeleteFilesystem = %v, want nil", err)
+			}
+			if err := s.DeleteFilesystem("tea-cccccccccccccccccccc", sfs3); err != nil {
+				t.Fatalf("DeleteFilesystem in a workspace the store never held = %v, want nil", err)
+			}
+			if _, err := os.Lstat(filepath.Join(s.cfg.Root, "tea-cccccccccccccccccccc-sandbox")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("a delete in an absent workspace made its directory: %v", err)
+			}
+		})
+	}
+}
+
 func TestWorkspaceAndWorkspacesReadTheTree(t *testing.T) {
 	k := newFakeKernel()
 	s := storeWith(t, k, 100*gib, 200*gib)

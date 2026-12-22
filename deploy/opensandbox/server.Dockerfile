@@ -52,6 +52,9 @@ RUN grep -qx "opensandbox-server==${OPENSANDBOX_SERVER_VERSION}" /tmp/opensandbo
 # - w9/m1116: [kubernetes.sandbox_docker] adds Docker's capabilities and a
 #   /var/lib/docker emptyDir to the sandbox container; absent or empty, the pod
 #   is unchanged.
+# - w8-routine/m986: one sandbox mounts shared filesystems read-only and
+#   read-write together: the claim's pod volume is read-only only when every
+#   mount of it is, and each mount keeps its own readOnly.
 COPY patches/server-execd-installer-bex-exec.py /tmp/server-execd-installer-bex-exec.py
 RUN python3 /tmp/server-execd-installer-bex-exec.py \
     && rm /tmp/server-execd-installer-bex-exec.py
@@ -67,6 +70,9 @@ RUN python3 /tmp/server-status-last-transition.py \
 COPY patches/server-sandbox-docker.py /tmp/server-sandbox-docker.py
 RUN python3 /tmp/server-sandbox-docker.py \
     && rm /tmp/server-sandbox-docker.py
+COPY patches/server-shared-claim-read-only.py /tmp/server-shared-claim-read-only.py
+RUN python3 /tmp/server-shared-claim-read-only.py \
+    && rm /tmp/server-shared-claim-read-only.py
 
 # Run as non-root; the server binds a high port and needs no privileges.
 RUN useradd --create-home --uid 10001 opensandbox

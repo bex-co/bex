@@ -1137,6 +1137,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST DELETE /v1/services/{id}/routes/{routeId}":                                   {core.KeyServicesManage},
 	"REST DELETE /v1/services/{id}/runs":                                               {core.KeyServicesJobs},
 	"REST DELETE /v1/services/{id}/secret-files/{name}":                                {core.KeyServicesEnvSet},
+	"REST DELETE /v1/shared-filesystems/{sharedFilesystemId}":                          {core.KeySharedFilesystemsDelete},
 	"REST DELETE /v1/ssh-keys/{id}":                                                    {core.KeyNoGrant},
 	"REST DELETE /v1/users":                                                            {core.KeyNoGrant},
 	"REST DELETE /v1/webhooks/{id}":                                                    {core.KeyWorkspaceWebhooksManage},

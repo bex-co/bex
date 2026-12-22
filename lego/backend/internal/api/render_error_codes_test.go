@@ -605,6 +605,9 @@ var emittedRenderErrorCodes = map[string]emittedErrorCodeRef{
 	"port_routing_unavailable":                         {file: "sandbox/exposed_ports.go", symbol: "sandbox.CodePortRoutingUnavailable"},
 	"sandbox_ingress_not_found":                        {file: "sandbox/exposed_ports.go", symbol: "sandbox.CodeSandboxIngressNotFound"},
 	"default_sandbox_group_not_allowed_in_environment": {file: "core/errors.go", symbol: "core.DefaultSandboxGroupNotAllowedInEnvironmentCode"},
+	// Render CLI v2.46.0 and SDK 1.17.0/1.18.0's delete-shared-filesystem
+	// (w8-routine/m986), which the pin's enum named before any operation did.
+	"shared_filesystem_in_use": {file: "sandbox/sharedfs.go", symbol: "sandbox.CodeSharedFilesystemInUse"},
 }
 
 // notApplicableLogicalReplication is why the three logical replication codes
@@ -633,7 +636,6 @@ var notApplicableRenderErrorCodes = map[string]string{
 	"replication_slot_limit_reached":            notApplicableLogicalReplication,
 	"logical_replication_operation_in_progress": notApplicableLogicalReplication,
 	"maintenance_in_progress":                   "bex schedules no maintenance runs, so nothing is refused while one runs (.pm/DO_NOT_DO.md, maintenance runs kept out 2026-12-12)",
-	"shared_filesystem_in_use":                  "refuses deleting a shared filesystem still mounted; Render's pin and its clients carry no shared-filesystem delete, and bex serves only GET and POST /v1/shared-filesystems (w6/m888)",
 }
 
 // TestEveryPinnedRenderErrorCodeIsClassified guards all values of Render's

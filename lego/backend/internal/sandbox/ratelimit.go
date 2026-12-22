@@ -151,6 +151,7 @@ var rateClasses = map[string]RateClass{
 	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}":       RateClassGroupWrite,
 	"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/restore": RateClassGroupWrite,
 	"REST POST /v1/shared-filesystems":                                                 RateClassGroupWrite,
+	"REST DELETE /v1/shared-filesystems/{sharedFilesystemId}":                          RateClassGroupWrite,
 
 	"GQL Mutation.createSandbox":                 RateClassCreate,
 	"GQL Mutation.suspendSandbox":                RateClassTerminate,

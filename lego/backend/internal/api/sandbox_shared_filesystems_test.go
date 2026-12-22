@@ -42,6 +42,9 @@ import (
 type memSharedFilesystems struct {
 	mu   sync.Mutex
 	rows []store.SharedFilesystem
+	// inUse are the ids a sandbox that has not ended mounts, which a delete
+	// refuses as the store's mount read would.
+	inUse map[string]bool
 }
 
 func (m *memSharedFilesystems) EnsureSharedFilesystem(_ context.Context, workspaceID, region, name string) (store.SharedFilesystem, bool, error) {
@@ -55,6 +58,33 @@ func (m *memSharedFilesystems) EnsureSharedFilesystem(_ context.Context, workspa
 	fs := store.SharedFilesystem{ID: ids.New(ids.SharedFilesystem), WorkspaceID: workspaceID, Name: name, Region: region, CreatedAt: time.Now().UTC()}
 	m.rows = append(m.rows, fs)
 	return fs, true, nil
+}
+
+func (m *memSharedFilesystems) SharedFilesystemWorkspace(_ context.Context, id string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, fs := range m.rows {
+		if fs.ID == id {
+			return fs.WorkspaceID, nil
+		}
+	}
+	return "", store.ErrNotFound
+}
+
+func (m *memSharedFilesystems) DeleteSharedFilesystem(_ context.Context, workspaceID, id string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, fs := range m.rows {
+		if fs.WorkspaceID != workspaceID || fs.ID != id {
+			continue
+		}
+		if m.inUse[id] {
+			return store.ErrSharedFilesystemInUse
+		}
+		m.rows = slices.Delete(m.rows, i, i+1)
+		return nil
+	}
+	return store.ErrNotFound
 }
 
 func (m *memSharedFilesystems) SharedFilesystems(_ context.Context, workspaceID string) ([]store.SharedFilesystem, error) {
@@ -92,6 +122,7 @@ func servedSharedFilesystem(t *testing.T, raw []byte, owner, name string) sandbo
 // what they are asked.
 type servedMounts struct {
 	handler http.Handler
+	fs      *memSharedFilesystems
 	mu      sync.Mutex
 	agent   []string          // "<workspace>/<sfs id>" of each agent PUT
 	creates []json.RawMessage // each OpenSandbox create's body
@@ -99,7 +130,7 @@ type servedMounts struct {
 
 func newServedMounts(t *testing.T) *servedMounts {
 	t.Helper()
-	s := &servedMounts{}
+	s := &servedMounts{fs: &memSharedFilesystems{}}
 	runtime := fakeOpenSandboxServer(t)
 	recording := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/sandboxes" {
@@ -135,7 +166,7 @@ func newServedMounts(t *testing.T) *servedMounts {
 		SandboxDefaultPlan:           sandbox.Plan1C2G,
 		SandboxGroups:                records,
 		SandboxRecords:               records,
-		SandboxSharedFilesystems:     &memSharedFilesystems{},
+		SandboxSharedFilesystems:     s.fs,
 		SandboxSharedFilesystemAgent: sandbox.NewSharedFilesystemAgent(agent.URL),
 	})
 	return s
@@ -280,5 +311,20 @@ func TestSharedFilesystemsNeedTheirOwnKeyPermission(t *testing.T) {
 	}
 	if fs := servedSharedFilesystem(t, items[0], "tea-bex", "data"); fs.ID != firstBody["id"] {
 		t.Fatalf("listed %s, want the created %v", fs.ID, firstBody["id"])
+	}
+
+	// w8-routine/m986: the delete, Render CLI v2.46.0's `DELETE
+	// /shared-filesystems/{id}` with no owner and no body, is the Read &
+	// write level's too.
+	del := fmt.Sprintf("/v1/shared-filesystems/%v", firstBody["id"])
+	refused(t, http.MethodDelete, del, "", "REST DELETE /v1/shared-filesystems/{sharedFilesystemId}", "Delete shared filesystems")
+	grants.set(key.Subject, grantOf("sandboxes:read_write", "sandbox_execution:execute", "sandbox_credentials:write"))
+	refused(t, http.MethodDelete, del, "", "REST DELETE /v1/shared-filesystems/{sharedFilesystemId}", "Delete shared filesystems")
+	grants.set(key.Subject, grantOf("shared_filesystems:read_write"))
+	if status, body := restAs(t, srv, key, http.MethodDelete, del, ""); status != http.StatusNoContent {
+		t.Fatalf("Read & write key delete = %d %v, want 204", status, body)
+	}
+	if status, body := restAs(t, srv, key, http.MethodDelete, del, ""); status != http.StatusNotFound || body["message"] != "shared filesystem not found" {
+		t.Fatalf("a second delete = %d %v, want Render's 404 \"shared filesystem not found\"", status, body)
 	}
 }

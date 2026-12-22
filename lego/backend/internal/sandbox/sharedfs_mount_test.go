@@ -45,10 +45,12 @@ func (*settlingRecords) SettleSandboxCreate(context.Context, string, string) (bo
 // fakeSFSAgent is the shared filesystem store's agent. It answers each PUT
 // /v1/workspaces/{ws}/filesystems/{id} with the filesystem's usage, recording
 // "<ws>/<id>"; GET /v1/workspaces with the workspaces it holds, recording
-// "LIST"; GET /v1/workspaces/{ws} with one's usage, recording "GET <ws>"; and
-// DELETE /v1/workspaces/{ws} by forgetting it, recording "DELETE <ws>". With
-// status set it answers that and body instead. It records the OpenSandbox
-// lifecycle calls made before each call.
+// "LIST"; GET /v1/workspaces/{ws} with one's usage and filesystems, recording
+// "GET <ws>"; DELETE /v1/workspaces/{ws} by forgetting it, recording "DELETE
+// <ws>"; and DELETE /v1/workspaces/{ws}/filesystems/{id} by forgetting that
+// filesystem, recording "DELETE <ws>/<id>". With status set it answers that
+// and body instead. It records the OpenSandbox lifecycle calls made before
+// each call.
 type fakeSFSAgent struct {
 	mu        sync.Mutex
 	calls     []string
@@ -57,7 +59,9 @@ type fakeSFSAgent struct {
 	body      string
 	usedBytes int64           // what each filesystem reports using
 	held      map[string]bool // the workspaces the store holds data of
-	os        *fakeOpenSandbox
+	// filesystems are the filesystem directories it holds, by workspace.
+	filesystems map[string][]string
+	os          *fakeOpenSandbox
 }
 
 func (a *fakeSFSAgent) serve(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +72,8 @@ func (a *fakeSFSAgent) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPut && isFilesystem:
 		call = ws + "/" + id
+	case r.Method == http.MethodDelete && isFilesystem:
+		call = "DELETE " + ws + "/" + id
 	case r.Method == http.MethodGet && rest == "":
 		call = "LIST"
 	case r.Method == http.MethodGet && !strings.Contains(rest, "/"):
@@ -92,9 +98,18 @@ func (a *fakeSFSAgent) serve(w http.ResponseWriter, r *http.Request) {
 	if a.held == nil {
 		a.held = map[string]bool{}
 	}
+	if a.filesystems == nil {
+		a.filesystems = map[string][]string{}
+	}
 	switch {
+	case isFilesystem && r.Method == http.MethodDelete:
+		a.filesystems[ws] = slices.DeleteFunc(a.filesystems[ws], func(held string) bool { return held == id })
+		w.WriteHeader(http.StatusNoContent)
 	case isFilesystem:
 		a.held[ws] = true
+		if !slices.Contains(a.filesystems[ws], id) {
+			a.filesystems[ws] = append(a.filesystems[ws], id)
+		}
 		_, _ = fmt.Fprintf(w, `{"workspaceId":%q,"id":%q,"usedBytes":%d,"limitBytes":107374182400}`, ws, id, a.usedBytes)
 	case call == "LIST":
 		var listed []map[string]any
@@ -103,11 +118,37 @@ func (a *fakeSFSAgent) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"workspaces": listed})
 	case r.Method == http.MethodGet:
-		_, _ = fmt.Fprintf(w, `{"workspaceId":%q,"usedBytes":%d,"filesystems":[]}`, rest, a.usedBytes)
+		listed := []map[string]any{}
+		for _, held := range a.filesystems[rest] {
+			listed = append(listed, map[string]any{"id": held, "usedBytes": a.usedBytes, "limitBytes": 107374182400})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"workspaceId": rest, "usedBytes": a.usedBytes, "filesystems": listed})
 	default:
 		delete(a.held, rest)
+		delete(a.filesystems, rest)
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// holdFilesystems makes the store hold a directory of each filesystem of ws.
+func (a *fakeSFSAgent) holdFilesystems(ws string, filesystems ...string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.held == nil {
+		a.held = map[string]bool{}
+	}
+	if a.filesystems == nil {
+		a.filesystems = map[string][]string{}
+	}
+	a.held[ws] = true
+	a.filesystems[ws] = append(a.filesystems[ws], filesystems...)
+}
+
+// heldFilesystems are the filesystem directories the store holds of ws.
+func (a *fakeSFSAgent) heldFilesystems(ws string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.filesystems[ws])
 }
 
 // hold makes the store hold data of each workspace.
@@ -721,4 +762,216 @@ func TestSandboxMountReadsBackPG(t *testing.T) {
 		t.Fatalf("terminate = %d %s", code, body)
 	}
 	check("once terminated", "&status=terminated")
+}
+
+// w8-routine/m986: Render's `readOnly` mount. A create that mounts one
+// filesystem read-only and another read-write answers 201 with readOnly true
+// on the first and no readOnly on the second, as Render's clients omit it when
+// false (an explicit false included); OpenSandbox is asked to mount the first
+// read-only and the second read-write; get and list answer the same, and so
+// does the sandbox after a resume, which mounts it again from the spec its
+// create sent. A read-only mount of a name the workspace does not have still
+// creates the filesystem, as a read-write one does.
+func TestSandboxMountsASharedFilesystemReadOnly(t *testing.T) {
+	f := newMountFixture(t)
+	rec := f.create(t, `[{"name":"dataset","mountPath":"/data","readOnly":true},{"name":"scratch","mountPath":"/scratch","readOnly":false},{"name":"out","mountPath":"/out"}]`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s, want 201", rec.Code, rec.Body)
+	}
+	want := []SandboxSharedFilesystem{{Name: "dataset", MountPath: "/data", ReadOnly: true}, {Name: "scratch", MountPath: "/scratch"}, {Name: "out", MountPath: "/out"}}
+	wantJSON := `[{"name":"dataset","mountPath":"/data","readOnly":true},{"name":"scratch","mountPath":"/scratch"},{"name":"out","mountPath":"/out"}]`
+	answered := func(what string, raw []byte) {
+		t.Helper()
+		var keys map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &keys); err != nil {
+			t.Fatalf("%s answer %s: %v", what, raw, err)
+		}
+		if got := string(keys["sharedFilesystems"]); got != wantJSON {
+			t.Fatalf("%s answered sharedFilesystems %s, want %s", what, got, wantJSON)
+		}
+	}
+	answered("the create", rec.Body.Bytes())
+	var created Sandbox
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+
+	list := f.serve(http.MethodGet, "/v1/shared-filesystems?ownerId=tea-a", "")
+	var filesystems []SharedFilesystem
+	if err := json.Unmarshal(list.Body.Bytes(), &filesystems); err != nil || len(filesystems) != 3 {
+		t.Fatalf("shared filesystems = %s, want the three the mounts created, the read-only one included", list.Body)
+	}
+	readOnly := map[string]bool{}
+	for _, v := range f.os.box(f.os.idOf(created.ID)).volumes {
+		readOnly[v.MountPath] = v.ReadOnly
+	}
+	if !maps.Equal(readOnly, map[string]bool{"/data": true, "/scratch": false, "/out": false}) {
+		t.Fatalf("OpenSandbox was asked to mount %v (mount path: read-only), want only /data read-only", readOnly)
+	}
+
+	get := f.serve(http.MethodGet, "/v1/sandboxes/"+created.ID+"?ownerId=tea-a", "")
+	answered("get", get.Body.Bytes())
+	answered("the list", f.listed(t, created.ID))
+	if got, _ := mountsOf(t, get.Body.Bytes()); !slices.Equal(got, want) {
+		t.Fatalf("get reads %+v, want %+v", got, want)
+	}
+
+	creates := countCalls(f.os.lifecycleCalls(), "create ")
+	if resumed := f.suspendAndResume(t, created.ID); resumed.Code != http.StatusNoContent {
+		t.Fatalf("resume = %d %s, want 204", resumed.Code, resumed.Body)
+	}
+	answered("get after a resume", f.serve(http.MethodGet, "/v1/sandboxes/"+created.ID+"?ownerId=tea-a", "").Body.Bytes())
+	if n := countCalls(f.os.lifecycleCalls(), "create "); n != creates {
+		t.Fatalf("the resume created %d sandboxes; it mounts from the create's spec", n-creates)
+	}
+	if v := f.os.box(f.os.idOf(created.ID)).volumes; len(v) != 3 || !v[0].ReadOnly || v[1].ReadOnly {
+		t.Fatalf("after the resume the sandbox's spec mounts %+v, want /data still read-only", v)
+	}
+}
+
+// w8-routine/m986: once the delete answers, the store's agent is asked to
+// remove the filesystem's directory, and a purge that fails is retried until
+// it is done; the delete's 204 never waits for it.
+func TestSharedFilesystemDeletePurgesItsDataAfterTheAnswer(t *testing.T) {
+	backoff := sharedFilesystemPurgeBackoff
+	sharedFilesystemPurgeBackoff = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Millisecond}
+	t.Cleanup(func() { sharedFilesystemPurgeBackoff = backoff })
+	f := newMountFixture(t)
+	if rec := f.create(t, `[{"name":"data","mountPath":"/data"},{"name":"other","mountPath":"/other"}]`); rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	idOf := func(name string) string {
+		for _, fs := range f.fs.rows {
+			if fs.Name == name {
+				return fs.ID
+			}
+		}
+		t.Fatalf("no filesystem %s", name)
+		return ""
+	}
+	data, other := idOf("data"), idOf("other")
+	waitPurged := func(id string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for slices.Contains(f.agent.heldFilesystems("tea-a"), id) {
+			if time.Now().After(deadline) {
+				calls, _ := f.agent.recorded()
+				t.Fatalf("the store still holds %s's directory (agent calls %v)", id, calls)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	if rec := f.serve(http.MethodDelete, "/v1/shared-filesystems/"+data, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d %s, want 204", rec.Code, rec.Body)
+	}
+	waitPurged(data)
+	if held := f.agent.heldFilesystems("tea-a"); !slices.Equal(held, []string{other}) {
+		t.Fatalf("the store holds %v, want only %s", held, other)
+	}
+
+	f.agent.fail(http.StatusServiceUnavailable, `{"error":"restarting"}`)
+	if rec := f.serve(http.MethodDelete, "/v1/shared-filesystems/"+other, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete with the store down = %d %s, want 204: the purge runs after the answer", rec.Code, rec.Body)
+	}
+	for deadline := time.Now().Add(5 * time.Second); countCalls(func() []string { c, _ := f.agent.recorded(); return c }(), "DELETE tea-a/"+other) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the purge never asked the store")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.agent.fail(0, "")
+	waitPurged(other)
+}
+
+// deletedDuringCreate is a record store whose shared filesystems a delete
+// removed while a create resolved them: it refuses the create's live record,
+// as the store's share-locked read does.
+type deletedDuringCreate struct{ settlingRecords }
+
+func (d *deletedDuringCreate) RecordSandbox(ctx context.Context, r store.SandboxRecord) error {
+	if len(r.SharedFilesystems) > 0 && r.TerminatedAt == nil {
+		return fmt.Errorf("sandbox %s: %w", r.SandboxID, store.ErrSharedFilesystemDeleted)
+	}
+	return d.settlingRecords.RecordSandbox(ctx, r)
+}
+
+// A create whose filesystem a delete removed before its record was written is
+// refused with a 409 naming the field, and OpenSandbox is never asked: no
+// sandbox mounts a filesystem that no longer exists.
+func TestSandboxCreateRacingADeleteOfItsFilesystemIsRefused(t *testing.T) {
+	f := newMountFixture(t)
+	f.svc.Records = &deletedDuringCreate{}
+	rec := f.create(t, `[{"name":"data","mountPath":"/data"}]`)
+	if _, code, _ := errorBody(t, rec); rec.Code != http.StatusConflict || code != CodeSharedFilesystemDeleted {
+		t.Fatalf("create = %d %s, want 409 %s", rec.Code, rec.Body, CodeSharedFilesystemDeleted)
+	}
+	if n := countCalls(f.os.lifecycleCalls(), "create "); n != 0 {
+		t.Fatalf("OpenSandbox was asked to create %d sandboxes", n)
+	}
+}
+
+// w8-routine/m986 end to end on the control-plane store: a read-only mount
+// reads back from the record as readOnly, and the filesystem it mounts cannot
+// be deleted while its sandbox has not ended, running or suspended (Render's
+// 409 shared_filesystem_in_use). Once the sandbox is terminated the delete
+// answers 204, the store's agent removes the directory, and the name is free:
+// a create of it makes a new filesystem.
+func TestSharedFilesystemDeleteWaitsForItsSandboxesPG(t *testing.T) {
+	f := recordsFixture(t)
+	f.svc.SharedFilesystems = f.st
+	agent, client := newSFSAgent(t, f.os)
+	f.svc.SharedFilesystemAgent = client
+
+	code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sharedFilesystems":[{"name":"dataset","mountPath":"/data","readOnly":true}]}`, f.ws))
+	if code != http.StatusCreated {
+		t.Fatalf("create = %d %s", code, body)
+	}
+	f.settleCreates()
+	var mounted Sandbox
+	_ = json.Unmarshal([]byte(body), &mounted)
+	if _, _, raw := f.getSandbox(t, "id-a", mounted.ID); !strings.Contains(raw, `"sharedFilesystems":[{"name":"dataset","mountPath":"/data","readOnly":true}]`) {
+		t.Fatalf("get = %s, want the read-only mount", raw)
+	}
+	code, body = f.do(t, http.MethodGet, "/v1/shared-filesystems?ownerId="+f.ws, "")
+	var filesystems []SharedFilesystem
+	if err := json.Unmarshal([]byte(body), &filesystems); err != nil || len(filesystems) != 1 {
+		t.Fatalf("shared filesystems = %d %s", code, body)
+	}
+	sfsID := filesystems[0].ID
+
+	inUse := func(when string) {
+		t.Helper()
+		code, body := f.do(t, http.MethodDelete, "/v1/shared-filesystems/"+sfsID, "")
+		if code != http.StatusConflict || !strings.Contains(body, `"code":"shared_filesystem_in_use"`) {
+			t.Fatalf("delete while the sandbox %s = %d %s, want 409 shared_filesystem_in_use", when, code, body)
+		}
+	}
+	inUse("runs")
+	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+mounted.ID+"/suspend?ownerId="+f.ws, ""); code != http.StatusAccepted && code != http.StatusNoContent {
+		t.Fatalf("suspend = %d %s", code, body)
+	}
+	inUse("is suspended")
+	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+mounted.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
+		t.Fatalf("terminate = %d %s", code, body)
+	}
+	if code, body := f.do(t, http.MethodDelete, "/v1/shared-filesystems/"+sfsID, ""); code != http.StatusNoContent {
+		t.Fatalf("delete once the sandbox is terminated = %d %s, want 204", code, body)
+	}
+	for deadline := time.Now().Add(5 * time.Second); slices.Contains(agent.heldFilesystems(f.ws), sfsID); {
+		if time.Now().After(deadline) {
+			calls, _ := agent.recorded()
+			t.Fatalf("the store still holds %s (agent calls %v)", sfsID, calls)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if code, body := f.do(t, http.MethodDelete, "/v1/shared-filesystems/"+sfsID, ""); code != http.StatusNotFound {
+		t.Fatalf("a second delete = %d %s, want 404", code, body)
+	}
+	code, body = f.do(t, http.MethodPost, "/v1/shared-filesystems", fmt.Sprintf(`{"ownerId":%q,"name":"dataset"}`, f.ws))
+	if code != http.StatusCreated || strings.Contains(body, sfsID) {
+		t.Fatalf("a create of the deleted name = %d %s, want 201 with a new id", code, body)
+	}
+	// The terminated sandbox still reads its mount, as an ended sandbox does.
+	if _, _, raw := f.getSandbox(t, "id-a", mounted.ID); !strings.Contains(raw, `"readOnly":true`) {
+		t.Fatalf("the terminated sandbox reads %s, want its read-only mount", raw)
+	}
 }
