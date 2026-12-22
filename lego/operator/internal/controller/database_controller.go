@@ -1272,7 +1272,16 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	dbname := db.Spec.EffectiveDatabaseName(db.Name)
 	owner := db.Spec.EffectiveDatabaseUser(db.Name)
 
-	backups, reason, err := r.prepareBackups(ctx, &db, plan)
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	cluster.SetName(db.Name)
+	cluster.SetNamespace(db.Namespace)
+	storageGB, result, done, err := r.databaseStorageIntent(ctx, &db, cluster, storageGB)
+	if done || err != nil {
+		return result, err
+	}
+
+	backups, reason, err := r.prepareBackups(ctx, &db, plan, cluster)
 	if err != nil {
 		return r.dbFail(ctx, &db, reason, err)
 	}
@@ -1286,14 +1295,6 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{RequeueAfter: backupKeyRequeue}, nil
 	}
 
-	cluster := &unstructured.Unstructured{}
-	cluster.SetGroupVersionKind(cnpgClusterGVK)
-	cluster.SetName(db.Name)
-	cluster.SetNamespace(db.Namespace)
-	storageGB, result, done, err := r.databaseStorageIntent(ctx, &db, cluster, storageGB)
-	if done || err != nil {
-		return result, err
-	}
 	if err := r.growVolumes(ctx, &db, storageGB); err != nil {
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
 	}
@@ -1394,7 +1395,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	applyReadReplicaSyncStatus(&db, replicas.sync)
 
 	if db.Spec.Suspended {
-		return r.settleSuspended(ctx, &db, soonerRequeue(exportRequeue, tlsRequeue, preloadRequeue(preloadHeld), monitoringRequeue, poolerDelay))
+		return r.settleSuspended(ctx, &db, soonerRequeue(exportRequeue, tlsRequeue, preloadRequeue(preloadHeld), monitoringRequeue, poolerDelay, backups.storeRetry))
 	}
 
 	// The primary and any HA standby. Read the accepted intent so readiness
@@ -1403,7 +1404,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	desiredInstances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
 
 	requeue := soonerRequeue(exportRequeue, diskRequeue, tlsRequeue, r.walArchiveStallRequeue(backups.enabled), replicas.requeue,
-		preloadRequeue(preloadHeld), monitoringRequeue)
+		preloadRequeue(preloadHeld), monitoringRequeue, backups.storeRetry)
 	if pooledHostsPending(&db) {
 		requeue = soonerRequeue(requeue, pooledHostRequeue)
 	}
@@ -1448,7 +1449,22 @@ type databaseBackupIntent struct {
 	// keyPending holds the Database until its workspace's backup key exists
 	// (projectBackupCredentialScope).
 	keyPending bool
+	// storeRetry paces the next projection of a store that could not be
+	// projected again while the Cluster archives through the copy projected
+	// before (conditionBackupStore); 0 otherwise.
+	storeRetry time.Duration
 }
+
+// conditionBackupStore is False while a serving Database's backup store
+// cannot be projected again. The Cluster keeps archiving through the copy
+// already in its namespace, so Ready keeps following the Cluster, as Render's
+// status follows the instance (w6/304). WALArchiving reports whether that
+// copy still archives.
+const conditionBackupStore = "BackupStore"
+
+// backupStoreRetryRequeue paces the next projection attempt of a Database
+// that serves through a stale backup store copy.
+const backupStoreRetryRequeue = time.Minute
 
 // prepareBackups resolves the Database's backup intent and projects the Barman
 // ObjectStore into its namespace when backups are on. A non-empty reason
@@ -1458,7 +1474,7 @@ type databaseBackupIntent struct {
 // this cluster gets its OWN backups additionally needs the plan to opt in.
 // Restoring to a new instance without a store is a hard error (nothing to
 // restore from) — fail loudly rather than silently init an empty db.
-func (r *DatabaseReconciler) prepareBackups(ctx context.Context, db *appv1alpha1.Database, plan tiers.PostgresTier) (databaseBackupIntent, string, error) {
+func (r *DatabaseReconciler) prepareBackups(ctx context.Context, db *appv1alpha1.Database, plan tiers.PostgresTier, cluster *unstructured.Unstructured) (databaseBackupIntent, string, error) {
 	intent := databaseBackupIntent{storeConfigured: r.Backup.configured()}
 	if intent.storeConfigured {
 		intent.store = &r.Backup
@@ -1468,6 +1484,7 @@ func (r *DatabaseReconciler) prepareBackups(ctx context.Context, db *appv1alpha1
 	if db.Spec.Recovery != nil && !intent.storeConfigured {
 		return intent, appv1alpha1.ReasonRecoveryUnavailable, fmt.Errorf("recovery requested but no backup store is configured")
 	}
+	meta.RemoveStatusCondition(&db.Status.Conditions, conditionBackupStore)
 	// The Barman ObjectStore and its S3 credential are namespaced, and GitOps
 	// installs exactly one of each in the shared apps namespace. A Database in a
 	// tenant namespace (ADR043 D8.4) therefore needs both projected there before
@@ -1477,11 +1494,39 @@ func (r *DatabaseReconciler) prepareBackups(ctx context.Context, db *appv1alpha1
 	if intent.enabled {
 		key, err := r.reconcileTenantBackupStore(ctx, db)
 		if err != nil {
-			return intent, appv1alpha1.ReasonBackupStoreUnavailable, err
+			// A Cluster that already archives names the copy an earlier
+			// pass projected, so it is not dangling: the database serves
+			// and archives on, and is not failed for a refresh.
+			if transientAPIError(err) || !clusterArchives(cluster) {
+				return intent, appv1alpha1.ReasonBackupStoreUnavailable, err
+			}
+			logf.FromContext(ctx).Error(err, "projecting the backup store; the Cluster archives through its earlier copy", "name", db.Name)
+			meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
+				Type: conditionBackupStore, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonBackupStoreUnavailable,
+				Message: err.Error(), ObservedGeneration: db.Generation,
+			})
+			intent.storeRetry = backupStoreRetryRequeue
+			return intent, "", nil
 		}
 		intent.keyPending = key == backupKeyPending
 	}
 	return intent, "", nil
+}
+
+// clusterArchives reports whether the live Cluster already archives its WAL
+// through the Barman Cloud plugin, so the ObjectStore it names was projected
+// into its namespace before.
+func clusterArchives(cluster *unstructured.Unstructured) bool {
+	if cluster.GetResourceVersion() == "" {
+		return false
+	}
+	plugins, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "plugins")
+	for _, plugin := range plugins {
+		if p, ok := plugin.(map[string]any); ok && p["name"] == barmanCloudPluginName && p["isWALArchiver"] == true {
+			return true
+		}
+	}
+	return false
 }
 
 // reconcileCluster projects the Database onto its CNPG Cluster (same name, same

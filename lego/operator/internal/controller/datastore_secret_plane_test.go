@@ -624,6 +624,118 @@ func TestDatabaseWaitsForItsWorkspaceBackupKey(t *testing.T) {
 	}
 }
 
+// TestServingDatabaseStaysAvailableWhenItsBackupStoreCannotBeProjected: a
+// paid Database whose Cluster already archives stays Ready, so bex-api reads
+// it `available` as Render does, when its backup store cannot be projected
+// again (w6/304: four serving, archiving databases read `unavailable` with
+// BackupStoreUnavailable). Its Cluster keeps archiving through the copy, the
+// failure is on BackupStore and retried, and a projection that works again
+// clears it. A new Database still fails and gets no Cluster.
+func TestServingDatabaseStaysAvailableWhenItsBackupStoreCannotBeProjected(t *testing.T) {
+	ctx := context.Background()
+	const src, tenant, name = "default", "tea-00000000000000000005", "bex-db-backup-s3"
+	scheme := datastoreSecretScheme(t)
+	for _, gvk := range []schema.GroupVersionKind{cnpgClusterGVK, cnpgDatabaseGVK, cnpgBackupGVK, cnpgScheduledBackupGVK, cnpgPoolerGVK, barmanCloudObjectStoreGVK} {
+		scheme.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
+	}
+	newSourceStore := func() *unstructured.Unstructured {
+		store := &unstructured.Unstructured{}
+		store.SetGroupVersionKind(barmanCloudObjectStoreGVK)
+		store.SetNamespace(src)
+		store.SetName(tenantBackupObjectStoreName)
+		if err := unstructured.SetNestedField(store.Object, "30d", "spec", "retentionPolicy"); err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	newDatabase := func(id string) *appv1alpha1.Database {
+		return &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: tenant, UID: types.UID("uid-" + id),
+				Labels: map[string]string{labelWorkspace: tenant}, Finalizers: []string{dbFinalizer}},
+			Spec: appv1alpha1.DatabaseSpec{Name: id, Plan: "basic-256mb"},
+		}
+	}
+	setup := func(db *appv1alpha1.Database, objs ...client.Object) (*DatabaseReconciler, client.Client, reconcile.Request) {
+		credential := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: src, Name: name},
+			Data: map[string][]byte{backupAccessKey: []byte("shared-key"), backupSecretKey: []byte("shared-secret")}}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objs, db, credential)...).
+			WithStatusSubresource(&appv1alpha1.Database{}).Build()
+		r := &DatabaseReconciler{Client: cl, Scheme: scheme, SecretClient: cl, BackupSourceNamespace: src,
+			Backup: BackupStore{DestinationPath: "s3://x/postgres", EndpointURL: "https://e", S3Secret: name}}
+		return r, cl, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(db)}
+	}
+
+	t.Run("a serving database", func(t *testing.T) {
+		source := newSourceStore()
+		r, cl, req := setup(newDatabase("dpg-serving"), source)
+		reconcileDB(t, r, cl, req)
+		setClusterStatus(t, cl, req, "Cluster in healthy state", 1, 0)
+		if got := reconcileDB(t, r, cl, req); got.Status.Phase != appv1alpha1.DBPhaseReady {
+			t.Fatalf("a healthy Cluster's Database reads %q before the store fails, want Ready", got.Status.Phase)
+		}
+
+		if err := cl.Delete(ctx, source); err != nil {
+			t.Fatal(err)
+		}
+		result, err := r.Reconcile(ctx, req)
+		if err != nil {
+			t.Fatalf("a serving database's reconcile failed on its backup store: %v", err)
+		}
+		var got appv1alpha1.Database
+		if err := cl.Get(ctx, req.NamespacedName, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status.Phase != appv1alpha1.DBPhaseReady || readyReason(got) != "True/"+appv1alpha1.ReasonProvisioned {
+			t.Fatalf("a serving database reads phase %q Ready %s once its backup store cannot be projected, want Ready/Provisioned",
+				got.Status.Phase, readyReason(got))
+		}
+		c := meta.FindStatusCondition(got.Status.Conditions, conditionBackupStore)
+		if c == nil || c.Status != metav1.ConditionFalse || c.Reason != appv1alpha1.ReasonBackupStoreUnavailable {
+			t.Fatalf("the store failure is not recorded: %+v", c)
+		}
+		if !got.Status.BackupsEnabled {
+			t.Error("a database archiving through its projected store reads BackupsEnabled false")
+		}
+		if result.RequeueAfter <= 0 || result.RequeueAfter > backupStoreRetryRequeue {
+			t.Errorf("the projection is retried after %v, want within %v", result.RequeueAfter, backupStoreRetryRequeue)
+		}
+		cluster := &unstructured.Unstructured{}
+		cluster.SetGroupVersionKind(cnpgClusterGVK)
+		if err := cl.Get(ctx, req.NamespacedName, cluster); err != nil {
+			t.Fatal(err)
+		}
+		if !clusterArchives(cluster) {
+			t.Fatal("the Cluster stopped archiving because its store could not be projected again")
+		}
+
+		if err := cl.Create(ctx, newSourceStore()); err != nil {
+			t.Fatal(err)
+		}
+		if got := reconcileDB(t, r, cl, req); meta.FindStatusCondition(got.Status.Conditions, conditionBackupStore) != nil {
+			t.Fatal("BackupStore stayed False after the projection worked again")
+		}
+	})
+
+	t.Run("a new database", func(t *testing.T) {
+		r, cl, req := setup(newDatabase("dpg-new"))
+		if _, err := r.Reconcile(ctx, req); err == nil {
+			t.Fatal("a new database with no backup store to project reconciled cleanly")
+		}
+		var got appv1alpha1.Database
+		if err := cl.Get(ctx, req.NamespacedName, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status.Phase != appv1alpha1.DBPhaseFailed || readyReason(got) != "False/"+appv1alpha1.ReasonBackupStoreUnavailable {
+			t.Fatalf("a new database reads phase %q Ready %s, want Failed/BackupStoreUnavailable", got.Status.Phase, readyReason(got))
+		}
+		cluster := &unstructured.Unstructured{}
+		cluster.SetGroupVersionKind(cnpgClusterGVK)
+		if err := cl.Get(ctx, req.NamespacedName, cluster); !apierrors.IsNotFound(err) {
+			t.Fatalf("a Cluster was created with no backup store projected: %v", err)
+		}
+	})
+}
+
 // TestPendingKeyValueServesWhileItsBackupWaits: only a Key Value's backup
 // waits for its workspace's key; the store itself is provisioned at once.
 func TestPendingKeyValueServesWhileItsBackupWaits(t *testing.T) {
