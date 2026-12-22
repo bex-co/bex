@@ -1,6 +1,6 @@
 # w4 · m200 — Preserve logical records in mixed stdout/stderr pod logs
 
-**Worker:** worker4 **Goal:** complete stdout and stderr records survive live/fallback pod-log reads without joining or splitting their message bytes. **Status:** blocked
+**Worker:** worker4 **Goal:** complete stdout and stderr records survive live/fallback pod-log reads without joining or splitting their message bytes. **Status:** todo (t001, t003 and t006 done)
 
 ## Tasks (in order)
 
@@ -37,3 +37,11 @@
 - **Unverified:** live node version, the proposed producer patch/artifact, non-web resources, WebSocket/CLI/MCP, node rollover, and the original Cron controls. Concrete verification work is assigned, not claimed complete.
 
 **Blocked 2026-10-11:** the patched kubelet is built, reproducible, published (`bex-kubelet/v1.34.9-cri-records.1`, sha256 `0857047b…`), wired into the Packer bake and guarded, and is proven on a real kubelet's pod API. Commits: 1f3d18dd3 and 7a93270cf. Production nodes still run the stock reader. The next step needs the user: approve the `production-snapshot` environment for a `snapshot.yml` bake, then canary and roll the nodes (`infra/packer/README.md`). After that come t002 steps 3–4, the t004 live replay, t005, the t007 zero-Loki check and t008. Evidence is in [verification.md](verification.md).
+
+## 解阻记录 2026-12-21（复核证据，非用户决定）
+
+- **涉及：** w4/m200 的 t002、t004、t005、t007、t008。**核查版本：** `origin/main` `b5666a1112`。
+- **结论：** 2026-10-11 的卡点（批准 `production-snapshot`、烘焙镜像、滚动节点）已由 w5/m988 和 2026-12-18 的重建完成。`infra/packer/bex-worker.pkr.hcl` 固定 `bex-kubelet/v1.35.12-cri-records.1`；CAPH 模板使用 `bex-worker-k8s-1-35-r20261218`；2026-12-22T03:58Z 的 `app-cluster (CAPH)` 显示机群收敛于 v1.35.12。`production-snapshot` 环境也没有人工审批规则。
+- **尚未验证：** 没有直接读取节点上 kubelet 的 sha256，也没有做线上重放。
+- **worker 下一步：** 先确认 `r20261218` 快照的 `bex.co/kubelet` 标签或节点二进制为 `e7d1e31adc36…`，据此完成 t002 第 3–4 步；再做 t004 的线上重放、t005、t007、t008。版本号按 v1.35.12 更新。
+- **验收不变。** 若本 checkout 缺少生产或 QA 凭据，按缺少的具体凭据重新停放。
