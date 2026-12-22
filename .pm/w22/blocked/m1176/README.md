@@ -1,6 +1,6 @@
 # w22 · m1176 — The Metrics page's request and latency charts answer from Loki in under 1.5 s, and a 7-day range never times out
 
-**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** blocked (t001, t002, t003, t006, t007 done in `e65ee82b85`; t004 step 1 timed on production 2026-12-16, its step 2 reads the `metrics` p95 after 2026-12-22T09:28Z)
+**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** blocked (t001, t002, t003, t006, t007 done in `e65ee82b85`; t004 and t005 done on production 2026-12-22; t008 waits for definition of done point 2's 7-day half, carried by w22/m1206, and point 3's CPU and memory charts, carried by w22/118)
 
 ## Tasks (in order)
 
@@ -9,8 +9,8 @@
 | [t001](done/t001.md) | The Metrics page's Loki-backed chart reads go unbatched, so the CPU and memory charts never wait on them — **DONE** | 30m | — |
 | [t002](done/t002.md) | Without a host or path filter, request and latency reads skip JSON extraction, and the percentile reads run concurrently — **DONE** | 1h30 | — |
 | [t003](done/t003.md) | Windows align to the step, the per-line time filter goes, Loki's results cache is on and its CPU limit raised — **DONE** | 1h30 | t002 |
-| [t004](t004.md) | Production: 12-hour and 7-day reads on the busiest services, and the `metrics` p95 over 7 days | 45m | t001, t002, t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
+| [t004](done/t004.md) | Production: 12-hour and 7-day reads on the busiest services, and the `metrics` p95 over 7 days — **DONE** | 45m | t001, t002, t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
 | [t008](t008.md) | Closeout | 10m | t007 |
@@ -72,6 +72,71 @@ Total: **8 tasks, ~5h50m**.
   - t004 step 2 reads the `metrics` operation's p95 and p99 over 2026-12-15T09:28Z to 2026-12-22T09:28Z against the before figures (point 3).
   - In a QA session in `bex-canary`, it also times the CPU and memory charts from the page opening.
   - Then t005 and t008. Point 2's 7-day half is named as carried by w22/102, as t004's acceptance allows.
+
+## Reading (2026-12-22, `/loopx w22`): the `metrics` p95 holds, the CPU and memory charts do not
+
+- **Affected:** t004 and t005 done, t008 waits. **Source:** verified evidence, no user decision.
+- **The gate held.** The date gate 2026-12-22T09:28Z has passed. Pin `d5815b32e711` (commit `7c3fdbc5b3`, 2026-12-22T15:34Z) carries `e65ee82b85`.
+- **What production ran.**
+  - **Loki.** The 2026-12-18 rebuild started `loki-0` again at 07:57:24Z, with this milestone's configuration. Its config has `cache_results: true`, an embedded results cache of 100 MB kept 12 h and `max_cache_freshness_per_query: 10m`, and the pod runs with 3 CPU and 1536 MiB limits. The same pod has run since then.
+  - **bex-api.** Every pin since 2026-12-15 carries `e65ee82b85`. From 2026-12-21T14:03Z, when its first pod started on pin `c7652b19a3c4`, bex-api has also run two later changes:
+    - [w22/m1206](../m1206/README.md)'s recorded request-log reads (`014133e676`). Their marker series begins at about 2026-12-21T13:47Z.
+    - [w22/108](../../done/108.md)'s Render steps (`93c7306eb0`): 240 s up to 12 hours and a day at 7 days for the request charts, and 30 s up to 12 hours for the Application card.
+  - **What cannot be read.** Prometheus and Loki hold nothing before 2026-12-18T07:57:57Z.
+
+### t004 step 2: the `metrics` operation over the 7 days from 2026-12-15T09:28Z
+
+- **Method.** The figures come from `bex_api_graphql_operation_duration_seconds{operation="metrics"}` on every bex-api pod.
+  - Each bucket series' raw samples were summed exactly: a counter reset and a series born inside the window are both counted. PromQL's `increase()` would extrapolate, and it drops each new series' first sample.
+  - Quantiles are interpolated inside the histogram buckets, as `histogram_quantile` does.
+  - Prometheus's own `histogram_quantile(increase(…))` over the same window gives p95 0.226 s.
+- **Two of the 7 days were lost in the rebuild.** Of the 7 days, 2026-12-16T06:00Z to 2026-12-18T07:58Z is gone. The rest:
+
+| Span | Calls | p50 | p95 | p99 | Mean | Over 1 s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-15T09:28Z to 2026-12-16T06:00Z (read 2026-12-16, above) | 36 | 0.018 s | 0.226 s | 0.41 s | 0.049 s | — |
+| 2026-12-18T07:58Z to 2026-12-21T14:03Z (this milestone alone) | 72 | 0.058 s | 0.428 s | 0.640 s | 0.107 s | 0 |
+| 2026-12-21T14:03Z to 2026-12-22T09:28Z (with w22/m1206 and w22/108) | 367 | 0.041 s | 0.221 s | 0.271 s | 0.063 s | 0 |
+| **2026-12-18T07:58Z to 2026-12-22T09:28Z** | **439** | **0.043 s** | **0.237 s** | **0.435 s** | **0.070 s** | **0** |
+| Before (2026-12-14T00:36Z to 2026-12-15) | 34 | — | 2.88 s | 4.6 s | 0.374 s | — |
+
+- **Point 3's p95 holds** on the 4.9 days that can be read. The readable spans give p95 0.237 s and p99 0.435 s against a target of 1 s (before: 2.88 s), and none of the 439 calls after the rebuild took more than 1 s. The p95 on the 7 days as a whole could have passed 1 s only if more than 25 calls, over 5% of all its calls, had taken longer than that in the 2.1 lost days. The judgement uses the readable part, because a whole 7-day window that ran this milestone without w22/m1206 can no longer be read.
+- **Point 3's CPU and memory charts do not hold.** They draw 1.1 to 1.6 s after the page's chart sections appear, not within 0.5 s.
+  - **Method.** The QA user's session opened the Metrics page of the busiest request-log service (bex's own) at the default 12-hour range, 2026-12-22 from 22:15Z to 22:30Z. A script in the page noted when each chart section's title appeared and when its chart drew points. The QA user's own workspace, `bex-canary`, could not be used: it now requires two-factor authentication, which the QA user does not have.
+  - **Hard load, 5 runs:**
+    - The sections appear 0.75 to 1.77 s after navigation starts.
+    - Total Requests and Response Times draw 0.34 to 0.52 s after that, and CPU and Memory 1.11 to 1.59 s after it.
+  - **In-app navigation from Events, 4 runs:**
+    - The sections appear 0.26 to 0.60 s after the click.
+    - CPU and Memory draw 1.44 to 1.83 s after the click, which is 1.18 to 1.56 s after the sections.
+  - **Why.** t001 took the Loki reads out of the batch, and they now answer alone in 0.26 to 0.52 s. The CPU and memory reads still travel in one batch with Deploys, MetricsRetention, MetricsFilters, ServiceInstances, MonthToDateBandwidth and ServiceEvents: 15 members, 9 of them `Metrics` reads.
+    - bex-api runs a batch's members one after another. That adds up to about 0.8 s of server time, and the batch took 1.0 to 1.7 s.
+    - Render's dashboard sends each operation in its own request.
+    - [w22/118](../../118.md) carries it.
+- **Point 2.** The 12-hour half holds for a read alone, from 2026-12-16 above. The 7-day half for the busiest service is carried by [w22/m1206](../m1206/README.md), whose recorded series cover 7 days from about 2026-12-28T13:47Z. It was not timed again here: until then a 7-day read still scans most of its days in Loki.
+
+### t005: Render parity
+
+- **Against Render.** The comparison uses Render's public dashboard bundle, read for [metrics-page.md § Steps a service's page reads at](../../../../docs/render-artifacts/metrics-page.md#steps-a-services-page-reads-at-w22108-2026-12-21).
+  - The ranges and steps now match Render's since w22/108: 240 s up to 12 hours, 1,800 s up to 2 days and a day beyond for the request charts.
+  - The percentiles match: p50, p75, p90 and p99, with p90 the default.
+  - This milestone moved no value. The whole step buckets are read on the step grid, and the window's own edges are clipped, as before.
+  - How Render's server places a bucket on the grid, and how it computes a percentile, cannot be read without a Render account ([metrics-page.md § Request and latency reads at a week](../../../../docs/render-artifacts/metrics-page.md#request-and-latency-reads-at-a-week-w22m1206-2026-12-20)).
+  - The one difference found is the batch: Render's dashboard sends each GraphQL operation in its own request (`HttpLink`, no `BatchHttpLink` in its bundle). It is filed as w22/118 with the chart timing.
+- **REST, GraphQL and MCP give the same values.** On 2026-12-22, the same QA session read `GET /v1/metrics/http-requests` and `/v1/metrics/http-latency` (p90), GraphQL `metrics` and MCP `get_metrics` for the same windows. Each pair of surfaces agreed on every point, with the same units, count and seconds:
+
+| Service, window, step | Points | REST = GraphQL = MCP |
+| --- | --- | --- |
+| Busiest, 1 h on the grid (21:00Z to 22:00Z), 240 s | 15 + 15 | every point, both metrics |
+| Busiest, 12 h on the grid (10:00Z to 22:00Z), 240 s | 180 + 180 | every point, both metrics |
+| Busiest, 12 h off the grid (10:03:17Z to 21:58:41Z), 240 s | 180 + 180 | every point, both metrics |
+| Fifth busiest, 7 days, 86,400 s | 5 + 5 | every point, both metrics |
+
+- **The values match Loki's own count.** Read straight from production Loki with `count_over_time` on the same request stream, the busiest service's 10:04Z to 10:08Z bucket has 927 lines and its 21:56Z to 22:00Z bucket 888, as all three surfaces answered. The clipped edges of the off-grid window match too: 208 lines from 10:03:17Z and 621 lines to 21:58:41Z.
+- **Next (t008), from date gate 2026-12-28T14:00Z:**
+  - Time the busiest service's 7-day pair with t004's method, or cite w22/m1206's t004 reading if it is on the board.
+  - Time the CPU and memory charts as above, once w22/118 runs on production.
+  - Close the milestone if both hold. Otherwise park it behind what is left, with ``pin must carry `<sha>` `` naming w22/118's commit once that commit exists.
 
 ## Source + Goal linkage
 
