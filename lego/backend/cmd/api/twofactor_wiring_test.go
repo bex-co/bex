@@ -40,7 +40,10 @@ type noCreatorKeys struct{}
 func (noCreatorKeys) Create(context.Context, string, string, core.SignIn) (apikeys.APIKey, error) {
 	return apikeys.APIKey{}, nil
 }
-func (noCreatorKeys) List(context.Context) ([]apikeys.APIKey, error)  { return nil, nil }
+func (noCreatorKeys) List(context.Context) ([]apikeys.APIKey, error) { return nil, nil }
+func (noCreatorKeys) Get(context.Context, string) (apikeys.APIKey, error) {
+	return apikeys.APIKey{}, core.ErrNotFound
+}
 func (noCreatorKeys) Delete(context.Context, string) error            { return nil }
 func (noCreatorKeys) Touch(context.Context, string, time.Time) error  { return nil }
 func (noCreatorKeys) KeyOwner(context.Context, string) (string, bool) { return "", false }

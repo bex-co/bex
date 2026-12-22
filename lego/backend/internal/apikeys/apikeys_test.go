@@ -59,6 +59,14 @@ func (f *fakeKeyStore) List(context.Context) ([]APIKey, error) {
 	return out, nil
 }
 
+func (f *fakeKeyStore) Get(_ context.Context, id string) (APIKey, error) {
+	k, ok := f.keys[id]
+	if !ok {
+		return APIKey{}, core.ErrNotFound
+	}
+	return k, nil
+}
+
 func (f *fakeKeyStore) Delete(_ context.Context, id string) error {
 	if _, ok := f.keys[id]; !ok {
 		return core.ErrNotFound
@@ -150,6 +158,17 @@ func (b *fakeBinder) AccountDeletionTombstoned(context.Context, string) (bool, e
 	pending := b.deletionReads[0]
 	b.deletionReads = b.deletionReads[1:]
 	return pending, nil
+}
+
+func (b *fakeBinder) WorkspaceKeys(_ context.Context, tenantID string) ([]string, error) {
+	var ids []string
+	for id, owner := range b.bound {
+		if owner == tenantID {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
 
 type lockingBinder struct {
@@ -1086,7 +1105,10 @@ type recordingStore struct {
 func (recordingStore) Create(context.Context, string, string, core.SignIn) (APIKey, error) {
 	return APIKey{}, nil
 }
-func (recordingStore) List(context.Context) ([]APIKey, error)          { return nil, nil }
+func (recordingStore) List(context.Context) ([]APIKey, error) { return nil, nil }
+func (recordingStore) Get(context.Context, string) (APIKey, error) {
+	return APIKey{}, core.ErrNotFound
+}
 func (recordingStore) Delete(context.Context, string) error            { return nil }
 func (recordingStore) KeyOwner(context.Context, string) (string, bool) { return "", false }
 func (r recordingStore) Touch(_ context.Context, _ string, at time.Time) error {
@@ -1168,7 +1190,7 @@ func TestHydraListFollowsCursorPages(t *testing.T) {
 			{ClientID: "k3", Metadata: map[string]any{apiKeyMarker: true}},
 		},
 	}
-	nextFor := map[string]string{"": "/admin/clients?limit=500&page_token=cursor-2"}
+	nextFor := map[string]string{"": "/admin/clients?page_size=500&page_token=cursor-2"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/admin/clients" {
 			http.NotFound(w, r)
@@ -1346,17 +1368,6 @@ type workspaceKeys struct {
 
 func newWorkspaceKeys() *workspaceKeys {
 	return &workspaceKeys{fakeBinder: newFakeBinder(), refused: map[string]bool{}}
-}
-
-func (b *workspaceKeys) WorkspaceKeys(_ context.Context, tenantID string) ([]string, error) {
-	var out []string
-	for id, owner := range b.bound {
-		if owner == tenantID {
-			out = append(out, id)
-		}
-	}
-	slices.Sort(out)
-	return out, nil
 }
 
 func (b *workspaceKeys) RevokeWorkspaceKey(_ context.Context, tenantID, clientID string) error {

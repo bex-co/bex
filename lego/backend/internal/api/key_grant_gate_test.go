@@ -1282,6 +1282,18 @@ func (b *memKeyBinder) UnbindKey(_ context.Context, clientID string) error {
 	return nil
 }
 
+func (b *memKeyBinder) WorkspaceKeys(_ context.Context, tenantID string) ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var ids []string
+	for id, owner := range b.bound {
+		if owner == tenantID {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 func (b *memKeyBinder) TenantForKey(_ context.Context, clientID string) (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

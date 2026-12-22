@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -85,7 +87,7 @@ func (s *Service) ListAccountAPIKeys(ctx context.Context) ([]accountAPIKey, erro
 	if err != nil || len(bindings) == 0 {
 		return out, err
 	}
-	keys, err := s.APIKeys.List(ctx)
+	keys, err := ReadKeys(ctx, s.APIKeys, slices.Sorted(maps.Keys(bindings)))
 	if err != nil {
 		return nil, err
 	}

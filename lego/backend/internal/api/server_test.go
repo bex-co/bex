@@ -1788,6 +1788,16 @@ func (f *fakeKeyStore) List(context.Context) ([]apikeys.APIKey, error) {
 	return out, nil
 }
 
+func (f *fakeKeyStore) Get(_ context.Context, id string) (apikeys.APIKey, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key, ok := f.keys[id]
+	if !ok {
+		return apikeys.APIKey{}, core.ErrNotFound
+	}
+	return key, nil
+}
+
 func (f *fakeKeyStore) Delete(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

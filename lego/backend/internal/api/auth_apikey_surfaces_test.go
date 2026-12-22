@@ -70,6 +70,16 @@ func (s *hydraKeys) List(context.Context) ([]apikeys.APIKey, error) {
 	return out, nil
 }
 
+func (s *hydraKeys) Get(_ context.Context, id string) (apikeys.APIKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key, ok := s.live[id]
+	if !ok {
+		return apikeys.APIKey{}, core.ErrNotFound
+	}
+	return key, nil
+}
+
 func (s *hydraKeys) Delete(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -129,6 +139,18 @@ func (k *keyWorkspaces) UnbindKey(ctx context.Context, clientID string) error {
 	delete(k.of, clientID)
 	k.mu.Unlock()
 	return k.revocations.BumpOAuthRevocation(ctx, clientID, clientID)
+}
+
+func (k *keyWorkspaces) WorkspaceKeys(_ context.Context, tenantID string) ([]string, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var ids []string
+	for id, owner := range k.of {
+		if owner == tenantID {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 func (k *keyWorkspaces) TenantForKey(_ context.Context, clientID string) (string, bool) {

@@ -65,7 +65,7 @@ Only the Blueprint apply loop enforced `BEX_MAX_BLUEPRINT_GROUPINGS`; direct RES
 
 ### 7 — Hydra client list pagination
 
-`hydraAPIKeys.List` issued one `GET /admin/clients?page_size=500` — not a documented Hydra parameter — and read only the default first page. Past 500 global clients, workspace keys on later pages were invisible to the active-key quota and inventory. The list now follows Hydra's cursor (`Link` header, `rel="next"`), keeping only the path?query of the advertised URL so the loop stays pinned to the admin endpoint, bounded at 20 pages; a Link-free response degrades to the old one-page behavior. Termination is the Link header alone (a short page may still carry a cursor). Test: `TestHydraListFollowsCursorPages`.
+`hydraAPIKeys.List` issued one `GET /admin/clients?page_size=500` — not a documented Hydra parameter — and read only the default first page. Past 500 global clients, workspace keys on later pages were invisible to the active-key quota and inventory. The list now follows Hydra's cursor (`Link` header, `rel="next"`), keeping only the path?query of the advertised URL so the loop stays pinned to the admin endpoint, bounded at 20 pages; a Link-free response degrades to the old one-page behavior. Termination is the Link header alone (a short page may still carry a cursor). Test: `TestHydraListFollowsCursorPages`. **Amended 2026-12-22:** the page parameter is `page_size` (at most 500 on Hydra v26.2.0), and a listing now reaches its last page or returns an error. A workspace's key list, quota and member-removal teardown start from its key bindings and read those keys by id; account deletion still reads the whole registry, which also holds keys with no binding.
 
 ### 9 — pg-sni-proxy hostname index
 

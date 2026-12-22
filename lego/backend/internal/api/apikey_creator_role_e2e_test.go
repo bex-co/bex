@@ -86,6 +86,16 @@ func (k *creatorKeys) List(context.Context) ([]apikeys.APIKey, error) {
 	return out, nil
 }
 
+func (k *creatorKeys) Get(_ context.Context, id string) (apikeys.APIKey, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	key, ok := k.keys[id]
+	if !ok {
+		return apikeys.APIKey{}, core.ErrNotFound
+	}
+	return key, nil
+}
+
 func (k *creatorKeys) Delete(_ context.Context, id string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()

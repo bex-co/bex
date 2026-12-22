@@ -34,30 +34,35 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// listCountingKeyStore is a non-Hydra APIKeyStore without keyGetter, used to
-// verify boundKey skips listing on empty/invalid IDs.
-type listCountingKeyStore struct {
-	listCalls int
+// readCountingKeyStore counts registry reads, to verify boundKey makes none on
+// empty/invalid IDs.
+type readCountingKeyStore struct {
+	reads int
 }
 
-func (s *listCountingKeyStore) Create(context.Context, string, string, core.SignIn) (APIKey, error) {
+func (s *readCountingKeyStore) Create(context.Context, string, string, core.SignIn) (APIKey, error) {
 	return APIKey{}, nil
 }
 
-func (s *listCountingKeyStore) List(context.Context) ([]APIKey, error) {
-	s.listCalls++
+func (s *readCountingKeyStore) List(context.Context) ([]APIKey, error) {
+	s.reads++
 	return nil, nil
 }
 
-func (s *listCountingKeyStore) Delete(context.Context, string) error {
+func (s *readCountingKeyStore) Get(context.Context, string) (APIKey, error) {
+	s.reads++
+	return APIKey{}, core.ErrNotFound
+}
+
+func (s *readCountingKeyStore) Delete(context.Context, string) error {
 	return core.ErrNotFound
 }
 
-func (s *listCountingKeyStore) Touch(context.Context, string, time.Time) error {
+func (s *readCountingKeyStore) Touch(context.Context, string, time.Time) error {
 	return nil
 }
 
-func (s *listCountingKeyStore) KeyOwner(context.Context, string) (string, bool) {
+func (s *readCountingKeyStore) KeyOwner(context.Context, string) (string, bool) {
 	return "", false
 }
 
@@ -106,7 +111,6 @@ func TestEmptyAPIKeyIDDoesNotHitHydraListClients(t *testing.T) {
 
 	t.Run("hydra_store_direct", func(t *testing.T) {
 		store := NewHydraAPIKeys(srv.URL)
-		getter := store.(keyGetter)
 		owners := store.(interface {
 			KeyOwner(context.Context, string) (string, bool)
 		})
@@ -116,7 +120,7 @@ func TestEmptyAPIKeyIDDoesNotHitHydraListClients(t *testing.T) {
 		ctx := context.Background()
 
 		for _, id := range invalidIDs {
-			if _, err := getter.Get(ctx, id); !errors.Is(err, core.ErrNotFound) {
+			if _, err := store.Get(ctx, id); !errors.Is(err, core.ErrNotFound) {
 				t.Errorf("Get(%q) = %v, want core.ErrNotFound", id, err)
 			}
 			if err := store.Delete(ctx, id); !errors.Is(err, core.ErrNotFound) {
@@ -186,13 +190,13 @@ func TestEmptyAPIKeyIDDoesNotHitHydraListClients(t *testing.T) {
 		assertZeroHydraRequests(t)
 	})
 
-	t.Run("non_hydra_store_skips_list", func(t *testing.T) {
+	t.Run("service_skips_the_store", func(t *testing.T) {
 		roles := memberRoles()
 		members := fakeWorkspace{}
 		for subject := range roles {
 			members[subject] = "tea-a"
 		}
-		counting := &listCountingKeyStore{}
+		counting := &readCountingKeyStore{}
 		svc := &Service{
 			Base:    &core.Base{Namespace: "default", Workspace: members, Authz: roles},
 			APIKeys: counting,
@@ -212,8 +216,8 @@ func TestEmptyAPIKeyIDDoesNotHitHydraListClients(t *testing.T) {
 				t.Errorf("dev UpdateAPIKeyPermissions(%q) = %v, want core.ErrForbidden", id, err)
 			}
 		}
-		if counting.listCalls != 0 {
-			t.Fatalf("non-Hydra store List() called %d times, want 0", counting.listCalls)
+		if counting.reads != 0 {
+			t.Fatalf("the store was read %d times, want 0", counting.reads)
 		}
 	})
 

@@ -18,6 +18,8 @@ package api
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -32,7 +34,7 @@ type loginImpactStore interface {
 	ListSSHKeysOfSubjects(ctx context.Context, subjects []string) ([]store.SSHKey, error)
 }
 
-// loginImpactKeys adapts the Hydra client list (each key's name and stamps)
+// loginImpactKeys adapts the Hydra registry (each key's name and stamps)
 // and the store's bindings onto workspaces.LoginImpactKeys.
 type loginImpactKeys struct {
 	keys  apikeys.APIKeyStore
@@ -56,15 +58,13 @@ func (l loginImpactKeys) BoundAPIKeys(ctx context.Context, workspaceIDs []string
 	if err != nil || len(bound) == 0 {
 		return nil, err
 	}
-	keys, err := l.keys.List(ctx)
+	keys, err := apikeys.ReadKeys(ctx, l.keys, slices.Sorted(maps.Keys(bound)))
 	if err != nil {
 		return nil, err
 	}
 	out := make([]workspaces.BoundAPIKey, 0, len(bound))
 	for _, k := range keys {
-		if ws, ok := bound[k.ID]; ok {
-			out = append(out, workspaces.BoundAPIKey{ID: k.ID, Name: k.Name, WorkspaceID: ws, CreatedBy: k.CreatedBy, CreatedSignIn: k.CreatedSignIn, LastUsedAt: k.LastUsedAt})
-		}
+		out = append(out, workspaces.BoundAPIKey{ID: k.ID, Name: k.Name, WorkspaceID: bound[k.ID], CreatedBy: k.CreatedBy, CreatedSignIn: k.CreatedSignIn, LastUsedAt: k.LastUsedAt})
 	}
 	return out, nil
 }

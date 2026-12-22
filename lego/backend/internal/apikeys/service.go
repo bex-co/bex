@@ -31,6 +31,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 )
@@ -67,7 +69,12 @@ type APIKey struct {
 type APIKeyStore interface {
 	// Create mints a key stamped with its creator's subject and sign-in.
 	Create(ctx context.Context, name, createdBy string, signIn core.SignIn) (APIKey, error)
+	// List returns every key, or an error: never part of the list. Its cost
+	// grows with the whole registry, so a read of known keys uses ReadKeys.
 	List(ctx context.Context) ([]APIKey, error)
+	// Get reads one key (secret omitted); an unknown client, or one that is
+	// not a bex key, is core.ErrNotFound.
+	Get(ctx context.Context, id string) (APIKey, error)
 	Delete(ctx context.Context, id string) error
 	// Touch stamps the key `id` as used at `at`. Best-effort, called off the
 	// request path (throttled by the Service); a no-op for non-api-key clients.
@@ -80,18 +87,54 @@ type APIKeyStore interface {
 	KeyOwner(ctx context.Context, id string) (subject string, ok bool)
 }
 
+// readKeysConcurrency bounds ReadKeys' simultaneous registry reads.
+const readKeysConcurrency = 8
+
+// ReadKeys reads the named keys from the registry, in the order of ids. A key
+// the registry no longer holds is left out; any other failed read fails the
+// whole call, so the result is never silently short.
+func ReadKeys(ctx context.Context, registry APIKeyStore, ids []string) ([]APIKey, error) {
+	read := make([]APIKey, len(ids))
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(readKeysConcurrency)
+	for i, id := range ids {
+		g.Go(func() error {
+			key, err := registry.Get(ctx, id)
+			if errors.Is(err, core.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("read API key %s: %w", id, err)
+			}
+			read[i] = key
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(read, func(k APIKey) bool { return k.ID == "" }), nil
+}
+
+// workspaceKeyLister lists the client ids of every key bound to a workspace:
+// where its key list, quota and teardowns start.
+type workspaceKeyLister interface {
+	WorkspaceKeys(ctx context.Context, tenantID string) ([]string, error)
+}
+
 // KeyBinder ties a minted API key to its tenant: the mapping row that lets a
 // machine caller resolve to workspace:tea-<id>, plus the OpenFGA membership that
 // lets it authorize there (replacing the legacy workspace:default). nil Binding
 // (the store off) => keys mint unbound, as before tenant onboarding (w1/m9).
 type KeyBinder interface {
+	workspaceKeyLister
 	// BindKey seats the key at createdBy's current role in tenantID (w9/m481),
 	// so it acts with its creator's role; "" binds it as a Developer.
 	BindKey(ctx context.Context, clientID, tenantID, createdBy string) error
 	UnbindKey(ctx context.Context, clientID string) error
 	// TenantForKey resolves the workspace a bound key belongs to (ok=false for
 	// an unbound/unknown key) — the read side of BindKey, used to scope
-	// ListAPIKeys/RevokeAPIKey to one workspace's own keys (w6/m18).
+	// RevokeAPIKey to one workspace's own keys (w6/m18).
 	TenantForKey(ctx context.Context, clientID string) (tenantID string, ok bool)
 }
 
@@ -126,10 +169,10 @@ type AccountDeletionReader interface {
 
 type accountKeyBinding interface {
 	UnbindKey(context.Context, string) error
-	// TenantForKey scopes the membership-exit teardown to one workspace's keys
-	// (w2/m163). The account-deletion path does not need it — that one is
+	// workspaceKeyLister scopes the membership-exit teardown to one workspace's
+	// keys (w2/m163). The account-deletion path does not need it — that one is
 	// deliberately global by subject — but both share this adapter.
-	TenantForKey(ctx context.Context, clientID string) (tenantID string, ok bool)
+	workspaceKeyLister
 }
 
 // AccountTeardown is the trusted account-worker adapter for machine
@@ -181,7 +224,7 @@ func (a AccountTeardown) cleanup(ctx context.Context, subject, workspaceID strin
 	if a.Store == nil || a.Binding == nil {
 		return nil, core.ErrAPIKeysUnavailable
 	}
-	keys, err := a.Store.List(ctx)
+	keys, err := a.candidates(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -189,15 +232,6 @@ func (a AccountTeardown) cleanup(ctx context.Context, subject, workspaceID strin
 	for _, key := range keys {
 		if key.CreatedBy != subject {
 			continue
-		}
-		if workspaceID != "" {
-			owner, bound := a.Binding.TenantForKey(ctx, key.ID)
-			// An unbound key authorizes nothing in this workspace, and a key
-			// bound elsewhere is another workspace's business — leaving one
-			// workspace must never reach into the subject's keys in another.
-			if !bound || owner != workspaceID {
-				continue
-			}
 		}
 		// SECURITY (codex round-16 #13): unbind BEFORE the Hydra delete, and
 		// never discard the unbind error. The binding + FGA tuple are what still
@@ -216,11 +250,30 @@ func (a AccountTeardown) cleanup(ctx context.Context, subject, workspaceID strin
 	return revoked, nil
 }
 
+// candidates reads the keys a teardown chooses from. One workspace's are the
+// keys bound to it: an unbound key authorizes nothing there, and leaving one
+// workspace must never reach into the subject's keys in another. An account's
+// are the whole registry, because a key with no binding has no other record.
+func (a AccountTeardown) candidates(ctx context.Context, workspaceID string) ([]APIKey, error) {
+	if workspaceID == "" {
+		return a.Store.List(ctx)
+	}
+	return boundKeys(ctx, a.Store, a.Binding, workspaceID)
+}
+
+// boundKeys reads every key bound to workspaceID, from its bindings.
+func boundKeys(ctx context.Context, registry APIKeyStore, binding workspaceKeyLister, workspaceID string) ([]APIKey, error) {
+	ids, err := binding.WorkspaceKeys(ctx, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list the workspace's API keys: %w", err)
+	}
+	return ReadKeys(ctx, registry, ids)
+}
+
 // WorkspaceKeyBinding is the binding side of a deleted workspace's key
 // teardown; *tenancy.Service implements it.
 type WorkspaceKeyBinding interface {
-	// WorkspaceKeys lists the client ids of the keys bound to tenantID.
-	WorkspaceKeys(ctx context.Context, tenantID string) ([]string, error)
+	workspaceKeyLister
 	// RevokeWorkspaceKey ends the key's authority in tenantID but keeps its
 	// binding row, which is how a retried delete finds the key again.
 	RevokeWorkspaceKey(ctx context.Context, tenantID, clientID string) error
@@ -477,17 +530,11 @@ func (s *Service) createBoundAPIKey(ctx context.Context, tenantID, name, created
 	if err := s.refuseDeletingCreator(ctx, createdBy); err != nil {
 		return APIKey{}, err
 	}
-	keys, err := s.APIKeys.List(ctx)
+	full, err := s.atActiveKeyQuota(ctx, tenantID)
 	if err != nil {
 		return APIKey{}, err
 	}
-	active := 0
-	for _, existing := range keys {
-		if owner, bound := s.Binding.TenantForKey(ctx, existing.ID); bound && owner == tenantID {
-			active++
-		}
-	}
-	if active >= s.activeKeyQuota() {
+	if full {
 		return APIKey{}, core.NewConflictError(
 			"API_KEY_ACTIVE_LIMIT",
 			"workspace has the maximum number of active API keys",
@@ -513,6 +560,21 @@ func (s *Service) createBoundAPIKey(ctx context.Context, tenantID, name, created
 		return APIKey{}, err
 	}
 	return key, nil
+}
+
+// atActiveKeyQuota reports whether tenantID already holds its quota of keys.
+// The registry is asked only when the bindings alone reach the quota, since a
+// binding whose client is gone is no active key.
+func (s *Service) atActiveKeyQuota(ctx context.Context, tenantID string) (bool, error) {
+	ids, err := s.Binding.WorkspaceKeys(ctx, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("count the workspace's API keys: %w", err)
+	}
+	if len(ids) < s.activeKeyQuota() {
+		return false, nil
+	}
+	active, err := ReadKeys(ctx, s.APIKeys, ids)
+	return len(active) >= s.activeKeyQuota(), err
 }
 
 // discardKey takes back a key whose mint did not finish: its binding, then
@@ -608,40 +670,36 @@ func (s *Service) ListAPIKeys(ctx context.Context, ownerID string, allMembers bo
 	if s.APIKeys == nil {
 		return nil, core.ErrAPIKeysUnavailable
 	}
-	keys, err = s.APIKeys.List(ctx)
+	tenantID, scoped := s.boundTenant(ctx)
+	switch {
+	case !scoped:
+		keys, err = s.APIKeys.List(ctx)
+	case tenantID == "":
+		return []APIKey{}, nil
+	default:
+		keys, err = boundKeys(ctx, s.APIKeys, s.Binding, tenantID)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if !allMembers {
 		keys = slices.DeleteFunc(keys, func(k APIKey) bool { return !mintedByCaller(ctx, k) })
 	}
-	tenantID, scoped := s.boundTenant(ctx)
-	if !scoped {
-		for i := range keys {
-			keys[i].Permissions = core.AllKeyGrant()
-		}
-		return keys, nil
+	for i := range keys {
+		keys[i].Permissions = core.AllKeyGrant()
 	}
-	if tenantID == "" {
-		return []APIKey{}, nil
-	}
-	var grants map[string]core.KeyGrant
 	if binder, ok := s.Binding.(KeyGrantBinder); ok {
-		if grants, err = binder.APIKeyGrantsOfTenant(ctx, tenantID); err != nil {
+		grants, err := binder.APIKeyGrantsOfTenant(ctx, tenantID)
+		if err != nil {
 			return nil, fmt.Errorf("read api key permissions: %w", err)
 		}
-	}
-	out := make([]APIKey, 0, len(keys))
-	for _, k := range keys {
-		if owner, ok := s.Binding.TenantForKey(ctx, k.ID); ok && owner == tenantID {
-			k.Permissions = core.AllKeyGrant()
-			if g, ok := grants[k.ID]; ok {
-				k.Permissions = g
+		for i := range keys {
+			if g, ok := grants[keys[i].ID]; ok {
+				keys[i].Permissions = g
 			}
-			out = append(out, k)
 		}
 	}
-	return out, nil
+	return keys, nil
 }
 
 // boundTenant resolves the workspace ListAPIKeys/RevokeAPIKey scope their key
@@ -872,30 +930,12 @@ func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, ownerID, id strin
 // creator, a workspace Admin included (w9/m539).
 const KeyEditorForbiddenCode = "api_key_permissions_editor_forbidden"
 
-// keyGetter reads one key from the registry; hydraAPIKeys implements it with
-// one admin GET. A store without it is listed.
-type keyGetter interface {
-	Get(ctx context.Context, id string) (APIKey, error)
-}
-
 // boundKey reads one key back from the registry (secret omitted).
 func (s *Service) boundKey(ctx context.Context, id string) (APIKey, error) {
 	if !validHydraClientID(id) {
 		return APIKey{}, core.ErrNotFound
 	}
-	if getter, ok := s.APIKeys.(keyGetter); ok {
-		return getter.Get(ctx, id)
-	}
-	keys, err := s.APIKeys.List(ctx)
-	if err != nil {
-		return APIKey{}, err
-	}
-	for _, k := range keys {
-		if k.ID == id {
-			return k, nil
-		}
-	}
-	return APIKey{}, core.ErrNotFound
+	return s.APIKeys.Get(ctx, id)
 }
 
 // PermissionArea is one area of the permission picker: Render's catalog
@@ -1087,27 +1127,32 @@ func (h *hydraAPIKeys) Create(ctx context.Context, name, createdBy string, signI
 	return apiKeyFromHydra(out), nil
 }
 
-// hydraClientPageSize is Hydra's documented maximum admin list page.
+// hydraClientPageSize is the largest page Hydra v26.2.0 serves. Its parameter
+// is page_size; without it a page holds 100 clients.
 const hydraClientPageSize = 500
 
-// hydraClientMaxPages bounds the pagination loop (10k clients) so a server that
-// always advertises a next cursor cannot loop the caller forever.
-const hydraClientMaxPages = 20
+// hydraClientMaxPages bounds the pagination loop (500k clients). Hydra encrypts
+// each cursor afresh, so a loop on its side need not repeat one, and the bound
+// is what stops it.
+const hydraClientMaxPages = 1000
+
+// errIncompleteKeyList refuses a listing that did not reach its last page.
+var errIncompleteKeyList = errors.New("the API key list could not be read to its end")
 
 // List enumerates every Hydra OAuth2 client, following Hydra's cursor (the
-// Link header, rel="next") page by page. The old single page_size=500 request
-// silently under-counted once the deployment passed 500 clients: the
-// active-key quota and the workspace key inventory only ever saw the first
-// global page (codex-security round 12, finding 7). A server that returns no
-// Link header degrades to the old one-page behavior.
+// Link header, rel="next") page by page to the last one. A listing that stops
+// earlier is an error, never a short list: callers count, show and revoke keys
+// by it. A server that returns no Link header has one page.
 func (h *hydraAPIKeys) List(ctx context.Context) ([]APIKey, error) {
 	// Empty-but-non-nil: the unbound-store branch of Service.ListAPIKeys hands
 	// this slice straight to its callers, and MCP's list_api_keys nests it under
 	// a declared `apiKeys` array where core.WriteJSON's nil-slice guard cannot
 	// reach it (w4/m116/t006).
 	keys := []APIKey{}
-	next := fmt.Sprintf("/admin/clients?limit=%d", hydraClientPageSize)
+	next := fmt.Sprintf("/admin/clients?page_size=%d", hydraClientPageSize)
+	seen := map[string]bool{}
 	for range hydraClientMaxPages {
+		seen[next] = true
 		var clients []hydraClient
 		link, err := h.doList(ctx, next, &clients)
 		if err != nil {
@@ -1120,15 +1165,17 @@ func (h *hydraAPIKeys) List(ctx context.Context) ([]APIKey, error) {
 			c.ClientSecret = "" // never surface secrets from list (Hydra omits them anyway)
 			keys = append(keys, apiKeyFromHydra(c))
 		}
-		// The Link header is the only termination signal — a short page may
-		// still carry a cursor (Hydra's page is `limit`-sized only when the
-		// deployment has that many clients to give).
+		// The Link header is the only termination signal: a short page may
+		// still carry a cursor.
 		if link == "" {
-			break
+			return keys, nil
+		}
+		if seen[link] {
+			return nil, fmt.Errorf("%w: Hydra repeated a page cursor", errIncompleteKeyList)
 		}
 		next = link
 	}
-	return keys, nil
+	return nil, fmt.Errorf("%w: more than %d pages", errIncompleteKeyList, hydraClientMaxPages)
 }
 
 // doList runs one Hydra admin GET and returns the decoded body plus the
@@ -1155,12 +1202,13 @@ func (h *hydraAPIKeys) doList(ctx context.Context, path string, out any) (string
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return "", err
 	}
-	return nextLink(resp.Header.Values("Link")), nil
+	return nextLink(resp.Header.Values("Link"))
 }
 
 // nextLink extracts the rel="next" target from RFC 8288 Link header values,
-// reduced to its path?query form.
-func nextLink(values []string) string {
+// reduced to its path?query form; "" when there is none. A next link that
+// cannot be followed is an error, not the end of the list.
+func nextLink(values []string) (string, error) {
 	for _, v := range values {
 		for _, part := range strings.Split(v, ",") {
 			fields := strings.Split(part, ";")
@@ -1173,14 +1221,16 @@ func nextLink(values []string) string {
 			}
 			for _, param := range fields[1:] {
 				if strings.Contains(strings.TrimSpace(param), `rel="next"`) {
-					if u, err := url.Parse(strings.Trim(target, "<>")); err == nil && u.Path != "" {
-						return u.Path + "?" + u.RawQuery
+					u, err := url.Parse(strings.Trim(target, "<>"))
+					if err != nil || u.Path == "" {
+						return "", fmt.Errorf("%w: Hydra sent an unusable next link", errIncompleteKeyList)
 					}
+					return u.Path + "?" + u.RawQuery, nil
 				}
 			}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // validHydraClientID rejects empty and dot path segments ("", ".", "..") that
