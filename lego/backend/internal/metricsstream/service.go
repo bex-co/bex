@@ -32,7 +32,9 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// Audit verbs, one per operation.
+// Audit verbs, one per operation. Put's allowed row is the stream's create or
+// update (core.AuditVerbCreateMetricsStream, AuditVerbUpdateMetricsStream),
+// written once the setting lands; metricsstream.Put names only its denial.
 const (
 	AuditVerbGet    = "metricsstream.Get"
 	AuditVerbPut    = "metricsstream.Put"
@@ -137,9 +139,10 @@ func CheckURLForm(raw string) (string, error) {
 // an unauthorized caller reads the authz refusal, never a 400 naming which
 // field was wrong — the authorize-before-validate contract REST's PUT
 // already keeps (Put authorizes before validating). The deferred audit keeps
-// an allowed head silent (Put records the one row once the setting lands)
-// while a denial is written at once under the same verb Put records, so
-// every path audits as metricsstream.Put. The checks run in Put's own order.
+// an allowed head silent (Put records the one create or update row once the
+// setting lands) while a denial is written at once under the verb Put's
+// denial carries, so every path audits as Put does. The checks run in Put's
+// own order.
 func (s *Service) authorizePutCreate(ctx context.Context, ownerID string) (context.Context, error) {
 	if err := s.AuthorizeExportClass(ctx); err != nil {
 		return ctx, err
@@ -178,11 +181,15 @@ func (s *Service) Get(ctx context.Context, ownerID string) (View, error) {
 //
 // It takes the export class first (ADR012 §7): a stream outlives the
 // caller's own access.
+//
+// A write that lands records Render's CreateOtelIntegrationEvent when the
+// workspace had no stream and UpdateOtelIntegrationEvent when it had one; a
+// refused write records only its denial.
 func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, error) {
 	if err := s.AuthorizeExportClass(ctx); err != nil {
 		return View{}, err
 	}
-	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbPut, core.RelCanManage, ownerID)
+	ws, err := s.AuthorizeWorkspaceAs(core.WithDeferredAllowedWriteAudit(ctx), AuditVerbPut, core.RelCanManage, ownerID)
 	if err != nil {
 		return View{}, err
 	}
@@ -251,16 +258,23 @@ func (s *Service) Put(ctx context.Context, ownerID string, in Input) (View, erro
 	if err != nil {
 		return View{}, err
 	}
+	verb := core.AuditVerbCreateMetricsStream
+	if had {
+		verb = core.AuditVerbUpdateMetricsStream
+	}
+	s.RecordAllowedWrite(ctx, verb, core.RelCanManage, ws, "", "")
 	return View{OwnerID: ws, Provider: row.Provider, URL: row.URL}, nil
 }
 
 // Delete removes the workspace's stream and its token, which stops the export.
-// Admin only, on the export class, as setting it is.
+// Admin only, on the export class, as setting it is. A delete that removed a
+// stream records Render's DeleteOtelIntegrationEvent; one that found none
+// records nothing.
 func (s *Service) Delete(ctx context.Context, ownerID string) error {
 	if err := s.AuthorizeExportClass(ctx); err != nil {
 		return err
 	}
-	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbDelete, core.RelCanManage, ownerID)
+	ws, err := s.AuthorizeWorkspaceAs(core.WithDeferredAllowedWriteAudit(ctx), AuditVerbDelete, core.RelCanManage, ownerID)
 	if err != nil {
 		return err
 	}
@@ -277,6 +291,7 @@ func (s *Service) Delete(ctx context.Context, ownerID string) error {
 	if !existed {
 		return core.NotFound("metrics stream")
 	}
+	s.RecordAllowedWrite(ctx, AuditVerbDelete, core.RelCanManage, ws, "", "")
 	return nil
 }
 

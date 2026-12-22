@@ -518,6 +518,15 @@ const (
 	// and apps.Delete (CreateServerEvent, DeleteServerEvent).
 	AuditVerbCreateCronJob = "apps.CreateCronJob"
 	AuditVerbDeleteCronJob = "apps.DeleteCronJob"
+	// AuditVerbCreateMetricsStream / AuditVerbUpdateMetricsStream are a
+	// workspace metrics stream's write once it lands (w6/309), Render's
+	// CreateOtelIntegrationEvent ("A metrics stream was created") and
+	// UpdateOtelIntegrationEvent ("A metrics stream was changed"): REST's PUT
+	// and GraphQL's createOtelIntegration and updateOtelIntegration are one
+	// operation, which creates the stream when the workspace had none and
+	// changes it otherwise. A refused write is metricsstream.Put's denial.
+	AuditVerbCreateMetricsStream = "metricsstream.Create"
+	AuditVerbUpdateMetricsStream = "metricsstream.Update"
 	// AuditVerbSetAutoDeployTrigger is an auto-deploy trigger change that left
 	// auto-deploy on (commit ⇄ checksPass), Render's UpdateAutoDeployTriggerEvent
 	// (w9/m449). It names the real apps.Service method, whose denials carry it.

@@ -91,10 +91,10 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	"CreateWebhookEvent": {verbs: []string{"webhooks.Create"}},
 	"UpdateWebhookEvent": {verbs: []string{"webhooks.Update"}},
 	"DeleteWebhookEvent": {verbs: []string{"webhooks.Delete"}},
-	// Metrics streams.
-	"CreateOtelIntegrationEvent": {nonGoal: "external metrics streams (.pm/DO_NOT_DO.md, external log/metric drains)"},
-	"DeleteOtelIntegrationEvent": {nonGoal: "external metrics streams (.pm/DO_NOT_DO.md, external log/metric drains)"},
-	"UpdateOtelIntegrationEvent": {nonGoal: "external metrics streams (.pm/DO_NOT_DO.md, external log/metric drains)"},
+	// Metrics streams (w6/m1003; recorded since w6/309).
+	"CreateOtelIntegrationEvent": {verbs: []string{core.AuditVerbCreateMetricsStream}},
+	"DeleteOtelIntegrationEvent": {verbs: []string{"metricsstream.Delete"}},
+	"UpdateOtelIntegrationEvent": {verbs: []string{core.AuditVerbUpdateMetricsStream}},
 	// Projects and environments.
 	"CreateProjectEvent":     {verbs: []string{legacyVerbCreateProject, "projects.CreateWithEnvironments"}},
 	"DeleteProjectEvent":     {verbs: []string{"projects.Delete", "projects.DeleteIfEmpty"}},

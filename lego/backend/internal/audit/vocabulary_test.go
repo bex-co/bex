@@ -87,6 +87,10 @@ func TestRenderEventVerbsExist(t *testing.T) {
 		// explicitly rather than by its verb's authorize interception.
 		core.AuditVerbOrgMemberAdded:    true,
 		core.AuditVerbOrgInviteAccepted: true,
+		// w6/309: a metrics stream's PUT, recorded once it lands as the
+		// create or the update it was.
+		core.AuditVerbCreateMetricsStream: true,
+		core.AuditVerbUpdateMetricsStream: true,
 	}
 	methodsByPkg := map[string]map[string]*ast.FuncDecl{}
 	for verb := range renderEvents {

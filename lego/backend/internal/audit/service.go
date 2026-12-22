@@ -360,6 +360,13 @@ var renderEvents = map[string]string{
 	"sandbox.UpdateGroupCredential":  "UpdateSandboxCredentialEvent",
 	"sandbox.DeleteGroupCredential":  "DeleteSandboxCredentialEvent",
 	"sandbox.RestoreGroupCredential": "RestoreSandboxCredentialEvent",
+
+	// A workspace's metrics stream (w6/309): its PUT, createOtelIntegration or
+	// updateOtelIntegration created one where none was set or changed the one
+	// set, or its delete removed it. A refused write stays metricsstream.Put.
+	core.AuditVerbCreateMetricsStream: "CreateOtelIntegrationEvent",
+	core.AuditVerbUpdateMetricsStream: "UpdateOtelIntegrationEvent",
+	"metricsstream.Delete":            "DeleteOtelIntegrationEvent",
 }
 
 // docsOnlyEvents are Render events render.com/docs/audit-logs (read
