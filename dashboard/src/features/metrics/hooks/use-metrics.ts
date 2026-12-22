@@ -12,6 +12,7 @@ import {
   type ChartSeries,
 } from "@/features/metrics/types";
 import {
+  degradedSourcesOf,
   isMetricsUnavailable,
   toChartSeries,
 } from "@/features/metrics/lib/graphql-series";
@@ -228,14 +229,7 @@ export function useMetrics(
 
   // Each traffic type's series names its own degraded source, so the read's
   // are all of theirs.
-  const degradedSources = useMemo(
-    () => [
-      ...new Set(
-        series.flatMap((s) => s.labels["degraded_sources"]?.split(",") ?? []),
-      ),
-    ],
-    [series],
-  );
+  const degradedSources = useMemo(() => degradedSourcesOf(series), [series]);
 
   return {
     series,

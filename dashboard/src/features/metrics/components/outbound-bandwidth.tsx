@@ -135,9 +135,7 @@ export function OutboundBandwidth({
         // with bandwidth's own message.
         errorMessage={t("metrics.bandwidthError")}
         headerExtra={
-          bandwidth.degradedSources.length > 0 ? (
-            <BandwidthDegradedBadge sources={bandwidth.degradedSources} />
-          ) : undefined
+          <BandwidthDegradedBadge sources={bandwidth.degradedSources} />
         }
       >
         {/* Every page's chart keeps its event lane, a Key Value's empty. */}
@@ -187,9 +185,11 @@ export function OutboundBandwidth({
  * product failed inside the window, so the chart still renders but may
  * undercount around the gap. Named sources come from bex-api's
  * degraded_sources label (raw tokens: http/websocket/direct/postgres/key_value).
+ * Draws nothing while no source is named.
  */
-function BandwidthDegradedBadge({ sources }: { sources: string[] }) {
+export function BandwidthDegradedBadge({ sources }: { sources: string[] }) {
   const { t } = useTranslations();
+  if (sources.length === 0) return null;
   return (
     <span
       className="text-muted-foreground flex items-center gap-1 text-xs"

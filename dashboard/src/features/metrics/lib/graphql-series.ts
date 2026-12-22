@@ -22,6 +22,16 @@ export interface RawMetricSeries {
   } | null> | null;
 }
 
+/** The egress sources the series' `degraded_sources` labels name, each once: a
+ * label comma-joins its own, and several series can name the same one. */
+export function degradedSourcesOf(series: readonly ChartSeries[]): string[] {
+  return [
+    ...new Set(
+      series.flatMap((s) => s.labels["degraded_sources"]?.split(",") ?? []),
+    ),
+  ];
+}
+
 /** Maps a GraphQL MetricSeries array onto ChartSeries, dropping null/malformed
  * entries — shared by useMetrics and useDatastoreMetrics. */
 export function toChartSeries(

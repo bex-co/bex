@@ -4,6 +4,7 @@ import { isThrottledError } from "@/common/lib/graphql-error";
 import { MetricsDocument } from "@/graphql/definitions";
 import type { ChartSeries } from "@/features/metrics/types";
 import {
+  degradedSourcesOf,
   isMetricsUnavailable,
   toChartSeries,
 } from "@/features/metrics/lib/graphql-series";
@@ -92,6 +93,7 @@ export function useProjectChart(
     () => toChartSeries(data?.metrics?.series),
     [data],
   );
+  const degradedSources = useMemo(() => degradedSourcesOf(series), [series]);
   return {
     series,
     loading,
@@ -99,7 +101,7 @@ export function useProjectChart(
     storeUnavailable: false,
     throttled,
     error: unavailable || throttled ? undefined : error,
-    degradedSources: [],
+    degradedSources,
     answered:
       skipped || (!loading && (data !== undefined || error !== undefined)),
   };

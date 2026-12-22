@@ -29,6 +29,7 @@ import {
 import { MetricSection } from "@/features/metrics/components/metric-section";
 import { MetricsMultiSelect } from "@/features/metrics/components/metrics-multi-select";
 import { MetricUnavailable } from "@/features/metrics/components/metric-unavailable";
+import { BandwidthDegradedBadge } from "@/features/metrics/components/outbound-bandwidth";
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import { SvgBarChart } from "@/features/metrics/components/svg-bar-chart";
 import {
@@ -377,7 +378,14 @@ export function ProjectMetricsView({ scope }: ProjectMetricsViewProps) {
             )
           }
         />
-        {lineChart(t("metrics.outboundBandwidth"), bandwidth)}
+        <ProjectChart
+          title={t("metrics.outboundBandwidth")}
+          result={bandwidth}
+          names={names}
+          headerExtra={
+            <BandwidthDegradedBadge sources={bandwidth.degradedSources} />
+          }
+        />
       </ProjectSection>
     ),
     postgres: (

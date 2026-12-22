@@ -165,4 +165,39 @@ describe("useProjectChart", () => {
     ]);
     expect(result.current.answered).toBe(true);
   });
+
+  it("names each source its series' degraded_sources labels name, once", () => {
+    const read = (...degraded: (string | undefined)[]) => {
+      mockUseQuery.mockReturnValue({
+        data: {
+          metrics: {
+            series: degraded.map((sources, i) => ({
+              unit: "MB",
+              labels: [
+                { field: "RESOURCE", value: `srv-${i}` },
+                ...(sources
+                  ? [{ field: "degraded_sources", value: sources }]
+                  : []),
+              ],
+              values: [{ time: "2026-12-08T10:00:00Z", value: 0 }],
+            })),
+          },
+        },
+        loading: false,
+        error: undefined,
+      });
+      return renderHook(() =>
+        useProjectChart(
+          { project: "prj-1", resourceTypes: ["server"] },
+          { name: "BANDWIDTH", aggregationMethod: "NONE", resolution: 30 },
+          WINDOW,
+        ),
+      ).result.current.degradedSources;
+    };
+    expect([...read("http", "direct,http", undefined)].sort()).toEqual([
+      "direct",
+      "http",
+    ]);
+    expect(read(undefined, undefined)).toEqual([]);
+  });
 });

@@ -456,6 +456,30 @@ describe("ProjectMetricsView", () => {
     expect(sent().find((r) => r.input.name === "HTTP_REQUESTS")).toBeDefined();
   });
 
+  it("marks Outbound Bandwidth alone as partial when its series name a degraded source", () => {
+    const { unmount } = renderView();
+    expect(screen.queryByText("Partial data")).not.toBeInTheDocument();
+    unmount();
+
+    answer = (_types, name) =>
+      name === "BANDWIDTH"
+        ? result({
+            series: [
+              line({ RESOURCE: "srv-web", degraded_sources: "http" }),
+              line({ RESOURCE: "srv-docs", degraded_sources: "direct,http" }),
+            ],
+            degradedSources: ["http", "direct"],
+          })
+        : undefined;
+    renderView();
+    // One mark on the page, in that chart's header.
+    const mark = screen.getByText("Partial data");
+    expect(chart("Network Metrics", "Outbound Bandwidth")).toContainElement(
+      mark,
+    );
+    expect(mark.getAttribute("title")).toContain("http, direct");
+  });
+
   it("says in Render's words that the project is past the resources one read covers, instead of any chart", () => {
     const tooMany = new CombinedGraphQLErrors({
       errors: [
