@@ -35,7 +35,7 @@ The remaining 27 shared JSX sites, direct session accessible label, all unexerci
 - **Expected outcome:** Chinese users can read when a resource/run was created and when a cron will run, plus its schedule explanation, without English fragments or any change to execution.
 - **Why now:** fresh Chinese screens and correct raw API times isolate two existing hardcoded-English helper gaps. Translating only the outer labels leaves both defects; the relative helper reaches 27 shared sites and a direct session name.
 - **Render parity included:** tenant-facing presentation changes. Current Render docs establish UTC and last-success semantics; authenticated Chinese UI styling was not observed. Preserve the REST/GraphQL/MCP contract and document any discovered divergence.
-- **Dedupe:** uncovered localization gaps beside w6/done/m102, w4/done/m152, w6/done/m107, w9/done/m91 and w9/done/061, not evidence those milestones regressed. No open owner, matching anti-goal or landed undeployed localization fix. The separate w4/227 label remains separate.
+- **Dedupe:** uncovered localization gaps beside w6/done/m102, w4/done/m152, w6/done/m107, w9-routine/done/m91 and w9-routine/done/061, not evidence those milestones regressed. No open owner, matching anti-goal or landed undeployed localization fix. The separate w4/227 label remains separate.
 - **Cleanup:** the owned cron was deleted and its old-session whoami returned 401; all six resource-family ID sets match baseline. No raw Kubernetes garbage-collection proof or wider old-DoD closeout is claimed.
 
 ## Closeout (2026-10-10)

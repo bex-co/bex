@@ -1,6 +1,6 @@
 # Render's native runtime version lines in the build log
 
-Collected on 2026-11-21 for w9/139 from build logs that Render users published. No Render account was used. Each quote below is copied from the cited page, and the date is the post's date. Community forum threads (`community.render.com`, which now redirects to `render.discourse.group`) were read from their Wayback Machine copies, because that host did not resolve from this network. The GoRails thread was also read from its Wayback copy (2025-12-04), because the live page answered 500. w9/141 added the lines Render prints around the version line, the same day and from the same kinds of sources. Where a log does not state the value behind a signal, it was read from the repository at the commit the log checks out.
+Collected on 2026-11-21 for w9-routine/139 from build logs that Render users published. No Render account was used. Each quote below is copied from the cited page, and the date is the post's date. Community forum threads (`community.render.com`, which now redirects to `render.discourse.group`) were read from their Wayback Machine copies, because that host did not resolve from this network. The GoRails thread was also read from its Wayback copy (2025-12-04), because the live page answered 500. w9-routine/141 added the lines Render prints around the version line, the same day and from the same kinds of sources. Where a log does not state the value behind a signal, it was read from the repository at the commit the log checks out.
 
 ## The shape of Render's line
 
@@ -109,7 +109,7 @@ That is [render-examples/workflow-agents-workshop-ts#1](https://github.com/rende
 
 bex's resolve phase (`NativeChoice.NarrationIn`, `lego/operator/internal/build/nativeversion.go`) prints Render's form for each signal in the table above. Version files are named under the service's source directory in the image, which the operator passes to the resolve phase as `BEX_NATIVE_PROJECT_DIR`. The Erlang line for an Elixir default comes before the Elixir line, as on Render, when bex installs Render's exact default OTP. Otherwise bex does not know the image's OTP release and prints only the Elixir line.
 
-| Signal | bex before w9/139 | bex now |
+| Signal | bex before w9-routine/139 | bex now |
 | --- | --- | --- |
 | `NODE_VERSION=22` | `==> Using Node 22.23.5 (from NODE_VERSION=22)` | `==> Using Node.js version 22.23.5 via environment variable NODE_VERSION` |
 | `.nvmrc` | `==> Using Node 18.20.8 (from .nvmrc)` | `==> Using Node.js version 18.20.8 via /opt/render/project/src/.nvmrc` |
@@ -118,7 +118,7 @@ bex's resolve phase (`NativeChoice.NarrationIn`, `lego/operator/internal/build/n
 | `bun.lock` | `==> Using Bun 1.4.5 (from bun.lock)` | `==> Using Bun version 1.4.5 (default)` |
 | `uv.lock` | `==> Using uv 0.13.7 (from uv.lock)` | `==> Using uv version 0.13.7 (default)` |
 
-Since w9/141 the resolve phase also prints Render's lines around the version line:
+Since w9-routine/141 the resolve phase also prints Render's lines around the version line:
 
 - **The docs line.** Each Node, Python, Ruby, Elixir, Bun, Poetry and uv version line is followed by that runtime's line from the table above. It also follows bex's own line for a signal no Render log shows, because Render's logs show the docs line after every kind of signal. A Go or Rust line has none.
 - **The Node request.** A Node range or alias from any Node signal is echoed first, as the service wrote it. Surrounding whitespace is trimmed, and the request is cut at 120 characters. An exact version is not echoed.

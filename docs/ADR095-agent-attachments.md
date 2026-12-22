@@ -1,6 +1,6 @@
 # ADR095 — Cloud Agent attachments: files into and out of an agent session
 
-**Status:** Accepted, 2026-11-05 (implemented in `w9/m168`–`w9/m171` and `w9/075`; D8/D9 residuals re-evaluated 2026-12-05 in `w9/079`).
+**Status:** Accepted, 2026-11-05 (implemented in `w9-routine/m168`–`w9-routine/m171` and `w9-routine/075`; D8/D9 residuals re-evaluated 2026-12-05 in `w9-routine/079`).
 
 **Source:** user request 2026-11-02. ADR094's Devin gap list includes "attachments: upload, `attachment_urls`, getting back the files the agent produced". The request was a design ADR with an architecture diagram, supported on the API and on `dashboard.bex.co/agents`.
 
@@ -213,14 +213,14 @@ DELETE /v1/agent-attachments/{id}        → 204 (unbound, or by an admin on a t
 | File size | 25 MiB | `413 AGENT_ATTACHMENT_TOO_LARGE` |
 | Per turn | 10 | `400 AGENT_ATTACHMENT_LIMIT` |
 | Per session (inputs + outputs) | 50 files, 250 MiB | `409 AGENT_SESSION_ATTACHMENT_QUOTA` |
-| MCP inline upload (D11) | 1 MiB decoded (w9/m171 note) | `413` |
+| MCP inline upload (D11) | 1 MiB decoded (w9-routine/m171 note) | `413` |
 | Image sent as an ACP `image` block | 5 MiB | sent as a link only |
 | Unbound lifetime | 24 h | swept |
 | Upload rate | the caller's existing write budget, each upload counting as one write | `429` |
 
 These are proposals, sized against Devin's typical use (screenshots, logs, small datasets). They live in one `limits.go` so a later pricing decision can raise them per plan.
 
-**Metering.** v1 does not meter attachment storage. The per-session and per-file caps bound the cost: at most 250 MiB per session, deleted with it. A storage meter joins ADR023 if usage shows long-lived archived sessions accumulating. Re-evaluated 2026-12-05 (`w9/079`): kept unmetered with no archived-session expiry (see [Residual re-evaluation](#residual-re-evaluation-2026-12-05-w9079)).
+**Metering.** v1 does not meter attachment storage. The per-session and per-file caps bound the cost: at most 250 MiB per session, deleted with it. A storage meter joins ADR023 if usage shows long-lived archived sessions accumulating. Re-evaluated 2026-12-05 (`w9-routine/079`): kept unmetered with no archived-session expiry (see [Residual re-evaluation](#residual-re-evaluation-2026-12-05-w9-routine079)).
 
 ### D9 — Content handling
 
@@ -233,7 +233,7 @@ These are proposals, sized against Devin's typical use (screenshots, logs, small
   - Empty becomes `attachment`.
   - Shown and downloaded, never used as a key.
 - **Images** render inline. **SVG, HTML, PDF and everything else** are download-only in the dashboard. An SVG is an image to the eye and a script host to the browser.
-- **No malware scanning in v1.** Files are delivered only to the uploading workspace's own sandbox and members, never to third parties. Re-evaluated 2026-12-05 (`w9/079`): kept unscanned as an accepted residual for future security reviews (see [Residual re-evaluation](#residual-re-evaluation-2026-12-05-w9079)).
+- **No malware scanning in v1.** Files are delivered only to the uploading workspace's own sandbox and members, never to third parties. Re-evaluated 2026-12-05 (`w9-routine/079`): kept unscanned as an accepted residual for future security reviews (see [Residual re-evaluation](#residual-re-evaluation-2026-12-05-w9-routine079)).
 
 ### D10 — Dashboard: `dashboard.bex.co/agents`
 
@@ -302,7 +302,7 @@ Each phase ships end to end on its surfaces. Phase 1 alone already lets REST cal
 
   bex adds inline image delivery to vision-capable agents, a size- and type-enforced upload, and storage-origin serving. Devin does not document a size cap.
 
-- **Residuals:** no malware scanning (D9), and no storage metering (D8). Both were re-evaluated on 2026-12-05 (`w9/079`) and retained as documented below.
+- **Residuals:** no malware scanning (D9), and no storage metering (D8). Both were re-evaluated on 2026-12-05 (`w9-routine/079`) and retained as documented below.
 
 ## Alternatives considered
 
@@ -315,7 +315,7 @@ Each phase ships end to end on its surfaces. Phase 1 alone already lets REST cal
 - **Proxy downloads through bex-api.** That makes a user-uploaded HTML or SVG same-origin with the API. A presigned GET on the storage origin avoids the class entirely.
 - **Send every image to every agent as an `image` block.** An agent without `promptCapabilities.image` must reject it under ACP. The link-first, capability-gated design works for all agents.
 
-## Implementation notes (w9/m168, phase 1)
+## Implementation notes (w9-routine/m168, phase 1)
 
 Where phase 1 differs from the decisions above, and why:
 
@@ -342,12 +342,12 @@ Where phase 1 differs from the decisions above, and why:
 - **One IAM user, not a pair.** bex-api is the bucket's only reader and writer: `infra/wasabi/agent-attachments-s3-policy.json`, installed by `scripts/agent-attachments-s3-credentials.sh`. A partly set `BEX_AGENT_ATTACHMENTS_S3_*` stops bex-api at startup.
 - **Deleting an attached file returns `409 AGENT_ATTACHMENT_BOUND`.** Bound files go with their session; only the uploader's unbound upload can be deleted directly.
 - **Live-turn `file` parts are dropped.** The dashboard's live POST turn is disabled, and every client attaches files on create or steer.
-- **MCP create and send accept `attachmentIds` now.** The ids are bound exactly as on REST, and the agent MCP golden records the schema. Uploading through MCP (`upload_agent_attachment`) is phase 4 (w9/m171); until then MCP callers upload over REST.
+- **MCP create and send accept `attachmentIds` now.** The ids are bound exactly as on REST, and the agent MCP golden records the schema. Uploading through MCP (`upload_agent_attachment`) is phase 4 (w9-routine/m171); until then MCP callers upload over REST.
 - **Idempotency covers attachments.** ADR094's create digest includes `attachmentIds` (omitted when empty, so earlier digests are unchanged), so a retry with different files is a key reuse, not a replay.
 - **Account deletion anonymizes the uploader.** `CleanupAccountSubject` anonymizes `agent_session_attachments.created_by` (ADR086 inventory).
 - **New `413` error class.** `core.ErrTooLarge` lets `AGENT_ATTACHMENT_TOO_LARGE` answer 413 on every surface.
 
-## Implementation notes (w9/m170, phase 3)
+## Implementation notes (w9-routine/m170, phase 3)
 
 Where phase 3 differs from D6, D10 and D11, and why:
 
@@ -367,9 +367,9 @@ Where phase 3 differs from D6, D10 and D11, and why:
 - **The session quota is serialized.** Every write that counts against the session quota holds the session row: a turn binding inputs takes the turn's `FOR UPDATE` (or is the session's own creating INSERT), and an agent output takes `FOR NO KEY UPDATE` before its INSERT. The quota count itself takes no further lock. `FOR NO KEY UPDATE` queues writers without conflicting with the attachment row's foreign-key `KEY SHARE`. Without it, a real-Postgres race test admitted 7 outputs into 3 free slots.
 - **Files open in a header sheet, not a tab.** The session detail page is one full-page conversation with no tabs (ADR047 D9, w5/m65), so the session header gains a **Files** button that opens a right-hand sheet. The sheet lists inputs and outputs oldest first, in keyset pages. Its loading state previews the same header and fixed-height rows. The list carries no URLs: a click signs a fresh one (`useFreshDownload`, shared with the conversation's file cards).
 - **Shared files are drawn from the stored attachment.** A tool call contributes only the `att-` id from its result. The card's name, type and size come from the stored attachment, shown only when it is an output of this session, so an agent cannot dress up a card. Cards render after the activity group that made them, so a share never splits a run of tool calls.
-- **`outcome.files` waits for ADR094's `outcome` block.** The `outcome` block (ADR094 D7) is not on main yet. Until it lands, an agent's outputs for a turn are listed with `GET /v1/agent-sessions/{id}/attachments?direction=output&turn=N`, GraphQL `agentSessionAttachments(direction: "output", turn: N)`, or MCP `list_agent_session_attachments`. **Update 2026-11-05 (w9/075):** ADR094's `outcome` shipped (w21/m257), and `outcome.files` now lists the files the agent shared in the same turn as `outcome.summary` (the latest completed turn) on REST, GraphQL (`AgentSessionOutcome.files`) and MCP, including `wait_agent_sessions`.
+- **`outcome.files` waits for ADR094's `outcome` block.** The `outcome` block (ADR094 D7) is not on main yet. Until it lands, an agent's outputs for a turn are listed with `GET /v1/agent-sessions/{id}/attachments?direction=output&turn=N`, GraphQL `agentSessionAttachments(direction: "output", turn: N)`, or MCP `list_agent_session_attachments`. **Update 2026-11-05 (w9-routine/075):** ADR094's `outcome` shipped (w21/m257), and `outcome.files` now lists the files the agent shared in the same turn as `outcome.summary` (the latest completed turn) on REST, GraphQL (`AgentSessionOutcome.files`) and MCP, including `wait_agent_sessions`.
 
-## Implementation notes (w9/m171, phase 4)
+## Implementation notes (w9-routine/m171, phase 4)
 
 - **The MCP upload cap is 1 MiB decoded, not 4 MiB.** The production live check (2026-11-04) found the 4 MiB cap unreachable: `/mcp` sits behind the global request-body limit (`BEX_MAX_BODY_BYTES`, 2 MiB by default), and base64 adds a third, so a 1.6 MiB file failed with a transport `413 request body exceeds 2097152 bytes` before the tool ran.
   - 1 MiB decoded is about 1.33 MiB encoded, which leaves room for the JSON-RPC envelope. So a caller over the cap gets the tool's own `AGENT_ATTACHMENT_TOO_LARGE`, not a transport error.
@@ -377,7 +377,7 @@ Where phase 3 differs from D6, D10 and D11, and why:
   - REST (`POST /v1/agent-attachments`) still takes up to 25 MiB, and the tool description says so; the description is built from the constants.
   - `TestMCPUploadCapFitsTheMCPBodyLimit` pins that an at-cap request with the longest name fits under the default body limit.
 
-## Residual re-evaluation (2026-12-05, w9/079)
+## Residual re-evaluation (2026-12-05, w9-routine/079)
 
 Re-evaluated one month after production launch (the 2026-12-05 / 10 GB trigger).
 

@@ -24,7 +24,7 @@
 
 - **Source:** `/recap-fix-by-the-way` of `/loopx w37` (2026-12-14, item 3), verified at `c45aa1ddc1c6`: `scripts/backend-test-deps.sh:125-130,182-186` and `scripts/ship-gates.sh:493-500,564-570,653-666`.
 - **Goal linkage:** Delivery velocity and reliability of the repository's pre-push verification gates (`w5/m112`); directly unblocks parallel `/loopx` throughput across all workstreams.
-- **Expected outcome:** Rebased backend pushes whose remote `origin/main` commits touched unrelated packages finish `ship-gates.sh` in seconds to ~1–2 minutes instead of 11–19 minutes, eliminating the `fetch first` livelock that parked `w37/021` (22 green runs), `w3-routine/232` (23 runs), `w9/151` (42 runs), `w34-routine/105`, `w4/820`, and `w22/073`–`076`.
+- **Expected outcome:** Rebased backend pushes whose remote `origin/main` commits touched unrelated packages finish `ship-gates.sh` in seconds to ~1–2 minutes instead of 11–19 minutes, eliminating the `fetch first` livelock that parked `w37/021` (22 green runs), `w3-routine/232` (23 runs), `w9-routine/151` (42 runs), `w34-routine/105`, `w4/820`, and `w22/073`–`076`.
 - **Why now:** Parallel loops push to `origin/main` faster than a cold 15-minute backend gate completes; shipping this first speeds up every remaining backend item in `w37` and across the repo.
 - **Render parity:** Omitted — changes only local developer/CI test-dependency and pre-push gate scripts (`scripts/backend-test-deps.sh`, `scripts/ship-gates.sh`, `lego/backend/internal/testenv`), with no customer-facing REST, GraphQL, MCP, or dashboard surface.
 

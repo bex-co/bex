@@ -27,7 +27,7 @@
 - **Source:** `/pm-brainstorm one render aspect for w1` (2026-11-25), each claim re-checked by an independent verifier agent the same day before filing, item 1. GitHub issue #201, open since 2026-11-19 with no board owner. Precedent: [w6/m291](../../../w6/done/m291/README.md) (#105).
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first) and build supply-chain freshness ([ADR060 D7](../../../../docs/ADR060-build-worker-reliability-and-performance.md)). The parity case rests on Bun: Render's `BUN_VERSION=latest` "Uses the most recent stable release of Bun for every deploy", and a lockfile-only Bun service of unknown age builds on the 1.4 line's pin (`nativeversion_test.go:1014`), which is 1.4.4 while Bun 1.4.5 is out. Render's docs say nothing about how a partial Ruby version resolves, so no Ruby parity claim is made here.
 - **Expected outcome:** native Bun and Ruby builds use current releases, the Paketo stack carries upstream fixes, and the review issue is closed.
-- **Why now:** the issue has sat for six days with every observed digest already superseded; w9/138 deliberately left the 3.4 line on 3.4.12 until a real-build qualification, which this milestone runs.
+- **Why now:** the issue has sat for six days with every observed digest already superseded; w9-routine/138 deliberately left the 3.4 line on 3.4.12 until a real-build qualification, which this milestone runs.
 - **Render parity omitted:** no REST, GraphQL, MCP or dashboard change; pins only, as in m291.
 
 ## Review list — 2026-11-26 (t001, `toolchain-freshness.py resolve` at `cb2e989e7d`)

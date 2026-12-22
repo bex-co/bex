@@ -27,7 +27,7 @@ Total: **8 tasks, about 4h30m**.
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w1` (2026-12-14: a service's Settings page), verified against Render's bundle and docs and bex's `main` at `39c9e63788`, filed by `/pmx them to w1`. Item 4.
 - **Evidence (2026-12-14):** Render's public dashboard bundle, read 2026-12-14 without sign-in (entry `index-CyDLP_q0.js`, 504 chunks; the Settings page is in `index-C1TLYQNg.js`). Chunk hashes and minified names change with every Render deploy, so find the code by the strings quoted here. The Edge Caching section component queries the newest enable or purge service event and draws "Last purged" from it; its strings are quoted in t002 and t003. bex's `edge-caching-section.tsx` has its own copy, no Last purged row, and a widen dialog Render does not have.
-- **Not a duplicate of:** `/pm-search` finds no item for the Last purged row or the dialogs; [w9/m345](../../../w9/done/m345/README.md) gave the events their Render triggers, which this milestone reads.
+- **Not a duplicate of:** `/pm-search` finds no item for the Last purged row or the dialogs; [w9-routine/m345](../../../w9-routine/done/m345/README.md) gave the events their Render triggers, which this milestone reads.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a team can see whether and when the cache was purged and who did it, and knows before enabling that cached hits skip its logs.
 - **Why now:** the events this needs already exist, and the page is being reworked by [w1/m1125](../m1125/README.md) and [w1/m1126](../../done/m1126/README.md).

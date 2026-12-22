@@ -68,7 +68,7 @@ Total: **10 tasks, about 8h15m**.
 - **Affected:** t006, then t010.
 - **Source:** verified evidence. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `7474e1c6a` (pin `820edf28d22d`), and `git merge-base --is-ancestor 68e848a93 820edf28d22d` holds. Production's `bex-api` Pods run `bex-operator@sha256:ca059b40…` and the dashboard `bex-dashboard@sha256:1504900e…`, the digests that pin set (read-only `kubectl`, context `hetzner-prod`).
 - **Gate:** the pin gate (``pin must carry `68e848a93` ``) has cleared by itself. No user decision was needed and none is left.
-- **Next:** t006 as written, as the QA user in `tian-personal`, with one short `anthropic/claude-haiku-5.5` session (never Opus; the sandbox node is near capacity, w9/m349), the list set back to the whole catalog and the session deleted. Then t010 closes the milestone if DoD 6 holds.
+- **Next:** t006 as written, as the QA user in `tian-personal`, with one short `anthropic/claude-haiku-5.5` session (never Opus; the sandbox node is near capacity, w9-routine/m349), the list set back to the whole catalog and the session deleted. Then t010 closes the milestone if DoD 6 holds.
 
 ## Live check (t006, production, 2026-11-20)
 

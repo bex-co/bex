@@ -24,8 +24,8 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for w4`, 2026-08-18, promoting the bounded remainder recorded in `.pm/w9/048.md` after `w9/m84` established the viewer-capabilities and disable-with-reason pattern.
+- **Source:** `/pm-brainstorm for w4`, 2026-08-18, promoting the bounded remainder recorded in `.pm/w9-routine/048.md` after `w9-routine/m84` established the viewer-capabilities and disable-with-reason pattern.
 - **Goal linkage:** `.pm/GOAL.md` goals 5 and 7 plus ADR008's Render-compatible, multi-tenant control-plane boundary: authorization must be both enforced by the server and represented honestly by its first-party client.
 - **Expected outcome:** contributors no longer discover a known permission denial only after editing a value and pressing Save; administrators and other authorized users see no behavior change.
-- **Why now:** `w9/m84` just shipped the reusable capability hook, tooltip, and disabled-reason conventions. The adjacent controls are a finite follow-up over the same authorization relation, so completing them now avoids leaving two conflicting dashboard permission idioms.
+- **Why now:** `w9-routine/m84` just shipped the reusable capability hook, tooltip, and disabled-reason conventions. The adjacent controls are a finite follow-up over the same authorization relation, so completing them now avoids leaving two conflicting dashboard permission idioms.
 - **Render parity:** included because this changes tenant-facing UI behavior on capability rows ADR018 already marks shipped; the pass must verify the UI remains consistent with the shared REST/GraphQL/MCP authorization semantics and record any Render role-behavior drift.

@@ -46,7 +46,8 @@ board getting worse.
      MAX_README_DELETIONS lines of the base's copy, unless it also adds a
      `wN/done/closed-K.md`, which is how scripts/pm-roll-closed.py leaves its
      roll. The README is shared by every session: a script that rewrote it
-     whole once emptied a teammate's uncommitted lines (w6/274).
+     whole once emptied a teammate's uncommitted lines (w6/274). A workstream
+     renamed from `wN` to `wN-<name>` is compared under its old name.
 
   python3 scripts/pm-board-validate.py [--root DIR] [--base REV] [--head REV]
 
@@ -66,6 +67,7 @@ Exit 0 clean, 1 a violation (each printed), 2 unusable.
 from __future__ import annotations
 
 import argparse
+import difflib
 import os
 import posixpath
 import re
@@ -402,6 +404,32 @@ def check_owned_lists(root: str, tree: list[str], head: str | None = None) -> li
     return problems
 
 
+def renamed_workstreams(before: set[str], tree: list[str]) -> dict[str, str]:
+    """Old name -> new name of each workstream renamed from wN to wN-<name>."""
+    old, new = ({path.split("/")[1] for path in paths if WORKSTREAM_README.match(path)} for paths in (before, tree))
+    return {base: name for name in new - old if (base := name.split("-")[0]) in old - new}
+
+
+def lines_lost_beyond_rename(
+    root: str, merge_base: str, head: str | None, path: str, renamed: dict[str, str]
+) -> int:
+    """How many of the base's lines path loses once the renames are undone."""
+    workstream = path.split("/")[1]
+    now_path = f".pm/{renamed.get(workstream, workstream)}/README.md"
+    if head:
+        now = git(root, "show", f"{head}:{now_path}")
+    else:
+        with open(os.path.join(root, now_path), encoding="utf-8") as handle:
+            now = handle.read()
+    was = git(root, "show", f"{merge_base}:{path}")
+    # Undone on both sides: the base may already hold the new name in prose.
+    for old, new in renamed.items():
+        was, now = was.replace(new, old), now.replace(new, old)
+    lines = was.splitlines()
+    kept = difflib.SequenceMatcher(None, lines, now.splitlines(), autojunk=False).get_matching_blocks()
+    return len(lines) - sum(block.size for block in kept)
+
+
 def check_readme_rewrites(
     root: str, base: str, tree: list[str], head: str | None = None
 ) -> tuple[list[str], list[str]]:
@@ -415,6 +443,7 @@ def check_readme_rewrites(
         return [], [f"{base!r} shares no history with {head_ref}; the README rewrite check is skipped"]
     before = set(tree_files(root, merge_base))
     rolled = {m.group(1) for path in tree if (m := CLOSED_ARCHIVE.match(path)) and path not in before}
+    renamed = renamed_workstreams(before, tree)
     # With --head the committed change; without it the working tree against the merge base.
     diff_args = ["diff", "--numstat", merge_base] + ([head] if head else [])
     out = git(root, *diff_args, "--", ".pm")
@@ -425,6 +454,8 @@ def check_readme_rewrites(
             continue
         workstream = parts[2].split("/")[1]
         deleted = int(parts[1])
+        if renamed and deleted > MAX_README_DELETIONS and parts[2] in before:
+            deleted = lines_lost_beyond_rename(root, merge_base, head, parts[2], renamed)
         if deleted > MAX_README_DELETIONS and workstream not in rolled:
             problems.append(
                 f"{parts[2]} loses {deleted} lines of origin's copy (limit {MAX_README_DELETIONS}) without "

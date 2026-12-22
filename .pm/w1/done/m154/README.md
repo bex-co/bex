@@ -202,7 +202,7 @@ Declined:
   - `w2/done/m70` (events out of scope);
   - `w7/done/m80` (health-check probe split);
   - `w6/done/m51` (restart, see Unverified);
-  - `w9/done/m44`;
+  - `w9-routine/done/m44`;
   - `w1/done/037` (the platform bex-api/dashboard drain from `w1/m52`, the precedent this milestone extends to tenants).
 - No open item covers this, and no `.pm/DO_NOT_DO.md` entry applies.
 - Not fixed on `main` as of `45e341e9c`: `git log -S PreStop -- lego/operator` is empty.

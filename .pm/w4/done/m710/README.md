@@ -29,7 +29,7 @@ Total: **8 tasks, about 6h05m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect other than postgresql to w4`, 2026-11-27 (the aspect: networking, as Render's Inbound IP rules, Outbound IP addresses, Private network and Regions docs describe), item 1. Before filing it was re-checked by hand at `origin/main` `d3ee03af17`, against Render's dashboard bundle `index-D5V4ZgbE.js`, which was read the same day. No open, blocked or done item owns it.
-  - w4/m28 made the levels compose in enforcement. w9/m388 added the workspace level. Neither shows the levels together.
+  - w4/m28 made the levels compose in enforcement. w9-routine/m388 added the workspace level. Neither shows the levels together.
   - w3-routine/155 moves the workspace's own rules to a Network Access page. That is a separate change. This milestone's workspace View rules link goes to `/network-access`, which redirects to Workspace Settings until w3-routine/155 makes it the page.
 - **Render docs:** [render.com/docs/inbound-ip-rules](https://render.com/docs/inbound-ip-rules) says "an inbound IP must be allowed by _each level's_ rules to successfully connect" and "When you view a service's inbound IP rules, you can see each level of rules that apply to it".
 - **Render's dashboard bundle:** one Networking component serves web and static services, primary Postgres, Key Value and environments. Find it by the strings "Affected by:", "View rules" and "Validate IP address".
@@ -42,7 +42,7 @@ Total: **8 tasks, about 6h05m**.
   - The data is already served. `Workspace.ipAllowList` can be read by any member who can read the workspace (`lego/backend/internal/workspaces/graphql.go:68-85`), and `features/workspaces/hooks/use-workspace-ip-allow-list.ts` reads it. `Environment.ipAllowListEntries` comes from `lego/backend/internal/environments/graphql.go:46-47`.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first) and [ADR032](../../../../docs/ADR032-environments.md) (environments and their rules).
 - **Expected outcome:** someone who allows an address on a service, a database or an environment can see on the same page whether a higher level still blocks it, and which one.
-- **Why now:** w9/m388 shipped the workspace level on 2026-11-14. Since then a request can be refused by any of three levels. Each level's page shows only its own rules, so the levels contradict each other silently, and the only way to find out is to visit each page in turn.
+- **Why now:** w9-routine/m388 shipped the workspace level on 2026-11-14. Since then a request can be refused by any of three levels. Each level's page shows only its own rules, so the levels contradict each other silently, and the only way to find out is to visit each page in turn.
 - **Render parity:** included, because this changes the dashboard. The backend reads it uses are unchanged on REST, GraphQL and MCP.
 - **Not in scope:** Render's editor also asks `api.ipify.org` for the viewer's own address. t005 checks what Render uses that address for and files a follow-up for it, rather than building it here.
 

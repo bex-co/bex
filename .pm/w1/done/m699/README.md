@@ -63,7 +63,7 @@ Total: **9 tasks, about 6h**.
 ## What changed from the plan (2026-12-03)
 
 - **The lookup reads the workspace's lists, not one datastore by id.** Once a value has held a `postgresql://` or `rediss://` URL for 300 ms, the editor reads the service's workspace's Postgres or Key Value list (`ExternalUrlDatabases`, `ExternalUrlKeyValues`) and matches the host exactly. A pasted id from another workspace is never sent to bex-api, so nothing about another workspace can be learned from the answer, and a refused read shows nothing.
-- **GraphQL gained two more host fields than t002 named.** `externalPoolHost` matches a pool's External URL, and `externalUrlHost` (on `Database` and `KeyValue`) is the host the External URL names whether or not external access is on, as connection info answers it for a private datastore (w9/140). Both are host-only, GraphQL-only bex extensions.
+- **GraphQL gained two more host fields than t002 named.** `externalPoolHost` matches a pool's External URL, and `externalUrlHost` (on `Database` and `KeyValue`) is the host the External URL names whether or not external access is on, as connection info answers it for a private datastore (w9-routine/140). Both are host-only, GraphQL-only bex extensions.
 - **t006 ran before t005's production walk.** The parity check needs no production run. It filed [w1/206](../206.md) (environment isolation, for the user's sign-off) and [w1/207](../207.md) (a saved value is never loaded into bex's draft, so it is checked only once pasted again).
 - **t005's dev-1 walk became a local walk on the dashboard's offline stub**, because dev-1 belongs to another session. Nothing ran against a real datastore or a deployed service, so "it connects from the service" (DoD 3) is left to the production walk.
 

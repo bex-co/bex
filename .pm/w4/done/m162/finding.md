@@ -85,7 +85,7 @@ Precedents reviewed:
 | w4/done/160 target suspension + resume + unknown-host | Both fixture roots now emit correct503 and resume restores content; healthz is the residual; unknown-host regression is task work. |
 | w7/done/m72/t002 cache + bounded request handling | The note explicitly describes non-healthz routing; no evidence its host-cache fix regressed. Keep cache/concurrency behavior. |
 
-m150 (header pattern grammar), m154 (URL destination semantics), m160 (browser cache lifetime), and w9/m89/m92 hunt precedents do not own this pre-dispatch collision. No existing item was closed based on this partial re-probe.
+m150 (header pattern grammar), m154 (URL destination semantics), m160 (browser cache lifetime), and w9-routine/m89/m92 hunt precedents do not own this pre-dispatch collision. No existing item was closed based on this partial re-probe.
 
 ## Render comparison
 
@@ -635,7 +635,7 @@ Exact request/response records below are from the owned probes. Public bodies an
         "content-type": "binary/octet-stream",
         "date": "Sat, 03 Oct 2026 07:08:28 GMT"
       },
-      "body": "# render.yaml — static_site example: no Dockerfile and no build command needed —\n# bex clones the repo and publishes rootDir/staticPublishPath as-is to object storage\n# (w9/010, Render parity), serving it through the shared static-server at a\n# https URL (docs/ADR029-static-sites.md). Declaring a dockerfilePath, a\n# buildCommand, or a runtime instead opts into the build path: the image's\n# staticPublishPath directory then holds the built site.\n# A git push redeploys automatically via the push webhook.\nservices:\n  - name: static-site\n    type: web\n    runtime: static\n    repo: https://github.com/bex-co/bex # replace with your fork/checkout\n    rootDir: examples/static-site\n    branch: main\n    staticPublishPath: . # publish this directory as-is; set to \"dist\" for a real build step\n"
+      "body": "# render.yaml — static_site example: no Dockerfile and no build command needed —\n# bex clones the repo and publishes rootDir/staticPublishPath as-is to object storage\n# (w9-routine/010, Render parity), serving it through the shared static-server at a\n# https URL (docs/ADR029-static-sites.md). Declaring a dockerfilePath, a\n# buildCommand, or a runtime instead opts into the build path: the image's\n# staticPublishPath directory then holds the built site.\n# A git push redeploys automatically via the push webhook.\nservices:\n  - name: static-site\n    type: web\n    runtime: static\n    repo: https://github.com/bex-co/bex # replace with your fork/checkout\n    rootDir: examples/static-site\n    branch: main\n    staticPublishPath: . # publish this directory as-is; set to \"dist\" for a real build step\n"
     },
     {
       "at": "2026-10-03T07:08:28.440Z",
@@ -663,7 +663,7 @@ Exact request/response records below are from the owned probes. Public bodies an
         "content-type": "binary/octet-stream",
         "date": "Sat, 03 Oct 2026 07:08:28 GMT"
       },
-      "body": "# render.yaml — static_site example: no Dockerfile and no build command needed —\n# bex clones the repo and publishes rootDir/staticPublishPath as-is to object storage\n# (w9/010, Render parity), serving it through the shared static-server at a\n# https URL (docs/ADR029-static-sites.md). Declaring a dockerfilePath, a\n# buildCommand, or a runtime instead opts into the build path: the image's\n# staticPublishPath directory then holds the built site.\n# A git push redeploys automatically via the push webhook.\nservices:\n  - name: static-site\n    type: web\n    runtime: static\n    repo: https://github.com/bex-co/bex # replace with your fork/checkout\n    rootDir: examples/static-site\n    branch: main\n    staticPublishPath: . # publish this directory as-is; set to \"dist\" for a real build step\n"
+      "body": "# render.yaml — static_site example: no Dockerfile and no build command needed —\n# bex clones the repo and publishes rootDir/staticPublishPath as-is to object storage\n# (w9-routine/010, Render parity), serving it through the shared static-server at a\n# https URL (docs/ADR029-static-sites.md). Declaring a dockerfilePath, a\n# buildCommand, or a runtime instead opts into the build path: the image's\n# staticPublishPath directory then holds the built site.\n# A git push redeploys automatically via the push webhook.\nservices:\n  - name: static-site\n    type: web\n    runtime: static\n    repo: https://github.com/bex-co/bex # replace with your fork/checkout\n    rootDir: examples/static-site\n    branch: main\n    staticPublishPath: . # publish this directory as-is; set to \"dist\" for a real build step\n"
     }
   ],
   "staticRulesReload": [
@@ -693,7 +693,7 @@ Exact request/response records below are from the owned probes. Public bodies an
         "content-type": "binary/octet-stream",
         "date": "Sat, 03 Oct 2026 07:09:06 GMT"
       },
-      "body": "# render.yaml — static_site example: no Dockerfile and no build command needed —\n# bex clones the repo and publishes rootDir/staticPublishPath as-is to object storage\n# (w9/010, Render parity), serving it through the shared static-server at a\n# https URL (docs/ADR029-static-sites.md). Declaring a dockerfilePath, a\n# buildCommand, or a runtime instead opts into the build path: the image's\n# staticPublishPath directory then holds the built site.\n# A git push redeploys automatically via the push webhook.\nservices:\n  - name: static-site\n    type: web\n    runtime: static\n    repo: https://github.com/bex-co/bex # replace with your fork/checkout\n    rootDir: examples/static-site\n    branch: main\n    staticPublishPath: . # publish this directory as-is; set to \"dist\" for a real build step\n"
+      "body": "# render.yaml — static_site example: no Dockerfile and no build command needed —\n# bex clones the repo and publishes rootDir/staticPublishPath as-is to object storage\n# (w9-routine/010, Render parity), serving it through the shared static-server at a\n# https URL (docs/ADR029-static-sites.md). Declaring a dockerfilePath, a\n# buildCommand, or a runtime instead opts into the build path: the image's\n# staticPublishPath directory then holds the built site.\n# A git push redeploys automatically via the push webhook.\nservices:\n  - name: static-site\n    type: web\n    runtime: static\n    repo: https://github.com/bex-co/bex # replace with your fork/checkout\n    rootDir: examples/static-site\n    branch: main\n    staticPublishPath: . # publish this directory as-is; set to \"dist\" for a real build step\n"
     }
   ],
   "captures": [

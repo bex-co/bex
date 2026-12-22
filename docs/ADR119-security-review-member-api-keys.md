@@ -1,9 +1,9 @@
 # ADR119: Security review — every member mints and manages their own API keys
 
-- **Status**: Accepted (2026-11-19, w9/m514)
-- **Trigger**: w9/m514 widens who may hold a credential. Every member role now mints an API key in its workspace, as on Render, and a member below Developer lists, edits and revokes the keys they minted ([ADR024 § Every member mints and manages their own API keys](ADR024-members.md#every-member-mints-and-manages-their-own-api-keys-w9m514)).
+- **Status**: Accepted (2026-11-19, w9-routine/m514)
+- **Trigger**: w9-routine/m514 widens who may hold a credential. Every member role now mints an API key in its workspace, as on Render, and a member below Developer lists, edits and revokes the keys they minted ([ADR024 § Every member mints and manages their own API keys](ADR024-members.md#every-member-mints-and-manages-their-own-api-keys-w9-routinem514)).
 - **Lineage**: a focused pass after [ADR117](ADR117-security-review-api-key-roles.md) and [ADR118](ADR118-security-review-scoped-api-keys.md), whose invariants I1–I8 it keeps, reviewing the two this change adds: I9 (minting widens who holds a key, never what a key may do) and I10 (a member below Developer reaches only the keys they minted).
-- **Amended**: 2026-11-20, w9/m539 ([§ Amendment](#amendment-2026-11-20-w9m539-every-role-lists-its-own-keys)): I10 holds for every role, and I14 leaves another member's key and a creator-less key to an Admin alone.
+- **Amended**: 2026-11-20, w9-routine/m539 ([§ Amendment](#amendment-2026-11-20-w9-routinem539-every-role-lists-its-own-keys)): I10 holds for every role, and I14 leaves another member's key and a creator-less key to an Admin alone.
 
 ## Scope
 
@@ -36,12 +36,12 @@ Every new guard was reverted once and a test above failed: the list filter, the 
 
 ## Residual risk
 
-- **Shared workspace quotas.** The active-key quota (20 keys) and the mint rate (a burst of 5, then 20 a minute) are per workspace, so a member below Developer can now spend them, which only a Developer or an Admin could before. The cost is a refused mint (`409 API_KEY_ACTIVE_LIMIT`, `API_KEY_CREATION_RATE_LIMIT`), never access. Owner: the workspace Admin, who sees and revokes every key (since w9/m539 through the opt-in all-members view, below) and whose removal of a member revokes theirs; each mint is in the audit log. Revisit with a per-member share if a workspace reports it.
-- **ADR117's and ADR118's residuals stand** for these keys: a read on another replica may use a 30 s cached positive. An open gateway stream no longer outlives a grant narrowing: it ends within one revalidation tick ([w9/125](../.pm/w9/done/125.md), ADR118 verdict 20); a below-Developer key can open no such stream (verdict 2).
+- **Shared workspace quotas.** The active-key quota (20 keys) and the mint rate (a burst of 5, then 20 a minute) are per workspace, so a member below Developer can now spend them, which only a Developer or an Admin could before. The cost is a refused mint (`409 API_KEY_ACTIVE_LIMIT`, `API_KEY_CREATION_RATE_LIMIT`), never access. Owner: the workspace Admin, who sees and revokes every key (since w9-routine/m539 through the opt-in all-members view, below) and whose removal of a member revokes theirs; each mint is in the audit log. Revisit with a per-member share if a workspace reports it.
+- **ADR117's and ADR118's residuals stand** for these keys: a read on another replica may use a 30 s cached positive. An open gateway stream no longer outlives a grant narrowing: it ends within one revalidation tick ([w9-routine/125](../.pm/w9-routine/done/125.md), ADR118 verdict 20); a below-Developer key can open no such stream (verdict 2).
 
-## Amendment (2026-11-20, w9/m539): every role lists its own keys
+## Amendment (2026-11-20, w9-routine/m539): every role lists its own keys
 
-w9/m539 narrows the reach this review accepted for a Developer and an Admin ([ADR024 § Every member mints and manages their own API keys](ADR024-members.md#every-member-mints-and-manages-their-own-api-keys-w9m514)). Every caller's default list is the keys they minted; only an Admin asks for every key in the workspace (`allMembers`) and revokes another member's key or a creator-less key (I14); editing a grant is its creator's alone. Reviewed as an attacker holding a Developer membership and a Developer's key, and as an Admin.
+w9-routine/m539 narrows the reach this review accepted for a Developer and an Admin ([ADR024 § Every member mints and manages their own API keys](ADR024-members.md#every-member-mints-and-manages-their-own-api-keys-w9-routinem514)). Every caller's default list is the keys they minted; only an Admin asks for every key in the workspace (`allMembers`) and revokes another member's key or a creator-less key (I14); editing a grant is its creator's alone. Reviewed as an attacker holding a Developer membership and a Developer's key, and as an Admin.
 
 | # | Attack | Verdict | Evidence |
 | --- | --- | --- | --- |

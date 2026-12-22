@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-11-23, w10/m597)
 - **Trigger**: w10/m597 gives the SSH gateway its first bex-api verb that changes something. A native SSH login into an agent session whose sandbox closed asks bex-api to start it as the key's owner, and the login is held while it starts ([ADR054 D9](ADR054-open-in-zed.md#d9--an-ssh-login-wakes-a-closed-session-w10m597-2026-11-23)).
-- **Lineage**: a focused pass in the gateway-verb line, after [ADR118](ADR118-security-review-scoped-api-keys.md) reviewed the key-grant verb (w9/125) and [ADR012 §9a](ADR012-auth.md#9a-workspace-enforced-two-factor-authentication-w22m402) the two-factor verb. It keeps their invariants: a gateway verb fails closed, is signed with `BEX_SANDBOX_EXEC_SECRET` and claimed once, and answers only for what the gateway itself verified.
+- **Lineage**: a focused pass in the gateway-verb line, after [ADR118](ADR118-security-review-scoped-api-keys.md) reviewed the key-grant verb (w9-routine/125) and [ADR012 §9a](ADR012-auth.md#9a-workspace-enforced-two-factor-authentication-w22m402) the two-factor verb. It keeps their invariants: a gateway verb fails closed, is signed with `BEX_SANDBOX_EXEC_SECRET` and claimed once, and answers only for what the gateway itself verified.
 
 ## Scope
 
@@ -36,5 +36,5 @@ Weighed against what the gateway already holds, this is small. Its role reads `s
 
 ## Residuals
 
-- **The creator ceiling is not applied to an SSH key enrolled by a bex API key.** Such a key authorizes as method `ssh`, not `oauth2`, so `keyCeiling` does not cap it at its creator, on the wake as on its shell since w9/125. Accepted: enrollment by API keys was refused in ADR072 F3, so only keys added before that remain, and the wake also requires the key's grant to cover Agents manage.
+- **The creator ceiling is not applied to an SSH key enrolled by a bex API key.** Such a key authorizes as method `ssh`, not `oauth2`, so `keyCeiling` does not cap it at its creator, on the wake as on its shell since w9-routine/125. Accepted: enrollment by API keys was refused in ADR072 F3, so only keys added before that remain, and the wake also requires the key's grant to cover Agents manage.
 - **A compromised gateway can start sandboxes for any subject that owns an SSH key and may start the session.** Accepted, as weighed above: it already holds `pods/exec` into every live sandbox, and each start passes that subject's own authorization and admission and is billed and audited as theirs.

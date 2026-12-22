@@ -51,7 +51,7 @@ The pre-filing scan covers **9,711 board Markdown files**, **92 open/blocked mil
 
 Shipping sync to `14abc7c604d8671b11e0c690000d4373e8cfa8a8` refreshed the scan to **112 pre-existing open/blocked milestones** and **9,948 board Markdown files**. New titles and renewed terms searches have no display-transition owner. All twelve researched source hashes still match, including the renderer, display owner and dependency lock. Incoming log map/types work concerns m217 identities; the constant-array case bypasses that mapping.
 
-[w9/m83](../../../w9/done/m83/README.md) owns virtualization/wrap rendering; [w4/m151](../../done/m151/README.md) and [w4/m192](../../done/m192/README.md) cover window/data/paging/chronology continuity. Preserve them. This uncovered display-only case is not claimed as an exact historically fixed regression. Agent-turn latency/Settings geometry search matches, m217 identities and m204 navigation filters are separate.
+[w9-routine/m83](../../../w9-routine/done/m83/README.md) owns virtualization/wrap rendering; [w4/m151](../../done/m151/README.md) and [w4/m192](../../done/m192/README.md) cover window/data/paging/chronology continuity. Preserve them. This uncovered display-only case is not claimed as an exact historically fixed regression. Agent-turn latency/Settings geometry search matches, m217 identities and m204 navigation filters are separate.
 
 [Render's log documentation](https://render.com/docs/logging) covers runtime/deploy inspection, searching and filtering, without establishing this exact transition policy. No authenticated Render replay was run. The target follows Bex's unpinned reader behavior and preserves [ADR010](../../../../docs/ADR010-observability.md)'s data contract.
 

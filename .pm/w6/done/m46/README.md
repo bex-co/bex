@@ -53,7 +53,7 @@ Every regression test was proven red against pre-fix code and green after (ledge
 
 Also worth doing once deployed: any `private_service` created before this fix keeps its Ingress until the operator reconciles it; the fix removes the route rather than merely stopping new ones (covered by the "removes an Ingress a previously-exposed private service already had" envtest), so confirm the hunt's finding cannot be reproduced against an existing service. A previously-exposed private service's orphaned TLS Secret is left behind inert — no Ingress references it, and the App-deletion prefix sweep collects it — deliberately out of scope here.
 
-**Deliberately not changed:** the recorded `w9/m58` split where REST/MCP omit `serviceDetails.url` for a private service while GraphQL retains `url` as a bex-shaped surface (ADR018 § Internal address). It was re-verified rather than reversed; what all four surfaces now agree on is that none reports a *public* host for a private service. The deploy-status vocabulary is unchanged.
+**Deliberately not changed:** the recorded `w9-routine/m58` split where REST/MCP omit `serviceDetails.url` for a private service while GraphQL retains `url` as a bex-shaped surface (ADR018 § Internal address). It was re-verified rather than reversed; what all four surfaces now agree on is that none reports a *public* host for a private service. The deploy-status vocabulary is unchanged.
 
 ## Source + Goal linkage
 

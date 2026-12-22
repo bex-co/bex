@@ -99,7 +99,7 @@ See §4 for the full arithmetic. A cx33 build slot **works today** with 305 MiB 
 
 The mutated object can never `DeepEqual` the server-defaulted one, so `controllerutil.CreateOrUpdate` returns `Updated` every pass, and `app_controller.go:3398`'s `Owns(&appsv1.Deployment{}, ResourceVersionChangedPredicate{})` feeds the operator's own PUT back into its queue — a self-sustaining reconcile loop per App. Pods never roll (the template hash is computed post-defaulting), so it is pure apiserver/etcd churn.
 
-Scope is wider than one object: **25 `CreateOrUpdate` call sites** — `app_controller.go` (9), `keyvalue_controller.go` (5), `database_controller.go` (5), `build/kpack.go` (3), `build_registry_secret.go` (2), `keyvalue_backup.go` (1) — with three controllers watching owned objects on `ResourceVersionChangedPredicate`. `w9/m57` fixed exactly this mechanism for Services (`Protocol`); nobody generalized it. There is currently **no `OperationResultNone` assertion anywhere** in the operator.
+Scope is wider than one object: **25 `CreateOrUpdate` call sites** — `app_controller.go` (9), `keyvalue_controller.go` (5), `database_controller.go` (5), `build/kpack.go` (3), `build_registry_secret.go` (2), `keyvalue_backup.go` (1) — with three controllers watching owned objects on `ResourceVersionChangedPredicate`. `w9-routine/m57` fixed exactly this mechanism for Services (`Protocol`); nobody generalized it. There is currently **no `OperationResultNone` assertion anywhere** in the operator.
 
 ### 3.7 (P6) The serving pool is at its maximum — **[measured]**
 
@@ -231,7 +231,7 @@ Retires `.pm/w7/028.md`, generalized.
 
 **Definition of done:** a second reconcile of an unchanged App / Database / KeyValue issues zero writes — every owned object's `resourceVersion` stable, `CreateOrUpdate` returning `OperationResultNone` — asserted by an invariant covering all three controllers that turns red if a future projection drifts from the server defaults. No pod rollout is triggered on existing production Deployments.
 
-- **Source:** `.pm/w7/028.md` generalized; `w9/m57` is the single-field precedent; §3.6.
+- **Source:** `.pm/w7/028.md` generalized; `w9-routine/m57` is the single-field precedent; §3.6.
 - **Goal linkage:** `.pm/GOAL.md` #6 / #2 — perpetual per-App apiserver+etcd write load; etcd write capacity is the scarcest resource on a 3-node control plane.
 - **Expected outcome:** operator reconcile load becomes proportional to actual change instead of to App count × time.
 - **Why now:** silent, scales with tenants, just discovered with a precise fix sketch — the cheapest it will ever be.

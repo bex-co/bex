@@ -8,7 +8,7 @@
 
 ### What a customer can do today
 
-`bex agent` ([bex-cli.md](bex-cli.md#cloud-agents-bex-agent), w9/m177) drives Cloud Agents from scripts and CI with nine verbs: `run`, `send`, `wait`, `get`, `list`, `logs`, `files`, `cancel` and `open`. It is a thin REST client with stable exit codes, `-o json|yaml`, idempotent create and polling with backoff.
+`bex agent` ([bex-cli.md](bex-cli.md#cloud-agents-bex-agent), w9-routine/m177) drives Cloud Agents from scripts and CI with nine verbs: `run`, `send`, `wait`, `get`, `list`, `logs`, `files`, `cancel` and `open`. It is a thin REST client with stable exit codes, `-o json|yaml`, idempotent create and polling with backoff.
 
 Everything else a Cloud Agent user does still needs the dashboard, the API or MCP:
 
@@ -198,7 +198,7 @@ The command group maps one-to-one onto ADR101 D8 and adds two client-side verbs,
   - The **template flags** are `run`'s flags. The task is given as positional words or with `-f FILE`.
   - Flags a template cannot carry are refused with exit 2 and a reason: `--attach`, `--secret-from-env`, `--idempotency-key`, `--parent`. `--secret-from-env` points to `bex agent secrets set`.
   - The **schedule flags** build the one `schedule` trigger (see [the spec](#bex-agent-automations)). `--timezone` defaults to the machine's IANA zone, from `TZ` or the `/etc/localtime` link, and the CLI prints the zone it used. This matches the dashboard's default from the browser. If no IANA name can be found, the command exits 2 and asks for `--timezone`. The API still never guesses.
-  - **`--notify-email always|on_failure|on_success|never`** sets `notifications.email`, which run outcomes email the creator (w9/m343). Any other value exits 2 before a request is sent. Without the flag the request leaves `notifications` out: `create` gets the API's default `on_failure`, and `update` keeps the stored setting.
+  - **`--notify-email always|on_failure|on_success|never`** sets `notifications.email`, which run outcomes email the creator (w9-routine/m343). Any other value exits 2 before a request is sent. Without the flag the request leaves `notifications` out: `create` gets the API's default `on_failure`, and `update` keeps the stored setting.
 - **Updates are read-modify-write with optimistic concurrency.** `update` reads the automation, merges the flags into `triggers`, `template` and `notifications` (the API replaces each of them whole) and sends `PATCH` with `ifVersion` set to the version it read. A concurrent edit answers `409 AGENT_AUTOMATION_CONFLICT`, which the CLI reports with "re-run to apply on top of the newer version". It never retries silently.
 - **`run` (run now)** answers with the settled run.
   - With `--wait` or `--follow`, the CLI then waits on the run's session and exits by its state.
@@ -222,7 +222,7 @@ These are the resources that templates and sessions refer to by name, so a CLI u
 
 | Command | Route | Notes |
 | --- | --- | --- |
-| `secrets list` / `secrets set NAME` / `secrets rescope NAME` / `secrets delete NAME` | `/v1/agent-secrets` | write-only. `set` reads the value from stdin or `--from-env VAR`, never from argv; `--scope`/`--repo` and `rescope` set ADR098 D9's scope (w9/m385); ADR098 |
+| `secrets list` / `secrets set NAME` / `secrets rescope NAME` / `secrets delete NAME` | `/v1/agent-secrets` | write-only. `set` reads the value from stdin or `--from-env VAR`, never from argv; `--scope`/`--repo` and `rescope` set ADR098 D9's scope (w9-routine/m385); ADR098 |
 | `skills list` / `get` / `create -f SKILL.md` / `update NAME -f SKILL.md` / `delete` / `versions NAME [--show N]` | `/v1/agent-skills` | admin-only writes, enforced by the API; ADR099 |
 | `env` / `env set …` | `/v1/agent-environment` | network tier, custom hosts, default model, monthly spend cap. The BYO model key comes from stdin through `--model-key-stdin`, and `--clear-model-key` removes it |
 | `models` | `GET /v1/agent-sessions/capabilities` | agents, models, GitHub and model-key readiness, attachment limits |

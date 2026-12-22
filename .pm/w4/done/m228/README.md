@@ -30,7 +30,7 @@
 - **Goal linkage:** [ADR008](../../../../docs/ADR008-vision.md)'s usable hosting diagnostics and [ADR010](../../../../docs/ADR010-observability.md)'s existing log reader.
 - **Expected outcome:** a display preference does not skip the line being investigated; geometry reconciles around a logical reader rather than stale pixels.
 - **Why now:** fresh desktop/mobile controls reproduce different skipped lines. The unchanged current-source renderer with locked dependencies reproduces both with a constant array, excluding polling/new records and an already-resolving dependency upgrade as the sole explanation.
-- **Standing tasks:** Render parity covers the tenant-facing controls, followed by Simplify, Test coverage and Closeout. No authenticated Render scroll policy is claimed. Preserve [w9/m83](../../../w9/done/m83/README.md), [w4/m151](../../done/m151/README.md) and [w4/m192](../../done/m192/README.md).
+- **Standing tasks:** Render parity covers the tenant-facing controls, followed by Simplify, Test coverage and Closeout. No authenticated Render scroll policy is claimed. Preserve [w9-routine/m83](../../../w9-routine/done/m83/README.md), [w4/m151](../../done/m151/README.md) and [w4/m192](../../done/m192/README.md).
 
 ## Implementation record (2026-10-17)
 

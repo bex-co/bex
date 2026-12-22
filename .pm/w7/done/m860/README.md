@@ -1,6 +1,6 @@
 # w7 · m860 — Preserve disabled autoscaling target percentages and live `runningInstances` across GraphQL, MCP, and Compute UI
 
-**Worker:** worker7 **Goal:** preserve turned-off CPU/Memory autoscaling percentages across GraphQL `setAutoscaling`, MCP `update_service(autoscaling:)`, and dashboard Compute → Autoscaling saves (matching Render and REST `w9/111`), and keep Compute's `runningInstances` count live after scaling/autoscaling mutations and while autoscaling runs. **Status:** done
+**Worker:** worker7 **Goal:** preserve turned-off CPU/Memory autoscaling percentages across GraphQL `setAutoscaling`, MCP `update_service(autoscaling:)`, and dashboard Compute → Autoscaling saves (matching Render and REST `w9-routine/111`), and keep Compute's `runningInstances` count live after scaling/autoscaling mutations and while autoscaling runs. **Status:** done
 
 ## Tasks (in order)
 
@@ -28,8 +28,8 @@
   - `dashboard/src/features/services/components/service-compute-page.tsx:48,103` runs `useServer(serviceId, { poll: false })`, `useAutoscaling` (`use-autoscaling.ts:94-96,116-118`) only refetches `AutoscalingConfigDocument`, and `scale.graphql:3-8` omits `runningInstances`, leaving `w10/m802`'s live count frozen on Compute.
 - **Goal linkage:** Advances Pillars 1 & 3 (three-adapter consistency across REST/GraphQL/MCP/UI) and Render dashboard fidelity ([ADR018 services-lifecycle](../../../../docs/ADR018/services-lifecycle.md)).
 - **Expected outcome:** No lost slider percentages across saves on any surface, and a live, non-stale running instance count on Compute.
-- **Why now:** Both backend CR storage (`w9/111`) and `Service.runningInstances` (`w10/m802`) already shipped — this finishes the remaining wiring gap across GraphQL, MCP, and Compute UI.
-- **Render parity task:** included (`t004`) — aligns GraphQL, MCP, and dashboard UI with REST (`w9/111`) and Render's Compute → Autoscaling behavior.
+- **Why now:** Both backend CR storage (`w9-routine/111`) and `Service.runningInstances` (`w10/m802`) already shipped — this finishes the remaining wiring gap across GraphQL, MCP, and Compute UI.
+- **Render parity task:** included (`t004`) — aligns GraphQL, MCP, and dashboard UI with REST (`w9-routine/111`) and Render's Compute → Autoscaling behavior.
 
 ## Triage — 2026-12-08
 

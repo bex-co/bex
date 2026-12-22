@@ -105,7 +105,7 @@ Resource families and entrypoints:
 
 Searched the complete open/done board for RelativeTime, RelativeAge/Until, useNow, stale/frozen relative labels and countdowns; scanned **41 open/blocked milestone READMEs** across workstreams; reread DO_NOT_DO; reviewed the latest 40 dashboard/lego code commits plus symbol history. No equivalent open item or anti-goal match. `git log -S 'format(value)'` points to **20b68db54**, the hydration wrapper; the positive-control hook came in **65ddd666a**. No pending main fix for this clock gap was found. Analysis baseline: **c1d2ea72194e501e2b96eb23a62967b600a681aa**; dashboard deployment SHA was not independently established, so this is matching source/mechanism evidence, not a claim that the whole dashboard runs HEAD.
 
-- **w9/done/056:** added Last/Next run fields; current API projection passes. Next-run remains a bex extension. This finding supplies a missing elapsed-time behavior, not a recurrence of absent fields.
+- **w9-routine/done/056:** added Last/Next run fields; current API projection passes. Next-run remains a bex extension. This finding supplies a missing elapsed-time behavior, not a recurrence of absent fields.
 - **w6/done/m102:** fixed SSR bucket-boundary hydration errors. No #418 regression was observed. Its entire DoD disposition is below; preserve those guarantees during a clock change.
 - **w1/done/m153:** keep background polls from closing dialogs/losing drafts. This is a preservation constraint, not a proposal to undo its global notify setting.
 - **w4/m147:** an Events query excludes newly arriving facts because its window is fixed. Here the facts are already correct and unchanged; elapsed presentation is stale.

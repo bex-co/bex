@@ -35,7 +35,7 @@ bex now implements Render's service-level `notificationsToSend` policy and exact
 | Decision | bex |
 | --- | --- |
 | Authoritative field | `App.spec.notificationsToSend`, values `default` \| `none` \| `failure` \| `all` |
-| Render REST | `GET`/`PATCH /v1/notification-settings/overrides/services/{serviceId}`; PATCH accepts `notificationsToSend` and `previewNotificationsEnabled`. `previewNotificationsEnabled` keeps `default` or `false` (`App.spec.previewNotificationsEnabled`) and reads it back, as Render does (w9/112); `true` answers `400 NOTIFICATION_PREVIEWS_UNSUPPORTED`. Both fields are checked before either is written. |
+| Render REST | `GET`/`PATCH /v1/notification-settings/overrides/services/{serviceId}`; PATCH accepts `notificationsToSend` and `previewNotificationsEnabled`. `previewNotificationsEnabled` keeps `default` or `false` (`App.spec.previewNotificationsEnabled`) and reads it back, as Render does (w9-routine/112); `true` answers `400 NOTIFICATION_PREVIEWS_UNSUPPORTED`. Both fields are checked before either is written. |
 | Other surfaces | GraphQL `setNotificationsToSend`, MCP `update_service(notificationsToSend:)` (w1/m71 folded `set_notifications_to_send` into it), and the Service Settings selector all use the same four-state policy. The preview flag is GraphQL `setPreviewNotificationsEnabled` and `Service.previewNotificationsEnabled`, and MCP `update_service(previewNotificationsEnabled:)`, read back on `get_service` (omitted at `default`); the dashboard does not show it, as Render shows it only for services with previews. |
 | `default` | Follows the workspace policy (w3-routine/m271), narrowed by each member's failure preference. A missing member-settings row defaults to failure-only. |
 | `none` | Suppresses every deploy lifecycle email for the service. |
@@ -79,7 +79,7 @@ The per-service notification override **is already wired in the dashboard** — 
 ## Divergences from Render, stated
 
 - Workspace defaults remain member-scoped instead of Render's owner-wide email/Slack configuration.
-- Slack is being built (w6/m1034 connects it, w6/m1035 posts to it). Preview-environment notification behavior is not implemented. A service override keeps `previewNotificationsEnabled` `default` or `false` and reads it back; nothing reads it, because bex has no previews, and `true` is refused (w9/112).
+- Slack is being built (w6/m1034 connects it, w6/m1035 posts to it). Preview-environment notification behavior is not implemented. A service override keeps `previewNotificationsEnabled` `default` or `false` and reads it back; nothing reads it, because bex has no previews, and `true` is refused (w9-routine/112).
 - No divergence on deploy-started email: Render's notifications table has no such event, and bex sends none (w6/277); push `deploy_started` and the `deploy_started` webhook event are separate opt-ins.
 - Email is multipart plain text and branded HTML (the shared `mailer.SMTP` relay), as Render's is HTML; the "View Logs" target is bex's own deploy-detail route. The service name is quoted (`"backend-v2"`) where Render's prose is unquoted — cosmetic.
 

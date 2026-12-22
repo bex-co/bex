@@ -21,15 +21,15 @@ Total: **9 tasks, ~6h10m**.
 ## Definition of done
 
 1. On production, `platform-digest` sends at most one email per Pacific day, inside 08:00–08:30, on two consecutive days (receiver-name metrics), while critical alerts still email at once.
-2. `amtool check-config` runs in `scripts/gitops-validate.sh`; rule tests cover the Zot (or w9/m1171's equivalent), `CLITelemetryIngestSilent` and `LogDeliveryLokiRejected` changes.
+2. `amtool check-config` runs in `scripts/gitops-validate.sh`; rule tests cover the Zot (or w9-routine/m1171's equivalent), `CLITelemetryIngestSilent` and `LogDeliveryLokiRejected` changes.
 3. ADR010's warning tier states the scheduled delivery, the 12h repeat and that a warning which fires and clears between two checks is not emailed.
 
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm how to fix those problems` (2026-12-14), item 3; the verifier confirmed the mechanism in Alertmanager v0.27.0 and corrected the config (12h repeat, window equal to `group_interval`), the rule fixes and the ADR text.
-- **Verified on production:** about 18/20/10/6 digests on Dec 11–14 PT by replay; total email sends 56/52/36/36. Most digest triggers were the tenant-disk warnings (w9/159, fixed) and `BillingPermanentReject` (excluded by the owner; w2/137).
+- **Verified on production:** about 18/20/10/6 digests on Dec 11–14 PT by replay; total email sends 56/52/36/36. Most digest triggers were the tenant-disk warnings (w9-routine/159, fixed) and `BillingPermanentReject` (excluded by the owner; w2/137).
 - **Goal linkage:** [ADR010 § Three tiers](../../../../docs/ADR010-observability.md): "A warning is a ticket … visible every day, never six times a day."
 - **Expected outcome:** one warning email a day instead of up to twenty; the real warnings in it are read.
-- **Why now:** the noise buried a real warning this week (the Zot volume, now w9/m1170).
-- **Coordination:** w9/m1171 t002 (Zot alerts), w22/m1089 (CPU throttling check until 2026-12-20).
+- **Why now:** the noise buried a real warning this week (the Zot volume, now w9-routine/m1170).
+- **Coordination:** w9-routine/m1171 t002 (Zot alerts), w22/m1089 (CPU throttling check until 2026-12-20).
 - **Render parity task:** omitted. Operator alerting only; no customer surface.

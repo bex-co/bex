@@ -56,7 +56,7 @@ Total: **9 tasks, about 4h15m**.
   - with no password, `PING` prints `(error) Client IP address is not in the allowlist.`;
   - with `REDISCLI_AUTH` and `--user`, the shape of `kv-cli`'s command, it prints `AUTH failed: Client IP address is not in the allowlist.` and then `(error) Client IP address is not in the allowlist.`.
   - Without a TTY it prints the same lines without `(error) `.
-- **DoD 3's last control moved.** Since w9/134 (`4eda96b34f`), a private store's connection info answers a `rediss://` URL over its reserved host, where it answered an empty `externalConnectionString`. The control becomes: a store cleared with `--clear-ip-allow-list` answers what w9/134 answers, and a client of its host is still dropped after the ClientHello, since the proxy routes no private store and a private store has no certificate.
+- **DoD 3's last control moved.** Since w9-routine/134 (`4eda96b34f`), a private store's connection info answers a `rediss://` URL over its reserved host, where it answered an empty `externalConnectionString`. The control becomes: a store cleared with `--clear-ip-allow-list` answers what w9-routine/134 answers, and a client of its host is still dropped after the ClientHello, since the proxy routes no private store and a private store has no certificate.
 - **t006 partly done (2026-11-22).** No API or dashboard surface changed, and the skill pack's page matches what `valkey-cli` prints. A private store's reserved host still reads a bare EOF, filed as [w8-routine/409](../../done/409.md). Comparing with t005's live output is left (t006's record).
 
 ## Test map (t008)
@@ -73,7 +73,7 @@ Total: **9 tasks, about 4h15m**.
 
 - **Gate:** pin must carry `0eb545da0a`, t003's routing, which carries t001 `3de6522126` and t002 `07a8c672c2`. Production runs `eaaa61506165`, pinned at 15:04 UTC. The deploy running at 21:38 UTC builds `19fdb46f17`, which carries none of them. The next roll is the first push or hourly cron at least 6 h after that run's pin.
 - **Next:**
-  - Run t005 as written: a free store in `bex-canary` with `cidr=10.0.0.0/8`, the `bex kv-cli` and `valkey-cli` checks, the controls, and a delete by ID with its 404s. Check DoD 3's last control in its w9/134 form (above).
+  - Run t005 as written: a free store in `bex-canary` with `cidr=10.0.0.0/8`, the `bex kv-cli` and `valkey-cli` checks, the controls, and a delete by ID with its 404s. Check DoD 3's last control in its w9-routine/134 form (above).
   - Then finish t006 step 1 and close out with t009.
   - `kv-sni-proxy`'s own pin moves only when its binary changes. `0eb545da0a` changes it, so check that the `kv-sni-proxy=` digest in `deploy/gitops/base/bex.yaml` moved with the operator's.
 
@@ -89,7 +89,7 @@ Total: **9 tasks, about 4h15m**.
   - **DoD 3 holds.**
     - With `--sni nope.kv.bex.co` on the store's address, `valkey-cli` printed `SSL_connect failed: unexpected eof while reading`. `s_client` wrote its 323-byte ClientHello and read 0 bytes, with no peer certificate.
     - The admitted control (`NOAUTH`, then `PONG`) rests on `TestARefusedSourceReadsRendersRefusalUnderTheStoresCertificate`, as t005 step 4 says. The production list was never widened.
-    - The cleared control, in its w9/134 form: `bex kv update <id> --clear-ip-allow-list` answered `ipAllowList: []`. Connection info then had no `externalCertificate`, and its `externalConnectionString` and `cliCommand` named the reserved host `<id>.kv.bex.co:6379` (`rediss://`, `--tls`). A client of that host read `unexpected eof`, with 0 bytes read, because the edge routes no private store ([w8-routine/409](../../done/409.md) closed that as no divergence).
+    - The cleared control, in its w9-routine/134 form: `bex kv update <id> --clear-ip-allow-list` answered `ipAllowList: []`. Connection info then had no `externalCertificate`, and its `externalConnectionString` and `cliCommand` named the reserved host `<id>.kv.bex.co:6379` (`rediss://`, `--tls`). A client of that host read `unexpected eof`, with 0 bytes read, because the edge routes no private store ([w8-routine/409](../../done/409.md) closed that as no divergence).
   - **DoD 4, bounded.** This ran on a second fixture, `qa-20261123-m562-kv2` (`red-dc1t0qfqbg1c739j1e80`, disposable), with the same list. The server closed an idle refused connection 6.0 s after connect. A connection that sent `PING` once a second read 6 refusals before the same close. Both fit inside the edge's 10 s deadline: the refusal listener's own handshake timeout defaults to 5 s (`internal/kvinternalauth/proxy.go:195`).
   - **Cleanup.** Both stores were deleted by ID. Afterwards `bex kv get` exits 1 by ID and by name (`No Key Value with ID …`), and `kv list` omits both. REST `GET /v1/key-value/<id>` and `…/connection-info` answer 404 `{"error":"not found","id":"not_found","message":"not found"}`, and GraphQL `keyValue(id)` answers `null` with `NOT_FOUND`. The isolated CLI was logged out, and each Kratos jar was logged out before it was deleted. No connection string or password was printed; each stayed in a 0600 scratch file, since deleted.
   - **Not checked live:** DoD 2 (nothing reaches Valkey) and the `reason="allowlist"` counter need cluster access, so they rest on t001's and t003's tests.

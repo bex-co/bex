@@ -33,9 +33,9 @@
 # Env (all have dev-9 defaults so this runs with zero setup once dev-9 is up):
 #   BEX_API_URL       bex-api base, default http://localhost:54090
 #   HYDRA_PUBLIC_URL  Hydra's public endpoint (token exchange), default http://localhost:58090
-#   CLI_KEY_ENV       path to a KEY_ID/KEY_SECRET env file, default .pm/w9/dev-9/.cli-key.env
-#     (bash .pm/w9/dev-9/bootstrap-key.sh mints one — see docs/cli-compatibility-checklist.md)
-#   RENDER_BIN        path to the built render binary, default .pm/w9/dev-9/bin/render
+#   CLI_KEY_ENV       path to a KEY_ID/KEY_SECRET env file, default .pm/w9-routine/dev-9/.cli-key.env
+#     (bash .pm/w9-routine/dev-9/bootstrap-key.sh mints one — see docs/cli-compatibility-checklist.md)
+#   RENDER_BIN        path to the built render binary, default .pm/w9-routine/dev-9/bin/render
 #
 # kv-cli-verify is an opt-in mutation against a full public-edge environment,
 # not part of the dev-9 verify suite. Override BEX_API_URL/HYDRA_PUBLIC_URL and
@@ -48,14 +48,14 @@ cd "$(dirname "$0")/.."
 
 BEX_API_URL="${BEX_API_URL:-http://localhost:54090}"
 HYDRA_PUBLIC_URL="${HYDRA_PUBLIC_URL:-http://localhost:58090}"
-CLI_KEY_ENV="${CLI_KEY_ENV:-.pm/w9/dev-9/.cli-key.env}"
-export RENDER_BIN="${RENDER_BIN:-.pm/w9/dev-9/bin/render}"
+CLI_KEY_ENV="${CLI_KEY_ENV:-.pm/w9-routine/dev-9/.cli-key.env}"
+export RENDER_BIN="${RENDER_BIN:-.pm/w9-routine/dev-9/bin/render}"
 
 if [ "${1:-}" = "services-parity-self-test" ]; then
   exec bash scripts/cli-services-parity-verify.sh self-test
 fi
 
-[ -f "$CLI_KEY_ENV" ] || { echo "error: $CLI_KEY_ENV missing — run: bash .pm/w9/dev-9/bootstrap-key.sh" >&2; exit 1; }
+[ -f "$CLI_KEY_ENV" ] || { echo "error: $CLI_KEY_ENV missing — run: bash .pm/w9-routine/dev-9/bootstrap-key.sh" >&2; exit 1; }
 [ -x "$RENDER_BIN" ] || { echo "error: $RENDER_BIN missing — run: (cd lego/cli && go build -o ../../$RENDER_BIN .)" >&2; exit 1; }
 # shellcheck disable=SC1090
 source "$CLI_KEY_ENV"
@@ -86,14 +86,14 @@ fi
 export RENDER_CLI_CONFIG_PATH="${RENDER_CLI_CONFIG_PATH:-$(mktemp -d)/cli.yaml}"
 
 if [ "${1:-}" = "verify" ]; then
-  bash .pm/w9/done/m2/verify.sh # cwd is already repo root (see the cd above)
+  bash .pm/w9-routine/done/m2/verify.sh # cwd is already repo root (see the cd above)
   exec bash scripts/cli-services-parity-verify.sh baseline
 fi
 
 if [ "${1:-}" = "mutation-check" ]; then
   # w9/m4/t005: prove the verify legs fail loudly against a broken wire shape.
   exec env BEX_API_URL="$BEX_API_URL" HYDRA_PUBLIC_URL="$HYDRA_PUBLIC_URL" \
-    bash .pm/w9/done/m4/mutation-check.sh
+    bash .pm/w9-routine/done/m4/mutation-check.sh
 fi
 
 if [ "${1:-}" = "registry-credential-verify" ]; then

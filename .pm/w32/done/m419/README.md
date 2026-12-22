@@ -28,7 +28,7 @@ On production, in `bex-canary`, with the release `bex` CLI and a free image web 
 - **Source:** `/qa-find-bugs-cli` sweep 25 (nonce 3221), 2026-11-15 01:19–01:52 UTC, release `bex` v0.6.0 (Render CLI v2.36.0 pin), `https://api.bex.co/v1/`, production pin `2d9bbae6bb8d`, workspace `bex-canary` (`tea-daif693dqjvc73e7as3g`), human device login. The evidence is below.
 - **Goal linkage:** Render parity first (ADR008). Render keeps the previous deploy live after a failed deploy, and its IP rules and suspension act on the service immediately; neither waits for a successful deploy. The IP allow-list is also an access control. A restriction that is saved, reads back and is not enforced exposes a service its owner believes is closed.
 - **Expected outcome:** a typo'd image tag, the most common deploy mistake, no longer freezes the service's access controls and lifecycle until the next good deploy. The owner can lock the service down, reopen it, or suspend it while the previous release serves.
-- **Why now:** the failure is silent. Every surface reads the saved setting (REST, GraphQL, MCP, dashboard), so nothing tells the owner it is not in force. It also reaches the platform-wide layers: an environment rule (w4/m28) or a new workspace rule (w9/m388, shipped 2026-11-14) never reaches such a service either.
+- **Why now:** the failure is silent. Every surface reads the saved setting (REST, GraphQL, MCP, dashboard), so nothing tells the owner it is not in force. It also reaches the platform-wide layers: an environment rule (w4/m28) or a new workspace rule (w9-routine/m388, shipped 2026-11-14) never reaches such a service either.
 - **Render parity:** included. The REST, GraphQL, MCP and UI shapes do not change, but the ADR018 rows that promise these settings act immediately ("Inbound IP allowlist", Suspend) gain the failed-deploy case.
 
 ## Evidence
@@ -84,7 +84,7 @@ The saved-image path (`spec.image`) behaves like the per-deploy override (`spec.
 ## Fix
 
 1. **t001.** When `resolveImageNetwork` refuses the candidate and `releaseHasServed(app)`, record the failure exactly as `failBeforeDispatch` does today. Then hold the serving release instead of returning: route through `holdPendingArtifact` (or its image-port equivalent), so routing, middlewares, replicas, suspension and hibernation keep following the App on the serving release's image and network (`Status.ServingNetwork`). Without a served release, the ordinary failure stays. Once a pass has recorded the refusal for the same image and release generation, stop re-reading the registry on later passes.
-2. **t002.** Verify every setting that acts without a deploy on such an App, in envtest and where cheap on production. The list: service IP allow-list restrict and reopen, the environment layer (w4/m28), the workspace layer (w9/m388), suspend and resume, free-tier auto-sleep and wake, custom domain add and remove, `numInstances` and autoscaling, maintenance mode, the edge-cache profile, and the image-port private service type. Cover each pre-dispatch refusal reason: 404 not found, 401/403 `ImagePullFailed`, other `ImageRead`. A bad tag saved through `services update --image` and then deployed must behave the same as a per-deploy override.
+2. **t002.** Verify every setting that acts without a deploy on such an App, in envtest and where cheap on production. The list: service IP allow-list restrict and reopen, the environment layer (w4/m28), the workspace layer (w9-routine/m388), suspend and resume, free-tier auto-sleep and wake, custom domain add and remove, `numInstances` and autoscaling, maintenance mode, the edge-cache profile, and the image-port private service type. Cover each pre-dispatch refusal reason: 404 not found, 401/403 `ImagePullFailed`, other `ImageRead`. A bad tag saved through `services update --image` and then deployed must behave the same as a per-deploy override.
 
 ## Unverified
 
@@ -121,7 +121,7 @@ Every row runs on a served `whoami:v1.10.3` image web service (`PortModeWebImage
 | --- | --- | --- |
 | Service IP allow-list restrict / reopen | converges: `-ip-allow` Middleware chained, then removed | table, all six entries |
 | Environment layer (`spec.environmentIPAllowList`, w4/m28) | converges: `-env-ip-allow` | "converges every other setting" |
-| Workspace layer (`spec.workspaceIPAllowList`, w9/m388) | converges: `-ws-ip-allow` | same |
+| Workspace layer (`spec.workspaceIPAllowList`, w9-routine/m388) | converges: `-ws-ip-allow` | same |
 | Suspend / resume | converges: 0 replicas, hosts on the activator's suspended responder (`bex-activator-<app>:8888`), Hibernated; resume brings 1 replica and the route back | table, all six entries |
 | Free-tier auto-sleep / wake | converges: route to the activator, then 0 replicas; a fresh last-active wakes it on the serving release | "sleeps and wakes a free service" |
 | Custom domain add / remove | converges: the Ingress gains and loses the host | "converges every other setting" |

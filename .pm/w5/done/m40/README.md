@@ -37,7 +37,7 @@
 
 - Persistent disks, browser Shell, one-off jobs, and PR previews are hard non-goals in `.pm/DO_NOT_DO.md`; they are not scheduled here even though Render's navigation exposes them.
 - Running-instance SSH is owned by w2/m39. Commit-author timestamp was owned by w2/m42 and shipped concurrently before m40's final rebase.
-- Cancel/Rollback mechanics and deploy detail/navigation already shipped in w5/m21, w5/m29, and w9/m1; tasks here only reuse or polish those capabilities.
+- Cancel/Rollback mechanics and deploy detail/navigation already shipped in w5/m21, w5/m29, and w9-routine/m1; tasks here only reuse or polish those capabilities.
 - Loki build-log ingestion shipped in w7/m28. Configuring an external log drain or pretending a storeless dev stack has retained build logs is out of scope.
 
 ## Closeout notes (2026-07-16)

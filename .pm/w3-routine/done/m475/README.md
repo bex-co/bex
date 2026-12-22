@@ -47,7 +47,7 @@
 
 ## Source + Goal linkage
 
-- **Renumbered:** filed as `w3-routine/m473` on 2026-11-18 (`3103fa87f`), renumbered to m475 the same day. w9 had filed m472–m474 four minutes earlier (`054f29128`), and milestone numbers are global. `w3-routine/m472` keeps its number: it shipped first, and every reference to it is workstream-qualified.
+- **Renumbered:** filed as `w3-routine/m473` on 2026-11-18 (`3103fa87f`), renumbered to m475 the same day. w9-routine had filed m472–m474 four minutes earlier (`054f29128`), and milestone numbers are global. `w3-routine/m472` keeps its number: it shipped first, and every reference to it is workstream-qualified.
 - **Source:** the `/loopx w3-routine` drained report of 2026-11-17, finding 5. That finding came from the deleted first draft of ADR113, which traced the CLI's log path. `/pmx 1,2,3,5 to w3-routine` filed it on 2026-11-18. Re-checked against `origin/main` `d41bbb9c2`.
 - **Evidence:**
   - The pinned CLI (`render-oss/cli@v1.1.3-0.20261106232710-4fd34231b637`, `pkg/tui/views/logview.go:196-203`) sets `paginatedInput.Limit = logs.PaginationLogLimit` for every scroll-to-load request, and `pkg/logs/constants.go:7` sets `PaginationLogLimit = 1000`.

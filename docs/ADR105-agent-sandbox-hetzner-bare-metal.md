@@ -287,7 +287,7 @@ m331 is parked until 2026-12-12, because Hetzner's delivery is expected to take 
 
 - **They overlap.** The eight routines start hourly from 08:00 to 15:00 UTC and run 1.5 to 4 hours. Four ran at once from 11:00 to 11:34 UTC.
 - **On one small node.** Each agent sandbox has limits of 2 vCPU and 4 GiB and requests a quarter of that. The only sandbox node is a `cx33`: 4 vCPU and 7.5 GiB allocatable, with no kubelet reservations. Four sandboxes hold 16 GiB of memory limits on it, 2.1 times what it has.
-- **w9/m349 t006 waits on the same choice.** It names the fix: kubelet reservations, a longer not-ready toleration for sandbox pods, and a larger pool.
+- **w9-routine/m349 t006 waits on the same choice.** It names the fix: kubelet reservations, a longer not-ready toleration for sandbox pods, and a larger pool.
 
 **The cheap cloud line is out of stock.** Read from the Hetzner Cloud API on 2026-11-12:
 

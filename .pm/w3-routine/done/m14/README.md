@@ -21,7 +21,7 @@ Creating a git-sourced service in a real browser lands on its first deploy's det
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm` rounds 8–9. Verified 2026-07-15: the SSE live tail covers app pods only (`type=build` is store-query-only), the deploy detail page's build pane is a Loki history query (w5/m29), and `services.new.tsx:503` navigates to the service page, not the in-flight deploy. All ingredients shipped: w9/m1 page, w7/m28 build logs, w2/m5+m10 deploy verbs.
+- **Source:** `/pm-brainstorm` rounds 8–9. Verified 2026-07-15: the SSE live tail covers app pods only (`type=build` is store-query-only), the deploy detail page's build pane is a Loki history query (w5/m29), and `services.new.tsx:503` navigates to the service page, not the in-flight deploy. All ingredients shipped: w9-routine/m1 page, w7/m28 build logs, w2/m5+m10 deploy verbs.
 - **Goal linkage:** Render deploy-UX parity (pillar 1); GOAL.md #2 observability — the live half of the logs surface is w3-routine's own `internal/logs`.
 - **Expected outcome:** the deploy loop feels like Render's: no polling the checklist of panes to see whether a build is doing anything.
 - **Why now:** the last ingredient (build logs in the store, w7/m28) landed 2026-07-14; w3-routine's queue is empty. (The round-8 "deploy started" toggle task is dropped — `w3-routine/005` was disposed in the interim.)

@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | A resource that disappears while open reads "`<Label>` deleted" with its name, from the Apollo cache — **DONE** | 45m | t002 |
 | [t004](done/t004.md) | Every `useNotFoundRedirect` call site draws the page in place; a dead deploy or build reads Render's "for `<service>`" with View deploys — **DONE** | 1h30m | t002 |
 | [t005](done/t005.md) | A resource in a workspace the user cannot see shows Render's no-access state, and a failed load its error state — **DONE** | 45m | t004 |
-| [t006](done/t006.md) | ADR018 records dead resource links, and w9/m55's redirect is marked superseded — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | ADR018 records dead resource links, and w9-routine/m55's redirect is marked superseded — **DONE** | 20m | t004 |
 | [t007](done/t007.md) | Walk every resource type in a real browser at 1440 and 390, pending and ready, locally and on production — **DONE** | 45m | t003, t005, t006 |
 | [t008](done/t008.md) | Render parity — **DONE** | 25m | t007 |
 | [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
@@ -35,7 +35,7 @@ Verified 2026-11-26 on main `76dfb1e0e2`.
 
 - `dashboard/src/common/hooks/use-not-found-redirect.ts`: on `notFound`, unless `ownDeleteActive()` (the user's own delete, w4/645), it toasts `common.resourceNotFoundToast` and navigates to `/` (or a passed target) with `replace`.
 - 12 call sites: `features/services/components/service-detail-layout.tsx`, `features/deploys/components/deploy-detail-page.tsx` (to the service's Deploys tab), `features/build-sources/components/build-source-layout.tsx`, `build-detail-page.tsx`, and the routes `databases.$databaseId.tsx`, `keyvalue.$keyValueId.tsx`, `env-groups_.$groupId.tsx`, `blueprints.$blueprintId.tsx`, `webhook.$webhookId.tsx`, `project.$projectId.tsx`, `sandbox-groups_.$sandboxGroupId.tsx`, `w.$.tsx`.
-- History: w9/m55 (`.pm/w9/done/m55/`) chose redirect-home-with-toast as a user decision on 2026-07-17; its t005 recorded Render's behavior as unverified. ADR018 has no row for it, so no signed-off divergence exists.
+- History: w9-routine/m55 (`.pm/w9-routine/done/m55/`) chose redirect-home-with-toast as a user decision on 2026-07-17; its t005 recorded Render's behavior as unverified. ADR018 has no row for it, so no signed-off divergence exists.
 
 ## What shipped
 
@@ -82,13 +82,13 @@ Recorded 2026-11-27 (t001–t006, t008–t010). The capture is [resource-not-fou
 2. A resource deleted elsewhere while its page is open reads "`<Label>` deleted" with its name; the user's own delete still behaves as w4/645 made it.
 3. A resource in a workspace the user cannot see shows the no-access state; a failed load shows the error state with Return home.
 4. The head title and every locale carry the strings; the pending frame and the not-found page match at 1440 and 390.
-5. ADR018 has a dead-resource-links row, and w9/m55's README notes that this milestone superseded its redirect under the Render-parity-first rule.
+5. ADR018 has a dead-resource-links row, and w9-routine/m55's README notes that this milestone superseded its redirect under the Render-parity-first rule.
 6. Walked locally and, once a production pin carries the milestone, on production as the QA user in `bex-canary`, with resources created and deleted for the walk (disposable).
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w3-routine` (2026-11-26), item 3, verified against Render's bundle the same day. The brainstorm flagged that this reverses w9/m55's 2026-07-17 user decision; the user filed it with `/pm them all to w3-routine` the same day, without choosing to sign the redirect off as a divergence.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): an older decision that conflicts with Render is amended unless ADR018 records the user's sign-off, and w9/m55's has none.
+- **Source:** `/pm-brainstorm one aspect of render parity to w3-routine` (2026-11-26), item 3, verified against Render's bundle the same day. The brainstorm flagged that this reverses w9-routine/m55's 2026-07-17 user decision; the user filed it with `/pm them all to w3-routine` the same day, without choosing to sign the redirect off as a divergence.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): an older decision that conflicts with Render is amended unless ADR018 records the user's sign-off, and w9-routine/m55's has none.
 - **Expected outcome:** a stale or mistyped link tells the user what was missing and where to go, as Render does, instead of dropping them on the home page with a toast they may miss.
 - **Why now:** w3-routine/m705 adds `/resource/<id>` and many Render aliases whose unknown ids land in this handling, so the page they reach should be Render's. The 12 call sites are all on one hook, so the swap is contained.
 - **Render parity task:** included (t008): the milestone changes what every resource page shows for a dead id.

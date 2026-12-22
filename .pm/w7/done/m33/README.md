@@ -19,7 +19,7 @@ A fresh `dpg-…` Database scheduled onto a tenant node reaches `Ready` and answ
 
 ## Source + Goal linkage
 
-- **Source:** promotes `w7/004` (filed 2026-07-15 by the production `w9/m3` rollout verification: both a legacy and a fresh Database stalled in CNPG init — `dial tcp 10.96.0.1:443: i/o timeout` — because `default/deny-tenant-node-and-metadata-egress` selects every pod carrying `app.bex.co/workspace`, which the operator deliberately propagates onto CNPG pods).
+- **Source:** promotes `w7/004` (filed 2026-07-15 by the production `w9-routine/m3` rollout verification: both a legacy and a fresh Database stalled in CNPG init — `dial tcp 10.96.0.1:443: i/o timeout` — because `default/deny-tenant-node-and-metadata-egress` selects every pod carrying `app.bex.co/workspace`, which the operator deliberately propagates onto CNPG pods).
 - **Goal linkage:** managed Postgres (docs/ADR009-postgresql-management.md) must actually work under the w7 isolation posture (docs/ADR022-tenant-isolation.md); this reconciles the two.
 - **Expected outcome:** creating a managed Postgres in production succeeds regardless of which node pool it lands on; no isolation regression.
 - **Why now:** live production defect — any new Database landing on a tenant node is broken today. Deny-overrides-allow semantics mean no quick allow-rule can fix it; the selectors must be split deliberately.

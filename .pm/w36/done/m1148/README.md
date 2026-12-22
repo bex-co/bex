@@ -35,8 +35,8 @@
   - Idle/buggy poll storms: `use-agent-sessions.ts:182-189`, `use-agent-session-tree.ts:38-44`, `use-agent-session.ts:46`, `global-search-dialog.tsx:139-147`, `use-database-insights.ts:72,84`, `use-billing-onboarding.ts:117`, `use-resource-limits.ts:77`.
 - **Goal linkage:** `docs/ADR008-vision.md` — cuts browser main-thread waste and eliminates hidden-tab GraphQL/Stripe/OpenFGA/Prometheus traffic hitting `bex-api`.
 - **Expected outcome:** Background tabs go completely quiet, 25s app-wide shell re-render pulses stop, duplicate focus aborts disappear, and non-Billing roles stop generating 403/Stripe chatter.
-- **Why now:** Directly lowers unnecessary `bex-api` and Stripe traffic alongside `w22/blocked/m1089`–`m1090`'s backend capacity work and closes regressions accumulated since `w9/m62`.
-- **Render parity:** Omitted — changes only background poll gating, idle cadence alignment, and React context identity; rendered output and API contracts are unchanged (same precedent as `w9/done/m62`).
+- **Why now:** Directly lowers unnecessary `bex-api` and Stripe traffic alongside `w22/blocked/m1089`–`m1090`'s backend capacity work and closes regressions accumulated since `w9-routine/m62`.
+- **Render parity:** Omitted — changes only background poll gating, idle cadence alignment, and React context identity; rendered output and API contracts are unchanged (same precedent as `w9-routine/done/m62`).
 
 ## Results
 

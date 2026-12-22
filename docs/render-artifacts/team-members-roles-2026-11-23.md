@@ -1,6 +1,6 @@
 # Render workspace roles — the role descriptions and role permissions table, 2026-11-23
 
-Read on 2026-11-23 from [render.com/docs/team-members](https://render.com/docs/team-members) (its Markdown twin, `https://render.com/docs/team-members.md`), for w9/m619 and its siblings m620–m622. No sign-in is needed. The text below is Render's, reformatted only where its Markdown link syntax would not render here (`[x](<url>)` is written `[x](url)`).
+Read on 2026-11-23 from [render.com/docs/team-members](https://render.com/docs/team-members) (its Markdown twin, `https://render.com/docs/team-members.md`), for w9-routine/m619 and its siblings m620–m622. No sign-in is needed. The text below is Render's, reformatted only where its Markdown link syntax would not render here (`[x](<url>)` is written `[x](url)`).
 
 ## Role descriptions (verbatim)
 
@@ -85,25 +85,25 @@ Read on 2026-11-23 from [render.com/docs/team-members](https://render.com/docs/t
 | _Configure [notification settings](https://render.com/docs/notifications.md)_ | 🟢 | ❌ | ❌ | ❌ | ❌ |
 | _Create and configure [webhooks](https://render.com/docs/webhooks.md)_ | 🟢 | ❌ | ❌ | ❌ | ❌ |
 
-## How bex reads it (w9/m619)
+## How bex reads it (w9-routine/m619)
 
 - **Settings are the Developer's.** "Modify service configuration" and "Manage inbound IP rules" are ❌ for a Contributor, and the description says a Contributor "can't create, modify, or delete most resources". bex puts every service and datastore setting on `can_create` (Developer and up): a service's name, plan, instance count, autoscaling, idle timeout, shutdown delay, health check path, build filter, auto-deploy, cron schedule, maintenance mode, edge cache profile, subdomain policy, inbound IP rules, custom domains and notification override, and a Postgres or Key Value instance's settings, plan and version.
 - **Runtime actions stay the Contributor's.** The table restricts none of them, and the Contributor is "similar to the Developer role" apart from the listed restrictions: restart, suspend, resume, deploy and deploy cancel, cron run and cancel, edge cache purge, one-off job cancel, and Postgres restart, failover and export. This is bex's reading, not a row of the table.
-- **Not decided here.** "Trigger rollbacks" (w9/m622), "View billing details" (w9/m620) and the Billing role's observability rows (w9/m621) are their own milestones.
+- **Not decided here.** "Trigger rollbacks" (w9-routine/m622), "View billing details" (w9-routine/m620) and the Billing role's observability rows (w9-routine/m621) are their own milestones.
 
-## How bex reads it (w9/m620)
+## How bex reads it (w9-routine/m620)
 
 - **Billing details are read by Admin, Developer and Billing.** "View billing details" is 🟢 for those three and ❌ for Contributor and Viewer, whose descriptions both say they "can't view sensitive fields (billing info, …)". bex's `can_view_billing` (`developer or admin or billing`) gates the usage with its estimated and real cost, invoices and credit grants, the billing readiness and the pipeline spend limit.
 - **Editing stays Admin and Billing.** "Edit payment method" is 🟢 for Admin and Billing only, and the Billing role "has full access to the workspace's billing settings". `can_manage_billing` keeps Checkout, the Customer Portal and the pipeline spend limit.
 
-## How bex reads it (w9/m621)
+## How bex reads it (w9-routine/m621)
 
 - **Events and metrics are every role's but Billing's.** "View service events" and "View service metrics" are 🟢 for Admin, Developer, Contributor and Viewer and ❌ for Billing, whose description grants it only "non-sensitive details of the workspace's resources (such as members and service names)". bex's `can_view_activity` (`viewer or contributor or developer or admin`) gates a service's events, every service, datastore and project metric, and the deploy and cron run history: a deploy's and a cron run's start and end are service events on Render (`deploy_started`, `deploy_ended`, `cron_job_run_started`, `cron_job_run_ended`).
 - **Names and details stay every role's.** The service, datastore and project lists and details stay `can_view`, Billing included.
 - **Logs stay Contributor and up.** "View service logs" is ❌ for Viewer and Billing; `can_view_logs` is unchanged.
 
-## How bex reads it (w9/m622)
+## How bex reads it (w9-routine/m622)
 
 - **Every deploy and rollback is the Contributor's.** "Trigger service deploys" and "Trigger rollbacks" are 🟢 for Admin, Developer and Contributor and ❌ for Viewer and Billing. Render's Manual Deploy menu offers "Deploy a specific commit" and "Clear build cache & deploy" as deploys ([render.com/docs/deploys](https://render.com/docs/deploys), read 2026-11-24), and its API's deploy takes `commitId`, `imageUrl` and `clearCache`. bex puts every deploy, with any of those (and `buildId`), and every rollback on `can_operate`.
 - **The source stays a setting.** "Modify service configuration" is ❌ for a Contributor, so what a deploy may name stays bounded by the saved source: the configured repository, another tag or digest of the configured image (Render's same-image rule) and the linked build source, each `can_create` to change.
-- **Still open.** Reading a chosen-commit or chosen-image deploy as part of "Trigger service deploys" is bex's recommendation; the user may sign off keeping those Developer-only as an ADR018 divergence ([ADR024](../ADR024-members.md#the-contributor-boundary-deploys-and-runtime-actions-not-settings-w1m68-w9m619-w9m622)).
+- **Still open.** Reading a chosen-commit or chosen-image deploy as part of "Trigger service deploys" is bex's recommendation; the user may sign off keeping those Developer-only as an ADR018 divergence ([ADR024](../ADR024-members.md#the-contributor-boundary-deploys-and-runtime-actions-not-settings-w1m68-w9-routinem619-w9-routinem622)).

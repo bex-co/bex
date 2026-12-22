@@ -1,4 +1,4 @@
-# Render's `no-deploy` HTTP response (w9/m789)
+# Render's `no-deploy` HTTP response (w9-routine/m789)
 
 **Collected:** 2026-12-05, 20:05 UTC.
 
@@ -37,7 +37,7 @@ Accordingly, the following details remain **unverified** until a live Render hos
 - Exact response body bytes and `Content-Type` (`text/plain` vs `text/html` vs Cloudflare error page) across `GET`, `HEAD`, and `POST` and across `Accept` header variants (`text/html`, `application/json`, `*/*`, omitted).
 - Secondary headers (`Cache-Control`, `X-Content-Type-Options`, `CF-Cache-Status`, `rndr-id`, `x-render-origin-server`).
 
-## Contract adopted by bex (`w9/m789`)
+## Contract adopted by bex (`w9-routine/m789`)
 
 Until a live `no-deploy` body capture is available, bex's activator answers every no-serving-instance state (failed or canceled first release, first deploy in progress, and awake non-waking readiness hold) uniformly across every HTTP method and `Accept` header with:
 

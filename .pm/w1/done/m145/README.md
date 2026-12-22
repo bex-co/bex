@@ -166,7 +166,7 @@ There is no drift between bex surfaces, so no `w1/NNN` note was filed. Every wri
 
 - **Transport failure** (no GraphQL response): stays generic copy. `serverRefusalReason` already returns `""` for it.
 - **Throttled** (`RATE_LIMITED` / `AUTH_OVERLOADED`): keep the throttling treatment, never the raw server text.
-- **Forbidden:** show the server's reason. It discloses nothing new, because the caller already reached the resource's page under `can_view`, and w9/m84's capability projection normally disables the control first.
+- **Forbidden:** show the server's reason. It discloses nothing new, because the caller already reached the resource's page under `can_view`, and w9-routine/m84's capability projection normally disables the control first.
 - **Unauthenticated / expired session:** must keep landing on the global re-auth path, not a toast. Verify the migration does not intercept it first (Unverified).
 - **Name conflict / plan limit / payment required:** keep their dedicated inline UI, unchanged.
 
@@ -180,7 +180,7 @@ There is no drift between bex surfaces, so no `w1/NNN` note was filed. Every wri
 
 - `w6/done/037.md` fixed `useFieldMutation` only; this is the residual of the same class, not a regression of what it fixed.
 - `w6/done/m49` moved **name conflicts** onto `extensions.code: CONFLICT`; non-conflict refusals were out of its scope.
-- The **server** refusing `99 99 * * *` (w9/m91) is correct and untouched here; t001's vector table covers it (the live check `w1/m139/t006` was dropped 2026-09-14).
+- The **server** refusing `99 99 * * *` (w9-routine/m91) is correct and untouched here; t001's vector table covers it (the live check `w1/m139/t006` was dropped 2026-09-14).
 - `.pm/DO_NOT_DO.md`: no conflict.
 - Not already fixed on `main`: `cron.ts:47` and `use-cron-job.ts:40` are unchanged at `34d0fa153`.
 

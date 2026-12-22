@@ -62,7 +62,7 @@ Checked against the shipped code and its tests; the production behavior is t006'
 | Turning caching on for a service without the sidecar | no restart | adds the sidecar, one roll | divergence, owned by `w3-routine/m489` and recorded in ADR018 |
 | A switch empties the cache | not documented | empties it, as the roll it replaces did | unverified against Render |
 | MCP | no cache tool | none | matched |
-| `edge_cache_enabled` / `edge_cache_disabled` / `edge_cache_purged` | events | unchanged | matched (w9/m345) |
+| `edge_cache_enabled` / `edge_cache_disabled` / `edge_cache_purged` | events | unchanged | matched (w9-routine/m345) |
 
 No new drift to file: the one divergence is `w3-routine/m489`'s, and ADR018's Edge caching row records it with this date.
 

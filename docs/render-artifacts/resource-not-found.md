@@ -2,7 +2,7 @@
 
 **Captured:** 2026-11-27, from Render's public dashboard bundle read without sign-in (`index-D5V4ZgbE.js` and the chunks it imports). No signed-in Render session was available, so the capture is bundle-only: strings and rules are quoted from the code, not from screenshots.  
 **Implementation:** w3-routine/m706  
-**Supersedes:** w9/m55's redirect home with a "That resource doesn't exist or was deleted." toast (user decision 2026-07-17, Render unverified then, no ADR018 sign-off).
+**Supersedes:** w9-routine/m55's redirect home with a "That resource doesn't exist or was deleted." toast (user decision 2026-07-17, Render unverified then, no ADR018 sign-off).
 
 Render never redirects or toasts for a dead resource link: the URL stays, and the page draws one of the states below in place, inside the dashboard shell (a `Wrapper` with `mt-12 mb-20` around a ghost `EmptyState`: a 500 px column, the title as `type-heading-03`, the body as `type-body-02`, the buttons under them). A toast appears only after the user's own delete, which then navigates to the list.
 

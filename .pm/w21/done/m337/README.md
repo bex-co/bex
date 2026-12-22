@@ -24,7 +24,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for w21`, 2026-11-11. At least seven server/client mismatches were found only on production by live QA: w6/030, w6/049, w9/080, w21/013, w6/m107, w4/m152, and w21/054 (cause unknown, blocked). Each guard so far was written per component after the finding (`src/test/hydration.ts` is used by 10 test files). `vitest.config.ts` pins no time zone, and Node applies a change of `process.env.TZ` at runtime (checked on Node 24), so one test can render in UTC and hydrate in another zone.
+- **Source:** `/pm-brainstorm for w21`, 2026-11-11. At least seven server/client mismatches were found only on production by live QA: w6/030, w6/049, w9-routine/080, w21/013, w6/m107, w4/m152, and w21/054 (cause unknown, blocked). Each guard so far was written per component after the finding (`src/test/hydration.ts` is used by 10 test files). `vitest.config.ts` pins no time zone, and Node applies a change of `process.env.TZ` at runtime (checked on Node 24), so one test can render in UTC and hydrate in another zone.
 - **Goal linkage:** a clean first paint on every page, the dashboard's skeleton and hydration rules (`dashboard/AGENTS.md`), and the Render-style dashboard UX bex ships against ([ADR008](../../../../docs/ADR008-vision.md) Render parity first).
 - **Expected outcome:** a component that formats a time, a month, a language or any other environment-dependent value without a hydration-safe rule fails `yarn test`.
 - **Why now:** w21/054 cannot move without a reproduction (a local stub run on 2026-11-11 did not reproduce it), and each new mismatch costs a QA round plus a fix.

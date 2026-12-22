@@ -1,7 +1,7 @@
 # ADR120: Security review — an API key changes member roles and removes members
 
-- **Status**: Accepted (2026-11-19, w9/116)
-- **Trigger**: w9/116 relaxes a gate round 24 closed. [ADR107](ADR107-security-review-round24.md) H-1 made a member role change mint class (`AuthorizeMintClass`), which refuses every machine caller, so Render's `PATCH /v1/owners/{ownerId}/members/{userId}` refused every API key where Render's key with "Update member roles and remove members" succeeds. A bex API key with a recorded creator now changes a member's role and removes a member, acting for its creator ([ADR024 § An API key manages members as its creator](ADR024-members.md#an-api-key-manages-members-as-its-creator-w9116)). Render parity comes first, and AGENTS.md says to amend the older decision rather than keep the divergence; this review is what makes the amendment safe.
+- **Status**: Accepted (2026-11-19, w9-routine/116)
+- **Trigger**: w9-routine/116 relaxes a gate round 24 closed. [ADR107](ADR107-security-review-round24.md) H-1 made a member role change mint class (`AuthorizeMintClass`), which refuses every machine caller, so Render's `PATCH /v1/owners/{ownerId}/members/{userId}` refused every API key where Render's key with "Update member roles and remove members" succeeds. A bex API key with a recorded creator now changes a member's role and removes a member, acting for its creator ([ADR024 § An API key manages members as its creator](ADR024-members.md#an-api-key-manages-members-as-its-creator-w9-routine116)). Render parity comes first, and AGENTS.md says to amend the older decision rather than keep the divergence; this review is what makes the amendment safe.
 - **Lineage**: a focused pass after [ADR117](ADR117-security-review-api-key-roles.md), [ADR118](ADR118-security-review-scoped-api-keys.md) and [ADR119](ADR119-security-review-member-api-keys.md), whose invariants I1–I10 it keeps, except that I4 no longer covers a role change. It amends ADR107's H-1 decision for attributed keys only, and adds I11 (a key manages members only as its creator could, now) and I12 (a key never acts on its creator).
 
 ## Scope
@@ -36,6 +36,6 @@ Every new guard was reverted once and a test above failed: the class gate (the u
 
 ## Residual risk
 
-- **A leaked Admin key with the permission can re-role or remove every existing member but its creator.** It cannot bring an outside account in (verdict 10), so a durable foothold needs an existing member to promote. Owner: the workspace Admin. The audit log names the key on every change, revoking the key ends it, and a key for automation that does not manage the team can be minted without "Update member roles and remove members" (Workspaces Read, w9/m496).
+- **A leaked Admin key with the permission can re-role or remove every existing member but its creator.** It cannot bring an outside account in (verdict 10), so a durable foothold needs an existing member to promote. Owner: the workspace Admin. The audit log names the key on every change, revoking the key ends it, and a key for automation that does not manage the team can be minted without "Update member roles and remove members" (Workspaces Read, w9-routine/m496).
 - **A change racing its creator's demotion.** The fresh `can_manage` check and the creator's row are read before the write, so a demotion that commits between them lets one change land, the same window a request from the creator's own session has.
 - **ADR117's, ADR118's and ADR119's residuals stand** for these keys.

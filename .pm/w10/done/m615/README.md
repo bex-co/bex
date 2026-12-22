@@ -42,7 +42,7 @@ Decided 2026-11-23 against `c620e080ee`; every choice follows Devin's "The sessi
 
 ## Parked (2026-11-24)
 
-The code shipped in `1963832217`. t006's live check needs production to run it: **pin must carry `1963832217`**. Then, in `tian-personal`, one short repo-less session at a time (the sandbox node is near capacity, w9/m349; [m597's live check](../m597/README.md) has the session recipe and the cleanup):
+The code shipped in `1963832217`. t006's live check needs production to run it: **pin must carry `1963832217`**. Then, in `tian-personal`, one short repo-less session at a time (the sandbox node is near capacity, w9-routine/m349; [m597's live check](../m597/README.md) has the session recipe and the cleanup):
 
 1. Create the session, let its turn end, and wait past the 5-minute idle close until it reads `completed` with no sandbox.
 2. Sign in as the QA user (`bash scripts/qa-login.sh`) and open the session's page at 1280 px. Press **Terminal**: the sheet says "Starting the sandbox…", then shows a shell. Run `uname -a`, `id -u` and `pwd` (expect `/workspace`, uid 10001), and close the sheet.

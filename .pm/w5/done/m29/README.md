@@ -25,6 +25,6 @@ A deploy row click opens a detail page showing the deploy's status, trigger, and
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm more milestones for each worker to work on until feature parity` 2026-07-14 (item 2); w5/m21 shipped the deploys _list_ only — Render's per-deploy page has no bex equivalent.
-- **Goal linkage:** Render dashboard parity; the UI where w2/m30–m31's deploy-body/pagination work, w9/001's commit metadata, and the filed `w2/m38` lifecycle deepening become visible.
+- **Goal linkage:** Render dashboard parity; the UI where w2/m30–m31's deploy-body/pagination work, w9-routine/001's commit metadata, and the filed `w2/m38` lifecycle deepening become visible.
 - **Expected outcome:** users watch a deploy progress (and debug a failed build) without leaving the dashboard.
 - **Why now:** sequencing with w2/m30–m31 + w7/m28 means one UI pass instead of two. **Cross-milestone dependency:** t004's log pane consumes `w7/m28`'s `type=build`; the page and timeline land first with the pane's absent-state if m28 hasn't shipped. Render parity task included — UI surface.

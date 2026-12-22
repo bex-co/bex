@@ -108,7 +108,7 @@ t001–t007 and t009–t011 shipped together with this board move (one commit). 
 
 **Needs:**
 
-- The shared kind/CAPD cluster's agent-session leg, which is cluster-wide and exclusive, released by its holder: `bash scripts/dev-env.sh 9 agent-down` from w9's checkout, or the user's say-so that w10 may take it over. On 2026-11-18 `opensandbox-system` carries `app.bex.co/dev-env=dev-9` (w10/m491 waits on the same leg). A worker is read-only on another workstream's stack.
+- The shared kind/CAPD cluster's agent-session leg, which is cluster-wide and exclusive, released by its holder: `bash scripts/dev-env.sh 9 agent-down` from w9-routine's checkout, or the user's say-so that w10 may take it over. On 2026-11-18 `opensandbox-system` carries `app.bex.co/dev-env=dev-9` (w10/m491 waits on the same leg). A worker is read-only on another workstream's stack.
 - Then step 5's production read, which needs a deploy carrying this commit: check `deploy/gitops` pins an image built from it.
 
 **Next worker, in order:**

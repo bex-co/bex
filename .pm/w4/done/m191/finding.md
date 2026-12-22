@@ -69,7 +69,7 @@ Searched all .pm markdown, including done/blocked; scanned53 non-done milestone 
 - **w6/m51:** its six DoD bullets cover Start Command row creation, UI/Events history, failing-command terminal state, correction-only recovery, the full Settings family and the16-site App-writer census. Start Command/Events/failing-build/env-group journeys were not repeated here; preserve those tests and recheck affected call-site classification in t003/t006. This pass confirms health changes already create rows, then exposes a value-pair the cross-plane agreement test did not cover. Treat it as a residual pairwise identity gap, not a return of the old absent-row bug.
 - **w4/m165:** preserve identical-cancel false versus real retained-change pending; changing settings fingerprint requires compatibility, not a duplicate of its cancel-banner task.
 - **w4/211:** its non-root HTTP → TCP control remains Live here; it owns the separate activator diagnostic.
-- **w9/m166:** atomic patch validation does not repair the operator identity. w9/m89/m92 precedent has no health-mode history finding. No anti-goal applies.
+- **w9-routine/m166:** atomic patch validation does not repair the operator identity. w9-routine/m89/m92 precedent has no health-mode history finding. No anti-goal applies.
 
 ## Evidence, limits and cleanup
 

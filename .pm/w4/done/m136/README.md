@@ -69,7 +69,7 @@ Production after the `53797ca69` pin (images `4a04225777ff`), workspace `bex`, `
   - 30 `BGSAVE`s over the external TLS endpoint gave "Last hour" `hasMore:true`, 100 lines, first line at 13:02:17Z. The first page did not contain the start line.
   - Two scrolls to the top reached `1:M 27 Sep 2026 12:59:03.481 * oO0OoO0OoO0Oo Valkey is starting oO0OoO0OoO0Oo`.
   - After 14 `BGSAVE`s the store held only 67 lines (`hasMore:false`), so this run needed more writes than the filing did.
-  - Side note, already known and not filed: `redis-cli -u rediss://…` failed with `SSL_connect … unexpected eof`, because it tried the host's AAAA first and the `0.0.0.0/0` allowlist admits no IPv6 source (the `w9/m164` dual-stack trap). The IPv4 address with `--sni` worked.
+  - Side note, already known and not filed: `redis-cli -u rediss://…` failed with `SSL_connect … unexpected eof`, because it tried the host's AAAA first and the `0.0.0.0/0` allowlist admits no IPv6 source (the `w9-routine/m164` dual-stack trap). The IPv4 address with `--sni` worked.
 - **A capped view says so, and a complete view does not — PASS.**
   - Postgres 24 h and Key Value >100 lines both showed "Showing the newest 100 matching lines in this range — scroll up for older history." with a **Load older** control.
   - Postgres "Last hour" (`hasMore:false`, 25 lines) and Key Value at 67 lines (`hasMore:false`) showed no notice.

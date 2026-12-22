@@ -26,7 +26,7 @@ Not applied here (no Hetzner account); the manifest is structurally complete.
 
 ## Changing a machine template (production)
 
-CAPI reads a machine template only when it creates a machine, and nothing applies these files automatically. An edit merged here changes nothing until it is applied. The sandbox pool kept downloading gVisor from a dead `latest` URL for months after the pinned, digest-checked install was committed, and on 2026-11-04 a replacement node joined without the runtime (w9/074).
+CAPI reads a machine template only when it creates a machine, and nothing applies these files automatically. An edit merged here changes nothing until it is applied. The sandbox pool kept downloading gVisor from a dead `latest` URL for months after the pinned, digest-checked install was committed, and on 2026-11-04 a replacement node joined without the runtime (w9-routine/074).
 
 1. Check drift (read-only, server-side dry run):
 

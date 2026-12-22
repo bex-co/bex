@@ -66,7 +66,7 @@ Exhaustive production Go search (excluding \*\_test.go):
 
 ## Dedupe and earlier guarantees
 
-The full board (open, blocked and done) was searched for `mergeBlueprintEnv`, empty envVars, nil/empty and Blueprint idempotence. All 57 open/blocked/workstream/dev README files were scanned; matching open milestones concern unrelated HA, datastore placement, allowlists, local stacks, environment CAS, CLI, native Settings deployment and mobile events. No open item covers this merge defect. `DO_NOT_DO.md` and prior hunt precedents w9/m89 and w9/m92 were reviewed. No anti-goal applies. `git log -40 -- dashboard lego` and targeted helper history show no pending fix.
+The full board (open, blocked and done) was searched for `mergeBlueprintEnv`, empty envVars, nil/empty and Blueprint idempotence. All 57 open/blocked/workstream/dev README files were scanned; matching open milestones concern unrelated HA, datastore placement, allowlists, local stacks, environment CAS, CLI, native Settings deployment and mobile events. No open item covers this merge defect. `DO_NOT_DO.md` and prior hunt precedents w9-routine/m89 and w9-routine/m92 were reviewed. No anti-goal applies. `git log -40 -- dashboard lego` and targeted helper history show no pending fix.
 
 This is an **uncovered empty-env failure of the existing idempotent-apply guarantee**, not evidence that the earlier domains/IP-allowlist corrections reverted. The faulty allocation existed before and after `0064b675f`. The previous broad “every list applier” closure missed this helper. Preserve the complete earlier guarantees:
 

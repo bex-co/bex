@@ -221,7 +221,7 @@ The mechanism above is researched, **not implemented or verified**. The real-cac
 
 - **Two production hook callers**: Project Overview and Project Settings, named above. Routes are `/project/$projectId` (including the `?env=` view) and `/project/$projectId/settings`; no separate legacy project-rename route was found in the file-route inventory.
 - **Eight production useProjects calls**, excluding its definition/tests: Overview (`routes/index.tsx:150`); Project/Environment selector (`project-environment-selector.tsx:32`); move hook (:62); global search (:105); project sidebar (:36); Service, Datastore and Project breadcrumbs (:82, :223, :333). Also audit one-off ProjectsDocument reads in the Overview loader and `service-detail-loader.ts:37`. Environment-group scope reads use a separate scope query and are not included in this eight-call count.
-- **Sixteen titleLoaderFetchPolicy calls in fifteen production files**, excluding the definition/tests: fourteen route files plus two calls in service-detail-loader. Keep its policy intact; preserve the prefetch/retained-navigation controls covered by w9/done/m62 and m68.
+- **Sixteen titleLoaderFetchPolicy calls in fifteen production files**, excluding the definition/tests: fourteen route files plus two calls in service-detail-loader. Keep its policy intact; preserve the prefetch/retained-navigation controls covered by w9-routine/done/m62 and m68.
 - Family boundaries: web, static, cron, worker and private service menus plus Postgres/Key Value placement menus can consume shared project labels. Only the static site's project page was live-probed here. This does not assert seven independent rename bugs or justify changing service/datastore rename hooks.
 - Mutation forbidden/unauthenticated/conflict/validation/transport failure remains a rejected save with the existing reason; do not convert it to a completed rename. A post-write refresh timeout/503 is a saved mutation with failed refresh. Refresh 401/403 keeps existing authz handling and must not disclose otherwise hidden data. Deletion/not-found during refresh is handled by existing route state, not fabricated as an empty-named project. No new taxonomy or existence oracle.
 
@@ -243,7 +243,7 @@ Searched distinctive rename/stale/title/breadcrumb terms and useRenameProject ac
 | Redirect/API no competing title; errors/not-found clear prior title; deterministic loading | Fast rename shows stale ready snapshot. Redirect/API/error/not-found matrix unverified; preserve existing head tests and saving-state semantics. |
 | Typecheck/lint/tests/build and recorded live matrix | Product code unchanged; no dashboard suite/build rerun for this filing. Milestone tests and live replay are still required; this is not a full re-closeout of m54. |
 
-w9/done/m89 and m92 were reviewed as live-evidence/observable-DoD precedent; their auth/agent findings are unrelated. No anti-goal applies.
+w9-routine/done/m89 and m92 were reviewed as live-evidence/observable-DoD precedent; their auth/agent findings are unrelated. No anti-goal applies.
 
 Render documents project renaming in [Projects and Environments](https://render.com/docs/projects#modify-a-project) and project navigation through [dashboard breadcrumbs](https://render.com/docs/render-dashboard#navigate-the-dashboard). These establish the user-facing surface, not Render's request ordering. Authenticated Render race behaviour is **unverified**. The immediate target is bex's persisted saved name and its own m54 promise.
 

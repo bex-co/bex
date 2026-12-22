@@ -33,7 +33,7 @@ Total: **9 tasks, about 7h25m**.
 - **The drawer has a Cost row and fills it with nothing.** Render's public dashboard bundle (`index-BssDr5Fb.js`, read 2026-12-03 with `scripts/lib/render_dashboard_ops.py`'s crawler) renders the sandbox drawer's General section as Sandbox ID, Group, Plan, then `r.costCents!=null&&(…{label:"Cost",children:Ut(r.costCents)})`, then Duration, Timeout and Idle timeout. The drawer's only model builds it with `costCents:null` (beside `tags:[]` and a source whose `trigger`, `userEmail` and `apiKeyName` are null), so a Render user sees no Cost row today. No GraphQL operation in the bundle reads a sandbox's cost.
 - **How it would show one.** `Ut` is `currency-C31S_7NG.js`: `(cents/100).toLocaleString("en-US",{style:"currency",currency:"USD",minimumFractionDigits:2})`, so a cost reads `$0.00`, `$1.23`. The workflow task runs' Cost column uses the same function with seven fraction digits (`Ut(priceCents,7)`).
 - **What a sandbox is billed.** Used CPU and allocated memory while it runs, and snapshot storage while suspended ([ADR104 D8](../../../../docs/ADR104-sandbox-render-parity.md), `pricing.yaml` `sandboxUsage` and `sandboxSnapshot`, Render × 0.70).
-- **Who may see money.** Render's "View billing details" is Admin, Developer and Billing; its Contributor and Viewer "can't view sensitive fields (billing info, …)" (the w9/m620 reading that `usage.monthToDateAt` cites).
+- **Who may see money.** Render's "View billing details" is Admin, Developer and Billing; its Contributor and Viewer "can't view sensitive fields (billing info, …)" (the w9-routine/m620 reading that `usage.monthToDateAt` cites).
 
 ## bex today
 
@@ -58,9 +58,9 @@ Verified 2026-12-03 on main `251457c194`.
 - **Source:** [w1/163](../163.md), filed by w1/m658 t001 (2026-11-26). Promoted 2026-12-03 by `/loopx w1`: a store read over two tables with the bill's own classification, a shared pricing function, a billing-gated GraphQL field with role and key tests, a drawer row and frame in eight locales, docs and a production walk, more than one sitting.
 - **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)), on Render's sandbox drawer ([ADR104](../../../../docs/ADR104-sandbox-render-parity.md), w1/m658); and billing that a customer can check against their bill ([ADR023](../../../../docs/ADR023-usage-metering.md)).
 - **Expected outcome:** a person who can read billing opens a sandbox and sees what it has cost so far, the same figure its usage line bills.
-- **Why now:** w1/m658 shipped the drawer with Duration only and recorded Cost as this follow-up; the per-sandbox meters it needs have billed since 2026-11-18, and the agent session's pricing path (w9/m178, w6/m566) is in place to reuse.
+- **Why now:** w1/m658 shipped the drawer with Duration only and recorded Cost as this follow-up; the per-sandbox meters it needs have billed since 2026-11-18, and the agent session's pricing path (w9-routine/m178, w6/m566) is in place to reuse.
 - **Render parity task included:** the milestone changes GraphQL and the dashboard; t006 checks REST and MCP stay Render's shape (Render's sandbox has no cost there) and the drawer against Render's bundle.
-- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no other item prices one sandbox. [w1/m757](../m757/README.md) (the Logs tab) and w1/164 (renaming a group) are the drawer's other follow-ups; the agent session's `outcome.cost` (w9/m178, w6/m566) prices sessions, not a sandbox group's sandboxes.
+- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no other item prices one sandbox. [w1/m757](../m757/README.md) (the Logs tab) and w1/164 (renaming a group) are the drawer's other follow-ups; the agent session's `outcome.cost` (w9-routine/m178, w6/m566) prices sessions, not a sandbox group's sandboxes.
 
 ## Unblock (2026-12-04)
 

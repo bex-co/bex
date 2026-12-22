@@ -1,6 +1,6 @@
 # w2 · m1037 — MCP arguments take `null` only where a tool declares it, so `create_key_value(public: null)` cannot publish a store, and `create_postgres` refuses a free plan's disk size as Render's server does
 
-**Worker:** worker2 **Goal:** Every pointer-typed MCP argument is non-null in its JSON Schema unless its tool declares it nullable, so the class w9/m797 fixed by hand cannot come back one argument at a time. `create_key_value` with `public: null` and the datastore log and metric tools with a `null` limit or resolution answer a type error. `create_postgres` refuses `diskSizeGb` on `free`, and a size neither 1 nor a multiple of 5, with Render's sentences. **Status:** done
+**Worker:** worker2 **Goal:** Every pointer-typed MCP argument is non-null in its JSON Schema unless its tool declares it nullable, so the class w9-routine/m797 fixed by hand cannot come back one argument at a time. `create_key_value` with `public: null` and the datastore log and metric tools with a `null` limit or resolution answer a type error. `create_postgres` refuses `diskSizeGb` on `free`, and a size neither 1 nor a multiple of 5, with Render's sentences. **Status:** done
 
 ## Tasks (in order)
 
@@ -34,6 +34,6 @@ Total: **9 tasks, ~4h35m**.
 - **ADR018 rows:** the MCP pin's types and hints in [surface pins and corrections](../../../docs/ADR018/surface-pins-and-corrections.md); Postgres create in [Managed Postgres](../../../docs/ADR018/managed-postgres.md).
 - **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR006](../../../docs/ADR006-bex-api.md), one Core and three adapters.
 - **Expected outcome:** a `null` that an LLM or a generated client sends is a type error, never a silent choice, and never a public datastore.
-- **Why now:** `public: null` beside an allowlist publishes a Key Value store; w9/m798 and w9/m799 brought the class back in the two commits after w9/m797 fixed it, which shows an opt-in list does not hold.
+- **Why now:** `public: null` beside an allowlist publishes a Key Value store; w9-routine/m798 and w9-routine/m799 brought the class back in the two commits after w9-routine/m797 fixed it, which shows an opt-in list does not hold.
 - **Decision state:** `public` is a bex extension (Render's `create_key_value` has no such argument); refusing `null` leaves omission's meaning unchanged.
 - **Render parity task:** included (t006). MCP schemas and `create_postgres` change.

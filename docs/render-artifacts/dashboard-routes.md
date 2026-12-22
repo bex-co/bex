@@ -1,6 +1,6 @@
 # Render dashboard URL scheme (route compatibility)
 
-**Captured:** 2026-07-16 · **Method:** primary-source code reading of Render's official open-source CLI ([`render-oss/cli`](https://github.com/render-oss/cli), `pkg/dashboard/dashboard.go` — the switch that constructs every "open in dashboard" URL), corroborated by live `dashboard.render.com` URLs already captured in this repo's earlier authenticated walks (w3-routine/m3, w5/m13, w5/m32, w9/m1) and public web evidence. The design source for bex's Render-shaped dashboard route aliases and for bex-api's `dashboardUrl` metadata shape (`w5/m39`). Since w3-routine/m704, [Render's URL inventory](#renders-url-inventory) below lists every path Render's dashboard bundle builds or routes, and a weekly job checks it against the bundle.
+**Captured:** 2026-07-16 · **Method:** primary-source code reading of Render's official open-source CLI ([`render-oss/cli`](https://github.com/render-oss/cli), `pkg/dashboard/dashboard.go` — the switch that constructs every "open in dashboard" URL), corroborated by live `dashboard.render.com` URLs already captured in this repo's earlier authenticated walks (w3-routine/m3, w5/m13, w5/m32, w9-routine/m1) and public web evidence. The design source for bex's Render-shaped dashboard route aliases and for bex-api's `dashboardUrl` metadata shape (`w5/m39`). Since w3-routine/m704, [Render's URL inventory](#renders-url-inventory) below lists every path Render's dashboard bundle builds or routes, and a weekly job checks it against the bundle.
 
 ## Why this matters
 
@@ -12,12 +12,12 @@ Render's API returns `dashboardUrl` values in these shapes, Render's official CL
 
 | Resource | Render path | Evidence | bex canonical route (pre-m39) | m39 disposition |
 | --- | --- | --- | --- | --- |
-| Web service | `/web/{srv-id}` | CLI switch; live `dashboard.render.com/web/srv-ck99r5ldrqvc73bkdu6g`; repo captures (w3-routine/m3, w9/m1) | `/services/$serviceId` | alias → redirect |
+| Web service | `/web/{srv-id}` | CLI switch; live `dashboard.render.com/web/srv-ck99r5ldrqvc73bkdu6g`; repo captures (w3-routine/m3, w9-routine/m1) | `/services/$serviceId` | alias → redirect |
 | Background worker | `/worker/{srv-id}` | CLI switch | `/services/$serviceId` | alias → redirect |
 | Private service | `/pserv/{srv-id}` | CLI switch | `/services/$serviceId` | alias → redirect |
 | Static site | `/static/{srv-id}` | CLI switch | `/services/$serviceId` | alias → redirect |
 | Cron job | `/cron/{srv-id}` | CLI switch | `/services/$serviceId` | alias → redirect |
-| Deploy | `/{segment}/{srv-id}/deploys/{dep-id}` | CLI switch; live `…/web/srv-cr1aprdds78s739qrbg0/deploys/dep-d9bb06vlk1mc73fgp9pg` (w9/m1) | `/services/$serviceId/deploys/$deployId` | alias → redirect (sub-path preserved) |
+| Deploy | `/{segment}/{srv-id}/deploys/{dep-id}` | CLI switch; live `…/web/srv-cr1aprdds78s739qrbg0/deploys/dep-d9bb06vlk1mc73fgp9pg` (w9-routine/m1) | `/services/$serviceId/deploys/$deployId` | alias → redirect (sub-path preserved) |
 | Postgres | `/d/{dpg-id}` | CLI switch | `/databases/$databaseId` | alias → redirect |
 | Key Value | `/r/{red-id}` | CLI switch (legacy Redis segment) | `/keyvalue/$keyValueId` | alias → redirect |
 | Project | `/project/{prj-id}` | repo capture (`project.$projectId.index.tsx` cites it) | `/project/$projectId` | already matches |
@@ -27,7 +27,7 @@ Render's API returns `dashboardUrl` values in these shapes, Render's official CL
 
 ## Service sub-tab map
 
-Render's service route table (its `v0` in `index-D5V4ZgbE.js`, read 2026-11-27) serves every service segment it routes, `/web`, `/pserv`, `/worker` and `/static`; a cron job has a table of its own ([cron-dashboard.md](cron-dashboard.md)). Each Render sub-path and the bex page it opens (w3-routine/m707; earlier rows from the w3-routine/m3, w5/m13 and w9/m1 captures and the m32 walk, [dashboard-walk/services.md](dashboard-walk/services.md)):
+Render's service route table (its `v0` in `index-D5V4ZgbE.js`, read 2026-11-27) serves every service segment it routes, `/web`, `/pserv`, `/worker` and `/static`; a cron job has a table of its own ([cron-dashboard.md](cron-dashboard.md)). Each Render sub-path and the bex page it opens (w3-routine/m707; earlier rows from the w3-routine/m3, w5/m13 and w9-routine/m1 captures and the m32 walk, [dashboard-walk/services.md](dashboard-walk/services.md)):
 
 | Render sub-path | Render's page | bex | Note |
 | --- | --- | --- | --- |

@@ -4,7 +4,7 @@
 
 ## Problem
 
-ADR018's w9/m41 audit found that `updatedAt`, `region`, and `dashboardUrl` were
+ADR018's w9-routine/m41 audit found that `updatedAt`, `region`, and `dashboardUrl` were
 present on the REST wire shape for Postgres and Key Value (via the `renderPostgres`
 / `renderKeyValue` wrapper structs) but absent from GraphQL and MCP, which read
 directly off `PostgresView` / `KeyValueView`. The `apps` package had already solved

@@ -198,7 +198,7 @@ Dockerfile builds expose `aws.jwt`, `anthropic.jwt`, `openai.jwt`, `gcp.jwt` and
 
 BuildKit receives these credentials as secret inputs outside the source context. The platform supplies token bytes through the mounts. `TestNativeManagedOIDCPinnedBuildKit` checks both build paths, including all five Docker IDs, transient mounts, and the exported image's config and layers. BuildKit's cache key ignores secret contents. For native builds, a change to the provider set changes the loader and reruns the build command.
 
-**End.** When the operator observes the build succeed or fail (a timeout included), it clears the decision and deletes both Secrets. A build that never reaches a terminal observation ends them on the pass where a cancel settles it (w9/136): a user's cancel, a suspend that ends the rollout, and the build of a release a cancel settled below. The release a cancel leaves running keeps its tokens until its own build ends. Every delete is ownership-gated, so another App's build keeps its tokens. A copy in the build namespace is in the finalizer's inventory; the App owns `<app>-oidc-build`.
+**End.** When the operator observes the build succeed or fail (a timeout included), it clears the decision and deletes both Secrets. A build that never reaches a terminal observation ends them on the pass where a cancel settles it (w9-routine/136): a user's cancel, a suspend that ends the rollout, and the build of a release a cancel settled below. The release a cancel leaves running keeps its tokens until its own build ends. Every delete is ownership-gated, so another App's build keeps its tokens. A copy in the build namespace is in the finalizer's inventory; the App owns `<app>-oidc-build`.
 
 **Residuals.**
 

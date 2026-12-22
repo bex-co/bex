@@ -44,13 +44,13 @@
   - GraphQL runs through graphql-go's own coercion, and MCP through the tool's inferred input schema, as the SDK checks a real call.
   - A field without a rule fails, and so does a rule no field uses.
 - What it found, fixed in t003:
-  - REST dropped a docker web service's `envSpecificDetails.startCommand`; only a cron kept it (w9/m165). PATCH, GraphQL and MCP always kept it.
+  - REST dropped a docker web service's `envSpecificDetails.startCommand`; only a cron kept it (w9-routine/m165). PATCH, GraphQL and MCP always kept it.
   - REST dropped `dockerCommand`, `dockerContext` and `dockerfilePath` when a create named no runtime (bex's `builder: dockerfile` or auto build). MCP dropped `dockerContext` and `dockerCommand` there.
   - The fix is one rule for every transport and service type, `dockerDetails` in `build_strategy.go`:
     - a Dockerfile build reads all three;
     - a prebuilt image, with or without `runtime: image`, reads only the command;
     - a native runtime and buildpacks read none, as on Render.
-  - `TestRESTCreateDockerWebServiceIgnoresNativeStartCommand` (w9/m165) pinned the drop as "unchanged behavior". Renamed, it now pins the start command kept.
+  - `TestRESTCreateDockerWebServiceIgnoresNativeStartCommand` (w9-routine/m165) pinned the drop as "unchanged behavior". Renamed, it now pins the start command kept.
 - The guard lists three kinds of field as deliberately inert, each with its reason in the rule table:
   - Render's `serviceDetails.region` (bex is single-region);
   - `serviceDetails.env` beside a named runtime (Render's deprecated spelling);
@@ -134,7 +134,7 @@ Skipped:
 
 - New: `TestCreateWireFieldsReachTheRequest`, `TestGenerateBlueprintRoundTripsRealCreates` and `TestBlueprintSyncKeepsAnOmittedBuilder`.
 - Updated:
-  - the w9/m165 docker web test;
+  - the w9-routine/m165 docker web test;
   - the export self-check test. Its buildpack trigger is exportable now, so it stores a runtime the CRD enum would refuse; no App that a create or the CRD accepts is known to fail the check any more.
 - Every fix is mutation-checked, as listed above.
 

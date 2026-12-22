@@ -35,7 +35,7 @@
 - **Goal linkage:** `docs/ADR008-vision.md` (hosting + Pillar 5 cloud coding agents) — live agent sessions, Metrics charts/timelines, and Environment editing are the dashboard's highest-interaction workflows.
 - **Expected outcome:** Smooth 60 fps streaming on long agent transcripts, lag-free Metrics chart/timeline hover and zoom, and zero-lag typing in large Environment tables.
 - **Why now:** All three hot paths sit on live high-frequency main-thread interactions (unthrottled SSE chunks / 20 Hz renders, 60 Hz pointer hover, per-keystroke typing) unaffected by bundle or network caching fixes.
-- **Render parity:** Omitted — pure client-side rendering, memoization, and DOM-bounding optimization with no API or visible behavior change (same precedent as `w9/done/m83`).
+- **Render parity:** Omitted — pure client-side rendering, memoization, and DOM-bounding optimization with no API or visible behavior change (same precedent as `w9-routine/done/m83`).
 
 ## Verification (2026-12-21)
 

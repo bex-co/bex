@@ -48,8 +48,8 @@
 - **How it was built.** An earlier worker was interrupted on 2026-11-17 with the implementation uncommitted. This run rebased it over 869 commits, merged it with what main had changed since, checked every task against the code and finished the rest.
   - `8a4279185` made each member of a GraphQL batch cost a general token. The limiter's two paths now reserve through one helper, and each batch member gives its own token back when it is sandbox-only.
   - w2/m532 turned the brokered-credential routes from named 404s into seven served routes. They are classified as group resources (reads `read`, writes `group_write`), and the "not classified" exception is gone.
-  - w9/m481 added `core.Base.KeyCreators`. The limiter resolves a key's creator through it instead of a lookup and cache of its own.
-  - The live wrapper's two-key user is now a developer of the workspace, because since w9/m481 a key is allowed nothing its creator is not.
+  - w9-routine/m481 added `core.Base.KeyCreators`. The limiter resolves a key's creator through it instead of a lookup and cache of its own.
+  - The live wrapper's two-key user is now a developer of the workspace, because since w9-routine/m481 a key is allowed nothing its creator is not.
 - **Deviations from the task files.**
   - t005: w32/m285 shipped its capture route first, so the `capture` class is charged on `POST /v1/sandboxes/{id}/snapshots`, `createSandboxSnapshot` and `create_sandbox_snapshot` instead of waiting unused, and m285's README needed no pointer. The store's count of accepted captures (m285) stays beside it.
   - t006: the leg is `rate` of `sandbox-measure.yml` (`scripts/ops/measure-sandbox-rate.sh`), which runs through the same live wrapper as the isolation matrix, not a leg of the matrix itself. Production runs two bex-api replicas with a bucket each, so the leg does not expect exactly one refusal at the 101st create: it sends 100 more creates than the replicas' buckets hold together and bounds what is admitted. The exact 101st is asserted by the router test.

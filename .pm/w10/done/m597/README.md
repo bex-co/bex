@@ -40,7 +40,7 @@ Decided 2026-11-23 against `9fdf7e0a11`; every choice follows Devin's "SSHing in
 
 ## Parked (2026-11-23)
 
-The code shipped in `9f5f70e8e0` and `0b80058275`. t006's live check needs production to run them: **pin must carry `0b80058275`**. Then, in `tian-personal`, one short repo-less session at a time (the sandbox node is near capacity, w9/m349): let its turn end, wait past the 5-minute idle close until it reads `completed` with no sandbox and no `sshAddress` change (it now keeps the address), run `ssh ags-…@ssh.bex.co` on a real pty with the account's registered key, see the starting line and then a shell in the sandbox, run `uname -a`, exit, read `bex_ssh_gateway_session_wakes_total{result="opened"}` and the session's phase after the settle, check the Connect menu at 1280 px and 390 px, delete the session, and revoke only keys the check created. t007's Devin walk follows on the same run, then t010.
+The code shipped in `9f5f70e8e0` and `0b80058275`. t006's live check needs production to run them: **pin must carry `0b80058275`**. Then, in `tian-personal`, one short repo-less session at a time (the sandbox node is near capacity, w9-routine/m349): let its turn end, wait past the 5-minute idle close until it reads `completed` with no sandbox and no `sshAddress` change (it now keeps the address), run `ssh ags-…@ssh.bex.co` on a real pty with the account's registered key, see the starting line and then a shell in the sandbox, run `uname -a`, exit, read `bex_ssh_gateway_session_wakes_total{result="opened"}` and the session's phase after the settle, check the Connect menu at 1280 px and 390 px, delete the session, and revoke only keys the check created. t007's Devin walk follows on the same run, then t010.
 
 ## Unblocked (2026-11-23)
 

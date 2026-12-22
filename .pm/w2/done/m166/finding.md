@@ -124,9 +124,9 @@ Regression matrix: omitted / explicit empty / nonmatching / matching v4 and v6 /
 
 ## Dedupe and limits
 
-- Searched open/done `.pm` for clear flag, empty/open/deny semantics, and external-disable phrases. w7/m45 and w9/m4 assert field round-trip, not external denial. w5/065 likewise records empty-array success. None owns the admitted-traffic contradiction.
+- Searched open/done `.pm` for clear flag, empty/open/deny semantics, and external-disable phrases. w7/m45 and w9-routine/m4 assert field round-trip, not external denial. w5/065 likewise records empty-array success. None owns the admitted-traffic contradiction.
 - w4/m116/t002 intentionally implemented sticky publication and tested it. This filing corrects its stated Render premise and extends coverage; keep its successful private-to-public behavior. Its historical record must remain intelligible.
-- w1/m150 and w4/m117 cover HTTP allowlists; their empty-is-open requirement is intentionally out of this fix. w9/m164 concerns dual-stack denial diagnostics, not empty-list admission. Forced IPv4 and a direct deny/allow pair isolate the PG issue from that known trap.
+- w1/m150 and w4/m117 cover HTTP allowlists; their empty-is-open requirement is intentionally out of this fix. w9-routine/m164 concerns dual-stack denial diagnostics, not empty-list admission. Forced IPv4 and a direct deny/allow pair isolate the PG issue from that known trap.
 - Targeted history: `6208c7500` introduced the explicit sticky-publish policy; `92387494f` extracted the shared empty-is-open predicate. No later repair found on main through `1287ee5bf`; deployed revision remains unknown.
 - Current anti-goals reviewed. This is supported hosting parity, not a new security policy for unrelated resources, a CLI fork, or paid-fixture work.
 - Not live-tested: internal connection preservation, PG read replicas, every GraphQL/MCP writer, dashboard interaction, cross-workspace denial, or all legacy-state combinations. These are counted acceptance obligations, not claims of coverage. The primary and PgBouncer external routes were live-tested.

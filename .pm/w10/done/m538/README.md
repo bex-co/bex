@@ -139,6 +139,6 @@ The Definition of done holds: items 1–5 in the shipped code, tests and ADR ame
   - Whether GitHub's REST merge endpoint or the asynchronous merge API it now recommends (which supports merge queues) is the right call.
   - That undrafting is GraphQL-only (`markPullRequestReadyForReview` with the PR's node id).
   - Record each answer in ADR090.
-- **A taken-over PR (w9/m348).** Its recorded `prNumber` is the person's pull request, whose draft state ADR090 D3 leaves alone. t001 decides whether a takeover session may mark it ready or merge it when the person who started it asks, as Devin's `/devin` on a PR would, and records the reason.
+- **A taken-over PR (w9-routine/m348).** Its recorded `prNumber` is the person's pull request, whose draft state ADR090 D3 leaves alone. t001 decides whether a takeover session may mark it ready or merge it when the person who started it asks, as Devin's `/devin` on a PR would, and records the reason.
 </content>
 </invoke>

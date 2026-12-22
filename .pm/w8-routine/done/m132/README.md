@@ -78,7 +78,7 @@ deflate / zstd     (none)            119346
 
 ## Dedupe
 
-Searched `.pm` open and done for gzip/compression/Accept-Encoding: w8-routine/m79 (done, Brotli only by scope), w8-routine/m83 (blocked, web services), w9/m61 and w9/044 (bex-api gzip). No item covers static gzip.
+Searched `.pm` open and done for gzip/compression/Accept-Encoding: w8-routine/m79 (done, Brotli only by scope), w8-routine/m83 (blocked, web services), w9-routine/m61 and w9-routine/044 (bex-api gzip). No item covers static gzip.
 
 ## Partial live evidence (2026-10-23 11:13–11:18 UTC, platform pin `29d63e1f7bea`, bex v0.3.3, `bex-canary`, `/qa-find-bugs-cli` sweep d4e8)
 

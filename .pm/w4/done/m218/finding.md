@@ -46,7 +46,7 @@ The Static Site fault control was actually replayed and remained valid: it needs
 
 ## Dedupe and parity
 
-Fresh active/blocked/done searches for catalog/instance-types plus error/retry/failure, all **84 actual open milestone titles** across workstreams (excluding evidence README files), DO_NOT_DO, last40 dashboard/lego commits and targeted hook/producer history found no owner or landed create-catalog recovery fix. Read w9/done/m89 and m92 as filing precedent. No anti-goal applies.
+Fresh active/blocked/done searches for catalog/instance-types plus error/retry/failure, all **84 actual open milestone titles** across workstreams (excluding evidence README files), DO_NOT_DO, last40 dashboard/lego commits and targeted hook/producer history found no owner or landed create-catalog recovery fix. Read w9-routine/done/m89 and m92 as filing precedent. No anti-goal applies.
 
 - **w4/329 and330**, now blocked pending their live geometry replay, explicitly preserve error/empty behavior; main`e09c97706`/`8769f199c` change loading presentation only. This finding is a separately scoped terminal-error recovery gap.
 - **w4/m208** covers datastore detail previews and explicitly preserves catalog error/empty behavior/excludes the create grids. **m196** covers service detail geometry; **m207** covers card-radio interactions. Preserve them.

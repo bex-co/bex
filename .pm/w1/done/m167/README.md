@@ -31,7 +31,7 @@
 
 ## Related work and scope
 
-`w9/done/m165` fixed Docker-cron command parsing/projection; this is the separate `runtime == "image"` early return in the same serializer. Recheck that milestone's native/Docker controls. `w9/done/070` added a nine-shape readback/resend guard but omits image cron and does not simulate the pinned clone consumer. `w9/done/m93`, `068`, and `069` address other runtime/clone projection gaps. The explicit region flag follows the documented fsn1/closed-client-enum limitation (`w9/done/m56`); do not file or change that deliberate divergence. Environment/secret-file copying is not promised by the pinned clone implementation and is outside this finding.
+`w9-routine/done/m165` fixed Docker-cron command parsing/projection; this is the separate `runtime == "image"` early return in the same serializer. Recheck that milestone's native/Docker controls. `w9-routine/done/070` added a nine-shape readback/resend guard but omits image cron and does not simulate the pinned clone consumer. `w9-routine/done/m93`, `068`, and `069` address other runtime/clone projection gaps. The explicit region flag follows the documented fsn1/closed-client-enum limitation (`w9-routine/done/m56`); do not file or change that deliberate divergence. Environment/secret-file copying is not promised by the pinned clone implementation and is outside this finding.
 
 ## Cleanup and limits
 
@@ -43,4 +43,4 @@ At 08:29 UTC, installed `bex` cloned a fresh native Go web service with `service
 
 ## Scheduling history
 
-Transferred intact from w9/m167 to w1/m167 by user-approved `/pm all for w1` on 2026-09-28. Original QA evidence and related w9 completion history remain authoritative. No implementation task was completed by this transfer.
+Transferred intact from w9-routine/m167 to w1/m167 by user-approved `/pm all for w1` on 2026-09-28. Original QA evidence and related w9-routine completion history remain authoritative. No implementation task was completed by this transfer.

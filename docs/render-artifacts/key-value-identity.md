@@ -1,6 +1,6 @@
 # Render Key Value — identity & rename contract (pinned)
 
-Captured for w9/m6 (the KeyValue mirror of w9/m3's Postgres `dpg-` work). Sources: the pinned Render public OpenAPI (`api-docs.render.com/openapi/render-public-api-1.json`, `key-value` family) and the `render-oss/cli` generated client (`c398207`).
+Captured for w9-routine/m6 (the KeyValue mirror of w9-routine/m3's Postgres `dpg-` work). Sources: the pinned Render public OpenAPI (`api-docs.render.com/openapi/render-public-api-1.json`, `key-value` family) and the `render-oss/cli` generated client (`c398207`).
 
 ## Id shape
 

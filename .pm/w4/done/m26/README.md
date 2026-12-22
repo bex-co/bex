@@ -23,5 +23,5 @@ The audit-logs ◐ cells (REST/GraphQL/UI) in docs/ADR018-render-parity.md carry
 - **Source:** `/pm-brainstorm` round 13, 2026-07-15 — parity-ledger mining: ADR018:134 is the only substantive ◐ with no owning milestone or note anywhere on the board ("Render's exact JSON response schema wasn't resolvable from public docs at authoring time… best-effort rendering… bex's own established `{object, cursor}` per-item shape rather than an unverified Render envelope").
 - **Goal linkage:** Render parity; w4 owns the audit log (w4/m10 built it, w4/m23 chores it).
 - **Expected outcome:** the last evidence-blocked ledger cell stops being permanently unverifiable; clients get either a Render-true shape or a documented, deliberate one.
-- **Why now:** "blocked on evidence" was assessed before the pinned OpenAPI, the CLI-source workflow (w9/m2), and the real-Render-account capture workflow (planned for w5/m32) existed — the blockage may simply have expired.
+- **Why now:** "blocked on evidence" was assessed before the pinned OpenAPI, the CLI-source workflow (w9-routine/m2), and the real-Render-account capture workflow (planned for w5/m32) existed — the blockage may simply have expired.
 - **Render parity:** included — this milestone *is* the parity check for the audit-log surface; t004 stays narrow (cross-surface consistency of whatever t002 ships).

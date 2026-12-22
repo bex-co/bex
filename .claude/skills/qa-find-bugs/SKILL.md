@@ -173,13 +173,13 @@ Do this for every finding, and record the outcome in its record:
 2. Re-read `.pm/DO_NOT_DO.md`. A finding that matches an anti-goal is not filed; say so in the report with the item it matches.
 3. Scan open milestones everywhere, not just the target workstream: `find .pm -path '*/done' -prune -o -name README.md -print`.
 4. Check whether the fix already landed but is not deployed: `git log --oneline -40 -- dashboard lego` plus a targeted `git log -S"<symbol>"`. If it is on `main`, it is a deploy-lag note in the report, not a bug to file.
-5. Prior live hunts and their residuals are precedent — `w9/m89`, `w9/m92` (under `.pm/w9/done/`). Match their shape, don't re-file their contents.
+5. Prior live hunts and their residuals are precedent — `w9-routine/m89`, `w9-routine/m92` (under `.pm/w9-routine/done/`). Match their shape, don't re-file their contents.
 
 ## Phase 6 — Hand over to `/pm` (target `<wN>`, default `w6`)
 
 File through `/pm`, the repository's [`.claude/skills/pm/SKILL.md`](../pm/SKILL.md): read that file and run its subcommands, instead of loading a skill named `pm` (which can resolve to a user-level skill of the same name), and do not hand-edit the board.
 
-- **> ~1h across more than one task** → `/pm new milestone <wN> <title>`. Supply: the title, one task per bug with estimate and `depends_on`, a Definition of done written as observable live-verifiable states (one bullet per bug, in the shape `w9/m92`'s DoD uses), and Source + Goal linkage naming this hunt's date, evidence paths, the ADR the surface belongs to, expected outcome, why now, and whether the Render-parity closing task applies (it does whenever a REST/GraphQL/MCP/UI surface changes).
+- **> ~1h across more than one task** → `/pm new milestone <wN> <title>`. Supply: the title, one task per bug with estimate and `depends_on`, a Definition of done written as observable live-verifiable states (one bullet per bug, in the shape `w9-routine/m92`'s DoD uses), and Source + Goal linkage naming this hunt's date, evidence paths, the ADR the surface belongs to, expected outcome, why now, and whether the Render-parity closing task applies (it does whenever a REST/GraphQL/MCP/UI surface changes).
 - **≤ ~1h** → `/pm add <wN> <note>` as an inbox note. Do not inflate small findings into a milestone.
 - **Write the DoD out of probes you actually ran.** Every bullet should be a command or a click the next person can repeat and watch succeed or fail. A surface you reasoned about but never exercised is not a DoD assertion — it belongs in a task as work to verify. Carry each record's _Unverified_ line across so nothing you inferred arrives on the board dressed as something you saw.
 - **State the target behavior in the DoD, not the symptom's absence.** "All surfaces agree" and "the page no longer breaks" are both satisfiable by the wrong fix; name the shape the surfaces must agree _on_.
@@ -192,7 +192,7 @@ File through `/pm`, the repository's [`.claude/skills/pm/SKILL.md`](../pm/SKILL.
 Invoke `/land` so the newly scheduled work lands on `main` and is visible to whoever picks it up. Invoking `/qa-find-bugs` is the user's explicit request to ship this filing, and only this filing (`AGENTS.md` Rules).
 
 - Scope the commit to the `.pm/` files this run created. Anything that was already dirty in Phase 0 stays out — surface it to the user instead of sweeping it in.
-- `.playwright-mcp/` is gitignored: evidence stays local and is referenced by path from the milestone, exactly as `w9/m89` does.
+- `.playwright-mcp/` is gitignored: evidence stays local and is referenced by path from the milestone, exactly as `w9-routine/m89` does.
 - Never commit `.env` or `*.kubeconfig`.
 - This ships the **filing**, not the fixes. Implementing the tasks is `/loopx <wN>` or ordinary work afterwards — say so in the report.
 - `DRY_RUN=1` skips this phase entirely.

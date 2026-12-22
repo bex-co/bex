@@ -36,7 +36,7 @@
 
 ## Scope and dependencies
 
-- The user's approval explicitly supersedes the unresolved-is-allowed dashboard presentation policy documented by w9/m84 and retained in w2/m74/w9/m87. Backend authorization is unchanged.
+- The user's approval explicitly supersedes the unresolved-is-allowed dashboard presentation policy documented by w9-routine/m84 and retained in w2/m74/w9-routine/m87. Backend authorization is unchanged.
 - Use m136's tri-state grant reasons and fresh-evaluation option. Keep one coordinated refresh lifecycle; avoid a timer per control or role-name-derived permission rules.
 - Membership polling already exists in use-workspaces.ts. Reuse it, distinguish successful empty data from failure, and preserve a valid Kratos session when no workspaces remain.
 - m143 owns resource-action consumers and their confirm-time checks. m144 adds global freshness/membership recovery and integrates those consumers after m143 closes.

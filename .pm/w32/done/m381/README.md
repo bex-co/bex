@@ -130,7 +130,7 @@ Nothing is left uncovered, so no follow-up is filed. The runtime timeout still e
   - The sandbox read `running` through 13:48:34 and `suspended` from 13:49:05. That is 318–348 s after the command ended at 13:43:47, while the background `sleep 900` it left behind was still alive (until ~13:50:46). Render: "Background processes do not keep a sandbox active after the command that started them finishes".
   - `cat done2` printed `13:43:47`. The execution record read `stoppedAt` `2026-11-14T13:43:47Z` and `exitCode: 0`.
 - **Not run:** the connected-command control from 2026-11-13. Both sandboxes were stopped and read `terminated`.
-- **Rechecked on pin `2d9bbae6bb8d`** (2026-11-14 22:48–23:04 UTC, with the rebuilt OpenSandbox controller; sandbox `sbx-dbseaf0rdlgs739t6b10`, since terminated): a CLI killed 5 s into `sleep 330` left the sandbox `running` until the command ended (22:57:25, `exitCode: 0`). It read `suspended` from 23:02:44, about 320 s later, so w9/m407's suspend storage cap did not refuse the idle suspend in `bex-canary`.
+- **Rechecked on pin `2d9bbae6bb8d`** (2026-11-14 22:48–23:04 UTC, with the rebuilt OpenSandbox controller; sandbox `sbx-dbseaf0rdlgs739t6b10`, since terminated): a CLI killed 5 s into `sleep 330` left the sandbox `running` until the command ended (22:57:25, `exitCode: 0`). It read `suspended` from 23:02:44, about 320 s later, so w9-routine/m407's suspend storage cap did not refuse the idle suspend in `bex-canary`.
 
 ## Closed 2026-11-14 (`/loopx w32`)
 

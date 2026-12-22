@@ -62,7 +62,7 @@ Searched all **9,156** board Markdown files across open/blocked/done states for 
 - **w4/blocked/m206:** it owns scoped create/name recovery, a two-group move inside **one** mutation and post-interruption placement reconciliation. This filing concerns **two distinct operations in one HTTP envelope**, even when each has its own valid budget. Original empty scoped-create, reservation residue and two-unlinked-group cases were not re-run. The populated linked create passed; the mixed timeout view reconciled from an intermediate selected row to empty source. These are related variant observations, not full m206 closeout. Its old residue was not touched.
 - **w4/done/m100:** batching/admission and Metrics fan-out remain constraints; its concurrency, degraded-state and deploy-commit DoD was not replayed. Do not remove query batching to hide this failure.
 - **w4/done/263:** successful membership publication differs from a lost HTTP response. **w4/blocked/m204**, **done/223** and **done/256** concern filter navigation, labels and log payloads respectively, not this deadline.
-- Prior w9/m89/m92 hunt shapes and repository anti-goals introduce no matching fix or prohibition.
+- Prior w9-routine/m89/m92 hunt shapes and repository anti-goals introduce no matching fix or prohibition.
 
 A separate milestone is justified because this request-lifecycle correction and unstarted-operation contract span every GraphQL batch, beyond the existing group-store recovery task. No original milestone is reopened or marked complete by this filing.
 

@@ -28,7 +28,7 @@
 - [ADR075](../../../../docs/ADR075-user-onboarding.md):45-46 decides D1 (action slot + CTAs on Overview, Blueprints, Env groups) and D2 (dismissible checklist, client-side dismissal); `:78` says D1–D3 "remain pending `/pm` materialization"; `:69` non-goals: no tour framework, no per-user onboarding state in the control-plane DB.
 - `EmptyState` takes only `title`, `description`, `iconName` (`dashboard/src/common/components/empty-state.tsx:24-28`) and is used only by deploy and log views; the three target empties are inline markup with no action: `dashboard/src/routes/index.tsx:256-260`, `routes/blueprints.tsx:114-118`, `routes/env-groups.tsx:160-165`.
 - No checklist exists in `dashboard/src`. D3's sessionStorage `next` relay already ships (`features/auth/lib/auth-next.ts`); D4 is `w5/161`; D7/D8 shipped in `w6/m42`.
-- "Deploy a sample" has no dashboard path: ADR075's "w9/m43–m44 funnel" is the CLI-verified `examples/` lifecycle, and `parseNewServiceSearch` (`features/services/lib/create-context.ts:103`) accepts only type/project/environment — t003 decides.
+- "Deploy a sample" has no dashboard path: ADR075's "w9-routine/m43–m44 funnel" is the CLI-verified `examples/` lifecycle, and `parseNewServiceSearch` (`features/services/lib/create-context.ts:103`) accepts only type/project/environment — t003 decides.
 
 ## Source + Goal linkage
 

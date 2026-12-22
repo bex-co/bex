@@ -279,7 +279,7 @@ Exit 0, 1.23s, empty stderr. Returned `srv-daie4tjdqjvc73e7ap3g`, created `2026-
 
 `bex deploys list srv-daie4tjdqjvc73e7ap3g -o json` returned initial deploy `dep-daie4tjdqjvc73e7ap40`, trigger `create`, `startedAt:"2026-09-12T05:26:17.1434Z"`, `finishedAt:"2026-09-12T05:26:32.465672Z"`, `status:"live"`. `curl --max-time 15 https://qa-20260911-6a6f10-control.onbex.co/health` returned HTTPS 200 with empty body. This proves the initial runtime, not only the create acknowledgment.
 
-An earlier fresh process also accepted explicit false for `qa-20260911-6a6f10-web` / `srv-daie47bdqjvc73e7aoug` (exit 0, 0.55s, 05:24:45Z). That fixture incorrectly bound whoami to 8080 while Bex routes image services to 3000, so it is **not positive runtime evidence**. Its app log confirmed port 8080; it was deleted before the corrected fixture. This is the documented `w9/done/011.md` port convention, not a new bug.
+An earlier fresh process also accepted explicit false for `qa-20260911-6a6f10-web` / `srv-daie47bdqjvc73e7aoug` (exit 0, 0.55s, 05:24:45Z). That fixture incorrectly bound whoami to 8080 while Bex routes image services to 3000, so it is **not positive runtime evidence**. Its app log confirmed port 8080; it was deleted before the corrected fixture. This is the documented `w9-routine/done/011.md` port convention, not a new bug.
 
 Disabled image Blueprint validation also passed:
 

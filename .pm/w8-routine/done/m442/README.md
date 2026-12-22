@@ -113,14 +113,14 @@ GET /v1/logs/values?ownerId=<tea>&resource=<srv>&label=build             → 400
   - Production pin `ff009a4e12d5` carries m442's code commit `9c58dd1ac` (`git merge-base --is-ancestor`).
   - `bash scripts/render-schema-drift.sh` on `4a818e609d` (2026-12-05 03:45 UTC): the Blueprint schema matches pinned `cd87c5fb…`, the 68-value webhook enum matches, all 267 REST operations match, and the schemas of the 221 operations bex serves match. It exits 1 only on `render-oss/cli v2.41.1 is newer than bex's pin v2.40.0`. The latest `render-schema-drift.yml` run (`47077981043`, dispatched 2026-12-03) failed on that check alone, then naming v2.40.0 against v2.38.0.
 - **Chosen scope:** the definition of done's spec bullet is met for m442's three contract changes: the pinned spec matches Render's. The CLI release check is a separate watch that goes red on every upstream CLI release. v2.37.0 was `w22/m444`, and v2.41.1 is filed as its own inbox note, [w8-routine/423](../423.md), through `/pm add`. It is not m442's work, and m442 does not wait for it.
-- **Remaining gate:** none. **Next steps for t008:** replay the env-group read on production as a member without `can_view_sensitive`, through a throwaway identity with a verified email created with the Kratos admin API (the route of w9/m449 and w5/m372). Check that an Admin's read still lists the values and that the viewer's read leaves no `ViewEnvVarValuesEvent`. Delete every fixture, then close the milestone.
+- **Remaining gate:** none. **Next steps for t008:** replay the env-group read on production as a member without `can_view_sensitive`, through a throwaway identity with a verified email created with the Kratos admin API (the route of w9-routine/m449 and w5/m372). Check that an Admin's read still lists the values and that the viewer's read leaves no `ViewEnvVarValuesEvent`. Delete every fixture, then close the milestone.
 
 ## Findings — 2026-12-05: the env-group viewer read on production (t008)
 
 Ran on api.bex.co on production pin `ff009a4e12d5`, which carries `9c58dd1ac`, between 03:48 and 03:53 UTC, in `bex-canary`.
 
 - **Setup:**
-  - A throwaway identity (disposable) was created through the production Kratos admin API with its email marked verified, the w9/m449 route: `m442-viewer-12050348@example.com`.
+  - A throwaway identity (disposable) was created through the production Kratos admin API with its email marked verified, the w9-routine/m449 route: `m442-viewer-12050348@example.com`.
   - The QA user created the env group `m442-viewer-read` (`evg-dc9oj92do2qc73aulojg`, disposable). It holds one env var and one secret file.
   - The QA user invited the identity as `VIEWER` (`inv-dc9oja849b0c73a6orgg`). Its first session redeemed the invite, and `GET /v1/owners/{bex-canary}/members` listed it as `WORKSPACE_VIEWER`.
   - The identity read through a Kratos session token (`X-Session-Token`).

@@ -60,7 +60,7 @@ API reads involved: REST GET /v1/services/{id}/events, GraphQL serviceEvents, MC
 
 ## Dedupe and prior guarantees
 
-Searched open, blocked and done notes for service events, Activity freshness, useServiceEvents, historyWindow, polling and fixed windows; scanned all 36 open/blocked milestone READMEs. Reviewed recent 40 dashboard/lego commits and targeted history: 1a70196b8 introduced the current historical window; no newer fix advances it. Read DO_NOT_DO and QA precedent w9/m89 and w9/m92; neither covers this hosting defect.
+Searched open, blocked and done notes for service events, Activity freshness, useServiceEvents, historyWindow, polling and fixed windows; scanned all 36 open/blocked milestone READMEs. Reviewed recent 40 dashboard/lego commits and targeted history: 1a70196b8 introduced the current historical window; no newer fix advances it. Read DO_NOT_DO and QA precedent w9-routine/m89 and w9-routine/m92; neither covers this hosting defect.
 
 - **w4/done/073:** repaired useDeploys, with a previous unverified question about Events. This route reads useServiceEvents instead. The old fix's list polling remains in place; this is the uncovered second consumer, not reopening the repaired list.
 - **w4/done/m138:** Blueprint Sync History and plan summaries, different query/hooks.

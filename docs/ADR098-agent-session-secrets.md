@@ -1,8 +1,8 @@
 # ADR098 — Cloud Agent secrets: workspace agent secrets and inline session secrets
 
-**Status:** Accepted, 2026-11-05. Implemented by w9/m174. Amended 2026-11-13 by w9/m385: [D9 — Scopes](#d9--scopes-secrets-that-apply-without-being-named).
+**Status:** Accepted, 2026-11-05. Implemented by w9-routine/m174. Amended 2026-11-13 by w9-routine/m385: [D9 — Scopes](#d9--scopes-secrets-that-apply-without-being-named).
 
-**Source:** w9/m174, the top Devin gap in ADR094's 2026-11-02 gap list. A customer has to be able to give an agent session the API keys it needs, for example for integration tests or a third-party API, without putting them in the repo or the prompt.
+**Source:** w9-routine/m174, the top Devin gap in ADR094's 2026-11-02 gap list. A customer has to be able to give an agent session the API keys it needs, for example for integration tests or a third-party API, without putting them in the repo or the prompt.
 
 **Related decisions:**
 
@@ -106,7 +106,7 @@ Redaction is best-effort against an agent that transforms a value in some other 
 
 ### D9 — Scopes: secrets that apply without being named
 
-_Added 2026-11-13 by w9/m385._
+_Added 2026-11-13 by w9-routine/m385._
 
 Devin's organization secrets "apply to the entire organization" and reach every future session; its repository secrets are available "when it works in that repository" ([Secrets](https://docs.devin.ai/product-guides/secrets), checked 2026-11-13). D1 gave bex only the named kind, so a session someone started without listing names (an automation, a `/bex` comment, a PR-feedback steer, a child) received nothing. Each workspace agent secret now has a **scope**:
 

@@ -299,8 +299,8 @@ Before the fix (§ Evidence 6), the same poll unmounted the rows, left 12 skelet
 ## Dedupe
 
 - `grep -ril "notifyOnNetworkStatusChange|dialog closes|closes itself|poll.*skeleton|skeleton.*poll|unmount.*poll" .pm` hits only unrelated items:
-  - `w9/done/m62`: visibility-gated polling;
-  - `w9/done/m63`: metrics first-fetch shimmer;
+  - `w9-routine/done/m62`: visibility-gated polling;
+  - `w9-routine/done/m63`: metrics first-fetch shimmer;
   - `w5/done/m89`: no new polling loop;
   - `w1/done/066`: eager-refetch cadence;
   - `w4/done/m106`: custom-domain TXT after its dialog closes;

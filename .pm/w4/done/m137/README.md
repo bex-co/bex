@@ -58,7 +58,7 @@ Each bullet is a probe that was run at filing and can be repeated on production 
 
 Production, workspace `bex`, `muse.env` QA credentials. Fixtures were a free public Key Value `qa-20260927-kvr` `red-dasho9i1pbgc73a24jig` and a free public Postgres `qa-20260927-pgr` `dpg-dasho9rncejs739qit0g`, both deleted afterwards (`DELETE` 204, then `GET` 404).
 
-Reachability was polled from the host every 3 s: `redis-cli --tls --sni <host> -h <A record> PING`, and `psql "<url>&hostaddr=<A record>" -c 'select 1'` with `PGSSLROOTCERT` and `verify-full`. The A record is forced because the host's AAAA path is closed by the `0.0.0.0/0`-only allowlist (`w9/m164`). Status was polled from GraphQL every 2–3 s. Connection strings stayed in 0600 files that were deleted after the run.
+Reachability was polled from the host every 3 s: `redis-cli --tls --sni <host> -h <A record> PING`, and `psql "<url>&hostaddr=<A record>" -c 'select 1'` with `PGSSLROOTCERT` and `verify-full`. The A record is forced because the host's AAAA path is closed by the `0.0.0.0/0`-only allowlist (`w9-routine/m164`). Status was polled from GraphQL every 2–3 s. Connection strings stayed in 0600 files that were deleted after the run.
 
 - **Key Value config change — FAIL (`available` early).** Restart states are now correct: `config_restart`, never `creating`. Timelines:
   - Maxmemory → `noeviction`: `config_restart` 13:40:05, **`available` 13:40:24**, `PING` failing from 13:40:05, **back at 13:40:40**.

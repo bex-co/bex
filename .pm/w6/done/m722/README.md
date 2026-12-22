@@ -32,7 +32,7 @@
   - The first 8 bytes are neither an SSLRequest nor a TLS record. That covers a plaintext StartupMessage, a GSSENCRequest and a CancelRequest alike (`unknown protocol header, closing`).
   - The ClientHello carries no SNI (`no SNI in ClientHello`).
   - On production on 2026-11-11, `sslmode=disable` read "server closed the connection unexpectedly". [w4/586](../../../w4/done/586.md) recorded "the bare close is not filed".
-  - [w9/m164](../../../w9/done/m164/README.md)'s goal already said a refused client "is told so, never dropped with a bare TLS EOF".
+  - [w9-routine/m164](../../../w9-routine/done/m164/README.md)'s goal already said a refused client "is told so, never dropped with a bare TLS EOF".
 - **Render** ([render.com/docs/postgresql-creating-connecting](https://render.com/docs/postgresql-creating-connecting), read 2026-11-26):
   - "Render rejects external connections that set `sslmode=disable`."
   - The troubleshooting entry `"FATAL:  No SNI information found"` says to connect with "your database's full external connection URL, _not_ an IP address".

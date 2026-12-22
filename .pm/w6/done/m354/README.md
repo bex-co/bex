@@ -25,7 +25,7 @@
 ## Source + Goal linkage
 
 - **Source:** [ADR105 § Until the AX42-1 arrives](../../../docs/ADR105-agent-sandbox-hetzner-bare-metal.md). The user chose cpx42 on 2026-11-12 ("先试试 cpx42"). Baseline from production: on 2026-11-12, two of eight routines completed (3 h 34 min and 3 h 06 min); five died with their sandbox (terminated, status unavailable, out of memory) after four overlapped on a `cx33` holding 2.1 times its memory in limits.
-- **Absorbs:** w9/m349 t006 (kubelet reservations, the 300 s toleration, a larger pool) and the sandbox pool's part of w1/144 (kernel 6.8.0-149).
+- **Absorbs:** w9-routine/m349 t006 (kubelet reservations, the 300 s toleration, a larger pool) and the sandbox pool's part of w1/144 (kernel 6.8.0-149).
 - **External gates:** none. cpx42 costs $81.99 a month (user decision).
 
 ## Unblock 2026-11-16 (verified evidence)

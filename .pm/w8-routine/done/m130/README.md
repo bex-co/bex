@@ -59,7 +59,7 @@ A's create response read back `serviceDetails.plan: "free"`, and `bex services u
 ## Root cause
 
 - The per-App NetworkPolicy (`lego/operator/internal/controller/app_controller.go:6564` `reconcileNetworkPolicy`) allows same-workspace ingress regardless of plan. No platform policy denies ingress to `app.bex.co/free-plan: "true"` pods. The only free-plan policy is egress (`deploy/gitops/base/tenant-node-egress.yaml:126-146`, `deny-free-plan-smtp-egress`).
-- The slug-named ClusterIP Service (ADR041, w9/m57) is created for every web App, free included.
+- The slug-named ClusterIP Service (ADR041, w9-routine/m57) is created for every web App, free included.
 
 ## Fix (target)
 

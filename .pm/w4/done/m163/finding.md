@@ -48,7 +48,7 @@ Precedent DoD dispositions:
 - **w7/done/m87:** changed MESSAGE cache behavior; literal/group/env precedence/removal/byte preservation; no secret disclosure; cache-disabled/source failure behavior; and pinned-image integration gates all concern existing env inputs. None proves file cache correctness. Preserve every class as regression coverage when extending inputs; not revalidated here.
 - **w1/done/m152 / w5/done/m107:** release snapshots and retained saved settings must remain intact; do not restore superseded rollback-write behavior. Sweep56 showed runtime file save-only/restart/deploy/rollback controls pass.
 - **w4/blocked/m155** addresses serving phase after failed publish, not missing build files; current repeat correctly retained Running. **w5/blocked/m105** command setting effectiveness passed the control. **w4/blocked/m145** pending-config notice is separate.
-- w9/done/m89 and m92 are evidence/observable-DoD precedent, not duplicate hosting findings.
+- w9-routine/done/m89 and m92 are evidence/observable-DoD precedent, not duplicate hosting findings.
 
 Unverified: native non-static build-file execution, group-file build precedence, filename edge cases, cache transitions, multi-namespace file projection, Docker/CNB build-file parity, and authenticated Render static behavior. Tasks cover verification without presenting those as observed failures.
 

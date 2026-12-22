@@ -22,7 +22,7 @@ regardless of which origin actually made the request).
 
 `dev-1` sidesteps this by giving workstream w1 its own Kratos/Hydra with
 its own ports, instead of fighting over the shared one or another
-workstream's. `dev-1` .. `dev-9` (`.pm/w1/dev-1` .. `.pm/w9/dev-9`) are
+workstream's. `dev-1` .. `dev-9` (`.pm/w1/dev-1` .. `.pm/w9-routine/dev-9`) are
 nine identical siblings — one per workstream — differing only in namespace
 suffix and port block, all derived from the workstream number $N (see
 `ports.env`'s header comment for the exact formula) so any subset can run

@@ -1,10 +1,10 @@
 # ADR099 — Workspace skills for cloud agents (Knowledge and Playbooks, Devin parity)
 
-**Status:** accepted (design, w9/m175 t001) · **Date:** 2026-11-06 · **Extends:** [ADR047](ADR047-cloud-coding-agent-sessions.md), [ADR090](ADR090-agent-owned-delivery.md) (overlay), [ADR094](ADR094-coding-agent-mcp.md) (Cloud Agents API), [ADR095](ADR095-agent-attachments.md) D5 (dispatch copy)
+**Status:** accepted (design, w9-routine/m175 t001) · **Date:** 2026-11-06 · **Extends:** [ADR047](ADR047-cloud-coding-agent-sessions.md), [ADR090](ADR090-agent-owned-delivery.md) (overlay), [ADR094](ADR094-coding-agent-mcp.md) (Cloud Agents API), [ADR095](ADR095-agent-attachments.md) D5 (dispatch copy)
 
 ## Context
 
-Teams re-type the same instructions into every cloud agent session: "run `make test` before the PR", "our staging deploy goes through X", "follow this release procedure". Devin answers this with reusable instructions. w9/m175 was filed as "Knowledge and Playbooks", Devin's two historical features.
+Teams re-type the same instructions into every cloud agent session: "run `make test` before the PR", "our staging deploy goes through X", "follow this release procedure". Devin answers this with reusable instructions. w9-routine/m175 was filed as "Knowledge and Playbooks", Devin's two historical features.
 
 **What Devin does today (verified 2026-11-06):**
 

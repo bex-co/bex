@@ -25,7 +25,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm more for w32`, 2026-11-09, item 1. Render OpenAPI `POST /sandboxes` `env`; bex refuses it as `SANDBOX_ENV_UNSUPPORTED` (`lego/backend/internal/sandbox/service.go:281`, ADR018 sandbox row `env`); w9/067 closed the refusal's wording only.
+- **Source:** `/pm-brainstorm more for w32`, 2026-11-09, item 1. Render OpenAPI `POST /sandboxes` `env`; bex refuses it as `SANDBOX_ENV_UNSUPPORTED` (`lego/backend/internal/sandbox/service.go:281`, ADR018 sandbox row `env`); w9-routine/067 closed the refusal's wording only.
 - **Goal linkage:** Pillar 5 sandboxes and [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** The last everyday create flag the pinned CLI and SDK still refuse works, so Render sandbox scripts that pass env run unchanged.
 - **Why now:** The create plumbing already carries env, and m283 established the isolation matrix as a production verification path that doesn't depend on the broken QA login (m284's gate).

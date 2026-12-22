@@ -370,6 +370,20 @@ class BoardValidateTest(unittest.TestCase):
         board.write({".pm/w2/done/closed-1.md": "# closed\n"})
         self.assertRed(board, "loses 41 lines")
 
+    def test_a_renamed_workstream_passes_but_lines_lost_with_the_rename_fail(self):
+        own = "# w1\n" + "".join(f"- [ ] w1/{n:03} item\n" for n in range(40))
+        other = "# w2\n" + "".join(f"- [ ] w2/{n:03} after w1/{n:03}\n" for n in range(40))
+        board = self.board({".pm/w1/README.md": own, ".pm/w2/README.md": other})
+        for path in (board.root / ".pm/w1").rglob("*.md"):
+            path.write_text(path.read_text(encoding="utf-8").replace("w1", "w1-routine"), encoding="utf-8")
+        board.move(".pm/w1", ".pm/w1-routine")
+        board.write({".pm/w2/README.md": other.replace("w1", "w1-routine")})
+        self.assertGreen(board)
+        board.write({".pm/w1-routine/README.md": "# w1-routine\n"})
+        board.write({".pm/w2/README.md": "# w2\n"})
+        self.assertRed(board, ".pm/w1/README.md loses 40 lines")
+        self.assertRed(board, ".pm/w2/README.md loses 40 lines")
+
     def test_a_pm_roll_closed_roll_passes(self):
         closed = "".join(f"- [x] done {n}\n" for n in range(30))
         board = self.board({".pm/w1/README.md": "# w1\n\n## Items\n\n- [ ] open\n" + closed})

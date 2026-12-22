@@ -32,7 +32,7 @@ Repeat the free cron fixture and timestamp sampler in [finding.md](finding.md). 
 - **Expected outcome:** an operator can read a recent-run age or upcoming-run countdown without manually refreshing an otherwise healthy page.
 - **Why now:** the current header remained “now / in 4m / 4m” across minute boundaries while the same page's deploy timer advanced. Correct API timestamps isolate the defect to the shared presentation component.
 - **Render parity included:** tenant-visible presentation changes. Render documents UTC schedules; exact authenticated Render countdown cadence was not observed. `nextRunAt` remains the existing bex extension.
-- **Dedupe:** an uncovered clock-input gap beside w6/done/m102's hydration guard and w9/done/056's last/next fields; no proof that either old fix regressed. Open w4/m147 and m151 concern query-window freshness and log paging, respectively. No open equivalent, anti-goal match or undeployed clock fix found.
+- **Dedupe:** an uncovered clock-input gap beside w6/done/m102's hydration guard and w9-routine/done/056's last/next fields; no proof that either old fix regressed. Open w4/m147 and m151 concern query-window freshness and log paging, respectively. No open equivalent, anti-goal match or undeployed clock fix found.
 - **Limits:** cron header clock behavior was reproduced live twice; the 27 shared JSX sites were source-audited, not all live-probed. Mobile, hidden-tab resume, other resource families and hydration boundary checks remain assigned verification. The hunt's fixture cleanup and session revocation are complete.
 
 ## Implementation verdict — 2026-10-02

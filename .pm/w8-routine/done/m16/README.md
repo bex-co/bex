@@ -34,4 +34,4 @@ A Postgres created via GraphQL or MCP with an `ipAllowList` carries it (cross-su
 - **Why now:** keyvalue just got the same create-parity treatment, so the postgres asymmetry is fresh drift; grouping clears the notes while the datastore code is warm. w8-routine was honestly dry in round 13 — this is its real backlog.
 - **Render parity:** included — t001 is a GraphQL/MCP surface change (Render's own POST /postgres accepts `ipAllowList`).
 - **t008 source:** `/pm-brainstorm` round 19, 2026-07-15 — dashboard-gap mine: `PostgresPatch` (`postgres/service.go:579`) silently drops Render's documented inline `parameterOverrides` (ADR018:88 documents the subresource preference; the silent-ignore half is the defect).
-- **Coordinate with — never duplicate:** `w4/m24` (descriptions on the same lists), `w9/m38` (owns the postgres bad-request error-body sweep — out of scope here).
+- **Coordinate with — never duplicate:** `w4/m24` (descriptions on the same lists), `w9-routine/m38` (owns the postgres bad-request error-body sweep — out of scope here).

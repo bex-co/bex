@@ -16,7 +16,7 @@
 
 ## Definition of done
 
-The evidence line from `w9/014`, verified live on prod: Argo shows the static-server app **Synced/Healthy** tracking the CI image; `kubectl` shows **one** static-server, config-complete (`BEX_BASE_DOMAIN` present via `bex-static-config`), with no hand-applied residue (no stale `bex-puller` identity in `bex-registry-pull`, no orphan hand-applied ClusterRoleBinding, no unmanaged `bex-system/bex-static-server` duplicate); and `scripts/samples-lifecycle.sh static-site` stays **GREEN through an operator/platform redeploy** — the drift scenario that motivated the note.
+The evidence line from `w9-routine/014`, verified live on prod: Argo shows the static-server app **Synced/Healthy** tracking the CI image; `kubectl` shows **one** static-server, config-complete (`BEX_BASE_DOMAIN` present via `bex-static-config`), with no hand-applied residue (no stale `bex-puller` identity in `bex-registry-pull`, no orphan hand-applied ClusterRoleBinding, no unmanaged `bex-system/bex-static-server` duplicate); and `scripts/samples-lifecycle.sh static-site` stays **GREEN through an operator/platform redeploy** — the drift scenario that motivated the note.
 
 ## Closeout (2026-07-30)
 
@@ -33,7 +33,7 @@ The evidence line from `w9/014`, verified live on prod: Argo shows the static-se
 
 ## Source + Goal linkage
 
-- **Source:** promoted from `w9/014` (filed at the w9/m44 closeout merge 2026-07-18, from `w9/done/012.md`'s three manual prod interventions); handed to w1 by `/pm-brainstorm more work for w1` 2026-07-30 — w9 is drained and platform infra is w1's lane (cross-workstream placement precedent: m37, m44). The note moved to `w9/done/014.md` with a cross-ref.
+- **Source:** promoted from `w9-routine/014` (filed at the w9-routine/m44 closeout merge 2026-07-18, from `w9-routine/done/012.md`'s three manual prod interventions); handed to w1 by `/pm-brainstorm more work for w1` 2026-07-30 — w9-routine is drained and platform infra is w1's lane (cross-workstream placement precedent: m37, m44). The note moved to `w9-routine/done/014.md` with a cross-ref.
 - **Goal linkage:** [docs/ADR029-static-sites.md](../../../docs/ADR029-static-sites.md) (static sites reliably served) + [docs/ADR001-go-and-gitops.md](../../../docs/ADR001-go-and-gitops.md) (platform components are GitOps-owned in `deploy/gitops`, never hand-applied).
 - **Expected outcome:** the next operator/platform redeploy cannot silently break prod static sites; the static-server tracks the CI image through Argo instead of a hand-patched Deployment.
 - **Why now:** every redeploy since 2026-07-18 has been one Argo sync away from regressing all three fixes — a standing drift bomb on a production-serving feature.

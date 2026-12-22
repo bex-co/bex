@@ -60,7 +60,7 @@ Pinned by `TestSourceSwitchToImageAcrossCallersTypesAndSources` (75 cases: every
 ### Render parity (t004)
 
 - `TestSwitchedServiceReadsAsAnImageCreatedOne` creates a native Node service and an image service through REST, switches the first, and diffs the reads without identity and history. Every field matches except the port: an image-created web service serves on its image's exposed port (`portMode: web-image-v1`, stamped at create only, w4/m243), while a switched one keeps its configured port 10000. Filed as w8-routine/337. The definition of done's step 3 already relies on the kept port.
-- GraphQL `service { runtime startCommand buildCommand }` reads `image`, `""`, `""`; MCP `get_service` reads runtime `image` with Render's image `envSpecificDetails` (an empty `dockerCommand`, no build or start command, w9/m473); the dashboard reads the same GraphQL fields (Source and Deploy sections, no Runtime or Build section without a repo).
+- GraphQL `service { runtime startCommand buildCommand }` reads `image`, `""`, `""`; MCP `get_service` reads runtime `image` with Render's image `envSpecificDetails` (an empty `dockerCommand`, no build or start command, w9-routine/m473); the dashboard reads the same GraphQL fields (Source and Deploy sections, no Runtime or Build section without a repo).
 - [ADR018](../../../../docs/ADR018-render-parity.md)'s runtime row records the switch as an extension and its Render basis: Render's docs don't say whether a Git-backed service can switch to an image, and an image-backed service reads `runtime: image` with an optional Docker Command.
 
 ### What t007 replays

@@ -1,6 +1,6 @@
 # w36 · m1146 — Entry-chunk & post-hydration JS diet: cut non-Ory page initial JS from 1,440 to ≤700 KiB gzip
 
-**Worker:** worker36 **Goal:** undo the 3× dashboard JS regression since `w9/m60` (now `6,837.4 KiB raw / 1,440.3 KiB gz6` on every non-Ory page at `0f1c35c17e`) by removing the unconditional `2,422.3 KiB raw / 442.4 KiB gz6` post-hydration `@ory/elements-react` `OryLocales` download on non-Ory routes, moving all 13 exporting route components into `src/features/`, severing runtime feature imports out of eager skeletons, switching `style.css`/`oryElementsCss` to immutable `?url` stylesheets, splitting monolithic `graphql/definitions.ts` codegen, and adding a client bundle visualizer + CI budget gate. **Status:** done
+**Worker:** worker36 **Goal:** undo the 3× dashboard JS regression since `w9-routine/m60` (now `6,837.4 KiB raw / 1,440.3 KiB gz6` on every non-Ory page at `0f1c35c17e`) by removing the unconditional `2,422.3 KiB raw / 442.4 KiB gz6` post-hydration `@ory/elements-react` `OryLocales` download on non-Ory routes, moving all 13 exporting route components into `src/features/`, severing runtime feature imports out of eager skeletons, switching `style.css`/`oryElementsCss` to immutable `?url` stylesheets, splitting monolithic `graphql/definitions.ts` codegen, and adding a client bundle visualizer + CI budget gate. **Status:** done
 
 ## Tasks (in order)
 
@@ -57,4 +57,4 @@ Measured 2026-12-20 with `yarn build` and gzip level 6 of each built file. Befor
 - **Goal linkage:** `docs/ADR008-vision.md` — the dashboard is the human surface of the Render alternative; cutting initial JS in half directly improves TTI/LCP on every workspace.
 - **Expected outcome:** Initial JS on non-Ory pages drops by `~740–820 KiB gzip` (`~51–57%`, `~4.5+ MiB raw`), CSS becomes immutable-cached across document loads, and automated guards prevent future regressions.
 - **Why now:** Every new Render-parity feature currently adds GraphQL ASTs and skeleton/route-export weight straight into the entry chunk, and `definitions.ts` is already `967.6 KB` against the 1 MiB artifact guard.
-- **Render parity:** Omitted — pure bundling, code-splitting, and asset-delivery optimization with no REST/GraphQL/MCP or visible UI/CSS/toast behavior change (same precedent as `w9/done/m60`).
+- **Render parity:** Omitted — pure bundling, code-splitting, and asset-delivery optimization with no REST/GraphQL/MCP or visible UI/CSS/toast behavior change (same precedent as `w9-routine/done/m60`).

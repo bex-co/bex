@@ -38,7 +38,7 @@ Total: **10 tasks, about 9h15m**.
 
 ## Production count (t001, 2026-11-27)
 
-Read-only, on the production app cluster (`scripts/ops/fetch-app-kubeconfig.sh`), at about 04:05Z on 2026-11-28 (pin `7d1dce861173`, which carries w9/105's `StampRegion`, `018004cd3d`). bex-api runs with `BEX_REGION=fsn1`, so a resource without a region reads back `frankfurt`.
+Read-only, on the production app cluster (`scripts/ops/fetch-app-kubeconfig.sh`), at about 04:05Z on 2026-11-28 (pin `7d1dce861173`, which carries w9-routine/105's `StampRegion`, `018004cd3d`). bex-api runs with `BEX_REGION=fsn1`, so a resource without a region reads back `frankfurt`.
 
 - **Resources by region.** 32 App, 5 Database and 3 KeyValue CRs across 10 workspaces. **None** carries `app.bex.co/region`: every create so far named no region, so all 40 read back `frankfurt`.
 - **Workspaces whose resources read back more than one region: 0.** So no env var, secret file or Blueprint link can name a resource of another region, and no workspace has cross-region private traffic to lose. The milestone continues.
@@ -103,19 +103,19 @@ Pod UIDs of first-party workloads, to compare once production runs this mileston
 
 - **Source:** `/pm-brainstorm one aspect other than postgresql to w4`, 2026-11-27 (the aspect: networking, as Render's Inbound IP rules, Outbound IP addresses, Private network and Regions docs describe), item 3. Before filing it was re-checked by hand at `origin/main` `d3ee03af17`. No open, blocked or done item owns it.
   - `.pm/w6/README.md:130` (2026-11-25) counted "a region-scoped private network (ADR041 'No region axis')" among items "already owned, signed off or working". ADR041 D5 has no date and no user sign-off, and ADR018 records no such divergence.
-  - Under ADR008, that dismissal does not stand. Nor does w9/m57's "conscious divergence" list.
+  - Under ADR008, that dismissal does not stand. Nor does w9-routine/m57's "conscious divergence" list.
 - **Render:**
   - [render.com/docs/private-network](https://render.com/docs/private-network): "Your Render services in the same region can communicate over their shared private network" and "Other Render services are on the same private network if they're deployed in the same region _and_ they belong to the same workspace".
   - [render.com/docs/regions](https://render.com/docs/regions): "Each region provides a separate private network … services in _different_ regions can't communicate directly over a private network".
   - [render.com/docs/key-value](https://render.com/docs/key-value): the internal URL is "for connections from your other Render services running in the _same region_".
   - Render's Connect → Internal tab reads "All of your Render services in the same region can communicate internally over their private network" (dashboard bundle, `CronJob-DioyV2Vf.js` chunk).
 - **bex today:**
-  - Every create surface accepts any Render region and records it (`app.bex.co/region`, `resourcemeta.StampRegion`, `lego/backend/internal/resourcemeta/metadata.go:143-165`). Every surface reads it back (w9/105). The resource is placed in `BEX_REGION` (user decision D1, 2026-10-29, [w8-routine/152](../../../w8-routine/done/152.md)).
+  - Every create surface accepts any Render region and records it (`app.bex.co/region`, `resourcemeta.StampRegion`, `lego/backend/internal/resourcemeta/metadata.go:143-165`). Every surface reads it back (w9-routine/105). The resource is placed in `BEX_REGION` (user decision D1, 2026-10-29, [w8-routine/152](../../../w8-routine/done/152.md)).
   - Nothing reads the region for networking. `sameNamespaceNetworkPolicy` (`lego/backend/internal/store/namespaces.go:934-951`) splits a workspace only by isolated environment, so services in different regions reach each other.
   - ADR041 D5 (`docs/ADR041-service-addresses.md:85`) reads "No region axis | bex is one cluster; the private-network scope is workspace (+ environment isolation), never region".
 - **Not against D1:** D1 decided that any Render region is accepted and placed in `BEX_REGION`. It says nothing about the private network. bex already applies Render's private-network limits: a free web service receives no private traffic (w8-routine/m130), and workers, cron runs and pre-deploy commands only send (w6/m640).
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR041](../../../../docs/ADR041-service-addresses.md) and [ADR043](../../../../docs/ADR043-tenant-namespace-isolation.md) (tenant namespaces and environment isolation).
 - **Expected outcome:** a workspace's resources reach each other privately on bex exactly when they would on Render. A Blueprint or setup moved between the two behaves the same on both.
-- **Why now:** w9/105 made the region readable on every surface on 2026-11-18, so a resource now visibly carries a region that the network ignores. The longer that lasts, the more workspaces may come to depend on cross-region private traffic that Render refuses. t001 counts them first.
+- **Why now:** w9-routine/105 made the region readable on every surface on 2026-11-18, so a resource now visibly carries a region that the network ignores. The longer that lasts, the more workspaces may come to depend on cross-region private traffic that Render refuses. t001 counts them first.
 - **Risk and its gate:** all bex resources run in one cluster, so the region is only a label. Enforcing it could break a workspace that mixed regions without knowing, for example API-created services with one region and dashboard-created datastores with another. t001 counts this on production, and if it finds cross-region private traffic in use, it stops and asks the user before anything is enforced.
 - **Render parity:** included. t006 changes the Connect menu's copy. The rule itself changes no REST, GraphQL or MCP field.

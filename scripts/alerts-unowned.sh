@@ -2,15 +2,15 @@
 # Firing alerts that nothing owns (w9/m1171 t003; ADR130 D5 in
 # docs/ADR130-registry-storage-ownership-and-capacity.md: "a warning that fires
 # for a day becomes a board item"; docs/ADR010-observability.md § Three tiers,
-# "Silences persist" and "Ownership rule"). Run by w9's `alert-triage` routine
-# (.pm/w9/routine/README.md), which files one board note per line printed.
+# "Silences persist" and "Ownership rule"). Run by w9-routine's `alert-triage` routine
+# (.pm/w9-routine/routine/README.md), which files one board note per line printed.
 #
 # Lists the alerts firing on production for at least
 # BEX_ALERTS_UNOWNED_MIN_AGE_HOURS hours and prints those no one owns. An alert
 # instance is owned when any of these holds:
 #   1. silence:   one of the silences muting it is active and its comment names
 #                 a .pm item id (w9/m1171, w9/160, w34-routine/012,
-#                 w10/m1181/t002, or a .pm/w9/m1171/README.md path);
+#                 w10/m1181/t002, or a .pm/w9-routine/m1171/README.md path);
 #   2. board:     `scripts/pm-search.py --open-only <alertname>` finds an open
 #                 or blocked item (done items do not own anything). pm-search
 #                 matches substrings, so an item naming FooBarHigh owns FooBar;

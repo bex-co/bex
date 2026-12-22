@@ -22,7 +22,7 @@ ENV_DIR="$WS_DIR/dev-$DEV_NUMBER"
 # shellcheck disable=SC1090
 source "$ENV_DIR/ports.env"
 KUBECONFIG_FILE="$PWD/$ENV_DIR/.kubeconfig"
-RENDER_BIN="${RENDER_BIN:-$PWD/.pm/w9/dev-9/bin/render}"
+RENDER_BIN="${RENDER_BIN:-$PWD/.pm/w9-routine/dev-9/bin/render}"
 WORK_DIR="$(mktemp -d)"
 DATABASE_ID=""
 # The workspace's own namespace holds its databases (ADR043 D8); found per

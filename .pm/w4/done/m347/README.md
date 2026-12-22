@@ -57,7 +57,7 @@ All on production in `bex-canary`:
 ## Source + Goal linkage
 
 - **Source:** live `/qa-find-bugs w4` loop, round 180, 2026-11-12 08:41–08:58 UTC (`muse.env`, workspace `bex-canary`; pin `3d66946c9e16`). The finding is below.
-- **Governing doc:** [ADR022 § Credential activation](../../../../docs/ADR022-tenant-isolation.md) (w9/m43). It accepted a rate-limited registry restart per new credential to fix the 2026-07-17 `ImagePullBackOff` incident.
+- **Governing doc:** [ADR022 § Credential activation](../../../../docs/ADR022-tenant-isolation.md) (w9-routine/m43). It accepted a rate-limited registry restart per new credential to fix the 2026-07-17 `ImagePullBackOff` incident.
 - **Goal linkage:** Render parity for the first deploy ("create a service, watch it build") and platform reliability. A shared registry that restarts whenever any tenant creates a service interrupts everyone's pushes and pulls.
 - **Expected outcome:** a new service's first build starts as fast as a repeat build, and the registry restarts only for operator-intended changes.
 - **Why now:** major. On a busy platform a first build waited 6 m 30 s before it even started, still explained only as "Preparing registry credentials" 4 m 46 s in. Every service anyone creates adds another registry restart.
@@ -111,7 +111,7 @@ Deploy rows (`GET /v1/services/{id}/deploys`) and the deploy page's log, in UTC:
 
 ### Dedupe
 
-- w9/m43 (done) introduced the bounce.
+- w9-routine/m43 (done) introduced the bounce.
 - w8-routine/m156 (open) restarts zot once to load a retention config; that is a different trigger.
 - `grep -rli "bounce\|htpasswd\|Preparing registry credentials" .pm` finds no open item about the activation wait.
 - Not deploy lag: nothing after `3d66946c9` touches `registry/verify.go` or `awaitRegistryCredActive`.

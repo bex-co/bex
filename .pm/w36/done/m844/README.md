@@ -33,7 +33,7 @@ Audited 372 auditable open notes in `.pm/w34-routine/` against `origin/main` (`e
 
 - **Archived 22 proven notes to `.pm/w34-routine/done/`:**
   - **Already fixed (13):** `075` (`9fb200446c`, `155de076c1`, `1be62176c3`), `168` (`ab5d8a1ac3`, `9eb56cca6b`), `177` (`7c6e684743`, `0a7327c37d`), `181` (`4eda062ec3`), `197` (`b660b56ba8`), `306` (`bf95b56f42`), `321` (`c8acc7a740`, dup of `034`/`w31/425`), `367` (`72b141aa3e`), `376` (`d3fcef9509`), `377` (`d3fcef9509`), `379` (`484da8c30e`), `415` (`679361433c`), `421` (`362777311a`).
-  - **Resolved / superseded by Render-parity verification (2):** `390` (`484da8c30e` / `w6/m795`), `407` (`w33/m803` / `w9/109`).
+  - **Resolved / superseded by Render-parity verification (2):** `390` (`484da8c30e` / `w6/m795`), `407` (`w33/m803` / `w9-routine/109`).
   - **Superseded exact duplicates / strict subsumptions (7):** `164` → `475`, `213` → `423`, `230` → `506`, `243` → `135`, `319` → `282`, `332` → `248`, `426` → `551`.
 - **Annotated 21 partially-fixed or overlapping open notes with dated `## Scope note (2026-12-08)` entries:** `122`, `142`, `149`, `158`, `165`, `196`, `203`, `226`, `260`, `265`, `278`, `289`, `338`, `342`, `368`, `396`, `439`, `490`, `506`, `514`, `520`.
 - **Links & size:** Rewrote 4 inbound links (`.pm/w1/done/m760/README.md`, `.pm/w36/done/m835/README.md`, `.pm/w5/done/m776/README.md`, `.pm/w5/done/m776/done/t006.md`) and fixed 2 stale links in `226.md`; `.pm/w34-routine/README.md` is ~202 KiB (under the 384 KiB roll threshold, so no roll needed).

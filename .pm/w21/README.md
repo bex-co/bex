@@ -7,9 +7,9 @@
 - [x] **m257** — Cloud Agents MCP phase 1: contract hygiene — honest descriptions, `state`, `outcome` (8 tasks) → [`done/m257/`](done/m257/README.md) ← from [ADR094](../../docs/ADR094-coding-agent-mcp.md) D10 phase 1
 - [x] **m258** — Cloud Agents MCP phase 2: the `/mcp/cloud-agents` toolset, `wait_agent_sessions`, idempotent create, `bex.cloud_agents` scope (11 tasks) → [`done/m258/`](done/m258/README.md) ← from ADR094 D10 phase 2; after m257
 - [x] **m259** — Cloud Agents MCP phase 3: schema-validated structured output (`submit_result`) (9 tasks) → [`done/m259/`](done/m259/README.md) ← from ADR094 D10 phase 3; after m258 — DONE 2026-11-05
-- [ ] **m260** — moved to **w9/m172** (2026-11-05, user decision: w9 follows up all w21 work) → [`../w9/m172/`](../w9/done/m172/README.md)
+- [ ] **m260** — moved to **w9-routine/m172** (2026-11-05, user decision: w9-routine follows up all w21 work) → [`../w9-routine/m172/`](../w9-routine/done/m172/README.md)
 - [x] **m278** — [Agent Automations: scheduled cloud-agent sessions (Devin parity)](done/m278/README.md) (12 tasks) ← from [ADR101](../../docs/ADR101-agent-automations.md)
-- [x] **m279** — [Agent child sessions: an agent can spawn and track child sessions (Devin parity)](done/m279/README.md) (11 tasks) ← from [ADR094](../../docs/ADR094-coding-agent-mcp.md) deferral; t002–t003 after w9/m179
+- [x] **m279** — [Agent child sessions: an agent can spawn and track child sessions (Devin parity)](done/m279/README.md) (11 tasks) ← from [ADR094](../../docs/ADR094-coding-agent-mcp.md) deferral; t002–t003 after w9-routine/m179
 - [x] **m280** — [Skill version history: every save keeps a version you can read, diff and restore (Devin parity)](done/m280/README.md) (8 tasks) ← from [ADR099](../../docs/ADR099-agent-skills.md) follow-up
 - [x] **m336** — [Billing and push workers: one bad row cannot stop the pass](done/m336/README.md) (7 tasks) ← re-homed from `w10/012` plus the 2026-11-11 audit of the `core.Poll` workers — **DONE (2026-11-16)**: a lifecycle row without a provider mapping completes, one failing row or stage no longer starves the billing or push workers (shipped 2026-11-11), and the 11 cardless workspaces that bex's own reclaimer had put in grace and enforced (w21/098, fixed and deployed first) were recovered to `healthy`, with the production checks at 0
 - [x] **m337** — [Dashboard routes hydrate cleanly across server and browser environments](done/m337/README.md) (7 tasks) ← from `/pm-brainstorm for w21`, 2026-11-11: seven production-found #418 mismatches, each guarded only after the fact — DONE 2026-11-11 (found and fixed the Router page's time-zone mismatch)
@@ -41,10 +41,10 @@
 - [x] **001** — Dashboard `/agents` and mobile read `state`/`outcome` instead of decoding `phase` → [`001.md`](done/001.md)
 - [x] **002** — Dashboard `/agents` create sends an `idempotencyKey` and shows `title`/`tags` → [`002.md`](done/002.md)
 - [x] **003** — Dashboard `/agents` renders `outcome.result` and the in-flight partial result → [`003.md`](done/003.md)
-- [ ] **004** — moved to **w9/076** (2026-11-05) → [`../w9/done/076.md`](../w9/done/076.md)
+- [ ] **004** — moved to **w9-routine/076** (2026-11-05) → [`../w9-routine/done/076.md`](../w9-routine/done/076.md)
 - [x] **005** — Dashboard `/agents` creates with a `maxSpendUSD` ceiling and shows `outcome.cost` → [`005.md`](done/005.md)
-- [ ] **006** — moved to **w9/078** (2026-11-05, user decision pending) → [`../w9/done/078.md`](../w9/done/078.md)
-- [ ] **007** — moved to **w9/077** (2026-11-05) → [`../w9/done/077.md`](../w9/done/077.md)
+- [ ] **006** — moved to **w9-routine/078** (2026-11-05, user decision pending) → [`../w9-routine/done/078.md`](../w9-routine/done/078.md)
+- [ ] **007** — moved to **w9-routine/077** (2026-11-05) → [`../w9-routine/done/077.md`](../w9-routine/done/077.md)
 - [ ] **008** — **BLOCKED (needs the repository that builds `bex.co/docs` and permission to push there, from the user)** — Document the "Deploy to bex" button in the public docs → [`blocked/008.md`](blocked/008.md)
 - [ ] **009** — **BLOCKED (needs a disposable mailbox, a GitHub account and a test card from the user; the logged-out half is verified)** — Check the Deploy-to-bex link survives sign-up and the payment gate for a new account → [`blocked/009.md`](blocked/009.md)
 - [x] **010** — Automations: count a workspace's automations in the database, and read the previous run's phase with one query → [`done/010.md`](done/010.md)

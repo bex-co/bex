@@ -58,7 +58,7 @@ A subscription on an App **stays open for as long as it is authorized and the Ap
 - It writes an SSE comment heartbeat (`: keepalive`, and an equivalent for NDJSON/WebSocket) at an interval below every hop's idle timeout.
 - It re-lists pods on an interval and starts a follow for each pod it is not yet following, whether it is the next cron run, a wake from hibernation, a new deploy's pod, or a scale-up. This is the shape `followBuildLogs` already uses for build phases (`service.go:960-`, w6/m123).
 
-A pod already followed to EOF is not re-followed. Resume via `Last-Event-ID` and the millisecond dedupe (w9/053) still covers genuine reconnects. The dashboard then stays on `status: "open"` (the `onopen` at `use-live-logs.ts:237`), and the banner predicate at `log-viewer.tsx:194` is false. **Only the backend has to move for the loop to stop.** The consumer predicate needs no change, because heartbeat comments fire neither `onmessage` nor `onerror`.
+A pod already followed to EOF is not re-followed. Resume via `Last-Event-ID` and the millisecond dedupe (w9-routine/053) still covers genuine reconnects. The dashboard then stays on `status: "open"` (the `onopen` at `use-live-logs.ts:237`), and the banner predicate at `log-viewer.tsx:194` is false. **Only the backend has to move for the loop to stop.** The consumer predicate needs no change, because heartbeat comments fire neither `onmessage` nor `onerror`.
 
 ## Blast radius
 
@@ -112,7 +112,7 @@ A pod already followed to EOF is not re-followed. Resume via `Last-Event-ID` and
 
 ## Dedupe
 
-- `w9/done/053.md` recorded this banner as "transient" on 2026-08-20 and fixed only the duplicated-lines half (millisecond dedupe). The banner and loop were not investigated. This is the unowned half, with a measured cause.
+- `w9-routine/done/053.md` recorded this banner as "transient" on 2026-08-20 and fixed only the duplicated-lines half (millisecond dedupe). The banner and loop were not investigated. This is the unowned half, with a measured cause.
 - `w6/m93` added `Last-Event-ID` resume, which is why the loop no longer duplicates lines, and which is also why it has been easy to miss.
 - `w4/done/m96`'s DoD verified cron logs with Live **disabled**.
 - No open milestone covers it; `w11/m7`'s EventSource work is the mobile agent attach, not service logs.
@@ -124,5 +124,5 @@ A pod already followed to EOF is not re-followed. Resume via `Last-Event-ID` and
 - **Source:** live `/qa-find-bugs` hunt of `https://dashboard.bex.co`, 2026-09-14 (run from a `/loop`, filed to w1 by user direction), journeys 7 (logs) and 10 (cron job). Governing docs: `docs/ADR038-cron-jobs.md`, `docs/ADR018-render-parity.md` (logs rows), `docs/ADR006-bex-api.md`.
 - **Goal linkage:** pillar 1, Render-compatible observability. `/v1/logs/subscribe` is Render's contract, and a tail that hangs up on idle services breaks both the dashboard and the official CLI.
 - **Expected outcome:** the Logs page of any service that is not currently running reads as live and quiet, not broken. The next run's output appears as it happens, and bex-api stops serving a steady ~0.3 subscribe/s per open tab of an idle service.
-- **Why now:** cron jobs (w1/m15, w5/m18) and free-tier sleep (w1/m4) make "a service with no running instance" the normal state for a large share of services, not an edge case. The banner has already been seen and misfiled as transient once (w9/053). Resume (w6/m93) now hides the duplicate-line symptom, so the loop no longer produces a visible defect that would force someone to look.
+- **Why now:** cron jobs (w1/m15, w5/m18) and free-tier sleep (w1/m4) make "a service with no running instance" the normal state for a large share of services, not an edge case. The banner has already been seen and misfiled as transient once (w9-routine/053). Resume (w6/m93) now hides the duplicate-line symptom, so the loop no longer produces a visible defect that would force someone to look.
 - **Render parity:** included. The fix changes the wire behavior of Render's `GET /logs/subscribe` (idle streams stay open, with heartbeats), which the official CLI consumes.

@@ -30,7 +30,7 @@ Deploy rows move through the truthful subset of Render's eleven-state vocabulary
 
 ## Source + Goal linkage
 
-- **Source:** `w5/m29` Render-parity audit, 2026-07-14; replaces the lifecycle portion of the referenced but never materialized `w2/m32` scope. w9/001 independently shipped commit id/message provenance before this was filed.
+- **Source:** `w5/m29` Render-parity audit, 2026-07-14; replaces the lifecycle portion of the referenced but never materialized `w2/m32` scope. w9-routine/001 independently shipped commit id/message provenance before this was filed.
 - **Goal linkage:** Render API/dashboard parity and trustworthy deploy debugging for human and agent clients.
 - **Expected outcome:** a failed deploy identifies its failing phase without inference from logs alone; existing commit id/message provenance stays intact.
 - **Why now:** `w5/m29` shipped the consuming detail-page shape and recorded the missing lifecycle facts explicitly; delaying the store contract would have made more consumers depend on the then-current coarse four-state projection. Render parity is included because REST, GraphQL, MCP, and dashboard surfaces all change.

@@ -29,7 +29,7 @@ Total: **7 tasks, ~4h25m**.
   - Render made fine-grained API keys generally available on 2026-11-18 ([render-changelog.md](../../../../docs/render-artifacts/render-changelog.md), row 2026-11-18).
   - Provider PR #120, "Keep EnvGroup State when Secret Values are Unavailable", was merged 2026-11-16 and is in the pinned v1.9.2. It handles exactly the answer a scoped key gets (`internal/provider/envgroup/models.go:22–47`).
   - bex has scoped keys:
-    - per-area grants and one workspace per key: w9/m496 and w9/m539;
+    - per-area grants and one workspace per key: w9-routine/m496 and w9-routine/m539;
     - `keyPermissionOps` maps every operation to Render's table (`lego/backend/internal/api/key_permission_ops.go`);
     - `env_group_values: read` omission: w36/m921, [ADR018 § Environment config](../../../../docs/ADR018/environment-config.md).
   - Every Terraform run so far (A–N) used an Admin's key with all permissions. `python3 scripts/pm-search.py "fine-grained terraform"` finds no item.

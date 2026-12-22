@@ -30,7 +30,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** Approved w7 brainstorm item 1 via `$pm all for w7`; `.pm/w9/blocked/060.md`, `.pm/w10/003.md`, and current `scripts/mock-cluster.sh` / `scripts/dev-env.sh`.
+- **Source:** Approved w7 brainstorm item 1 via `$pm all for w7`; `.pm/w9-routine/blocked/060.md`, `.pm/w10/003.md`, and current `scripts/mock-cluster.sh` / `scripts/dev-env.sh`.
 - **Goal linkage:** ADR008 hosting reliability: make local acceptance evidence dependable.
 - **Expected outcome:** Concurrent bring-up cannot interleave mutations; failed generation preserves the prior kubeconfig; success means required substrate checks passed.
 - **Why now:** Local cluster failures block verification in several queues. w1/043 installed missing components and w1/m72 unified dev harnesses; neither closed publication, concurrency, and failure-reporting gaps.

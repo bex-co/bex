@@ -66,7 +66,7 @@ A sandbox runs its tenant's code and prints whatever that code prints, so its ou
 - **Expected outcome:** a user who ran a command in a sandbox, from any client, reads its output later in the drawer's Logs tab or through `GET /v1/logs`, GraphQL and MCP, as on Render; no other workspace, and no member the boundary hides, can.
 - **Why now:** w1/m658 shipped the drawer without the tab and recorded the gap in sandbox-groups.md, and the logs API names its refusal. Until output is kept, a command whose client disconnected has no output anywhere.
 - **Render parity task included:** the milestone changes REST, GraphQL, MCP and the dashboard; t010 compares all four with Render's contract and bundle.
-- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no item serves sandbox output through the logs API or adds the drawer's Logs tab. [w9/m349](../../../w9/blocked/m349/README.md) ships agent-session sandbox pods' container logs as operator evidence, which is the `sandbox_pods` pipeline above and no tenant read; w5/165 only reworded the refusal. w1/163 (a sandbox's Cost) and w1/164 (renaming a group) are the drawer's other follow-ups.
+- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no item serves sandbox output through the logs API or adds the drawer's Logs tab. [w9-routine/m349](../../../w9-routine/blocked/m349/README.md) ships agent-session sandbox pods' container logs as operator evidence, which is the `sandbox_pods` pipeline above and no tenant read; w5/165 only reworded the refusal. w1/163 (a sandbox's Cost) and w1/164 (renaming a group) are the drawer's other follow-ups.
 
 ## Unblock (2026-12-04, pin `04a6aac342e2`)
 

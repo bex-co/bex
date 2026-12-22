@@ -57,4 +57,4 @@ Why: `apps.approvalEnvVarValues` ([lego/backend/internal/apps/blueprint_onboardi
 
 ## Scope note (2026-12-08)
 
-Commit `e8112ee476` ([`w9/m797`](../../../w9/done/m797/README.md)) added `PropItemEnum` on MCP `approve_blueprint` `manualEnvVars[].serviceType` (`lego/backend/internal/apps/blueprint_onboarding.go:1204-1207`). Remaining open here: `approvalEnvVarValues` (`blueprint_onboarding.go:726-731`) still echoes `serviceName` and `key` on MCP and all three fields on REST and GraphQL.
+Commit `e8112ee476` ([`w9-routine/m797`](../../../w9-routine/done/m797/README.md)) added `PropItemEnum` on MCP `approve_blueprint` `manualEnvVars[].serviceType` (`lego/backend/internal/apps/blueprint_onboarding.go:1204-1207`). Remaining open here: `approvalEnvVarValues` (`blueprint_onboarding.go:726-731`) still echoes `serviceName` and `key` on MCP and all three fields on REST and GraphQL.

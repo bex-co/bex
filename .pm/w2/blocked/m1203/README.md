@@ -50,7 +50,7 @@ Total: **10 tasks, ~8h25m**.
 - **Goal linkage:** [ADR040](../../../../docs/ADR040-billing-metronome.md) §3: an exported row is final, and the invoice bills what the usage page shows ([ADR008](../../../../docs/ADR008-vision.md)).
 - **Expected outcome:** "exported means final" is enforced by the code and the database. Any breach is visible, and the double-replica tier race is gone.
 - **Why now:** [w2/m1204](../../m1204/README.md) cuts the export delay from 48 hours to minutes, which removes the timing margin that hides these writes today. The tier race can double-bill now.
-- **Dedupe:** `pm-search` for watermark, seal horizon, export latency, `SEAL_HOURS` and late writes (2026-12-15) found only [w2/m1178](../m1178/README.md), which this milestone serves. `w9/m1191` is about meter-value digits, not export timing.
+- **Dedupe:** `pm-search` for watermark, seal horizon, export latency, `SEAL_HOURS` and late writes (2026-12-15) found only [w2/m1178](../m1178/README.md), which this milestone serves. `w9-routine/m1191` is about meter-value digits, not export timing.
 - **Render parity is omitted:** an internal metering and export mechanism. REST, GraphQL, MCP and the dashboard are unchanged.
 
 ## Implementation record (2026-12-15)

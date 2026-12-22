@@ -23,7 +23,7 @@ Total: **9 tasks, about 7h20m**.
 1. **Height.** On a paid service's Shell, the terminal's box is no longer a fixed 430 px. The box is w1/m692's `ShellFrame`: the terminal over its status bar. It runs from its top to the window's bottom less what sits under it, by the rule in § The height in bex. It is never shorter than 300 px. The terminal's waits and the refusal in its place draw the same box, so a state that comes or goes still moves nothing (w1/m692). The status bar and everything else w1/m692 shipped are unchanged.
 2. **Recomputed.** The height is recomputed on a window resize, debounced 100 ms. It is also recomputed when what sits above the box changes height, such as a description wrapping after a language change or w1/198's header. Each new height refits the terminal and sends its size to the gateway.
 3. **Maximize.** A "Maximize" button with Render's icon sits at the right end of the instance picker's row. Its users:
-   - It is the deploy log's `MaximizeButton` (w9/003), made to serve both. There is no second button.
+   - It is the deploy log's `MaximizeButton` (w9-routine/003), made to serve both. There is no second button.
    - It is not drawn where no terminal can open: the refusal in the terminal's place (w4/726), and a ticket mint that was refused (Render hides it when `startShell` fails).
    - Pressed, the box and a "Minimize" button go over the whole window, 16 px in from each edge. The box reaches the window's bottom less 16 px, and is never shorter than 300 px.
    - The terminal keeps its session and scrollback across a toggle: no remount and no new ticket. After each toggle it refits, and the terminal has focus.

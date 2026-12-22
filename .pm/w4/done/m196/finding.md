@@ -367,7 +367,7 @@ Walk of m79's entire Definition of done:
 1. All 82 historical routes in a fail-closed manifest — unverified here; current source has manifest tests, not rerun for this documentation filing.
 2. Every visible loading route has a deterministic-delay, chrome-preserving, nonshifting swap — the measured Free Web Plan branch fails the height condition. Chrome remains visible and this pass recorded zero console errors; the remaining routes/duplicate-chrome/hydration guarantee was not surveyed.
 3. Exact outer/frame/columns/action/major-region parity, desktop and mobile — Plan fails because the separate Free/Paid structure is absent and height expands at both widths. Do not extend this result to every route.
-4. Reuse the prior detail skeletons and fix absent/generic/mismatched states — reuse is visible, but the reused Plan helper does not satisfy the ready grouping. The older w9/m63 is Logs/Scaling work and does not own a Plan repair.
+4. Reuse the prior detail skeletons and fix absent/generic/mismatched states — reuse is visible, but the reused Plan helper does not satisfy the ready grouping. The older w9-routine/m63 is Logs/Scaling work and does not own a Plan repair.
 5. Redirect/server-only routes remain instant — not live-replayed; aliases were read, not behaviorally certified.
 6. Desktop/mobile sweep, reduced motion and dashboard gates — this Plan pair fails the geometry portion. Reduced motion and the current full dashboard gates were not rerun; historical green claims are not current proof.
 

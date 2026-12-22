@@ -34,4 +34,4 @@ The control, a Postgres manual restart in the same pass, was accurate: `config_r
 
 ## Out of scope
 
-- The IPv6 allowlist trap (`w9/m164`) that forces IPv4 in the probe.
+- The IPv6 allowlist trap (`w9-routine/m164`) that forces IPv4 in the probe.

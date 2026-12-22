@@ -20,7 +20,7 @@ A second reconcile of an unchanged App, Database or KeyValue issues **zero write
 
 ## Source + Goal linkage
 
-- **Source:** [`.pm/w7/builder-issues.md`](../builder-issues.md) §3.6 (P5), generalizing **[`.pm/w7/028.md`](../done/028.md)** (filed 2026-08-17 by `m81`'s `/simplify` pass). `w9/m57` is the single-field precedent — it fixed exactly this mechanism for Services (`Protocol`) without generalizing it.
+- **Source:** [`.pm/w7/builder-issues.md`](../builder-issues.md) §3.6 (P5), generalizing **[`.pm/w7/028.md`](../done/028.md)** (filed 2026-08-17 by `m81`'s `/simplify` pass). `w9-routine/m57` is the single-field precedent — it fixed exactly this mechanism for Services (`Protocol`) without generalizing it.
 - **Goal linkage:** [`.pm/GOAL.md`](../../GOAL.md) #6 and #2 — this is perpetual per-App apiserver + etcd write load, and etcd write capacity is the scarcest resource on a 3-node control plane.
 - **Expected outcome:** the self-sustaining reconcile loop stops; operator and apiserver load track real change. Nothing user-visible changes, which is precisely why nothing has ever reported it.
 - **Why now:** it is silent, it scales linearly with tenant count, and it was just discovered with a precise fix sketch and a known-good precedent — the cheapest it will ever be to fix. `app_controller.go:3398` watches Deployments on `ResourceVersionChangedPredicate`, so the operator's own PUT feeds straight back into its queue; `deployment_projection.go:296` rebuilds `Containers` wholesale and `:300` forces `TerminationGracePeriodSeconds`, so the mutated object can never `DeepEqual` the defaulted one. There is currently **no `OperationResultNone` assertion anywhere** in the operator, so nothing would catch a recurrence.
@@ -58,7 +58,7 @@ template is `Equal` and the `resourceVersion` does not even move.
 
 Fixed: the Deployment, CronJob (+ manual-run Job), Valkey StatefulSet and KeyValue backup
 CronJob projections via one shared `server_defaults.go`; the KeyValue Service's port
-`Protocol` (w9/m57's fix, on the object it did not reach); an empty annotations map the CNPG
+`Protocol` (w9-routine/m57's fix, on the object it did not reach); an empty annotations map the CNPG
 Cluster projection wrote on every pass; and six blind deletes (see above for what that
 last one is actually worth). `CreateOrPatch` and
 server-side apply were both evaluated and rejected in writing — the first diffs the same

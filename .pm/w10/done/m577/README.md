@@ -60,7 +60,7 @@ Total: **10 tasks, about 7h45m**.
   - A repository that requires a merge queue gets its pull request queued instead of refused.
 - **Why now:**
   - The synchronous merge is live (w10/m538, pin `eaaa61506165`), so this is the remaining gap in "merge once CI is green".
-  - The prod sandbox node is near capacity (w9/m349). A session that waits on CI holds a sandbox through the whole check run, and one with `gh` off cannot wait at all.
+  - The prod sandbox node is near capacity (w9-routine/m349). A session that waits on CI holds a sandbox through the whole check run, and one with `gh` off cannot wait at all.
 - **Render parity included (reference product: Devin):** the `bex` MCP tool, its refusals and the session's `prState` are cloud coding-agent surfaces. t006 walks them against Devin's auto-merge and merge-queue behavior above. Two candidate drifts are filed as notes, not built here: showing the auto-merge status and who enabled it on the session (Devin's merge bar), and Devin's stacked-PR auto-merge (`includeStack`).
 
 ## Design record (t001, 2026-11-22)

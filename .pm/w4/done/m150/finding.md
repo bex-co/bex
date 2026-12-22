@@ -48,7 +48,7 @@ Repository-wide production searches, excluding tests:
 
 ## Dedupe and deployment
 
-Searched open, blocked and done Markdown for `matchPattern`, static/header glob/wildcard/pattern combinations and route/header parity; scanned **217 active Markdown files / 61 active READMEs** across workstreams. No open item covers this grammar. w4/m146, w4/m110→w5/m105 and old editor/layout notes concern different behavior. w9/m89/m92 do not cover this selector gap.
+Searched open, blocked and done Markdown for `matchPattern`, static/header glob/wildcard/pattern combinations and route/header parity; scanned **217 active Markdown files / 61 active READMEs** across workstreams. No open item covers this grammar. w4/m146, w4/m110→w5/m105 and old editor/layout notes concern different behavior. w9-routine/m89/m92 do not cover this selector gap.
 
 This is a **residual grammar gap from w1/m21**, not a recurrence of the distinct w4/m94 or w4/m101 fixes. Full original DoD disposition follows below. DO_NOT_DO excludes CDN cache purge and individual-rule APIs; existing header rules are explicitly in scope. ADR029's trailing-wildcard paragraph specifies **route Source/capture** semantics. Its accepted implicit SPA fallback divergence is also separate. Neither records an exception for Render's header wildcard table.
 
@@ -661,7 +661,7 @@ content-length: 795
 
 # render.yaml — static_site example: no Dockerfile and no build command needed —
 # bex clones the repo and publishes rootDir/staticPublishPath as-is to object storage
-# (w9/010, Render parity), serving it through the shared static-server at a
+# (w9-routine/010, Render parity), serving it through the shared static-server at a
 # https URL (docs/ADR029-static-sites.md). Declaring a dockerfilePath, a
 # buildCommand, or a runtime instead opts into the build path: the image's
 # staticPublishPath directory then holds the built site.

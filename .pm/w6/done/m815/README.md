@@ -18,7 +18,7 @@
 - **Service IP rules in a protected environment:** a Developer who changes them is refused with `PROTECTED_ENVIRONMENT_ADMIN_REQUIRED` before anything is written.
   - The refusal is the same on REST `PATCH /v1/services/{id}`, GraphQL `setServiceIpAllowList` and MCP `update_service`.
   - An Admin's change, a Developer's change in an unprotected environment, a re-send of the unchanged rules, and a Blueprint sync all still apply.
-- **Environment name in a protected environment:** a Developer who changes it is refused the same way, on REST `PATCH /v1/environments/{id}`, GraphQL `renameEnvironment`/`updateEnvironment` and MCP. A patch that re-sends the same name still succeeds (Render's Terraform provider sends it on every update, w9/106).
+- **Environment name in a protected environment:** a Developer who changes it is refused the same way, on REST `PATCH /v1/environments/{id}`, GraphQL `renameEnvironment`/`updateEnvironment` and MCP. A patch that re-sends the same name still succeeds (Render's Terraform provider sends it on every update, w9-routine/106).
 - **Dashboard:** the service Networking panel and the environment Name card are disabled for a non-Admin in a protected environment, with the reason shown.
 - **Tests:** backend tests against the real authorization model (the suite `scripts/ship-gates.sh` runs with `BEX_TEST_REQUIRE_DEPS=1`) cover each refusal and each allowed case.
 - **Records:** ADR032's list of Admin-only actions and the ADR018 rows for Projects and inbound IP rules name both rules.

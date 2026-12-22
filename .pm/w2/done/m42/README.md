@@ -21,7 +21,7 @@ A Git-backed deploy's REST/GraphQL/MCP representations carry `commit.createdAt` 
 ## Source + Goal linkage
 
 - **Source:** promoted from inbox `w2/011` (filed by `w2/m38`'s 2026-07-15 Render recheck), `/pm-brainstorm` round 12.
-- **Goal linkage:** Render deploy-object parity (extends w2/m38's lifecycle depth + w9/m1's deploy page).
+- **Goal linkage:** Render deploy-object parity (extends w2/m38's lifecycle depth + w9-routine/m1's deploy page).
 - **Expected outcome:** the deploy object's commit block matches Render field-for-field.
 - **Why now:** w2/m38's commit-resolution path is freshly shipped — the capture point exists; the milestone is small while the code is warm. Render parity closing task included — REST/GraphQL/MCP/UI change.
 

@@ -178,7 +178,7 @@ No screenshots were taken; the transcripts above are the evidence.
 
 ## Dedupe
 
-- `w7/done/m32` shipped the feature and `w9/done/m56` the structured entries. Both were verified without a Hetzner load balancer in the path. The allowlist never worked on production, so this is filed as a new defect, not a regression.
+- `w7/done/m32` shipped the feature and `w9-routine/done/m56` the structured entries. Both were verified without a Hetzner load balancer in the path. The allowlist never worked on production, so this is filed as a new defect, not a regression.
 - `w2/done/m57` t010 fixed the datastore listeners and explicitly excluded HTTP. `w6/done/m132` covers the SSH PROXY-protocol mismatch, a different listener.
 - No open item mentions PROXY protocol, the client address, `externalTrafficPolicy` or `10.10.0.7`. The only grep hit outside `done/` is the closed `w4/m82` line in `.pm/w4/README.md`.
 - `.pm/DO_NOT_DO.md`: no conflict. Line 19 forbids a static source-IP firewall on `:22`/`:6443`; tenant HTTP allowlists are unrelated.
@@ -186,7 +186,7 @@ No screenshots were taken; the transcripts above are the evidence.
 
 ## Source + Goal linkage
 
-- **Source:** live `/qa-find-bugs` hunt of `https://dashboard.bex.co`, 2026-09-14 pass 11: web service Settings → Networking inbound IP allowlist (`docs/ADR018-render-parity.md` row 125, `w7/done/m32`, `w9/done/m56`).
+- **Source:** live `/qa-find-bugs` hunt of `https://dashboard.bex.co`, 2026-09-14 pass 11: web service Settings → Networking inbound IP allowlist (`docs/ADR018-render-parity.md` row 125, `w7/done/m32`, `w9-routine/done/m56`).
 - **Goal linkage:** pillar 1, Render-compatible hosting (`docs/ADR018-render-parity.md` row 125 marks it ✅ on every surface), and network access control that does what it says.
 - **Expected outcome:** the Networking card's "Restrict inbound HTTP traffic to these source CIDRs" becomes true. Listing your office IP admits your office and nobody else, and request logs show real client addresses.
 - **Why now:** the feature fails silently in both directions:

@@ -115,7 +115,7 @@ Closed lines rolled out of [the w6 README](../README.md) on 2026-12-14 by `scrip
 - [x] **107** — [Ship gates run the native custody tests when a custody-pinned file changes](107.md) — done 2026-11-07 ← `/pm-brainstorm w6` 2026-11-07
 - [x] **108** — [Runner-pool docs match the three pools, their limits and caches](108.md) — done 2026-11-07 ← `/pm-brainstorm w6` 2026-11-07
 - [x] **109** — [pg-operand verifies its image before pushing it](109.md) — done 2026-11-08 ← `/pm-brainstorm w6` 2026-11-07
-- [x] **106** — [Reopen of w6/087: no production pin for 12h24m on 2026-11-06; every passing deploy run was superseded](106.md) — **done 2026-11-06**: fixed by `3344b00aa` (w9/m173); six override runs pinned live from 15:14 UTC
+- [x] **106** — [Reopen of w6/087: no production pin for 12h24m on 2026-11-06; every passing deploy run was superseded](106.md) — **done 2026-11-06**: fixed by `3344b00aa` (w9-routine/m173); six override runs pinned live from 15:14 UTC
 - [x] **101** — [The SSH gateway's exec drain buffer has no metrics](101.md) — done 2026-11-03: buffered-bytes gauge, fallback counter, `SSHGatewayDrainBudgetExhausted` alert + panel.
 - [x] **102** — [Web Shell closes before the browser's close reply](102.md) — done 2026-11-03: waits ≤1 s for the close reply (red/green test).
 - [x] **103** — [Argo CD reports 27 orphaned resources on bex-operator](103.md) — done 2026-11-03: out-of-band objects named in the AppProject ignore list; condition list empty (`e53505211`).

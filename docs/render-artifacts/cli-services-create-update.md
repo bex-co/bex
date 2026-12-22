@@ -46,12 +46,12 @@ The first post-rollout image delete found a second finalizer cycle: the App-owne
 | --- | --- | --- |
 | `--name` | top-level `name` | Exact. |
 | `--type` | top-level `type` | Exact for `web_service`, `cron_job`, `static_site`, and the private-image `background_worker` control. |
-| `--runtime` | `serviceDetails.runtime` | Exact for native web and cron services. Readback also derives `runtime`/`env` for shapes created without the flag so a partial `services update` round-trips (w4/052, hardened w9/m93): a repo Dockerfile build (default/`auto`/`dockerfile` builder) reads back `docker`, and a prebuilt image (image set, no repo) reads back `image` (no `envSpecificDetails`). A buildpack build or static site has no bex runtime and reads back empty. |
+| `--runtime` | `serviceDetails.runtime` | Exact for native web and cron services. Readback also derives `runtime`/`env` for shapes created without the flag so a partial `services update` round-trips (w4/052, hardened w9-routine/m93): a repo Dockerfile build (default/`auto`/`dockerfile` builder) reads back `docker`, and a prebuilt image (image set, no repo) reads back `image` (no `envSpecificDetails`). A buildpack build or static site has no bex runtime and reads back empty. |
 | `--repo` | top-level `repo` | Exact. |
 | `--branch` | top-level `branch` | Exact. |
 | `--image` | `image.imagePath` plus generated `image.ownerId:""` | Exact in deterministic full-server regression and the final production v2.21.0 run. |
 | `--plan` | `serviceDetails.plan` | Exact. |
-| `--region` | `serviceDetails.region` | **Limited:** any Render region is accepted and read back (w9/105), and the service runs in the installation's one placement, `BEX_REGION`. An omitted region reads back Render's default, `oregon` (w8-routine/m784; `BEX_REGION`'s Render name, `frankfurt`, under w8-routine/218 before). Any other value, `fsn1` included, is a 400 with the pinned CLI's own `region must be one of: frankfurt, ohio, oregon, singapore, virginia` (w8-routine/415). |
+| `--region` | `serviceDetails.region` | **Limited:** any Render region is accepted and read back (w9-routine/105), and the service runs in the installation's one placement, `BEX_REGION`. An omitted region reads back Render's default, `oregon` (w8-routine/m784; `BEX_REGION`'s Render name, `frankfurt`, under w8-routine/218 before). Any other value, `fsn1` included, is a 400 with the pinned CLI's own `region must be one of: frankfurt, ohio, oregon, singapore, virginia` (w8-routine/415). |
 | `--num-instances` | `serviceDetails.numInstances` | Exact; service readback reports the requested replica count. |
 | `--build-command` | native `serviceDetails.envSpecificDetails.buildCommand`, static `serviceDetails.buildCommand` | Exact for web, cron, and static. |
 | `--start-command` | `serviceDetails.envSpecificDetails.startCommand` | Exact for native web. |

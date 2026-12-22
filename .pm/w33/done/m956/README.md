@@ -26,7 +26,7 @@ On production, in `bex-canary`, with disposable sandboxes, over REST and the pub
 - A sandbox restored from a snapshot with `exposedPorts` listed has exactly those ports, and its source keeps its own.
 - A sandbox receiving only port traffic is suspended at its idle timeout, and its URL then answers 503 without resuming it.
 
-The rest of the original definition of done has owners: a suspended sandbox's 503, that a request leaves it suspended, and the resume are w9/153's production walk; a restore without ports and the URL after a terminate are w22/m939 t006's; the rules themselves are tested here and in w22/m939 (t001–t004).
+The rest of the original definition of done has owners: a suspended sandbox's 503, that a request leaves it suspended, and the resume are w9-routine/153's production walk; a restore without ports and the URL after a terminate are w22/m939 t006's; the rules themselves are tested here and in w22/m939 (t001–t004).
 
 ## Source + Goal linkage
 
@@ -46,7 +46,7 @@ Checked task by task on `main` at `1c63a79a21` against w22's sandbox-ports items
 What no item held, kept here:
 
 - **Tests.** The acceptance criteria of t001 (a hide while suspended), t002 (a restore that lists ports) and t003 (a group delete) had no test. `TestPortChangesWhileSuspendedApplyOnResume`, `TestARestoreExposesOnlyThePortsItLists` and `TestDeleteGroupEndsItsSandboxesPorts` add them, each shown to fail with its behavior reverted.
-- **Three production lines** (t005): the changes made while suspended, the restore that lists ports, and an idle timeout under port traffic alone. w22/m939 t006 and w9/153 walk the rest. Production's pin `58b9a011d998` does not carry `5cce7315d4` yet, so t005 waits for it and needs nothing from the user.
+- **Three production lines** (t005): the changes made while suspended, the restore that lists ports, and an idle timeout under port traffic alone. w22/m939 t006 and w9-routine/153 walk the rest. Production's pin `58b9a011d998` does not carry `5cce7315d4` yet, so t005 waits for it and needs nothing from the user.
 
 ## Unblock record, 2026-12-10
 
