@@ -36,7 +36,7 @@ Total: **7 tasks, ~3h50m**.
 | `kube_cronjob_created`, `kube_cronjob_spec_suspend`, `kube_cronjob_status_last_successful_time` | `BackupCronJobStale`, `bex:analytics_datasource_probe_age_seconds` | 1 each | |
 | `kube_deployment_spec_replicas` | `PlatformDeploymentNotReady` | 1 | |
 | `kube_deployment_status_replicas_available` | `BexApiDown`, `PlatformDeploymentNotReady`, `StaticHostingPathDown` | 1 | |
-| `kube_lease_renew_time` | | | by hand, during a control-plane roll ([w9-routine/m1192](../../../w9-routine/blocked/m1192/README.md)) |
+| `kube_lease_renew_time` | | | by hand, during a control-plane roll ([w9-routine/m1192](../../../w9-routine/done/m1192/README.md)) |
 | `kube_node_info` | `EgressMeterTargetMissing`, `NodeDiskPressureSignalMissing`, `bex:log_delivery_collector_expected`, `bex:log_delivery_inventory_present` | 2 | |
 | `kube_node_labels` | `TenantNodeFilesystemInventoryMissing`, `bex:tenant_node_filesystem_expected` | 1 | |
 | `kube_node_role` | `ControlPlaneNodeNotReady`, `NodeNotReady`, `EtcdMetricsMissing` | 3 | |

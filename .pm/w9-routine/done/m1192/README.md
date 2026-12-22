@@ -1,20 +1,20 @@
 # w9-routine · m1192 — Replacing a control-plane Machine leaves every worker node Ready and every service serving
 
-**Worker:** worker9 **Goal:** a control-plane roll no longer cuts the worker kubelets off the API. No worker node goes `Unknown`, no endpoints are dropped, and no service or datastore records a failure fact or sends a "Service unavailable" email. An instance whose node went briefly `Unknown` and came back without its pod ever restarting is no longer reported as lost hardware. **Status:** blocked (t002–t004 and t006–t008 done; t001's production record and t005 wait for production access, then t009)
+**Worker:** worker9 **Goal:** a control-plane roll no longer cuts the worker kubelets off the API. No worker node goes `Unknown`, no endpoints are dropped, and no service or datastore records a failure fact or sends a "Service unavailable" email. An instance whose node went briefly `Unknown` and came back without its pod ever restarting is no longer reported as lost hardware. **Status:** done (2026-12-22)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Timeline and proof: which API server the worker kubelets were on, and why](t001.md) | 1h | — |
+| t001 | [Timeline and proof: which API server the worker kubelets were on, and why](done/t001.md) — **DONE** | 1h | — |
 | t002 | [Reproduce on the CAPD mock: a control-plane roll under a request loop, with lease and fact assertions](done/t002.md) — **DONE** | 1h | t001 |
 | t003 | [Keep the kubelets off an API server that is about to lose its etcd member](done/t003.md) — **DONE** | 1h30m | t001, t002 |
 | t004 | [An instance that kept running on a node that came back is not `server_hardware_failure`](done/t004.md) — **DONE** | 1h | t001 |
-| t005 | [Production: the next control-plane roll leaves every worker Ready](t005.md) | 45m | t003, t004 |
+| t005 | [Production: the next control-plane roll leaves every worker Ready](done/t005.md) — **DONE** | 45m | t003, t004 |
 | t006 | [Render parity](done/t006.md) — **DONE** | 20m | t005 |
 | t007 | [Simplify](done/t007.md) — **DONE** | 15m | t006 |
 | t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t008 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 6h45m**.
 
@@ -36,6 +36,29 @@ Total: **9 tasks, about 6h45m**.
 
 With the hand-off, drain-guard asked each leaving node to stop its API server once its drain was done and released the hook 15 s, 15 s and 27 s later, when that API server had left the `kubernetes` Service and the settle had passed; only then did the drill stop the node's etcd and hold KCP for its 90 s. Each worker's kubelet moved to another API server as the leaving one closed its connections, and no lease was seen older than 13 s (renewals come every 10 s, samples every 3 s). The second roll took longer because a new control-plane node took about 6 minutes to join, not because of the hand-off. Neither run replaced a worker Machine. The datastores and the failure facts are not on the drill cluster: t004's store tests cover the facts, and t005 checks both on production.
 
+## Production roll (t005, 2026-12-22)
+
+No roll was due, so one control-plane Machine, `bex-control-plane-cf2c8`, was deleted at 05:06:43Z and KCP replaced it with `bex-control-plane-m27bk`. It was chosen because worker kubelets were on it (19 connections from the kube-api load balancer) while it was not the etcd leader and ran neither CoreDNS replica nor a CAPI controller. Every worker's lease, node, Machine, health check and the `kubernetes` Service were sampled every 3 s from 05:04:47Z to 05:23Z (361 samples).
+
+| time (Z) | what happened |
+| --- | --- |
+| 05:06:43 | Machine deleted; node cordoned and drained |
+| 05:07:03 | drain-guard asked the node to stop its API server |
+| 05:07:07 | its address was out of the `kubernetes` Service |
+| 05:07:18 | drain-guard released the hook: `the API server has stopped and its clients have moved` (once) |
+| 05:08:08 | old Machine gone, replacement created |
+| 05:10:16 | three Ready control-plane Machines, etcd healthy; the new one has the hook, and later the agent |
+
+| check, 05:05–05:23Z | roll | same window the day before |
+| --- | --- | --- |
+| longest gap between two lease renewals, any worker | 10 s | not sampled |
+| workers `Unknown` or tainted unreachable; worker Machines replaced | none | — |
+| `server_*`, `postgres_unavailable`, `key_value_unhealthy` facts | 0 | 0 |
+| alert emails | 0 | 0 |
+| Traefik 503s (tenant and platform hosts, Loki) | 7, never more than 1 a minute | 2 |
+
+The 503s are background, not a burst: the ten 18-minute windows before the roll had 2 to 15 each, and the 4 minutes of the roll had 2. The only node that went `Unknown` was the leaving one, after its server was shut down (05:07:56Z). Not exercised: replacing the etcd leader, or all three Machines in one roll, as on 2026-12-11; the mock drill rolled all three.
+
 ## Source + Goal linkage
 
 - **Source:** item 4 of `/pm-brainstorm for w9-routine from the email alerts` (2026-12-14), from the "Service unavailable" emails of 2026-12-11. It was re-verified on 2026-12-15 by an independent read-only check against `origin/main@5e1fc44170` and production (kube-state-metrics lease samples, event facts, alert emails, Traefik logs), and filed by the user's `/pm them to w9-routine`.
@@ -52,7 +75,7 @@ With the hand-off, drain-guard asked each leaving node to stop its API server on
   3. _That API server keeps its connections and answers nothing._ kubeadm points it at its local etcd only. On the mock, from the second the node's etcd stopped, its `/readyz` and `/livez` hung or failed, while the process kept running and accepting TCP connections, which is all the load balancer checks; its kubelets' lease renewals hung on their open connections. It ran so for 108 s, until the kubelet's liveness probe restarted it and its connections broke. kubeadm's probe allows 8 failures 10 s apart, so this alone gives about the 90 s the worker leases stopped for on 2026-12-11, whenever the server itself was deleted. In-cluster clients reach the API through the `kubernetes` Service, whose endpoints drop a server that stops renewing its endpoint lease, and the control-plane kubelets use their own local API server (KCP's own comment on `ControlPlaneKubeletLocalMode`), so neither was hurt: as on 2026-12-11.
   4. _Past the 50 s node-monitor grace period the node lifecycle controller marks those workers Unknown_, taints them unreachable and marks their pods not ready, which drops their endpoints. They come back once that API server is restarted or deleted.
   - Reproduced on the CAPD mock (t002's drill, baseline below): every worker connected to a leaving API server lost its lease for 113–147 s and went Unknown and tainted; none connected elsewhere did.
-  - **Not proven, and why:** which API server each production kubelet was connected to on 2026-12-11, and the exact time `jmj64` was deleted, need its API-server and load-balancer state. The 2026-12-18 rebuild replaced the cluster and the load balancer, and Prometheus keeps 10 days, so the 12-11 samples and anything from the 11-26 roll are gone. The facts both rolls recorded survive in the restored database, which needs production access (the gate below): t001 keeps that check open.
+  - **Not proven, and why:** which API server each production kubelet was connected to on 2026-12-11, and the exact time `jmj64` was deleted, need its API-server and load-balancer state. The 2026-12-18 rebuild replaced the cluster and the load balancer, and Prometheus keeps 10 days, so the 12-11 samples and anything from the 11-26 roll are gone. The facts both rolls recorded survive in the restored database, and t001 read them on 2026-12-22: the 11-26 roll follows the same pattern ([t001](done/t001.md)).
 - **Impact:**
   - 36 `server_hardware_failure` facts on 23 single-instance services in 6 workspaces: 23 at 09:00:47–58Z, then 13 at 09:04:30–37Z on tenant-0 nodes `lqd5f`, `phvvn` and `xlwgw`. Each recovered in 12–31 s.
   - 16 datastore facts: 10 `postgres_unavailable` and 6 `key_value_unhealthy`.
@@ -73,3 +96,5 @@ With the hand-off, drain-guard asked each leaving node to stop its API server on
 - **Render parity is included:** t004 changes what the event feed records, and so REST, GraphQL, MCP, outbound webhooks, the dashboard's Events and the alert emails. This milestone adds no maintenance event or notice (`.pm/DO_NOT_DO.md`, maintenance runs).
 - **2026-12-21 (`/loopx w9-routine`): parked on production.** t002–t004 and t006–t008 shipped in `a6f822a1c0`: drain-guard's API-server hand-off and its node agent, bex-api's hold of an unreachable node, the drill, and the checks that keep the toleration and the grace period in place. The hand-off is not on in production yet. Argo applies a manifest at the push but moves the image only at the next pin, so the running drain-guard would refuse `--control-plane-selector` and the running image has no `/apiserver-handoff` (`manifest-flag-guard`). Next, once production's pin carries `a6f822a1c0`: add `--control-plane-selector=cluster.x-k8s.io/control-plane` to `lego/operator/config/drain-guard/deployment.yaml` and `../apiserver-handoff` to `lego/operator/config/prod/kustomization.yaml`, ship it, and park on a pin carrying that commit. The rest needs production access too: `bash scripts/ops/fetch-app-kubeconfig.sh` exits 56 because `.env`'s `HCLOUD_TOKEN` gets 401 (the same gate as w9-routine/m1170 and w10/m1179). Then t001 reads both rolls' facts from the restored database, t005 replaces one control-plane Machine (or watches the next roll) and checks every worker's `kube_lease_renew_time`, the facts, the alert emails and Traefik's 503s against the day before, and t009 closes. [w6/m1094](../../../w6/blocked/m1094/README.md) has the measured gap.
 - **2026-12-21 (`/pm unblock`, then parked again): the hand-off is on in Git.** Verified: production's pin `96819d121ef8` carries `a6f822a1c0` (`git merge-base --is-ancestor`), and at that revision `drain-guard` defines `--control-plane-selector` and `lego/Dockerfile` ships `/apiserver-handoff`. That cleared the first gate, so `f4309f1164` added `--control-plane-selector=cluster.x-k8s.io/control-plane` to drain-guard and `../apiserver-handoff` to `config/prod`; `scripts/gitops-validate.sh` now fails when one ships without the other. It changes no KCP field, so it starts no roll. Not observed on production: whether Argo applied it, the DaemonSet's pods and the hooks on the Machines, because `scripts/ops/fetch-app-kubeconfig.sh` still exits 56 (`HCLOUD_TOKEN` answers 401). **Left:** a pin carrying `f4309f1164`, and that token from the user; then t005's checks and roll, t001's database read and t009.
+- **2026-12-22 (`/pm unblock`, `/loopx w9-routine`): both gates cleared, by verified evidence.** Production's pin `882ad4b76eee` carries `f4309f1164` (`git merge-base --is-ancestor`), and `scripts/ops/fetch-app-kubeconfig.sh` works again, so the Hetzner API accepts `HCLOUD_TOKEN`. Live before any roll: all three control-plane Machines carry the `bex-apiserver-handoff` pre-terminate hook, `kube-system/bex-apiserver-handoff` is Ready on all three control-plane nodes, and drain-guard runs with `--control-plane-selector`. No board item or manifest dates a control-plane roll in the week after the pin, so t005's own rule applies: replace one control-plane Machine deliberately. Left: t005, t001's database read, t009.
+- **2026-12-22 (`/loopx w9-routine`): closed.** t005's roll met the definition of done on production (section above), t001 read both rolls' facts from the restored database, and t009 closed the milestone.
