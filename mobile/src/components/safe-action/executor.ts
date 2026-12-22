@@ -187,6 +187,31 @@ export function classifySafeActionFailure(
   return "failed";
 }
 
+/**
+ * The server's own sentence for a refusal, or null when it gave none. Only a
+ * coded GraphQL error is the server speaking to a person: a transport failure
+ * and an internal error say nothing they can use.
+ */
+export function serverReason(error: unknown): string | null {
+  const seen = new Set<unknown>();
+  let current = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const { errors, cause } = current as { errors?: unknown; cause?: unknown };
+    for (const entry of Array.isArray(errors) ? errors : []) {
+      const { message, extensions } = (entry ?? {}) as {
+        message?: unknown;
+        extensions?: Record<string, unknown>;
+      };
+      const code = errorCodeOf(extensions ?? {});
+      if (code === null || /INTERNAL/i.test(code)) continue;
+      if (typeof message === "string" && message.trim()) return message.trim();
+    }
+    current = cause;
+  }
+  return null;
+}
+
 interface ActiveExecution<Data> {
   retryIdentity: string;
   abort: AbortController;

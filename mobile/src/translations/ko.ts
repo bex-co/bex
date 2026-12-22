@@ -333,6 +333,7 @@ export const ko = {
     confirm: "확인",
     cancel: "취소",
     pending: "전송 중…",
+    accepted: "서버가 작업을 수락했습니다. 새 상태를 기다리는 중…",
     noneAvailable: "현재 상태에서 사용할 수 있는 안전한 작업이 없습니다.",
     dismiss: "닫기",
     refreshFirst: "먼저 새로 고치기",
@@ -353,7 +354,7 @@ export const ko = {
       success:
         "서버가 작업을 수락했습니다. 업데이트된 상태는 서버에서 계속 새로 고쳐집니다.",
       acceptedUnverified:
-        "서버가 작업을 수락했지만 이 API로는 다시 시작이 완료되었는지 확인할 수 없습니다. 현재 상태를 계속 확인하세요.",
+        "서버가 작업을 수락했지만 이 API로는 작업이 완료되었는지 확인할 수 없습니다. 현재 상태를 계속 확인하세요.",
       authorizationDenied:
         "이 작업을 수행할 권한이 없습니다. 성공한 것으로 간주하지 않았습니다.",
       conflict:

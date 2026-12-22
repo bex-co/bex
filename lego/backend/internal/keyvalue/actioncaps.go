@@ -39,6 +39,10 @@ import (
 // projection must not invent one (an absent action means "does not exist for
 // this type").
 func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.ActionDecision, error) {
+	ctx, err := s.ScopeActionTarget(ctx, name, s.KeyValueWorkspace)
+	if err != nil {
+		return nil, err
+	}
 	kv, err := s.fetchLiveKeyValue(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err

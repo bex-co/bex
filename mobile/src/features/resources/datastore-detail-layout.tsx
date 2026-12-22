@@ -10,6 +10,7 @@ import {
 } from "@/components/safe-action";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/capabilities-provider";
+import { blockedReasonKey } from "@/features/capabilities/resource-actions";
 import { fontSizes, fonts, space, useTheme } from "@/common/theme";
 import { StatusBadge } from "./status-badge";
 
@@ -23,6 +24,7 @@ export function DatastoreDetailLayout({
   refreshing,
   onRefresh,
   options,
+  actionsUnavailable,
   children,
 }: {
   title: string;
@@ -38,6 +40,8 @@ export function DatastoreDetailLayout({
   refreshing: boolean;
   onRefresh: () => void;
   options: MobileActionOption[];
+  /** The server could not say which actions are allowed. */
+  actionsUnavailable: boolean;
   children?: ReactNode;
 }) {
   const capabilities = useCapabilities();
@@ -95,7 +99,14 @@ export function DatastoreDetailLayout({
             {children}
             {capabilities.allows("can_operate") ? (
               <DashboardCard title={t("safeActions.cardTitle")}>
-                <SafeActionPanel options={options} />
+                <SafeActionPanel
+                  options={options}
+                  emptyMessage={
+                    actionsUnavailable
+                      ? t(blockedReasonKey("unavailable"))
+                      : undefined
+                  }
+                />
               </DashboardCard>
             ) : null}
           </>

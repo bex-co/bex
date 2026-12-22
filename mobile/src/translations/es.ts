@@ -347,6 +347,7 @@ export const es = {
     confirm: "Confirmar",
     cancel: "Cancelar",
     pending: "Enviando…",
+    accepted: "El servidor aceptó la acción. Esperando el nuevo estado…",
     noneAvailable:
       "No hay ninguna acción segura disponible en el estado actual.",
     dismiss: "Descartar",
@@ -368,7 +369,7 @@ export const es = {
       success:
         "El servidor aceptó la acción. El estado actualizado seguirá refrescándose desde el servidor.",
       acceptedUnverified:
-        "El servidor aceptó la acción, pero esta API no puede demostrar que el reinicio se completó. Sigue comprobando el estado actual.",
+        "El servidor aceptó la acción, pero esta API no puede demostrar que la acción se completó. Sigue comprobando el estado actual.",
       authorizationDenied:
         "No tienes autorización para realizar esta acción. No se dio por hecho ningún éxito.",
       conflict:

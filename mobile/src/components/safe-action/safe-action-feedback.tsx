@@ -1,7 +1,11 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { fontSizes, space, useTheme } from "@/common/theme";
 import type { ColorTheme } from "@/types/theme-props";
-import type { SafeActionFeedback, SafeActionOutcome } from "./executor";
+import {
+  serverReason,
+  type SafeActionFeedback,
+  type SafeActionOutcome,
+} from "./executor";
 
 export type SafeActionFeedbackMessages = Record<SafeActionFeedback, string>;
 
@@ -25,6 +29,7 @@ const stylesFor = (theme: ColorTheme) =>
       backgroundColor: theme.card,
     },
     message: { color: theme.foreground, fontSize: fontSizes.md },
+    reason: { color: theme.mutedForeground, fontSize: fontSizes.sm },
     actions: {
       flexDirection: "row",
       justifyContent: "flex-end",
@@ -46,9 +51,11 @@ export function SafeActionFeedbackView({
   const theme = useTheme().colorTheme;
   const styles = stylesFor(theme);
   if (!outcome) return null;
+  const reason = "error" in outcome ? serverReason(outcome.error) : null;
   return (
     <View accessibilityLiveRegion="polite" style={styles.container}>
       <Text style={styles.message}>{messages[outcome.feedback]}</Text>
+      {reason ? <Text style={styles.reason}>{reason}</Text> : null}
       <View style={styles.actions}>
         {outcome.canRetry ? (
           <Pressable

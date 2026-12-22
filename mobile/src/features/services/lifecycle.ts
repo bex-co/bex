@@ -109,6 +109,8 @@ export class ServiceLifecycleController {
      * resource — never an implicit allow.
      */
     decision: ServiceLifecycleDecision | null;
+    /** Called once the server takes the action, before its state settles. */
+    onAccepted?: () => void;
   }): Promise<
     LifecycleRunResult<ServiceLifecycleResource, ServiceLifecycleAction>
   > {
@@ -153,6 +155,7 @@ export class ServiceLifecycleController {
         return { status: "error", error };
       }
 
+      input.onAccepted?.();
       let latest: ServiceLifecycleResource | null = null;
       for (let poll = 0; poll < this.maxPolls; poll += 1) {
         latest = await this.options.refresh(resource.id);

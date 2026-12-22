@@ -287,6 +287,10 @@ const eligibilityScanLimit = 20
 // eligible target (RollbackEligible). Read-only and non-auditing beyond its
 // own can_view gate; the verbs re-run every guard at dispatch.
 func (s *Service) ActionCapabilities(ctx context.Context, service string) ([]core.ActionDecision, error) {
+	ctx, err := s.ScopeActionTarget(ctx, service, s.ServiceWorkspace)
+	if err != nil {
+		return nil, err
+	}
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, service)
 	if err != nil {
 		return nil, err

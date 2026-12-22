@@ -19,6 +19,7 @@ import {
 import { formatTimestamp } from "@/common/format-util";
 import { dataBoundary } from "@/common/apollo/data-boundary";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
+import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/capabilities-provider";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
@@ -29,7 +30,10 @@ import {
   type MobileCronRunsQuery,
 } from "@/generated-graphql";
 import { isLifecycleSuspended } from "@/features/services/lifecycle";
-import { useServerActions } from "@/features/capabilities/api/use-resource-actions";
+import {
+  executableSnapshot,
+  useServerActions,
+} from "@/features/capabilities/api/use-resource-actions";
 import {
   blockedReasonKey,
   presentAction,
@@ -76,13 +80,49 @@ export const CronRunsCard = forwardRef<
   const workspaceId = selected?.id ?? null;
   const canOperate = capabilities.allows("can_operate");
   const canViewLogs = capabilities.allows("can_view_logs");
+  const [extraRuns, setExtraRuns] = useState<CronRunSummary[]>([]);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshRequired, setRefreshRequired] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [timeoutKind, setTimeoutKind] = useState<
+    "ambiguous" | "convergence" | null
+  >(null);
+  const [panelEpoch, setPanelEpoch] = useState(0);
+  const boundaryRef = useRef(0);
+  const serviceIdRef = useRef(serviceId);
+  serviceIdRef.current = serviceId;
+  const query = useQuery(MobileCronRunsDocument, {
+    variables: { serviceId, limit: PAGE_SIZE },
+    fetchPolicy: "cache-and-network",
+    errorPolicy: "all",
+    notifyOnNetworkStatusChange: true,
+    pollInterval: useForegroundPollInterval(),
+  });
+  const [runNow] = useMutation(MobileRunCronJobDocument);
+  const [cancelRun] = useMutation(MobileCancelCronRunDocument);
+
+  const firstPage = useMemo(
+    () => cronRuns(query.data?.cronJobRuns),
+    [query.data?.cronJobRuns],
+  );
+  const runs = useMemo(
+    () => composeCronRunPages(firstPage, extraRuns),
+    [extraRuns, firstPage],
+  );
   // Authoritative cron eligibility (serverActions): the server's suspended,
   // billing, and active-run preconditions replace the card's local
   // suspended/active-run presentation predicates. History still selects the
   // concrete cancel target row.
-  const serverState = useServerActions(serviceId);
+  const serverState = useServerActions(
+    serviceId,
+    suspended,
+    runs[0]?.id,
+    runs[0]?.status,
+  );
   const serverSnapshot =
     serverState.status === "ready" ? serverState.snapshot : null;
+  const executable = executableSnapshot(serverState);
   const runDecision = serverSnapshot
     ? resourceDecision(serverSnapshot, workspaceId, serviceId, "cron_run_now")
     : null;
@@ -105,8 +145,8 @@ export const CronRunsCard = forwardRef<
   // Confirm-time gate reads, mirroring the service card: the run closures
   // below execute when the user confirms, so they re-read the CURRENT
   // projection snapshot instead of silently reusing render-time eligibility.
-  const serverSnapshotRef = useRef(serverSnapshot);
-  serverSnapshotRef.current = serverSnapshot;
+  const serverSnapshotRef = useRef(executable);
+  serverSnapshotRef.current = executable;
   const workspaceIdRef = useRef(workspaceId);
   workspaceIdRef.current = workspaceId;
   function cronGateFor(action: "cron_run_now" | "cron_cancel_run") {
@@ -122,38 +162,6 @@ export const CronRunsCard = forwardRef<
       ? { outcome: decision.outcome, precondition: decision.precondition }
       : null;
   }
-  const [extraRuns, setExtraRuns] = useState<CronRunSummary[]>([]);
-  const [hasMore, setHasMore] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [refreshRequired, setRefreshRequired] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [timeoutKind, setTimeoutKind] = useState<
-    "ambiguous" | "convergence" | null
-  >(null);
-  const [panelEpoch, setPanelEpoch] = useState(0);
-  const boundaryRef = useRef(0);
-  const serviceIdRef = useRef(serviceId);
-  serviceIdRef.current = serviceId;
-  const query = useQuery(MobileCronRunsDocument, {
-    variables: { serviceId, limit: PAGE_SIZE },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    notifyOnNetworkStatusChange: true,
-    pollInterval: 30_000,
-  });
-  const [runNow] = useMutation(MobileRunCronJobDocument);
-  const [cancelRun] = useMutation(MobileCancelCronRunDocument);
-
-  const firstPage = useMemo(
-    () => cronRuns(query.data?.cronJobRuns),
-    [query.data?.cronJobRuns],
-  );
-  const runs = useMemo(
-    () => composeCronRunPages(firstPage, extraRuns),
-    [extraRuns, firstPage],
-  );
-  // The suspended prop now drives status display only (the notice below);
-  // run/cancel eligibility comes from the server projection.
 
   const controllerRef = useRef<CronActionController | null>(null);
   const mutationsRef = useRef({ runNow, cancelRun });
@@ -292,6 +300,7 @@ export const CronRunsCard = forwardRef<
 
   async function execute(
     request: CronActionRequest,
+    onAccepted?: () => void,
   ): Promise<MobileActionRunResult> {
     const boundary = boundaryRef.current;
     const result = await controllerRef.current!.execute(request);
@@ -300,6 +309,7 @@ export const CronRunsCard = forwardRef<
       if (result.refreshRequired) setRefreshRequired(true);
       return { status: "error", error: result.error };
     }
+    if (result.outcome === "accepted") onAccepted?.();
     try {
       const observation = await awaitCronActionObservation({
         request,
@@ -341,12 +351,15 @@ export const CronRunsCard = forwardRef<
     error: query.error,
     hasData: query.data !== undefined,
   });
+  const checking =
+    !historyEvidenceCurrent || !serviceEvidenceCurrent || !executable;
   // Fail closed: without the projection for this exact service, neither
-  // option can claim server eligibility.
+  // option can claim server eligibility. While either is being re-read, the
+  // options stay as they were and cannot run.
   if (
     !refreshRequired &&
-    historyEvidenceCurrent &&
-    serviceEvidenceCurrent &&
+    query.data !== undefined &&
+    !query.error &&
     serverSnapshot !== null
   ) {
     if (presentAction(runDecision).kind !== "hidden") {
@@ -356,13 +369,17 @@ export const CronRunsCard = forwardRef<
         target: { kind: "service", id: serviceId, label: serviceLabel },
         label: t("cron.runNow"),
         disabledReason: cronBlockedCopy(runDecision),
-        run: (_confirmation, retryIdentity) =>
-          execute({
-            requestId: retryIdentity!,
-            action: "run",
-            serviceId,
-            server: cronGateFor("cron_run_now"),
-          }),
+        checking,
+        run: (_confirmation, retryIdentity, accepted) =>
+          execute(
+            {
+              requestId: retryIdentity!,
+              action: "run",
+              serviceId,
+              server: cronGateFor("cron_run_now"),
+            },
+            accepted,
+          ),
       });
     }
     // Cancel names the concrete active row; the server answers only whether
@@ -378,14 +395,18 @@ export const CronRunsCard = forwardRef<
         definition: cancelCronRun,
         target: { kind: "cron-run", id: activeRun.id, label: activeRun.id },
         label: t("cron.cancelCurrent"),
-        run: (_confirmation, retryIdentity) =>
-          execute({
-            requestId: retryIdentity!,
-            action: "cancel",
-            serviceId,
-            server: cronGateFor("cron_cancel_run"),
-            target: activeRun,
-          }),
+        checking,
+        run: (_confirmation, retryIdentity, accepted) =>
+          execute(
+            {
+              requestId: retryIdentity!,
+              action: "cancel",
+              serviceId,
+              server: cronGateFor("cron_cancel_run"),
+              target: activeRun,
+            },
+            accepted,
+          ),
       });
     }
   }

@@ -39,28 +39,33 @@ func (c actionWorkspaceChecker) Check(_ context.Context, _, relation, object str
 }
 
 // TestActionCapabilitiesGraphQLWorkspaceSelection pins every per-resource
-// action projection (gqlutil.OwnedIDVerb, ADR087): an explicit ownerId binds
-// the acting workspace, and without one the projection stays on the caller's
-// default rather than following the resource (w4/m172).
+// action projection (ADR087): an explicit ownerId binds the acting workspace,
+// and without one the projection follows the resource into whichever of the
+// caller's workspaces owns it, with the caller's grants there
+// (core.Base.ScopeActionTarget, w42-routine/m1). A resource in none of them
+// reads like one that does not exist.
 func TestActionCapabilitiesGraphQLWorkspaceSelection(t *testing.T) {
 	home, shared := ownedApp("home", "tea-a"), ownedApp("shared", "tea-b")
 	home.Labels[core.LabelAppID], shared.Labels[core.LabelAppID] = ids.New(ids.Service), ids.New(ids.Service)
 	homeDB, sharedDB := ownedDB(ids.New(ids.Postgres), "tea-a"), ownedDB(ids.New(ids.Postgres), "tea-b")
 	homeKV, sharedKV := ownedKV(ids.New(ids.KeyValue), "tea-a"), ownedKV(ids.New(ids.KeyValue), "tea-b")
+	foreign, foreignDB, foreignKV := ownedApp("foreign", "tea-foreign"), ownedDB(ids.New(ids.Postgres), "tea-foreign"), ownedKV(ids.New(ids.KeyValue), "tea-foreign")
+	foreign.Labels[core.LabelAppID] = ids.New(ids.Service)
 	base := &core.Base{
-		Client: fakeClient(home, shared, homeDB, sharedDB, homeKV, sharedKV), Namespace: "default",
+		Client: fakeClient(home, shared, foreign, homeDB, sharedDB, foreignDB, homeKV, sharedKV, foreignKV), Namespace: "default",
 		Workspace: twoWorkspaceResolver{}, Authz: actionWorkspaceChecker{},
 	}
 	handler, _ := serverWith(t, base, Deps{DeployStore: &conformDeployStore{}})
 	for _, projection := range []struct {
 		field, key, action string
 		home, shared       string
+		foreign            string
 		kind               ids.Kind
 	}{
-		{"serverActions", "id", core.ActionSuspend, home.Labels[core.LabelAppID], shared.Labels[core.LabelAppID], ids.Service},
-		{"deployActions", "serviceId", core.ActionDeploy, home.Labels[core.LabelAppID], shared.Labels[core.LabelAppID], ids.Service},
-		{"databaseActions", "id", core.ActionSuspend, homeDB.Name, sharedDB.Name, ids.Postgres},
-		{"keyValueActions", "id", core.ActionSuspend, homeKV.Name, sharedKV.Name, ids.KeyValue},
+		{"serverActions", "id", core.ActionSuspend, home.Labels[core.LabelAppID], shared.Labels[core.LabelAppID], foreign.Labels[core.LabelAppID], ids.Service},
+		{"deployActions", "serviceId", core.ActionDeploy, home.Labels[core.LabelAppID], shared.Labels[core.LabelAppID], foreign.Labels[core.LabelAppID], ids.Service},
+		{"databaseActions", "id", core.ActionSuspend, homeDB.Name, sharedDB.Name, foreignDB.Name, ids.Postgres},
+		{"keyValueActions", "id", core.ActionSuspend, homeKV.Name, sharedKV.Name, foreignKV.Name, ids.KeyValue},
 	} {
 		t.Run(projection.field, func(t *testing.T) {
 			for _, tc := range []struct {
@@ -70,7 +75,10 @@ func TestActionCapabilitiesGraphQLWorkspaceSelection(t *testing.T) {
 				{name: "omitted owner keeps personal default", target: projection.home, outcome: core.DecisionAllowed},
 				{name: "selected shared viewer", target: projection.shared, owner: "tea-b", outcome: core.DecisionDenied},
 				{name: "selected shared operator", target: projection.shared, owner: "tea-b", outcome: core.DecisionAllowed, sharedAllowed: true},
-				{name: "omitted owner cannot imply shared workspace", target: projection.shared, wantError: core.ErrNotFound.Error()},
+				{name: "omitted owner shared viewer", target: projection.shared, outcome: core.DecisionDenied},
+				{name: "omitted owner shared operator", target: projection.shared, outcome: core.DecisionAllowed, sharedAllowed: true},
+				{name: "omitted owner nonmember target reads absent", target: projection.foreign, wantError: core.ErrNotFound.Error()},
+				{name: "omitted owner missing target reads absent", target: ids.New(projection.kind), wantError: core.ErrNotFound.Error()},
 				{name: "wrong selected workspace cannot read accessible target", target: projection.shared, owner: "tea-a", wantError: core.ErrNotFound.Error()}, // not in the named workspace (w5/086)
 				{name: "missing target has same absence", target: ids.New(projection.kind), owner: "tea-a", wantError: core.ErrNotFound.Error()},
 				{name: "nonmember selection never falls back", target: projection.home, owner: "tea-foreign", wantError: core.ErrForbidden.Error()},

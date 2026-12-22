@@ -24,18 +24,6 @@ function selectedFields(operation: string): string[] {
 
 describe("mobile resource-action GraphQL documents (w6/m141/t001)", () => {
   it("exposes the four projections with the minimum decision fields", () => {
-    expect(source.includes("query MobileServerActions($id: String!)")).toBe(
-      true,
-    );
-    expect(
-      source.includes("query MobileDeployActions($serviceId: String!)"),
-    ).toBe(true);
-    expect(source.includes("query MobileDatabaseActions($id: String!)")).toBe(
-      true,
-    );
-    expect(source.includes("query MobileKeyValueActions($id: String!)")).toBe(
-      true,
-    );
     const cases: [string, string][] = [
       ["MobileServerActions", "serverActions"],
       ["MobileDeployActions", "deployActions"],
@@ -47,6 +35,38 @@ describe("mobile resource-action GraphQL documents (w6/m141/t001)", () => {
         ["action", "outcome", "precondition", "reason", root].sort(),
       );
     }
+  });
+
+  // Without ownerId the server picks a workspace, and app 0.3.1 lost every
+  // action outside the default one that way (w42-routine/m1).
+  it("names the workspace on screen in every projection", () => {
+    const projections: string[] = [];
+    visit(parse(source), {
+      OperationDefinition: (operation) => {
+        const owner = operation.variableDefinitions?.find(
+          (variable) => variable.variable.name.value === "ownerId",
+        );
+        expect(owner?.type.kind).toBe(Kind.NON_NULL_TYPE);
+        for (const field of operation.selectionSet.selections) {
+          if (field.kind !== Kind.FIELD) continue;
+          projections.push(field.name.value);
+          expect(
+            field.arguments?.some(
+              (argument) =>
+                argument.name.value === "ownerId" &&
+                argument.value.kind === Kind.VARIABLE &&
+                argument.value.name.value === "ownerId",
+            ),
+          ).toBe(true);
+        }
+      },
+    });
+    expect(projections.sort()).toEqual([
+      "databaseActions",
+      "deployActions",
+      "keyValueActions",
+      "serverActions",
+    ]);
   });
 
   it("selects no sensitive or configuration fields", () => {

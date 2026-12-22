@@ -74,6 +74,8 @@ export class KeyValueLifecycleController {
      * resource — never an implicit allow.
      */
     decision: KeyValueLifecycleDecision | null;
+    /** Called once the server takes the action, before its state settles. */
+    onAccepted?: () => void;
   }): Promise<
     LifecycleRunResult<KeyValueLifecycleResource, KeyValueLifecycleAction>
   > {
@@ -116,6 +118,7 @@ export class KeyValueLifecycleController {
         return { status: "error", error };
       }
 
+      input.onAccepted?.();
       let latest: KeyValueLifecycleResource | null = null;
       for (let poll = 0; poll < this.maxPolls; poll += 1) {
         latest = await this.options.refresh(resource.id);

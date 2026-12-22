@@ -646,6 +646,8 @@ func TestActionCapabilities_IssuesNoWrites(t *testing.T) {
 // TestActionCapabilities_ForeignWorkspaceResourceReadsAbsent (w6/m136/t003):
 // a resource owned by another workspace reads as absent in the acting one —
 // the projection answers about "this resource HERE", never about elsewhere.
+// This caller has no identity, so no membership can route it; the member who
+// names no workspace is TestActionCapabilitiesGraphQLWorkspaceSelection's.
 func TestActionCapabilities_ForeignWorkspaceResourceReadsAbsent(t *testing.T) {
 	a := managedApp("web", "srv-1")
 	a.Labels[core.LabelTenant] = "tea-elsewhere"

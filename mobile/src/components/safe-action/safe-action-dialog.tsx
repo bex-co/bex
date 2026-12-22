@@ -13,6 +13,8 @@ import type { SafeActionIntent } from "./model";
 export interface SafeActionConfirmationDialogProps {
   intent: SafeActionIntent | null;
   pending: boolean;
+  /** The decisions behind the action are being re-read: wait to confirm. */
+  checking?: boolean;
   title: string;
   message: string;
   actionLabel: string;
@@ -80,6 +82,7 @@ const stylesFor = (theme: ColorTheme) =>
 export function SafeActionConfirmationDialog({
   intent,
   pending,
+  checking = false,
   title,
   message,
   actionLabel,
@@ -122,13 +125,16 @@ export function SafeActionConfirmationDialog({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={pending ? pendingLabel : confirmLabel}
-              accessibilityState={{ busy: pending, disabled: pending }}
-              disabled={pending}
+              accessibilityState={{
+                busy: pending || checking,
+                disabled: pending || checking,
+              }}
+              disabled={pending || checking}
               onPress={onConfirm}
               style={[
                 styles.button,
                 styles.confirm,
-                pending && styles.disabled,
+                (pending || checking) && styles.disabled,
               ]}
             >
               {pending ? (

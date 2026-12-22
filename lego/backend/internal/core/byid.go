@@ -57,9 +57,35 @@ func (b *Base) ScopeByID(ctx context.Context, ownerID string, owner ResourceOwne
 // on the default path and reads not-found. It is for ids a caller could
 // enumerate (GitHub installation numbers), for resources whose owner is only
 // discoverable in the caller's own workspaces (sandboxes), and for the
-// caller's own rows in a workspace they have left (claim selections).
+// caller's own rows in a workspace they have left (claim selections). Action
+// projections reach it through ScopeActionTarget.
 func (b *Base) ScopeByVisibleID(ctx context.Context, ownerID string, owner ResourceOwner) (context.Context, error) {
 	return b.scopeByID(ctx, ownerID, owner, true)
+}
+
+// ScopeActionTarget picks the workspace an action projection answers for
+// (ADR087). A named workspace decides, and a target held elsewhere is absent
+// there. With none named, the target's own workspace decides when the caller
+// belongs to it, as on every other by-id read. When they do not, the
+// projection answers for their default workspace as if they had named it, so
+// the target reads exactly like one that does not exist. owner is the target
+// kind's routing read (ServiceWorkspace, DatabaseWorkspace,
+// KeyValueWorkspace).
+func (b *Base) ScopeActionTarget(ctx context.Context, id string, owner func(context.Context, string) (string, error)) (context.Context, error) {
+	holder := ""
+	ctx, err := b.ScopeByVisibleID(ctx, "", func(ctx context.Context) ([]string, error) {
+		var err error
+		holder, err = owner(ctx, id)
+		return []string{holder}, err
+	})
+	if err != nil || holder == "" {
+		return ctx, err
+	}
+	if _, routed := WorkspaceFrom(ctx); routed {
+		return ctx, nil
+	}
+	acting, _ := b.Tenant(ctx)
+	return WithWorkspace(ctx, acting), nil
 }
 
 func (b *Base) scopeByID(ctx context.Context, ownerID string, owner ResourceOwner, visibleOnly bool) (context.Context, error) {

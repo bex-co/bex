@@ -18,8 +18,13 @@ export function useActionAccess() {
   ]);
   const latest = useRef({ key, capabilities });
   latest.current = { key, capabilities };
+  // Still the identity, workspace and access generation that `binding` named.
+  const isBound = (binding: string) =>
+    binding === latest.current.key &&
+    latest.current.capabilities.generation === dataBoundary.getGeneration();
   return {
     key,
+    isBound,
     reason: (action: MobileSafeActionId) =>
       accessMessage(
         capabilities.state,
@@ -31,8 +36,7 @@ export function useActionAccess() {
     isCurrent: (binding: string, action: MobileSafeActionId) => {
       const current = latest.current;
       return (
-        binding === current.key &&
-        current.capabilities.generation === dataBoundary.getGeneration() &&
+        isBound(binding) &&
         current.capabilities.allows("can_operate") &&
         (action !== "create-agent-session" ||
           current.capabilities.allows("can_create"))

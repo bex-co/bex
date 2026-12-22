@@ -9,6 +9,7 @@ import { AppState, type AppStateStatus } from "react-native";
 import { useNetworkState } from "@/common/apollo/network-state";
 import {
   RecoveryCoordinator,
+  recoveryAvailable,
   type RecoveryCoordinatorOptions,
   type RecoveryEnvironment,
   type RecoveryReason,
@@ -30,6 +31,11 @@ export function useRecoveryEnvironment(): RecoveryEnvironment {
     connectivity: useNetworkState(),
     appState: useAppStateStatus(),
   };
+}
+
+/** A detail page's poll: every 30 s while the app is online and in front. */
+export function useForegroundPollInterval(): number {
+  return recoveryAvailable(useRecoveryEnvironment()) ? 30_000 : 0;
 }
 
 export type UseRecoveryOptions = Omit<

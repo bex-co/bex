@@ -90,14 +90,19 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // dispatch.
 //
 // The target binds to the ACTING workspace (RequireResourceInActingWorkspace):
-// a service owned elsewhere reads as absent here even when the caller could
-// reach it there, so a client cannot render workspace A's screen from
-// workspace B's resource. Cron actions appear only on a cron_job, and shell
+// under a named workspace, a service owned elsewhere reads as absent even when
+// the caller could reach it there, so a client cannot render workspace A's
+// screen from workspace B's resource. A caller who names none gets the
+// service's own workspace (core.Base.ScopeActionTarget). Cron actions appear only on a cron_job, and shell
 // only on a type that runs instances — an absent action means "does not exist
 // for this type", never "forbidden"; so do the maintenance toggle on any type
 // but a web service and update_ip_allow_list on any type without a public
 // endpoint.
 func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.ActionDecision, error) {
+	ctx, err := s.ScopeActionTarget(ctx, name, s.ServiceWorkspace)
+	if err != nil {
+		return nil, err
+	}
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err

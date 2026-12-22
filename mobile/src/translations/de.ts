@@ -346,6 +346,8 @@ export const de = {
     confirm: "Bestätigen",
     cancel: "Abbrechen",
     pending: "Wird gesendet…",
+    accepted:
+      "Der Server hat die Aktion angenommen. Warte auf den neuen Zustand…",
     noneAvailable: "Im aktuellen Zustand ist keine sichere Aktion verfügbar.",
     dismiss: "Schließen",
     refreshFirst: "Zuerst aktualisieren",
@@ -366,7 +368,7 @@ export const de = {
       success:
         "Der Server hat die Aktion angenommen. Der aktualisierte Zustand wird weiterhin vom Server abgerufen.",
       acceptedUnverified:
-        "Der Server hat die Aktion angenommen, aber diese API kann nicht belegen, dass der Neustart abgeschlossen wurde. Prüfe weiter den aktuellen Zustand.",
+        "Der Server hat die Aktion angenommen, aber diese API kann nicht belegen, dass die Aktion abgeschlossen wurde. Prüfe weiter den aktuellen Zustand.",
       authorizationDenied:
         "Du bist nicht berechtigt, diese Aktion auszuführen. Es wurde kein Erfolg angenommen.",
       conflict:

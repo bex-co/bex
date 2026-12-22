@@ -331,6 +331,7 @@ export const zh = {
     confirm: "确认",
     cancel: "取消",
     pending: "正在发送…",
+    accepted: "服务器已接受该操作，正在等待新状态…",
     noneAvailable: "当前状态下没有可用的安全操作。",
     dismiss: "关闭",
     refreshFirst: "先刷新",
@@ -350,7 +351,7 @@ export const zh = {
     feedback: {
       success: "服务器已接受该操作。应用将继续从服务器刷新最新状态。",
       acceptedUnverified:
-        "服务器已接受该操作，但此 API 无法证明重启已经完成。请继续检查当前状态。",
+        "服务器已接受该操作，但此 API 无法证明操作已经完成。请继续检查当前状态。",
       authorizationDenied: "你无权执行此操作。应用不会假定操作成功。",
       conflict: "资源状态已改变，因此未发送操作。请刷新后重新检查。",
       timeoutUnknown:

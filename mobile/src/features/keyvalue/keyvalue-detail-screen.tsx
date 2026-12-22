@@ -1,5 +1,4 @@
 import { useRef } from "react";
-import { NetworkStatus } from "@apollo/client";
 import { useMutation, useQuery } from "@apollo/client/react";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
 import {
@@ -8,6 +7,8 @@ import {
   type MobileActionOption,
   type MobileActionRunResult,
 } from "@/components/safe-action";
+import { usePullRefresh } from "@/common/hooks/use-pull-refresh";
+import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   MobileKeyValueLifecycleDocument,
@@ -15,7 +16,10 @@ import {
   MobileSuspendKeyValueDocument,
 } from "@/generated-graphql";
 import { DatastoreDetailLayout } from "@/features/resources/datastore-detail-layout";
-import { useKeyValueActions } from "@/features/capabilities/api/use-resource-actions";
+import {
+  executableSnapshot,
+  useKeyValueActions,
+} from "@/features/capabilities/api/use-resource-actions";
 import {
   blockedReasonKey,
   presentAction,
@@ -40,18 +44,24 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
   const { t } = useTranslations();
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
-  // Authoritative lifecycle eligibility (keyValueActions) — same shared
-  // semantics as Postgres: server preconditions replace the local
-  // status/suspended presentation predicates.
-  const actionsState = useKeyValueActions(keyValueId);
-  const actionsSnapshot =
-    actionsState.status === "ready" ? actionsState.snapshot : null;
   const query = useQuery(MobileKeyValueLifecycleDocument, {
     variables: { id: keyValueId },
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
+    pollInterval: useForegroundPollInterval(),
   });
+  // Authoritative lifecycle eligibility (keyValueActions) — same shared
+  // semantics as Postgres: server preconditions replace the local
+  // status/suspended presentation predicates.
+  const actionsState = useKeyValueActions(
+    keyValueId,
+    query.data?.keyValue?.status,
+    query.data?.keyValue?.suspended,
+  );
+  const actionsSnapshot =
+    actionsState.status === "ready" ? actionsState.snapshot : null;
+  const executable = executableSnapshot(actionsState);
   const [suspend] = useMutation(MobileSuspendKeyValueDocument);
   const [resume] = useMutation(MobileResumeKeyValueDocument);
   const mutationsRef = useRef({ suspend, resume });
@@ -88,8 +98,8 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
   // instead of silently reusing the earlier confirmation.
   const resourceRef = useRef(resource);
   resourceRef.current = resource;
-  const actionsSnapshotRef = useRef(actionsSnapshot);
-  actionsSnapshotRef.current = actionsSnapshot;
+  const actionsSnapshotRef = useRef(executable);
+  actionsSnapshotRef.current = executable;
   const workspaceIdRef = useRef(workspaceId);
   workspaceIdRef.current = workspaceId;
   function gateFor(
@@ -113,6 +123,7 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
     error: query.error,
     hasData: Boolean(resource),
   });
+  const checking = !hasCurrentEvidence || !executable;
   // Fail closed: without the projection for this exact store, no option can
   // claim server eligibility. Key Value has no restart verb — the projection
   // never invents one, and neither does this screen.
@@ -121,7 +132,7 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
     resume: resumeKeyValue,
   } as const;
   const options: MobileActionOption[] =
-    resource && hasCurrentEvidence && actionsSnapshot
+    resource && actionsSnapshot && !query.error
       ? (Object.keys(keyValueDefinitions) as KeyValueLifecycleAction[]).flatMap(
           (action) => {
             const decision = resourceDecision(
@@ -147,7 +158,8 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
                 },
                 label: t(`safeActions.actions.${action}KeyValue`),
                 disabledReason: blocked,
-                run: async (serverConfirmation?: string) => {
+                checking,
+                run: async (serverConfirmation, _retryIdentity, accepted) => {
                   const current = resourceRef.current ?? resource;
                   const outcome = await runKeyValueAction(
                     controllerRef.current!,
@@ -155,6 +167,7 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
                     current,
                     serverConfirmation,
                     gateFor(action),
+                    accepted,
                   );
                   void actionsState.refresh().catch(() => undefined);
                   return outcome;
@@ -165,6 +178,13 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
         )
       : [];
 
+  const pull = usePullRefresh(() =>
+    Promise.all([
+      query.refetch(),
+      insightsRef.current?.refresh() ?? Promise.resolve(),
+      actionsState.refresh(),
+    ]),
+  );
   const status = resource
     ? resource.suspended === "suspended"
       ? "suspended"
@@ -172,6 +192,7 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
     : t("resources.unknownStatus");
   return (
     <DatastoreDetailLayout
+      key={keyValueId}
       title={resource?.name || t("datastores.keyValue")}
       subtitle={
         keyValue?.version
@@ -186,15 +207,10 @@ export function KeyValueDetailScreen({ keyValueId }: { keyValueId: string }) {
       ]}
       loading={query.loading && !keyValue}
       error={Boolean(query.error)}
-      refreshing={query.networkStatus === NetworkStatus.refetch}
-      onRefresh={() =>
-        void Promise.all([
-          query.refetch(),
-          insightsRef.current?.refresh() ?? Promise.resolve(),
-          actionsState.refresh(),
-        ])
-      }
+      refreshing={pull.refreshing}
+      onRefresh={pull.onRefresh}
       options={options}
+      actionsUnavailable={actionsState.status === "unavailable"}
     >
       {keyValue?.id ? (
         <KeyValueInsightsCard
@@ -230,6 +246,7 @@ async function runKeyValueAction(
   resource: KeyValueLifecycleResource,
   serverConfirmation: string | undefined,
   decision: KeyValueLifecycleDecision | null,
+  onAccepted?: () => void,
 ): Promise<MobileActionRunResult> {
   const result = await controller.run({
     action,
@@ -237,6 +254,7 @@ async function runKeyValueAction(
     confirmed: true,
     serverConfirmation,
     decision,
+    onAccepted,
   });
   return mobileLifecycleResult(result);
 }

@@ -76,6 +76,8 @@ export class PostgresLifecycleController {
      * resource — never an implicit allow.
      */
     decision: PostgresLifecycleDecision | null;
+    /** Called once the server takes the action, before its state settles. */
+    onAccepted?: () => void;
   }): Promise<
     LifecycleRunResult<PostgresLifecycleResource, PostgresLifecycleAction>
   > {
@@ -120,6 +122,7 @@ export class PostgresLifecycleController {
         return { status: "error", error };
       }
 
+      input.onAccepted?.();
       if (action === "restart") {
         // The mutation proves acceptance, but the current view exposes no
         // restart generation or CNPG condition that can prove the bounce.

@@ -12,10 +12,9 @@ import { Button } from "@/components/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/capabilities-provider";
 import {
+  useForegroundPollInterval,
   useRecovery,
-  useRecoveryEnvironment,
 } from "@/common/hooks/use-recovery";
-import { recoveryAvailable } from "@/common/hooks/recovery-coordinator";
 import { formatTimestamp, humanizeToken } from "@/common/format-util";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
@@ -37,7 +36,10 @@ import {
   statusToneColor,
 } from "@/features/resources/resource-groups";
 import { StatusBadge } from "@/features/resources/status-badge";
-import { ServiceActionsCard } from "./service-actions-card";
+import {
+  ServiceActionsCard,
+  type ServiceActionsCardHandle,
+} from "./service-actions-card";
 import type { ServiceLifecycleResource } from "./lifecycle";
 import { useServiceActivity } from "./use-service-activity";
 
@@ -45,9 +47,9 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
   const capabilities = useCapabilities();
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
-  const recoveryEnvironment = useRecoveryEnvironment();
+  const actionsRef = useRef<ServiceActionsCardHandle>(null);
   const cronRunsRef = useRef<CronRunsCardHandle>(null);
-  const pollInterval = recoveryAvailable(recoveryEnvironment) ? 30_000 : 0;
+  const pollInterval = useForegroundPollInterval();
   // Render's "View service events" and "View service metrics" (w9/m621): the
   // deploy and event timeline, cron run history and metrics are requested,
   // and shown, only once the capability read allows can_view_activity
@@ -71,6 +73,7 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
       await Promise.all([
         serviceQuery.refetch(),
         activity.refetch(),
+        actionsRef.current?.refresh() ?? Promise.resolve(),
         cronRunsRef.current?.refresh() ?? Promise.resolve(),
       ]);
     },
@@ -96,10 +99,7 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
         )}
       />
       <DashboardScrollView
-        refreshing={
-          serviceQuery.networkStatus === NetworkStatus.refetch ||
-          activity.refreshing
-        }
+        refreshing={recovery.phase === "running"}
         onRefresh={() => void recovery.manualRetry()}
         contentContainerStyle={styles.content}
       >
@@ -133,6 +133,7 @@ export function ServiceDetailScreen({ serviceId }: { serviceId: string }) {
             />
             {service.id ? (
               <ServiceActionsCard
+                ref={actionsRef}
                 service={serviceLifecycleResource(service)}
                 deploys={activity.deployTargets}
                 refreshService={async () => {

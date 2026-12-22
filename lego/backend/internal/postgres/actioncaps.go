@@ -52,6 +52,10 @@ import (
 // deliberately absent: it is not a mobile-scope action (ADR087), and an absent
 // action reads as "not offered here", never as permitted.
 func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.ActionDecision, error) {
+	ctx, err := s.ScopeActionTarget(ctx, name, s.DatabaseWorkspace)
+	if err != nil {
+		return nil, err
+	}
 	target, err := s.resolveLiveTarget(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err

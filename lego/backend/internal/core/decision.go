@@ -334,7 +334,8 @@ func (b *Base) BillingPreconditionFor(ctx context.Context, tenantID string) stri
 // capability decision is asked about "this resource in this workspace", so a
 // target belonging to another workspace — even one the caller could reach
 // there through the verbs' own cross-workspace fallback — reads as absent
-// here, never as an answer about the other workspace. That stops a client
+// here, never as an answer about the other workspace. ScopeActionTarget has
+// already picked the acting workspace for a request that named none. That stops a client
 // from rendering workspace A's screen with workspace B's resource, and stops
 // the response from distinguishing a foreign target from a nonexistent one.
 // An unlabeled CR (hand-applied, store-off) belongs to the default workspace.

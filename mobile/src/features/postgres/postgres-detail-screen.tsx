@@ -1,5 +1,4 @@
 import { useRef } from "react";
-import { NetworkStatus } from "@apollo/client";
 import { useMutation, useQuery } from "@apollo/client/react";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
 import {
@@ -8,6 +7,8 @@ import {
   type MobileActionOption,
   type MobileActionRunResult,
 } from "@/components/safe-action";
+import { usePullRefresh } from "@/common/hooks/use-pull-refresh";
+import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   MobilePostgresLifecycleDocument,
@@ -16,7 +17,10 @@ import {
   MobileSuspendPostgresDocument,
 } from "@/generated-graphql";
 import { DatastoreDetailLayout } from "@/features/resources/datastore-detail-layout";
-import { useDatabaseActions } from "@/features/capabilities/api/use-resource-actions";
+import {
+  executableSnapshot,
+  useDatabaseActions,
+} from "@/features/capabilities/api/use-resource-actions";
 import {
   blockedReasonKey,
   presentAction,
@@ -42,18 +46,24 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
   const { t } = useTranslations();
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
-  // Authoritative lifecycle eligibility (databaseActions): the server's
-  // protected-environment and billing preconditions replace the local
-  // status/suspended presentation predicates.
-  const actionsState = useDatabaseActions(databaseId);
-  const actionsSnapshot =
-    actionsState.status === "ready" ? actionsState.snapshot : null;
   const query = useQuery(MobilePostgresLifecycleDocument, {
     variables: { id: databaseId },
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
+    pollInterval: useForegroundPollInterval(),
   });
+  // Authoritative lifecycle eligibility (databaseActions): the server's
+  // protected-environment and billing preconditions replace the local
+  // status/suspended presentation predicates.
+  const actionsState = useDatabaseActions(
+    databaseId,
+    query.data?.database?.status,
+    query.data?.database?.suspended,
+  );
+  const actionsSnapshot =
+    actionsState.status === "ready" ? actionsState.snapshot : null;
+  const executable = executableSnapshot(actionsState);
   const [suspend] = useMutation(MobileSuspendPostgresDocument);
   const [resume] = useMutation(MobileResumePostgresDocument);
   const [restart] = useMutation(MobileRestartPostgresDocument);
@@ -94,8 +104,8 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
   // instead of silently reusing the earlier confirmation.
   const resourceRef = useRef(resource);
   resourceRef.current = resource;
-  const actionsSnapshotRef = useRef(actionsSnapshot);
-  actionsSnapshotRef.current = actionsSnapshot;
+  const actionsSnapshotRef = useRef(executable);
+  actionsSnapshotRef.current = executable;
   const workspaceIdRef = useRef(workspaceId);
   workspaceIdRef.current = workspaceId;
   function gateFor(
@@ -119,6 +129,7 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
     error: query.error,
     hasData: Boolean(resource),
   });
+  const checking = !hasCurrentEvidence || !executable;
   // Fail closed: without the projection for this exact database, no option
   // can claim server eligibility. Denied actions are absent; permitted-but-
   // blocked actions stay visible with their reason. The protected-environment
@@ -130,7 +141,7 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
     resume: resumeDatabase,
   } as const;
   const options: MobileActionOption[] =
-    resource && hasCurrentEvidence && actionsSnapshot
+    resource && actionsSnapshot && !query.error
       ? (Object.keys(postgresDefinitions) as PostgresLifecycleAction[]).flatMap(
           (action) => {
             const decision = resourceDecision(
@@ -156,7 +167,8 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
                 },
                 label: t(`safeActions.actions.${action}Database`),
                 disabledReason: blocked,
-                run: async (serverConfirmation?: string) => {
+                checking,
+                run: async (serverConfirmation, _retryIdentity, accepted) => {
                   const current = resourceRef.current ?? resource;
                   const outcome = await runPostgresAction(
                     controllerRef.current!,
@@ -164,6 +176,7 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
                     current,
                     serverConfirmation,
                     gateFor(action),
+                    accepted,
                   );
                   void actionsState.refresh().catch(() => undefined);
                   return outcome;
@@ -174,6 +187,13 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
         )
       : [];
 
+  const pull = usePullRefresh(() =>
+    Promise.all([
+      query.refetch(),
+      insightsRef.current?.refresh() ?? Promise.resolve(),
+      actionsState.refresh(),
+    ]),
+  );
   const status = resource
     ? resource.suspended === "suspended"
       ? "suspended"
@@ -181,6 +201,7 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
     : t("resources.unknownStatus");
   return (
     <DatastoreDetailLayout
+      key={databaseId}
       title={resource?.name || t("datastores.postgres")}
       subtitle={
         database?.version
@@ -195,15 +216,10 @@ export function PostgresDetailScreen({ databaseId }: { databaseId: string }) {
       ]}
       loading={query.loading && !database}
       error={Boolean(query.error)}
-      refreshing={query.networkStatus === NetworkStatus.refetch}
-      onRefresh={() =>
-        void Promise.all([
-          query.refetch(),
-          insightsRef.current?.refresh() ?? Promise.resolve(),
-          actionsState.refresh(),
-        ])
-      }
+      refreshing={pull.refreshing}
+      onRefresh={pull.onRefresh}
       options={options}
+      actionsUnavailable={actionsState.status === "unavailable"}
     >
       {database?.id ? (
         <PostgresInsightsCard ref={insightsRef} databaseId={database.id} />
@@ -234,6 +250,7 @@ async function runPostgresAction(
   resource: PostgresLifecycleResource,
   serverConfirmation: string | undefined,
   decision: PostgresLifecycleDecision | null,
+  onAccepted?: () => void,
 ): Promise<MobileActionRunResult> {
   const result = await controller.run({
     action,
@@ -241,6 +258,7 @@ async function runPostgresAction(
     confirmed: true,
     serverConfirmation,
     decision,
+    onAccepted,
   });
   return mobileLifecycleResult(result);
 }

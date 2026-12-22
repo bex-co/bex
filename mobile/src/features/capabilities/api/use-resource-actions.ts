@@ -5,9 +5,10 @@
 // any mismatch. Snapshots refresh on the m139 access generation: a new
 // identity/workspace/access generation must never gate on stale decisions.
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery } from "@apollo/client/react";
 import type { DocumentNode } from "graphql";
+import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import {
   MobileDatabaseActionsDocument,
   MobileDeployActionsDocument,
@@ -27,8 +28,16 @@ export type ResourceActionsState =
   | {
       status: "ready";
       snapshot: ResourceActionSnapshot;
+      /**
+       * These decisions are being re-read. They stay on screen, so a button
+       * and an action's result do not vanish, but nothing may run on them.
+       */
+      refreshing: boolean;
       refresh: () => Promise<void>;
     };
+
+/** What the page shows of the resource's state: see useProjection. */
+type Evidence = readonly (string | boolean | null | undefined)[];
 
 type RawRow = {
   action?: string | null;
@@ -37,56 +46,69 @@ type RawRow = {
   precondition?: string | null;
 };
 
+// A re-read asked for because the state just changed must not join a request
+// that left before the change and would answer from the old state.
+const REREAD_CONTEXT = { queryDeduplication: false };
+
 function useProjection(
   document: DocumentNode,
-  variables: Record<string, string>,
-  select: (data: unknown) => readonly RawRow[] | null | undefined,
+  field: string,
+  idVariable: "id" | "serviceId",
   resourceId: string | null,
+  evidence: Evidence,
 ): ResourceActionsState {
   const { selected } = useWorkspace();
-  const capabilities = useCapabilities();
+  const { allows, generation } = useCapabilities();
+  const pollInterval = useForegroundPollInterval();
   const workspaceId = selected?.id ?? null;
+  // Asked only once access to this workspace is confirmed: an earlier request
+  // is refused on the device, and would read as "unavailable" until the next
+  // poll. Every action needs can_operate, so nobody else needs the answer.
+  const skip =
+    workspaceId === null || resourceId === null || !allows("can_operate");
+  // The workspace is part of the variables, so rows read in one workspace are
+  // never the answer for another.
   const query = useQuery(document, {
-    variables,
-    skip: workspaceId === null || resourceId === null,
+    variables: { [idVariable]: resourceId ?? "", ownerId: workspaceId ?? "" },
+    skip,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
+    pollInterval,
+    context: REREAD_CONTEXT,
   });
 
   // m139 dispatch gate: access/identity/workspace transitions invalidate
-  // every projected decision. Refetch for the new generation; the snapshot
-  // below stays bound to the previous workspace until the fresh answer lands.
-  const generation = capabilities.generation;
+  // every projected decision, and so does a change in the state the page
+  // shows (evidence): a service seen suspended must not still offer Restart.
+  // A value that only just loaded is not a change.
+  const seen = useRef({ generation, evidence });
   useEffect(() => {
-    if (workspaceId !== null && resourceId !== null) {
-      void query.refetch(variables).catch(() => undefined);
-    }
+    const previous = seen.current;
+    seen.current = { generation, evidence };
+    const changed =
+      previous.generation !== generation ||
+      previous.evidence.some(
+        (value, index) => value != null && value !== evidence[index],
+      );
+    if (changed && !skip) void query.refetch().catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [generation]);
+  }, [generation, ...evidence]);
 
   const refresh = async () => {
+    if (skip) return;
     try {
-      await query.refetch(variables);
+      await query.refetch();
     } catch {
-      // Fail closed: a failed recheck leaves the previous snapshot in place
-      // for display, but callers refresh alongside their data queries, so the
-      // next render re-derives from current server state regardless.
+      // Fail closed: the query's own error below reads as unavailable.
     }
   };
-  if (workspaceId === null || resourceId === null)
-    return { status: "checking", refresh };
-  // Only a completed response for the CURRENT variables binds. Cached rows
-  // from a previous target (or a previous workspace) in flight must never
-  // gate this target's controls — fail closed until the fresh answer lands.
-  if (query.loading) return { status: "checking", refresh };
-  if (query.error && select(query.data) === undefined) {
-    return { status: "unavailable", refresh };
-  }
-  const rows = select(query.data);
+  if (skip) return { status: "checking", refresh };
+  const rows = selectRows(query.data, field);
   if (rows) {
     return {
       status: "ready",
+      refreshing: query.loading,
       refresh,
       snapshot: toResourceSnapshot(
         workspaceId,
@@ -106,62 +128,75 @@ function useProjection(
       ),
     };
   }
-  if (query.error) return { status: "unavailable", refresh };
+  if (query.error && !query.loading) return { status: "unavailable", refresh };
   return { status: "checking", refresh };
 }
 
-function selectField(field: string) {
-  return (data: unknown): readonly RawRow[] | null | undefined => {
-    if (!data || typeof data !== "object") return undefined;
-    const rows = (data as Record<string, unknown>)[field];
-    return Array.isArray(rows) ? (rows as RawRow[]) : undefined;
-  };
+function selectRows(data: unknown, field: string): RawRow[] | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const rows = (data as Record<string, unknown>)[field];
+  return Array.isArray(rows) ? (rows as RawRow[]) : undefined;
+}
+
+/** The decisions an action may run on: null while they are being re-read. */
+export function executableSnapshot(
+  state: ResourceActionsState,
+): ResourceActionSnapshot | null {
+  return state.status === "ready" && !state.refreshing ? state.snapshot : null;
 }
 
 /** Lifecycle + cron decisions for one service (serverActions). */
 export function useServerActions(
   serviceId: string | null,
+  ...evidence: Evidence
 ): ResourceActionsState {
   return useProjection(
     MobileServerActionsDocument,
-    { id: serviceId ?? "" },
-    selectField("serverActions"),
+    "serverActions",
+    "id",
     serviceId,
+    evidence,
   );
 }
 
 /** Deploy trigger/cancel/rollback decisions for one service. */
 export function useDeployActions(
   serviceId: string | null,
+  ...evidence: Evidence
 ): ResourceActionsState {
   return useProjection(
     MobileDeployActionsDocument,
-    { serviceId: serviceId ?? "" },
-    selectField("deployActions"),
+    "deployActions",
+    "serviceId",
     serviceId,
+    evidence,
   );
 }
 
 /** Lifecycle decisions for one Postgres database. */
 export function useDatabaseActions(
   databaseId: string | null,
+  ...evidence: Evidence
 ): ResourceActionsState {
   return useProjection(
     MobileDatabaseActionsDocument,
-    { id: databaseId ?? "" },
-    selectField("databaseActions"),
+    "databaseActions",
+    "id",
     databaseId,
+    evidence,
   );
 }
 
 /** Lifecycle decisions for one Key Value store. */
 export function useKeyValueActions(
   storeId: string | null,
+  ...evidence: Evidence
 ): ResourceActionsState {
   return useProjection(
     MobileKeyValueActionsDocument,
-    { id: storeId ?? "" },
-    selectField("keyValueActions"),
+    "keyValueActions",
+    "id",
     storeId,
+    evidence,
   );
 }

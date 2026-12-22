@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import {
@@ -149,10 +148,6 @@ export function useServiceActivity({
     latestDeployId: deploys[0]?.id ?? null,
     loading: enabled && (deployQuery.loading || eventQuery.loading),
     error: enabled ? deployQuery.error || eventQuery.error : undefined,
-    refreshing:
-      enabled &&
-      (deployQuery.networkStatus === NetworkStatus.refetch ||
-        eventQuery.networkStatus === NetworkStatus.refetch),
     hasMore: hasMoreDeploys || hasMoreEvents,
     loadingMore,
     loadMore,

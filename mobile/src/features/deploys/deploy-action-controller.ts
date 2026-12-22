@@ -170,7 +170,7 @@ export class DeployActionController {
         action: request.action,
         outcome:
           mapped.delivery === "possibly_committed" ? "unknown" : "rejected",
-        error: mapped,
+        error: { ...mapped, cause: error },
         deduplicated: false,
       };
     }

@@ -338,6 +338,7 @@ export const en = {
     confirm: "Confirm",
     cancel: "Cancel",
     pending: "Sending…",
+    accepted: "The server accepted the action. Waiting for the new state…",
     noneAvailable: "No safe action is available in the current state.",
     dismiss: "Dismiss",
     refreshFirst: "Refresh first",
@@ -358,7 +359,7 @@ export const en = {
       success:
         "The server accepted the action. Updated state will continue to refresh from the server.",
       acceptedUnverified:
-        "The server accepted the action, but this API cannot prove that the restart completed. Continue checking current state.",
+        "The server accepted the action, but this API cannot prove that the action finished. Continue checking current state.",
       authorizationDenied:
         "You are not authorized to perform this action. No success was assumed.",
       conflict:

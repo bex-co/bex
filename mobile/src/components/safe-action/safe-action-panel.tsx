@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { Button } from "@/components/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { space, useTheme } from "@/common/theme";
@@ -42,9 +42,16 @@ export type MobileActionOption = {
    * absent — never disabled-with-reason.
    */
   disabledReason?: string;
+  /** The decision is being re-read: shown as it was, but not runnable. */
+  checking?: boolean;
+  /**
+   * Calls `accepted` once the server takes the action, when the result is
+   * still to come: the dialog closes and the page shows progress instead.
+   */
   run: (
     serverConfirmation?: string,
     retryIdentity?: string,
+    accepted?: () => void,
   ) => Promise<MobileActionRunResult>;
 };
 
@@ -57,9 +64,12 @@ function mobileRetryIdentity(): string {
 /** Shared confirmation, single-flight, and honest-result surface for m4. */
 export function SafeActionPanel({
   options,
+  emptyMessage,
   feedbackMessages,
 }: {
   options: MobileActionOption[];
+  /** Replaces the "nothing available" line, e.g. when nobody could check. */
+  emptyMessage?: string;
   feedbackMessages?: Partial<SafeActionFeedbackMessages>;
 }) {
   const { t } = useTranslations();
@@ -77,6 +87,7 @@ export function SafeActionPanel({
     null,
   );
   const [pending, setPending] = useState(false);
+  const [accepted, setAccepted] = useState(false);
   const [outcome, setOutcome] = useState<SafeActionOutcome<unknown> | null>(
     null,
   );
@@ -99,20 +110,33 @@ export function SafeActionPanel({
     );
   }
 
-  useEffect(() => {
-    if (!selected || currentOption()) return;
-    executor.cancelAll();
+  function closeDialog() {
     sequence.current += 1;
     binding.current = null;
     setIntent(null);
     setSelected(null);
     setServerConfirmation(null);
-    setOutcome(null);
-    setPending(false);
+  }
+
+  // A result outlives the options it came from: the refresh that follows an
+  // action changes them. Another identity, workspace or access generation
+  // clears everything; a target that is gone only closes a dialog whose action
+  // has not been sent.
+  useEffect(() => {
+    if (!selected || !binding.current) return;
+    if (!access.isBound(binding.current)) {
+      executor.cancelAll();
+      closeDialog();
+      setOutcome(null);
+      setPending(false);
+      setAccepted(false);
+    } else if (intent && !pending && !currentOption()) {
+      closeDialog();
+    }
   });
 
   function request(option: MobileActionOption) {
-    if (option.disabledReason !== undefined) return;
+    if (option.disabledReason !== undefined || option.checking) return;
     if (!access.isCurrent(access.key, option.definition.id)) return;
     binding.current = access.key;
     sequence.current += 1;
@@ -132,11 +156,13 @@ export function SafeActionPanel({
     if (!selected || !intent || pending || viewSequence !== sequence.current)
       return;
     const option = currentOption();
-    if (!option) return;
+    if (!option || option.checking) return;
     const confirmedBinding = binding.current;
     const confirmed = intent.confirmed ? intent : confirmSafeAction(intent);
     setIntent(confirmed);
     setPending(true);
+    setAccepted(false);
+    const startedSequence = sequence.current;
     try {
       const next = await executor.execute<MobileActionRunResult>(
         confirmed,
@@ -150,6 +176,11 @@ export function SafeActionPanel({
           const result = await option.run(
             serverConfirmation ?? undefined,
             confirmed.retryIdentity,
+            () => {
+              if (startedSequence !== sequence.current) return;
+              setAccepted(true);
+              setIntent(null);
+            },
           );
           switch (result.status) {
             case "success":
@@ -174,7 +205,7 @@ export function SafeActionPanel({
       if (
         viewSequence !== sequence.current ||
         !confirmedBinding ||
-        !access.isCurrent(confirmedBinding, confirmed.actionId)
+        !access.isBound(confirmedBinding)
       )
         return;
       if (next.status === "succeeded" && isServerConfirmation(next.data)) {
@@ -192,7 +223,10 @@ export function SafeActionPanel({
       setOutcome(next);
       setIntent(null);
     } finally {
-      if (viewSequence === sequence.current) setPending(false);
+      if (viewSequence === sequence.current) {
+        setPending(false);
+        setAccepted(false);
+      }
     }
   }
 
@@ -230,6 +264,7 @@ export function SafeActionPanel({
                 type="outline"
                 disabled={
                   pending ||
+                  option.checking ||
                   option.disabledReason !== undefined ||
                   !access.isCurrent(access.key, option.definition.id)
                 }
@@ -254,13 +289,14 @@ export function SafeActionPanel({
           ))
         ) : (
           <Text style={{ color: theme.mutedForeground }}>
-            {t("safeActions.noneAvailable")}
+            {emptyMessage ?? t("safeActions.noneAvailable")}
           </Text>
         )}
       </View>
       <SafeActionConfirmationDialog
         intent={intent}
         pending={pending}
+        checking={currentOption()?.checking ?? false}
         title={t("safeActions.title")}
         message={
           serverConfirmation
@@ -274,14 +310,16 @@ export function SafeActionPanel({
         cancelLabel={t("safeActions.cancel")}
         pendingLabel={t("safeActions.pending")}
         onConfirm={() => void confirm()}
-        onCancel={() => {
-          sequence.current += 1;
-          binding.current = null;
-          setIntent(null);
-          setSelected(null);
-          setServerConfirmation(null);
-        }}
+        onCancel={closeDialog}
       />
+      {accepted ? (
+        <View accessibilityLiveRegion="polite" style={styles.progress}>
+          <ActivityIndicator color={theme.primary} />
+          <Text style={[styles.progressText, { color: theme.mutedForeground }]}>
+            {t("safeActions.accepted")}
+          </Text>
+        </View>
+      ) : null}
       <SafeActionFeedbackView
         outcome={outcome}
         messages={messages}
@@ -306,5 +344,7 @@ function isServerConfirmation(
 const styles = StyleSheet.create({
   container: { gap: space.md },
   buttons: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  progress: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  progressText: { flexShrink: 1 },
   button: { minWidth: 132, flexGrow: 1, paddingHorizontal: space.sm },
 });

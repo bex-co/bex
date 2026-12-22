@@ -263,8 +263,10 @@ func IDVerb[T any](out graphql.Output, fn func(context.Context, string) (T, erro
 
 // OwnedIDVerb is IDVerb plus Render's optional `ownerId`, bound as the request's
 // acting workspace before fn runs — the shape of a per-resource projection that
-// answers "this resource in this workspace" (ADR087), so a resource in a
-// non-default workspace is reachable by naming it (w4/m172).
+// answers "this resource in this workspace" (ADR087, w4/m172). Without ownerId
+// fn decides: the service, Postgres and Key Value projections follow the
+// resource's own workspace (core.Base.ScopeActionTarget, w42-routine/m1), and a
+// verb that routes nothing stays on the caller's default.
 func OwnedIDVerb[T any](out graphql.Output, fn func(context.Context, string) (T, error)) *graphql.Field {
 	args := IDArg()
 	args["ownerId"] = Arg(graphql.String)

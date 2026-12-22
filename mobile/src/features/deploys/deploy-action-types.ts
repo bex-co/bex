@@ -80,6 +80,8 @@ export type DeployActionError = {
   delivery: "not_sent" | "possibly_committed" | "rejected_by_server";
   refreshRequired: boolean;
   retry: "none" | "safe" | "after_refresh";
+  /** What the request failed with, which carries the server's own reason. */
+  cause?: unknown;
 };
 
 export type DeployActionResult =

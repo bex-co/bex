@@ -1,8 +1,9 @@
 # ADR087 (w6/m141): per-resource action projections computed by the execute
 # paths' own predicates. Minimum fields for target/action permission, blocking
 # precondition, and confirmation — no configuration, secrets, or scopes.
-query MobileServerActions($id: String!) {
-  serverActions(id: $id) {
+# ownerId names the workspace on screen: without it the server chooses one.
+query MobileServerActions($id: String!, $ownerId: String!) {
+  serverActions(id: $id, ownerId: $ownerId) {
     action
     outcome
     reason
@@ -10,8 +11,8 @@ query MobileServerActions($id: String!) {
   }
 }
 
-query MobileDeployActions($serviceId: String!) {
-  deployActions(serviceId: $serviceId) {
+query MobileDeployActions($serviceId: String!, $ownerId: String!) {
+  deployActions(serviceId: $serviceId, ownerId: $ownerId) {
     action
     outcome
     reason
@@ -19,8 +20,8 @@ query MobileDeployActions($serviceId: String!) {
   }
 }
 
-query MobileDatabaseActions($id: String!) {
-  databaseActions(id: $id) {
+query MobileDatabaseActions($id: String!, $ownerId: String!) {
+  databaseActions(id: $id, ownerId: $ownerId) {
     action
     outcome
     reason
@@ -28,8 +29,8 @@ query MobileDatabaseActions($id: String!) {
   }
 }
 
-query MobileKeyValueActions($id: String!) {
-  keyValueActions(id: $id) {
+query MobileKeyValueActions($id: String!, $ownerId: String!) {
+  keyValueActions(id: $id, ownerId: $ownerId) {
     action
     outcome
     reason

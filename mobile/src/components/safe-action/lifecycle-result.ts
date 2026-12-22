@@ -25,7 +25,8 @@ export function mobileLifecycleResult(
     case "not_allowed":
       return { status: result.status };
     case "timeout":
-      return { status: "timeout" };
+      // The controllers give up waiting only after the server accepted.
+      return { status: "accepted_unverified" };
     case "error":
       return { status: "error", error: result.error };
     case "confirmation_required":
