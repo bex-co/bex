@@ -635,26 +635,23 @@ func main() {
 				server.IdleTimeout = 2 * time.Minute
 			}))
 	}
-	// Sandbox credential broker (w2/m534, ADR122 D6). Internal-only (sandbox
-	// Pod → gateway on :8086 by default → internet:443). Authenticates callers
-	// strictly by source Pod IP + immutable sandbox labels, passes uncredentialed
-	// TLS through untouched, and terminates TLS + injects group credentials only
-	// for credentialed domains.
+	// Sandbox credential broker (w2/m534, ADR122 D6). Internal-only: a proxy
+	// entry (:8086 by default) for a client configured with it as its
+	// HTTPS_PROXY. Authenticates callers strictly by source Pod IP + immutable
+	// sandbox labels, passes uncredentialed TLS through untouched, and
+	// terminates TLS + injects group credentials only for credentialed domains.
 	if sandboxBroker != nil && sandboxBroker.Enabled() {
-		drainers = append(drainers, startAuxListener("sandbox credential broker", "sandbox credential broker", sandboxBrokerAddr, sandboxBroker.Handler(), sessionCtx, stop, metrics,
-			func(server *http.Server) {
-				server.ReadTimeout = durationEnv("BEX_SANDBOX_BROKER_READ_TIMEOUT", 2*time.Minute)
-				server.IdleTimeout = 2 * time.Minute
-			}))
+		brokerServer := func(server *http.Server) {
+			server.ReadTimeout = durationEnv("BEX_SANDBOX_BROKER_READ_TIMEOUT", 2*time.Minute)
+			server.IdleTimeout = 2 * time.Minute
+		}
+		drainers = append(drainers, startAuxListener("sandbox credential broker", "sandbox credential broker", sandboxBrokerAddr, sandboxBroker.Handler(), sessionCtx, stop, metrics, brokerServer))
 		// The broker's transparent entry (w4/m1208, ADR122 D6): the TCP 443
-		// connections Cilium's Envoy takes from group sandboxes, whatever
-		// their clients do with HTTPS_PROXY. Only Envoy reaches it, with the
-		// sandbox's identity; no sandbox policy admits the port itself.
-		drainers = append(drainers, startAuxListener("sandbox credential broker transparent", "sandbox credential broker (transparent)", env.Or("BEX_SANDBOX_BROKER_TRANSPARENT_ADDR", ":8087"), sandboxBroker.TransparentHandler(), sessionCtx, stop, metrics,
-			func(server *http.Server) {
-				server.ReadTimeout = durationEnv("BEX_SANDBOX_BROKER_READ_TIMEOUT", 2*time.Minute)
-				server.IdleTimeout = 2 * time.Minute
-			}))
+		// connections Cilium's Envoy takes from group sandboxes, so even a
+		// client configured with no proxy gets its credential. Only Envoy
+		// reaches it, with the sandbox's identity; no sandbox policy admits
+		// the port itself.
+		drainers = append(drainers, startAuxListener("sandbox credential broker transparent", "sandbox credential broker (transparent)", env.Or("BEX_SANDBOX_BROKER_TRANSPARENT_ADDR", ":8087"), sandboxBroker.TransparentHandler(), sessionCtx, stop, metrics, brokerServer))
 	}
 	// Agent-session conversation listener (ADR047 D9, w3/m43). Browser-facing via
 	// the platform edge, which path-routes api.bex.co/v1/agent-sessions/{id}/stream

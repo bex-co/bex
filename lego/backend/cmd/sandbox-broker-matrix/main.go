@@ -102,9 +102,6 @@ func main() {
 		Interceptors: &sandboxbroker.KubeCiliumInternalAddrs{REST: clientset.Discovery().RESTClient()},
 		Metrics:      metrics,
 	}
-	if !broker.Enabled() {
-		log.Fatal("sandbox-broker-matrix: broker is not fully wired")
-	}
 	serve := func(addr string, handler http.Handler) {
 		server := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 		log.Fatal(server.ListenAndServe())

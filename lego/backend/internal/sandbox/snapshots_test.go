@@ -979,8 +979,8 @@ func TestSnapshotSurfacesAgree(t *testing.T) {
 
 // TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets verifies w2/m535 t005:
 // capturing a filesystem snapshot from a broker-wired sandbox and restoring it
-// preserves bex.co/sandbox-group, HTTPS_PROXY, and Broker CA trust (while
-// omitting broker wiring when restored under deny-all), and persists zero
+// preserves bex.co/sandbox-group and Broker CA trust with no proxy variable
+// (while omitting broker wiring when restored under deny-all), and persists zero
 // credential secret material in snapshot metadata or Pod env/metadata.
 func TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets(t *testing.T) {
 	f := newSnapshotFixture(t)
@@ -1002,9 +1002,10 @@ func TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets(t *testing.T) {
 	if srcBox.metadata[sessionegress.SandboxGroupLabel] != f.group.ID {
 		t.Fatalf("source %s = %q, want %q", sessionegress.SandboxGroupLabel, srcBox.metadata[sessionegress.SandboxGroupLabel], f.group.ID)
 	}
-	if srcBox.env["HTTPS_PROXY"] != proxyURL || srcBox.env["SSL_CERT_FILE"] != SandboxBrokerCABundleFile {
+	if srcBox.env["SSL_CERT_FILE"] != SandboxBrokerCABundleFile {
 		t.Fatalf("source env missing broker wiring: %v", srcBox.env)
 	}
+	assertNoProxyEnv(t, srcBox.env)
 
 	snap, _ := f.available(t, source.ID, `{"kind":"filesystem","name":"brokered-snap"}`)
 	// Verify snapshot row contains zero secret material.
@@ -1019,9 +1020,10 @@ func TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets(t *testing.T) {
 	if restoredBox.metadata[sessionegress.SandboxGroupLabel] != f.group.ID {
 		t.Fatalf("restored %s = %q, want %q", sessionegress.SandboxGroupLabel, restoredBox.metadata[sessionegress.SandboxGroupLabel], f.group.ID)
 	}
-	if restoredBox.env["HTTPS_PROXY"] != proxyURL || restoredBox.env["REQUESTS_CA_BUNDLE"] != SandboxBrokerCABundleFile || restoredBox.env["NODE_EXTRA_CA_CERTS"] != SandboxBrokerCACertFile {
+	if restoredBox.env["REQUESTS_CA_BUNDLE"] != SandboxBrokerCABundleFile || restoredBox.env["NODE_EXTRA_CA_CERTS"] != SandboxBrokerCACertFile {
 		t.Fatalf("restored env missing broker wiring: %v", restoredBox.env)
 	}
+	assertNoProxyEnv(t, restoredBox.env)
 	if !strings.Contains(strings.Join(restoredBox.entrypoint, " "), "sandbox-broker-ca") {
 		t.Fatalf("restored entrypoint missing broker CA bootstrap: %v", restoredBox.entrypoint)
 	}
@@ -1032,9 +1034,10 @@ func TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets(t *testing.T) {
 	if sealedBox.metadata[sessionegress.SandboxGroupLabel] != f.group.ID {
 		t.Fatalf("sealed restored %s = %q, want %q", sessionegress.SandboxGroupLabel, sealedBox.metadata[sessionegress.SandboxGroupLabel], f.group.ID)
 	}
-	if _, ok := sealedBox.env["HTTPS_PROXY"]; ok {
-		t.Fatalf("deny-all restored sandbox must not receive HTTPS_PROXY: %v", sealedBox.env)
+	if _, ok := sealedBox.env["SSL_CERT_FILE"]; ok {
+		t.Fatalf("deny-all restored sandbox must not receive the broker CA variables: %v", sealedBox.env)
 	}
+	assertNoProxyEnv(t, sealedBox.env)
 	if strings.Contains(strings.Join(sealedBox.entrypoint, " "), "sandbox-broker-ca") {
 		t.Fatalf("deny-all restored sandbox must not receive broker CA bootstrap: %v", sealedBox.entrypoint)
 	}

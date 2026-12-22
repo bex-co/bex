@@ -54,13 +54,17 @@ import (
 //   - bex-api's sandbox.BrokerConfig fetches that public CA and produces the
 //     exact Pod env + POSIX CA bootstrap script for allow-all & allow-list Pods
 //   - running the real bootstrap script merges the public root CA + Broker CA
-//   - a standard HTTPS client (and real curl when present) configured ONLY with
-//     the Pod's injected HTTPS_PROXY + CA bundle trusts both pass-through public
-//     hosts and selectively-intercepted credentialed hosts with zero secrets in
-//     env or filesystem
+//   - the Pod's env carries the CA variables and no proxy variable (w4/m1208):
+//     on a cluster Cilium's redirect takes the sandbox's TCP 443 to the broker
+//     (scripts/verify-sandbox-transparent-broker.sh); on loopback the client
+//     names the broker as its proxy instead, which a caller may still do
+//   - a standard HTTPS client (and real curl when present) trusting ONLY the
+//     Pod's CA bundle trusts both pass-through public hosts and
+//     selectively-intercepted credentialed hosts with zero secrets in env or
+//     filesystem
 //   - live credential disable takes effect on already-running sandboxes with no
 //     restart, and resume + snapshot restore inherit live group credentials
-//   - allow-list restricts destinations and deny-all gets neither proxy wiring
+//   - allow-list restricts destinations and deny-all gets neither CA wiring
 //     nor broker access.
 func TestSandboxPodWiringEndToEnd(t *testing.T) {
 	const (
@@ -276,8 +280,13 @@ func TestSandboxPodWiringEndToEnd(t *testing.T) {
 	}
 
 	entry, env := brokerCfg.Inject(context.Background(), &sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}, baseTmpl, nil)
-	if env["HTTPS_PROXY"] != brokerSrv.URL || env["SSL_CERT_FILE"] != sandbox.SandboxBrokerCABundleFile {
+	if env["SSL_CERT_FILE"] != sandbox.SandboxBrokerCABundleFile {
 		t.Fatalf("injected env missing broker wiring: %v", env)
+	}
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+		if v, ok := env[k]; ok {
+			t.Fatalf("injected env[%q] = %q, want no proxy variable", k, v)
+		}
 	}
 	for k, v := range env {
 		if strings.Contains(v, secretInitial) || strings.Contains(v, secretRotated) || strings.Contains(v, "PRIVATE KEY") {
@@ -301,7 +310,7 @@ func TestSandboxPodWiringEndToEnd(t *testing.T) {
 	if !clientRoots.AppendCertsFromPEM(bundleBytes) {
 		t.Fatal("failed to parse combined CA bundle")
 	}
-	proxyParsed, err := url.Parse(env["HTTPS_PROXY"])
+	proxyParsed, err := url.Parse(brokerSrv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,12 +349,11 @@ func TestSandboxPodWiringEndToEnd(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	// 6c. Real curl check (when installed) using ONLY HTTPS_PROXY + CURL_CA_BUNDLE from the Pod wiring.
+	// 6c. Real curl check (when installed) with the Pod wiring's CA bundle and the broker as its proxy.
 	if curlBin, err := exec.LookPath("curl"); err == nil {
 		cmd := exec.Command(curlBin, "-fsS", "https://api.example.com/v1/from-curl")
 		cmd.Env = []string{
-			"HTTPS_PROXY=" + env["HTTPS_PROXY"],
-			"NO_PROXY=" + env["NO_PROXY"],
+			"HTTPS_PROXY=" + brokerSrv.URL,
 			"CURL_CA_BUNDLE=" + bundlePath,
 			"SSL_CERT_FILE=" + bundlePath,
 		}
@@ -427,7 +435,7 @@ func TestSandboxPodWiringEndToEnd(t *testing.T) {
 
 	// 6h. deny-all sandbox gets ZERO broker wiring AND is refused by the broker if dialed directly.
 	denyEntry, denyEnv := brokerCfg.Inject(context.Background(), &sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyDenyAll}, baseTmpl, nil)
-	if _, hasProxy := denyEnv["HTTPS_PROXY"]; hasProxy || strings.Contains(strings.Join(denyEntry, " "), "sandbox-broker-ca") {
+	if _, hasCA := denyEnv["SSL_CERT_FILE"]; hasCA || strings.Contains(strings.Join(denyEntry, " "), "sandbox-broker-ca") {
 		t.Fatalf("deny-all received broker wiring: env=%v", denyEnv)
 	}
 	setActivePod("sbx-pod-denyall", "uid-denyall", sbxDenyAll, "deny-all")

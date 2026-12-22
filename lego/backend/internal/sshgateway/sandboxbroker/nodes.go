@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	"k8s.io/client-go/rest"
 )
 
@@ -65,12 +66,15 @@ type KubeCiliumInternalAddrs struct {
 	mu        sync.Mutex
 	byAddr    map[netip.Addr]string
 	fetchedAt time.Time
+	// lists makes the connections that need a fresh list share one, so a
+	// slow or failing API server holds each of them for one list at most
+	// instead of queueing them behind each other's (every group sandbox's
+	// TCP 443 connection asks).
+	lists singleflight.Group
 }
 
 // NodeForAddr implements Interceptors.
 func (k *KubeCiliumInternalAddrs) NodeForAddr(ctx context.Context, addr netip.Addr) (string, bool, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
 	now := time.Now()
 	if k.Now != nil {
 		now = k.Now()
@@ -80,19 +84,37 @@ func (k *KubeCiliumInternalAddrs) NodeForAddr(ctx context.Context, addr netip.Ad
 		ttl = defaultInterceptorsTTL
 	}
 	addr = addr.Unmap()
-	age := now.Sub(k.fetchedAt)
-	if !k.fetchedAt.IsZero() && age < ttl {
-		if node, ok := k.byAddr[addr]; ok || age < interceptorMissRefresh {
+	k.mu.Lock()
+	byAddr, fetchedAt := k.byAddr, k.fetchedAt
+	k.mu.Unlock()
+	age := now.Sub(fetchedAt)
+	if !fetchedAt.IsZero() && age < ttl {
+		if node, ok := byAddr[addr]; ok || age < interceptorMissRefresh {
 			return node, ok, nil
 		}
 	}
-	byAddr, err := k.list(ctx)
-	if err != nil {
-		return "", false, err
+	// The list has its own timeout, so one caller going away does not fail
+	// the others waiting on it.
+	listed := k.lists.DoChan("", func() (any, error) {
+		byAddr, err := k.list(context.WithoutCancel(ctx))
+		if err != nil {
+			return nil, err
+		}
+		k.mu.Lock()
+		k.byAddr, k.fetchedAt = byAddr, now
+		k.mu.Unlock()
+		return byAddr, nil
+	})
+	select {
+	case res := <-listed:
+		if res.Err != nil {
+			return "", false, res.Err
+		}
+		node, ok := res.Val.(map[netip.Addr]string)[addr]
+		return node, ok, nil
+	case <-ctx.Done():
+		return "", false, ctx.Err()
 	}
-	k.byAddr, k.fetchedAt = byAddr, now
-	node, ok := byAddr[addr]
-	return node, ok, nil
 }
 
 // ciliumNodeList is the part of a CiliumNodeList the broker reads.

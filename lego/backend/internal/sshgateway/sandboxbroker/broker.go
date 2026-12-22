@@ -158,8 +158,8 @@ const (
 // sandbox connection (deploy/gitops/base/sandbox-credential-broker.yaml): the
 // sandbox Pod's own address, and the address the sandbox connected to.
 const (
-	HeaderSandboxAddr = "X-Bex-Sandbox-Addr"
-	HeaderOriginalDst = "X-Bex-Original-Dst"
+	headerSandboxAddr = "X-Bex-Sandbox-Addr"
+	headerOriginalDst = "X-Bex-Original-Dst"
 )
 
 // noSNIHost is what Envoy writes for the %REQUESTED_SERVER_NAME% of a
@@ -252,12 +252,12 @@ func (b *Broker) serveTransparent(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusForbidden, "forbidden")
 		return
 	}
-	sandboxAddr, err := netip.ParseAddrPort(r.Header.Get(HeaderSandboxAddr))
+	sandboxAddr, err := netip.ParseAddrPort(r.Header.Get(headerSandboxAddr))
 	if err != nil {
 		deny(http.StatusForbidden, "forbidden")
 		return
 	}
-	originalDst, err := netip.ParseAddrPort(r.Header.Get(HeaderOriginalDst))
+	originalDst, err := netip.ParseAddrPort(r.Header.Get(headerOriginalDst))
 	if err != nil || originalDst.Port() != 443 {
 		deny(http.StatusForbidden, "bex sandbox broker: destination port not allowed")
 		return
@@ -340,8 +340,9 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, p
 
 	// Enforce sandbox networkPolicy BEFORE DNS resolution or dialing.
 	normHost := NormalizeHost(rawHost)
-	_, isLiteral := netip.ParseAddr(strings.Trim(normHost, "[]"))
-	if !b.policyAllowsConnect(lookup.NetworkPolicy, normHost, port, isLiteral == nil) {
+	_, literalErr := netip.ParseAddr(strings.Trim(normHost, "[]"))
+	isLiteral := literalErr == nil
+	if !b.policyAllowsConnect(lookup.NetworkPolicy, normHost, port, isLiteral) {
 		b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
 		http.Error(w, "bex sandbox broker: destination denied by sandbox networkPolicy", http.StatusForbidden)
 		return
@@ -364,7 +365,7 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, p
 	)
 	if originalDst.IsValid() {
 		checkedAddr, _, _, err = guard.ResolveAndCheck(r.Context(), originalDst.Addr().String(), int(originalDst.Port()))
-		literalIP = isLiteral == nil
+		literalIP = isLiteral
 		if !literalIP {
 			canonicalHost = normHost
 		}

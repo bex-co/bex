@@ -52,10 +52,6 @@ const (
 	// CURL_CA_BUNDLE).
 	SandboxBrokerCABundleFile = "/etc/bex/sandbox-broker-ca-bundle.crt"
 
-	// SandboxBrokerNoProxy keeps loopback traffic inside the sandbox Pod off
-	// the outbound HTTPS credential broker.
-	SandboxBrokerNoProxy = "localhost,127.0.0.1,::1"
-
 	defaultBrokerCACacheTTL = 5 * time.Minute
 	maxBrokerCAPEMBytes     = 64 * 1024
 )
@@ -67,9 +63,10 @@ var defaultBrokerCAHTTPClient = &http.Client{
 	},
 }
 
-// BrokerConfig wires allow-all and allow-list /v1/sandboxes Pods to
-// bex-ssh-gateway's Pod-bound outbound HTTPS credential broker (w2/m535,
-// ADR122 D6). Zero ProxyURL disables broker injection cleanly (no-op).
+// BrokerConfig makes allow-all and allow-list /v1/sandboxes Pods trust the
+// Sandbox Broker CA that bex-ssh-gateway's outbound HTTPS credential broker
+// signs its leaves with (w2/m535, ADR122 D6). Zero ProxyURL disables the
+// wiring cleanly (no-op).
 //
 // Only the PUBLIC Sandbox Broker CA certificate ever enters bex-api or a
 // sandbox Pod; ValidatePublicBrokerCAPEM rejects any PEM containing a private
@@ -77,6 +74,9 @@ var defaultBrokerCAHTTPClient = &http.Client{
 type BrokerConfig struct {
 	// ProxyURL is the cluster-internal HTTP proxy origin for the broker
 	// listener (e.g. http://bex-ssh-gateway.bex-system.svc.cluster.local:8086).
+	// Only its presence is read: set, it switches the CA wiring on. No sandbox
+	// env carries it, since a group sandbox's TCP 443 reaches the broker
+	// through Cilium's redirect.
 	ProxyURL string
 	// CACertPath is an optional path on disk to the public-only Broker CA PEM.
 	CACertPath string
@@ -274,15 +274,16 @@ func (b *BrokerConfig) fetchCAFromURL(ctx context.Context, caURL string) ([]byte
 }
 
 // Inject returns the sandbox container entrypoint and env updated with the
-// credential broker's proxy env vars and public CA trust-store bootstrap for
+// public Sandbox Broker CA trust-store bootstrap and its CA variables for
 // allow-all and allow-list /v1/sandboxes Pods.
 //
 // Invariants:
 //   - Never injects into deny-all sandboxes (zero egress) or SessionOnly
 //     (agent-session) templates.
 //   - No-op when BrokerConfig is nil or ProxyURL is unset.
-//   - Atomic: never injects HTTPS_PROXY without also materializing the public
-//     Sandbox Broker CA bundle.
+//   - Sets no proxy variable (w4/m1208, ADR122 D6 item 8): a group sandbox's
+//     TCP 443 reaches the broker through Cilium's redirect whatever its client
+//     does with HTTPS_PROXY, and Render's sandboxes have none.
 //   - Broker env vars sit below user-provided env so explicit caller values win.
 //   - Zero credential secret values ever enter env or the entrypoint script.
 func (b *BrokerConfig) Inject(ctx context.Context, policy *NetworkPolicy, tmpl Template, userEnv map[string]string) ([]string, map[string]string) {
@@ -294,12 +295,7 @@ func (b *BrokerConfig) Inject(ctx context.Context, policy *NetworkPolicy, tmpl T
 		log.Printf("sandbox broker: skipping broker wiring for sandbox create (CA unavailable): %v", err)
 		return tmpl.Entrypoint, userEnv
 	}
-	proxyURL := strings.TrimSpace(b.ProxyURL)
 	merged := map[string]string{
-		"HTTPS_PROXY":         proxyURL,
-		"https_proxy":         proxyURL,
-		"NO_PROXY":            SandboxBrokerNoProxy,
-		"no_proxy":            SandboxBrokerNoProxy,
 		"SSL_CERT_FILE":       SandboxBrokerCABundleFile,
 		"REQUESTS_CA_BUNDLE":  SandboxBrokerCABundleFile,
 		"CURL_CA_BUNDLE":      SandboxBrokerCABundleFile,

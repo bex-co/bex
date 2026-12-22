@@ -232,7 +232,7 @@ func (m *SandboxManager) get(ctx context.Context, namespace, sandboxID string) (
 // fixture with it, as it does the session policy). For a sandbox in a group
 // the 443 rule keeps its serverNames and adds the broker's listener: Cilium
 // still refuses an unlisted SNI before the connection reaches the broker, and
-// a listed one reaches it whether or not the client honors HTTPS_PROXY.
+// a listed one reaches it with no proxy configured in the client.
 func RenderSandboxPolicy(namespace, sandboxID, groupID string, domains []string) (*unstructured.Unstructured, error) {
 	if len(validation.IsValidLabelValue(sandboxID)) != 0 || sandboxID == "" {
 		return nil, fmt.Errorf("sandbox egress: invalid sandbox id %q", sandboxID)

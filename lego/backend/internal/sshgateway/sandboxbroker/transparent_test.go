@@ -37,6 +37,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,7 +181,7 @@ func (h *transparentHarness) connect(t *testing.T, authority string, headers map
 // envoyHeaders are the headers Envoy adds for sandbox transparentPodIP's
 // connection to dst.
 func envoyHeaders(dst string) map[string]string {
-	return map[string]string{HeaderSandboxAddr: transparentPodIP + ":40312", HeaderOriginalDst: dst}
+	return map[string]string{headerSandboxAddr: transparentPodIP + ":40312", headerOriginalDst: dst}
 }
 
 func (h *transparentHarness) dialed(t *testing.T) string {
@@ -292,13 +293,13 @@ func TestTransparentTrustsTheHeadersOnlyFromThePodsNodeProxy(t *testing.T) {
 		status  int
 	}{
 		{"a sandbox Pod naming another", func(b *Broker) { b.Interceptors = staticInterceptors{} },
-			map[string]string{HeaderSandboxAddr: transparentOther + ":1", HeaderOriginalDst: transparentDst}, http.StatusForbidden},
+			map[string]string{headerSandboxAddr: transparentOther + ":1", headerOriginalDst: transparentDst}, http.StatusForbidden},
 		{"another node's proxy", func(b *Broker) { b.Interceptors = staticInterceptors{transparentPeerIP: "sandbox-node-b"} },
 			envoyHeaders(transparentDst), http.StatusForbidden},
-		{"no sandbox address", nil, map[string]string{HeaderOriginalDst: transparentDst}, http.StatusForbidden},
-		{"a sandbox address that is no Pod's", nil, map[string]string{HeaderSandboxAddr: "10.244.9.9:1", HeaderOriginalDst: transparentDst}, http.StatusForbidden},
-		{"a malformed sandbox address", nil, map[string]string{HeaderSandboxAddr: transparentPodIP, HeaderOriginalDst: transparentDst}, http.StatusForbidden},
-		{"no original destination", nil, map[string]string{HeaderSandboxAddr: transparentPodIP + ":1"}, http.StatusForbidden},
+		{"no sandbox address", nil, map[string]string{headerOriginalDst: transparentDst}, http.StatusForbidden},
+		{"a sandbox address that is no Pod's", nil, map[string]string{headerSandboxAddr: "10.244.9.9:1", headerOriginalDst: transparentDst}, http.StatusForbidden},
+		{"a malformed sandbox address", nil, map[string]string{headerSandboxAddr: transparentPodIP, headerOriginalDst: transparentDst}, http.StatusForbidden},
+		{"no original destination", nil, map[string]string{headerSandboxAddr: transparentPodIP + ":1"}, http.StatusForbidden},
 		{"an original destination off 443", nil, envoyHeaders("93.184.216.34:8443"), http.StatusForbidden},
 		{"node addresses unknown", func(b *Broker) { b.Interceptors = failingInterceptors{} }, envoyHeaders(transparentDst), http.StatusServiceUnavailable},
 		{"no interceptor list", func(b *Broker) { b.Interceptors = nil }, envoyHeaders(transparentDst), http.StatusServiceUnavailable},
@@ -326,7 +327,7 @@ func TestProxyEntryIgnoresTheTransparentHeaders(t *testing.T) {
 	srv := httptest.NewServer(b.Handler())
 	t.Cleanup(srv.Close)
 	h := &transparentHarness{addr: srv.Listener.Addr().String()}
-	headers := map[string]string{HeaderSandboxAddr: transparentOther + ":1", HeaderOriginalDst: transparentDst}
+	headers := map[string]string{headerSandboxAddr: transparentOther + ":1", headerOriginalDst: transparentDst}
 	if status, _, _, _ := h.connect(t, "api.example.com:443", headers); status != http.StatusForbidden || len(asked) != 1 || asked[0] != transparentPeerIP {
 		t.Fatalf("proxy CONNECT = %d, resolved %v, want 403 for the source address %s", status, asked, transparentPeerIP)
 	}
@@ -437,7 +438,7 @@ func TestTransparentCapsArePerPodAndAboveTheProxys(t *testing.T) {
 	if status, _, _, _ := h.connect(t, "-:443", envoyHeaders(transparentDst)); status != http.StatusTooManyRequests {
 		t.Fatalf("third concurrent CONNECT from one Pod = %d, want 429", status)
 	}
-	other := map[string]string{HeaderSandboxAddr: transparentOther + ":1", HeaderOriginalDst: transparentDst}
+	other := map[string]string{headerSandboxAddr: transparentOther + ":1", headerOriginalDst: transparentDst}
 	if status, body, _, _ := h.connect(t, "-:443", other); status != http.StatusOK {
 		t.Fatalf("another Pod's CONNECT = %d %q, want 200", status, body)
 	}
@@ -495,5 +496,71 @@ func TestKubeCiliumInternalAddrs(t *testing.T) {
 	now = now.Add(defaultInterceptorsTTL)
 	if _, _, err := k.NodeForAddr(ctx, netip.MustParseAddr("10.244.1.90")); err == nil {
 		t.Fatal("a failed list after the TTL answered from the stale map")
+	}
+}
+
+// Connections that need a fresh CiliumNode list share one: while it is in
+// flight none of them lists again, so a failing API server costs each of them
+// one list rather than queueing them behind each other's, and a caller that
+// goes away stops waiting.
+func TestKubeCiliumInternalAddrsSharesOneList(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	client := &restfake.RESTClient{
+		NegotiatedSerializer: scheme.Codecs.WithoutConversion(),
+		Client: restfake.CreateHTTPClient(func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+			<-release
+			return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		}),
+	}
+	k := &KubeCiliumInternalAddrs{REST: client}
+	addr := netip.MustParseAddr("10.244.1.90")
+	const callers = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, err := k.NodeForAddr(context.Background(), addr)
+			errs <- err
+		}()
+	}
+	for deadline := time.Now().Add(5 * time.Second); calls.Load() == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("no list started")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// While the list hangs, a caller whose connection goes away returns.
+	ctx, cancel := context.WithCancel(context.Background())
+	gone := make(chan error, 1)
+	go func() {
+		_, _, err := k.NodeForAddr(ctx, addr)
+		gone <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-gone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("a cancelled caller = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a cancelled caller kept waiting for the list")
+	}
+
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err == nil {
+			t.Error("a failed list answered without an error")
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("%d concurrent callers listed %d times, want 1", callers, n)
 	}
 }

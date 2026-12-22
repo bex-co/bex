@@ -1,6 +1,6 @@
 # w4 · m1208 — A brokered credential reaches a matching request on port 443 whatever the client does with proxy variables, as Render's egress gateway does
 
-**Worker:** worker4 **Goal:** inside a sandbox whose group has a credential, `curl --noproxy '*' https://<matching host>/<path>` reaches the destination with the credential injected. Render's egress gateway "automatically injects the credential into any matching request", and bex's broker reaches only clients that honor `HTTPS_PROXY`. ADR122's open divergence 1 closes, and the `sandboxes-brokered-credentials` ledger row reads `matched`. **Status:** blocked (t001–t005 done; t006's production walk waits for the pin that carries `e4528cb5eb`)
+**Worker:** worker4 **Goal:** inside a sandbox whose group has a credential, `curl --noproxy '*' https://<matching host>/<path>` reaches the destination with the credential injected. Render's egress gateway "automatically injects the credential into any matching request", and bex's broker reaches only clients that honor `HTTPS_PROXY`. ADR122's open divergence 1 closes, and the `sandboxes-brokered-credentials` ledger row reads `matched`. **Status:** done
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | [t003](done/t003.md) | Cluster and policies: Envoy config on, the broker listener, and the 443 redirect for every group sandbox — **DONE** | 1h15m | t001, t002 |
 | [t004](done/t004.md) | A kind check in CI that fails without the redirect — **DONE** | 1h | t003 |
 | [t005](done/t005.md) | The sandbox's proxy variables, the ADRs, the ledger row and the bex-sandboxes skill — **DONE** | 45m | t003 |
-| [t006](t006.md) | Live: on production a proxy-ignoring client gets the credential | 45m | t004, t005 |
-| [t007](t007.md) | Render parity | 20m | t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007, t008 |
-| [t010](t010.md) | Closeout | 10m | t009 |
+| [t006](done/t006.md) | Live: on production a proxy-ignoring client gets the credential — **DONE** | 45m | t004, t005 |
+| [t007](done/t007.md) | Render parity — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007, t008 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t009 |
 
 Total: **10 tasks, ~7h30m**.
 
@@ -112,3 +112,35 @@ _Listed 2026-12-21,_ once `app-cluster.yml`'s roll check passed on production fo
 
 - **The roll, confirmed.** `app-cluster.yml` run 50758448215 (`437e60a32c`) rolled `cilium-operator` and all 19 `cilium` agents on production with `rollOutCiliumPods` and `operator.rollOutPods` (Helm revision 5, 08:36:21Z; the operator by 08:36:36Z, the agents by 08:38:39Z), and `cilium-envoy`, whose template did not change, stayed Ready on all 19 nodes. Its roll check read `enable-envoy-config: true` and found both Envoy config CRDs, and every node was Ready after it. Only then was `e4528cb5eb` pushed: the listing, the `allow-list` listener, the guards (t003), the kind check and its workflow (t004) and the documents and skill (t005).
 - **Left: t006, then t007–t010.** The walk needs production to run `e4528cb5eb`: Argo applies the Envoy config and the redirect from `main`, and bex-api's image with the `allow-list` listener comes with the pin. Gate: pin must carry `e4528cb5eb`. Then walk t006 in `bex-canary` with the QA user (`bash scripts/qa-login.sh`, a temporary API key, the $1 fixture limit), drop the four proxy variables (t006 step 6) and close with t007–t010. The broker's `transparent` metric (t006 step 4) needs cluster access, and this machine's `HCLOUD_TOKEN` gets `401`; the walk's own results (a proxy-ignoring client injected, the Broker CA as issuer) already show the transparent entry.
+
+## Unblocked 2026-12-22 (`/loopx w4`, verified evidence)
+
+- **Affected:** t006–t010. **Source:** verified evidence, no user decision.
+- **The pin gate holds.** Production's pin `96819d121ef8` (`6397ec5ead chore(deploy): pin platform images to 96819d121ef8`) carries `e4528cb5eb`: `git merge-base --is-ancestor e4528cb5eb 96819d121ef8` succeeds, and `bex-api` and `bex-ssh-gateway` run that pin's operator image (`deploy/gitops/base/bex.yaml`).
+- **The cluster, read with `scripts/ops/fetch-app-kubeconfig.sh` (the Hetzner token works again).** 20 of 20 nodes Ready; `ds/cilium` and `ds/cilium-envoy` 20 of 20 Ready and up to date, `cilium-operator` 2 of 2; `cilium-config` reads `enable-envoy-config: true`; both Envoy config CRDs exist (created 08:36Z). Argo applied `CiliumClusterwideEnvoyConfig/sandbox-credential-broker` and `CiliumClusterwideNetworkPolicy/sandbox-credential-broker-redirect` (09:27Z, `Valid`), and the `bex-ssh-gateway` Service exposes `sbx-transparent:8087`.
+- **Next:** t006's walk in `bex-canary`, then t006 step 6 (the proxy variables) and t007–t010.
+
+## The production walk (t006, 2026-12-22, pin `96819d121ef8`)
+
+As the QA user in `bex-canary` (`tea-daif693dqjvc73e7as3g`) with a temporary API key, through `scripts/qa-mcp.py`'s `rest` command and `POST /v1/sandboxes/{id}/exec`:
+
+- **Fixtures, all `(disposable)`.** Group `sbg-dckspbn970bs73b8qcpg` `qa-m1208-transparent` (disposable). Credentials on `httpbin.org`: `qa-m1208-header` (header `X-Bex-Qa-Transparent`, paths `/anything/h/**`) and `qa-m1208-query` (query `qa_m1208_token`, paths `/anything/q/**`), so each request matches one of them (ADR122 D5). Three `starter` sandboxes (disposable): `sbx-dcksphn970bs73b8qd0g` `allow-all`, `sbx-dckspirru4pc73823sa0` `allow-list` naming only `httpbin.org`, and `sbx-dckspj7970bs73b8qd2g` `deny-all`.
+- **`allow-all`, proxy ignored.** The sandbox still carried `HTTPS_PROXY` (created before step 6). `curl --noproxy '*' 'https://httpbin.org/anything/h/x?x=1'` echoed `X-Bex-Qa-Transparent`, and `/anything/q/x?x=1` echoed `qa_m1208_token` beside `x=1`. Node's `https` module and Python's `http.client` (Python installed with `apt-get`; the script asserts no proxy variable in its environment), each run under `env -u HTTPS_PROXY -u https_proxy`, got the header on `/anything/h/…` and the query pair on `/anything/q/…`, over a certificate issued by `bex-sandbox-credential-broker-ca`. `curl --noproxy '*' -v https://example.com` showed `issuer: C=US; O=SSL Corporation; CN=Cloudflare TLS Issuing ECC CA 3`, example.com's own.
+- **`allow-list`.** `curl --noproxy '*' https://httpbin.org/anything/h/al` got `200` with the header. `example.com` did not resolve (`curl: (6)`), its address given with `--resolve` timed out, and through the proxy it was refused (`CONNECT tunnel failed, response 403`).
+- **`deny-all`.** No proxy variable in its environment; `httpbin.org` and `example.com` did not resolve, and both addresses given with `--resolve` timed out.
+- **The broker's counters** (port-forwarded `:9090` of both `bex-ssh-gateway` replicas): `bex_ssh_gateway_sandbox_broker_requests_total{entry="transparent",outcome="injected"}` 5 and 5, `{entry="transparent",outcome="passthrough"}` 2, `{entry="proxy",outcome="denied"}` 1, which is the walk's own requests (ten injected, counting a first Node attempt that made both requests and failed in its own output code; example.com's passthrough and the `allow-list` sandbox's `/get` with no matching path; the proxied example.com refusal). The cluster read: 20 of 20 `cilium` and `cilium-envoy` Ready, `enable-envoy-config: true`, the Envoy config and the redirect policy applied.
+- **Cleanup.** The three sandboxes terminated at 01:10:12Z–01:10:14Z (each answers `status: terminated`, the workspace's sandbox list is empty, no Pod carries the group's label), both credentials deleted (`202`, then `404`), the group deleted (`204`, then `404`; `bex-canary` lists only its Default group), the key revoked and the QA session logged out at 01:10:44Z.
+- **Cost.** The group lived 6 minutes and each sandbox 5 (01:05:10Z–01:10:14Z) on `starter` (0.5 vCPU, 512 MiB). At bex's list price (`sandboxUsage`, $0.084 a vCPU-hour and $0.0133 a GB-hour) that is at most $0.0041 a sandbox even at full use, about $0.012 for the walk, within the $1 limit.
+
+**Step 6, the proxy variables.** With steps 2–4 holding, `BrokerConfig.Inject` (`lego/backend/internal/sandbox/broker_wiring.go`) no longer sets `HTTPS_PROXY`, `https_proxy`, `NO_PROXY` or `no_proxy`; the CA variables and bootstrap stay, and a caller's own variables still win. `SandboxBrokerNoProxy` is gone. `assertNoProxyEnv` checks the env in `TestBrokerConfigInjectMatrix`, the create path (`TestSandboxGroupLabelAndBrokerWiringAcrossCreateAndResume`) and snapshot restore (`TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets`), and `TestSandboxPodWiringEndToEnd` now names the broker as its client's proxy itself, standing in on loopback for Cilium's redirect; each fails with the four variables put back. ADR122 (Status, D6 and its item 8, divergence 1), ADR104, ADR018's sandbox row, ADR123, the CLI checklist and the `sandboxes-brokered-credentials` ledger row (`matched`) say so. A sandbox created before keeps the variables it was created with and its path through `:8086`.
+
+**DoD item 2, the kind check in CI.** Its three runs on `main` had failed at `render_allow_list` (`go: ../go.work requires go >= 1.27.5`), the step [w22/111](../../../w22/111.md) names. `132031a697` (`fix(ci)`) runs that `go run` with `GOWORK=off`.
+
+## Closed 2026-12-22
+
+- **DoD 1** holds by t006's walk above. **DoD 2:** `sandbox-transparent-broker.yml` run 50943199628 on `132031a697` passed, its step 5 included ("without the redirect the same request gets no credential"). **DoD 3:** `transparent_test.go`. **DoD 4:** t005's documents, and the ledger row reads `matched`.
+- **t007 (Render parity):** Render's page (hash `7b065c3570a1`, unchanged) agrees clause by clause with the walk; the dashboard's credential copy, the MCP tool descriptions, `docs/bex-cli.md` and the bex-sandboxes skill name no proxy. No drift to file.
+- **t008 (Simplify):** the CiliumNode list is shared among the connections that need it instead of queueing them behind the mutex, plus smaller cleanups (`done/t008.md`).
+- **t009 (Test coverage):** six mutations, each failing a test (`done/t009.md`).
+- **Node's built-in `fetch` (step 2 as [w9/162](../../../w9/done/162.md) extended it, 02:22:50Z–02:23:20Z).** In another disposable group `sbg-dckttun970bs73b8qlcg` (disposable) with the same two credentials, a `starter` `allow-all` sandbox `sbx-dckttv3ru4pc738244bg` (disposable) on Node 24.22.2 ran `fetch` under `env -u HTTPS_PROXY -u https_proxy -u NO_PROXY -u no_proxy -u NODE_USE_ENV_PROXY`: `/anything/h/fetch` carried the header and `/anything/q/fetch?x=1` the query pair. The sandbox was terminated, both credentials and the group answer `404`, the key was revoked and the session logged out; under a minute of a `starter` sandbox, below $0.001.
+

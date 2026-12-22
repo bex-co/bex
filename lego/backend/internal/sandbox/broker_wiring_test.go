@@ -230,6 +230,17 @@ func TestBrokerConfigResolveCAPEMFromURLAndCacheFallback(t *testing.T) {
 	}
 }
 
+// assertNoProxyEnv fails when env carries any proxy variable: bex sets none in
+// a sandbox, as Render sets none (w4/m1208, ADR122 D6 item 8).
+func assertNoProxyEnv(t *testing.T, env map[string]string) {
+	t.Helper()
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"} {
+		if v, ok := env[k]; ok {
+			t.Errorf("env[%q] = %q, want unset: a sandbox has no proxy variable", k, v)
+		}
+	}
+}
+
 func TestBrokerConfigInjectMatrix(t *testing.T) {
 	now := time.Now().UTC()
 	caPEM, _, _, _ := generateTestCA(t, "broker-ca", true, now.Add(-time.Hour), now.Add(24*time.Hour))
@@ -247,8 +258,8 @@ func TestBrokerConfigInjectMatrix(t *testing.T) {
 	} {
 		t.Run(string(policy.Default), func(t *testing.T) {
 			entry, env := cfg.Inject(context.Background(), policy, baseTmpl, map[string]string{
-				"USER_VAR": "ok",
-				"NO_PROXY": "custom.internal,localhost",
+				"USER_VAR":      "ok",
+				"SSL_CERT_FILE": "/opt/own/ca.pem",
 			})
 			if len(entry) != 3 || entry[0] != "/bin/sh" || entry[1] != "-c" {
 				t.Fatalf("unexpected entrypoint: %v", entry)
@@ -257,11 +268,7 @@ func TestBrokerConfigInjectMatrix(t *testing.T) {
 				t.Fatalf("entrypoint missing CA bootstrap or original command: %s", entry[2])
 			}
 			wantEnv := map[string]string{
-				"HTTPS_PROXY":         proxyURL,
-				"https_proxy":         proxyURL,
-				"NO_PROXY":            "custom.internal,localhost", // caller wins
-				"no_proxy":            SandboxBrokerNoProxy,
-				"SSL_CERT_FILE":       SandboxBrokerCABundleFile,
+				"SSL_CERT_FILE":       "/opt/own/ca.pem", // caller wins
 				"REQUESTS_CA_BUNDLE":  SandboxBrokerCABundleFile,
 				"CURL_CA_BUNDLE":      SandboxBrokerCABundleFile,
 				"NODE_EXTRA_CA_CERTS": SandboxBrokerCACertFile,
@@ -272,8 +279,33 @@ func TestBrokerConfigInjectMatrix(t *testing.T) {
 					t.Errorf("env[%q] = %q, want %q", k, env[k], want)
 				}
 			}
+			if len(env) != len(wantEnv) {
+				t.Errorf("env = %v, want exactly %v", env, wantEnv)
+			}
+			assertNoProxyEnv(t, env)
 		})
 	}
+
+	// A sandbox has no proxy variable, as on Render (w4/m1208): its TCP 443
+	// reaches the broker through Cilium's redirect. A caller's own proxy
+	// variables still pass through unchanged.
+	t.Run("caller proxy variables win", func(t *testing.T) {
+		own := map[string]string{
+			"HTTPS_PROXY": "http://corp-proxy.example:3128",
+			"NO_PROXY":    "custom.internal,localhost",
+		}
+		_, env := cfg.Inject(context.Background(), &NetworkPolicy{Default: NetworkPolicyAllowAll}, baseTmpl, own)
+		for k, want := range own {
+			if env[k] != want {
+				t.Errorf("env[%q] = %q, want the caller's %q", k, env[k], want)
+			}
+		}
+		for _, k := range []string{"https_proxy", "no_proxy"} {
+			if v, ok := env[k]; ok {
+				t.Errorf("env[%q] = %q, want unset: the broker sets no proxy variable", k, v)
+			}
+		}
+	})
 
 	t.Run("custom non-shell entrypoint wraps with exec $@", func(t *testing.T) {
 		customTmpl := Template{Image: "python:3.13", Entrypoint: []string{"python3", "-m", "http.server"}}
@@ -729,9 +761,10 @@ func TestSandboxGroupLabelAndBrokerWiringAcrossCreateAndResume(t *testing.T) {
 	if req1.Metadata[sessionegress.SandboxGroupLabel] != defaultGroupID {
 		t.Fatalf("default create group label = %q, want %q", req1.Metadata[sessionegress.SandboxGroupLabel], defaultGroupID)
 	}
-	if req1.Env["HTTPS_PROXY"] != proxyURL || req1.Env["SSL_CERT_FILE"] != SandboxBrokerCABundleFile || req1.Env["HOME"] != "/home/render" {
+	if req1.Env["SSL_CERT_FILE"] != SandboxBrokerCABundleFile || req1.Env["HOME"] != "/home/render" {
 		t.Fatalf("default allow-all env missing broker wiring: %v", req1.Env)
 	}
+	assertNoProxyEnv(t, req1.Env)
 
 	// 2. Explicit group + allow-list
 	if _, err := svc.Create(ctx, CreateRequest{
@@ -748,9 +781,10 @@ func TestSandboxGroupLabelAndBrokerWiringAcrossCreateAndResume(t *testing.T) {
 	if req2.Metadata[sessionegress.SandboxGroupLabel] != explicitGroupID {
 		t.Fatalf("explicit create group label = %q, want %q", req2.Metadata[sessionegress.SandboxGroupLabel], explicitGroupID)
 	}
-	if req2.Env["HTTPS_PROXY"] != proxyURL || req2.Env["NODE_EXTRA_CA_CERTS"] != SandboxBrokerCACertFile {
+	if req2.Env["NODE_EXTRA_CA_CERTS"] != SandboxBrokerCACertFile {
 		t.Fatalf("allow-list env missing broker wiring: %v", req2.Env)
 	}
+	assertNoProxyEnv(t, req2.Env)
 
 	// 3. Explicit group + deny-all: stamps group label, ZERO proxy/CA wiring
 	if _, err := svc.Create(ctx, CreateRequest{
@@ -764,9 +798,10 @@ func TestSandboxGroupLabelAndBrokerWiringAcrossCreateAndResume(t *testing.T) {
 	if req3.Metadata[sessionegress.SandboxGroupLabel] != explicitGroupID {
 		t.Fatalf("deny-all group label = %q, want %q", req3.Metadata[sessionegress.SandboxGroupLabel], explicitGroupID)
 	}
-	if _, ok := req3.Env["HTTPS_PROXY"]; ok {
-		t.Fatalf("deny-all must not inject HTTPS_PROXY: %v", req3.Env)
+	if _, ok := req3.Env["SSL_CERT_FILE"]; ok {
+		t.Fatalf("deny-all must not inject the broker CA variables: %v", req3.Env)
 	}
+	assertNoProxyEnv(t, req3.Env)
 	if strings.Contains(strings.Join(req3.Entrypoint, " "), "sandbox-broker-ca") {
 		t.Fatalf("deny-all must not inject broker CA bootstrap: %v", req3.Entrypoint)
 	}
