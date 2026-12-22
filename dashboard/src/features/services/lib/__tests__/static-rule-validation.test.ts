@@ -29,10 +29,32 @@ describe("static-site rule validation", () => {
       "https://user@example.org/x",
       "https://*.example.org/x",
       "https:///x",
+      "https://../target",
+      "https://-/x",
+      "https://a..b/x",
+      "https://.example.com/x",
+      "https://-example.com/x",
+      "https://example-.com/x",
+      "http://127.1/health",
+      "http://0177.0.0.1/",
+      "http://0x7f.0.0.1/",
+      "http://127.0x1/",
+      "http://2130706433/",
+      "https://[fe80::1%25eth0]/x",
+      "https://example.com:99999/x",
     ]) {
       expect(
         routeErrors({ type: "redirect", source: "/old", destination }),
       ).toEqual({ destination: "services.staticRuleExternalHost" });
+    }
+    for (const destination of [
+      "https://203.0.114.7/x",
+      "https://[2606:4700::1111]/x",
+      "https://[2606:4700::1111]:8443/x",
+    ]) {
+      expect(
+        routeErrors({ type: "redirect", source: "/old", destination }),
+      ).toEqual({});
     }
   });
 
@@ -361,7 +383,6 @@ describe("static-site rule caps and external rewrite host validation (w33/m1112)
     "http://127.0.0.1/api",
     "http://127.255.255.254:8080/api",
     "http://localhost:8080/api",
-    "http://LOCALHOST./api",
     "http://bex-api:8080/api",
     "http://10.0.0.5/api",
     "http://172.16.0.1/api",
@@ -399,7 +420,6 @@ describe("static-site rule caps and external rewrite host validation (w33/m1112)
     "https://svc.cluster.local/api",
     "https://app.internal/api",
     "https://printer.LOCAL/api",
-    "https://API.INTERNAL./v1",
     "https://sub.localhost/api",
     "https://db.svc/api",
     "https://nas.lan/api",
@@ -423,6 +443,7 @@ describe("static-site rule caps and external rewrite host validation (w33/m1112)
     "http://100.128.0.1/api",
     "https://my-internal.example.com/api",
     "https://local.example.org/api",
+    "https://[2606:4700::1111]:8443/api",
   ])("accepts rewrite destination targeting public host %s", (destination) => {
     expect(
       routeErrors({ type: "rewrite", source: "/api/*", destination }),
@@ -446,6 +467,9 @@ describe("static-site rule caps and external rewrite host validation (w33/m1112)
     "http://user@[::1]/api",
     "http://[::1]/bad\\path",
     "http://[not-ipv6]/api",
+    // The server refuses a trailing root dot before it judges the host.
+    "http://LOCALHOST./api",
+    "https://API.INTERNAL./v1",
   ])(
     "keeps generic external-host syntax error for malformed rewrite URL %s",
     (destination) => {

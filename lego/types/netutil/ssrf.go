@@ -22,6 +22,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -106,10 +107,10 @@ var nonPublicHostSuffixes = []string{
 // url.URL.Hostname()) can never be a publicly accessible origin: an empty
 // host, an IP in UnsafeOriginIP (including IPv4-mapped IPv6 and zoned IPv6), a
 // single-label hostname (such as "localhost" or "bex-api"), a non-canonical
-// dotted numeric IPv4 form with an all-numeric final label (such as "127.1" or
-// "0177.0.0.1"), or a name ending in a local, internal, or cluster-internal
-// suffix. DNS names that resolve to a non-public address are caught at dial
-// time by SafeDialContext.
+// dotted numeric IPv4 form with an all-numeric or hex-prefixed final label
+// (such as "127.1", "0177.0.0.1", "0x7f.0.0.1", or "127.0x1"), or a name
+// ending in a local, internal, or cluster-internal suffix. DNS names that
+// resolve to a non-public address are caught at dial time by SafeDialContext.
 func UnsafeOriginHost(host string) bool {
 	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" {
@@ -129,7 +130,7 @@ func UnsafeOriginHost(host string) bool {
 	if !strings.Contains(host, ".") {
 		return true
 	}
-	if isAllASCIIDigits(host[strings.LastIndexByte(host, '.')+1:]) {
+	if isNumericIPv4Label(host[strings.LastIndexByte(host, '.')+1:]) {
 		return true
 	}
 	for _, suffix := range nonPublicHostSuffixes {
@@ -140,9 +141,78 @@ func UnsafeOriginHost(host string) bool {
 	return false
 }
 
-func isAllASCIIDigits(s string) bool {
+// ValidLiteralURLHost reports whether u names a syntactically valid literal
+// host for an HTTP(S) URL without userinfo or opaque data: either an unzoned
+// canonical IP literal (bare IPv4 or bracketed IPv6) or an RFC 1123 DNS
+// hostname whose labels are 1..63 ASCII [a-zA-Z0-9-] bytes with no leading or
+// trailing hyphens or dots and whose final label is neither all-numeric nor
+// hex-prefixed (WHATWG URL "ends in a number").
+func ValidLiteralURLHost(u *url.URL) bool {
+	if u == nil || u.User != nil || u.Opaque != "" {
+		return false
+	}
+	host := u.Hostname()
+	if host == "" {
+		return false
+	}
+	bracketed := strings.HasPrefix(u.Host, "[")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if addr.Zone() != "" {
+			return false
+		}
+		// RFC 3986: brackets wrap IPv6 literals only, and IPv6 literals must
+		// appear in brackets.
+		return addr.Is6() == bracketed
+	}
+	if bracketed {
+		return false
+	}
+	return validDNSHostname(host)
+}
+
+func validDNSHostname(host string) bool {
+	if len(host) == 0 || len(host) > 253 {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := range len(label) {
+			if !isDNSLabelByte(label[i]) {
+				return false
+			}
+		}
+	}
+	return !isNumericIPv4Label(labels[len(labels)-1])
+}
+
+func isDNSLabelByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
+}
+
+func isASCIIHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+// isNumericIPv4Label reports whether s matches WHATWG URL §3.5's "ends in a
+// number" check: all ASCII digits (decimal or octal) or a hex-prefixed part
+// ("0x" / "0X" followed by zero or more ASCII hex digits).
+func isNumericIPv4Label(s string) bool {
 	if s == "" {
 		return false
+	}
+	if len(s) >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
+		for i := 2; i < len(s); i++ {
+			if !isASCIIHexDigit(s[i]) {
+				return false
+			}
+		}
+		return true
 	}
 	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {

@@ -852,28 +852,20 @@ func hasHTTPScheme(dest string) bool {
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
-// safeAbsoluteHost accepts only a literal DNS-style host (optionally with a
-// numeric port) and no userinfo: a capture expands in the path after the
-// authority, so it can never change which host the Location names.
+// safeAbsoluteHost accepts only a valid literal DNS hostname or canonical IP
+// literal (optionally with a 1..65535 TCP port) and no userinfo: a capture
+// expands in the path after the authority, so it can never change which host
+// the Location names.
 func safeAbsoluteHost(u *url.URL) bool {
-	if u.User != nil || u.Opaque != "" {
-		return false
-	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return false
 	}
-	host := u.Hostname()
-	if host == "" {
+	if !netutil.ValidLiteralURLHost(u) {
 		return false
 	}
-	for _, c := range host {
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' {
-			continue
-		}
-		return false
-	}
-	for _, c := range u.Port() {
-		if c < '0' || c > '9' {
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n < 1 {
 			return false
 		}
 	}

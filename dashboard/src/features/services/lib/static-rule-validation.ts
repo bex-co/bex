@@ -62,9 +62,15 @@ export const MAX_STATIC_ROUTES = 100;
 export const MAX_STATIC_HEADERS = 100;
 
 // A redirect (w8/162) or a rewrite (w8/184) may name a full http(s) URL, as on
-// Render: a literal DNS-style host, no credentials, no wildcard. The server
-// also refuses a rewrite whose host can never be public.
-const EXTERNAL_REDIRECT = /^https?:\/\/[a-z0-9.-]+(:\d+)?([/?#][^\\\s]*)?$/i;
+// Render: a valid DNS hostname or canonical IP literal, an optional port, no
+// credentials, no wildcard. The server also refuses a rewrite whose host can
+// never be public.
+const EXTERNAL_REDIRECT = /^https?:\/\/([^/?#\\\s]+)([/?#][^\\\s]*)?$/i;
+const EXTERNAL_AUTHORITY = /^(?:\[([^\]]+)\]|([^:[\]]+))(?::(\d+))?$/;
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+// A final label like this makes the host an IPv4 address in a non-canonical
+// spelling (127.1, 0x7f.0.0.1), not a DNS name.
+const NUMERIC_IPV4_LABEL = /^(?:\d+|0x[0-9a-f]*)$/i;
 const BRACKETED_IPV6_URL = /^https?:\/\/\[([^\]]+)\](:\d+)?([/?#][^\\\s]*)?$/i;
 
 // Non-public DNS suffixes mirroring lego/types/netutil/ssrf.go.
@@ -196,6 +202,8 @@ function privateBracketedIPv6Rewrite(value: string): boolean {
 // (ADR103 row #4). Only called when route.type === "rewrite".
 function privateRewriteHost(value: string): boolean {
   const authority = value.slice(value.indexOf("//") + 2).split(/[/?#]/, 1)[0];
+  // privateBracketedIPv6Rewrite judges an IPv6 literal.
+  if (authority.startsWith("[")) return false;
   const host = authority.split(":", 1)[0].toLowerCase().replace(/\.+$/, "");
   if (host === "") return false;
   const ipv4 = parseCanonicalIPv4(host);
@@ -204,12 +212,34 @@ function privateRewriteHost(value: string): boolean {
   return NON_PUBLIC_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
 }
 
+function validDNSHostname(host: string): boolean {
+  const labels = host.split(".");
+  return (
+    host.length <= 253 &&
+    labels.every((label) => DNS_LABEL.test(label)) &&
+    !NUMERIC_IPV4_LABEL.test(labels[labels.length - 1])
+  );
+}
+
+// Mirrors lego/types/netutil/ssrf.go ValidLiteralURLHost plus the server's
+// 1..65535 port check.
+function validExternalAuthority(authority: string): boolean {
+  const match = EXTERNAL_AUTHORITY.exec(authority);
+  if (!match) return false;
+  const [, ipv6, host, port] = match;
+  if (port !== undefined && (Number(port) < 1 || Number(port) > 65535)) {
+    return false;
+  }
+  if (ipv6 !== undefined) return parseCanonicalIPv6(ipv6) !== null;
+  return parseCanonicalIPv4(host) !== null || validDNSHostname(host);
+}
+
 function externalRedirectError(value: string): keyof typeof en | undefined {
+  const match = EXTERNAL_REDIRECT.exec(value);
   if (
-    !EXTERNAL_REDIRECT.test(value) ||
-    unsafeDestination(
-      value.slice(value.indexOf("//") + 2).replace(/^[^/?#]*/, ""),
-    )
+    !match ||
+    !validExternalAuthority(match[1]) ||
+    unsafeDestination(match[2] ?? "")
   ) {
     return "services.staticRuleExternalHost";
   }

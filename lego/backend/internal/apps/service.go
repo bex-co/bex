@@ -8120,9 +8120,10 @@ func isHTTPURLPrefix(dest string) bool {
 }
 
 // validateExternalRedirect accepts an absolute http(s) redirect destination
-// whose host is literal: a DNS-style name (optionally with a numeric port), no
-// userinfo, no wildcard or :splat before the path. Captures expand only in the
-// path, so they can never change the host the Location names.
+// whose host is literal: a valid DNS hostname or canonical IP literal
+// (optionally with a numeric port), no userinfo, no wildcard or :splat before
+// the path. Captures expand only in the path, so they can never change the
+// host the Location names.
 func validateExternalRedirect(i int, dest string) error {
 	bad := func(why string) error {
 		return fmt.Errorf("%w: routes[%d].destination %s", core.ErrBadRequest, i, why)
@@ -8130,7 +8131,7 @@ func validateExternalRedirect(i int, dest string) error {
 	if len(dest) > maxStaticPathLen {
 		return bad(fmt.Sprintf("must not exceed %d bytes", maxStaticPathLen))
 	}
-	if strings.ContainsAny(dest, "\\") || strings.IndexFunc(dest, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+	if strings.ContainsAny(dest, "\\") || hasControlChar(dest) {
 		return bad("must be a valid URL without backslashes or control characters")
 	}
 	parsed, err := url.Parse(dest)
@@ -8140,12 +8141,7 @@ func validateExternalRedirect(i int, dest string) error {
 	if _, err := url.QueryUnescape(parsed.RawQuery); err != nil {
 		return bad("must be a valid URL")
 	}
-	host := parsed.Hostname()
-	hostOK := host != "" && parsed.User == nil && parsed.Opaque == ""
-	for _, c := range host {
-		hostOK = hostOK && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.')
-	}
-	if !hostOK {
+	if !netutil.ValidLiteralURLHost(parsed) {
 		return bad("must name a literal host (no wildcard, placeholder or credentials) in an http(s) URL")
 	}
 	if !core.ValidOptionalPort(parsed.Port()) {
@@ -8225,9 +8221,14 @@ func validateRoutes(routes []StaticRouteView) error {
 		if t != "redirect" && t != "rewrite" {
 			return fmt.Errorf("%w: routes[%d].type must be redirect or rewrite", core.ErrBadRequest, i)
 		}
-		if source := strings.TrimSpace(r.Source); !strings.HasPrefix(source, "/") {
+		source := strings.TrimSpace(r.Source)
+		if !strings.HasPrefix(source, "/") {
 			return fmt.Errorf("%w: routes[%d].source must be a path starting with /", core.ErrBadRequest, i)
-		} else if len(source) > maxStaticPathLen {
+		}
+		if hasControlChar(r.Source) {
+			return fmt.Errorf("%w: routes[%d].source must not contain control characters", core.ErrBadRequest, i)
+		}
+		if len(source) > maxStaticPathLen {
 			return fmt.Errorf("%w: routes[%d].source must not exceed %d bytes", core.ErrBadRequest, i, maxStaticPathLen)
 		}
 		dest := strings.TrimSpace(r.Destination)
@@ -8243,7 +8244,7 @@ func validateRoutes(routes []StaticRouteView) error {
 		if !isHTTPURLPrefix(dest) && firstSegmentHasColon(dest) {
 			return fmt.Errorf("%w: routes[%d].destination must be a path or an http(s) URL", core.ErrBadRequest, i)
 		}
-		if err := validateRoutePlaceholders(i, strings.TrimSpace(r.Source), dest); err != nil {
+		if err := validateRoutePlaceholders(i, source, dest); err != nil {
 			return err
 		}
 		// Render lets a redirect leave the site (a CDN, a moved domain, w8/162),
@@ -8253,6 +8254,9 @@ func validateRoutes(routes []StaticRouteView) error {
 		// or cluster-internal host is refused here and every resolved address
 		// again at fetch time (staticserver/proxy.go).
 		if isHTTPURLPrefix(dest) {
+			if hasControlChar(r.Destination) {
+				return fmt.Errorf("%w: routes[%d].destination must be a valid URL without backslashes or control characters", core.ErrBadRequest, i)
+			}
 			if err := validateExternalRedirect(i, dest); err != nil {
 				return err
 			}
@@ -8265,6 +8269,9 @@ func validateRoutes(routes []StaticRouteView) error {
 		}
 		if len(dest) > maxStaticPathLen {
 			return fmt.Errorf("%w: routes[%d].destination must not exceed %d bytes", core.ErrBadRequest, i, maxStaticPathLen)
+		}
+		if hasControlChar(r.Destination) {
+			return fmt.Errorf("%w: routes[%d].destination must be a valid local URL", core.ErrBadRequest, i)
 		}
 		// round-5 finding 11: a leading "/" is not enough. "//host" (protocol-
 		// relative) and "/\host" (browsers normalize backslash to slash) are
@@ -8305,7 +8312,7 @@ func isNetworkPathReference(p string) bool {
 	if strings.HasPrefix(p, "//") || strings.HasPrefix(p, `/\`) {
 		return true
 	}
-	return strings.ContainsRune(p, '\\') || strings.IndexFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0
+	return strings.ContainsRune(p, '\\') || hasControlChar(p)
 }
 
 // validateHeaders rejects a malformed custom-header list: each rule needs a
@@ -8322,10 +8329,14 @@ func validateHeaders(headers []StaticHeaderView) error {
 		return fmt.Errorf("%w: headers must not exceed %d items", core.ErrBadRequest, maxStaticHeaders)
 	}
 	for i, h := range headers {
-		if !strings.HasPrefix(strings.TrimSpace(h.Path), "/") {
+		path := strings.TrimSpace(h.Path)
+		if !strings.HasPrefix(path, "/") {
 			return fmt.Errorf("%w: headers[%d].path must be a path starting with /", core.ErrBadRequest, i)
 		}
-		if len(strings.TrimSpace(h.Path)) > maxStaticPathLen {
+		if hasControlChar(h.Path) {
+			return fmt.Errorf("%w: headers[%d].path must not contain control characters", core.ErrBadRequest, i)
+		}
+		if len(path) > maxStaticPathLen {
 			return fmt.Errorf("%w: headers[%d].path must not exceed %d bytes", core.ErrBadRequest, i, maxStaticPathLen)
 		}
 		if name := strings.TrimSpace(h.Name); name == "" {

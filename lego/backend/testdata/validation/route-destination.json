@@ -17,6 +17,8 @@
   { "input": "a", "repeat": 2048, "valid": true, "why": "the 2048 byte budget" },
   { "input": "https://example.org/landing", "valid": true },
   { "input": "https://cdn.example.com/docs/*", "valid": true },
+  { "input": "https://203.0.114.7/x", "valid": true, "why": "canonical IPv4 literal host" },
+  { "input": "https://[2606:4700::1111]/x", "valid": true, "why": "canonical bracketed IPv6 literal host" },
   { "input": "", "valid": false, "why": "required" },
   { "input": "   ", "valid": false, "why": "required once trimmed" },
   { "input": "a", "repeat": 2049, "valid": false },
@@ -33,5 +35,18 @@
   { "input": "api%zz", "valid": false, "why": "a malformed escape" },
   { "input": "docs/:nobody", "valid": false, "why": "a :name the source /docs/* does not declare" },
   { "input": "https://user@example.org/x", "valid": false, "why": "credentials in an external URL" },
-  { "input": "https://*.example.org/x", "valid": false, "why": "a wildcard host" }
+  { "input": "https://*.example.org/x", "valid": false, "why": "a wildcard host" },
+  { "input": "https://../target", "valid": false, "why": "dot-only host (w34-routine/105)" },
+  { "input": "https://-/x", "valid": false, "why": "hyphen-only host (w34-routine/105)" },
+  { "input": "https://a..b/x", "valid": false, "why": "empty DNS label (w34-routine/105)" },
+  { "input": "https://.example.com/x", "valid": false, "why": "leading dot host (w34-routine/105)" },
+  { "input": "https://-example.com/x", "valid": false, "why": "leading hyphen label (w34-routine/105)" },
+  { "input": "https://example-.com/x", "valid": false, "why": "trailing hyphen label (w34-routine/105)" },
+  { "input": "http://127.1/health", "valid": false, "why": "non-canonical shorthand IPv4 host (w34-routine/105)" },
+  { "input": "http://0177.0.0.1/", "valid": false, "why": "non-canonical octal IPv4 host (w34-routine/105)" },
+  { "input": "http://0x7f.0.0.1/", "valid": false, "why": "non-canonical hex IPv4 host (w34-routine/105)" },
+  { "input": "http://127.0x1/", "valid": false, "why": "non-canonical hex final-label IPv4 host (w34-routine/105)" },
+  { "input": "http://2130706433/", "valid": false, "why": "non-canonical integer IPv4 host (w34-routine/105)" },
+  { "input": "https://[fe80::1%25eth0]/x", "valid": false, "why": "zoned IPv6 host (w34-routine/105)" },
+  { "input": "https://example.com:99999/x", "valid": false, "why": "out-of-range TCP port" }
 ]

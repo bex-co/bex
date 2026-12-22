@@ -30,6 +30,7 @@ func TestRedirectToExternalHost(t *testing.T) {
 		{Type: "redirect", Source: "/maps/*", Destination: "https://cdn.example.com/maps/*"},
 		{Type: "redirect", Source: "/old", Destination: "https://example.org/new?x=1"},
 		{Type: "redirect", Source: "/at/*", Destination: "https://cdn.example.com/:splat"},
+		{Type: "redirect", Source: "/v6", Destination: "https://[2606:4700::1111]/v6"},
 	}
 	for _, tc := range []struct {
 		path, location string
@@ -42,6 +43,7 @@ func TestRedirectToExternalHost(t *testing.T) {
 		{"/old", "https://example.org/new?x=1", http.StatusMovedPermanently},
 		{"/at/@evil.com/x", "https://cdn.example.com/@evil.com/x", http.StatusMovedPermanently},
 		{"/at//evil.com", "https://cdn.example.com/evil.com", http.StatusMovedPermanently},
+		{"/v6", "https://[2606:4700::1111]/v6", http.StatusMovedPermanently},
 	} {
 		h, _ := newTestHandler(t, Site{Routes: routes}, nil)
 		response := do(h, http.MethodGet, tc.path)
@@ -55,6 +57,9 @@ func TestRedirectDestinationRefusals(t *testing.T) {
 	for _, dest := range []string{
 		"https://*.example.com/x", "https://:splat/x", "https://user@host.example/x",
 		"https:///x", "//host/x", `https://host.example\@evil/x`, "ftp://host.example/x", "https://host.example/\x01",
+		"https://../target", "https://-/x", "https://a..b/x", "https://.example.com/x", "https://-example.com/x",
+		"http://127.1/health", "http://0177.0.0.1/", "http://0x7f.0.0.1/", "http://127.0x1/", "http://2130706433/",
+		"https://[fe80::1%25eth0]/x", "https://[example.com]/x", "https://example.com:0/x", "https://example.com:99999/x",
 	} {
 		if _, err := expandDest(dest, "a", true); err == nil {
 			t.Errorf("redirect destination %q accepted", dest)

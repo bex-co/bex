@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -252,7 +253,16 @@ func TestUnsafeOriginHost(t *testing.T) {
 		"0.0.0.0",
 		"127.1",
 		"0177.0.0.1",
+		"0x7f.0.0.1",
+		"0x7f.0x0.0x0.0x1",
+		"127.0x1",
+		"0x7f.0x1",
+		"0177.0.0.0x1",
+		"0x7f.0x",
+		"127.0x1.",
+		"example.0x1",
 		"2130706433",
+		"0x7f000001",
 		"localhost",
 		"LOCALHOST.",
 		"app.localhost",
@@ -287,6 +297,82 @@ func TestUnsafeOriginHost(t *testing.T) {
 	for _, host := range safe {
 		if netutil.UnsafeOriginHost(host) {
 			t.Errorf("UnsafeOriginHost(%q) = true; want false", host)
+		}
+	}
+}
+
+func TestValidLiteralURLHost(t *testing.T) {
+	valid := []string{
+		"https://example.com/x",
+		"HTTPS://Example.org:8443/x",
+		"https://123.example.com/x",
+		"https://0x.example.com/x",
+		"https://xn--bcher-kva.example/x",
+		"http://localhost:3000/callback",
+		"http://127.0.0.1/callback",
+		"https://203.0.114.7/x",
+		"https://[2606:4700::1111]/x",
+		"https://[2606:4700::1111]:8443/x",
+		"http://[::1]/x",
+	}
+	for _, raw := range valid {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("url.Parse(%q): %v", raw, err)
+		}
+		if !netutil.ValidLiteralURLHost(u) {
+			t.Errorf("ValidLiteralURLHost(%q) = false; want true", raw)
+		}
+	}
+
+	invalid := []string{
+		"https:///x",
+		"https://:443/x",
+		"https://user@example.com/x",
+		"https://*.example.com/x",
+		"https://../target",
+		"https://./target",
+		"https://-/x",
+		"https://a..b/x",
+		"https://.example.com/x",
+		"https://example.com./x",
+		"https://example.com../x",
+		"https://-example.com/x",
+		"https://example-.com/x",
+		"https://a.-b.com/x",
+		"https://a.b-.com/x",
+		"https://" + strings.Repeat("a", 64) + ".example.com/x",
+		"https://" + strings.Repeat("a.", 127) + "com/x",
+		"https://[fe80::1%25eth0]/x",
+		"http://127.1/health",
+		"http://0177.0.0.1/",
+		"http://0x7f.0.0.1/",
+		"http://0x7f.0x0.0x0.0x1/",
+		"http://127.0x1/",
+		"http://0x7f.0x/",
+		"http://2130706433/",
+		"http://0x7f000001/",
+		"https://example.123/x",
+		"https://example.0x1/x",
+	}
+	for _, raw := range invalid {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("url.Parse(%q): %v", raw, err)
+		}
+		if netutil.ValidLiteralURLHost(u) {
+			t.Errorf("ValidLiteralURLHost(%q) = true; want false", raw)
+		}
+	}
+	for _, u := range []*url.URL{
+		nil,
+		{Scheme: "https", Host: "[example.com]"},
+		{Scheme: "https", Host: "[127.0.0.1]"},
+		{Scheme: "https", Host: "2606:4700::1111"},
+		{Scheme: "https", Opaque: "example.com/x"},
+	} {
+		if netutil.ValidLiteralURLHost(u) {
+			t.Errorf("ValidLiteralURLHost(%+v) = true; want false", u)
 		}
 	}
 }
