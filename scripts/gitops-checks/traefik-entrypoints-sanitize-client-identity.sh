@@ -1,0 +1,61 @@
+# shellcheck shell=bash
+# Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
+# variables earlier checks set are in scope, and a failure sets fail=1.
+
+# The client-identity sanitizer must front every request on the tenant HTTP
+# entrypoints, its Middleware must ship in the Traefik release (whose CRDs it
+# needs), and its Cloudflare ranges must equal core's proxied-host detector's
+# (w8/m123). Ahead of it, bex-edge-headers names the edge "cloudflare" in every
+# answer's Server header, as Render's edge does (w4/m687).
+echo "==> Traefik entrypoints sanitize client-identity headers"
+for render in base prod; do
+  # Captured first: grep -q closing the pipe early would fail yq under pipefail.
+  traefik_args="$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "traefik") | .args[]' "$tmp/traefik-$render.yaml")"
+  for ep in web websecure; do
+    # Check the rendered chart, including prod deep-merges: an ignored/moved
+    # values key must not restore Traefik's 60-second whole-body read deadline.
+    if ! grep -qxF -- "--entryPoints.$ep.transport.respondingTimeouts.readTimeout=6000s" <<<"$traefik_args"; then
+      echo "FAIL: $render Traefik entrypoint $ep must allow 6000s to read request headers/body (w8/207)" >&2
+      fail=1
+    fi
+    if ! grep -qxF -- "--entryPoints.$ep.http.middlewares=traefik-bex-edge-headers@kubernetescrd,traefik-bex-client-ip-headers@kubernetescrd" <<<"$traefik_args"; then
+      echo "FAIL: $render Traefik entrypoint $ep does not run traefik-bex-edge-headers@kubernetescrd then traefik-bex-client-ip-headers@kubernetescrd first" >&2
+      fail=1
+    fi
+    # w8/402: a caller's X-Forwarded-For reaches the app with the client
+    # appended, as on Render; the sanitizer rewrites every other forwarded header.
+    if ! grep -qxF -- "--entryPoints.$ep.forwardedHeaders.insecure" <<<"$traefik_args"; then
+      echo "FAIL: $render Traefik entrypoint $ep must keep a caller's X-Forwarded-For (forwardedHeaders.insecure, w8/402)" >&2
+      fail=1
+    fi
+  done
+  sanitizer="$(yq -N 'select(.kind == "Middleware" and .metadata.name == "bex-client-ip-headers" and .metadata.namespace == "traefik") | .spec.plugin | keys | .[]' "$tmp/traefik-$render.yaml")"
+  if [ "$sanitizer" != bexClientIPHeaders ]; then
+    echo "FAIL: $render Traefik release lacks the traefik/bex-client-ip-headers Middleware using plugin bexClientIPHeaders (got '$sanitizer')" >&2
+    fail=1
+  fi
+  colo="$(yq -N 'select(.kind == "Middleware" and .metadata.name == "bex-client-ip-headers" and .metadata.namespace == "traefik") | .spec.plugin.bexClientIPHeaders.colo' "$tmp/traefik-$render.yaml")"
+  if ! grep -qxE '[A-Z]{3}' <<<"$colo"; then
+    echo "FAIL: $render Traefik's bex-client-ip-headers Middleware must name the three-letter colo every CF-Ray ends with (got '$colo')" >&2
+    fail=1
+  fi
+  edge_headers="$(yq -N -o=json -I=0 'select(.kind == "Middleware" and .metadata.name == "bex-edge-headers" and .metadata.namespace == "traefik") | .spec' "$tmp/traefik-$render.yaml")"
+  if [ "$edge_headers" != '{"headers":{"customResponseHeaders":{"Server":"cloudflare"}}}' ]; then
+    echo "FAIL: $render Traefik release lacks the traefik/bex-edge-headers Middleware that sets Server: cloudflare and nothing else (got '$edge_headers')" >&2
+    fail=1
+  fi
+done
+cidrs() { grep -oE '"[0-9a-f.:]+/[0-9]+"' "$1" | tr -d '"' | sort; }
+if ! diff <(cidrs lego/backend/internal/core/proxiedhosts.go) <(cidrs deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go) >/dev/null; then
+  echo "FAIL: the client-identity plugin's Cloudflare ranges differ from lego/backend/internal/core/proxiedhosts.go's cloudflareRanges — update both together" >&2
+  fail=1
+fi
+# The plugin's staticSite instance marks a request with no Accept-Encoding for
+# the static server (w8/363); a renamed marker on one side alone would leave
+# every icon's header-less GET on the decoded gzip body.
+marker() { grep -oE '^const noAcceptEncodingHeader = "[^"]+"' "$1"; }
+if [ -z "$(marker lego/operator/internal/staticserver/encoding.go)" ] ||
+  [ "$(marker lego/operator/internal/staticserver/encoding.go)" != "$(marker deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go)" ]; then
+  echo "FAIL: the client-identity plugin's noAcceptEncodingHeader differs from lego/operator/internal/staticserver/encoding.go's — update both together" >&2
+  fail=1
+fi

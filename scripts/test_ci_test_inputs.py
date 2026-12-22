@@ -415,7 +415,11 @@ class RealTree(unittest.TestCase):
         workflow = ".github/workflows/gitops.yml"
         found, scripts = cti.run_references(repo, workflow, cti.SUITES[workflow], cti._tracked(repo))
         self.assertIn("scripts/gitops-validate.sh", scripts)
-        self.assertIn("scripts/gitops-validate.sh", found["scripts/verify-static-site-security.sh"])
+        # Each check is a file gitops-validate.sh sources, scanned in turn.
+        self.assertTrue(any(s.startswith("scripts/gitops-checks/") for s in scripts), scripts)
+        self.assertTrue(any(s.startswith("scripts/gitops-checks/")
+                            for s in found["scripts/verify-static-site-security.sh"]),
+                        found["scripts/verify-static-site-security.sh"])
         self.assertNotIn("scripts/verify-static-site-security.sh", scripts, "only grepped, never run")
 
     def test_the_new_suites_scan_what_their_lists_missed(self):

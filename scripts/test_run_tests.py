@@ -167,6 +167,13 @@ class Problems(Repo):
         self.write(".github/workflows/gitops.yml", "jobs:\n  render:\n    steps:\n      - run: true\n")
         self.assertEqual(self.problems(), ["ELSEWHERE says scripts/gitops.sh runs scripts/elsewhere.test.sh, "
                                            "but no CI job runs scripts/gitops.sh"])
+        # A script a live script sources is live: gitops-validate.sh and its checks.
+        self.write("scripts/driver.sh", ". scripts/gitops.sh\n")
+        self.write(".github/workflows/gitops.yml", "jobs:\n  render:\n    steps:\n      - run: bash scripts/driver.sh\n")
+        self.assertEqual(self.problems(), [], "a script sourced by a script a workflow runs is live")
+        self.write("scripts/driver.sh", "# . scripts/gitops.sh\n")
+        self.assertEqual(len(self.problems()), 1, "a commented-out source is no run")
+        self.write(".github/workflows/gitops.yml", "jobs:\n  render:\n    steps:\n      - run: true\n")
         self.write("scripts/outer.test.sh", "bash scripts/elsewhere.test.sh\n")
         rt.ELSEWHERE["scripts/elsewhere.test.sh"] = "scripts/outer.test.sh"
         self.assertEqual(self.problems(), [], "a test this runs is a live runner")

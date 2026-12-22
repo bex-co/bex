@@ -47,8 +47,8 @@ ROOT = "scripts/"
 
 # Tests another job runs: test -> the workflow or script that runs it.
 ELSEWHERE = {
-    # A Helm-rendered scrape check gitops-validate.sh runs with arguments, not a unittest file.
-    "scripts/test_platform_metrics.py": "scripts/gitops-validate.sh",
+    # A Helm-rendered scrape check one of gitops-validate.sh's checks runs with arguments, not a unittest.
+    "scripts/test_platform_metrics.py": "scripts/gitops-checks/rule-panel-matches-histogram-bucket-integer.sh",
     # gitops.yml's own steps: the pinned render tools (yq, kustomize, promtool), and
     # the analytics tests' pinned postgres:17.
     "scripts/kratos-submit-limits-validate.test.sh": ".github/workflows/gitops.yml",
@@ -158,16 +158,22 @@ def problems(repo: pathlib.Path, tracked) -> list[str]:
         return path in paths or bool(start.search(text))
 
     workflows = sorted(p for p in tracked if p.startswith(WORKFLOWS) and p.endswith((".yml", ".yaml")))
+    scripts = sorted(p for p in tracked if p.startswith(ROOT) and p.endswith((".sh", ".py")))
 
     def live(runner: str, seen: tuple[str, ...] = ()) -> bool:
-        """Whether CI runs runner: a workflow; a test this or a live runner runs; a script a workflow runs."""
+        """Whether CI runs runner: a workflow; a test this or a live runner runs; a script a workflow or a
+        live script runs (gitops-validate.sh sources each of its checks)."""
         if runner.startswith(WORKFLOWS):
             return True
         if runner in seen or runner in MANUAL:
             return False
         if kind(runner):
             return runner not in ELSEWHERE or live(ELSEWHERE[runner], seen + (runner,))
-        return any(runs(workflow, runner) for workflow in workflows)
+        if any(runs(workflow, runner) for workflow in workflows):
+            return True
+        callers = (s for s in scripts if s != runner
+                   and runner in (repo / s).read_text(encoding="utf-8", errors="replace"))
+        return any(runs(s, runner) and live(s, seen + (runner,)) for s in callers)
 
     found = []
     for test, runner in sorted(ELSEWHERE.items()):

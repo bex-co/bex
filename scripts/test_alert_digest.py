@@ -12,7 +12,7 @@ deleted, so the next warning starts a group with a new phase.
 
 This replays that model with the warning route and the time interval committed
 in deploy/gitops/base/prometheus.yaml over a year of Pacific time, both clock
-changes included. scripts/gitops-validate.sh runs it.
+changes included. gitops.yml runs it, with the yq it pins.
 """
 
 from collections import Counter

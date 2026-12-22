@@ -5,16 +5,16 @@
 # static-site alias binding check failed on a correct tree.
 #
 # This runs that check's sort after the script's own preamble (everything
-# before its first check) under a locale that collates differently from C:
+# before it sources its first check, scripts/gitops-checks/) under a locale that collates differently from C:
 # an installed one, or en_US.UTF-8 compiled into a temporary LOCPATH. It skips
 # only when neither exists.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 script=scripts/gitops-validate.sh
-preamble="$(sed '/^echo "==> /,$d' "$script")"
-expected_line="$(grep -m1 '^expected_alias_binding_shape=' "$script")" || {
-  echo "FAIL: $script no longer spells out expected_alias_binding_shape; point this test at another sorted comparison" >&2
+preamble="$(sed '/^\. scripts\/gitops-checks\//,$d' "$script")"
+expected_line="$(cat "$script" scripts/gitops-checks/*.sh | grep -m1 '^expected_alias_binding_shape=')" || {
+  echo "FAIL: $script and its checks no longer spell out expected_alias_binding_shape; point this test at another sorted comparison" >&2
   exit 1
 }
 expected_alias_binding_shape=""
