@@ -126,7 +126,8 @@
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
 # cache and dashboard/node_modules stay warm across pushes. Passing heavy-suite
-# verdicts last BEX_SHIP_GATES_CACHE_TTL seconds (default 3600). Gate 2
+# verdicts last BEX_SHIP_GATES_CACHE_TTL seconds (default 3600), and every run
+# deletes the expired ones. Gate 2
 # compares the last passing backend tree to HEAD package by package, or the
 # push's base when it has none, and runs only the changed packages and their
 # importers; a shared input (types, a migration, go.mod, ...) runs them all,
@@ -584,6 +585,31 @@ trap 'rc=$?; release_tree; status_finish "$rc"' EXIT
 trap 'on_signal INT 130' INT
 trap 'on_signal TERM 143' TERM
 common_dir() { (cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P) 2>/dev/null; }
+# Every input hash a suite ever passed leaves a verdict file, and one past the
+# TTL can never be reused (suite_cache_read checks its age), so each run
+# deletes those (w37/m1120). Only names the gate writes go, and a temporary
+# file, which may be another gate's write about to be renamed, lives an hour.
+suite_cache_prune() {
+  python3 -B - "$suite_cache_dir" "$suite_cache_ttl" <<'PY'
+import os, re, sys, time
+
+if not sys.argv[2].isdigit():
+    sys.exit()
+ttl, now = int(sys.argv[2]), time.time()
+for entry in os.scandir(sys.argv[1]):
+    if re.fullmatch(r"[a-z]+-(?:[0-9a-f]{64}|last)", entry.name):
+        limit = ttl
+    elif entry.name.startswith(".tmp."):
+        limit = max(ttl, 3600)
+    else:
+        continue
+    try:
+        if entry.is_file(follow_symlinks=False) and now - entry.stat(follow_symlinks=False).st_mtime > limit:
+            os.unlink(entry.path)
+    except OSError:
+        pass  # another gate rewrote or removed it first
+PY
+}
 prepare_tree() {
   # Keyed on the repository, not the checkout: linked worktrees (agent
   # checkouts) share one warm worktree instead of each leaving its own.
@@ -592,6 +618,7 @@ prepare_tree() {
   suite_cache_dir=${BEX_SHIP_GATES_CACHE_DIR:-"${tree}.suites"}
   suite_cache_ttl=${BEX_SHIP_GATES_CACHE_TTL:-3600}
   mkdir -p "$(dirname "$tree")" "$suite_cache_dir"
+  suite_cache_prune
   # One gate at a time per worktree: a lock whose holder has exited is stale,
   # and a live one sends this gate to a throwaway worktree.
   if mkdir "$tree.lock" 2>/dev/null \

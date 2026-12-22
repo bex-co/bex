@@ -924,6 +924,35 @@ cli_gate HEAD~1 || fail "an uncached Go push failed: $(cat "$tmp/err")"
 [ "$(cat "$tmp/cli.log")" = "lego/backend CI= KUBECONFIG= go test -count=1 example/leaf example/unit" ] \
   || fail "an uncached Go push ran more than its own packages: $(cat "$tmp/cli.log")"
 
+# Every run deletes the verdicts past the TTL, which nothing can reuse, and
+# keeps the live ones, files the gate did not write, and a temporary file
+# younger than an hour, which may be another gate's write in flight (w37/m1120).
+suites="$tmp/tree.suites"
+hex=$(printf 'prune' | shasum -a 256 | cut -d' ' -f1)
+aged() { # <seconds ago> <name>...
+  local ago=$1
+  shift
+  for name in "$@"; do
+    printf '%s\n%s\n' "$cache_base" "$(($(date +%s) - ago))" >"$suites/$name"
+    python3 -B -c 'import os, sys, time; t = time.time() - int(sys.argv[1]); os.utime(sys.argv[2], (t, t))' "$ago" "$suites/$name"
+  done
+}
+aged 7200 "dashboard-$hex" "own-$hex" backend-last .tmp.Ab12Cd notes.txt
+aged 600 "cli-$hex" .tmp.Ef34Gh
+cli_push docs/prune.md "a note"
+cli_gate HEAD~1 || fail "the pruning run failed: $(cat "$tmp/err")"
+for gone in "dashboard-$hex" "own-$hex" backend-last .tmp.Ab12Cd; do
+  [ ! -e "$suites/$gone" ] || fail "the expired $gone was kept"
+done
+for kept in "cli-$hex" .tmp.Ef34Gh notes.txt; do
+  [ -e "$suites/$kept" ] || fail "$kept was pruned under the default TTL"
+done
+# A shorter TTL prunes sooner, and never an hour-young temporary file.
+BEX_SHIP_GATES_CACHE_TTL=60 cli_gate HEAD~1 || fail "the short-TTL pruning run failed: $(cat "$tmp/err")"
+[ ! -e "$suites/cli-$hex" ] || fail "a verdict past a 60-second TTL was kept"
+[ -e "$suites/.tmp.Ef34Gh" ] || fail "a 10-minute-old temporary file was pruned"
+[ -e "$suites/notes.txt" ] || fail "a file the gate did not write was pruned"
+
 # Both suites must reach their test command before either one exits, and a
 # failure from either must still block the push after both have finished.
 cat >"$tmp/overlap" <<STUB
