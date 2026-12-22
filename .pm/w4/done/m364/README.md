@@ -31,7 +31,7 @@ All on production, workspace `bex-canary`, on a Starter web service from `POST /
 
 - **Source:** live `/qa-find-bugs w4` loop, round 265, 2026-11-13 06:02–06:20 UTC (`muse.env`, workspace `bex-canary`; pin `4c3c68e6b05b`). The probes are under § Finding.
 - **Governing docs:**
-  - [ADR018](../../../docs/ADR018-render-parity.md) rows "Manual scale (instance count)" (line 99) and "Autoscaling config" (line 100), both ✅ on every surface. The autoscaling row describes the stabilization window and the scale-down rules as shipped behavior.
+  - [ADR018](../../../../docs/ADR018-render-parity.md) rows "Manual scale (instance count)" (line 99) and "Autoscaling config" (line 100), both ✅ on every surface. The autoscaling row describes the stabilization window and the scale-down rules as shipped behavior.
   - w1/008 (done) built the autoscaler: "a reconciler that adjusts `spec.replicas` from live metrics".
 - **Goal linkage:** Render parity on a paid feature. [Render: scaling](https://render.com/docs/scaling) — autoscaling adjusts instance count to the CPU and memory targets. [Render: Scale a service](https://api-docs.render.com/reference/scale-service), read 2026-11-13: "Render ignores this value as long as autoscaling is enabled for the service."
 - **Expected outcome:**
@@ -79,7 +79,7 @@ All on production, workspace `bex-canary`, on a Starter web service from `POST /
 
 - **The 403 itself.** No production cluster access this round. t001 reads the operator log or runs `kubectl auth can-i list pods.metrics.k8s.io --as=system:serviceaccount:<ns>:controller-manager`. If the read is permitted, the cause is elsewhere in `applyAutoscaling` (metrics-server returning no items for the selector, or `tierLimits("starter")` evaluating nothing), and t001 must name it before t002.
 - **Scale-up under load** was not probed. The metrics read precedes every decision, so it is expected to fail the same way.
-- **The memory criterion's percentage.** The PUT sent `memory {enabled:false, percentage:70}` and read back `percentage: 0`. Render's schema requires `percentage` without saying whether a disabled criterion keeps it; that is the same open question as [w4/598](../blocked/598.md). Not part of this milestone.
+- **The memory criterion's percentage.** The PUT sent `memory {enabled:false, percentage:70}` and read back `percentage: 0`. Render's schema requires `percentage` without saying whether a disabled criterion keeps it; that is the same open question as [w4/598](../598.md). Not part of this milestone.
 
 ## Dedupe
 

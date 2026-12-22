@@ -1,19 +1,19 @@
 # w4 · m545 — Ctrl-C in a sandbox terminal echoes `^C`, as on a Linux machine
 
-**Worker:** worker4 **Goal:** a terminal inside a bex sandbox (an agent's PTY, the web Shell, any program a test drives on a PTY) echoes the interrupt, quit and suspend characters the way Linux's tty line discipline does, so programs and tests that rely on the kernel's echo behave as on a developer's machine or a CI runner. **Status:** blocked (t001, t003–t007 done; t002 needs the user's DCO sign-off; t008 follows)
+**Worker:** worker4 **Goal:** a terminal inside a bex sandbox (an agent's PTY, the web Shell, any program a test drives on a PTY) echoes the interrupt, quit and suspend characters the way Linux's tty line discipline does, so programs and tests that rely on the kernel's echo behave as on a developer's machine or a CI runner. **Status:** done
 
 ## Tasks (in order)
 
 | id   | title                                                                  | est | depends_on |
 | ---- | ---------------------------------------------------------------------- | --- | ---------- |
 | t001 | Patch gVisor's line discipline to echo signal characters — **DONE**               | 1h  | —          |
-| t002 | Send the patch upstream to gVisor                                      | 45m | t001       |
+| t002 | Send the patch upstream to gVisor — **SUPERSEDED by w4/860** | 45m | t001       |
 | t003 | Run a runsc carrying the fix on bex's sandbox nodes — **DONE**                    | 1h  | t001       |
 | t004 | Live check: a production sandbox PTY echoes `^C` — **DONE**                       | 30m | t003       |
 | t005 | Render parity: Render Sandboxes and Devin's terminals — **DONE**                  | 20m | t004       |
 | t006 | Simplify — **DONE**                                                               | 15m | t005       |
 | t007 | Test coverage — **DONE**                                                          | 30m | t005       |
-| t008 | Closeout                                                               | 15m | t006, t007 |
+| t008 | Closeout — **DONE** | 15m | t006, t007 |
 
 ## Definition of done
 
@@ -27,7 +27,7 @@ On a production bex sandbox:
 ## Source + Goal linkage
 
 - **Source:** 2026-11-20 root-cause research from the automation triage session. beancount-io's five interrupt tests failed 10/10 in agent sandboxes and passed in CI. An earlier run blamed libedit, but CI downloads the same `cpython-3.12.16-linux-x86_64-gnu` (uv `only-managed`, run 44846435392), and `bea` imports no readline. A controlled run in a production sandbox (`4.19.0-gvisor`, sandbox `sbx-dc0imgd2b0us73dobb40`, stopped afterwards) reproduced all five, failing only the `^C`-on-screen check (exit 130, no `Aborted!`, no traceback all held). A PTY probe showed `b''` under gVisor where Linux and macOS show `b'^C'`, with both the GNU-readline and libedit Pythons. Cause, in gVisor `pkg/sentry/fsimpl/devpts/line_discipline.go` (master ~:611-633; bex's pinned `release-20260622.0` ~:527-535): the VINTR/VSUSP/VQUIT branches signal the foreground group and drop the byte with no echo, while Linux's `n_tty_receive_signal_char` (`drivers/tty/n_tty.c` ~:1182-1192) echoes it under ECHO, as `^C` under ECHOCTL. gVisor's normal echo path also writes control characters raw; ECHOCTL is read only on the erase path. No gVisor issue reports it (closest: #422, closed 2023).
-- **Goal linkage:** cloud coding-agent sessions ([ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md)) and sandboxes ([ADR104](../../../docs/ADR104-sandbox-render-parity.md)) run behind gVisor ([ADR042](../../../docs/ADR042-sandbox-cluster-substrate.md)); a terminal that differs from Linux makes a repository's own tests fail only in bex.
+- **Goal linkage:** cloud coding-agent sessions ([ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md)) and sandboxes ([ADR104](../../../../docs/ADR104-sandbox-render-parity.md)) run behind gVisor ([ADR042](../../../../docs/ADR042-sandbox-cluster-substrate.md)); a terminal that differs from Linux makes a repository's own tests fail only in bex.
 - **Expected outcome:** terminal-driven tests and interactive Ctrl-C behave in a sandbox as on a Linux machine; agents stop recording environment-only failures as repository bugs.
 - **Why now:** scheduled agent routines run beancount-io's suite every few hours and keep tripping on these five tests; no runsc flag or newer gVisor release fixes it, so it needs a patch.
 - **Render parity:** included (t005): sandbox and agent terminals are tenant-facing; Devin (the reference for agent surfaces) runs a real Linux kernel, whose terminals echo `^C`.
@@ -100,3 +100,8 @@ What is left is t002, which needs the user. gVisor's [CONTRIBUTING.md](https://g
 3. Open the pull request to `gvisor/gvisor`. The commit message is the description, and runs 44956550326 and 44956550082 are the evidence.
 
 Then a worker records the PR link and status here (t002) and closes the milestone (t008). The DoD already holds on production, and the pool does not wait for upstream to merge.
+
+## 分诊 2026-12-21：完成，上游提交拆出
+
+- **来源：** 用户 2026-12-21 要求对 blocked 项做分诊（放弃 / 完成 / 删除）；具体结论由本次会话依据下列证据作出。
+- **结论：** 生产部分的 DoD 已由上文记录验收，本次没有重跑。向 `gvisor/gvisor` 提交补丁需要用户本人签 DCO，**尚未提交**；三个里程碑的上游提交合并到 w4/860。bex 在此之前继续维护自己的 runsc 构建。

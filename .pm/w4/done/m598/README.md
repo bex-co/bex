@@ -1,6 +1,6 @@
 # w4 · m598 — A sandbox terminal processes typed-ahead input at once, erases tabs, supports ECHOPRT and `tcflow()`, as Linux does
 
-**Worker:** worker4 **Goal:** a PTY inside a bex sandbox handles canonical typeahead, tab erasure, `ECHOPRT` and `tcflow()` (`TCXONC`) the way Linux's `n_tty` line discipline does, closing the remaining differences left by `w4/m574`. Typing a line ahead while a program runs and then pressing Ctrl-C echoes and interrupts at once instead of waiting for a read; erasing a tab moves the cursor back to where the tab started; `ECHOPRT` echoes `\…/`; and `tcflow()` stops and starts output or sends `VSTOP`/`VSTART`. **Status:** blocked (t001–t005, t007–t011 done; t006 needs the user's DCO sign-off; t012 follows)
+**Worker:** worker4 **Goal:** a PTY inside a bex sandbox handles canonical typeahead, tab erasure, `ECHOPRT` and `tcflow()` (`TCXONC`) the way Linux's `n_tty` line discipline does, closing the remaining differences left by `w4/m574`. Typing a line ahead while a program runs and then pressing Ctrl-C echoes and interrupts at once instead of waiting for a read; erasing a tab moves the cursor back to where the tab started; `ECHOPRT` echoes `\…/`; and `tcflow()` stops and starts output or sends `VSTOP`/`VSTART`. **Status:** done
 
 ## Tasks (in order)
 
@@ -11,13 +11,13 @@
 | t003 | Implement `ECHOPRT` hardcopy erase echo (`\…/`) — **DONE**                                  | 45m   | t001                         |
 | t004 | Implement `TCXONC` (`tcflow()`) ioctl — **DONE**                                            | 45m   | t001                         |
 | t005 | Extend the PTY probe and runsc CI check to typeahead, tab erase, ECHOPRT and flow — **DONE**| 30m   | t001, t002, t003, t004       |
-| t006 | Send the fixes upstream to gVisor                                                           | 30m   | t001, t002, t003, t004       |
+| t006 | Send the fixes upstream to gVisor — **SUPERSEDED by w4/860** | 30m   | t001, t002, t003, t004       |
 | t007 | Build `release-20260622.0-bex.3`, pin it and roll the sandbox pool — **DONE**               | 1h    | t001, t002, t003, t004, t005 |
 | t008 | Live check: a production sandbox PTY matches Linux on typeahead and remaining gaps — **DONE** | 30m | t007                         |
 | t009 | Render parity: Render Sandboxes and Devin's terminals, and update ADR104 / ADR018 — **DONE**| 20m   | t008                         |
 | t010 | Simplify — **DONE**                                                                         | 15m   | t009                         |
 | t011 | Test coverage — **DONE**                                                                    | 30m   | t009                         |
-| t012 | Closeout                                                                                    | 15m   | t006, t010, t011             |
+| t012 | Closeout — **DONE** | 15m   | t006, t010, t011             |
 
 ## Definition of done
 
@@ -27,7 +27,7 @@
   - tab erase, `ECHOPRT`, and `tcflow()` (`TCOOFF`/`TCOON`).
 - `infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml` pins a `bex-co/gvisor` `release-20260622.0-bex.<n>` (or a stock release carrying every fix) by sha512, with binaries outside git, and every sandbox node runs it with no CAPI template drift.
 - `.github/workflows/sandbox-runsc-pty.yml` fails against the `release-20260622.0-bex.2` pin and passes against the new one.
-- Each fix has an upstream `gvisor/gvisor` pull request linked here (t006).
+- Each fix has an upstream `gvisor/gvisor` pull request linked here (t006). _(moved to w4/860, 2026-12-21)_
 - [ADR104 § Terminals in a sandbox](../../../../docs/ADR104-sandbox-render-parity.md#terminals-in-a-sandbox-w4m545-w4m574-w4m598) and [ADR018](../../../../docs/ADR018-render-parity.md)'s sandbox terminal line discipline row drop every fixed difference.
 
 ## Source + Goal linkage
@@ -110,3 +110,8 @@ What remains is t006 (upstream `gvisor/gvisor` PRs requiring human DCO sign-off)
 2. Sign them off (`git rebase --signoff b66db2b09`, or rebase from `eb263e1f4` to sign m545 + m574 + m598 in one pass) and push.
 3. Open one pull request per fix to `gvisor/gvisor`, in order: `bex/line-discipline-6-typeahead` (`98933f332`), `bex/line-discipline-7-tab-erase` (`dc017a7c9`), `bex/line-discipline-8-echoprt` (`f47b1fdcb`), and `bex/line-discipline-9-tcxonc` (`72ca9395b`).
 4. Then a worker records the PR links here (t006) and closes the milestone (t012). The entire production half of the DoD already holds on `release-20260622.0-bex.3`.
+
+## 分诊 2026-12-21：完成，上游提交拆出
+
+- **来源：** 用户 2026-12-21 要求对 blocked 项做分诊（放弃 / 完成 / 删除）；具体结论由本次会话依据下列证据作出。
+- **结论：** 生产部分的 DoD 已由上文记录验收，本次没有重跑。向 `gvisor/gvisor` 提交补丁需要用户本人签 DCO，**尚未提交**；三个里程碑的上游提交合并到 w4/860。bex 在此之前继续维护自己的 runsc 构建。

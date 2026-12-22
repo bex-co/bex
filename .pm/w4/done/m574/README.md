@@ -1,6 +1,6 @@
 # w4 · m574 — A sandbox terminal edits and flushes typed input as Linux does
 
-**Worker:** worker4 **Goal:** a PTY inside a bex sandbox handles typed input the way Linux's n_tty line discipline does, beyond the signal echo w4/m545 fixed. Ctrl-C throws away the line typed so far and Ctrl-U erases it. Ctrl-V, Ctrl-R and ECHONL work, Ctrl-S and Ctrl-Q stop and start output, and `stty intr undef` stops NUL from sending SIGINT. A program that drives a terminal (a test harness, an editor, a REPL) then behaves in a sandbox as it does on a developer machine or a CI runner. **Status:** blocked (t001–t006, t008–t012 done; t007 needs the user's DCO sign-off; t013 follows)
+**Worker:** worker4 **Goal:** a PTY inside a bex sandbox handles typed input the way Linux's n_tty line discipline does, beyond the signal echo w4/m545 fixed. Ctrl-C throws away the line typed so far and Ctrl-U erases it. Ctrl-V, Ctrl-R and ECHONL work, Ctrl-S and Ctrl-Q stop and start output, and `stty intr undef` stops NUL from sending SIGINT. A program that drives a terminal (a test harness, an editor, a REPL) then behaves in a sandbox as it does on a developer machine or a CI runner. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,13 +12,13 @@
 | t004 | VLNEXT, VREPRINT and ECHONL in canonical mode — **DONE** | 45m | t001 |
 | t005 | IXON flow control: STOP holds output and START resumes it — **DONE** | 1h | t001 |
 | t006 | Extend the PTY probe and the runsc CI check to the flush and VKILL — **DONE** | 30m | t002, t003 |
-| t007 | Send the fixes upstream to gVisor | 30m | t001, t002, t003, t004, t005 |
+| t007 | Send the fixes upstream to gVisor — **SUPERSEDED by w4/860** | 30m | t001, t002, t003, t004, t005 |
 | t008 | Build `release-20260622.0-bex.2`, pin it and roll the sandbox pool — **DONE** | 1h | t001, t002, t003, t004, t005, t006 |
 | t009 | Live check: a production sandbox PTY flushes on Ctrl-C and erases on Ctrl-U — **DONE** | 30m | t008 |
 | t010 | Render parity: Render Sandboxes and Devin's terminals — **DONE** | 20m | t009 |
 | t011 | Simplify — **DONE** | 15m | t010 |
 | t012 | Test coverage — **DONE** | 30m | t010 |
-| t013 | Closeout | 15m | t011, t012 |
+| t013 | Closeout — **DONE** | 15m | t011, t012 |
 
 ## Definition of done
 
@@ -28,7 +28,7 @@
   - `abc`, Ctrl-U, `def`, Enter reads `def\n`, and the screen erases `abc` as Linux's default ECHOKE does.
 - `infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml` pins a `bex-co/gvisor` `release-20260622.0-bex.<n>` (or a stock release carrying every fix) by sha512, with the binaries outside git. Every sandbox node runs it.
 - `.github/workflows/sandbox-runsc-pty.yml` fails against the `release-20260622.0-bex.1` pin and passes against the new one.
-- Each fix has an upstream `gvisor/gvisor` pull request linked here (t007).
+- Each fix has an upstream `gvisor/gvisor` pull request linked here (t007). _(moved to w4/860, 2026-12-21)_
 - A gap the milestone leaves unfixed is recorded in [ADR104](../../../../docs/ADR104-sandbox-render-parity.md) as a known difference, and in [ADR018](../../../../docs/ADR018-render-parity.md)'s sandbox rows as awaiting the user's sign-off.
 
 ## Source + Goal linkage
@@ -117,3 +117,8 @@ What is left is t007, which needs the user, and t013, which closes the milestone
 3. Open one pull request per fix to `gvisor/gvisor`, in order; `bex/line-discipline-1-disabled-chars` … `bex/line-discipline-5-ixon` point at each fix. The evidence is § Record 2026-11-22 above. To have the fork's CI record it as well, Actions must be re-enabled on bex-co/gvisor: GitHub disabled them there (a dispatch answers `422 Actions has been disabled for this repository` while the repository setting reads enabled), so that takes the org owner or GitHub support; `bex-line-discipline.yml` on `bex/line-discipline-ci` then runs every check above.
 
 Then a worker records the links and their status here (t007) and closes the milestone (t013). The DoD's production half already holds (the pool does not wait for upstream to merge), except as § Record says for the fork's CI runs, which ran locally.
+
+## 分诊 2026-12-21：完成，上游提交拆出
+
+- **来源：** 用户 2026-12-21 要求对 blocked 项做分诊（放弃 / 完成 / 删除）；具体结论由本次会话依据下列证据作出。
+- **结论：** 生产部分的 DoD 已由上文记录验收，本次没有重跑。向 `gvisor/gvisor` 提交补丁需要用户本人签 DCO，**尚未提交**；三个里程碑的上游提交合并到 w4/860。bex 在此之前继续维护自己的 runsc 构建。
