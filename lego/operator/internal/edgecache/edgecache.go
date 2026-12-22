@@ -912,7 +912,8 @@ func (h *Handler) requestEligible(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	if r.Header.Get("Authorization") != "" || r.Header.Get("Upgrade") != "" {
+	// Presence decides, on any line and whatever the value.
+	if len(r.Header.Values("Authorization")) > 0 || len(r.Header.Values("Upgrade")) > 0 {
 		return false
 	}
 	if profile == ProfileStatic {

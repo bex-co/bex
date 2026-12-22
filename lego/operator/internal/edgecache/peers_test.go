@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -281,18 +282,9 @@ func TestTheAppSeesTheSameForwardingHeadersWhicheverReplicaTheEdgeReached(t *tes
 func TestARequestTheCacheCannotShareIsNeverForwarded(t *testing.T) {
 	a, b := newTier(t, &recorder{})
 	page := ownedBy(t, b, a, "")
-	for _, tc := range []struct {
-		method string
-		header map[string]string
-	}{
-		{"POST", nil},
-		{"GET", map[string]string{"Authorization": "Bearer x"}},
-		{"GET", map[string]string{"Upgrade": "websocket"}},
-	} {
+	for _, tc := range unshareableRequests {
 		r := request(tc.method, page)
-		for k, v := range tc.header {
-			r.Header.Set(k, v)
-		}
+		maps.Copy(r.Header, tc.header)
 		w := httptest.NewRecorder()
 		a.h.ServeHTTP(w, r)
 		if w.Header().Get(StatusHeader) != statusDynamic {

@@ -177,20 +177,35 @@ func TestResponsesThatOptOutAreNeverStored(t *testing.T) {
 	}
 }
 
+// unshareableRequests are the requests no cache profile stores or answers.
+// Authorization and Upgrade count whenever they are present, on any line and
+// with any value.
+var unshareableRequests = []struct {
+	method string
+	header http.Header
+}{
+	{"POST", nil},
+	{"GET", http.Header{"Authorization": {"Bearer x"}}},
+	{"GET", http.Header{"Authorization": {""}}},
+	{"GET", http.Header{"Authorization": {"", "Bearer x"}}},
+	{"GET", http.Header{"Upgrade": {"websocket"}}},
+	{"GET", http.Header{"Upgrade": {"", "websocket"}}},
+}
+
 func TestRequestsThatCannotBeSharedBypassTheCache(t *testing.T) {
 	o := &origin{}
 	h := newCache(t, ProfileAll, o, nil)
-	for _, tc := range []struct {
-		method string
-		header map[string]string
-	}{
-		{"POST", nil},
-		{"GET", map[string]string{"Authorization": "Bearer x"}},
-		{"GET", map[string]string{"Upgrade": "websocket"}},
-	} {
-		if s := get(h, tc.method, "http://app.test/x", tc.header).Header().Get(StatusHeader); s != "DYNAMIC" {
+	for _, tc := range unshareableRequests {
+		r := httptest.NewRequest(tc.method, "http://app.test/x", nil)
+		maps.Copy(r.Header, tc.header)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if s := w.Header().Get(StatusHeader); s != "DYNAMIC" {
 			t.Errorf("%s %v = %s, want DYNAMIC", tc.method, tc.header, s)
 		}
+	}
+	if s := get(h, "GET", "http://app.test/x", nil).Header().Get(StatusHeader); s != "MISS" {
+		t.Errorf("a shareable GET after them = %s, want MISS: none of them is stored", s)
 	}
 }
 

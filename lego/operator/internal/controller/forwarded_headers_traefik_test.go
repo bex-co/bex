@@ -101,20 +101,25 @@ func TestForwardedHeadersOnTheDeployedTraefik(t *testing.T) {
 		t.Fatalf("True-Client-IP = %q, want the real client", client)
 	}
 	rndrID := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}$`)
-	for name, ok := range map[string]bool{
-		"X-Forwarded-For":    seen.Get("X-Forwarded-For") == "203.0.113.7, "+client,
-		"X-Real-Ip":          seen.Get("X-Real-Ip") == client,
-		"X-Forwarded-Proto":  seen.Get("X-Forwarded-Proto") == "https",
-		"X-Forwarded-Host":   seen.Get("X-Forwarded-Host") == "probe.onbex.co",
-		"X-Forwarded-Port":   seen.Get("X-Forwarded-Port") == "443",
-		"X-Forwarded-Server": seen.Get("X-Forwarded-Server") != "" && seen.Get("X-Forwarded-Server") != "forged",
-		"X-Request-Start":    len(seen.Get("X-Request-Start")) == 16,
-		"Rndr-Id":            rndrID.MatchString(seen.Get("Rndr-Id")),
-	} {
-		if !ok {
-			t.Errorf("%s = %q, want the edge's value", name, seen.Values(name))
+	checkEdgeOwned := func(t *testing.T, seen http.Header, forwardedFor string) {
+		t.Helper()
+		for name, ok := range map[string]bool{
+			"X-Forwarded-For":    seen.Get("X-Forwarded-For") == forwardedFor,
+			"True-Client-Ip":     seen.Get("True-Client-Ip") == client,
+			"X-Real-Ip":          seen.Get("X-Real-Ip") == client,
+			"X-Forwarded-Proto":  seen.Get("X-Forwarded-Proto") == "https",
+			"X-Forwarded-Host":   seen.Get("X-Forwarded-Host") == "probe.onbex.co",
+			"X-Forwarded-Port":   seen.Get("X-Forwarded-Port") == "443",
+			"X-Forwarded-Server": seen.Get("X-Forwarded-Server") != "" && seen.Get("X-Forwarded-Server") != "forged",
+			"X-Request-Start":    len(seen.Get("X-Request-Start")) == 16,
+			"Rndr-Id":            rndrID.MatchString(seen.Get("Rndr-Id")),
+		} {
+			if !ok {
+				t.Errorf("%s = %q, want the edge's value", name, seen.Values(name))
+			}
 		}
 	}
+	checkEdgeOwned(t, seen, "203.0.113.7, "+client)
 	for _, name := range []string{"X-Forwarded-Uri", "X-Forwarded-Method", "X-Forwarded-Prefix", "X-Forwarded-Tls-Client-Cert", "X_forwarded_for", "X_real_ip"} {
 		if v, ok := seen[name]; ok {
 			t.Errorf("%s = %q reached the app", name, v)
@@ -145,6 +150,14 @@ func TestForwardedHeadersOnTheDeployedTraefik(t *testing.T) {
 			}
 		})
 	}
+
+	// Connection names the headers a proxy drops before it forwards. A caller's
+	// own list ends at Traefik: the edge's headers still reach the app.
+	t.Run("a Connection header naming the edge's headers", func(t *testing.T) {
+		checkEdgeOwned(t, send(t, tlsBase+"/", http.Header{"Connection": {
+			"True-Client-IP, Rndr-Id, X-Request-Start, X-Real-Ip, X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host, X-Forwarded-Port, X-Forwarded-Server",
+		}}), client)
+	})
 
 	// The inbound IP rule the operator projects matches the TCP source, so a
 	// forged X-Forwarded-For or X-Real-Ip naming an allowed address is refused.
