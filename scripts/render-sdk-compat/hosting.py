@@ -580,7 +580,8 @@ class Fixtures:
     def create(self):
         w = self.walk
         # databaseName and databaseUser are given: the SDK's defaults send the
-        # placeholder "randomly generated", which bex refuses.
+        # placeholder "randomly generated", which Render's validator refuses
+        # and bex refuses with it (w6/320).
         made = w.call("postgres.create_postgres", body=PostgresPOSTInput(
             name=f"sdk-compat-pg-{self.run}", owner_id=w.owner, plan=PostgresPlans("free"),
             version=PostgresVersion("18"), database_name="sdk_compat", database_user="sdk_compat"))
