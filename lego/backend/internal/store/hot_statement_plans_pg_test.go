@@ -49,24 +49,26 @@ func (n planNode) walk(visit func(planNode)) {
 
 // TestPGHotStatementsReadThroughTheirIndexes (w22/m1130): statements that run
 // on every model-credential mint, every inventory poll, every build-minutes,
-// bandwidth and free-hours sweep, every outbox metrics refresh, every disk
-// meter pass and every usage summary and unmetered-hour refresh read their
-// tables through an index, whichever plan Postgres picks, and never compile
-// with JIT. On bex-db the ceiling check read all of agent_model_usage_events
-// per mint, the inventory check all of product_inventory_batches per poll, the
-// sweeps' month sums and the outbox metrics all of usage_hourly's hot window
-// (w22/104, w22/105, w22/106), the disk meter's cursor all of usage_hourly
-// (w22/109), and a workspace's coverage read could be planned like the
-// fleet-wide one (w22/107). A small table makes a sequential scan the right
-// choice, so the tables are seeded the way production's are skewed and
-// analyzed first: one workspace holds nearly every recorded model request,
-// inventory holds weeks of five-minute buckets, usage_hourly three months of
-// every service's hourly rows and a few disks', and the coverage tables ten
-// days of hourly evidence for every stream in 200 workspaces. Nor does any of
-// them run a subplan once per row, as the bandwidth sweep's attack-window test
-// did. Both plan kinds are forced because pgx's cached statements run custom
-// plans five times per connection and then the generic plan when it looks
-// cheaper. The pool is bex-api's own (ControlPlanePoolConfig).
+// bandwidth and free-hours sweep, every outbox metrics refresh and quarantine
+// pass, every disk meter pass and every usage summary and unmetered-hour
+// refresh read their tables through an index, whichever plan Postgres picks,
+// and never compile with JIT. On bex-db the ceiling check read all of
+// agent_model_usage_events per mint, the inventory check all of
+// product_inventory_batches per poll, the sweeps' month sums and the outbox
+// metrics all of usage_hourly's hot window (w22/104, w22/105, w22/106), the
+// disk meter's cursor all of usage_hourly (w22/109), the quarantine pass every
+// pending row to move the few with an expired attempt (w22/110), and a
+// workspace's coverage read could be planned like the fleet-wide one (w22/107).
+// A small table makes a sequential scan the right choice, so the tables are
+// seeded the way production's are skewed and analyzed first: one workspace
+// holds nearly every recorded model request, inventory holds weeks of
+// five-minute buckets, usage_hourly three months of every service's hourly rows
+// and a few disks', and the coverage tables ten days of hourly evidence for
+// every stream in 200 workspaces. Nor does any of them run a subplan once per
+// row, as the bandwidth sweep's attack-window test did. Both plan kinds are
+// forced because pgx's cached statements run custom plans five times per
+// connection and then the generic plan when it looks cheaper. The pool is
+// bex-api's own (ControlPlanePoolConfig).
 func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -142,18 +144,24 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	// most build hours are zero and some egress hours are. A third of the
 	// services run Free, and a Free service spun down for the hour meters a
 	// zero. Every row is exported but the newest 51 hours': the two days the
-	// 48-hour seal holds back and a short backlog. They sit in 2001, below the
+	// 48-hour seal holds back and a short backlog. An exported row keeps its
+	// attempt, and three services' backlog is being sent, so as on bex-db
+	// nearly every pending row has no attempt. They sit in 2001, below the
 	// floor of every other test's outbox read.
-	exec(`INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, window_start, quantity, billing_export_state)
+	exec(`INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, window_start, quantity, billing_export_state,
+		                          billing_export_attempted_at, billing_export_transaction_id)
 		SELECT CASE WHEN s % 2 = 0 THEN $2 ELSE $3 END, $4 || s, k,
 		       CASE WHEN k <> 'instance_seconds' THEN '' WHEN s % 3 = 0 THEN 'free' ELSE 'starter' END,
 		       $1::timestamptz + h * interval '1 hour',
 		       CASE k WHEN 'build_seconds' THEN CASE WHEN (s + h) % 23 = 0 THEN 120 ELSE 0 END
 		              WHEN 'egress_bytes' THEN CASE WHEN (s + h) % 5 < 2 THEN 0 ELSE 1000 END
 		              ELSE CASE WHEN s % 3 = 0 AND (s + h) % 4 = 0 THEN 0 ELSE 3600 END END,
-		       CASE WHEN h >= 2183 - 50 THEN 'pending' ELSE 'emitted' END
+		       CASE WHEN h >= 2183 - 50 THEN 'pending' ELSE 'emitted' END,
+		       a.at, CASE WHEN a.at IS NOT NULL THEN $4 || s || '-' || k || '-' || h END
 		FROM generate_series(1, 24) s, generate_series(0, 2183) h,
-		     unnest(ARRAY['instance_seconds', 'egress_bytes', 'build_seconds']) k`,
+		     unnest(ARRAY['instance_seconds', 'egress_bytes', 'build_seconds']) k,
+		     LATERAL (SELECT CASE WHEN h < 2183 - 50 OR (h < 2183 - 47 AND s % 8 = 0)
+		                          THEN $1::timestamptz + (h + 49) * interval '1 hour' END AS at) a`,
 		inventoryFrom, busy.ID, quiet.ID, "srv-plans-"+stamp+"-")
 	// Three of the services have a disk, which the disk meter writes a row
 	// for every hour: one usage_hourly row in 25, near bex-db's one in 29.
@@ -248,6 +256,13 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			// condition to look it up by.
 			name: "disk_cursor", sql: latestDiskUsageWindowSQL,
 			lookups: []indexLookup{{"usage_hourly", "usage_hourly_disk_window_idx", ""}},
+		},
+		{
+			// The emitter's pass quarantines attempts past Stripe's 24-hour
+			// window. EXPLAIN without ANALYZE moves nothing.
+			name: "quarantine_attempts", types: "timestamptz, timestamptz", sql: quarantineOldUsageAttemptsSQL,
+			args:    literals(statsNow.Add(-24*time.Hour).Format(time.RFC3339), statsNow.Format(time.RFC3339)),
+			lookups: []indexLookup{{"usage_hourly", "usage_hourly_billing_attempted_idx", "billing_export_attempted_at"}},
 		},
 		{
 			name: "coverage_workspace", types: "timestamptz, timestamptz, text", sql: workspaceUsageCoverageStreamsSQL,

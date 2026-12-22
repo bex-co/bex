@@ -459,7 +459,20 @@ func (s *PGStore) RecordUsageExportResult(ctx context.Context, accepted []UsageE
 // identifier de-duplication window. These rows require explicit reconciliation
 // and an audited operator decision.
 func (s *PGStore) QuarantineOldUsageAttempts(ctx context.Context, before, at time.Time) (int64, error) {
-	tag, err := s.Pool.Exec(ctx, `
+	tag, err := s.Pool.Exec(ctx, quarantineOldUsageAttemptsSQL, before.UTC(), at.UTC())
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// quarantineOldUsageAttemptsSQL finds the rows it moves through
+// usage_hourly_billing_attempted_idx, which holds only pending rows with an
+// attempt, so each emitter pass reads the few in flight rather than every
+// pending row (w22/110). Its WHERE repeats that index's predicate in literals,
+// which a generic plan needs to use it. Every row it moves has a transaction
+// id, so the issue insert takes them all.
+const quarantineOldUsageAttemptsSQL = `
 		WITH moved AS (
 			UPDATE usage_hourly
 			SET billing_export_state='ambiguous',
@@ -480,15 +493,10 @@ func (s *PGStore) QuarantineOldUsageAttempts(ctx context.Context, before, at tim
 		       window_start, COALESCE(billing_export_event_name,''), 'stamp_ambiguity',
 		       'dedupe_window_elapsed', 'provider outcome requires reconciliation before repair',
 		       billing_export_attempted_at, $2
-		FROM moved WHERE billing_export_transaction_id IS NOT NULL
+		FROM moved
 		ON CONFLICT (transaction_id) DO UPDATE SET
 		  issue_kind='stamp_ambiguity', last_seen_at=EXCLUDED.last_seen_at,
-		  resolved_at=NULL, resolution='', actor='', reason=''`, before.UTC(), at.UTC())
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
-}
+		  resolved_at=NULL, resolution='', actor='', reason=''`
 
 // billingExportStatsSQL reads the outbox metrics through
 // usage_hourly_billing_pending_idx: its WHERE is the outbox's own predicate,
