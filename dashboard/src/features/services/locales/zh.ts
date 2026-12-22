@@ -3454,12 +3454,12 @@ const zhServices: Record<string, TranslationEntry> = {
       "Build & Deploy: build-command field label (all service types' settings + the New Service form)",
   },
   "services.buildCommandHint": {
-    message: "bex 会在每次部署前运行此命令来构建您的应用。",
+    message: "bex 会在每次部署前运行此命令来构建你的应用。",
     description:
       "Build & Deploy: build-command help text for every type but a static site, whose command may not be blank (Render's words)",
   },
   "services.buildCommandHintStatic": {
-    message: "bex 会在每次部署前运行此命令来构建您的应用。留空则跳过构建命令。",
+    message: "bex 会在每次部署前运行此命令来构建你的应用。留空则跳过构建命令。",
     description:
       "Build & Deploy and New Static Site: build-command help text for a static site. A blank skips the command only; dependencies still install",
   },
