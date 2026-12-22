@@ -197,3 +197,37 @@ func TestClientIPBehindCloudflare(t *testing.T) {
 		t.Errorf("no trusted proxies: got %q, want the peer", got)
 	}
 }
+
+// The three header paths agree on one canonical spelling (unmapped, zoneless):
+// the True-Client-IP branch has always unmapped, so the client a budget counts
+// and an audit row records must not change spelling — or stop being the
+// client at all — when the same address arrives spelled ::ffff:a.b.c.d in
+// X-Forwarded-For or X-Real-IP, or a trusted hop arrives spelled that way.
+func TestClientIPCanonicalizesHeaderSpellings(t *testing.T) {
+	p := mustTrustedProxies(t, "10.244.0.0/16")
+	const traefikPod = "10.244.3.17:52114"
+	cases := []struct{ name, peer, xff, xri, want string }{
+		{"mapped XFF client unmaps", traefikPod, "::ffff:198.51.100.23", "", "198.51.100.23"},
+		{"mapped trusted hop walked past", traefikPod, "198.51.100.23, ::ffff:10.244.3.9", "", "198.51.100.23"},
+		{"mapped X-Real-IP unmaps", traefikPod, "", "::ffff:198.51.100.23", "198.51.100.23"},
+		{"zoned XFF client dezones", traefikPod, "fe80::1%eth0", "", "fe80::1"},
+		{"mapped peer inside the trusted range is trusted", "[::ffff:10.244.3.17]:52114", "198.51.100.23", "", "198.51.100.23"},
+		// Canonicalizing the comparison must not widen trust: a mapped peer
+		// outside the range is still untrusted, and its spoofed headers are
+		// still ignored in favour of the raw peer.
+		{"mapped peer outside the trusted range stays untrusted", "[::ffff:192.0.2.1]:443", "203.0.113.9", "", "::ffff:192.0.2.1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.ClientIP(reqFrom(tc.peer, tc.xff, tc.xri)); got != tc.want {
+				t.Errorf("peer %s XFF %q X-Real-IP %q: got %q, want %q", tc.peer, tc.xff, tc.xri, got, tc.want)
+			}
+		})
+	}
+	// The CIDR side spells the same way: a mapped prefix trusts the plain
+	// IPv4 peer inside it.
+	mapped := mustTrustedProxies(t, "::ffff:10.244.0.0/112")
+	if got := mapped.ClientIP(reqFrom(traefikPod, "198.51.100.23", "")); got != "198.51.100.23" {
+		t.Errorf("mapped trusted prefix: got %q, want the XFF client", got)
+	}
+}
