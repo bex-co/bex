@@ -384,7 +384,7 @@ type restoreSnapshotRequest struct {
 var diskSnapshotGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "DiskSnapshot",
 	Fields: graphql.Fields{
-		"createdAt":   gqlutil.StrField(func(v DiskSnapshotView) any { return v.CreatedAt.UTC().Format(time.RFC3339) }),
+		"createdAt":   gqlutil.TimeField(func(v DiskSnapshotView) any { return v.CreatedAt }),
 		"snapshotKey": gqlutil.StrField(func(v DiskSnapshotView) any { return v.SnapshotKey }),
 		"instanceId":  gqlutil.StrField(func(v DiskSnapshotView) any { return v.InstanceID }),
 	},

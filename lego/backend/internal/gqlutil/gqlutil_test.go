@@ -18,6 +18,7 @@ package gqlutil
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -306,12 +307,17 @@ func TestIntReadsAnOptionalArgument(t *testing.T) {
 // The regression it guards is subtle — handing a time.Time to StrField still
 // "works" (graphql-go coerces it to a string), it just produces
 // "2026-07-18 04:56:00.96433 +0000 UTC", which no strict parser accepts.
+//
+// It also pins the fraction of a second (w6/308): REST and MCP write a
+// time.Time through encoding/json, which keeps it, so a Blueprint created at
+// …50.47167Z must not read …50Z on GraphQL alone.
 func TestTimeField(t *testing.T) {
 	type view struct {
 		At    time.Time
 		AtPtr *time.Time
 	}
-	instant := time.Date(2026, 7, 18, 4, 56, 0, 964330000, time.UTC)
+	instant := time.Date(2026, 12, 21, 5, 57, 50, 471670000, time.UTC)
+	const want = "2026-12-21T05:57:50.47167Z"
 
 	resolve := func(f *graphql.Field, v view) any {
 		out, err := f.Resolve(graphql.ResolveParams{Source: v})
@@ -322,8 +328,23 @@ func TestTimeField(t *testing.T) {
 	}
 
 	value := TimeField(func(v view) any { return v.At })
-	if got := resolve(value, view{At: instant}); got != "2026-07-18T04:56:00Z" {
-		t.Errorf("time.Time: got %v, want RFC3339 2026-07-18T04:56:00Z", got)
+	if got := resolve(value, view{At: instant}); got != want {
+		t.Errorf("time.Time: got %v, want %s", got, want)
+	}
+
+	// The same instant through encoding/json, as REST and MCP send it.
+	restJSON, err := json.Marshal(instant)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if got := resolve(value, view{At: instant}); `"`+fmt.Sprint(got)+`"` != string(restJSON) {
+		t.Errorf("GraphQL %v and REST %s disagree on one instant", got, restJSON)
+	}
+
+	// A whole second has no fraction to keep, on either side.
+	whole := instant.Truncate(time.Second)
+	if got := resolve(value, view{At: whole}); got != "2026-12-21T05:57:50Z" {
+		t.Errorf("whole second: got %v, want 2026-12-21T05:57:50Z", got)
 	}
 
 	// A zero time means "never". Emitting 0001-01-01T00:00:00Z would hand a
@@ -333,8 +354,8 @@ func TestTimeField(t *testing.T) {
 	}
 
 	ptr := TimeField(func(v view) any { return v.AtPtr })
-	if got := resolve(ptr, view{AtPtr: &instant}); got != "2026-07-18T04:56:00Z" {
-		t.Errorf("*time.Time: got %v, want RFC3339", got)
+	if got := resolve(ptr, view{AtPtr: &instant}); got != want {
+		t.Errorf("*time.Time: got %v, want %s", got, want)
 	}
 	if got := resolve(ptr, view{AtPtr: nil}); got != nil {
 		t.Errorf("nil *time.Time: got %v, want nil", got)
@@ -343,9 +364,8 @@ func TestTimeField(t *testing.T) {
 	// Non-UTC input must still emit UTC, or the same instant would read
 	// differently depending on the server's zone.
 	zoned := time.FixedZone("UTC+8", 8*3600)
-	shifted := TimeField(func(v view) any { return v.At })
-	if got := resolve(shifted, view{At: instant.In(zoned)}); got != "2026-07-18T04:56:00Z" {
-		t.Errorf("zoned time: got %v, want UTC RFC3339", got)
+	if got := resolve(value, view{At: instant.In(zoned)}); got != want {
+		t.Errorf("zoned time: got %v, want UTC %s", got, want)
 	}
 }
 

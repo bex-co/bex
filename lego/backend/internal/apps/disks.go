@@ -673,8 +673,8 @@ var diskGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"mountPath": gqlutil.StrField(func(d DiskView) any { return d.MountPath }),
 		"sizeGB":    gqlutil.IntField(func(d DiskView) any { return d.SizeGB }),
 		"serviceId": gqlutil.StrField(func(d DiskView) any { return d.ServiceID }),
-		"createdAt": gqlutil.StrField(func(d DiskView) any { return d.CreatedAt.UTC().Format(time.RFC3339) }),
-		"updatedAt": gqlutil.StrField(func(d DiskView) any { return d.UpdatedAt.UTC().Format(time.RFC3339) }),
+		"createdAt": gqlutil.TimeField(func(d DiskView) any { return d.CreatedAt }),
+		"updatedAt": gqlutil.TimeField(func(d DiskView) any { return d.UpdatedAt }),
 	},
 })
 

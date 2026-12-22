@@ -218,7 +218,7 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		},
 		"reasonCode":        gqlutil.StrField(func(d Details) any { return d.ReasonCode }),
 		"instanceId":        gqlutil.StrField(func(d Details) any { return d.InstanceID }),
-		"snapshotCreatedAt": gqlutil.TimeField(func(d Details) any { return d.SnapshotCreatedAt }),
+		"snapshotCreatedAt": gqlutil.OptionalStrField(func(d Details) any { return d.render.SnapshotCreatedAt }),
 		"commitUrl":         gqlutil.StrField(func(d Details) any { return d.CommitURL }),
 		"fromInstances":     gqlutil.IntField(func(d Details) any { return d.render.FromInstances }),
 		"toInstances":       gqlutil.IntField(func(d Details) any { return d.render.ToInstances }),
@@ -278,8 +278,9 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"oom": gqlutil.BoolField(func(d Details) any { return d.render.OOM }),
 		// postgres_wal_archive_failed (w37/m1014): Render's coverageEnd
 		// (RFC3339), when WAL archive coverage stopped advancing; null when
-		// unobserved.
-		"coverageEnd": gqlutil.TimeField(func(d Details) any { return d.CoverageEnd }),
+		// unobserved. It, targetTime and snapshotCreatedAt read REST's and
+		// MCP's own whole-second string, so the three APIs agree (w6/308).
+		"coverageEnd": gqlutil.OptionalStrField(func(d Details) any { return d.render.CoverageEnd }),
 		// postgres_ha_status_changed (w37/m1114): true when the platform changed
 		// HA rather than a person (null today: every HA change is a user write).
 		"system": gqlutil.BoolField(func(d Details) any { return d.render.System }),
@@ -293,7 +294,7 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// postgres_restore_succeeded (w37/m1114): Render's sourceDatabaseId
 		// and RFC3339 targetTime (null when restoring to latest).
 		"sourceDatabaseId": gqlutil.OptionalStrField(func(d Details) any { return d.SourceDatabaseID }),
-		"targetTime":       gqlutil.TimeField(func(d Details) any { return d.RecoveryTargetTime }),
+		"targetTime":       gqlutil.OptionalStrField(func(d Details) any { return d.render.TargetTime }),
 		// The datastore members REST and MCP send since w4/m379 (w4/655), in
 		// Render's names and from the same view: the pool toggle's enabled, the
 		// disk resize's sizes in GB, the HA status words, the replica counts,

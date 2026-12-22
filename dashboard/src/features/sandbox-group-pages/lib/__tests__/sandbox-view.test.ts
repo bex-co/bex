@@ -10,6 +10,7 @@ import {
   formatSandboxCost,
   imageFailureKey,
   imageSourceStatus,
+  newestCreatedFirst,
   rangeStart,
   sandboxDurationMs,
   shortDigest,
@@ -226,5 +227,26 @@ describe("a sandbox's Cost (w1/m759)", () => {
     ]) {
       expect(print(doc)).not.toMatch(/\bcost\b/);
     }
+  });
+});
+
+describe("image versions newest first (w6/308)", () => {
+  it("orders by the instant, not the text, with a missing time last", () => {
+    // As text "…50.1Z" sorts above "…50.1234Z" and "…50Z" above both.
+    const rows = [
+      { id: "whole", createdAt: "2026-12-21T05:57:50Z" },
+      { id: "none", createdAt: null },
+      { id: "tenth", createdAt: "2026-12-21T05:57:50.1Z" },
+      { id: "later", createdAt: "2026-12-21T05:57:50.1234Z" },
+      { id: "latest", createdAt: "2026-12-21T05:57:51Z" },
+    ];
+    expect(newestCreatedFirst(rows).map((row) => row.id)).toEqual([
+      "latest",
+      "later",
+      "tenth",
+      "whole",
+      "none",
+    ]);
+    expect(rows[0].id).toBe("whole");
   });
 });

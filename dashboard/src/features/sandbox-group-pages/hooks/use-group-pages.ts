@@ -31,6 +31,7 @@ import {
   rangeStart,
   isActiveSandbox,
   isEndedSandbox,
+  newestCreatedFirst,
   type SandboxStatus,
   type TimeRange,
 } from "@/features/sandbox-group-pages/lib/sandbox-view";
@@ -457,9 +458,9 @@ export function useImageVersions(
   });
   const versions = useMemo(
     () =>
-      [...(query.data?.sandboxImages ?? [])]
-        .filter((v) => v != null)
-        .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")),
+      newestCreatedFirst(
+        (query.data?.sandboxImages ?? []).filter((v) => v != null),
+      ),
     [query.data],
   );
   return {

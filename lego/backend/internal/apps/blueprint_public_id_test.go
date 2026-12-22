@@ -164,6 +164,67 @@ func TestBlueprintPublicIDOnEverySurface(t *testing.T) {
 	})
 }
 
+// w6/308: REST, MCP and GraphQL write one Blueprint's createdAt and updatedAt
+// as the same string, fraction of a second included. GraphQL once dropped it,
+// so a client joining the three on a timestamp saw one instant two ways.
+func TestBlueprintTimesAgreeOnEverySurface(t *testing.T) {
+	svc, st, ctx := newOnboardingService(t, onboardingManifest)
+	durable := ids.New(ids.Blueprint)
+	public := ids.BlueprintPublicID(durable)
+	created := time.Date(2026, 12, 21, 5, 57, 50, 471670000, time.UTC)
+	updated := time.Date(2026, 12, 21, 5, 58, 17, 376789000, time.UTC)
+	st.blueprints[durable] = store.Blueprint{ID: durable, TenantID: "tea-a", Name: "stack",
+		Repo: "https://github.com/a/app", Branch: "main", Path: "render.yaml", Status: store.BlueprintStatusInSync,
+		LastSyncAt: &updated, CreatedAt: created, UpdatedAt: updated}
+	want := map[string]string{"createdAt": "2026-12-21T05:57:50.47167Z", "updatedAt": "2026-12-21T05:58:17.376789Z"}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/blueprints/"+public+"?ownerId=tea-a", nil).WithContext(ctx))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST GET = %d %s", rec.Code, rec.Body)
+	}
+	var rest map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil {
+		t.Fatalf("REST decode: %v (%s)", err, rec.Body)
+	}
+
+	out := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ctx,
+		RequestString: fmt.Sprintf(`{ blueprint(id:%q, ownerId:"tea-a") { createdAt updatedAt } }`, public)})
+	if len(out.Errors) > 0 {
+		t.Fatalf("GraphQL: %v", out.Errors)
+	}
+	gql := out.Data.(map[string]any)["blueprint"].(map[string]any)
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "w6-308", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "w6-308", Version: "0"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_blueprint", Arguments: map[string]any{"blueprintId": public}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP get_blueprint = %+v, %v", res, err)
+	}
+	var tool map[string]any
+	raw, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(raw, &tool); err != nil {
+		t.Fatalf("MCP decode: %v (%s)", err, raw)
+	}
+
+	for field, at := range want {
+		if rest[field] != at || gql[field] != at || tool[field] != at {
+			t.Errorf("%s: REST %v, GraphQL %v, MCP %v; want %s on all three", field, rest[field], gql[field], tool[field], at)
+		}
+	}
+}
+
 // The takeover phrase names the public id, and a phrase naming either
 // spelling confirms the same stored owner (w2/m269).
 func TestBlueprintTakeoverPhraseAcceptsBothSpellings(t *testing.T) {

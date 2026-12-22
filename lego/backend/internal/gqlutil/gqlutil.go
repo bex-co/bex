@@ -105,12 +105,14 @@ func IntField[T any](f func(T) any) *graphql.Field   { return Typed(graphql.Int,
 func BoolField[T any](f func(T) any) *graphql.Field  { return Typed(graphql.Boolean, f) }
 func FloatField[T any](f func(T) any) *graphql.Field { return Typed(graphql.Float, f) }
 
-// TimeField is StrField for a `time.Time` view member, rendered as RFC3339 —
-// the same shape encoding/json gives REST and MCP for the identical field.
-// Handing a time.Time to StrField instead lets graphql-go coerce it with Go's
-// default String() layout ("2026-07-18 04:56:00.96433 +0000 UTC"), which no
-// strict parser accepts, so one instant reads two ways depending on which
-// adapter asked (w7/052 — ADR006 projects all three from one core).
+// TimeField is StrField for a `time.Time` view member, rendered as RFC3339
+// with its fraction of a second (RFC3339Nano) — the same shape encoding/json
+// gives REST and MCP for the identical field, so a client joining or ordering
+// the three on a timestamp sees one string (w6/308). Handing a time.Time to
+// StrField instead lets graphql-go coerce it with Go's default String() layout
+// ("2026-07-18 04:56:00.96433 +0000 UTC"), which no strict parser accepts, so
+// one instant reads two ways depending on which adapter asked (w7/052 —
+// ADR006 projects all three from one core).
 //
 // A zero time means "never" and resolves to nil rather than leaking
 // 0001-01-01T00:00:00Z as though it were data, matching how OptionalStrField
@@ -123,12 +125,12 @@ func TimeField[T any](f func(T) any) *graphql.Field {
 			if t.IsZero() {
 				return nil
 			}
-			return t.UTC().Format(time.RFC3339)
+			return t.UTC().Format(time.RFC3339Nano)
 		case *time.Time:
 			if t == nil || t.IsZero() {
 				return nil
 			}
-			return t.UTC().Format(time.RFC3339)
+			return t.UTC().Format(time.RFC3339Nano)
 		default:
 			// Not a time at all: resolve null rather than fall back to the
 			// Go-format coercion this helper exists to prevent.

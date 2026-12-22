@@ -1,4 +1,5 @@
 import { formatMinorUnits } from "@/common/lib/format";
+import { compareLogTimestamps } from "@/features/logs/lib/map";
 import { parseUsd } from "@/common/lib/plan-list";
 import type { en } from "@/i18n";
 
@@ -149,6 +150,19 @@ export function sandboxDurationMs(
   if (Number.isNaN(start)) return null;
   const end = sandbox.endedAt ? Date.parse(sandbox.endedAt) : now;
   return Math.max(0, end - start);
+}
+
+/**
+ * Rows newest first by their createdAt instant, a row with no time last.
+ * bex-api keeps the fraction of a second and drops its trailing zeros
+ * (w6/308), so the strings do not sort as text.
+ */
+export function newestCreatedFirst<T extends { createdAt: string | null }>(
+  rows: readonly T[],
+): T[] {
+  return [...rows].sort((a, b) =>
+    compareLogTimestamps(b.createdAt ?? "", a.createdAt ?? ""),
+  );
 }
 
 /**
