@@ -1,6 +1,6 @@
 # w22 · m1172 — An agent session's sandbox clones without file contents, so its first model request comes about 40 s sooner
 
-**Worker:** worker22 **Goal:** the agent starts working about half a minute sooner on every turn: the driver clones history without file contents and reads the delivery baseline from the clone, and the boot is timed by phase so the next step is chosen from data. **Status:** blocked (t001, t002, t003, t005, t006 done in `9bcfb28684`, which bex-api and the agent image have run on production since 2026-12-15T10:08Z; t004 confirmed that sessions still open pull requests, and its 7-day reading waits until 2026-12-22T10:08Z)
+**Worker:** worker22 **Goal:** the agent starts working about half a minute sooner on every turn: the driver clones history without file contents and reads the delivery baseline from the clone, and the boot is timed by phase so the next step is chosen from data. **Status:** blocked (t001, t002, t003, t005, t006 done in `9bcfb28684`, which bex-api and the agent image have run on production since 2026-12-15T10:08Z; t004 read 91 turns on 2026-12-22: definition of done points 2 and 3 do not hold, the clone keeps every file under 1 MiB since `db5fc041e7`, and its 7-day reading waits for a pin that carries it)
 
 ## Tasks (in order)
 
@@ -75,3 +75,36 @@ Total: **7 tasks, ~5h50m**.
 - **m1173 shipped in the same pins** (`8035b02327`: the agent image's layers and the pre-pull DaemonSet). It changes prompt accepted → sandbox running, not sandbox running → first model request. t004 credits only the second to this milestone, and its prompt accepted → first model request figure (definition of done point 2) carries both.
 - **Remaining gate:** `date gate: 2026-12-22T10:08Z`, 7 days after both reached production. Prometheus keeps 30 days (`--storage.tsdb.retention.time=30d`), so the whole window stays readable.
 - **Next (t004, then t007):** at or after 2026-12-22T10:08Z, read over 2026-12-15T10:08Z to 2026-12-22T10:08Z: sandbox running → first model request p50 and p90 by repository size, prompt accepted → first model request p50, git credential mints per turn (turns that ran `git blame` counted apart), and the `bex_agent_session_boot_seconds{phase}` counts against the database's turns. Write them here against definition of done points 2 and 3. Switch `sessionCloneFilter` to `blob:limit=100k` if mints per turn rose, file the clone-only snapshot follow-up if the p50 stays above 15 s, then t007.
+
+## Unblock record (2026-12-22T21:05Z)
+
+- **Finding (verified, `/loopx w22`):** at 2026-12-22T21:04Z the date gate 2026-12-22T10:08Z had passed, and production's pin `d5815b32e711` (pin commit `7c3fdbc5b3`) carries `9bcfb28684`. Since `9bcfb28684`, nothing changed the clone, the checkout or the boot metric: `6125b12900` touches the driver's failure messages and `b137f0701e` a README.
+- **What of the 7 days can be read.**
+  - Production was rebuilt on 2026-12-18. bex-db holds no turn from 2026-12-15T09:00Z to 2026-12-20T07:00Z: it was restored from before the change reached production, and sessions resumed at 07:00Z on 2026-12-20. The 18 turns of 2026-12-15 that the record above read are gone from it.
+  - Prometheus holds nothing before 2026-12-18T07:57:57Z.
+  - The reading therefore covers 2026-12-20T07:00Z to 2026-12-22T10:08Z: 51 hours, 91 turns of 81 sessions, which both sources hold whole. Every one ran an agent image carrying `9bcfb28684`.
+- **Method, the same as the before figures.** From bex-db's replica in a read-only transaction: `agent_session_turns.created_at` (prompt accepted) and `started_at` (sandbox running), and the first `agentsessions.MintModelCredential` audit event of the turn's session at or after `started_at` (the gateway mints once per model exchange). A turn's Git credential mints are its session's `agentsessions.MintCredential` events from `started_at` to the turn's end, and its `gh` mints the `agentsessions.MintGitHubReadCredential` ones. Applied to the 7 days to 2026-12-15T02:30Z, the method gives the before figures back: 259 turns, 64.5 s p50 and 71.2 s p90, 31.5 mints per turn. Repositories are grouped by size; the larger is this one.
+
+| | before: 7 days to 2026-12-15T02:30Z, 259 turns | after: 2026-12-20T07:00Z to 2026-12-22T10:08Z, 91 turns | definition of done |
+| --- | --- | --- | --- |
+| sandbox running → first model request, larger repository, p50 / p90 | 66.4 s / 71.9 s (200 turns) | 40.2 s / 43.1 s (64 turns) | point 2, at most 30 s / 40 s: **not met** |
+| the same, smaller repository, p50 / p90 | 30.9 s / 32.4 s (59 turns) | 26.4 s / 28.6 s (17 turns) | |
+| the same, every turn, p50 / p90 | 64.5 s / 71.2 s | 39.6 s / 43.2 s | |
+| prompt accepted → first model request, p50 / p90 | 69.2 s / 95.9 s | 43.6 s / 47.2 s | point 2, at most 35 s: **not met** |
+| prompt accepted → sandbox running, p50 | 4.0 s | 3.7 s | |
+| Git credential mints per turn: before the first model request / after it | 9.2 / 14.6 | 5.9 / 269.0 | |
+| mints per turn: Git / `gh` / all | 23.8 / 7.8 / 31.5 | 274.9 / 9.7 / 284.6 | point 3, no more than before: **not met** |
+
+- **The other 10 turns** ran on 8 other repositories: sandbox running → first model request from 14.9 s to 282.1 s, p50 30.3 s.
+- **Mints.** The dispatch's own mints fell by 3.3 a turn (t002's `ls-remote` calls are gone). The rise is the agent's history commands, which in a blobless clone fetch one commit's files at a time: `git show --stat`, `git diff --stat`, `git log --stat`, `git log -S` and the rename detection of `git log --since=7.days --name-only --diff-filter=AMCR`, all in these turns' transcripts. The 12 busiest turns minted 716 to 1,959 credentials each, nearly all in one unbroken run of 344 to 624 s. By day: 349.8 a turn on 2026-12-20, 314.0 on 2026-12-21, 147.7 on 2026-12-22 to 10:08Z.
+- **Turns that ran `git blame`:** 2 of 91 (1 of 259 before), 1,054.5 Git mints each; the other 89 turns 257.5. `git blame` is not the cause.
+- **`bex_agent_session_boot_seconds{phase}`**, 2026-12-18T07:57:57Z to 2026-12-22T10:08Z, from the raw counters of 57 bex-api pods with their resets: `clone` 90 samples (mean 38.0 s; 21 under 30 s and 86 under 45 s), `checkout` 90 (1.8 s), `setup` 91 (0.05 s), `first_model_request` 91 (1.07 s).
+  - Matched to the turns by time, 90 of the 91 turns have all four phases. The other is a turn whose sandbox ran out of memory: bex-api failed it as lost, without the final status that carries `boot`.
+  - The 91st `setup` and `first_model_request` sample is a session with no repository, so with no clone or checkout, created and deleted at 05:38Z to 05:39Z on 2026-12-22 and so gone from bex-db.
+- **Against the definition of done.**
+  - Point 1 holds: the driver tests.
+  - Point 2 does not: the agent starts 26 s sooner on the larger repository, not the 36 s asked. The clone is 38 s of a 41 s boot. The same blobless clone takes 10.4 s on 2 CPUs from a local server, so most of it is GitHub and the proxy, which no clone filter removes. The follow-up this README names for a p50 above 15 s is filed as [w22/116](../../116.md): a clone-only snapshot for every repository, as Devin boots from.
+  - Point 3 does not: mints per turn rose ninefold.
+- **t004 step 3, the switch: `db5fc041e7`.** The driver clones with `--filter=blob:limit=1m`, not the `blob:limit=100k` this README and ADR047 named. Counted on this repository with the agent image's git 2.39.5 over a set of those commands (ten `show --stat`, the 7-day `log --name-only --diff-filter=AMCR`, `log --stat -50`, a `log -S` and a `blame`), a blobless clone made 452 on-demand fetches, `blob:limit=100k` 35 and `blob:limit=1m` none. 100k still fetched for 26 of the last 50 commits, because this repository's board files, locales and largest sources are 100 KiB to 1 MiB. The clone grows from 110 MiB to 257 MiB, 10.4 s to 17.4 s on 2 CPUs (full: 831 MiB, 21.4 s), so the next read also says what it added to the boot. [ADR047 § w22/m1172](../../../../docs/ADR047-cloud-coding-agent-sessions.md#w22m1172--a-session-clones-without-file-contents-and-its-boot-is-timed-by-phase-2026-12-15) records it.
+- **Remaining gate:** ``pin must carry `db5fc041e7` `` and `date gate: 2026-12-30T12:00Z`, 7 days after the earliest the pin can reach production. The 7 days start when bex-api first runs a pin carrying `db5fc041e7` and the agent image built with it; park again if fewer have passed.
+- **Next (t004, then t007):** read over those 7 days, as above, Git credential mints per turn (turns that ran `git blame` apart) against point 3, `bex_agent_session_boot_seconds{phase}` against the turns, and sandbox running → first model request. Point 2 also needs w22/116, or the user's acceptance of the clone alone's ~40 s through `/unblock w22`.
