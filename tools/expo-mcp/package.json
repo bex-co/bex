@@ -1,0 +1,8 @@
+{
+  "name": "bex-expo-mcp",
+  "private": true,
+  "description": "expo-mcp for the /qa-find-bugs-mobile simulator hunt, locked by package-lock.json and installed with npm ci",
+  "dependencies": {
+    "expo-mcp": "0.3.1"
+  }
+}

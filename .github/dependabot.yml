@@ -97,6 +97,25 @@ updates:
         patterns:
           - "*"
 
+  # The /qa-find-bugs-mobile simulator driver (tools/expo-mcp/package-lock.json),
+  # installed with `npm ci` on a developer's Mac, never in CI.
+  - package-ecosystem: "npm"
+    directory: "/tools/expo-mcp"
+    schedule:
+      interval: "quarterly"
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 30
+      semver-major-days: 90
+    groups:
+      expo-mcp:
+        patterns:
+          - "*"
+      expo-mcp-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
   - package-ecosystem: "gomod"
     # Each platform module builds standalone (GOWORK=off), so each needs its own
     # go.mod and go.sum bumped; one group keeps them in a single PR.

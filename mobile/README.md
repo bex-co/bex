@@ -16,6 +16,9 @@ logs and metrics, cloud agent sessions, push notifications, and invites.
 - `src/__tests__/mobile-scope-policy.test.ts` lists every operation and field the
   app may use. Widen it only within ADR048.
 
+`/qa-find-bugs-mobile` hunts bugs in the running app: it drives the iOS
+simulator through `scripts/qa-mobile.py`, signed in as the QA user.
+
 ## What was retained
 
 - Expo Router layout and safe-area patterns.

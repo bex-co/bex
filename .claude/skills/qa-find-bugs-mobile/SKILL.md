@@ -1,0 +1,110 @@
+---
+name: qa-find-bugs-mobile
+metadata:
+  internal: true
+description: "Hunt bugs in the running bex mobile app on the iOS simulator and file researched fixes through /pm. Use for native mobile QA, not the dashboard. Ships only when authorized."
+---
+
+# Native mobile QA → diagnosis → researched PM filing
+
+Use the bex app (`mobile/`, `co.bex.mobile`) in the iOS simulator the way an on-call customer does, against production. A mobile viewport in Playwright is not a substitute. Find and research bugs, then schedule the fixes; implementing them is separate work. The shared rules live in `../qa-find-bugs-cli/SKILL.md`; this skill restates what differs for the app.
+
+## Contract and scope
+
+Render has no official mobile app, so parity decides what the data says, not what the screens look like. A status, event, metric or refusal must match what bex's REST, GraphQL and dashboard show for the same resource. Read before probing:
+
+- `docs/ADR048-mobile.md`: the app supervises and delegates; configuration stays on desktop (D4). A missing create, delete or settings screen is not a bug.
+- `docs/ADR087-mobile-role-views.md`: what each workspace role sees.
+- `mobile/src/__tests__/mobile-scope-policy.test.ts`: every route, action and operation the app may use. `mobile/README.md` § "Keeping up with the backend".
+- `mobile/e2e/*.md`: the expected result of each flow, and which ones only a physical device can prove.
+- `.pm/DO_NOT_DO.md`.
+
+Arguments: `wN` (target workstream, default `w6`), journey names from § 3, a device name (default iPhone 17e), and `DRY_RUN=1` (hunt and report, no board writes or ship). Honor read-only or audit-only requests: skip § 3's Actions journey and report the gap. Repeated sweeps follow the CLI skill's § "Autonomous execution and repeated sweeps".
+
+## 0 — Device, build and driver
+
+Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-find-bugs-mcp/SKILL.md` § 0 does.
+
+1. **Device.** `xcrun simctl list devices available`: record the device's UDID, runtime and appearance, and what is already booted. The driver acts on the only booted iOS simulator and refuses when there are several. If another session booted one, report the conflict instead of tapping or shutting down its device.
+2. **Build.** Test this checkout's code. A release build needs no Metro and has no development overlay:
+
+   ```sh
+   cd mobile && yarn install --frozen-lockfile && npx expo run:ios --configuration Release --device <udid>
+   ```
+
+   Reuse an installed build only when no commit has touched `mobile/` since it was built. Expo Go is not valid: it does not own the OAuth redirect. A stale binary's missing module or old behavior is not a bug. Customers run the last released version, so record it too (`git tag -l 'bex-mobile/v*'`): a bug fixed on `main` since is release lag.
+
+3. **Driver.** `npm ci --prefix tools/expo-mcp --ignore-scripts` once, then, from the repo root:
+
+   ```sh
+   python3 scripts/qa-mobile.py screenshot /abs/shot.png
+   python3 scripts/qa-mobile.py tap 201 505
+   python3 scripts/qa-mobile.py tap --id resource-search
+   python3 scripts/qa-mobile.py drag 201 700 201 300
+   python3 scripts/qa-mobile.py type --clear 'text'
+   python3 scripts/qa-mobile.py key return
+   python3 scripts/qa-mobile.py call automation_find_view '{"testID":"app-drawer-button"}'
+   ```
+
+   A screenshot has one pixel per point, so a position read off it is the position to tap. Look at a fresh screenshot before every tap on a point: a wrong guess can land on a destructive control. `tap` reaches system alerts and the sign-in sheet too. `drag`, `type` and `key` bring Simulator.app to the front and stop when another app takes it: run it again, do not fight the user for the screen. They need the terminal's Accessibility permission, and Simulator.app: Xcode 27's DeviceHub is not supported.
+
+   App logs: `xcrun simctl spawn <udid> log show --last 2m --predicate 'process == "bex"'`. `call collect_app_logs` reads the JavaScript console and needs a development build with Metro (`yarn start`).
+
+Keep screenshots, named `qa-<yyyymmdd>-<nonce>-<journey>-<n>.png`, under the gitignored `.playwright-mcp/`.
+
+## 1 — Sign in through the app
+
+The app's own OAuth flow is the first journey. Never copy a keychain, inject a session or stub the API to get past it: a fake session is not evidence.
+
+1. Tap **Continue securely**, then **Continue** on the system alert. The dashboard login opens in the browser sheet with Email focused.
+2. `bash scripts/qa-login.sh --type-field email`, tap the Password field, and check in a screenshot that Password has the focus and Email holds the email.
+3. Note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`) for § 5. Then `bash scripts/qa-login.sh --type-field password` and `python3 scripts/qa-mobile.py key return`, with no screenshot between them. Each command replaces the focused field's content, so a password typed into Email would be on screen: if step 2's focus was wrong, run `--type-field email` there again before any screenshot.
+4. Control returns to the app on its own. Relaunch it (`xcrun simctl terminate` and `launch`) and check that it is still signed in.
+
+The script reads `QA_EMAIL`/`QA_PASSWORD` itself (environment, `.env`, then `muse.env`); never read those files or pass the password to `type`. Exit 2 means they are missing: ask the user to fill `.env`, never for the password in chat.
+
+If the alert's **Continue** signs in with no login form, the simulator's browser still holds an earlier session. Report it, and cover the form on another device.
+
+## 2 — Switch to the QA workspace before anything else
+
+The app opens in the account's first workspace, which **holds real production services**. Open the drawer (`tap --id app-drawer-button`), select `bex-canary` (or the workspace the CLI skill's § 1 step 4 chooses), and check the selection in the drawer again after every relaunch and sign-in. Other workspaces are for reading only, and only to check that a switch clears the previous one's data.
+
+The app cannot create fixtures. Create them in that workspace with the CLI (`bex`) or the MCP helper, under the CLI skill's § 2 fixture rules: `qa-<yyyymmdd>-<nonce>-…` names, free plans, recorded ids, pre-existing resources immutable. In the app, check the name on the screen and in the confirmation before confirming any action.
+
+## 3 — Exercise whole journeys
+
+Do the thing, wait for it to settle, compare with the API (`qa-mcp.py rest` or `graphql`, same user), then relaunch and check again.
+
+| Journey | What to prove |
+| --- | --- |
+| Sign-in | § 1; canceling the alert or the sheet returns to a usable sign-in screen; a wrong password stays in the sheet; logout asks first, then shows no protected screen. |
+| Workspaces | The drawer lists every workspace with its plan and role. A switch clears the previous workspace's resources, activity, sessions and alerts, even while a request is in flight, and survives a relaunch. |
+| Status | Health counts, names, types and statuses match the API for every resource type, suspended and failed included. Search and type filters compose and clear. Usage matches the dashboard and marks partial data. |
+| Service detail | Deploys, events, metrics and instance state match REST. Time ranges change the charts. Unknown, empty, denied and failed are told apart. |
+| Actions | On an owned fixture: deploy, cancel, rollback, restart, suspend and resume, and a cron job's run and cancel. The confirmation names the target, a double tap sends one request, a refusal shows the server's reason, and the final state agrees with REST. |
+| Logs | Live tail and history show a unique marker the fixture writes; filters narrow; pause, resume, and sending the app to the background lose nothing silently. |
+| Data stores | Postgres and Key Value detail, status, insights, restart where offered, suspend and resume on owned free fixtures. |
+| Activity and alerts | The timeline is ordered and opens the right resource. The inbox, read state and permission prompt are honest. The simulator does not prove push delivery. |
+| Sessions | List and detail render states, output and PR links. Creating, steering or canceling a session spends credit: only when the user asks. |
+| Invites and links | `xcrun simctl openurl <udid> 'bex:///…'` with real and malformed ids, cold and warm: the right screen or the invalid-link screen, never a crash. Accepting a real invite only between accounts this run owns. A deep link proves the destination, not the way there. |
+| Settings | Color scheme and all eight languages apply everywhere and survive a relaunch, with no missing or clipped text. Restore the first values. |
+| Resilience | Force-quit in the middle of a request, a slow start, an expired session. Never cut the Mac's network; offline stays uncovered. |
+| Accessibility | Largest text size (`xcrun simctl ui <udid> content_size accessibility-extra-extra-extra-large`), light and dark, rotation, keyboard over fields, labels on icon buttons. Restore each setting. |
+
+## 4 — Reproduce, trace, record, file
+
+Reproduce each candidate after a relaunch, with a working control. Then decide which side is wrong: ask the API the same question as the same user. Right data shown wrong is the app's bug; wrong data is the backend's, and the dashboard has it too.
+
+Trace **screen → hook or controller → operation → resolver or route → service**: `mobile/app/` (thin routes), `mobile/src/features/<area>/`, `mobile/src/common/`, `*.graphql` beside each feature, then `lego/backend/internal/<area>/`. `mobile/src/generated-graphql/` is generated: evidence, not where a fix goes. For native behavior read the installed module's source in `mobile/node_modules`. Name the test that should have caught it.
+
+Research, record, dedupe and file as the CLI skill's §§ 4 and 5 do, with these fields in the record: commit and build of the app, last released version, deployed pin, device and iOS version, workspace, role, appearance and language; repro as taps a person can follow; and whether Android has the same code path (it stays unverified unless exercised). The board is public ([rule](../../../AGENTS.md)): describe a screenshot in words, and leave out the account's email and any resource that is not a `qa-` fixture.
+
+A fix reaches customers only through a mobile release, which the user cuts with `/release mobile`: say so in the filing. **Commit or push only with an explicit `/land`/`$land`**, or when a `/loopx` routine runs this skill; ship only this hunt's filing.
+
+## 5 — Cleanup and report
+
+1. Delete owned fixtures as the CLI skill's § 6 does.
+2. Log out in the app (drawer → account → **Log out**). That ends the app's OAuth grant but not the browser sheet's session, so also run `bash scripts/qa-login.sh --logout-iphone <the time noted in § 1>`, once for each sign-in through the login form. It revokes only the session that began in the two minutes after that time, and refuses unless exactly one did.
+3. Restore the device's settings, shut it down if this run booted it, and stop only processes this run started.
+
+Report the journeys exercised, those only deep-linked, and those skipped with reasons (Android, push delivery and physical devices stay unverified); findings by severity with root cause or stated uncertainty; filing locations, duplicates, deploy lag and release lag; and cleanup status, with any surviving fixture or session first.

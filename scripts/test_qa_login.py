@@ -31,7 +31,7 @@ options, headers, url = {}, [], None
 i = 0
 while i < len(args):
     arg = args[i]
-    if arg in ("-o", "-D", "-w", "-c", "-b", "--data-binary", "-H", "--connect-timeout", "--max-time"):
+    if arg in ("-o", "-D", "-w", "-c", "-b", "--data-binary", "-H", "-X", "--connect-timeout", "--max-time"):
         value = args[i + 1]
         if arg == "-H":
             headers.append(value)
@@ -56,6 +56,7 @@ if len(calls) >= len(steps):
 assert len(calls) < len(steps), "unexpected request"
 step = steps[len(calls)]
 assert url == step["url"], "unexpected request URL"
+assert options.get("-X") == step.get("method"), "unexpected request method"
 assert headers == step.get("headers", []), "unexpected request headers"
 if "required_cookie" in step:
     assert step["required_cookie"] in Path(options["-b"]).read_text(), "seed cookie missing"
@@ -203,6 +204,30 @@ class QALoginTest(unittest.TestCase):
         result = self.run_login([], "--logout", ok=False)
         self.assertEqual(result.returncode, 2)
         self.assertIn("requires the path", result.stderr)
+
+    def test_logout_iphone_revokes_only_the_session_started_after_the_time(self):
+        def started(id, at, agent):
+            return {"id": id, "authenticated_at": at, "devices": [{"user_agent": agent}]}
+        iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X)"
+        ours = started("ours", "2026-12-21T09:30:05.123456Z", iphone)
+        others = [started("earlier-phone", "2026-12-21T09:29:59Z", iphone),
+                  started("later-phone", "2026-12-21T09:33:00Z", iphone),
+                  started("same-time-curl", "2026-12-21T09:30:05Z", "curl/8.7.1")]
+        for sessions, revoked in (([*others, ours], True), (others, False),
+                                  ([ours, {**ours, "id": "second-run"}], False)):
+            with self.subTest(sessions=[s["id"] for s in sessions]):
+                (self.root / "calls.json").unlink(missing_ok=True)
+                steps = [flow(), submit(), whoami(),
+                         {"url": AUTH + "/sessions?active=true&per_page=250",
+                          "headers": ["Accept: application/json"], "body": sessions}]
+                if revoked:
+                    steps.append({"url": AUTH + "/sessions/ours", "method": "DELETE", "status": 204})
+                # The temporary login is ended whether or not one matched.
+                result = self.run_login(steps, "--logout-iphone", "2026-12-21T09:30:00Z", ok=revoked, cleanup=True)
+                if not revoked:
+                    self.assertIn("revoked none", result.stderr)
+        (self.root / "calls.json").unlink()
+        self.run_login([], "--logout-iphone", "today", ok=False)
 
     def test_challenge_is_encoded_and_json_redirects_finish_consent(self):
         challenge = "opaque/+&? #=%challenge"

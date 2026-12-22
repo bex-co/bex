@@ -7,6 +7,18 @@
 #   bash scripts/qa-login.sh --logout PATH   revoke the Kratos session in PATH
 #   bash scripts/qa-login.sh --login-challenge CHALLENGE [--cookie-jar PATH] [OUT]
 #                                           finish a CLI device OAuth login
+#   bash scripts/qa-login.sh --type-field email|password
+#                                           type that credential into the focused
+#                                           field of the booted iOS simulator
+#   bash scripts/qa-login.sh --logout-iphone SINCE
+#                                           revoke the one iPhone or iPad session
+#                                           started within 2 minutes of SINCE
+#
+# The mobile app signs in through a system browser sheet whose Kratos cookie no
+# script can read, and the app's own logout ends only its OAuth grant. SINCE is
+# the UTC time (2026-12-21T09:30:00Z) noted just before that password was
+# submitted. Anything but exactly one match is refused, since the account may
+# hold sessions of other runs or of a real phone.
 #
 # CHALLENGE is Hydra's login_challenge exactly as the redirect carries it,
 # percent-encoded in the Location query (a base64url value whose "=" padding is
@@ -58,6 +70,8 @@ OUT=""
 LOGOUT_PATH=""
 LOGIN_CHALLENGE=""
 SEED_JAR=""
+TYPE_FIELD=""
+SINCE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -84,6 +98,24 @@ while [ $# -gt 0 ]; do
         LOGOUT_PATH="$1"
         shift
       fi
+      ;;
+    --type-field)
+      if [ "${2:-}" != email ] && [ "${2:-}" != password ]; then
+        echo "error: --type-field takes email or password" >&2
+        exit 2
+      fi
+      MODE=type-field
+      TYPE_FIELD="$2"
+      shift 2
+      ;;
+    --logout-iphone)
+      if ! [[ "${2:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+        echo "error: --logout-iphone takes a UTC time such as 2026-12-21T09:30:00Z" >&2
+        exit 2
+      fi
+      MODE=logout-iphone
+      SINCE="$2"
+      shift 2
       ;;
     --serve)
       SERVE=1
@@ -255,6 +287,14 @@ if [ "$MODE" = logout ]; then
 fi
 
 load_qa_env
+
+if [ "$MODE" = type-field ]; then
+  # The mobile hunt signs in through the app's own browser sheet. The value
+  # crosses in the environment, never in argv, and is never printed.
+  variable=QA_EMAIL
+  [ "$TYPE_FIELD" = email ] || variable=QA_PASSWORD
+  exec python3 scripts/qa-mobile.py type --clear --env "$variable"
+fi
 
 tmp="$(mktemp -d)"
 jar="$tmp/jar"
@@ -494,6 +534,32 @@ if [ "$(qa_curl -sS -o /dev/null -w '%{http_code}' -b "$jar" "$KRATOS_PUB/sessio
   # A server may echo submitted fields in a failed flow. Never print that body.
   echo "error: login failed — no session established" >&2
   exit 1
+fi
+
+if [ "$MODE" = logout-iphone ]; then
+  # This login only lists and revokes the other session; it ends either way.
+  trap 'logout_jar "$jar" >/dev/null 2>&1 || echo "error: could not end the temporary session" >&2; rm -rf "$tmp"' EXIT
+  qa_curl -fsS -b "$jar" -H 'Accept: application/json' \
+    "$KRATOS_PUB/sessions?active=true&per_page=250" >"$tmp/sessions.json"
+  session="$(python3 -c '
+import datetime, json, sys
+def when(value):
+    return datetime.datetime.fromisoformat(value[:19] + "+00:00")
+since = when(sys.argv[2])
+found = [s["id"] for s in json.load(open(sys.argv[1]))
+         if 0 <= (when(s["authenticated_at"]) - since).total_seconds() <= 120
+         and any(d in (device.get("user_agent") or "") for device in s.get("devices") or [] for d in ("iPhone", "iPad"))]
+if len(found) != 1:
+    sys.exit(f"error: {len(found)} iPhone or iPad sessions started within 2 minutes of {sys.argv[2]}; revoked none")
+print(found[0])
+' "$tmp/sessions.json" "$SINCE")"
+  code="$(qa_curl -sS -o /dev/null -w '%{http_code}' -b "$jar" -X DELETE "$KRATOS_PUB/sessions/$session")"
+  if [ "$code" != "204" ]; then
+    echo "error: revoking the session returned HTTP $code" >&2
+    exit 1
+  fi
+  echo "ok logged-out-iphone"
+  exit 0
 fi
 
 # 4. Netscape jar -> Playwright storage state (cookies only). --serve keeps it
