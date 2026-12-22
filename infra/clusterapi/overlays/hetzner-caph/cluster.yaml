@@ -1115,8 +1115,9 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HCloudMachineTemplate
-        # Own spread group tenant-build (w6/143; see the template).
-        name: bex-tenant-burst-k135-cx33-build
+        # Own spread group tenant-build (w6/143; see the template). IPv4 only,
+        # one Primary IP a node: the first pool off dual-stack (w5/m1151/t003).
+        name: bex-tenant-burst-k135-cx33-build-ipv4
       version: v1.35.12
   rolloutAfter: "2026-11-12T09:29:32Z" # CVE-2026-98432: roll every machine onto the kernel-6.8.0-149 snapshot (w1/144)
 ---
@@ -2141,7 +2142,7 @@ apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
   # IPv4-only sibling (w5/m1151, see bex-tenant-0-k135-cx33-ipv4), and the
-  # canary: bex-tenant-burst rolls onto it first (w5/m1151/t003).
+  # canary: bex-tenant-burst runs on it (w5/m1151/t003).
   name: bex-tenant-burst-k135-cx33-build-ipv4
   namespace: bex-capi
 spec:
