@@ -125,6 +125,19 @@ export const SECRET_FILES_DESCRIPTION: Record<
   "run-time-only": "services.secretFilesDescriptionRuntime",
 };
 
+/**
+ * The Environment page's introduction: a static site has no runtime, so only
+ * its builds read the values (w3-routine/267). A type not known yet reads as
+ * every other service's.
+ */
+export function environmentPageDescription(
+  type: string | null | undefined,
+): keyof typeof en {
+  return type && isStaticSiteType(type)
+    ? "services.environmentPageDescriptionStatic"
+    : "services.environmentPageDescription";
+}
+
 /** Raw-type form for callers that have not built a ServiceView. */
 export function isWebServiceType(type: string): boolean {
   return type === "web_service";

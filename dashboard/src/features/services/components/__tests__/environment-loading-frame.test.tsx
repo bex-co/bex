@@ -241,3 +241,18 @@ describe("the Environment cards while they load (w1/211)", () => {
     expect(frame.children[1].className.startsWith(readyParts.body)).toBe(true);
   });
 });
+
+describe("the Environment page's introduction while it loads (w3-routine/267)", () => {
+  it.each([
+    ["static_site", /^Everything this site's builds read\./],
+    ["web_service", /^Everything this service reads at runtime\./],
+    [undefined, /^Everything this service reads at runtime\./],
+  ])("reserves the page's own text for %s", (serviceType, text) => {
+    vi.mocked(useCachedEnvironmentFrame).mockReturnValue({ serviceType });
+    const { container } = render(<ServiceEnvironmentSkeleton />);
+    expect(
+      container.querySelector('[data-skeleton-region="page-header"]')!
+        .textContent,
+    ).toMatch(text);
+  });
+});

@@ -7063,6 +7063,12 @@ const enServices: Record<string, TranslationEntry> = {
       "Everything this service reads at runtime. Values stay masked until you reveal one.",
     description: "Service Environment page introduction",
   },
+  "services.environmentPageDescriptionStatic": {
+    message:
+      "Everything this site's builds read. Values stay masked until you reveal one.",
+    description:
+      "Environment page introduction for a static site, whose variables only its builds read (w3-routine/267)",
+  },
   "services.environmentEdit": {
     message: "Edit",
     description: "Enter the coherent service environment draft",

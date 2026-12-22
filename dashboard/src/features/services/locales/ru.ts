@@ -7181,6 +7181,12 @@ const ruServices: Record<string, TranslationEntry> = {
       "Всё, что этот сервис читает во время работы. Значения скрыты, пока вы их не покажете.",
     description: "Service Environment page introduction",
   },
+  "services.environmentPageDescriptionStatic": {
+    message:
+      "Всё, что читают сборки этого сайта. Значения скрыты, пока вы их не покажете.",
+    description:
+      "Environment page introduction for a static site, whose variables only its builds read (w3-routine/267)",
+  },
   "services.environmentEdit": {
     message: "Изменить",
     description: "Enter the coherent service environment draft",

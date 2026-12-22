@@ -319,6 +319,7 @@ import { useServer } from "@/features/services/hooks/use-server";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import {
   deriveServiceType,
+  environmentPageDescription,
   isCronType,
   isStaticSiteType,
   SECRET_FILES_DESCRIPTION,
@@ -3732,7 +3733,9 @@ export function ServiceEnvironmentSkeleton() {
         name="page-header"
         className={cn("relative", SERVICE_TAB_DESCRIPTION_CLASS)}
       >
-        <ReservedText>{t("services.environmentPageDescription")}</ReservedText>
+        <ReservedText>
+          {t(environmentPageDescription(cached.serviceType))}
+        </ReservedText>
       </Region>
       <Region name="environment-editor" className="space-y-6">
         {/* Variables, then Secret Files, as the loaded cards lay them out,

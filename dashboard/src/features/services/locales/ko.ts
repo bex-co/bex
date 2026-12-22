@@ -7027,6 +7027,12 @@ const koServices: Record<string, TranslationEntry> = {
       "이 서비스가 실행 중에 읽는 모든 값입니다. 값은 직접 표시하기 전까지 가려집니다.",
     description: "Service Environment page introduction",
   },
+  "services.environmentPageDescriptionStatic": {
+    message:
+      "이 사이트의 빌드가 읽는 모든 값입니다. 값은 직접 표시하기 전까지 가려집니다.",
+    description:
+      "Environment page introduction for a static site, whose variables only its builds read (w3-routine/267)",
+  },
   "services.environmentEdit": {
     message: "편집",
     description: "Enter the coherent service environment draft",

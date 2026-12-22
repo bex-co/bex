@@ -5,6 +5,7 @@ import { ServiceEnvironmentEditor } from "@/features/services/components/service
 import { EnvGroupsPanel } from "@/features/services/components/env-groups-panel";
 import { useServer } from "@/features/services/hooks/use-server";
 import {
+  environmentPageDescription,
   isDockerBuild,
   isStaticSite,
   secretFilesAccess,
@@ -44,7 +45,7 @@ export function ServiceEnvPage({ serviceId }: { serviceId: string }) {
     <div className="space-y-6">
       {/* The tab's description, under the layout's heading. */}
       <ServiceTabDescription>
-        {t("services.environmentPageDescription")}
+        {t(environmentPageDescription(service?.type))}
       </ServiceTabDescription>
       <ServiceEnvironmentEditor
         serviceId={serviceId}

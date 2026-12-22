@@ -100,6 +100,25 @@ describe("ServiceEnvPage heading structure", () => {
   });
 });
 
+// A static site has no runtime: only its builds read the values
+// (w3-routine/267).
+describe("ServiceEnvPage introduction", () => {
+  it.each([
+    [
+      "static_site",
+      "Everything this site's builds read. Values stay masked until you reveal one.",
+    ],
+    [
+      "web_service",
+      "Everything this service reads at runtime. Values stay masked until you reveal one.",
+    ],
+  ])("says what reads a %s's values", (type, text) => {
+    useServer.mockReturnValue({ service: { id: "srv-1", type } });
+    render(<ServiceEnvPage serviceId="srv-1" />);
+    expect(screen.getByText(/^Everything this/)).toHaveTextContent(text);
+  });
+});
+
 // What the button copies, and that it links nothing, is
 // env-groups-panel-create.test.tsx (w6/211).
 describe("ServiceEnvPage group creation", () => {

@@ -7167,6 +7167,12 @@ const deServices: Record<string, TranslationEntry> = {
       "Alles, was dieser Service zur Laufzeit liest. Werte bleiben verdeckt, bis du einen anzeigst.",
     description: "Service Environment page introduction",
   },
+  "services.environmentPageDescriptionStatic": {
+    message:
+      "Alles, was die Builds dieser Site lesen. Werte bleiben verdeckt, bis du einen anzeigst.",
+    description:
+      "Environment page introduction for a static site, whose variables only its builds read (w3-routine/267)",
+  },
   "services.environmentEdit": {
     message: "Bearbeiten",
     description: "Enter the coherent service environment draft",

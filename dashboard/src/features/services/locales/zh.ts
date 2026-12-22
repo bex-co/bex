@@ -6891,6 +6891,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "此服务运行时读取的全部内容。在你显示之前，值一直保持隐藏。",
     description: "Service Environment page introduction",
   },
+  "services.environmentPageDescriptionStatic": {
+    message: "此站点的构建读取的全部内容。在你显示之前，值一直保持隐藏。",
+    description:
+      "Environment page introduction for a static site, whose variables only its builds read (w3-routine/267)",
+  },
   "services.environmentEdit": {
     message: "编辑",
     description: "Enter the coherent service environment draft",

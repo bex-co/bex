@@ -144,6 +144,28 @@ describe("useCachedEnvironmentFrame (w1/211)", () => {
     expect(frame.result.current.secretFilesAccess).toBe("run-time-only");
   });
 
+  it("names a service's type, and none before a read has", () => {
+    params.value = { serviceId: "srv-site" };
+    const { client, wrapper } = setup();
+    const before = renderHook(() => useCachedEnvironmentFrame("serviceId"), {
+      wrapper,
+    });
+    expect(before.result.current.serviceType).toBeUndefined();
+    before.unmount();
+
+    client.cache.writeQuery({
+      query: ServerDocument,
+      variables: { id: "srv-site" },
+      data: {
+        server: { __typename: "Service", id: "srv-site", type: "static_site" },
+      } as never,
+    });
+    const after = renderHook(() => useCachedEnvironmentFrame("serviceId"), {
+      wrapper,
+    });
+    expect(after.result.current.serviceType).toBe("static_site");
+  });
+
   it("leaves a service's Secret Files card unnamed until its runtime is read", () => {
     params.value = { serviceId: "srv-web" };
     const { client, wrapper } = setup();

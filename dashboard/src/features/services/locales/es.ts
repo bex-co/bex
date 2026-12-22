@@ -7176,6 +7176,12 @@ const esServices: Record<string, TranslationEntry> = {
       "Todo lo que este servicio lee en tiempo de ejecución. Los valores permanecen ocultos hasta que muestras uno.",
     description: "Service Environment page introduction",
   },
+  "services.environmentPageDescriptionStatic": {
+    message:
+      "Todo lo que leen las compilaciones de este sitio. Los valores permanecen ocultos hasta que muestras uno.",
+    description:
+      "Environment page introduction for a static site, whose variables only its builds read (w3-routine/267)",
+  },
   "services.environmentEdit": {
     message: "Editar",
     description: "Enter the coherent service environment draft",

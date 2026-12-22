@@ -7069,6 +7069,12 @@ const jaServices: Record<string, TranslationEntry> = {
       "このサービスが実行時に読み込むすべての値です。値は表示するまで伏せられます。",
     description: "Service Environment page introduction",
   },
+  "services.environmentPageDescriptionStatic": {
+    message:
+      "このサイトのビルドが読み込むすべての値です。値は表示するまで伏せられます。",
+    description:
+      "Environment page introduction for a static site, whose variables only its builds read (w3-routine/267)",
+  },
   "services.environmentEdit": {
     message: "編集",
     description: "Enter the coherent service environment draft",
