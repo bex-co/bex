@@ -349,7 +349,8 @@ var errBucketPublicEnabledRequired = core.NewBadRequestError("ENABLED_REQUIRED",
 // needs the workspace's admin (can_manage), a relation no S3 access key holds,
 // so a leaked key cannot do it (ADR112 D3, D4). A nil enabled, a request that
 // did not say which, is refused only once the caller is authorized and the
-// bucket is found.
+// bucket is found. Publishing serves the bucket's egress, so it waits out
+// billing enforcement; unpublishing does not (w22/m1211).
 func (a *objectStorageAdmin) SetBucketPublic(ctx context.Context, ownerID, name string, enabled *bool) (bucketPublicWire, error) {
 	if !a.svc.Enabled() {
 		return bucketPublicWire{}, objectstorage.ErrNotConfigured
@@ -364,6 +365,11 @@ func (a *objectStorageAdmin) SetBucketPublic(ctx context.Context, ownerID, name 
 	}
 	if enabled == nil {
 		return bucketPublicWire{}, errBucketPublicEnabledRequired
+	}
+	if *enabled && !b.Public {
+		if err := a.base.RequireBillingMutation(ctx, workspaceID); err != nil {
+			return bucketPublicWire{}, err
+		}
 	}
 	if err := a.svc.SetPublic(ctx, workspaceID, b, *enabled, a.baseDomain); err != nil {
 		return bucketPublicWire{}, err

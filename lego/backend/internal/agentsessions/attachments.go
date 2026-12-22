@@ -181,6 +181,11 @@ func (s *Service) uploadAttachmentFetched(ctx context.Context, req UploadAttachm
 			fmt.Sprintf("attachments are limited to %d MiB", maxAttachmentBytes>>20),
 			map[string]any{"maxBytes": maxAttachmentBytes})
 	}
+	// Stored bytes stop with the rest under billing enforcement; deleting an
+	// attachment does not (w22/m1211).
+	if err := s.RequireBillingMutation(ctx, workspaceID); err != nil {
+		return Attachment{}, err
+	}
 	caller, err := s.actingSubject(ctx, false)
 	if err != nil {
 		return Attachment{}, err

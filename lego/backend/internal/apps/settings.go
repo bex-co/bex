@@ -334,9 +334,13 @@ var servicePatchTable = []servicePatchOp{
 	{
 		fields:  []string{"CacheProfile"},
 		present: func(p ServicePatch) bool { return p.CacheProfile != nil },
-		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
+		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
 			profile, err := checkCacheProfile(probe, *p.CacheProfile)
 			if err != nil {
+				return err
+			}
+			// Judged with the rest of the patch, so a refusal saves no other field.
+			if err := s.requireCacheBilling(ctx, probe, profile); err != nil {
 				return err
 			}
 			probe.Spec.CacheProfile = profile

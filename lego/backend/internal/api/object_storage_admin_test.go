@@ -314,3 +314,45 @@ func TestObjectAdminNamesAKeysCreatorByUsrID(t *testing.T) {
 		}
 	}
 }
+
+// w22/m1211 (w34-routine/351): publishing a bucket serves its egress, so it
+// waits out billing enforcement (409); unpublishing, and publishing a bucket
+// already public, still stand, and a missing bucket is still not found.
+func TestPublishingABucketWaitsOutBillingEnforcement(t *testing.T) {
+	fake := fakes3.New(objectstorage.Oregon.Bucket())
+	t.Cleanup(fake.Close)
+	st := objectstorage.NewStore(objectstorage.Config{
+		Endpoint: fake.URL, Region: "us-west-1", Bucket: objectstorage.Oregon.Bucket(), AccessKey: "a", SecretKey: "s", MaxAttempts: 1,
+	})
+	svc := objectstorage.NewService(&memObjectRepo{}, map[objectstorage.Region]objectstorage.Store{objectstorage.Oregon: st})
+	ws := ids.New(ids.Workspace)
+	ctx := context.Background()
+	for _, name := range []string{"photos", "site"} {
+		if _, err := svc.CreateBucket(ctx, ws, name, objectstorage.Oregon); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := &core.Base{Authz: &relationChecker{workspace: ws, held: map[string]bool{core.RelCanView: true, core.RelCanCreate: true, core.RelCanManage: true}}}
+	admin := newObjectStorageAdmin(base, svc, nil, "onbex.co")
+	callCtx := sessionCtx(ws)
+	if _, err := admin.SetBucketPublic(callCtx, ws, "site", new(true)); err != nil {
+		t.Fatal(err)
+	}
+	base.Billing = scalingBillingEnforced{}
+
+	if _, err := admin.SetBucketPublic(callCtx, ws, "nope", new(true)); !errors.Is(err, objectstorage.ErrBucketNotFound) {
+		t.Fatalf("publishing a missing bucket under enforcement = %v, want not found first", err)
+	}
+	if _, err := admin.SetBucketPublic(callCtx, ws, "photos", new(true)); !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("publishing under enforcement = %v, want BILLING_ENFORCED", err)
+	}
+	if b, _ := svc.GetBucket(ctx, ws, "photos"); b.Public {
+		t.Fatal("a refused publish made the bucket public")
+	}
+	if got, err := admin.SetBucketPublic(callCtx, ws, "site", new(true)); err != nil || !got.Public {
+		t.Fatalf("re-publishing a public bucket = %+v, %v; want it to stand", got, err)
+	}
+	if got, err := admin.SetBucketPublic(callCtx, ws, "site", new(false)); err != nil || got.Public {
+		t.Fatalf("unpublishing under enforcement = %+v, %v; want it to stand", got, err)
+	}
+}

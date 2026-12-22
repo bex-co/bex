@@ -174,9 +174,21 @@ func (s *Service) rebuildChanged(ctx context.Context, a *appv1alpha1.App) (LinkS
 }
 
 // rebuildRefusedError is a rebuild refused after the link or unlink that
-// asked for it stood. It reads and unwraps as the refusal itself, so every
-// surface that answers the error answers it unchanged.
+// asked for it stood, or a deploy billing enforcement held (heldByBilling).
+// It reads and unwraps as the refusal itself, so every surface that answers
+// the error answers it unchanged.
 type rebuildRefusedError struct{ err error }
 
 func (e *rebuildRefusedError) Error() string { return e.err.Error() }
 func (e *rebuildRefusedError) Unwrap() error { return e.err }
+
+// heldByBilling answers a link or unlink whose DEPLOY_ONLY roll billing
+// enforcement held for the next deploy (rollLinked): the change stands, and
+// the deploy's refusal comes back as a rebuild's does, so every surface
+// answers both modes alike (ADR040 §7, w22/m1211).
+func heldByBilling(held func() error, started LinkStarted) (LinkStarted, error) {
+	if err := held(); err != nil {
+		return started, &rebuildRefusedError{err: err}
+	}
+	return started, nil
+}

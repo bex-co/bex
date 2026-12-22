@@ -309,7 +309,11 @@ func (w *DeferredDeployWorker) tick(ctx context.Context) error {
 
 // runDeferredDeploy runs the waiting deploy's verb through its row, so the
 // deploy the caller was answered with is the one that runs. A Restart restarts
-// what serves now; a Rollback and any other deploy run as asked.
+// what serves now; a Rollback and any other deploy run as asked. A workspace
+// that came under billing enforcement while the deploy waited runs nothing: the
+// gate the verb took at enqueue is asked again, and its refusal, like every
+// refusal a retry cannot change (permanentFanoutError), ends the row once
+// (w22/m1211).
 func (s *Service) runDeferredDeploy(ctx context.Context, queue DeferredDeployQueue, r store.DeferredDeploy) {
 	var list appv1alpha1.AppList
 	if err := s.Client.List(ctx, &list, client.MatchingLabels{core.LabelAppID: r.AppID}); err != nil {
@@ -326,8 +330,9 @@ func (s *Service) runDeferredDeploy(ctx context.Context, queue DeferredDeployQue
 		ctx = store.WithBuildDeployScope(ctx, scope)
 	}
 	service := core.AppPublicName(a)
-	var err error
+	err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant])
 	switch {
+	case err != nil:
 	case r.Trigger == store.TriggerRestart:
 		_, err = s.restartNow(ctx, service, a)
 	case r.Trigger == store.TriggerRollback:
@@ -344,7 +349,7 @@ func (s *Service) runDeferredDeploy(ctx context.Context, queue DeferredDeployQue
 	case err == nil, errors.Is(err, store.ErrDeferredDeployGone):
 	case errors.Is(err, store.ErrDeferredDeployNotReady):
 		// Another deploy started since the list; the next tick retries.
-	case errors.Is(err, core.ErrConflict), errors.Is(err, core.ErrBadRequest), errors.Is(err, core.ErrNotFound):
+	case permanentFanoutError(err):
 		closeDeferredDeploy(ctx, queue, r.ID, "the "+deferredVerb(r.Trigger)+" could not run: "+err.Error())
 	default:
 		// Transient (the cluster or the database); the next tick retries.

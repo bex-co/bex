@@ -1662,6 +1662,7 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	}
 	// A DEPLOY_ONLY roll opens its deploy here (rollout.Tracker.Open).
 	rollCtx, opened := rollout.WithOpenedDeploy(ctx)
+	rollCtx, held := rollout.WithBillingHold(rollCtx)
 	if _, err := s.rollLinked(rollCtx, a, s.now(), gid, true, mode); err != nil {
 		return LinkStarted{}, err
 	}
@@ -1698,7 +1699,7 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	if mode == DeployModeBuildAndDeploy {
 		return s.rebuildChanged(ctx, a)
 	}
-	return LinkStarted{DeployID: opened()}, nil
+	return heldByBilling(held, LinkStarted{DeployID: opened()})
 }
 
 // rollLinkedService applies mutate to an already-fetched linked service and
@@ -1781,7 +1782,9 @@ func autoDeployGated(a *appv1alpha1.App) bool {
 // rollLinked links (link) or unlinks group gid on an already-fetched service
 // in mode. DEPLOY_ONLY gives the service the refs and spec.restartedAt in one
 // recorded rollout of the build it serves, which the rollout tracker holds for
-// the next deploy on a suspended service (w4/m234). Any other mode only
+// the next deploy on a suspended service (w4/m234) and in a workspace under
+// billing enforcement, so an unlink, and a group delete's detach, still stand
+// there (rollout.WithBillingHold, w22/m1211). Any other mode only
 // stages the change (rollout.StageGroupLink): the group's Secret refs are
 // release identity, so writing them would make the operator ship a release no
 // deploy row records. The pod keeps serving its current release, and the next
@@ -1796,6 +1799,7 @@ func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid
 			return nil
 		})
 	}
+	ctx, held := rollout.WithBillingHold(ctx)
 	if err := s.rollLinkedService(ctx, a, store.TriggerConfigChange, func(a *appv1alpha1.App) {
 		if link {
 			a.Spec.EnvFromSecrets = rollout.InsertGroupRef(a.Spec.EnvFromSecrets, envSecretName(gid))
@@ -1809,9 +1813,10 @@ func (s *Service) rollLinked(ctx context.Context, a *appv1alpha1.App, stamp, gid
 	}); err != nil {
 		return false, err
 	}
-	// a is the App written: on a suspended one the tracker held the release
-	// for the next deploy (rollout.Snapshot.Stamp), so the link is pending.
-	return a.Spec.Suspended, nil
+	// a is the App written: on a suspended one, or under billing enforcement,
+	// the tracker held the release for the next deploy
+	// (rollout.Snapshot.Stamp), so the link is pending.
+	return a.Spec.Suspended || held() != nil, nil
 }
 
 // UnlinkService reverses LinkService: drop the group's Secret refs from the
@@ -1871,6 +1876,7 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	}
 	// A DEPLOY_ONLY roll opens its deploy here (rollout.Tracker.Open).
 	rollCtx, opened := rollout.WithOpenedDeploy(ctx)
+	rollCtx, held := rollout.WithBillingHold(rollCtx)
 	if mounted {
 		if err := s.detachFetched(rollCtx, gid, a, mode); err != nil {
 			return LinkStarted{}, err
@@ -1887,7 +1893,7 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	if mounted && mode == DeployModeBuildAndDeploy {
 		return s.rebuildChanged(ctx, a)
 	}
-	return LinkStarted{DeployID: opened()}, nil
+	return heldByBilling(held, LinkStarted{DeployID: opened()})
 }
 
 // dropDeletedLink drops a link whose service no longer exists (w4/183), on the

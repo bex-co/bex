@@ -19,6 +19,7 @@ package s3gw
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -66,6 +67,10 @@ type route struct {
 	// write marks an operation that stores something, which the unimplemented-header
 	// refusals of ADR112 D3 apply to.
 	write bool
+	// grows marks a write that adds stored bytes, a bucket or a bucket's
+	// configuration, which billing enforcement refuses (requireBilling); reads,
+	// deletes and aborts are not refused, so a workspace can still leave.
+	grows bool
 }
 
 type level int
@@ -81,15 +86,15 @@ const (
 var routes = []route{
 	{op: "ListBuckets", level: levelService, method: http.MethodGet, relation: core.RelCanView, verb: objectstorage.AuditVerbListBuckets},
 
-	{op: "CreateBucket", level: levelBucket, method: http.MethodPut, relation: core.RelCanCreate, verb: objectstorage.AuditVerbCreateBucket, write: true},
+	{op: "CreateBucket", level: levelBucket, method: http.MethodPut, relation: core.RelCanCreate, verb: objectstorage.AuditVerbCreateBucket, write: true, grows: true},
 	{op: "HeadBucket", level: levelBucket, method: http.MethodHead, relation: core.RelCanView, verb: objectstorage.AuditVerbGetBucket},
 	{op: "DeleteBucket", level: levelBucket, method: http.MethodDelete, relation: core.RelCanCreate, verb: objectstorage.AuditVerbDeleteBucket},
 	{op: "GetBucketLocation", level: levelBucket, method: http.MethodGet, sub: "location", relation: core.RelCanView, verb: objectstorage.AuditVerbGetBucket},
 	{op: "GetBucketCors", level: levelBucket, method: http.MethodGet, sub: "cors", relation: core.RelCanView, verb: objectstorage.AuditVerbGetBucketCORS},
-	{op: "PutBucketCors", level: levelBucket, method: http.MethodPut, sub: "cors", relation: core.RelCanCreate, verb: objectstorage.AuditVerbSetBucketCORS, write: true},
+	{op: "PutBucketCors", level: levelBucket, method: http.MethodPut, sub: "cors", relation: core.RelCanCreate, verb: objectstorage.AuditVerbSetBucketCORS, write: true, grows: true},
 	{op: "DeleteBucketCors", level: levelBucket, method: http.MethodDelete, sub: "cors", relation: core.RelCanCreate, verb: objectstorage.AuditVerbDeleteBucketCORS},
 	{op: "GetBucketLifecycleConfiguration", level: levelBucket, method: http.MethodGet, sub: "lifecycle", relation: core.RelCanView, verb: objectstorage.AuditVerbGetBucketLifecycle},
-	{op: "PutBucketLifecycleConfiguration", level: levelBucket, method: http.MethodPut, sub: "lifecycle", relation: core.RelCanCreate, verb: objectstorage.AuditVerbSetBucketLifecycle, write: true},
+	{op: "PutBucketLifecycleConfiguration", level: levelBucket, method: http.MethodPut, sub: "lifecycle", relation: core.RelCanCreate, verb: objectstorage.AuditVerbSetBucketLifecycle, write: true, grows: true},
 	{op: "DeleteBucketLifecycle", level: levelBucket, method: http.MethodDelete, sub: "lifecycle", relation: core.RelCanCreate, verb: objectstorage.AuditVerbSetBucketLifecycle},
 	{op: "ListObjects", level: levelBucket, method: http.MethodGet, relation: core.RelCanView, verb: objectstorage.AuditVerbListObjects,
 		params: []string{"prefix", "delimiter", "max-keys", "marker", "encoding-type"}},
@@ -99,14 +104,14 @@ var routes = []route{
 		params: []string{"prefix", "delimiter", "max-uploads", "key-marker", "upload-id-marker", "encoding-type"}},
 	{op: "DeleteObjects", level: levelBucket, method: http.MethodPost, sub: "delete", relation: core.RelCanCreate, verb: objectstorage.AuditVerbDeleteObjects, write: true},
 
-	{op: "PutObject", level: levelObject, method: http.MethodPut, relation: core.RelCanCreate, verb: objectstorage.AuditVerbPutObject, write: true},
+	{op: "PutObject", level: levelObject, method: http.MethodPut, relation: core.RelCanCreate, verb: objectstorage.AuditVerbPutObject, write: true, grows: true},
 	{op: "GetObject", level: levelObject, method: http.MethodGet, relation: core.RelCanViewSensitive, verb: objectstorage.AuditVerbGetObject},
 	{op: "HeadObject", level: levelObject, method: http.MethodHead, relation: core.RelCanView, verb: objectstorage.AuditVerbGetObject},
 	{op: "DeleteObject", level: levelObject, method: http.MethodDelete, relation: core.RelCanCreate, verb: objectstorage.AuditVerbDeleteObject},
 	{op: "GetObjectTagging", level: levelObject, method: http.MethodGet, sub: "tagging", relation: core.RelCanView, verb: objectstorage.AuditVerbGetObject},
-	{op: "CreateMultipartUpload", level: levelObject, method: http.MethodPost, sub: "uploads", relation: core.RelCanCreate, verb: objectstorage.AuditVerbCreateMultipartUpload, write: true},
-	{op: "UploadPart", level: levelObject, method: http.MethodPut, sub: "partNumber", relation: core.RelCanCreate, verb: objectstorage.AuditVerbPutObject, write: true, params: []string{"uploadId"}},
-	{op: "CompleteMultipartUpload", level: levelObject, method: http.MethodPost, sub: "uploadId", relation: core.RelCanCreate, verb: objectstorage.AuditVerbCompleteMultipartUpload, write: true},
+	{op: "CreateMultipartUpload", level: levelObject, method: http.MethodPost, sub: "uploads", relation: core.RelCanCreate, verb: objectstorage.AuditVerbCreateMultipartUpload, write: true, grows: true},
+	{op: "UploadPart", level: levelObject, method: http.MethodPut, sub: "partNumber", relation: core.RelCanCreate, verb: objectstorage.AuditVerbPutObject, write: true, grows: true, params: []string{"uploadId"}},
+	{op: "CompleteMultipartUpload", level: levelObject, method: http.MethodPost, sub: "uploadId", relation: core.RelCanCreate, verb: objectstorage.AuditVerbCompleteMultipartUpload, write: true, grows: true},
 	{op: "AbortMultipartUpload", level: levelObject, method: http.MethodDelete, sub: "uploadId", relation: core.RelCanCreate, verb: objectstorage.AuditVerbAbortMultipartUpload},
 	{op: "ListParts", level: levelObject, method: http.MethodGet, sub: "uploadId", relation: core.RelCanView, verb: objectstorage.AuditVerbGetObject,
 		params: []string{"max-parts", "part-number-marker"}},
@@ -270,6 +275,22 @@ func (rq *request) authorize(relation, verb, target string) *Error {
 	}
 	_, err := rq.g.cfg.Base.AuthorizeWorkspaceTargetAs(rq.ctx, verb, relation, rq.workspaceID, target)
 	return authzError(err)
+}
+
+// requireBilling refuses a write that grows what the workspace stores while
+// billing enforcement holds it (ADR040 §7, ADR112 D3, w22/m1211), with the
+// answer S3 gives an account with a billing problem. A billing state that
+// cannot be read is a 503 an SDK retries, never a write let through.
+func (rq *request) requireBilling() *Error {
+	err := rq.g.cfg.Base.RequireBillingMutation(rq.ctx, rq.workspaceID)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, core.ErrBillingEnforced):
+		return errAccountProblem()
+	}
+	log.Printf("s3gw: request %s: billing state: %v", rq.w.Header().Get("x-amz-request-id"), err)
+	return errServiceUnavailable("The workspace's billing state is temporarily unavailable")
 }
 
 // authzError maps a core authorization result to S3's. An unreachable checker is

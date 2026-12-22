@@ -255,6 +255,13 @@ func (s *Service) BuildRepoEnvironment(ctx context.Context, ownerID, repo string
 	if !s.buildsEnabled() {
 		return RepoEnvironmentBuild{}, errRepoEnvironmentBuildsUnavailable()
 	}
+	// A build runs sandbox compute, so it asks what a session's dispatch asks
+	// (admitDispatch): a bound payment method, then no billing enforcement.
+	// Refused here, it queues nothing and spends none of the rate limit
+	// (w22/m1211).
+	if err := s.RequireBillingFor(ctx, workspaceID, true); err != nil {
+		return RepoEnvironmentBuild{}, err
+	}
 	row, err := s.queueBuild(ctx, workspaceID, repo, buildTriggerManual, false)
 	var rate *store.AgentRepoEnvironmentBuildRateError
 	switch {
@@ -285,9 +292,10 @@ func (s *Service) queueBuild(ctx context.Context, workspaceID, repo, trigger str
 // triggerBuild queues a build for an event (an environment save, a secret
 // change). It never fails the event: a repository with nothing to build is
 // skipped, and a refused build is logged — the daily refresh rebuilds a
-// version that never built.
+// version that never built. A workspace the daily refresh would skip (no
+// payment method, or billing enforcement) queues nothing either (w22/m1211).
 func (s *Service) triggerBuild(ctx context.Context, workspaceID, repo, trigger string) {
-	if !s.buildsEnabled() {
+	if !s.buildsEnabled() || s.RequireBillingFor(ctx, workspaceID, true) != nil {
 		return
 	}
 	_, err := s.queueBuild(ctx, workspaceID, repo, trigger, false)

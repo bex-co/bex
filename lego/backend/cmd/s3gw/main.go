@@ -129,7 +129,9 @@ func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3
 	st := store.NewPGStore(pool)
 
 	authzChecker := authz.NewOpenFGAChecker(cfg.OpenFGAURL, cfg.OpenFGAToken)
-	base := &core.Base{Namespace: cfg.Namespace, Authz: authzChecker, Audit: st}
+	// Billing: a write that grows what a workspace under billing enforcement
+	// stores is refused, as bex-api refuses it (ADR112 D3, w22/m1211).
+	base := &core.Base{Namespace: cfg.Namespace, Authz: authzChecker, Audit: st, Billing: st}
 	var granter store.MembershipGranter
 	if g, ok := authzChecker.(store.MembershipGranter); ok {
 		granter = g

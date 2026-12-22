@@ -219,6 +219,7 @@ type objectsHarness struct {
 	mux  http.Handler
 	fake *fakes3.Server
 	repo *memObjectRepo
+	base *core.Base
 	ws   string
 }
 
@@ -235,8 +236,9 @@ func newObjectsHarnessAuthz(t *testing.T, authz core.Checker) *objectsHarness {
 	})
 	repo := &memObjectRepo{}
 	svc := objectstorage.NewService(repo, map[objectstorage.Region]objectstorage.Store{objectstorage.Oregon: st})
-	srv := &Server{RenderObjects: &renderObjects{base: &core.Base{Authz: authz}, svc: svc}}
-	return &objectsHarness{mux: srv.restHandler(), fake: fake, repo: repo, ws: ids.New(ids.Workspace)}
+	base := &core.Base{Authz: authz}
+	srv := &Server{RenderObjects: &renderObjects{base: base, svc: svc}}
+	return &objectsHarness{mux: srv.restHandler(), fake: fake, repo: repo, base: base, ws: ids.New(ids.Workspace)}
 }
 
 type objectsReply struct {
@@ -523,5 +525,48 @@ func TestRenderObjectsOfAnotherWorkspaceAreRefusedByRelation(t *testing.T) {
 	// Refusal leaves no trace: no bucket row, nothing sent to Wasabi.
 	if len(h.repo.buckets) != 0 || len(h.fake.Requests()) != 0 {
 		t.Errorf("a refused caller created %d buckets and caused %d Wasabi requests", len(h.repo.buckets), len(h.fake.Requests()))
+	}
+}
+
+// w22/m1211 (w34-routine/351): a workspace under billing enforcement stores no
+// more bytes. Render's upload route answers 409 BILLING_ENFORCED once the
+// request is judged (a bad key or size answers first) and presigns nothing;
+// reading, listing and deleting still work.
+func TestAnUploadUnderBillingEnforcementIsRefusedAndReadsAndDeletesStand(t *testing.T) {
+	h := newObjectsHarness(t)
+	body := []byte("kept")
+	put := h.do(t, http.MethodPut, h.path("oregon", "kept.txt"), fmt.Sprintf(`{"sizeBytes":%d}`, len(body)))
+	if put.Code != http.StatusOK {
+		t.Fatalf("PUT before enforcement = %d %s", put.Code, put.Raw)
+	}
+	if resp, err := http.DefaultClient.Do(mustPut(put.Body["url"].(string), body)); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("uploading: %v %v", resp, err)
+	}
+	h.base.Billing = scalingBillingEnforced{}
+
+	for _, c := range []struct {
+		key, body string
+		code      int
+	}{
+		{"a%5Cb", `{"sizeBytes":1}`, http.StatusBadRequest},
+		{"big.bin", fmt.Sprintf(`{"sizeBytes":%d}`, objectstorage.MaxObjectBytesPresigned+1), http.StatusRequestEntityTooLarge},
+		{"new.txt", `{"sizeBytes":1}`, http.StatusConflict},
+	} {
+		got := h.do(t, http.MethodPut, h.path("oregon", c.key), c.body)
+		if got.Code != c.code || got.Body["url"] != nil {
+			t.Fatalf("PUT %s under enforcement = %d %s, want %d and no URL", c.key, got.Code, got.Raw, c.code)
+		}
+		if c.code == http.StatusConflict && !strings.Contains(got.Raw, core.BillingErrorEnforced) {
+			t.Fatalf("the refusal names no %s: %s", core.BillingErrorEnforced, got.Raw)
+		}
+	}
+	if list := h.do(t, http.MethodGet, h.path("oregon", ""), ""); list.Code != http.StatusOK {
+		t.Fatalf("a list under enforcement = %d %s", list.Code, list.Raw)
+	}
+	if get := h.do(t, http.MethodGet, h.path("oregon", "kept.txt"), ""); get.Code != http.StatusOK || get.Body["url"] == "" {
+		t.Fatalf("a download under enforcement = %d %s", get.Code, get.Raw)
+	}
+	if del := h.do(t, http.MethodDelete, h.path("oregon", "kept.txt"), ""); del.Code != http.StatusNoContent {
+		t.Fatalf("a delete under enforcement = %d %s", del.Code, del.Raw)
 	}
 }

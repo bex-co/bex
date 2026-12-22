@@ -724,3 +724,46 @@ func TestRepoEnvironmentBuildSurfaces(t *testing.T) {
 		}
 	}
 }
+
+// w22/m1211: a workspace under billing enforcement, or without a payment
+// method, starts no environment build. Build now is refused (409, 402) after
+// its request is judged (400 first), queues nothing, replaces no queued build
+// and spends none of the rate limit; an environment save or a repository
+// secret still saves and queues nothing. Clearing the gate builds again.
+func TestRepoEnvironmentBuildsStopUnderBillingEnforcement(t *testing.T) {
+	e := newBuildEnv(t, "build-billing")
+	root := caller("root")
+	saved := e.setEnvironment("acme/api", depsStep, nil).LatestBuild
+	billing := &rejectingBillingGate{}
+	e.svc.Billing = billing
+
+	if _, err := e.svc.BuildRepoEnvironment(root, e.ws, "not a repo"); !errors.Is(err, core.ErrBadRequest) || len(billing.calls) != 0 {
+		t.Fatalf("an invalid Build now under enforcement = %v (gate asked %v), want 400 before the gate", err, billing.calls)
+	}
+	if _, err := e.svc.BuildRepoEnvironment(root, e.ws, "acme/api"); !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("Build now under enforcement = %v, want BILLING_ENFORCED", err)
+	}
+	if builds := e.builds("acme/api"); len(builds) != 1 || builds[0].ID != saved.ID || builds[0].Status != store.AgentRepoEnvironmentBuildQueued {
+		t.Fatalf("builds after a refused Build now = %+v, want only the save's, still queued", builds)
+	}
+	e.setEnvironment("acme/api", append([]RepoStep{{Name: "tools", Run: "make tools"}}, depsStep...), nil)
+	repoScope := store.AgentSecretScopeRepo
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "NPM_TOKEN", AgentSecretInput{Value: "n", Scope: &repoScope, Repo: "acme/api"}); err != nil {
+		t.Fatalf("a repository secret under enforcement = %v, want it saved", err)
+	}
+	if builds := e.builds("acme/api"); len(builds) != 1 || builds[0].ID != saved.ID {
+		t.Fatalf("an environment save or secret under enforcement queued %+v", builds)
+	}
+
+	e.svc.Billing = nil
+	payment := &rejectingPaymentGate{}
+	e.svc.Payment = payment
+	if _, err := e.svc.BuildRepoEnvironment(root, e.ws, "acme/api"); !errors.Is(err, core.ErrPaymentRequired) || len(e.builds("acme/api")) != 1 {
+		t.Fatalf("Build now without a payment method = %v, want 402 and nothing queued", err)
+	}
+
+	e.svc.Payment = nil
+	if b, err := e.svc.BuildRepoEnvironment(root, e.ws, "acme/api"); err != nil || b.Status != store.AgentRepoEnvironmentBuildQueued {
+		t.Fatalf("Build now in good standing = %+v / %v", b, err)
+	}
+}

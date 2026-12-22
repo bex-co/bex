@@ -166,7 +166,7 @@ func (w *RepoEnvironmentBuilder) refresh(ctx context.Context) error {
 			continue
 		}
 		// A workspace that may not start compute is not built for until it may.
-		if s.RequireBillingMutation(ctx, r.WorkspaceID) != nil || s.RequirePaymentMethod(ctx, r.WorkspaceID) != nil {
+		if s.RequireBillingFor(ctx, r.WorkspaceID, true) != nil {
 			continue
 		}
 		// Busy, rate-limited or gone since the read: the next pass decides again.

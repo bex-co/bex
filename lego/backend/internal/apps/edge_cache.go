@@ -85,6 +85,16 @@ func checkCacheProfile(a *appv1alpha1.App, profile string) (string, error) {
 	return profile, nil
 }
 
+// requireCacheBilling refuses turning caching on, or changing what it caches,
+// in a workspace under billing enforcement (409 BILLING_ENFORCED); turning it
+// off and an unchanged profile pass (w22/m1211). profile is checkCacheProfile's.
+func (s *Service) requireCacheBilling(ctx context.Context, a *appv1alpha1.App, profile string) error {
+	if profile == "" || profile == a.Spec.CacheProfile {
+		return nil
+	}
+	return s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant])
+}
+
 // SetCacheProfile changes a web service's edge caching profile. Like Render's
 // CDN setting it opens no deploy (appv1alpha1.AppSpec.CacheProfile is
 // operational, w3/m486): the running proxies take the new profile without a
@@ -102,6 +112,9 @@ func (s *Service) SetCacheProfile(ctx context.Context, name, profile string) (Ap
 	}
 	if profile == a.Spec.CacheProfile {
 		return s.view(a), nil
+	}
+	if err := s.requireCacheBilling(ctx, a, profile); err != nil {
+		return AppView{}, err
 	}
 	// On the plan the instances run (App.RunsEdgeCache): a plan saved for the
 	// next deploy moves the cache only with that deploy (w6/m609).

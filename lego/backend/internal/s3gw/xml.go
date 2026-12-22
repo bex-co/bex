@@ -51,6 +51,13 @@ func newError(status int, code, message string) *Error {
 // The codes bex answers with (ADR112 D3). A code bex invents says so in its
 // name: QuotaExceeded is bex's own.
 func errAccessDenied(msg string) *Error { return newError(http.StatusForbidden, "AccessDenied", msg) }
+
+// errAccountProblem is S3's answer for an account whose billing stops the
+// operation, which bex gives a workspace under billing enforcement.
+func errAccountProblem() *Error {
+	return newError(http.StatusForbidden, "AccountProblem",
+		"This workspace is under billing enforcement (BILLING_ENFORCED), so it cannot store more. Pay the overdue invoice to write again; reads and deletes still work.")
+}
 func errInvalidAccessKeyID() *Error {
 	return newError(http.StatusForbidden, "InvalidAccessKeyId", "The access key Id you provided does not exist in our records.")
 }

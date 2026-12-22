@@ -184,7 +184,18 @@ func (s *Service) saveEnvironment(ctx context.Context, service string, patch Env
 	// deploy the reconciler would only cancel; the locked write re-checks the
 	// App it actually writes (w4/m234).
 	suspended := a.Spec.Suspended && patch.SaveMode != SaveModeOnly
-	if suspended {
+	// A workspace under billing enforcement deploys and builds nothing
+	// (ADR040 §7), so its deploying or rebuilding save stages the same way and
+	// names the refusal; the rollout tracker refuses one that raced the
+	// enforcement (w22/m1211).
+	var billingHeld error
+	if !suspended && patch.SaveMode != SaveModeOnly {
+		billingHeld = s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant])
+		if billingHeld != nil && !errors.Is(billingHeld, core.ErrBillingEnforced) {
+			return EnvironmentPatchResult{}, billingHeld
+		}
+	}
+	if suspended || billingHeld != nil {
 		patch.SaveMode, rebuild = SaveModeOnly, false
 	}
 	if rebuild {
@@ -205,6 +216,9 @@ func (s *Service) saveEnvironment(ctx context.Context, service string, patch Env
 	result, err := s.patchEnvironment(ctx, service, a, patch)
 	if err == nil && suspended {
 		result.RolloutError = suspendedSaveMessage
+	}
+	if err == nil && billingHeld != nil {
+		result.RolloutError = billingHeld.Error()
 	}
 	if err != nil || !rebuild {
 		if err == nil && result.RolledOut && result.DeployID != "" && result.Deploy == nil && s.DeployJSON != nil {

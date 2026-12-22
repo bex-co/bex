@@ -8073,12 +8073,14 @@ func (s *Service) patchUntrackedWithLock(ctx context.Context, a *appv1alpha1.App
 // second composition root (cmd/ssh-gateway, the workspace purger) from silently
 // building an untracked Service. A nil Store (CR-only mode) yields a tracker
 // that records nothing. A rolling write mints the clone credential the way a
-// deploy trigger does (w32/047).
+// deploy trigger does (w32/047), and is refused under billing enforcement
+// (ADR040 §7, w22/m1211): a settings save has no field to say a change waits.
 func (s *Service) rollouts() *rollout.Tracker {
 	if s.Store == nil {
 		return nil
 	}
-	return &rollout.Tracker{Store: s.Store, CloneSecrets: s.ReconcilerCloneSecreter(), KeyCreators: s.KeyCreators}
+	return &rollout.Tracker{Store: s.Store, CloneSecrets: s.ReconcilerCloneSecreter(), KeyCreators: s.KeyCreators,
+		RequireBillingMutation: s.RequireBillingMutation}
 }
 
 // routesFromViews / headersFromViews convert surface input (neutral views) into

@@ -31,7 +31,10 @@ limitations under the License.
 // (appv1alpha1.SpecRollsRelease), so the two planes cannot drift. A rolling
 // patch on a suspended service, or one made under WithSaveOnly (Render's
 // Update Service, w8/m135), is held for the next deploy instead: the operator
-// keeps serving the release it runs until a deploy verb stamps a newer one.
+// keeps serving the release it runs until a deploy verb stamps a newer one. A
+// rolling patch in a workspace under billing enforcement stamps no release
+// either: it is refused, or held like a suspended service's under
+// WithBillingHold (ADR040 §7, w22/m1211).
 package rollout
 
 import (
@@ -114,6 +117,53 @@ type Tracker struct {
 	// a deploy an API key's write opens names the key's creator
 	// (core.ActingSubject, w1/m805). nil names the key's own client.
 	KeyCreators core.KeyCreatorResolver
+	// RequireBillingMutation is the dunning gate (core.Base's): a write that
+	// would roll a release in a workspace under billing enforcement stamps no
+	// release and opens no deploy row (ADR040 §7). It is refused with the
+	// gate's error, or held for the next deploy under WithBillingHold. nil
+	// gates nothing (CR-only mode, a Tracker built for a test).
+	RequireBillingMutation func(ctx context.Context, workspaceID string) error
+}
+
+type billingHoldKey struct{}
+
+// WithBillingHold marks ctx so a write through Patch or PatchLocked that would
+// roll a release in a workspace under billing enforcement is saved and held
+// for the next deploy, as on a suspended service, instead of refused. The
+// reader answers the refusal that held the write, nil when none did. Only a
+// caller whose answer can say the change waits takes it (ADR040 §7): an
+// environment save's rolloutError, or an env-group link or unlink that must
+// still stand. A ctx already marked keeps its slot, so a caller and the
+// helper it writes through read the same refusal.
+func WithBillingHold(ctx context.Context) (context.Context, func() error) {
+	held, marked := ctx.Value(billingHoldKey{}).(*error)
+	if !marked {
+		held = new(error)
+		ctx = context.WithValue(ctx, billingHoldKey{}, held)
+	}
+	return ctx, func() error { return *held }
+}
+
+// enforceBilling decides a write that would roll a release in a workspace
+// under billing enforcement: refused with the gate's error, or held for the
+// next deploy (before.held) under WithBillingHold. A write that rolls nothing,
+// or one already held (a suspended service, a save-only write), is not asked.
+// It runs after mutate and before Stamp, on every attempt of a locked patch.
+func (t *Tracker) enforceBilling(ctx context.Context, before *Snapshot, a *appv1alpha1.App) error {
+	slot, holds := ctx.Value(billingHoldKey{}).(*error)
+	if holds {
+		*slot = nil
+	}
+	if t == nil || t.RequireBillingMutation == nil || before.appID == "" || a.Spec.Suspended || before.saveOnly ||
+		!appv1alpha1.SpecRollsRelease(before.spec, a.Spec) {
+		return nil
+	}
+	err := t.RequireBillingMutation(ctx, a.Labels[core.LabelTenant])
+	if err == nil || !holds || !errors.Is(err, core.ErrBillingEnforced) {
+		return err
+	}
+	*slot, before.held = err, true
+	return nil
 }
 
 // awaitAdoption holds a write through this Tracker that rolls a release, as
@@ -191,6 +241,9 @@ type Snapshot struct {
 	// saveOnly holds a rolling change for the next deploy instead of
 	// stamping one (WithSaveOnly).
 	saveOnly bool
+	// held holds a rolling change billing enforcement stopped
+	// (enforceBilling under WithBillingHold).
+	held bool
 }
 
 type saveOnlyKey struct{}
@@ -249,10 +302,11 @@ func beforeIn(ctx context.Context, a *appv1alpha1.App) Snapshot {
 //
 // It must be called after the mutation and before the Patch, so the annotation
 // rides the same write. A hand-applied App (no control-plane row) has no deploy
-// history to keep, so it is left alone. On a suspended App, and for a
-// save-only write (WithSaveOnly), a rolling change is held for the next deploy
-// instead (the pending-source annotation), and Stamp reports false: nothing
-// deploys while the service is suspended, or until the caller deploys. A
+// history to keep, so it is left alone. On a suspended App, for a save-only
+// write (WithSaveOnly), and for one billing enforcement held (WithBillingHold),
+// a rolling change is held for the next deploy instead (the pending-source
+// annotation), and Stamp reports false: nothing deploys while the service is
+// suspended, or until the caller deploys. A
 // held change behind a deploy the operator has not adopted yet records that
 // deploy's spec (RecordRequestedRelease), so the deploy still runs it. A
 // release stamped over a held change restarts (restampHeldSaveRelease), and so
@@ -269,7 +323,7 @@ func (s *Snapshot) Stamp(ctx context.Context, a *appv1alpha1.App, lister DeployL
 	if a.Annotations == nil {
 		a.Annotations = map[string]string{}
 	}
-	if a.Spec.Suspended || s.saveOnly {
+	if a.Spec.Suspended || s.saveOnly || s.held {
 		// A suspended service deploys nothing (Trigger and Rollback refuse it),
 		// so a write that would roll a release is held for the next deploy
 		// instead: no release stamp and no deploy row, which the reconciler
@@ -362,6 +416,9 @@ func ActivatePendingProjectionReferences(a *appv1alpha1.App) {
 // settings_change of a prebuilt image keeps the image its release in force
 // selected (keepSelectedImage).
 //
+// A rolling patch in a workspace under billing enforcement is refused before
+// anything is patched, or held under WithBillingHold (enforceBilling).
+//
 // A nil Tracker still applies the patch; it just records nothing.
 func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.App, trigger string, mutate func(*appv1alpha1.App) error) error {
 	before := beforeIn(ctx, a)
@@ -370,6 +427,9 @@ func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.Ap
 		return err
 	}
 	if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
+		return err
+	}
+	if err := t.enforceBilling(ctx, &before, a); err != nil {
 		return err
 	}
 	lister, _ := t.history(a)
@@ -409,6 +469,9 @@ func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alp
 			return err
 		}
 		if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
+			return err
+		}
+		if err := t.enforceBilling(ctx, &before, a); err != nil {
 			return err
 		}
 		var err error

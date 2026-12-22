@@ -717,3 +717,29 @@ func TestAttachmentNamesTypesAndDisposition(t *testing.T) {
 }
 
 func utf8Valid(s string) bool { return strings.ToValidUTF8(s, "\uFFFD") == s }
+
+// w22/m1211: an upload in a workspace under billing enforcement is refused
+// (409) once its request is judged (an oversize one answers 413 first), and
+// stores nothing; deleting an attachment still works.
+func TestUploadUnderBillingEnforcementStoresNothing(t *testing.T) {
+	svc, _, _, objects, rows, _ := attachmentFixture()
+	kept := upload(t, svc, "alice", "kept.txt", []byte("kept"))
+	puts, inserted := len(objects.data), len(rows.state)
+	gate := &rejectingBillingGate{}
+	svc.Billing = gate
+
+	_, err := svc.UploadAttachment(caller("alice"), UploadAttachmentRequest{OwnerID: "tea-a", Name: "big", Size: maxAttachmentBytes + 1, Body: strings.NewReader("")})
+	if !errors.Is(err, core.ErrTooLarge) || len(gate.calls) != 0 {
+		t.Fatalf("an oversize upload under enforcement = %v (gate asked %v), want 413 before the gate", err, gate.calls)
+	}
+	_, err = svc.UploadAttachment(caller("alice"), UploadAttachmentRequest{OwnerID: "tea-a", Name: "x", Size: 1, Body: strings.NewReader("x")})
+	if !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("an upload under enforcement = %v, want BILLING_ENFORCED", err)
+	}
+	if len(objects.data) != puts || len(rows.state) != inserted {
+		t.Fatalf("a refused upload stored an object or a row")
+	}
+	if err := svc.DeleteAttachment(caller("alice"), kept.ID); err != nil {
+		t.Fatalf("a delete under enforcement = %v, want it to stand", err)
+	}
+}

@@ -19,11 +19,14 @@ package deploys
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -315,4 +318,66 @@ func assertCancelReason(t *testing.T, got, want, code string, params ...appv1alp
 	if !ok || gotCode != code || !slices.Equal(gotParams, params) {
 		t.Fatalf("%q parses as %s %v (ok=%v), want %s %v", got, gotCode, gotParams, ok, code, params)
 	}
+}
+
+// w22/m1211 (w34-routine/370): a workspace that came under billing enforcement
+// while a deploy waited runs none of its waiting deploys, a Restart, a
+// configuration deploy or a manual deploy alike: the row ends once with the
+// refusal as its reason, and no later tick runs or retries it. A gate that
+// cannot answer leaves the row waiting for the next tick.
+func TestAWaitingDeployUnderBillingEnforcementEndsOnce(t *testing.T) {
+	for _, trigger := range []string{store.TriggerRestart, store.TriggerConfigChange, store.TriggerAPI, "unanswerable"} {
+		t.Run(trigger, func(t *testing.T) {
+			ds := newDeferringStore()
+			seedDeploys(ds.fakeStore,
+				store.Deploy{ID: "dep-flight", Status: store.DeployBuildInProgress, Generation: 3},
+				store.Deploy{ID: "dep-live", Status: store.DeployLive, Commit: runningCommit, Generation: 2},
+			)
+			svc, _ := newService(ds, repoApp("web", "srv-1", "main"))
+			ran := 0
+			svc.DeployServedBuild = func(context.Context, *appv1alpha1.App) error { ran++; return nil }
+			if _, err := svc.Restart(context.Background(), "web"); err != nil {
+				t.Fatal(err)
+			}
+			if trigger == store.TriggerConfigChange || trigger == store.TriggerAPI {
+				if _, deferred, err := ds.CreateDeferredDeploy(context.Background(), store.Deploy{AppID: "srv-1", Trigger: trigger}, store.DeferredRequest{}); err != nil || !deferred {
+					t.Fatalf("CreateDeferredDeploy = %v, %v", deferred, err)
+				}
+			}
+			waiting := ds.byApp["srv-1"][0].ID
+			gate := &billingOrderGate{enforced: "tea-acme"}
+			svc.Billing = gate
+			if trigger == "unanswerable" {
+				svc.Billing = unanswerableBilling{}
+			}
+			ds.set("dep-flight", func(d *store.Deploy) { d.Status = store.DeployLive })
+			w := &DeferredDeployWorker{Svc: svc}
+			for range 2 {
+				if err := w.tick(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var row store.Deploy
+			ds.set(waiting, func(d *store.Deploy) { row = *d })
+			if trigger == "unanswerable" {
+				if row.Status != store.DeployQueued || !row.Deferred {
+					t.Fatalf("row after an unanswerable gate = %+v, want still waiting", row)
+				}
+				return
+			}
+			if row.Status != store.DeployCanceled || !strings.Contains(row.CancelReason, core.BillingEnforcedMessage) || ran != 0 {
+				t.Fatalf("waiting row = %s %q, environment deploys run %d; want canceled naming billing enforcement, nothing run", row.Status, row.CancelReason, ran)
+			}
+			if len(gate.calls) != 1 {
+				t.Fatalf("gate asked %v, want once: the ended row is not retried", gate.calls)
+			}
+		})
+	}
+}
+
+// unanswerableBilling is a billing store that cannot be read.
+type unanswerableBilling struct{}
+
+func (unanswerableBilling) CheckBillingMutationAllowed(context.Context, string) error {
+	return errors.New("billing store unreachable")
 }

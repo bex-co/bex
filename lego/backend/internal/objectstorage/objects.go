@@ -60,6 +60,15 @@ type ObjectPage struct {
 // an object put with the Render CLI is readable over S3 and the other way
 // round (ADR112 D1).
 
+// CheckPut judges a presigned upload's key and size, as MintPut does first, so
+// a caller with a gate of its own can answer a bad request before it.
+func CheckPut(key string, size int64) error {
+	if err := ValidateKey(key); err != nil {
+		return err
+	}
+	return CheckObjectSize(size, MaxObjectBytesPresigned)
+}
+
 // MintPut returns a URL that uploads exactly size bytes to key in the
 // workspace's render-<region> bucket. It refuses a bad key, an object over the
 // 5 GiB cap, a mint over the workspace's rate and a write that would pass a
@@ -68,10 +77,7 @@ func (s *Service) MintPut(ctx context.Context, workspaceID string, region Region
 	if !s.Enabled() {
 		return PresignedURL{}, ErrNotConfigured
 	}
-	if err := ValidateKey(key); err != nil {
-		return PresignedURL{}, err
-	}
-	if err := CheckObjectSize(size, MaxObjectBytesPresigned); err != nil {
+	if err := CheckPut(key, size); err != nil {
 		return PresignedURL{}, err
 	}
 	st, err := s.Store(region)

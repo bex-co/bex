@@ -227,6 +227,21 @@ func classGateCensusOps(census map[string]classGate) map[string]bool {
 // (it falls through to AuthorizeMintClass), not a verb.
 func classGateSites(t *testing.T, root string) map[string][]string {
 	t.Helper()
+	got := declSites(t, root, mintGate, exportGate)
+	delete(got, "core.Base."+exportGate)
+	return got
+}
+
+// classGateSitesIn is declSitesIn for the class gates.
+func classGateSitesIn(t *testing.T, path string, src []byte) map[string][]string {
+	t.Helper()
+	return declSitesIn(t, path, src, mintGate, exportGate)
+}
+
+// declSites names each declaration in the non-test Go files under root that
+// refers to any of names (declSitesIn), with the names it refers to.
+func declSites(t *testing.T, root string, names ...string) map[string][]string {
+	t.Helper()
 	got := map[string][]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -242,24 +257,23 @@ func classGateSites(t *testing.T, root string) map[string][]string {
 			return nil
 		}
 		src, err := os.ReadFile(path)
-		if err != nil || !bytes.Contains(src, []byte("Class")) {
+		if err != nil || !slices.ContainsFunc(names, func(n string) bool { return bytes.Contains(src, []byte(n)) }) {
 			return err
 		}
-		maps.Copy(got, classGateSitesIn(t, path, src))
+		maps.Copy(got, declSitesIn(t, path, src, names...))
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	delete(got, "core.Base."+exportGate)
 	return got
 }
 
-// classGateSitesIn names each declaration in one file that refers to a gate
+// declSitesIn names each declaration in one file that refers to any of names
 // in any way (a call, or the method as a value) as
 // <package>.<Receiver>.<Method>, <package>.<func> or <package>.<var names>,
-// with the sorted gates it refers to.
-func classGateSitesIn(t *testing.T, path string, src []byte) map[string][]string {
+// with the sorted names it refers to.
+func declSitesIn(t *testing.T, path string, src []byte, names ...string) map[string][]string {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
 	if err != nil {
@@ -268,7 +282,7 @@ func classGateSitesIn(t *testing.T, path string, src []byte) map[string][]string
 	gates := func(n ast.Node) []string {
 		var out []string
 		ast.Inspect(n, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok && (id.Name == mintGate || id.Name == exportGate) && !slices.Contains(out, id.Name) {
+			if id, ok := n.(*ast.Ident); ok && slices.Contains(names, id.Name) && !slices.Contains(out, id.Name) {
 				out = append(out, id.Name)
 			}
 			return true
@@ -312,11 +326,11 @@ func classGateSitesIn(t *testing.T, path string, src []byte) map[string][]string
 					continue
 				}
 				slices.Sort(found)
-				var names []string
+				var idents []string
 				for _, n := range vs.Names {
-					names = append(names, n.Name)
+					idents = append(idents, n.Name)
 				}
-				sites[file.Name.Name+"."+strings.Join(names, ",")] = slices.Compact(found)
+				sites[file.Name.Name+"."+strings.Join(idents, ",")] = slices.Compact(found)
 			}
 		}
 	}

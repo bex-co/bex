@@ -30,6 +30,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/graphql-go/graphql"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func cacheApp(name, tier, typ string) *appv1alpha1.App {
@@ -815,5 +816,59 @@ func TestGraphQLSetCacheProfileOnFreeRunningSavedPaidService(t *testing.T) {
 		got.SetCacheProfile.CacheProfile != appv1alpha1.CacheProfileNone ||
 		got.SetCacheProfile.SavedCacheProfile != appv1alpha1.CacheProfileStatic {
 		t.Fatalf("setCacheProfile returned %+v, want plan=standard runningPlan=free cacheProfile=no-cache savedCacheProfile=origin-controlled", got.SetCacheProfile)
+	}
+}
+
+// w22/m1211 (w34-routine/364): under billing enforcement, turning edge caching
+// on, or changing what it caches, is refused (409) once the request is judged
+// (an invalid profile answers 400 first), and changes nothing; turning it off
+// and an unchanged value still succeed without asking the gate.
+func TestEdgeCachingWaitsOutBillingEnforcement(t *testing.T) {
+	app := tenantApp("web", "tea-a")
+	app.Spec.Tier, app.Spec.CacheProfile = "standard", appv1alpha1.CacheProfileStatic
+	svc, cl := newTenantService(fakeWorkspace{"identity-a": "tea-a"}, app)
+	gate := &enforcingBillingGate{enforced: "tea-a"}
+	svc.Billing = gate
+	ctx := paidGateContext()
+	profile := func() string {
+		t.Helper()
+		var live appv1alpha1.App
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &live); err != nil {
+			t.Fatal(err)
+		}
+		return live.Spec.CacheProfile
+	}
+
+	if _, err := svc.SetCacheProfile(ctx, "web", "aggressive"); !errors.Is(err, core.ErrBadRequest) || len(gate.calls) != 0 {
+		t.Fatalf("an invalid profile under enforcement = %v (gate asked %v), want 400 before the gate", err, gate.calls)
+	}
+	if _, err := svc.SetCacheProfile(ctx, "web", appv1alpha1.CacheProfileStatic); err != nil || len(gate.calls) != 0 {
+		t.Fatalf("an unchanged profile = %v (gate asked %v), want a no-op", err, gate.calls)
+	}
+	if _, err := svc.SetCacheProfile(ctx, "web", appv1alpha1.CacheProfileAll); !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("static -> all under enforcement = %v, want BILLING_ENFORCED", err)
+	}
+	if got := profile(); got != appv1alpha1.CacheProfileStatic {
+		t.Fatalf("a refused change left the profile %q", got)
+	}
+	// Update Service judges the cache row with the rest: a refusal saves no
+	// other field.
+	name, all := "renamed", appv1alpha1.CacheProfileAll
+	if _, err := svc.ApplyServicePatch(ctx, "web", ServicePatch{DisplayName: &name, CacheProfile: &all}); !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("Update Service turning caching to all under enforcement = %v, want BILLING_ENFORCED", err)
+	}
+	var live appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &live); err != nil || live.Spec.DisplayName != "" {
+		t.Fatalf("a refused Update Service saved displayName %q (%v)", live.Spec.DisplayName, err)
+	}
+	asked := len(gate.calls)
+	if _, err := svc.SetCacheProfile(ctx, "web", appv1alpha1.CacheProfileNone); err != nil || len(gate.calls) != asked {
+		t.Fatalf("turning caching off = %v (gate asked %v), want it to stand without the gate", err, gate.calls)
+	}
+	if _, err := svc.SetCacheProfile(ctx, "web", appv1alpha1.CacheProfileStatic); !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("turning caching on under enforcement = %v, want BILLING_ENFORCED", err)
+	}
+	if got := profile(); got != "" {
+		t.Fatalf("a refused enable left the profile %q", got)
 	}
 }

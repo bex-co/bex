@@ -1278,6 +1278,9 @@ func NewServer(base *core.Base, d Deps) *Server {
 	if base != nil {
 		// A deploy an API key's write opens names the key's creator (w1/m805).
 		rollouts.KeyCreators = base.KeyCreators
+		// A write that would roll a release under billing enforcement is
+		// refused or held (ADR040 §7, w22/m1211).
+		rollouts.RequireBillingMutation = base.RequireBillingMutation
 	}
 	secretsSvc := &secrets.Service{Base: base, Store: d.Secrets, Rollout: rollouts}
 	envGroupsSvc := &envgroups.Service{Base: base, Store: d.Secrets, Groups: d.EnvGroupsStore, Rollout: rollouts, Protection: protectionStore, MaxEnvGroups: d.MaxEnvGroupsPerWorkspace}

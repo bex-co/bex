@@ -860,3 +860,123 @@ func TestStampActivatesPendingProjectionReferencesOnlyOnRollout(t *testing.T) {
 		t.Fatalf("rolling patch left pending annotations behind: %v", a.Annotations)
 	}
 }
+
+// enforcedIn is a billing gate that refuses tenant, with the gate's own
+// error, and counts what it is asked.
+func enforcedIn(tenant string, asked *[]string) func(context.Context, string) error {
+	return func(_ context.Context, workspaceID string) error {
+		*asked = append(*asked, workspaceID)
+		if workspaceID == tenant {
+			return core.NewBillingEnforcedError()
+		}
+		return nil
+	}
+}
+
+// TestARollingWriteUnderBillingEnforcementStampsNoRelease is w22/m1211: a
+// write that would roll a release in a workspace under billing enforcement is
+// refused and patches nothing, or, under WithBillingHold, is saved and held
+// for the next deploy as on a suspended service. Neither stamps a release nor
+// opens a row; a write that rolls nothing is never asked.
+func TestARollingWriteUnderBillingEnforcementStampsNoRelease(t *testing.T) {
+	for name, patch := range trackerPatches {
+		for _, hold := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/hold=%v", name, hold), func(t *testing.T) {
+				cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+				a.Labels[core.LabelTenant] = "tea-late"
+				var asked []string
+				ds := &fakeDeployStore{}
+				tr := &Tracker{Store: ds, RequireBillingMutation: enforcedIn("tea-late", &asked)}
+				ctx, held := context.Background(), func() error { return nil }
+				if hold {
+					ctx, held = WithBillingHold(ctx)
+				}
+				err := patch(tr, ctx, cl, a, func(a *appv1alpha1.App) error {
+					a.Spec.HealthCheckPath = "/hz"
+					return nil
+				})
+				live := &appv1alpha1.App{}
+				if getErr := cl.Get(context.Background(), client.ObjectKeyFromObject(a), live); getErr != nil {
+					t.Fatal(getErr)
+				}
+				_, stamped := live.Annotations[appv1alpha1.AnnotationReleaseGeneration]
+				_, pending := live.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]
+				if len(ds.created) != 0 || stamped || len(asked) != 1 {
+					t.Fatalf("rows %d, stamped %v, gate asked %v; want no row, no stamp, one ask", len(ds.created), stamped, asked)
+				}
+				if hold {
+					if err != nil || !errors.Is(held(), core.ErrBillingEnforced) || !pending || live.Spec.HealthCheckPath != "/hz" {
+						t.Fatalf("held write: err %v, held %v, pending %v, path %q; want saved and held", err, held(), pending, live.Spec.HealthCheckPath)
+					}
+					return
+				}
+				if !errors.Is(err, core.ErrBillingEnforced) || pending || live.Spec.HealthCheckPath != "" {
+					t.Fatalf("refused write: err %v, pending %v, path %q; want BILLING_ENFORCED and nothing saved", err, pending, live.Spec.HealthCheckPath)
+				}
+			})
+		}
+	}
+}
+
+// TestBillingEnforcementAsksOnlyAWriteThatWouldRoll: an operational write, a
+// held one (suspended, save-only) and one in a workspace in good standing all
+// land as before; only a rolling write asks the gate, and a gate that cannot
+// answer fails the write rather than waving it through, held or not.
+func TestBillingEnforcementAsksOnlyAWriteThatWouldRoll(t *testing.T) {
+	cases := map[string]struct {
+		tenant  string
+		ctx     func() context.Context
+		before  func(*appv1alpha1.App)
+		mutate  func(*appv1alpha1.App)
+		asks    bool
+		wantRow bool
+	}{
+		"operational": {tenant: "tea-late", ctx: context.Background, mutate: func(a *appv1alpha1.App) { a.Spec.Replicas = 3 }},
+		"suspended": {tenant: "tea-late", ctx: context.Background, before: func(a *appv1alpha1.App) { a.Spec.Suspended = true },
+			mutate: func(a *appv1alpha1.App) { a.Spec.HealthCheckPath = "/hz" }},
+		"save-only": {tenant: "tea-late", ctx: func() context.Context { return WithSaveOnly(context.Background()) },
+			mutate: func(a *appv1alpha1.App) { a.Spec.HealthCheckPath = "/hz" }},
+		"good standing": {tenant: "tea-paid", ctx: context.Background,
+			mutate: func(a *appv1alpha1.App) { a.Spec.HealthCheckPath = "/hz" }, asks: true, wantRow: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+			a.Labels[core.LabelTenant] = tc.tenant
+			if tc.before != nil {
+				tc.before(a)
+				if err := cl.Update(context.Background(), a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var asked []string
+			ds := &fakeDeployStore{}
+			tr := &Tracker{Store: ds, RequireBillingMutation: enforcedIn("tea-late", &asked)}
+			if err := tr.PatchLocked(tc.ctx(), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+				tc.mutate(a)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if (len(asked) == 1) != tc.asks || (len(ds.created) == 1) != tc.wantRow {
+				t.Fatalf("gate asked %v, rows %d; want asked=%v, row=%v", asked, len(ds.created), tc.asks, tc.wantRow)
+			}
+		})
+	}
+
+	for _, hold := range []bool{false, true} {
+		cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+		down := errors.New("billing store unreachable")
+		tr := &Tracker{Store: &fakeDeployStore{}, RequireBillingMutation: func(context.Context, string) error { return down }}
+		ctx := context.Background()
+		if hold {
+			ctx, _ = WithBillingHold(ctx)
+		}
+		if err := tr.PatchLocked(ctx, cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+			a.Spec.HealthCheckPath = "/hz"
+			return nil
+		}); !errors.Is(err, down) {
+			t.Fatalf("hold=%v: an unanswerable gate answered %v, want its error", hold, err)
+		}
+	}
+}

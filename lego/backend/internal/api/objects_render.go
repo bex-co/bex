@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -109,7 +110,7 @@ func (o *renderObjects) RegisterREST(mux *http.ServeMux) {
 			if req.SizeBytes == nil {
 				return 0, nil, core.NewBadRequestError("SIZE_BYTES_REQUIRED", "sizeBytes is required", map[string]any{"field": "sizeBytes"})
 			}
-			put, err := o.svc.MintPut(r.Context(), workspaceID, region, r.PathValue("key"), *req.SizeBytes)
+			put, err := o.mintPut(r.Context(), workspaceID, region, r.PathValue("key"), *req.SizeBytes)
 			if err != nil {
 				return 0, nil, err
 			}
@@ -141,6 +142,19 @@ func (o *renderObjects) RegisterREST(mux *http.ServeMux) {
 			return http.StatusNoContent, nil, nil
 		})
 	})
+}
+
+// mintPut presigns an upload once the request is judged (a bad key or size is
+// a 400) and the workspace is not under billing enforcement, which stores no
+// more bytes (409 BILLING_ENFORCED, ADR112 D3, w22/m1211).
+func (o *renderObjects) mintPut(ctx context.Context, workspaceID string, region objectstorage.Region, key string, size int64) (objectstorage.PresignedURL, error) {
+	if err := objectstorage.CheckPut(key, size); err != nil {
+		return objectstorage.PresignedURL{}, err
+	}
+	if err := o.base.RequireBillingMutation(ctx, workspaceID); err != nil {
+		return objectstorage.PresignedURL{}, err
+	}
+	return o.svc.MintPut(ctx, workspaceID, region, key, size)
 }
 
 // renderObjectTarget is the audit target of a request: the object its path names

@@ -250,6 +250,11 @@ func (g *Gateway) dispatch(rq *request) *Error {
 			return e
 		}
 	}
+	if rt.grows {
+		if e := rq.requireBilling(); e != nil {
+			return e
+		}
+	}
 	h, ok := handlers[rt.op]
 	if !ok {
 		return errNotImplemented("The " + rt.op + " operation is not implemented")
