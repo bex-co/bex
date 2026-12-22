@@ -1,6 +1,6 @@
 # w37 · m1136 — Decouple `static-server` binary dependencies and add a binary-diff image pin so operator deploys stop wiping its cache
 
-**Worker:** worker37 **Goal:** eliminate unnecessary `bex-static-server` pod restarts (and cache wipes) during unrelated operator deploys by decoupling `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache`, then pinning `static-server` independently via binary-diff in `scripts/ops/operator-pins.sh` using the safe two-commit GitOps rollout. **Status:** blocked (t001, t002, t003, t005, t006 done; t004 waits for the deploy after pin `7c3fdbc5b3`)
+**Worker:** worker37 **Goal:** eliminate unnecessary `bex-static-server` pod restarts (and cache wipes) during unrelated operator deploys by decoupling `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache`, then pinning `static-server` independently via binary-diff in `scripts/ops/operator-pins.sh` using the safe two-commit GitOps rollout. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,10 +9,10 @@
 | t001 | [Decouple `cmd/staticserver` from `lego/types/v1alpha1` and `internal/edgecache` and add a binary-identity regression test](done/t001.md) — **DONE** | 1h45m | — |
 | t002 | [Add `static-server` (`/staticserver`) binary-diff pin and Deployment rollout support, and land Commit 1 initializing the pin in `bex.yaml`](done/t002.md) — **DONE** | 1h30m | w37/m1136/t001 |
 | t003 | [Land Commit 2 switching `config/staticserver/deployment.yaml` to `static-server:latest` and updating pin validators after Argo syncs Commit 1](done/t003.md) — **DONE** | 45m | w37/m1136/t002 |
-| t004 | [Verify in production that a subsequent non-`staticserver` operator deploy holds the `static-server` pin and rolls zero pods](t004.md) | 30m | w37/m1136/t003 |
+| t004 | [Verify in production that a subsequent non-`staticserver` operator deploy holds the `static-server` pin and rolls zero pods](done/t004.md) — **DONE** | 30m | w37/m1136/t003 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 15m | w37/m1136/t003 |
 | t006 | [Test coverage](done/t006.md) — **DONE** | 35m | w37/m1136/t003 |
-| t007 | [Closeout](t007.md) | 20m | w37/m1136/t004, w37/m1136/t005, w37/m1136/t006 |
+| t007 | [Closeout](done/t007.md) — **DONE** | 20m | w37/m1136/t004, w37/m1136/t005, w37/m1136/t006 |
 
 ## Definition of done
 
@@ -40,6 +40,12 @@ t004 needs two production deploys that have not run yet. The first deploy carryi
 **First deploy (gate check 2026-12-22T21:25Z, worker37).** Production pin `7c3fdbc5b3` (images of `d5815b32e711`, deploy run 51067071664) is the first carrying `aee70216d9`. Its write-back logged `moved: /staticserver changed (59acb705… → 1e6f2260…)` and `static-server: moved to sha256:3d8d35d6df20…`, and `bex-static-server` rolled out once. Live afterwards: the Deployment runs `bex-operator@sha256:3d8d35d6df20…` (generation 13, 2/2 ready), the same digest `deploy/gitops/base/bex.yaml` pins for both `controller=` and `static-server=`; its two pods `bex-static-server-65fdd97f68-6qpsz` (started 15:39:07Z) and `-9b786` (15:39:43Z) are ready with 0 restarts. The deploy before it, run 51037406250 for `b83c0c07cd7f`, failed its write-back as expected: `production input deploy/gitops/base/bex.yaml changed beyond its generated digest; refusing stale digest write-back`, because w37/m1136/t002 and w37/m1136/t003 edited that file after its images were built. Every deploy run since 15:34Z concluded success with build and deploy skipped (the pin was under 6 h old; 40 deployable commits wait) or was cancelled by a newer push, so no second pin exists yet. Since `d5815b32e711`, `/staticserver`'s inputs changed only in `lego/Dockerfile` (a new `static-publish` build step, `f330631eb8`) and a `_test.go` file, so the next deploy should hold the pin.
 
 **Next:** the first pin whose producer carries `7c3fdbc5b3`. Its deploy log must say `static-server: kept … /staticserver is byte-identical`, and both pods above must keep their names, UIDs, start times and 0 restarts. If that deploy moved `static-server=` instead, park again naming its pin commit.
+
+**Unblocked (2026-12-22T23:20Z, worker37, verified evidence).** The gate cleared by itself: production's pin `c4a373050d` (images of `ef22e67e8d9f`) carries `7c3fdbc5b3` (`git merge-base --is-ancestor 7c3fdbc5b3 ef22e67e8d9f`), so it is the next operator deploy after the first one carrying `aee70216d9`. No decision was needed; w37/m1136/t004's live check ran against it and passed, so the milestone closes instead of reopening.
+
+**Second deploy (2026-12-22T23:16Z, worker37).** Deploy run 51175242825 for `ef22e67e8d9f` (write-back 22:33:19Z, pin commit `c4a373050d`) moved `controller=`, `kv-sni-proxy=` and `pg-sni-proxy=` from `sha256:3d8d35d6df20…` to `sha256:52555a41b1a8…` (`/kv-sni-proxy` and `/pg-sni-proxy` changed) and logged `kept: /staticserver 1e6f22606fd0… unchanged` and `static-server: kept sha256:3d8d35d6df20…: /staticserver is byte-identical in sha256:52555a41b1a8…`. Its `wait for the static server` step logged `bex-static-server: its pin is held at sha256:3d8d35d6df20…: no roll to wait for`. Live at 23:16Z, after Argo synced `bex-operator` to `f7421386d00c` (Synced, Healthy): `bex-controller-manager` runs `bex-operator@sha256:52555a41b1a8…`, while the `bex-static-server` Deployment is still at generation 13 on `sha256:3d8d35d6df20…` (2/2 ready, ReplicaSet `-65fdd97f68` revision 13, the newest of its ReplicaSets). Its pods are the same two as after the first deploy: `bex-static-server-65fdd97f68-6qpsz` (UID `3726bf51-…`, started 15:39:07Z) and `-9b786` (UID `b0ec5851-…`, started 15:39:43Z), both ready with 0 restarts, so both disk caches survived the deploy. Reproduce: `gh run view 51175242825 --job 158096608936 --log | grep static-server:`, and `kubectl -n bex-system get pods -l app.bex.co/component=static-server` with `scripts/ops/fetch-app-kubeconfig.sh`'s kubeconfig (the Deployment's selector; t004's `app.kubernetes.io/component` label matches nothing).
+
+**Closeout (2026-12-22, worker37).** On `815fdbdac6`, `go list -deps ./cmd/staticserver` names neither `lego/types/v1alpha1` nor `internal/edgecache` (11 bex packages: the command and the 10 allowlisted), and `TestAnUnrelatedEditLeavesTheStaticServerByteIdentical`, `TestTheViewReadsTheCRDContract` and `TestTheViewAppliesTheCRDsRules` pass. `scripts/image-pin-validate.sh` passes, and the GitOps workflow (`scripts/gitops-validate.sh`) passed on `20a61e0cce32`, after the pin. `config/staticserver/deployment.yaml` runs `static-server:latest`. ADR029 already recorded the pin and the import boundary (w37/m1136/t002, w37/m1136/t003); it now notes this deploy too.
 
 ## Source + Goal linkage
 
