@@ -369,6 +369,13 @@ func discoverBlueprintFileAtCommit(ctx context.Context, fetcher BlueprintFetcher
 // function returns contains upstream vocabulary or a SHA — the message is built
 // here from the caller's own inputs, never from err.Error().
 func classifyBlueprintFetchError(err error, repo, requestedPath, branch string) (BlueprintPreviewReason, string) {
+	return classifyBlueprintFetchErrorAt(err, repo, requestedPath, branch, fmt.Sprintf("on branch %q", branch))
+}
+
+// classifyBlueprintFetchErrorAt is classifyBlueprintFetchError with the
+// revision the file was read at spelled out: "on branch …" for a branch tip,
+// "at commit …" for a commit the caller pinned (w34-routine/279).
+func classifyBlueprintFetchErrorAt(err error, repo, requestedPath, branch, revision string) (BlueprintPreviewReason, string) {
 	displayPath := requestedPath
 	if displayPath == "" {
 		displayPath = CanonicalBlueprintFilename
@@ -376,8 +383,8 @@ func classifyBlueprintFetchError(err error, repo, requestedPath, branch string) 
 	switch {
 	case errors.Is(err, ErrBlueprintFilenameAmbiguous):
 		return BlueprintFetchAmbiguousFilename, fmt.Sprintf(
-			"This repository has both %s and %s on branch %q. Remove one, or name the file explicitly.",
-			CanonicalBlueprintFilename, LegacyBlueprintFilename, branch)
+			"This repository has both %s and %s %s. Remove one, or name the file explicitly.",
+			CanonicalBlueprintFilename, LegacyBlueprintFilename, revision)
 	case errors.Is(err, github.ErrBranchNotFound):
 		return BlueprintFetchBranchNotFound, fmt.Sprintf("Branch %q does not exist in this repository.", branch)
 	case errors.Is(err, github.ErrRepoNotFoundOrNoAccess):
@@ -414,10 +421,12 @@ func classifyBlueprintFetchError(err error, repo, requestedPath, branch string) 
 		}
 		switch apiErr.Status {
 		case http.StatusNotFound:
-			// The commit resolved (a branch/repo 404 is caught above), so the
-			// only remaining 404 is the file itself.
+			// A branch read resolved its commit first (a branch/repo 404 is
+			// caught above), so the only remaining 404 is the file itself. A
+			// pinned read has resolved nothing: its caller rules the
+			// repository out (readBlueprintAtCommit).
 			return BlueprintFetchFileNotFound, fmt.Sprintf(
-				"Blueprint file %q not found on branch %q.", displayPath, branch)
+				"Blueprint file %q not found %s.", displayPath, revision)
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return BlueprintFetchAccessDenied, blueprintWordingFor(repo).accessDenied
 		case http.StatusTooManyRequests:
@@ -639,15 +648,16 @@ type SyncBlueprintResult struct {
 // state instead of a toast.
 type BlueprintPreview struct {
 	Found bool `json:"found"`
-	// Branch is the branch previewed: the one asked for, or the repository's
-	// default branch when none was (w4/532).
+	// Branch is the branch previewed: the one asked for, or when none was, the
+	// existing Blueprint's own (w34-routine/279), else the repository's default
+	// branch (w4/532). Empty when commitId is set and no default is known.
 	Branch   string `json:"branch,omitempty"`
 	Manifest string `json:"manifest,omitempty"`
 	CommitID string `json:"commitId,omitempty"`
 	Warning  string `json:"warning,omitempty"`
 	// Error is a human-readable sentence for API clients. It never carries
-	// upstream error text (`github:`, `unexpected status NNN`) or the pinned
-	// commit SHA — see classifyBlueprintFetchError.
+	// upstream error text (`github:`, `unexpected status NNN`) or a commit SHA
+	// the caller did not name — see classifyBlueprintFetchError.
 	Error string `json:"error,omitempty"`
 	// Reason is the machine-readable cause, so a client (and the dashboard)
 	// picks its own copy instead of parsing prose. Empty on success.
@@ -752,7 +762,8 @@ type blueprintPreviewOptions struct {
 	Name string
 	// CommitID pins the file read to an exact Git commit SHA instead of
 	// resolving branch HEAD, so a failed sync's page can show the Blueprint
-	// file at that sync's commit (w3/m719).
+	// file at that sync's commit (w3/m719). A branch named beside it must exist;
+	// whether it contains the commit is not checked.
 	CommitID string
 }
 
@@ -1414,8 +1425,9 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	// The Blueprint a preview is for is found before any argument is judged:
 	// a missing one is 404 whatever else is wrong (w34-routine/308).
 	tenantID := s.resolveTenantID(ctx)
+	var existing store.Blueprint
 	if forBlueprintID != "" && s.Blueprints != nil {
-		if _, err := s.Blueprints.GetBlueprint(ctx, forBlueprintID, tenantID); err != nil {
+		if existing, err = s.Blueprints.GetBlueprint(ctx, forBlueprintID, tenantID); err != nil {
 			return BlueprintPreview{}, store.MapError(err)
 		}
 	}
@@ -1433,17 +1445,25 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	if repo != "" && !store.ValidRepo(repo) {
 		return BlueprintPreview{}, fmt.Errorf("%w: %s", core.ErrBadRequest, store.RepoRule)
 	}
+	// A sync reads the Blueprint's own branch, so a preview for it does too.
+	branch = strings.TrimSpace(branch)
+	ownRepo := existing.Repo != "" && core.CanonicalRepo(repo) == core.CanonicalRepo(existing.Repo)
+	if branch == "" && ownRepo {
+		branch = existing.Branch
+	}
 	var contents, commitSHA, discoveredPath string
 	if pinned := strings.TrimSpace(opts.CommitID); pinned != "" {
 		if !core.ValidCommitSHA(pinned) {
 			return BlueprintPreview{}, fmt.Errorf("%w: commitId must be a valid Git commit SHA", core.ErrBadRequest)
 		}
-		commitSHA = pinned
-		contents, discoveredPath, err = discoverBlueprintFileAtCommit(ctx, s.GitFetcher, tenantID, repo, commitSHA, filePath)
-		if err != nil {
-			reason, message := classifyBlueprintFetchError(err, repo, filePath, branch)
-			return BlueprintPreview{Branch: branch, CommitID: commitSHA, Reason: reason, Error: message}, nil
+		// The Blueprint's own branch is not looked up: the file at an old
+		// sync's commit stays readable after that branch is deleted.
+		knownBranch := ownRepo && branch == existing.Branch
+		read, path, err := s.readBlueprintAtCommit(ctx, tenantID, repo, branch, pinned, filePath, knownBranch)
+		if err != nil || !read.Found {
+			return read, err
 		}
+		branch, contents, commitSHA, discoveredPath = read.Branch, read.Manifest, pinned, path
 	} else {
 		branch, err = s.blueprintBranch(ctx, tenantID, repo, branch)
 		if err != nil {
@@ -1511,6 +1531,52 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 		preview.Warning = "bex.yml is a deprecated filename-only alias; rename it to render.yaml"
 	}
 	return preview, nil
+}
+
+// readBlueprintAtCommit reads a preview's file at the commit the caller pinned,
+// and settles the branch the preview reports and plans with
+// (w34-routine/279). A pinned read resolves no branch, so each thing a branch
+// read learns on the way is asked for here: an omitted branch is the
+// repository's default, a named one must exist unless knownBranch, and a 404
+// for the file is the repository's when bex cannot see the repository.
+// It answers the preview so far and the path the file was found at; one not
+// Found says why.
+func (s *Service) readBlueprintAtCommit(ctx context.Context, tenantID, repo, branch, commitSHA, filePath string, knownBranch bool) (BlueprintPreview, string, error) {
+	refuse := func(reason BlueprintPreviewReason, message string) (BlueprintPreview, string, error) {
+		return BlueprintPreview{Branch: branch, CommitID: commitSHA, Reason: reason, Error: message}, "", nil
+	}
+	switch {
+	case branch == "":
+		// The commit names the revision, so no default to offer is not a
+		// refusal here, as it is for a branch read.
+		var err error
+		branch, err = s.blueprintBranch(ctx, tenantID, repo, "")
+		if err != nil && !errors.Is(err, errBlueprintBranchRequired) {
+			if reason, message, ok := blueprintBranchRefusal(err, repo); ok {
+				return refuse(reason, message)
+			}
+			return BlueprintPreview{}, "", err
+		}
+	case !knownBranch:
+		if _, err := s.GitFetcher.ResolveBlueprintCommit(ctx, tenantID, repo, branch); err != nil {
+			return refuse(classifyBlueprintFetchError(err, repo, filePath, branch))
+		}
+	}
+	contents, discoveredPath, err := discoverBlueprintFileAtCommit(ctx, s.GitFetcher, tenantID, repo, commitSHA, filePath)
+	if err == nil {
+		return BlueprintPreview{Found: true, Branch: branch, CommitID: commitSHA, Manifest: contents}, discoveredPath, nil
+	}
+	reason, message := classifyBlueprintFetchErrorAt(err, repo, filePath, branch, "at commit "+commitSHA[:7])
+	if reason == BlueprintFetchFileNotFound && knownBranch {
+		// Nothing has read the repository yet, and GitHub answers one 404 for a
+		// missing file and for a repository it does not show.
+		if _, lookupErr := s.blueprintBranch(ctx, tenantID, repo, ""); lookupErr != nil {
+			if repoReason, repoMessage, ok := blueprintBranchRefusal(lookupErr, repo); ok {
+				reason, message = repoReason, repoMessage
+			}
+		}
+	}
+	return refuse(reason, message)
 }
 
 // blueprintMatchedResources lists the services, datastores and environment

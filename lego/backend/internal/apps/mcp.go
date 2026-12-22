@@ -795,14 +795,14 @@ type syncBlueprintArgs struct {
 // previewBlueprintArgs is preview_blueprint's input.
 type previewBlueprintArgs struct {
 	Repo   string `json:"repo" jsonschema:"Git repo URL (https://github.com/org/repo)"`
-	Branch string `json:"branch,omitempty" jsonschema:"branch holding render.yaml (default: the repository's default branch)"`
+	Branch string `json:"branch,omitempty" jsonschema:"branch holding render.yaml (default: with blueprintId, that Blueprint's branch; else the repository's default branch)"`
 	Path   string `json:"path,omitempty" jsonschema:"path to a Blueprint within the repo (default render.yaml)"`
 	// blueprintId previews on behalf of an existing blueprint, in its own mode.
 	BlueprintID string `json:"blueprintId,omitempty" jsonschema:"preview on behalf of this existing blueprint (exs-…, or the legacy blp-…); omit when previewing before a create"`
 	// existingResources is the mode a not-yet-created Blueprint is reviewed in (w8/m153).
 	ExistingResources string `json:"existingResources,omitempty" jsonschema:"review a not-yet-created Blueprint as adopt (the default: manage the resources the file names) or create_new (a separate set whose names carry a suffix; the review shows one as resourceSuffix, and create_blueprint assigns its own)"`
 	// commitId pins the file read to an exact Git commit SHA instead of branch HEAD (w3/m719).
-	CommitID string `json:"commitId,omitempty" jsonschema:"optional Git commit SHA to read the Blueprint file at instead of resolving branch HEAD"`
+	CommitID string `json:"commitId,omitempty" jsonschema:"optional Git commit SHA to read the Blueprint file at instead of resolving branch HEAD; a branch named with it must exist"`
 }
 
 // generateBlueprintArgs is generate_blueprint's input (w8/m22 + w4/040).
