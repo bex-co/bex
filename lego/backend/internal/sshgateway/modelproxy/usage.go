@@ -180,7 +180,7 @@ type usageMeter struct {
 	// exchange that ends before final (stopped.go).
 	final, failed bool
 	generation    string
-	output        int64 // bytes of generated text
+	output        textCount
 }
 
 func newUsageMeter(contentType string) *usageMeter {
@@ -236,7 +236,7 @@ func (m *usageMeter) sseLine(line []byte) {
 	}
 	var delta streamDelta
 	if json.Unmarshal(bytes.TrimSpace(data), &delta) == nil {
-		m.output += delta.textBytes()
+		delta.addText(&m.output)
 		m.failed = m.failed || delta.failed()
 		if m.generation == "" {
 			m.generation = cmp.Or(delta.Message.ID, delta.ID)
@@ -300,13 +300,13 @@ func (m *usageMeter) merge(u *anthropicUsage) {
 	}
 }
 
-// outputBytes is the generated text received so far. A JSON body cut short
+// outputChars counts the generated text received so far. A JSON body cut short
 // counts up to the cut.
-func (m *usageMeter) outputBytes() int64 {
+func (m *usageMeter) outputChars() int64 {
 	if m.sse {
-		return m.output
+		return m.output.n
 	}
-	return textBytes(m.jsonBuf.Bytes(), answerTextKeys)
+	return textChars(m.jsonBuf.Bytes(), answerTextKeys)
 }
 
 // result is the exchange's usage once the relay is done; ok is false when

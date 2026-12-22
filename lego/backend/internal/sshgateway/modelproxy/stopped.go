@@ -18,6 +18,7 @@ package modelproxy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -51,10 +52,11 @@ const (
 	// maxGenerationLookups bounds the lookups in flight; past it an exchange
 	// is estimated at once.
 	maxGenerationLookups = 64
-	// estimateBytesPerToken is what an estimate counts as one token. English
-	// prose runs a little under 5 bytes a token and code and other scripts
-	// fewer, so an estimate stays at or below the real count.
-	estimateBytesPerToken = 5
+	// estimateCharsPerToken is what an estimate counts as one token, on the
+	// characters textCount counts. Measured on Muse (2026-12-22), prose runs 4
+	// to 7 of them a token and code and other scripts fewer, so an estimate of
+	// ordinary text stays below the real count.
+	estimateCharsPerToken = 8
 )
 
 // outliveClient returns a context for the upstream request that lives at most
@@ -74,7 +76,7 @@ type stoppedExchange struct {
 	credential agentsession.ModelMintResponse
 	generation string // OpenRouter's id of the exchange, "" when unknown
 	prompt     []byte
-	output     int64 // bytes of generated text received
+	output     int64 // characters of generated text received, as textCount counts
 }
 
 // settleStopped reports a stopped exchange once: at OpenRouter's own cost when
@@ -113,9 +115,9 @@ func (s stoppedExchange) estimate() agentsession.ModelUsageReport {
 	rep := s.report
 	rep.Estimated = true
 	if rep.InputTokens+rep.CacheReadTokens+rep.CacheWriteTokens == 0 {
-		rep.CacheReadTokens = textBytes(s.prompt, promptTextKeys) / estimateBytesPerToken
+		rep.CacheReadTokens = textChars(s.prompt, promptTextKeys) / estimateCharsPerToken
 	}
-	rep.OutputTokens = max(rep.OutputTokens, s.output/estimateBytesPerToken)
+	rep.OutputTokens = max(rep.OutputTokens, s.output/estimateCharsPerToken)
 	return rep
 }
 
@@ -221,23 +223,52 @@ var (
 	}
 )
 
-// textBytes sums the string values of keys at any depth of a JSON document.
+// cjkStart is the first code point of the CJK scripts, whose characters take
+// about one token each where other scripts share one among several.
+const (
+	cjkStart  = 0x2e80
+	cjkWeight = 3
+)
+
+// textCount counts the characters of a text fed to it in pieces. A run of one
+// character counts once, because a tokenizer packs indentation, padding and
+// rules (=====) into very few tokens; a CJK character counts cjkWeight.
+type textCount struct {
+	last rune
+	n    int64
+}
+
+func (c *textCount) add(text string) {
+	for _, r := range text {
+		if r == c.last {
+			continue
+		}
+		c.last = r
+		if r >= cjkStart {
+			c.n += cjkWeight
+		} else {
+			c.n++
+		}
+	}
+}
+
+// textChars counts the string values of keys at any depth of a JSON document.
 // A document cut short counts up to the cut.
-func textBytes(doc []byte, keys map[string]bool) int64 {
+func textChars(doc []byte, keys map[string]bool) int64 {
 	type frame struct {
 		object  bool
 		wantKey bool
 		key     string
 	}
 	var (
-		total int64
+		count textCount
 		stack []frame
 	)
 	decoder := json.NewDecoder(bytes.NewReader(doc))
 	for {
 		token, err := decoder.Token()
 		if err != nil {
-			return total
+			return count.n
 		}
 		if delim, ok := token.(json.Delim); ok && (delim == '}' || delim == ']') {
 			stack = stack[:len(stack)-1]
@@ -251,7 +282,7 @@ func textBytes(doc []byte, keys map[string]bool) int64 {
 			}
 			top.wantKey = true
 			if text, ok := token.(string); ok && keys[top.key] {
-				total += int64(len(text))
+				count.add(text)
 			}
 		}
 		if delim, ok := token.(json.Delim); ok {
@@ -299,9 +330,8 @@ func (d streamDelta) failed() bool {
 // present reports whether a JSON member was sent and is not null.
 func present(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }
 
-// textBytes is the length of the text the event adds.
-func (d streamDelta) textBytes() int64 {
-	n := 0
+// addText counts the text the event adds.
+func (d streamDelta) addText(count *textCount) {
 	switch {
 	case d.Type == "content_block_delta":
 		var delta struct {
@@ -310,21 +340,23 @@ func (d streamDelta) textBytes() int64 {
 			PartialJSON string `json:"partial_json"`
 		}
 		if json.Unmarshal(d.Delta, &delta) == nil {
-			n = len(delta.Text) + len(delta.Thinking) + len(delta.PartialJSON)
+			count.add(delta.Text)
+			count.add(delta.Thinking)
+			count.add(delta.PartialJSON)
 		}
 	case responsesTextDeltas[d.Type]:
 		var delta string
 		if json.Unmarshal(d.Delta, &delta) == nil {
-			n = len(delta)
+			count.add(delta)
 		}
 	default:
 		for _, choice := range d.Choices {
+			count.add(choice.Delta.Content)
 			// The two reasoning members are the same text under two names.
-			n += len(choice.Delta.Content) + max(len(choice.Delta.Reasoning), len(choice.Delta.ReasoningContent))
+			count.add(cmp.Or(choice.Delta.Reasoning, choice.Delta.ReasoningContent))
 			for _, call := range choice.Delta.ToolCalls {
-				n += len(call.Function.Arguments)
+				count.add(call.Function.Arguments)
 			}
 		}
 	}
-	return int64(n)
 }

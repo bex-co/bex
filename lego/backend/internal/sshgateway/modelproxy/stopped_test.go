@@ -119,7 +119,7 @@ func (h *haltingTransport) lookupCount() int {
 // generated text, tail the closing usage.
 type platformRoute struct{ name, config, path, body, head, tail string }
 
-const answer = "0123456789012345678901234567890123456789" // 40 bytes, 8 estimated tokens
+const answer = "0123456789012345678901234567890123456789012345678901234567890123" // 64 characters, 8 estimated tokens
 
 var (
 	claudeRoute = platformRoute{

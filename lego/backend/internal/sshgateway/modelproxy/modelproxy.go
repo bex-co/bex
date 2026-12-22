@@ -350,7 +350,7 @@ func (b *Broker) serveModel(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case stopped && !meter.final && !meter.failed:
 		b.settleStopped(stoppedExchange{
-			report: report, credential: credential, prompt: body, output: meter.outputBytes(),
+			report: report, credential: credential, prompt: body, output: meter.outputChars(),
 			generation: cmp.Or(response.Header.Get("X-Generation-Id"), meter.generation),
 		})
 	case ok:
