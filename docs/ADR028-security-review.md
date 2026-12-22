@@ -21,7 +21,7 @@ This is one finding-by-finding writeup across the six audit areas of w6/m6. Each
 | Secrets hygiene | Plaintext credentials in logs/error paths | — | **clean** — no leaks found |
 | Secrets hygiene | GitHub `APIError` echoes upstream 5xx body to callers | LOW | follow-up-filed ([w6/005](../.pm/w6/done/005.md)) |
 | OAuth/OIDC | Token `aud` enforced, `iss` not validated | LOW-MEDIUM | **fixed** — issuer check added |
-| OAuth/OIDC | PKCE not enforced bex-side (Hydra enforces for public clients) | LOW | follow-up-filed ([w6/003](../.pm/w6/done/003.md)) |
+| OAuth/OIDC | PKCE enforced at bex's consent step, S256 only | LOW | shipped ([w6/003](../.pm/w6/done/003.md)) |
 | OAuth/OIDC | Constant-time comparison (webhook either-key, internal CP token) | LOW | follow-up-filed ([w6/004](../.pm/w6/done/004.md)) |
 
 No CRITICAL or HIGH vulnerabilities were found. The two HIGH-severity **rows** above are gaps (absent controls), now closed by CI signing and the live network test — not exploitable defects.
@@ -117,14 +117,14 @@ No `%+v` whole-struct dump of a config/server/secret struct exists anywhere; no 
 
 **Authorization boundary (matches docs).** OAuth scope is intentionally **not** consulted for authorization — authorization is delegated to OpenFGA (`core.Base.Authorize` on every verb, swept by `TestAuthzGuardsEveryVerb`). OAuth = authentication (who is the bearer?); OpenFGA = authorization (what may this subject do to this workspace object?). Any valid token (OAuth user token, client_credentials API key, Kratos session) resolves to the same `core.Identity` and hits the same per-verb gate. The only sharp edge — allow-all when `BEX_OPENFGA_URL` is unset — is the documented pre-authorization mode.
 
-**Follow-up-filed ([w6/003](../.pm/w6/done/003.md)):** PKCE is not enforced bex-side. The only authorization_code clients are agent DCR clients (public), for which Hydra mandates PKCE per OAuth 2.1 conformance — so the actual MCP-agent surface is covered — but nothing in bex or the committed Hydra values requires PKCE for **all** authorization_code clients. The note records the Hydra-side `oauth2.pkce` knob that would close it.
+**Shipped ([w6/003](../.pm/w6/done/003.md); this entry corrected 2026-12-22):** bex enforces PKCE itself. The dashboard's consent step refuses an `authorization_code` request without exactly one `S256` challenge, for every client, on the headless and the human path alike (`hydra-consent.ts`). Hydra has its own switches, `oauth2.pkce.enforced` and `oauth2.pkce.enforced_for_public_clients`. Both are off by default, and bex sets neither.
 
 ## Follow-up register
 
 All seven findings filed during this review were **implemented 2026-07-12** as the w6 follow-up batch (notes moved to `.pm/w6/done/`):
 
 - [w6/002](../.pm/w6/done/002.md) — ✅ bex-api `secrets`/`pods`/`pods-log`/`metrics` moved from the cluster-wide ClusterRole to a `default`-namespace-scoped Role+RoleBinding (`deploy/gitops/base/bex-api-apps-rbac.yaml`); the ClusterRole now holds only the `app.bex.co` verbs.
-- [w6/003](../.pm/w6/done/003.md) — ✅ PKCE required at the dashboard consent acceptor (`hydra-consent.ts`); a consent request whose authorize URL lacks a `code_challenge` is rejected. (Hydra has no global toggle.)
+- [w6/003](../.pm/w6/done/003.md) — ✅ PKCE required at the dashboard consent acceptor (`hydra-consent.ts`); a consent request whose authorize URL lacks a `code_challenge` is rejected. (Hydra's own `oauth2.pkce.enforced` is off by default and unset.)
 - [w6/004](../.pm/w6/done/004.md) — ✅ webhook `verify` computes every configured key's MAC with no early return; the internal tenant-API bearer uses `crypto/subtle.ConstantTimeCompare`.
 - [w6/005](../.pm/w6/done/005.md) — ✅ `APIError.Error()` returns status only; the upstream response body is no longer interpolated into error responses.
 - [w6/006](../.pm/w6/done/006.md) — ✅ opt-in tenant-image signing in the build Job (`build.go`: build+push as an initContainer, cosign as the main container), gated behind `BEX_TENANT_SIGNING_KEY_SECRET`. Admission-time verification closed by w7/m11: a `ValidatingWebhookConfiguration` backed by `internal/webhook.PodAdmitter` rejects pods with unsigned or tampered tenant images when `cosign.pub` is present in the Secret.

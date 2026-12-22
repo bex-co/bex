@@ -29,7 +29,7 @@ import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
 //   * trusted/remembered clients (Hydra `skip`, `skip_consent: true`, or the
 //     operator's OAUTH_TRUSTED_CLIENTS allowlist) auto-accept headlessly, no UI,
 //     when the client's identity is assured (clientIdentityAssured);
-//   * every other client — a self-registered (DCR) agent, say — renders a
+//   * every other client — a coding agent, say — renders a
 //     consent page and the signed-in human approves or denies it themselves
 //     (w4/m16). Approval grants exactly the requested scopes/audience and is
 //     remembered for REMEMBER_FOR_SECONDS; denial rejects the flow.
@@ -139,7 +139,7 @@ function redirectToConsentError(
 
 /** One comma-separated client-id env registry, parsed per call (the env is
  * test-mutable). All three registries below are operator-owned, server-only
- * deployment configuration — a public DCR registrant cannot write any of them. */
+ * deployment configuration: no OAuth client's own record can write them. */
 function clientIdSet(env: string | undefined): Set<string> {
   return new Set(
     (env ?? "")
@@ -259,10 +259,10 @@ const REQUIRED_PKCE_METHOD = "S256";
 
 /**
  * Require PKCE **with S256** for every authorization_code grant (w6/003, method
- * check w1/m66 F8). Hydra mandates PKCE for public clients
- * (token_endpoint_auth_method: none) at the token endpoint, but a confidential
- * DCR client could run auth_code without it and Hydra has no global "enforce
- * PKCE" toggle — consent is the one place bex sees the flow.
+ * check w1/m66 F8). Hydra enforces PKCE only when `oauth2.pkce.enforced` (or
+ * `enforced_for_public_clients`) is set; both are off by default and bex sets
+ * neither. Consent is the one place bex sees every flow, so the rule holds here
+ * for each client.
  *
  * Presence of a code_challenge is NOT proof of S256: until F8 this only checked
  * that the parameter existed, so `code_challenge_method=plain` (or an omitted
@@ -313,8 +313,8 @@ function platformClient(consent: OAuth2ConsentRequest): boolean {
  * registration: Claude Code, claude.ai, Codex, Cursor and Pi sign in with one
  * of these. scripts/ops/auth-bootstrap-client.sh seeds each as a public PKCE
  * client whose `audience` lists bex's MCP resource, with the consent page
- * shown. A DCR registrant cannot take one of these ids: Hydra mints a
- * registered client's id itself.
+ * shown. Only the operator creates OAuth clients, so nobody else can take one
+ * of these ids.
  */
 const RENDER_AGENT_CLIENTS = new Set(["claude", "codex", "cursor", "pi"]);
 
@@ -414,7 +414,7 @@ function audienceScopeSatisfied(grant: ConsentGrant): boolean {
 
 /** A consent Hydra remembered (`skip`), or one to a client the operator
  * registered as the platform's own (`skip_consent`: the bex CLI, the desktop
- * and mobile apps, the ops portals; a DCR registrant cannot set it). */
+ * and mobile apps, the ops portals). */
 function rememberedOrPlatform(consent: OAuth2ConsentRequest): boolean {
   return consent.skip === true || consent.client?.skip_consent === true;
 }
@@ -998,8 +998,7 @@ export async function handleConsent(
     challenge: consentChallenge,
     clientId: clientID,
     clientName: consent.client?.client_name || clientID,
-    // client_uri is chosen by an unauthenticated DCR registrant (see the
-    // dynamic_client_registration note in hydra.values.yaml) and rendered as a
+    // client_uri comes from the client's own record and is rendered as a
     // live anchor href on the consent screen. Pass it through safeHttpHref so a
     // javascript:/data:/other non-http(s) scheme becomes undefined and the view
     // renders inert text instead of a hostile link (round-21 finding 5).

@@ -72,7 +72,7 @@ function mergeByClient(sessions: OAuth2ConsentSession[]): ConnectedAgentView[] {
     } else {
       byClient.set(clientId, {
         clientName: client.client_name || clientId,
-        // client_uri is attacker-chosen (self-registered DCR client) and is
+        // client_uri comes from the client's own record and is
         // rendered as a live anchor href on the connected-agents settings row.
         // Drop any non-http(s) scheme so the row renders the client name as
         // plain text rather than a hostile link (round-21 finding 5).

@@ -6,7 +6,7 @@
 # in, w7/079), the dashboard's real login, consent, device and Connected Agents
 # routes, and the real bex-api resource server:
 #
-#   discovery (RFC 9728 on bex-api) -> DCR (RFC 7591) -> authorize (PKCE S256)
+#   discovery (RFC 9728 on bex-api) -> a registered client -> authorize (PKCE S256)
 #   -> Kratos login (browser flow + login_challenge, as the dashboard login page
 #   drives it) -> consent (dashboard /auth/consent) -> code -> token
 #   -> Authorization: Bearer -> bex-api (introspection + audience check)
@@ -15,7 +15,7 @@
 #
 # Both consent paths, since w4/m16:
 #   * trusted client (operator-blessed `skip_consent`) -> headless auto-accept;
-#   * self-registered client with no blessing -> the signed-in human decides on
+#   * a client with no blessing -> the signed-in human decides on
 #     the consent page: approve (-> working token), deny (-> access_denied), and
 #     a second authorization inside the remember window skips the page.
 #
@@ -39,7 +39,7 @@
 #
 # Since w4/m743: legs agent/claude and agent/codex sign in exactly as Claude
 # Code 2.1.322 and Codex 0.163.0 do with Render's client ids (`--client-id
-# claude`, `--oauth-client-id codex`): no registration, the clients seeded by
+# claude`, `--oauth-client-id codex`): the clients seeded by
 # scripts/ops/auth-bootstrap-client.sh, a loopback callback on a random port
 # (`localhost` for Claude Code, which only bex's patched Hydra matches, and
 # 127.0.0.1 plus a URL-derived path for Codex), RFC 8707 `resource` and no
@@ -53,6 +53,11 @@
 # private-use scheme is asked about on every authorization, the platform's own
 # bex-desktop and bex-mobile and a remembered claude approval included, and
 # prompt=none is answered consent_required (docs/ADR012-auth.md §7).
+#
+# Hydra runs with production's two client settings (hydra.values.yaml): the
+# public registration endpoint is off and outgoing calls reach public addresses
+# only. Leg 6 checks both, and the script's own test clients are created through
+# the admin API, as the operator creates every OAuth client.
 #
 # Since w7/m426: a leg after the test user exists proves an API key is a bearer
 # token against a real Hydra (docs/ADR012-auth.md §8e). A signed-in person mints
@@ -156,14 +161,14 @@ trap cleanup EXIT
 
 wait_http() { # url [attempts]
   for _ in $(seq 1 "${2:-45}"); do
-    curl -sf -o /dev/null "$1" && return 0
+    curl -sf -m 30 -o /dev/null "$1" && return 0
     sleep 1
   done
   echo "error: $1 never became ready" >&2
   return 1
 }
 
-echo "-> 1/14 hydra (in-memory, DCR on, login/consent -> dashboard :$DASH_PORT)..."
+echo "-> 1/14 hydra (in-memory, production's client settings, login/consent -> dashboard :$DASH_PORT)..."
 # Production's Hydra, bex's build of v26.2.0 (ADR012 §8d). Not v2.2.0, the earlier pin
 # (w7/065): its in-memory store answers a read or write that overlaps another
 # with 400 "Unable to serialize access due to a concurrent update", which
@@ -178,7 +183,8 @@ docker run -d --name "$HYDRA" --network "$NET" --network-alias hydra \
   -e URLS_CONSENT=$DASH/auth/consent \
   -e URLS_DEVICE_VERIFICATION=$DASH/auth/device \
   -e URLS_DEVICE_SUCCESS=$DASH/auth/device/success \
-  -e OIDC_DYNAMIC_CLIENT_REGISTRATION_ENABLED=true \
+  -e OIDC_DYNAMIC_CLIENT_REGISTRATION_ENABLED=false \
+  -e CLIENTS_HTTP_DISALLOW_PRIVATE_IP_RANGES=true \
   -e SECRETS_SYSTEM=e2e-only-system-secret-32-chars-x \
   "$HYDRA_IMAGE" serve all --dev >/dev/null
 wait_http "$HYDRA_ADM/health/ready"
@@ -311,14 +317,12 @@ echo "$www" | grep -q 'resource_metadata=' || { echo "error: 401 lacks resource_
 echo "  ✓ 401 WWW-Authenticate carries resource_metadata"
 
 # --- the browser, in shell -----------------------------------------------------
-# Hydra serves DCR at /oauth2/register (the pinned image above).
-REG_EP="$ISSUER/oauth2/register"
 VERIFIER="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 CHALLENGE="E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
-dcr() { # client_name [scope] -> client_id on stdout
+create_client() { # client_name [scope] -> client_id on stdout (public, PKCE, consent shown)
   local name="$1" scope="${2:-openid offline_access bex.read}" code
-  code="$(curl -s -o "$TMP/reg.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{
+  code="$(curl -s -o "$TMP/client.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{
     "client_name": "'"$name"'",
     "redirect_uris": ["'"$CALLBACK"'"],
     "grant_types": ["authorization_code", "refresh_token"],
@@ -326,47 +330,44 @@ dcr() { # client_name [scope] -> client_id on stdout
     "token_endpoint_auth_method": "none",
     "scope": "'"$scope"'",
     "audience": ["'"$RESOURCE"'"]
-  }' "$REG_EP")"
-  [ "$code" = "201" ] || { echo "error: DCR returned $code: $(cat "$TMP/reg.json")" >&2; return 1; }
-  python3 -c "import json;print(json.load(open('$TMP/reg.json'))['client_id'])"
+  }' "$HYDRA_ADM/admin/clients")"
+  [ "$code" = "201" ] || { echo "error: creating client '$name' returned $code: $(cat "$TMP/client.json")" >&2; return 1; }
+  python3 -c "import json;print(json.load(open('$TMP/client.json'))['client_id'])"
 }
 
-assert_reserved_dcr_metadata_rejected() {
-  local code client_id registration_uri registration_token
-  code="$(curl -s -o "$TMP/reserved-create.json" -w '%{http_code}' -X POST \
-    -H 'Content-Type: application/json' -d '{
-      "client_name": "reserved metadata create probe",
-      "redirect_uris": ["'"$CALLBACK"'"],
-      "grant_types": ["authorization_code"],
-      "response_types": ["code"],
-      "token_endpoint_auth_method": "none",
-      "metadata": {"bex.co/platform-client": true}
-    }' "$REG_EP")"
-  [ "$code" = "400" ] || { echo "error: DCR accepted reserved metadata on create ($code)" >&2; return 1; }
-  python3 -c "import json; r=json.load(open('$TMP/reserved-create.json')); assert r.get('error') == 'invalid_client_metadata', r"
+client_ids() { # every client id Hydra holds, sorted
+  curl -sf "$HYDRA_ADM/admin/clients?page_size=500" |
+    python3 -c "import sys,json; print('\n'.join(sorted(c['client_id'] for c in json.load(sys.stdin))))"
+}
 
-  code="$(curl -s -o "$TMP/reserved-update-client.json" -w '%{http_code}' -X POST \
-    -H 'Content-Type: application/json' -d '{
-      "client_id": "429024F5E608930E2A65EF92591A25CC",
-      "client_name": "reserved metadata update probe",
-      "redirect_uris": ["'"$CALLBACK"'"],
-      "grant_types": ["authorization_code"],
-      "response_types": ["code"],
-      "token_endpoint_auth_method": "none"
-    }' "$REG_EP")"
-  [ "$code" = "201" ] || { echo "error: DCR update probe registration returned $code" >&2; return 1; }
-  client_id="$(python3 -c "import json; print(json.load(open('$TMP/reserved-update-client.json'))['client_id'])")"
-  [ "$client_id" != "429024F5E608930E2A65EF92591A25CC" ] || { echo "error: DCR honored an operator-reserved client_id" >&2; return 1; }
-  registration_uri="$(python3 -c "import json; print(json.load(open('$TMP/reserved-update-client.json'))['registration_client_uri'])")"
-  registration_token="$(python3 -c "import json; print(json.load(open('$TMP/reserved-update-client.json'))['registration_access_token'])")"
-  python3 -c "import json; p='$TMP/reserved-update-client.json'; r=json.load(open(p)); [r.pop(k, None) for k in ('registration_access_token','registration_client_uri','client_id_issued_at','client_secret_expires_at')]; r['metadata']={'bex.co/platform-client':True}; json.dump(r,open('$TMP/reserved-update.json','w'))"
-  code="$(curl -s -o "$TMP/reserved-update-response.json" -w '%{http_code}' -X PUT \
-    -H "Authorization: Bearer $registration_token" -H 'Content-Type: application/json' \
-    -d @"$TMP/reserved-update.json" "$registration_uri")"
-  [ "$code" = "400" ] || { echo "error: DCR accepted reserved metadata on update ($code)" >&2; return 1; }
-  python3 -c "import json; r=json.load(open('$TMP/reserved-update-response.json')); assert r.get('error') == 'invalid_client_metadata', r"
-  curl -sf "$HYDRA_ADM/admin/clients/$client_id" >"$TMP/reserved-update-admin.json"
-  python3 -c "import json; r=json.load(open('$TMP/reserved-update-admin.json')); assert not r.get('metadata'), r"
+# The public registration endpoint is off: a well-formed registration is
+# refused and leaves Hydra's clients as they were.
+assert_registration_closed() {
+  local before code
+  before="$(client_ids)"
+  code="$(curl -s -o "$TMP/register.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{
+    "client_name": "registration check (e2e)",
+    "redirect_uris": ["'"$CALLBACK"'"],
+    "grant_types": ["authorization_code", "refresh_token"],
+    "response_types": ["code"],
+    "token_endpoint_auth_method": "none"
+  }' "$ISSUER/oauth2/register")"
+  [ "$code" = "404" ] || { echo "error: the registration endpoint answered $code, want 404: $(cat "$TMP/register.json")" >&2; return 1; }
+  [ "$(client_ids)" = "$before" ] || { echo "error: a refused registration changed Hydra's clients" >&2; return 1; }
+}
+
+# A client URL that Hydra would fetch must name a public address, whoever
+# creates the client. Hydra itself listens on the address used here.
+assert_private_client_url_refused() {
+  local code
+  code="$(curl -s -o "$TMP/private-url.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{
+    "client_name": "private address check (e2e)",
+    "redirect_uris": ["'"$CALLBACK"'"],
+    "token_endpoint_auth_method": "none",
+    "request_uris": ["http://127.0.0.1:4445/health/ready"]
+  }' "$HYDRA_ADM/admin/clients")"
+  [ "$code" = "400" ] && python3 -c "import json; r=json.load(open('$TMP/private-url.json')); assert r.get('error') == 'invalid_client_metadata', r" ||
+    { echo "error: a client URL on a private address answered $code: $(cat "$TMP/private-url.json")" >&2; return 1; }
 }
 
 qparam() { # url param -> value on stdout ("" when absent)
@@ -562,13 +563,14 @@ assert_bearer_works() { # access_token
   [ "$status" != "401" ] || { echo "error: /mcp still 401s with the granted token" >&2; return 1; }
 }
 
-echo "-> 6/14 DCR: three agents self-register public PKCE clients..."
-assert_reserved_dcr_metadata_rejected
-TRUSTED_CLIENT="$(dcr 'claude-code-shaped agent (e2e)')"
-CONSENT_CLIENT="$(dcr 'unblessed agent (e2e)')"
-DENIED_CLIENT="$(dcr 'unwelcome agent (e2e)')"
-echo "  ✓ reserved metadata rejected on create/update; fixed platform IDs cannot be claimed"
-echo "  ✓ registered 3 clients at $REG_EP (none blessed yet)"
+echo "-> 6/14 registration is closed; the operator creates three public PKCE clients..."
+assert_registration_closed
+assert_private_client_url_refused
+TRUSTED_CLIENT="$(create_client 'claude-code-shaped agent (e2e)')"
+CONSENT_CLIENT="$(create_client 'unblessed agent (e2e)')"
+DENIED_CLIENT="$(create_client 'unwelcome agent (e2e)')"
+echo "  ✓ POST /oauth2/register answers 404 and creates no client; a client URL on a private address is refused"
+echo "  ✓ created 3 clients through the admin API (none blessed yet)"
 
 echo "-> 7/14 operator blesses ONE client (skip_consent) + creates the test user..."
 # An operator marking an agent trusted is an admin action — the headless path.
@@ -659,6 +661,12 @@ agent_refresh() {
   mv "$TMP/agent-refresh.json" "$TMP/agent-token.json"
 }
 
+assert_active() { # access_token what
+  curl -sf -X POST --data-urlencode "token=$1" "$HYDRA_ADM/admin/oauth2/introspect" |
+    python3 -c "import sys,json; assert json.load(sys.stdin).get('active')" ||
+    { echo "error: $2 is not active" >&2; return 1; }
+}
+
 # A random port each, as each client listens on one.
 loopback_port() { python3 -c 'import random; print(random.randint(49152, 65535))'; }
 
@@ -694,6 +702,22 @@ agent_refresh codex
 assert_agent_token "$(token_field access_token)" "codex after a refresh"
 echo "  ✓ consent lists bex.* -> token bound to $RESOURCE -> /mcp 200 -> refresh -> /mcp 200"
 
+echo "-> agent/cursor and agent/pi with their registered callbacks..."
+JAR_FIXED="$TMP/fixed.jar"
+for target in "cursor cursor://anysphere.cursor-mcp/oauth/callback" "pi http://127.0.0.1:$(loopback_port)/callback"; do
+  read -r client redirect <<<"$target"
+  final="$(agent_authorize "$client" "$redirect" "bex.read+bex.write+bex.sensitive+bex.cloud_agents+offline_access" \
+    "state-fixed-$client" "$JAR_FIXED" "&resource=$RESOURCE")"
+  expect_at "$DASH/auth/consent" "$final" "$client's authorize did not reach the consent page"
+  final="$(consent_decide approve "$JAR_FIXED" "$redirect")"
+  expect_at "$redirect" "$final" "approve did not reach $client's callback"
+  agent_token "$final" "$client" "$redirect"
+  assert_agent_token "$(token_field access_token)" "$client"
+  agent_refresh "$client"
+  assert_agent_token "$(token_field access_token)" "$client after a refresh"
+done
+echo "  ✓ cursor and pi: consent -> token -> /mcp 200 -> refresh -> /mcp 200"
+
 echo "-> agent/refusals: another server's resource, an unregistered callback path..."
 # The browser is signed in and claude's consent is not remembered for this
 # resource request: the consent route answers it at the callback.
@@ -726,13 +750,16 @@ for target in "bex-desktop $DESKTOP_REDIRECT" "bex-desktop http://localhost:$(lo
   final="$(agent_authorize "$client" "$redirect" "openid+offline_access+bex.read" state-native "$JAR_NATIVE" "${extra:-}")"
   expect_at "$DASH/auth/consent" "$final" "$client's authorization to $redirect did not stop at the consent page"
 done
-final="$(agent_authorize bex-desktop "$DESKTOP_REDIRECT" "openid+offline_access+bex.read" state-native "$JAR_NATIVE")"
-final="$(consent_decide approve "$JAR_NATIVE" "$DESKTOP_REDIRECT")"
-expect_at "$DESKTOP_REDIRECT" "$final" "approve did not reach bex-desktop's callback"
-agent_token "$final" bex-desktop "$DESKTOP_REDIRECT"
-curl -sf -X POST --data-urlencode "token=$(token_field access_token)" "$HYDRA_ADM/admin/oauth2/introspect" |
-  python3 -c "import sys,json; assert json.load(sys.stdin).get('active')" ||
-  { echo "error: bex-desktop's approved token is not active" >&2; exit 1; }
+for target in "bex-desktop $DESKTOP_REDIRECT" "bex-mobile co.bex.mobile:/oauth2redirect &audience=$RESOURCE"; do
+  read -r client redirect extra <<<"$target"
+  final="$(agent_authorize "$client" "$redirect" "openid+offline_access+bex.read" state-native "$JAR_NATIVE" "${extra:-}")"
+  final="$(consent_decide approve "$JAR_NATIVE" "$redirect")"
+  expect_at "$redirect" "$final" "approve did not reach $client's callback"
+  agent_token "$final" "$client" "$redirect"
+  assert_active "$(token_field access_token)" "$client's approved token"
+  agent_refresh "$client"
+  assert_active "$(token_field access_token)" "$client's refreshed token"
+done
 REMEMBERED_REDIRECT="http://localhost:$(loopback_port)/callback"
 final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access" state-remembered "$JAR_CLAUDE" "&resource=$RESOURCE")"
 expect_at "$DASH/auth/consent" "$final" "claude's remembered approval on a loopback callback was accepted without the member"
@@ -740,7 +767,7 @@ final="$(agent_authorize claude "$REMEMBERED_REDIRECT" "bex.read+offline_access"
 expect_at "$REMEMBERED_REDIRECT" "$final" "prompt=none did not come back to the callback"
 [ "$(qparam "$final" error)" = "consent_required" ] && [ -z "$(qparam "$final" code)" ] ||
   { echo "error: prompt=none was not answered consent_required: $final" >&2; exit 1; }
-echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token; prompt=none -> consent_required"
+echo "  ✓ bex-desktop (127.0.0.1, localhost), bex-mobile and a remembered claude show the consent page; approve -> token -> refresh; prompt=none -> consent_required"
 
 echo "-> extra/w7-m426 an API key is a bearer token: mint -> REST, GraphQL, MCP -> wrong key -> exchange -> revoke..."
 API="http://localhost:$API_PORT"
@@ -974,7 +1001,7 @@ print('  ✓ the revoked client no longer appears in the list')
 "
 
 echo "-> extra/w8-m27 third-party bex.api umbrella is refused at consent..."
-LEGACY_CLIENT="$(dcr 'legacy umbrella (e2e)' 'openid offline_access bex.api')"
+LEGACY_CLIENT="$(create_client 'legacy umbrella (e2e)' 'openid offline_access bex.api')"
 JAR_LEGACY="$TMP/legacy.jar"
 final="$(authorize "$LEGACY_CLIENT" "state-legacy" "$JAR_LEGACY" "openid+offline_access+bex.api")"
 expect_at "$DASH/auth/consent" "$final" "legacy bex.api client did not stop at consent"
@@ -994,7 +1021,7 @@ echo "-> extra/w7-079 signed in at the dashboard only: the first agent asks for 
 # (hydra-login.ts); the consent page still decides the grant.
 JAR_DASH="$TMP/dashboard.jar"
 dashboard_sign_in "$JAR_DASH"
-FIRST_CLIENT="$(dcr 'first agent from a signed-in browser (e2e)')"
+FIRST_CLIENT="$(create_client 'first agent from a signed-in browser (e2e)')"
 : >"$TMP/login_mode"
 : >"$TMP/follow.chain"
 final="$(authorize "$FIRST_CLIENT" "state-first" "$JAR_DASH")"
@@ -1045,11 +1072,13 @@ final="$(follow "$loc" "$JAR_CLI")"
 grep -q "^$DASH/auth/login?login_challenge=" "$TMP/follow.chain" ||
   { echo "error: Hydra never asked the device browser to log in: $(cat "$TMP/follow.chain")" >&2; exit 1; }
 expect_at "$DASH/auth/device/success" "$final" "the device login stopped short of the success page (a password form?)"
-CLI_TOKEN="$(curl -s -X POST -d "grant_type=$DEVICE_GRANT&device_code=$DEVICE_CODE&client_id=$CLI_CLIENT" "$ISSUER/oauth2/token" |
-  python3 -c 'import sys,json; print(json.load(sys.stdin).get("access_token",""))')"
-[ -n "$CLI_TOKEN" ] || { echo "error: the approved device code did not exchange for a token" >&2; exit 1; }
-assert_bearer_works "$CLI_TOKEN"
-echo "  ✓ device page -> Authorize -> no password -> success page -> the CLI's token works"
+curl -s -X POST -d "grant_type=$DEVICE_GRANT&device_code=$DEVICE_CODE&client_id=$CLI_CLIENT" "$ISSUER/oauth2/token" >"$TMP/agent-token.json"
+python3 -c "import json,sys; t=json.load(open('$TMP/agent-token.json')); sys.exit(0 if t.get('access_token') and t.get('refresh_token') else 1)" ||
+  { echo "error: the approved device code did not exchange for a token" >&2; exit 1; }
+assert_bearer_works "$(token_field access_token)"
+agent_refresh "$CLI_CLIENT"
+assert_bearer_works "$(token_field access_token)"
+echo "  ✓ device page -> Authorize -> no password -> success page -> the CLI's token works, before and after a refresh"
 
 if [ -n "${HOLD:-}" ]; then
   echo
@@ -1059,7 +1088,7 @@ if [ -n "${HOLD:-}" ]; then
 fi
 
 echo
-echo "✓ w4/m9 + m16 + m17 + m18 end-to-end: DCR -> PKCE -> dashboard-driven Kratos login"
+echo "✓ w4/m9 + m16 + m17 + m18 end-to-end: registered client -> PKCE -> dashboard-driven Kratos login"
 echo "  (native challenge accept, from a signed-out AND an already-signed-in browser)"
 echo "  -> consent (headless for blessed clients, a real user decision for everyone"
 echo "  else: approve / deny / remembered) -> token -> Bearer-authorized bex-api"

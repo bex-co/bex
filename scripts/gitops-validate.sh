@@ -82,6 +82,7 @@ scalar() {
 . scripts/gitops-checks/cnpg-operator-image-place-instance-manager.sh
 . scripts/gitops-checks/production-auth-control-plane-request-path.sh
 . scripts/gitops-checks/hydra-runs-bex-build.sh
+. scripts/gitops-checks/hydra-clients-are-operator-managed.sh
 . scripts/gitops-checks/oauth-bex-co-sends-cli-dashboard-links.sh
 . scripts/gitops-checks/traefik-mounts-current-configmap-local.sh
 . scripts/gitops-checks/traefik-entrypoints-sanitize-client-identity.sh

@@ -73,12 +73,19 @@ hydra:
         supported_types: [public, pairwise]
         # pairwise.salt is secret — injected as OIDC_SUBJECT_IDENTIFIERS_PAIRWISE_SALT
         # from the `hydra` Secret (deployment.extraEnv below), never committed.
-      # OpenID Dynamic Client Registration (RFC 7591, w4/m9): lets MCP/agent
-      # clients self-register public PKCE clients at the public registration
-      # endpoint per the MCP authorization spec. Registered clients are NOT
-      # auto-trusted — consent (above) denies unknown client_ids.
+      # OAuth clients are operator-managed (docs/ADR012-auth.md §7): the platform
+      # and agent clients have fixed ids seeded by
+      # scripts/ops/auth-bootstrap-client.sh, and bex-api creates API keys over
+      # the admin API. The public registration endpoint (RFC 7591) stays off.
       dynamic_client_registration:
-        enabled: true
+        enabled: false
+    clients:
+      http:
+        # Hydra's outgoing HTTP calls reach public addresses only. Nothing in
+        # this configuration makes Hydra call an in-cluster address (login,
+        # consent and device are browser redirects; Kratos and bex-api call
+        # Hydra), so there is no private_ip_exception_urls entry.
+        disallow_private_ip_ranges: true
 
 deployment:
   extraEnv:

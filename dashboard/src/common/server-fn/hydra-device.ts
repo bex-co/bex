@@ -10,8 +10,8 @@ const DESKTOP_CLIENT_ID = "bex-desktop";
 
 /** The device grant is confined to bex's first-party device clients (the CLI
  * and the desktop/editor), plus any operator-registered platform clients
- * (OAUTH_PLATFORM_CLIENTS, comma-separated). A self-registered third-party
- * client that somehow reached the accept redirect is refused as unexpected. */
+ * (OAUTH_PLATFORM_CLIENTS, comma-separated). Any other client that
+ * somehow reached the accept redirect is refused as unexpected. */
 function allowedDeviceClients(): Set<string> {
   const allowed = new Set<string>([RENDER_CLI_CLIENT_ID, DESKTOP_CLIENT_ID]);
   for (const id of (process.env.OAUTH_PLATFORM_CLIENTS ?? "").split(",")) {
