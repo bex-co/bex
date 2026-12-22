@@ -241,6 +241,17 @@ class BoardRefGuardTest(unittest.TestCase):
         self.commit("docs(pm): close w1/m5")
         self.assertPasses()
 
+    def test_a_renamed_workstream_past_gits_rename_limit_is_still_a_move(self):
+        for n in (1, 2, 3):
+            self.write(f".pm/w1/00{n}.md", f"# note {n}\n\nw1/m5 first\nas m{n}0 left it\nand line {n}\n")
+        self.base = self.commit("docs(pm): notes")
+        self.git("config", "diff.renameLimit", "1")
+        self.git("mv", ".pm/w1", ".pm/w1-routine")
+        for n in (1, 2, 3):
+            self.write(f".pm/w1-routine/00{n}.md", f"# note {n}\n\nw1-routine/m5 first\nas m{n}0 left it\nand line {n}\n")
+        self.commit("docs(pm): rename w1 to w1-routine")
+        self.assertPasses()
+
     def test_only_the_push_is_read_not_its_base(self):
         self.write(".pm/w2/001.md", "# 001\n\nAs for m1179.\n")
         self.commit("docs(pm): a bare id upstream, m1179")

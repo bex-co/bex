@@ -163,7 +163,8 @@ def generated(head: str, path: str) -> bool:
 
 def file_refs(base: str, head: str) -> list[str]:
     """Bare ids on the lines the push adds, from the merge base (w7/108)."""
-    diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=0",
+    # -l0: past git's default limit, a renamed workstream would read as all new lines.
+    diff = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "-l0", "--unified=0",
                "--src-prefix=a/", "--dst-prefix=b/", f"{base}...{head}")
     added: dict[str, list[tuple[int, str]]] = {}
     removed: dict[str, set[str]] = {}
