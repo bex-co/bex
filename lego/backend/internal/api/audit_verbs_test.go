@@ -304,6 +304,39 @@ func isReadTool(tool *mcp.Tool) bool {
 	return strings.HasPrefix(tool.Name, "list_") || strings.HasPrefix(tool.Name, "get_")
 }
 
+// ungatedMCPSession connects a client to every feature's tools as id, without
+// the dispatch gates the real server puts in front of them, and lists them.
+func ungatedMCPSession(t *testing.T, srv *Server, id core.Identity) (*mcp.ClientSession, []*mcp.Tool) {
+	t.Helper()
+	raw := mcp.NewServer(&mcp.Implementation{Name: "ungated", Version: "0"}, nil)
+	// The client's context does not cross the in-memory transport: sign the
+	// server side in, or every allowed call is refused for want of a caller.
+	raw.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			return next(core.WithIdentity(ctx, id), method, req)
+		}
+	})
+	for _, f := range srv.features() {
+		if r, ok := f.(mcpRegistrar); ok {
+			r.RegisterMCP(raw)
+		}
+	}
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := raw.Connect(context.Background(), a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "ungated", Version: "0"}, nil).Connect(context.Background(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	listed, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session, listed.Tools
+}
+
 // TestEveryMCPToolRecordsANamedVerb is the sweep above for the MCP surface: each
 // tool is called with its required arguments and then with each optional one
 // added, as a refused and as an allowed caller.
@@ -314,35 +347,10 @@ func TestEveryMCPToolRecordsANamedVerb(t *testing.T) {
 		sink := &lockedAuditSink{}
 		base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", Authz: &fakeChecker{allow: allow}, Audit: sink}
 		srv := NewServer(base, Deps{})
-		raw := mcp.NewServer(&mcp.Implementation{Name: "audit-verbs", Version: "0"}, nil)
-		// The client's context does not cross the in-memory transport: sign the
-		// server side in, or every allowed call is refused for want of a caller.
-		raw.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-				return next(core.WithIdentity(ctx, core.Identity{Subject: "user-verbs", Method: core.MethodSession}), method, req)
-			}
-		})
-		for _, f := range srv.features() {
-			if r, ok := f.(mcpRegistrar); ok {
-				r.RegisterMCP(raw)
-			}
-		}
-		a, b := mcp.NewInMemoryTransports()
-		if _, err := raw.Connect(context.Background(), a, nil); err != nil {
-			t.Fatal(err)
-		}
-		session, err := mcp.NewClient(&mcp.Implementation{Name: "audit-verbs", Version: "0"}, nil).Connect(context.Background(), b, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = session.Close() })
-		listed, err := session.ListTools(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tools = len(listed.Tools)
+		session, listed := ungatedMCPSession(t, srv, core.Identity{Subject: "user-verbs", Method: core.MethodSession})
+		tools = len(listed)
 		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-verbs", Method: core.MethodSession})
-		for _, tool := range listed.Tools {
+		for _, tool := range listed {
 			encoded, _ := json.Marshal(tool.InputSchema)
 			var schema map[string]any
 			_ = json.Unmarshal(encoded, &schema)

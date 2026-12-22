@@ -96,7 +96,7 @@ func TestAccountAPIKeysUseCallerAndWorkspaceBindings(t *testing.T) {
 		},
 	}
 	ctx := asPerson("person")
-	got, err := svc.listAccountAPIKeys(ctx)
+	got, err := svc.ListAccountAPIKeys(ctx)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("account inventory: got %d entries, error %v", len(got), err)
 	}
@@ -114,15 +114,24 @@ func TestAccountAPIKeysUseCallerAndWorkspaceBindings(t *testing.T) {
 		t.Errorf("missing keys: %v", expected)
 	}
 
+	// The inventory is a read: an OAuth app's bex.read token lists the same keys
+	// (w34-routine/229), where it was told there were none.
+	readToken := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "person", Method: core.MethodOAuth2, Human: true, CanonicalScopes: core.ScopeRead,
+	})
+	if got, err := svc.ListAccountAPIKeys(readToken); err != nil || len(got) != 2 {
+		t.Fatalf("account inventory for a bex.read token: got %d entries, error %v", len(got), err)
+	}
+
 	delete(binder.bound, "revoked-b")
 	svc.Binding = accountKeysWithoutGrantStorage{binder}
-	got, err = svc.listAccountAPIKeys(ctx)
+	got, err = svc.ListAccountAPIKeys(ctx)
 	if err != nil || len(got) != 2 || !got[0].Key.Permissions.All || !got[1].Key.Permissions.All {
 		t.Fatalf("bound keys without grant storage should read as All: got %d entries, error %v", len(got), err)
 	}
 
 	bearer := core.WithIdentity(context.Background(), core.Identity{Subject: "person", Method: core.MethodOAuth2})
-	if _, err := svc.listAccountAPIKeys(bearer); !errors.Is(err, core.ErrForbidden) {
+	if _, err := svc.ListAccountAPIKeys(bearer); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("machine credential read: %v, want forbidden", err)
 	}
 

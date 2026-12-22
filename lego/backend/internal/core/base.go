@@ -1101,7 +1101,7 @@ func (b *Base) authorizeOnScoped(ctx context.Context, verb, relation, object str
 		return b.authorizeAndAudit(ctx, relation, object, "", verb, nil)
 	}
 	namedObj := WorkspaceObject(named)
-	if err := checkCapability(ctx, relation); err != nil {
+	if err := checkCapability(withVerbCapability(ctx, verb), relation); err != nil {
 		if auditsDenial(relation) {
 			b.emit(ctx, verb, relation, namedObj, "", err)
 		}
@@ -1117,7 +1117,7 @@ func (b *Base) authorizeOnScoped(ctx context.Context, verb, relation, object str
 	if ownerErr == nil && actualOwner == named {
 		return b.authorizeAndAudit(ctx, relation, object, "", verb, nil)
 	}
-	authzErr := b.checkAuthzFor(ctx, relation, namedObj)
+	authzErr := b.checkAuthzFor(withVerbCapability(ctx, verb), relation, namedObj)
 	if authzErr == nil {
 		authzErr = b.requireTwoFactor(ctx, namedObj)
 	}
@@ -1183,6 +1183,7 @@ func (b *Base) authorizeAndRecord(ctx context.Context, relation, object, target,
 	// OAuth capability first, even when membership already refused: a narrowed
 	// token must not reach OpenFGA, and the insufficient-scope code must not
 	// depend on whether the named workspace exists.
+	ctx = withVerbCapability(ctx, verb)
 	if err := checkCapability(ctx, relation); err != nil {
 		if recordDenial && auditsDenial(relation) {
 			b.emit(ctx, verb, relation, object, target, err)
@@ -1245,12 +1246,44 @@ func (b *Base) withJoinHint(ctx context.Context, relation, object string, err er
 
 // checkCapability is the OAuth half of every authorization path. A denial is
 // the shared insufficient-scope error; OpenFGA is not consulted.
+//
+// A relation names the role a verb needs, not whether the verb writes. A verb
+// in readVerbs (withVerbCapability) changes nothing, so where its relation maps
+// to bex.write, bex.read admits it too: the scope the dispatch matrix asks of a
+// read. The relation is still checked as it is, so the caller's role decides as
+// before. bex.write keeps admitting it, for a write that reads on its way.
+// can_view_sensitive maps to bex.sensitive and is never relaxed.
 func checkCapability(ctx context.Context, relation string) error {
 	id, ok := IdentityFrom(ctx)
 	if !ok {
 		return nil
 	}
-	return id.RequireCapability(relation)
+	err := id.RequireCapability(relation)
+	if err != nil && relationCapability[relation] == ScopeWrite && ctx.Value(readVerbKey{}) != nil {
+		return id.RequireCapability(RelCanView)
+	}
+	return err
+}
+
+// readVerbKey marks the context of one authorization decision made for a verb
+// in readVerbs.
+type readVerbKey struct{}
+
+// withVerbCapability marks ctx when verb only reads, for checkCapability. The
+// marked context stays inside the decision and never reaches the verb's body,
+// so a probe or a second gate there keeps its relation's own capability.
+func withVerbCapability(ctx context.Context, verb string) context.Context {
+	if !readVerbs[verb] {
+		return ctx
+	}
+	return context.WithValue(ctx, readVerbKey{}, true)
+}
+
+// RequireVerbCapability is the OAuth half of the calling verb's own gate on
+// relation, for a verb that must refuse a narrowed token before it asks OpenFGA
+// anything else. It records nothing: the verb's Authorize call does.
+func (b *Base) RequireVerbCapability(ctx context.Context, relation string) error {
+	return checkCapability(withVerbCapability(ctx, callerVerb(ctx, verbFrameSkip)), relation)
 }
 
 // checkAuthzFor is the decision every gate makes: uncached for freshRelations,

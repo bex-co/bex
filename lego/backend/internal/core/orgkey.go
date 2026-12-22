@@ -106,7 +106,7 @@ func (b *Base) authorizeAuditLog(ctx context.Context, object, verb string, resol
 		// never reaches OpenFGA or learns whether the org exists, and route
 		// every refusal through authorizeAndAudit so denials stay audited.
 		if target, isOrg := strings.CutPrefix(object, OrganizationObjectPrefix); isOrg && resolveErr == nil {
-			if checkCapability(ctx, RelCanManage) == nil {
+			if checkCapability(withVerbCapability(ctx, verb), RelCanManage) == nil {
 				if verr := b.checkAuthz(ctx, RelCanView, object); verr != nil {
 					if !IsLoginRefusal(verr) && !IsInsufficientScope(verr) && errors.Is(verr, ErrForbidden) {
 						resolveErr = NewOrganizationNotFoundError(target)

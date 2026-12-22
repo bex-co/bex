@@ -1901,6 +1901,9 @@ var freshRelations = func() map[string]bool {
 // these reads were 392 of 861 rows, every page of the log writing another.
 // Names are callerVerb's; TestReadVerbsNameServiceMethods keeps them real,
 // and api's audit verb sweeps fail a read left off the list.
+// Being here also lets a bex.read token through the OAuth half of the verb's
+// gate (checkCapability), so TestReadTokenPassesEveryReadOperation in api fails
+// a read left off it too, and a verb that writes must never be here.
 // Verbs that also write (apps.PlanBlueprint persists its plan, a turn ticket
 // is a live credential) are not here.
 var readVerbs = map[string]bool{
@@ -1911,6 +1914,7 @@ var readVerbs = map[string]bool{
 	"members.ListOrganizationInvites":    true,
 	"members.ListInvites":                true,
 	"apikeys.ListAPIKeys":                true,
+	"apikeys.ListAccountAPIKeys":         true,
 	"apikeys.ListOrganizationAPITokens":  true, // w1/m657: an Owner's read on can_manage
 	"apikeys.PermissionCatalog":          true,
 	"sshkeys.List":                       true,
@@ -1921,34 +1925,40 @@ var readVerbs = map[string]bool{
 	"workspaces.ResumeWorkspaceCreation": true,
 	"workspaces.PlanChangeBlockers":      true, // w3/m708: the plan page's blockers
 	"workspaces.PlanChangeEffects":       true, // w3/165: the downgrade confirmation's effects
-	"github.GetClaimSelection":           true,
-	"github.ListRepos":                   true,
-	"github.ListBranches":                true,
-	"github.BranchesNamed":               true,
-	"github.ProbeRepoTree":               true,
-	"github.DetectRepoRuntime":           true,
-	"apps.NameAvailable":                 true,
-	"agentsessions.Capabilities":         true,
-	"agentsessions.List":                 true,
-	"agentsessions.Get":                  true,
-	"agentsessions.QueuedMessages":       true,
-	"agentsessions.Wait":                 true,
-	"agentsessions.Transcript":           true,
-	"agentsessions.ToolOutput":           true,
-	"agentsessions.ModelCost":            true,
-	"agentsessions.Tree":                 true,
-	"agentsessions.ListAttachments":      true,
-	"agentsessions.GetAttachment":        true,
-	"agentsessions.AttachmentURL":        true,
-	"agentsessions.AttachmentInline":     true,
-	"agentsessions.AgentSkills":          true,
-	"agentsessions.AgentSkill":           true,
-	"agentsessions.AgentSkillVersions":   true,
-	"agentsessions.AgentSkillVersion":    true,
-	"agentsessions.AgentSecrets":         true,
-	"agentsessions.AgentAutomations":     true,
-	"agentsessions.AgentAutomation":      true,
-	"agentsessions.AgentAutomationRuns":  true,
+	// The login-requirement previews and the members who miss one: Admin and
+	// Owner reads on can_manage.
+	"workspaces.LoginRequirementImpact":             true,
+	"workspaces.OrganizationLoginRequirementImpact": true,
+	"workspaces.EnforcedLoginCheck":                 true,
+	"workspaces.NonCompliantMembers":                true,
+	"github.GetClaimSelection":                      true,
+	"github.ListRepos":                              true,
+	"github.ListBranches":                           true,
+	"github.BranchesNamed":                          true,
+	"github.ProbeRepoTree":                          true,
+	"github.DetectRepoRuntime":                      true,
+	"apps.NameAvailable":                            true,
+	"agentsessions.Capabilities":                    true,
+	"agentsessions.List":                            true,
+	"agentsessions.Get":                             true,
+	"agentsessions.QueuedMessages":                  true,
+	"agentsessions.Wait":                            true,
+	"agentsessions.Transcript":                      true,
+	"agentsessions.ToolOutput":                      true,
+	"agentsessions.ModelCost":                       true,
+	"agentsessions.Tree":                            true,
+	"agentsessions.ListAttachments":                 true,
+	"agentsessions.GetAttachment":                   true,
+	"agentsessions.AttachmentURL":                   true,
+	"agentsessions.AttachmentInline":                true,
+	"agentsessions.AgentSkills":                     true,
+	"agentsessions.AgentSkill":                      true,
+	"agentsessions.AgentSkillVersions":              true,
+	"agentsessions.AgentSkillVersion":               true,
+	"agentsessions.AgentSecrets":                    true,
+	"agentsessions.AgentAutomations":                true,
+	"agentsessions.AgentAutomation":                 true,
+	"agentsessions.AgentAutomationRuns":             true,
 	// The Repository environments card's reads (w4/683): Workspace Settings
 	// and the card's 10 s build poll would otherwise write a row per visit.
 	"agentsessions.RepoEnvironments":      true,

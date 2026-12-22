@@ -103,7 +103,6 @@ type EnforcedLoginSSHKey struct {
 // setter refuses saml-sso. A lookup that cannot answer fails the read, never
 // an empty list.
 func (s *Service) EnforcedLoginCheck(ctx context.Context, orgID string, loginTypes []string) (EnforcedLoginCheck, error) {
-	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
 		return EnforcedLoginCheck{}, err
 	}

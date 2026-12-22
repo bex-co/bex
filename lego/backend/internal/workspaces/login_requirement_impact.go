@@ -127,7 +127,6 @@ type LoginImpactSSHKey struct {
 // (Kratos, Hydra, the store) fails the read with core.ErrAuthzUnavailable,
 // never an empty list.
 func (s *Service) LoginRequirementImpact(ctx context.Context, workspaceID, requirement string) (LoginRequirementImpact, error) {
-	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, workspaceID)
 	if err != nil {
 		return LoginRequirementImpact{}, err
@@ -169,7 +168,6 @@ func (s *Service) LoginRequirementImpact(ctx context.Context, workspaceID, requi
 // alone). Owner only, as the setter is; otherwise LoginRequirementImpact's
 // rules.
 func (s *Service) OrganizationLoginRequirementImpact(ctx context.Context, orgID, requirement string) (LoginRequirementImpact, error) {
-	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
 		return LoginRequirementImpact{}, err
 	}

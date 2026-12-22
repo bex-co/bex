@@ -181,7 +181,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(accountAPIKeyGQLType))),
 			Description: "Metadata for the caller's personal API keys across their workspaces.",
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.listAccountAPIKeys(p.Context)
+				return s.ListAccountAPIKeys(p.Context)
 			},
 		},
 		"apiKeys": &graphql.Field{

@@ -400,3 +400,59 @@ func TestCloudAgentsToolsetMarkerStillNeedsOpenFGA(t *testing.T) {
 		t.Errorf("denial = %v, want the plain FORBIDDEN code", err)
 	}
 }
+
+// TestReadVerbAcceptsReadScopeUnderAWriteRelation (w34-routine/229): a relation
+// names a role, so a verb that only reads takes bex.read under a relation that
+// also gates writes. Nothing else is relaxed: not another verb, not
+// can_view_sensitive, not a probe, and never the role itself.
+func TestReadVerbAcceptsReadScopeUnderAWriteRelation(t *testing.T) {
+	const read, write = "agentsessions.Get", "agentsessions.Send"
+	if !readVerbs[read] || readVerbs[write] {
+		t.Fatal("fixture verbs drifted from readVerbs")
+	}
+	allow := &Base{Authz: &fakeAllowChecker{}, Workspace: fakeWorkspace{"user-a": "tea-a"}}
+	object := WorkspaceObject("tea-a")
+	as := func(scopes string) context.Context {
+		return WithIdentity(context.Background(), scopedHuman(scopes, false))
+	}
+	for _, rel := range RelCanRelations() {
+		want, _ := RequiredCapability(rel)
+		if err := allow.AuthorizeOnAs(as(ScopeRead), read, rel, object); (err == nil) != (want != ScopeSensitive) {
+			t.Errorf("%s: read verb with bex.read = %v", rel, err)
+		}
+		if err := allow.AuthorizeOnAs(as(ScopeRead), write, rel, object); (err == nil) != (want == ScopeRead) {
+			t.Errorf("%s: write verb with bex.read = %v", rel, err)
+		}
+		if err := allow.AuthorizeOnAs(as(ScopeSensitive), read, rel, object); (err == nil) != (want == ScopeSensitive) {
+			t.Errorf("%s: read verb with bex.sensitive = %v", rel, err)
+		}
+	}
+	// A write that reads back what it wrote holds only bex.write.
+	if err := allow.AuthorizeOnAs(as(ScopeWrite), read, RelCanOperate, object); err != nil {
+		t.Errorf("read verb with bex.write = %v, want allowed", err)
+	}
+	// "May the caller change this?" stays no for a read-only token.
+	if allow.Can(as(ScopeRead), RelCanManage) {
+		t.Error("Can(can_manage) = true for a bex.read token")
+	}
+
+	// The named-workspace path decides the same way, for the session's own
+	// workspace and for an id that is not in it.
+	named := WithWorkspace(as(ScopeRead), "tea-a")
+	for _, owner := range []string{"tea-a", "tea-b"} {
+		lookup := func(context.Context) (string, error) { return owner, nil }
+		err := allow.AuthorizeOnScopedAs(named, read, RelCanOperate, "agent_session:x", lookup, nil)
+		if ClassifyDecision(err).Reason == ReasonMissingOAuthScope || (owner == "tea-a" && err != nil) {
+			t.Errorf("scoped read verb, owner %s = %v", owner, err)
+		}
+		err = allow.AuthorizeOnScopedAs(named, write, RelCanOperate, "agent_session:x", lookup, nil)
+		if ClassifyDecision(err).Reason != ReasonMissingOAuthScope {
+			t.Errorf("scoped write verb, owner %s = %v, want insufficient scope", owner, err)
+		}
+	}
+
+	deny := &Base{Authz: &fakeDenyChecker{}, Workspace: fakeWorkspace{"user-a": "tea-a"}}
+	if err := deny.AuthorizeOnAs(as(ScopeRead), read, RelCanOperate, object); ClassifyDecision(err).Reason != ReasonInsufficientPermission {
+		t.Errorf("read verb without the role = %v, want the role refusal", err)
+	}
+}

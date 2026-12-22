@@ -221,18 +221,25 @@ func TestOrganizationKeyRefusals(t *testing.T) {
 	if _, err := s.ProvisionOrganizationAuditLogToken(machine, "org-a", "x"); err == nil {
 		t.Error("an API key minted an org key")
 	}
-	// A narrowed human OAuth token lacking can_manage must fail on capability
+	// A narrowed human OAuth token without the list's capability must fail on it
 	// before OpenFGA is consulted, so it gets insufficient_scope (not
 	// ORGANIZATION_NOT_FOUND) even for a stranger or an unknown org.
-	readOnly := core.WithIdentity(context.Background(), core.Identity{
-		Subject:         "stranger",
-		Method:          core.MethodOAuth2,
-		Human:           true,
-		CanonicalScopes: core.ScopeRead,
-	})
+	human := func(sub, scopes string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: sub, Method: core.MethodOAuth2, Human: true, CanonicalScopes: scopes,
+		})
+	}
 	var coded *core.CodedError
-	if _, err := s.ListOrganizationAPITokens(readOnly, "org-missing"); !errors.As(err, &coded) || coded.Code != core.InsufficientScopeCode {
-		t.Errorf("read-only OAuth token on unknown org = %v, want %s", err, core.InsufficientScopeCode)
+	if _, err := s.ListOrganizationAPITokens(human("stranger", core.ScopeSensitive), "org-missing"); !errors.As(err, &coded) || coded.Code != core.InsufficientScopeCode {
+		t.Errorf("sensitive-only OAuth token on unknown org = %v, want %s", err, core.InsufficientScopeCode)
+	}
+	// The list is a read, so bex.read is that capability (w34-routine/229): the
+	// Owner is answered, and anyone else is refused as their session is.
+	if _, err := s.ListOrganizationAPITokens(human("owner", core.ScopeRead), "org-a"); err != nil {
+		t.Errorf("read-only OAuth token of the Owner = %v, want the list", err)
+	}
+	if _, err := s.ListOrganizationAPITokens(human("stranger", core.ScopeRead), "org-a"); !notFound(err) {
+		t.Errorf("read-only OAuth token of a stranger = %v, want ORGANIZATION_NOT_FOUND", err)
 	}
 	// A write-only human OAuth token holds can_manage but lacks can_view: the
 	// view gate's capability failure is insufficient_scope too, never an

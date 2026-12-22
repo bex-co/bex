@@ -37,9 +37,9 @@ type accountAPIKey struct {
 	WorkspaceName string
 }
 
-// listAccountAPIKeys reads a person's own keys across the workspaces where
+// ListAccountAPIKeys reads a person's own keys across the workspaces where
 // they can manage them. The GraphQL metadata type has no credential fields.
-func (s *Service) listAccountAPIKeys(ctx context.Context) ([]accountAPIKey, error) {
+func (s *Service) ListAccountAPIKeys(ctx context.Context) ([]accountAPIKey, error) {
 	identity, ok := core.IdentityFrom(ctx)
 	if !ok || identity.Subject == "" || identity.IsAPIKey() || (identity.Method != core.MethodSession && !identity.Human) {
 		return nil, core.ErrForbidden

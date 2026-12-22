@@ -80,7 +80,6 @@ type nonCompliant struct {
 // workspace answers empty. A lookup that cannot answer fails the read with
 // core.ErrAuthzUnavailable, never an empty list.
 func (s *Service) NonCompliantMembers(ctx context.Context, workspaceID, requirement string) ([]NonCompliantMember, error) {
-	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, workspaceID)
 	if err != nil {
 		return nil, err
