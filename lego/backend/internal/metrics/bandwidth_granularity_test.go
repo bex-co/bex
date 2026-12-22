@@ -180,17 +180,32 @@ func TestBandwidthStepsOnGraphQLAndMCP(t *testing.T) {
 	}
 }
 
-func TestRESTBandwidthKeepsDefaultStepAndRefusesSubMinuteWindow(t *testing.T) {
+// REST reads the whole hours that begin in a bandwidth window at bandwidthStep,
+// whatever resolutionSeconds names, so neither a coarser step nor a window
+// shorter than a minute changes the read: Render answered [12:00:00, 12:00:30]
+// with its whole 12:00 hour (read live 2026-12-22, w6/317).
+func TestRESTBandwidthReadsWholeHoursAtTheDefaultStep(t *testing.T) {
 	svc, got := bandwidthGranularityService(t)
-	end := time.Now().UTC().Truncate(time.Second)
-
-	rec := serveREST(svc, "/v1/metrics/bandwidth?resource=web&startTime="+end.Add(-5*time.Minute).Format(time.RFC3339)+"&endTime="+end.Format(time.RFC3339))
-	if rec.Code != http.StatusOK || len(*got) != 1 || (*got)[0].Resolution != time.Minute {
-		t.Fatalf("five-minute REST bandwidth: status=%d body=%s requests=%+v", rec.Code, rec.Body.String(), *got)
-	}
-
-	rec = serveREST(svc, "/v1/metrics/bandwidth?resource=web&startTime="+end.Add(-30*time.Second).Format(time.RFC3339)+"&endTime="+end.Format(time.RFC3339))
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "window must span at least 60 seconds") {
-		t.Fatalf("30s REST bandwidth window: status=%d body=%s", rec.Code, rec.Body.String())
+	now := time.Date(2026, 10, 10, 16, 40, 0, 0, time.UTC)
+	svc.Clock = func() time.Time { return now }
+	for _, tc := range []struct{ name, end, resolution string }{
+		{"five minutes", "2026-10-10T16:05:00Z", ""},
+		{"a 300-second step", "2026-10-10T16:05:00Z", "300"},
+		{"thirty seconds", "2026-10-10T16:00:30Z", ""},
+	} {
+		*got = nil
+		query := "/v1/metrics/bandwidth?resource=web&startTime=2026-10-10T16:00:00Z&endTime=" + tc.end
+		if tc.resolution != "" {
+			query += "&resolutionSeconds=" + tc.resolution
+		}
+		rec := serveREST(svc, query)
+		if rec.Code != http.StatusOK || len(*got) != 1 || (*got)[0].Resolution != time.Minute ||
+			!(*got)[0].Start.Equal(now.Truncate(time.Hour)) || !(*got)[0].End.Equal(now) {
+			t.Fatalf("%s: status=%d body=%s requests=%+v, want one read of 16:00 to now at 1m", tc.name, rec.Code, rec.Body, *got)
+		}
+		series := seriesFrom(t, rec.Body.Bytes())
+		if len(series) != 1 || len(series[0].Values) != 1 || series[0].Values[0] != (renderMetricValue{Timestamp: "2026-10-10T16:00:00Z", Value: 245.0 / bytesPerMiB}) {
+			t.Errorf("%s: series = %s, want the 16:00 hour's 245 bytes in MiB", tc.name, rec.Body)
+		}
 	}
 }

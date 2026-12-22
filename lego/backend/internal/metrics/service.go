@@ -713,8 +713,8 @@ var bandwidthSteps = []time.Duration{
 // budget, a minute up to about seven and a half days and four minutes for a
 // 30-day window. REST's get-bandwidth declares no step, as Render's pinned
 // spec does, so with the one-minute default every window past the point
-// budget was a 400 the caller could not act on. bandwidth-sources reads its
-// hours at the same step (hourlyRead).
+// budget was a 400 the caller could not act on. REST's bandwidth reads read
+// their hours at the same step (hourlyRead).
 func bandwidthStep(start, end time.Time) time.Duration {
 	for _, step := range bandwidthSteps {
 		if end.Sub(start)/step <= maxPointsPerSeries {

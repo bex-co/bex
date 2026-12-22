@@ -168,14 +168,6 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 			wantSub: "raise resolutionSeconds",
 		},
 		{
-			name: "empty project bandwidth window shorter than 60s",
-			args: map[string]any{
-				"project": prjEmpty, "metricTypes": []string{"bandwidth_usage"},
-				"startTime": "2026-11-25T11:59:30Z", "endTime": "2026-11-25T12:00:00Z",
-			},
-			wantSub: "bandwidth window must span at least 60 seconds",
-		},
-		{
 			name: "empty project httpLatencyQuantile > 1",
 			args: map[string]any{
 				"project": prjEmpty, "metricTypes": []string{"http_latency"},
@@ -252,6 +244,12 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 		}},
 		{"valid bandwidth_usage with 30s resolution uses endpoint step", map[string]any{
 			"project": prjEmpty, "metricTypes": []string{"bandwidth_usage"}, "resolution": 30,
+		}},
+		// Render reads a bandwidth window's whole hours, so one shorter than a
+		// minute is no refusal (w6/317).
+		{"valid bandwidth_usage window shorter than 60s", map[string]any{
+			"project": prjEmpty, "metricTypes": []string{"bandwidth_usage"},
+			"startTime": "2026-11-25T11:59:30Z", "endTime": "2026-11-25T12:00:00Z",
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

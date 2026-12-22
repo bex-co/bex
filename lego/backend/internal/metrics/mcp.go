@@ -48,7 +48,7 @@ type getMetricsArgs struct {
 	StartTime   *string  `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window (request metrics)"`
 	EndTime     *string  `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window (request metrics)"`
 	// Resolution is Render's spelling; ResolutionSeconds is the legacy bex alias.
-	Resolution        *float64 `json:"resolution,omitempty" jsonschema:"request-metric step in seconds — Render's MCP spelling; bandwidth (bex) refuses a step below 60 or a window shorter than 60 seconds"`
+	Resolution        *float64 `json:"resolution,omitempty" jsonschema:"request-metric step in seconds — Render's MCP spelling; bandwidth_usage ignores it and answers one point per UTC hour in mb, as Render's does"`
 	ResolutionSeconds *float64 `json:"resolutionSeconds,omitempty" jsonschema:"legacy bex alias of resolution; ignored when resolution is also set"`
 	// HTTPLatencyQuantile is Render's spelling; Quantile is the legacy bex alias.
 	HTTPLatencyQuantile *float64  `json:"httpLatencyQuantile,omitempty" jsonschema:"http_latency percentile 0..1 (default .95) — Render's MCP spelling"`
@@ -228,11 +228,24 @@ func (sc mcpReadScope) forMetric(q MetricQuery, metric string) MetricQuery {
 		q.GroupBy, q.Hosts, q.Paths = sc.groupBy, sc.hosts, sc.paths
 	case MetricHTTPLatency:
 		q.Hosts, q.Paths = sc.hosts, sc.paths
-	case MetricBandwidth:
-		// Render’s MCP bandwidth read lets the endpoint pick the step.
-		q.Resolution = 0
 	}
 	return q
+}
+
+// mcpBandwidth is get_metrics' bandwidth_usage for one resource: the
+// /metrics/bandwidth series Render's MCP server forwards from REST with the
+// window alone (render-mcp-server pkg/metrics/repo.go getBandwidthUsage,
+// w6/317).
+func (s *Service) mcpBandwidth(ctx context.Context, q MetricQuery, resource string) ([]renderMetricSeries, error) {
+	read, last, err := s.bandwidthHours(q, s.Now())
+	if err != nil {
+		return nil, err
+	}
+	series, err := s.hourlyBandwidth(ctx, read, last, resource)
+	if err != nil {
+		return nil, err
+	}
+	return []renderMetricSeries{series}, nil
 }
 
 // errNoMetricTypes is Render's get_metrics refusal of an empty metricTypes,
@@ -463,6 +476,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			// (w37/m927, w37/m924, w34-routine/033).
 			for _, metricType := range in.MetricTypes {
 				read := scope.forMetric(q, metricIDFor(metricType))
+				if read.Metric == MetricBandwidth {
+					if read, _, err = s.bandwidthHours(read, s.Now()); err != nil {
+						return nil, nil, err
+					}
+				}
 				if err := s.mcpMetricReadError(read, s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, read)); err != nil {
 					return nil, nil, mcpMetricsError(err, metricType)
 				}
@@ -495,9 +513,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 					continue
 				}
 				var series []MetricSeries
+				var data []renderMetricSeries
 				read := scope.forMetric(q, metricIDFor(metricType))
 				if metricType == renderActiveConnections {
 					series, err = s.activeConnections(ctx, read, id)
+				} else if read.Metric == MetricBandwidth {
+					data, err = s.mcpBandwidth(ctx, read, id)
 				} else if core.IsDatastoreResource(id) {
 					series, err = s.datastoreAppMetric(ctx, read, id)
 				} else {
@@ -520,8 +541,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 					}
 					return nil, nil, mcpMetricsError(err, metricType)
 				}
+				if data == nil {
+					data = toRenderMetrics(series)
+				}
 				// The entry's type is the caller's own spelling, as Render echoes it.
-				resp.Metrics = append(resp.Metrics, renderMetricData{Type: metricType, Data: toRenderMetrics(series)})
+				resp.Metrics = append(resp.Metrics, renderMetricData{Type: metricType, Data: data})
 			}
 			if !skipped {
 				responses = append(responses, resp)

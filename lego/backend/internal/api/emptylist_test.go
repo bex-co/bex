@@ -96,7 +96,6 @@ var emptyListCases = []emptyListCase{
 	{route: "GET /v1/metrics/instance-count", path: "/v1/metrics/instance-count?resource=web", withApp: true},
 	{route: "GET /v1/metrics/http-requests", path: "/v1/metrics/http-requests?resource=web", withApp: true},
 	{route: "GET /v1/metrics/http-latency", path: "/v1/metrics/http-latency?resource=web", withApp: true},
-	{route: "GET /v1/metrics/bandwidth", path: "/v1/metrics/bandwidth?resource=web", withApp: true},
 	// A source with no traffic has no series (w6/300).
 	{route: "GET /v1/metrics/bandwidth-sources", path: "/v1/metrics/bandwidth-sources?resource=web", withApp: true},
 	{route: "GET /v1/metrics/active-connections", path: "/v1/metrics/active-connections?resource=pg1", withApp: true},
@@ -141,6 +140,7 @@ var neverEmptyArrayRoutes = map[string]string{
 	"GET /v1/postgres/{id}/recovery":                     "recoveryStatus and optional startsAt only; no arrays",
 	"GET /v1/postgres/{id}/credentials":                  "always includes the default CNPG owner credential (postgres.ListCredentials)",
 	"GET /v1/metrics/disk-capacity":                      "the provisioned capacity of a disk — one constant series, never an empty list",
+	"GET /v1/metrics/bandwidth":                          "one series per resource, as Render answers a service that sent nothing (w6/317); its values are make([]renderMetricValue, 0, …) (metrics/bandwidth_sources.go hourlyMiB), asserted [] by TestBandwidthAnswersTheSourcesTotalHourByHour",
 	"GET /v1/webhooks/event-types":                       "webhooks.EventTypes, a sorted package var over a non-empty set (webhooks/service.go)",
 	"GET /v1/api-keys/permissions":                       "core.KeyPermissionCatalog, a package var over a non-empty set; every area, permission and level lists its entries (apikeys.PermissionCatalog)",
 	"GET /v1/metrics/filters/http":                       "one descriptor per supported HTTP filter; inner values[] via sortedStringSet (metrics/service.go)",

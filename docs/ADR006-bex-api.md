@@ -632,7 +632,7 @@ Resource and request metrics through the same `Core.Metrics` verb, shaped to Ren
 | `GET /v1/metrics/instance-count` | running replica count (needs no metrics-server) |
 | `GET /v1/metrics/http-requests` | request rate |
 | `GET /v1/metrics/http-latency` | latency percentile (`quantile`, default p95) |
-| `GET /v1/metrics/bandwidth` | outbound bytes/s |
+| `GET /v1/metrics/bandwidth` | outbound MiB (`mb`) per UTC hour |
 
 Query params (Render vocabulary): `resource` (App id, repeatable), `startTime`/`endTime` (RFC3339), `resolutionSeconds`, `quantile`, `statusCode`/`groupBy` (request filters; `host`/`path` are **rejected** — below), plus a bex extra `percentage`. Each endpoint returns Render's time-series array `[{labels:[{field,value}], unit, values:[{timestamp,value}]}]`. GraphQL mirrors Render's dashboard: `metrics(query: MetricsQueryInput!)` (fields `filters`, `name`, `start`/`end`, `resolution`, `parameters`, `aggregateBy`, `aggregationMethod`, `aggregateAllMethod`) → `MetricSeries { unit, labels{field,value}, values{time,value}, parameters }` — note the sample list is `values` with a `time` field (REST calls the same data `values[].timestamp`). Companion dashboard queries: `monthToDateBandwidth`, `metricsFilters`, `metricsPathFilterSuggestions`.
 

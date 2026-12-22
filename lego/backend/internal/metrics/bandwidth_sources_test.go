@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
@@ -200,28 +201,82 @@ func TestBandwidthSourcesAnswersTheHoursThatBeginInTheWindow(t *testing.T) {
 	}
 }
 
-// The total agrees with /v1/metrics/bandwidth summed over the same window
-// (w8/190's acceptance), here the hour in progress.
-func TestBandwidthSourcesTotalMatchesTheBandwidthSum(t *testing.T) {
-	svc := sourcesService(sampleApp("web"))
-	window := url.Values{"resource": {"web"}, "startTime": {"2026-11-23T02:00:00Z"}, "endTime": {"2026-11-23T02:11:06Z"}}
-	rec := serveREST(svc, "/v1/metrics/bandwidth?"+window.Encode())
-	if rec.Code != http.StatusOK {
-		t.Fatalf("bandwidth status = %d: %s", rec.Code, rec.Body.String())
+// w6/317: Render's /metrics/bandwidth answers bandwidth-sources' total hour by
+// hour, in mb, as one series labelled service and then resource, both the
+// service's id, whatever resolutionSeconds says (read live 2026-12-22). Unlike
+// bandwidth-sources, a window the service sent nothing in keeps its series,
+// with no values. MCP get_metrics' bandwidth_usage is the same series, which
+// Render's MCP server forwards from REST.
+func TestBandwidthAnswersTheSourcesTotalHourByHour(t *testing.T) {
+	sent := map[time.Time]float64{}
+	for at, bytes := range map[string]float64{"2026-11-23T00:20:00Z": 16 << 10, "2026-11-23T02:03:00Z": 48 << 10} {
+		when, _ := time.Parse(time.RFC3339, at)
+		sent[when] = bytes
 	}
-	var series []struct{ Values []struct{ Value float64 } }
-	if err := json.Unmarshal(rec.Body.Bytes(), &series); err != nil {
-		t.Fatal(err)
-	}
-	var bytes float64
-	for _, ser := range series {
-		for _, p := range ser.Values {
-			bytes += p.Value
-		}
-	}
-	total := getBandwidthSources(t, svc, window)["total"]
-	if bytes == 0 || len(total) != 1 || total[0].Timestamp != hourOf(2) || total[0].Value*(1<<20) != bytes {
-		t.Fatalf("total = %v, want one point at 02:00 holding the %v bytes /v1/metrics/bandwidth sums", total, bytes)
+	svc := newService(nil, promLikeBandwidth(sourcesNow, sent), sampleApp("web"))
+	svc.Clock = func() time.Time { return sourcesNow }
+	hourMiB := map[int]float64{0: 16.0 / 1024, 2: 48.0 / 1024}
+	wantLabels := []renderMetricLabel{{Field: LabelService, Value: "web"}, {Field: LabelResource, Value: "web"}}
+	cs := mcpSession(t, svc)
+	for _, tc := range []struct {
+		name       string
+		start, end string
+		resolution string
+		hours      []int
+	}{
+		{"whole hours, one with no traffic", "2026-11-23T00:00:00Z", "2026-11-23T02:11:06Z", "", []int{0, 2}},
+		{"a step named", "2026-11-23T00:00:00Z", "2026-11-23T02:11:06Z", "60", []int{0, 2}},
+		{"a start off the hour", "2026-11-23T00:20:00Z", "2026-11-23T02:11:06Z", "", []int{2}},
+		{"an end on the hour", "2026-11-23T00:00:00Z", "2026-11-23T01:00:00Z", "", []int{0}},
+		{"thirty seconds from the hour", "2026-11-23T00:00:00Z", "2026-11-23T00:00:30Z", "", []int{0}},
+		{"no hour begins in it", "2026-11-23T00:10:00Z", "2026-11-23T00:50:00Z", "", nil},
+		{"no window", "", "", "", []int{2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := url.Values{"resource": {"web"}}
+			if tc.start != "" {
+				query.Set("startTime", tc.start)
+				query.Set("endTime", tc.end)
+			}
+			total := getBandwidthSources(t, svc, query)["total"]
+			if tc.resolution != "" {
+				query.Set("resolutionSeconds", tc.resolution)
+			}
+			rec := serveREST(svc, "/v1/metrics/bandwidth?"+query.Encode())
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+			}
+			series := seriesFrom(t, rec.Body.Bytes())
+			if len(series) != 1 || series[0].Unit != "mb" || !slices.Equal(series[0].Labels, wantLabels) || series[0].Values == nil {
+				t.Fatalf("series = %s, want one mb series labelled service and resource", rec.Body)
+			}
+			var got, want []bandwidthSourcePoint
+			for _, v := range series[0].Values {
+				at, err := time.Parse(time.RFC3339, v.Timestamp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, bandwidthSourcePoint{at.Unix(), v.Value})
+			}
+			for _, h := range tc.hours {
+				want = append(want, bandwidthSourcePoint{hourOf(h), hourMiB[h]})
+			}
+			if !slices.Equal(got, want) || !slices.Equal(got, total) {
+				t.Errorf("points = %v, want %v, bandwidth-sources' total %v", got, want, total)
+			}
+
+			args := map[string]any{"resourceId": "web", "metricTypes": []string{"bandwidth_usage"}}
+			if tc.start != "" {
+				args["startTime"], args["endTime"] = tc.start, tc.end
+			}
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mcpSeries, _ := json.Marshal(decodeGetMetrics(t, res).series()); string(mcpSeries) != strings.TrimSpace(rec.Body.String()) {
+				t.Errorf("MCP bandwidth_usage = %s, want REST's %s", mcpSeries, rec.Body)
+			}
+		})
 	}
 }
 

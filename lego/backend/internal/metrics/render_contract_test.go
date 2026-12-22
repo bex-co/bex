@@ -246,7 +246,7 @@ func TestGraphQLMetricLabelNames(t *testing.T) {
 		{"host breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["HOST"]})`, "/v1/metrics/http-requests?resource=web&aggregateBy=host", "HOST,RESOURCE", "host,resource"},
 		{"method breakdown", svc, `metrics(query: {` + web + `, name: "HTTP_REQUESTS", aggregateBy: ["METHOD"]})`, "", "METHOD,RESOURCE", ""},
 		{"percentile overlay", svc, `metrics(query: {` + web + `, name: "HTTP_LATENCY", parameters: [{quantile: 0.5}, {quantile: 0.9}]})`, "/v1/metrics/http-latency?resource=web&quantile=0.5&quantile=0.9", "RESOURCE,quantile", "quantile,resource"},
-		{"degraded bandwidth", svc, `metrics(query: {` + web + `, name: "BANDWIDTH"})`, "/v1/metrics/bandwidth?resource=web", "RESOURCE,degraded_sources", "degraded_sources,resource"},
+		{"degraded bandwidth", svc, `metrics(query: {` + web + `, name: "BANDWIDTH"})`, "/v1/metrics/bandwidth?resource=web", "RESOURCE,degraded_sources", "degraded_sources,resource,service"},
 		{"datastore read and write", stores, `datastoreMetrics(query: {resource: "pg", name: "NETWORK_ACTIVITY"})`, "/v1/metrics/network-activity?resource=pg&kind=database", "INSTANCE,RESOURCE,direction", "direction,instance,resource"},
 		{"project by resource", svc, `projectMetrics(query: {project: "prj-x", name: "CPU"}) { series`, "", "RESOURCE", ""},
 		{"project by status code", svc, `projectMetrics(query: {project: "prj-x", name: "HTTP_REQUESTS", groupBy: "STATUS_CODE"}) { series`, "", "STATUS_CODE", ""},

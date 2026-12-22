@@ -89,9 +89,14 @@ var datastoreMetricPaths = map[string]string{
 // extensions.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	for seg, metric := range metricPaths {
-		mux.HandleFunc("GET /v1/metrics/"+seg, func(w http.ResponseWriter, r *http.Request) {
+		handler := func(w http.ResponseWriter, r *http.Request) {
 			s.metricQuery(w, r, metric)
-		})
+		}
+		if metric == MetricBandwidth {
+			// Render's hourly MiB (w6/317, bandwidth_sources.go).
+			handler = s.bandwidth
+		}
+		mux.HandleFunc("GET /v1/metrics/"+seg, handler)
 	}
 	for seg, metric := range datastoreMetricPaths {
 		mux.HandleFunc("GET /v1/metrics/"+seg, func(w http.ResponseWriter, r *http.Request) {
@@ -427,9 +432,9 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, http.StatusOK, paths)
 }
 
-// metricQuery serves one Render metrics endpoint. Render's `resource` (or
-// `project`/`environment`/`region`) resolves to a bounded set of resources;
-// bex merges each resource's series into one response.
+// metricQuery serves one Render metrics endpoint but bandwidth's. Render's
+// `resource` (or `project`/`environment`/`region`) resolves to a bounded set
+// of resources; bex merges each resource's series into one response.
 func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric string) {
 	// The scope resolves (and authorizes) before the arguments are judged,
 	// like MCP get_metrics and every per-resource read: metricScopeFromQuery

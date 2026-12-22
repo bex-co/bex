@@ -44,10 +44,17 @@ import (
 // Render's live API answers it (w6/300): MiB per hour, as the month-to-date
 // figures count them (MonthToDateBandwidth), a point for each hour with
 // traffic, and a series for each source with any.
+//
+// Render's GET /metrics/bandwidth answers the same hours: its values are
+// bandwidth-sources' total, hour by hour (read 2026-12-22, w6/317).
 
-// bandwidthSourcesUnit is the unit Render's live bandwidth-sources answers, and
-// its /metrics/bandwidth too (read 2026-12-21).
-const bandwidthSourcesUnit = "mb"
+// bandwidthUnit is the unit Render's live bandwidth-sources and
+// /metrics/bandwidth answer (read 2026-12-21 and 2026-12-22).
+const bandwidthUnit = "mb"
+
+// LabelService is the label Render's /metrics/bandwidth names the service by,
+// before resource, both its id (read 2026-12-22, w6/317).
+const LabelService = "service"
 
 // bandwidthSourcesSince is when Render's traffic-source data begins; an earlier
 // window is a 400, as Render's spec says.
@@ -195,29 +202,21 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 		core.WriteErrStatus(w, http.StatusBadRequest, "bandwidth sources data is only available after 2025-03-09")
 		return
 	}
-	// The cap holds for the window as requested; the read then widens it to
-	// the whole hours it touches.
-	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+	read, last, err := s.bandwidthHours(q, now)
+	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	q.Metric = MetricBandwidth
-	// Render answers the UTC hours that begin within [startTime, endTime],
-	// each holding its whole hour, the one in progress so far: a start off the
-	// hour leaves out the hour it falls in, and an end on the hour keeps the
-	// hour it begins (read live 2026-12-21, w6/300). When no hour begins in
-	// the window, the read still runs, to authorize the resource, and answers
-	// nothing.
-	first := q.Start.UTC().Add(time.Hour - 1).Truncate(time.Hour)
-	last := q.End.UTC().Truncate(time.Hour)
-	read := q
-	read.Start, read.End, read.Resolution = hourlyRead(first, last.Add(time.Hour), now)
 	// The widened reads skip Metrics' cap, so they name its verb themselves.
 	ctx := core.WithAuditVerb(r.Context(), AuditVerbMetrics)
 	out := []renderMetricSeries{}
 	answer := func(res, source string, series []MetricSeries) {
-		if ser := bandwidthSourcesFor(res, source, read.Start, last, read.Resolution, series); len(ser.Values) > 0 {
-			out = append(out, ser)
+		if values := hourlyMiB(read, last, series); len(values) > 0 {
+			out = append(out, renderMetricSeries{
+				Labels: []renderMetricLabel{{Field: LabelResource, Value: res}, {Field: LabelTrafficSource, Value: source}},
+				Unit:   bandwidthUnit,
+				Values: values,
+			})
 		}
 	}
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
@@ -256,11 +255,10 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 }
 
 // hourlyRead is the stepped read under Render's hourly points (w8/414). It
-// spans the UTC hours [start, end) touches (bandwidth-sources passes whole
+// spans the UTC hours [start, end) touches (bandwidthHours passes whole
 // hours, the ones Render answers), from the first one's start to the
 // last one's end, and stops at now: the hour in progress is read so far. The
-// step is bandwidthStep's, the one /metrics/bandwidth reads a window at, and
-// divides an hour.
+// step is bandwidthStep's, a bandwidth read's default, and divides an hour.
 //
 // An hourly step would not do: Prometheus evaluates at start+k*step, and each
 // point holds the step that ends there, so the hour in progress showed only on
@@ -283,31 +281,140 @@ func hourlyRead(start, end, now time.Time) (from, to time.Time, step time.Durati
 	return from, to, step
 }
 
-// bandwidthSourcesFor folds one source's stepped read into Render's hourly MiB
-// points for the hours from first through last. Each point holds the step that
-// ends at its timestamp, so its bytes belong to the UTC hour that step began
-// in, and the point for an hour is stamped with the hour's start, as Render
-// stamps them. The read's first point holds the step before first and is
-// dropped. An hour with no traffic has no point, as on Render, whose series
-// skip such hours (w6/300); with none in any hour, the series has no values
-// and the caller leaves it out.
-func bandwidthSourcesFor(resource, trafficSource string, first, last time.Time, step time.Duration, series []MetricSeries) renderMetricSeries {
-	hours := bandwidthHourTotals(first, step, series)
-	out := renderMetricSeries{
-		Labels: []renderMetricLabel{{Field: LabelResource, Value: resource}, {Field: LabelTrafficSource, Value: trafficSource}},
-		Unit:   bandwidthSourcesUnit,
-		Values: make([]renderMetricValue, 0, len(hours)),
+// bandwidthHours lays Render's hour grid over a REST bandwidth read, as
+// /metrics/bandwidth and bandwidth-sources answer it: the UTC hours that begin
+// within [startTime, endTime], each holding its whole hour, the one in
+// progress so far. A start off the hour leaves out the hour it falls in, and
+// an end on the hour keeps the hour it begins (read live 2026-12-21 and
+// 2026-12-22, w6/300, w6/317). read is the stepped read under those hours
+// (hourlyRead), whatever step q names, and last the start of the last one.
+// When no hour begins in the window, read still runs, to authorize the
+// resource, and answers nothing.
+func (s *Service) bandwidthHours(q MetricQuery, now time.Time) (read MetricQuery, last time.Time, err error) {
+	q = q.normalized(now)
+	// The cap holds for the window as requested; the read then widens it to
+	// the whole hours it touches.
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+		return q, time.Time{}, err
 	}
+	first := q.Start.UTC().Add(time.Hour - 1).Truncate(time.Hour)
+	last = q.End.UTC().Truncate(time.Hour)
+	read = q
+	read.Metric = MetricBandwidth
+	read.Start, read.End, read.Resolution = hourlyRead(first, last.Add(time.Hour), now)
+	return read, last, nil
+}
+
+// bandwidth answers GET /v1/metrics/bandwidth as Render's live API does (read
+// 2026-12-22, w6/317): for each resource, one series of its hours
+// (bandwidthHours) in MiB, bandwidth-sources' total, labelled service and
+// resource. Render validates resolutionSeconds and then answers hours anyway.
+func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
+	// The scope resolves (and authorizes) before the arguments are judged,
+	// as on every /metrics read.
+	scopeReq := metricScopeFromQuery(r.URL.Query())
+	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepMetricResource(MetricBandwidth))
+	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if resolved.IDs, err = s.namedResources(r.Context(), resolved); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	_, q, err := parseMetricParams(r)
+	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if err := checkFanOut(max(len(scopeReq.Resources), len(resolved.IDs)), 1, 1); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	read, last, err := s.bandwidthHours(q, s.Now())
+	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if len(resolved.IDs) == 0 {
+		if err := s.checkEmptyMetricRead(r.Context(), resolved.WorkspaceID, read); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		core.WriteJSON(w, http.StatusOK, []renderMetricSeries{})
+		return
+	}
+	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
+	out := make([]renderMetricSeries, 0, len(resolved.IDs))
+	for _, res := range resolved.IDs {
+		series, err := s.hourlyBandwidth(r.Context(), read, last, res)
+		if err != nil {
+			if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
+				continue
+			}
+			core.WriteErr(w, err)
+			return
+		}
+		out = append(out, series)
+	}
+	core.WriteJSON(w, http.StatusOK, out)
+}
+
+// hourlyBandwidth is one resource's /metrics/bandwidth series over read's
+// hours through last, REST's and MCP get_metrics' bandwidth_usage, which
+// Render's MCP server forwards from REST (render-mcp-server
+// pkg/metrics/repo.go getBandwidthUsage). Render labels it with the service
+// twice, service first, and answers a series with no values for a service
+// that sent nothing. A source that failed its health check is still named in
+// degraded_sources (ADR023 § Observability reads vs billing reads).
+func (s *Service) hourlyBandwidth(ctx context.Context, read MetricQuery, last time.Time, res string) (renderMetricSeries, error) {
+	// The widened read skips Metrics' cap, so it names its verb itself.
+	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
+	var series []MetricSeries
+	var err error
+	if core.IsDatastoreResource(res) {
+		series, err = s.datastoreAppMetricInWindow(ctx, read, res)
+	} else {
+		read.App, read.BandwidthSource = res, ""
+		series, err = s.metricsInWindow(ctx, read)
+	}
+	if err != nil {
+		return renderMetricSeries{}, err
+	}
+	out := renderMetricSeries{
+		Labels: []renderMetricLabel{{Field: LabelService, Value: res}, {Field: LabelResource, Value: res}},
+		Unit:   bandwidthUnit,
+		Values: hourlyMiB(read, last, series),
+	}
+	for _, ser := range series {
+		if degraded := ser.Labels[LabelDegradedSources]; degraded != "" {
+			out.Labels = append(out.Labels, renderMetricLabel{Field: LabelDegradedSources, Value: degraded})
+			break
+		}
+	}
+	return out, nil
+}
+
+// hourlyMiB folds a stepped bandwidth read into Render's hourly MiB points for
+// read's hours through last. Each point holds the step that ends at its
+// timestamp, so its bytes belong to the UTC hour that step began in, and the
+// point for an hour is stamped with the hour's start, as Render stamps them.
+// The read's first point holds the step before its first hour and is dropped.
+// An hour with no traffic has no point, as on Render, whose series skip such
+// hours (w6/300, w6/317).
+func hourlyMiB(read MetricQuery, last time.Time, series []MetricSeries) []renderMetricValue {
+	hours := bandwidthHourTotals(read.Start, read.Resolution, series)
+	values := make([]renderMetricValue, 0, len(hours))
 	for _, hour := range slices.Sorted(maps.Keys(hours)) {
 		if hour > last.Unix() || hours[hour] == 0 {
 			continue
 		}
-		out.Values = append(out.Values, renderMetricValue{
+		values = append(values, renderMetricValue{
 			Timestamp: time.Unix(hour, 0).UTC().Format(time.RFC3339),
 			Value:     hours[hour] / bytesPerMiB,
 		})
 	}
-	return out
+	return values
 }
 
 const bytesPerMiB = 1 << 20

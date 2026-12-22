@@ -261,8 +261,9 @@ func TestDatastoreBandwidthIsItsProxyEgressOnEverySurface(t *testing.T) {
 	}
 
 	rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+kvID)
-	if got := seriesFrom(t, rec.Body.Bytes()); rec.Code != http.StatusOK || len(got) != 1 || got[0].Unit != unitBytes {
-		t.Errorf("REST bandwidth on a Key Value = %d %s, want its bytes series", rec.Code, rec.Body)
+	if got := seriesFrom(t, rec.Body.Bytes()); rec.Code != http.StatusOK || len(got) != 1 || got[0].Unit != bandwidthUnit || len(got[0].Values) == 0 ||
+		labelValue(got[0].Labels, LabelResource) != kvID {
+		t.Errorf("REST bandwidth on a Key Value = %d %s, want its hourly series", rec.Code, rec.Body)
 	}
 
 	cs := mcpSession(t, svc)
