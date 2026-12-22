@@ -522,13 +522,13 @@ func TestPrometheusActivitySourceShapesSeries(t *testing.T) {
 }
 
 // TestLockWaitsOnLoki counts real log_lock_waits lines, captured from CNPG
-// 1.30.1 on PostgreSQL 18.4 and rendered as the log shipper renders them, in
-// the pinned Loki (BEX_TEST_LOKI_URL): a three-second wait counts once, in the
-// bucket where it was granted; its "still waiting" line, a wait still in
-// progress, a sub-second wait under a lowered deadlock_timeout, a tenant's
-// own look-alike text, and another database's wait do not count. The seconds
-// read adds up the same waits' durations, to the millisecond's decimals
-// (w2/104).
+// 1.30.1 on PostgreSQL 18.4 and rendered as the log shipper renders them, now
+// and before w6/312, in the pinned Loki (BEX_TEST_LOKI_URL): a three-second
+// wait counts once, in the bucket where it was granted; its "still waiting"
+// line, a wait still in progress, a sub-second wait under a lowered
+// deadlock_timeout, a tenant's own look-alike text, and another database's
+// wait do not count. The seconds read adds up the same waits' durations, to
+// the millisecond's decimals (w2/104).
 func TestLockWaitsOnLoki(t *testing.T) {
 	base := os.Getenv("BEX_TEST_LOKI_URL")
 	if base == "" {
@@ -542,15 +542,22 @@ func TestLockWaitsOnLoki(t *testing.T) {
 		database string
 		text     string
 	}
+	// A record as the log shipper renders it: Render's log_line_prefix for
+	// a tenant's session, then the severity and message (w6/312).
 	pg := func(pid int, sev, msg string) string {
+		return fmt.Sprintf("[6afbafc1.%x-2] user=app,db=app,app=psql,client=10.244.1.7,%s:  %s", pid, sev, msg)
+	}
+	// The shape the shipper wrote before w6/312, which Loki keeps until its
+	// retention ends.
+	before := func(pid int, sev, msg string) string {
 		return fmt.Sprintf("2026-11-17 01:37:06.399 UTC [%d] %s:  %s", pid, sev, msg)
 	}
 	lines := []line{
 		// The completed three-second wait: two lines, counted once.
 		{10 * time.Second, "pg", pg(228, "LOG", "process 228 still waiting for ShareLock on transaction 761 after 1000.191 ms DETAIL:  Process holding the lock: 226. Wait queue: 228.")},
 		{12 * time.Second, "pg", pg(228, "LOG", "process 228 acquired ShareLock on transaction 761 after 2500.040 ms")},
-		// A second wait granted in the next bucket.
-		{75 * time.Second, "pg", pg(230, "LOG", "process 230 acquired RowExclusiveLock on relation 16385 of database 5 after 1200.255 ms")},
+		// A second wait granted in the next bucket, logged before w6/312.
+		{75 * time.Second, "pg", before(230, "LOG", "process 230 acquired RowExclusiveLock on relation 16385 of database 5 after 1200.255 ms")},
 		// Still waiting when the window ends: no acquired line yet.
 		{70 * time.Second, "pg", pg(301, "LOG", "process 301 still waiting for ExclusiveLock on tuple (0,1) of relation 16385 of database 5 after 1000.022 ms DETAIL:  Process holding the lock: 300. Wait queue: 301.")},
 		// A deadlock_timeout lowered to 200ms by a legacy parameter.

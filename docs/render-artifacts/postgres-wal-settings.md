@@ -26,13 +26,13 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 | `hot_standby` | on | configuration file | on | on | — |
 | `lc_messages`, `lc_monetary`, `lc_numeric`, `lc_time` | C | configuration file | — | C | — |
 | `listen_addresses` | `*` | configuration file | — | `*` | — |
-| `log_autovacuum_min_duration` | 0 | configuration file | — | 10 min from 15, -1 on 13 and 14 | [w6/312](../../.pm/w6/312.md) |
-| `log_checkpoints` | on | configuration file | — | on from 15, off on 13 and 14 | [w6/312](../../.pm/w6/312.md) |
-| `log_connections` | on | configuration file | — | off | [w6/312](../../.pm/w6/312.md) |
-| `log_disconnections` | on | configuration file | — | off | [w6/312](../../.pm/w6/312.md) |
+| `log_autovacuum_min_duration` | 0 | configuration file | — | 10 min from 15, -1 on 13 and 14; 0 since [w6/312](../../.pm/w6/done/312.md) | — |
+| `log_checkpoints` | on | configuration file | — | on from 15, off on 13 and 14; on since [w6/312](../../.pm/w6/done/312.md) | — |
+| `log_connections` | on | configuration file | — | off; on since [w6/312](../../.pm/w6/done/312.md) | — |
+| `log_disconnections` | on | configuration file | — | off; on since [w6/312](../../.pm/w6/done/312.md) | — |
 | `log_destination` | stderr | configuration file | — | csvlog | mechanism |
 | `logging_collector` | off | configuration file | — | on | mechanism |
-| `log_line_prefix` | `[%c-%l] user=%u,db=%d,app=%a,client=%h,` | configuration file | — | `%m [%p] `, unused by csvlog | [w6/312](../../.pm/w6/312.md) |
+| `log_line_prefix` | `[%c-%l] user=%u,db=%d,app=%a,client=%h,` | configuration file | — | `%m [%p] `, unused by csvlog; since [w6/312](../../.pm/w6/done/312.md) the Logs write Render's prefix from each csvlog record | mechanism |
 | `log_lock_waits` | on | configuration file | — | on | — |
 | `log_min_duration_statement` | 2000 ms | configuration file | — | 2000 ms | — |
 | `log_rotation_age` | 1440 min | configuration file | — | 0 | mechanism |
@@ -84,7 +84,7 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 - **A tenant can hold the plan's 100 connections.** `superuser_reserved_connections` is PostgreSQL's 3 and `reserved_connections` 0, so `max_connections` 103 is the 100 Render sells plus the 3 a superuser keeps (w6/m1152).
 - **The memory settings are fractions of the plan's 256 MB.** `shared_buffers` is a quarter, `effective_cache_size` three quarters and `maintenance_work_mem` a sixteenth. `work_mem`'s 1654 kB follows no ratio read here. Whether they follow the plan or are fixed cannot be read from one plan. bex takes the same shares of every plan's RAM, and 1654 kB of `work_mem` per 256 MB, since w6/310 ([ADR009 § Planner and memory settings follow the plan](../ADR009-postgresql-management.md#planner-and-memory-settings-follow-the-plan-w6310)).
 - **Parallel query runs one worker.** `max_parallel_workers_per_gather`, `max_parallel_workers` and `max_parallel_maintenance_workers` are 1, so a query or an index build starts at most one worker beside its leader, and `max_worker_processes` is PostgreSQL's 8. bex runs the same four on every plan since w6/311 ([ADR009 § Worker counts are Render's](../ADR009-postgresql-management.md#worker-counts-are-renders-8-worker-processes-1-parallel-worker-w6311)).
-- **Render logs every connection, disconnection and autovacuum run.** `log_connections`, `log_disconnections` and `log_checkpoints` are on, and `log_autovacuum_min_duration` is 0. Each line carries `[session-line] user=…,db=…,app=…,client=…,`, written to stderr and rotated daily or at 10 MB.
+- **Render logs every connection, disconnection and autovacuum run.** `log_connections`, `log_disconnections` and `log_checkpoints` are on, and `log_autovacuum_min_duration` is 0. Each line carries `[session-line] user=…,db=…,app=…,client=…,`, written to stderr and rotated daily or at 10 MB. bex logs the same since w6/312, and its Logs write the same prefix ([ADR009 § Connections, checkpoints and autovacuum runs are logged](../ADR009-postgresql-management.md#connections-checkpoints-and-autovacuum-runs-are-logged-w6312)).
 - **A read replica never cancels a query for a replay conflict.** Both `max_standby_*_delay` are -1, so replay waits for the query.
 - **Idle connections are probed after 5 minutes,** every 60 s, 5 times (`tcp_keepalives_*`).
 - **The time zone is UTC, spelled `UTC`.** The configuration file sets `log_timezone`, and an `ALTER DATABASE … SET TimeZone = 'utc'` on the application database sets `TimeZone` (`pg_db_role_setting`, all roles).
@@ -95,6 +95,23 @@ Nothing was written. Each capture used `GET /v1/postgres` and `GET /v1/postgres/
 - **Unread:** whether the 128 MB follows the storage, follows the plan (256 MB of RAM, with `shared_buffers` a quarter of it) or is fixed for every database. One database cannot tell.
 
 The tenant role is not a superuser and has no `REPLICATION` attribute, but has `CREATEROLE` and `CREATEDB`. It is a member of no role, so `pg_ls_waldir()` answers `permission denied for function pg_ls_waldir`, and the size of `pg_wal` cannot be read. The database held about 150 MB of data on 2026-12-01 and had no replication slot.
+
+## The log lines (2026-12-22, w6/312)
+
+Render's Logs carry each of these lines whole as the message. Read on 2026-12-22 at about 12:08 UTC with the Render CLI's login, read-only: `GET /v1/logs?ownerId=…&resource=dpg-…&limit=60` on the same database. Each line had the labels `resource`, `level` `info` and `type` `app`. Addresses and the database's name are shortened here:
+
+```text
+[6b2a6615.164caf-1] user=[unknown],db=[unknown],app=[unknown],client=10.…,LOG:  connection received: host=10.… port=52088
+[6b2a6616.164cb1-2] user=postgres,db=…,app=[unknown],client=10.…,LOG:  connection authenticated: identity="postgres" method=md5 (/pgdata/dpg-…/pg_hba.conf:88)
+[6b2a6616.164cb1-3] user=postgres,db=…,app=[unknown],client=10.…,LOG:  connection authorized: user=postgres database=… SSL enabled (protocol=TLSv1.3, cipher=TLS_AES_256_GCM_SHA384, bits=256)
+[6b2a6616.164cb1-4] user=postgres,db=…,app=[unknown],client=10.…,LOG:  disconnection: session time: 0:00:03.006 user=postgres database=… host=10.… port=52112
+[6b1999b4.3b-7341] user=,db=,app=,client=,LOG:  checkpoint starting: time
+[6b1999b4.3b-7342] user=,db=,app=,client=,LOG:  checkpoint complete: wrote 1 buffers (0.0%); …
+```
+
+- A session not yet authenticated reads `[unknown]` for the role, database and application, and so does a session with no application name. The checkpointer, which has no client, leaves all four empty.
+- Every minute one address inside Render's network opened two connections that closed before naming a role, then a `postgres` session of about 3 s that logged no statement: 6 lines a minute, about 360 an hour. Its timing is a monitor's. Render's role settings keep its own sessions out of statement logging, not out of connection logging.
+- pgBackRest's `archive-push` lines appear in the same Logs, as `2026-12-22 12:02:57.206 P00   INFO: archive-push command begin …`.
 
 ## What bex does with the WAL settings
 

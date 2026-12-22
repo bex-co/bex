@@ -89,7 +89,7 @@ const (
 	projectWeb  = "web"
 	projectCron = "nightly"
 	// projectPG is the fixture Postgres line as a log line shows it.
-	projectPG = postgresID + ":2026-07-05 00:00:03 UTC [7] LOG:  checkpoint complete"
+	projectPG = postgresID + ":[6b2a69dd.1d-3] user=,db=,app=,client=,LOG:  checkpoint complete"
 )
 
 // projectFixture is a project with a web service, a cron job and a Postgres,
@@ -102,7 +102,7 @@ func projectFixture(objs ...client.Object) (*Service, *fakeProject) {
 		"web-1":     {"2026-07-05T00:00:01Z web first", "2026-07-05T00:00:04Z web second"},
 		"nightly-1": {"2026-07-05T00:00:02Z cron ran"},
 		postgresID + "-1": {
-			`2026-07-05T00:00:03Z {"logger":"postgres","msg":"record","record":{"log_time":"2026-07-05 00:00:03 UTC","process_id":7,"error_severity":"LOG","message":"checkpoint complete"}}`,
+			`2026-07-05T00:00:03Z {"logger":"postgres","msg":"record","record":{"log_time":"2026-07-05 00:00:03 UTC","process_id":7,"session_id":"6b2a69dd.1d","session_line_num":"3","error_severity":"LOG","message":"checkpoint complete","backend_type":"checkpointer"}}`,
 		},
 		"elsewhere-1": {"2026-07-05T00:00:05Z not in the project"},
 	}

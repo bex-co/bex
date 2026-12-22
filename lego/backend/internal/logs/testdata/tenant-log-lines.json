@@ -43,32 +43,86 @@
     },
     {
       "name": "record",
-      "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-test-1\",\"record\":{\"log_time\":\"2026-09-27 01:00:02.123 UTC\",\"process_id\":\"42\",\"error_severity\":\"LOG\",\"message\":\"database system is ready to accept connections\"}}",
-      "message": "2026-09-27 01:00:02.123 UTC [42] LOG:  database system is ready to accept connections",
+      "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-test-1\",\"record\":{\"log_time\":\"2026-09-27 01:00:02.123 UTC\",\"process_id\":\"42\",\"error_severity\":\"LOG\",\"message\":\"database system is ready to accept connections\",\"session_id\":\"6b2a69dc.19\",\"session_line_num\":\"6\",\"backend_type\":\"postmaster\"}}",
+      "message": "[6b2a69dc.19-6] user=,db=,app=,client=,LOG:  database system is ready to accept connections",
       "level": "info"
     },
     {
-      "name": "lock wait still waiting, statement and context dropped (w7/m430)",
-      "line": "{\"level\":\"info\",\"ts\":\"2026-11-17T01:37:06.400068173Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-m430lockwait-1\",\"record\":{\"log_time\":\"2026-11-17 01:37:06.399 UTC\",\"user_name\":\"postgres\",\"database_name\":\"postgres\",\"process_id\":\"228\",\"connection_from\":\"[local]\",\"session_id\":\"6afbafc1.e4\",\"session_line_num\":\"1\",\"command_tag\":\"UPDATE waiting\",\"session_start_time\":\"2026-11-17 01:37:05 UTC\",\"virtual_transaction_id\":\"24/5\",\"transaction_id\":\"762\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"process 228 still waiting for ShareLock on transaction 761 after 1000.191 ms\",\"detail\":\"Process holding the lock: 226. Wait queue: 228.\",\"context\":\"while updating tuple (0,1) in relation \\\"t\\\"\",\"query\":\"update t set v=v+10 where id=1;\",\"application_name\":\"psql\",\"backend_type\":\"client backend\",\"query_id\":\"-7921437448842505931\"}}",
-      "message": "2026-11-17 01:37:06.399 UTC [228] LOG:  process 228 still waiting for ShareLock on transaction 761 after 1000.191 ms DETAIL:  Process holding the lock: 226. Wait queue: 228.",
+      "name": "lock wait still waiting, statement and context dropped from a tenant session (w7/m430)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-11-17T01:37:06.400068173Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-m430lockwait-1\",\"record\":{\"log_time\":\"2026-11-17 01:37:06.399 UTC\",\"user_name\":\"app\",\"database_name\":\"app\",\"process_id\":\"228\",\"connection_from\":\"10.244.1.7:51300\",\"session_id\":\"6afbafc1.e4\",\"session_line_num\":\"1\",\"command_tag\":\"UPDATE waiting\",\"session_start_time\":\"2026-11-17 01:37:05 UTC\",\"virtual_transaction_id\":\"24/5\",\"transaction_id\":\"762\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"process 228 still waiting for ShareLock on transaction 761 after 1000.191 ms\",\"detail\":\"Process holding the lock: 226. Wait queue: 228.\",\"context\":\"while updating tuple (0,1) in relation \\\"t\\\"\",\"query\":\"update t set v=v+10 where id=1;\",\"application_name\":\"psql\",\"backend_type\":\"client backend\",\"query_id\":\"-7921437448842505931\"}}",
+      "message": "[6afbafc1.e4-1] user=app,db=app,app=psql,client=10.244.1.7,LOG:  process 228 still waiting for ShareLock on transaction 761 after 1000.191 ms DETAIL:  Process holding the lock: 226. Wait queue: 228.",
       "level": "info"
     },
     {
-      "name": "lock wait acquired, statement and context dropped (w7/m430)",
-      "line": "{\"level\":\"info\",\"ts\":\"2026-11-17T01:37:07.899875674Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-m430lockwait-1\",\"record\":{\"log_time\":\"2026-11-17 01:37:07.899 UTC\",\"user_name\":\"postgres\",\"database_name\":\"postgres\",\"process_id\":\"228\",\"connection_from\":\"[local]\",\"session_id\":\"6afbafc1.e4\",\"session_line_num\":\"2\",\"command_tag\":\"UPDATE waiting\",\"session_start_time\":\"2026-11-17 01:37:05 UTC\",\"virtual_transaction_id\":\"24/5\",\"transaction_id\":\"762\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"process 228 acquired ShareLock on transaction 761 after 2500.040 ms\",\"context\":\"while updating tuple (0,1) in relation \\\"t\\\"\",\"query\":\"update t set v=v+10 where id=1;\",\"application_name\":\"psql\",\"backend_type\":\"client backend\",\"query_id\":\"-7921437448842505931\"}}",
-      "message": "2026-11-17 01:37:07.899 UTC [228] LOG:  process 228 acquired ShareLock on transaction 761 after 2500.040 ms",
+      "name": "lock wait acquired, statement and context dropped from a tenant session (w7/m430)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-11-17T01:37:07.899875674Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-m430lockwait-1\",\"record\":{\"log_time\":\"2026-11-17 01:37:07.899 UTC\",\"user_name\":\"app\",\"database_name\":\"app\",\"process_id\":\"228\",\"connection_from\":\"10.244.1.7:51300\",\"session_id\":\"6afbafc1.e4\",\"session_line_num\":\"2\",\"command_tag\":\"UPDATE waiting\",\"session_start_time\":\"2026-11-17 01:37:05 UTC\",\"virtual_transaction_id\":\"24/5\",\"transaction_id\":\"762\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"process 228 acquired ShareLock on transaction 761 after 2500.040 ms\",\"context\":\"while updating tuple (0,1) in relation \\\"t\\\"\",\"query\":\"update t set v=v+10 where id=1;\",\"application_name\":\"psql\",\"backend_type\":\"client backend\",\"query_id\":\"-7921437448842505931\"}}",
+      "message": "[6afbafc1.e4-2] user=app,db=app,app=psql,client=10.244.1.7,LOG:  process 228 acquired ShareLock on transaction 761 after 2500.040 ms",
       "level": "info"
     },
     {
       "name": "slow statement, its text kept in the message (w4/721)",
       "line": "{\"level\":\"info\",\"ts\":\"2026-11-23T15:46:49.467579636Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w4721slow-1\",\"record\":{\"log_time\":\"2026-11-23 15:46:49.467 UTC\",\"user_name\":\"app\",\"database_name\":\"app\",\"process_id\":\"185\",\"connection_from\":\"192.168.88.192:38332\",\"session_id\":\"6b045fe7.b9\",\"session_line_num\":\"1\",\"command_tag\":\"SELECT\",\"session_start_time\":\"2026-11-23 15:46:47 UTC\",\"virtual_transaction_id\":\"3/0\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"duration: 2204.260 ms  statement: select 'w4-721 new slow', pg_sleep(2.2)\",\"application_name\":\"psql\",\"backend_type\":\"client backend\",\"query_id\":\"-2887515752610899524\"}}",
-      "message": "2026-11-23 15:46:49.467 UTC [185] LOG:  duration: 2204.260 ms  statement: select 'w4-721 new slow', pg_sleep(2.2)",
+      "message": "[6b045fe7.b9-1] user=app,db=app,app=psql,client=192.168.88.192,LOG:  duration: 2204.260 ms  statement: select 'w4-721 new slow', pg_sleep(2.2)",
       "level": "info"
     },
     {
+      "name": "a tenant connection received, before it names a role (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:18:14.650803715Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:18:14.650 UTC\",\"process_id\":\"191\",\"connection_from\":\"192.168.243.0:46334\",\"session_id\":\"6b2a6a86.bf\",\"session_line_num\":\"1\",\"session_start_time\":\"2026-12-22 12:18:14 UTC\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"connection received: host=192.168.243.0 port=46334\",\"backend_type\":\"not initialized\",\"query_id\":\"0\"}}",
+      "message": "[6b2a6a86.bf-1] user=[unknown],db=[unknown],app=[unknown],client=192.168.243.0,LOG:  connection received: host=192.168.243.0 port=46334",
+      "level": "info"
+    },
+    {
+      "name": "a tenant connection authenticated (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:18:14.747093882Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:18:14.746 UTC\",\"user_name\":\"app_user\",\"database_name\":\"app\",\"process_id\":\"191\",\"connection_from\":\"192.168.243.0:46334\",\"session_id\":\"6b2a6a86.bf\",\"session_line_num\":\"2\",\"command_tag\":\"authentication\",\"session_start_time\":\"2026-12-22 12:18:14 UTC\",\"virtual_transaction_id\":\"17/3\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"connection authenticated: identity=\\\"app_user\\\" method=scram-sha-256 (/var/lib/postgresql/data/pgdata/pg_hba.conf:26)\",\"backend_type\":\"client backend\",\"query_id\":\"-3399016967931260475\"}}",
+      "message": "[6b2a6a86.bf-2] user=app_user,db=app,app=[unknown],client=192.168.243.0,LOG:  connection authenticated: identity=\"app_user\" method=scram-sha-256 (/var/lib/postgresql/data/pgdata/pg_hba.conf:26)",
+      "level": "info"
+    },
+    {
+      "name": "a tenant connection authorized, before its application name applies (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:18:14.747132132Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:18:14.746 UTC\",\"user_name\":\"app_user\",\"database_name\":\"app\",\"process_id\":\"191\",\"connection_from\":\"192.168.243.0:46334\",\"session_id\":\"6b2a6a86.bf\",\"session_line_num\":\"3\",\"command_tag\":\"authentication\",\"session_start_time\":\"2026-12-22 12:18:14 UTC\",\"virtual_transaction_id\":\"17/3\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"connection authorized: user=app_user database=app application_name=psql SSL enabled (protocol=TLSv1.3, cipher=TLS_AES_256_GCM_SHA384, bits=256)\",\"backend_type\":\"client backend\",\"query_id\":\"-3399016967931260475\"}}",
+      "message": "[6b2a6a86.bf-3] user=app_user,db=app,app=[unknown],client=192.168.243.0,LOG:  connection authorized: user=app_user database=app application_name=psql SSL enabled (protocol=TLSv1.3, cipher=TLS_AES_256_GCM_SHA384, bits=256)",
+      "level": "info"
+    },
+    {
+      "name": "a tenant disconnection (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:18:14.944867007Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:18:14.944 UTC\",\"user_name\":\"app_user\",\"database_name\":\"app\",\"process_id\":\"191\",\"connection_from\":\"192.168.243.0:46334\",\"session_id\":\"6b2a6a86.bf\",\"session_line_num\":\"4\",\"command_tag\":\"idle\",\"session_start_time\":\"2026-12-22 12:18:14 UTC\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"disconnection: session time: 0:00:00.294 user=app_user database=app host=192.168.243.0 port=46334\",\"application_name\":\"psql\",\"backend_type\":\"client backend\",\"query_id\":\"0\"}}",
+      "message": "[6b2a6a86.bf-4] user=app_user,db=app,app=psql,client=192.168.243.0,LOG:  disconnection: session time: 0:00:00.294 user=app_user database=app host=192.168.243.0 port=46334",
+      "level": "info"
+    },
+    {
+      "name": "an autovacuum run has no client (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:18:55.594542429Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:18:55.594 UTC\",\"process_id\":\"198\",\"session_id\":\"6b2a6aaf.c6\",\"session_line_num\":\"1\",\"session_start_time\":\"2026-12-22 12:18:55 UTC\",\"virtual_transaction_id\":\"105/19\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"automatic vacuum of table \\\"app.public.walk\\\": index scans: 1\\npages: 0 removed, 18 remain, 18 scanned (100.00% of total)\\ntuples: 1000 removed, 1000 remain, 0 are dead but not yet removable\\nremovable cutoff: 758, which was 0 XIDs old when operation ended\\nnew relfrozenxid: 756, which is 2 XIDs ahead of previous value\\nfrozen: 0 pages from table (0.00% of total) had 0 tuples frozen\\nindex scan needed: 18 pages from table (100.00% of total) had 3000 dead item identifiers removed\\nindex \\\"walk_pkey\\\": pages: 13 in total, 0 newly deleted, 0 currently deleted, 0 reusable\\navg read rate: 0.000 MB/s, avg write rate: 51.824 MB/s\\nbuffer usage: 118 hits, 0 misses, 4 dirtied\\nWAL usage: 62 records, 4 full page images, 19269 bytes\\nsystem usage: CPU: user: 0.00 s, system: 0.00 s, elapsed: 0.00 s\",\"backend_type\":\"autovacuum worker\",\"query_id\":\"0\"}}",
+      "message": "[6b2a6aaf.c6-1] user=,db=,app=,client=,LOG:  automatic vacuum of table \"app.public.walk\": index scans: 1\npages: 0 removed, 18 remain, 18 scanned (100.00% of total)\ntuples: 1000 removed, 1000 remain, 0 are dead but not yet removable\nremovable cutoff: 758, which was 0 XIDs old when operation ended\nnew relfrozenxid: 756, which is 2 XIDs ahead of previous value\nfrozen: 0 pages from table (0.00% of total) had 0 tuples frozen\nindex scan needed: 18 pages from table (100.00% of total) had 3000 dead item identifiers removed\nindex \"walk_pkey\": pages: 13 in total, 0 newly deleted, 0 currently deleted, 0 reusable\navg read rate: 0.000 MB/s, avg write rate: 51.824 MB/s\nbuffer usage: 118 hits, 0 misses, 4 dirtied\nWAL usage: 62 records, 4 full page images, 19269 bytes\nsystem usage: CPU: user: 0.00 s, system: 0.00 s, elapsed: 0.00 s",
+      "level": "info"
+    },
+    {
+      "name": "a checkpoint has no client (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:20:25.538987095Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:20:25.538 UTC\",\"process_id\":\"29\",\"session_id\":\"6b2a69dd.1d\",\"session_line_num\":\"1\",\"session_start_time\":\"2026-12-22 12:15:25 UTC\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"checkpoint starting: time\",\"backend_type\":\"checkpointer\",\"query_id\":\"0\"}}",
+      "message": "[6b2a69dd.1d-1] user=,db=,app=,client=,LOG:  checkpoint starting: time",
+      "level": "info"
+    },
+    {
+      "name": "an IPv6 client names its host without the port (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:18:14.650803715Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:18:14.650 UTC\",\"process_id\":\"191\",\"connection_from\":\"fd00:10:244::7:51320\",\"session_id\":\"6b2a6b10.c8\",\"session_line_num\":\"1\",\"session_start_time\":\"2026-12-22 12:18:14 UTC\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"connection received: host=fd00:10:244::7 port=51320\",\"backend_type\":\"not initialized\",\"query_id\":\"0\"}}",
+      "message": "[6b2a6b10.c8-1] user=[unknown],db=[unknown],app=[unknown],client=fd00:10:244::7,LOG:  connection received: host=fd00:10:244::7 port=51320",
+      "level": "info"
+    },
+    {
+      "name": "bex's own session over the Unix socket: its connection received (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:15:25.645607054Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:15:25.637 UTC\",\"process_id\":\"40\",\"connection_from\":\"[local]\",\"session_id\":\"6b2a69dd.28\",\"session_line_num\":\"1\",\"session_start_time\":\"2026-12-22 12:15:25 UTC\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"connection received: host=[local]\",\"backend_type\":\"not initialized\",\"query_id\":\"0\"}}"
+    },
+    {
+      "name": "the instance manager's disconnection over the Unix socket (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:15:25.944078345Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:15:25.943 UTC\",\"user_name\":\"postgres\",\"database_name\":\"postgres\",\"process_id\":\"40\",\"connection_from\":\"[local]\",\"session_id\":\"6b2a69dd.28\",\"session_line_num\":\"4\",\"command_tag\":\"idle\",\"session_start_time\":\"2026-12-22 12:15:25 UTC\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"disconnection: session time: 0:00:00.395 user=postgres database=postgres host=[local]\",\"application_name\":\"cnpg-instance-manager\",\"backend_type\":\"client backend\",\"query_id\":\"0\"}}"
+    },
+    {
+      "name": "pg_isready's authorization over the Unix socket (w6/312)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-22T12:15:26.045670887Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w6312-walk-1\",\"record\":{\"log_time\":\"2026-12-22 12:15:26.045 UTC\",\"user_name\":\"postgres\",\"database_name\":\"postgres\",\"process_id\":\"46\",\"connection_from\":\"[local]\",\"session_id\":\"6b2a69dd.2e\",\"session_line_num\":\"3\",\"command_tag\":\"authentication\",\"session_start_time\":\"2026-12-22 12:15:25 UTC\",\"virtual_transaction_id\":\"2/1\",\"transaction_id\":\"0\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"connection authorized: user=postgres database=postgres application_name=pg_isready\",\"backend_type\":\"client backend\",\"query_id\":\"0\"}}"
+    },
+    {
       "name": "fatal with detail",
-      "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":77,\"error_severity\":\"FATAL\",\"message\":\"password authentication failed for user \\\"app\\\"\",\"detail\":\"Connection matched pg_hba.conf line 5\"}}",
-      "message": "t [77] FATAL:  password authentication failed for user \"app\" DETAIL:  Connection matched pg_hba.conf line 5",
+      "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":77,\"error_severity\":\"FATAL\",\"message\":\"password authentication failed for user \\\"app\\\"\",\"detail\":\"Connection matched pg_hba.conf line 5\",\"connection_from\":\"10.244.1.7:51310\",\"session_id\":\"6b2a6b00.4d\",\"session_line_num\":2,\"user_name\":\"app\",\"database_name\":\"app\",\"backend_type\":\"client backend\"}}",
+      "message": "[6b2a6b00.4d-2] user=app,db=app,app=[unknown],client=10.244.1.7,FATAL:  password authentication failed for user \"app\" DETAIL:  Connection matched pg_hba.conf line 5",
       "level": "error"
     },
     {
@@ -86,49 +140,49 @@
     {
       "name": "a tenant login as a role that does not exist is kept (w10/067)",
       "line": "{\"level\":\"info\",\"ts\":\"2026-12-14T15:02:00.100000000Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w10067-1\",\"record\":{\"database_name\":\"app\",\"connection_from\":\"10.0.0.7:51234\",\"session_line_num\":\"1\",\"transaction_id\":\"0\",\"backend_type\":\"client backend\",\"query_id\":\"0\",\"log_time\":\"2026-12-14 15:02:00.012 UTC\",\"user_name\":\"app_typo\",\"process_id\":\"88\",\"session_id\":\"6b1f8a28.58\",\"command_tag\":\"startup\",\"session_start_time\":\"2026-12-14 15:02:00 UTC\",\"virtual_transaction_id\":\"4/1\",\"error_severity\":\"FATAL\",\"sql_state_code\":\"28000\",\"message\":\"role \\\"app_typo\\\" does not exist\"}}",
-      "message": "2026-12-14 15:02:00.012 UTC [88] FATAL:  role \"app_typo\" does not exist",
+      "message": "[6b1f8a28.58-1] user=app_typo,db=app,app=[unknown],client=10.0.0.7,FATAL:  role \"app_typo\" does not exist",
       "level": "error"
     },
     {
       "name": "a tenant record naming the exporter's role is kept (w10/067)",
       "line": "{\"level\":\"info\",\"ts\":\"2026-12-14T15:03:00.100000000Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w10067-1\",\"record\":{\"database_name\":\"app\",\"connection_from\":\"10.0.0.7:51240\",\"session_line_num\":\"1\",\"transaction_id\":\"0\",\"backend_type\":\"client backend\",\"query_id\":\"0\",\"log_time\":\"2026-12-14 15:03:00.050 UTC\",\"user_name\":\"app\",\"process_id\":\"91\",\"session_id\":\"6b1f8a64.5b\",\"command_tag\":\"GRANT\",\"session_start_time\":\"2026-12-14 15:02:58 UTC\",\"virtual_transaction_id\":\"5/3\",\"error_severity\":\"ERROR\",\"sql_state_code\":\"42501\",\"message\":\"permission denied to grant role \\\"cnpg_metrics_exporter\\\"\",\"application_name\":\"psql\"}}",
-      "message": "2026-12-14 15:03:00.050 UTC [91] ERROR:  permission denied to grant role \"cnpg_metrics_exporter\"",
+      "message": "[6b1f8a64.5b-1] user=app,db=app,app=psql,client=10.0.0.7,ERROR:  permission denied to grant role \"cnpg_metrics_exporter\"",
       "level": "error"
     },
     {
       "name": "warning with hint",
-      "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":\"1\",\"error_severity\":\"WARNING\",\"message\":\"checkpoints are occurring too frequently\",\"hint\":\"Consider increasing max_wal_size.\"}}",
-      "message": "t [1] WARNING:  checkpoints are occurring too frequently HINT:  Consider increasing max_wal_size.",
+      "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":\"1\",\"error_severity\":\"WARNING\",\"message\":\"checkpoints are occurring too frequently\",\"hint\":\"Consider increasing max_wal_size.\",\"session_id\":\"6b2a69dd.1d\",\"session_line_num\":\"12\",\"backend_type\":\"checkpointer\"}}",
+      "message": "[6b2a69dd.1d-12] user=,db=,app=,client=,WARNING:  checkpoints are occurring too frequently HINT:  Consider increasing max_wal_size.",
       "level": "warning"
     },
     {
       "name": "error severity",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":79,\"error_severity\":\"ERROR\",\"message\":\"level control\"}}",
-      "message": "t [79] ERROR:  level control",
+      "message": "[-] user=,db=,app=,client=,ERROR:  level control",
       "level": "error"
     },
     {
       "name": "panic severity",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":80,\"error_severity\":\"PANIC\",\"message\":\"level control\"}}",
-      "message": "t [80] PANIC:  level control",
+      "message": "[-] user=,db=,app=,client=,PANIC:  level control",
       "level": "error"
     },
     {
       "name": "info severity",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":81,\"error_severity\":\"INFO\",\"message\":\"level control\"}}",
-      "message": "t [81] INFO:  level control",
+      "message": "[-] user=,db=,app=,client=,INFO:  level control",
       "level": "info"
     },
     {
       "name": "notice severity",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":82,\"error_severity\":\"NOTICE\",\"message\":\"level control\"}}",
-      "message": "t [82] NOTICE:  level control",
+      "message": "[-] user=,db=,app=,client=,NOTICE:  level control",
       "level": "info"
     },
     {
       "name": "debug severity",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":83,\"error_severity\":\"DEBUG1\",\"message\":\"level control\"}}",
-      "message": "t [83] DEBUG1:  level control",
+      "message": "[-] user=,db=,app=,client=,DEBUG1:  level control",
       "level": "debug"
     },
     {
@@ -149,25 +203,25 @@
     {
       "name": "record without a message (CNPG omits empty fields)",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":\"1\",\"error_severity\":\"WARNING\"}}",
-      "message": "t [1] WARNING:  ",
+      "message": "[-] user=,db=,app=,client=,WARNING:  ",
       "level": "warning"
     },
     {
       "name": "empty record",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{}}",
-      "message": " [] :  ",
+      "message": "[-] user=,db=,app=,client=,:  ",
       "level": "debug"
     },
     {
-      "name": "numeric process id",
-      "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":1048576,\"error_severity\":\"LOG\",\"message\":\"x\"}}",
-      "message": "t [1048576] LOG:  x",
+      "name": "numeric process id and line number",
+      "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":1048576,\"session_id\":\"6b2a69dc.19\",\"session_line_num\":1048576,\"error_severity\":\"LOG\",\"message\":\"x\"}}",
+      "message": "[6b2a69dc.19-1048576] user=,db=,app=,client=,LOG:  x",
       "level": "info"
     },
     {
       "name": "object detail",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":\"2\",\"error_severity\":\"ERROR\",\"message\":\"x\",\"detail\":{\"a\":1}}}",
-      "message": "t [2] ERROR:  x DETAIL:  {\"a\":1}",
+      "message": "[-] user=,db=,app=,client=,ERROR:  x DETAIL:  {\"a\":1}",
       "level": "error"
     },
     {

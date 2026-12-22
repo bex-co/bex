@@ -425,12 +425,12 @@ func TestCollectUnwrapsPostgresOnly(t *testing.T) {
 	stream := "2026-09-27T01:00:00Z {\"logger\":\"instance-manager\",\"msg\":\"Starting EventSource\"}\n" +
 		"2026-09-27T01:00:01Z {\"msg\":\"startup probe failing\",\"logging_pod\":\"dpg-x-1\"}\n" +
 		"2026-09-27T01:00:02Z {\"logger\":\"postgres\",\"msg\":\"Starting log pipe\"}\n" +
-		"2026-09-27T01:00:03Z {\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":\"9\",\"error_severity\":\"LOG\",\"message\":\"ready\"}}\n"
+		"2026-09-27T01:00:03Z {\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":\"9\",\"session_id\":\"6b2a69dc.9\",\"session_line_num\":\"6\",\"error_severity\":\"LOG\",\"message\":\"ready\"}}\n"
 	source := func(context.Context, string, string, string, int64) (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader(stream)), nil
 	}
 	pg, err := Collect(context.Background(), Instance{Name: "dpg-x", Kind: KindPostgres, Pods: []string{"dpg-x-1"}, PodLogs: source}, Query{Limit: 10})
-	if err != nil || len(pg) != 1 || pg[0].Message != "t [9] LOG:  ready" || pg[0].Labels["level"] != "info" {
+	if err != nil || len(pg) != 1 || pg[0].Message != "[6b2a69dc.9-6] user=,db=,app=,client=,LOG:  ready" || pg[0].Labels["level"] != "info" {
 		t.Errorf("postgres entries = %+v, %v; want only the unwrapped record", pg, err)
 	}
 	if len(pg) == 1 && (pg[0].Timestamp != "2026-09-27T01:00:03Z" || pg[0].Labels["service"] != "dpg-x" || pg[0].Labels["instance"] != "dpg-x-1" || pg[0].Labels["type"] != KindPostgres) {

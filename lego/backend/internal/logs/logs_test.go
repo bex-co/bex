@@ -2555,7 +2555,7 @@ func TestManagedPostgresPodLogsUnwrapCNPG(t *testing.T) {
 			`2026-07-05T00:00:01Z {"level":"info","logger":"instance-manager","msg":"Starting EventSource"}`,
 			`2026-07-05T00:00:01Z {"level":"info","msg":"startup probe failing","logging_pod":"dpg-test-1"}`,
 			`2026-07-05T00:00:01Z {"logger":"postgres","msg":"Starting log pipe"}`,
-			`2026-07-05T00:00:02Z {"logger":"postgres","msg":"record","record":{"log_time":"2026-07-05 00:00:02.000 UTC","process_id":"7","error_severity":"FATAL","message":"password authentication failed for user \"app\""}}`,
+			`2026-07-05T00:00:02Z {"logger":"postgres","msg":"record","record":{"log_time":"2026-07-05 00:00:02.000 UTC","user_name":"app","database_name":"app","process_id":"7","connection_from":"10.244.1.7:51310","session_id":"6b2a6b00.7","session_line_num":"2","error_severity":"FATAL","message":"password authentication failed for user \"app\"","backend_type":"client backend"}}`,
 			// The kubelet's own answer: a datastore read drops it, as the
 			// datastorelogs fallback does (w5/m122).
 			`unable to retrieve container logs for containerd://4336b7cbe0f1`,
@@ -2563,7 +2563,7 @@ func TestManagedPostgresPodLogsUnwrapCNPG(t *testing.T) {
 	}, sampleDatabase(postgresID), databasePod(postgresID, pod))
 
 	env := decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?resource="+postgresID+"&startTime="+fixtureDay))
-	if len(env.Logs) != 1 || env.Logs[0].Message != `2026-07-05 00:00:02.000 UTC [7] FATAL:  password authentication failed for user "app"` {
+	if len(env.Logs) != 1 || env.Logs[0].Message != `[6b2a6b00.7-2] user=app,db=app,app=[unknown],client=10.244.1.7,FATAL:  password authentication failed for user "app"` {
 		t.Fatalf("Postgres logs = %+v, want only the unwrapped record", env.Logs)
 	}
 	for _, label := range env.Logs[0].Labels {

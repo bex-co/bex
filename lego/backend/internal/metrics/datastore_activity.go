@@ -182,12 +182,14 @@ const lockWaitThresholdMillis = 1000
 
 // lockWaitLine matches the line PostgreSQL's log_lock_waits writes when a
 // waiting session is granted its lock, as the log shipper renders a CNPG
-// record ("<time> [<pid>] LOG:  <message>", deploy/gitops/base/log-shipper.yaml):
+// record ("[%c-%l] user=%u,db=%d,app=%a,client=%h,LOG:  <message>" since
+// w6/312, and "<time> [<pid>] LOG:  <message>" before it,
+// deploy/gitops/base/log-shipper.yaml):
 // `process 228 acquired ShareLock on transaction 761 after 2500.040 ms`. The
 // "still waiting" line of the same wait, written at deadlock_timeout, does not
 // match, so a wait is counted once, after it ends, and never while it lasts.
 // A wait that ends without the lock (a deadlock, a cancel) writes no such line.
-const lockWaitLine = `\] LOG:  process [0-9]+ acquired .+ after [0-9]+\.[0-9]+ ms`
+const lockWaitLine = `(,|\] )LOG:  process [0-9]+ acquired .+ after [0-9]+\.[0-9]+ ms`
 
 // NewLokiLockWaitsSource returns the production LockWaitsSource over the
 // Postgres log streams in Loki. base is BEX_LOKI_URL; hc as

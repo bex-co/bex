@@ -832,7 +832,9 @@ spec:
                 // PostgreSQL's csvlog as logger=postgres msg=record with the
                 // line under record.* (w8/030). Only PostgreSQL's output is the
                 // tenant's log, so this is an allow-list (w5/m122): a record is
-                // rewritten to PostgreSQL's own stderr shape with its severity
+                // rewritten to the stderr line Render's PostgreSQL writes, its
+                // log_line_prefix `[%c-%l] user=%u,db=%d,app=%a,client=%h,`
+                // then the severity and message (w6/312), with its severity
                 // as `level`, a line that is not a JSON object passes verbatim,
                 // and every other JSON object is the manager's and is dropped.
                 // CNPG omits empty record fields, so the templates default each
@@ -844,8 +846,11 @@ spec:
                     cnpg_json        = "`true`",
                     cnpg_record      = "logger == 'postgres' && msg == 'record' && type(record) == 'object'",
                     cnpg_ext_upgrade = "logger == 'extension-upgrade' && type(msg) == 'string' && msg != ''",
-                    pg_time          = "record.log_time",
-                    pg_pid           = "record.process_id",
+                    pg_session       = "record.session_id",
+                    pg_line_num      = "record.session_line_num",
+                    pg_db            = "record.database_name",
+                    pg_app           = "record.application_name",
+                    pg_client        = "record.connection_from",
                     pg_severity      = "record.error_severity",
                     pg_message       = "record.message",
                     pg_detail        = "record.detail",
@@ -868,17 +873,18 @@ spec:
                   action              = "drop"
                   drop_counter_reason = "cnpg_instance_manager"
                 }
-                // CNPG's metrics exporter logs in as its own platform role on
-                // every scrape, so its sessions' records are the platform's,
-                // not the tenant's: a new database's first scrapes, before the
-                // instance manager has created the role, logged a burst of
-                // FATAL role "cnpg_metrics_exporter" does not exist (w10/067).
-                // PostgreSQL names the role a session asked for in user_name
-                // even when it does not exist.
+                // A session over PostgreSQL's Unix socket (client [local]) is
+                // bex's own: inside a CNPG Pod only its processes reach the
+                // socket, and a tenant connects over TCP. With connections
+                // logged (w6/312) the instance manager's session every 10 s
+                // writes about 1,500 lines an hour, pg_isready's start the Pod,
+                // and the metrics exporter's first scrapes on a new database
+                // logged a burst of FATAL role "cnpg_metrics_exporter" does not
+                // exist (w10/067). datastorelogs.CNPGLine drops them too.
                 stage.drop {
-                  source              = "pg_user"
-                  value               = "cnpg_metrics_exporter"
-                  drop_counter_reason = "cnpg_metrics_exporter"
+                  source              = "pg_client"
+                  value               = "[local]"
+                  drop_counter_reason = "bex_local_session"
                 }
                 // Post-upgrade extension updates run in the primary's postgres
                 // container once the upgraded server starts (deploy/cnpg-operator
@@ -925,9 +931,20 @@ spec:
                 }
                 stage.match {
                   selector = "{cnpg_record=\"true\"}"
+                  // Render's prefix: the session id and the line's number in
+                  // it, then the role, database, application and client host.
+                  // A session not yet authenticated, or with no application
+                  // name, reads [unknown] there, and a process without a client
+                  // connection (the checkpointer, an autovacuum worker) leaves
+                  // all four empty, as PostgreSQL's prefix does. csvlog names
+                  // the client as host:port, and the prefix names the host.
+                  stage.template {
+                    source   = "pg_prefix"
+                    template = "[{{ "{{" }} or .pg_session \"\" {{ "}}" }}-{{ "{{" }} or .pg_line_num \"\" {{ "}}" }}] {{ "{{" }} if .pg_client {{ "}}" }}user={{ "{{" }} or .pg_user \"[unknown]\" {{ "}}" }},db={{ "{{" }} or .pg_db \"[unknown]\" {{ "}}" }},app={{ "{{" }} or .pg_app \"[unknown]\" {{ "}}" }},client={{ "{{" }} regexReplaceAll \":[0-9]+$\" .pg_client \"\" {{ "}}" }},{{ "{{" }} else {{ "}}" }}user=,db=,app=,client=,{{ "{{" }} end {{ "}}" }}"
+                  }
                   stage.template {
                     source   = "pg_line"
-                    template = "{{ "{{" }} or .pg_time \"\" {{ "}}" }} [{{ "{{" }} or .pg_pid \"\" {{ "}}" }}] {{ "{{" }} or .pg_severity \"\" {{ "}}" }}:  {{ "{{" }} or .pg_message \"\" {{ "}}" }}{{ "{{" }} if .pg_detail {{ "}}" }} DETAIL:  {{ "{{" }} .pg_detail {{ "}}" }}{{ "{{" }} end {{ "}}" }}{{ "{{" }} if .pg_hint {{ "}}" }} HINT:  {{ "{{" }} .pg_hint {{ "}}" }}{{ "{{" }} end {{ "}}" }}"
+                    template = "{{ "{{" }} .pg_prefix {{ "}}" }}{{ "{{" }} or .pg_severity \"\" {{ "}}" }}:  {{ "{{" }} or .pg_message \"\" {{ "}}" }}{{ "{{" }} if .pg_detail {{ "}}" }} DETAIL:  {{ "{{" }} .pg_detail {{ "}}" }}{{ "{{" }} end {{ "}}" }}{{ "{{" }} if .pg_hint {{ "}}" }} HINT:  {{ "{{" }} .pg_hint {{ "}}" }}{{ "{{" }} end {{ "}}" }}"
                   }
                   stage.template {
                     source   = "level"

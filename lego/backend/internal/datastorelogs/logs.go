@@ -29,6 +29,7 @@ package datastorelogs
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -282,13 +283,13 @@ func (in Instance) parseLine(pod, line string) (Entry, bool) {
 // manager: it logs its own JSON, re-emits PostgreSQL's csvlog as
 // logger=postgres msg=record with the line under record, and logs post-upgrade
 // extension updates under logger=extension-upgrade (w3/m724). A record becomes
-// PostgreSQL's own stderr shape with its severity as the level; an
-// extension-upgrade entry with a non-empty string msg is formatted as
-// "extension-upgrade: <msg>" with CNPG's level; a line that is not a JSON
-// object passes unchanged; any other JSON is the manager's and is dropped
-// (keep=false), as is a record of the metrics exporter's own session
-// (cnpgMetricsExporterRole). It reads the line as the shipper's JSON stage
-// does: exact keys, any value types.
+// the stderr line Render's PostgreSQL writes, recordPrefix then the severity
+// and message, with its severity as the level; an extension-upgrade entry
+// with a non-empty string msg is formatted as "extension-upgrade: <msg>" with
+// CNPG's level; a line that is not a JSON object passes unchanged; any other
+// JSON is the manager's and is dropped (keep=false), as is a record of a
+// session over the Pod's own socket (localSession). It reads the line as the
+// shipper's JSON stage does: exact keys, any value types.
 func CNPGLine(line string) (message, level string, keep bool) {
 	var entry map[string]any
 	if json.Unmarshal([]byte(line), &entry) != nil {
@@ -305,11 +306,11 @@ func CNPGLine(line string) (message, level string, keep bool) {
 	if entry["logger"] != "postgres" || entry["msg"] != "record" || !isRecord {
 		return "", "", false
 	}
-	if field(record["user_name"]) == cnpgMetricsExporterRole {
+	if field(record["connection_from"]) == localSession {
 		return "", "", false
 	}
 	severity := field(record["error_severity"])
-	message = fmt.Sprintf("%s [%s] %s:  %s", field(record["log_time"]), field(record["process_id"]), severity, field(record["message"]))
+	message = recordPrefix(record) + severity + ":  " + field(record["message"])
 	if detail := field(record["detail"]); detail != "" {
 		message += " DETAIL:  " + detail
 	}
@@ -319,14 +320,41 @@ func CNPGLine(line string) (message, level string, keep bool) {
 	return message, postgresLevel(severity), true
 }
 
-// cnpgMetricsExporterRole is the login CloudNativePG's metrics exporter scrapes
-// each instance as (apiv1.MetricsExporterUserName). Its sessions are the
-// platform's, and Render's Postgres logs show none of its platform's own: on a
-// new database the instance manager creates the role only after PostgreSQL
-// accepts connections, so the first scrapes logged a burst of FATAL "role
-// cnpg_metrics_exporter does not exist" (w10/067). PostgreSQL names the role a
-// session asked for in user_name even when it does not exist.
-const cnpgMetricsExporterRole = "cnpg_metrics_exporter"
+// recordPrefix writes a record's session the way Render's log_line_prefix,
+// `[%c-%l] user=%u,db=%d,app=%a,client=%h,`, starts each of its lines
+// (docs/render-artifacts/postgres-wal-settings.md, w6/312): the session id and
+// the line's number in it, then the role, database, application and client
+// host. A session not yet authenticated, or with no application name, reads
+// [unknown] there, and a process without a client connection (the
+// checkpointer, an autovacuum worker, the postmaster) leaves all four empty,
+// as PostgreSQL's prefix does. csvlog names the client as host:port, and the
+// prefix names only the host.
+func recordPrefix(record map[string]any) string {
+	var user, db, app, client string
+	if from := field(record["connection_from"]); from != "" {
+		user = cmp.Or(field(record["user_name"]), unknown)
+		db = cmp.Or(field(record["database_name"]), unknown)
+		app = cmp.Or(field(record["application_name"]), unknown)
+		client = clientPort.ReplaceAllString(from, "")
+	}
+	return fmt.Sprintf("[%s-%s] user=%s,db=%s,app=%s,client=%s,",
+		field(record["session_id"]), field(record["session_line_num"]), user, db, app, client)
+}
+
+// clientPort is the ":port" csvlog appends to a TCP client's host.
+var clientPort = regexp.MustCompile(`:[0-9]+$`)
+
+// unknown is what PostgreSQL's prefix writes for a session's empty role,
+// database or application name.
+const unknown = "[unknown]"
+
+// localSession is the client csvlog names for a session over PostgreSQL's
+// Unix socket. Inside a CNPG Pod only bex's own processes reach it, and a
+// tenant connects over TCP. The instance manager opens one every 10 s, about
+// 1,500 lines an hour with connections logged (w6/312); pg_isready's start
+// the Pod, and the metrics exporter's first scrapes on a new database logged
+// a burst of FATAL "role cnpg_metrics_exporter does not exist" (w10/067).
+const localSession = "[local]"
 
 // cnpgManagerLevel maps a CNPG instance-manager JSON level onto the shipper's
 // level vocabulary, matching the database_logs pipeline's template.

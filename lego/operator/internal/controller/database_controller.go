@@ -793,23 +793,17 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// dedicated spec.postgresql.shared_preload_libraries field — inside
 	// `parameters` it is a "fixed configuration parameter" the admission webhook
 	// rejects outright.
-	// log_lock_waits logs a wait that outlasts deadlock_timeout (1s) and, once
-	// the lock is granted, a second "acquired … after N ms" line: the event
-	// the Lock-Delayed Queries graph counts from the log store (w7/m430).
-	// log_min_duration_statement=2000 logs each statement that runs 2 s or
-	// longer as "duration: N ms  statement: …", Render's slow-query line
-	// (w4/721). Both are reloadable, so an existing database adopts them
-	// without a restart, and both sit under the tenant's parameters so a
-	// legacy declared value of any spelling wins. So do the planner and memory
-	// settings Render's configuration file runs (plannerParameters, w6/310),
-	// and its worker counts (workerParameters, w6/311), on every image: they
-	// are PostgreSQL's own, and every major takes them. max_worker_processes
-	// alone needs a restart, so a running Cluster keeps its figure until a
-	// restart it takes anyway (holdRestartParameter).
+	// The logging, planner and memory settings Render's configuration file
+	// runs (logParameters, w6/312; plannerParameters, w6/310) and its worker
+	// counts (workerParameters, w6/311) sit under the tenant's parameters, so
+	// a legacy declared value of any spelling wins. Every image takes them:
+	// they are PostgreSQL's own, and every major takes them. They reload, so
+	// an existing database adopts them without a restart, except
+	// max_worker_processes, which a running Cluster keeps until a restart it
+	// takes anyway (holdRestartParameter).
 	defaults := plannerParameters(p.plan)
 	maps.Copy(defaults, workerParameters())
-	defaults["log_lock_waits"] = "on"
-	defaults["log_min_duration_statement"] = "2000"
+	maps.Copy(defaults, logParameters())
 	pgParams := map[string]any{"pg_stat_statements.track": "all"}
 	for k, v := range p.parameters {
 		name := strings.ToLower(strings.TrimSpace(k))

@@ -95,7 +95,7 @@ type negationLine struct {
 }
 
 func pgRecord(at int, severity, message string) string {
-	return fmt.Sprintf(`{"logger":"postgres","msg":"record","record":{"log_time":"2026-07-05 00:00:%02d UTC","process_id":7,"error_severity":%q,"message":%q}}`, at, severity, message)
+	return fmt.Sprintf(`{"logger":"postgres","msg":"record","record":{"log_time":"2026-07-05 00:00:%02d UTC","process_id":7,"session_id":"6b2a69dd.1d","session_line_num":%d,"error_severity":%q,"message":%q,"backend_type":"checkpointer"}}`, at, at, severity, message)
 }
 
 // negationCorpus holds every level shape a project view reads: an App line at
@@ -110,8 +110,8 @@ var negationCorpus = []negationLine{
 	{projectWeb, "web-2", 4, `{"level":"","msg":"web no level"}`, "", "info"},
 	{projectCron, "nightly-1", 5, `{"level":"info","msg":"cron info"}`, "", "info"},
 	{projectCron, "nightly-1", 6, "cron plain", "", "info"},
-	{postgresID, postgresID + "-1", 7, pgRecord(7, "LOG", "checkpoint complete"), "2026-07-05 00:00:07 UTC [7] LOG:  checkpoint complete", "info"},
-	{postgresID, postgresID + "-1", 8, pgRecord(8, "ERROR", "deadlock detected"), "2026-07-05 00:00:08 UTC [7] ERROR:  deadlock detected", "error"},
+	{postgresID, postgresID + "-1", 7, pgRecord(7, "LOG", "checkpoint complete"), "[6b2a69dd.1d-7] user=,db=,app=,client=,LOG:  checkpoint complete", "info"},
+	{postgresID, postgresID + "-1", 8, pgRecord(8, "ERROR", "deadlock detected"), "[6b2a69dd.1d-8] user=,db=,app=,client=,ERROR:  deadlock detected", "error"},
 	{keyValueID, keyValueID + "-0", 9, "1:M 05 Jul 2026 00:00:09.000 * Ready to accept connections", "", "info"},
 	{keyValueID, keyValueID + "-0", 10, "1:M 05 Jul 2026 00:00:10.000 # WARNING overcommit_memory is set to 0", "", "warning"},
 }

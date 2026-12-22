@@ -595,7 +595,8 @@ class CriPartialTimestampTest(unittest.TestCase):
     FIRST chunk's timestamp, as the kubelet's pod-log API (the live tail) does,
     so history and live agree and the dashboard renders it once."""
 
-    PG_RECORD = json.loads(next(c["line"] for c in TENANT_LOG_LINES["postgres"] if c["name"] == "record"))
+    PG_CASE = next(c for c in TENANT_LOG_LINES["postgres"] if c["name"] == "record")
+    PG_RECORD = json.loads(PG_CASE["line"])
     PIPELINES = {
         "app_logs": ("app", APP_TARGET, "qa-m199-app"),
         "build_logs": ("build", BUILD_TARGET, "qa-m199-build"),
@@ -638,8 +639,7 @@ class CriPartialTimestampTest(unittest.TestCase):
             "database_logs", "postgres", PG_TARGET,
             [f"2026-10-11T10:35:00.100000001Z stdout P {line[:cut]}",
              f"2026-10-11T10:35:00.220000002Z stdout F {line[cut:]}"],
-            {"2026-09-27 01:00:02.123 UTC [42] LOG:  database system is ready to accept connections":
-             "2026-10-11T10:35:00.100000001Z"})
+            {self.PG_CASE["message"]: "2026-10-11T10:35:00.100000001Z"})
         self.assertEqual(next(iter(actual.values())).get("level"), "info")
 
     def test_partial_size_cap_still_truncates_with_first_stamp(self):
