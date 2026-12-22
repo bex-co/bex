@@ -237,3 +237,62 @@ func TestIsDeployableImageNeverEchoesTheSecret(t *testing.T) {
 		t.Fatalf("the answer carries the secret: %s", b)
 	}
 }
+
+// An image or a host the check refuses is refused before the stored secret is
+// read, so the verdict stands while the secret store is down.
+func TestIsDeployableImageJudgesTheImageBeforeReadingTheSecret(t *testing.T) {
+	s, _, transport := imageCheckService(t)
+	ctx := context.Background()
+	cred, err := s.Create(ctx, CreateRequest{Host: registrytest.Host, Username: registrytest.Username, Secret: registrytest.Password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Secret.(*fakeSecretKV).failGet = errors.New("secret store down")
+
+	got, errs := checkGQL(t, s, ctx, "Not An Image", cred.ID)
+	wantAnswer(t, got, errs, false, registryread.FailureInvalidInputURL)
+	got, errs = checkGQL(t, s, ctx, "ghcr.io/acme/app:1", cred.ID)
+	wantAnswer(t, got, errs, false, registryread.FailureInvalidRegistryCredential)
+	// The failing store is really wired: an image that passes both does read it.
+	if _, errs := checkGQL(t, s, ctx, registrytest.Ref("acme/app:1"), cred.ID); len(errs) == 0 {
+		t.Fatal("a matching image answered without the stored secret")
+	}
+	if n := transport.n.Load(); n != 0 {
+		t.Fatalf("the refusals made %d registry requests", n)
+	}
+}
+
+// freshDenyRoles allows from the cache and denies authoritatively.
+type freshDenyRoles struct{ credentialRoles }
+
+func (freshDenyRoles) CheckFresh(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
+// The stored secret is used on an uncached decision only.
+func TestIsDeployableImageDecidesUncachedBeforeUsingTheSecret(t *testing.T) {
+	s, reg, transport := imageCheckService(t)
+	reg.Push("private/app:1", registryread.DefaultPlatform)
+	s.Workspace = credentialWorkspaces{}
+	s.Authz = credentialRoles{}
+	admin := core.WithIdentity(context.Background(), core.Identity{Subject: "admin", Method: "session"})
+	cred, err := s.Create(admin, CreateRequest{Host: registrytest.Host, Username: registrytest.Username, Secret: registrytest.Password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := registrytest.Ref("private/app:1")
+	if v, err := s.IsDeployableImage(admin, image, cred.ID); err != nil || !v.Deployable {
+		t.Fatalf("an allowed caller = %+v, %v; want deployable", v, err)
+	}
+
+	// A read of the secret would answer this error instead of the refusal.
+	s.Secret.(*fakeSecretKV).failGet = errors.New("the secret was read")
+	transport.n.Store(0)
+	s.Authz = freshDenyRoles{}
+	if v, err := s.IsDeployableImage(admin, image, cred.ID); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("a caller only the cache allows = %+v, %v; want forbidden", v, err)
+	}
+	if n := transport.n.Load(); n != 0 {
+		t.Fatalf("a refused caller made %d registry requests, want none", n)
+	}
+}

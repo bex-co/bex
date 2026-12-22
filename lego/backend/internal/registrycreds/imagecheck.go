@@ -52,33 +52,39 @@ func (s *Service) IsDeployableImage(ctx context.Context, imageURL, credentialID 
 	workspace := s.WorkspaceOrDefault(ctx)
 	imageURL = strings.TrimSpace(imageURL)
 
-	var cred *registryread.Credential
-	var credHost string
+	var row store.RegistryCredential
 	if credentialID != "" {
 		if !s.configured() {
 			return registryread.Verdict{}, core.ErrRegistryCredentialsUnavailable
 		}
-		row, err := s.Store.GetRegistryCredential(ctx, workspace, credentialID)
-		if err != nil {
+		var err error
+		if row, err = s.Store.GetRegistryCredential(ctx, workspace, credentialID); err != nil {
 			return registryread.Verdict{}, mapStoreErr(err)
+		}
+	}
+
+	// What create refuses is refused here first, without a dial or a read of
+	// the stored secret.
+	if err := store.ValidateImage(imageURL); err != nil {
+		return registryread.Refused(registryread.FailureInvalidInputURL, err.Error()), nil
+	}
+	var cred *registryread.Credential
+	if credentialID != "" {
+		// The deploy's pull secret names one registry host; another host's image
+		// would be pulled anonymously and the credential never used.
+		if host := registryHost(imageURL); !sameRegistryHost(row.Host, host) {
+			return registryread.Refused(registryread.FailureInvalidRegistryCredential,
+				"the registry credential is for "+row.Host+", not "+host), nil
+		}
+		// The stored secret is used on an uncached decision only.
+		if err := s.AuthorizeFresh(ctx, core.RelCanView); err != nil {
+			return registryread.Verdict{}, err
 		}
 		password, err := s.storedSecret(ctx, workspace, row.ID)
 		if err != nil {
 			return registryread.Verdict{}, err
 		}
 		cred = &registryread.Credential{Username: row.Username, Password: password}
-		credHost = row.Host
-	}
-
-	// What create refuses is refused here first, without a dial.
-	if err := store.ValidateImage(imageURL); err != nil {
-		return registryread.Refused(registryread.FailureInvalidInputURL, err.Error()), nil
-	}
-	// The deploy's pull secret names one registry host; another host's image
-	// would be pulled anonymously and the credential never used.
-	if host := registryHost(imageURL); cred != nil && !sameRegistryHost(credHost, host) {
-		return registryread.Refused(registryread.FailureInvalidRegistryCredential,
-			"the registry credential is for "+credHost+", not "+host), nil
 	}
 
 	checker := s.imageChecker()
