@@ -1,0 +1,53 @@
+# CoreDNS keeps its two replicas on two nodes, and one of them serving through a
+# drain (w9-routine/164). kubeadm created the Deployment with a preferred spread
+# only, and both replicas started on the first control-plane node, so losing or
+# draining that one node took cluster DNS down.
+#
+# This is a partial Deployment. Argo server-side applies it, so it owns only the
+# fields below; kubeadm's stay as they are, and a Cluster API roll patches only
+# the image and the Corefile volume. Do not add an image or a replica count
+# here. The required rule stops a roll from stacking the replicas again. The
+# preferred one keeps them on the control plane, off the nodes that run
+# customers' code and that the autoscaler removes.
+#
+# Prod only: the local mock pins CoreDNS to its single control-plane node, where
+# the second replica would stay Pending and the budget would block a drain.
+# Never pruned or deleted with the Application, like the Corefile
+# (../../base/coredns.yaml): that would delete the cluster's DNS.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coredns
+  namespace: kube-system
+  annotations:
+    argocd.argoproj.io/sync-options: ServerSideApply=true,Prune=false,Delete=false
+spec:
+  template:
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: coredns
+  namespace: kube-system
+spec:
+  minAvailable: 1
+  # A replica that is not ready serves nobody, so it never holds a drain.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      k8s-app: kube-dns
