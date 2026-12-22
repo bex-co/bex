@@ -129,13 +129,14 @@ func TestReconcileGivesTheSandboxNamespaceItsRoom(t *testing.T) {
 		}
 	}
 	// The figures a Pro workspace's sandbox namespace reaches: 10 groups of
-	// 1,000 `8c-16g` pods on top of the plan's 116 CPU of limits and 500 pods.
+	// 5,000 `8c-16g` pods (w41/002) on top of the plan's 116 CPU of limits and
+	// 500 pods.
 	sandboxCPU, _ := SandboxComputeLimits(PlanPro)
-	if got, want := sandboxCPU.Value(), int64(116+10*1000*8); got != want {
+	if got, want := sandboxCPU.Value(), int64(116+10*5000*8); got != want {
 		t.Errorf("Pro sandbox CPU limits = %d, want %d", got, want)
 	}
 	pods := quotaForRegime(PlanPro, RegimeSandbox)[corev1.ResourcePods]
-	if got, want := pods.Value(), int64(500+10*1000); got != want {
+	if got, want := pods.Value(), int64(500+10*5000); got != want {
 		t.Errorf("Pro sandbox pods = %d, want %d", got, want)
 	}
 }

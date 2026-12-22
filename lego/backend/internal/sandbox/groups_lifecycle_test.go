@@ -387,8 +387,10 @@ func TestLoweredCeilingBindsStoredLimits(t *testing.T) {
 	g := f.createGroup(t, "big")
 	f.mustCreate(t, g.ID)
 	f.mustCreate(t, g.ID)
-	if g.ConcurrencyLimit != RenderMaxGroupConcurrency {
-		t.Fatalf("fixture: the group stores %d", g.ConcurrencyLimit)
+	stored, err := f.st.SandboxGroup(context.Background(), f.ws, g.ID)
+	if err != nil || stored.ConcurrencyLimit != RenderMaxGroupConcurrency || g.ConcurrencyLimit != core.ConcurrentSandboxes(store.PlanPro) {
+		t.Fatalf("fixture: the group stores %d (%v) and reads %d, want %d and Pro's %d",
+			stored.ConcurrencyLimit, err, g.ConcurrencyLimit, RenderMaxGroupConcurrency, core.ConcurrentSandboxes(store.PlanPro))
 	}
 
 	f.svc.MaxGroupConcurrency = 2 // the operator lowers BEX_SANDBOX_MAX_GROUP_CONCURRENCY
