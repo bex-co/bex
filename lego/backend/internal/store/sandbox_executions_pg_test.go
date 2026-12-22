@@ -119,6 +119,34 @@ func TestSandboxExecutionsPG(t *testing.T) {
 	}
 }
 
+// w22/m1208: a sandbox run session is recorded with operation `session`, and
+// its signal death's exit code -1 with it, so its execution reads like any
+// other. An operation outside Render's run and file operations is refused.
+func TestSandboxExecutionRecordsASessionPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-execs-session").ID
+	stamp := time.Now().UnixNano()
+	box, id := fmt.Sprintf("sbx-s%d", stamp), fmt.Sprintf("exe-%d-s", stamp)
+	start := time.Now().Add(-time.Minute).UTC().Truncate(time.Microsecond)
+	if err := st.RecordSandboxExecution(ctx, SandboxExecution{ID: id, WorkspaceID: ws, SandboxID: box, Type: "runs",
+		Operation: "session", Command: "sleep 600", Subject: "s", StartedAt: start}); err != nil {
+		t.Fatalf("a session's record was refused: %v", err)
+	}
+	signaled := -1
+	if err := st.StopSandboxExecution(ctx, ws, id, start.Add(time.Second), &signaled); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.SandboxExecution(ctx, ws, box, id)
+	if err != nil || got.Operation != "session" || got.Command != "sleep 600" || got.ExitCode == nil || *got.ExitCode != -1 {
+		t.Fatalf("session record = %+v (err %v), want operation session, its command and exit code -1", got, err)
+	}
+	if err := st.RecordSandboxExecution(ctx, SandboxExecution{ID: id + "-x", WorkspaceID: ws, SandboxID: box, Type: "runs",
+		Operation: "exec", Subject: "s", StartedAt: start}); err == nil {
+		t.Error("an operation outside Render's sync|stream|session|upload|download was stored")
+	}
+}
+
 // w8/m151: an open execution refreshed by its stream stays open; one whose
 // stream went away is stopped at its last heartbeat, or at its start when it
 // was never seen; a stopped record is left alone.
