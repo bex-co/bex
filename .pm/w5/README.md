@@ -62,7 +62,7 @@ Outbound webhooks, after the round 18 queue. The user asked to file the proposal
 
 User request 2026-12-10: research how to fix CVE-2026-124275, code execution in kube-apiserver through a racy client-go jsonpath on CRD printer columns; then fix it and land. Production's apiservers run v1.34.9, which has no fix.
 
-- [ ] **m988** — **Unparked 2026-12-21** (production access works again: the post-rebuild SSH key and host-key pin are installed, and `fetch-app-kubeconfig.sh` reaches 20 Ready Nodes on v1.35.12): next w5/m988/t008's live checks (`verify-substrate.sh`, the App and Postgres smokes, one etcd and one OpenBao backup Job, a live Cluster Autoscaler scale-up), then w5/m988/t009 and w5/m988/t011 — [kube-apiserver on a CVE-2026-124275-fixed release: the advisory's admission policy now, then Cilium 1.20 and a staged hop to v1.35.12](m988/README.md) (11 tasks; 11h total) ← user request 2026-12-10
+- [ ] **m988** — w5/m988/t008 done 2026-12-21 (on the rebuilt cluster: `verify-substrate.sh` checks 1–10, the App and Postgres smokes, one etcd and one OpenBao backup Job, and Cluster Autoscaler v1.35.3 scale-ups all passed): next w5/m988/t009, then w5/m988/t011 — [kube-apiserver on a CVE-2026-124275-fixed release: the advisory's admission policy now, then Cilium 1.20 and a staged hop to v1.35.12](m988/README.md) (11 tasks; 11h total) ← user request 2026-12-10
 
 ## Approved queue — 2026-12-10 (brainstorm round 17)
 
