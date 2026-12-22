@@ -116,11 +116,17 @@ func (s *Service) RepoCommit(ctx context.Context, name, ref string) (*core.GitCo
 
 // RepoEmpty is Render's `server.isGithubRepoEmpty` (w4/m995): whether the
 // service's Git repository has no commits, so nothing can deploy yet. A Viewer
-// may read it, as they may read the service. A service with no Git repository
-// of its own, or a resolver that cannot say, is not empty.
+// may read it, as they may read the service; a scoped API key needs git.view,
+// as for RepoCommits, checked here rather than at document admission because
+// the field rides every Server query and its resolver answers a failed read
+// as not empty. A service with no Git repository of its own, or a resolver
+// that cannot say, is not empty.
 func (s *Service) RepoEmpty(ctx context.Context, name string) (bool, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
 	if err != nil {
+		return false, err
+	}
+	if err := s.RequireKeyGrant(ctx, core.KeyGitView); err != nil {
 		return false, err
 	}
 	// A service that has served a release was built from a commit: its pages
