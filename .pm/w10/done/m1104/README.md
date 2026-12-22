@@ -34,5 +34,5 @@ Total: **10 tasks, ~7h55m**.
 - **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 identity, workspaces & account](../../../../docs/ADR018/identity-workspaces-account.md) *Workspace members & roles*; [ADR024](../../../../docs/ADR024-members.md).
 - **Expected outcome:** joining is the invitee's own choice and bound to the address invited; a forwarded or leaked link no longer lets another account join.
 - **Why now:** the divergence stands only because an earlier design chose it, which the parity rule forbids; signup is open, so invites reach people outside the team.
-- **Coordination:** [w34-routine/223](../../../w34-routine/done/223.md) (join gates) and [w34-routine/264](../../../w34-routine/264.md) (invite revoke gates) edit `members/service.go`; rebase rather than duplicate. w11/m8 (blocked) owns mobile invite acceptance.
+- **Coordination:** [w34-routine/223](../../../w34-routine/done/223.md) (join gates) and [w34-routine/264](../../../w34-routine/blocked/264.md) (invite revoke gates) edit `members/service.go`; rebase rather than duplicate. w11/m8 (blocked) owns mobile invite acceptance.
 - **Render parity task:** included (t007): REST, GraphQL, MCP and the dashboard change.

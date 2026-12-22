@@ -33,5 +33,5 @@ Total: **9 tasks, ~7h40m**.
 - **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 identity, workspaces & account](../../../../docs/ADR018/identity-workspaces-account.md) *Workspace members & roles*; [ADR024](../../../../docs/ADR024-members.md).
 - **Expected outcome:** an Admin re-invites anyone whose invite lapsed, and onboards a team in one action.
 - **Why now:** the expired-invite conflict blocks Admins today, and the recovery bex documents (Resend) needs an id no list returns.
-- **Coordination:** w10/m1107 t002 and w10/m1108 show the expired invites t002 returns. [w34-routine/264](../../../w34-routine/264.md) edits invite revoke in `members/service.go`.
+- **Coordination:** w10/m1107 t002 and w10/m1108 show the expired invites t002 returns. [w34-routine/264](../../../w34-routine/blocked/264.md) edits invite revoke in `members/service.go`.
 - **Render parity task:** included (t006): REST, GraphQL, MCP and the dashboard change.

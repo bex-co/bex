@@ -320,6 +320,20 @@ func TestSendTwoFactorReminders_OnlyAnAdminMaySendAndARefusalSendsNothing(t *tes
 	}
 }
 
+// An admin demoted on another replica, whose can_manage positive is still
+// cached here, sends nothing and leaves the day free (w34-routine/264).
+func TestSendTwoFactorReminders_AStalePositiveSendsNothing(t *testing.T) {
+	f := newReminderFixture(t)
+	f.require(t)
+	f.svc.Base.Authz = staleAllowChecker{}
+	if _, err := f.svc.SendTwoFactorReminders(ctxAs("admin-1"), f.workspace); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("SendTwoFactorReminders on a stale positive = %v, want ErrForbidden", err)
+	}
+	if len(f.mailer.recipients()) != 0 || len(f.days.last) != 0 {
+		t.Fatalf("a refused send mailed %v and claimed %v", f.mailer.recipients(), f.days.last)
+	}
+}
+
 func TestSendTwoFactorReminders_RefusedWhere2FAIsNotRequired(t *testing.T) {
 	f := newReminderFixture(t)
 	if _, err := f.svc.SendTwoFactorReminders(ctxAs("admin-1"), f.workspace); !isCoded(err, core.ErrConflict, core.CodeWorkspaceTwoFactorNotRequired) {

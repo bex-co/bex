@@ -1558,3 +1558,19 @@ func TestDelete_UsesFreshAuthorization(t *testing.T) {
 		t.Fatalf("stale-authorized delete removed the row: %v", err)
 	}
 }
+
+// A plan change asks for can_manage, a write relation, which the gate decides
+// uncached: a demoted admin's stale positive changes no plan (w34-routine/264).
+func TestChangePlan_UsesFreshAuthorization(t *testing.T) {
+	st := newFakeStore()
+	svc := allowSvc(st, &fakeGranter{}, &fakeRevoker{}, nil)
+	w, _ := svc.Create(ctxAs("user-a"), "acme", store.PlanPro)
+
+	svc.Base.Authz = staleAllowChecker{}
+	if _, err := svc.ChangePlan(ctxAs("user-a"), w.ID, store.PlanHobby); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("ChangePlan on a stale positive: want forbidden, got %v", err)
+	}
+	if got, err := st.GetTenant(context.Background(), w.ID); err != nil || got.Plan != store.PlanPro {
+		t.Fatalf("a refused plan change left %+v (%v), want the pro plan", got, err)
+	}
+}

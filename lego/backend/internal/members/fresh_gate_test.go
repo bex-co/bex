@@ -58,3 +58,20 @@ func TestRemoveFailsClosedOnFreshRevocation(t *testing.T) {
 		t.Errorf("denied Remove revoked tuples anyway: %v", g.revoked)
 	}
 }
+
+// Revoking an invite asks for can_manage, a write relation, which the gate
+// decides uncached: a demoted admin's stale positive leaves the invite pending
+// (w34-routine/264).
+func TestRevokeInviteFailsClosedOnFreshRevocation(t *testing.T) {
+	st := newFakeStore(store.PlanPro)
+	st.seedMember("admin-1", "admin")
+	st.invites["inv-1"] = store.Invite{ID: "inv-1", TenantID: "tea-1", Email: "p@example.com", Role: "developer"}
+	s := svc(st, newFakeGranter(), nil, staleAllowChecker{})
+
+	if err := s.RevokeInvite(ctxWith("admin-1"), "tea-1", "inv-1"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("RevokeInvite on a stale positive: %v, want ErrForbidden", err)
+	}
+	if _, ok := st.invites["inv-1"]; !ok {
+		t.Error("denied RevokeInvite deleted the invite anyway")
+	}
+}
