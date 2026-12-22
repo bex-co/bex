@@ -27,6 +27,7 @@ import {
   type TurnEndView,
   type TurnRetentionView,
 } from "@/features/agent-sessions/types";
+import { safeHttpHref } from "@/common/lib/external-url";
 
 /** Phases after which the session will not change on its own. */
 const TERMINAL_PHASES: ReadonlySet<AgentSessionPhase> = new Set([
@@ -131,7 +132,8 @@ export function toAgentSessionView(
     phase,
     status: wire.status ?? phase,
     headSha: wire.headSha ?? null,
-    prUrl: wire.prUrl || null,
+    // A PR link only when it is a web URL: every PR badge links this field.
+    prUrl: safeHttpHref(wire.prUrl) ?? null,
     // A real GitHub PR number is ≥ 1; the wire default 0 (no PR — a repo-less
     // chat-only session, or one that pushed nothing) normalizes to null so the
     // "PR is ready" phrase and PR card key off genuine delivery, not 0.

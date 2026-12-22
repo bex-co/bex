@@ -36,9 +36,10 @@ describe("eventTypesHiddenBy (Render's ?et=)", () => {
   });
 
   it("shows each type of a comma-separated list, ignoring spaces and names bex has not", () => {
-    expect(
-      shown(" DeployStarted , DeployEnded,,MaintenanceStarted"),
-    ).toEqual(["deploy_started", "deploy_ended"]);
+    expect(shown(" DeployStarted , DeployEnded,,MaintenanceStarted")).toEqual([
+      "deploy_started",
+      "deploy_ended",
+    ]);
   });
 
   it("hides nothing for no value, or one naming no type bex has", () => {
@@ -88,7 +89,9 @@ describe("eventTypesQueryFor (writing Render's ?et=, w3/160)", () => {
 
   it("removes et when every catalogued type is selected or none is", () => {
     expect(eventTypesQueryFor(new Set())).toBeUndefined();
-    expect(eventTypesQueryFor(new Set(["a_future_backend_type"]))).toBeUndefined();
+    expect(
+      eventTypesQueryFor(new Set(["a_future_backend_type"])),
+    ).toBeUndefined();
     expect(eventTypesQueryFor(new Set(SERVICE_EVENT_TYPES))).toBeUndefined();
   });
 
@@ -99,5 +102,14 @@ describe("eventTypesQueryFor (writing Render's ?et=, w3/160)", () => {
       expect(et).toBeDefined();
       expect(eventTypesHiddenBy(et)).toEqual(hidden);
     }
+  });
+});
+
+describe("eventTypesHiddenBy stays linear in the value's length", () => {
+  it("skips a name longer than any type in linear time and still reads the rest", () => {
+    const started = performance.now();
+    const types = shown(`${"A".repeat(100_000)},DeployEnded`);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(types).toEqual(["deploy_ended"]);
   });
 });

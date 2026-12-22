@@ -145,9 +145,10 @@ export function contentGroup(template: string): string {
 
 /**
  * Report a page view by route template; `location` is `pageLocation`'s result.
- * `set` makes the scrubbed location and title the page context of every later
- * event too — without it gtag falls back to `document.location` and
- * `document.title`, which carry resource ids, names and query strings.
+ * `set` makes the scrubbed location, referrer and title the page context of
+ * every later event too — without it gtag falls back to `document.location`,
+ * `document.referrer` and `document.title`, which carry resource ids, names
+ * and query strings.
  * `content_group` rides the event: gtag does not send a custom parameter that
  * was only `set`.
  */
@@ -159,6 +160,7 @@ export function trackPageView(page: {
   if (typeof window === "undefined") return;
   window.gtag?.("set", {
     page_location: page.location,
+    page_referrer: page.referrer,
     page_title: page.template,
   });
   window.gtag?.("event", "page_view", {

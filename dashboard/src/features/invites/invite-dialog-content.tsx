@@ -1,4 +1,4 @@
-import { Trans } from "react-i18next";
+import { TextValuesTrans } from "@/i18n/text-values-trans";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -52,7 +52,7 @@ function inviterNamed(invite: InviteDialogInvite) {
 function InviteDialogTitleText({ invite }: { invite: InviteDialogInvite }) {
   if (invite.kind === "organization")
     return (
-      <Trans
+      <TextValuesTrans
         i18nKey="invites.orgInvitedYou"
         values={{ organization: invite.name }}
         components={BOLD}
@@ -60,13 +60,13 @@ function InviteDialogTitleText({ invite }: { invite: InviteDialogInvite }) {
     );
   const inviter = inviterNamed(invite).title;
   return inviter ? (
-    <Trans
+    <TextValuesTrans
       i18nKey="invites.invitedYouTo"
       values={{ inviter, workspace: invite.name }}
       components={BOLD}
     />
   ) : (
-    <Trans
+    <TextValuesTrans
       i18nKey="invites.invitedYou"
       values={{ workspace: invite.name }}
       components={BOLD}
@@ -91,7 +91,7 @@ function InviteDialogAvatar({ invite }: { invite: InviteDialogInvite }) {
 function InviteDialogBodyText({ invite }: { invite: InviteDialogInvite }) {
   if (invite.kind === "organization")
     return (
-      <Trans
+      <TextValuesTrans
         i18nKey="invites.orgJoinWith"
         values={{ organization: invite.name }}
         components={BOLD}
@@ -99,13 +99,13 @@ function InviteDialogBodyText({ invite }: { invite: InviteDialogInvite }) {
     );
   const inviter = inviterNamed(invite).body;
   return inviter ? (
-    <Trans
+    <TextValuesTrans
       i18nKey="invites.joinWith"
       values={{ workspace: invite.name, inviter }}
       components={BOLD}
     />
   ) : (
-    <Trans
+    <TextValuesTrans
       i18nKey="invites.joinWithTeam"
       values={{ workspace: invite.name }}
       components={BOLD}
@@ -205,7 +205,11 @@ function InviteDialogActions({
 /** Render's joined dialog: "You’re officially part of <name>!" */
 function InviteJoinedText({ name }: { name: string }) {
   return (
-    <Trans i18nKey="invites.joinedTitle" values={{ name }} components={BOLD} />
+    <TextValuesTrans
+      i18nKey="invites.joinedTitle"
+      values={{ name }}
+      components={BOLD}
+    />
   );
 }
 

@@ -46,21 +46,29 @@ function countChar(text: string, target: string): number {
 }
 
 function trimTrailingSyntax(raw: string): string {
-  let out = trimControlTail(raw);
-  while (out.length > 0) {
-    const last = out[out.length - 1];
+  const out = trimControlTail(raw);
+  // How many more of each closer than its opener the URL holds, counted once
+  // and kept as the tail is cut, so trimming is linear in the URL's length.
+  let excess: Record<string, number> | undefined;
+  let end = out.length;
+  while (end > 0) {
+    const last = out[end - 1];
     if (TRAILING_PUNCTUATION.has(last)) {
-      out = out.slice(0, -1);
+      end--;
       continue;
     }
-    const opener = CLOSING_DELIMITERS[last];
-    if (opener && countChar(out, last) > countChar(out, opener)) {
-      out = out.slice(0, -1);
-      continue;
-    }
-    break;
+    if (!Object.hasOwn(CLOSING_DELIMITERS, last)) break;
+    excess ??= Object.fromEntries(
+      Object.entries(CLOSING_DELIMITERS).map(([closer, opener]) => [
+        closer,
+        countChar(out, closer) - countChar(out, opener),
+      ]),
+    );
+    if (excess[last] <= 0) break;
+    excess[last]--;
+    end--;
   }
-  return out;
+  return out.slice(0, end);
 }
 
 function isSafeHttpUrl(candidate: string): boolean {

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
-import { Trans } from "react-i18next";
+import { TextValuesTrans } from "@/i18n/text-values-trans";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -133,7 +133,7 @@ export function PromoteMemberDialog({
       {...dialog}
       title={t("organizations.promoteTitle")}
       description={
-        <Trans
+        <TextValuesTrans
           i18nKey="organizations.promoteDescription"
           values={{ identity }}
           components={{ who: <MemberName member={member} /> }}
@@ -143,7 +143,7 @@ export function PromoteMemberDialog({
       destructive={false}
     >
       <p className="text-sm text-muted-foreground">
-        <Trans
+        <TextValuesTrans
           i18nKey="organizations.promoteBody"
           values={{ identity }}
           components={BOLD}
@@ -181,7 +181,7 @@ export function RemoveMemberDialog({
       }}
       title={t("organizations.removeTitle")}
       description={
-        <Trans
+        <TextValuesTrans
           i18nKey="organizations.removeDescription"
           values={{ identity }}
           components={{ who: <MemberName member={member} /> }}
@@ -192,7 +192,7 @@ export function RemoveMemberDialog({
     >
       <div className="space-y-2 text-sm">
         <p>
-          <Trans
+          <TextValuesTrans
             i18nKey="organizations.removeBody"
             values={{ identity }}
             components={BOLD}
@@ -223,7 +223,7 @@ export function CancelInviteDialog({
       {...dialog}
       title={t("organizations.cancelInviteTitle")}
       description={
-        <Trans
+        <TextValuesTrans
           i18nKey="organizations.cancelInviteBody"
           values={{ email }}
           components={BOLD}

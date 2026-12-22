@@ -193,6 +193,7 @@ describe("installRouterTelemetry", () => {
         "set",
         {
           page_location: `${origin}/services/$serviceId`,
+          page_referrer: "",
           page_title: "/services/$serviceId",
         },
       ],
@@ -200,6 +201,7 @@ describe("installRouterTelemetry", () => {
         "set",
         {
           page_location: `${origin}/services/$serviceId/logs`,
+          page_referrer: `${origin}/services/$serviceId`,
           page_title: "/services/$serviceId/logs",
         },
       ],

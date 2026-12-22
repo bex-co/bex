@@ -310,3 +310,14 @@ describe("a long streaming chunk", () => {
     expect(container.textContent).toBe("Settled paragraph." + long(1_002));
   });
 });
+
+describe("MarkdownRenderer reads text that is not well-formed UTF-16", () => {
+  it.each([
+    ['<b title="\uDC00\uDC00">a</b> b', "a b"],
+    ["<!--\uDC00\uDC00--> b", "b"],
+    ["<b>a\uD800</b> b", "a\uFFFD b"],
+  ])("renders raw HTML holding lone surrogate halves: %j", (content, text) => {
+    const { container } = render(<MarkdownRenderer content={content} />);
+    expect(container.textContent?.trim()).toBe(text);
+  });
+});

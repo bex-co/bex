@@ -108,6 +108,12 @@ describe("WebhookDetailHeader", () => {
     expect(screen.queryByText("deploy_started")).not.toBeInTheDocument();
   });
 
+  it("shows a destination that is not a web URL as text, never as a link", () => {
+    const url = "ftp://example.com/hook";
+    render(<WebhookDetailHeader endpoint={endpoint({ url })} />);
+    expect(screen.getByText(url).closest("a")).toBeNull();
+  });
+
   it("renders an empty stored event filter as future-inclusive All events", () => {
     render(<WebhookDetailHeader endpoint={endpoint({ eventTypes: [] })} />);
     expect(screen.getByText("All events")).toBeInTheDocument();

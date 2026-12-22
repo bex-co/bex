@@ -110,6 +110,14 @@ describe("phase predicates", () => {
 });
 
 describe("toAgentSessionView", () => {
+  it.each([
+    "ftp://github.com/acme/widgets/pull/7",
+    "//github.com/x",
+    "/pull/7",
+  ])("keeps a PR link only when it is a web URL: %s", (prUrl) => {
+    expect(toAgentSessionView(wire({ prUrl, prNumber: 7 })).prUrl).toBeNull();
+  });
+
   it("projects every wire field and derives the phase helpers", () => {
     const view = toAgentSessionView(
       wire({

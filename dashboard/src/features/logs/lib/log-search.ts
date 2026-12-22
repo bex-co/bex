@@ -26,6 +26,7 @@ import {
   type LogRangeSearch,
 } from "./log-range";
 import { viewFieldLogLabel } from "./view-filters";
+import { logRecordId } from "./map";
 
 // The Logs tab's URL search state (w7/m42): every filter round-trips through
 // the query string so a filtered view is shareable, bookmarkable, and
@@ -254,7 +255,10 @@ export function logContextSearch(line: LogLine): {
     rangeStart: new Date(at - CONTEXT_SPAN_MS).toISOString(),
     rangeEnd: new Date(at + CONTEXT_SPAN_MS).toISOString(),
     contextLine:
-      line.key.length <= MAX_CONTEXT_KEY_LENGTH ? line.key : undefined,
+      logRecordId(line) !== undefined &&
+      line.key.length <= MAX_CONTEXT_KEY_LENGTH
+        ? line.key
+        : undefined,
   };
 }
 

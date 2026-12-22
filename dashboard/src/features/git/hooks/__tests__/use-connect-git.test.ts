@@ -37,7 +37,11 @@ describe("useConnectGit", () => {
       .fn()
       .mockResolvedValue({ data: { connectGit: { installUrl: INSTALL_URL } } });
     mockUseMutation.mockReturnValue([mutate]);
-    const fakeTab = { location: { href: "" }, close: vi.fn() };
+    const fakeTab = {
+      location: { href: "" },
+      close: vi.fn(),
+      opener: window as Window | null,
+    };
     const openMock = vi.fn().mockReturnValue(fakeTab);
     vi.stubGlobal("open", openMock);
     const location = { href: "" };
@@ -48,9 +52,11 @@ describe("useConnectGit", () => {
       await result.current.connect();
     });
 
-    // Tab is pre-opened synchronously (popup-blocker safe), then navigated.
+    // Tab is pre-opened synchronously (popup-blocker safe), then navigated,
+    // with no handle back on this page.
     expect(openMock).toHaveBeenCalledWith("", "_blank");
     expect(fakeTab.location.href).toBe(INSTALL_URL);
+    expect(fakeTab.opener).toBeNull();
     // The create page itself is never navigated away.
     expect(location.href).toBe("");
     expect(mutate).toHaveBeenCalledWith({ variables: { ownerId: "tea-1" } });

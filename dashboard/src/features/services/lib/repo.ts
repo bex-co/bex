@@ -64,7 +64,9 @@ function repoHost(repo: string): string | null {
   const http = httpRepo(repo);
   if (http) return http.host;
   const ssh = /^(?:ssh:\/\/(?:git@)?|git@)([^:/]+)[:/]/i.exec(repo);
-  return ssh ? ssh[1] : null;
+  // A host name only: the label and the browse link it becomes must name the
+  // same host, and userinfo or a backslash would let them differ.
+  return ssh && /^[a-z0-9.-]+$/i.test(ssh[1]) ? ssh[1] : null;
 }
 
 /** Path of a clone URL, without a leading slash or the trailing ".git". */
@@ -72,7 +74,9 @@ function repoPath(repo: string): string | null {
   const http = httpRepo(repo);
   if (http)
     return http.pathname.replace(/^\//, "").replace(/(?:\.git)?\/?$/, "");
-  const ssh = /^(?:ssh:\/\/(?:git@)?|git@)[^:/]+[:/](.+?)(?:\.git)?\/?$/i.exec(repo);
+  const ssh = /^(?:ssh:\/\/(?:git@)?|git@)[^:/]+[:/](.+?)(?:\.git)?\/?$/i.exec(
+    repo,
+  );
   return ssh ? ssh[1] : null;
 }
 

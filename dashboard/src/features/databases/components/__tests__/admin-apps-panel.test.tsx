@@ -308,6 +308,18 @@ describe("AdminAppsPanel", () => {
     }
   });
 
+  it("opens an app only at a web URL", () => {
+    state.apps = catalog({ url: "ftp://pghero.example.com" });
+    render(<AdminAppsPanel databaseId="dpg-1" />);
+    const pghero = screen.getByTestId("admin-app-pghero");
+    expect(
+      within(pghero).queryByRole("link", { name: /open app/i }),
+    ).toBeNull();
+    expect(
+      within(pghero).getByRole("button", { name: /open app/i }),
+    ).toBeDisabled();
+  });
+
   it("draws the skeleton's card frame while loading", () => {
     state.loading = true;
     render(<AdminAppsPanel databaseId="dpg-1" />);

@@ -121,7 +121,7 @@ async function pickRange(
 
 function line(i: number): LogLine {
   return {
-    key: `line-${i}`,
+    key: `id:line-${i}`,
     timestamp: `2026-07-15T12:00:${String(i % 60).padStart(2, "0")}Z`,
     instance: "dpg-example-1",
     message: i === 0 ? "checkpoint complete" : `line ${i}`,
@@ -652,7 +652,7 @@ describe("DatastoreLogViewer row menu (w3/m528)", () => {
       range: "custom",
       rangeStart: "2026-07-15T11:50:00.000Z",
       rangeEnd: "2026-07-15T12:10:00.000Z",
-      contextLine: "line-0",
+      contextLine: "id:line-0",
     });
   });
 
@@ -662,7 +662,7 @@ describe("DatastoreLogViewer row menu (w3/m528)", () => {
       <DatastoreLogViewer
         kind="keyvalue"
         resource="red-example"
-        contextLine="line-1"
+        contextLine="id:line-1"
       />,
     );
     expect(container.querySelector("[data-marked]")).toHaveTextContent(

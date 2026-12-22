@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { forgetStorageKeys } from "@/common/lib/forget-storage-keys";
 
 /**
  * Survive-the-redirect draft persistence for unsaved form work (w3/m80 t005).
@@ -19,6 +20,11 @@ import { useCallback } from "react";
  */
 const PREFIX = "bex:reauth-draft:";
 const DEFAULT_TTL_MS = 60 * 60 * 1000; // 1h
+
+/** Forget every unsaved draft of this tab (sign-out). */
+export function forgetReauthDrafts(): void {
+  forgetStorageKeys(() => window.sessionStorage, [PREFIX]);
+}
 
 interface StoredDraft<T> {
   at: number;

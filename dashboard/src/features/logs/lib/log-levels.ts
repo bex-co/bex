@@ -1,4 +1,5 @@
 import { LOG_TYPE_REQUEST, type LogLine } from "../types";
+import { ownValue } from "@/common/lib/own-value";
 
 /**
  * The mark a log row's level gutter draws (w3/m509). Render documents eight
@@ -39,7 +40,7 @@ const LEVELS: Record<string, LineLevel> = {
 export function lineLevel(
   line: Pick<LogLine, "level" | "type" | "statusCode">,
 ): LineLevel | null {
-  const named = LEVELS[line.level.toLowerCase()];
+  const named = ownValue(LEVELS, line.level.toLowerCase());
   if (named) return named;
   if (line.type !== LOG_TYPE_REQUEST || !/^[1-5]/.test(line.statusCode)) {
     return null;

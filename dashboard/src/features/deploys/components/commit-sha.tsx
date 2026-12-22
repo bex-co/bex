@@ -1,6 +1,7 @@
 import { ReservedLocalDateTime } from "@/common/components/local-time";
 import { isInstant } from "@/common/lib/format";
 import { cn } from "@/common/lib/utils/utils";
+import { safeHttpHref } from "@/common/lib/external-url";
 
 /**
  * A deploy's commit as Render shows it: the short SHA, linked to its diff on
@@ -19,7 +20,8 @@ export function CommitSha({
   className?: string;
 }) {
   const short = commitId.slice(0, 7);
-  if (!url) {
+  const href = safeHttpHref(url);
+  if (!href) {
     return (
       <span className={cn("font-mono", className)} title={commitId}>
         {short}
@@ -28,7 +30,7 @@ export function CommitSha({
   }
   return (
     <a
-      href={url}
+      href={href}
       target="_blank"
       rel="noreferrer"
       title={commitId}

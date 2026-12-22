@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
-import { Trans } from "react-i18next";
+import { TextValuesTrans } from "@/i18n/text-values-trans";
 import { Button } from "@/common/components/ui/button";
 import {
   Dialog,
@@ -139,7 +139,7 @@ function RemovalBody({
     case "cancel-invite":
       return (
         <p>
-          <Trans
+          <TextValuesTrans
             i18nKey="team.cancelInviteBody"
             values={{ email: removal.invite.email }}
             components={BOLD}
@@ -183,7 +183,7 @@ function RemovalBody({
           />
           <p>{t("team.removeBody")}</p>
           <p>
-            <Trans
+            <TextValuesTrans
               i18nKey="team.removeKeysBody"
               values={{ identity }}
               components={BOLD}

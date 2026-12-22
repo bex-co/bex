@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderHook } from "@testing-library/react";
 import { endBrowserSession } from "../logout";
+import { useReauthDraft } from "@/common/hooks/use-reauth-draft";
+import { SQL_HISTORY_PREFIX } from "@/features/databases/lib/sql";
 import { memoryStorage } from "@/test/mocks/storage";
 import { dismissTwoFactorSetup } from "@/features/workspaces/lib/two-factor-setup-dismissal";
 import {
@@ -96,6 +99,26 @@ describe("endBrowserSession", () => {
     await endBrowserSession();
 
     expect(localStorage.getItem("bex-required-2fa-dismissed")).toBe("");
+  });
+
+  it("forgets what this account typed in the tab and keeps the rest", async () => {
+    createBrowserLogoutFlow.mockResolvedValue({
+      logout_url: "https://auth.example/logout?token=abc",
+    });
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 204 }));
+    clearStore.mockResolvedValue(undefined);
+    const { result } = renderHook(() =>
+      useReauthDraft<{ API_KEY: string }>("env:srv-1"),
+    );
+    result.current.save({ API_KEY: "typed-but-unsaved" });
+    sessionStorage.setItem(`${SQL_HISTORY_PREFIX}dpg-1`, '["select 1"]');
+    sessionStorage.setItem("bex.ory-flow.login", "flow-1");
+
+    await endBrowserSession();
+
+    expect(result.current.consumeRestored()).toBeNull();
+    expect(sessionStorage.getItem(`${SQL_HISTORY_PREFIX}dpg-1`)).toBeNull();
+    expect(sessionStorage.getItem("bex.ory-flow.login")).toBe("flow-1");
   });
 
   it("fetches the Kratos logout URL then drops cached session data", async () => {

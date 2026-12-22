@@ -260,7 +260,14 @@ const processor = unified()
   .use(rehypeSanitize, markdownSanitizeSchema)
   .freeze();
 
-function renderMarkdown(content: string) {
+// A lone UTF-16 surrogate half: one with no partner beside it.
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+function renderMarkdown(text: string) {
+  // The HTML parser takes only well-formed text, so each lone half shows as
+  // U+FFFD, as a browser shows it (String.prototype.toWellFormed).
+  const content = text.replace(LONE_SURROGATE, "\uFFFD");
   return toJsxRuntime(processor.runSync(processor.parse(content), content), {
     Fragment,
     jsx,

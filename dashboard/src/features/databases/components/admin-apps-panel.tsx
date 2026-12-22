@@ -35,6 +35,7 @@ import {
   ADMIN_APP_DESCRIPTION_CLASS,
   AdminAppsPanelSkeleton,
 } from "@/features/databases/components/admin-apps-panel-skeleton";
+import { safeHttpHref } from "@/common/lib/external-url";
 
 /**
  * Render's Postgres "Apps" page as a section of the database page (w4/m551,
@@ -137,6 +138,7 @@ function AdminAppCard({
   // Render disables Open app while the service deploys or cannot serve.
   const status = service ? deriveStatus(service).key : null;
   const serving = status === "running" || status === "sleeping";
+  const openHref = safeHttpHref(service?.url);
   return (
     <div
       className="flex flex-col justify-between gap-4 rounded-lg border p-4"
@@ -164,9 +166,9 @@ function AdminAppCard({
       </div>
       <div className="flex flex-wrap items-center gap-3">
         {service ? (
-          serving && service.url ? (
+          serving && openHref ? (
             <Button asChild size="sm">
-              <a href={service.url} target="_blank" rel="noreferrer">
+              <a href={openHref} target="_blank" rel="noreferrer">
                 {t("databases.adminAppOpen")}
                 <ExternalLink />
               </a>

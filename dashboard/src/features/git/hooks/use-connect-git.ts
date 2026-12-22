@@ -49,6 +49,10 @@ function useGitHubFlow(
     // Pre-open a blank tab in the click's gesture context so the later
     // navigation isn't blocked; stays null (and unused) in same-tab mode.
     const pending = newTab ? window.open("", "_blank") : null;
+    // `noopener` would make open() return null, leaving nothing to navigate,
+    // so cut the link by hand: whatever page the tab later shows has no
+    // handle on this one.
+    if (pending) pending.opener = null;
     setBusy(true);
     try {
       const url = await mint(currentWorkspaceId);

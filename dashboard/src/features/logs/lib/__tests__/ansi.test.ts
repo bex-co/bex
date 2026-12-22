@@ -355,3 +355,17 @@ describe("Render's `==>` forms (w32/m576)", () => {
     expect(classOf(spans, "==>")).toContain(green);
   });
 });
+
+describe("parseAnsi stays linear in the message's length", () => {
+  it("blanks the line from its start through the cursor", () => {
+    expect(text(parseAnsi(`abc${ESC}[1Kd`))).toBe("   d");
+  });
+
+  it("parses a message of many erase-to-start sequences quickly", () => {
+    const message = `x${ESC}[1K`.repeat(60_000);
+    const started = performance.now();
+    const spans = parseAnsi(message);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(text(spans)).toHaveLength(60_000);
+  });
+});

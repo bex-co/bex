@@ -25,7 +25,10 @@ import {
   useExecuteDatabaseQuery,
   type QueryResult,
 } from "@/features/databases/hooks/use-execute-database-query";
-import { isReadOnlySQL } from "@/features/databases/lib/sql";
+import {
+  isReadOnlySQL,
+  SQL_HISTORY_PREFIX,
+} from "@/features/databases/lib/sql";
 import type { SQLConsoleBlock } from "@/features/databases/lib/status";
 
 const RESULT_PAGE_SIZE = 50;
@@ -331,7 +334,7 @@ export function SQLConsole({
 }
 
 function historyKey(id: string) {
-  return `bex.sql-history.${id}`;
+  return `${SQL_HISTORY_PREFIX}${id}`;
 }
 
 function readHistory(id: string): string[] {

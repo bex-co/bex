@@ -67,3 +67,12 @@ describe("lineLevelText", () => {
     expect(lineLevelText({ level: "" }, "warning")).toBe("warning");
   });
 });
+
+describe("lineLevel reads only its own level names", () => {
+  it.each(["constructor", "__proto__"])(
+    "an app line with level %s names no level",
+    (level) => {
+      expect(lineLevel(app(level))).toBeNull();
+    },
+  );
+});

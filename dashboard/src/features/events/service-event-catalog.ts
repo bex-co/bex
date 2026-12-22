@@ -330,11 +330,19 @@ export function renderEventType(type: string): string {
     : type;
 }
 
+/** The longest catalogued type: a name's camelCase spelling is never longer. */
+const LONGEST_TYPE = Math.max(
+  ...SERVICE_EVENT_TYPES.map((type) => type.length),
+);
+
 /** A Render event type name (or bex's own) as bex's wire type. */
 function bexEventType(name: string): string {
   if (Object.hasOwn(BEX_EVENT_TYPE_BY_RENDER, name)) {
     return BEX_EVENT_TYPE_BY_RENDER[name];
   }
+  // A name longer than every catalogued type names none of them, so it is
+  // never converted, and the conversion's work stays bounded by that length.
+  if (name.length > LONGEST_TYPE) return name;
   return name
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")

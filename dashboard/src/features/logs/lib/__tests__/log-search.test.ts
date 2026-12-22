@@ -564,6 +564,15 @@ describe("View in context links (w3/m528)", () => {
     const long = line({ key: `1|i|${"x".repeat(600)}` });
     expect(logContextSearch(long)?.contextLine).toBeUndefined();
   });
+
+  it("marks only an identified record: a key that carries the message stays out of the link", () => {
+    const unidentified = line({ key: "1763634015250|i|the line text" });
+    expect(logContextSearch(unidentified)).toMatchObject({ range: "custom" });
+    expect(logContextSearch(unidentified)?.contextLine).toBeUndefined();
+    expect(
+      query(serviceLogContextHref("srv-a", unidentified)!).search,
+    ).not.toHaveProperty("contextLine");
+  });
 });
 
 // SSH into instance (w3/m528): Render links `${servicePath}/shell/${instance}`

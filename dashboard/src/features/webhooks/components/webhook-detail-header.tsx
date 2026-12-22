@@ -15,6 +15,7 @@ import {
 import { WebhookEventChips } from "@/features/webhooks/components/webhook-event-chips";
 import { disabledReasonText } from "@/features/webhooks/lib/disabled-reason";
 import type { WebhookEndpointView } from "@/features/webhooks/types";
+import { safeHttpHref } from "@/common/lib/external-url";
 
 /**
  * The /webhook/$webhookId header, Render's shape
@@ -45,6 +46,7 @@ export function WebhookDetailHeader({
     ? (creator ?? { label: endpoint.createdBy, member: null, pending: false })
     : null;
 
+  const endpointHref = safeHttpHref(endpoint.url);
   return (
     <div className="space-y-3 border-b px-4 py-4 sm:px-6">
       <div className="flex min-w-0 items-center gap-3">
@@ -98,14 +100,18 @@ export function WebhookDetailHeader({
           />
         </span>
         <span className="flex min-w-0 items-center gap-1">
-          <a
-            href={endpoint.url}
-            target="_blank"
-            rel="noreferrer"
-            className="truncate font-mono text-xs underline-offset-2 hover:underline"
-          >
-            {endpoint.url}
-          </a>
+          {endpointHref ? (
+            <a
+              href={endpointHref}
+              target="_blank"
+              rel="noreferrer"
+              className="truncate font-mono text-xs underline-offset-2 hover:underline"
+            >
+              {endpoint.url}
+            </a>
+          ) : (
+            <span className="truncate font-mono text-xs">{endpoint.url}</span>
+          )}
           <CopyTooltipButton
             value={endpoint.url}
             label={t("webhooks.copyUrl")}

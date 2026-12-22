@@ -1,5 +1,6 @@
 import type { InviteKind } from "@/common/lib/invite-token";
 import type { InviteDialogInvite } from "./invite-dialog-content";
+import { forgetStorageKeys } from "@/common/lib/forget-storage-keys";
 
 /**
  * Which invites this browser dismissed (w10/m1104), kept as Render keeps its
@@ -39,17 +40,7 @@ export function dismissInvite(kind: InviteKind, id: string): void {
 }
 
 export function forgetInviteDismissals(): void {
-  const store = storage();
-  if (!store) return;
-  try {
-    const keys = Array.from({ length: store.length }, (_, i) => store.key(i));
-    for (const key of keys) {
-      if (key && Object.values(PREFIX).some((prefix) => key.startsWith(prefix)))
-        store.removeItem(key);
-    }
-  } catch {
-    /* nothing to forget */
-  }
+  forgetStorageKeys(() => window.localStorage, Object.values(PREFIX));
 }
 
 /** The first pending invite this browser has not dismissed: workspaces first,

@@ -1,3 +1,13 @@
+import { forgetStorageKeys } from "@/common/lib/forget-storage-keys";
+
+/** The tab's SQL console history of a database: `<prefix><database id>`. */
+export const SQL_HISTORY_PREFIX = "bex.sql-history.";
+
+/** Forget the SQL console history of every database in this tab (sign-out). */
+export function forgetSqlHistory(): void {
+  forgetStorageKeys(() => window.sessionStorage, [SQL_HISTORY_PREFIX]);
+}
+
 const READ_ONLY_KEYWORDS = new Set([
   "select",
   "show",

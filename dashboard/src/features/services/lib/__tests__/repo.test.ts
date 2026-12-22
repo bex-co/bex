@@ -27,6 +27,15 @@ describe("repository display helpers", () => {
     );
   });
 
+  it.each([
+    "git@github.com@other.example:acme/web.git",
+    "git@github.com\\@other.example:acme/web.git",
+    "ssh://git@github.com@other.example/acme/web.git",
+  ])("links an SSH clone URL only when its host is a host name: %s", (repo) => {
+    expect(repoBrowseUrl(repo, "main")).toBeNull();
+    expect(formatRepoLabel(repo)).toBe(repo);
+  });
+
   it("keeps the host visible for scp-style SSH clone URLs", () => {
     expect(formatRepoLabel("git@git.example:owner/repo.git")).toBe(
       "git.example · owner / repo",

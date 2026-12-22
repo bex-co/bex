@@ -244,6 +244,12 @@ export const InlineMentionEditor = forwardRef<
           placeholder: () => runtime.placeholder,
         }),
         Mention.extend({
+          // A mention comes only from the picker (insertMention): pasted or
+          // inserted HTML stays text, so the label a person sees is always the
+          // session or repository the picker resolved.
+          parseHTML() {
+            return [];
+          },
           renderHTML({ node, HTMLAttributes }) {
             const kind = isRepoMentionId(node.attrs.id)
               ? "repo"

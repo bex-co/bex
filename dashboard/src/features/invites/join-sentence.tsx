@@ -1,4 +1,4 @@
-import { Trans } from "react-i18next";
+import { TextValuesTrans } from "@/i18n/text-values-trans";
 
 const BOLD = { b: <strong className="break-words text-foreground" /> };
 
@@ -12,7 +12,7 @@ export function JoinSentence({
   name: string;
 }) {
   return (
-    <Trans
+    <TextValuesTrans
       i18nKey={
         action === "signUp" ? "invites.signUpToJoin" : "invites.signInToJoin"
       }

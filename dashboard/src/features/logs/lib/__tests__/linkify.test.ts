@@ -178,3 +178,14 @@ describe("linkifySpans", () => {
     expect(linkifySpans(spans)).toBeNull();
   });
 });
+
+describe("linkifyText stays linear in the URL's length", () => {
+  it("trims a long run of unbalanced closers quickly", () => {
+    const url = "https://example.com/a";
+    const started = performance.now();
+    const segments = linkifyText(`${url}${")".repeat(100_000)}`);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    const link = segments?.find((s) => s.kind === "link");
+    expect(link?.kind === "link" && link.href).toBe(url);
+  });
+});

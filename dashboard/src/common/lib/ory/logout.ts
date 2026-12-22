@@ -6,6 +6,8 @@ import { reportSignOut } from "@/common/lib/ory/report-sign-out";
 import { clearLoginBlocks } from "@/features/workspaces/lib/workspace-login-block";
 import { forgetTwoFactorSetupDismissal } from "@/features/workspaces/lib/two-factor-setup-dismissal";
 import { forgetInviteDismissals } from "@/features/invites/invite-dismissal";
+import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
+import { forgetSqlHistory } from "@/features/databases/lib/sql";
 
 /**
  * True when Kratos refuses the logout flow because there is already no
@@ -37,6 +39,11 @@ export async function clearBrowserAccountState(): Promise<void> {
   // render-team-invite-dismissed-<id> keys too, so the next account is
   // offered its own invites afresh.
   forgetInviteDismissals();
+  // And what this account typed in the tab: unsaved editor drafts (secret
+  // values included) and SQL console history stay with it, never with the
+  // next account signed in here.
+  forgetReauthDrafts();
+  forgetSqlHistory();
   await getClient().clearStore();
 }
 

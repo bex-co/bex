@@ -148,7 +148,11 @@ describe("trackPageView", () => {
     expect(gtag.mock.calls).toEqual([
       [
         "set",
-        { page_location: location, page_title: "/services/$serviceId/logs" },
+        {
+          page_location: location,
+          page_referrer: "https://bex.co/docs",
+          page_title: "/services/$serviceId/logs",
+        },
       ],
       [
         "event",
