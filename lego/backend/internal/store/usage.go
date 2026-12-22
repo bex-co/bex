@@ -272,7 +272,7 @@ func (s *PGStore) UpsertUsageRows(ctx context.Context, rows []HourlyRow) error {
 // service it wrote no row for (closeIdleUsageSourceStreams). It is one
 // transaction, so a pass cut off mid-window (a rollout, a failed upsert)
 // commits none of it. The disk meter needs that because it resumes after its
-// newest row (LatestUsageWindowForKind): rows committed one by one let the
+// newest row (LatestDiskUsageWindow): rows committed one by one let the
 // next pass skip the services a cut-off pass had not reached, unbilled for
 // good (w6/132).
 func (s *PGStore) UpsertUsageWindow(ctx context.Context, kind, source string, window time.Time, rows []HourlyRow) error {

@@ -1523,13 +1523,13 @@ func (m *memStore) DiskUsageForWindow(_ context.Context, from, to time.Time) ([]
 	return out, nil
 }
 
-func (m *memStore) LatestUsageWindowForKind(_ context.Context, kind string) (time.Time, bool, error) {
+func (m *memStore) LatestDiskUsageWindow(_ context.Context) (time.Time, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var latest time.Time
 	found := false
 	for key := range m.usage {
-		if key.kind != kind {
+		if key.kind != UsageKindDiskGBSeconds {
 			continue
 		}
 		if !found || key.windowStart.After(latest) {

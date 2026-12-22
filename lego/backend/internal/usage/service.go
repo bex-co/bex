@@ -85,7 +85,7 @@ type UsageStore interface {
 	// The provisioned-disk meter reads control-plane rows rather than the
 	// cluster, so it needs its own window integration and its own cursor.
 	DiskUsageForWindow(ctx context.Context, from, to time.Time) ([]store.DiskUsageRow, error)
-	LatestUsageWindowForKind(ctx context.Context, kind string) (time.Time, bool, error)
+	LatestDiskUsageWindow(ctx context.Context) (time.Time, bool, error)
 	// The custom domain meter (w7/m429) reads verified domain rows and keeps
 	// its own cursor: a workspace within its included count writes no row.
 	CountedCustomDomains(ctx context.Context, before time.Time, workspaceID string) ([]store.CustomDomainUsage, error)
@@ -2100,7 +2100,7 @@ func (s *Service) catchUpDisksThrough(ctx context.Context, through time.Time) {
 	// a meter that has never written (0167's missing 'disk' source failed every
 	// window) then backfills what the horizon still allows.
 	window := floor
-	if cursor, ok, err := s.Store.LatestUsageWindowForKind(ctx, store.UsageKindDiskGBSeconds); err != nil {
+	if cursor, ok, err := s.Store.LatestDiskUsageWindow(ctx); err != nil {
 		log.Printf("usage: disk meter cursor: %v", err)
 		return
 	} else if ok {

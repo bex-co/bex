@@ -846,9 +846,9 @@ type Store interface {
 	// period. The row is retained so an already-billed period stays auditable.
 	DeleteDisk(ctx context.Context, id string) error
 	// DiskUsageForWindow integrates provisioned disk GB-seconds per service
-	// over [from, to); LatestUsageWindowForKind is that meter's cursor.
+	// over [from, to); LatestDiskUsageWindow is that meter's cursor.
 	DiskUsageForWindow(ctx context.Context, from, to time.Time) ([]DiskUsageRow, error)
-	LatestUsageWindowForKind(ctx context.Context, kind string) (time.Time, bool, error)
+	LatestDiskUsageWindow(ctx context.Context) (time.Time, bool, error)
 	ListDesiredApps(ctx context.Context) ([]DesiredApp, error)
 	// SetAppSuspended flips the row's suspended flag — the single write path
 	// for suspend/resume on store-managed Apps. bex-api's lifecycle verbs call
@@ -2732,13 +2732,12 @@ func (s *PGStore) DiskUsageForWindow(ctx context.Context, from, to time.Time) ([
 	return out, rows.Err()
 }
 
-// LatestUsageWindowForKind is the newest window any resource has recorded for
-// one meter kind — the cursor for a meter whose rows are computed for every
-// resource at once rather than resource by resource.
-func (s *PGStore) LatestUsageWindowForKind(ctx context.Context, kind string) (time.Time, bool, error) {
+// LatestDiskUsageWindow is the newest window the provisioned-disk meter has
+// recorded for any disk: that meter's cursor, since it writes a window's rows
+// for every disk at once rather than disk by disk.
+func (s *PGStore) LatestDiskUsageWindow(ctx context.Context) (time.Time, bool, error) {
 	var window *time.Time
-	if err := s.Pool.QueryRow(ctx,
-		`SELECT MAX(window_start) FROM usage_hourly WHERE kind = $1`, kind).Scan(&window); err != nil {
+	if err := s.Pool.QueryRow(ctx, latestDiskUsageWindowSQL).Scan(&window); err != nil {
 		return time.Time{}, false, err
 	}
 	if window == nil {
@@ -2746,6 +2745,12 @@ func (s *PGStore) LatestUsageWindowForKind(ctx context.Context, kind string) (ti
 	}
 	return window.UTC(), true, nil
 }
+
+// latestDiskUsageWindowSQL reads one entry, the newest, of the disk rows' own
+// index (0431, w22/109). The kind is a literal so that a generic plan can use
+// that partial index too: with it as a parameter, each call read all of
+// usage_hourly.
+const latestDiskUsageWindowSQL = `SELECT MAX(window_start) FROM usage_hourly WHERE kind = '` + UsageKindDiskGBSeconds + `'`
 
 func (s *PGStore) SetAppSuspended(ctx context.Context, id string, suspended bool) error {
 	tag, err := s.Pool.Exec(ctx,

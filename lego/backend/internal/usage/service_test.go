@@ -314,7 +314,7 @@ func (m *memUsageStore) SandboxUsageMetadata(_ context.Context, _ string, sandbo
 	return out, nil
 }
 
-// DiskUsageForWindow / LatestUsageWindowForKind back the store-derived disk
+// DiskUsageForWindow / LatestDiskUsageWindow back the store-derived disk
 // meter (ADR082 D9), which reads control-plane rows rather than Prometheus.
 func (m *memUsageStore) DiskUsageForWindow(_ context.Context, from, _ time.Time) ([]store.DiskUsageRow, error) {
 	m.mu.Lock()
@@ -322,13 +322,13 @@ func (m *memUsageStore) DiskUsageForWindow(_ context.Context, from, _ time.Time)
 	return m.diskRows[from.UTC()], nil
 }
 
-func (m *memUsageStore) LatestUsageWindowForKind(_ context.Context, kind string) (time.Time, bool, error) {
+func (m *memUsageStore) LatestDiskUsageWindow(_ context.Context) (time.Time, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var latest time.Time
 	found := false
 	for key, row := range m.rows {
-		if row.Kind != kind {
+		if row.Kind != store.UsageKindDiskGBSeconds {
 			continue
 		}
 		if !found || key.windowStart.After(latest) {

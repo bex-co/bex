@@ -49,23 +49,24 @@ func (n planNode) walk(visit func(planNode)) {
 
 // TestPGHotStatementsReadThroughTheirIndexes (w22/m1130): statements that run
 // on every model-credential mint, every inventory poll, every build-minutes,
-// bandwidth and free-hours sweep, every outbox metrics refresh and every usage
-// summary and unmetered-hour refresh read their tables through an index,
-// whichever plan Postgres picks, and never compile with JIT. On bex-db the
-// ceiling check read all of agent_model_usage_events per mint, the inventory
-// check all of product_inventory_batches per poll, the sweeps' month sums and
-// the outbox metrics all of usage_hourly's hot window (w22/104, w22/105,
-// w22/106), and a workspace's coverage read could be planned like the
+// bandwidth and free-hours sweep, every outbox metrics refresh, every disk
+// meter pass and every usage summary and unmetered-hour refresh read their
+// tables through an index, whichever plan Postgres picks, and never compile
+// with JIT. On bex-db the ceiling check read all of agent_model_usage_events
+// per mint, the inventory check all of product_inventory_batches per poll, the
+// sweeps' month sums and the outbox metrics all of usage_hourly's hot window
+// (w22/104, w22/105, w22/106), the disk meter's cursor all of usage_hourly
+// (w22/109), and a workspace's coverage read could be planned like the
 // fleet-wide one (w22/107). A small table makes a sequential scan the right
 // choice, so the tables are seeded the way production's are skewed and
 // analyzed first: one workspace holds nearly every recorded model request,
 // inventory holds weeks of five-minute buckets, usage_hourly three months of
-// every service's hourly rows, and the coverage tables ten days of hourly
-// evidence for every stream in 200 workspaces. Nor does any of them run a
-// subplan once per row, as the bandwidth sweep's attack-window test did. Both
-// plan kinds are forced because pgx's cached statements run custom plans five
-// times per connection and then the generic plan when it looks cheaper. The
-// pool is bex-api's own (ControlPlanePoolConfig).
+// every service's hourly rows and a few disks', and the coverage tables ten
+// days of hourly evidence for every stream in 200 workspaces. Nor does any of
+// them run a subplan once per row, as the bandwidth sweep's attack-window test
+// did. Both plan kinds are forced because pgx's cached statements run custom
+// plans five times per connection and then the generic plan when it looks
+// cheaper. The pool is bex-api's own (ControlPlanePoolConfig).
 func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -154,6 +155,13 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 		FROM generate_series(1, 24) s, generate_series(0, 2183) h,
 		     unnest(ARRAY['instance_seconds', 'egress_bytes', 'build_seconds']) k`,
 		inventoryFrom, busy.ID, quiet.ID, "srv-plans-"+stamp+"-")
+	// Three of the services have a disk, which the disk meter writes a row
+	// for every hour: one usage_hourly row in 25, near bex-db's one in 29.
+	exec(`INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, window_start, quantity, billing_export_state)
+		SELECT $2, $3 || s, $4, '', $1::timestamptz + h * interval '1 hour', 36000,
+		       CASE WHEN h >= 2183 - 50 THEN 'pending' ELSE 'emitted' END
+		FROM generate_series(8, 24, 8) s, generate_series(0, 2183) h`,
+		inventoryFrom, busy.ID, "srv-plans-"+stamp+"-", UsageKindDiskGBSeconds)
 	// Coverage streams for 200 workspaces: the busy one runs 30 services and
 	// each other three, and every service meters instance, egress and build. A
 	// fifth of the workspaces deleted a service on February 3. Each stream has
@@ -236,6 +244,12 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			lookups: []indexLookup{{"usage_hourly", "usage_hourly_billing_pending_idx", "window_start"}},
 		},
 		{
+			// MAX reads the index backwards from its newest entry, with no
+			// condition to look it up by.
+			name: "disk_cursor", sql: latestDiskUsageWindowSQL,
+			lookups: []indexLookup{{"usage_hourly", "usage_hourly_disk_window_idx", ""}},
+		},
+		{
 			name: "coverage_workspace", types: "timestamptz, timestamptz, text", sql: workspaceUsageCoverageStreamsSQL,
 			args: workspaceCoverage,
 			lookups: []indexLookup{
@@ -252,11 +266,15 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			unsorted: true,
 		},
 	} {
-		exec(fmt.Sprintf(`PREPARE %s (%s) AS %s`, c.name, c.types, c.sql))
+		prepared, executed := c.name, c.name
+		if c.types != "" {
+			prepared, executed = fmt.Sprintf("%s (%s)", c.name, c.types), fmt.Sprintf("%s (%s)", c.name, c.args)
+		}
+		exec(fmt.Sprintf(`PREPARE %s AS %s`, prepared, c.sql))
 		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 			exec(`SET plan_cache_mode = ` + mode)
 			var raw []byte
-			if err := pool.QueryRow(ctx, fmt.Sprintf(`EXPLAIN (FORMAT JSON) EXECUTE %s (%s)`, c.name, c.args)).Scan(&raw); err != nil {
+			if err := pool.QueryRow(ctx, `EXPLAIN (FORMAT JSON) EXECUTE `+executed).Scan(&raw); err != nil {
 				t.Fatalf("%s under %s: %v", c.name, mode, err)
 			}
 			var explained []struct {
@@ -284,7 +302,11 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 				}
 			})
 			for _, l := range c.lookups {
-				if !indexed[l] {
+				switch {
+				case indexed[l]:
+				case l.column == "":
+					t.Errorf("%s under %s does not read %s:\n%s", c.name, mode, l.index, raw)
+				default:
 					t.Errorf("%s under %s does not look up %s by %s:\n%s", c.name, mode, l.index, l.column, raw)
 				}
 			}
@@ -295,7 +317,8 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	}
 }
 
-// indexLookup is a table a statement reads through index by column.
+// indexLookup is a table a statement reads through index by column, or
+// through index at all when column is empty.
 type indexLookup struct{ table, index, column string }
 
 // literals quotes each value as an SQL string literal for EXECUTE's arguments.
