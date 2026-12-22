@@ -228,8 +228,12 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 		// workspace, so the call goes on with only those and with the
 		// refusal on its context: the SDK checks their schema, the tool its
 		// own rules for them, and the handler never runs (w37/m971).
-		ctx = mcputil.WithRefusal(ctx, mcpNoWorkspaceRefusal(call.Params.Name))
-		resolved = withMCPArguments(resolved, mcpArgumentsReadBeforeWorkspace(call.Params.Name, resolved.Params.Arguments))
+		// By-id tools also look the resource up before reading the workspace,
+		// so an id nothing the caller can view holds answers Render's lookup
+		// error instead of errNoWorkspace (w37/021).
+		refusal, lookupNotFound := gate.noWorkspaceRefusal(ctx, call.Params.Name, resolved.Params.Arguments)
+		ctx = mcputil.WithRefusal(ctx, refusal)
+		resolved = withMCPArguments(resolved, mcpArgumentsReadBeforeWorkspace(call.Params.Name, resolved.Params.Arguments, lookupNotFound))
 	}
 	return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
 }
@@ -293,17 +297,167 @@ func mcpReadsBeforeWorkspace(tool, arg string) bool {
 // Render handler reads before the workspace: the call answers the no-workspace
 // sentence whatever the others hold, and the SDK, which names one refused
 // argument, cannot pick one of them over an invalid argument read first.
-func mcpArgumentsReadBeforeWorkspace(tool string, args json.RawMessage) json.RawMessage {
+//
+// For update_environment_variables when replace is not true and the service
+// lookup is absent (lookupNotFound), Render calls ListEnvVars before reading
+// deploy (pkg/service/tools.go updateEnvVars), so deploy is dropped as well.
+func mcpArgumentsReadBeforeWorkspace(tool string, args json.RawMessage, lookupNotFound bool) json.RawMessage {
 	var all map[string]json.RawMessage
 	if json.Unmarshal(args, &all) != nil {
 		return args
 	}
 	maps.DeleteFunc(all, func(arg string, _ json.RawMessage) bool { return !mcpReadsBeforeWorkspace(tool, arg) })
+	if lookupNotFound && tool == "update_environment_variables" && !mcpBoolTrue(all["replace"]) {
+		delete(all, "deploy")
+	}
 	kept, err := json.Marshal(all)
 	if err != nil {
 		return args
 	}
 	return kept
+}
+
+func mcpBoolTrue(raw json.RawMessage) bool {
+	var b bool
+	return len(raw) > 0 && json.Unmarshal(raw, &b) == nil && b
+}
+
+// mcpPreWorkspaceLookup describes a Render by-id tool whose handler looks up
+// its resource before validate.WorkspaceMatches reads the workspace
+// (render-mcp-server 7466ded). With no workspace selected and a caller with
+// several, an id nothing the caller can view holds answers Render's lookup
+// error ("received response code 404: …"; update_blueprint wraps it) instead
+// of errNoWorkspace (w37/021). trim is whether the tool trims the id first.
+type mcpPreWorkspaceLookup struct {
+	arg  string
+	trim bool
+}
+
+// mcpLookupBeforeWorkspace is Render's write tools that look their resource up
+// first, and list_environment_variables. The read-only tools infer the
+// workspace from the id first (gate.inferredWorkspace, w37/023), which answers
+// for every id it looks up, so get_blueprint is not here and
+// list_environment_variables reaches the table only with a value inference
+// skips: a wfl- id or a bex service name.
+var mcpLookupBeforeWorkspace = map[string]mcpPreWorkspaceLookup{
+	"run_cron_job":                 {arg: "serviceId"},               // service/repo.go getCronJob
+	"cancel_cron_job_run":          {arg: "serviceId"},               // service/repo.go getCronJob
+	"suspend_service":              {arg: "serviceId", trim: true},   // service/tools.go suspensionHandler, repo.go getOwnedService
+	"resume_service":               {arg: "serviceId", trim: true},   // service/tools.go suspensionHandler, repo.go getOwnedService
+	"list_environment_variables":   {arg: "serviceId", trim: true},   // service/tools.go listEnvVars, repo.go ListEnvVarKeys
+	"update_environment_variables": {arg: "serviceId", trim: true},   // service/tools.go ListEnvVars (!replace), repo.go UpdateEnvVars; bex trims in updateEnvVarsServiceID
+	"trigger_deploy":               {arg: "serviceId"},               // deploy/repo.go TriggerDeploy
+	"plan_blueprint":               {arg: "blueprintId", trim: true}, // blueprint/id.go, repo.go CheckBlueprintWorkspace
+	"approve_blueprint":            {arg: "blueprintId", trim: true}, // blueprint/id.go, repo.go CheckBlueprintWorkspace
+	"update_blueprint":             {arg: "blueprintId", trim: true}, // blueprint/id.go, repo.go RetrieveBlueprintAndCheckWorkspace
+}
+
+// noWorkspaceRefusal is the refusal mcputil.WithRefusal carries for a call
+// that names no workspace from a caller with several: Render's lookup error
+// when tool looks up its resource before reading the workspace and nothing the
+// caller can view holds it (w37/021), and otherwise mcpNoWorkspaceRefusal.
+func (o mcpWorkspaceGate) noWorkspaceRefusal(ctx context.Context, tool string, arguments json.RawMessage) (refusal error, lookupNotFound bool) {
+	lookup, ok := mcpLookupBeforeWorkspace[tool]
+	if !ok {
+		return mcpNoWorkspaceRefusal(tool), false
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(arguments, &args) != nil {
+		return mcpNoWorkspaceRefusal(tool), false
+	}
+	raw, exists := args[lookup.arg]
+	if !exists {
+		return mcpNoWorkspaceRefusal(tool), false
+	}
+	id, err := decodeMCPStringParam(raw, lookup.arg)
+	if err != nil {
+		return mcpNoWorkspaceRefusal(tool), false
+	}
+	if lookup.trim {
+		id = strings.TrimSpace(id)
+	}
+	found, err := o.canViewLookupResource(ctx, lookup.arg, id)
+	if err != nil || found {
+		return mcpNoWorkspaceRefusal(tool), false
+	}
+	return mcpLookupNotFoundRefusal(tool, lookup.arg, id), true
+}
+
+// canViewLookupResource reports whether a live resource named by (arg, id)
+// exists in a workspace the caller can view. A non-nil error means the lookup
+// or authorization store could not answer (including store-off servers), so
+// the gate keeps errNoWorkspace rather than fabricating a 404.
+func (o mcpWorkspaceGate) canViewLookupResource(ctx context.Context, arg, id string) (bool, error) {
+	if o.base == nil {
+		return false, core.ErrAuthzUnavailable
+	}
+	switch arg {
+	case "serviceId":
+		if o.base.Client == nil {
+			return false, core.ErrAuthzUnavailable
+		}
+		owner, err := o.service(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if owner != "" {
+			return o.checkViewableOwner(ctx, owner)
+		}
+		// A typed id no live service holds, a blank or datastore id and a
+		// padded value name nothing; any other value may be a service's name,
+		// a bex extension.
+		if !isServiceLookupID(id) || isServiceLookupValue(id) || strings.TrimSpace(id) != id {
+			return false, nil
+		}
+		return o.base.HasViewableServiceByName(ctx, id)
+	case "blueprintId":
+		if o.blueprints == nil {
+			return false, core.ErrAuthzUnavailable
+		}
+		owner, err := o.blueprint(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if owner == "" {
+			return false, nil
+		}
+		return o.checkViewableOwner(ctx, owner)
+	}
+	return false, core.ErrAuthzUnavailable
+}
+
+func (o mcpWorkspaceGate) checkViewableOwner(ctx context.Context, owner string) (bool, error) {
+	switch err := o.base.CheckViewableWorkspace(ctx, owner); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, core.ErrAuthzUnavailable):
+		return false, err
+	default:
+		return false, nil
+	}
+}
+
+// mcpLookupNotFoundRefusal is Render's API lookup 404 as tool's handler
+// answers it (render-mcp-server 7466ded, pkg/client/client.go
+// ErrorFromResponse: "received response code 404: <REST message>").
+// update_blueprint wraps the Blueprint lookup error in pkg/blueprint/tools.go:208.
+// A bex service name list_environment_variables names is a value Render's
+// resource-workspace inference looks up before the handler runs (#292,
+// pkg/workspace/tools.go isServiceLookupID), so it answers inference's
+// not-found sentence; a wfl- id, which inference skips, answers the handler's.
+func mcpLookupNotFoundRefusal(tool, arg, id string) error {
+	if tool == "list_environment_variables" && isServiceLookupID(id) {
+		return errInferredResourceNotFound(id)
+	}
+	msg := core.ErrNotFound.Error()
+	if arg == "blueprintId" {
+		msg = core.NotFound("blueprint").Error()
+	}
+	err := fmt.Errorf("received response code 404: %s", msg)
+	if tool == "update_blueprint" {
+		return fmt.Errorf("The Blueprint could not be retrieved: %w. This call did not update it or start planning.", err)
+	}
+	return err
 }
 
 // mcpNoWorkspaceRefusal is errNoWorkspace as tool's Render handler answers

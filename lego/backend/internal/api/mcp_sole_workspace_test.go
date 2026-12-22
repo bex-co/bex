@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -68,24 +69,41 @@ func renderNoWorkspaceFor(tool string) string {
 	return renderNoWorkspace
 }
 
+// renderLookupNotFoundFor is what tool's Render handler answers when its
+// resource lookup 404s before validate.WorkspaceMatches reads the workspace
+// (render-mcp-server pkg/client/client.go ErrorFromResponse; update_blueprint
+// wraps it in pkg/blueprint/tools.go:207-209, w37/021).
+func renderLookupNotFoundFor(tool string) string {
+	switch tool {
+	case "plan_blueprint", "approve_blueprint":
+		return "received response code 404: blueprint not found"
+	case "update_blueprint":
+		return "The Blueprint could not be retrieved: received response code 404: blueprint not found. This call did not update it or start planning."
+	}
+	return "received response code 404: not found"
+}
+
 // validBeforeWorkspace holds, for each tool of mcpReadBeforeWorkspace, a call
-// whose arguments Render reads before the workspace are all valid, so with no
-// workspace selected it answers renderNoWorkspaceFor(tool) (w37/m971) — or,
-// for get_blueprint under resource-workspace (w37/023), Render's inferred
-// not-found sentence because every non-empty blueprintId runs inference first.
+// whose arguments Render reads before the workspace are all valid, and whose
+// by-id resource the caller can view in soleWorkspaceServer, so with no
+// workspace selected it answers renderNoWorkspaceFor(tool) (w37/m971,
+// w37/021) — or, for get_blueprint under resource-workspace (w37/023),
+// Render's inferred not-found sentence because every non-empty blueprintId
+// runs inference first. list_environment_variables names its service by name,
+// a bex extension inference skips.
 var validBeforeWorkspace = map[string]map[string]any{
 	"list_services":                {"type": "web_service", "mode": "compact", "includePreviews": false},
 	"list_projects":                {"cursor": "prj-x"},
 	"create_web_service":           {"name": "web", "runtime": "docker", "plan": "starter", "region": "oregon"},
 	"create_cron_job":              {"name": "cron", "runtime": "docker", "schedule": "0 * * * *", "plan": "starter"},
 	"create_static_site":           {"name": "site", "buildCommand": "make", "publishPath": "dist"},
-	"run_cron_job":                 {"serviceId": "srv-x", "cancelActiveRun": true},
-	"cancel_cron_job_run":          {"serviceId": "srv-x"},
-	"suspend_service":              {"serviceId": "srv-x"},
-	"resume_service":               {"serviceId": "srv-x"},
-	"list_environment_variables":   {"serviceId": "wfl-x"},
-	"update_environment_variables": {"serviceId": "srv-x", "envVars": []any{map[string]any{"key": "A", "value": "b"}}, "replace": false, "deploy": false},
-	"trigger_deploy":               {"serviceId": "srv-x", "clearCache": true},
+	"run_cron_job":                 {"serviceId": firstServiceID, "cancelActiveRun": true},
+	"cancel_cron_job_run":          {"serviceId": firstServiceID},
+	"suspend_service":              {"serviceId": firstServiceID},
+	"resume_service":               {"serviceId": firstServiceID},
+	"list_environment_variables":   {"serviceId": "first-web"},
+	"update_environment_variables": {"serviceId": firstServiceID, "envVars": []any{map[string]any{"key": "A", "value": "b"}}, "replace": false, "deploy": false},
+	"trigger_deploy":               {"serviceId": firstServiceID, "clearCache": true},
 	"create_key_value":             {"name": "kv"},
 	"create_postgres":              {"name": "pg"},
 	"list_log_label_values":        {"label": "level"},
@@ -93,9 +111,9 @@ var validBeforeWorkspace = map[string]map[string]any{
 	"list_blueprints":              {"limit": 5, "cursor": "exs-x"},
 	"create_blueprint":             {"repoUrl": "https://github.com/bex-co/sample", "existingResources": "adopt"},
 	"get_blueprint":                {"blueprintId": "exs-x"},
-	"plan_blueprint":               {"blueprintId": "exs-x"},
-	"update_blueprint":             {"blueprintId": "exs-x", "autoSync": false},
-	"approve_blueprint":            {"blueprintId": "exs-x", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "web", "key": "A", "value": ""}}},
+	"plan_blueprint":               {"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)},
+	"update_blueprint":             {"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "autoSync": false},
+	"approve_blueprint":            {"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "web", "key": "A", "value": ""}}},
 }
 
 func requireNoWorkspaceSelected(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any) {
@@ -109,8 +127,9 @@ func requireNoWorkspaceSelected(t *testing.T, cs *mcp.ClientSession, tool string
 	}
 }
 
-// soleWorkspaceServer has two workspaces, each running one service: "person"
-// belongs to both, "key-1" (an API key) and "solo" to the first only.
+// soleWorkspaceServer has two workspaces, each running one service (with its
+// srv- id), and a Blueprint in the second: "person" belongs to both, "key-1"
+// (an API key) and "solo" to the first only.
 func soleWorkspaceServer(t *testing.T) (srv *Server, base *core.Base, first, second store.Tenant) {
 	t.Helper()
 	st := newFakeWSStore()
@@ -118,9 +137,12 @@ func soleWorkspaceServer(t *testing.T) (srv *Server, base *core.Base, first, sec
 	second = mustCreate(t, st, "second", "hobby", "person")
 	st.addMember(first.ID, "key-1", "developer")
 	st.addMember(first.ID, "solo", "admin")
-	cl := fakeClient(appWithOwnerLabel("first-web", first.ID), appWithOwnerLabel("second-web", second.ID))
+	cl := fakeClient(appWithID("first-web", first.ID, firstServiceID), appWithID("second-web", second.ID, secondServiceID))
 	base = &core.Base{Client: cl, Namespace: "default", Workspace: &apiFakeResolver{store: st}}
-	return NewServer(base, Deps{WorkspaceStore: st}), base, first, second
+	blueprints := &blueprintFixtureStore{rows: map[string]store.Blueprint{
+		secondBlueprintKey: {ID: secondBlueprintKey, TenantID: second.ID, Name: "stack", Status: store.BlueprintStatusInSync},
+	}}
+	return NewServer(base, Deps{WorkspaceStore: st, BlueprintsStore: blueprints}), base, first, second
 }
 
 func serviceNames(t *testing.T, cs *mcp.ClientSession, args map[string]any) string {
@@ -365,21 +387,47 @@ func TestMCPSoleWorkspaceRuleOnRealMemberships(t *testing.T) {
 	st := store.NewPGStore(pool)
 
 	run := uniqueRunSuffix()
-	person, key := "person-"+run, "key-"+run
+	person, outsider, key := "person-"+run, "outsider-"+run, "key-"+run
 	first, err := st.CreateWorkspace(ctx, "first-"+run, store.PlanHobby, person)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), first.ID) })
 	second, err := st.CreateWorkspace(ctx, "second-"+run, store.PlanHobby, person)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), second.ID) })
+	third, err := st.CreateWorkspace(ctx, "third-"+run, store.PlanHobby, outsider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), third.ID) })
+	blueprint := func(tenant, name, status string) string {
+		t.Helper()
+		bp, err := st.UpsertBlueprint(ctx, store.Blueprint{
+			TenantID: tenant, Name: name, Repo: "https://github.com/acme/sole-" + name + "-" + run,
+			Branch: "main", Path: "render.yaml", Manifest: "services: []", Status: status,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids.BlueprintPublicID(bp.ID)
+	}
+	viewableBP := blueprint(second.ID, "viewable", store.BlueprintStatusInSync)
+	foreignBP := blueprint(third.ID, "foreign", store.BlueprintStatusInSync)
+	goneBP := blueprint(first.ID, "gone", "disconnected")
 	resolver := tenancy.NewTenantService(st, nil)
 	if err := resolver.BindKey(ctx, key, first.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	cl := fakeClient(appWithOwnerLabel("first-web", first.ID), appWithOwnerLabel("second-web", second.ID))
-	srv := NewServer(&core.Base{Client: cl, Namespace: "default", Workspace: resolver}, Deps{Store: st, WorkspaceStore: st})
+	const thirdServiceID = "srv-d4th1rd0000000000000"
+	cl := fakeClient(
+		appWithID("first-web", first.ID, firstServiceID),
+		appWithID("second-web", second.ID, secondServiceID),
+		appWithID("third-web", third.ID, thirdServiceID),
+	)
+	srv := NewServer(&core.Base{Client: cl, Namespace: "default", Workspace: resolver}, Deps{Store: st, WorkspaceStore: st, BlueprintsStore: st})
 
 	for _, id := range []core.Identity{
 		{Subject: person, Method: "session", Human: true},
@@ -392,6 +440,30 @@ func TestMCPSoleWorkspaceRuleOnRealMemberships(t *testing.T) {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_services", Arguments: map[string]any{"type": "bogus", "mode": "compact"}})
 		if want := `invalid type "bogus": must be one of web_service, static_site, private_service, background_worker, cron_job`; err != nil || !res.IsError || mcpText(res) != want {
 			t.Fatalf("%s: list_services type bogus = %v %q, want %q", id.Method, err, mcpText(res), want)
+		}
+		// w37/021 on real memberships and Blueprint rows: an id nothing
+		// holds, a disconnected Blueprint and another tenant's resource answer
+		// Render's lookup error; one the caller can view keeps the sentence.
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+			want string
+		}{
+			{"trigger_deploy", map[string]any{"serviceId": "srv-d4n0b0dy00000000000"}, renderLookupNotFoundFor("trigger_deploy")},
+			{"trigger_deploy", map[string]any{"serviceId": thirdServiceID}, renderLookupNotFoundFor("trigger_deploy")},
+			{"trigger_deploy", map[string]any{"serviceId": "third-web"}, renderLookupNotFoundFor("trigger_deploy")},
+			{"trigger_deploy", map[string]any{"serviceId": firstServiceID}, renderNoWorkspaceFor("trigger_deploy")},
+			{"trigger_deploy", map[string]any{"serviceId": "second-web"}, renderNoWorkspaceFor("trigger_deploy")},
+			{"plan_blueprint", map[string]any{"blueprintId": "exs-d4n0b0dy00000000000"}, renderLookupNotFoundFor("plan_blueprint")},
+			{"plan_blueprint", map[string]any{"blueprintId": foreignBP}, renderLookupNotFoundFor("plan_blueprint")},
+			{"plan_blueprint", map[string]any{"blueprintId": goneBP}, renderLookupNotFoundFor("plan_blueprint")},
+			{"plan_blueprint", map[string]any{"blueprintId": viewableBP}, renderNoWorkspaceFor("plan_blueprint")},
+			{"update_blueprint", map[string]any{"blueprintId": foreignBP, "name": "x"}, renderLookupNotFoundFor("update_blueprint")},
+			{"update_blueprint", map[string]any{"blueprintId": viewableBP, "name": "x"}, renderNoWorkspaceFor("update_blueprint")},
+		} {
+			if isErr, got := callResult(t, cs, tc.tool, tc.args); !isErr || got != tc.want {
+				t.Fatalf("%s: %s %v = error=%t %q, want %q", id.Method, tc.tool, tc.args, isErr, got, tc.want)
+			}
 		}
 		for workspace, want := range map[string]string{first.ID: "first-web", second.ID: "second-web"} {
 			if got := serviceNames(t, cs, map[string]any{"workspaceId": workspace}); got != want {
@@ -502,11 +574,11 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"run_cron_job", map[string]any{"serviceId": "srv-x", "cancelActiveRun": "yes"}, "parameter cancelActiveRun is not of expected type: bool"},
 
 		{"cancel_cron_job_run", map[string]any{"serviceId": 7}, "parameter serviceId is not of expected type: string"},
-		{"cancel_cron_job_run", map[string]any{"serviceId": "srv-x", "runId": 7}, readsPast}, // bex's own argument
+		{"cancel_cron_job_run", map[string]any{"serviceId": firstServiceID, "runId": 7}, readsPast}, // bex's own argument
 
 		{"suspend_service", map[string]any{"serviceId": " "}, blankServiceID},
 		{"suspend_service", map[string]any{"serviceId": "dpg-x"}, "dpg-x is a Postgres database, not a service. suspend_service and resume_service work on web services, private services, background workers, static sites, and cron jobs. Suspend or resume a datastore with suspend_postgres, resume_postgres, suspend_keyvalue or resume_keyvalue"},
-		{"suspend_service", map[string]any{"serviceId": "srv-x", "confirm": 7}, readsPast}, // bex's own argument
+		{"suspend_service", map[string]any{"serviceId": firstServiceID, "confirm": 7}, readsPast}, // bex's own argument
 		{"resume_service", map[string]any{"serviceId": "red-x"}, "red-x is a Key Value instance, not a service. suspend_service and resume_service work on web services, private services, background workers, static sites, and cron jobs. Suspend or resume a datastore with suspend_postgres, resume_postgres, suspend_keyvalue or resume_keyvalue"},
 
 		{"list_environment_variables", map[string]any{"serviceId": ""}, blankServiceID},
@@ -516,11 +588,16 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"update_environment_variables", map[string]any{"serviceId": " ", "envVars": envVar}, blankServiceID},
 		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": "A=b"}, "parameter envVars is not of expected type"},
 		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "replace": "yes"}, "parameter replace is not of expected type: bool"},
-		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "deploy": "no"}, "parameter deploy is not of expected type: bool"},
+		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "replace": "yes", "deploy": "no"}, "parameter replace is not of expected type: bool"},
+		{"update_environment_variables", map[string]any{"serviceId": firstServiceID, "envVars": envVar, "deploy": "no"}, "parameter deploy is not of expected type: bool"},
+		// Render reads deploy after ListEnvVars when replace is not true, and
+		// before UpdateEnvVars' lookup when it is (pkg/service/tools.go).
+		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "replace": true, "deploy": "no"}, "parameter deploy is not of expected type: bool"},
+		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "deploy": "no"}, renderLookupNotFoundFor("update_environment_variables")},
 
 		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "clearCache": 7}, "parameter clearCache is not of expected type: bool"},
 		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "clearCache": "yes"}, `bad request: unknown clearCache "yes" (valid: clear, do_not_clear)`},
-		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "commitId": 7}, readsPast}, // bex's own argument
+		{"trigger_deploy", map[string]any{"serviceId": firstServiceID, "commitId": 7}, readsPast}, // bex's own argument
 
 		{"create_key_value", map[string]any{}, "required parameter not present: name"},
 		{"create_key_value", map[string]any{"name": 7}, "parameter name is not of expected type: string"},
@@ -566,12 +643,12 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"update_blueprint", map[string]any{"blueprintId": "x", "name": "n"}, notABlueprintID},
 		{"update_blueprint", map[string]any{"blueprintId": "exs-x"}, "Provide at least one of name, branch, path, or autoSync."},
 		{"update_blueprint", map[string]any{"blueprintId": "exs-x", "branch": " "}, "The branch setting cannot be empty or contain only whitespace. Omit it to keep its current value."},
-		{"update_blueprint", map[string]any{"blueprintId": "exs-x", "path": "../render.yaml"}, readsPast}, // Render's API judges the path
+		{"update_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "path": "../render.yaml"}, readsPast}, // Render's API judges the path
 
 		{"approve_blueprint", map[string]any{"blueprintId": "x"}, notABlueprintID},
 		{"approve_blueprint", map[string]any{"blueprintId": "exs-x", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "", "key": "A", "value": "b"}}}, "manualEnvVars[0].serviceName cannot be empty"},
 		{"approve_blueprint", map[string]any{"blueprintId": "exs-x", "manualEnvVars": []any{map[string]any{"serviceType": "db", "serviceName": "web", "key": "A", "value": "b"}}}, "manualEnvVars[0].serviceType must be one of: web, pserv, worker, cron, buildSource"},
-		{"approve_blueprint", map[string]any{"blueprintId": "exs-x", "syncId": 7}, readsPast}, // bex's own argument
+		{"approve_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "syncId": 7}, readsPast}, // bex's own argument
 	} {
 		want := tc.want
 		if want == readsPast {
@@ -687,6 +764,11 @@ func TestMCPReadBeforeWorkspaceTableIsRenders(t *testing.T) {
 	}
 	if !mcpReadsBeforeWorkspace("get_metrics", "project") || mcpReadsBeforeWorkspace("list_log_label_values", "resource") {
 		t.Error("a stand-in counts only where the argument it stands in for is read before the workspace")
+	}
+	for name, lookup := range mcpLookupBeforeWorkspace {
+		if row := mcpReadBeforeWorkspace[name]; !slices.Contains(row, lookup.arg) {
+			t.Errorf("mcpLookupBeforeWorkspace[%s] looks up %s, which mcpReadBeforeWorkspace[%s] does not read first", name, lookup.arg, name)
+		}
 	}
 }
 
@@ -1174,7 +1256,9 @@ func TestMCPResourceWorkspaceInferenceRefusalsAndViewability(t *testing.T) {
 		{"get_metrics", map[string]any{"resourceId": "wfl-a", "metricTypes": []any{"cpu_usage"}}, renderNoWorkspaceFor("get_metrics")},
 		{"get_metrics", map[string]any{"resourceId": "job-a", "metricTypes": []any{"cpu_usage"}}, renderNoWorkspaceFor("get_metrics")},
 		{"get_metrics", map[string]any{"resourceId": "xyz-a", "metricTypes": []any{"cpu_usage"}}, renderNoWorkspaceFor("get_metrics")},
-		{"list_environment_variables", map[string]any{"serviceId": "wfl-a"}, renderNoWorkspace},
+		// Inference skips wfl-, and Render's handler then looks the service up
+		// before the workspace: nothing holds it (w37/021).
+		{"list_environment_variables", map[string]any{"serviceId": "wfl-a"}, renderLookupNotFoundFor("list_environment_variables")},
 		{"list_environment_variables", map[string]any{"serviceId": "first-web"}, renderNoWorkspace}, // bex name extension
 		{"list_environment_variables", map[string]any{"serviceId": "dpg-x"}, "dpg-x is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services"},
 		{"get_service", map[string]any{"serviceId": 7}, "parameter serviceId is not of expected type: string"},
@@ -1353,6 +1437,223 @@ func TestMCPResourceWorkspaceInferenceOnRealMemberships(t *testing.T) {
 	} {
 		if failed, got := callResult(t, outsiderCS, tc.tool, tc.args); !failed || got != renderInferredNotFound(tc.id) || strings.Contains(got, second.ID) {
 			t.Fatalf("outsider %s = error=%t %q, want %q", tc.tool, failed, got, renderInferredNotFound(tc.id))
+		}
+	}
+}
+
+// With no workspace selected and a caller with several, Render's by-id write
+// tools look the resource up before validate.WorkspaceMatches reads the
+// workspace (render-mcp-server 7466ded, w37/021): an id nothing holds, one
+// held in a workspace the caller cannot view and a deleting service answer
+// Render's lookup error, an id the caller can view keeps the no-workspace
+// sentence, and nothing runs. list_environment_variables, read-only, infers
+// the workspace from an id first (w37/023); a value inference skips answers
+// the handler's lookup the same way.
+func TestMCPNoWorkspaceByIDLookupAnswersRendersError(t *testing.T) {
+	st := newFakeWSStore()
+	first := mustCreate(t, st, "first", "hobby", "person")
+	second := mustCreate(t, st, "second", "hobby", "person")
+	third := mustCreate(t, st, "third", "hobby", "stranger")
+	st.addMember(first.ID, "blind", "admin")
+	st.addMember(second.ID, "blind", "viewer")
+
+	const (
+		thirdServiceID    = "srv-d4th1rd0000000000000"
+		deletingServiceID = "srv-d4d3l3t3000000000000"
+		missingServiceID  = "srv-d4n0b0dy000000000000"
+		firstBlueprintKey = "blp-d4f1rst0000000000000"
+		thirdBlueprintKey = "blp-d4th1rd0000000000000"
+		missingBlueprint  = "exs-d4n0b0dy000000000000"
+	)
+	secondApp := appWithID("second-web", second.ID, secondServiceID)
+	secondApp.Spec.DisplayName = "Second Display"
+	deletingApp := appWithID("deleting-web", first.ID, deletingServiceID)
+	now := metav1.NewTime(time.Now())
+	deletingApp.DeletionTimestamp = &now
+	deletingApp.Finalizers = []string{"app.bex.co/cleanup"}
+	cl := fakeClient(appWithID("first-web", first.ID, firstServiceID), secondApp, appWithID("third-web", third.ID, thirdServiceID), deletingApp)
+	blueprints := &blueprintFixtureStore{rows: map[string]store.Blueprint{
+		firstBlueprintKey:  {ID: firstBlueprintKey, TenantID: first.ID, Name: "first-stack", Status: store.BlueprintStatusInSync},
+		secondBlueprintKey: {ID: secondBlueprintKey, TenantID: second.ID, Name: "second-stack", Status: store.BlueprintStatusInSync},
+		thirdBlueprintKey:  {ID: thirdBlueprintKey, TenantID: third.ID, Name: "third-stack", Status: store.BlueprintStatusInSync},
+	}}
+	base := &core.Base{
+		Client: cl, Namespace: "default",
+		Workspace: &apiFakeResolver{store: st},
+		Authz:     denyViewIn{subject: "blind", workspace: second.ID},
+	}
+	srv := NewServer(base, Deps{WorkspaceStore: st, BlueprintsStore: blueprints})
+
+	serviceCall := func(tool, id string, extra map[string]any) map[string]any {
+		args := map[string]any{"serviceId": id}
+		if tool == "update_environment_variables" {
+			args["envVars"] = []any{map[string]any{"key": "A", "value": "b"}}
+		}
+		maps.Copy(args, extra)
+		return args
+	}
+	blueprintCall := func(tool, id string) map[string]any {
+		args := map[string]any{"blueprintId": id}
+		if tool == "update_blueprint" {
+			args["autoSync"] = false
+		}
+		return args
+	}
+	serviceTools := []string{
+		"run_cron_job", "cancel_cron_job_run", "suspend_service", "resume_service",
+		"update_environment_variables", "trigger_deploy",
+	}
+	blueprintTools := []string{"plan_blueprint", "approve_blueprint", "update_blueprint"}
+	if got := len(serviceTools) + len(blueprintTools) + 1; got != len(mcpLookupBeforeWorkspace) {
+		t.Fatalf("the test covers %d tools, mcpLookupBeforeWorkspace has %d", got, len(mcpLookupBeforeWorkspace))
+	}
+	listEnv := func(t *testing.T, cs *mcp.ClientSession, id, want string) {
+		t.Helper()
+		if isErr, got := callResult(t, cs, "list_environment_variables", map[string]any{"serviceId": id}); !isErr || got != want {
+			t.Errorf("list_environment_variables(%q) = error=%t %q, want %q", id, isErr, got, want)
+		}
+	}
+
+	for _, caller := range []core.Identity{
+		{Subject: "person", Method: "session", Human: true},
+		{Subject: "person", ClientID: "claude", Method: "oauth2", Human: true, CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite + " " + core.ScopeSensitive},
+	} {
+		t.Run(caller.Method, func(t *testing.T) {
+			cs := mcpSessionIdentity(t, srv, caller)
+			for _, tool := range serviceTools {
+				want404, wantNoWS := renderLookupNotFoundFor(tool), renderNoWorkspaceFor(tool)
+				for _, absent := range []string{missingServiceID, thirdServiceID, deletingServiceID, "nope", "third-web"} {
+					if isErr, got := callResult(t, cs, tool, serviceCall(tool, absent, nil)); !isErr || got != want404 {
+						t.Errorf("%s(%q) = error=%t %q, want %q", tool, absent, isErr, got, want404)
+					}
+				}
+				for _, viewable := range []string{firstServiceID, secondServiceID, "first-web", "Second Display"} {
+					if isErr, got := callResult(t, cs, tool, serviceCall(tool, viewable, nil)); !isErr || got != wantNoWS {
+						t.Errorf("%s(%q) = error=%t %q, want the no-workspace sentence", tool, viewable, isErr, got)
+					}
+				}
+				// A padded id is found where the tool trims it, as Render's do.
+				paddedWant := want404
+				if mcpLookupBeforeWorkspace[tool].trim {
+					paddedWant = wantNoWS
+				}
+				if isErr, got := callResult(t, cs, tool, serviceCall(tool, " "+firstServiceID+" ", nil)); !isErr || got != paddedWant {
+					t.Errorf("%s(padded viewable id) = error=%t %q, want %q", tool, isErr, got, paddedWant)
+				}
+			}
+			for _, replace := range []bool{false, true} {
+				args := serviceCall("update_environment_variables", missingServiceID, map[string]any{"replace": replace})
+				if isErr, got := callResult(t, cs, "update_environment_variables", args); !isErr || got != renderLookupNotFoundFor("update_environment_variables") {
+					t.Errorf("update_environment_variables(replace=%t, missing) = error=%t %q, want the 404", replace, isErr, got)
+				}
+			}
+			// The tools with no blank or datastore check of their own look a
+			// blank or datastore id up, and Render's API holds no such service.
+			for _, tool := range []string{"run_cron_job", "cancel_cron_job_run", "trigger_deploy"} {
+				for _, bad := range []string{"", "   ", "dpg-d4s3cond00000000000"} {
+					if isErr, got := callResult(t, cs, tool, serviceCall(tool, bad, nil)); !isErr || got != renderLookupNotFoundFor(tool) {
+						t.Errorf("%s(%q) = error=%t %q, want the 404", tool, bad, isErr, got)
+					}
+				}
+			}
+			for _, tool := range blueprintTools {
+				want404, wantNoWS := renderLookupNotFoundFor(tool), renderNoWorkspaceFor(tool)
+				for _, absent := range []string{missingBlueprint, ids.BlueprintPublicID(thirdBlueprintKey), "blp-d4n0b0dy000000000000"} {
+					if isErr, got := callResult(t, cs, tool, blueprintCall(tool, absent)); !isErr || got != want404 {
+						t.Errorf("%s(%q) = error=%t %q, want %q", tool, absent, isErr, got, want404)
+					}
+				}
+				for _, viewable := range []string{
+					ids.BlueprintPublicID(firstBlueprintKey),
+					ids.BlueprintPublicID(secondBlueprintKey),
+					" " + ids.BlueprintPublicID(secondBlueprintKey) + " ",
+					secondBlueprintKey,
+				} {
+					if isErr, got := callResult(t, cs, tool, blueprintCall(tool, viewable)); !isErr || got != wantNoWS {
+						t.Errorf("%s(%q) = error=%t %q, want %q", tool, viewable, isErr, got, wantNoWS)
+					}
+				}
+			}
+			// A name Render's inference would look up answers its sentence; a
+			// wfl- id, which it skips, the handler's 404.
+			for _, absent := range []string{"nope", "third-web", " nope "} {
+				listEnv(t, cs, absent, renderInferredNotFound(strings.TrimSpace(absent)))
+			}
+			listEnv(t, cs, "wfl-d4n0b0dy000000000000", renderLookupNotFoundFor("list_environment_variables"))
+			for _, viewable := range []string{"first-web", "Second Display", " second-web "} {
+				listEnv(t, cs, viewable, renderNoWorkspace)
+			}
+		})
+	}
+
+	// A member of both workspaces without can_view in the second cannot tell
+	// that the second holds a service or Blueprint: it answers as absent, while
+	// the first's keep the no-workspace sentence.
+	t.Run("member without can_view in the resource's workspace", func(t *testing.T) {
+		cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "blind", Method: "session", Human: true})
+		for _, tool := range serviceTools {
+			for _, hidden := range []string{secondServiceID, "second-web", "Second Display"} {
+				if isErr, got := callResult(t, cs, tool, serviceCall(tool, hidden, nil)); !isErr || got != renderLookupNotFoundFor(tool) {
+					t.Errorf("blind %s(%q) = error=%t %q, want the 404", tool, hidden, isErr, got)
+				}
+			}
+			if isErr, got := callResult(t, cs, tool, serviceCall(tool, firstServiceID, nil)); !isErr || got != renderNoWorkspaceFor(tool) {
+				t.Errorf("blind %s(first) = error=%t %q, want the no-workspace sentence", tool, isErr, got)
+			}
+		}
+		for _, tool := range blueprintTools {
+			if isErr, got := callResult(t, cs, tool, blueprintCall(tool, ids.BlueprintPublicID(secondBlueprintKey))); !isErr || got != renderLookupNotFoundFor(tool) {
+				t.Errorf("blind %s(second's Blueprint) = error=%t %q, want the 404", tool, isErr, got)
+			}
+			if isErr, got := callResult(t, cs, tool, blueprintCall(tool, ids.BlueprintPublicID(firstBlueprintKey))); !isErr || got != renderNoWorkspaceFor(tool) {
+				t.Errorf("blind %s(first's Blueprint) = error=%t %q, want %q", tool, isErr, got, renderNoWorkspaceFor(tool))
+			}
+		}
+		listEnv(t, cs, "second-web", renderInferredNotFound("second-web"))
+		listEnv(t, cs, "first-web", renderNoWorkspace)
+	})
+
+	// No refused call changed a service.
+	for _, key := range []client.ObjectKey{{Namespace: first.ID, Name: "first-web"}, {Namespace: second.ID, Name: "second-web"}} {
+		var a appv1alpha1.App
+		if err := cl.Get(context.Background(), key, &a); err != nil {
+			t.Fatal(err)
+		}
+		if a.Spec.Suspended {
+			t.Fatalf("%s was suspended by a refused call", key)
+		}
+	}
+}
+
+// An authorization outage during the lookup keeps the no-workspace sentence
+// rather than claiming the resource does not exist (w37/021).
+func TestMCPNoWorkspaceByIDLookupOutageKeepsNoWorkspaceRefusal(t *testing.T) {
+	st := newFakeWSStore()
+	first := mustCreate(t, st, "first", "hobby", "person")
+	second := mustCreate(t, st, "second", "hobby", "person")
+	cl := fakeClient(appWithID("first-web", first.ID, firstServiceID))
+	blueprints := &blueprintFixtureStore{rows: map[string]store.Blueprint{
+		secondBlueprintKey: {ID: secondBlueprintKey, TenantID: second.ID, Name: "stack"},
+	}}
+	base := &core.Base{
+		Client: cl, Namespace: "default",
+		Workspace: &apiFakeResolver{store: st},
+		Authz:     failingAuthz{},
+	}
+	srv := NewServer(base, Deps{WorkspaceStore: st, BlueprintsStore: blueprints})
+	cs := mcpSessionIdentity(t, srv, person)
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"suspend_service", map[string]any{"serviceId": firstServiceID}},
+		{"suspend_service", map[string]any{"serviceId": "first-web"}},
+		{"list_environment_variables", map[string]any{"serviceId": "first-web"}},
+		{"plan_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}},
+		{"update_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey), "autoSync": false}},
+	} {
+		if isErr, got := callResult(t, cs, tc.tool, tc.args); !isErr || got != renderNoWorkspaceFor(tc.tool) {
+			t.Errorf("%s %v during an authz outage = error=%t %q, want %q", tc.tool, tc.args, isErr, got, renderNoWorkspaceFor(tc.tool))
 		}
 	}
 }

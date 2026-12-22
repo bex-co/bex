@@ -22,6 +22,8 @@ import (
 	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/selection"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -142,6 +144,54 @@ func (b *Base) ServiceWorkspace(ctx context.Context, id string) (string, error) 
 		objs[i] = &apps[i]
 	}
 	return liveWorkspace(objs...), nil
+}
+
+// HasViewableServiceByName reports whether any workspace the caller can view
+// holds a live service addressed by name (displayed name, creation name, or CR
+// name). It is a routing read for the MCP gate when a caller with several
+// workspaces omits workspaceId (w37/021): a service name the caller can view
+// keeps the no-workspace sentence, while one nothing viewable holds answers
+// Render's lookup error.
+func (b *Base) HasViewableServiceByName(ctx context.Context, name string) (bool, error) {
+	if b == nil || b.Client == nil || name == "" {
+		return false, nil
+	}
+	memberIDs, err := b.ListOwnerIDs(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	if len(memberIDs) == 0 {
+		return false, nil
+	}
+	req, err := labels.NewRequirement(LabelTenant, selection.In, memberIDs)
+	if err != nil {
+		return false, err
+	}
+	var list appv1alpha1.AppList
+	if err := b.Client.List(ctx, &list, client.MatchingLabelsSelector{Selector: labels.NewSelector().Add(*req)}); err != nil {
+		return false, err
+	}
+	apps := serviceAppsFor(ctx, list.Items)
+	unviewable := map[string]bool{}
+	for i := range apps {
+		a := &apps[i]
+		owner := a.Labels[LabelTenant]
+		if owner == "" || unviewable[owner] || NotFoundIfDeleting(a) != nil {
+			continue
+		}
+		if DisplayedAppName(a) != name && AppPublicName(a) != name && a.Name != name && a.Name != CRName(owner, name) {
+			continue
+		}
+		switch err := b.CheckViewableWorkspace(ctx, owner); {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, ErrAuthzUnavailable):
+			return false, err
+		default:
+			unviewable[owner] = true
+		}
+	}
+	return false, nil
 }
 
 // DatabaseWorkspace is ServiceWorkspace for the Postgres whose id (its CR
