@@ -1,6 +1,6 @@
 # w37 · m990 — An MCP request without a session, `DELETE`, `GET` and a selected workspace's edge cases answer as Render's server does
 
-**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** todo (t001–t004 done; t002 and t003 in `6784c34514`, t001's count and t004 on 2026-12-21; next t005)
+**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** blocked (t001–t004 done: t002 and t003 in `6784c34514`, t001's count and t004 in `70a3eb8b4a`; t005 waits for a pin that carries `70a3eb8b4a` and for 2026-12-25T09:13Z)
 
 ## Tasks (in order)
 
@@ -59,6 +59,7 @@ Total: **9 tasks, ~6h30m**, plus t001's counting window before t004.
 - **Chosen:** read those days and ship t004 now rather than wait for 2026-12-25T09:13Z. Seven days could change only what the result reports, not what ships: t004 ships whatever the count shows unless the user signs off a divergence (§ Source + Goal linkage, ADR008 Render parity first), and the user has signed off none in ADR018. The counter stays and now counts the 404s, so t005 reads it again through 2026-12-25T09:13Z, seven days from the rebuilt cluster's first bex-api pods, and the record still covers seven days and names any client that met the 404 after the switch. t001's last acceptance criterion is amended to say so; no other scope changes.
 - **Remaining gate:** none that needs a person. t005 waits for a production pin that carries t004's commit and for 2026-12-25T09:13Z.
 - **Next:** t005's walk, with the counter's seven days (t005 step 4), then t006–t009.
+- **Parked again** (2026-12-21): t004 shipped in `70a3eb8b4a`, so the milestone waits for a production pin that carries it and for 2026-12-25T09:13Z.
 
 ## Evidence
 
