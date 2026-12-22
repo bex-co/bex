@@ -80,11 +80,11 @@ check() {
 }
 requests() { grep -c 'api.hetzner.cloud/v1/primary_ips' "$work/curl.log" || true; }
 
-# Two pages: 36 of 40 used leaves exactly the default margin of 4.
+# Two pages: 40 of the default 44 used leaves exactly the default margin of 4.
 fixtures
 page 1 15 15 0 2
-page 2 3 3 1 null
-check "two pages at the margin pass" 0 "PASS: primary-ips: 36/40 used (18 IPv4, 18 IPv6; 0 on load balancers, 1 held by nothing), 4 free, at least the surge margin of 4"
+page 2 5 5 1 null
+check "two pages at the margin pass" 0 "PASS: primary-ips: 40/44 used (20 IPv4, 20 IPv6; 0 on load balancers, 1 held by nothing), 4 free, at least the surge margin of 4"
 [ "$(requests)" = 2 ] || { echo "FAIL: want one request per page (2), got $(requests)" >&2; fails=$((fails + 1)); }
 grep -q 'page=2' "$work/curl.log" || { echo "FAIL: page 2 was never requested" >&2; fails=$((fails + 1)); }
 if grep -qF "$token" "$work/curl.log"; then
@@ -93,31 +93,38 @@ if grep -qF "$token" "$work/curl.log"; then
 fi
 grep -qF "Authorization: Bearer $token" "$work/curl.stdin" || { echo "FAIL: the token did not reach curl on stdin" >&2; fails=$((fails + 1)); }
 
-# 2026-12-14's state: 19 dual-stack servers, 38 of 40.
+# 2026-12-14's state: 19 dual-stack servers, 38 of the limit of 40 then.
 fixtures
 page 1 19 19 0 null
-check "38 of 40 warns and passes" 0 "WARN: primary-ips: 38/40 used (19 IPv4, 19 IPv6; 0 on load balancers, 0 held by nothing), 2 free, below the surge margin of 4"
-check "38 of 40 passes a margin of 2" 0 "PASS: primary-ips: 38/40 used" BEX_PRIMARY_IP_SURGE_MARGIN=2
+check "38 of 40 warns and passes" 0 "WARN: primary-ips: 38/40 used (19 IPv4, 19 IPv6; 0 on load balancers, 0 held by nothing), 2 free, below the surge margin of 4" BEX_HCLOUD_PRIMARY_IP_LIMIT=40
+check "38 of 40 passes a margin of 2" 0 "PASS: primary-ips: 38/40 used" BEX_HCLOUD_PRIMARY_IP_LIMIT=40 BEX_PRIMARY_IP_SURGE_MARGIN=2
 check "38 of a raised limit of 50 passes" 0 "PASS: primary-ips: 38/50 used (19 IPv4, 19 IPv6; 0 on load balancers, 0 held by nothing), 12 free" BEX_HCLOUD_PRIMARY_IP_LIMIT=50
 
 # 2026-12-21's state: 20 dual-stack servers and two load balancers, whose
 # addresses the list carries as Primary IPs too, split over two pages. They
-# count, so 44 is above the old default of 40.
+# count: 44, the most counted at once and so the default limit, leaves none.
 fixtures
 page 1 12 12 0 2 2
 page 2 10 10 0 null 2
 check "load balancers' Primary IPs are counted and named" 0 "PASS: primary-ips: 44/50 used (22 IPv4, 22 IPv6; 4 on load balancers, 0 held by nothing), 6 free" BEX_HCLOUD_PRIMARY_IP_LIMIT=50
-check "44 with the load balancers' is above the old default" 2 "the project holds 44 Primary IPs, above BEX_HCLOUD_PRIMARY_IP_LIMIT=40"
+check "44 of the default 44 fails" 1 "FAIL: primary-ips: 44/44 used (22 IPv4, 22 IPv6; 4 on load balancers, 0 held by nothing), 0 free: a dual-stack server takes 2"
+check "44 with the load balancers' is above the old limit of 40" 2 "the project holds 44 Primary IPs, above BEX_HCLOUD_PRIMARY_IP_LIMIT=40" BEX_HCLOUD_PRIMARY_IP_LIMIT=40
+
+# 2026-12-22's state, after bex-tenant-burst's two nodes went IPv4-only: 42
+# of the default 44 warns, so verify-substrate.sh's check 11 passes.
+fixtures
+page 1 22 20 0 null 4
+check "42 of the default 44 warns and passes" 0 "WARN: primary-ips: 42/44 used (22 IPv4, 20 IPv6; 4 on load balancers, 0 held by nothing), 2 free, below the surge margin of 4"
 
 # One free: not even one dual-stack surge node fits.
 fixtures
-page 1 20 19 0 null
-check "39 of 40 fails" 1 "FAIL: primary-ips: 39/40 used (20 IPv4, 19 IPv6; 0 on load balancers, 0 held by nothing), 1 free: a dual-stack server takes 2"
+page 1 22 21 0 null
+check "43 of 44 fails" 1 "FAIL: primary-ips: 43/44 used (22 IPv4, 21 IPv6; 0 on load balancers, 0 held by nothing), 1 free: a dual-stack server takes 2"
 fixtures
-page 1 20 20 2 null
-check "40 of 40 fails and names the unassigned ones" 1 "40/40 used (20 IPv4, 20 IPv6; 0 on load balancers, 2 held by nothing), 0 free"
+page 1 22 22 2 null
+check "44 of 44 fails and names the unassigned ones" 1 "44/44 used (22 IPv4, 22 IPv6; 0 on load balancers, 2 held by nothing), 0 free"
 check "a margin of 0 still fails below one server" 1 "0 free: a dual-stack server takes 2" BEX_PRIMARY_IP_SURGE_MARGIN=0
-check "a count above the configured limit is a setting to fix" 2 "above BEX_HCLOUD_PRIMARY_IP_LIMIT=39" BEX_HCLOUD_PRIMARY_IP_LIMIT=39
+check "a count above the configured limit is a setting to fix" 2 "above BEX_HCLOUD_PRIMARY_IP_LIMIT=43" BEX_HCLOUD_PRIMARY_IP_LIMIT=43
 
 # Unusable answers and settings stop with exit 2 rather than a verdict.
 check "an API refusal" 2 "the Hetzner API refused GET /v1/primary_ips (page 1)" CURL_FAIL=401

@@ -24,17 +24,21 @@
 #
 # Env: HCLOUD_TOKEN                 Hetzner Cloud API token; it reaches curl on
 #                                   stdin, never its argv (scripts/ops/lib/curl-auth.sh)
-#      BEX_HCLOUD_PRIMARY_IP_LIMIT  the project's Primary IP limit (default 40,
-#                                   the limit on 2026-12-14). The project has
-#                                   held more since: 21 dual-stack servers at
-#                                   once on 2026-12-20, 42 Primary IPs on
-#                                   servers and 46 with the load balancers'.
-#                                   The Cloud API does not report the limit
-#                                   (no endpoint does, and a 403
-#                                   resource_limit_exceeded names the limit,
-#                                   not its value): the console's project
-#                                   Limits page does. Set it when it changes
-#                                   (w5/m1151).
+#      BEX_HCLOUD_PRIMARY_IP_LIMIT  the project's Primary IP limit. The default
+#                                   of 44 is a proven lower bound, not the
+#                                   limit: the most this check has counted at
+#                                   once, on 2026-12-21 (40 on 20 dual-stack
+#                                   servers, 4 on the load balancers; w5/m1151
+#                                   Decision 2026-12-22). Below the real limit
+#                                   the check can only warn early. The Cloud
+#                                   API does not report the limit (no endpoint
+#                                   does, and a 403 resource_limit_exceeded
+#                                   names the limit, not its value): the
+#                                   console's project Limits page does. That
+#                                   number, or the count at which a create is
+#                                   refused, replaces 44 (the history is in
+#                                   infra/clusterapi/overlays/hetzner-caph/
+#                                   README.md § Primary IPs).
 #      BEX_PRIMARY_IP_SURGE_MARGIN  Primary IPs to keep free (default 4: two
 #                                   dual-stack servers, a roll's surge node
 #                                   plus one scale-up or replacement beside it)
@@ -43,7 +47,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
-limit="${BEX_HCLOUD_PRIMARY_IP_LIMIT:-40}"
+limit="${BEX_HCLOUD_PRIMARY_IP_LIMIT:-44}"
 margin="${BEX_PRIMARY_IP_SURGE_MARGIN:-4}"
 # A dual-stack server takes two, and the control plane stays dual-stack.
 server_cost=2
