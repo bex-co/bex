@@ -10,3 +10,4 @@
 ## Inbox
 
 - [ ] [001](001.md) — Mobile: three small sign-in, log and missing-service fixes
+- [ ] [002](002.md) — Mobile: a suspended Postgres database shows "Connection error" insights
