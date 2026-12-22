@@ -101,10 +101,15 @@ describe("EventTimelinePanel with 2,000 events", () => {
 
     await userEvent.keyboard("{Escape}");
 
-    const row = within(panel()).getByRole("button", { name: /Event 1234$/ });
-    expect(row).toHaveFocus();
-    expect(rows().length).toBeLessThan(MAX_EVENT_TIMELINE_EVENTS);
-    expect(rows().length).toBeGreaterThan(1_234);
+    // Asked of the focused row alone: naming every mounted row would cost
+    // over a thousand accessible-name computations.
+    const row = document.activeElement;
+    expect(panel()).toContainElement(row as HTMLElement);
+    expect(row).toHaveRole("button");
+    expect(row).toHaveAccessibleName(/Event 1234$/);
+    const mounted = rows().length;
+    expect(mounted).toBeLessThan(MAX_EVENT_TIMELINE_EVENTS);
+    expect(mounted).toBeGreaterThan(1_234);
   });
 
   it("names a hovered row's event and clears it on leaving the panel", async () => {
