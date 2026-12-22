@@ -114,7 +114,7 @@ Total: **8 tasks, ~4h40m**.
 - **Filed from the first reading (t005 step 3, early):** four statements were over point 4's bar in the 2026-12-15 reading (02:04Z to 20:59Z), and none of them depends on this milestone's change. Each has its own note, with its call site, cadence and likely cause:
   - [w22/104](../104.md): the build-minutes and bandwidth sweeps' month-to-date sum (`8152776990037249119`, mean 222.15 ms, 14.5% of the total).
   - [w22/105](../105.md): the free-hours sweep's month-to-date sum (`4995344169805827889`, mean 83.42 ms).
-  - [w22/106](../../blocked/106.md): the billing outbox's metrics read (`-2413446845474912080`, mean 507.95 ms).
+  - [w22/106](../106.md): the billing outbox's metrics read (`-2413446845474912080`, mean 507.95 ms).
   - [w22/107](../../blocked/107.md): the usage coverage read (`-9109876686145189767`, mean 203.42 ms).
 - **Next, in one sitting once production can be read (t005), then t008:**
   1. Find R: the creation time of the bex-api ReplicaSet whose pods run `sha256:f46d6fdb…`, or the first `kube_pod_container_info` sample of a bex-api pod with that digest.
