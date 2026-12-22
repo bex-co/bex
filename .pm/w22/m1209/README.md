@@ -1,6 +1,6 @@
 # w22 · m1209 — Each backend integration package tests against a database of its own, so the gate and CI run them four at a time
 
-**Worker:** worker22 **Goal:** `scripts/ship-gates.sh` and `backend-test.yml` run the 39 service-backed packages with `-p 4` instead of one at a time, with no edit to the roughly 200 test files that read `BEX_TEST_DB_URI`. **Status:** todo (t001, t002 done)
+**Worker:** worker22 **Goal:** `scripts/ship-gates.sh` and `backend-test.yml` run the 39 service-backed packages with `-p 4` instead of one at a time, with no edit to the roughly 200 test files that read `BEX_TEST_DB_URI`. **Status:** todo (t001–t003 done)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Remove the two order hazards between packages — **DONE** | 30m | — |
 | [t002](done/t002.md) | Give each test binary a database cloned from a migrated template — **DONE** | 40m | t001 |
-| [t003](t003.md) | Run the ship gate's serial packages four at a time | 40m | t002 |
+| [t003](done/t003.md) | Run the ship gate's serial packages four at a time — **DONE** | 40m | t002 |
 | [t004](t004.md) | Run each CI integration shard four at a time | 30m | t002 |
 | [t005](t005.md) | Record the packages' current times | 15m | t004 |
 | [t006](t006.md) | Simplify | 15m | t003, t005 |
@@ -32,6 +32,11 @@ Total: **8 tasks, ~3h30m**.
 - A `testenv.Postgres(t)` helper was the first design. It gives the same isolation for about 200 edited files, so the wrapper replaces it.
 - Two order hazards exist today. `logs/textprefilter_test.go` pushes a non-JSON request line that `metrics/requestlog_recorder.go:144` later reads from every namespace. `sshgateway/dbrole/dbrole_integration_test.go:87` closes its admin connection before the cleanup that drops `bex_ssh_gw_test`.
 - Not measured: `-p 4` on a CI runner, the peak connection count against `max_connections` 100, and the whole gate with its other suites beside it.
+
+## What the work measured (2026-12-21)
+
+- Locally, on the 12-core Mac with an 8-CPU Docker VM: the 40 integration packages (the 39 and `testdb`'s own) took 475 s and 473 s at `-p 1` on one database, and 191 s and 199 s at `-p 4` through `testdb`, with the same tests, skips and passes in every package ([t003](done/t003.md)). Three uncached gate runs in a row passed in 260 s, 238 s and 232 s.
+- Peak client connections: 13 serial, 16 at `-p 4`, so `max_connections` 100 stays as it is.
 
 ## Source + Goal linkage
 
