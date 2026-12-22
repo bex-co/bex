@@ -19,11 +19,15 @@ import { LogPanelState } from "./log-panel-state";
 import { LogTruncationNotice } from "./log-truncation-notice";
 import { UpdatePlanLink } from "./update-plan-link";
 import type { UseLogHistoryResult } from "../hooks/use-log-history";
-import type { LogRangeBound } from "../hooks/use-log-retention";
+import {
+  useLogRetentionBound,
+  type LogRangeBound,
+} from "../hooks/use-log-retention";
 import type { MostRecentLog } from "../hooks/use-most-recent-log";
 import {
   emptyRangeWords,
   isPresetRange,
+  logRangeEndMs,
   type LogRange,
 } from "../lib/log-range";
 import { logReadFailure } from "../lib/log-read-failure";
@@ -69,9 +73,10 @@ function DocsLink({ href, children }: { href: string; children: ReactNode }) {
 
 /**
  * A log view with no lines to show: its read failed, matched nothing, or
- * found no logs at all. The service, datastore, project, sandbox and deploy
- * log views all render it (w5/m125), each naming its own empty copy; a
- * failed read reads Render's words in every one (w4/821).
+ * found no logs at all. The service, datastore, project and sandbox log
+ * views render it (w5/m125), each naming its own empty copy; a deploy's and a
+ * build's log use it for a failed read, which reads Render's words in every
+ * view (w4/821), and RunLogEmptyState for the rest.
  * A view whose panel fills the screen (the service Logs tab) passes its
  * `fillViewport`, and the state takes the panel's own box instead of a card.
  */
@@ -153,7 +158,12 @@ export function LogEmptyState(
           ? props.newest
           : undefined;
       const empty = ranged ? (
-        <RangeEmptyState fillViewport={fill} {...ranged} />
+        <RangeEmptyState
+          fillViewport={fill}
+          endMs={logRangeEndMs(ranged.range)}
+          bound={ranged.bound}
+          logStreams={ranged.logStreams}
+        />
       ) : newest ? (
         <NewestLogState fillViewport={fill} {...newest} />
       ) : fill !== undefined ? (
@@ -183,6 +193,40 @@ export function LogEmptyState(
       );
     }
   }
+}
+
+/**
+ * A deploy's or a build's log with no lines to show. Render mounts its log
+ * explorer there on the run's own window, so an open run (no `endTime`) reads
+ * as a custom range still running and a finished one as a range that has
+ * ended, or that ended before the plan's window (w3-routine/258).
+ */
+export function RunLogEmptyState({
+  resource,
+  endTime,
+  filtered,
+}: {
+  resource: string;
+  endTime: string | undefined;
+  filtered: boolean;
+}) {
+  const { t } = useTranslations();
+  const bound = useLogRetentionBound(filtered || !endTime ? "" : resource);
+  if (filtered) {
+    return (
+      <EmptyState
+        iconName="ScrollText"
+        title={t("logs.emptyFilteredTitle")}
+        description={t("logs.emptyFilteredBody")}
+      />
+    );
+  }
+  return (
+    <RangeEmptyState
+      endMs={endTime ? Date.parse(endTime) : Infinity}
+      bound={bound}
+    />
+  );
 }
 
 /**
@@ -351,13 +395,17 @@ function NewestLogState({
  */
 function RangeEmptyState({
   fillViewport,
-  range,
+  endMs,
   bound,
   logStreams = true,
-}: EmptyWindow & { fillViewport?: LogPanelFill }) {
+}: Omit<EmptyWindow, "range"> & {
+  fillViewport?: LogPanelFill;
+  /** The range's end, `Infinity` while it is open. */
+  endMs: number;
+}) {
   const { t } = useTranslations();
   const now = useNow();
-  const words = emptyRangeWords(range, bound, now);
+  const words = emptyRangeWords(endMs, bound, now);
   const title = t("logs.rangeEmptyTitle");
   let body: ReactNode;
   if (words === "expired") {

@@ -456,14 +456,6 @@ const ptBuildSources: Record<string, TranslationEntry> = {
     message: "Artefato",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsEmptyTitle": {
-    message: "Ainda não há logs de build",
-    description: "Empty state heading in BuildLogPanel",
-  },
-  "buildSources.buildLogsEmptyBody": {
-    message: "Os logs deste build aparecerão aqui assim que ele começar a gerar saída.",
-    description: "Empty state body in BuildLogPanel",
-  },
   "buildSources.imageBuildLogsNotice": {
     message: "Fontes de imagem Docker reutilizam uma imagem existente e não geram logs de build.",
     description: "Notice shown on Build Detail for image-backed build sources",

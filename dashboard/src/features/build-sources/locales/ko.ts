@@ -421,14 +421,6 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "아티팩트",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsEmptyTitle": {
-    message: "아직 빌드 로그가 없습니다",
-    description: "Empty state heading in BuildLogPanel",
-  },
-  "buildSources.buildLogsEmptyBody": {
-    message: "빌드 출력이 시작되면 여기에 로그가 표시됩니다.",
-    description: "Empty state body in BuildLogPanel",
-  },
   "buildSources.imageBuildLogsNotice": {
     message: "Docker 이미지 빌드 소스는 기존 이미지를 재사용하므로 빌드 로그를 생성하지 않습니다.",
     description: "Notice shown on Build Detail for image-backed build sources",

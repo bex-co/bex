@@ -95,16 +95,15 @@ export function historyRange(range: LogRange): RangeSelection {
  * 2026-12-10; w4/819). `expired`: a custom range that ended before the plan's
  * window, its `maxSpanSeconds` back from now (Render's `Dt`, the plan's days
  * alone). `ended`: one that ended before now (Render's `Et`). `live`: Live
- * tail, and a custom range still running. A preset has its own state
- * (w4/m884), so it has none here.
+ * tail, and a custom range still running. Only the range's end decides
+ * (`logRangeEndMs`; `Infinity` for a deploy or build still open). A preset
+ * has its own state (w4/m884).
  */
 export function emptyRangeWords(
-  range: LogRange,
+  endMs: number,
   bound: RangeBound | undefined,
   nowMs: number,
-): "live" | "ended" | "expired" | undefined {
-  if (isPresetRange(range)) return undefined;
-  const endMs = logRangeEndMs(range);
+): "live" | "ended" | "expired" {
   if (bound && endMs < nowMs - bound.maxSpanSeconds * 1000) return "expired";
   return endMs < nowMs ? "ended" : "live";
 }

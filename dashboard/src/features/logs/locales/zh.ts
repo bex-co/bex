@@ -322,11 +322,6 @@ const zhLogs: Record<string, TranslationEntry> = {
     description:
       "Empty-state title when the selected (always-bounded) history range holds no lines. Never claims the service has never logged — the range can't establish that (w6/m111)",
   },
-  "logs.emptyBody": {
-    message: "所选时间范围内没有日志。",
-    description:
-      "Empty-state body with no filters applied — honest about the bounded window, not the service's whole history (w6/m111)",
-  },
   "logs.emptyFilteredBody": {
     message: "没有匹配这些筛选条件的日志。",
     description:

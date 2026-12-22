@@ -457,14 +457,6 @@ const esBuildSources: Record<string, TranslationEntry> = {
     message: "Artefacto",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsEmptyTitle": {
-    message: "Todavía no hay registros de compilación",
-    description: "Empty state heading in BuildLogPanel",
-  },
-  "buildSources.buildLogsEmptyBody": {
-    message: "Los registros de esta compilación aparecerán aquí en cuanto comience a generar salida.",
-    description: "Empty state body in BuildLogPanel",
-  },
   "buildSources.imageBuildLogsNotice": {
     message: "Las fuentes de imagen Docker reutilizan una imagen existente y no generan registros de compilación.",
     description: "Notice shown on Build Detail for image-backed build sources",

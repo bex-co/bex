@@ -14,7 +14,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
-import { LogEmptyState } from "@/features/logs/components/log-empty-state";
+import {
+  LogEmptyState,
+  RunLogEmptyState,
+} from "@/features/logs/components/log-empty-state";
 import { LogOptionsMenu } from "@/features/logs/components/log-explorer";
 import { MaximizeButton } from "@/common/components/maximize-button";
 import { useLogExplorer } from "@/features/logs/hooks/use-log-explorer";
@@ -248,11 +251,10 @@ export function DeployLogPanel({
     body = null;
   } else if (shown.length === 0) {
     body = (
-      <LogEmptyState
-        reason="empty"
+      <RunLogEmptyState
+        resource={resource}
+        endTime={endTime}
         filtered={narrowed}
-        emptyTitle={t("logs.emptyTitle")}
-        emptyBody={t("logs.emptyBody")}
       />
     );
   } else {

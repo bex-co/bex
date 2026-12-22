@@ -24,6 +24,22 @@ vi.mock("../../hooks/use-build-logs", () => ({
   }),
 }));
 
+// Where an ended log's window lies against the plan's: none unless a test
+// sets one.
+const retention = vi.hoisted(() => ({
+  bound: undefined as { maxSpanSeconds: number } | undefined,
+  asked: [] as string[],
+}));
+vi.mock("@/features/logs/hooks/use-log-retention", () => ({
+  useLogRetentionBound: (resource: string) => {
+    retention.asked.push(resource);
+    return resource ? retention.bound : undefined;
+  },
+}));
+vi.mock("@/features/observability/hooks/use-log-stream-endpoint", () => ({
+  useHasLogStreamEndpoint: () => true,
+}));
+
 // The virtualized LogLineList mounts no rows without jsdom layout geometry.
 setupVirtualGeometry();
 
@@ -188,7 +204,30 @@ describe("BuildLogPanel search box (w4/834)", () => {
     logState.lines = [];
     submit("");
     view.rerender(panel());
-    expect(screen.getByText("No build logs yet")).toBeInTheDocument();
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(
+      screen.getByText("No logs were found in the selected time range."),
+    ).toBeInTheDocument();
     expect(screen.queryByText("No matching logs")).not.toBeInTheDocument();
+  });
+
+  // The build drawer is Render's explorer on the build's window
+  // (w3-routine/258).
+  it("says an open build's new lines will appear", () => {
+    render(
+      <BuildLogPanel
+        buildSourceId="bds-git-1"
+        buildId="bld-1"
+        startTime="2026-11-24T02:00:00Z"
+        endTime={undefined}
+        followBuild
+      />,
+    );
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "New log entries that match your search parameters will appear here.",
+      ),
+    ).toBeInTheDocument();
   });
 });

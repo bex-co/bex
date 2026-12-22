@@ -325,11 +325,6 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Empty-state title when the selected (always-bounded) history range holds no lines. Never claims the service has never logged — the range can't establish that (w6/m111)",
   },
-  "logs.emptyBody": {
-    message: "この期間に該当するログ行はありません。",
-    description:
-      "Empty-state body with no filters applied — honest about the bounded window, not the service's whole history (w6/m111)",
-  },
   "logs.emptyFilteredBody": {
     message: "これらのフィルターに一致するログはありません。",
     description:

@@ -8,7 +8,10 @@ import {
   DEPLOY_LOG_TOOLBAR_CLASS,
   DEPLOY_LOG_TOOLBAR_END_CLASS,
 } from "@/features/deploys/components/deploy-page-layout";
-import { LogEmptyState } from "@/features/logs/components/log-empty-state";
+import {
+  LogEmptyState,
+  RunLogEmptyState,
+} from "@/features/logs/components/log-empty-state";
 import { LogOptionsMenu } from "@/features/logs/components/log-explorer";
 import { MaximizeButton } from "@/common/components/maximize-button";
 import { LogLineList } from "@/features/logs/components/log-line-list";
@@ -107,11 +110,10 @@ export function BuildLogPanel({
     body = null;
   } else if (lines.length === 0) {
     body = (
-      <LogEmptyState
-        reason="empty"
+      <RunLogEmptyState
+        resource={buildSourceId}
+        endTime={endTime}
         filtered={search.narrowed}
-        emptyTitle={t("buildSources.buildLogsEmptyTitle")}
-        emptyBody={t("buildSources.buildLogsEmptyBody")}
       />
     );
   } else {

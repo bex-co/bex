@@ -436,14 +436,6 @@ const enBuildSources: Record<string, TranslationEntry> = {
     message: "Artifact",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsEmptyTitle": {
-    message: "No build logs yet",
-    description: "Empty state heading in BuildLogPanel",
-  },
-  "buildSources.buildLogsEmptyBody": {
-    message: "Logs for this build will appear here as soon as the build starts emitting output.",
-    description: "Empty state body in BuildLogPanel",
-  },
   "buildSources.imageBuildLogsNotice": {
     message: "Docker image build sources reuse an existing image and do not produce build logs.",
     description: "Notice shown on Build Detail for image-backed build sources",

@@ -326,11 +326,6 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Empty-state title when the selected (always-bounded) history range holds no lines. Never claims the service has never logged — the range can't establish that (w6/m111)",
   },
-  "logs.emptyBody": {
-    message: "이 시간 범위에 해당하는 로그 줄이 없습니다.",
-    description:
-      "Empty-state body with no filters applied — honest about the bounded window, not the service's whole history (w6/m111)",
-  },
   "logs.emptyFilteredBody": {
     message: "이 필터와 일치하는 로그가 없습니다.",
     description:

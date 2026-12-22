@@ -423,14 +423,6 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "成果物",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsEmptyTitle": {
-    message: "まだビルドログがありません",
-    description: "Empty state heading in BuildLogPanel",
-  },
-  "buildSources.buildLogsEmptyBody": {
-    message: "ビルドが出力を開始すると、ここにログが表示されます。",
-    description: "Empty state body in BuildLogPanel",
-  },
   "buildSources.imageBuildLogsNotice": {
     message: "Docker イメージビルドソースは既存のイメージを再利用するため、ビルドログは生成されません。",
     description: "Notice shown on Build Detail for image-backed build sources",

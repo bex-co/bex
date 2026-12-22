@@ -473,14 +473,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Артефакт",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsEmptyTitle": {
-    message: "Логов сборки пока нет",
-    description: "Empty state heading in BuildLogPanel",
-  },
-  "buildSources.buildLogsEmptyBody": {
-    message: "Логи этой сборки появятся здесь, как только сборка начнёт выводить сообщения.",
-    description: "Empty state body in BuildLogPanel",
-  },
   "buildSources.imageBuildLogsNotice": {
     message: "Источники сборки из Docker-образа используют готовый образ и не создают логов сборки.",
     description: "Notice shown on Build Detail for image-backed build sources",

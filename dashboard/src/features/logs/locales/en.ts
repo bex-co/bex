@@ -339,11 +339,6 @@ const enLogs: Record<string, TranslationEntry> = {
     description:
       "Empty-state title when the selected (always-bounded) history range holds no lines. Never claims the service has never logged — the range can't establish that (w6/m111)",
   },
-  "logs.emptyBody": {
-    message: "No log lines fall within this time range.",
-    description:
-      "Empty-state body with no filters applied — honest about the bounded window, not the service's whole history (w6/m111)",
-  },
   "logs.emptyFilteredBody": {
     message: "No logs match these filters.",
     description:

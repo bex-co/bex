@@ -444,14 +444,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message: "Artefakt",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsEmptyTitle": {
-    message: "Noch keine Build-Logs",
-    description: "Empty state heading in BuildLogPanel",
-  },
-  "buildSources.buildLogsEmptyBody": {
-    message: "Logs für diesen Build erscheinen hier, sobald der Build Ausgaben schreibt.",
-    description: "Empty state body in BuildLogPanel",
-  },
   "buildSources.imageBuildLogsNotice": {
     message: "Docker-Image-Build-Quellen verwenden ein vorhandenes Image weiter und erzeugen keine Build-Logs.",
     description: "Notice shown on Build Detail for image-backed build sources",

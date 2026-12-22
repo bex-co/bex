@@ -54,12 +54,30 @@ vi.mock("../../hooks/use-deploy-logs", () => ({
   },
 }));
 
+// Where an ended log's window lies against the plan's: none unless a test
+// sets one.
+const retention = vi.hoisted(() => ({
+  bound: undefined as { maxSpanSeconds: number } | undefined,
+  asked: [] as string[],
+}));
+vi.mock("@/features/logs/hooks/use-log-retention", () => ({
+  useLogRetentionBound: (resource: string) => {
+    retention.asked.push(resource);
+    return resource ? retention.bound : undefined;
+  },
+}));
+vi.mock("@/features/observability/hooks/use-log-stream-endpoint", () => ({
+  useHasLogStreamEndpoint: () => true,
+}));
+
 // The panel embeds the virtualized LogLineList (w9/m83): give jsdom the layout
 // geometry the virtualizer needs, or the rendered rows never mount.
 setupVirtualGeometry();
 
 beforeEach(() => {
   useDeployLogsMock.mockClear();
+  retention.bound = undefined;
+  retention.asked = [];
   searchResult = () => logState.lines;
   logState.lines = [];
   logState.inLogBucket = ownType;
@@ -267,9 +285,7 @@ describe("DeployLogPanel", () => {
         "This dashboard isn't connected to durable log storage. Application logs can still appear for this deploy.",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByText("No logs in this time range"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("No logs to show")).not.toBeInTheDocument();
     expect(screen.getByPlaceholderText("Search logs")).toBeInTheDocument();
   });
 
@@ -284,12 +300,56 @@ describe("DeployLogPanel", () => {
       />,
     );
 
-    // The deploy panel shares the Logs tab's window-relative empty copy, so it
-    // is honest by construction rather than by accident (w6/m111).
-    expect(screen.getByText("No logs in this time range")).toBeInTheDocument();
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(
+      screen.getByText("No logs were found in the selected time range."),
+    ).toBeInTheDocument();
     expect(
       screen.queryByText("Historical build logs are unavailable"),
     ).not.toBeInTheDocument();
+  });
+
+  // Render's deploy page is its log explorer on the deploy's window, so an
+  // empty log says whether more can come (w3-routine/258).
+  it("says an open deploy's new lines will appear, then that a finished one has none", () => {
+    const props = {
+      resource: "web",
+      deployId: "dep-1",
+      startTime: "2026-07-14T00:00:00Z",
+      hasPreDeploy: false,
+      followBuild: false,
+    };
+    const live =
+      "New log entries that match your search parameters will appear here.";
+    const ended = "No logs were found in the selected time range.";
+    const view = render(<DeployLogPanel {...props} endTime={undefined} />);
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(screen.getByText(live)).toBeInTheDocument();
+    expect(screen.queryByText("No logs in this time range")).toBeNull();
+    // An open deploy cannot be past the plan's window.
+    expect(new Set(retention.asked)).toEqual(new Set([""]));
+
+    view.rerender(<DeployLogPanel {...props} endTime="2026-07-14T00:05:00Z" />);
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(screen.getByText(ended)).toBeInTheDocument();
+    expect(screen.queryByText(live)).toBeNull();
+  });
+
+  it("says a deploy that ended before the plan's window is past its log retention", () => {
+    retention.bound = { maxSpanSeconds: 7 * 24 * 60 * 60 };
+    render(
+      <DeployLogPanel
+        resource="web"
+        startTime="2020-07-14T00:00:00Z"
+        endTime="2020-07-14T00:05:00Z"
+        hasPreDeploy={false}
+        followBuild={false}
+      />,
+    );
+    expect(retention.asked).toContain("web");
+    expect(
+      screen.getByRole("link", { name: "log retention period." }),
+    ).toBeInTheDocument();
   });
 
   it("renders a query failure instead of an empty state", () => {
@@ -313,9 +373,7 @@ describe("DeployLogPanel", () => {
       screen.getByText("Refresh the page to try again."),
     ).toBeInTheDocument();
     expect(screen.queryByText("logs query unavailable")).toBeNull();
-    expect(
-      screen.queryByText("No logs in this time range"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("No logs to show")).not.toBeInTheDocument();
   });
 
   // w5/m125: the panel's empty states are the shared LogEmptyState. A search
@@ -354,9 +412,7 @@ describe("DeployLogPanel", () => {
         followBuild={false}
       />,
     );
-    expect(
-      await screen.findByText("No logs in this time range"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("No logs to show")).toBeInTheDocument();
     expect(screen.queryByText("No matching logs")).not.toBeInTheDocument();
   });
 
@@ -528,9 +584,7 @@ describe("DeployLogPanel", () => {
       expect(screen.queryByText("unrelated line")).not.toBeInTheDocument();
     });
     expect(screen.getByText("reserve")).toBeInTheDocument();
-    expect(
-      screen.queryByText("No logs in this time range"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("No logs to show")).not.toBeInTheDocument();
   });
 
   // Render's log API returns its `==>` lines coloured, and bex writes the same
@@ -783,7 +837,7 @@ describe("DeployLogPanel with one log type (w4/826)", () => {
   it("says a one-type deploy with no lines of its type has none, offering nothing to clear", () => {
     logState.lines = [line("listening", "app")];
     render(panel(["build"]));
-    expect(screen.getByText("No logs in this time range")).toBeInTheDocument();
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
     expect(screen.queryByText("No matching logs")).not.toBeInTheDocument();
   });
 });

@@ -415,14 +415,6 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "产物",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsEmptyTitle": {
-    message: "暂无构建日志",
-    description: "Empty state heading in BuildLogPanel",
-  },
-  "buildSources.buildLogsEmptyBody": {
-    message: "构建开始输出后，日志将显示在这里。",
-    description: "Empty state body in BuildLogPanel",
-  },
   "buildSources.imageBuildLogsNotice": {
     message: "Docker 镜像构建源直接复用已有镜像，不会产生构建日志。",
     description: "Notice shown on Build Detail for image-backed build sources",
