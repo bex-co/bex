@@ -1,6 +1,6 @@
 # w3-routine · m748 — PostgreSQL 19 for new databases, as on Render: created on every surface, 18 stays the default, and no in-place upgrade to 19 yet
 
-**Worker:** worker3 **Goal:** a new managed Postgres can be created on PostgreSQL 19 through REST, GraphQL, MCP, the dashboard and a Blueprint, on a bex operand image built for it; a create with no version still gets 18; and an upgrade of an existing database to 19 is refused by name on every surface, as Render refuses it today. **Status:** blocked (t001–t009 done; DoD 2's three paid checks, which the user chose on 2026-12-14 (A), wait for [w6/305](../../../w6/done/305.md): on production no Postgres has a backup store, so a paid 19 cannot back up, recover or export, and never starts; then t010 closes it)
+**Worker:** worker3 **Goal:** a new managed Postgres can be created on PostgreSQL 19 through REST, GraphQL, MCP, the dashboard and a Blueprint, on a bex operand image built for it; a create with no version still gets 18; and an upgrade of an existing database to 19 is refused by name on every surface, as Render refuses it today. **Status:** done (2026-12-22: the paid walk on production closed DoD 2, § Paid walk (2026-12-22))
 
 ## Tasks (in order)
 
@@ -15,7 +15,7 @@
 | [t007](done/t007.md) | Render parity — version 19 on REST, GraphQL, MCP, the dashboard and a Blueprint against Render's three statements — **DONE** | 30m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
-| [t010](t010.md) | Closeout | 15m | t008, t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 15m | t008, t009 |
 
 ## Definition of done
 
@@ -68,7 +68,7 @@ The local cluster has no Barman object store, no secret store and no public data
 ## Definition of done, item by item
 
 1. **Holds.** The image is published for both architectures and adopted; ADR092 lists what 19 admits and holds out.
-2. **Holds on dev-3 for** the Free and the paid 19 over the internal URL (TLS 1.2 and 1.3), the pooler, the read replica, PgHero, metrics and the extensions. **Holds on production for** the external URL of a Free 19 (§ Production walk, the free part); a paid 19's was not read, and the front door routes by host name whatever the plan. **Not shown through the product:** backup and recover-to-new, export and import, pgAdmin. Each needs a paid resource on production: a Free database has no backups and no exports (`POSTGRES_EXPORT_PLAN_UNSUPPORTED`, as Render's Free has none), and pgAdmin runs as a `starter` service with a 1 GB disk. The mechanism under the first two was checked on kind (§ Checks on disposable kind clusters); whether production runs them on a paid 19 is the user's decision (§ Production walk (what is left)).
+2. **Holds.** On dev-3: the Free and the paid 19 over the internal URL (TLS 1.2 and 1.3), the pooler, the read replica, PgHero, metrics and the extensions. On production: the external URL of a Free 19 (§ Production walk, the free part), and on a paid 19 its external URL, a backup and recover-to-new, an export and its import, and pgAdmin (§ Paid walk (2026-12-22)).
 3. **Holds** on REST, GraphQL, MCP and the dashboard (§ Local walk).
 4. **Holds** on REST, GraphQL, MCP, a Blueprint and the dashboard, with nothing written (§ Local walk).
 5. **Holds** on production at `04a6aac342e2`: a disposable Free 19 in `bex-canary` reached `available`, answered `SELECT version()` with 19.0 over its external URL and was deleted (§ Production walk, the free part).
@@ -153,3 +153,35 @@ Either way t010 then closes the milestone.
   4. Export, and import the export into a fresh 19 with a 19 `pg_restore`, such as the one in the adopted operand image.
   5. Open pgAdmin.
   6. Delete everything, check each is gone (404), record the costs, then t010.
+
+## Unblock (2026-12-22, `/loopx w3-routine`): w6/305's gate holds
+
+- **Affected:** t010 (DoD 2's three checks). **Source:** verified evidence, no user decision. [w6/305](../../../w6/done/305.md) closed on 2026-12-22 (fix `ca8cb1b04a`), and the first step of the walk below confirmed it on a 19: `available` with no `statusReasonCode`, backups enabled.
+- **Remaining gates:** none. The walk is option A, as the user chose on 2026-12-14.
+
+## Paid walk (2026-12-22)
+
+Production pin `96819d121ef8`. Walked 04:15–04:35Z as the QA user in `bex-canary`, with a run-minted API key through `scripts/qa-mcp.py`. SQL ran from a laptop over each database's external URL, as its own user.
+
+| Step | Result |
+| --- | --- |
+| Create a paid 19 | REST `POST /v1/postgres` with `plan: basic_256mb`, `version: "19"`, `diskSizeGB: 1` answered 201 for `qa-20261222-m748-pg19`. By 04:18:07Z, 133 s in, it read `available` with `statusReasonCode: null` and `backupsEnabled: true`. |
+| External URL | `PostgreSQL 19.0 (Debian 19.0-2.pgdg12+1) on x86_64-pc-linux-gnu`, `TLSv1.3 TLS_AES_256_GCM_SHA384`, owner not a superuser. The copied URL works as it is, and `sslmode=verify-full` against the system roots passes too (the Free 19 of 2026-12-04 could not do this). |
+| Backup | The first base backup, taken at creation, read `completed` when next polled at 04:21:18Z, with a recovery window from 04:18:42Z. |
+| Recover to new, to a point in time | Row 1 was written at 04:18:19Z, row 2 at 04:21:20Z and row 3 at 04:22:40Z. REST `POST …/recovery` with `restoreTime: 04:22:00Z` first answered 400 (`targetTime is within ten minutes of now`, with `latestTargetTime`), and at 04:32:32Z answered 200 with a new `basic_256mb` 19. The copy went `recovery_in_progress`, `creating`, then `available` by 04:34:47Z. It runs 19.0 on timeline 2 and holds rows 1 and 2, not row 3. |
+| Export | REST `POST …/export` answered 202, and the export read `available` within 30 s: a directory archive dumped by `pg_dump` 19.0. |
+| Import into a fresh 19 | `pg_restore` 19.0 with `--exit-on-error --no-owner --no-acl` exited 0 into a new `basic_256mb` 19: rows 1 and 2, the primary key, `vector` 0.8.7 and `pg_stat_statements`. The client was the stock `postgres:19-bookworm` image, because the pull of the operand image from `ghcr.io` did not finish here. |
+| pgAdmin | GraphQL `deployPostgresAdminApp(app: "pgadmin")` built and deployed the `starter` service with its 1 GB disk, `Running` within five and a half minutes. In headless Chrome, its login opened the tree with the database's server already listed. The server connected with its saved password, and the Query Tool read all three rows and `PostgreSQL 19.0`. |
+
+**Fixtures and cost.** Each read `404` after its `DELETE`, and a later cluster read found no Database, App, cluster, pod or volume claim of any of them. List price from `lego/backend/internal/pricing/pricing.yaml`, compute plus 1 GB of storage:
+
+| Fixture | Plan | Lived | List price |
+| --- | --- | --- | --- |
+| `dpg-dckviujru4pc73824g50` (disposable), the 19 walked | `basic-256mb`, 1 GB | 19 min | $0.0019 |
+| `dpg-dckvlpf970bs73b8r06g` (disposable), the import target | `basic-256mb`, 1 GB | 3 min | $0.0003 |
+| `dpg-dckvqof970bs73b8r1s0` (disposable), the recovered copy | `basic-256mb`, 1 GB | 2.5 min | $0.0002 |
+| `srv-dckvlnbru4pc73824gqg` (disposable), pgAdmin | `starter`, 1 GB disk | 11 min | $0.0013 |
+
+That is about $0.004, and under $0.01 with pgAdmin's build minutes, against the $1 limit. No plan or payment change. The run key was revoked and the QA session logged out.
+
+**Closed 2026-12-22:** every item of the definition of done holds (§ Definition of done, item by item). Since item 1 was recorded, `bexOperandImages` moved 19 to a newer build that brings `pg_duckdb` back ([w3-routine/m834](../m834/README.md)).
