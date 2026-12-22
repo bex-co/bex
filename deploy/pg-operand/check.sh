@@ -30,6 +30,10 @@ export PGHOST=/tmp PGPORT=5432 PGOPTIONS="-c client_min_messages=warning"
 
 fail() {
   echo "FAIL: $*" >&2
+  # The server's own account of a failure, such as the signal a crashed
+  # backend died of, and whether the cgroup's OOM killer fired.
+  [ ! -s "$work/log" ] || tail -n 40 "$work/log" >&2
+  grep -s oom /sys/fs/cgroup/memory.events >&2 || true
   exit 1
 }
 listed() { case ",$1," in *",$2,"*) return 0 ;; esac; return 1; }
