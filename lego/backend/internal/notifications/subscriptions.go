@@ -177,7 +177,9 @@ func (s *Service) UnregisterDeviceSubscription(ctx context.Context, deviceID str
 	if err != nil {
 		return false, err
 	}
-	s.recordDeviceAudit(ctx, tenantID, auditUnregisterDevice, deviceID)
+	if changed {
+		s.recordDeviceAudit(ctx, tenantID, auditUnregisterDevice, deviceID)
+	}
 	return changed, nil
 }
 
@@ -199,7 +201,9 @@ func (s *Service) RevokeDeviceSubscriptions(ctx context.Context) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
-	s.recordDeviceAudit(ctx, tenantID, auditRevokeDevices, "all")
+	if count > 0 {
+		s.recordDeviceAudit(ctx, tenantID, auditRevokeDevices, "all")
+	}
 	return count, nil
 }
 
@@ -372,7 +376,9 @@ func (s *Service) UnregisterWebPushSubscription(ctx context.Context, browserID s
 	if err != nil {
 		return false, err
 	}
-	s.recordDeviceAudit(ctx, tenantID, auditUnregisterWebPush, browserID)
+	if changed {
+		s.recordDeviceAudit(ctx, tenantID, auditUnregisterWebPush, browserID)
+	}
 	return changed, nil
 }
 
@@ -453,14 +459,9 @@ func deviceSubscriptionView(row store.DevicePushSubscription) DeviceSubscription
 }
 
 // recordDeviceAudit uses fixed verbs and a redacted device-only target. The
-// bearer token/digest can never enter this event. Authorization denials remain
-// recorded by Base.Authorize's normal read-relation denial path.
+// bearer token/digest can never enter this event. Callers record only a write
+// that landed: an unregister that found nothing leaves no row. Authorization
+// denials remain recorded by Base.Authorize's normal read-relation denial path.
 func (s *Service) recordDeviceAudit(ctx context.Context, tenantID, verb, deviceID string) {
-	id, _ := core.IdentityFrom(ctx)
-	core.RecordAuditEvent(ctx, s.Base.Audit, core.AuditEvent{
-		Caller: id.Subject, CallerMethod: id.CallerMethod(),
-		Verb: verb, Resource: core.WorkspaceObject(tenantID),
-		Target:  "notification-device:" + deviceID,
-		Outcome: core.AuditAllowed, At: s.Now(),
-	})
+	s.RecordAllowedWrite(ctx, verb, core.RelCanView, tenantID, "notification-device:"+deviceID, "")
 }

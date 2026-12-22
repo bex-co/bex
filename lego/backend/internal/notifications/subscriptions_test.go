@@ -24,6 +24,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -317,5 +318,86 @@ func TestWebPushAvailabilityDisablesRegistrationIndependently(t *testing.T) {
 	})
 	if !errors.Is(err, core.ErrWebPushUnavailable) {
 		t.Fatalf("register error = %v, want webpush unavailable", err)
+	}
+}
+
+// A push-subscription write leaves one audit row naming the acting credential
+// and its OAuth grant; an unregister or revoke that found nothing leaves none.
+func TestPushSubscriptionAuditRecordsOnlyLandedWrites(t *testing.T) {
+	audit := &auditRecorder{}
+	svc := subscriptionService(newFakeStore(), fakeWorkspace{"alice": "tea-a"}, audit)
+	const audience = "https://api.example.test"
+	ctx := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "alice", AuditSubject: "alice-credential", Method: core.MethodOAuth2, Human: true,
+		ClientID: "bex-mobile", PlatformClient: true, AcceptedAudience: audience,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite + " " + core.ScopeSensitive,
+	})
+
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerDevice := func() (any, error) {
+		_, err := svc.RegisterDeviceSubscription(ctx, RegisterDeviceInput{
+			DeviceID: "phone", SessionID: "session-a", Provider: "expo", Platform: "ios", Token: testPushToken,
+		})
+		return nil, err
+	}
+	unregisterDevice := func() (any, error) { return svc.UnregisterDeviceSubscription(ctx, "phone") }
+	revokeDevices := func() (any, error) { return svc.RevokeDeviceSubscriptions(ctx) }
+	registerBrowser := func() (any, error) {
+		_, err := svc.RegisterWebPushSubscription(ctx, RegisterWebPushInput{
+			BrowserID: "browser", Endpoint: "https://fcm.googleapis.com/fcm/send/x",
+			P256dh: base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
+			Auth:   base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, 16)),
+		})
+		return nil, err
+	}
+	unregisterBrowser := func() (any, error) { return svc.UnregisterWebPushSubscription(ctx, "browser") }
+
+	for _, step := range []struct {
+		name         string
+		call         func() (any, error)
+		want         any
+		verb, target string // both "" when no row is expected
+	}{
+		{"unregister unknown device", unregisterDevice, false, "", ""},
+		{"revoke no devices", revokeDevices, int64(0), "", ""},
+		{"unregister unknown browser", unregisterBrowser, false, "", ""},
+		{"register device", registerDevice, nil, auditRegisterDevice, "notification-device:phone"},
+		{"unregister device", unregisterDevice, true, auditUnregisterDevice, "notification-device:phone"},
+		{"unregister device again", unregisterDevice, false, "", ""},
+		{"register device again", registerDevice, nil, auditRegisterDevice, "notification-device:phone"},
+		{"revoke devices", revokeDevices, int64(1), auditRevokeDevices, "notification-device:all"},
+		{"revoke devices again", revokeDevices, int64(0), "", ""},
+		{"register browser", registerBrowser, nil, auditRegisterWebPush, "notification-device:browser"},
+		{"unregister browser", unregisterBrowser, true, auditUnregisterWebPush, "notification-device:browser"},
+		{"unregister browser again", unregisterBrowser, false, "", ""},
+	} {
+		audit.events = nil
+		if got, err := step.call(); err != nil || got != step.want {
+			t.Fatalf("%s = (%v, %v), want %v", step.name, got, err, step.want)
+		}
+		if step.verb == "" {
+			if len(audit.events) != 0 {
+				t.Errorf("%s: recorded %+v, want no row", step.name, audit.events)
+			}
+			continue
+		}
+		if len(audit.events) != 1 {
+			t.Fatalf("%s: recorded %d rows, want 1: %+v", step.name, len(audit.events), audit.events)
+		}
+		ev := audit.events[0]
+		if ev.Verb != step.verb || ev.Target != step.target || ev.Resource != core.WorkspaceObject("tea-a") ||
+			ev.Outcome != core.AuditAllowed || ev.Relation != core.RelCanView || ev.At.IsZero() {
+			t.Errorf("%s: event = %+v", step.name, ev)
+		}
+		if ev.Caller != "alice-credential" || ev.CallerMethod != core.MethodOAuth2 {
+			t.Errorf("%s: actor = %q via %q", step.name, ev.Caller, ev.CallerMethod)
+		}
+		if ev.OAuthClientID != "bex-mobile" || ev.OAuthAudience != audience ||
+			!slices.Equal(ev.OAuthScopes, []string{core.ScopeRead, core.ScopeWrite, core.ScopeSensitive}) {
+			t.Errorf("%s: OAuth provenance = %q %q %q", step.name, ev.OAuthClientID, ev.OAuthAudience, ev.OAuthScopes)
+		}
 	}
 }
