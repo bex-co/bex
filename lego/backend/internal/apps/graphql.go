@@ -2315,7 +2315,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					}
 				}
 				if startCommand != nil && command != nil {
-					return nil, fmt.Errorf("%w: cannot set both startCommand and command", core.ErrBadRequest)
+					return nil, s.refuseServicePatch(p.Context, id, false,
+						fmt.Errorf("%w: cannot set both startCommand and command", core.ErrBadRequest))
 				}
 				ctx := core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm"))
 				var (

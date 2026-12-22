@@ -194,11 +194,11 @@ func (a *objectStorageAdmin) RegisterREST(mux *http.ServeMux) {
 		var req struct {
 			Enabled *bool `json:"enabled"`
 		}
-		if err := core.DecodeJSON(r, &req); err != nil || req.Enabled == nil {
-			core.WriteErr(w, core.NewBadRequestError("ENABLED_REQUIRED", `the request body must be {"enabled": true} or {"enabled": false}`, map[string]any{"field": "enabled"}))
+		if err := core.DecodeJSON(r, &req); err != nil {
+			core.WriteErr(w, errBucketPublicEnabledRequired)
 			return
 		}
-		got, err := a.SetBucketPublic(r.Context(), r.PathValue("ownerId"), r.PathValue("bucket"), *req.Enabled)
+		got, err := a.SetBucketPublic(r.Context(), r.PathValue("ownerId"), r.PathValue("bucket"), req.Enabled)
 		if err != nil {
 			core.WriteErr(w, adminError(err))
 			return
@@ -342,10 +342,15 @@ func (a *objectStorageAdmin) BucketPublic(ctx context.Context, ownerID, name str
 	return a.publicWire(b, b.Public)
 }
 
+var errBucketPublicEnabledRequired = core.NewBadRequestError("ENABLED_REQUIRED",
+	`the request body must be {"enabled": true} or {"enabled": false}`, map[string]any{"field": "enabled"})
+
 // SetBucketPublic publishes or unpublishes a bucket. Publishing customer data
 // needs the workspace's admin (can_manage), a relation no S3 access key holds,
-// so a leaked key cannot do it (ADR112 D3, D4).
-func (a *objectStorageAdmin) SetBucketPublic(ctx context.Context, ownerID, name string, enabled bool) (bucketPublicWire, error) {
+// so a leaked key cannot do it (ADR112 D3, D4). A nil enabled, a request that
+// did not say which, is refused only once the caller is authorized and the
+// bucket is found.
+func (a *objectStorageAdmin) SetBucketPublic(ctx context.Context, ownerID, name string, enabled *bool) (bucketPublicWire, error) {
 	if !a.svc.Enabled() {
 		return bucketPublicWire{}, objectstorage.ErrNotConfigured
 	}
@@ -357,10 +362,13 @@ func (a *objectStorageAdmin) SetBucketPublic(ctx context.Context, ownerID, name 
 	if err != nil {
 		return bucketPublicWire{}, err
 	}
-	if err := a.svc.SetPublic(ctx, workspaceID, b, enabled, a.baseDomain); err != nil {
+	if enabled == nil {
+		return bucketPublicWire{}, errBucketPublicEnabledRequired
+	}
+	if err := a.svc.SetPublic(ctx, workspaceID, b, *enabled, a.baseDomain); err != nil {
 		return bucketPublicWire{}, err
 	}
-	return a.publicWire(b, enabled)
+	return a.publicWire(b, *enabled)
 }
 
 func (a *objectStorageAdmin) publicWire(b store.ObjectBucket, enabled bool) (bucketPublicWire, error) {
@@ -454,7 +462,7 @@ func (a *objectStorageAdmin) GraphQLMutation() graphql.Fields {
 				"enabled": gqlutil.ReqArg(graphql.Boolean),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				got, err := a.SetBucketPublic(p.Context, gqlutil.Str(p.Args, "ownerId"), p.Args["name"].(string), p.Args["enabled"].(bool))
+				got, err := a.SetBucketPublic(p.Context, gqlutil.Str(p.Args, "ownerId"), p.Args["name"].(string), new(p.Args["enabled"].(bool)))
 				return got, adminError(err)
 			},
 		},

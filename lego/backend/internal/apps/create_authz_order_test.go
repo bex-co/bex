@@ -306,3 +306,45 @@ func TestPatchServiceAuthorizesBeforeJudgingItsBody(t *testing.T) {
 		}
 	})
 }
+
+// setRepo authorizes before it refuses startCommand beside command: a caller
+// with no access reads FORBIDDEN, with one denied audit row, a service that
+// does not exist is NOT_FOUND, and an authorized caller keeps the 400, which
+// records no allowed row (w34-routine/208).
+func TestSetRepoAuthorizesBeforeJudgingItsCommands(t *testing.T) {
+	const refusal = "cannot set both startCommand and command"
+	setRepo := func(t *testing.T, authz core.Checker, id string) (string, []core.AuditEvent) {
+		t.Helper()
+		svc, _ := newService(nil, sampleApp("web"))
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+		if authz != nil {
+			svc.Authz = authz
+		}
+		res := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: listAuthzIdentityCtx(),
+			RequestString: `mutation { setRepo(id: "` + id + `", repo: "https://github.com/acme/a", startCommand: "a", command: "b") { id } }`})
+		raw, err := json.Marshal(res.Errors)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw), sink.events
+	}
+
+	got, events := setRepo(t, denyAllAppsLists{}, "web")
+	if !strings.Contains(got, "FORBIDDEN") || strings.Contains(got, refusal) {
+		t.Errorf("unauthorized => %s, want FORBIDDEN", got)
+	}
+	if len(events) != 1 || events[0].Verb != "apps.ApplyServicePatch" || events[0].Outcome != core.AuditDenied {
+		t.Errorf("unauthorized recorded %+v, want one denied apps.ApplyServicePatch", events)
+	}
+	if got, _ := setRepo(t, nil, "srv-00000000000000000000"); !strings.Contains(got, "NOT_FOUND") {
+		t.Errorf("missing service => %s, want NOT_FOUND", got)
+	}
+	got, events = setRepo(t, nil, "web")
+	if !strings.Contains(got, refusal) {
+		t.Errorf("authorized => %s, want %q", got, refusal)
+	}
+	if len(events) != 0 {
+		t.Errorf("a refused setRepo recorded %+v, want no row", events)
+	}
+}

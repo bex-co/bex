@@ -177,24 +177,32 @@ func TestCredentialDisposalDisposesS3KeysWithTheMembersOtherKeys(t *testing.T) {
 	}
 }
 
-func TestPublishingABucketNeedsCanManageAndABucketIsResolvedInsideTheCallersWorkspace(t *testing.T) {
+// newPhotosBucketForTest is an object store holding one private bucket,
+// "photos", in the workspace it returns.
+func newPhotosBucketForTest(t *testing.T) (*objectstorage.Service, string) {
+	t.Helper()
 	fake := fakes3.New(objectstorage.Oregon.Bucket())
 	t.Cleanup(fake.Close)
 	st := objectstorage.NewStore(objectstorage.Config{
 		Endpoint: fake.URL, Region: "us-west-1", Bucket: objectstorage.Oregon.Bucket(), AccessKey: "a", SecretKey: "s", MaxAttempts: 1,
 	})
-	repo := &memObjectRepo{}
-	svc := objectstorage.NewService(repo, map[objectstorage.Region]objectstorage.Store{objectstorage.Oregon: st})
-	ws, other := ids.New(ids.Workspace), ids.New(ids.Workspace)
-	ctx := context.Background()
-	if _, err := svc.CreateBucket(ctx, ws, "photos", objectstorage.Oregon); err != nil {
+	svc := objectstorage.NewService(&memObjectRepo{}, map[objectstorage.Region]objectstorage.Store{objectstorage.Oregon: st})
+	ws := ids.New(ids.Workspace)
+	if _, err := svc.CreateBucket(context.Background(), ws, "photos", objectstorage.Oregon); err != nil {
 		t.Fatal(err)
 	}
+	return svc, ws
+}
+
+func TestPublishingABucketNeedsCanManageAndABucketIsResolvedInsideTheCallersWorkspace(t *testing.T) {
+	svc, ws := newPhotosBucketForTest(t)
+	other := ids.New(ids.Workspace)
+	ctx := context.Background()
 	callCtx := sessionCtx(ws)
 
 	// A developer: can view and create, cannot manage.
 	dev := newObjectStorageAdmin(&core.Base{Authz: &relationChecker{workspace: ws, held: map[string]bool{core.RelCanView: true, core.RelCanCreate: true, core.RelCanViewSensitive: true}}}, svc, nil, "onbex.co")
-	if _, err := dev.SetBucketPublic(callCtx, ws, "photos", true); !errors.Is(err, core.ErrForbidden) {
+	if _, err := dev.SetBucketPublic(callCtx, ws, "photos", new(true)); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("a developer publishing a bucket = %v, want ErrForbidden", err)
 	}
 	if b, _ := svc.GetBucket(ctx, ws, "photos"); b.Public {
@@ -211,19 +219,19 @@ func TestPublishingABucketNeedsCanManageAndABucketIsResolvedInsideTheCallersWork
 
 	// An admin may publish and unpublish.
 	admin := newObjectStorageAdmin(&core.Base{Authz: &relationChecker{workspace: ws, held: map[string]bool{core.RelCanView: true, core.RelCanCreate: true, core.RelCanManage: true}}}, svc, nil, "onbex.co")
-	got, err := admin.SetBucketPublic(callCtx, ws, "photos", true)
+	got, err := admin.SetBucketPublic(callCtx, ws, "photos", new(true))
 	if err != nil || !got.Public || got.Host == "" {
 		t.Fatalf("an admin publishing = %+v, %v", got, err)
 	}
 	if b, _ := svc.GetBucket(ctx, ws, "photos"); !b.Public {
 		t.Error("the bucket is not public after an admin's publish")
 	}
-	if got, err := admin.SetBucketPublic(callCtx, ws, "photos", false); err != nil || got.Public {
+	if got, err := admin.SetBucketPublic(callCtx, ws, "photos", new(false)); err != nil || got.Public {
 		t.Errorf("an admin unpublishing = %+v, %v", got, err)
 	}
 	// A deployment with no hosting domain cannot publish at all.
 	noDomain := newObjectStorageAdmin(&core.Base{}, svc, nil, "")
-	if _, err := noDomain.SetBucketPublic(callCtx, ws, "photos", true); !errors.Is(err, objectstorage.ErrNoHostingDomain) {
+	if _, err := noDomain.SetBucketPublic(callCtx, ws, "photos", new(true)); !errors.Is(err, objectstorage.ErrNoHostingDomain) {
 		t.Errorf("publishing with no hosting domain = %v, want ErrNoHostingDomain", err)
 	}
 	// A bucket is resolved inside the named workspace, after the caller is
@@ -234,6 +242,54 @@ func TestPublishingABucketNeedsCanManageAndABucketIsResolvedInsideTheCallersWork
 	}
 	if _, err := admin.BucketInfo(callCtx, ws, "nope"); !errors.Is(err, objectstorage.ErrBucketNotFound) {
 		t.Errorf("a missing bucket = %v, want ErrBucketNotFound", err)
+	}
+}
+
+// PUT .../public without enabled authorizes before it says so: a caller who may
+// not publish reads 403 with one denied audit row, a bucket the workspace does
+// not hold is 404, and an admin keeps the 400 (w34-routine/208).
+func TestSetBucketPublicAuthorizesBeforeRequiringEnabled(t *testing.T) {
+	svc, ws := newPhotosBucketForTest(t)
+	foreign := ids.New(ids.Workspace)
+	for _, tc := range []struct {
+		name, workspace, bucket string
+		held                    []string
+		wantCode                int
+		want                    string
+		denied                  int
+	}{
+		{"a developer", ws, "photos", []string{core.RelCanView, core.RelCanCreate}, http.StatusForbidden, "FORBIDDEN", 1},
+		{"another workspace's admin", foreign, "photos", []string{core.RelCanManage}, http.StatusForbidden, "FORBIDDEN", 1},
+		{"an admin, missing bucket", ws, "nope", []string{core.RelCanManage}, http.StatusNotFound, "BUCKET_NOT_FOUND", 0},
+		{"an admin", ws, "photos", []string{core.RelCanManage}, http.StatusBadRequest, "ENABLED_REQUIRED", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			held := map[string]bool{}
+			for _, rel := range tc.held {
+				held[rel] = true
+			}
+			sink := &fakeAuditSink{}
+			mux := http.NewServeMux()
+			newObjectStorageAdmin(&core.Base{Authz: &relationChecker{workspace: ws, held: held}, Audit: sink}, svc, nil, "onbex.co").RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/v1/object-storage/"+tc.workspace+"/buckets/"+tc.bucket+"/public",
+				strings.NewReader(`{}`)).WithContext(sessionCtx(tc.workspace)))
+			if rec.Code != tc.wantCode || !strings.Contains(rec.Body.String(), tc.want) {
+				t.Errorf("=> %d %s, want %d %s", rec.Code, rec.Body.String(), tc.wantCode, tc.want)
+			}
+			denied := 0
+			for _, ev := range sink.events {
+				if ev.Outcome == core.AuditDenied && ev.Verb == objectstorage.AuditVerbSetBucketPublic {
+					denied++
+				}
+			}
+			if denied != tc.denied {
+				t.Errorf("recorded %+v, want %d denied rows", sink.events, tc.denied)
+			}
+			if b, err := svc.GetBucket(context.Background(), ws, "photos"); err != nil || b.Public {
+				t.Errorf("a refused request left the bucket %+v, %v", b, err)
+			}
+		})
 	}
 }
 
