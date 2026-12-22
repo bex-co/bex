@@ -308,6 +308,42 @@ func TestCreateBuildSourceRejectsCrossWorkspaceServiceLinksWhenOwnerOmitted(t *t
 	}
 }
 
+// A service links only to a build source of its own workspace, even for a
+// member of both: another workspace's build source is answered as a missing
+// one, and the service is left as it was.
+func TestLinkBuildSourceRefusesAnotherWorkspacesBuildSource(t *testing.T) {
+	svc, _, _ := newBuildSourceService(t)
+	svc.Base.Workspace = multiTenantWorkspace{
+		defaults:    map[string]string{"user-multi": "tea-a"},
+		memberships: map[string][]string{"user-multi": {"tea-a", "tea-b"}},
+	}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-multi", Method: "oauth2"})
+	inA, inB := core.WithWorkspace(ctx, "tea-a"), core.WithWorkspace(ctx, "tea-b")
+
+	srvA, err := svc.Create(inA, CreateRequest{OwnerID: "tea-a", Name: "srv-a", Type: appv1alpha1.TypeWebService, Image: "nginx:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := svc.CreateBuildSource(inB, CreateBuildSourceRequest{
+		OwnerID: "tea-b", Name: "OtherWS", Image: &BuildSourceImage{ImageURL: "nginx:2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// With the workspace named, and with none (the member's default, tea-a).
+	for name, linkCtx := range map[string]context.Context{"named": inA, "default": ctx} {
+		_, missingErr := svc.LinkBuildSource(linkCtx, srvA.ID, "bds-missing", nil, false)
+		_, foreignErr := svc.LinkBuildSource(linkCtx, srvA.ID, foreign.ID, nil, false)
+		if !errors.Is(foreignErr, core.ErrBadRequest) || missingErr == nil || foreignErr.Error() != missingErr.Error() {
+			t.Fatalf("%s workspace: foreign link = %v, want the missing id's %v", name, foreignErr, missingErr)
+		}
+	}
+	if got := getTenantApp(t, svc.Client, "tea-a", "srv-a"); got.Spec.BuildSource != nil || got.Spec.Image != "nginx:1" {
+		t.Fatalf("srv-a after a refused link = %+v", got.Spec)
+	}
+}
+
 func TestCreateBuildSourceNeverReturns404OnPostCreateReadMiss(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
 	svc.Client = &postCreateMissClient{Client: svc.Client}

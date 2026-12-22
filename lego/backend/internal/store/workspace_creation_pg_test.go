@@ -73,6 +73,20 @@ func TestWorkspaceCreationPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	boundAt := time.Now().UTC().Truncate(time.Microsecond)
+	// A finalizable attempt answers only its creator: another identity's
+	// finalize and cancel are the missing id's, and leave the attempt as it was.
+	if _, err := st.FinalizeWorkspaceCreation(ctx, attempt.ID, "identity-b", boundAt); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign finalize = %v, want not found", err)
+	}
+	if err := st.CancelWorkspaceCreationAttempt(ctx, attempt.ID, "identity-b"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign cancel = %v, want not found", err)
+	}
+	if still, err := st.GetWorkspaceCreationAttempt(ctx, attempt.ID, "identity-a"); err != nil || still.State != WorkspaceCreationSetupSucceeded {
+		t.Fatalf("attempt after foreign finalize and cancel = %+v err=%v", still, err)
+	}
+	if visible, err := st.ListTenantsForSubject(ctx, "identity-b"); err != nil || len(visible) != 0 {
+		t.Fatalf("foreign finalize made a tenant: tenants=%v err=%v", visible, err)
+	}
 	tenant, err := st.FinalizeWorkspaceCreation(ctx, attempt.ID, "identity-a", boundAt)
 	if err != nil {
 		t.Fatal(err)

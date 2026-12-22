@@ -70,6 +70,12 @@ func TestValidRepo(t *testing.T) {
 		{"scp-form-other-host-rejected", "git@gitlab.com:x/y.git", false},
 		{"ssh-other-host-rejected", "ssh://git@gitlab.com/x/y.git", false},
 		{"ssh-port-rejected", "ssh://git@github.com:22/x/y.git", false},
+		// The host of an accepted SSH spelling is github.com and nothing else:
+		// a second "@" or a backslash cannot move it.
+		{"scp-form-second-at-rejected", "git@github.com@evil.example:x/y.git", false},
+		{"scp-form-backslash-rejected", `git@github.com\evil.example:x/y.git`, false},
+		{"ssh-second-at-rejected", "ssh://git@github.com@evil.example/x/y.git", false},
+		{"https-backslash-userinfo-rejected", `https://github.com\@evil.example/x/y.git`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
