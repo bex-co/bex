@@ -102,6 +102,24 @@ func TestBandwidthWorkerLeavesAnOwnersSuspension(t *testing.T) {
 	}
 }
 
+// A billing hold restamps to a new month instead of stacking: re-suspending
+// for the current month replaces last month's value and the service never
+// resumes between the two writes.
+func TestBillingWorkerRestampsAStaleMonthHold(t *testing.T) {
+	ctx := context.Background()
+	svc, cl := newService(nil, sampleApp("web"))
+	worker := BillingSuspensionWorker{Svc: svc, Annotation: core.AnnotBandwidthSuspended}
+	if err := worker.Suspend(ctx, getApp(t, cl, "web"), "2026-10"); err != nil {
+		t.Fatalf("suspend: %v", err)
+	}
+	if err := worker.Suspend(ctx, getApp(t, cl, "web"), "2026-11"); err != nil {
+		t.Fatalf("restamp: %v", err)
+	}
+	if stored := getApp(t, cl, "web"); !stored.Spec.Suspended || stored.Annotations[core.AnnotBandwidthSuspended] != "2026-11" {
+		t.Fatalf("restamped hold = suspended %v %v, want suspended for 2026-11", stored.Spec.Suspended, stored.Annotations)
+	}
+}
+
 type erroringPaymentGate struct{}
 
 func (erroringPaymentGate) RequirePaymentMethod(context.Context, string) error {

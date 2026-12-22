@@ -175,6 +175,23 @@ func TestSweepResumesAtMonthEndAndOnUpgrade(t *testing.T) {
 	}
 }
 
+// A Free web service whose workspace spent this month's hours before the
+// first sweep after the turn keeps its suspension: last month's hold
+// restamps to this month instead of resuming the service for one interval.
+func TestSweepRestampsAStaleHoldWhenAlreadySpentThisMonth(t *testing.T) {
+	now := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	st := &fakeStore{claimed: map[string]bool{}, seconds: map[string]int64{"tea-b": 11 * 3600}}
+	sw, cl, _ := newSweeper(t, now, st,
+		app("stale", "tea-b", "free", appv1alpha1.TypeWebService, true, "2026-10"),
+	)
+	if err := sw.SweepOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, cl, "tea-b", "stale"); !got.Spec.Suspended || got.Annotations[core.AnnotFreeHoursSuspended] != "2026-11" {
+		t.Errorf("service = suspended %v in %q, want still suspended for 2026-11", got.Spec.Suspended, got.Annotations[core.AnnotFreeHoursSuspended])
+	}
+}
+
 // w6/m609: a service is Free while its instances run Free, whatever plan is
 // saved for its next deploy (render.com/docs/compute-plans: the plan "does not
 // change until the first successful deploy after you update it"). A paid plan
