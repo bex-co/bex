@@ -1,6 +1,6 @@
 # w5 · m1151 — Reclaim Hetzner Primary IP quota by disabling unneeded worker IPv6 Primary IPs and adding a substrate headroom check
 
-**Worker:** worker5 **Goal:** Lift the production Hetzner project off its 38/40 Primary IP ceiling (which blocks CAPI surges and Cluster Autoscaler scale-ups with `403 Primary IP limit exceeded`) by disabling unneeded IPv6 Primary IPs on new worker `HCloudMachineTemplate`s, guarding them in `clusterapi-validate.sh`, adding a Primary IP headroom check to substrate verification, and proving the reduction live on a canary pool. **Status:** blocked (w5/m1151/t001, w5/m1151/t002, w5/m1151/t004 and w5/m1151/t005 done in `308c2b1ae3`; w5/m1151/t003's canary roll is done in bd437245f1, and its last check waits for the project's Primary IP limit, which only the Hetzner Console shows)
+**Worker:** worker5 **Goal:** Lift the production Hetzner project off its 38/40 Primary IP ceiling (which blocks CAPI surges and Cluster Autoscaler scale-ups with `403 Primary IP limit exceeded`) by disabling unneeded IPv6 Primary IPs on new worker `HCloudMachineTemplate`s, guarding them in `clusterapi-validate.sh`, adding a Primary IP headroom check to substrate verification, and proving the reduction live on a canary pool. **Status:** todo (t001, t002, t004 and t005 done; t003's roll done, its headroom default is next under the 2026-12-22 decision)
 
 ## Tasks (in order)
 
@@ -48,3 +48,10 @@
 - **Gate (the Hetzner account owner):** the project's Primary IP limit, and the used count beside it, from the Hetzner Console's project Limits page. The Cloud API has no endpoint for limits, and its `403 resource_limit_exceeded` names the limit without its value, so no worker can read it. The used count tells whether the load balancers' four count: 42 if they do, 38 if not. The project has already held 21 dual-stack servers at once (2026-12-20), so the limit is above the 40 the check assumes.
 - **Next, with the number:** set it as the default in `scripts/ops/primary-ip-headroom.sh`, run `bash scripts/verify-substrate.sh` until check 11 reads PASS or WARN, mark w5/m1151/t003 done, then w5/m1151/t006.
 
+## Decision 2026-12-22 — the limit's default is the highest count the project is known to have accepted
+
+- **Affected:** `w5/m1151/t003` (the default in `scripts/ops/primary-ip-headroom.sh`), then `w5/m1151/t006`.
+- **Source:** the user's standing instruction that agents take the open decisions on bex and continue. On 2026-12-22 the user asked why the Hetzner step was needed, and was told this path needs nothing from them. It is not recorded as the user's own choice.
+- **Decision:** do not wait for the Hetzner Console. The default is the highest Primary IP total the project is known to have held at once, counted the way the check counts (load balancers included): 44 on 2026-12-21. That is a proven lower bound of the real limit, so the check can only warn early, never call the project safe when it is not. At today's 42 it leaves 2 free, so check 11 reads WARN, not FAIL. Comment the default as a lower bound with its date and source. If someone later reads the real limit from the console, or a create is refused with `resource_limit_exceeded` at a known count, that number replaces it.
+- **Why:** the console figure only sharpens a warning threshold. Without a usable default, check 11 fails on every run and teaches people to ignore `verify-substrate.sh`.
+- **Next:** set the default and its comment, run `bash scripts/verify-substrate.sh` until check 11 reads PASS or WARN, mark w5/m1151/t003 done, then w5/m1151/t006.
