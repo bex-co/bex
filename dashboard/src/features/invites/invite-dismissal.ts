@@ -1,4 +1,5 @@
 import type { InviteKind } from "@/common/lib/invite-token";
+import type { ViewerInvitesQuery } from "@/graphql/definitions";
 import type { InviteDialogInvite } from "./invite-dialog-content";
 import { forgetStorageKeys } from "@/common/lib/forget-storage-keys";
 
@@ -43,45 +44,41 @@ export function forgetInviteDismissals(): void {
   forgetStorageKeys(() => window.localStorage, Object.values(PREFIX));
 }
 
-/** The first pending invite this browser has not dismissed: workspaces first,
- * then organizations, each oldest first, as the server lists them. */
+/** The first pending invite of `kind` this browser has not dismissed, oldest
+ * first, as the server lists them: that kind's turn in a page load, as each
+ * of Render's two invite machines reads `user.orgInvites` or
+ * `user.teamInvites` (w10/078). */
 export function firstUndismissedInvite(
-  workspaces: readonly {
-    id: string;
-    workspaceId: string;
-    workspaceName: string;
-    inviterEmail?: string | null;
-    inviterName?: string | null;
-    avatarDownload?: { url: string } | null;
-  }[],
-  organizations: readonly {
-    id: string;
-    organizationId: string;
-    organizationName: string;
-    inviterEmail?: string | null;
-    inviterName?: string | null;
-  }[],
+  kind: InviteKind,
+  invites: ViewerInvitesQuery | undefined,
 ): InviteDialogInvite | null {
-  const ws = workspaces.find((i) => !inviteDismissed("workspace", i.id));
-  if (ws)
-    return {
-      kind: "workspace",
-      id: ws.id,
-      targetId: ws.workspaceId,
-      name: ws.workspaceName,
-      inviterEmail: ws.inviterEmail,
-      inviterName: ws.inviterName,
-      avatarUrl: ws.avatarDownload?.url,
-    };
-  const org = organizations.find((i) => !inviteDismissed("organization", i.id));
-  return org
+  if (kind === "organization") {
+    const org = (invites?.viewerOrganizationInvites ?? []).find(
+      (i) => !inviteDismissed("organization", i.id),
+    );
+    return org
+      ? {
+          kind: "organization",
+          id: org.id,
+          targetId: org.organizationId,
+          name: org.organizationName,
+          inviterEmail: org.inviterEmail,
+          inviterName: org.inviterName,
+        }
+      : null;
+  }
+  const ws = (invites?.viewerWorkspaceInvites ?? []).find(
+    (i) => !inviteDismissed("workspace", i.id),
+  );
+  return ws
     ? {
-        kind: "organization",
-        id: org.id,
-        targetId: org.organizationId,
-        name: org.organizationName,
-        inviterEmail: org.inviterEmail,
-        inviterName: org.inviterName,
+        kind: "workspace",
+        id: ws.id,
+        targetId: ws.workspaceId,
+        name: ws.workspaceName,
+        inviterEmail: ws.inviterEmail,
+        inviterName: ws.inviterName,
+        avatarUrl: ws.avatarDownload?.url,
       }
     : null;
 }

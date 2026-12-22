@@ -9,24 +9,6 @@ import {
 import { memoryStorage } from "@/test/mocks/storage";
 
 const mocks = vi.hoisted(() => ({
-  workspaceInvites: [] as {
-    id: string;
-    workspaceId: string;
-    workspaceName: string;
-    role: string;
-    inviterEmail: string | null;
-    inviterName?: string | null;
-    expiresAt: string;
-    avatarDownload: null;
-  }[],
-  organizationInvites: [] as {
-    id: string;
-    organizationId: string;
-    organizationName: string;
-    role: string;
-    inviterEmail: string | null;
-    expiresAt: string;
-  }[],
   acceptWorkspace: vi.fn(),
   acceptOrganization: vi.fn(),
   query: vi.fn(),
@@ -36,13 +18,6 @@ const mocks = vi.hoisted(() => ({
   workspaces: [{ id: "tea-personal" }] as { id: string }[],
 }));
 vi.mock("@apollo/client/react", () => ({
-  useQuery: () => ({
-    loading: false,
-    data: {
-      viewerWorkspaceInvites: mocks.workspaceInvites,
-      viewerOrganizationInvites: mocks.organizationInvites,
-    },
-  }),
   useMutation: (doc: unknown) => [
     doc === AcceptWorkspaceInviteDocument
       ? mocks.acceptWorkspace
@@ -68,35 +43,37 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
   }),
 }));
 import { PendingInviteDialog } from "../pending-invite-dialog";
+import type { InviteDialogInvite } from "../invite-dialog-content";
 import {
   dismissInvite,
+  firstUndismissedInvite,
   forgetInviteDismissals,
   inviteDismissed,
 } from "../invite-dismissal";
 
-const workspaceInvite = {
+const workspaceInvite: InviteDialogInvite = {
+  kind: "workspace",
   id: "inv-ws",
-  workspaceId: "tea-acme",
-  workspaceName: "Acme",
-  role: "DEVELOPER",
+  targetId: "tea-acme",
+  name: "Acme",
   inviterEmail: "alex@example.com",
-  expiresAt: "2026-12-21T00:00:00Z",
-  avatarDownload: null,
 };
-const organizationInvite = {
+const organizationInvite: InviteDialogInvite = {
+  kind: "organization",
   id: "inv-org",
-  organizationId: "org-acme",
-  organizationName: "Acme Org",
-  role: "MEMBER",
+  targetId: "org-acme",
+  name: "Acme Org",
   inviterEmail: "alex@example.com",
-  expiresAt: "2026-12-21T00:00:00Z",
 };
+const onDone = vi.fn();
+
+function renderDialog(invite: InviteDialogInvite = workspaceInvite) {
+  return render(<PendingInviteDialog invite={invite} onDone={onDone} />);
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("localStorage", memoryStorage());
-  mocks.workspaceInvites = [workspaceInvite];
-  mocks.organizationInvites = [organizationInvite];
   mocks.workspaces = [{ id: "tea-personal" }];
   mocks.acceptWorkspace.mockResolvedValue({
     data: { acceptWorkspaceInvite: { workspaceId: "tea-acme" } },
@@ -119,11 +96,11 @@ function mismatch() {
 }
 
 // w10/m1104: Render's invite dialog after sign-in. Signing in joins nothing;
-// the first pending invite not dismissed in this browser opens, and the person
-// joins by clicking Join.
+// a pending invite not dismissed in this browser opens (InviteDialogs picks
+// which, w10/078), and the person joins by clicking Join.
 describe("pending invite dialog", () => {
-  it("opens the first pending invite with Render's words and joins only on Join", async () => {
-    render(<PendingInviteDialog />);
+  it("opens the invite with Render's words and joins only on Join", async () => {
+    renderDialog();
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("alex@example.com invited you to Acme");
     expect(dialog).toHaveTextContent(
@@ -148,7 +125,7 @@ describe("pending invite dialog", () => {
   });
 
   it("Go to workspace selects the joined workspace once the switcher lists it", async () => {
-    const { rerender } = render(<PendingInviteDialog />);
+    const { rerender } = renderDialog();
     await userEvent.click(
       await screen.findByRole("button", { name: "Join workspace" }),
     );
@@ -157,15 +134,16 @@ describe("pending invite dialog", () => {
     );
     expect(mocks.select).not.toHaveBeenCalled();
     mocks.workspaces = [{ id: "tea-personal" }, { id: "tea-acme" }];
-    rerender(<PendingInviteDialog />);
+    rerender(<PendingInviteDialog invite={workspaceInvite} onDone={onDone} />);
     await waitFor(() => expect(mocks.select).toHaveBeenCalledWith("tea-acme"));
     expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onDone).toHaveBeenCalledOnce();
   });
 
   it("shows Render's sentence when the signed-in email is not the invited one", async () => {
     mocks.acceptWorkspace.mockRejectedValueOnce(mismatch());
-    render(<PendingInviteDialog />);
+    renderDialog();
     await userEvent.click(
       await screen.findByRole("button", { name: "Join workspace" }),
     );
@@ -179,7 +157,7 @@ describe("pending invite dialog", () => {
 
   it("shows Render's catch-all when Join fails otherwise", async () => {
     mocks.acceptWorkspace.mockRejectedValueOnce(new TypeError("offline"));
-    render(<PendingInviteDialog />);
+    renderDialog();
     await userEvent.click(
       await screen.findByRole("button", { name: "Join workspace" }),
     );
@@ -188,33 +166,27 @@ describe("pending invite dialog", () => {
     );
   });
 
-  it("Dismiss invite hides that invite in this browser only, and the next load offers the next one", async () => {
-    const { unmount } = render(<PendingInviteDialog />);
+  it("Dismiss invite hides that invite in this browser only and ends its turn", async () => {
+    renderDialog();
     await userEvent.click(
       await screen.findByRole("button", { name: "Dismiss invite" }),
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(inviteDismissed("workspace", "inv-ws")).toBe(true);
     expect(mocks.acceptWorkspace).not.toHaveBeenCalled();
-    unmount();
-
-    render(<PendingInviteDialog />);
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("You've been invited to join Acme Org");
-    expect(dialog).toHaveTextContent(
-      "Join Acme Org to build and deploy apps with your other organization members.",
-    );
+    expect(onDone).toHaveBeenCalledOnce();
   });
 
   it("closing the dialog dismisses the invite, as Render's close does", async () => {
-    render(<PendingInviteDialog />);
+    renderDialog();
     await screen.findByRole("dialog");
     await userEvent.keyboard("{Escape}");
     expect(inviteDismissed("workspace", "inv-ws")).toBe(true);
+    expect(onDone).toHaveBeenCalledOnce();
   });
 
   it("Switch accounts signs out", async () => {
-    render(<PendingInviteDialog />);
+    renderDialog();
     await userEvent.click(
       await screen.findByRole("button", { name: "Switch accounts" }),
     );
@@ -223,8 +195,12 @@ describe("pending invite dialog", () => {
   });
 
   it("joins an organization invite by its id and goes to the organization", async () => {
-    dismissInvite("workspace", "inv-ws");
-    render(<PendingInviteDialog />);
+    renderDialog(organizationInvite);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("You've been invited to join Acme Org");
+    expect(dialog).toHaveTextContent(
+      "Join Acme Org to build and deploy apps with your other organization members.",
+    );
     await userEvent.click(
       await screen.findByRole("button", { name: "Join organization" }),
     );
@@ -238,13 +214,11 @@ describe("pending invite dialog", () => {
       to: "/org/$orgId/workspaces",
       params: { orgId: "org-acme" },
     });
+    expect(onDone).toHaveBeenCalledOnce();
   });
 
   it("names an inviter who has a name, with their email beside it, as Render does", async () => {
-    mocks.workspaceInvites = [
-      { ...workspaceInvite, inviterName: "Alex Admin" },
-    ];
-    render(<PendingInviteDialog />);
+    renderDialog({ ...workspaceInvite, inviterName: "Alex Admin" });
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Alex Admin invited you to Acme");
     expect(dialog).toHaveTextContent(
@@ -253,13 +227,12 @@ describe("pending invite dialog", () => {
   });
 
   it("dismisses an organization invite on Join when the person is already in the org", async () => {
-    dismissInvite("workspace", "inv-ws");
     mocks.acceptOrganization.mockResolvedValueOnce({
       data: {
         acceptOrganizationInvite: { organizationId: "org-acme", joined: false },
       },
     });
-    render(<PendingInviteDialog />);
+    renderDialog(organizationInvite);
     await userEvent.click(
       await screen.findByRole("button", { name: "Join organization" }),
     );
@@ -267,19 +240,12 @@ describe("pending invite dialog", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
     expect(inviteDismissed("organization", "inv-org")).toBe(true);
+    expect(onDone).toHaveBeenCalledOnce();
     expect(
       screen.queryByText(
         (_, el) => el?.textContent === "You’re officially part of Acme Org!",
       ),
     ).not.toBeInTheDocument();
-  });
-
-  it("opens nothing when every pending invite was dismissed or there are none", () => {
-    dismissInvite("workspace", "inv-ws");
-    dismissInvite("organization", "inv-org");
-    const { container } = render(<PendingInviteDialog />);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(container).toBeEmptyDOMElement();
   });
 });
 
@@ -294,5 +260,67 @@ describe("invite dismissals", () => {
     expect(inviteDismissed("workspace", "inv-1")).toBe(false);
     expect(inviteDismissed("organization", "inv-2")).toBe(false);
     expect(window.localStorage.getItem("bex-required-2fa-dismissed")).toBe("1");
+  });
+
+  it("pass over a dismissed invite to the next pending one of its kind", () => {
+    const invites = {
+      viewerWorkspaceInvites: [
+        {
+          __typename: "ReceivedWorkspaceInvite" as const,
+          id: "ws-1",
+          workspaceId: "tea-acme",
+          workspaceName: "Acme",
+          role: "DEVELOPER",
+          inviterEmail: "alex@example.com",
+          inviterName: "Alex Admin",
+          expiresAt: null,
+          avatarDownload: null,
+        },
+        {
+          __typename: "ReceivedWorkspaceInvite" as const,
+          id: "ws-2",
+          workspaceId: "tea-beta",
+          workspaceName: "Beta",
+          role: "DEVELOPER",
+          inviterEmail: "alex@example.com",
+          inviterName: null,
+          expiresAt: null,
+          avatarDownload: null,
+        },
+      ],
+      viewerOrganizationInvites: [
+        {
+          __typename: "ReceivedOrganizationInvite" as const,
+          id: "org-1",
+          organizationId: "org-acme",
+          organizationName: "Acme Org",
+          role: "MEMBER",
+          inviterEmail: "alex@example.com",
+          inviterName: null,
+          expiresAt: null,
+        },
+      ],
+    };
+    expect(firstUndismissedInvite("workspace", invites)).toEqual({
+      kind: "workspace",
+      id: "ws-1",
+      targetId: "tea-acme",
+      name: "Acme",
+      inviterEmail: "alex@example.com",
+      inviterName: "Alex Admin",
+      avatarUrl: undefined,
+    });
+    expect(firstUndismissedInvite("organization", invites)).toMatchObject({
+      kind: "organization",
+      id: "org-1",
+      targetId: "org-acme",
+      name: "Acme Org",
+    });
+
+    dismissInvite("workspace", "ws-1");
+    dismissInvite("organization", "org-1");
+    expect(firstUndismissedInvite("workspace", invites)?.id).toBe("ws-2");
+    expect(firstUndismissedInvite("organization", invites)).toBeNull();
+    expect(firstUndismissedInvite("workspace", undefined)).toBeNull();
   });
 });

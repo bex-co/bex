@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { useEffect, useRef, useState } from "react";
+import { useApolloClient, useMutation } from "@apollo/client/react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   AcceptOrganizationInviteDocument,
   AcceptWorkspaceInviteDocument,
   OrganizationsDocument,
-  ViewerInvitesDocument,
   WorkspacesDocument,
 } from "@/graphql/definitions";
 import { useSignOut } from "@/common/hooks/use-sign-out";
@@ -20,28 +19,30 @@ import {
   type InviteJoinError,
   InviteModal,
 } from "./invite-dialog-content";
-import { dismissInvite, firstUndismissedInvite } from "./invite-dismissal";
+import { dismissInvite } from "./invite-dismissal";
 
 /**
  * Render's invite dialog after sign-in (w10/m1104): signing in joins nothing,
- * so the first pending invite sent to the signed-in email that this browser
- * has not dismissed opens here, and the person joins by clicking Join. Dismiss
- * invite (or closing it) hides that invite in this browser only; Switch
- * accounts signs out. Join on an organization invite for someone already in
- * the org dismisses it, as Render's "already part of the organization" does
- * (w10/m1115). Like Render's, it offers one invite per page load: once
- * answered it stays closed until the next.
+ * so a pending invite sent to the signed-in email that this browser has not
+ * dismissed opens here (`InviteDialogs` picks it), and the person joins by
+ * clicking Join. Dismiss invite (or closing it) hides that invite in this
+ * browser only; Switch accounts signs out. Join on an organization invite for
+ * someone already in the org dismisses it, as Render's "already part of the
+ * organization" does (w10/m1115). Once answered it stays closed and calls
+ * `onDone`, which ends its kind's turn for the page load.
  */
-export function PendingInviteDialog() {
+export function PendingInviteDialog({
+  invite: pending,
+  onDone,
+}: {
+  invite: InviteDialogInvite;
+  onDone: () => void;
+}) {
   const client = useApolloClient();
   const navigate = useNavigate();
   const email = useViewerEmail();
   const { workspaces, setCurrentWorkspaceId } = useWorkspace();
   const { signOut, signingOut } = useSignOut();
-  const invites = useQuery(ViewerInvitesDocument, {
-    fetchPolicy: "network-only",
-    errorPolicy: "all",
-  });
   const [acceptWorkspace] = useMutation(AcceptWorkspaceInviteDocument);
   const [acceptOrganization] = useMutation(AcceptOrganizationInviteDocument);
   const [closed, setClosed] = useState(false);
@@ -52,42 +53,38 @@ export function PendingInviteDialog() {
   const [error, setError] = useState<InviteJoinError | null>(null);
   const [opening, setOpening] = useState(false);
 
-  const workspaceList = invites.data?.viewerWorkspaceInvites;
-  const organizationList = invites.data?.viewerOrganizationInvites;
-  const pending = useMemo(
-    () =>
-      invites.loading
-        ? null
-        : firstUndismissedInvite(workspaceList ?? [], organizationList ?? []),
-    [invites.loading, workspaceList, organizationList],
-  );
   const invite = joined ?? pending;
 
   // Go to workspace selects it only once the switcher lists it; selecting
   // sooner lets the provider fall back to the personal workspace.
   const arrived =
     opening &&
-    invite?.kind === "workspace" &&
+    invite.kind === "workspace" &&
     workspaces.some((w) => w.id === invite.targetId);
   const went = useRef(false);
   useEffect(() => {
-    if (!arrived || !invite || went.current) return;
+    if (!arrived || went.current) return;
     went.current = true;
     setCurrentWorkspaceId(invite.targetId);
     void navigate({ to: "/" });
-  }, [arrived, invite, setCurrentWorkspaceId, navigate]);
+    onDone();
+  }, [arrived, invite, setCurrentWorkspaceId, navigate, onDone]);
 
-  if (!invite || closed || arrived) return null;
+  if (closed || arrived) return null;
 
+  const close = () => {
+    setClosed(true);
+    onDone();
+  };
   const dismiss = () => {
     dismissInvite(invite.kind, invite.id);
-    setClosed(true);
+    close();
   };
 
   async function refreshMemberships() {
     await client.query({
       query:
-        invite?.kind === "organization"
+        invite.kind === "organization"
           ? OrganizationsDocument
           : WorkspacesDocument,
       fetchPolicy: "network-only",
@@ -95,7 +92,7 @@ export function PendingInviteDialog() {
   }
 
   async function join() {
-    if (busy || !invite) return;
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -128,9 +125,8 @@ export function PendingInviteDialog() {
   }
 
   function go() {
-    if (!invite) return;
     if (invite.kind === "organization") {
-      setClosed(true);
+      close();
       void navigate({
         to: "/org/$orgId/workspaces",
         params: { orgId: invite.targetId },
@@ -151,7 +147,7 @@ export function PendingInviteDialog() {
       onSwitchAccounts={signOut}
       onDismiss={dismiss}
       onJoin={() => void join()}
-      onClose={() => setClosed(true)}
+      onClose={close}
       onGo={go}
     />
   );
