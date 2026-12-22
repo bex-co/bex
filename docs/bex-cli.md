@@ -608,7 +608,7 @@ grep -rnE '"[^"]*\brender [a-z]' "$MOD" --include='*.go' \
   | grep -v '_test.go' | grep -vE 'Example|Short:|Long:|Use:|Deprecated:'
 ```
 
-At the current pin (**v2.44.0**, `63b32e555741`), the inventory includes the following messages.
+At the current pin (**v2.46.0**, `b9cd95553564`), the inventory includes the following messages.
 
 **Resource-not-found, one per resource type** (returned errors, rewritten). Each ends "run `bex workspace set <name|ID>`":
 
@@ -685,6 +685,8 @@ grep -rnE 'Description: *"[^"]*Render' "$MOD/cmd" "$MOD/pkg/tui" --include='*.go
 The menu search still finds the five lines listed above and two Workflows menus in `pkg/tui/flows/workflow.go` (lines 249 and 279), as it did at v2.38.0, v2.40.0 and v2.41.1. Add any new match in a command bex serves to the list above.
 
 **Changes since v2.41.1 (`3b196c743abf`).** The command search finds two additional lines. Upstream now suggests `render skills install` on a noninteractive update (`cmd/skillsupdate.go:46`). It also changed how it prints the same suggestion in `pkg/tui/views/skillslist.go:146`. Bex supplies its own `skills` commands. The other addition is `render login` in the deployment instructions that `workflows init` prints for a signed-out user (`cmd/workflowinit.go:345`). Bex does not support Workflows. The environment variable search has the same results.
+
+**`shared-filesystems delete`, `sandboxes create` without `--region`, and Postgres 19 (v2.45.0 and v2.46.0, w6/m1159)**: no new run-time hit, and the three inventories yield what they did at v2.44.0, a few lines lower in `cmd/root.go`, `cmd/sandboxcreate.go` and `cmd/workflow.go`. The new `render shared-filesystems delete …` lines are help examples, rewritten by the overlay (`TestHelpNamesBexAtNarrowWidths` draws the page under both names). The command's own messages name no command and no product: the preview's `meta.message` "re-run with --confirm to delete", its text "Re-run with --confirm to proceed", "Deleted shared filesystem NAME (ID)", and "shared filesystem not found in the active workspace: NAME". The Postgres detail's new `MinorVersion:` line is API data. `--region` on `sandboxes create` is now cobra's "unknown flag", whose usage the overlay already brands.
 
 **`shared-filesystems create` (v2.41.0, w8-routine/m783)**: no new run-time hit, and the three inventories yield what they did at v2.40.0. The `shared-filesystems` page names the new command mid-sentence ("Create a shared filesystem with render shared-filesystems create --name NAME"), which no earlier rule reached, so the overlay gained one: `with render ` becomes `with bex `. The command's own messages ("--name is required") name no command and no product.
 

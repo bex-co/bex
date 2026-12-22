@@ -135,3 +135,24 @@ func TestImportedCommandsKeepRenderUsageExitCodes(t *testing.T) {
 		})
 	}
 }
+
+// Render CLI v2.45.0 removed `--region` from `sandboxes create` ("The flag
+// never had an effect: a sandbox runs in its group's region"), so a script
+// that still passes it stops before any request, as with Render's CLI: exit 1
+// with cobra's unknown flag and the usage, which names bex and no longer
+// lists the flag (w6/m1159).
+func TestSandboxesCreateRegionIsAnUnknownFlag(t *testing.T) {
+	t.Parallel()
+	code, stdout, stderr := runBexCode(t, "sandboxes", "create", "--region", "oregon")
+	if code != 1 || stdout != "" {
+		t.Fatalf("exit %d, want 1 with an empty stdout\nstdout %s\nstderr %s", code, stdout, stderr)
+	}
+	for _, want := range []string{"Error: unknown flag: --region\n", "\n  bex sandboxes create [flags]\n", "--plan string"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr)
+		}
+	}
+	if strings.Contains(stderr, "render ") || strings.Contains(stderr, "--region string") {
+		t.Errorf("the usage names render or still lists --region:\n%s", stderr)
+	}
+}

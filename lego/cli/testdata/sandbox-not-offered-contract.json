@@ -92,5 +92,16 @@
         "Shared FS: data at /data"
       ]
     }
+  },
+  "delete": {
+    "_comment": "v2.46.0's `shared-filesystems delete` (alias `sfs delete`, w6/m1159). The client finds the filesystem in the workspace's list (the `sfs list` request and answer above), by id and then by name; without --confirm it sends nothing more and previews it, and with --confirm it sends `request`, which bex-api answers 204 with no body since w8-routine/m986 (the production walk of w6/m1159, on a pin before that route, got the router's 404). The same delete again answers `again`, 404 \"shared filesystem not found\"; lego/backend/internal/api/sandbox_not_offered_contract_test.go replays both.",
+    "args": ["sfs", "delete", "data", "--confirm"],
+    "request": {
+      "method": "DELETE",
+      "path": "/v1/shared-filesystems/sfs-d0aco4pjg4r481aljit0",
+      "status": 204
+    },
+    "again": 404,
+    "prints": ["Deleted shared filesystem data (sfs-d0aco4pjg4r481aljit0)"]
   }
 }

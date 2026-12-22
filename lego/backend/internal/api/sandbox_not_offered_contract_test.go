@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -75,6 +76,27 @@ type servedCommand struct {
 	} `json:"request"`
 	Again  int             `json:"again"`
 	Answer json.RawMessage `json:"answer"`
+}
+
+// pinnedCLIContract is lego/cli/testdata/sandbox-not-offered-contract.json:
+// the served shared-filesystem commands, and v2.46.0's delete (w6/m1159).
+type pinnedCLIContract struct {
+	Workspace string                   `json:"workspace"`
+	Served    map[string]servedCommand `json:"served"`
+	Delete    servedCommand            `json:"delete"`
+}
+
+func loadPinnedCLIContract(t *testing.T) pinnedCLIContract {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "sandbox-not-offered-contract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c pinnedCLIContract
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 // send is the request as the pinned client sends it, with token as its bearer.
@@ -152,17 +174,7 @@ func matchesAnswer(t *testing.T, what string, got []byte, recorded json.RawMessa
 // Each answer carries every field of the one lego/cli's test feeds the pinned
 // client, with the same values, ids and times aside. Each needs a credential.
 func TestPinnedCLISharedFilesystemCommandsAreServed(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "sandbox-not-offered-contract.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var c struct {
-		Workspace string                   `json:"workspace"`
-		Served    map[string]servedCommand `json:"served"`
-	}
-	if err := json.Unmarshal(raw, &c); err != nil {
-		t.Fatal(err)
-	}
+	c := loadPinnedCLIContract(t)
 	create, list, mount := c.Served["shared-filesystems create"], c.Served["sfs list"], c.Served["sandboxes create --shared-filesystem"]
 	if create.Request.Method != http.MethodPost || list.Request.Method != http.MethodGet || mount.Request.Method != http.MethodPost {
 		t.Fatalf("the contract serves no shared-filesystems create, sfs list and sandboxes create --shared-filesystem: %+v", c.Served)
@@ -214,5 +226,34 @@ func TestPinnedCLISharedFilesystemCommandsAreServed(t *testing.T) {
 		if anonymous := tc.send(t, served.handler, ""); anonymous.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s with no credential = %d %s, want 401", tc.Request.Method, tc.Request.Path, anonymous.Code, anonymous.Body)
 		}
+	}
+}
+
+// w6/m1159: Render CLI v2.46.0's `sfs delete <name> --confirm` finds the
+// filesystem in the list, then sends the contract's DELETE for its id. The
+// composed server answers it 204 with no body (w8-routine/m986), the list no
+// longer holds the filesystem, and the same delete again answers the
+// contract's 404.
+func TestPinnedCLISharedFilesystemDeleteIsServed(t *testing.T) {
+	c := loadPinnedCLIContract(t)
+	create, list, del := c.Served["shared-filesystems create"], c.Served["sfs list"], c.Delete
+	if del.Request.Method != http.MethodDelete || !strings.HasPrefix(del.Request.Path, list.Request.Path+"/sfs-") {
+		t.Fatalf("the contract records no sfs delete of a listed filesystem: %+v", del.Request)
+	}
+	name, _ := create.Request.Body["name"].(string)
+	served := newServedMounts(t)
+	created := servedSharedFilesystem(t, create.send(t, served.handler, testToken).Body.Bytes(), c.Workspace, name)
+
+	path := list.Request.Path + "/" + created.ID
+	if got := do(t, served.handler, del.Request.Method, path, testToken, ""); got.Code != del.Request.Status || got.Body.Len() != 0 {
+		t.Fatalf("DELETE %s = %d %q, want the contract's %d with no body", path, got.Code, got.Body, del.Request.Status)
+	}
+	listed := list.send(t, served.handler, testToken)
+	var items []json.RawMessage
+	if err := json.Unmarshal(listed.Body.Bytes(), &items); err != nil || len(items) != 0 {
+		t.Fatalf("list after the delete = %d %s, want an empty array", listed.Code, listed.Body)
+	}
+	if again := do(t, served.handler, del.Request.Method, path, testToken, ""); again.Code != del.Again {
+		t.Fatalf("the same DELETE again = %d %s, want the contract's %d", again.Code, again.Body, del.Again)
 	}
 }
