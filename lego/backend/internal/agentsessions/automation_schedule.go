@@ -314,11 +314,20 @@ func (s AutomationSchedule) Validate(now time.Time) error {
 	return nil
 }
 
-// Look a little over a year ahead to include a full seasonal cycle.
-const transitionScanHorizon = 400 * 24 * time.Hour
+// transitionScanYears bounds the transition scan when a schedule has no
+// EndsAt. The date on which a weekday-rule transition lands drifts between
+// years, so a date-pinned schedule (the 4th of the month) meets the squeeze
+// only in years when its pinned day is the transition's weekday; that
+// alignment recurs within one 28-year calendar cycle, and a drifting lunar
+// shift realigns within ~33 years. Forty years covers both at roughly two
+// jumps a year, so the first breach of a schedule that ever breaches is
+// inside the scan. Beyond it the zone's rules are tzdata extrapolations no
+// admission check can bind; a schedule is revalidated on resume, which
+// rolls the horizon forward.
+const transitionScanYears = 40
 
 func (c *compiledSchedule) tooCloseAtTransitions(now time.Time) bool {
-	end := now.Add(transitionScanHorizon)
+	end := now.AddDate(transitionScanYears, 0, 0)
 	if c.s.EndsAt != nil && c.s.EndsAt.Before(end) {
 		end = *c.s.EndsAt
 	}

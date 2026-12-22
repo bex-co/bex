@@ -393,6 +393,31 @@ func TestAutomationScheduleValidate(t *testing.T) {
 	}
 }
 
+// A date-pinned pair can escape both scans when its dangerous alignment is
+// years away: the 64-fire scan of a monthly schedule spans under three
+// years, and the transition scan must reach the year the pinned day falls
+// on the transition weekday. On Lord Howe the spring jump lands on the
+// first Sunday of October; 4 October is a Sunday in 2037 (and 2043), so
+// `0,32 2 4 * *` created in 2027 would otherwise validate and then fire
+// twice, 2 minutes apart, on 2037-10-04 local time.
+func TestAutomationScheduleValidateDatePinnedTransitionAlignment(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := AutomationSchedule{Frequency: "custom", Cron: "0,32 2 4 * *", Timezone: "Australia/Lord_Howe"}
+	if err := s.Validate(now); err == nil {
+		t.Fatal("want TOO_FREQUENT for the 2037 alignment, got valid")
+	} else if got := schedCode(t, err); got != CodeAutomationScheduleTooFrequent {
+		t.Fatalf("code = %s, want %s (%v)", got, CodeAutomationScheduleTooFrequent, err)
+	}
+
+	// Bounded by an EndsAt before the first dangerous alignment, the same
+	// schedule is valid: the scan stops where the schedule stops.
+	bounded := s
+	bounded.EndsAt = tp(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
+	if err := bounded.Validate(now); err != nil {
+		t.Fatalf("want valid before EndsAt, got %v", err)
+	}
+}
+
 func TestAutomationScheduleValidateOnlyFutureFires(t *testing.T) {
 	// Lord Howe jumps from 02:00 to 02:30. At 01:58 only 01:59
 	// remains before the schedule ends at 02:31.
