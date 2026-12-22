@@ -125,6 +125,10 @@ func (o *renderObjects) RegisterREST(mux *http.ServeMux) {
 		// was minted (core.RecordObjectViewed): a missing object or a refused
 		// mint records none.
 		o.serve(w, r, objectstorage.AuditVerbGetObject, core.RelCanViewSensitive, func(workspaceID string, region objectstorage.Region) (int, any, error) {
+			// The URL works on its own until it expires, so the mint asks uncached.
+			if err := o.base.AuthorizeFreshOn(r.Context(), core.RelCanViewSensitive, core.WorkspaceObject(workspaceID)); err != nil {
+				return 0, nil, err
+			}
 			get, err := o.svc.MintGet(r.Context(), workspaceID, region, r.PathValue("key"))
 			if err != nil {
 				return 0, nil, err
