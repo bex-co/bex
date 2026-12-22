@@ -34,12 +34,6 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// RollbackOptions carries the documented per-surface auto-deploy distinction.
-type RollbackOptions struct {
-	// DisableAutoDeploy is true for dashboard rollback, false for API rollback.
-	DisableAutoDeploy bool
-}
-
 // targetReleaseConfig selects immutable runtime inputs without writing any saved
 // configuration: the target's record, the port, shutdown delay and pre-deploy
 // command it recorded, and the registry credential it pulled with. A legacy
@@ -203,11 +197,9 @@ func (s *Service) retainedStaticPublication(ctx context.Context, a *appv1alpha1.
 type releaseSelector func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error)
 
 // selectedOpening is how openSelectedRelease opens its release: the deploy
-// row's trigger (rollback or restart) and whether the release write turns
-// auto-deploy off.
+// row's trigger (a rollback's release write also turns auto-deploy off).
 type selectedOpening struct {
-	rowTrigger        string
-	disableAutoDeploy bool
+	rowTrigger string
 	// triggeredBy stamps a deploy_only row (rowTrigger api, manual or
 	// deploy_hook), which names no earlier deploy as its origin.
 	triggeredBy string
@@ -243,6 +235,8 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 	}
 	// The trigger auto-deploy was on with, read under the lock from the App
 	// the release write changes; "" when this write leaves auto-deploy alone.
+	// A rollback turns it off in the same write that pins its release, so a
+	// later failure of the rollback deploy leaves it off (Rollback, w41/004).
 	disabledTrigger := ""
 	d, err := s.openRelease(ctx, a, appID, rowWrite, func(a *appv1alpha1.App, release int64) error {
 		var err error
@@ -265,7 +259,7 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 		}
 		a.Spec.ReleaseConfig = &selection
 		disabledTrigger = ""
-		if o.disableAutoDeploy {
+		if o.rowTrigger == store.TriggerRollback {
 			disabledTrigger = disableAutoDeployWithReason(a, core.AutoDeployReasonRollback)
 		}
 		return nil

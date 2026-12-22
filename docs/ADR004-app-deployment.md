@@ -233,7 +233,7 @@ Render's [environment-variable documentation](https://render.com/docs/configure-
 
 ### Saved settings and selected runtime configuration (w5/m107)
 
-The m152 decision to restore historical environment values and commands into saved state misread Render's rollback matrix. [Render's rollback documentation](https://render.com/docs/rollbacks), researched 2026-10-01, explicitly preserves current settings for the next standard deploy. A rollback selects historical inputs only for the new running release; Settings and environment/secret-file reads continue showing the saved values. The dashboard disables auto-deploy, while API rollback leaves it unchanged.
+The m152 decision to restore historical environment values and commands into saved state misread Render's rollback matrix. [Render's rollback documentation](https://render.com/docs/rollbacks), researched 2026-10-01, explicitly preserves current settings for the next standard deploy. A rollback selects historical inputs only for the new running release; Settings and environment/secret-file reads continue showing the saved values. Every rollback turns auto-deploy off, on every surface, as Render's rewritten rollbacks page says (read 2026-12-21, w41/004); before, only the dashboard's did.
 
 | Input | Rollback selection |
 | --- | --- |

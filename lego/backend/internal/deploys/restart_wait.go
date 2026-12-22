@@ -153,8 +153,8 @@ func (s *Service) deferDeploy(ctx context.Context, a *appv1alpha1.App, d store.D
 	return view(a, d), true, nil
 }
 
-// disableAutoDeployWhenWaiting turns auto-deploy off the moment a dashboard
-// rollback, a dashboard specific-commit deploy or a hook's ref is recorded as
+// disableAutoDeployWhenWaiting turns auto-deploy off the moment a rollback
+// (w41/004), a dashboard specific-commit deploy or a hook's ref is recorded as
 // waiting, under the trigger lock its caller holds, and records the event then
 // (w4/m992). A push before the waiting deploy opens would otherwise find
 // auto-deploy on and supersede it, shipping the very commit the rollback
@@ -336,7 +336,7 @@ func (s *Service) runDeferredDeploy(ctx context.Context, queue DeferredDeployQue
 	case r.Trigger == store.TriggerRestart:
 		_, err = s.restartNow(ctx, service, a)
 	case r.Trigger == store.TriggerRollback:
-		_, err = s.rollbackFetched(ctx, service, a, r.RollbackOf, RollbackOptions{DisableAutoDeploy: r.Request.DisableAutoDeploy})
+		_, err = s.rollbackFetched(ctx, service, a, r.RollbackOf)
 	case r.Trigger == store.TriggerConfigChange && !r.Request.Rebuild:
 		err = s.deployServedBuild(ctx, a, r)
 	default:

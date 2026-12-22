@@ -130,7 +130,7 @@ func TestRollbackRestoresABuiltStaticSitesRetainedPublication(t *testing.T) {
 	app.Spec.AutoDeploy = false
 	svc, cl := newService(ds, app, staticRecord(app, 1, "tea-1/site/rev-1/"), staticRecord(app, 3, "tea-1/site/rev-3/"))
 
-	rolled, err := svc.Rollback(ctx, "site", v1.ID, RollbackOptions{DisableAutoDeploy: true})
+	rolled, err := svc.Rollback(ctx, "site", v1.ID)
 	if err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
@@ -287,18 +287,17 @@ func TestStaticSiteRollbackCapabilityMatchesTheVerb(t *testing.T) {
 	}
 }
 
-func TestStaticRollbackHonorsDashboardAutoDeployOption(t *testing.T) {
-	for _, dashboard := range []bool{false, true} {
-		ds := newFakeStore()
-		older, _ := liveStaticDeploys(t, ds)
-		app := staticSite()
-		app.Spec.AutoDeploy = true
-		svc, cl := newService(ds, app, staticRecord(app, 1, "site/rev-1/"))
-		if _, err := svc.Rollback(context.Background(), "site", older.ID, RollbackOptions{DisableAutoDeploy: dashboard}); err != nil {
-			t.Fatal(err)
-		}
-		if got := getApp(t, cl, "site").Spec.AutoDeploy; got == dashboard {
-			t.Fatalf("dashboard=%v: autoDeploy=%v", dashboard, got)
-		}
+// A static site's rollback turns auto-deploy off too (w41/004).
+func TestStaticRollbackTurnsAutoDeployOff(t *testing.T) {
+	ds := newFakeStore()
+	older, _ := liveStaticDeploys(t, ds)
+	app := staticSite()
+	app.Spec.AutoDeploy = true
+	svc, cl := newService(ds, app, staticRecord(app, 1, "site/rev-1/"))
+	if _, err := svc.Rollback(context.Background(), "site", older.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := getApp(t, cl, "site"); got.Spec.AutoDeploy || core.AutoDeployDisabledReason(got) != core.AutoDeployReasonRollback {
+		t.Fatalf("static rollback: autoDeploy %v reason %q, want off with reason rollback", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got))
 	}
 }

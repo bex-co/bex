@@ -890,8 +890,8 @@ type AppView struct {
 	// AutoDeployTrigger is Render's enum for the same setting: off, commit or
 	// checksPass (w1/m181).
 	AutoDeployTrigger string `json:"autoDeployTrigger"`
-	// AutoDeployDisabledReason is why a dashboard rollback or specific-commit
-	// deploy turned auto-deploy off: rollback or manual_deploy, empty otherwise
+	// AutoDeployDisabledReason is why a rollback or a specific-commit deploy
+	// turned auto-deploy off: rollback or manual_deploy, empty otherwise
 	// (Render's server.autoDeployDisabledReason, GraphQL only, w4/m992).
 	AutoDeployDisabledReason string `json:"autoDeployDisabledReason,omitempty"`
 	// PushDeliveryMethod is how a push to Branch can REACH bex for this specific

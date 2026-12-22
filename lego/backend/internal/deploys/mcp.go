@@ -197,7 +197,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "rollback_deploy",
 		Title:       "Roll back deploy",
-		Description: "bex extension: roll back to a previously-live deploy's artifact and retained configuration without overwriting saved settings. Creates a new deploy; missing historical configuration falls back to image only. Leaves auto-deploy unchanged.",
+		Description: "bex extension: roll back to a previously-live deploy's artifact and retained configuration without overwriting saved settings. Creates a new deploy; missing historical configuration falls back to image only. Turns auto-deploy off for the service, as every Render rollback does, even if the rollback deploy fails.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in rollbackDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
 		d, err := s.Rollback(core.WithConfirm(ctx, in.Confirm), in.ServiceID, in.DeployID)
 		if err != nil {

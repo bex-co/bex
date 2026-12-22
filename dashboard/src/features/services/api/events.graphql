@@ -310,9 +310,10 @@ mutation CancelDeploy($serviceId: String!, $deployId: String!) {
   }
 }
 
-# disableAutoDeploy: Render turns auto-deploy off for a rollback started in its
-# dashboard, so the next push does not silently undo it, and leaves it alone for an
-# API rollback. This is the dashboard, so it always asks (w1/m152 t009).
+# disableAutoDeploy: Render turns auto-deploy off for every rollback, so the next
+# push does not silently undo it, and bex-api does too whatever this says
+# (w41/004). The dashboard still asks, as it had to before (w1/m152 t009), so a
+# dashboard served ahead of that bex-api keeps turning it off.
 # confirm: a rollback swaps the running code, so a protected member asks for
 # the server-issued phrase (w4/m176).
 mutation RollbackService(

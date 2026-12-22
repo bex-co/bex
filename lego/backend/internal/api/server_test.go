@@ -1399,7 +1399,7 @@ func isVerbMethod(recv reflect.Type, m reflect.Method) bool {
 // callMethod invokes a swept verb with args built one per parameter. A variadic
 // verb's last argument is the whole (zero) slice, which reflect.Call rejects, so it
 // goes through CallSlice — the zero slice means "no options", i.e. the verb's
-// default behaviour (deploys.Rollback's ...RollbackOptions, w1/m152).
+// default behaviour.
 func callMethod(m reflect.Method, args []reflect.Value) []reflect.Value {
 	if m.Func.Type().IsVariadic() {
 		return m.Func.CallSlice(args)

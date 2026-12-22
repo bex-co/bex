@@ -20,9 +20,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -91,9 +95,6 @@ func TestRollbackPreservesSavedSettingsAndSelectsTargetRuntime(t *testing.T) {
 	if len(svc.Store.(*fakeStore).setImage) != 0 {
 		t.Fatal("rollback changed the saved row image")
 	}
-	if !got.Spec.AutoDeploy {
-		t.Fatal("API rollback disabled auto deploy")
-	}
 }
 
 func assertSavedRollbackSettings(t *testing.T, cl client.Client) {
@@ -152,15 +153,15 @@ func TestRollbackRestartAndNextDeployKeepSeparateConfigurations(t *testing.T) {
 	assertSavedRollbackSettings(t, cl)
 }
 
-func TestDashboardRollbackTurnsAutoDeployOff(t *testing.T) {
+func TestRollbackTurnsAutoDeployOff(t *testing.T) {
 	svc, cl, d1 := rollbackFixture(t, true)
 	sink := &deployHookAuditSink{}
 	svc.Audit = sink
-	if _, err := svc.Rollback(context.Background(), "web", d1.ID, RollbackOptions{DisableAutoDeploy: true}); err != nil {
+	if _, err := svc.Rollback(context.Background(), "web", d1.ID); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
 	if getApp(t, cl, "web").Spec.AutoDeploy {
-		t.Error("a dashboard rollback must turn auto-deploy off so the next push does not undo it")
+		t.Error("a rollback must turn auto-deploy off so the next push does not undo it")
 	}
 	// Render's Auto Deploy Disabled says why (w3/m317): reason rollback, and the
 	// trigger that was on before it.
@@ -214,38 +215,96 @@ func TestRollbackRejectsCorruptRecordWithoutChangingSavedState(t *testing.T) {
 	}
 }
 
-// GraphQL is both the dashboard's surface and a public API. The argument defaults
-// to Render's API behaviour; only a caller that asks — the dashboard — turns
-// auto-deploy off.
-func TestGraphQLRollbackDisablesAutoDeployOnlyWhenAsked(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		arg  string
-		want bool
-	}{
-		{"default leaves it on", "", true},
-		{"dashboard turns it off", ", disableAutoDeploy: true", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			svc, cl, d1 := rollbackFixture(t, true)
-			schema, err := graphql.NewSchema(graphql.SchemaConfig{
-				Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
-				Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			res := graphql.Do(graphql.Params{
-				Schema:  schema,
-				Context: context.Background(),
-				RequestString: `mutation { rollbackService(serviceId: "web", deployId: "` + d1.ID + `"` +
-					tc.arg + `) { id } }`,
-			})
+// rollbackSurface rolls web back to deployID through one surface, reporting
+// whether it was accepted and what it answered.
+type rollbackSurface struct {
+	name string
+	roll func(t *testing.T, svc *Service, deployID string) (bool, string)
+}
+
+func rollbackSurfaces() []rollbackSurface {
+	gql := func(arg string) func(*testing.T, *Service, string) (bool, string) {
+		return func(t *testing.T, svc *Service, deployID string) (bool, string) {
+			res := graphql.Do(graphql.Params{Schema: testSchema(t, svc), Context: context.Background(),
+				RequestString: `mutation { rollbackService(serviceId: "web", deployId: "` + deployID + `"` + arg + `) { id } }`})
 			if len(res.Errors) > 0 {
-				t.Fatalf("errors: %v", res.Errors)
+				return false, res.Errors[0].Message
 			}
-			if got := getApp(t, cl, "web").Spec.AutoDeploy; got != tc.want {
-				t.Errorf("autoDeploy = %v, want %v", got, tc.want)
+			return true, ""
+		}
+	}
+	return []rollbackSurface{
+		{"REST", func(t *testing.T, svc *Service, deployID string) (bool, string) {
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services/web/rollback", strings.NewReader(`{"deployId":"`+deployID+`"}`)))
+			if rec.Code != http.StatusCreated && rec.Code != http.StatusConflict {
+				t.Fatalf("REST rollback = %d, want 201 or 409: %s", rec.Code, rec.Body)
+			}
+			return rec.Code == http.StatusCreated, rec.Body.String()
+		}},
+		{"GraphQL without disableAutoDeploy", gql("")},
+		{"GraphQL with disableAutoDeploy false", gql(", disableAutoDeploy: false")},
+		{"GraphQL with disableAutoDeploy true, as the dashboard sends", gql(", disableAutoDeploy: true")},
+		{"MCP", func(t *testing.T, svc *Service, deployID string) (bool, string) {
+			res, err := newMCPSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "rollback_deploy", Arguments: map[string]any{"serviceId": "web", "deployId": deployID}})
+			if err != nil {
+				t.Fatalf("rollback_deploy: %v", err)
+			}
+			var text strings.Builder
+			for _, c := range res.Content {
+				if tc, ok := c.(*mcp.TextContent); ok {
+					text.WriteString(tc.Text)
+				}
+			}
+			return !res.IsError, text.String()
+		}},
+	}
+}
+
+// w41/004: "A successfully triggered rollback disables automatic deploys for
+// your service, even if the rollback deploy fails" (render.com/docs/rollbacks,
+// read 2026-12-21), above both its Dashboard and API tabs. Every surface turns
+// auto-deploy off with reason rollback, GraphQL whatever disableAutoDeploy
+// says, and the rollback deploy failing leaves it off. A refused rollback
+// (409) leaves it on and records nothing.
+func TestRollbackTurnsAutoDeployOffOnEverySurface(t *testing.T) {
+	for _, surface := range rollbackSurfaces() {
+		t.Run(surface.name, func(t *testing.T) {
+			svc, cl, d1 := rollbackFixture(t, true)
+			sink := &deployHookAuditSink{}
+			svc.Audit = sink
+			ds := svc.Store.(*fakeStore)
+
+			live := ds.byApp["srv-1"][0]
+			if accepted, body := surface.roll(t, svc, live.ID); accepted || !strings.Contains(body, "already live") {
+				t.Fatalf("rollback to the live deploy: accepted=%v %q, want refused as already live", accepted, body)
+			}
+			if got := getApp(t, cl, "web"); !got.Spec.AutoDeploy || core.AutoDeployDisabledReason(got) != "" || len(autoDeployEvents(sink)) != 0 {
+				t.Fatalf("after a refused rollback: autoDeploy %v reason %q events %d, want on, none, 0", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got), len(autoDeployEvents(sink)))
+			}
+
+			if accepted, body := surface.roll(t, svc, d1.ID); !accepted {
+				t.Fatalf("rollback to %s refused: %s", d1.ID, body)
+			}
+			got := getApp(t, cl, "web")
+			if got.Spec.AutoDeploy || core.AutoDeployDisabledReason(got) != core.AutoDeployReasonRollback {
+				t.Fatalf("after the rollback: autoDeploy %v reason %q, want off with reason rollback", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got))
+			}
+			if evs := autoDeployEvents(sink); len(evs) != 1 || evs[0].AutoDeployReason == nil || *evs[0].AutoDeployReason != core.AutoDeployReasonRollback {
+				t.Fatalf("auto-deploy events = %+v, want one rollback disable", evs)
+			}
+
+			rolled := ds.byApp["srv-1"][0]
+			if rolled.Trigger != store.TriggerRollback || rolled.RollbackOf != d1.ID {
+				t.Fatalf("newest deploy = %+v, want the rollback of %s", rolled, d1.ID)
+			}
+			if won, err := ds.CloseDeploy(context.Background(), rolled.ID, store.DeployUpdateFailed, ""); err != nil || !won {
+				t.Fatalf("fail the rollback deploy: won=%v err=%v", won, err)
+			}
+			if got := getApp(t, cl, "web"); got.Spec.AutoDeploy {
+				t.Fatal("a failed rollback deploy turned auto-deploy back on")
 			}
 		})
 	}
@@ -328,21 +387,21 @@ func TestReleaseSelectionCarriesTheRecordedRuntimeSettings(t *testing.T) {
 	}
 }
 
-// w35/m1083: a dashboard rollback that turns auto-deploy off records reason
-// "rollback"; one on a service whose owner already turned auto-deploy off
-// leaves the reason empty and emits no disable event.
-func TestDashboardRollbackAutoDeployDisabledReason(t *testing.T) {
+// w35/m1083: a rollback that turns auto-deploy off records reason "rollback";
+// one on a service whose owner already turned auto-deploy off leaves the
+// reason empty and emits no disable event.
+func TestRollbackAutoDeployDisabledReason(t *testing.T) {
 	ctx := context.Background()
 	t.Run("turning auto-deploy off stamps rollback", func(t *testing.T) {
 		svc, cl, d1 := rollbackFixture(t, true)
 		sink := &deployHookAuditSink{}
 		svc.Audit = sink
-		if _, err := svc.Rollback(ctx, "web", d1.ID, RollbackOptions{DisableAutoDeploy: true}); err != nil {
+		if _, err := svc.Rollback(ctx, "web", d1.ID); err != nil {
 			t.Fatal(err)
 		}
 		got := getApp(t, cl, "web")
 		if got.Spec.AutoDeploy || core.AutoDeployDisabledReason(got) != core.AutoDeployReasonRollback {
-			t.Fatalf("after dashboard rollback: autoDeploy=%v reason=%q, want false/rollback", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got))
+			t.Fatalf("after rollback: autoDeploy=%v reason=%q, want false/rollback", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got))
 		}
 		evs := autoDeployEvents(sink)
 		if len(evs) != 1 || evs[0].AutoDeployReason == nil || *evs[0].AutoDeployReason != core.AutoDeployReasonRollback {
@@ -359,7 +418,7 @@ func TestDashboardRollbackAutoDeployDisabledReason(t *testing.T) {
 		}
 		sink := &deployHookAuditSink{}
 		svc.Audit = sink
-		if _, err := svc.Rollback(ctx, "web", d1.ID, RollbackOptions{DisableAutoDeploy: true}); err != nil {
+		if _, err := svc.Rollback(ctx, "web", d1.ID); err != nil {
 			t.Fatal(err)
 		}
 		got := getApp(t, cl, "web")

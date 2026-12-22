@@ -319,7 +319,10 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		core.WriteJSON(w, http.StatusOK, toRenderDeploy(d))
 	})
 	// Rollback (Render's POST .../rollback {deployId}, w2/m10): a fresh
-	// deploy restoring deployId's exact image, never a history rewrite.
+	// deploy restoring deployId's exact image, never a history rewrite. It
+	// turns auto-deploy off, as render.com/docs/rollbacks now says for the API
+	// too; Render's OpenAPI still describes the endpoint as leaving it on
+	// (w41/004).
 	mux.HandleFunc("POST "+base+"/{id}/rollback", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			DeployID string `json:"deployId"`

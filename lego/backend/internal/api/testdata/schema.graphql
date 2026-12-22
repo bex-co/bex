@@ -2583,7 +2583,7 @@ type Mutation {
   revokeOrganizationAPIToken(organizationId: String!, tokenId: String!): Boolean
   revokeOrganizationInvite(inviteId: String!, organizationId: String!): Boolean
   revokeWorkspaceInvite(inviteId: String!, workspaceId: String!): String
-  rollbackService(confirm: String, deployId: String!, disableAutoDeploy: Boolean = false, serviceId: String!): Deploy
+  rollbackService(confirm: String, deployId: String!, disableAutoDeploy: Boolean, serviceId: String!): Deploy
   runAgentAutomation(id: String!, ownerId: String): AgentAutomationRun!
   runCronJob(id: String!): CronRun
   scaleService(id: String!, numInstances: Int!): Service

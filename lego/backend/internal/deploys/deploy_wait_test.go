@@ -184,10 +184,11 @@ func TestPlainDeployWaitsOnlyBehindASelectedRelease(t *testing.T) {
 	}
 }
 
-// w4/m992: a dashboard rollback waiting behind a deploy in flight turns
-// auto-deploy off when it is recorded, so a push in that window finds it off and
-// opens no deploy to supersede the rollback; opening it records nothing again.
-func TestWaitingDashboardRollbackTurnsAutoDeployOffAtOnce(t *testing.T) {
+// w4/m992, w41/004: a rollback waiting behind a deploy in flight, on any
+// surface, turns auto-deploy off when it is recorded, so a push in that window
+// finds it off and opens no deploy to supersede the rollback; opening it
+// records nothing again.
+func TestWaitingRollbackTurnsAutoDeployOffAtOnce(t *testing.T) {
 	ds, svc, target := imageServiceRollingOut(t)
 	app := getApp(t, svc.Client, "web")
 	app.Spec.AutoDeploy = true
@@ -197,7 +198,7 @@ func TestWaitingDashboardRollbackTurnsAutoDeployOffAtOnce(t *testing.T) {
 	sink := &deployHookAuditSink{}
 	svc.Audit = sink
 
-	d, err := svc.Rollback(context.Background(), "web", target, RollbackOptions{DisableAutoDeploy: true})
+	d, err := svc.Rollback(context.Background(), "web", target)
 	if err != nil || d.Status != store.DeployQueued {
 		t.Fatalf("Rollback = %+v, %v, want a queued rollback", d, err)
 	}
@@ -219,20 +220,34 @@ func TestWaitingDashboardRollbackTurnsAutoDeployOffAtOnce(t *testing.T) {
 	}
 }
 
-// An API rollback keeps auto-deploy on while it waits, and a person turning
-// auto-deploy on again drops the reason.
-func TestWaitingAPIRollbackKeepsAutoDeploy(t *testing.T) {
-	_, svc, target := imageServiceRollingOut(t)
+// w41/004: a rollback that started waiting before every rollback turned
+// auto-deploy off (an API rollback, recorded without disableAutoDeploy) still
+// turns it off when it opens, as any rollback does now.
+func TestWaitingRollbackRecordedWithoutTheSwitchOffTurnsItOffWhenItOpens(t *testing.T) {
+	ds, svc, target := imageServiceRollingOut(t)
+	d, err := svc.Rollback(context.Background(), "web", target)
+	if err != nil || d.Status != store.DeployQueued {
+		t.Fatalf("Rollback = %+v, %v, want a queued rollback", d, err)
+	}
+	ds.requests[d.ID] = store.DeferredRequest{}
 	app := getApp(t, svc.Client, "web")
 	app.Spec.AutoDeploy = true
 	if err := svc.Client.Update(context.Background(), app); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Rollback(context.Background(), "web", target); err != nil {
-		t.Fatal(err)
+	sink := &deployHookAuditSink{}
+	svc.Audit = sink
+
+	settle(t, ds, svc, "dep-flight")
+	got := getApp(t, svc.Client, "web")
+	if got.Spec.ReleaseConfig == nil || got.Spec.ReleaseConfig.Image != "web:v1" {
+		t.Fatalf("after it opened: releaseConfig %+v, want web:v1 selected", got.Spec.ReleaseConfig)
 	}
-	if got := getApp(t, svc.Client, "web"); !got.Spec.AutoDeploy || core.AutoDeployDisabledReason(got) != "" {
-		t.Fatalf("API rollback: autoDeploy %v reason %q, want on and none", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got))
+	if got.Spec.AutoDeploy || core.AutoDeployDisabledReason(got) != core.AutoDeployReasonRollback {
+		t.Fatalf("after it opened: autoDeploy %v reason %q, want off with reason rollback", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got))
+	}
+	if evs := autoDeployEvents(sink); len(evs) != 1 || evs[0].AutoDeployReason == nil || *evs[0].AutoDeployReason != core.AutoDeployReasonRollback {
+		t.Fatalf("auto-deploy events = %+v, want one rollback disable", evs)
 	}
 }
 
@@ -245,7 +260,7 @@ func TestCanceledWaitingRollbackLeavesAutoDeployOff(t *testing.T) {
 	if err := svc.Client.Update(context.Background(), app); err != nil {
 		t.Fatal(err)
 	}
-	d, err := svc.Rollback(context.Background(), "web", target, RollbackOptions{DisableAutoDeploy: true})
+	d, err := svc.Rollback(context.Background(), "web", target)
 	if err != nil {
 		t.Fatal(err)
 	}

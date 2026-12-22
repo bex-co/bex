@@ -447,17 +447,17 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			Args: graphql.FieldConfigArgument{
 				"serviceId": deployMutationArgs["serviceId"],
 				"deployId":  deployMutationArgs["deployId"],
-				// Render turns auto-deploy off for a rollback started in its dashboard and
-				// leaves it alone for one started through its API (render.com/docs/
-				// rollbacks). The dashboard passes true; every other caller gets the API
-				// behaviour by default (w1/m152 t009).
-				"disableAutoDeploy": &graphql.ArgumentConfig{Type: graphql.Boolean, DefaultValue: false},
-				"confirm":           gqlutil.Arg(graphql.String),
+				// Ignored since every rollback turns auto-deploy off (w41/004),
+				// and kept so documents that pass it, the dashboard's among
+				// them (w1/m152 t009), still validate.
+				"disableAutoDeploy": &graphql.ArgumentConfig{
+					Type:        graphql.Boolean,
+					Description: "Ignored: every rollback turns auto-deploy off for the service, even if the rollback deploy fails.",
+				},
+				"confirm": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				disable, _ := p.Args["disableAutoDeploy"].(bool)
-				d, err := s.Rollback(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), p.Args["deployId"].(string),
-					RollbackOptions{DisableAutoDeploy: disable})
+				d, err := s.Rollback(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), p.Args["deployId"].(string))
 				return s.gqlDeploy(p, d, err)
 			},
 		},

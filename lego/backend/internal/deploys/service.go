@@ -1748,16 +1748,15 @@ var sourceOnlyTriggers = []string{store.TriggerAPI, store.TriggerManual, store.T
 // already ran. Before w9/m622 it was can_create (codex round-16 #2/#5). It
 // produces a deploy write, so it shares Trigger's RequireBillingMutation gate.
 //
-// opts carries the per-surface differences (at most one is read). It is variadic
-// so there stays exactly ONE exported rollback verb: the audit verb is derived
-// from the first exported method on the stack (core.callerVerb), so a second
-// entry point would rename every rollback's audit event and un-map it from the
-// events feed — the regression ADR018 records for apps.writeThroughStore.
-func (s *Service) Rollback(ctx context.Context, service, deployID string, opts ...RollbackOptions) (DeployView, error) {
-	var o RollbackOptions
-	if len(opts) > 0 {
-		o = opts[0]
-	}
+// Every rollback it accepts turns auto-deploy off, on every surface (w41/004):
+// "A successfully triggered rollback disables automatic deploys for your
+// service, even if the rollback deploy fails" (render.com/docs/rollbacks, read
+// 2026-12-21). A refused one leaves it as it was. There stays exactly ONE
+// exported rollback verb: the audit verb is derived from the first exported
+// method on the stack (core.callerVerb), so a second entry point would rename
+// every rollback's audit event and un-map it from the events feed — the
+// regression ADR018 records for apps.writeThroughStore.
+func (s *Service) Rollback(ctx context.Context, service, deployID string) (DeployView, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanOperate, service)
 	if err != nil {
 		return DeployView{}, err
@@ -1780,12 +1779,12 @@ func (s *Service) Rollback(ctx context.Context, service, deployID string, opts .
 	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
 		return DeployView{}, err
 	}
-	return s.rollbackFetched(ctx, service, a, deployID, o)
+	return s.rollbackFetched(ctx, service, a, deployID)
 }
 
 // rollbackFetched is Rollback past its authorization: the verb itself, and the
 // deferred-deploy worker's run of a Rollback that waited (w4/652).
-func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1alpha1.App, deployID string, o RollbackOptions) (DeployView, error) {
+func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1alpha1.App, deployID string) (DeployView, error) {
 	if s.Store == nil {
 		return DeployView{}, core.ErrDeploysUnavailable
 	}
@@ -1847,9 +1846,10 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 		return DeployView{}, err
 	}
 	// Render's Wait (w4/652): a rollback is "a new deploy using the target
-	// deploy's build artifact", so it waits behind the deploy in flight.
+	// deploy's build artifact", so it waits behind the deploy in flight, and
+	// turns auto-deploy off as it is recorded (w4/m992).
 	if d, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerRollback, Image: selected.Image, RollbackOf: target.ID, TriggeredBy: s.ActingSubject(ctx)},
-		store.DeferredRequest{DisableAutoDeploy: o.DisableAutoDeploy}, alwaysWaits); deferred || err != nil {
+		store.DeferredRequest{DisableAutoDeploy: true}, alwaysWaits); deferred || err != nil {
 		return d, err
 	}
 	// Its credential is refreshed only for a rollback that runs now; one that
@@ -1864,7 +1864,7 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	// runs this release on the spec it was requested with (w22/m787, w5/m930).
 	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
 		return target, selected, s.requireWithinFreeDepth(ctx, a, target)
-	}, selectedOpening{rowTrigger: store.TriggerRollback, disableAutoDeploy: o.DisableAutoDeploy})
+	}, selectedOpening{rowTrigger: store.TriggerRollback})
 	if err != nil {
 		return DeployView{}, err
 	}
