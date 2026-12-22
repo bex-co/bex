@@ -46,6 +46,10 @@ const (
 	// reads. bex-api treats it as transient: the sandbox is neither gone nor
 	// unconfigured, only out of reach for now.
 	ErrorCodeTargetUnavailable = "target_unavailable"
+	// ErrorCodeExecTimedOut is the exec stream's code for a command the
+	// gateway's session cap stopped: it started and ran, so bex-api must not
+	// read it as a start failure it invites the caller to retry.
+	ErrorCodeExecTimedOut = "exec_timed_out"
 )
 
 // SystemSubject is the ticket subject the trusted Completer's status/transcript
