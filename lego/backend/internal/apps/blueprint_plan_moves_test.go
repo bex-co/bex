@@ -225,6 +225,57 @@ func TestApprovalModeBlueprintPlansAndAppliesAMoveAlone(t *testing.T) {
 	}
 }
 
+// w34-routine/316: a planned networkIsolation change names the isolation the
+// service has now and the one the apply gives it. The label holds the
+// environment's id, so its presence is what says the service is isolated.
+func TestBlueprintPlanNamesBothSidesOfAnIsolationChange(t *testing.T) {
+	isolationChange := func(t *testing.T, action BlueprintPlanAction, from, to string) {
+		t.Helper()
+		want := []BlueprintFieldChange{{Path: "networkIsolation", From: from, To: to}}
+		if !slices.Equal(action.ChangedFields, want) {
+			t.Fatalf("%s %s planned %+v, want %+v", action.Kind, action.Name, action.ChangedFields, want)
+		}
+	}
+
+	svc, base, _, ctx, _ := groupingStackService(t)
+	open := groupedImageService("shop", "production")
+	enabled := isolatingShopProduction(open)
+	disabled := strings.Replace(enabled, "isolation: enabled", "isolation: disabled", 1)
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: open}); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	for _, step := range []struct {
+		name, manifest, from, to string
+	}{
+		{"turned on", enabled, "unisolated", "isolated"},
+		{"turned off", disabled, "isolated", "unisolated"},
+	} {
+		v, err := svc.ValidateBlueprint(ctx, "tea-a", step.manifest, "")
+		if err != nil || !v.Valid || v.Plan == nil {
+			t.Fatalf("%s: validate = %+v err=%v, want a plan", step.name, v, err)
+		}
+		i := slices.IndexFunc(v.Plan.Actions, func(a BlueprintPlanAction) bool { return a.Kind == BlueprintResourceService })
+		if i < 0 {
+			t.Fatalf("%s: no service action in %+v", step.name, v.Plan.Actions)
+		}
+		isolationChange(t, v.Plan.Actions[i], step.from, step.to)
+		if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: step.manifest}); err != nil {
+			t.Fatalf("%s: deploy: %v", step.name, err)
+		}
+		if got := core.HasNetworkIsolation(getTenantApp(t, base, "tea-a", "web").Labels); got != (step.to == "isolated") {
+			t.Fatalf("%s: the apply left the service isolated=%v, want what the plan named", step.name, got)
+		}
+	}
+
+	// A stale label on a service in no environment, which the apply removes.
+	stale := BlueprintPlanAction{Kind: BlueprintResourceService, Name: "web"}
+	r := &blueprintActionResolver{service: svc}
+	if err := r.planMoves(ctx, &stale, "", true, true, map[string]string{core.LabelNetworkIsolation: "env-prod"}); err != nil {
+		t.Fatal(err)
+	}
+	isolationChange(t, stale, "isolated", "unisolated")
+}
+
 const groupedDatastores = `services:
   - type: keyvalue
     name: cache

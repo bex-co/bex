@@ -1328,7 +1328,7 @@ func (r *blueprintActionResolver) planMoves(ctx context.Context, action *Bluepri
 		case "environment":
 			setChangedField(action, BlueprintFieldChange{Path: "environment", From: fromEnv, To: toEnv})
 		case "networkIsolation":
-			wasIsolated := labels[core.LabelNetworkIsolation] == "true"
+			wasIsolated := core.HasNetworkIsolation(labels)
 			target := placements.targets[grouping]
 			setChangedField(action, BlueprintFieldChange{
 				Path: "networkIsolation",
