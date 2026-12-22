@@ -3036,13 +3036,63 @@ if [ -f "$EGRESS" ]; then
     'select(.kind == "CiliumClusterwideEnvoyConfig" and .metadata.name == "sandbox-credential-broker") |
       [.metadata.annotations."cec.cilium.io/use-original-source-address",
        (.spec.backendServices | map(.namespace + "/" + .name + ":" + (.number | join(","))) | join(",")),
-       (.spec.resources | map(.name) | join(",")),
-       (.spec.resources[0].filter_chains[0].filters[0].typed_config.cluster),
-       (.spec.resources[0].filter_chains[0].filters[0].typed_config.tunneling_config.hostname),
-       (.spec.resources[0].filter_chains[0].filters[0].typed_config.tunneling_config.headers_to_add | map(.header.key + "=" + .header.value) | join(","))] | join("|")' \
+       (.spec.resources | map(.name) | join(","))] | join("|")' \
     "$BROKER" | tr -d '\n')"
-  [ "$envoy_shape" = "false|bex-system/bex-ssh-gateway:8087|sandbox-https,bex-system/bex-ssh-gateway:8087|bex-system/bex-ssh-gateway:8087|%REQUESTED_SERVER_NAME%:443|X-Bex-Sandbox-Addr=%DOWNSTREAM_REMOTE_ADDRESS%,X-Bex-Original-Dst=%DOWNSTREAM_LOCAL_ADDRESS%" ] \
-    || { echo "FAIL: the sandbox-credential-broker Envoy config drifted (original source off, :8087, the SNI as the CONNECT host, both headers): '$envoy_shape'" >&2; fail=1; }
+  [ "$envoy_shape" = "false|bex-system/bex-ssh-gateway:8087|sandbox-https,sandbox-tcp-443,bex-system/bex-ssh-gateway:8087" ] \
+    || { echo "FAIL: the sandbox-credential-broker Envoy config drifted (original source off, :8087, its two listeners and the gateway cluster): '$envoy_shape'" >&2; fail=1; }
+  # Each listener tunnels to :8087 with both headers, hashed by the sandbox's
+  # address so one replica holds all of a sandbox's connections and its cap
+  # is the sandbox's (w8-routine/m987). sandbox-https reads the SNI, which an
+  # allow-list policy's serverNames needs, and closes a connection that sends
+  # none rather than pass it on: Cilium's cilium.bpf_metadata runs after the
+  # inspector, and a passed-on connection hangs without it. sandbox-tcp-443
+  # reads nothing and names the address, which the broker reads the host of.
+  listener_shapes="$(yq -N \
+    'select(.kind == "CiliumClusterwideEnvoyConfig" and .metadata.name == "sandbox-credential-broker") |
+      .spec.resources[] | select(."@type" == "type.googleapis.com/envoy.config.listener.v3.Listener") |
+      [.name,
+       ((.listener_filters // []) | map(.name) | join(",")),
+       ((.continue_on_listener_filters_timeout // false) | tostring),
+       (.filter_chains | length | tostring),
+       (.filter_chains[0].filters | map(.name) | join(",")),
+       .filter_chains[0].filters[0].typed_config.cluster,
+       ((.filter_chains[0].filters[0].typed_config.hash_policy // []) | map(keys | join(",")) | join(",")),
+       .filter_chains[0].filters[0].typed_config.tunneling_config.hostname,
+       (.filter_chains[0].filters[0].typed_config.tunneling_config.headers_to_add | map(.header.key + "=" + .header.value) | join(","))] | join("|")' \
+    "$BROKER")"
+  broker_headers="X-Bex-Sandbox-Addr=%DOWNSTREAM_REMOTE_ADDRESS%,X-Bex-Original-Dst=%DOWNSTREAM_LOCAL_ADDRESS%"
+  want_listeners="sandbox-https|envoy.filters.listener.tls_inspector|false|1|envoy.filters.network.tcp_proxy|bex-system/bex-ssh-gateway:8087|source_ip|%REQUESTED_SERVER_NAME%:443|$broker_headers
+sandbox-tcp-443||false|1|envoy.filters.network.tcp_proxy|bex-system/bex-ssh-gateway:8087|source_ip|%DOWNSTREAM_LOCAL_ADDRESS%|$broker_headers"
+  [ "$listener_shapes" = "$want_listeners" ] \
+    || { printf 'FAIL: the sandbox-credential-broker listeners drifted:\n%s\nwant:\n%s\n' "$listener_shapes" "$want_listeners" >&2; fail=1; }
+  # The cluster hashes as the listeners ask (MAGLEV) and lets a node open as
+  # many connections as the gateway holds, so the gateway's caps bind.
+  cluster_shape="$(yq -N \
+    'select(.kind == "CiliumClusterwideEnvoyConfig" and .metadata.name == "sandbox-credential-broker") |
+      .spec.resources[] | select(."@type" == "type.googleapis.com/envoy.config.cluster.v3.Cluster") |
+      [.name, .lb_policy,
+       (.circuit_breakers.thresholds[0] | [.max_connections, .max_pending_requests, .max_requests] | map(tostring) | join(","))] | join("|")' \
+    "$BROKER")"
+  [ "$cluster_shape" = "bex-system/bex-ssh-gateway:8087|MAGLEV|16384,16384,16384" ] \
+    || { echo "FAIL: the sandbox-credential-broker cluster drifted (MAGLEV, 16384 connections a node): '$cluster_shape'" >&2; fail=1; }
+  # A sandbox holds Render's per-sandbox connections on its 443 (4,096 under
+  # allow-all, 1,024 under allow-list, render.com/docs/outbound-connections),
+  # a replica two allow-all sandboxes at theirs, and its memory limit carries
+  # them at 90 KiB a passthrough tunnel beside the 768Mi the rest of the
+  # gateway is sized to (ADR122 D6 item 8 Caps, w8-routine/m987).
+  GATEWAY="lego/operator/config/ssh/deployment.yaml"
+  transparent_sizing="$(yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "ssh-gateway")' "$GATEWAY" | jq -r '
+    .spec.template.spec.containers[0] as $c |
+    def env($n): [$c.env[]? | select(.name == $n) | .value] | first;
+    [env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS"), env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_ALLOW_ALL"),
+     env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_ALLOW_LIST"), (env("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_PER_POD") // "unset")] as $caps |
+    ($c.resources.limits.memory // "") as $mem |
+    if ($mem | test("^[0-9]+Mi$")) | not then "limits.memory=\($mem) must be set in Mi"
+    elif ($caps | join(",")) != "8192,4096,1024,unset" then "transparent caps \($caps | join(",")), want 8192,4096,1024 and no _PER_POD"
+    elif ($mem | rtrimstr("Mi") | tonumber) < 768 + (8192 * 90 / 1024 | ceil) then "8192 transparent connections need \(768 + (8192 * 90 / 1024 | ceil))Mi, the limit is \($mem)"
+    else "ok" end')"
+  [ "$transparent_sizing" = "ok" ] \
+    || { echo "FAIL: $GATEWAY: $transparent_sizing" >&2; fail=1; }
   # An allow-list sandbox's own policy names the same listener (sessionegress).
   for listener_ref in 'brokerEnvoyConfig   = "sandbox-credential-broker"' 'brokerHTTPSListener = "sandbox-https"'; do
     grep -qF -- "$listener_ref" lego/backend/internal/sessionegress/sandbox.go \

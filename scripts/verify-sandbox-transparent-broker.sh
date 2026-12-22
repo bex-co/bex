@@ -34,12 +34,20 @@
 #      credential and reaches neither another host nor an address without SNI;
 #      a deny-all sandbox reaches nothing;
 #   4. the broker counted the requests on its transparent entry;
-#   5. with the redirect removed, step 2's request reaches the destination
+#   5. on port 443 as on any other (w8-routine/m987): an allow-all sandbox
+#      that sends nothing hears a server that speaks first within 2 s, and TLS
+#      started 16 s after the connection passes through, or 7 s after gets
+#      the credential; an allow-list sandbox's TLS started 7 s after gets it
+#      too, and it hears nothing from an unlisted address;
+#   6. an allow-all sandbox holds 4,096 connections and an allow-list sandbox
+#      1,024, Render's per-sandbox numbers, and each is refused the next;
+#   7. with the redirect removed, step 2's request reaches the destination
 #      directly with no credential: the check fails without the redirect.
 #
 # The control-plane node plays the internet on 8.8.8.8 (the credentialed host)
-# and 8.8.4.4 (a host with no credential) with an HTTPS echo, and CoreDNS
-# answers both names. No third-party service is used. WITHOUT_REDIRECT=1 leaves
+# and 8.8.4.4 (a host with no credential) with an HTTPS echo, and on 9.9.9.9
+# with a server that speaks first, as SSH does; CoreDNS answers both names.
+# No third-party service is used. WITHOUT_REDIRECT=1 leaves
 # the 443 listener rule out (the redirect policy, and the allow-list policy's
 # listener), so step 2 fails. KEEP_CLUSTER=1 keeps the cluster, REUSE_CLUSTER=1
 # reuses it.
@@ -70,6 +78,7 @@ CRED_HOST=credentialed.example.com
 CRED_IP=8.8.8.8
 PLAIN_HOST=plain.example.com
 PLAIN_IP=8.8.4.4
+BANNER_IP=9.9.9.9
 HEADER_NAME=X-Matrix-Token
 HEADER_SECRET=matrix-header-secret
 QUERY_NAME=matrix_token
@@ -152,6 +161,16 @@ expect_until() {
   fail "${description}: got ${got}"
 }
 
+# expect_probe <description> <pod> <python check> <probe args...>: one run of
+# probe.py in a sandbox, whose JSON the check reads.
+expect_probe() {
+  local description=$1 pod=$2 check=$3 got
+  shift 3
+  got=$(in_sandbox "$pod" python3 /matrix/probe.py "$@" 2>&1 || true)
+  [[ "$(field "$got" "$check" 2>/dev/null)" == True ]] || fail "${description}: got ${got}"
+  printf 'ok: %s\n' "$description"
+}
+
 # expect_refused <description> <pod> <curl args...>: the connection must fail.
 expect_refused() {
   local description=$1 pod=$2
@@ -201,7 +220,7 @@ done
 k get crd ciliumclusterwideenvoyconfigs.cilium.io >/dev/null
 
 CP_IP=$(node_ip "$CP")
-for ip in "$CRED_IP" "$PLAIN_IP"; do
+for ip in "$CRED_IP" "$PLAIN_IP" "$BANNER_IP"; do
   docker exec "$CP" ip address replace "${ip}/32" dev eth0
   for node in "$SANDBOX_NODE" "$BROKER_NODE"; do
     docker exec "$node" ip route replace "${ip}/32" via "$CP_IP" dev eth0
@@ -306,15 +325,116 @@ else:
 print(json.dumps(out))
 PY
 
+# The probes of steps 5 and 6 (w8-routine/m987), run in a sandbox:
+#   banner <host> <seconds>           connect and send nothing; read a greeting
+#   late-tls <host> <seconds> <path>  stay silent that long, then TLS and GET
+#   hold <host> <count> <tls|banner>  hold count connections, then try one more
+cat >"$WORK/probe.py" <<'PY'
+import asyncio, json, resource, socket, ssl, sys, time
+mode, args = sys.argv[1], sys.argv[2:]
+CA = "/ca/bundle.pem"
+
+
+def address(host):
+    # A name is resolved once, through the DNS filter an allow-list needs.
+    return socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+
+
+def context():
+    return ssl.create_default_context(cafile=CA)
+
+
+def banner(host, seconds):
+    # Connect and send nothing: a server that speaks first is heard.
+    start = time.monotonic()
+    out = {"banner": None}
+    try:
+        sock = socket.create_connection((address(host), 443), timeout=float(seconds))
+        out["banner"] = sock.makefile("rb").readline().decode()
+    except Exception as err:
+        out["error"] = repr(err)
+    out["seconds"] = round(time.monotonic() - start, 2)
+    return out
+
+
+def late_tls(host, wait, path):
+    # Open TCP, stay silent for wait seconds, then start TLS and send a request.
+    out = {"status": None, "issuer": None, "body": None}
+    try:
+        sock = socket.create_connection((address(host), 443), timeout=float(wait) + 10)
+        time.sleep(float(wait))
+        tls = context().wrap_socket(sock, server_hostname=host)
+        out["issuer"] = dict(item[0] for item in tls.getpeercert()["issuer"]).get("commonName")
+        tls.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+        raw = b""
+        while chunk := tls.recv(65536):
+            raw += chunk
+        head, _, body = raw.partition(b"\r\n\r\n")
+        out["status"] = int(head.split(b" ")[1])
+        out["body"] = json.loads(body)
+    except Exception as err:
+        out["error"] = repr(err)
+    return out
+
+
+async def hold(host, count, kind):
+    # Hold count connections at once, then try one more. A connection is held
+    # once its TLS handshake completes, or once a server that speaks first
+    # (kind banner) has greeted it.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    ip, ctx, gate = address(host), context(), asyncio.Semaphore(256)
+    errors = []
+
+    async def open_one():
+        if kind == "tls":
+            return (await asyncio.open_connection(ip, 443, ssl=ctx, server_hostname=host))[1]
+        reader, writer = await asyncio.open_connection(ip, 443)
+        if not (await reader.readline()).startswith(b"SSH-2.0-"):
+            raise ConnectionError("no greeting")
+        return writer
+
+    async def one():
+        async with gate:
+            try:
+                return await asyncio.wait_for(open_one(), 60)
+            except Exception as err:
+                errors.append(repr(err))
+                return None
+
+    start = time.monotonic()
+    held = [w for w in await asyncio.gather(*(one() for _ in range(int(count)))) if w]
+    extra = await one()
+    out = {"held": len(held), "extra": extra is not None, "errors": errors[:3], "seconds": round(time.monotonic() - start, 1)}
+    for w in held + ([extra] if extra else []):
+        w.close()
+    return out
+
+
+if mode == "banner":
+    print(json.dumps(banner(*args)))
+elif mode == "late-tls":
+    print(json.dumps(late_tls(*args)))
+elif mode == "hold":
+    print(json.dumps(asyncio.run(hold(*args))))
+else:
+    sys.exit(f"unknown mode {mode}")
+PY
+
 # WITHOUT_REDIRECT=1 on a reused cluster: no redirect left from an earlier run.
 if [[ "$WITHOUT_REDIRECT" == 1 ]]; then
   k delete ciliumclusterwidenetworkpolicy sandbox-credential-broker-redirect --ignore-not-found >/dev/null
 fi
 
+# The allow-all redirect names sandbox-tcp-443, the listener that reads
+# nothing first (w8-routine/m987). The repository's redirect still names
+# sandbox-https until production runs a broker that reads the host of a
+# connection naming an address; the matrix runs the redirect it takes next.
 redirect_docs() {
   manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideEnvoyConfig sandbox-credential-broker
   if [[ "$WITHOUT_REDIRECT" != 1 ]]; then
-    manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideNetworkPolicy sandbox-credential-broker-redirect
+    manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideNetworkPolicy sandbox-credential-broker-redirect \
+      | sed 's/^\(            name: \)sandbox-https$/\1sandbox-tcp-443/'
   fi
 }
 
@@ -383,7 +503,7 @@ k -n bex-system create configmap broker-lookup --from-file=lookup.json="$WORK/lo
 k -n default delete secret echo-tls --ignore-not-found >/dev/null
 k -n default create secret tls echo-tls --cert="$WORK/echo/tls.crt" --key="$WORK/echo/tls.key" >/dev/null
 k -n "$NS" create configmap matrix-ca --from-file=bundle.pem="$WORK/bundle.pem" >/dev/null
-k -n "$NS" create configmap matrix-client --from-file=client.py="$WORK/client.py" >/dev/null
+k -n "$NS" create configmap matrix-client --from-file=client.py="$WORK/client.py" --from-file=probe.py="$WORK/probe.py" >/dev/null
 
 sandbox_pod() {
   cat <<YAML
@@ -436,8 +556,12 @@ spec:
     - name: echo
       image: ${FIXTURE_IMAGE}
       imagePullPolicy: IfNotPresent
-      args: [https-echo, ":443", /tls/tls.crt, /tls/tls.key]
+      args: [https-echo, "${CRED_IP}:443,${PLAIN_IP}:443", /tls/tls.crt, /tls/tls.key]
       volumeMounts: [{name: tls, mountPath: /tls}]
+    - name: banner
+      image: ${FIXTURE_IMAGE}
+      imagePullPolicy: IfNotPresent
+      args: [banner, "${BANNER_IP}:443"]
   volumes: [{name: tls, secret: {secretName: echo-tls}}]
 ---
 apiVersion: v1
@@ -587,9 +711,31 @@ transparent=$(awk '/^bex_ssh_gateway_sandbox_broker_requests_total\{/ && /entry=
 [[ "$transparent" -ge 5 ]] || fail "step 4: the broker counted ${transparent} transparent requests, want at least 5"
 printf 'ok: step 4: the broker counted %s requests on its transparent entry\n' "$transparent"
 
-# Step 5: without the redirect, step 2's request goes straight to the host and
+# Step 5 (w8-routine/m987): port 443 passes a client that waits before it
+# speaks, as any other port does. The old listener passed nothing once its
+# 5-s wait for a ClientHello ran out.
+expect_probe "step 5: a silent allow-all client hears a server that speaks first within 2 s" \
+  sbx-all "r['banner'] == 'SSH-2.0-fixture\\r\\n' and r['seconds'] < 2" banner "$BANNER_IP" 5
+expect_probe "step 5: TLS started 16 s after the connection passes through with the host's own certificate" \
+  sbx-all "r['status'] == 200 and $ECHO_ISSUER" late-tls "$PLAIN_HOST" 16 /anything/h/1
+expect_probe "step 5: TLS started 7 s after the connection gets the header credential" \
+  sbx-all "$INJECTED_HEADER and $BROKER_ISSUER" late-tls "$CRED_HOST" 7 /anything/h/1
+expect_probe "step 5: an allow-list sandbox's TLS started 7 s after the connection gets the credential" \
+  sbx-list "$INJECTED_HEADER and $BROKER_ISSUER" late-tls "$CRED_HOST" 7 /anything/h/1
+expect_probe "step 5: a silent allow-list client hears nothing from an unlisted address" \
+  sbx-list "r['banner'] is None" banner "$BANNER_IP" 4
+
+# Step 6 (w8-routine/m987): a sandbox holds Render's concurrent connections
+# (render.com/docs/outbound-connections) on its port 443, and the next is
+# refused. The old caps reset an allow-all sandbox's 129th on one replica.
+expect_probe "step 6: an allow-all sandbox holds 4,096 connections and is refused the next" \
+  sbx-all "r['held'] == 4096 and not r['extra']" hold "$BANNER_IP" 4096 banner
+expect_probe "step 6: an allow-list sandbox holds 1,024 connections to its listed host and is refused the next" \
+  sbx-list "r['held'] == 1024 and not r['extra']" hold "$CRED_HOST" 1024 tls
+
+# Step 7: without the redirect, step 2's request goes straight to the host and
 # gets no credential, so step 2 fails without it.
 k delete ciliumclusterwidenetworkpolicy sandbox-credential-broker-redirect >/dev/null
-expect_until 60 "step 5: without the redirect the same request gets no credential" \
+expect_until 60 "step 7: without the redirect the same request gets no credential" \
   sbx-all python "https://${CRED_HOST}/anything/h/1?x=1" "$NO_HEADER and $ECHO_ISSUER"
 printf 'PASS: a group sandbox'"'"'s client that ignores HTTPS_PROXY gets its credential through the transparent entry\n'

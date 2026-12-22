@@ -401,34 +401,50 @@ func TestTransparentFloorHoldsOnTheOriginalDestination(t *testing.T) {
 	h.noDial(t)
 }
 
-// Every TCP 443 connection of a group sandbox crosses the transparent entry,
-// so it is not held to the proxy's 32 a Pod: a sandbox keeps more tunnels open
-// at once. Its own cap still refuses one Pod's excess without touching
-// another Pod's connections.
-func TestTransparentCapsArePerPodAndAboveTheProxys(t *testing.T) {
-	allowAll := sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}
-	h := newTransparentHarness(t, allowAll, nil, nil)
-	open := defaultMaxConnsPerPod + 8
-	var wg sync.WaitGroup
-	statuses := make(chan int, open)
-	for range open {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			status, _, _, _ := h.connect(t, "-:443", envoyHeaders(transparentDst))
-			statuses <- status
-		}()
+// A sandbox holds Render's "Max concurrent connections per sandbox"
+// (render.com/docs/outbound-connections) on its TCP 443, by its networkPolicy:
+// 4,096 under allow-all and 1,024 under allow-list, not the proxy's 32 or the
+// 128 a replica it had before (w8-routine/m987). The next is refused.
+func TestTransparentHoldsRendersConnectionsPerSandbox(t *testing.T) {
+	list := sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowList, Rules: []sandbox.NetworkPolicyRule{{Domain: "api.example.com"}}}
+	for _, tc := range []struct {
+		name      string
+		policy    sandbox.NetworkPolicy
+		authority string
+		want      int
+	}{
+		{"allow-all", sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}, transparentDst, 4096},
+		{"allow-list", list, "api.example.com:443", 1024},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Each tunnel's upstream is one end of a pipe, so holding thousands
+			// costs the test two descriptors each.
+			h := newTransparentHarness(t, tc.policy, nil, func(b *Broker) {
+				b.Dial = func(context.Context, string, string) (net.Conn, error) {
+					upstream, held := net.Pipe()
+					t.Cleanup(func() { _ = held.Close() })
+					return upstream, nil
+				}
+			})
+			for i := range tc.want {
+				if status, body, _, _ := h.connect(t, tc.authority, envoyHeaders(transparentDst)); status != http.StatusOK {
+					t.Fatalf("concurrent tunnel %d of %d = %d %q, want 200", i+1, tc.want, status, body)
+				}
+			}
+			if status, body, _, _ := h.connect(t, tc.authority, envoyHeaders(transparentDst)); status != http.StatusTooManyRequests {
+				t.Fatalf("tunnel %d = %d %q, want 429", tc.want+1, status, body)
+			}
+		})
 	}
-	wg.Wait()
-	close(statuses)
-	for status := range statuses {
-		if status != http.StatusOK {
-			t.Fatalf("one of %d concurrent tunnels got %d", open, status)
-		}
-	}
+}
 
-	h = newTransparentHarness(t, allowAll, nil, func(b *Broker) {
-		b.TransparentLimits = sshgateway.NewSessionLimiter(8, 2)
+// One sandbox at its cap leaves another's untouched, and the replica's own
+// cap bounds them all.
+func TestTransparentCapsArePerPodWithinTheReplicas(t *testing.T) {
+	allowAll := sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll}
+	h := newTransparentHarness(t, allowAll, nil, func(b *Broker) {
+		b.TransparentPodCaps = TransparentPodCaps{AllowAll: 2}
+		b.TransparentLimits = sshgateway.NewSessionLimiter(3, 2)
 	})
 	for range 2 {
 		if status, body, _, _ := h.connect(t, "-:443", envoyHeaders(transparentDst)); status != http.StatusOK {
@@ -441,6 +457,9 @@ func TestTransparentCapsArePerPodAndAboveTheProxys(t *testing.T) {
 	other := map[string]string{headerSandboxAddr: transparentOther + ":1", headerOriginalDst: transparentDst}
 	if status, body, _, _ := h.connect(t, "-:443", other); status != http.StatusOK {
 		t.Fatalf("another Pod's CONNECT = %d %q, want 200", status, body)
+	}
+	if status, _, _, _ := h.connect(t, "-:443", other); status != http.StatusTooManyRequests {
+		t.Fatalf("a CONNECT past the replica's cap = %d, want 429", status)
 	}
 }
 

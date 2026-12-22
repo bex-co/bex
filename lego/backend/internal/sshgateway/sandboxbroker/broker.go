@@ -19,6 +19,7 @@ package sandboxbroker
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -45,13 +46,27 @@ const (
 	defaultMaxConns       = 256
 	defaultMaxConnsPerPod = 32
 	// The transparent entry carries every TCP 443 connection of every group
-	// sandbox, where the proxy carries only proxy clients' (ADR122 D6).
-	DefaultTransparentMaxConns       = 1024
-	DefaultTransparentMaxConnsPerPod = 128
-	defaultIdleTimeout               = 5 * time.Minute
-	defaultDialTimeout               = 10 * time.Second
-	defaultTLSHandshakeTimeout       = 10 * time.Second
-	defaultMaxResponseHeaderBytes    = 1 << 20
+	// sandbox, where the proxy carries only proxy clients' (ADR122 D6 item 8,
+	// Caps). A sandbox Pod holds Render's "Max concurrent connections per
+	// sandbox" (render.com/docs/outbound-connections): 4,096 under allow-all
+	// and 1,024 "across all allowed hostnames" under allow-list. Envoy sends
+	// all of one sandbox's connections to one replica, so these are the
+	// sandbox's own bounds, and a replica holds two allow-all sandboxes at
+	// theirs (w8-routine/m987).
+	DefaultTransparentMaxConns          = 8192
+	DefaultTransparentMaxConnsAllowAll  = 4096
+	DefaultTransparentMaxConnsAllowList = 1024
+	defaultIdleTimeout                  = 5 * time.Minute
+	defaultDialTimeout                  = 10 * time.Second
+	defaultTLSHandshakeTimeout          = 10 * time.Second
+	defaultMaxResponseHeaderBytes       = 1 << 20
+	// serverFirstGrace is how long a transparent connection Envoy read no
+	// host for waits for its client's first bytes before the broker dials its
+	// destination anyway, so that a server that speaks first is heard
+	// (serveUnnamed). A TLS client's ClientHello is already waiting in Envoy
+	// when the tunnel opens, so it arrives well within it and its connection
+	// is decided without a dial it would not use.
+	serverFirstGrace = 100 * time.Millisecond
 
 	outcomeInjected    = "injected"
 	outcomePassthrough = "passthrough"
@@ -101,10 +116,16 @@ type Broker struct {
 	// Interceptors names the node a transparent connection's peer is the
 	// Cilium proxy of; nil leaves the transparent entry unavailable.
 	Interceptors Interceptors
-	// TransparentLimits caps the transparent entry's connections, globally
-	// and per sandbox Pod, apart from Limits: every connection a group
-	// sandbox makes on TCP 443 crosses it, not only a proxy client's.
+	// TransparentLimits caps the transparent entry's connections in this
+	// replica, apart from Limits: every connection a group sandbox makes on
+	// TCP 443 crosses it, not only a proxy client's. A sandbox Pod's own cap
+	// is TransparentPodCaps' for its networkPolicy, not the limiter's
+	// per-identity one.
 	TransparentLimits *sshgateway.SessionLimiter
+	// TransparentPodCaps are a sandbox Pod's concurrent transparent
+	// connections by its networkPolicy; a zero cap uses Render's
+	// (DefaultTransparentMaxConnsAllowAll, DefaultTransparentMaxConnsAllowList).
+	TransparentPodCaps TransparentPodCaps
 
 	// Resolver and Dial are seams; nil uses net.DefaultResolver and net.Dialer.
 	// The proxy resolves once and dials the verified public IP directly.
@@ -205,14 +226,21 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bex sandbox broker: destination port not allowed", http.StatusForbidden)
 		return
 	}
-	b.forward(w, r, entryProxy, pod, rawHost, port, netip.AddrPort{})
+	lookupReq, lookup, ok := b.lookup(w, r, entryProxy, pod)
+	if !ok {
+		return
+	}
+	b.forward(w, r, entryProxy, lookupReq, lookup, rawHost, port, netip.AddrPort{})
 }
 
 // serveTransparent serves a sandbox connection to a public address on TCP 443
 // that Cilium's Envoy on the sandbox's node took from the datapath, whatever
 // the client did with proxy variables (ADR122 D6, w4/m1208). Envoy tunnels it
-// here as CONNECT <SNI>:443 and names the sandbox Pod's address and the
-// original destination in headers. Its TCP peer is that node's Cilium internal
+// here as CONNECT and names the sandbox Pod's address and the original
+// destination in headers. An allow-list sandbox's listener reads the SNI
+// first, which Cilium's serverNames check needs, and names it as the CONNECT
+// host; an allow-all sandbox's reads nothing and names the address
+// (serveUnnamed, w8-routine/m987). Its TCP peer is that node's Cilium internal
 // address, never the Pod's, so the Pod's address is taken from the header only
 // when the peer is the internal address of the node that runs the Pod. Cilium
 // carries the sandbox's identity on Envoy's connection, so the gateway's
@@ -269,25 +297,48 @@ func (b *Broker) serveTransparent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sourceIP := sandboxAddr.Addr().Unmap().String()
+	pod, err := b.Pods.ResolveSandboxPod(r.Context(), sourceIP)
+	if err != nil || pod.NodeName != node {
+		deny(http.StatusForbidden, "forbidden")
+		return
+	}
+	lookupReq, lookup, ok := b.lookup(w, r, entryTransparent, pod)
+	if !ok {
+		return
+	}
+	// The sandbox's cap is Render's for its networkPolicy. Envoy hashes a
+	// sandbox's connections to one replica, so this replica holds all of them.
 	limiter := b.transparentLimiter()
-	if ok, scope := limiter.Acquire(sourceIP); !ok {
+	if ok, scope := limiter.AcquireUpTo(sourceIP, b.TransparentPodCaps.forPolicy(lookup.NetworkPolicy)); !ok {
 		b.Metrics.LimitRejected("sandbox_broker_transparent_" + scope)
 		deny(http.StatusTooManyRequests, "too many concurrent broker connections")
 		return
 	}
 	defer limiter.Release(sourceIP)
 
-	pod, err := b.Pods.ResolveSandboxPod(r.Context(), sourceIP)
-	if err != nil || pod.NodeName != node {
-		deny(http.StatusForbidden, "forbidden")
-		return
-	}
-	// A connection with no SNI, or one that names no usable host, is a
-	// connection to the address itself, as a literal-IP CONNECT is.
+	// A connection that names no usable host is a connection to the address
+	// itself, as a literal-IP CONNECT is.
 	if rawHost == noSNIHost || NormalizeHost(rawHost) == "" {
 		rawHost = originalDst.Addr().String()
 	}
-	b.forward(w, r, entryTransparent, pod, rawHost, 443, originalDst)
+	b.forward(w, r, entryTransparent, lookupReq, lookup, rawHost, 443, originalDst)
+}
+
+// TransparentPodCaps bound a sandbox Pod's concurrent connections through the
+// transparent entry by its networkPolicy, as Render bounds a sandbox's
+// outbound connections ("Max concurrent connections per sandbox",
+// render.com/docs/outbound-connections). A deny-all sandbox, which Render
+// gives none, is refused by its policy whatever its cap.
+type TransparentPodCaps struct {
+	AllowAll, AllowList int
+}
+
+// forPolicy is the cap of a sandbox under policy.
+func (c TransparentPodCaps) forPolicy(policy sandbox.NetworkPolicy) int {
+	if policy.Default == sandbox.NetworkPolicyAllowAll {
+		return cmp.Or(c.AllowAll, DefaultTransparentMaxConnsAllowAll)
+	}
+	return cmp.Or(c.AllowList, DefaultTransparentMaxConnsAllowList)
 }
 
 // connectRequest answers what every entry answers alike: the health check, an
@@ -312,32 +363,37 @@ func (b *Broker) connectRequest(w http.ResponseWriter, r *http.Request, entry st
 	return true
 }
 
-// forward serves a CONNECT from a verified sandbox Pod to rawHost:port with
-// the sandbox's networkPolicy, the SSRF floor and the group's credentials. A
-// proxy client's host is resolved here, once; a transparent connection is
-// dialed at originalDst, the address the sandbox chose, after the same floor,
-// and rawHost (its SNI) is the host the policy and the credentials match.
-func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, pod SandboxPod, rawHost string, port int, originalDst netip.AddrPort) {
-	lookupReq := sandbox.BrokerLookupRequest{
+// lookup fetches a verified sandbox Pod's networkPolicy and its group's
+// credentials from bex-api, answering the CONNECT itself when it cannot.
+func (b *Broker) lookup(w http.ResponseWriter, r *http.Request, entry string, pod SandboxPod) (sandbox.BrokerLookupRequest, sandbox.BrokerLookupResponse, bool) {
+	req := sandbox.BrokerLookupRequest{
 		WorkspaceID:    pod.Workspace,
 		SandboxID:      pod.SandboxID,
 		SandboxGroupID: pod.GroupID,
 		PodName:        pod.Name,
 		PodUID:         pod.UID,
 	}
-	lookup, err := b.API.Lookup(r.Context(), lookupReq)
+	resp, err := b.API.Lookup(r.Context(), req)
 	if err != nil {
 		if errors.Is(err, sandbox.ErrBrokerForbidden) {
 			b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
 			http.Error(w, "forbidden", http.StatusForbidden)
-			return
+			return req, resp, false
 		}
 		b.logf("sandbox broker: lookup unavailable (sandbox=%s): %s", pod.SandboxID, scrubErrorCause(err))
 		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		http.Error(w, "bex sandbox broker unavailable", http.StatusServiceUnavailable)
-		return
+		return req, resp, false
 	}
+	return req, resp, true
+}
 
+// forward serves a CONNECT from a verified sandbox Pod to rawHost:port with
+// the sandbox's networkPolicy, the SSRF floor and the group's credentials. A
+// proxy client's host is resolved here, once; a transparent connection is
+// dialed at originalDst, the address the sandbox chose, after the same floor,
+// and rawHost (its SNI) is the host the policy and the credentials match.
+func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, lookup sandbox.BrokerLookupResponse, rawHost string, port int, originalDst netip.AddrPort) {
 	// Enforce sandbox networkPolicy BEFORE DNS resolution or dialing.
 	normHost := NormalizeHost(rawHost)
 	_, literalErr := netip.ParseAddr(strings.Trim(normHost, "[]"))
@@ -352,7 +408,7 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, p
 	// in the floor.
 	nodes, err := b.Nodes.NodePrefixes(r.Context())
 	if err != nil {
-		b.logf("sandbox broker: node addresses unavailable (sandbox=%s): %s", pod.SandboxID, scrubErrorCause(err))
+		b.logf("sandbox broker: node addresses unavailable (sandbox=%s): %s", lookupReq.SandboxID, scrubErrorCause(err))
 		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		http.Error(w, "bex sandbox broker unavailable", http.StatusServiceUnavailable)
 		return
@@ -392,6 +448,11 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, p
 	// through raw TCP/TLS untouched.
 	if port == 443 && !literalIP && HasCredentialForHost(lookup.Credentials, canonicalHost) {
 		b.serveMITM(w, r, entry, lookupReq, canonicalHost, checkedAddr)
+		return
+	}
+	// A transparent connection to an address: Envoy read no host for it.
+	if originalDst.IsValid() && literalIP {
+		b.serveUnnamed(w, r, entry, lookupReq, lookup.Credentials, checkedAddr)
 		return
 	}
 	b.servePassthrough(w, r, entry, checkedAddr)
@@ -453,7 +514,14 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string,
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
+	b.terminate(r.Context(), client, hijackedReader(client, buffered.Reader), entry, lookupReq, connectHost, checkedAddr)
+}
 
+// terminate ends a sandbox's TLS to connectHost with the Broker CA's leaf
+// and forwards its requests to checkedAddr, injecting the winning credential.
+// clientReader is the sandbox's side of the established tunnel, client the
+// connection it reads.
+func (b *Broker) terminate(ctx context.Context, client net.Conn, clientReader io.Reader, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
 	var sniMismatch bool
 	tlsCfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
@@ -475,12 +543,12 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string,
 		},
 	}
 
-	baseConn := &bufferedConn{Conn: client, r: hijackedReader(client, buffered.Reader)}
+	baseConn := &bufferedConn{Conn: client, r: clientReader}
 	tlsConn := tls.Server(baseConn, tlsCfg)
 	defer tlsConn.Close()
 
 	_ = tlsConn.SetDeadline(time.Now().Add(defaultTLSHandshakeTimeout))
-	if err := tlsConn.HandshakeContext(r.Context()); err != nil {
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		if sniMismatch {
 			b.Metrics.SandboxBrokerRequest(entry, outcomeDenied)
 		} else {
@@ -494,7 +562,7 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string,
 	m := &mitmConn{b: b, entry: entry, lookupReq: lookupReq, connectHost: connectHost, transport: b.upstreamTransport(connectHost, checkedAddr, h2)}
 	defer m.transport.CloseIdleConnections()
 	if h2 {
-		m.serveH2(r.Context(), tlsConn)
+		m.serveH2(ctx, tlsConn)
 		return
 	}
 
@@ -512,11 +580,207 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string,
 		}
 		_ = tlsConn.SetReadDeadline(time.Time{})
 
-		if !m.serveH1(r.Context(), tlsConn, br, inReq) {
+		if !m.serveH1(ctx, tlsConn, br, inReq) {
 			return
 		}
 	}
 }
+
+// serveUnnamed serves a transparent connection Envoy read no host for: every
+// TCP 443 connection of an allow-all sandbox, whose listener opens the tunnel
+// before the client sends anything, so a client that waits before it speaks
+// and a protocol whose server speaks first pass as over direct egress
+// (w8-routine/m987, ADR122 D6 item 8). With no credential in the group it
+// passes through. Otherwise the first bytes decide. A ClientHello naming a
+// host with a credential is terminated as serveMITM terminates one, however
+// long the client waited to send it; a server that speaks first, a client
+// that sends anything else and a ClientHello for another host pass through
+// with every byte read so far. The destination is dialed once the client has
+// been silent for serverFirstGrace, so a server's greeting arrives then.
+func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, creds []sandbox.BrokerCredential, addr netip.AddrPort) {
+	if len(creds) == 0 {
+		b.servePassthrough(w, r, entry, addr)
+		return
+	}
+	client, buffered, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
+		http.Error(w, "bex sandbox broker unavailable", http.StatusInternalServerError)
+		return
+	}
+	defer client.Close()
+	_ = client.SetDeadline(time.Time{})
+	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		return
+	}
+	idle := b.idleTimeout()
+	fromClient := readFirst(hijackedReader(client, buffered.Reader))
+	var (
+		upstream     net.Conn
+		fromUpstream *firstRead
+		upstreamDone <-chan struct{}
+	)
+	defer func() {
+		if upstream != nil {
+			_ = upstream.Close()
+		}
+	}()
+	dial := func() bool {
+		if upstream, err = b.dial(r.Context(), addr); err != nil {
+			b.Metrics.SandboxBrokerRequest(entry, outcomeError)
+			return false
+		}
+		fromUpstream = readFirst(upstream)
+		upstreamDone = fromUpstream.done
+		return true
+	}
+	grace := time.NewTimer(serverFirstGrace)
+	defer grace.Stop()
+	quiet := time.NewTimer(idle)
+	defer quiet.Stop()
+	clientFirst := false
+	for waiting := true; waiting; {
+		select {
+		case <-fromClient.done:
+			clientFirst, waiting = true, false
+		case <-grace.C:
+			if !dial() {
+				return
+			}
+		case <-upstreamDone:
+			// The server spoke (or hung up) first: what the client sends now
+			// answers it, and passes through.
+			waiting = false
+		case <-quiet.C:
+			return
+		}
+	}
+
+	clientStream := io.Reader(fromClient)
+	if clientFirst && !fromUpstream.spoke() && fromClient.startsTLSHandshake() {
+		_ = client.SetReadDeadline(time.Now().Add(defaultTLSHandshakeTimeout))
+		host, read := clientHelloHost(client, fromClient)
+		_ = client.SetReadDeadline(time.Time{})
+		clientStream = io.MultiReader(bytes.NewReader(read), fromClient)
+		if HasCredentialForHost(creds, host) && !fromUpstream.spoke() {
+			if upstream != nil {
+				_ = upstream.Close()
+				upstream = nil
+			}
+			b.terminate(r.Context(), client, clientStream, entry, lookupReq, host, addr)
+			return
+		}
+	}
+	// The upstream is read only through fromUpstream, which holds its first
+	// read: a second reader of the connection would lose what it took.
+	if upstream == nil && !dial() {
+		return
+	}
+	b.Metrics.SandboxBrokerRequest(entry, outcomePassthrough)
+	sshgateway.Splice(client, clientStream, upstream, fromUpstream, idle)
+}
+
+// firstReadSize bounds firstRead's one read: a TLS record's largest.
+const firstReadSize = 16<<10 + 5
+
+// firstRead reads r once in the background, so that whichever side of a
+// connection speaks first can be waited for, and then reads as r does: Read
+// returns that first read's bytes and error before it reads r again.
+type firstRead struct {
+	r    io.Reader
+	done chan struct{}
+	// n is the first read's count, head its first byte, buf what Read has
+	// not returned of it.
+	n    int
+	head byte
+	buf  []byte
+	err  error
+}
+
+func readFirst(r io.Reader) *firstRead {
+	f := &firstRead{r: r, done: make(chan struct{})}
+	go func() {
+		defer close(f.done)
+		buf := make([]byte, firstReadSize)
+		f.n, f.err = r.Read(buf)
+		f.buf = buf[:f.n]
+		if f.n > 0 {
+			f.head = buf[0]
+		}
+	}()
+	return f
+}
+
+// spoke reports whether the first read has returned bytes. A nil firstRead,
+// a side never dialed, has not.
+func (f *firstRead) spoke() bool {
+	if f == nil {
+		return false
+	}
+	select {
+	case <-f.done:
+		return f.n > 0
+	default:
+		return false
+	}
+}
+
+// startsTLSHandshake reports whether the first read began a TLS handshake
+// record, as every ClientHello does. Call it once done is closed.
+func (f *firstRead) startsTLSHandshake() bool {
+	const recordTypeHandshake = 22
+	return f.n > 0 && f.head == recordTypeHandshake
+}
+
+func (f *firstRead) Read(p []byte) (int, error) {
+	<-f.done
+	if len(f.buf) > 0 {
+		n := copy(p, f.buf)
+		f.buf = f.buf[n:]
+		if len(f.buf) == 0 {
+			f.buf = nil // the connection outlives the read buffer
+		}
+		return n, nil
+	}
+	if f.err != nil {
+		return 0, f.err
+	}
+	return f.r.Read(p)
+}
+
+// errHelloRead ends the handshake clientHelloHost runs once it has the hello.
+var errHelloRead = errors.New("sandbox broker: client hello read")
+
+// clientHelloHost reads a TLS ClientHello from r, the byte stream of conn,
+// and returns the host its server_name names (NormalizeHost's form; "" with
+// none, or when the bytes are no ClientHello) with every byte it read, which
+// the path that serves the connection replays. Go's TLS server parses it, and
+// nothing is written to conn.
+func clientHelloHost(conn net.Conn, r io.Reader) (string, []byte) {
+	var (
+		read bytes.Buffer
+		host string
+	)
+	hello := tls.Server(&helloConn{Conn: conn, r: io.TeeReader(r, &read)}, &tls.Config{
+		GetConfigForClient: func(info *tls.ClientHelloInfo) (*tls.Config, error) {
+			host = NormalizeHost(info.ServerName)
+			return nil, errHelloRead
+		},
+	})
+	_ = hello.Handshake()
+	return host, read.Bytes()
+}
+
+// helloConn is conn read through r, discarding what is written to it: the
+// alert a TLS server sends when its handshake ends early.
+type helloConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c *helloConn) Read(p []byte) (int, error)  { return c.r.Read(p) }
+func (c *helloConn) Write(p []byte) (int, error) { return len(p), nil }
+func (c *helloConn) Close() error                { return nil }
 
 // mitmNextProtos are the ALPN protocols a terminated connection offers: h2
 // first, so gRPC and other h2-only clients complete their handshake.
@@ -1153,7 +1417,7 @@ func (b *Broker) transparentLimiter() *sshgateway.SessionLimiter {
 		return b.TransparentLimits
 	}
 	b.transparentLimitsOnce.Do(func() {
-		b.transparentLimits = sshgateway.NewSessionLimiter(DefaultTransparentMaxConns, DefaultTransparentMaxConnsPerPod)
+		b.transparentLimits = sshgateway.NewSessionLimiter(DefaultTransparentMaxConns, DefaultTransparentMaxConnsAllowAll)
 	})
 	return b.transparentLimits
 }

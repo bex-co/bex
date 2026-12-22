@@ -1190,6 +1190,12 @@ func buildSandboxBroker(getenv func(string) string, execSecret string, clientset
 		},
 	}
 
+	// A sandbox's transparent connections are held to Render's per-sandbox
+	// bounds (render.com/docs/outbound-connections, ADR122 D6 item 8 Caps).
+	podCaps := sandboxbroker.TransparentPodCaps{
+		AllowAll:  intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_ALLOW_ALL", sandboxbroker.DefaultTransparentMaxConnsAllowAll),
+		AllowList: intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_ALLOW_LIST", sandboxbroker.DefaultTransparentMaxConnsAllowList),
+	}
 	broker := &sandboxbroker.Broker{
 		Pods: podResolver,
 		API:  lookupClient,
@@ -1206,12 +1212,10 @@ func buildSandboxBroker(getenv func(string) string, execSecret string, clientset
 		// Cilium internal address of the node running the Pod it names
 		// (cluster-wide list on CiliumNodes in bex-ssh-apps-rbac.yaml). It
 		// carries every group sandbox's TCP 443, so it has caps of its own.
-		Interceptors: &sandboxbroker.KubeCiliumInternalAddrs{REST: clientset.Discovery().RESTClient()},
-		TransparentLimits: sshgateway.NewSessionLimiter(
-			intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS", sandboxbroker.DefaultTransparentMaxConns),
-			intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS_PER_POD", sandboxbroker.DefaultTransparentMaxConnsPerPod),
-		),
-		DenyPrefixes: prefixesEnv("BEX_SANDBOX_BROKER_DENY_CIDRS"),
+		Interceptors:       &sandboxbroker.KubeCiliumInternalAddrs{REST: clientset.Discovery().RESTClient()},
+		TransparentLimits:  sshgateway.NewSessionLimiter(intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS", sandboxbroker.DefaultTransparentMaxConns), max(podCaps.AllowAll, podCaps.AllowList)),
+		TransparentPodCaps: podCaps,
+		DenyPrefixes:       prefixesEnv("BEX_SANDBOX_BROKER_DENY_CIDRS"),
 		// Neither the passthrough tunnel nor a terminated (credentialed)
 		// connection has a lifetime of its own (w8-routine/444, 445).
 		IdleTimeout: durationEnv("BEX_SANDBOX_BROKER_IDLE_TIMEOUT", 5*time.Minute),

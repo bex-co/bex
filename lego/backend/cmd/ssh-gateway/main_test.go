@@ -46,6 +46,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/agentcred"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/sandboxbroker"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -386,6 +387,10 @@ func TestBuildSandboxBrokerConfig(t *testing.T) {
 	// has caps of its own, above the proxy's 32 a Pod.
 	if broker.Interceptors == nil || broker.TransparentLimits == nil {
 		t.Fatalf("valid config left the transparent entry unwired: interceptors=%v limits=%v", broker.Interceptors, broker.TransparentLimits)
+	}
+	// A sandbox's own cap is Render's for its networkPolicy (w8-routine/m987).
+	if want := (sandboxbroker.TransparentPodCaps{AllowAll: 4096, AllowList: 1024}); broker.TransparentPodCaps != want {
+		t.Fatalf("transparent per-sandbox caps = %+v, want Render's %+v", broker.TransparentPodCaps, want)
 	}
 
 	// 4. Public-only CA endpoint serves ONLY the CERTIFICATE PEM (never the key)

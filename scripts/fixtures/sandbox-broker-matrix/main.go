@@ -35,12 +35,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		log.Fatal("usage: sandbox-broker-fixture gen-cert|https-echo|lookup|connect-log ...")
+		log.Fatal("usage: sandbox-broker-fixture gen-cert|https-echo|banner|lookup|connect-log ...")
 	}
 	var err error
 	switch os.Args[1] {
@@ -48,6 +49,8 @@ func main() {
 		err = genCert(os.Args[2:])
 	case "https-echo":
 		err = serveHTTPSEcho(os.Args[2:])
+	case "banner":
+		err = serveBanner(os.Args[2:])
 	case "lookup":
 		err = serveLookup(os.Args[2:])
 	case "connect-log":
@@ -153,15 +156,16 @@ type echo struct {
 }
 
 // serveHTTPSEcho answers every request with its own method, request URI
-// (query included), Host, SNI, TCP peer and headers as JSON:
-// `https-echo <addr> <cert> <key>`.
+// (query included), Host, SNI, TCP peer and headers as JSON, on each address
+// of a comma-separated list: `https-echo <addr>[,<addr>...] <cert> <key>`.
 func serveHTTPSEcho(args []string) error {
 	if len(args) != 3 {
-		return errors.New("usage: https-echo <addr> <cert> <key>")
+		return errors.New("usage: https-echo <addr>[,<addr>...] <cert> <key>")
 	}
 	server := &http.Server{
-		Addr:              args[0],
-		ReadHeaderTimeout: 10 * time.Second,
+		// It bounds the TLS handshake too, so a client that waits 16 s before
+		// its ClientHello still meets the server (w8-routine/m987).
+		ReadHeaderTimeout: 30 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			sni := ""
 			if r.TLS != nil {
@@ -174,7 +178,42 @@ func serveHTTPSEcho(args []string) error {
 			_, _ = w.Write(append(line, '\n'))
 		}),
 	}
-	return server.ListenAndServeTLS(args[1], args[2])
+	addrs := strings.Split(args[0], ",")
+	errs := make(chan error, len(addrs))
+	for _, addr := range addrs {
+		listener, err := net.Listen("tcp", addr)
+		if err != nil {
+			return err
+		}
+		go func() { errs <- server.ServeTLS(listener, args[1], args[2]) }()
+	}
+	return <-errs
+}
+
+// serveBanner is a server that speaks first, as SSH does: it greets each
+// connection with "SSH-2.0-fixture\r\n" at once, then echoes what it reads.
+// `banner <addr>`.
+func serveBanner(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: banner <addr>")
+	}
+	listener, err := net.Listen("tcp", args[0])
+	if err != nil {
+		return err
+	}
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		go func() {
+			defer conn.Close()
+			if _, err := io.WriteString(conn, "SSH-2.0-fixture\r\n"); err != nil {
+				return
+			}
+			_, _ = io.Copy(conn, conn)
+		}()
+	}
 }
 
 // serveLookup stands in for bex-api's internal broker lookup route

@@ -41,6 +41,9 @@ const (
 	namespaceRefreshMinGap   = time.Second
 	maxPodHintEntries        = 4096
 	maxConcurrentPodScans    = 8
+	// podResolveTimeout bounds one shared resolution, which no single
+	// connection's context owns.
+	podResolveTimeout = 10 * time.Second
 )
 
 // ErrPodForbidden is returned whenever a source IP cannot be bound to a live,
@@ -123,11 +126,27 @@ type KubeSandboxPodResolver struct {
 
 	hintMu sync.Mutex
 	hints  map[string]podHint
+
+	batchMu sync.Mutex
+	batches map[string]*podBatches
 }
 
 type podHint struct {
 	namespace string
 	name      string
+}
+
+// podBatches are the resolutions of one source address: the one in flight,
+// and the one the connections that arrived meanwhile wait to share.
+type podBatches struct {
+	running, waiting *podBatch
+}
+
+// podBatch is one resolution and the connections that share its answer.
+type podBatch struct {
+	done chan struct{}
+	pod  SandboxPod
+	err  error
 }
 
 func (r *KubeSandboxPodResolver) now() time.Time {
@@ -141,11 +160,68 @@ func (r *KubeSandboxPodResolver) now() time.Time {
 // /v1/sandboxes Pod. Fails closed on unknown IP, non-running/terminating Pod,
 // hostNetwork Pod, ambiguous IP, transient apiserver errors, or missing
 // sandbox labels.
+//
+// Connections that arrive together from one address share resolutions, so a
+// sandbox that opens thousands at once (Render holds 4,096, w8-routine/m987)
+// costs the API server one read at a time, not one each, and leaves the
+// gateway's client rate limit to everyone else. No connection shares a
+// resolution that began before it arrived: those that arrive while one is in
+// flight wait for it to end and share the next, so each answer is read after
+// its connection came, as an unshared one is.
 func (r *KubeSandboxPodResolver) ResolveSandboxPod(ctx context.Context, sourceIP string) (SandboxPod, error) {
 	if r == nil || r.Client == nil || r.Namespaces == nil || net.ParseIP(sourceIP) == nil {
 		return SandboxPod{}, ErrPodForbidden
 	}
+	batch := r.joinBatch(sourceIP)
+	select {
+	case <-batch.done:
+		return batch.pod, batch.err
+	case <-ctx.Done():
+		return SandboxPod{}, ErrPodForbidden
+	}
+}
 
+// joinBatch returns the resolution of sourceIP a connection arriving now
+// shares: a new one started at once when none is in flight, otherwise the one
+// that starts when the flight ends.
+func (r *KubeSandboxPodResolver) joinBatch(sourceIP string) *podBatch {
+	r.batchMu.Lock()
+	defer r.batchMu.Unlock()
+	if r.batches == nil {
+		r.batches = make(map[string]*podBatches)
+	}
+	q := r.batches[sourceIP]
+	if q == nil {
+		q = &podBatches{running: &podBatch{done: make(chan struct{})}}
+		r.batches[sourceIP] = q
+		go r.runBatch(sourceIP, q.running)
+		return q.running
+	}
+	if q.waiting == nil {
+		q.waiting = &podBatch{done: make(chan struct{})}
+	}
+	return q.waiting
+}
+
+// runBatch resolves sourceIP for batch, then starts the batch that waited.
+func (r *KubeSandboxPodResolver) runBatch(sourceIP string, batch *podBatch) {
+	for batch != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), podResolveTimeout)
+		batch.pod, batch.err = r.resolve(ctx, sourceIP)
+		cancel()
+		close(batch.done)
+		r.batchMu.Lock()
+		q := r.batches[sourceIP]
+		q.running, q.waiting = q.waiting, nil
+		batch = q.running
+		if batch == nil {
+			delete(r.batches, sourceIP)
+		}
+		r.batchMu.Unlock()
+	}
+}
+
+func (r *KubeSandboxPodResolver) resolve(ctx context.Context, sourceIP string) (SandboxPod, error) {
 	// Fast path: verify hint with a direct single-Pod GET so Pod IP reuse,
 	// pod exit (Phase != Running), or termination is always caught immediately.
 	if hint, ok := r.getHint(sourceIP); ok {
