@@ -26,8 +26,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/id/idtest"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w8-routine/467: an etcd restore re-applies every Database with a fresh
@@ -123,5 +125,33 @@ func TestFreeClockStartsAtTheIDsCreation(t *testing.T) {
 	h.sweepAt(time.Date(2027, 1, 21, 0, 0, 0, 0, time.UTC))
 	if got, err := h.get(d.Name); err != nil || got.Annotations[annotationFreeSince] != "" {
 		t.Errorf("sweep: err=%v free-since=%q, want none recorded", err, got.Annotations[annotationFreeSince])
+	}
+}
+
+// The free-slot race fallback orders by creation too (core.ResolveFreeSlotRace
+// decides which free database deletes itself), so a restored database's slot
+// view reads its id's creation, not the restore's: a rival created after it
+// — its CR timestamp earlier than the restore's — still yields to it.
+func TestRestoredPostgresFreeSlotReadsItsIDsCreationTime(t *testing.T) {
+	minted := time.Date(2026, 11, 3, 8, 56, 37, 0, time.UTC)
+	holderID := mintedDatabaseID(minted)
+	rivalAt := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	rivalID := mintedDatabaseID(rivalAt)
+	holder := freeDatabase(holderID, "free", time.Date(2026, 12, 18, 9, 24, 10, 0, time.UTC))
+	holder.Spec.Name = "orders"
+	rival := freeDatabase(rivalID, "free", rivalAt)
+	rival.Spec.Name = "rival-db"
+	slots := FreeSlots([]appv1alpha1.Database{*rival, *holder}, "tea-expiry")
+	if len(slots) != 2 {
+		t.Fatalf("FreeSlots = %v, want both databases", slots)
+	}
+	for _, slot := range slots {
+		if slot.Name == holderID && !slot.CreatedAt.Equal(minted) {
+			t.Errorf("restored holder's slot CreatedAt = %s, want its id's %s", slot.CreatedAt, minted)
+		}
+	}
+	keeper, mineKeeps := core.ResolveFreeSlotRace(slots, rivalID)
+	if mineKeeps || keeper.Name != holderID {
+		t.Errorf("rival race = keeper %q keeps %v, want keeper %q keeps false: the later create yields to the restored holder", keeper.Name, mineKeeps, holderID)
 	}
 }

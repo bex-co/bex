@@ -27,6 +27,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/id/idtest"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -87,5 +88,41 @@ func TestRestoredKeyValueReadsItsIDsCreationTime(t *testing.T) {
 		if got := slices.Sorted(maps.Keys(list(query))); !slices.Equal(got, want) {
 			t.Errorf("%s = %v, want %v", query, got, want)
 		}
+	}
+}
+
+// The free-slot race fallback orders by creation too (core.ResolveFreeSlotRace
+// decides which free store deletes itself), so a restored store's slot view
+// reads its id's creation, not the restore's: a rival created after it —
+// its CR timestamp earlier than the restore's — still yields to it.
+func TestRestoredKeyValueFreeSlotReadsItsIDsCreationTime(t *testing.T) {
+	minted := time.Date(2026, 11, 10, 10, 33, 12, 0, time.UTC)
+	holderID := idtest.At(ids.KeyValue, minted)
+	rivalAt := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	rivalID := idtest.At(ids.KeyValue, rivalAt)
+	kv := func(id, name string, created time.Time) appv1alpha1.KeyValue {
+		return appv1alpha1.KeyValue{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: id, Namespace: "default", CreationTimestamp: metav1.NewTime(created),
+				Labels: map[string]string{core.LabelTenant: "tea-kv"},
+			},
+			Spec: appv1alpha1.KeyValueSpec{Name: name, Plan: "free"},
+		}
+	}
+	slots := FreeSlots([]appv1alpha1.KeyValue{
+		kv(rivalID, "rival-kv", rivalAt),
+		kv(holderID, "qa-kv", time.Date(2026, 12, 18, 9, 24, 10, 0, time.UTC)),
+	}, "tea-kv")
+	if len(slots) != 2 {
+		t.Fatalf("FreeSlots = %v, want both stores", slots)
+	}
+	for _, slot := range slots {
+		if slot.Name == holderID && !slot.CreatedAt.Equal(minted) {
+			t.Errorf("restored holder's slot CreatedAt = %s, want its id's %s", slot.CreatedAt, minted)
+		}
+	}
+	keeper, mineKeeps := core.ResolveFreeSlotRace(slots, rivalID)
+	if mineKeeps || keeper.Name != holderID {
+		t.Errorf("rival race = keeper %q keeps %v, want keeper %q keeps false: the later create yields to the restored holder", keeper.Name, mineKeeps, holderID)
 	}
 }
