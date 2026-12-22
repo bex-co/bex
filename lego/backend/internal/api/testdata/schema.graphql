@@ -4016,6 +4016,7 @@ type ServiceEventDetails {
   fromVersion: String
   fullDeployStatus: String
   image: String
+  imageSha: String
   instanceCountFrom: Int
   instanceCountTo: Int
   instanceId: String

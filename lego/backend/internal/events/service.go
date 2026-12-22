@@ -1001,6 +1001,7 @@ type Details struct {
 	Trigger *Trigger // deploy_started only
 	// Deploy details enriched for dashboard (w1/m47): deployed image, commit info, timing
 	Image         string     // container image URI; empty for non-deploy events
+	ImageSHA      string     // the digest Image resolved to when the deploy went live (w37/m1121); empty while unknown and wherever Image is
 	CommitID      string     // git revision; empty for non-deploy events
 	CommitMessage string     // commit description; empty for non-deploy events
 	StartedAt     *time.Time // when deploy started executing; nil for non-deploy or not-yet-started
@@ -1756,14 +1757,14 @@ func eventNotFound(eventID string) error {
 	return core.NewNotFoundError(EventNotFoundCode, "event not found", map[string]any{"id": eventID})
 }
 
-// withoutGitImage drops a deploy event's image when the deploy was built from
-// source, judged from the deploy row's recorded provenance rather than the
-// service's mutable current Spec (w36/m834 t004). Only deploy events: another
-// event's image, such as image_pull_failed's imageURL, is a different fact
-// Render requires.
+// withoutGitImage drops a deploy event's image and its digest when the deploy
+// was built from source, judged from the deploy row's recorded provenance
+// rather than the service's mutable current Spec (w36/m834 t004). Only deploy
+// events: another event's image, such as image_pull_failed's imageURL, is a
+// different fact Render requires.
 func withoutGitImage(ev *Event, r store.ServiceEventRow, a *appv1alpha1.App) {
 	if isDeployEvent(*ev) && store.DeployGitBacked(r.DeployRepo, cmp.Or(r.CommitID, ev.Details.CommitID), "", cmp.Or(r.Image, ev.Details.Image), a != nil && a.Spec.Repo != "") {
-		ev.Details.Image = ""
+		ev.Details.Image, ev.Details.ImageSHA = "", ""
 	}
 }
 
@@ -1788,6 +1789,10 @@ func view(r store.ServiceEventRow, service string) Event {
 		ev.Details.BuildID = r.DeployBuildID
 		// Enrich with deploy details for dashboard display (w1/m47)
 		ev.Details.Image = store.PublicImageRef(r.Image)
+		if ev.Details.Image != "" {
+			// Render's image.sha rides with the image, as on Deploy.imageSha.
+			ev.Details.ImageSHA = r.ImageSHA
+		}
 		ev.Details.CommitID = r.CommitID
 		ev.Details.CommitMessage = r.CommitMessage
 		ev.Details.StartedAt = r.StartedAt

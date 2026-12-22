@@ -328,6 +328,65 @@ describe("EventTimeline", () => {
       expect.stringContaining("Deploy started for a1318db"),
     ]);
   });
+
+  it("titles tag-only image deploy rows with their resolved imageSha (w37/m1121)", () => {
+    const tagOnly = (deployStatus: string | null) =>
+      ({
+        deployStatus,
+        image: "nginx:latest",
+        imageSha: "sha256:9f86d081884c7d659a2feaa0c55ad015",
+        commitId: null,
+      }) as ServiceEventView["details"];
+    eventsState.events = [
+      event(
+        "tag-canceled",
+        "deploy_ended",
+        "2026-07-15T09:40:00Z",
+        tagOnly("canceled"),
+      ),
+      event(
+        "tag-failed",
+        "deploy_ended",
+        "2026-07-15T09:30:00Z",
+        tagOnly("failed"),
+      ),
+      event(
+        "tag-live",
+        "deploy_ended",
+        "2026-07-15T09:20:00Z",
+        tagOnly("live"),
+      ),
+      event(
+        "tag-start",
+        "deploy_started",
+        "2026-07-15T09:10:00Z",
+        tagOnly(null),
+      ),
+      event("tag-unresolved", "deploy_started", "2026-07-15T09:05:00Z", {
+        image: "nginx:latest",
+        imageSha: null,
+      } as ServiceEventView["details"]),
+    ];
+    render(
+      <EventTimeline
+        serviceId="srv-web"
+        startTime="2026-07-15T09:00:00Z"
+        endTime="2026-07-15T10:00:00Z"
+        onSelectEvent={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByRole("region", { name: "Event timeline" });
+    const rows = within(panel).getAllByRole("button");
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining("Deploy canceled for 9f86d08"),
+      expect.stringContaining("Deploy failed for 9f86d08"),
+      expect.stringContaining("Deploy live for 9f86d08"),
+      expect.stringContaining("Deploy started for 9f86d08"),
+      expect.not.stringContaining(" for "),
+    ]);
+    expect(rows[4].textContent).toContain("Deploy started");
+  });
 });
 
 // w37/006: an event selected from its badge or from the list opens in the

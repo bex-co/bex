@@ -141,6 +141,11 @@ type ServiceEventRow struct {
 	// attachDeployEnds so deploy events classify Git vs image from row
 	// provenance instead of the service's mutable current Spec.
 	DeployRepo string
+	// ImageSHA is the digest the deploy's image resolved to when it went live
+	// (deploys.image_sha, w8/m122), Render's imageSHA a tag-only image
+	// deploy's event title names (w37/m1121); attached with End by
+	// attachDeployEnds for deploy rows, "" while unknown.
+	ImageSHA string
 	// DeployPlan is the compute plan the deploy's release ran (deploys.plan,
 	// w5/m930), whose memory limit an out-of-memory deploy_ended or
 	// pre_deploy_ended names; attached with End by attachDeployEnds, "" on
@@ -852,8 +857,9 @@ func (s *PGStore) attachAuditChanges(ctx context.Context, rows []ServiceEventRow
 	return found.Err()
 }
 
-// attachDeployEnds reads deploy end reasons, build provenance and API trigger
-// metadata in one query for the feed rows that need them.
+// attachDeployEnds reads deploy end reasons, build provenance, the resolved
+// image digest and API trigger metadata in one query for the feed rows that
+// need them.
 func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
 	for i, r := range rows {
@@ -872,21 +878,21 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason,
 		        pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), failure_reason,
 		        COALESCE(build_id, ''), repo, canceled_by, canceled_with_api_key,
-		        triggered_with_api_key, trigger_user_agent, updated_property, plan
+		        triggered_with_api_key, trigger_user_agent, updated_property, plan, image_sha
 		 FROM deploys WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return fmt.Errorf("read deploy end reasons: %w", err)
 	}
 	defer found.Close()
 	for found.Next() {
-		var id, failureReason, buildID, repo, userAgent, updatedProperty, plan string
+		var id, failureReason, buildID, repo, userAgent, updatedProperty, plan, imageSHA string
 		var end, preDeployEnd DeployEnd
 		var by DeployCanceler
 		var withAPIKey bool
 		if err := found.Scan(
 			&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason,
 			&preDeployEnd.ExitCode, &preDeployEnd.OOMKilled, &failureReason,
-			&buildID, &repo, &by.Subject, &by.APIKey, &withAPIKey, &userAgent, &updatedProperty, &plan,
+			&buildID, &repo, &by.Subject, &by.APIKey, &withAPIKey, &userAgent, &updatedProperty, &plan, &imageSHA,
 		); err != nil {
 			return fmt.Errorf("read deploy end reasons: %w", err)
 		}
@@ -910,6 +916,7 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 				}
 				row.DeployBuildID = buildID
 				row.DeployRepo = repo
+				row.ImageSHA = imageSHA
 			case row.isFailedPreDeployFact():
 				row.PreDeployEnd = preDeployEnd
 			}

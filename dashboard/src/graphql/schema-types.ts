@@ -7735,6 +7735,7 @@ export type ServiceEventDetails = {
   fromVersion: Maybe<Scalars['String']['output']>;
   fullDeployStatus: Maybe<Scalars['String']['output']>;
   image: Maybe<Scalars['String']['output']>;
+  imageSha: Maybe<Scalars['String']['output']>;
   instanceCountFrom: Maybe<Scalars['Int']['output']>;
   instanceCountTo: Maybe<Scalars['Int']['output']>;
   instanceId: Maybe<Scalars['String']['output']>;

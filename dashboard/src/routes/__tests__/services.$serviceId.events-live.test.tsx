@@ -77,6 +77,7 @@ function event(id: string, type: string, offset: number, status = "") {
       snapshotCreatedAt: null,
       triggeredByUser: "",
       image: "",
+      imageSha: null,
       commitId: "",
       commitMessage: "",
       startedAt: "",

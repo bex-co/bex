@@ -14,6 +14,13 @@ import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-ev
 const WINDOW_START = "2026-07-17T10:00:00Z";
 const WINDOW_END = "2026-07-17T11:00:00Z";
 
+/** English with `{name}` params filled in, as the dashboard's t() renders it. */
+const enLabel = (key: string, params?: Record<string, string>) =>
+  (en[key as keyof typeof en] ?? key).replace(
+    /\{(\w+)\}/g,
+    (_, name) => params?.[name] ?? `{${name}}`,
+  );
+
 function event(overrides: Partial<ServiceEventView>): ServiceEventView {
   return {
     id: "evt-1",
@@ -197,6 +204,110 @@ describe("toChartEventMarkers", () => {
       deployId: "dep-5",
     });
     expect(unknown.labelParams).toBeUndefined();
+  });
+
+  // w37/m1121: a tag-only image deploy is titled with the digest its image
+  // resolved to (`imageSha`), as Render's `P` titles it with `imageSHA`.
+  it.each([
+    [
+      "deploy_started",
+      null,
+      "metrics.eventDeployStartedFor",
+      "Deploy started for 9f86d08",
+    ],
+    [
+      "deploy_ended",
+      "live",
+      "metrics.eventDeployLiveFor",
+      "Deploy live for 9f86d08",
+    ],
+    [
+      "deploy_ended",
+      "failed",
+      "metrics.eventDeployFailedFor",
+      "Deploy failed for 9f86d08",
+    ],
+    [
+      "deploy_ended",
+      "canceled",
+      "metrics.eventDeployCanceledFor",
+      "Deploy canceled for 9f86d08",
+    ],
+  ] as const)(
+    "titles a tag-only image %s %s with its resolved imageSha",
+    (type, deployStatus, labelKey, rendered) => {
+      const [marker] = toChartEventMarkers(
+        [
+          event({
+            type,
+            details: {
+              deployId: "dep-tag",
+              deployStatus,
+              image: "nginx:latest",
+              imageSha: "sha256:9f86d081884c7d659a2feaa0c55ad015",
+              commitId: null,
+            } as ServiceEventView["details"],
+          }),
+        ],
+        WINDOW_START,
+        WINDOW_END,
+      );
+      expect(marker).toMatchObject({
+        labelKey,
+        labelParams: { commit: "9f86d08" },
+        deployId: "dep-tag",
+      });
+      expect(chartEventLabel(marker, enLabel)).toBe(rendered);
+    },
+  );
+
+  it("prefers commitId, then imageSha, then the image's own digest for a deploy title", () => {
+    const pinned = `sha256:abcdef1${"0".repeat(57)}`;
+    const resolved = `sha256:9f86d08${"1".repeat(57)}`;
+    const title = (details: Record<string, unknown>) => {
+      const [marker] = toChartEventMarkers(
+        [
+          event({
+            type: "deploy_ended",
+            details: {
+              deployStatus: "live",
+              ...details,
+            } as ServiceEventView["details"],
+          }),
+        ],
+        WINDOW_START,
+        WINDOW_END,
+      );
+      return [marker.labelKey, marker.labelParams?.commit];
+    };
+    expect(
+      title({
+        commitId: "a1318dbcafe0123",
+        imageSha: resolved,
+        image: `ghcr.io/org/app@${pinned}`,
+      }),
+    ).toEqual(["metrics.eventDeployLiveFor", "a1318db"]);
+    expect(
+      title({ imageSha: resolved, image: `ghcr.io/org/app@${pinned}` }),
+    ).toEqual(["metrics.eventDeployLiveFor", "9f86d08"]);
+    // No resolved digest yet: the image's pinned digest still titles it.
+    expect(
+      title({ imageSha: null, image: `ghcr.io/org/app@${pinned}` }),
+    ).toEqual(["metrics.eventDeployLiveFor", "abcdef1"]);
+    // An imageSha without its algorithm is no digest Render's ExternalImageSHA
+    // reads, as on the selected deploy's Source row.
+    expect(title({ imageSha: "9f86d081884c", image: "nginx:latest" })).toEqual([
+      "metrics.eventDeployLive",
+      undefined,
+    ]);
+    expect(title({ imageSha: null, image: "nginx:latest" })).toEqual([
+      "metrics.eventDeployLive",
+      undefined,
+    ]);
+    expect(title({ imageSha: "", image: null, commitId: null })).toEqual([
+      "metrics.eventDeployLive",
+      undefined,
+    ]);
   });
 
   it("marks failed and canceled deploy_ended statuses without commit or digest using plain titles", () => {
@@ -576,12 +687,7 @@ describe("toChartEventMarkers", () => {
         expect(marker.typeLabelKey).toBe(expected.typeLabelKey);
       else expect(marker.typeLabelKey).toBeUndefined();
 
-      const t = (key: string, params?: Record<string, string>) =>
-        (en[key as keyof typeof en] ?? key).replace(
-          /\{(\w+)\}/g,
-          (_, name) => params?.[name] ?? `{${name}}`,
-        );
-      expect(chartEventLabel(marker, t)).toBe(expected.rendered);
+      expect(chartEventLabel(marker, enLabel)).toBe(expected.rendered);
     },
   );
 

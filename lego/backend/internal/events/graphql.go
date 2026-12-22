@@ -198,7 +198,11 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// build_ended / pre_deploy_ended / initial_deploy_hook_ended / job_run_ended → succeeded|failed|canceled.
 		"status": gqlutil.StrField(func(d Details) any { return d.Status }),
 		// Deploy enrichment for dashboard Events view (w1/m47): image, commit info, timing
-		"image":           gqlutil.StrField(func(d Details) any { return d.Image }),
+		"image": gqlutil.StrField(func(d Details) any { return d.Image }),
+		// deploy_started / deploy_ended (w37/m1121): the digest image resolved
+		// to when the deploy went live, Render's imageSHA that titles a
+		// tag-only image deploy; null while unknown or for a Git-backed deploy.
+		"imageSha":        gqlutil.OptionalStrField(func(d Details) any { return d.ImageSHA }),
 		"commitId":        gqlutil.StrField(func(d Details) any { return d.CommitID }),
 		"commitMessage":   gqlutil.StrField(func(d Details) any { return d.CommitMessage }),
 		"startedAt":       gqlutil.StrField(func(d Details) any { return formatTime(d.StartedAt) }),

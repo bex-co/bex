@@ -201,14 +201,17 @@ function lifecycleKind(status: string): ChartEventKind {
 }
 
 /**
- * Short identifier for a deploy event's dynamic title (Render's `P`, w37/033):
- * the 7-character commit SHA when present, else the 7-character hex digest
- * from a digest-pinned image reference (or bare digest). Tag-only image refs
- * return "" so callers fall back to the plain deploy title.
+ * Short identifier for a deploy event's dynamic title (Render's `P`, w37/033,
+ * w37/m1121): the 7-character commit SHA when present, else the first 7 hex
+ * digits of the digest the image resolved to (`imageSha`), else those of a
+ * digest-pinned image reference (or bare digest). A deploy with none returns
+ * "" so callers fall back to the plain deploy title.
  */
 function deployShortRef(details: ServiceEventView["details"]): string {
   const commit = details?.commitId?.trim();
   if (commit) return commit.slice(0, 7);
+  const resolved = shortImageDigest(details?.imageSha);
+  if (resolved) return resolved;
   const image = details?.image?.trim();
   if (!image) return "";
   const parsed = parseDockerImageRef(image);

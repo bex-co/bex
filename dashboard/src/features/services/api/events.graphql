@@ -109,6 +109,9 @@ query ServiceEvents(
       triggeredByUser
       # Deploy enrichment (w1/m47): image, commit info, timing for dashboard display
       image
+      # w37/m1121: the digest image resolved to when the deploy went live,
+      # Render's imageSHA that titles a tag-only image deploy.
+      imageSha
       commitId
       commitMessage
       startedAt
