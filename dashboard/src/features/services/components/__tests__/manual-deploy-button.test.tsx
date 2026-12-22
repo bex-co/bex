@@ -704,6 +704,14 @@ describe("ManualDeployButton — Deploy a specific commit (w1/m148, Render parit
     );
   });
 
+  it("scrolls inside a short window, so its title and buttons stay reachable (w3-routine/257)", async () => {
+    await openCommitDialog(svc(repo));
+    expect(screen.getByRole("alertdialog")).toHaveClass(
+      "max-h-dvh",
+      "overflow-y-auto",
+    );
+  });
+
   it("filters the list as the user types, and Enter takes a lone match", async () => {
     latestCommits.commits = [LISTED, commitFixture(SHA, "Older work")];
     const user = await openCommitDialog(svc(repo));

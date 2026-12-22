@@ -63,7 +63,9 @@ export function DeployCommitDialog({
       closeOnConfirm={false}
       confirmDisabled={!sha || !!blockedReason}
       onConfirm={() => onDeploy(sha)}
-      contentClassName="sm:max-w-2xl"
+      // The whole viewport, not 90dvh: the dialog is 680 px tall, and a smaller
+      // cap would hide its buttons at rest on a common 657 px laptop window.
+      contentClassName="max-h-dvh overflow-y-auto sm:max-w-2xl"
     >
       <DeployCommitPicker picker={picker} />
       <ConfirmGateStatus reason={blockedReason} />
