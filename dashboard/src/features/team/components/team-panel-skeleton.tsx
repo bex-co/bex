@@ -5,8 +5,15 @@ import {
   CardTitle,
   CardDescription,
   CardAction,
-  CardContent,
 } from "@/common/components/ui/card";
+import {
+  BillingPaywallFooterSkeleton,
+  PaywallCardContent,
+} from "@/common/components/billing-paywall";
+import {
+  ReservedBadge,
+  ReservedButton,
+} from "@/common/components/reserved-skeleton";
 import {
   Table,
   TableHeader,
@@ -19,6 +26,8 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 import { TableActionsHead } from "@/common/components/panel-states";
 import { SortableTableHead } from "@/features/projects/components/sortable-table-head";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
+import { cn } from "@/common/lib/utils/utils";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useOwnIdentity } from "@/features/team/hooks/use-own-identity";
 import { MemberSearchField } from "@/features/team/components/member-controls";
@@ -102,16 +111,46 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
 }
 
 /**
+ * TeamPanel's Hobby wall (w10/081) as a loading frame: Render's footer strip
+ * with its Pro badge, sentence and Upgrade laid out invisibly.
+ */
+function TeamHobbyWallSkeleton() {
+  const { t } = useTranslations();
+  const pro = t("workspaces.planProName");
+  return (
+    <BillingPaywallFooterSkeleton
+      aria-hidden
+      data-skeleton-item="team-hobby-wall"
+      badge={<ReservedBadge variant="paid">{pro}</ReservedBadge>}
+      message={t("team.hobbyWall", { plan: pro })}
+      action={
+        <ReservedButton
+          variant="default"
+          size="sm"
+          className={cn("shrink-0", TOUCH_TARGET_HEIGHT)}
+        >
+          {t("workspaces.paywallUpgrade")}
+        </ReservedButton>
+      }
+    />
+  );
+}
+
+/**
  * The whole Team card before the workspace is known (the route and settings
  * skeletons): TeamPanel's static header — title, description and the Invite
  * button an admin sees — over TeamMembersSkeleton. A caller known not to
  * manage the workspace gets neither Invite nor the row's controls, as on the
  * ready card, whose description then takes the header's full width (w7/094).
+ * A workspace known to be on Hobby draws the ready card's upgrade wall: no
+ * Invite, the rows dimmed, and the footer strip (w10/081).
  */
 export function TeamPanelSkeleton({
   canManage = true,
+  hobbyWall = false,
 }: {
   canManage?: boolean;
+  hobbyWall?: boolean;
 }) {
   const { t } = useTranslations();
   return (
@@ -121,7 +160,7 @@ export function TeamPanelSkeleton({
           {t("team.title")}
         </CardTitle>
         <CardDescription>{t("team.description")}</CardDescription>
-        {canManage ? (
+        {canManage && !hobbyWall ? (
           <CardAction aria-hidden>
             <Button variant="outline" size="sm" disabled tabIndex={-1}>
               <UserPlus /> {t("team.invite")}
@@ -129,9 +168,10 @@ export function TeamPanelSkeleton({
           </CardAction>
         ) : null}
       </CardHeader>
-      <CardContent className="space-y-6">
+      <PaywallCardContent gated={hobbyWall} className="space-y-6">
         <TeamMembersSkeleton canManage={canManage} />
-      </CardContent>
+      </PaywallCardContent>
+      {hobbyWall ? <TeamHobbyWallSkeleton /> : null}
     </Card>
   );
 }

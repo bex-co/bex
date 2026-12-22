@@ -2708,7 +2708,10 @@ export function WorkspaceSettingsSkeletonSections({
         />
       </Region>
       <Region name="team">
-        <TeamPanelSkeleton canManage={canManage} />
+        <TeamPanelSkeleton
+          canManage={canManage}
+          hobbyWall={sections.belowPro}
+        />
       </Region>
       <Region name="notifications" className="space-y-6">
         <WorkspaceNotificationsCardSkeleton readOnly={readOnly} />

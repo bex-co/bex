@@ -391,6 +391,12 @@ const esTeam: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
   },
+  "team.hobbyWall": {
+    message:
+      "Colabora con miembros del equipo ilimitados mejorando al plan {plan}.",
+    description:
+      "Footer of a Hobby workspace's Team card, beside the Pro badge and Upgrade, where Render hides Invite; {plan} is the Pro plan's name (Render's words, w10/081)",
+  },
   "team.inviteSeatLimit": {
     message:
       "Se superó el límite de puestos del espacio de trabajo. Mejora tu plan u omite una dirección de correo electrónico.",

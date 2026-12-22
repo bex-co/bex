@@ -379,6 +379,12 @@ const koTeam: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
   },
+  "team.hobbyWall": {
+    message:
+      "{plan} 요금제로 업그레이드하면 팀원 수 제한 없이 협업할 수 있습니다.",
+    description:
+      "Footer of a Hobby workspace's Team card, beside the Pro badge and Upgrade, where Render hides Invite; {plan} is the Pro plan's name (Render's words, w10/081)",
+  },
   "team.inviteSeatLimit": {
     message:
       "워크스페이스 좌석 한도를 초과했습니다. 업그레이드하거나 이메일 주소를 빼 주세요.",

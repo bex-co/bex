@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { TeamRowView } from "@/features/team/components/team-row";
 import { PLACEHOLDER_USER_ID } from "@/features/team/hooks/use-own-identity";
-import { TeamMembersSkeleton } from "@/features/team/components/team-panel-skeleton";
+import {
+  TeamMembersSkeleton,
+  TeamPanelSkeleton,
+} from "@/features/team/components/team-panel-skeleton";
 
 // The root route's session (Kratos whoami), as UserNav reads it.
 let session: unknown = null;
@@ -119,5 +122,37 @@ describe("TeamMembersSkeleton's own row (w7/095)", () => {
     expect(pending.email).toHaveTextContent("member@example.com");
     expect(pending.subject).toHaveTextContent(PLACEHOLDER_USER_ID);
     frame.unmount();
+  });
+});
+
+// w10/081: a workspace known to be on Hobby loads into Render's upgrade wall,
+// so its frame already has no Invite and holds the footer strip's box.
+describe("TeamPanelSkeleton on Hobby (w10/081)", () => {
+  it("draws the wall's strip in Invite's place, over dimmed rows", () => {
+    const { container } = render(<TeamPanelSkeleton hobbyWall />);
+    expect(container.querySelector("[data-slot=card-action]")).toBeNull();
+    const strip = container.querySelector(
+      "[data-skeleton-item=team-hobby-wall]",
+    );
+    expect(strip).toHaveTextContent(
+      "ProCollaborate with unlimited team members by upgrading to the Pro plan.Upgrade",
+    );
+    expect(strip).toHaveAttribute("aria-hidden", "true");
+    expect(container.querySelector("[data-slot=card-content]")).toHaveAttribute(
+      "inert",
+    );
+  });
+
+  it("keeps a paid workspace's Invite and no strip", () => {
+    const { container } = render(<TeamPanelSkeleton />);
+    expect(
+      container.querySelector("[data-slot=card-action]"),
+    ).toHaveTextContent("Invite");
+    expect(
+      container.querySelector("[data-skeleton-item=team-hobby-wall]"),
+    ).toBeNull();
+    expect(
+      container.querySelector("[data-slot=card-content]"),
+    ).not.toHaveAttribute("inert");
   });
 });

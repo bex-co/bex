@@ -385,6 +385,12 @@ const enTeam: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
   },
+  "team.hobbyWall": {
+    message:
+      "Collaborate with unlimited team members by upgrading to the {plan} plan.",
+    description:
+      "Footer of a Hobby workspace's Team card, beside the Pro badge and Upgrade, where Render hides Invite; {plan} is the Pro plan's name (Render's words, w10/081)",
+  },
   "team.inviteSeatLimit": {
     message:
       "Workspace’s seat limit exceeded. Please upgrade or omit an email address.",

@@ -28,7 +28,8 @@ export interface WorkspaceSettingsPendingSections {
   planOwner: OrganizationPlanOwner | null;
   workspaceName: string | undefined;
   /** The workspace is known to be below Pro, so the 2FA and Google login
-   *  cards carry their plan notice (w7/070, w7/m465). */
+   *  cards carry their plan notice (w7/070, w7/m465) and the Team card its
+   *  upgrade wall (w10/081). */
   belowPro: boolean;
   /** Whether the caller manages the selected workspace (`can_manage`), as
    *  the ready cards read it, or null while capabilities are checking. A

@@ -7,8 +7,13 @@ import {
   CardTitle,
   CardDescription,
   CardAction,
-  CardContent,
 } from "@/common/components/ui/card";
+import { Badge } from "@/common/components/ui/badge";
+import { Button } from "@/common/components/ui/button";
+import {
+  BillingPaywallFooter,
+  PaywallCardContent,
+} from "@/common/components/billing-paywall";
 import {
   Table,
   TableHeader,
@@ -22,12 +27,16 @@ import {
 import { PaginationBar } from "@/common/components/pagination-bar";
 import { usePagination } from "@/common/hooks/use-pagination";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
+import { cn } from "@/common/lib/utils/utils";
 import { SortableTableHead } from "@/features/projects/components/sortable-table-head";
 import {
   nextSortState,
   type SortState,
 } from "@/features/projects/lib/resource-sort";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
+import { UpgradePlanLink } from "@/features/workspaces/components/upgrade-plan-link";
+import { proFeaturesPlan } from "@/features/workspaces/types";
 import { useTeam } from "@/features/team/hooks/use-team";
 import { useChangeRole } from "@/features/team/hooks/use-change-role";
 import { useRemoveMember } from "@/features/team/hooks/use-remove-member";
@@ -85,6 +94,10 @@ const PAGING = { sizes: TEAM_PAGE_SIZES };
  * another member's change below Admin applies at once, and your own row or a
  * promotion to Admin asks first. The role selects and the invite dialog offer
  * only the roles the plan allows (`assignableRoles`, w10/m1107).
+ *
+ * A Hobby workspace's section is Render's upgrade wall (w10/081): the members
+ * are drawn dimmed and inert, Invite is gone, and {@link TeamHobbyWall} offers
+ * the Pro plan along the card's bottom edge.
  */
 export function TeamPanel() {
   const { t } = useTranslations();
@@ -138,7 +151,11 @@ export function TeamPanel() {
   const { pageRows, resetPageIndex, bar } = usePagination(shown, PAGING);
   const admins = members.filter((m) => m.role === "ADMIN").length;
   const soleMember = members.length === 1;
-  const searchedEmail = canManage ? invitableSearch(search) : null;
+  // Render's `owner.tier === TIER1`, whatever the caller's role.
+  const hobbyWall =
+    currentWorkspace != null && !proFeaturesPlan(currentWorkspace.plan);
+  const canInvite = canManage && !hobbyWall;
+  const searchedEmail = canInvite ? invitableSearch(search) : null;
 
   const initialLoading = loading && members.length === 0;
 
@@ -244,7 +261,7 @@ export function TeamPanel() {
           ) : null}
         </CardTitle>
         <CardDescription>{t("team.description")}</CardDescription>
-        {canManage && workspaceId ? (
+        {canInvite && workspaceId ? (
           <CardAction>
             <InviteMemberDialog
               workspaceId={workspaceId}
@@ -262,7 +279,7 @@ export function TeamPanel() {
           </CardAction>
         ) : null}
       </CardHeader>
-      <CardContent className="space-y-6">
+      <PaywallCardContent gated={hobbyWall} className="space-y-6">
         {error && members.length > 0 ? <RefreshErrorNotice /> : null}
         {error && members.length === 0 ? (
           <PanelCenteredState
@@ -359,7 +376,38 @@ export function TeamPanel() {
           onOpenChange={setRemovalOpen}
           onConfirm={confirmRemoval}
         />
-      </CardContent>
+      </PaywallCardContent>
+      {hobbyWall ? <TeamHobbyWall /> : null}
     </Card>
+  );
+}
+
+/**
+ * Render's Hobby Team Members footer (WorkspaceSettings' `renderEnd` when the
+ * tier is `TIER1`, read 2026-12-22): the Pro plan badge, "Collaborate with
+ * unlimited team members by upgrading to the Pro plan." (the Pro plan's
+ * `teamUsers`, unlimited on bex as on Render: `store.LimitsFor`), and Upgrade
+ * to the plan page on Pro. Render's link returns to `#team-members`; bex's
+ * section is `#team`.
+ */
+function TeamHobbyWall() {
+  const { t } = useTranslations();
+  const pro = t("workspaces.planProName");
+  return (
+    <BillingPaywallFooter
+      badge={<Badge variant="paid">{pro}</Badge>}
+      message={t("team.hobbyWall", { plan: pro })}
+      action={
+        <Button
+          asChild
+          size="sm"
+          className={cn("shrink-0", TOUCH_TARGET_HEIGHT)}
+        >
+          <UpgradePlanLink plan="pro" hash="team">
+            {t("workspaces.paywallUpgrade")}
+          </UpgradePlanLink>
+        </Button>
+      }
+    />
   );
 }

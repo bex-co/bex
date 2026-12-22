@@ -122,15 +122,18 @@ export function updatePlanSearch(
  * Where an upgrade link goes when it is followed: the plan page on `plan`,
  * coming back to the page the link was on (Render's
  * `?plan=professional&next=${window.location.pathname}`). Read at click time,
- * in the browser.
+ * in the browser. A `hash` names the section to come back to: Render writes
+ * the Team section's `next` as `<settings>#team-members` unencoded, so the
+ * hash lands on the plan page, which keeps it on its way back.
  */
-export function upgradePlanTarget(plan: WorkspacePlanId) {
+export function upgradePlanTarget(plan: WorkspacePlanId, hash?: string) {
   return {
     to: "/billing/update-plan" as const,
     search: updatePlanSearch(
       plan,
       typeof window === "undefined" ? undefined : window.location.pathname,
     ),
+    ...(hash ? { hash } : {}),
   };
 }
 

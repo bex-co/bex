@@ -369,6 +369,11 @@ const zhTeam: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
   },
+  "team.hobbyWall": {
+    message: "升级到 {plan} 套餐，即可与不限数量的团队成员协作。",
+    description:
+      "Footer of a Hobby workspace's Team card, beside the Pro badge and Upgrade, where Render hides Invite; {plan} is the Pro plan's name (Render's words, w10/081)",
+  },
   "team.inviteSeatLimit": {
     message: "已超出工作区席位上限。请升级套餐或删除一个邮箱地址。",
     description:

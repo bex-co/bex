@@ -41,15 +41,27 @@ const refetch = vi.fn();
 let currentWorkspaceId: string | null = "tea-1";
 // The workspace's "require two-factor authentication" setting.
 let requireTwoFactor = false;
+// The workspace's plan: Hobby draws Render's upgrade wall (w10/081).
+let plan = "pro";
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({
     currentWorkspaceId,
     currentWorkspace: currentWorkspaceId
-      ? { id: currentWorkspaceId, name: "Acme", requireTwoFactor }
+      ? { id: currentWorkspaceId, name: "Acme", plan, requireTwoFactor }
       : null,
     loading: false,
   }),
 }));
+
+// The Hobby wall's Upgrade is a router link; here a plain anchor, and the
+// navigation it makes on a click.
+const navigate = vi.fn();
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@tanstack/react-router")>();
+  const { PlainLink } = await import("@/test/mocks/router-link");
+  return { ...actual, Link: PlainLink, useNavigate: () => navigate };
+});
 
 const useTeamSpy = vi.fn();
 vi.mock("@/features/team/hooks/use-team", () => ({
@@ -125,6 +137,8 @@ beforeEach(() => {
   teamState.canManage = true;
   currentWorkspaceId = "tea-1";
   requireTwoFactor = false;
+  plan = "pro";
+  navigate.mockReset();
   refetch.mockReset();
   changeRole.mockReset();
   removeMember.mockReset().mockResolvedValue(null);
@@ -312,7 +326,11 @@ describe("TeamPanel", () => {
   });
 
   it("shows seat usage against a limited plan's cap (w1/m33)", () => {
-    teamState.seats = { used: 1, limit: 1, assignableRoles: ["DEVELOPER", "ADMIN"] };
+    teamState.seats = {
+      used: 1,
+      limit: 1,
+      assignableRoles: ["DEVELOPER", "ADMIN"],
+    };
     render(<TeamPanel />);
     expect(screen.getByText("1 of 1 seats")).toBeInTheDocument();
   });
@@ -423,6 +441,72 @@ describe("the plan's roles (w10/m1107)", () => {
       expect(screen.getByRole("option", { name })).toBeInTheDocument();
     }
   });
+});
+
+// w10/081: Render draws a Hobby workspace's Team Members section disabled
+// under "Collaborate with … by upgrading to the Pro plan." and Upgrade, and
+// renders no invite button (WorkspaceSettings' `M = !E && …`).
+describe("a Hobby workspace's upgrade wall (w10/081)", () => {
+  const WALL =
+    "Collaborate with unlimited team members by upgrading to the Pro plan.";
+
+  it("offers Pro in Render's words instead of Invite, over the member dimmed and inert", async () => {
+    plan = "hobby";
+    teamState.members = [me];
+    teamState.seats = { used: 1, limit: 1, assignableRoles: ALL_ROLES };
+    window.history.replaceState(null, "", "/workspace/settings");
+    render(<TeamPanel />);
+
+    const wall = screen.getByRole("note");
+    expect(wall).toHaveTextContent(WALL);
+    expect(within(wall).getByText("Pro")).toHaveAttribute("data-slot", "badge");
+    expect(screen.queryByTestId("invite-dialog")).not.toBeInTheDocument();
+    expect(inviteDialog).not.toHaveBeenCalled();
+
+    // The one member is still listed, in a section Render draws disabled.
+    expect(shownEmails()).toEqual(["me@example.com(you)usr-me"]);
+    const content = rowOf("me@example.com").closest("[data-slot=card-content]");
+    expect(content).toHaveAttribute("inert");
+    expect(content).toHaveAttribute("aria-disabled", "true");
+    expect(content).toHaveClass("pointer-events-none", "opacity-50");
+    expect(wall.closest("[data-slot=card-content]")).toBeNull();
+
+    // Upgrade opens the plan page on Pro and comes back to this section, as
+    // Render's `?plan=professional&next=<settings>#team-members` does.
+    const upgrade = within(wall).getByRole("link", { name: "Upgrade" });
+    expect(upgrade).toHaveAttribute("href", "/billing/update-plan#team");
+    await userEvent.setup().click(upgrade);
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/billing/update-plan",
+      search: { plan: "professional", next: "/workspace/settings" },
+      hash: "team",
+    });
+  });
+
+  it("walls a member who cannot invite too, as Render's tier check does", () => {
+    plan = "hobby";
+    teamState.canManage = false;
+    teamState.members = [member({ isSelf: true })];
+    render(<TeamPanel />);
+    expect(screen.getByRole("note")).toHaveTextContent(WALL);
+  });
+
+  it.each(["pro", "scale", "enterprise"])(
+    "leaves a %s workspace's section as it was: Invite, live rows, no wall",
+    (paid) => {
+      plan = paid;
+      teamState.members = [me, dev];
+      render(<TeamPanel />);
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
+      expect(screen.queryByText(WALL)).not.toBeInTheDocument();
+      expect(screen.getByTestId("invite-dialog")).toBeInTheDocument();
+      const content = rowOf("dev@example.com").closest(
+        "[data-slot=card-content]",
+      );
+      expect(content).not.toHaveAttribute("inert");
+      expect(content).not.toHaveAttribute("aria-disabled");
+    },
+  );
 });
 
 // w10/m1107: Render's one table — members and invites together, invites

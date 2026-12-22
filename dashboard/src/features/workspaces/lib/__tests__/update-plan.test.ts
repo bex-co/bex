@@ -86,10 +86,25 @@ describe("next", () => {
 
   it("follows an upgrade link back to the page it was clicked on", () => {
     window.history.replaceState(null, "", "/project/prj-1?tab=x");
-    expect(upgradePlanTarget("pro")).toEqual({
+    expect(upgradePlanTarget("pro")).toStrictEqual({
       to: "/billing/update-plan",
       search: { plan: "professional", next: "/project/prj-1" },
     });
+  });
+
+  it("carries the section to come back to as the plan page's hash", () => {
+    // Render's Team Members Upgrade: `next=<settings>#team-members`, the hash
+    // the plan page's own, which it keeps on its way back (w10/081).
+    window.history.replaceState(null, "", "/workspace/settings");
+    const target = upgradePlanTarget("pro", "team");
+    expect(target).toStrictEqual({
+      to: "/billing/update-plan",
+      search: { plan: "professional", next: "/workspace/settings" },
+      hash: "team",
+    });
+    expect(updatePlanReturnPath(target.search.next, undefined, "team")).toBe(
+      "/workspace/settings#team",
+    );
   });
 });
 

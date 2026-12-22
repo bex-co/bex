@@ -396,6 +396,12 @@ const ruTeam: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
   },
+  "team.hobbyWall": {
+    message:
+      "Перейдите на тариф {plan}, чтобы работать вместе с неограниченным числом участников команды.",
+    description:
+      "Footer of a Hobby workspace's Team card, beside the Pro badge and Upgrade, where Render hides Invite; {plan} is the Pro plan's name (Render's words, w10/081)",
+  },
   "team.inviteSeatLimit": {
     message:
       "Превышен лимит мест в рабочем пространстве. Перейдите на более высокий тариф или уберите адрес email.",

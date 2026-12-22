@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Button } from "@/common/components/ui/button";
-import { CardContent } from "@/common/components/ui/card";
-import { PaidBadge, PaidBadgeSkeleton } from "@/common/components/paid-badge";
 import {
-  ReservedButton,
-  ReservedText,
-} from "@/common/components/reserved-skeleton";
+  BillingPaywallFooter,
+  BillingPaywallFooterSkeleton,
+  PaywallCardContent,
+} from "@/common/components/billing-paywall";
+import { Button } from "@/common/components/ui/button";
+import { PaidBadge, PaidBadgeSkeleton } from "@/common/components/paid-badge";
+import { ReservedButton } from "@/common/components/reserved-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
@@ -32,27 +33,15 @@ export function PaidOnlyCardContent({
   children: ReactNode;
 }) {
   return (
-    <CardContent
-      className={cn(
-        className,
-        gated && "pointer-events-none opacity-50 select-none",
-      )}
-      inert={gated}
-      aria-disabled={gated || undefined}
+    <PaywallCardContent
+      gated={gated}
+      className={className}
       data-paid-only={gated ? "body" : undefined}
     >
       {children}
-    </CardContent>
+    </PaywallCardContent>
   );
 }
-
-// Render's footer stacks below its container's small width and is one row
-// above it; it runs edge to edge under the card's last row, its padding
-// cancelled.
-const FOOTER_CLASS =
-  "bg-muted/40 -mb-5 flex flex-col items-start gap-4 rounded-b-xl border-t px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:py-3";
-const FOOTER_TEXT_CLASS =
-  "flex min-w-0 flex-col items-start gap-4 sm:flex-row sm:items-center";
 
 /** The strip itself: drawn under a gated section's rows, never otherwise. */
 export function PaidOnlyFooter({
@@ -64,17 +53,22 @@ export function PaidOnlyFooter({
 }) {
   const { t } = useTranslations();
   return (
-    <div role="note" data-paid-only="footer" className={FOOTER_CLASS}>
-      <span className={FOOTER_TEXT_CLASS}>
-        <PaidBadge>{t("services.paidOnlyBadge")}</PaidBadge>
-        <span className="text-sm">{message}</span>
-      </span>
-      <Button asChild size="sm" className={cn("shrink-0", TOUCH_TARGET_HEIGHT)}>
-        <Link to="/services/$serviceId/compute" params={{ serviceId }}>
-          {t("services.paidOnlyUpgrade")}
-        </Link>
-      </Button>
-    </div>
+    <BillingPaywallFooter
+      data-paid-only="footer"
+      badge={<PaidBadge>{t("services.paidOnlyBadge")}</PaidBadge>}
+      message={message}
+      action={
+        <Button
+          asChild
+          size="sm"
+          className={cn("shrink-0", TOUCH_TARGET_HEIGHT)}
+        >
+          <Link to="/services/$serviceId/compute" params={{ serviceId }}>
+            {t("services.paidOnlyUpgrade")}
+          </Link>
+        </Button>
+      }
+    />
   );
 }
 
@@ -83,20 +77,21 @@ export function PaidOnlyFooter({
 export function PaidOnlyFooterSkeleton({ message }: { message: string }) {
   const { t } = useTranslations();
   return (
-    <div data-skeleton-item="paid-only-footer" className={FOOTER_CLASS}>
-      <span className={FOOTER_TEXT_CLASS}>
+    <BillingPaywallFooterSkeleton
+      data-skeleton-item="paid-only-footer"
+      badge={
         <PaidBadgeSkeleton>{t("services.paidOnlyBadge")}</PaidBadgeSkeleton>
-        <span className="relative text-sm">
-          <ReservedText>{message}</ReservedText>
-        </span>
-      </span>
-      <ReservedButton
-        variant="default"
-        size="sm"
-        className={cn("shrink-0", TOUCH_TARGET_HEIGHT)}
-      >
-        {t("services.paidOnlyUpgrade")}
-      </ReservedButton>
-    </div>
+      }
+      message={message}
+      action={
+        <ReservedButton
+          variant="default"
+          size="sm"
+          className={cn("shrink-0", TOUCH_TARGET_HEIGHT)}
+        >
+          {t("services.paidOnlyUpgrade")}
+        </ReservedButton>
+      }
+    />
   );
 }

@@ -8,10 +8,12 @@ import type { WorkspacePlanId } from "@/features/workspaces/types";
 
 type UpgradePlanLinkProps = Omit<
   ComponentProps<typeof Link>,
-  "to" | "search" | "params"
+  "to" | "search" | "params" | "hash"
 > & {
   /** The plan that allows what the link is beside. */
   plan: WorkspacePlanId;
+  /** The section the plan page returns to (`upgradePlanTarget`). */
+  hash?: string;
 };
 
 /**
@@ -24,6 +26,7 @@ type UpgradePlanLinkProps = Omit<
  */
 export function UpgradePlanLink({
   plan,
+  hash,
   onClick,
   ...props
 }: UpgradePlanLinkProps) {
@@ -33,6 +36,7 @@ export function UpgradePlanLink({
       {...props}
       to="/billing/update-plan"
       search={updatePlanSearch(plan)}
+      hash={hash}
       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
         onClick?.(event);
         if (
@@ -46,7 +50,7 @@ export function UpgradePlanLink({
           return;
         }
         event.preventDefault();
-        void navigate(upgradePlanTarget(plan));
+        void navigate(upgradePlanTarget(plan, hash));
       }}
     />
   );
