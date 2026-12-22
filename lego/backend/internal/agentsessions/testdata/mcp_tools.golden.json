@@ -661,6 +661,10 @@
       "additionalProperties": false,
       "properties": {
         "action": {
+          "enum": [
+            "read",
+            "turn"
+          ],
           "type": "string"
         },
         "id": {

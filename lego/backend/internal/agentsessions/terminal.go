@@ -110,6 +110,12 @@ func (s *Service) CreateShellSession(ctx context.Context, sessionID string) (She
 			return ShellSessionView{}, mapStoreError(sessionID, err)
 		}
 	}
+	// A shell outlives the ticket, so the mint asks uncached, as the SSH login
+	// does. It asks once the session is known to exist: a caller who named a
+	// workspace was authorized there, and a missing session is their 404.
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, sessionObject(sessionID)); err != nil {
+		return ShellSessionView{}, err
+	}
 	sandbox, err := s.terminalSandbox(ctx, record)
 	if err != nil {
 		return ShellSessionView{}, err

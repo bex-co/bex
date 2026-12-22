@@ -395,7 +395,8 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			out, err := s.Resume(ctx, in.ID)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "attach_agent_session", Title: "Attach to agent session", Description: "Mint a fresh attach ticket for a started cloud coding-agent session to (re)connect to its live or replayed conversation stream, without changing its lifecycle. Action 'read' for transcript replay (GET), 'turn' for live prompt execution (POST). Requires can_create for 'turn'.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
+	mcputil.AddTool(server, &mcp.Tool{Name: "attach_agent_session", Title: "Attach to agent session", Description: "Mint a fresh attach ticket for a started cloud coding-agent session to (re)connect to its live or replayed conversation stream, without changing its lifecycle. Action 'read' for transcript replay (GET), 'turn' for live prompt execution (POST). Requires can_create for 'turn'.", Annotations: mcputil.NonDestructiveAnnotations(true, false),
+		InputSchema: mcputil.InputSchema[attachTicketArgs](mcputil.PropEnum("action", agentsessionticket.ActionRead, agentsessionticket.ActionTurn))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in attachTicketArgs) (*mcp.CallToolResult, View, error) {
 			action := in.Action
 			if action == "" {

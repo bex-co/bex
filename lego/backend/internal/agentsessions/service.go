@@ -2527,7 +2527,7 @@ func (s *Service) AttachTicket(ctx context.Context, sessionID, action string) (V
 		}
 	}
 	if action != "" && action != agentsessionticket.ActionRead && action != agentsessionticket.ActionTurn {
-		return View{}, fmt.Errorf("invalid action: must be 'read' or 'turn'")
+		return View{}, fmt.Errorf("%w: invalid action: must be 'read' or 'turn'", core.ErrBadRequest)
 	}
 	// Default to "read" for compatibility with callers that don't specify action
 	if action == "" {
