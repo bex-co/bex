@@ -4538,6 +4538,11 @@ dashboards:
                  "refId": "E",
                  "expr": "sum(rate(bex_drain_guard_hold_duration_seconds_sum[10m])) / sum(rate(bex_drain_guard_hold_duration_seconds_count[10m]))",
                  "legendFormat": "mean hold"
+                },
+                {
+                 "refId": "F",
+                 "expr": "sum(increase(bex_disk_prepulls_total{result=\"ahead\"}[10m]))",
+                 "legendFormat": "disk service images pulled ahead"
                 }
               ]
             }

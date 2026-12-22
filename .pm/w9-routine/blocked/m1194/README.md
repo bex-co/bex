@@ -1,6 +1,6 @@
 # w9-routine · m1194 — A tenant node roll disrupts each service at most once, and drain-guard reports what it did
 
-**Worker:** worker9 **Goal:** during a planned roll of a tenant pool, a rolling-update service is handed over once with zero downtime. A disk-backed service or single-instance datastore, which drain-guard leaves to the drain as Render takes them down for maintenance, goes down at most once and briefly. Replacements stop landing on a node the same roll will drain next. drain-guard's holds and releases are visible in Loki and Prometheus, and a release on timeout alerts. **Status:** blocked (t001–t004, t006 and t007 done; t005 waits for the production pin, then t008)
+**Worker:** worker9 **Goal:** during a planned roll of a tenant pool, a rolling-update service is handed over once with zero downtime. A disk-backed service or single-instance datastore, which drain-guard leaves to the drain as Render takes them down for maintenance, goes down at most once and briefly. Replacements stop landing on a node the same roll will drain next. drain-guard's holds and releases are visible in Loki and Prometheus, and a release on timeout alerts. **Status:** blocked (t001–t004, t006 and t007 done; t005 ran on production on 2026-12-22 and missed one criterion as written, so it waits for the user's decision, then t008)
 
 ## Tasks (in order)
 
@@ -40,6 +40,34 @@ Total: **8 tasks, about 6h55m**.
 - **The bound was reached once.** In the slow run a node that had just joined could not start the pull's pod for 40 s (its network was not up), so the 90 s ended 32 s before the pull did. The drain went on as designed, and that service still pulled for 12 s.
 - **What the earlier rows ran on:** the first two used an earlier layout of the fixtures (plain Deployments with small images), and the first ran the drain-guard of before this milestone. The third is this code with the wait for images switched off.
 - **Not shown on the mock:** Hetzner's detach and attach (25–32 s), and Loki. A Postgres's images are not pulled ahead.
+
+## Production (t005, 2026-12-22)
+
+**Unblocked and run:** production's pin `882ad4b76eee` carries `6551ffe782`. No tenant roll was under way or dated, so the fallback this milestone was filed with applied: one `bex-tenant-0` Machine, `bex-tenant-0-gk6gs-8fj84`, was deleted at 05:36:03Z. It was chosen because every tenant pod on it belonged to the `bex` workspace: two rolling-update services and one disk service, no database. Before it, all Machines were Ready, 40 of 44 Primary IPs were used, the `bex-drain-guard` target was up and Loki had its stream. Pods, nodes and Machines were sampled about every 3 s to 05:52Z, with a 1 s request loop on three public services.
+
+| time (Z) | what happened |
+| --- | --- |
+| 05:36:04 | node cordoned, drain held; two replacements started, and the disk service's images asked for on another node |
+| 05:36:24, 05:36:27 | both rolling-update services handed over (`zero_downtime_redeploy_ended`) |
+| 05:36:35 | drain released after 31 s, reason `ready`: 1 disk service, 0 datastores left to the drain |
+| 05:36:35–05:37:14 | the disk service down once, 39 s by its facts: about 30 s of volume detach and attach, image pull 0.7 s |
+| 05:38:09 | old Machine gone, replacement created; Ready by 05:39:14 |
+
+| criterion | result |
+| --- | --- |
+| no `server_failed` for a rolling-update service | **missed as written.** The two services moved had none, and no failed request during the move. A third, on a node that was not touched, recorded one (05:36:45–05:37:16) and answered 27 requests with 502: its own health check returns 503 while the disk service it depends on is down |
+| no service or database down more than once | met: the two above once each, no datastore fact |
+| every hold has its release reason | met: 2 holds and 2 releases, both `ready`, in Prometheus and Loki. The second (1 s) was the autoscaler removing an empty node it no longer needed |
+
+- **Found and fixed:** the operator counted the pull ahead (`bex_disk_prepulls_total{result="ahead"}` 1 on its own `/metrics`), but the `bex-operator` scrape's keep-list dropped the series. The list now keeps it, and drain-guard's dashboard panel shows it.
+- **Not shown:** steering, because one replaced Machine marks no other node, and a database's move, because the node had none.
+- **Side effect:** the autoscaler added a node for the headroom slot while the replacement was also coming, then removed the spare at 05:50Z. No service moved for it.
+- Seven requests timed out between 05:40 and 05:46, after the drain. Six hit all three services in the same second, which points at the client's own network. No failure fact matches them.
+
+**Decision needed (`/unblock w9-routine`):** does a rolling-update service count as failed by the roll when its own health check reports a disk service or single-instance database it depends on, during that one's single downtime?
+
+- **No (recommended):** the record above meets the definition of done, and t005 and t008 close. This milestone's analysis of 2026-12-14 already counted such failures apart, as knock-on. Disk services and datastores take a brief downtime in Render's maintenance too, and drain-guard cannot prevent it for their dependents.
+- **Yes:** the definition of done stays unmet, and needs new work to keep such a service's failure from being recorded or emailed during platform maintenance.
 
 ## Source + Goal linkage
 

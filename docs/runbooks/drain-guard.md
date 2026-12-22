@@ -18,7 +18,7 @@ kubectl -n bex-system logs deploy/bex-drain-guard --since=1h      # Loki keeps i
 kubectl -n bex-capi get events.events.k8s.io --field-selector regarding.kind=Machine | grep Drain
 ```
 
-Prometheus scrapes `bex_drain_guard_holds_total`, `_releases_total{reason}`, `_hold_duration_seconds`, `_left_to_drain_total{kind}` and `_steering_relaxed_total` (the platform-availability dashboard's drain-guard panel).
+Prometheus scrapes `bex_drain_guard_holds_total`, `_releases_total{reason}`, `_hold_duration_seconds`, `_left_to_drain_total{kind}` and `_steering_relaxed_total`, and from the operator `bex_disk_prepulls_total{result="ahead"}`, one for each disk service whose images were pulled ahead of its move (all on the platform-availability dashboard's drain-guard panel).
 
 **`BexDrainGuardHoldTimedOut`** fires when a release's reason is `timeout`: the hold reached its bound, and the drain took down whatever had not moved. The log before the release names the Deployments or cron runs it waited for. Fix that service's rollout before the roll reaches the next node.
 
