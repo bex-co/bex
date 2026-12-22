@@ -288,7 +288,7 @@ assert "xxl pool without an ephemeral-disk hint" 1 "$d" "tier pro-ultra requests
 # counts its Machine as capacity, so a pool ceiling the group cannot hold is
 # silent. Production hit exactly the first case on 2026-11-18.
 d="$(fixture burst-back-in-tenant-0)"
-yq -i '(select(.kind == "MachineDeployment" and .metadata.name == "bex-tenant-burst") | .spec.template.spec.infrastructureRef.name) = "bex-tenant-burst-k134-cx33"' "$d/cluster.yaml"
+yq -i '(select(.kind == "HCloudMachineTemplate" and .metadata.name == "bex-tenant-burst-k135-cx33-build") | .spec.template.spec.placementGroupName) = "tenant-0"' "$d/cluster.yaml"
 assert "burst pool shares tenant-0 with bex-tenant-0 and lg" 1 "$d" "placement group tenant-0 needs 11 servers"
 
 d="$(fixture tenant-0-past-its-group)"
@@ -525,8 +525,8 @@ d="$(fixture public-network-in-place)"
 yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-tenant-burst-k135-cx33-build") | .spec.template.spec.publicNetwork) = {"enableIPv4": true, "enableIPv6": false}' "$d/cluster.yaml"
 assert "a live dual-stack template edited in place" 1 "$d" "HCloudMachineTemplate/bex-tenant-burst-k135-cx33-build predates w5/m1151 and is live"
 d="$(fixture dual-stack-list-stale)"
-yq -i 'select((.kind=="HCloudMachineTemplate" and .metadata.name=="bex-tenant-burst-k132") | not)' "$d/cluster.yaml"
-assert "an exemption left behind by a removed template" 1 "$d" "names HCloudMachineTemplate/bex-tenant-burst-k132, which no overlay declares"
+yq -i 'select((.kind=="HCloudMachineTemplate" and .metadata.name=="bex-tenant-xxl-k135-ccx43") | not)' "$d/cluster.yaml"
+assert "an exemption left behind by a removed template" 1 "$d" "names HCloudMachineTemplate/bex-tenant-xxl-k135-ccx43, which no overlay declares"
 # The control plane is out of the rule's scope: a new control-plane template
 # without publicNetwork passes.
 d="$(fixture public-network-control-plane)"

@@ -384,14 +384,8 @@ done
 # when its template does: the list only shrinks.
 echo "==> worker HCloudMachineTemplates take one Primary IP (IPv4 only), save the dual-stack ones that predate w5/m1151"
 dual_stack_legacy=(
-  bex-tenant-0-k132 bex-tenant-0-k133-cpx32 bex-tenant-0-k134-cpx32 bex-tenant-0-k134-cx33 bex-tenant-0-k135-cx33
-  bex-tenant-lg-k134-cx43 bex-tenant-lg-k135-cx43
-  bex-tenant-xl-k134-cx53 bex-tenant-xl-k135-cx53
-  bex-tenant-xxl-k134-ccx43 bex-tenant-xxl-k135-ccx43
-  bex-tenant-burst-k132 bex-tenant-burst-k133 bex-tenant-burst-k134 bex-tenant-burst-k134-cx33
-  bex-tenant-burst-k134-cx33-build bex-tenant-burst-k135-cx33-build
-  bex-platform-k132 bex-platform-k133-cpx32 bex-platform-k134-cpx32 bex-platform-k134-cx33 bex-platform-k135-cx33
-  bex-sandbox bex-sandbox-cx33 bex-sandbox-cpx42 bex-sandbox-k135-cpx42
+  bex-tenant-0-k135-cx33 bex-tenant-lg-k135-cx43 bex-tenant-xl-k135-cx53 bex-tenant-xxl-k135-ccx43
+  bex-tenant-burst-k135-cx33-build bex-platform-k135-cx33 bex-sandbox-k135-cpx42
 )
 # jq formats the rows: yq's `//` takes false for missing, and its `+` drops a
 # string concatenated with a missing field.

@@ -1,6 +1,6 @@
 # w5 · m988 — kube-apiserver on a CVE-2026-124275-fixed release
 
-**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** todo (t001–t008 and t010 done: every pool runs v1.35.12 and the post-hop checks passed on 2026-12-21; t009 is next)
+**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** todo (t001–t010 done: every pool runs v1.35.12, the post-hop checks passed on 2026-12-21, and the stale 1.32–1.34 templates are pruned; t011 is next)
 
 ## Tasks (in order)
 
@@ -14,7 +14,7 @@
 | t006 | [Control plane to v1.35.12](done/t006.md) — **DONE**                                                                     | 1h30m | t002, t005 |
 | t007 | [Worker pools and Cluster Autoscaler to 1.35](done/t007.md) — **DONE**                                                 | 2h    | t006       |
 | t008 | [Verify the hop and retire the stop-gap policy](done/t008.md) — **DONE**                                               | 1h    | t007       |
-| t009 | [Simplify](t009.md)                                                                                      | 20m   | t008       |
+| t009 | [Simplify](done/t009.md) — **DONE**                                                                      | 20m   | t008       |
 | t010 | [Test coverage](done/t010.md) — **DONE**                                                                                 | 30m   | t008       |
 | t011 | [Closeout](t011.md)                                                                                      | 10m   | t009, t010 |
 

@@ -11,52 +11,13 @@
 # Mirrors bex-tenant-0 (baked bex-worker image) + adds: gVisor install, the
 # bex.co/pool=sandbox label, the bex.co/sandbox NoSchedule taint and kubelet
 # reservations. The generated kubeletExtraArgs use CAPI's list form
-# (server-normalized). The MachineDeployment runs the cpx42 template since
-# 2026-11-13; the cpx32 and cx33 templates stay for rollback.
----
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-kind: HCloudMachineTemplate
-metadata:
-  name: bex-sandbox
-  namespace: bex-capi
-spec:
-  template:
-    spec:
-      imageName: bex-worker-k8s-1-34
-      placementGroupName: tenant-0
-      type: cpx32
----
-# cx33 (docs/ADR053): the pool's type until 2026-11-13, kept for rollback;
-# cpx32 above is the older fallback for an fsn1 cx stock-out.
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-kind: HCloudMachineTemplate
-metadata:
-  name: bex-sandbox-cx33
-  namespace: bex-capi
-spec:
-  template:
-    spec:
-      imageName: bex-worker-k8s-1-34
-      placementGroupName: tenant-0
-      type: cx33
+# (server-normalized). The MachineDeployment runs bex-sandbox-k135-cpx42.
 ---
 # cpx42, 8 vCPU / 16 GB (ADR105 § Until the AX42-1 arrives, user decision
 # 2026-11-12): the cx line is out of stock in eu-central, and four agent
 # sandboxes' memory limits came to 2.1 times a cx33's. It has cx43's shape, so
 # the pool returns to a cx43 template when stock does. tenant-large, because tenant-0 holds 9
 # of the 10 servers a spread group allows.
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
-kind: HCloudMachineTemplate
-metadata:
-  name: bex-sandbox-cpx42
-  namespace: bex-capi
-spec:
-  template:
-    spec:
-      imageName: bex-worker-k8s-1-34
-      placementGroupName: tenant-large
-      type: cpx42
----
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:

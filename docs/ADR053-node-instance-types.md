@@ -21,7 +21,7 @@ cx33 is the same core/RAM as cpx32 for **~4.7× less** in fsn1. Across ten nodes
 ## Decision
 
 1. **cx33 is the default instance type for every pool** (control-plane, platform, tenant-0, tenant-burst). Same 4 vCPU / 8 GB, same amd64 baked snapshot — no image rebuild, no application changes. **One deliberate exception**: the `bex-tenant-lg` pool is cx43 — see § Large tenant pool below.
-2. **cpx32 is the documented fallback**, used only while fsn1 cannot create the `cx` line. The cpx32 templates are retained in the overlay for a fast flip.
+2. **cpx32 is the documented fallback**, used only while fsn1 cannot create the `cx` line. The cpx32 templates are retained in the overlay for a fast flip. _Amended 2026-12-21 (w5/m988/t009):_ the worker pools' cpx32 templates were Kubernetes 1.33 and 1.34 templates. The 2026-12-18 rebuild deleted their snapshots, so no server could boot from them, and they were pruned with every other unreferenced 1.32–1.34 template. A worker flip now adds the pool's cpx32 template on the current snapshot in the same commit as its repoint (§ Fallback). The control plane keeps its cx33 and cpx32 pair, `bex-control-plane-k135` and `bex-control-plane-cpx32-k135`.
 3. **The control plane stays on 8 GB cx33, never the 4 GB cx23.** CP live memory is ~3.8 GiB; a 4 GB node has no headroom. cx23 is not used by any pool today.
 4. Before switching, confirm fsn1 stock: `GET https://api.hetzner.cloud/v1/datacenters` → `fsn1-dc14.server_types.available_for_migration` must contain the cx33 id (115). During a stock-out, reverse the decision (see Fallback).
 
@@ -31,7 +31,7 @@ cx33 is the same core/RAM as cpx32 for **~4.7× less** in fsn1. Across ten nodes
 
 - Workers (`bex-tenant-0`, `bex-tenant-burst`, `bex-platform`) each gained a new `…-k134-cx33` template; their MachineDeployments repoint to it.
 - The control plane repoints its `KubeadmControlPlane.machineTemplate` to the pre-existing `bex-control-plane` (cx33) template.
-- The `cpx32` templates are left in place, unreferenced, ready for a fallback flip.
+- The `cpx32` templates are left in place, unreferenced, ready for a fallback flip (the workers' until 2026-12-21, Decision 2).
 
 The guard in [`scripts/clusterapi-validate.sh`](../scripts/clusterapi-validate.sh) enforces the current default: control-plane and burst templates must be `cx33`. On a fallback, flip the guard's expected type to `cpx32` alongside the overlay. Since 2026-12-11 the control plane is on that fallback: fsn1 refused every `cx33` for the Kubernetes 1.35 hop (w5/m988), so the guard expects `cpx32` for it until `cx33` can be created again. The burst pool keeps `cx33`.
 
@@ -101,7 +101,7 @@ Hetzner holds at most 10 servers in a spread placement group and refuses the 11t
 
 If cx33 becomes uncreatable in fsn1 again:
 
-1. Repoint each worker MachineDeployment back to its `…-k134-cpx32` template and the KCP back to `bex-control-plane-cpx32-k134`.
+1. Add a `cpx32` template for each worker pool, named for the current minor (`bex-tenant-0-k135-cpx32-ipv4`, for example) and on the snapshot its cx33 template boots, IPv4-only as `scripts/clusterapi-validate.sh` requires of a new worker template (w5/m1151). Repoint each worker MachineDeployment to it, and the KCP to `bex-control-plane-cpx32-k135`.
 2. Flip the two `clusterapi-validate.sh` guards back to expect `cpx32`.
 3. Apply, workers first then control plane, as above.
 
@@ -110,5 +110,5 @@ This is exactly the rotation performed in the 2026-07 outage, in reverse.
 ## Consequences
 
 - ~4.7× lower per-node compute cost with zero capability change (same specs, same arch, same image).
-- One extra immutable template per pool lives in the overlay (the cpx32 fallback and the cx33 default coexist); stale unreferenced templates are pruned by hand per the roll runbook, as with prior rotations.
+- The control plane keeps one extra immutable template, its cpx32 fallback beside its cx33 default. Unreferenced templates from earlier minors are pruned once a hop is verified: removed from the overlay, then deleted from the cluster by hand, because `app-cluster.yml` applies the overlay without pruning (w5/m988/t009 removed 21 on 2026-12-21).
 - The sandbox pool (`sandbox-pool.yaml`) is out of scope here and remains cpx32; it can be rotated to cx33 with the same pattern when convenient, or left to scale-to-zero.
