@@ -2620,9 +2620,9 @@ const koDatabases: Record<string, TranslationEntry> = {
       "Add Datadog API Key dialog: submitted without a key (Render's words, w6/m1098)",
   },
   "databases.datadogKeyTooLong": {
-    message: "API 키는 최대 {max}자까지 입력할 수 있습니다",
+    message: "datadogAPIKey는 최대 {max}자까지 입력할 수 있습니다",
     description:
-      "Add Datadog API Key dialog: the key is longer than {max} characters (w6/m1098)",
+      "Add Datadog API Key dialog: the key is longer than {max} characters (Render's words, naming its form field datadogAPIKey, which is not translated; w6/322)",
   },
   "databases.datadogAddErrorTitle": {
     message: "오류:",

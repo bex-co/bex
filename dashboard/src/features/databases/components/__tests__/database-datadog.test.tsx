@@ -97,8 +97,9 @@ describe("DatabaseDatadogField", () => {
     await user.click(
       within(dialog).getByRole("button", { name: "Enable Datadog" }),
     );
+    // Render's words: yup's max message, naming its form field (w6/322).
     expect(
-      within(dialog).getByText("An API key must be at most 100 characters"),
+      within(dialog).getByText("datadogAPIKey must be at most 100 characters"),
     ).toBeInTheDocument();
     expect(add).not.toHaveBeenCalled();
   });

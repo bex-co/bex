@@ -2666,9 +2666,9 @@ const enDatabases: Record<string, TranslationEntry> = {
       "Add Datadog API Key dialog: submitted without a key (Render's words, w6/m1098)",
   },
   "databases.datadogKeyTooLong": {
-    message: "An API key must be at most {max} characters",
+    message: "datadogAPIKey must be at most {max} characters",
     description:
-      "Add Datadog API Key dialog: the key is longer than {max} characters (w6/m1098)",
+      "Add Datadog API Key dialog: the key is longer than {max} characters (Render's words, naming its form field datadogAPIKey, which is not translated; w6/322)",
   },
   "databases.datadogAddErrorTitle": {
     message: "Error:",

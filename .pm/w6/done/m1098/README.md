@@ -67,4 +67,4 @@ Verified: production's newest pin `391bac72e236` (`03a110d488`) carries `dac1eea
   - Restore's Customize Recovery takes a key and site ([t003](done/t003.md), walked above). An empty key sends neither, so bex-api copies the source's, as Copy Existing Settings does: `recovery-panel.test.tsx` and [w6/m1097](../m1097/README.md)'s API tests assert it.
   - Every string is in all 8 locales and `yarn lint && yarn test` pass ([t006](done/t006.md); the ship gate's dashboard checks on each push since).
   - The production walk at 1440 px and 390 px in `bex-canary` with disposable paid Postgres and a placeholder key: t004, 2026-12-20 and 2026-12-22.
-- **Left apart from Render, filed:** the too-long key message, [w6/322](../../322.md).
+- **Left apart from Render, filed:** the too-long key message, [w6/322](../322.md).
