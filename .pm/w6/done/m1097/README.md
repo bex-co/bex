@@ -44,7 +44,7 @@
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md), row "Postgres CRUD + connection-info", and [ADR129](../../../../docs/ADR129-telemetry-streams.md).
 - **Expected outcome:** a customer who monitors Postgres in Datadog on Render keeps doing so on bex with the same key, site, metrics and tag. Render's CLI, dashboard flow and API calls for it stop failing with a 400.
 - **Why now:** the refusal's only ground went on 2026-12-10. w6 already holds the telemetry code this builds on (m1002–m1006, the forwarder's public-only egress) and the Datadog key gate (w6/272), which t007 extends rather than duplicates. t003 changes `database_controller.go`, which m1094 and m1095 also change, so it belongs in the same serial queue.
-- **Render parity task included (t008):** the milestone changes REST, GraphQL and MCP. The dashboard half is [m1098](../../blocked/m1098/README.md).
+- **Render parity task included (t008):** the milestone changes REST, GraphQL and MCP. The dashboard half is [m1098](../m1098/README.md).
 
 ## Unblock record (2026-12-15)
 

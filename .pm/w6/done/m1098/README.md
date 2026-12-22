@@ -1,6 +1,6 @@
 # w6 · m1098 — The Postgres create form, Info › General and Customize Recovery take a Datadog API key, as Render's do
 
-**Worker:** worker6 **Goal:** a customer sets, changes and removes a Postgres's Datadog API key from the dashboard where Render's dashboard lets them: the New Postgres form, Info › General's "Datadog API Key" toggle and dialog, and the restore's Customize Recovery step. Each uses Render's words. **Status:** blocked (t001–t003, t005 and t006 done; t004 walked New Postgres and the Datadog API Key switch's add and remove on production; its Customize Recovery walk waits for [w6/305](../../done/305.md))
+**Worker:** worker6 **Goal:** a customer sets, changes and removes a Postgres's Datadog API key from the dashboard where Render's dashboard lets them: the New Postgres form, Info › General's "Datadog API Key" toggle and dialog, and the restore's Customize Recovery step. Each uses Render's words. **Status:** done (2026-12-22; all three flows walked on production at 1440 px and 390 px in `bex-canary`)
 
 ## Tasks (in order)
 
@@ -9,10 +9,10 @@
 | t001 | [The New Postgres form has Render's Datadog API Key and site fields](done/t001.md) — **DONE** | 45m | w6/m1097/t002 |
 | t002 | [Info › General's Datadog API Key toggle opens "Add Datadog API Key" and removes with Render's confirmation](done/t002.md) — **DONE** | 1h30m | w6/m1097/t002 |
 | t003 | [Customize Recovery takes a Datadog API key and site](done/t003.md) — **DONE** | 45m | w6/m1097/t004 |
-| t004 | [Render parity](t004.md) | 30m | t001, t002, t003 |
+| t004 | [Render parity](done/t004.md) — **DONE** | 30m | t001, t002, t003 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 15m | t004 |
 | t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
-| t007 | [Closeout](t007.md) | 10m | t005, t006 |
+| t007 | [Closeout](done/t007.md) — **DONE** | 10m | t005, t006 |
 
 ## Definition of done
 
@@ -51,3 +51,20 @@ Verified: production's newest pin `391bac72e236` (`03a110d488`) carries `dac1eea
 
 - **Walked (t004 step 2):** on production pin `391bac72e236`, as the QA user in `bex-canary` at 1440 px and 390 px, New Postgres created a disposable `basic-256mb` with a placeholder key that read Configured, and the switch removed and added the key in Render's words. Nothing new differs from Render; the database was deleted after 7 minutes.
 - **Gate:** Customize Recovery needs a Postgres with a recovery window, and production has none. A new database and the four `bex` databases all read `statusReasonCode: BackupStoreUnavailable` with `databaseRecoveryInfo.enabled: false` ([w6/305](../../done/305.md)). Once w6/305 is fixed on production, t004 creates a disposable paid Postgres in `bex-canary`, waits for its first base backup, walks Restore › Copy Existing Settings: No › Customize Recovery with a placeholder key and site at 1440 px and 390 px, checks the recovered database reads Configured, deletes both, and t007 closes.
+
+## Unblocked 2026-12-22
+
+- **Source:** verified evidence, `/loopx w6`. Affects w6/m1098 t004 and t007. No user decision was needed.
+- **The gate held:** [w6/305](../../done/305.md) closed as already met in `8a0e6c532c`. As the QA user, the four `bex` Postgres read `available` with a recovery window back to 2026-12-18, and a disposable `basic_256mb` in `bex-canary` reached `available` in about 2 minutes, and its first base backup opened a recovery window.
+- **Next, done the same day:** t004 walks Restore › Copy existing settings? No › Customize recovery with a placeholder key and site at 1440 px and 390 px, checks each recovered database reads Configured, and deletes them all; then t007 closes.
+
+## Closed 2026-12-22
+
+- **t004** ([done/t004.md](done/t004.md#step-2-continued-customize-recovery-on-production-2026-12-22)): on a disposable `basic_256mb` source with no key, Customize recovery took a placeholder key with US3 at 1440 px and with EU at 390 px (sent as `EU1`). Both recovered databases read `hasDatadogAPIKey: true` with that site and **Configured** on Info › General, while the source read Not configured. At 390 px nothing scrolled sideways. The three databases lived 3–8.5 minutes, about $0.0017 at list price, and read `404` after deletion.
+- **Definition of done, line by line:**
+  - New Postgres takes an optional key and site with Render's help texts and creates the database with them ([t001](done/t001.md), walked on 2026-12-20).
+  - A primary's Info › General has the Datadog API Key row from `hasDatadogAPIKey`, with Render's add dialog and `sudo delete datadog key` removal ([t002](done/t002.md), walked on 2026-12-20). bex has no read replica page, so no page shows the row for a replica.
+  - Restore's Customize Recovery takes a key and site ([t003](done/t003.md), walked above). An empty key sends neither, so bex-api copies the source's, as Copy Existing Settings does: `recovery-panel.test.tsx` and [w6/m1097](../m1097/README.md)'s API tests assert it.
+  - Every string is in all 8 locales and `yarn lint && yarn test` pass ([t006](done/t006.md); the ship gate's dashboard checks on each push since).
+  - The production walk at 1440 px and 390 px in `bex-canary` with disposable paid Postgres and a placeholder key: t004, 2026-12-20 and 2026-12-22.
+- **Left apart from Render, filed:** the too-long key message, [w6/322](../../322.md).
