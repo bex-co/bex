@@ -30,6 +30,10 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/graphql-go/graphql"
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -1158,5 +1162,97 @@ func TestTopQueriesLeavesInsightsQueryIDsOut(t *testing.T) {
 	}
 	if want := []string{"SELECT id FROM orders"}; !slices.Equal(got, want) {
 		t.Fatalf("Top queries = %q, want %q: the untagged Insights row left out by its query id", got, want)
+	}
+}
+
+// TestReplicaInsightsDialTheReplica pins the replica-id agreement for SQL
+// insights: the replica's own Metrics page mounts the Insights panel with
+// the replica id, so Processes, TopQueries, Sizes, TableScans and the
+// observed parameters must dial the replica instance itself — the primary's
+// credentials at the replica's InternalHost, as replicaConnectionInfo does —
+// never 404 and never the primary's rows under the replica's name. An
+// unknown replica 404s without a dial; a declared but unprovisioned replica
+// answers unavailable.
+func TestReplicaInsightsDialTheReplica(t *testing.T) {
+	svc, primaryID, eastID := newReplicaTestService(t)
+	ctx := ctxAs("user-a")
+	sec := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: primaryID + "-app", Namespace: "default"},
+		Data: map[string][]byte{
+			"username": []byte("orders_user"),
+			"password": []byte("s3cretpw"),
+			"dbname":   []byte("orders_db"),
+			"uri":      []byte("postgresql://orders_user:s3cretpw@" + primaryID + "-rw.default:5432/orders_db"),
+		},
+	}
+	if err := svc.Client.Create(ctx, sec); err != nil {
+		t.Fatalf("seed secret: %v", err)
+	}
+	var dialed []string
+	svc.queryExecutor = func(_ context.Context, uri, _ string, _ queryLimits, _ bool) (QueryResult, error) {
+		dialed = append(dialed, uri)
+		return QueryResult{}, nil
+	}
+	replicaHost := primaryID + "-ro-east.default.svc"
+	reads := []struct {
+		name string
+		run  func() error
+	}{
+		{"Processes", func() error { _, err := svc.Processes(ctx, eastID); return err }},
+		{"TopQueries", func() error { _, err := svc.TopQueries(ctx, eastID); return err }},
+		{"Sizes", func() error { _, err := svc.Sizes(ctx, eastID); return err }},
+		{"TableScans", func() error { _, err := svc.TableScans(ctx, eastID); return err }},
+		{"ParameterOverrides", func() error { _, err := svc.ParameterOverrides(ctx, eastID); return err }},
+	}
+	for _, read := range reads {
+		dialed = nil
+		if err := read.run(); err != nil {
+			t.Errorf("%s on a replica id => %v, want the replica dialed", read.name, err)
+			continue
+		}
+		if len(dialed) == 0 {
+			t.Errorf("%s on a replica id dialed nothing", read.name)
+		}
+		for _, uri := range dialed {
+			u, err := url.Parse(uri)
+			if err != nil || u.Host != replicaHost+":5432" {
+				t.Errorf("%s dialed %q, want host %s", read.name, uri, replicaHost+":5432")
+			}
+		}
+	}
+	// The primary still dials itself.
+	dialed = nil
+	if _, err := svc.Processes(ctx, primaryID); err != nil {
+		t.Fatalf("Processes on the primary => %v", err)
+	}
+	for _, uri := range dialed {
+		if strings.Contains(uri, "-ro-") {
+			t.Errorf("Processes on the primary dialed %q, a replica host", uri)
+		}
+	}
+	// An unknown replica name 404s before any dial.
+	dialed = nil
+	if _, err := svc.Processes(ctx, core.ReadReplicaID(primaryID, "nope")); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("Processes on an unknown replica => %v, want ErrNotFound", err)
+	}
+	if len(dialed) != 0 {
+		t.Errorf("Processes on an unknown replica dialed %v, want nothing", dialed)
+	}
+	// A declared replica with no InternalHost yet is unavailable, so the
+	// panel never shows the primary's rows as the replica's.
+	var db appv1alpha1.Database
+	if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: primaryID}, &db); err != nil {
+		t.Fatalf("get primary: %v", err)
+	}
+	for i := range db.Status.ReadReplicaStatuses {
+		if db.Status.ReadReplicaStatuses[i].Name == "east" {
+			db.Status.ReadReplicaStatuses[i].InternalHost = ""
+		}
+	}
+	if err := svc.Client.Update(ctx, &db); err != nil {
+		t.Fatalf("blank east InternalHost: %v", err)
+	}
+	if _, err := svc.Processes(ctx, eastID); !errors.Is(err, core.ErrUnavailable) {
+		t.Errorf("Processes on an unprovisioned replica => %v, want ErrUnavailable", err)
 	}
 }

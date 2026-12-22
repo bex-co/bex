@@ -321,7 +321,7 @@ func uriAtDatabase(uri, database string) (string, error) {
 // blocking extension installed only in another database of the instance is
 // listed too, once, and the guided page refuses the upgrade for it.
 func (s *Service) DatabaseExtensions(ctx context.Context, name string) ([]DatabaseExtensionView, error) {
-	d, err := s.insightDatabase(ctx, core.RelCanView, name)
+	d, _, err := s.insightDatabase(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err
 	}
