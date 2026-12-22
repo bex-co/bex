@@ -1,13 +1,13 @@
 # w8-routine · m987 — A sandbox's port 443 through the transparent broker passes a client that waits before it speaks, and holds Render's 4,096 concurrent connections
 
-**Worker:** worker8 **Goal:** since w4/m1208 every group sandbox's TCP 443 goes through Cilium's Envoy and the broker's `:8087`, and two things that direct egress (and Render's "any destination using any protocol") allow now fail on production: a connection whose client sends nothing for 5 seconds is dead for good, and a sandbox holds at most 256 concurrent HTTPS connections, against Render's documented 4,096 under `allow-all` and 1,024 under `allow-list`. After this milestone a silent client and a server-first protocol on 443 work as on any other port, and a sandbox's port 443 holds Render's numbers. **Status:** todo
+**Worker:** worker8 **Goal:** since w4/m1208 every group sandbox's TCP 443 goes through Cilium's Envoy and the broker's `:8087`, and two things that direct egress (and Render's "any destination using any protocol") allow now fail on production: a connection whose client sends nothing for 5 seconds is dead for good, and a sandbox holds at most 256 concurrent HTTPS connections, against Render's documented 4,096 under `allow-all` and 1,024 under `allow-list`. After this milestone a silent client and a server-first protocol on 443 work as on any other port, and a sandbox's port 443 holds Render's numbers. **Status:** blocked (t002 done; t001 shipped but for its last step, which waits for production's pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](t001.md) | A 443 connection whose client is silent for more than 5 s still reaches its destination, so a server-first greeting arrives | 1h30m | — |
-| [t002](t002.md) | A sandbox's port 443 holds 4,096 concurrent connections under `allow-all` and 1,024 under `allow-list`, and the gateway is sized for it | 1h30m | — |
+| [t002](done/t002.md) | A sandbox's port 443 holds 4,096 concurrent connections under `allow-all` and 1,024 under `allow-list`, and the gateway is sized for it — **DONE** | 1h30m | — |
 | [t003](t003.md) | Production replay | 45m | t001, t002 |
 | [t004](t004.md) | Render parity | 20m | t003 |
 | [t005](t005.md) | Simplify | 15m | t004 |
@@ -25,6 +25,12 @@ On production, in `bex-canary` as the QA user, in a new `allow-all` sandbox of t
 3. 1,100 concurrent TLS connections to `api.bex.co:443` (one keep-alive `GET /healthz` each, opened 15 ms apart and held 8 s) all answer, with no `ECONNRESET`. Today: 256 of 300 and of 400 answer, every later one is reset after its TCP connect.
 4. On kind (`scripts/verify-sandbox-transparent-broker.sh`), a sandbox's 4,096th concurrent 443 connection under `allow-all` and its 1,024th under `allow-list` are served, and new checks for lines 1 and 2 fail against today's listener.
 5. ADR122 D6 item 8 ("Caps") and the `outbound-connections` row of `docs/render-artifacts/docs-pages.md` state the numbers bex now holds, and no longer say that Render names no per-sandbox limit or that bex caps none.
+
+## Progress (2026-12-22, `/loopx w8-routine`)
+
+- **Shipped in `24c56b4639`:** t002 whole ([done/t002.md](done/t002.md)) and t001 but its last step ([t001.md](t001.md), Progress). The silent-client stall is confirmed: Cilium appends `cilium.bpf_metadata` after the listener's `tls_inspector`, Envoy's timeout path skips the listener filters left, and `cilium.network` then holds the connection open with no policy state. `sandbox-https` now closes such a connection after Envoy's 15 s, and a new listener, `sandbox-tcp-443`, reads nothing first and leaves the decision to the broker, which hears whichever side speaks first. A sandbox's cap is Render's for its policy (4,096 or 1,024) on the one replica Envoy hashes it to, and the gateway is sized for two `allow-all` sandboxes at their bound per replica (8,192, 1536Mi).
+- **kind.** The matrix passed on GitHub's arm runner with the `allow-all` redirect on `sandbox-tcp-443` (run `51008039140`): steps 5 and 6 cover DoD lines 1, 2 and 4. It was dispatched on a throwaway branch because this host cannot run the three-node matrix (`fs.inotify.max_user_instances` 128: kubeadm's containerd fails "failed to create fsnotify watcher: too many open files" on a second node), and on one node Cilium's TPROXY redirects reach neither Envoy nor its DNS proxy.
+- **Left.** Production's `allow-all` redirect still names `sandbox-https`: Argo CD applies `deploy/gitops/base` from `main` at once while the gateway's image waits for the pin, and the broker before `24c56b4639` would pass a credentialed host's connection through uninjected. Once the pin carries `24c56b4639`, t001's last step points the redirect at `sandbox-tcp-443` (no pin needed after it), then t003 walks DoD lines 1–3 on production, then t004–t007. DoD line 5 holds already.
 
 ## Production evidence (routine `cli-qa` sweep `090e`, 2026-12-22 06:33–06:58 UTC, pin `882ad4b76eee`)
 
@@ -62,6 +68,6 @@ Render's outbound-connections page collects a sandbox connection's destination h
 ## Source + Goal linkage
 
 - **Source:** routine `cli-qa` (`/qa-find-bugs-cli w8-routine`), sweep `090e`, 2026-12-22, on production pin `882ad4b76eee`, which carries w4/m1208's transparent entry and w4/859's CA variables.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for sandboxes ([ADR104](../../../docs/ADR104-sandbox-render-parity.md)): Render's sandbox "allows outbound network traffic to any destination using any protocol" by default (render.com/docs/sandboxes-creating) and holds 4,096 connections.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) for sandboxes ([ADR104](../../../../docs/ADR104-sandbox-render-parity.md)): Render's sandbox "allows outbound network traffic to any destination using any protocol" by default (render.com/docs/sandboxes-creating) and holds 4,096 connections.
 - **Expected outcome:** a sandbox's HTTPS on 443 behaves as on any other port for a slow or server-first client, and a crawler, a load test or a wide `npm`/`pip` fan-out in a sandbox is not reset at its 257th connection.
 - **Why now:** the redirect went live on 2026-12-22 for every group sandbox, credentials or not, so every sandbox meets both limits today; the 256-connection bound and the gateway's shared 2,048 also cap the platform as sandbox use grows. Render parity is included: sandbox egress is a tenant-facing surface.
