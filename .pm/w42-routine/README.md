@@ -11,3 +11,4 @@
 
 - [ ] [001](001.md) — Mobile: three small sign-in, log and missing-service fixes
 - [ ] [002](002.md) — Mobile: a suspended Postgres database shows "Connection error" insights
+- [ ] [003](003.md) — Mobile: the "sources are delayed" usage line lists raw source names
