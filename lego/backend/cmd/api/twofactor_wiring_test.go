@@ -29,6 +29,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/api"
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // noCreatorKeys is an API key store that cannot name a key's creator, standing
@@ -90,6 +91,15 @@ func TestWireTwoFactorIsQuietForTheProductionAPIKeyStore(t *testing.T) {
 func TestWireTwoFactorCapsAPIKeysAtTheirCreator(t *testing.T) {
 	base := &core.Base{}
 	gate := wireTwoFactor(&api.Deps{APIKeys: apikeys.NewHydraAPIKeys("http://hydra.invalid")}, base, nil, prometheus.NewRegistry())
+	if base.StreamKeyCreators != nil {
+		t.Fatalf("Base.StreamKeyCreators = %v without a store, want none", base.StreamKeyCreators)
+	}
+	st := store.NewPGStore(nil)
+	stored := &core.Base{}
+	wireTwoFactor(&api.Deps{}, stored, st, prometheus.NewRegistry())
+	if stored.StreamKeyCreators != core.KeyCreatorResolver(st) {
+		t.Fatalf("Base.StreamKeyCreators = %v, want the store, so a person's stream never needs Hydra", stored.StreamKeyCreators)
+	}
 	if base.KeyCreators == nil || base.KeyCreators != core.KeyCreatorResolver(gate) {
 		t.Fatalf("Base.KeyCreators = %v, want the two-factor gate's cached lookup", base.KeyCreators)
 	}

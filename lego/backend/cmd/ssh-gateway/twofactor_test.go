@@ -77,6 +77,21 @@ func (s settingFake) OrganizationLoginRequirements(context.Context, string) (cor
 	return core.LoginRequirements{}, nil
 }
 
+// registryFake is bex-api's key registry: a client id in creators is an API
+// key of the mapped person; down makes it unable to answer.
+type registryFake struct {
+	creators map[string]string
+	down     bool
+}
+
+func (r *registryFake) KeyCreator(_ context.Context, clientID string) (string, core.SignIn, bool, error) {
+	if r.down {
+		return "", core.SignInUnrecorded, false, errors.New("key registry down")
+	}
+	creator, isKey := r.creators[clientID]
+	return creator, core.SignInUnrecorded, isKey, nil
+}
+
 type sessionRows map[string]store.AgentSession
 
 func (r sessionRows) GetAgentSession(_ context.Context, id string) (store.AgentSession, error) {
@@ -109,23 +124,26 @@ type gatewayFixture struct {
 	sessions sessionRows
 	session  string // an agent session of the enforcing workspace
 	registry *prometheus.Registry
+	keys     *registryFake
 }
 
 func newGatewayFixture(t *testing.T) *gatewayFixture {
 	t.Helper()
 	secret := []byte("exec-secret")
+	keys := &registryFake{creators: map[string]string{"key-of-unenrolled": "unenrolled", "key-of-enrolled": "enrolled"}}
 	// bex-api's side: the real gate over fake settings and Kratos, behind the
 	// real verb handler.
 	gate := twofactor.New(twofactor.Config{
 		Settings:   settingFake{twoFactorOn: true},
 		Enrollment: kratosFake{enrolled: map[string]bool{"enrolled": true, "unenrolled": false}},
+		Keys:       keys,
 	})
 	verb := httptest.NewServer(&agentsession.TwoFactorHandler{Secret: secret, Policy: gate})
 	t.Cleanup(verb.Close)
 
 	session := ids.New(ids.AgentSession)
 	f := &gatewayFixture{
-		session: session, registry: prometheus.NewRegistry(),
+		session: session, registry: prometheus.NewRegistry(), keys: keys,
 		sessions: sessionRows{session: {
 			ID: session, WorkspaceID: twoFactorOn, Phase: agentsessions.PhaseRunning, SandboxID: "os-sandbox",
 		}},
@@ -233,8 +251,21 @@ func TestEveryGatewayDoorRefusesAnUnenrolledMemberAndAdmitsAnEnrolledOne(t *test
 			if err := open("enrolled"); err != nil {
 				t.Fatalf("%s as an enrolled member = %v", door, err)
 			}
+			// A stream an API key opened answers for the key's creator.
+			wantTwoFactorRefusal(t, door, open("key-of-unenrolled"))
+			if err := open("key-of-enrolled"); err != nil {
+				t.Fatalf("%s as an enrolled member's API key = %v", door, err)
+			}
 		})
 	}
+	// Nobody's own stream needs the key registry.
+	f.keys.down = true
+	for door, open := range doors {
+		if err := open("enrolled"); err != nil {
+			t.Errorf("%s as an enrolled member with the key registry down = %v", door, err)
+		}
+	}
+	f.keys.down = false
 
 	// The platform's own system ticket subject is never a member: the revalidator
 	// exempts it before any check, and a subject that is not a Kratos identity is
@@ -261,6 +292,16 @@ func TestWorkspaceWithoutTheSettingAdmitsAnUnenrolledMember(t *testing.T) {
 	_, _ = resolver.ResolveSSHSession(asMember("unenrolled", "ssh"), twoFactorService)
 	if got := gatewaytest.MetricValue(t, f.registry, "bex_ssh_gateway_two_factor_refusals_total", map[string]string{"result": "not_enrolled"}); got < 1 {
 		t.Fatalf("the refusal was not counted: %v", got)
+	}
+}
+
+// The gateway's kernel holds a stream an API key opened to its creator's role
+// from its own store; without the lookup the key's own tuple would decide.
+func TestTheGatewaysKernelReadsKeyCreatorsFromItsStore(t *testing.T) {
+	st := store.NewPGStore(nil)
+	base := newBase(nil, allowEverything{}, st)
+	if base.StreamKeyCreators != core.KeyCreatorResolver(st) || base.Workspace == nil || base.Audit == nil {
+		t.Fatalf("newBase = %+v, want creators, workspaces and audit wired to the store", base)
 	}
 }
 

@@ -45,7 +45,8 @@ import (
 // client is not a bex API key at all (an operator-provisioned client, decided
 // by its own tuples); isKey with an empty creator is a key minted before the
 // created-by stamp existed. An error means the registry could not answer.
-// twofactor.Gate implements it over its cached Hydra lookup.
+// twofactor.Gate implements it over its cached Hydra lookup, *store.PGStore
+// over the creator recorded on the key's membership row.
 type KeyCreatorResolver interface {
 	APIKeyCreator(ctx context.Context, clientID string) (creator string, isKey bool, err error)
 }
@@ -79,32 +80,35 @@ type checkFunc func(ctx context.Context, subject, relation, object string) (bool
 
 // keyCeiling is the request-time half of the rule above, called by checkAuthz
 // and checkAuthzFresh after the caller's own positive decision, with the same
-// check function that decision used. Anything that is not an API key, or a
-// deployment with no KeyCreators, passes untouched.
+// check function that decision used. A stream a key opened is held to it as the
+// key's own requests are, through StreamKeyCreators, because its identity names
+// the key only by its Subject (Identity.MayBeAPIKey). Anything that is not an
+// API key, or a deployment without the lookup, passes untouched.
 func (b *Base) keyCeiling(ctx context.Context, id Identity, relation, object string, check checkFunc) error {
-	if b.KeyCreators == nil || !id.IsAPIKey() {
+	keys, stream := b.KeyCreators, id.MayBeAPIKey()
+	if stream {
+		keys = b.StreamKeyCreators
+	}
+	if keys == nil || !stream && !id.IsAPIKey() {
 		return nil
 	}
-	// I2 in depth: a key's tuples exist only in the workspace it is bound to,
-	// and a workspace decision is refused anywhere else even if a stray tuple
-	// (a hand-written grant) says otherwise. The resolution is the cached one
-	// every request already makes.
-	if workspaceID, isWorkspace := strings.CutPrefix(object, WorkspaceObjectPrefix); isWorkspace && b.Workspace != nil {
-		if home, bound := b.Workspace.Tenant(ctx, id); !bound || home != workspaceID {
-			return ErrForbidden
-		}
+	if !stream && b.outsideKeyWorkspace(ctx, id, object) {
+		return ErrForbidden
 	}
 	clientID := id.KeyClientID()
-	for range maxKeyChain {
-		creator, isKey, err := b.KeyCreators.APIKeyCreator(ctx, clientID)
+	for depth := range maxKeyChain {
+		creator, isKey, err := keys.APIKeyCreator(ctx, clientID)
 		switch {
 		case err != nil:
-			log.Printf("core: API key creator lookup unavailable: %v", err)
-			return ErrAuthzUnavailable
+			return creatorLookupUnavailable(err)
 		case !isKey:
 			// clientID is a person, or an operator-provisioned client: the
 			// decision already made for it stands.
 			return nil
+		case stream && depth == 0 && b.outsideKeyWorkspace(ctx, id, object):
+			// Asked only now: a person's stream may be in any of their
+			// workspaces.
+			return ErrForbidden
 		case creator == "":
 			if !unattributedKeyRelations[relation] {
 				return ErrForbidden
@@ -124,6 +128,26 @@ func (b *Base) keyCeiling(ctx context.Context, id Identity, relation, object str
 	return ErrForbidden
 }
 
+// outsideKeyWorkspace is I2 in depth: a key's tuples exist only in the
+// workspace it is bound to, and a workspace decision is refused anywhere else
+// even if a stray tuple (a hand-written grant) says otherwise. The resolution
+// is the cached one every request already makes.
+func (b *Base) outsideKeyWorkspace(ctx context.Context, id Identity, object string) bool {
+	workspaceID, isWorkspace := strings.CutPrefix(object, WorkspaceObjectPrefix)
+	if !isWorkspace || b.Workspace == nil {
+		return false
+	}
+	home, bound := b.Workspace.Tenant(ctx, id)
+	return !bound || home != workspaceID
+}
+
+// creatorLookupUnavailable fails a key decision closed: a creator that cannot
+// be read is never an allow.
+func creatorLookupUnavailable(err error) error {
+	log.Printf("core: API key creator lookup unavailable: %v", err)
+	return ErrAuthzUnavailable
+}
+
 // KeyCreator names who minted the caller when it is a bex API key. isKey is
 // false for every other caller (a person, a delegated OAuth token, an
 // operator-provisioned client, a deployment with no key registry); creator is
@@ -136,8 +160,7 @@ func (b *Base) KeyCreator(ctx context.Context) (creator string, isKey bool, err 
 	}
 	creator, isKey, err = b.KeyCreators.APIKeyCreator(ctx, id.KeyClientID())
 	if err != nil {
-		log.Printf("core: API key creator lookup unavailable: %v", err)
-		return "", false, ErrAuthzUnavailable
+		return "", false, creatorLookupUnavailable(err)
 	}
 	return creator, isKey, nil
 }

@@ -270,6 +270,28 @@ func (g *Gate) check(ctx context.Context, sc scope, id core.Identity) error {
 	if err != nil {
 		return g.unavailable(sc, "resolving principal", err)
 	}
+	return g.enforce(ctx, sc, id, p)
+}
+
+// enforce is decide for a principal that may still turn out to be an API key
+// (principal.mayBeKey): when Kratos does not say its subject is a person, the
+// key registry says whether it is a key, and a key is decided by its creator,
+// as its own requests are. The registry is asked only then, so a person's
+// ticket or SSH key never needs it to answer; when it cannot answer for
+// anyone else, the check fails closed.
+func (g *Gate) enforce(ctx context.Context, sc scope, id core.Identity, p principal) error {
+	err := g.decide(ctx, sc, id, p)
+	if !errors.Is(err, errNotAPerson) {
+		return err
+	}
+	k, err := g.keyCreatorOf(ctx, p.subject)
+	if err != nil {
+		return g.unavailable(sc, "resolving a ticket's key", err)
+	}
+	p.mayBeKey = false
+	if k.isKey {
+		p = k.principal()
+	}
 	return g.decide(ctx, sc, id, p)
 }
 
@@ -335,11 +357,11 @@ func (g *Gate) AssessAPIKey(ctx context.Context, required core.LoginRequirements
 // Google login. It counts no refusal.
 func (g *Gate) AssessSSHKey(ctx context.Context, required core.LoginRequirements, subject string, signIn core.SignIn) (bool, error) {
 	id := core.Identity{Subject: subject, Method: core.MethodSSH, SignIn: signIn}
-	return g.assess(ctx, required, id, principal{subject: subject})
+	return g.assess(ctx, required, id, principal{subject: subject, mayBeKey: true})
 }
 
 func (g *Gate) assess(ctx context.Context, required core.LoginRequirements, id core.Identity, p principal) (bool, error) {
-	return meets(g.decide(ctx, scope{required: required}, id, p))
+	return meets(g.enforce(ctx, scope{required: required}, id, p))
 }
 
 // meets turns a decision into an answer: a refusal is false, an outage an
@@ -375,6 +397,8 @@ func (g *Gate) checkTwoFactor(ctx context.Context, sc scope, p principal) error 
 		// so no second factor can ever be shown for it. Exempting it would let an
 		// orphaned key bypass the setting; refuse it like a key with no creator.
 		return g.unattributed(sc)
+	case !e.human && p.mayBeKey:
+		return errNotAPerson
 	case !e.human:
 		// Kratos does not know this subject: a platform principal that has nothing
 		// to enroll, and blocking it would lock out the platform itself.
@@ -400,8 +424,8 @@ func (g *Gate) checkTwoFactor(ctx context.Context, sc scope, p principal) error 
 //     carrying the browser session it was consented from — counts when that
 //     sign-in is one of methods. A human token with no recorded sign-in
 //     (minted before the stamp) does not count: signing in again is cheap.
-//   - Anything else — background work acting as a member, a gateway ticket —
-//     has no sign-in of its own. Each ticket was minted by a call that passed
+//   - Anything else — background work acting as a member, a person's gateway
+//     ticket — has no sign-in of its own. Each ticket was minted by a call that passed
 //     this check, so what is left to ask is the member's account: a password
 //     credential for "pwd", or a linked Google account that matches their
 //     email for "google". A subject Kratos does not know is a platform
@@ -418,6 +442,13 @@ func (g *Gate) checkLoginMethods(ctx context.Context, sc scope, id core.Identity
 			signIn = p.keySignIn
 		}
 		if signIn == core.SignInUnrecorded {
+			if p.mayBeKey {
+				// An unstamped SSH key is exempt when a person owns it. Kratos
+				// being unable to say so is no refusal: the registry can.
+				if a, err := g.googleAccountOf(ctx, p.subject); err != nil || !a.human {
+					return errNotAPerson
+				}
+			}
 			return nil
 		}
 		if p.subject == "" {
@@ -429,7 +460,7 @@ func (g *Gate) checkLoginMethods(ctx context.Context, sc scope, id core.Identity
 		if p.subject == "" {
 			return nil // a platform principal: nobody to check
 		}
-		return g.accountMeets(ctx, sc, p.subject, methods, refuse)
+		return g.accountMeets(ctx, sc, p, methods, refuse)
 	}
 	switch {
 	case !methods.Admits(signIn):
@@ -457,13 +488,16 @@ func (g *Gate) googleAccountMeets(ctx context.Context, sc scope, subject string,
 // accountMeets is the rule for a principal with no sign-in of its own: the
 // member's account holds a method of the set — a linked Google account that
 // matches their email for "google", a password credential for "pwd". A
-// subject Kratos does not know is a platform principal and is exempt.
-func (g *Gate) accountMeets(ctx context.Context, sc scope, subject string, methods core.LoginMethods, refuse func() error) error {
+// subject Kratos does not know is a platform principal and is exempt, unless
+// it may be an API key (errNotAPerson).
+func (g *Gate) accountMeets(ctx context.Context, sc scope, p principal, methods core.LoginMethods, refuse func() error) error {
 	if methods.Has(core.LoginMethodGoogle) {
-		a, err := g.googleAccountOf(ctx, subject)
+		a, err := g.googleAccountOf(ctx, p.subject)
 		switch {
 		case err != nil:
 			return g.unavailable(sc, "reading the Google account", err)
+		case !a.human && p.mayBeKey:
+			return errNotAPerson
 		case !a.human:
 			return nil // Kratos does not know this subject: a platform principal
 		case a.matches:
@@ -471,10 +505,12 @@ func (g *Gate) accountMeets(ctx context.Context, sc scope, subject string, metho
 		}
 	}
 	if methods.Has(core.LoginMethodPassword) {
-		pw, err := g.passwordOf(ctx, subject)
+		pw, err := g.passwordOf(ctx, p.subject)
 		switch {
 		case err != nil:
 			return g.unavailable(sc, "reading the password credential", err)
+		case !pw.human && p.mayBeKey:
+			return errNotAPerson
 		case !pw.human:
 			return nil // Kratos does not know this subject: a platform principal
 		case pw.has:
@@ -563,17 +599,31 @@ func (g *Gate) ObjectWorkspace(ctx context.Context, object string) (string, erro
 //     creator, or a token naming no client at all, is unattributable, which
 //     would be a hole around the 2FA setting, so it comes back as subject ""
 //     with viaKey true for refusal.
-//   - Everything else — a Kratos session, a human OAuth token, a gateway or
-//     ticket identity — is its own Subject.
+//   - A gateway ticket, a sandbox connect token or a native SSH key
+//     (id.MayBeAPIKey) names a person or the API key that opened it, and does
+//     not say which. It starts as its own Subject with mayBeKey true, and
+//     enforce settles it.
+//   - Everything else — a Kratos session, a human OAuth token — is its own
+//     Subject.
 type principal struct {
 	subject   string
 	viaKey    bool
+	mayBeKey  bool
 	keySignIn core.SignIn
+}
+
+// errNotAPerson is a rule's answer for a mayBeKey principal whose subject
+// Kratos does not say is a person. It never leaves enforce.
+var errNotAPerson = core.Err("the subject is not known to be a person")
+
+// principal is whose account decides for a key of this creator.
+func (k keyCreator) principal() principal {
+	return principal{subject: k.creator, viaKey: true, keySignIn: k.signIn}
 }
 
 func (g *Gate) principal(ctx context.Context, id core.Identity) (principal, error) {
 	if !id.IsAPIKey() {
-		return principal{subject: id.Subject}, nil
+		return principal{subject: id.Subject, mayBeKey: id.MayBeAPIKey()}, nil
 	}
 	clientID := id.KeyClientID()
 	if clientID == "" {
@@ -586,7 +636,7 @@ func (g *Gate) principal(ctx context.Context, id core.Identity) (principal, erro
 	case !k.isKey:
 		return principal{}, nil
 	}
-	return principal{subject: k.creator, viaKey: true, keySignIn: k.signIn}, nil
+	return k.principal(), nil
 }
 
 // APIKeyCreator implements core.KeyCreatorResolver over the same cached lookup

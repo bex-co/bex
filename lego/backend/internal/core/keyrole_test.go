@@ -555,3 +555,54 @@ func (p platformClients) IsPlatformClient(_ context.Context, clientID string) (b
 func (p platformClients) IsPlatformClientFresh(ctx context.Context, clientID string) (bool, error) {
 	return p.IsPlatformClient(ctx, clientID)
 }
+
+// A stream a key opened is held to its creator as the key's requests are,
+// whichever ticket or token carries it: a tuple that outlived the creator's
+// demotion gives it nothing more.
+func TestAStreamAKeyOpenedIsCappedAtItsCreator(t *testing.T) {
+	m := newRoleModel()
+	m.grant("person-a", "tea-a", "viewer")    // demoted
+	m.grant("key-a", "tea-a", "developer")    // the re-seat that lags
+	m.grant("person-b", "tea-a", "developer") // still a Developer
+	m.grant("key-b", "tea-a", "developer")
+	m.grant("key-b", "tea-b", "developer") // a stray tuple
+	m.grant("key-old", "tea-a", "admin")
+	m.grant("person-b", "tea-b", "developer")
+	b := &Base{
+		Authz:             m,
+		Workspace:         fakeWorkspace{"key-a": "tea-a", "key-b": "tea-a", "key-old": "tea-a", "person-b": "tea-a"},
+		KeyCreators:       keyCreators{err: errors.New("the key registry must not be asked about a stream")},
+		StreamKeyCreators: keyCreators{creators: map[string]string{"key-a": "person-a", "key-b": "person-b", "key-old": ""}},
+	}
+	for _, method := range []string{MethodSSH, MethodShell, MethodAgentAttach, MethodSandboxExec, MethodSandboxConnect, MethodSandboxFileConnect} {
+		for _, tc := range []struct {
+			subject, relation, workspace string
+			allowed                      bool
+		}{
+			{"key-a", RelCanViewSensitive, "tea-a", false},
+			{"key-a", RelCanCreate, "tea-a", false},
+			{"key-a", RelCanView, "tea-a", true},
+			{"key-b", RelCanViewSensitive, "tea-a", true},
+			{"key-b", RelCanViewSensitive, "tea-b", false}, // not its workspace
+			{"key-old", RelCanViewSensitive, "tea-a", true},
+			{"key-old", RelCanManage, "tea-a", false},
+			// A person works in each of their workspaces, not only the first.
+			{"person-b", RelCanViewSensitive, "tea-a", true},
+			{"person-b", RelCanViewSensitive, "tea-b", true},
+		} {
+			ctx := WithIdentity(context.Background(), Identity{Subject: tc.subject, Method: method})
+			for name, authorize := range map[string]func(context.Context, string, string) error{"cached": b.checkAuthz, "fresh": b.AuthorizeFreshOn} {
+				err := authorize(ctx, tc.relation, WorkspaceObject(tc.workspace))
+				if tc.allowed && err != nil || !tc.allowed && !errors.Is(err, ErrForbidden) {
+					t.Errorf("%s %s: %s on %s = %v, want allowed %v", method, name, tc.subject+" "+tc.relation, tc.workspace, err, tc.allowed)
+				}
+			}
+		}
+	}
+
+	b.StreamKeyCreators = keyCreators{err: errors.New("store down")}
+	ctx := WithIdentity(context.Background(), Identity{Subject: "key-b", Method: MethodShell})
+	if err := b.AuthorizeFreshOn(ctx, RelCanViewSensitive, WorkspaceObject("tea-a")); !errors.Is(err, ErrAuthzUnavailable) {
+		t.Fatalf("a creator that cannot be read = %v, want ErrAuthzUnavailable", err)
+	}
+}

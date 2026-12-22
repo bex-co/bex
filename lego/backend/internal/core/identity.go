@@ -147,6 +147,18 @@ func (i Identity) AuditActor() string { return cmp.Or(i.AuditSubject, i.Subject)
 // needs one must look up the key's creator.
 func (i Identity) IsAPIKey() bool { return i.Method == MethodOAuth2 && !i.Human }
 
+// MayBeAPIKey reports whether the identity was built from a gateway ticket, a
+// sandbox connect token or a native SSH key: its Subject is whoever opened the
+// stream, a person or a bex API key's client id, and Method does not say which.
+// Whatever holds a key to its creator must find out for these methods too.
+func (i Identity) MayBeAPIKey() bool {
+	switch i.Method {
+	case MethodSSH, MethodShell, MethodAgentAttach, MethodSandboxExec, MethodSandboxConnect, MethodSandboxFileConnect:
+		return true
+	}
+	return false
+}
+
 // KeyClientID is the OAuth client id of an API key caller: ClientID, or the
 // Subject when only that is set (a machine token's sub is its client id).
 func (i Identity) KeyClientID() string { return cmp.Or(i.ClientID, i.Subject) }

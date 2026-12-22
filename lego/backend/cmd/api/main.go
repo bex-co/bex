@@ -1161,6 +1161,11 @@ func wireTwoFactor(deps *api.Deps, base *core.Base, st *store.PGStore, registere
 	// The same cached creator lookup caps every API key at its creator's
 	// current decision (w9/m481); without Keys it fails every key closed.
 	base.KeyCreators = gate
+	// A stream names its key only by subject, so people's streams are asked
+	// about too: the membership rows answer, and Hydra is never needed.
+	if st != nil {
+		base.StreamKeyCreators = st
+	}
 	deps.TwoFactorChanged = gate.Invalidate
 	// The enable confirmation lists who a requirement would block by the
 	// gate's own assessment (w7/m471); a missing lookup answers "could not

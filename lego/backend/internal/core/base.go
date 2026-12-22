@@ -586,6 +586,12 @@ type Base struct {
 	// mode, where keys are unbound and hold no tuple, and the SSH gateway,
 	// which never authenticates an API key.
 	KeyCreators KeyCreatorResolver
+	// StreamKeyCreators is KeyCreators for a gateway ticket, a sandbox connect
+	// token or a native SSH key (Identity.MayBeAPIKey), in bex-api and the SSH
+	// gateway alike. It is asked about people too, so it reads the membership
+	// rows in Postgres, which every such stream already needs, and never
+	// Hydra. nil => the store-off mode, as KeyCreators.
+	StreamKeyCreators KeyCreatorResolver
 	// KeyGrants reads the permissions a bex API key was granted (keygrant.go,
 	// w9/m496): the dispatch gate refuses an operation outside them. nil =>
 	// every key acts with All, the store-off mode, where no key can be scoped.

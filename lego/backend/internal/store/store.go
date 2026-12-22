@@ -1424,6 +1424,23 @@ func (s *PGStore) BoundAPIKeyGrant(ctx context.Context, clientID string) (core.K
 	return core.AllKeyGrant(), false, nil
 }
 
+// APIKeyCreator implements core.KeyCreatorResolver from the key's machine row:
+// the creator it records ("" for none), and isKey=false for a subject with no
+// such row, a person among them. It needs no Hydra, so it is what holds a
+// stream a key opened to its creator's role (core.Base.StreamKeyCreators), and
+// the SSH gateway's role can read it.
+func (s *PGStore) APIKeyCreator(ctx context.Context, clientID string) (creator string, isKey bool, err error) {
+	err = s.Pool.QueryRow(ctx, `
+		SELECT coalesce(created_by, '') FROM tenant_members
+		WHERE subject = $1 AND kind = 'machine' LIMIT 1`, clientID).Scan(&creator)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return creator, err == nil, err
+}
+
+var _ core.KeyCreatorResolver = (*PGStore)(nil)
+
 // APIKeyGrantsOfTenant is APIKeyGrant for every key bound to tenantID, in one
 // query: the list of a workspace's keys reads them all at once.
 func (s *PGStore) APIKeyGrantsOfTenant(ctx context.Context, tenantID string) (map[string]core.KeyGrant, error) {

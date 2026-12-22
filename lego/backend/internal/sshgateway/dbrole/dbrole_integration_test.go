@@ -164,6 +164,12 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 	}
 	exercised["SSHKeyByFingerprint"] = true
 
+	// The creator of the key behind a stream (core.Base.StreamKeyCreators,
+	// SELECT tenant_members).
+	if _, isKey, err := st.APIKeyCreator(ctx, "key-none"); err != nil || isKey {
+		t.Errorf("APIKeyCreator under scoped role = %v, %v, want no key", isKey, err)
+	}
+
 	// Unique per run — the CI Postgres is shared and additive across runs, and the
 	// scoped role deliberately cannot DELETE ssh_sessions, so a fixed id would
 	// collide on re-run. Admin cleans the seeded rows up afterward.

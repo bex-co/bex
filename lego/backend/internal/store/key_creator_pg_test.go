@@ -227,6 +227,16 @@ func TestRecordKeyCreatorsSeatsLegacyKeysOnce(t *testing.T) {
 	if role, by := boundRole(t, st, ws.ID, unstamped); role != "developer" || by != "" {
 		t.Errorf("unstamped key = %s by %q, want an unattributed developer", role, by)
 	}
+	// What holds a key's streams to its creator reads the same rows; a
+	// person, or a subject with no row, is no key.
+	for _, tc := range []struct {
+		subject, creator string
+		isKey            bool
+	}{{legacy, admin, true}, {unstamped, "", true}, {admin, "", false}, {"nobody-" + run, "", false}} {
+		if by, isKey, err := st.APIKeyCreator(ctx, tc.subject); err != nil || by != tc.creator || isKey != tc.isKey {
+			t.Errorf("APIKeyCreator(%s) = %q, %v, %v, want %q, %v", tc.subject, by, isKey, err, tc.creator, tc.isKey)
+		}
+	}
 	// Idempotent: a second start changes nothing.
 	if again, err := st.RecordKeyCreators(ctx, map[string]string{legacy: admin, orphan: gone}); err != nil || again != 0 {
 		t.Errorf("second RecordKeyCreators = %d, %v, want 0", again, err)

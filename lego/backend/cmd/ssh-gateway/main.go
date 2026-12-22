@@ -110,6 +110,16 @@ func newKeyGrantGate(secret, apiURL string) *sshgateway.KeyGrantGate {
 	return gate
 }
 
+// newBase builds the authorization kernel every transport shares, all but its
+// two-factor gate. A stream an API key opened is held to its creator's role
+// from the same store the gateway resolves workspaces from.
+func newBase(cl client.Client, checker core.Checker, st *store.PGStore) *core.Base {
+	return &core.Base{
+		Client: cl, Namespace: env.Or("BEX_API_NAMESPACE", "default"),
+		Authz: checker, Audit: st, Workspace: tenancy.NewTenantService(st, nil), StreamKeyCreators: st,
+	}
+}
+
 func main() {
 	// Three lifetimes (w6/m482, w6/152, docs/ADR035-ssh.md § Sessions across a
 	// gateway release). readyCtx is readiness': SIGTERM ends it at once, so the
@@ -186,13 +196,7 @@ func main() {
 		log.Fatalf("ssh gateway: Kubernetes exec client: %v", err)
 	}
 
-	base := &core.Base{
-		Client: kubeClient, Namespace: env.Or("BEX_API_NAMESPACE", "default"),
-		Authz: authz.NewOpenFGAChecker(fgaURL, os.Getenv("BEX_OPENFGA_TOKEN")),
-		Audit: st,
-	}
-	tenantSvc := tenancy.NewTenantService(st, nil)
-	base.Workspace = tenantSvc
+	base := newBase(kubeClient, authz.NewOpenFGAChecker(fgaURL, os.Getenv("BEX_OPENFGA_TOKEN")), st)
 	appService := &apps.Service{Base: base}
 	// Compose the SSH target resolver (ADR054 D1): srv-… App instances stay on
 	// apps.Service byte-identically; ags-… agent-session usernames route to the
