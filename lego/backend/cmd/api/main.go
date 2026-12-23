@@ -326,7 +326,7 @@ func main() {
 	if webPush != nil {
 		deps.WebPushVAPIDPublicKey = webPush.PublicKey()
 	}
-	wireObservability(&deps, cfg)
+	egress := wireObservability(&deps, cfg)
 	// Auth (docs/ADR012-auth.md): OAuth2 API keys introspected at Hydra's admin API,
 	// Kratos sessions optional. Handler() fails fast without the Hydra URL. nil key
 	// store (stdio mode without a Hydra URL) keeps the api-key verbs answering
@@ -397,6 +397,9 @@ func main() {
 		defer pool.Close()
 
 		st = store.NewPGStore(pool)
+		if egress != nil {
+			egress.Store = st
+		}
 		// One instant for every workspace: the sandbox meter writes by it and
 		// the usage reads price by it (w22/m314).
 		st.SandboxUsageBilledFrom = pricing.Default.SandboxUsageBilledFrom()
@@ -983,8 +986,10 @@ func publicRoot(ready *serve.Readiness, product http.Handler) *http.ServeMux {
 	return root
 }
 
-// wireObservability wires the optional log and metric history sources.
-func wireObservability(deps *api.Deps, cfg *Config) {
+// wireObservability wires the optional log and metric history sources. It
+// returns the reader of the bandwidth reads, nil without Prometheus, for the
+// control plane's store to be wired into.
+func wireObservability(deps *api.Deps, cfg *Config) *egressquery.Reader {
 	// Durable log history, wired only when BEX_LOKI_URL is set: QueryLogs/Logs
 	// then read Loki (history survives pod restarts) instead of live pod logs.
 	// Unset => the pod-log path runs byte-identical to before (docs/ADR010-observability.md).
@@ -1014,10 +1019,11 @@ func wireObservability(deps *api.Deps, cfg *Config) {
 	// cAdvisor, preferred over the metrics-server snapshot; Prometheus set but
 	// unreachable surfaces the query error, it does not silently fall back).
 	promURL := cfg.PromURL
+	var egress *egressquery.Reader
 	if promURL != "" {
 		// One reader, so the bandwidth chart and the month-to-date figure share
 		// the hours either has read.
-		egress := egressquery.NewReader(promURL, nil)
+		egress = egressquery.NewReader(promURL, nil)
 		deps.RequestMetrics = metrics.NewPrometheusRequestSource(promURL, nil, egress)
 		deps.ResourceMetricsRange = metrics.NewPrometheusResourceSource(promURL, nil)
 		deps.ResourceLimitRange = metrics.NewPrometheusResourceLimitSource(promURL, nil)
@@ -1037,6 +1043,7 @@ func wireObservability(deps *api.Deps, cfg *Config) {
 		deps.DatastoreResource = metrics.NewPrometheusDatastoreResourceSource(promURL, nil)
 		deps.DatastoreActivity = metrics.NewPrometheusDatastoreActivitySource(promURL, nil)
 	}
+	return egress
 }
 
 // wireAuthz installs the OpenFGA checker on base; the fail-closed posture a
@@ -2504,7 +2511,7 @@ func configureRateLimiters(ctx context.Context, srv *api.Server, cfg *Config, st
 
 	if st != nil {
 		srv.RateLimitStore = st
-		go pruneRateLimitBucketsLoop(ctx, st)
+		go pruneLoop(ctx, st)
 	}
 
 	// Rate limiting + request caps (w7/m3). BEX_RATE_LIMIT=0 disables the limiter.
@@ -2602,7 +2609,9 @@ func configureRateLimiters(ctx context.Context, srv *api.Server, cfg *Config, st
 	}
 }
 
-func pruneRateLimitBucketsLoop(ctx context.Context, st *store.PGStore) {
+// pruneLoop deletes the rows of the API's own short-lived tables once they are
+// of no use: idle rate-limit buckets, and egress hours no read covers any more.
+func pruneLoop(ctx context.Context, st *store.PGStore) {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 	for {
@@ -2613,6 +2622,9 @@ func pruneRateLimitBucketsLoop(ctx context.Context, st *store.PGStore) {
 			pCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			if _, err := st.PruneRateLimitBuckets(pCtx, time.Now()); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("bex-api: prune rate-limit buckets: %v", err)
+			}
+			if err := st.PruneEgressHours(pCtx, time.Now().Add(-egressquery.HoursKept)); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("bex-api: prune egress hours: %v", err)
 			}
 			cancel()
 		}

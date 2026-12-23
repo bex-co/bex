@@ -396,6 +396,10 @@ func TestReaderMatchesTheWholeWindowOnPrometheus(t *testing.T) {
 				c.change(f)
 				prom := newPromtoolServer(t, f.series(spec))
 				reader := NewReader(prom.URL, prom.Client())
+				// The Reader of a process that started later, over the same store.
+				restarted := NewReader(prom.URL, refusingHours(prom.Client()))
+				reader.Store = newMemoryHours()
+				restarted.Store = reader.Store
 				var whole []evaluation // for each window, what the reads asked before they were split
 				for _, w := range windows {
 					hour := w.end / hourSeconds * hourSeconds
@@ -420,6 +424,10 @@ func TestReaderMatchesTheWholeWindowOnPrometheus(t *testing.T) {
 					bytes, healthy, err := reader.MonthToDate(context.Background(), spec, since, at)
 					if err != nil || healthy != wantHealthy || math.Abs(bytes-wantBytes) > 1e-6*max(wantBytes, 1) {
 						t.Errorf("%s: MonthToDate = %v bytes, healthy %t, %v, want %v and %t", w.name, bytes, healthy, err, wantBytes, wantHealthy)
+					}
+					again, healthyAgain, err := restarted.MonthToDate(context.Background(), spec, since, at)
+					if err != nil || again != bytes || healthyAgain != healthy {
+						t.Errorf("%s: MonthToDate from stored hours = %v bytes, healthy %t, %v, want %v and %t", w.name, again, healthyAgain, err, bytes, healthy)
 					}
 				}
 			})

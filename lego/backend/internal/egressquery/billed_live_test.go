@@ -251,8 +251,10 @@ func TestTargetHealthOnRecordedHours(t *testing.T) {
 // from a live Prometheus, read-only, both ways at one instant: in one query per
 // figure over the whole window, as bex-api did before w27/m1134, and through a
 // Reader. It fails when the bytes or a source's health differ, and logs how
-// long each took: the queries one after another, a Reader's first read and its
-// second. A window that starts before the history is unhealthy either way for
+// long each took: the queries one after another, a Reader's first read, its
+// second, and the first of a Reader that starts empty over the hours the other
+// stored, as after a rollout (w27/008). Beside each of the Readers' it logs
+// Prometheus's own time for the slowest source, which a read waits for. A window that starts before the history is unhealthy either way for
 // want of samples, so two more lie inside it: the last day, and all of it.
 //
 // Name each service with its Traefik routers, and a past instant for the
@@ -278,8 +280,16 @@ func TestReaderOnRecordedHours(t *testing.T) {
 		} {
 			t.Run(id+"/"+window.name, func(t *testing.T) {
 				since := window.since
-				reader := NewReader(base, nil)
-				var whole, first, second time.Duration
+				reader, restarted := NewReader(base, nil), NewReader(base, nil)
+				reader.Store = newMemoryHours()
+				restarted.Store = reader.Store
+				reads := []struct {
+					name    string
+					reader  *Reader
+					took    time.Duration
+					slowest execTime
+				}{{name: "first read", reader: reader}, {name: "second read", reader: reader}, {name: "first read after a rollout", reader: restarted}}
+				var whole time.Duration
 				timed := func(took *time.Duration, read func()) {
 					began := time.Now()
 					read()
@@ -296,18 +306,26 @@ func TestReaderOnRecordedHours(t *testing.T) {
 							wantBytes += mustInstant(t, base, ExactDelta(spec, current), at)
 						}
 					})
-					for _, took := range []*time.Duration{&first, &second} {
-						timed(took, func() { bytes, healthy, err = reader.MonthToDate(context.Background(), spec, since, at) })
+					for i := range reads {
+						read, prom := &reads[i], &execTime{}
+						read.reader.hc = &http.Client{Transport: prom}
+						timed(&read.took, func() { bytes, healthy, err = read.reader.MonthToDate(context.Background(), spec, since, at) })
 						if err != nil {
 							t.Fatal(err)
 						}
 						if math.Abs(bytes-wantBytes) >= 0.5 || healthy != want {
-							t.Errorf("%s: %.0f bytes, healthy %t, want %.0f and %t", spec.Source, bytes, healthy, wantBytes, want)
+							t.Errorf("%s, %s: %.0f bytes, healthy %t, want %.0f and %t", read.name, spec.Source, bytes, healthy, wantBytes, want)
+						}
+						if prom.total >= read.slowest.total {
+							read.slowest = *prom
 						}
 					}
 					t.Logf("%s: %.0f bytes, healthy %t", spec.Source, bytes, healthy)
 				}
-				t.Logf("three sources in turn: whole-window queries %s, first read %s, second read %s", whole, first, second)
+				t.Logf("three sources in turn: whole-window queries %s", whole)
+				for _, read := range reads {
+					t.Logf("%s: %s, slowest source %s of Prometheus's time in %d queries", read.name, read.took, read.slowest.total, read.slowest.queries)
+				}
 			})
 		}
 	}

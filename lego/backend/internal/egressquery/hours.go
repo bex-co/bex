@@ -18,6 +18,8 @@ package egressquery
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"maps"
 	"net/http"
@@ -60,6 +62,10 @@ const (
 // each once and keeps the answer; a read then queries only the parts of its
 // window outside those hours. Share one Reader between the reads of a process.
 type Reader struct {
+	// Store, when set before the first read, keeps the answers for the next
+	// process and the other replicas too.
+	Store HourStore
+
 	base string
 	hc   *http.Client
 	now  func() time.Time
@@ -83,7 +89,7 @@ type hourAnswers struct {
 // hours returns query's answers in each whole hour from the one that ends at
 // first through the one that ends at last, evaluated every step seconds up to
 // the hour's end. One query is always read at one step, which divides an hour.
-// It asks Prometheus only for the hours it does not hold.
+// It asks Prometheus only for the hours neither it nor the store holds.
 func (r *Reader) hours(ctx context.Context, query string, step, first, last int64) ([][]termSample, error) {
 	kept := r.answers(query)
 	select {
@@ -93,6 +99,7 @@ func (r *Reader) hours(ctx context.Context, query string, step, first, last int6
 		return nil, ctx.Err()
 	}
 	settled := r.now().Unix() - hourSettled
+	r.recall(ctx, query, kept, first, min(last, settled/hourSeconds*hourSeconds))
 	out := make([][]termSample, 0, (last-first)/hourSeconds+1)
 	for end := first; end <= last; {
 		if answer, ok := kept.byEnd[end]; ok {
@@ -111,12 +118,14 @@ func (r *Reader) hours(ctx context.Context, query string, step, first, last int6
 		if err != nil {
 			return nil, err
 		}
+		ended := map[int64][]termSample{}
 		for ; end <= until; end += hourSeconds {
 			if end <= settled {
-				kept.byEnd[end] = read[end]
+				kept.byEnd[end], ended[end] = read[end], read[end]
 			}
 			out = append(out, read[end])
 		}
+		r.share(ctx, query, ended)
 	}
 	keep := min(hoursKept, int(maxRangePoints*step/hourSeconds)+1) // the longest read's, the hour before a chart included
 	if extra := len(kept.byEnd) - keep; extra > 0 {
@@ -437,11 +446,15 @@ type termSample struct {
 // termSeries is what tells a term's series apart, shared by its samples.
 type termSeries struct {
 	term, instance string
-	labels         string // every label, so one target's series in two hours are one
+	labels         string // a digest of every label, so one target's series in two hours are one
 }
 
 func newTermSeries(metric map[string]string) *termSeries {
-	return &termSeries{term: metric[termLabel], instance: metric["instance"], labels: fmt.Sprintf("%q", metric)}
+	if len(metric) == 0 {
+		return &termSeries{}
+	}
+	labels := sha256.Sum256(fmt.Appendf(nil, "%q", metric))
+	return &termSeries{term: metric[termLabel], instance: metric["instance"], labels: base64.RawStdEncoding.EncodeToString(labels[:12])}
 }
 
 // healthyPieces combines the terms of w's pieces, in order, into the verdict
