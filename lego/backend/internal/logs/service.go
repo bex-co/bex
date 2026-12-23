@@ -2680,29 +2680,67 @@ func (c *requestCursor) admitAt(ts time.Time, e LogEntry) bool {
 
 // pollRequestLogs is the subscribe stream's store producer (w4/m237): every
 // RequestPollInterval it reads the request lines that have reached the log
-// store since the cursor and feeds the same merge channel the pod follows
-// feed, so app and request lines interleave on one stream. It runs on the
-// tail's revalidated ctx, so a revoked grant ends it with the pods. A store
-// error retries next tick — a Loki blip must not tear down an established
-// tail, exactly like a failed pod re-list.
+// store since the furthest-behind cursor and feeds the same merge channel
+// the pod follows feed, so app and request lines interleave on one stream.
+// It runs on the tail's revalidated ctx, so a revoked grant ends it with the
+// pods. A store error retries next tick — a Loki blip must not tear down an
+// established tail, exactly like a failed pod re-list.
+//
+// Each instance keeps its own cursor (w36/m1046's rule, as the sandbox
+// group's tail keeps one per sandbox): an instance's lines reach the store
+// in the order it wrote them, but two instances' do not, so one instance's
+// newest line must not move another's cursor — a line that reaches the
+// store late, older than a line already sent from another instance, is
+// still sent, once. Lines with no instance share the "" cursor.
 func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace string, ch chan<- LogEntry) {
 	pq := q
 	pq.Types = []string{LogTypeRequest}
 	pq.Direction = DirectionForward
 	pq.Limit = maxLogLimit
 	pq.End = time.Time{}
-	cursor := newRequestCursor(q.Since)
+	cursors := map[string]*requestCursor{}
+	// scanFrom is where the next read starts: the cursor furthest behind,
+	// or the subscription's start before any line was sent.
+	scanFrom := func() time.Time {
+		var behind time.Time
+		for _, c := range cursors {
+			if behind.IsZero() || c.at.Before(behind) {
+				behind = c.at
+			}
+		}
+		if behind.IsZero() {
+			return q.Since
+		}
+		return behind
+	}
+	// cursorFor is an instance's cursor, created at the subscription's
+	// start: an instance first seen mid-tail may hold lines from it.
+	cursorFor := func(instance string) *requestCursor {
+		c, ok := cursors[instance]
+		if !ok {
+			c = newRequestCursor(q.Since)
+			cursors[instance] = c
+		}
+		return c
+	}
 	tick := func() {
 		// Drain a burst within the tick: a full page with fresh lines means
 		// the next page is already in the store.
 		for range 10 {
 			// Bound the scan window on a quiet subscription: the emitted
-			// cursor barely moves while the store query's end is now, so an
+			// cursors barely move while the store query's end is now, so an
 			// unfloored Since would re-scan the subscription's whole life
 			// every tick (and a path/host/text filter takes the sliced scan
-			// path). One minute of overlap is far beyond shipper ingest lag;
-			// the dedupe cursor still guarantees exactly-once inside it.
-			pq.Since = cursor.at
+			// path). The scan therefore starts one minute behind the
+			// furthest-behind cursor, never before the subscription's
+			// start or the last minute: one minute of overlap is far
+			// beyond shipper ingest lag, so a lagging instance's older
+			// line is still in the window, and the dedupe cursors
+			// guarantee exactly-once inside it.
+			pq.Since = scanFrom().Add(-time.Minute)
+			if pq.Since.Before(q.Since) {
+				pq.Since = q.Since
+			}
 			if floor := time.Now().Add(-time.Minute); pq.Since.Before(floor) {
 				pq.Since = floor
 			}
@@ -2712,7 +2750,7 @@ func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace str
 			}
 			fresh := 0
 			for _, e := range entries {
-				if !cursor.admit(e) {
+				if !cursorFor(e.Labels[LabelInstance]).admit(e) {
 					continue
 				}
 				fresh++
