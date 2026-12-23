@@ -229,7 +229,7 @@ func (s *Service) buildOrigins(ctx context.Context, a *appv1alpha1.App, rows ...
 	}
 	var digests []string
 	for _, d := range rows {
-		if digest := recordedDigest(d); digest != "" && !slices.Contains(digests, digest) {
+		if digest := d.PulledDigest(); digest != "" && !slices.Contains(digests, digest) {
 			digests = append(digests, digest)
 		}
 	}
@@ -252,7 +252,7 @@ func freeBuildExpired(a *appv1alpha1.App, d store.Deploy, origins map[string]sto
 		return false
 	}
 	built := d.CreatedAt
-	if origin, ok := origins[recordedDigest(d)]; ok && origin.FirstDeployedAt.Before(built) {
+	if origin, ok := origins[d.PulledDigest()]; ok && origin.FirstDeployedAt.Before(built) {
 		built = origin.FirstDeployedAt
 	}
 	return !now.Before(built.Add(freeBuildLifetime))
@@ -266,7 +266,7 @@ func builtRuntime(d store.Deploy, origins map[string]store.BuildOrigin) string {
 	if d.Runtime != "" {
 		return d.Runtime
 	}
-	return origins[recordedDigest(d)].Runtime
+	return origins[d.PulledDigest()].Runtime
 }
 
 // otherRuntime is the runtime d was built for when it is not a's current one,

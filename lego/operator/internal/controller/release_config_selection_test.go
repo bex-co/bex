@@ -924,6 +924,49 @@ func TestReleaseImageSourceFollowsTheSelectedRelease(t *testing.T) {
 	}
 }
 
+// w41/014: an environment "Save and deploy" or settings deploy reruns the
+// serving release's digest as a selection with no source release. A network
+// resolved afresh for it (a changed port) records the digest as its own
+// source; the record inherits the tag the serving release resolved it from,
+// so a service serving its saved tag's digest reads no image override. An
+// override of another digest inherits nothing.
+func TestAConfigurationOnlyReleaseKeepsTheServingDigestsSource(t *testing.T) {
+	ctx := context.Background()
+	const (
+		digest = "registry.example/api@sha256:aaaa"
+		other  = "registry.example/api@sha256:bbbb"
+	)
+	r, app := selectedReleaseFixture(t)
+	tmplFor := func(image string) corev1.PodTemplateSpec {
+		return corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: appContainerName, Image: image}}}}
+	}
+	served := app.DeepCopy()
+	served.Spec.ReleaseConfig = nil
+	served.Status.ReleaseGeneration = 1
+	served.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: digest, Source: "image:A"}
+	if err := r.recordReleasePodTemplate(ctx, served, tmplFor(digest)); err != nil {
+		t.Fatal(err)
+	}
+
+	app.Spec.Image = "image:A"
+	app.Status.ActiveRevision = "rev-1"
+	app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 3, Image: digest}
+	app.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: digest, Source: digest}
+	source := r.releaseImageSource(ctx, app, tmplFor(digest))
+	if source != "image:A" {
+		t.Fatalf("a configuration-only release's source = %q, want image:A", source)
+	}
+	if !servesSavedImage(app, digest, source) {
+		t.Fatal("the saved tag's digest, rerun, reads as an image override")
+	}
+
+	app.Spec.ReleaseConfig.Image = other
+	app.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: other, Source: other}
+	if got := r.releaseImageSource(ctx, app, tmplFor(other)); got != "" {
+		t.Fatalf("an override of another digest's source = %q, want none", got)
+	}
+}
+
 // w34-routine/074: restarting a configured-port web service, background worker,
 // or cron job from a source release whose record stored the unresolved tag (for
 // example pre-w4/754 releases or non-external images) pins spec.releaseConfig.image

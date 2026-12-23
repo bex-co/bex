@@ -976,11 +976,15 @@ func (r *AppReconciler) releaseImageSource(ctx context.Context, app *appv1alpha1
 // rollback, w4/531, w34-routine/074): the source record's ImageSource when it
 // ran the same digest, or its container image when that record stored the
 // unresolved tag (for example a configured-port, worker or cron release from
-// before w4/754) in the same canonical repository as image.
+// before w4/754) in the same canonical repository as image. A selection with
+// no source release reads the serving one (servingImageSource).
 func (r *AppReconciler) inheritedReleaseImageSource(ctx context.Context, app *appv1alpha1.App, image string) string {
 	ref := app.ActiveReleaseConfig()
-	if ref == nil || ref.SourceGeneration <= 0 {
+	if ref == nil {
 		return ""
+	}
+	if ref.SourceGeneration <= 0 {
+		return r.servingImageSource(ctx, app, image)
 	}
 	rec, err := r.readRuntimeConfigRecord(ctx, app, ref.SourceGeneration)
 	if err != nil {
@@ -994,6 +998,24 @@ func (r *AppReconciler) inheritedReleaseImageSource(ctx context.Context, app *ap
 		return srcImage
 	}
 	return ""
+}
+
+// servingImageSource is the ImageSource the serving release recorded when it
+// runs exactly image. A configuration-only release (an environment "Save and
+// deploy", a group roll, a settings deploy) reruns the serving release's
+// digest as selected (w41/014), so it keeps the tag that digest came from, and
+// a network resolved afresh for it (a changed port) is no image override. An
+// imageUrl override of another image finds none.
+func (r *AppReconciler) servingImageSource(ctx context.Context, app *appv1alpha1.App, image string) string {
+	gen := successfulReleaseGeneration(app)
+	if gen <= 0 {
+		return ""
+	}
+	rec, err := r.readRuntimeConfigRecord(ctx, app, gen)
+	if err != nil || appContainerImage(rec.template) != image {
+		return ""
+	}
+	return rec.spec.ImageSource
 }
 
 // digestResolvedFromTag reports whether digest is a digest-pinned reference in

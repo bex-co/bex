@@ -159,7 +159,7 @@ func (l *liveDeploys) ListDeploys(_ context.Context, _ string, _ store.DeployFil
 // w4/m418 (round 400): linking a group, editing its variable or secret file,
 // and unlinking it each rolled a linked image service off its imageUrl
 // override (busybox:1.37) back to the saved tag (1.36). Each must rerun the image serving; a service
-// serving its saved tag selects nothing.
+// serving its saved tag reruns the digest it resolved to (w41/014).
 func TestEnvGroupRollsKeepTheServedImage(t *testing.T) {
 	const override = "docker.io/library/busybox@sha256:a7dbc319"
 	for _, tc := range []struct {
@@ -168,7 +168,7 @@ func TestEnvGroupRollsKeepTheServedImage(t *testing.T) {
 		want string
 	}{
 		{name: "override served", live: store.Deploy{Status: store.DeployLive, Image: "docker.io/library/busybox:1.37", ResolvedImage: override}, want: override},
-		{name: "saved tag served", live: store.Deploy{Status: store.DeployLive, Image: "web:v1", ResolvedImage: "web@sha256:73aaf090"}},
+		{name: "saved tag served", live: store.Deploy{Status: store.DeployLive, Image: "web:v1", ResolvedImage: "web@sha256:73aaf090"}, want: "web@sha256:73aaf090"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := testCtx()

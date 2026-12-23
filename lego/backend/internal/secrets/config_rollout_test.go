@@ -494,16 +494,23 @@ func TestDeployingEnvironmentSaveOnAnImageServiceRerunsTheServedOverride(t *test
 	}
 }
 
-// A service serving its saved tag selects nothing, so the saved tag keeps
-// resolving and the service does not start reading image_override.
-func TestDeployingEnvironmentSaveOnAnImageServiceServingItsSavedTagSelectsNothing(t *testing.T) {
+// w41/014: a service serving its saved tag reruns the digest that tag
+// resolved to, as Render's "Save and deploy" deploys the existing build, so an
+// image pushed to the tag since waits for a standard deploy. The saved tag
+// stays as saved.
+func TestDeployingEnvironmentSaveOnAnImageServiceServingItsSavedTagRerunsItsDigest(t *testing.T) {
 	svc, deploys := imageService(savedServed)
 	saveAndDeploy(t, svc)
-	if a := readWeb(t, svc); a.Spec.ReleaseConfig != nil {
-		t.Fatalf("releaseConfig = %+v, want no selection", a.Spec.ReleaseConfig)
+	a := readWeb(t, svc)
+	want := appv1alpha1.ReleaseConfigReference{Generation: 4, Image: savedServed.ResolvedImage}
+	if a.Spec.ReleaseConfig == nil || *a.Spec.ReleaseConfig != want {
+		t.Fatalf("releaseConfig = %+v, want %+v", a.Spec.ReleaseConfig, want)
 	}
-	if rows := deploys.rows; len(rows) != 1 || rows[0].Image != "docker.io/library/busybox:1.36" {
-		t.Fatalf("rows = %+v, want one release of the saved image", rows)
+	if a.Spec.Image != "docker.io/library/busybox:1.36" {
+		t.Fatalf("saved image = %q, want it untouched", a.Spec.Image)
+	}
+	if rows := deploys.rows; len(rows) != 1 || rows[0].Image != savedServed.ResolvedImage {
+		t.Fatalf("rows = %+v, want one release of the served digest", rows)
 	}
 }
 

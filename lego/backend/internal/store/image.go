@@ -179,6 +179,31 @@ func PlatformImage(v string) bool {
 	return ok
 }
 
+// PulledDigest is the manifest digest d pulled: its image.sha, else the digest
+// its resolved reference pins, "" when it recorded neither.
+func (d Deploy) PulledDigest() string {
+	_, resolved, _ := strings.Cut(d.ResolvedImage, "@")
+	for _, candidate := range []string{d.ImageSHA, resolved} {
+		if digest.Digest(candidate).Validate() == nil {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// PinDigest is image's repository at the manifest digest pulled, its tag
+// dropped: the exact image a deploy that pulled it through image ran (w41/006,
+// w41/014). image as is when it already names a digest or pulled is "".
+func PinDigest(image, pulled string) string {
+	if pulled == "" || strings.Contains(image, "@") {
+		return image
+	}
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		image = image[:i]
+	}
+	return image + "@" + pulled
+}
+
 // DeployGitBacked reports whether a deploy row represents a Git-backed build
 // or deploy from the row's own recorded provenance rather than the resource's
 // mutable current Spec (w36/m834 t004).

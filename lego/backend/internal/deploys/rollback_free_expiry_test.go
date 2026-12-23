@@ -61,7 +61,7 @@ func freeHistory(t *testing.T, saved, running, svcType string, ages ...time.Dura
 		rows[i] = mustDeploy(t, ds, "srv-1", rows[i].ID)
 	}
 	last := rows[len(rows)-1]
-	app.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: last.Generation, Digest: recordedDigest(last)}
+	app.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: last.Generation, Digest: last.PulledDigest()}
 	svc, _ := newService(ds, app)
 	return svc, ds, rows
 }

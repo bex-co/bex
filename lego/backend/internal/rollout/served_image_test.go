@@ -66,11 +66,14 @@ func imageApp() *appv1alpha1.App {
 	}
 }
 
-// w4/m418: a configuration-only release of an image-backed service reruns the
-// image it serves when that is not the saved one (an imageUrl override), and
-// selects nothing when it serves the saved tag, has no live release, or holds
-// its change.
+// w4/m418, w41/014: a configuration-only release of an image-backed service
+// reruns the digest it serves, as Render's "Save and deploy" deploys the
+// existing build: an imageUrl override's, and the saved tag's own, so an image
+// pushed to the tag since the deploy does not replace it. It selects nothing
+// when the saved image names that digest, there is no live release, or the
+// change is held.
 func TestSelectServedImage(t *testing.T) {
+	const pulled = "sha256:9b2c0d6e3f4a5b6c7d8e9f00112233445566778899aabbccddeeff0011223344"
 	overrideRow := store.Deploy{Status: store.DeployLive, Image: overrideTag, ResolvedImage: overrideDgst}
 	savedRow := store.Deploy{Status: store.DeployLive, Image: savedTag, ResolvedImage: savedDigest}
 	// A Restart row records the digest it selected as its image.
@@ -84,20 +87,19 @@ func TestSelectServedImage(t *testing.T) {
 	}{
 		{name: "an override is served", live: []store.Deploy{overrideRow}, want: overrideDgst},
 		{name: "a Restart of the override is served", live: []store.Deploy{{Status: store.DeployLive, Image: overrideDgst, ResolvedImage: overrideDgst}}, want: overrideDgst},
-		{name: "the saved tag is served", live: []store.Deploy{savedRow}},
-		{name: "a configured-port service serves the tag as written", live: []store.Deploy{{Status: store.DeployLive, Image: savedTag, ResolvedImage: savedTag}}},
+		{name: "the saved tag's digest is served", live: []store.Deploy{savedRow}, want: savedDigest},
+		{name: "a configured-port service serves the tag as written and recorded no digest", live: []store.Deploy{{Status: store.DeployLive, Image: savedTag, ResolvedImage: savedTag}}},
+		{name: "a configured-port service serves the tag as written and recorded its digest",
+			live: []store.Deploy{{Status: store.DeployLive, Image: savedTag, ResolvedImage: savedTag, ImageSHA: pulled}},
+			want: "docker.io/library/busybox@" + pulled},
+		// The operator records the tag as the source of the digest a Restart
+		// runs; that spelling is no proof the tag still names it.
 		{name: "a Restart of the saved tag is served", live: []store.Deploy{restartedSaved}, tweak: func(a *appv1alpha1.App) {
 			a.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Image: savedDigest, Source: savedTag}
-		}},
-		// An App verified before its networks recorded digests: the operator's
-		// servesSavedImage and apps' resolvedFromSavedImage both read
-		// VerifiedImage, so a Restart of the saved tag selects nothing here too.
-		{name: "a Restart of the saved tag is served via VerifiedImage", live: []store.Deploy{restartedSaved}, tweak: func(a *appv1alpha1.App) {
-			a.Status.VerifiedImage = &appv1alpha1.VerifiedImageStatus{Image: savedDigest, Source: savedTag}
-		}},
-		{name: "a digest verified from another source is served", live: []store.Deploy{{Status: store.DeployLive, Image: savedDigest, ResolvedImage: savedDigest}}, tweak: func(a *appv1alpha1.App) {
-			a.Status.VerifiedImage = &appv1alpha1.VerifiedImageStatus{Image: savedDigest, Source: overrideTag}
 		}, want: savedDigest},
+		{name: "a rollback to an older digest of the saved tag is served", live: []store.Deploy{{Status: store.DeployLive, Trigger: store.TriggerRollback, Image: savedTag, ResolvedImage: earlierDgst}},
+			want: earlierDgst},
+		{name: "the saved image names the digest served", live: []store.Deploy{savedRow}, tweak: func(a *appv1alpha1.App) { a.Spec.Image = savedDigest }},
 		{name: "no live release", live: nil},
 		{name: "no deploy history", noHist: true, live: []store.Deploy{overrideRow}},
 		{name: "a suspended service", live: []store.Deploy{overrideRow}, tweak: func(a *appv1alpha1.App) { a.Spec.Suspended = true }},
@@ -262,16 +264,20 @@ func selectedImageFixture(t *testing.T, ref *appv1alpha1.ReleaseConfigReference,
 
 // w6/159: a settings release (a plan change) of a prebuilt-image service
 // whose release in force runs a selected image — an imageUrl override, a
-// Restart of one — keeps running it: the live deploy's digest once it serves,
-// the selected image while it is still rolling. A release in force that runs
-// the saved image selects nothing, so a held saved image ships with the plan
-// change (w8/m135), and nothing is selected for a write that changes the
-// image, holds its change, does not roll, or comes from another writer.
+// Restart of one, a rollback (w41/014) — keeps running it: the live deploy's
+// digest once it serves, the selected image while it is still rolling. A
+// standard deploy in force selects nothing, so a held saved image ships with
+// the plan change (w8/m135), and nothing is selected for a write that changes
+// the image, holds its change, does not roll, or comes from another writer.
 func TestASettingsReleaseKeepsTheSelectedImage(t *testing.T) {
 	override := &appv1alpha1.ReleaseConfigReference{Generation: 4, Image: overrideTag}
 	restart := &appv1alpha1.ReleaseConfigReference{Generation: 4, SourceGeneration: 3, Image: overrideDgst, PreserveGroupValues: true}
 	liveOverride := store.Deploy{Status: store.DeployLive, Generation: 4, Image: overrideTag, ResolvedImage: overrideDgst}
 	liveSaved3 := store.Deploy{Status: store.DeployLive, Generation: 3, Image: savedTag, ResolvedImage: savedDigest}
+	// w41/006: a rollback's row names its target's tag and runs the older
+	// digest that deploy pulled.
+	rollback := &appv1alpha1.ReleaseConfigReference{Generation: 4, SourceGeneration: 2, Image: earlierDgst}
+	liveRollback := store.Deploy{Status: store.DeployLive, Trigger: store.TriggerRollback, Generation: 4, Image: savedTag, ResolvedImage: earlierDgst}
 	plan := func(a *appv1alpha1.App) error { a.Spec.Tier = "standard"; return nil }
 	for _, tc := range []struct {
 		name    string
@@ -296,8 +302,15 @@ func TestASettingsReleaseKeepsTheSelectedImage(t *testing.T) {
 			rows: []store.Deploy{{Status: store.DeployUpdateFailed, Generation: 4, Image: overrideTag},
 				{Status: store.DeployLive, Generation: 3, Image: "docker.io/library/busybox:1.35", ResolvedImage: earlierDgst}},
 			want: earlierDgst, wantRow: earlierDgst},
-		{name: "an override that failed leaves the saved tag serving", ref: override, serving: 3,
-			rows: []store.Deploy{{Status: store.DeployUpdateFailed, Generation: 4, Image: overrideTag}, liveSaved3}, wantRow: savedTag},
+		{name: "an override that failed leaves the saved tag's digest serving", ref: override, serving: 3,
+			rows: []store.Deploy{{Status: store.DeployUpdateFailed, Generation: 4, Image: overrideTag}, liveSaved3}, want: savedDigest, wantRow: savedDigest},
+		{name: "a rollback to an older digest of the saved tag serves", ref: rollback, serving: 4,
+			rows: []store.Deploy{liveRollback}, want: earlierDgst, wantRow: earlierDgst},
+		{name: "a rollback is still rolling", ref: rollback, serving: 3,
+			rows: []store.Deploy{{Status: store.DeployUpdateInProgress, Trigger: store.TriggerRollback, Generation: 4, Image: savedTag}, liveSaved3},
+			tweak: func(a *appv1alpha1.App) {
+				a.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: earlierDgst, Source: savedTag}
+			}, want: earlierDgst, wantRow: earlierDgst},
 		{name: "a standard deploy serves the saved tag", serving: 4,
 			rows: []store.Deploy{{Status: store.DeployLive, Generation: 4, Image: savedTag, ResolvedImage: savedDigest}}, wantRow: savedTag},
 		{name: "a held image ships with the plan change", serving: 4,
@@ -368,5 +381,49 @@ func TestASettingsReleaseReportsAFailedHistoryRead(t *testing.T) {
 	})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v", err, boom)
+	}
+}
+
+// w41/014: a service saved at a tag, rolled back to the older digest of that
+// tag its first deploy pulled (w41/006), keeps running that digest through an
+// environment "Save and deploy", as Render's deploys the existing build and
+// only a standard deploy uses the saved reference again
+// (render.com/docs/rollbacks). Before, the rollback's row named the saved tag,
+// so the save selected nothing and the release pulled the tag again: the image
+// pushed to it since.
+func TestSaveAndDeployAfterARollbackKeepsTheRollbacksDigest(t *testing.T) {
+	const (
+		first  = earlierDgst // what the saved tag named at the first deploy
+		pushed = savedDigest // what it names since an image was pushed to it
+	)
+	rows := []store.Deploy{
+		{ID: "dep-rollback", Status: store.DeployLive, Trigger: store.TriggerRollback, Generation: 4, Image: savedTag, ResolvedImage: first, RollbackOf: "dep-first"},
+		{ID: "dep-second", Status: store.DeployDeactivated, Generation: 3, Image: savedTag, ResolvedImage: pushed},
+		{ID: "dep-first", Status: store.DeployDeactivated, Generation: 2, Image: savedTag, ResolvedImage: first},
+	}
+	rollback := &appv1alpha1.ReleaseConfigReference{Generation: 4, SourceGeneration: 2, Image: first}
+	cl, a := selectedImageFixture(t, rollback, 4, func(a *appv1alpha1.App) {
+		// The operator records the tag as the source of the digest the
+		// rollback runs; it is no proof the tag still names that digest.
+		a.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{Image: first, Source: savedTag}
+	})
+	ds := &liveStore{live: rows}
+	tr := &Tracker{Store: ds, AdoptionWait: -1}
+	ctx := context.Background()
+	if err := tr.PatchLocked(ctx, cl, a, store.TriggerConfigChange, func(a *appv1alpha1.App) error {
+		a.Spec.Env = append(a.Spec.Env, appv1alpha1.EnvVar{Name: "FEATURE_FLAG", Value: "on"})
+		return tr.SelectServedBuild(ctx, a)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	live := &appv1alpha1.App{}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(a), live); err != nil {
+		t.Fatal(err)
+	}
+	if want := (appv1alpha1.ReleaseConfigReference{Generation: 6, Image: first}); live.Spec.ReleaseConfig == nil || *live.Spec.ReleaseConfig != want {
+		t.Fatalf("selected %+v, want %+v", live.Spec.ReleaseConfig, want)
+	}
+	if len(ds.created) != 1 || ds.created[0].Image != first || ds.created[0].Trigger != store.TriggerConfigChange {
+		t.Fatalf("deploy rows %+v, want one config_change row recording %s", ds.created, first)
 	}
 }

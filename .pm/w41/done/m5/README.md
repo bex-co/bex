@@ -62,7 +62,7 @@ Total: **10 tasks, about 6h10m**.
   - render.com/pricing still says 5, 15 and 30, so the plan's count stays 5, 15 and 30 on every user-facing surface. Only the registry keeps one more `live-` tag, the serving build.
   - A build's age is counted from its creation, which is the first deploy of the service that ran its digest. A deploy that reused an earlier build, such as a configuration-only deploy, a restart or a rollback, carries that build's age, not its own.
 - **Render parity task included (t007):** the milestone changes what REST, GraphQL and MCP accept and what the dashboard's Deploys list offers.
-- **Related, not duplicated:** [w41/014](../../014.md) (an environment Save and deploy after a rollback pulls the saved tag again) is a separate item from w41/006, and nothing here changes it.
+- **Related, not duplicated:** [w41/014](../014.md) (an environment Save and deploy after a rollback pulls the saved tag again) is a separate item from w41/006, and nothing here changes it.
 
 ## Closeout (2026-12-22)
 

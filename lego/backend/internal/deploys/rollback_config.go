@@ -23,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opencontainers/go-digest"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -156,23 +155,7 @@ func rollbackImage(target store.Deploy) string {
 	if !registryImage(target) {
 		return target.ResolvedImage
 	}
-	pinned := recordedDigest(target)
-	if pinned == "" || strings.Contains(target.Image, "@") {
-		return target.Image
-	}
-	return strings.TrimSuffix(target.Image, ":"+imageRef(target.Image)) + "@" + pinned
-}
-
-// recordedDigest is the manifest digest d pulled: its image.sha, else the
-// digest its resolved reference pins, "" when it recorded neither.
-func recordedDigest(d store.Deploy) string {
-	_, resolved, _ := strings.Cut(d.ResolvedImage, "@")
-	for _, candidate := range []string{d.ImageSHA, resolved} {
-		if digest.Digest(candidate).Validate() == nil {
-			return candidate
-		}
-	}
-	return ""
+	return store.PinDigest(target.Image, target.PulledDigest())
 }
 
 // registryImage reports whether d deployed a prebuilt image from a registry,
