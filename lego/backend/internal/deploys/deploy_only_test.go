@@ -150,6 +150,66 @@ func TestDeployOnlySkipsABuildThatIsNoLongerStored(t *testing.T) {
 	}
 }
 
+// A build built for another runtime cannot run under the service's saved
+// settings, so deploy_only skips it exactly as the rollback verb refuses it
+// (restoreRefusal, w41/m5): the newest matching-runtime build is redeployed,
+// and with only a mismatched build the trigger is refused and opens nothing.
+func TestDeployOnlySkipsABuildBuiltForAnotherRuntime(t *testing.T) {
+	ctx := context.Background()
+	newRuntimeService := func(t *testing.T, builds []struct {
+		runtime string
+		gen     int64
+		image   string
+	}) (*Service, *fakeStore) {
+		t.Helper()
+		ds := newFakeStore()
+		app := sampleApp("web", "srv-1")
+		app.Spec.Image, app.Spec.Repo, app.Spec.Runtime = "", "https://github.com/a/app", "docker"
+		var last store.Deploy
+		for _, b := range builds {
+			last = builtDeploy(t, ds, b.runtime, b.gen, b.image)
+		}
+		app.Status.Image = last.ResolvedImage
+		app.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: last.Generation, Digest: last.PulledDigest()}
+		svc, _ := newService(ds, app)
+		return svc, ds
+	}
+
+	t.Run("skips the newest build built for another runtime", func(t *testing.T) {
+		svc, _ := newRuntimeService(t, []struct {
+			runtime string
+			gen     int64
+			image   string
+		}{
+			{"docker", 1, clusterRepo + ":gen-1@" + digestOld},
+			{"node", 2, clusterRepo + ":gen-2@" + digestLive},
+		})
+		d, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
+		if err != nil {
+			t.Fatalf("deploy_only: %v", err)
+		}
+		if got, want := mustDeployImage(t, svc, d.ID), clusterRepo+":gen-1@"+digestOld; got != want {
+			t.Fatalf("deploy image = %q, want the newest build for the service's runtime %q", got, want)
+		}
+	})
+
+	t.Run("refused when only a build of another runtime went live", func(t *testing.T) {
+		svc, ds := newRuntimeService(t, []struct {
+			runtime string
+			gen     int64
+			image   string
+		}{{"node", 1, clusterRepo + ":gen-1@" + digestOld}})
+		before, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50})
+		_, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "deploy_only") || !strings.Contains(err.Error(), "build_and_deploy") {
+			t.Fatalf("deploy_only of another runtime's build = %v, want the no-stored-build refusal", err)
+		}
+		if after, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50}); len(after) != len(before) {
+			t.Fatalf("the refused deploy_only added a deploy row: %d, was %d", len(after), len(before))
+		}
+	})
+}
+
 // mustDeployImage is the image row id recorded: a live row's resolved image,
 // a new deploy's chosen image.
 func mustDeployImage(t *testing.T, svc *Service, id string) string {

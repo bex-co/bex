@@ -798,15 +798,23 @@ func (s *Service) chosenBuild(ctx context.Context, carrier *appv1alpha1.App, bui
 		return nil, err
 	}
 	// A succeeded build is one a rollback could restore: it went live with a
-	// resolved image the registry still holds. A pruned build is refused at
-	// once, like the rollback verb refuses it (w8/m156): the deploy would
-	// otherwise be accepted and fail at the pull minutes later, mid-rollout.
+	// resolved image the service can still run now. The rollback verb's
+	// restoreRefusal decides — a pruned build (w8/m156), a Free web service's
+	// expired build, or one built for another runtime than the carrier's
+	// current one is refused at once: the deploy would otherwise be accepted
+	// and fail at the pull minutes later, mid-rollout, or run a build its
+	// runtime cannot execute.
 	stored := BuildID(d.ID)
 	if !RollbackEligible(carrier, d) {
 		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s has not succeeded", stored), map[string]any{"buildId": stored})
 	}
-	if !BuildStored(carrier, d) {
-		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s is no longer stored — only the build source's recent builds are kept; trigger a new build first", stored), map[string]any{"buildId": stored})
+	origins, err := s.buildOrigins(ctx, carrier, d)
+	if err != nil {
+		return nil, err
+	}
+	if refusal := restoreRefusal(carrier, d, origins, s.Now()); refusal != nil {
+		msg := strings.TrimPrefix(refusal.Error(), core.ErrConflict.Error()+": ")
+		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s cannot be deployed — %s; trigger a new build first", stored, msg), map[string]any{"buildId": stored})
 	}
 	return &sourceBuild{link: &appv1alpha1.BuildSourceLink{Name: carrier.Name, Image: d.ResolvedImage}, id: buildID, commit: d.CommitInfo()}, nil
 }

@@ -89,8 +89,17 @@ func (s *Service) storedBuild(ctx context.Context, a *appv1alpha1.App) (store.De
 	if err != nil {
 		return store.Deploy{}, nil, err
 	}
+	origins, err := s.buildOrigins(ctx, a, wentLive...)
+	if err != nil {
+		return store.Deploy{}, nil, err
+	}
 	for _, d := range wentLive {
-		if !RollbackEligible(a, d) || !BuildStored(a, d) {
+		// The build must be one the service can still run now: the rollback
+		// verb's restoreRefusal, not its registry arm alone — a build the
+		// registry pruned, a Free web service's expired build, or one built
+		// for another runtime would fail the pull or run under the wrong
+		// runtime, so the next newest stored build is deployed instead.
+		if !RollbackEligible(a, d) || restoreRefusal(a, d, origins, s.Now()) != nil {
 			continue
 		}
 		if a.Spec.Type == appv1alpha1.TypeStaticSite {
