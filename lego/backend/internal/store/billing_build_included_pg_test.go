@@ -174,6 +174,7 @@ func TestPGStoreBuildSecondsByWorkspace(t *testing.T) {
 	put(cardless.ID, UsageKindInstanceSeconds, month.Add(time.Hour), 77) // another meter
 	put(excluded.ID, UsageKindBuildSeconds, month.Add(time.Hour), 5)
 	put(cardless.ID, UsageKindEgressBytes, month.Add(3*time.Hour), 6_000_000_000)
+	put(excluded.ID, UsageKindEgressBytes, month.Add(time.Hour), 7_000_000_000)
 	// The meters write an hour's row whether or not it built or served
 	// anything (w22/104).
 	put(carded.ID, UsageKindBuildSeconds, month.Add(2*time.Hour), 0)
@@ -208,6 +209,35 @@ func TestPGStoreBuildSecondsByWorkspace(t *testing.T) {
 	}
 	if len(egress) != 1 || egress[0].WorkspaceID != cardless.ID || egress[0].Quantity != 6_000_000_000 || egress[0].CanPay {
 		t.Errorf("egress = %+v, want only cardless's 6 GB, unable to pay", egress)
+	}
+
+	// The per-workspace read a manual resume asks (#593's redo) answers
+	// exactly the sweeper's row for that workspace, and no row at all for
+	// one the sweeper leaves out: none this month, only zero hours, or
+	// excluded from billing.
+	one, err := s.EgressBytesForWorkspace(ctx, cardless.ID, month, month.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("EgressBytesForWorkspace: %v", err)
+	}
+	if len(egress) == 1 && one != egress[0] {
+		t.Errorf("EgressBytesForWorkspace(cardless) = %+v, want the sweeper's row %+v", one, egress[0])
+	}
+	for _, tc := range []struct {
+		name string
+		ws   string
+	}{
+		{"no egress this month", carded.ID},
+		{"only zero hours", idle.ID},
+		{"excluded from billing", excluded.ID},
+		{"unknown workspace", "tea-absent"},
+	} {
+		none, err := s.EgressBytesForWorkspace(ctx, tc.ws, month, month.Add(24*time.Hour))
+		if err != nil {
+			t.Fatalf("EgressBytesForWorkspace(%s): %v", tc.name, err)
+		}
+		if none.WorkspaceID != "" {
+			t.Errorf("EgressBytesForWorkspace(%s) = %+v, want no row", tc.name, none)
+		}
 	}
 
 	for name, claim := range map[string]func() (bool, error){

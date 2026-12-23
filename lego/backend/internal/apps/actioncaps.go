@@ -138,10 +138,9 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		// hours that are already gone (w5/m929), and a meter that cannot be
 		// read reads unavailable, as Resume refuses then too.
 		if berr := s.requireBandwidthAvailable(ctx, a); berr != nil {
-			if errors.Is(berr, core.ErrBillingUnavailable) {
+			resumePre = core.PrecondBandwidthExhausted
+			if !errors.Is(berr, core.ErrBadRequest) {
 				resumePre = core.PrecondUnavailable
-			} else {
-				resumePre = core.PrecondBandwidthExhausted
 			}
 		} else if ferr := s.requireFreeHoursAvailable(ctx, a); ferr != nil {
 			resumePre = core.PrecondFreeHoursExhausted
