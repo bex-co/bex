@@ -430,11 +430,14 @@ func (c *Creds) passwordFrom(dockerConfigJSON []byte, username string) (string, 
 // ensureHTPasswdEntry makes username's entry match password, reporting whether
 // it had to write. A hash that no longer verifies is replaced: when a pull
 // Secret is deleted and recreated a new password is generated, and the stale
-// htpasswd hash must be re-synced to it.
+// htpasswd hash must be re-synced to it. So is one hashed at another cost
+// than zotCredentialCost, with the same password: an entry written before
+// w37/m1139 at bcrypt.DefaultCost moves to the cheap check on its App's next
+// pass, and Zot keeps accepting the password throughout.
 func (c *Creds) ensureHTPasswdEntry(ctx context.Context, username, password string) (bool, error) {
 	return c.mutateSecretKey(ctx, c.HTPasswdName, htpasswdKey, nil,
 		func(current []byte) ([]byte, bool, error) {
-			if hash, found := htpasswdUserHash(current, username); found {
+			if hash, found := htpasswdUserHash(current, username); found && hashedAtCredentialCost(hash) {
 				if c.hashVerified(username, hash, password) {
 					return nil, false, nil
 				}

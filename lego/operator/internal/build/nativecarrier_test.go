@@ -284,3 +284,25 @@ func TestEveryNodeLineResolvesToTheCarrier(t *testing.T) {
 		})
 	}
 }
+
+// The base an image is built on is the one the operator links into the App's
+// repository before its push (w37/m1139): a carrier is on the pinned busybox,
+// whose layer every carrier shares, and any other native image on the common
+// base.
+func TestNativeImageBaseIsTheImagesOwnBase(t *testing.T) {
+	for name, tc := range map[string]struct {
+		o    Options
+		want string
+	}{
+		"a static site's carrier":           {carrierOptions("dist"), nativePreparerImage},
+		"a static site published from root": {carrierOptions("/srv/site"), nativeCommonBase},
+		"a service":                         {nativeOptions(), nativeCommonBase},
+	} {
+		if got := NativeImageBase(tc.o); got != tc.want {
+			t.Errorf("%s: NativeImageBase = %q, want %q", name, got, tc.want)
+		}
+		if !slices.Contains(NativeImageBases(), tc.want) {
+			t.Errorf("%s: the platform repository keeps no copy of %q", name, tc.want)
+		}
+	}
+}

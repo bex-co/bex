@@ -27,6 +27,18 @@ import (
 // the chart mounts at zotHTPasswdPath.
 const htpasswdKey = "htpasswd"
 
+// zotCredentialCost is the bcrypt cost of every htpasswd entry the operator
+// writes. Zot checks a request's password against its entry on every
+// request, with no cache, so the cost is paid by every HEAD, upload and pull
+// of a push or a kubelet: at bcrypt.DefaultCost about 70 ms of Zot's CPU per
+// request when the registry is idle, and 0.5-1 s while Zot reruns its
+// background tasks after a config reload, which is when a new App's first
+// build pushes (w37/m1139, ADR022 § Registry access control). The cost slows
+// guessing a low-entropy password from a stolen hash. Every password here is
+// 128 random bits (generatePassword), which no cost makes guessable, so the
+// minimum spends nothing on protection the password lacks.
+const zotCredentialCost = bcrypt.MinCost
+
 // verifyDigest keys a memoized bcrypt comparison by its exact inputs. Any
 // change to either the stored hash or the password yields a different digest,
 // so a memo hit is only ever reached for a pair the real compare already
@@ -42,9 +54,10 @@ func verifyDigest(hash []byte, password string) [sha256.Size]byte {
 // bcrypt.CompareHashAndPassword is pure but deliberately expensive, and the App
 // reconciler re-runs it for every App on every pass — it is level-triggered
 // with no ObservedGeneration early-return, and a Running App requeues every
-// ~30s. At bcrypt.DefaultCost that is ~60-100ms of CPU per App per pass,
-// serialized through BEX_APP_RECONCILE_WORKERS, so at a few hundred Apps it
-// caps reconcile throughput on work whose answer never changed.
+// ~30s. At bcrypt.DefaultCost, which entries carried until w37/m1139, that was
+// ~60-100ms of CPU per App per pass, serialized through
+// BEX_APP_RECONCILE_WORKERS; at zotCredentialCost it is about 1 ms, and the
+// memo still saves the compare whose answer never changed.
 func (c *Creds) hashVerified(username string, hash []byte, password string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -70,6 +83,13 @@ func (c *Creds) forgetVerified(username string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.verified, username)
+}
+
+// hashedAtCredentialCost reports whether hash is a bcrypt hash at
+// zotCredentialCost.
+func hashedAtCredentialCost(hash []byte) bool {
+	cost, err := bcrypt.Cost(hash)
+	return err == nil && cost == zotCredentialCost
 }
 
 // htpasswdUserHash returns the bcrypt hash stored for username.
@@ -108,7 +128,7 @@ func joinHTPasswd(lines []string) []byte {
 // setHTPasswdLine gives username a freshly hashed password, replacing any
 // entry it already has.
 func setHTPasswdLine(htpasswd []byte, username, password string) ([]byte, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), zotCredentialCost)
 	if err != nil {
 		return nil, err
 	}

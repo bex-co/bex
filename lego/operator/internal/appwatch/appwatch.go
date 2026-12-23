@@ -111,7 +111,7 @@ const syncTimeout = 2 * time.Minute
 
 // rebuildInterval bounds how often a reader rebuilds while Apps change
 // continuously (a build polls its status every few seconds), well inside the
-// operator's two-second static handover.
+// operator's one-second static handover (staticHandoverDelay).
 const rebuildInterval = 250 * time.Millisecond
 
 // Loop calls rebuild now, then after each changed signal and each backstop

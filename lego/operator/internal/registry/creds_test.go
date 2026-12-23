@@ -1251,3 +1251,66 @@ func TestZotNeverHydratesBlobsAcrossRepositoriesOnRead(t *testing.T) {
 		t.Fatalf("storage.dedupe = %v; update the w5/192 reasoning (sandbox imports never mount) if dedupe changes", storage["dedupe"])
 	}
 }
+
+// Zot runs one bcrypt compare per request, so the operator hashes every
+// credential at zotCredentialCost, and an entry hashed at another cost (every
+// App's before w37/m1139 was at bcrypt.DefaultCost) is rehashed once, with
+// the same password, on its App's next pass.
+func TestEnsureCredsHashesAtTheCredentialCostAndMovesOlderEntries(t *testing.T) {
+	ctx := context.Background()
+	c := newTestCreds(t, htpasswdSecret())
+	if err := c.EnsureCreds(ctx, testAppName, testAppNS); err != nil {
+		t.Fatalf("EnsureCreds: %v", err)
+	}
+	zotUser := ZotUsername(testAppName)
+	entry := func() []byte {
+		t.Helper()
+		hash, found := htpasswdUserHash(readSecret(t, c, testZotNS, "zot-htpasswd").Data[htpasswdKey], zotUser)
+		if !found {
+			t.Fatal("no htpasswd entry")
+		}
+		return hash
+	}
+	if cost, err := bcrypt.Cost(entry()); err != nil || cost != bcrypt.MinCost {
+		t.Fatalf("a new entry's cost = %d, %v; want bcrypt.MinCost", cost, err)
+	}
+	password, err := c.passwordFrom(readSecret(t, c, testAppNS, PullSecretName(testAppName)).Data[corev1.DockerConfigJsonKey], zotUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The entry an older operator wrote: the same password at DefaultCost,
+	// already verified by this process.
+	old, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ht := readSecret(t, c, testZotNS, "zot-htpasswd")
+	ht.Data[htpasswdKey] = joinHTPasswd(append(htpasswdWithout(ht.Data[htpasswdKey], zotUser), zotUser+":"+string(old)))
+	if err := c.Client.Update(ctx, ht); err != nil {
+		t.Fatal(err)
+	}
+	c.recordVerified(zotUser, old, password)
+
+	if err := c.EnsureCreds(ctx, testAppName, testAppNS); err != nil {
+		t.Fatalf("EnsureCreds over the older entry: %v", err)
+	}
+	moved := entry()
+	if cost, _ := bcrypt.Cost(moved); cost != bcrypt.MinCost {
+		t.Fatalf("the older entry stayed at cost %d", cost)
+	}
+	if err := bcrypt.CompareHashAndPassword(moved, []byte(password)); err != nil {
+		t.Fatalf("the moved entry does not take the App's password: %v", err)
+	}
+	if !strings.Contains(string(readSecret(t, c, testZotNS, "zot-htpasswd").Data[htpasswdKey]), "bex-builder:$2a$10$somehashhere\n") {
+		t.Error("moving an App's entry touched the builder's, which the operator does not own")
+	}
+
+	before := readSecret(t, c, testZotNS, "zot-htpasswd").ResourceVersion
+	if err := c.EnsureCreds(ctx, testAppName, testAppNS); err != nil {
+		t.Fatal(err)
+	}
+	if after := readSecret(t, c, testZotNS, "zot-htpasswd").ResourceVersion; after != before {
+		t.Error("an entry at the credential cost was rewritten")
+	}
+}

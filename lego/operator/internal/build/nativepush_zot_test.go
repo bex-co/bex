@@ -126,6 +126,71 @@ func TestNativePushSendsOnlyItsOwnLayersOnceThePlatformBaseIsLinked(t *testing.T
 	}
 }
 
+// A static site's carrier is the pinned busybox's layer under the site
+// (w37/m1138), and the platform repository keeps busybox beside the common
+// base, so the carrier's first push sends only the layers its build made
+// (w37/m1139). Which base is linked is NativeImageBase's choice for the
+// site's own options; the synthetic upstreams stand for the two pins.
+func TestStaticCarrierPushSendsOnlyItsOwnLayersOnceBusyboxIsLinked(t *testing.T) {
+	if os.Getenv("BEX_TEST_ZOT") != "1" {
+		t.Skip("set BEX_TEST_ZOT=1 to push to the pinned Zot with the pinned skopeo in Docker")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	zot := startOperatorZot(t, dir, "site-a", "site-b", "site-c")
+
+	busybox := randomLayer(t, "busybox")
+	pins := map[string]string{
+		nativeCommonBase:    serveUpstream(t, ociImage(t, randomLayer(t, "common"))),
+		nativePreparerImage: serveUpstream(t, ociImage(t, busybox)),
+	}
+	for _, image := range NativeImageBases() {
+		if seeded, err := registry.SeedPlatformBase(ctx, http.DefaultClient, pins[image], http.DefaultClient, zot.host, zot.builderAuth); err != nil || !seeded {
+			t.Fatalf("seed the platform copy of %s = %v, %v", image, seeded, err)
+		}
+	}
+	base := pins[NativeImageBase(carrierOptions("dist"))]
+	carrier := func(site string) testImage {
+		return ociImage(t, busybox, randomLayer(t, site+"-workdir"), randomLayer(t, site+"-out"))
+	}
+
+	if n, err := registry.LinkPlatformBase(ctx, http.DefaultClient, zot.host, zot.builderAuth, base, zot.repo("site-a")); err != nil || n != 1 {
+		t.Fatalf("link into site-a = %d, %v", n, err)
+	}
+	imageA := carrier("site-a")
+	start := time.Now()
+	zot.push(t, dir, "site-a", imageA)
+	t.Logf("site-a's first push, busybox linked: %s", time.Since(start).Round(time.Millisecond))
+
+	// No platform copy of this pin: nothing is linked, and the push uploads
+	// busybox itself.
+	other := base[:len(base)-64] + strings.Repeat("0", 64)
+	if n, err := registry.LinkPlatformBase(ctx, http.DefaultClient, zot.host, zot.builderAuth, other, zot.repo("site-b")); err == nil || n != 0 {
+		t.Fatalf("link without a platform copy = %d, %v; want an error and nothing linked", n, err)
+	}
+	imageB := carrier("site-b")
+	zot.push(t, dir, "site-b", imageB)
+
+	// A refused mount: an App's own credential cannot read the platform's
+	// copy, so Zot links nothing, and the push uploads busybox and succeeds.
+	if n, err := registry.LinkPlatformBase(ctx, http.DefaultClient, zot.host, zot.appAuth["site-c"], base, zot.repo("site-c")); err == nil || n != 0 {
+		t.Fatalf("a link with the App's own credential = %d, %v; want it refused", n, err)
+	}
+	imageC := carrier("site-c")
+	zot.push(t, dir, "site-c", imageC)
+
+	uploads := zot.uploads(t)
+	if got, want := uploads[zot.repo("site-a")], imageA.ownBlobs(); !maps.Equal(got, want) {
+		t.Errorf("site-a's first push uploaded %v, want only the layers its build made and its config %v", got, want)
+	}
+	if got, want := uploads[zot.repo("site-b")], imageB.allBlobs(); !maps.Equal(got, want) {
+		t.Errorf("site-b's push without a platform copy uploaded %v, want every blob %v", got, want)
+	}
+	if got, want := uploads[zot.repo("site-c")], imageC.allBlobs(); !maps.Equal(got, want) {
+		t.Errorf("site-c's push after a refused mount uploaded %v, want every blob %v", got, want)
+	}
+}
+
 type operatorZot struct {
 	name, host  string
 	builderAuth string

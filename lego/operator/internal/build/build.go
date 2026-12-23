@@ -1390,6 +1390,26 @@ func imagePushedAt(pods []corev1.Pod, phase string) (time.Time, bool) {
 	return at, !at.IsZero()
 }
 
+// IsBuildObject reports whether obj is one of the platform's build artifacts,
+// a build Job or its pod (buildComponent).
+func IsBuildObject(obj client.Object) bool {
+	return obj.GetLabels()[execution.LabelComponent] == buildComponent
+}
+
+// PushedImage reports whether pod, a build Job's pod, has finished its image
+// phase with exit 0: the push, or the signature after it when the pod signs.
+// That, not the Job's end, is when observeBuildJob reads the build succeeded,
+// so it is what the App reconciler wakes on (w37/m1139).
+func PushedImage(pod *corev1.Pod) bool {
+	phase := pushContainer
+	signs := func(c corev1.Container) bool { return c.Name == signContainer }
+	if slices.ContainsFunc(pod.Spec.InitContainers, signs) || slices.ContainsFunc(pod.Spec.Containers, signs) {
+		phase = signContainer
+	}
+	_, ok := imagePushedAt([]corev1.Pod{*pod}, phase)
+	return ok
+}
+
 // failedAfterTheImage reports whether buildPodFailurePolicy failed the Job
 // on a rule about a phase that fails only after the image was built, rather
 // than its tenant rule: a cache-save exited non-zero, or the buildkit phase

@@ -18,9 +18,11 @@ package registry
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
 )
@@ -36,6 +38,8 @@ type manifestRequester struct {
 	client        http.Client
 	base          string
 	authorization string
+	// timeout bounds each request; zero is boundedhttp.RequestTimeout.
+	timeout time.Duration
 }
 
 func newManifestRequester(ctx context.Context, httpClient *http.Client, registryHost, authorization string) (*manifestRequester, error) {
@@ -58,8 +62,29 @@ type registryResponse struct {
 	body   []byte
 }
 
+// patient lets each request wait up to timeout for its answer, its response
+// headers included, which the shared transport bounds at 3 s. It is for writes
+// Zot answers only once it holds its store's lock: after each config reload
+// Zot reruns its garbage collection, dedupe and scrub over the whole store,
+// and for minutes a mount waits seconds behind them (w37/m1139). The returned
+// func closes the connections of the transport it cloned.
+func (m *manifestRequester) patient(timeout time.Duration) (closeIdle func()) {
+	m.timeout = timeout
+	if m.client.Timeout != 0 && m.client.Timeout < timeout {
+		m.client.Timeout = timeout
+	}
+	t, ok := m.client.Transport.(*http.Transport)
+	if !ok || t.ResponseHeaderTimeout == 0 || t.ResponseHeaderTimeout >= timeout {
+		return func() {}
+	}
+	t = t.Clone()
+	t.ResponseHeaderTimeout = timeout
+	m.client.Transport = t
+	return t.CloseIdleConnections
+}
+
 func (m *manifestRequester) do(method, path, contentType string, body []byte) (registryResponse, error) {
-	ctx, cancel := boundedhttp.WithTimeout(m.ctx)
+	ctx, cancel := context.WithTimeout(m.ctx, cmp.Or(m.timeout, boundedhttp.RequestTimeout))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, m.base+path, bytes.NewReader(body))
 	if err != nil {

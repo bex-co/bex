@@ -35,11 +35,19 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// A native build's creation links the platform's copy of the base into the
-// App's own repository, with the builder's credential, and only the layers
-// that copy's manifest names (w8-routine/m985).
+// A native build's creation links the platform's copy of the base its image
+// is built on into the App's own repository, with the builder's credential,
+// and only the layers that copy's manifest names (w8-routine/m985): the
+// common base for a service, the carrier's busybox for a static site
+// (w37/m1139).
 func TestLinkNativeBaseLinksThePlatformCopyIntoTheAppsRepository(t *testing.T) {
-	tag, err := registry.PlatformBaseTag(build.NativeCommonBase(), registry.DefaultPlatform)
+	for _, base := range build.NativeImageBases() {
+		t.Run(base, func(t *testing.T) { testLinkNativeBase(t, base) })
+	}
+}
+
+func testLinkNativeBase(t *testing.T, base string) {
+	tag, err := registry.PlatformBaseTag(base, registry.DefaultPlatform)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +91,11 @@ func TestLinkNativeBaseLinksThePlatformCopyIntoTheAppsRepository(t *testing.T) {
 	r := &AppReconciler{Client: cl, HTTPClient: srv.Client(), Registry: host, RegistryPushSecret: "bex-registry-push", BuildNamespace: "bex-build"}
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-w1", Labels: map[string]string{labelWorkspace: "tea-w1"}}}
 
-	r.linkNativeBase(context.Background(), app, build.BuilderNative)
+	if done := r.linkNativeBase(context.Background(), app, build.BuilderNative, base); done != nil {
+		<-done
+	}
+	mu.Lock()
+	defer mu.Unlock()
 
 	want := []string{
 		"tea-w1/web@" + layers[0] + " from=" + registry.PlatformBaseRepository,
@@ -100,7 +112,9 @@ func TestLinkNativeBaseLinksThePlatformCopyIntoTheAppsRepository(t *testing.T) {
 
 	// A Dockerfile build pushes whatever its FROM names: nothing is linked.
 	linked, auths = nil, nil
-	r.linkNativeBase(context.Background(), app, build.BuilderDockerfile)
+	if done := r.linkNativeBase(context.Background(), app, build.BuilderDockerfile, base); done != nil {
+		t.Fatal("a Dockerfile build started a link")
+	}
 	if len(auths) != 0 {
 		t.Fatalf("a Dockerfile build asked the registry %d times", len(auths))
 	}
@@ -108,7 +122,9 @@ func TestLinkNativeBaseLinksThePlatformCopyIntoTheAppsRepository(t *testing.T) {
 	// Without the push Secret there is no builder credential, and nothing is
 	// asked of the registry anonymously.
 	r.RegistryPushSecret = "missing"
-	r.linkNativeBase(context.Background(), app, build.BuilderNative)
+	if done := r.linkNativeBase(context.Background(), app, build.BuilderNative, base); done != nil {
+		t.Fatal("a link started without the builder's credential")
+	}
 	if len(auths) != 0 {
 		t.Fatalf("the registry was asked %d times without the builder's credential", len(auths))
 	}

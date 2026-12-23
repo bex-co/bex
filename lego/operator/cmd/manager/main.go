@@ -716,16 +716,17 @@ func setupAppReconciler(
 			os.Exit(1)
 		}
 	}
-	// The platform's copy of the native common base (w8-routine/m985, ADR060
-	// D4): copied once per pin into the registry, so the operator can link it
-	// into a new App's repository before that App's first native push.
-	if base := build.NativeCommonBase(); base != "" && appReconciler.Registry != "" {
+	// The platform's copy of the native bases (w8-routine/m985, w37/m1139,
+	// ADR060 D4): the common base and a static site's carrier base, copied
+	// once per pin into the registry, so the operator can link them into a
+	// new App's repository before that App's first native push.
+	if appReconciler.Registry != "" {
 		seeder := &registry.BaseSeeder{
 			Client:           uncachedClient,
 			Registry:         appReconciler.Registry,
 			HTTPClient:       boundedhttp.Shared,
 			SourceHTTPClient: extRegistryClient,
-			Image:            base,
+			Images:           build.NativeImageBases(),
 		}
 		if appReconciler.RegistryPushSecret != "" {
 			seeder.PushSecret = client.ObjectKey{

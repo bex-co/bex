@@ -1,18 +1,18 @@
 # w37 · m1139 — A static site goes live within seconds of its build command's end, as Render's does
 
-**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** todo
+**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** todo (t001–t004, t006 and t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Find what each request of a cold static push waits on, and cut it | 2h | — |
-| [t002](t002.md) | A static site's build links the pinned `busybox` layer from the platform repository, so its first push sends only its own layers | 1h30m | — |
-| [t003](t003.md) | The App reconciler wakes when a build Job or a publish Job finishes, not on its 5 s and 3 s polls | 2h | — |
-| [t004](t004.md) | Cut the publish Job's start and the steps from its completion to live | 1h | t003 |
+| [t001](done/t001.md) | Find what each request of a cold static push waits on, and cut it — **DONE** | 2h | — |
+| [t002](done/t002.md) | A static site's build links the pinned `busybox` layer from the platform repository, so its first push sends only its own layers — **DONE** | 1h30m | — |
+| [t003](done/t003.md) | The App reconciler wakes when a build Job or a publish Job finishes, not on its 5 s and 3 s polls — **DONE** | 2h | — |
+| [t004](done/t004.md) | Cut the publish Job's start and the steps from its completion to live — **DONE** | 1h | t003 |
 | [t005](t005.md) | Live check in `bex-canary`: the 30-byte site is live within 8 s of its build command, cold and cached | 45m | t001, t002, t004 |
-| [t006](t006.md) | Simplify | 20m | t001, t002, t004 |
-| [t007](t007.md) | Test coverage | 45m | t001, t002, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t001, t002, t004 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t001, t002, t004 |
 | [t008](t008.md) | Closeout | 10m | t005, t006, t007 |
 
 Total: **8 tasks, ~8h30m**.
@@ -37,3 +37,43 @@ Total: **8 tasks, ~8h30m**.
 - **Expected outcome:** a static site's deploy is live within 8 s of its build command, cold and cached, where it took 34 s and 20.6 s, and every native build's push stops paying for the per-request wait t001 cuts.
 - **Why now:** w37/m1138 took the bytes out of the carrier, so what is left after the build command is round trips and polls, about 16–30 s of the 20.6–34 s. Each is a few lines in code bex owns, and Render's 4 s is the bar every static deploy is compared with.
 - **Render parity task omitted:** no REST, GraphQL, MCP or dashboard field, error or shape changes. The parity is the timing itself, which t005 measures against Render's public log (1kz-ma1/HINANEX#373: build command ended 01:58:28 UTC, live 01:58:32 UTC).
+
+## Findings (2026-12-22, production pin `ef22e67e8d9f`)
+
+Read with production access from this host: `bash scripts/ops/fetch-app-kubeconfig.sh` works with `kubectl` from `/home/tp/.local/toolchains/bin` on `PATH`. The evidence is the operator's log since its last roll (22:37 UTC) and Zot's retained log (23:29 UTC on), which covers w37/m1138's second site, `qa-20261222-m1138-small` (disposable, already deleted), from creation to its first push. Times are UTC.
+
+**Why w8-routine/m985's link never worked.** Both of w37/m1138's new static sites logged `native base not linked whole; the push uploads the rest`, `linked: 5`, `net/http: timeout awaiting response headers`. Zot's log for the second shows the link's mounts taking 0.9, 1.0, 0.9, 0.9, 1.2 and then 4.4 s, the sixth answered `201` after the operator had given up. The same mounts at 23:41, two minutes later, took 25–50 ms each. Zot was not slow at random:
+
+- A new App's ACL is a write to Zot's `config.json` (its htpasswd entry is a separate, cheap reload). Each such write makes Zot stop and restart all its background tasks (`HotReloader.reloadConfig`, `StopBackgroundTasks` then `StartBackgroundTasks`, v2.1.22 and v2.1.24 alike). That means garbage collection of every repository, a dedupe pass over every digest (about 1,056, each walk of the whole store under its read lock, then its write lock), and a scrub that re-hashes every image's layers under the store's read lock. Each of the 11 reloads between 23:35 and 23:58 started a pass that lasted about 2.5 minutes of dedupe and scrub and up to 10 minutes of GC.
+- With `dedupe: true`, every blob `HEAD` and mount takes the store's write lock (`ImageStore.CheckBlob`), so it waits for whichever image the scrub is reading. The 4.4 s mount ran while two scrubs held the lock (23:38:39.8–42.2).
+- The site was created at 23:38:28. Its ACL reloaded Zot at 23:38:30, the link ran at 23:38:33–42 and the push at 23:39:47–23:40:05. Both landed inside the pass the site's own ACL had started. Every new App's first build does.
+- The shared transport waits 3 s for response headers (`httpclient.newDirectTransport`), and `LinkPlatformBase` stopped at its first error. That was candidate (a) and (c) of w8-routine/m985's list together: the 3 s bound, met on the link's mounts, not the seed's. The seed itself had worked: `bex_native-base:linux-amd64-a29b7452…` was there.
+
+**What each request of the cold push waited on (t001).** The push of `qa-20261222-m1138-small`'s 2.2 MB carrier was 21 requests in 17.3 s on one connection (per blob `HEAD`, `HEAD`, `POST`, `PATCH`, `PUT`, then the manifest). Zot logs when each request's authentication finished and when it answered, so each request splits in two:
+
+| | sum over the push | per request |
+| --- | --- | --- |
+| from Zot's previous answer to this request's authentication done | 13.0 s | 0.5–1.0 s (20 gaps) |
+| from authentication to Zot's answer | 4.3 s | 3 ms–1.4 s: the `busybox` `PATCH` 1.40 s and `PUT` 0.44 s, the manifest `PUT` 0.62 s, the lock waits above |
+
+The first part is Zot's authentication. Zot runs one bcrypt compare of the request's password against its htpasswd entry on every request and caches nothing (`AuthnMiddleware.basicAuthn`), then records the user's groups in its metadata database. Every entry the operator wrote was at `bcrypt.DefaultCost` (10), 113 of the 114 on production. The builder's own entry is cost 5. In the same log, on one connection each:
+
+| | Zot idle (00:09–00:23) | during a post-reload pass |
+| --- | --- | --- |
+| an App's credential (cost 10), answer → next authentication | about 100 ms | 0.5–1.0 s (p50 0.52 s over 268) |
+| the builder (cost 5), answer → next authentication | about 30 ms per whole request (23:41) | 70–120 ms |
+| blob `HEAD`, authentication → answer | p50 3 ms | p50 51 ms, max 0.19 s |
+| mount, authentication → answer | p50 25 ms, max 48 ms | p50 23 ms, p90 0.93 s, max 4.4 s |
+
+On the pinned Zot in the harness (`--cpus 2`, this host), an authenticated `GET /v2/` took p50 61 ms with a cost-10 entry and 6 ms with a cost-4 entry, and a carrier's first push took 1.9–2.1 s against 1.3–1.5 s. On production the compare is slower still during the pass, so the wait it adds there is most of the 13 s. Zot's CPU limit does not decide it: Zot's CPU was throttled in 0.4% of its periods over 4.6 days (14,537 of 3.35 M). The node is a shared 4-vCPU `cx33`, which the pass and the builds on it share.
+
+**The cuts.**
+
+- **t001:** every htpasswd entry the operator writes is at `bcrypt.MinCost` (`registry.zotCredentialCost`), and an entry at another cost is rehashed with the same password on its App's next pass (an htpasswd reload, which restarts no background task). The passwords are 128 random bits, so the cost protected nothing. [ADR022 § Registry access control](../../../docs/ADR022-tenant-isolation.md#registry-access-control-w7m8) records the reasoning. Pinned by `TestEnsureCredsHashesAtTheCredentialCostAndMovesOlderEntries`, which fails with the migration reverted (`the older entry stayed at cost 10`). The kubelet's pull of the carrier for the publish Job's `extract` step authenticates the same way, so it gains too.
+- **t002 and w8-routine/m985's cause:** the platform repository keeps the pinned `busybox` beside the common base (`build.NativeImageBases`, `BaseSeeder.Images`), and a native build links the base its image is built on (`build.NativeImageBase`: `busybox` for a static site's carrier). `LinkPlatformBase` lets each mount wait 30 s on a clone of the caller's transport and goes on past a failed mount, and `linkNativeBase` runs the mounts beside the reconcile for up to 2 minutes, since the App has two reconcile workers. Tests: `TestStaticCarrierPushSendsOnlyItsOwnLayersOnceBusyboxIsLinked` (`BEX_TEST_ZOT=1`) fails with `NativeImageBase` reverted to the common base (the push uploads `busybox`). `TestLinkPlatformBaseWaitsOutARegistryHeldBehindItsStoreLock` fails without the patience, with production's `timeout awaiting response headers`. `TestLinkPlatformBaseGoesOnPastARefusedMountAndClosesItsSession` and `TestLinkPlatformBaseStopsWhenItsContextEnds` cover the rest. `TestZotNeverHydratesBlobsAcrossRepositoriesOnRead` is unchanged.
+- **t003:** the App controller enqueues the App when a build pod's image phase exits 0 (`build.PushedImage`, which is when a build succeeds; `cache-save` may run on for a minute) and when a build or publish Job turns `Complete` or `Failed` (`plane_wake.go`). Both come from the manager's existing cluster-wide Pod and Job informers. The polls stay as the backstop. The envtest `A static site's build and publish wake its App when they end (w37/m1139)` runs the build in its own namespace, as production does. It saw the publish Job 0.24–0.29 s after the push and the site live 1.2 s after its publish Job's end. With either watch removed it fails (`not on the build's 5s poll`, `not on its 3s poll`). `TestPlaneJobEndedPassesOnlyABuildOrPublishJobsEnd` and `TestBuildPodPushedPassesOnlyThePushsSuccess` show that status changes short of the end reconcile nothing.
+- **t004:** `staticHandoverDelay` is 1 s, from 2 s. The static-server rebuilds at most every 250 ms after an App change (`appwatch.rebuildInterval`), so a second covers its reload, and a redeploy never waited on it. The envtest's bound of 2 s from the publish's end to live fails with 2 s restored. The publish pod's start is its scheduling and two pulls. The helper image is digest-pinned and pulled once per node. The carrier is new each deploy and comes from Zot with the App's pull credential, which t001 makes cheap.
+
+**Step times, Job creation to live.** Before, from w37/m1138's evidence on pin `ef22e67e8d9f`: push → publish Job 1–9 s (the 5 s poll); Job created → `extract` started 1–6 s; `extract` and `variants` under 1 s each; upload 1 s (once 9 s, the store); Job complete → live 2–6 s (the 3 s poll and the 2 s handover). After, in the envtest: push → publish Job 0.3 s, Job end → live 1.2 s on a first deploy. The pod's own steps are unchanged, and t005 measures them with the push on production.
+
+**Left as it is.** The post-reload pass itself is Zot's: every config write restarts it, and bex writes one per new App. Its lock waits remain in a first push's answers, 4.3 s of handler time on `qa-20261222-m1138-small`'s push, less the 1.85 s of the `busybox` blob the link now saves. Zot's scrub runs after every reload, not once a day as `interval: 24h` says, and re-reads every image's layers each time. Turning it off would change [ADR060 D4](../../../docs/ADR060-build-worker-reliability-and-performance.md#d4--registry-hardening-for-the-build-path)'s integrity tripwire, so t005's figures decide whether that is needed. bex-api's projector spaces watch-driven passes by `max(1 s, 3 × the last pass)` (`watchKickSpacing`), which may add to the time from the App's Running to the deploy row's `live`. Its pass duration could not be read from here: the API server's proxy to bex-api's metrics and to Prometheus timed out. t005 reads the whole interval from the build log.

@@ -37,12 +37,29 @@ import (
 // 43883107194's).
 var nativeCommonBase = "ghcr.io/bex-co/bex-cnb-run@sha256:a29b74521a0733573ed70b5f8995f46dc9b1fe830ebb8f38f6477bd89de0371d"
 
-// NativeCommonBase is the image every native build's final stage starts from,
-// or "" when native builds keep their selected official images. The registry
-// keeps the platform's copy of it, and links its layers into an App's
-// repository before that App's native build pushes (registry.BaseSeeder,
-// registry.LinkPlatformBase; w8-routine/m985).
-func NativeCommonBase() string { return nativeCommonBase }
+// NativeImageBase is the pinned image o's native build exports its image on,
+// whose layers the image carries as they are: nativePreparerImage for a
+// static site's carrier (nativeStaticCarrier, w37/m1138), the common base for
+// every other native image, or "" when native builds keep their selected
+// official images. The registry keeps the platform's copy of each, and the
+// operator links that base's layers into an App's repository before its
+// native build pushes (registry.BaseSeeder, registry.LinkPlatformBase;
+// w8-routine/m985, w37/m1139).
+func NativeImageBase(o Options) string {
+	if _, carried := nativeStaticCarrier(o); carried {
+		return nativePreparerImage
+	}
+	return nativeCommonBase
+}
+
+// NativeImageBases are the bases NativeImageBase can name, which the registry
+// keeps the platform's copy of.
+func NativeImageBases() []string {
+	if nativeCommonBase == "" {
+		return []string{nativePreparerImage}
+	}
+	return []string{nativeCommonBase, nativePreparerImage}
+}
 
 // nativeRuntimeArtifacts reuses approved runtime TREES, never their final
 // system base. Keys are exact selected upstream identities; a line artifact

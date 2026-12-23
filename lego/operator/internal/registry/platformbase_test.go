@@ -25,7 +25,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -105,7 +107,7 @@ func newBaseSeeder(t *testing.T) (s *BaseSeeder, source *fakeRegistry, sourceHos
 	image := pinnedBase(t, source, sourceHost, "v1")
 	return &BaseSeeder{
 		Client: cl, Registry: host, PushSecret: client.ObjectKey{Namespace: "bex-build", Name: "bex-registry-push"},
-		HTTPClient: srv.Client(), Image: image,
+		HTTPClient: srv.Client(), Images: []string{image},
 	}, source, sourceHost, dest, counted
 }
 
@@ -126,11 +128,12 @@ func TestPlatformBaseTagNamesThePinAndThePlatform(t *testing.T) {
 func TestBaseSeederCopiesThePinnedBaseOncePerPin(t *testing.T) {
 	ctx := context.Background()
 	s, source, sourceHost, dest, counted := newBaseSeeder(t)
-	seeded, err := s.Seed(ctx)
+	image := s.Images[0]
+	seeded, err := s.Seed(ctx, image)
 	if err != nil || !seeded {
 		t.Fatalf("first seed = %v, %v; want a copy", seeded, err)
 	}
-	tag, _ := PlatformBaseTag(s.Image, DefaultPlatform)
+	tag, _ := PlatformBaseTag(image, DefaultPlatform)
 	stored, ok := dest.manifests[PlatformBaseRepository+":"+tag]
 	if !ok {
 		t.Fatalf("no %s:%s after the seed", PlatformBaseRepository, tag)
@@ -157,7 +160,7 @@ func TestBaseSeederCopiesThePinnedBaseOncePerPin(t *testing.T) {
 	}
 
 	uploads := counted.count(http.MethodPost, "/blobs/uploads/")
-	if seeded, err := s.Seed(ctx); err != nil || seeded {
+	if seeded, err := s.Seed(ctx, image); err != nil || seeded {
 		t.Fatalf("second seed = %v, %v; a seeded pin is left alone", seeded, err)
 	}
 	if got := counted.count(http.MethodPost, "/blobs/uploads/"); got != uploads {
@@ -165,8 +168,7 @@ func TestBaseSeederCopiesThePinnedBaseOncePerPin(t *testing.T) {
 	}
 
 	moved := pinnedBase(t, source, sourceHost, "v2")
-	s.Image = moved
-	if seeded, err := s.Seed(ctx); err != nil || !seeded {
+	if seeded, err := s.Seed(ctx, moved); err != nil || !seeded {
 		t.Fatalf("seed after the pin moved = %v, %v; want a copy", seeded, err)
 	}
 	newTag, _ := PlatformBaseTag(moved, DefaultPlatform)
@@ -178,7 +180,7 @@ func TestBaseSeederCopiesThePinnedBaseOncePerPin(t *testing.T) {
 func TestBaseSeederNeedsThePushSecret(t *testing.T) {
 	s, _, _, _, counted := newBaseSeeder(t)
 	s.PushSecret.Name = "missing"
-	if _, err := s.Seed(context.Background()); err == nil {
+	if _, err := s.Seed(context.Background(), s.Images[0]); err == nil {
 		t.Fatal("a missing push Secret must fail the seed, not write anonymously")
 	}
 	if len(counted.requests) != 0 {
@@ -239,15 +241,77 @@ func TestLinkPlatformBaseWithoutAPlatformCopyLinksNothing(t *testing.T) {
 	}
 }
 
-func TestLinkPlatformBaseStopsAtARefusedMountAndClosesItsSession(t *testing.T) {
+// A refused mount leaves its layer for the push and closes the upload session
+// it opened; the link goes on to the next layer.
+func TestLinkPlatformBaseGoesOnPastARefusedMountAndClosesItsSession(t *testing.T) {
 	reg, srv, image, l1 := platformCopy(t)
+	l2 := "sha256:" + strings.Repeat("2", 64)
 	reg.declined[l1] = true
 	linked, err := LinkPlatformBase(context.Background(), srv.Client(), strings.TrimPrefix(srv.URL, "http://"), testBuilderAuth, image, "tea-a/web")
-	if err == nil || linked != 0 {
-		t.Fatalf("linked %d, %v; want the refusal", linked, err)
+	if err == nil || !strings.Contains(err.Error(), l1) || linked != 1 {
+		t.Fatalf("linked %d, %v; want the second layer linked and the first's refusal", linked, err)
+	}
+	if reg.blobs["tea-a/web@"+l1] || !reg.blobs["tea-a/web@"+l2] {
+		t.Fatalf("the App's repository holds %v; want only the layer whose mount was not refused", reg.blobs)
 	}
 	if len(reg.abandoned) != 1 {
 		t.Fatalf("abandoned sessions %v; the upload a refused mount opens must be closed", reg.abandoned)
+	}
+}
+
+// Zot answers a mount only once it holds its store's lock, which its
+// background tasks hold for seconds after each config reload, and a new App's
+// first build follows its own ACL's reload. A transport that gives up on
+// response headers sooner (the shared one waits 3 s) must not end the link:
+// on production it ended every new App's at its sixth layer (w37/m1139).
+func TestLinkPlatformBaseWaitsOutARegistryHeldBehindItsStoreLock(t *testing.T) {
+	reg, _, image, l1 := platformCopy(t)
+	l2 := "sha256:" + strings.Repeat("2", 64)
+	const hold = 300 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			time.Sleep(hold)
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	impatient := srv.Client()
+	impatient.Transport.(*http.Transport).ResponseHeaderTimeout = hold / 3
+	impatient.Timeout = hold / 2
+
+	linked, err := LinkPlatformBase(context.Background(), impatient, strings.TrimPrefix(srv.URL, "http://"), testBuilderAuth, image, "tea-a/web")
+	if err != nil || linked != 2 {
+		t.Fatalf("linked %d, %v; want both layers, each mount answered after %s", linked, err, hold)
+	}
+	if !reg.blobs["tea-a/web@"+l1] || !reg.blobs["tea-a/web@"+l2] {
+		t.Fatalf("the App's repository holds %v", reg.blobs)
+	}
+	if got := impatient.Transport.(*http.Transport).ResponseHeaderTimeout; got != hold/3 {
+		t.Fatalf("the caller's transport now waits %s for headers; the link must not change a shared client", got)
+	}
+}
+
+// The link stops once its context ends, leaving the rest to the push.
+func TestLinkPlatformBaseStopsWhenItsContextEnds(t *testing.T) {
+	reg, _, image, _ := platformCopy(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	var mounts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			mounts.Add(1)
+			cancel()
+			<-r.Context().Done()
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	linked, err := LinkPlatformBase(ctx, srv.Client(), strings.TrimPrefix(srv.URL, "http://"), testBuilderAuth, image, "tea-a/web")
+	if linked != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("linked %d, %v; want nothing linked and the context's end", linked, err)
+	}
+	if got := mounts.Load(); got != 1 {
+		t.Fatalf("the registry saw %d mounts; the link must stop at the one its context ended in", got)
 	}
 }
 

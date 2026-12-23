@@ -1491,7 +1491,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 			r.updateStatusRetrying(ctx, app, "buildCacheGeneration")
 		}
 	}
-	obs, err := build.EnsureBuild(ctx, build.Options{
+	opts := build.Options{
 		Repo: app.Spec.Repo, Ref: ref, Branch: deployBranch(app.Spec), CloneNarrated: cloneNarrated(app), ExpectedCommit: expectedGitObjectID(app.Spec.BuildCommit), RootDir: app.Spec.RootDir,
 		DockerfilePath: app.Spec.DockerfilePath, DockerContext: app.Spec.DockerContext,
 		Name: app.Name, AppUID: string(app.UID),
@@ -1534,7 +1534,8 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		SkipCacheImport:      skipCacheImport,
 		KpackCacheGeneration: app.Status.BuildCacheGeneration,
 		Client:               buildClient,
-	})
+	}
+	obs, err := build.EnsureBuild(ctx, opts)
 	if err != nil {
 		return halt(r.fail(ctx, app, appv1alpha1.ReasonBuildFailed, fmt.Errorf("dispatching build: %w", err)))
 	}
@@ -1554,7 +1555,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 				holdBuild(app, appv1alpha1.BuildHoldAdmission, time.Now()))
 			return halt(ctrl.Result{RequeueAfter: 30 * time.Second}, nil)
 		}
-		r.linkNativeBase(ctx, app, builder)
+		r.linkNativeBase(ctx, app, builder, build.NativeImageBase(opts))
 	}
 	// The build exists now: the hold before it is over (status.buildHold), and
 	// how it clones is recorded (status.cloneLines). Every branch below writes
@@ -5898,8 +5899,10 @@ func recordStaticRevision(app *appv1alpha1.App, rev string, published bool) {
 
 // staticHandoverDelay is how long a first publish keeps its host on the
 // activator after recording the active revision. The static-server reloads its
-// sites on every App change (internal/appwatch), well within it.
-const staticHandoverDelay = 2 * time.Second
+// sites on every App change (internal/appwatch), at most once every 250 ms,
+// so it holds the site well within it. It was 2 s, a second of every first
+// deploy that no reload needed (w37/m1139); a redeploy never waits on it.
+const staticHandoverDelay = time.Second
 
 // clearPublishVerdict drops a publication verdict for the release that just
 // published, e.g. after a retried publish Job succeeded for the same
@@ -9707,6 +9710,12 @@ func (r *AppReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&appsv1.Deployment{}, crbuilder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(appPodRequests),
 			crbuilder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		// A build's push and a build or publish Job's end wake the App at
+		// once, before its poll would (plane_wake.go, w37/m1139).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(planeObjectApp),
+			crbuilder.WithPredicates(buildPodPushed)).
+		Watches(&batchv1.Job{}, handler.EnqueueRequestsFromMapFunc(planeObjectApp),
+			crbuilder.WithPredicates(planeJobEnded)).
 		// A disk grow advances in the claim's status (w6/m557).
 		Owns(&corev1.PersistentVolumeClaim{}, crbuilder.WithPredicates(diskClaimStatusChanged)).
 		Owns(&networkingv1.Ingress{}, crbuilder.WithPredicates(predicate.GenerationChangedPredicate{})).
