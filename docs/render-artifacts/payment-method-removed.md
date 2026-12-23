@@ -24,6 +24,7 @@
 
 ## Removing a card in Stripe's Billing Portal, which bex uses
 
-- The portal's **Payment methods** setting is one switch, "Let customers update their payment methods". Stripe's docs state no rule against removing the last card, nor against removing it under a live Subscription ([configure the portal](https://docs.stripe.com/customer-management/configure-portal)).
+- The portal's **Payment methods** setting is one switch, "Let customers update their payment methods". The page that describes it names no rule about the last card ([configure the portal](https://docs.stripe.com/customer-management/configure-portal)).
+- **The portal refuses to remove the last card under an active Subscription** (found for w10/085, 2026-12-23). Stripe's [portal FAQ](https://support.stripe.com/questions/billing-customer-portal): "If your customer has an active subscription the portal requires them to maintain at least one payment method for that subscription to charge. If they’d like to change their payment method, they’ll need to add a new one before deleting the existing one." bex opens the portal only for a workspace that has a Subscription, and keeps that Subscription whether or not anything paid runs. The FAQ does not say what a `past_due` Subscription does.
 - A removal sends `payment_method.detached`, and `customer.updated` when it was the default ([integrate the portal](https://docs.stripe.com/customer-management/integrate-customer-portal)).
-- **Not checked in test mode:** whether the portal really lets the last card go under a live Subscription. It needs a test-mode key for bex's Stripe account (`rk_test_…`, or a Stripe CLI login), and this checkout has neither.
+- **Not checked in test mode:** the FAQ's refusal, and a `past_due` Subscription's. It needs a test-mode key for bex's Stripe account (`rk_test_…`, or a Stripe CLI login), and this checkout has neither.
