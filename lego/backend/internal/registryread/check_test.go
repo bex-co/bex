@@ -210,6 +210,19 @@ func (f *fakeRegistry) pushIndex(repoTag string, platforms ...v1.Platform) {
 // layers totalling total bytes; no layer bytes exist, as none are read.
 func (f *fakeRegistry) pushSized(repoTag string, total int64) {
 	f.t.Helper()
+	f.pushEdited(repoTag, func(m *v1.Manifest) {
+		share := total / int64(len(m.Layers))
+		for i := range m.Layers {
+			m.Layers[i].Size = share
+		}
+		m.Layers[0].Size += total - share*int64(len(m.Layers))
+	})
+}
+
+// pushEdited writes repoTag as a copy of an amd64 image's manifest after edit
+// has changed what it declares.
+func (f *fakeRegistry) pushEdited(repoTag string, edit func(*v1.Manifest)) {
+	f.t.Helper()
 	repo, tag, _ := strings.Cut(repoTag, ":")
 	img := f.pushImage(repo+":base", DefaultPlatform)
 	m, err := img.Manifest()
@@ -217,11 +230,7 @@ func (f *fakeRegistry) pushSized(repoTag string, total int64) {
 		f.t.Fatal(err)
 	}
 	m = m.DeepCopy()
-	share := total / int64(len(m.Layers))
-	for i := range m.Layers {
-		m.Layers[i].Size = share
-	}
-	m.Layers[0].Size += total - share*int64(len(m.Layers))
+	edit(m)
 	body, err := json.Marshal(m)
 	if err != nil {
 		f.t.Fatal(err)
@@ -234,7 +243,7 @@ func (f *fakeRegistry) pushSized(repoTag string, total int64) {
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
-		f.t.Fatalf("PUT sized manifest = %d", resp.StatusCode)
+		f.t.Fatalf("PUT edited manifest = %d", resp.StatusCode)
 	}
 }
 
@@ -481,7 +490,11 @@ func TestCheckRefusesOversizedManifests(t *testing.T) {
 		}
 		return false
 	}
-	wantVerdict(t, f.checker().Check(context.Background(), ref("acme/app:1"), nil), false, "")
+	got := f.checker().Check(context.Background(), ref("acme/app:1"), nil)
+	wantVerdict(t, got, false, "")
+	if got.Reason != ErrManifestTooLarge.Error() {
+		t.Errorf("reason = %q, want %q", got.Reason, ErrManifestTooLarge)
+	}
 }
 
 func TestAcquireLimitsChecksPerWorkspace(t *testing.T) {

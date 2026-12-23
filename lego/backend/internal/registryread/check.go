@@ -158,14 +158,22 @@ func (c *Checker) Acquire(workspace string) (release func(), ok bool) {
 	}, true
 }
 
+// malformedReference is the rule store.ValidateImage states for a reference
+// its grammar refuses, worded the same.
+const malformedReference = "image reference is malformed; name one as [REGISTRY/]REPOSITORY[:TAG|@DIGEST], such as docker.io/library/nginx:1.27"
+
 // Check reads ref with cred (nil reads anonymously) and classifies what the
 // registry answers. ref must already pass the reference rules create applies
 // (store.ValidateImage); the caller answers invalid_input_url for one that
 // does not, without a dial.
+//
+// A verdict's reason states what failed and never repeats ref, its host,
+// repository or tag, or the registry client's text, which quotes its URL: a
+// reference may be a secret pasted into the wrong field (ADR006, w22/120).
 func (c *Checker) Check(ctx context.Context, ref string, cred *Credential) Verdict {
 	parsed, err := name.ParseReference(ref)
 	if err != nil {
-		return Refused(FailureInvalidInputURL, fmt.Sprintf("%q is not an image reference: %v", ref, err))
+		return Refused(FailureInvalidInputURL, malformedReference)
 	}
 	timeout := c.Timeout
 	if timeout <= 0 {
@@ -210,7 +218,7 @@ func (c *Checker) Check(ctx context.Context, ref string, cred *Credential) Verdi
 		child, ok := platformChild(manifest, platform)
 		if !ok {
 			return Refused(FailureUnsupportedPlatform,
-				fmt.Sprintf("%s has no %s image; images must be built for %s", parsed, platformName(platform), platformName(platform)))
+				fmt.Sprintf("the image's index has no %s image; images must be built for %s", platformName(platform), platformName(platform)))
 		}
 		if img, err = idx.Image(child.Digest); err != nil {
 			return fail(err)
@@ -219,8 +227,12 @@ func (c *Checker) Check(ctx context.Context, ref string, cred *Credential) Verdi
 		return fail(err)
 	}
 
-	if err := CheckConfigSize(img); err != nil {
-		return Refused("", fmt.Sprintf("%s: %v", parsed, err))
+	manifest, err := img.Manifest()
+	if err != nil {
+		return fail(err)
+	}
+	if err := CheckManifestConfigSize(manifest); err != nil {
+		return Refused("", "the image cannot be read: "+err.Error())
 	}
 	cfg, err := img.ConfigFile()
 	if err != nil {
@@ -228,15 +240,11 @@ func (c *Checker) Check(ctx context.Context, ref string, cred *Credential) Verdi
 	}
 	if cfg.OS != platform.OS || cfg.Architecture != platform.Architecture {
 		return Refused(FailureUnsupportedPlatform,
-			fmt.Sprintf("%s is a %s/%s image; images must be built for %s", parsed, cfg.OS, cfg.Architecture, platformName(platform)))
-	}
-	manifest, err := img.Manifest()
-	if err != nil {
-		return fail(err)
+			fmt.Sprintf("the image is a %s/%s image; images must be built for %s", cfg.OS, cfg.Architecture, platformName(platform)))
 	}
 	size, err := layerBytes(manifest)
 	if err != nil {
-		return Refused("", fmt.Sprintf("%s has an unreadable manifest: %v", parsed, err))
+		return Refused("", "the image has an unreadable manifest: "+err.Error())
 	}
 	limit := c.MaxBytes
 	if limit <= 0 {
@@ -244,7 +252,7 @@ func (c *Checker) Check(ctx context.Context, ref string, cred *Credential) Verdi
 	}
 	if size > limit {
 		return Refused(FailureImageTooLarge,
-			fmt.Sprintf("%s is %d bytes compressed; the limit is %d bytes", parsed, size, limit))
+			fmt.Sprintf("the image is %d bytes compressed; the limit is %d bytes", size, limit))
 	}
 	return Verdict{Deployable: true}
 }
@@ -277,7 +285,9 @@ func layerBytes(m *v1.Manifest) (int64, error) {
 
 // classify names a failed read with Render's code, or none. A request on the
 // registry's own /v2/ API is the image's answer; any other request is the
-// token endpoint's, which refuses a credential, not an image.
+// token endpoint's, which refuses a credential, not an image. The registry
+// client's text names the request's URL, with the reference's host,
+// repository and tag in it, so no reason carries it.
 func classify(err error, withCredential bool, timeout time.Duration) Verdict {
 	if errors.Is(err, netutil.ErrBlockedAddress) {
 		return Refused(FailureInvalidInputURL, "the registry host resolves to a private or reserved address")
@@ -287,32 +297,33 @@ func classify(err error, withCredential bool, timeout time.Duration) Verdict {
 	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) && dns.IsNotFound {
-		return Refused(FailureDoesNotExist, fmt.Sprintf("the registry host %s does not exist", dns.Name))
+		return Refused(FailureDoesNotExist, "the registry host does not exist")
 	}
 	var terr *transport.Error
 	if errors.As(err, &terr) {
 		registryAPI := terr.Request != nil && terr.Request.URL != nil && strings.HasPrefix(terr.Request.URL.Path, "/v2/")
 		switch terr.StatusCode {
 		case http.StatusNotFound:
-			if registryAPI {
-				return Refused(FailureDoesNotExist, "the registry has no such image: "+terr.Error())
+			if !registryAPI { // not the image's answer, which FailureText would call it
+				return Refused("", "the registry answered HTTP 404")
 			}
+			return Refused(FailureDoesNotExist, "the registry has no such image")
 		case http.StatusUnauthorized, http.StatusForbidden:
 			switch {
 			case !withCredential:
-				return Refused(FailureDoesNotExist, "the registry refused an anonymous read: "+terr.Error())
+				return Refused(FailureDoesNotExist, "the registry refused an anonymous read")
 			case registryAPI:
-				return Refused(FailureDoesNotExist, "the credential cannot read this image: "+terr.Error())
+				return Refused(FailureDoesNotExist, "the credential cannot read this image")
 			default:
-				return Refused(FailureInvalidRegistryCredential, "the registry refused the credential: "+terr.Error())
+				return Refused(FailureInvalidRegistryCredential, "the registry refused the credential")
 			}
 		}
-		return Refused("", fmt.Sprintf("the registry answered %d: %v", terr.StatusCode, terr))
+		return Refused("", FailureText(err))
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return Refused("", fmt.Sprintf("the registry did not answer within %s", timeout))
 	}
-	return Refused("", "the registry could not be read: "+err.Error())
+	return Refused("", FailureText(err))
 }
 
 // FailureText is what a registry's failure was, by kind and without the
@@ -339,6 +350,8 @@ func FailureText(err error) string {
 		return "the registry host resolves to a private or reserved address"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "the registry did not answer in time"
+	case errors.Is(err, ErrManifestTooLarge):
+		return ErrManifestTooLarge.Error()
 	}
 	return "the registry could not be read"
 }
