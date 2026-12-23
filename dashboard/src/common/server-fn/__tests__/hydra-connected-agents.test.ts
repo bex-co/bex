@@ -121,6 +121,28 @@ describe("when Kratos cannot say who is signed in", () => {
   });
 });
 
+describe("when the session's email is not verified", () => {
+  it("answers 403 to the list and to a revoke, and revokes nothing", async () => {
+    process.env.HYDRA_ADMIN_URL = ADMIN;
+    const calls = mockUpstreams({
+      sessionBody: {
+        ...session(),
+        identity: {
+          id: "identity-xyz",
+          traits: { email: "dev@example.com" },
+          verifiable_addresses: [{ value: "dev@example.com", verified: false }],
+        },
+      },
+    });
+    expect((await listConnectedAgents(req())).status).toBe(403);
+    const revoke = await revokeConnectedAgent(
+      postReq({ clientId: "some-client" }),
+    );
+    expect(revoke.status).toBe(403);
+    expect(calls.every((c) => c.url.includes("/sessions/whoami"))).toBe(true);
+  });
+});
+
 describe("listConnectedAgents", () => {
   it("returns an empty list with no session", async () => {
     mockUpstreams({ sessionOk: false });

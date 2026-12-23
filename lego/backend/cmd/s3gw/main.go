@@ -140,10 +140,13 @@ func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3
 	// The workspace's login requirements (two-factor, Google login, an org's
 	// login methods) hold for an S3 key as they do for an SSH key. They need
 	// Kratos' admin API; without it a workspace that requires one fails closed.
+	// The same API says whether a key's creator has verified their email.
+	var emailVerification func(context.Context, string) (human, verified bool, err error)
 	tf := twofactor.Config{Settings: st, Sessions: st, Metrics: twofactor.NewMetrics(registry)}
 	if cfg.KratosAdminURL != "" {
 		ids := workspaces.NewKratosIdentities(cfg.KratosAdminURL)
 		tf.Enrollment, tf.Google, tf.Passwords = ids, ids, ids
+		emailVerification = (&workspaces.CredentialOwners{Identities: ids}).EmailVerification
 	}
 	base.TwoFactor = twofactor.New(tf)
 
@@ -152,7 +155,7 @@ func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3
 	go svc.RunMeter(ctx, objectstorage.TransferFlushInterval)
 	keys := objectstorage.NewAccessKeys(st, secrets.NewOpenBaoStore(cfg.OpenBaoURL, cfg.OpenBaoJWTPath))
 	metrics := s3gw.NewMetrics(registry, svc.StreamLoad)
-	return s3gw.New(s3gw.Config{Service: svc, Keys: keys, Base: base, TrustedProxies: cfg.TrustedProxies, Metrics: metrics}), pool.Close
+	return s3gw.New(s3gw.Config{Service: svc, Keys: keys, Base: base, EmailVerification: emailVerification, TrustedProxies: cfg.TrustedProxies, Metrics: metrics}), pool.Close
 }
 
 // probeServer serves /healthz (liveness, always 200 once the process is up),

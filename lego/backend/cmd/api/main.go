@@ -704,12 +704,9 @@ func main() {
 	srv.HydraAdminURL = hydraAdminURL
 	srv.KratosURL = cfg.KratosURL
 	srv.RequireVerifiedEmail = cfg.RequireVerifiedEmail
-	if deps.Identities != nil {
-		identities := deps.Identities
-		srv.EmailVerified = func(ctx context.Context, subject string) (bool, bool) {
-			attrs, ok := identities.Lookup(ctx, subject)
-			return attrs.EmailVerified, ok
-		}
+	if cfg.KratosAdminURL != "" {
+		owners := &workspaces.CredentialOwners{Identities: workspaces.NewKratosIdentities(cfg.KratosAdminURL), Keys: base.KeyCreators}
+		srv.EmailVerification = owners.EmailVerification
 	} else if cfg.RequireVerifiedEmail {
 		log.Printf("bex-api: BEX_REQUIRE_VERIFIED_EMAIL is on but BEX_KRATOS_ADMIN_URL is unset; human OAuth tokens will fail closed (503)")
 	}
@@ -1683,12 +1680,13 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 			})
 		}
 		// w2/m168: native public-key SSH never passes the auth middleware, so the
-		// gateway asks here whether a key owner's email is verified. Unwired
-		// Kratos admin leaves Resolve nil, so the verb answers 503 and the
-		// gateway refuses: closed, never open.
+		// gateway asks here whether a key owner's email is verified; an API key
+		// that registered the SSH key answers by its creator. Unwired Kratos
+		// admin leaves Resolve nil, so the verb answers 503 and the gateway
+		// refuses: closed, never open.
 		verification := &agentsession.EmailVerificationHandler{Secret: []byte(cfg.SandboxExecSecret), Nonce: st}
 		if cfg.KratosAdminURL != "" {
-			verification.Resolve = workspaces.NewKratosIdentities(cfg.KratosAdminURL).EmailVerification
+			verification.Resolve = (&workspaces.CredentialOwners{Identities: workspaces.NewKratosIdentities(cfg.KratosAdminURL), Keys: twoFactor}).EmailVerification
 		}
 		internalRoot.Handle(agentsession.InternalEmailVerificationPath, verification)
 		// The same door for a workspace's two-factor requirement. The gateway

@@ -80,6 +80,10 @@ type Identity struct {
 	// Invite acceptance is gated on this so an attacker who registers with a
 	// victim's not-yet-signed-up invited address can't claim the invite (w1/m53).
 	EmailVerified bool
+	// CreatorUnverified marks an API key whose creator is a person with an
+	// unverified email. The auth gate refuses it as it refuses that person
+	// (ADR075 D8), so no service ever sees it set.
+	CreatorUnverified bool
 	// Name is the caller's display name (the optional Kratos `name` trait,
 	// w4/m25), populated for session callers alongside Email; empty for machine
 	// callers and for identities that never set the trait. Presentation only —

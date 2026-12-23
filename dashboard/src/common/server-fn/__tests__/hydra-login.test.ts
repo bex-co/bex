@@ -362,6 +362,21 @@ describe("handleLoginChallenge", () => {
     expect(hydraCalls(calls)).toHaveLength(0);
   });
 
+  it("answers no challenge for an unverified session, whose page goes to verification", async () => {
+    const calls = mockUpstreams({
+      sessionBody: session({
+        identity: {
+          id: "identity-xyz",
+          traits: { email: "dev@example.com" },
+          verifiable_addresses: [{ value: "dev@example.com", verified: false }],
+        },
+      }),
+    });
+
+    expect(await handleLoginChallenge(req())).toBeNull();
+    expect(hydraCalls(calls)).toHaveLength(0);
+  });
+
   it("renders the page for a visit with no login challenge, asking nobody", async () => {
     const calls = mockUpstreams();
     expect(await handleLoginChallenge(req(""))).toBeNull();

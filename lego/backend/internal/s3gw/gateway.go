@@ -17,6 +17,7 @@ limitations under the License.
 package s3gw
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -44,6 +45,10 @@ type Config struct {
 	Service *objectstorage.Service
 	Keys    *objectstorage.AccessKeys
 	Base    *core.Base
+	// EmailVerification answers for a key's creator, who uses bex only with a
+	// verified email (ADR075 D8, workspaces.CredentialOwners). human=false is no
+	// person. nil checks nobody: a deployment without Kratos's admin API.
+	EmailVerification func(ctx context.Context, subject string) (human, verified bool, err error)
 	// TrustedProxies are the edge proxies whose forwarding headers name the client
 	// the failed-authentication budget is kept for (BEX_TRUSTED_PROXY_CIDRS).
 	TrustedProxies core.TrustedProxies
@@ -185,6 +190,9 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request, overBudge
 	if e := p.verify(r, cred.Secret); e != nil {
 		return nil, e
 	}
+	if e := g.creatorVerified(r.Context(), cred.Key.CreatedBy); e != nil {
+		return nil, e
+	}
 	// The request acts as the key's creator, on the key's workspace and nothing
 	// else; its audit rows name the key.
 	ctx := core.WithIdentity(r.Context(), core.Identity{
@@ -196,6 +204,23 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request, overBudge
 		g: g, w: w, r: r, ctx: ctx, key: cred.Key, workspaceID: cred.Key.WorkspaceID,
 		bucket: bucket, objectKey: key, q: r.URL.Query(),
 	}, nil
+}
+
+// creatorVerified refuses a key whose creator has not verified their email. Not
+// being able to tell is a 503, never a pass.
+func (g *Gateway) creatorVerified(ctx context.Context, creator string) *Error {
+	if g.cfg.EmailVerification == nil {
+		return nil
+	}
+	human, verified, err := g.cfg.EmailVerification(ctx, creator)
+	switch {
+	case err != nil:
+		log.Printf("s3gw: email verification of a key's creator: %v", err)
+		return errServiceUnavailable("The access key's account could not be checked; retry later")
+	case human && !verified:
+		return errAccessDenied("The account that created this access key has not verified its email address")
+	}
+	return nil
 }
 
 // dispatch routes an authenticated request and runs its operation.

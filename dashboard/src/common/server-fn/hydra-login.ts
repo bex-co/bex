@@ -5,6 +5,7 @@ import type {
 } from "@ory/client-fetch";
 import { hydraAdmin } from "@/common/server-fn/hydra-admin";
 import { fetchSession, sessionTimeMs } from "@/common/server-fn/session";
+import { hasVerifiedSession } from "@/features/onboarding/lib/email-verification";
 import {
   passwordSetupPath,
   passwordSetupRequired,
@@ -148,6 +149,9 @@ export async function handleLoginChallenge(
   const state = await fetchSession(cookie);
   if (state === "unknown" || !state.session) return null;
   const { session } = state;
+  // An unverified session answers nothing: the page's root route sends it to
+  // verification, which comes back here with the challenge.
+  if (!hasVerifiedSession(session)) return null;
   if (passwordSetupRequired(session)) {
     const { pathname, search } = new URL(request.url);
     return new Response(null, {

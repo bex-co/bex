@@ -14,7 +14,10 @@ import {
   getPersistedWorkspaceId,
   getPersistedWorkspaceShape,
 } from "@/features/workspaces/lib/selection";
-import { hasVerifiedSession } from "@/features/onboarding/lib/email-verification";
+import {
+  emailVerificationRedirect,
+  hasVerifiedSession,
+} from "@/features/onboarding/lib/email-verification";
 import { preloadContextualRailForMatches } from "@/common/components/dashboard-layout/contextual-rails";
 
 import appCssHref from "../style.css?url";
@@ -58,6 +61,10 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     // another account is signed in now, the tab reloads the destination as that
     // account instead of rendering it from this one's cache (tab-account.ts).
     await holdTabToAccount(session, location.href);
+    // The verification wall (ADR075 D8), ahead of every route, bare ones
+    // included.
+    const wall = emailVerificationRedirect(session, location);
+    if (wall) throw redirect({ href: wall, replace: true });
     await railPromise;
     const verified = hasVerifiedSession(session);
     const invitation = pendingInvitationDestination({

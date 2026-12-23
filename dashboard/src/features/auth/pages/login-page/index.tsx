@@ -49,9 +49,14 @@ export default function LoginPage() {
   // to /auth/verification?flow=… — a URL Kratos builds, which drops `?next=`.
   // Stash the guarded target so the verification page can carry it back to
   // login; a successful login clears the relay below (any stash is stale then).
+  // A sign-in a client began (the CLI, an agent) comes back to this page with
+  // its challenge.
+  const comeBackTo = search.login_challenge
+    ? `/auth/login?login_challenge=${encodeURIComponent(search.login_challenge)}`
+    : search.next;
   useEffect(() => {
-    stashAuthNext(search.next);
-  }, [search.next]);
+    stashAuthNext(comeBackTo);
+  }, [comeBackTo]);
 
   return (
     <AuthPageShell

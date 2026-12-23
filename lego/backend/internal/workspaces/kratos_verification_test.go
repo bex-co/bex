@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,6 +53,94 @@ func TestKratosEmailVerification(t *testing.T) {
 		if (err != nil) != want.err || human != want.human || verified != want.verified {
 			t.Errorf("%s: got human=%v verified=%v err=%v, want %+v", subject, human, verified, err, want)
 		}
+	}
+}
+
+// credentialDirectory is Kratos and the key registry of the CredentialOwners
+// tests: who is a person, and which API key each made.
+type credentialDirectory struct {
+	people   map[string]bool   // identity -> its email is verified
+	creators map[string]string // API key -> its creator
+	down     map[string]bool   // subjects a lookup fails on
+	asked    []string          // what Kratos was asked about
+}
+
+func (d *credentialDirectory) EmailVerification(_ context.Context, subject string) (human, verified bool, err error) {
+	d.asked = append(d.asked, subject)
+	if d.down[subject] {
+		return false, false, errors.New("kratos unreachable")
+	}
+	verified, human = d.people[subject]
+	return human, verified, nil
+}
+
+func (d *credentialDirectory) APIKeyCreator(_ context.Context, clientID string) (creator string, isKey bool, err error) {
+	if d.down[clientID+" key"] {
+		return "", false, errors.New("hydra unreachable")
+	}
+	creator, isKey = d.creators[clientID]
+	return creator, isKey, nil
+}
+
+// A credential is as verified as the person behind it: the one it names, or the
+// creator of the API key it names.
+func TestCredentialOwnersAnswerForThePersonBehindACredential(t *testing.T) {
+	d := &credentialDirectory{
+		people:   map[string]bool{"ada": true, "bob": false},
+		creators: map[string]string{"key-of-ada": "ada", "key-of-bob": "bob", "key-of-a-script": "e2e", "key-of-nobody": "", "key-of-kratos-down": "kratos-down"},
+		down:     map[string]bool{"kratos-down": true, "hydra-down key": true},
+	}
+	owners := &CredentialOwners{Identities: d, Keys: d}
+	for subject, want := range map[string]struct{ human, verified, err bool }{
+		"ada":                {human: true, verified: true},
+		"bob":                {human: true},
+		"key-of-ada":         {human: true, verified: true},
+		"key-of-bob":         {human: true},
+		"platform-client":    {},
+		"key-of-a-script":    {},
+		"key-of-nobody":      {},
+		"kratos-down":        {err: true},
+		"key-of-kratos-down": {err: true},
+		"hydra-down":         {err: true},
+	} {
+		human, verified, err := owners.EmailVerification(context.Background(), subject)
+		if (err != nil) != want.err || human != want.human || verified != want.verified {
+			t.Errorf("%s: got human=%v verified=%v err=%v, want %+v", subject, human, verified, err, want)
+		}
+	}
+	// With no key registry, a credential that is not a person names nobody.
+	if human, _, err := (&CredentialOwners{Identities: d}).EmailVerification(context.Background(), "key-of-bob"); human || err != nil {
+		t.Errorf("without a registry: human=%v err=%v, want nobody", human, err)
+	}
+}
+
+// A verified owner is remembered, so its credentials outlive a Kratos outage;
+// an unverified one is asked about every time, so verifying takes effect at once.
+func TestCredentialOwnersRememberOnlyAVerifiedOwner(t *testing.T) {
+	d := &credentialDirectory{people: map[string]bool{"bob": false}, creators: map[string]string{"key": "bob"}, down: map[string]bool{}}
+	owners := &CredentialOwners{Identities: d, Keys: d}
+	ask := func(subject string) (verified bool, err error) {
+		_, verified, err = owners.EmailVerification(context.Background(), subject)
+		return verified, err
+	}
+	for range 2 {
+		if verified, err := ask("key"); verified || err != nil {
+			t.Fatalf("unverified creator: verified=%v err=%v", verified, err)
+		}
+	}
+	d.people["bob"] = true
+	if verified, err := ask("key"); !verified || err != nil {
+		t.Fatalf("right after verifying: verified=%v err=%v", verified, err)
+	}
+	d.down["key"], d.down["bob"], d.asked = true, true, nil
+	if verified, err := ask("key"); !verified || err != nil {
+		t.Fatalf("while Kratos is down: verified=%v err=%v, want the remembered answer", verified, err)
+	}
+	if len(d.asked) != 0 {
+		t.Fatalf("a remembered owner was looked up again: %v", d.asked)
+	}
+	if _, err := ask("bob"); err == nil {
+		t.Fatal("an owner never seen verified passed while Kratos is down")
 	}
 }
 

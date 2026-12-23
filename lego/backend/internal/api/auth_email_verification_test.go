@@ -19,6 +19,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -116,21 +117,27 @@ func TestEmailVerificationGateOffAdmitsUnverifiedSession(t *testing.T) {
 	}
 }
 
+// verificationAnswer is an EmailVerification lookup with one fixed answer.
+func verificationAnswer(human, verified bool, err error) func(context.Context, string) (bool, bool, error) {
+	return func(context.Context, string) (bool, bool, error) { return human, verified, err }
+}
+
 // A human OAuth token carries no email, so the gate resolves its subject via
-// Kratos admin; machine tokens never consult it.
+// Kratos admin.
 func TestEmailVerificationGateHumanOAuth(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		lookup   func(context.Context, string) (bool, bool)
+		lookup   func(context.Context, string) (bool, bool, error)
 		wantCode int
 	}{
-		{name: "verified", lookup: func(context.Context, string) (bool, bool) { return true, true }, wantCode: http.StatusOK},
-		{name: "unverified", lookup: func(context.Context, string) (bool, bool) { return false, true }, wantCode: http.StatusForbidden},
-		{name: "kratos admin miss fails closed", lookup: func(context.Context, string) (bool, bool) { return false, false }, wantCode: http.StatusServiceUnavailable},
+		{name: "verified", lookup: verificationAnswer(true, true, nil), wantCode: http.StatusOK},
+		{name: "unverified", lookup: verificationAnswer(true, false, nil), wantCode: http.StatusForbidden},
+		{name: "kratos admin error fails closed", lookup: verificationAnswer(false, false, errors.New("kratos down")), wantCode: http.StatusServiceUnavailable},
+		{name: "unknown to kratos fails closed", lookup: verificationAnswer(false, false, nil), wantCode: http.StatusServiceUnavailable},
 		{name: "kratos admin unwired fails closed", lookup: nil, wantCode: http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &Server{HydraAdminURL: fakeHumanHydra(t).URL, RequireVerifiedEmail: true, EmailVerified: tc.lookup}
+			s := &Server{HydraAdminURL: fakeHumanHydra(t).URL, RequireVerifiedEmail: true, EmailVerification: tc.lookup}
 			w := serveGate(t, s, withBearer)
 			if tc.wantCode == http.StatusForbidden {
 				assertVerificationRefusal(t, w)
@@ -143,16 +150,41 @@ func TestEmailVerificationGateHumanOAuth(t *testing.T) {
 	}
 }
 
-func TestEmailVerificationGateExemptsMachineTokens(t *testing.T) {
-	var lookups atomic.Int32
-	s := &Server{HydraAdminURL: fakeHydraURL(t), RequireVerifiedEmail: true,
-		EmailVerified: func(context.Context, string) (bool, bool) { lookups.Add(1); return false, true }}
-	w := serveGate(t, s, withBearer)
-	if w.Code != http.StatusOK || w.Body.String() != "oauth2/client-1" {
-		t.Fatalf("machine token: status %d body %q", w.Code, w.Body.String())
-	}
-	if lookups.Load() != 0 {
-		t.Fatalf("machine token consulted the verification lookup")
+// An API key answers for the person who made it; a machine client with no person
+// behind it, and a deployment with no identities at all, stay exempt.
+func TestEmailVerificationGateHoldsAnAPIKeyToItsCreator(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		off      bool
+		lookup   func(context.Context, string) (bool, bool, error)
+		wantCode int
+	}{
+		{name: "verified creator", lookup: verificationAnswer(true, true, nil), wantCode: http.StatusOK},
+		{name: "unverified creator", lookup: verificationAnswer(true, false, nil), wantCode: http.StatusForbidden},
+		{name: "no person behind it", lookup: verificationAnswer(false, false, nil), wantCode: http.StatusOK},
+		{name: "lookup error fails closed", lookup: verificationAnswer(false, false, errors.New("hydra down")), wantCode: http.StatusServiceUnavailable},
+		{name: "no identities wired", lookup: nil, wantCode: http.StatusOK},
+		{name: "gate off", off: true, lookup: verificationAnswer(true, false, nil), wantCode: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked string
+			s := &Server{HydraAdminURL: fakeHydraURL(t), RequireVerifiedEmail: !tc.off}
+			if tc.lookup != nil {
+				s.EmailVerification = func(ctx context.Context, subject string) (bool, bool, error) {
+					asked = subject
+					return tc.lookup(ctx, subject)
+				}
+			}
+			w := serveGate(t, s, withBearer)
+			if tc.wantCode == http.StatusForbidden {
+				assertVerificationRefusal(t, w)
+			} else if w.Code != tc.wantCode {
+				t.Fatalf("status %d, want %d; body %q", w.Code, tc.wantCode, w.Body.String())
+			}
+			if tc.lookup != nil && !tc.off && asked != "client-1" {
+				t.Fatalf("the lookup was asked about %q, want the key's client id", asked)
+			}
+		})
 	}
 }
 
@@ -165,6 +197,7 @@ func TestEmailVerificationRefusalCodePerSurface(t *testing.T) {
 	srv.HydraAdminURL = fakeHydraURL(t)
 	srv.KratosURL = verifyKratos(t, false).URL
 	srv.RequireVerifiedEmail = true
+	srv.EmailVerification = verificationAnswer(true, false, nil)
 	muxes, err := srv.composedMuxes()
 	if err != nil {
 		t.Fatalf("composedMuxes: %v", err)
@@ -177,17 +210,24 @@ func TestEmailVerificationRefusalCodePerSurface(t *testing.T) {
 		name, method, path string
 		routed             bool // registered on the REST mux
 		wantCode           any
+		credential         func(*http.Request) // nil is an unverified session
 	}{
 		{name: "Render operation", method: http.MethodGet, path: "/v1/services", routed: true},
 		{name: "bex-native route", method: http.MethodGet, path: "/v1/api-keys", routed: true, wantCode: core.CodeEmailVerificationRequired},
 		{name: "unknown path", method: http.MethodGet, path: "/v1/no-such-route", wantCode: core.CodeEmailVerificationRequired},
 		{name: "GraphQL", method: http.MethodPost, path: "/graphql", wantCode: core.CodeEmailVerificationRequired},
 		{name: "MCP", method: http.MethodPost, path: "/mcp", wantCode: core.CodeEmailVerificationRequired},
+		{name: "Render operation, API key", method: http.MethodGet, path: "/v1/services", routed: true, credential: withBearer},
+		{name: "GraphQL, API key", method: http.MethodPost, path: "/graphql", wantCode: core.CodeEmailVerificationRequired, credential: withBearer},
+		{name: "MCP, API key", method: http.MethodPost, path: "/mcp", wantCode: core.CodeEmailVerificationRequired, credential: withBearer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}"))
 			r.Header.Set("Content-Type", "application/json")
-			withSession(r)
+			if tc.credential == nil {
+				tc.credential = withSession
+			}
+			tc.credential(r)
 			if _, pattern := muxes.rest.Handler(r); (pattern != "") != tc.routed {
 				t.Fatalf("REST pattern = %q, want routed %t", pattern, tc.routed)
 			}
@@ -218,7 +258,10 @@ func TestEmailVerificationGateRefusalCacheIsShort(t *testing.T) {
 	var verified atomic.Bool
 	var lookups atomic.Int32
 	s := &Server{HydraAdminURL: fakeHumanHydra(t).URL, RequireVerifiedEmail: true,
-		EmailVerified: func(context.Context, string) (bool, bool) { lookups.Add(1); return verified.Load(), true }}
+		EmailVerification: func(context.Context, string) (bool, bool, error) {
+			lookups.Add(1)
+			return true, verified.Load(), nil
+		}}
 	gate, err := s.newAuthGate()
 	if err != nil {
 		t.Fatalf("newAuthGate: %v", err)

@@ -1,4 +1,5 @@
 import { fetchSession } from "@/common/server-fn/session";
+import { emailVerificationRequired } from "@/features/onboarding/lib/email-verification";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
 import {
   BodyTooLargeError,
@@ -182,6 +183,11 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
   }
   if (!state.session) {
     return error("device confirmation refused: no session", 403);
+  }
+  // The confirm page never renders for an unverified session (the root route's
+  // wall), so this answers only a direct request.
+  if (emailVerificationRequired(state.session)) {
+    return error("device confirmation refused: email not verified", 403);
   }
 
   let form: FormData;

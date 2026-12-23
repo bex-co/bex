@@ -3,7 +3,6 @@ import { RootProvider } from "@/common/providers/root-provider";
 import { UnsavedChangesProvider } from "@/common/providers/unsaved-changes-provider";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PaymentSetupGate } from "@/features/onboarding/components/payment-setup-gate";
-import { EmailVerificationGate } from "@/features/onboarding/components/email-verification-gate";
 import { PasswordSetupGate } from "@/features/onboarding/components/password-setup-gate";
 import { WorkspaceLoginGate } from "@/features/workspaces/components/workspace-login-gate";
 import { TwoFactorSetupDialog } from "@/features/workspaces/components/two-factor-setup-dialog";
@@ -38,12 +37,10 @@ export const RootComponent = () => {
   // shell, around the routed content only: a workspace the payment gate still
   // refuses is sent to the sign-up wall from any app route (ADR075 D7), while
   // bare routes (auth, the wall itself, consent/device, 404) are never gated.
-  // `EmailVerificationGate` runs first and wraps the shell itself: an
-  // unverified session (ADR075 D8 revision, w2/m168) goes to
-  // /auth/verification before any chrome or app content renders. It shares
-  // the same chrome-only mount, so the bare routes stay ungated.
-  // `PasswordSetupGate` follows it: someone who entered the emailed sign-up
-  // code but has not chosen a password goes to /setup/password (D8).
+  // An unverified session never gets here: the root route sends it to
+  // /auth/verification, whatever it opens (ADR075 D8).
+  // `PasswordSetupGate` wraps the shell itself: someone who entered the emailed
+  // sign-up code but has not chosen a password goes to /setup/password (D8).
   // `WorkspaceLoginGate` is the outermost gate around the routed content,
   // inside the shell: a workspace whose login requirement the member does
   // not meet is replaced there by Render's dialog for it (a login method,
@@ -96,20 +93,18 @@ export const RootComponent = () => {
     >
       <UnsavedChangesProvider>
         {chrome ? (
-          <EmailVerificationGate>
-            <PasswordSetupGate>
-              <AccountThemeSync />
-              <TwoFactorSetupDialog />
-              <InviteDialogs />
-              <DashboardLayout>
-                <WorkspaceLoginGate>
-                  <PaymentSetupGate>
-                    <Outlet />
-                  </PaymentSetupGate>
-                </WorkspaceLoginGate>
-              </DashboardLayout>
-            </PasswordSetupGate>
-          </EmailVerificationGate>
+          <PasswordSetupGate>
+            <AccountThemeSync />
+            <TwoFactorSetupDialog />
+            <InviteDialogs />
+            <DashboardLayout>
+              <WorkspaceLoginGate>
+                <PaymentSetupGate>
+                  <Outlet />
+                </PaymentSetupGate>
+              </WorkspaceLoginGate>
+            </DashboardLayout>
+          </PasswordSetupGate>
         ) : (
           <>
             {onPaymentWall && <InviteDialogs />}

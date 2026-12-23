@@ -38,10 +38,10 @@ type EmailVerificationRequest struct {
 	Nonce   string `json:"nonce"`
 }
 
-// EmailVerificationResponse reports whether the subject is a Kratos identity
-// (Human) and, if so, whether its trait email is verified. A non-human subject
-// (a machine API-key client that registered a key) is exempt, exactly as
-// machine callers are exempt from the API gate.
+// EmailVerificationResponse reports whether a person is behind the subject
+// (Human: the subject, or the creator of the API key it names) and, if so,
+// whether their email is verified. A subject with nobody behind it is exempt,
+// as on the API gate.
 type EmailVerificationResponse struct {
 	Subject  string `json:"subject"`
 	Human    bool   `json:"human"`

@@ -1,6 +1,11 @@
 import type { Session } from "@ory/client-fetch";
 import { createFrontendApi } from "@/common/lib/ory/frontend";
-import { fetchSession, sessionUnavailable } from "@/common/server-fn/session";
+import {
+  emailUnverified,
+  fetchSession,
+  sessionUnavailable,
+} from "@/common/server-fn/session";
+import { emailVerificationRequired } from "@/features/onboarding/lib/email-verification";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
 import {
   boundedJsonErrorResponse,
@@ -54,6 +59,7 @@ export async function listSessions(request: Request): Promise<Response> {
   if (state === "unknown") return sessionUnavailable();
   const { session: current } = state;
   if (!current) return Response.json([]);
+  if (emailVerificationRequired(current)) return emailUnverified();
 
   try {
     const others = await createFrontendApi(cookie).listMySessions();
@@ -82,6 +88,7 @@ export async function revokeSession(request: Request): Promise<Response> {
   const state = await fetchSession(cookie);
   if (state === "unknown") return sessionUnavailable();
   if (!state.session) return new Response("no session", { status: 401 });
+  if (emailVerificationRequired(state.session)) return emailUnverified();
 
   let body: { action?: string; id?: string };
   try {

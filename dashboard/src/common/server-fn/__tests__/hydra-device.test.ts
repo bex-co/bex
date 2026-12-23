@@ -316,6 +316,34 @@ describe("handleDeviceConfirm", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("never pairs a device for a person whose email is not verified", async () => {
+    fetchSessionMock.mockResolvedValue({
+      session: {
+        id: "session-abc",
+        active: true,
+        identity: {
+          id: "id-1",
+          traits: { email: "dev@example.com" },
+          verifiable_addresses: [{ value: "dev@example.com", verified: false }],
+        },
+      },
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const form = new FormData();
+    form.set("user_code", "ABCDEF");
+    form.set("device_challenge", "challenge-1");
+    const response = await handleDeviceConfirm(
+      new Request(`${DASHBOARD}/auth/device`, {
+        method: "POST",
+        body: form,
+        headers: { origin: DASHBOARD },
+      }),
+    );
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("refuses a cross-site or session-less confirmation", async () => {
     fetchSessionMock.mockResolvedValue({ session: null });
     const form = new FormData();

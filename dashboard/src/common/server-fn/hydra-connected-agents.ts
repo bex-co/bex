@@ -1,6 +1,11 @@
 import type { OAuth2ConsentSession } from "@ory/client-fetch";
 import { hydraAdmin } from "@/common/server-fn/hydra-admin";
-import { fetchSession, sessionUnavailable } from "@/common/server-fn/session";
+import {
+  emailUnverified,
+  fetchSession,
+  sessionUnavailable,
+} from "@/common/server-fn/session";
+import { emailVerificationRequired } from "@/features/onboarding/lib/email-verification";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
 import { config } from "@/config/config";
 import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
@@ -35,12 +40,14 @@ export type ConnectedAgentView = {
   grantedAt: string | null;
 };
 
-/** Whose agents these are, as `subject` (null when signed out), or "unknown". */
+/** Whose agents these are, as `subject` (null when signed out), or the answer to
+ * a session that could not be checked or whose email is not verified. */
 async function subjectFor(
   request: Request,
-): Promise<{ subject: string | null } | "unknown"> {
+): Promise<{ subject: string | null } | Response> {
   const state = await fetchSession(request.headers.get("cookie") ?? "");
-  if (state === "unknown") return state;
+  if (state === "unknown") return sessionUnavailable();
+  if (emailVerificationRequired(state.session)) return emailUnverified();
   return { subject: state.session?.identity?.id ?? null };
 }
 
@@ -98,7 +105,7 @@ function mergeByClient(sessions: OAuth2ConsentSession[]): ConnectedAgentView[] {
 /** Every OAuth2 client the signed-in human has granted consent to, newest first. */
 export async function listConnectedAgents(request: Request): Promise<Response> {
   const caller = await subjectFor(request);
-  if (caller === "unknown") return sessionUnavailable();
+  if (caller instanceof Response) return caller;
   const { subject } = caller;
   if (!subject) return Response.json([]);
 
@@ -129,7 +136,7 @@ export async function revokeConnectedAgent(
   }
 
   const caller = await subjectFor(request);
-  if (caller === "unknown") return sessionUnavailable();
+  if (caller instanceof Response) return caller;
   const { subject } = caller;
   if (!subject) return new Response("no session", { status: 401 });
 

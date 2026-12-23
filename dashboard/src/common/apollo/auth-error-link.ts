@@ -179,9 +179,9 @@ export function loginRefusals(result: {
  *
  * The same link routes bex-api's `EMAIL_VERIFICATION_REQUIRED` refusal to
  * `onEmailVerificationRequired` (ADR075 D8 revision, w2/m168). This is the
- * backstop behind `EmailVerificationGate` for the cases the session check
- * cannot see: a bare route's queries, or a session that turned unverified
- * after it was memoized. As with 401, the error still surfaces.
+ * backstop behind the root route's wall for what its session check cannot see:
+ * a session that turned unverified after it was memoized. As with 401, the
+ * error still surfaces.
  *
  * It also reports each login refusal (`WORKSPACE_2FA_REQUIRED`,
  * `WORKSPACE_GOOGLE_LOGIN_REQUIRED`, `WORKSPACE_LOGIN_METHOD_REQUIRED`) to

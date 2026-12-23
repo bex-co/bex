@@ -117,16 +117,8 @@ describe("route pending components and code splitting (w3/066)", () => {
       OrganizationNewWorkspaceRouteSkeleton,
     ],
     // w2/m533 & w3/156: sandbox groups list & create skeletons live in a skeleton-only module.
-    [
-      "/sandbox-groups",
-      SandboxGroupsRoute,
-      SandboxGroupsListRouteSkeleton,
-    ],
-    [
-      "/sandbox-group/new",
-      SandboxGroupNewRoute,
-      NewSandboxGroupPageSkeleton,
-    ],
+    ["/sandbox-groups", SandboxGroupsRoute, SandboxGroupsListRouteSkeleton],
+    ["/sandbox-group/new", SandboxGroupNewRoute, NewSandboxGroupPageSkeleton],
     [
       "/project/$projectId/environment/$environmentId/sandbox-group/new",
       EnvSandboxGroupNewRoute,
@@ -154,11 +146,7 @@ describe("route pending components and code splitting (w3/066)", () => {
       SandboxGroupSettingsSkeleton,
     ],
     // w2/m613–m614: build sources list, create & detail skeletons live in a skeleton-only module.
-    [
-      "/build-sources",
-      BuildSourcesRoute,
-      BuildSourcesListRouteSkeleton,
-    ],
+    ["/build-sources", BuildSourcesRoute, BuildSourcesListRouteSkeleton],
     [
       "/build-sources/new",
       BuildSourcesNewRoute,
@@ -248,7 +236,7 @@ describe("route pending components and code splitting (w3/066)", () => {
 
   it("never puts a route-skeletons.tsx skeleton back into the page's chunk", () => {
     // route-skeletons.tsx is already in the entry chunk (the root's
-    // EmailVerificationGate imports it), so leaving these skeletons in the
+    // PasswordSetupGate imports it), so leaving these skeletons in the
     // route tree costs nothing.
     const offenders = routeSources
       .filter(({ source }) => {

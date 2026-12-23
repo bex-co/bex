@@ -204,3 +204,9 @@ export async function fetchSession(cookie?: string): Promise<SessionState> {
 export function sessionUnavailable(): Response {
   return new Response("could not check the session", { status: 503 });
 }
+
+/** A server route's answer to a person whose email is not verified, who can use
+ * nothing in bex (ADR075 D8). */
+export function emailUnverified(): Response {
+  return new Response("verify your email address first", { status: 403 });
+}

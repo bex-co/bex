@@ -18,6 +18,10 @@ import {
   hasGranularCapability,
 } from "@/common/lib/oauth-scopes";
 import { safeHttpHref } from "@/common/lib/external-url";
+import {
+  emailVerificationPath,
+  emailVerificationRequired,
+} from "@/features/onboarding/lib/email-verification";
 import { config } from "@/config/config";
 import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
 
@@ -954,6 +958,20 @@ export async function handleConsent(
   // For every non-ops client resolveOpsGate is an env-lookup no-op.
   const subjectGate = await resolveSubjectGate(consent);
   const unverified = subjectGate.verdict === "unverified";
+  // The person themselves, unverified in this browser: verification comes
+  // first and returns here, while the challenge is still live. prompt=none
+  // allows no page, so its client gets the refusal below.
+  if (unverified && !promptNone(consent)) {
+    const state = await sessionFor(request);
+    if (
+      state !== "unknown" &&
+      state.session?.identity?.id === consent.subject &&
+      emailVerificationRequired(state.session)
+    ) {
+      const wall = emailVerificationPath(`${url.pathname}${url.search}`);
+      return Response.redirect(new URL(wall, url.origin).toString(), 302);
+    }
+  }
   const opsGate: OpsGateResult =
     subjectGate.verdict === "pass"
       ? await resolveOpsGate(consent)

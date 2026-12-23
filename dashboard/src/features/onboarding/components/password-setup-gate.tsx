@@ -24,9 +24,9 @@ import { useWallRedirect } from "../hooks/use-wall-redirect";
  * The password wall for every chrome (authenticated, in-app) route (ADR075 D8):
  * someone who entered the emailed sign-up code but has not chosen a password is
  * sent to `/setup/password` with the current href as the guarded `next`, on a
- * reload or a later visit. Inside `EmailVerificationGate` and outside the
- * dashboard shell, like it, and as cheap: the root route's session decides
- * (`passwordSetupRequired`), with no request of its own.
+ * reload or a later visit. It stands outside the dashboard shell and costs no
+ * request of its own: the root route's session decides
+ * (`passwordSetupRequired`).
  */
 export function PasswordSetupGate({ children }: { children: React.ReactNode }) {
   const { session } = useRootContext();

@@ -28,6 +28,7 @@ function otherSession(id = "session-other") {
 function mockUpstreams(opts: {
   whoamiOk?: boolean;
   whoamiStatus?: number;
+  whoamiBody?: unknown;
   otherSessions?: unknown[];
   listOk?: boolean;
   disableOneOk?: boolean;
@@ -39,9 +40,12 @@ function mockUpstreams(opts: {
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, init });
       if (url.includes("/sessions/whoami")) {
-        return new Response(JSON.stringify(currentSession()), {
-          status: opts.whoamiStatus ?? (opts.whoamiOk === false ? 401 : 200),
-        });
+        return new Response(
+          JSON.stringify(opts.whoamiBody ?? currentSession()),
+          {
+            status: opts.whoamiStatus ?? (opts.whoamiOk === false ? 401 : 200),
+          },
+        );
       }
       const method = init?.method ?? "GET";
       if (url.endsWith("/sessions") && method === "GET") {
@@ -143,6 +147,25 @@ describe("when Kratos cannot say who is signed in", () => {
     expect(calls.every(({ url }) => url.includes("/sessions/whoami"))).toBe(
       true,
     );
+  });
+});
+
+describe("when the session's email is not verified", () => {
+  it("answers 403 to the list and to a revoke, and revokes nothing", async () => {
+    const calls = mockUpstreams({
+      whoamiBody: {
+        ...currentSession(),
+        identity: {
+          id: "identity-xyz",
+          traits: { email: "dev@example.com" },
+          verifiable_addresses: [{ value: "dev@example.com", verified: false }],
+        },
+      },
+    });
+    expect((await listSessions(req())).status).toBe(403);
+    const revoke = await revokeSession(postReq({ action: "sign-out-others" }));
+    expect(revoke.status).toBe(403);
+    expect(calls.every((c) => c.url.includes("/sessions/whoami"))).toBe(true);
   });
 });
 

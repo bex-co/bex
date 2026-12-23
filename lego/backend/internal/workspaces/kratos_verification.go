@@ -24,23 +24,70 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// EmailVerification answers the SSH gateway's verification question (w2/m168)
-// for a stored key owner. Unlike Lookup, which flattens every failure into
-// ok=false, it keeps "not a Kratos identity" (404: a machine API-key client
-// that registered a key, so human=false and exempt) apart from "Kratos could
-// not answer" (an error, which the caller fails closed on).
+// EmailVerification answers whether subject's email is verified (w2/m168).
+// Unlike Lookup, which flattens every failure into ok=false, it keeps "not a
+// Kratos identity" (404, so human=false) apart from "Kratos could not answer"
+// (an error, which the caller fails closed on). CredentialOwners asks it for a
+// stored credential.
 func (k *KratosIdentities) EmailVerification(ctx context.Context, subject string) (human, verified bool, err error) {
 	id, found, err := k.adminIdentity(ctx, subject, "")
 	if err != nil || !found {
 		return false, false, err
 	}
 	return true, id.traitEmailVerified(), nil
+}
+
+// verifiedOwnerTTL is how long CredentialOwners remembers a verified owner. An
+// account's email does not change once it is verified (docs/ADR012-auth.md §9b),
+// so the answer lasts, and a credential in use keeps working while Kratos is
+// down.
+const verifiedOwnerTTL = 24 * time.Hour
+
+// CredentialOwners answers EmailVerification for whoever is behind a stored
+// credential (ADR075 D8): the person it names or, when it names an API key, the
+// person who made that key. Safe for concurrent use.
+type CredentialOwners struct {
+	Identities interface {
+		EmailVerification(ctx context.Context, subject string) (human, verified bool, err error)
+	}
+	// Keys names an API key's creator. nil where no credential names a key.
+	Keys core.KeyCreatorResolver
+
+	verified core.TTLCache[struct{}]
+}
+
+// EmailVerification is the verification of the person behind subject.
+// human=false is a credential with no person behind it: a platform client, or a
+// key whose creator is not a Kratos identity. An error means Kratos or the key
+// registry could not answer, which the caller fails closed on.
+func (o *CredentialOwners) EmailVerification(ctx context.Context, subject string) (human, verified bool, err error) {
+	if _, ok := o.verified.Get(subject); ok {
+		return true, true, nil
+	}
+	human, verified, err = o.Identities.EmailVerification(ctx, subject)
+	if err == nil && !human && o.Keys != nil {
+		creator, isKey, kerr := o.Keys.APIKeyCreator(ctx, subject)
+		if kerr != nil {
+			return false, false, kerr
+		}
+		if isKey && creator != "" {
+			human, verified, err = o.Identities.EmailVerification(ctx, creator)
+		}
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if verified {
+		o.verified.Put(subject, struct{}{}, time.Now().Add(verifiedOwnerTTL))
+	}
+	return human, verified, nil
 }
 
 // AddressVerified reports whether an active account has address as its email and

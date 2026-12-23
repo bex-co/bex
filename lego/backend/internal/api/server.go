@@ -247,11 +247,11 @@ type Server struct {
 	KratosURL     string // Kratos public base URL (whoami); empty disables sessions
 
 	// RequireVerifiedEmail (BEX_REQUIRE_VERIFIED_EMAIL, on unless 0) refuses
-	// human callers with an unverified email (ADR075 D8 revision, w2/m168).
-	// EmailVerified resolves a human OAuth subject through Kratos admin; nil
-	// with the gate on fails every human bearer closed (503).
+	// a person with an unverified email and the API keys they made (ADR075 D8
+	// revision, w2/m168). EmailVerification answers for a bearer token's subject
+	// (workspaces.CredentialOwners); nil fails every human's token closed (503).
 	RequireVerifiedEmail bool
-	EmailVerified        func(ctx context.Context, subject string) (verified, ok bool)
+	EmailVerification    func(ctx context.Context, subject string) (human, verified bool, err error)
 
 	// OAuth 2.1 resource-server discovery (w4/m9, MCP authorization spec).
 	// OAuthIssuer is Hydra's public issuer (e.g. https://oauth.bex.co);
@@ -2356,7 +2356,7 @@ func (s *Server) newAuthGate() (*oryAuth, error) {
 	gate.revocations = s.OAuthRevocations
 	gate.metrics = s.OriginMetrics
 	gate.requireVerifiedEmail = s.RequireVerifiedEmail
-	gate.emailVerified = s.EmailVerified
+	gate.emailVerification = s.EmailVerification
 	if s.SignIns != nil {
 		gate.signIns = s.SignIns
 	}

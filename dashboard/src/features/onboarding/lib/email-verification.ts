@@ -28,6 +28,32 @@ export function emailVerificationPath(next?: string | null): string {
   return withNext(EMAIL_VERIFICATION_PATH, next);
 }
 
+/**
+ * What an unverified session may still open: the wall, the way out, and an
+ * emailed invite's link, which only hands its token to the tab that then meets
+ * the wall (invite-token.ts).
+ */
+const OPEN_PATH =
+  /^\/(auth\/(verification|logout)|(team|org)-invite(\/.*)?)\/?$/;
+
+/** Pages that report something already over: nothing to come back to. */
+const REPORT_PATH = /^\/auth\/(error|account-deleted)\/?$/;
+
+/**
+ * Where the root route sends this navigation instead, or undefined to let it
+ * through. An unverified person can use nothing in bex, so whatever page they
+ * open is the wall, which continues to that page once the code is accepted.
+ */
+export function emailVerificationRedirect(
+  session: Session | null | undefined,
+  { pathname, href }: { pathname: string; href: string },
+): string | undefined {
+  if (!emailVerificationRequired(session) || OPEN_PATH.test(pathname)) {
+    return undefined;
+  }
+  return emailVerificationPath(REPORT_PATH.test(pathname) ? undefined : href);
+}
+
 /** The session identity's trait email, or undefined when it has none. */
 export function sessionTraitEmail(
   session: Session | null | undefined,

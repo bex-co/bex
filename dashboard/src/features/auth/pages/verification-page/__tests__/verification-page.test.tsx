@@ -69,6 +69,7 @@ vi.mock("@tanstack/react-router", async (orig) => ({
   ),
 }));
 
+import { stashAuthNext } from "@/features/auth/lib/auth-next";
 import VerificationPage from "@/features/auth/pages/verification-page";
 
 /** A signed-in session whose trait email is (un)verified. */
@@ -151,6 +152,26 @@ describe("VerificationPage", () => {
     expect(routerMock.navigate).toHaveBeenCalledWith({
       to: "/",
       href: "/setup/payment?next=%2Fservices%2Fnew%3Ftype%3Dweb",
+    });
+  });
+
+  // A client's sign-in (the CLI, an agent) waits on an auth page with its
+  // challenge: no payment step stands between it and the person.
+  it.each([
+    ["in the URL", "/auth/consent?consent_challenge=cc-1", undefined],
+    ["the sign-in page kept", undefined, "/auth/login?login_challenge=lc-1"],
+  ])("goes straight back to the auth page %s", (_where, next, stashed) => {
+    oryFlow.value = { id: "flow-1" } as VerificationFlow;
+    routerMock.search = { flow: undefined, next };
+    stashAuthNext(stashed);
+    render(<VerificationPage />);
+    elements.onSuccess?.({
+      flowType: FlowType.Verification,
+      flow: { state: VerificationFlowState.PassedChallenge },
+    });
+    expect(routerMock.navigate).toHaveBeenCalledWith({
+      to: "/",
+      href: next ?? stashed,
     });
   });
 

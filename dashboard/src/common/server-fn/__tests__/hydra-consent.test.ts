@@ -1638,6 +1638,52 @@ describe("verified-email gate (ADR075 D8 revision, w2/m168)", () => {
     expectVerificationReject(res, calls);
   });
 
+  /** The challenge's own person, signed in here with an unverified email. */
+  const unverifiedSession = (identityID = SUBJECT) => ({
+    ...session(identityID),
+    identity: {
+      id: identityID,
+      traits: { email: "dev@example.com" },
+      verifiable_addresses: [{ value: "dev@example.com", verified: false }],
+    },
+  });
+
+  it("sends the person to verification and back while the challenge is live", async () => {
+    for (const overrides of [
+      {},
+      { client: { client_id: "bex-cli", skip_consent: true } },
+    ]) {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest(overrides),
+        claimsBody: UNVERIFIED,
+        sessionBody: unverifiedSession(),
+      });
+      const res = (await handleConsent(
+        req(`?consent_challenge=${CHALLENGE}`),
+      )) as Response;
+      expect(res.status).toBe(302);
+      const wall = new URL(res.headers.get("Location")!);
+      expect(wall.origin + wall.pathname).toBe(
+        `${DASHBOARD}/auth/verification`,
+      );
+      expect(wall.searchParams.get("next")).toBe(
+        `/auth/consent?consent_challenge=${CHALLENGE}`,
+      );
+      expect(accepts(calls)).toHaveLength(0);
+      expect(rejects(calls)).toHaveLength(0);
+    }
+  });
+
+  it("still answers the client when the browser is another person's", async () => {
+    const calls = mockUpstreams({
+      lookupBody: consentRequest(),
+      claimsBody: UNVERIFIED,
+      sessionBody: unverifiedSession("someone-else"),
+    });
+    const res = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+    expectVerificationReject(res, calls);
+  });
+
   it("converts a third-party approve for an unverified subject into a reject (POST)", async () => {
     const calls = mockUpstreams({
       lookupBody: consentRequest(),

@@ -266,3 +266,47 @@ func TestAnUnsignedXAmzHeaderOnASignedRequestIsRefusedBeforeAnyLookup(t *testing
 func unsignedGET(p string) *http.Request {
 	return httptest.NewRequest(http.MethodGet, "https://objects.onbex.co"+p, nil)
 }
+
+// A key serves nobody whose email is unverified: its creator is asked about once
+// the signature holds, and not being able to ask is a 503, never a pass.
+func TestAKeyWhoseCreatorHasNotVerifiedTheirEmailIsRefused(t *testing.T) {
+	g := newRig(t)
+	k := g.newKey("readwrite", 0)
+	var human, verified bool
+	var err error
+	var asked []string
+	g.gw.cfg.EmailVerification = func(_ context.Context, subject string) (bool, bool, error) {
+		asked = append(asked, subject)
+		return human, verified, err
+	}
+	for _, tc := range []struct {
+		name            string
+		human, verified bool
+		err             error
+		status          int
+		code            string
+	}{
+		{name: "unverified", human: true, status: http.StatusForbidden, code: "AccessDenied"},
+		{name: "unknown", err: errors.New("kratos down"), status: http.StatusServiceUnavailable, code: "ServiceUnavailable"},
+		{name: "verified", human: true, verified: true, status: http.StatusOK},
+		{name: "no person", status: http.StatusOK},
+	} {
+		human, verified, err, asked = tc.human, tc.verified, tc.err, nil
+		for form, r := range map[string]*http.Request{
+			"signed":    g.signed(k, http.MethodGet, "/", nil),
+			"presigned": g.presign(k, http.MethodGet, "/", time.Minute),
+		} {
+			w, doc := g.do(r)
+			if w.Code != tc.status || doc.Code != tc.code {
+				t.Errorf("%s, %s: %d %s, want %d %s", tc.name, form, w.Code, doc.Code, tc.status, tc.code)
+			}
+		}
+		if len(asked) != 2 || asked[0] != g.creator {
+			t.Errorf("%s: asked about %v, want the key's creator", tc.name, asked)
+		}
+	}
+	asked = nil
+	if w, _ := g.do(g.signed(testKey{k.id, "not-the-secret"}, http.MethodGet, "/", nil)); w.Code != http.StatusForbidden || len(asked) != 0 {
+		t.Errorf("a wrong secret: %d, asked %v; want a 403 before any lookup", w.Code, asked)
+	}
+}

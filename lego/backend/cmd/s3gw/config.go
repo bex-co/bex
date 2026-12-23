@@ -39,7 +39,8 @@ type config struct {
 	// OpenBaoURL and OpenBaoJWTPath reach the access keys' secrets.
 	OpenBaoURL, OpenBaoJWTPath string
 	// KratosAdminURL reads a member's second factor and Google account for a
-	// workspace's login requirements.
+	// workspace's login requirements, and whether a key's creator has verified
+	// their email.
 	KratosAdminURL string
 	// TrustedProxies are the edge proxies (BEX_TRUSTED_PROXY_CIDRS, as bex-api reads
 	// it) whose forwarding headers name the client a failed-authentication budget is

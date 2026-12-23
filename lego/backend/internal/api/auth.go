@@ -141,16 +141,18 @@ type oryAuth struct {
 	onboard tenancy.Onboarding
 
 	// requireVerifiedEmail (BEX_REQUIRE_VERIFIED_EMAIL, on unless 0) refuses
-	// every human caller whose trait email Kratos has not verified, before
-	// onboarding can mint it a workspace (ADR075 D8 revision, w2/m168).
-	// Machine callers are never human and are unaffected.
+	// every caller whose person has not verified their email (ADR075 D8
+	// revision, w2/m168): a human before onboarding can mint it a workspace, and
+	// an API key by the person who made it.
 	requireVerifiedEmail bool
-	// emailVerified resolves a human OAuth subject's verification state from
-	// Kratos admin: an access token carries no email claim, unlike whoami.
-	// ok=false (or nil, BEX_KRATOS_ADMIN_URL unset) fails the introspection
-	// closed as an upstream error (503), never as a pass.
-	emailVerified func(ctx context.Context, subject string) (verified, ok bool)
-	// unverifiedTTL caps how long a refused (unverified) human token stays
+	// emailVerification answers that for a bearer token, which carries no email
+	// claim, unlike whoami: for a human's subject, or for a key's client id,
+	// whose creator it finds (workspaces.CredentialOwners). An error, or a human
+	// Kratos does not know, fails the introspection closed as an upstream error
+	// (503), never as a pass. nil (BEX_KRATOS_ADMIN_URL unset) fails every human
+	// token closed; a deployment with no identities has nobody to hold a key to.
+	emailVerification func(ctx context.Context, subject string) (human, verified bool, err error)
+	// unverifiedTTL caps how long a refused (unverified) token stays
 	// cached: short enough that verifying takes effect within seconds, long
 	// enough that a client retrying in a loop keeps getting the actionable 403
 	// instead of exhausting its admission budget on Hydra+Kratos round trips.
@@ -241,9 +243,9 @@ type RevocationStore interface {
 	OAuthRevokedAt(context.Context, string, string) (time.Time, bool, error)
 }
 
-// errEmailVerificationUnresolved fails a human introspection closed when the
-// verification gate is on but Kratos admin cannot answer for the subject.
-var errEmailVerificationUnresolved = core.Err("kratos admin could not resolve email verification")
+// errEmailVerificationUnresolved fails an introspection closed when the
+// verification gate is on but nothing can answer for the token's person.
+var errEmailVerificationUnresolved = core.Err("could not resolve email verification")
 
 // clock is the time the introspection cache is written at.
 func (a *oryAuth) clock() time.Time {
@@ -418,7 +420,7 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 			// keys remain machine callers and resolve through their binding. A
 			// broken store fails closed (503), like a broken Ory: a
 			// request that can't be tenanted must not be served un-tenanted.
-			if a.requireVerifiedEmail && id.Human && !id.EmailVerified {
+			if a.unverified(id) {
 				core.WriteErr(w, core.NewEmailVerificationRequiredError())
 				return
 			}
@@ -463,6 +465,12 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		}
 	})
+}
+
+// unverified reports whether the gate refuses id for its email: a person who
+// has not verified it, or an API key such a person made.
+func (a *oryAuth) unverified(id core.Identity) bool {
+	return a.requireVerifiedEmail && (id.Human && !id.EmailVerified || id.CreatorUnverified)
 }
 
 // logGateFailure records the cause of a 503 the gate answers, with the edge's
@@ -686,15 +694,16 @@ func (a *oryAuth) introspectUpstream(ctx context.Context, token string) error {
 			return nil
 		}
 	}
-	if human && a.requireVerifiedEmail {
-		if a.emailVerified == nil {
+	if a.requireVerifiedEmail && (human || a.emailVerification != nil) {
+		if a.emailVerification == nil {
 			return errEmailVerificationUnresolved
 		}
-		verified, ok := a.emailVerified(ctx, subject)
-		if !ok {
+		person, verified, err := a.emailVerification(ctx, subject)
+		if err != nil || human && !person {
 			return errEmailVerificationUnresolved
 		}
-		id.EmailVerified = verified
+		id.EmailVerified = human && verified
+		id.CreatorUnverified = !human && person && !verified
 	}
 	if human {
 		id.CanonicalScopes = grant.Scopes
@@ -716,7 +725,7 @@ func (a *oryAuth) introspectUpstream(ctx context.Context, token string) error {
 
 	now := a.clock()
 	expires := now.Add(introspectionTTL)
-	if human && a.requireVerifiedEmail && !id.EmailVerified {
+	if a.unverified(id) {
 		expires = now.Add(a.unverifiedTTL)
 	}
 	if exp := time.Unix(int64(out.Exp), 0); out.Exp > 0 && exp.Before(expires) {

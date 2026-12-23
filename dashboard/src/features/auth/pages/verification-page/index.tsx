@@ -11,7 +11,7 @@ import { peekPendingInvite } from "@/common/lib/invite-token";
 import { invalidateSessionCache } from "@/common/server-fn/session";
 import { takeAuthNext } from "@/features/auth/lib/auth-next";
 import { withPrefilledEmail } from "@/features/auth/lib/verification-prefill";
-import { paymentSetupPath } from "@/features/onboarding/lib/payment-setup";
+import { signUpNextStep } from "@/features/onboarding/lib/password-setup";
 import {
   emailVerificationRequired,
   sessionTraitEmail,
@@ -40,7 +40,7 @@ import { trackEvent } from "@/common/lib/telemetry";
  * its `next`) preserved.
  *
  * It is also the verification WALL (ADR075 D8 revision 2026-10-06, w2/m168):
- * `EmailVerificationGate` and bex-api's `EMAIL_VERIFICATION_REQUIRED` backstop
+ * the root route and bex-api's `EMAIL_VERIFICATION_REQUIRED` backstop
  * send a signed-in unverified session here with `?next=` and no flow id. The
  * page then mints a fresh flow with the session's own email pre-filled (one
  * click sends the code; Kratos's code step offers resend), swaps the subtitle
@@ -87,9 +87,10 @@ export default function VerificationPage() {
             trackEvent("email_verified");
             // Continue INTO the product (the registration session is already
             // held) through the payment wall, which carries the deep link
-            // onward; `href`, not `to` (see login-page): the wall URL carries
+            // onward, or straight back to the auth page a client's sign-in
+            // waits on; `href`, not `to` (see login-page): the wall URL carries
             // a query string, and `href` wins over `to` when set. Both `next`
-            // sources are safeNext-normalized (again inside paymentSetupPath).
+            // sources are safeNext-normalized (again inside signUpNextStep).
             // A session-less visitor is bounced by requireAuth to /auth/login
             // with the wall URL as `next`.
             const fromQuery = safeNext(search.next);
@@ -100,13 +101,13 @@ export default function VerificationPage() {
             // The browser memoizes whoami for up to a minute. The address is
             // verified now, so drop the memo; otherwise the next root
             // beforeLoad would still see the unverified session, and
-            // EmailVerificationGate would bounce the user back to this page.
+            // the root route would bounce the user back to this page.
             invalidateSessionCache();
             void navigate({
               to: "/",
               // An emailed link's invite opens over the dashboard home
               // (w10/m1115), ahead of the payment wall.
-              href: peekPendingInvite() ? "/" : paymentSetupPath(next),
+              href: peekPendingInvite() ? "/" : signUpNextStep(next),
             });
           }}
         />
