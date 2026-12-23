@@ -2276,6 +2276,25 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(link?.lastElementChild).toHaveClass("size-3");
   });
 
+  // w3-routine/271: with the subdomain off, url is "" or a custom domain.
+  it.each([
+    ["enabled", "", "is reachable"],
+    ["disabled", "", "is not reachable"],
+    ["disabled", "https://app.example.com", "is not reachable"],
+  ])(
+    "reserves the platform subdomain by name while %s with url %j",
+    (renderSubdomainPolicy, url, state) => {
+      const card = settingsCard(
+        { ...web, renderSubdomainPolicy, url },
+        "domains",
+      );
+      expect(card?.textContent).toContain(
+        `Your service ${state} at its platform subdomain.`,
+      );
+      expect(card?.textContent).not.toContain("app.example.com");
+    },
+  );
+
   it("draws the Free Pre-Deploy row locked with no note, a paid one editable, and Optional badge on Docker/image commands only", () => {
     // Render's locked input (w1/m1126): the lock sits inside the input, so
     // the frame reserves no line under the row and no pencil beside it. A

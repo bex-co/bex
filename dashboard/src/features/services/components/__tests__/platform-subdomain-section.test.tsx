@@ -16,6 +16,12 @@ vi.mock("@/features/services/hooks/use-subdomain-policy", () => ({
 
 const WEB = { name: "web", type: "web_service" };
 
+/** A custom domain as bex-api answers it: its record targets the platform host. */
+const domain = (name: string, value = "web.onbex.co") => ({
+  name,
+  dnsRecord: { type: "CNAME", name: name.split(".")[0], value },
+});
+
 describe("PlatformSubdomainRow", () => {
   beforeEach(() => {
     mockSetSubdomainPolicy.mockClear();
@@ -83,39 +89,97 @@ describe("PlatformSubdomainRow", () => {
     expect(screen.getByText("Enabled")).toBeInTheDocument();
   });
 
-  it("names the platform subdomain when enabled but the service has no URL yet", () => {
+  it.each([null, ""])(
+    "names the platform subdomain when enabled but the service has no URL yet (%j)",
+    (url) => {
+      const { container } = render(
+        <PlatformSubdomainRow
+          serviceId="my-svc"
+          service={WEB}
+          url={url}
+          renderSubdomainPolicy="enabled"
+        />,
+      );
+
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      expect(container).toHaveTextContent(
+        "Your service is reachable at its platform subdomain.",
+      );
+    },
+  );
+
+  // w3-routine/271: `url` is the address that serves, so with the subdomain
+  // off bex-api answers "" or the first verified custom domain.
+  it.each([
+    ["no address serves", ""],
+    ["a verified custom domain serves", "https://app.example.com"],
+  ])(
+    "names the platform address, as a link and in the Enable dialog, while disabled and %s",
+    async (_, url) => {
+      const user = userEvent.setup();
+      const { container } = render(
+        <PlatformSubdomainRow
+          serviceId="my-svc"
+          service={WEB}
+          url={url}
+          renderSubdomainPolicy="disabled"
+          domains={[domain("app.example.com")]}
+        />,
+      );
+
+      expect(
+        screen.getByRole("link", { name: /web\.onbex\.co/ }),
+      ).toHaveAttribute("href", "https://web.onbex.co");
+      expect(container).toHaveTextContent(
+        "Your service is not reachable at https://web.onbex.co.",
+      );
+      expect(screen.getByText("Disabled")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("switch"));
+      expect(screen.getByRole("alertdialog")).toHaveTextContent(
+        "This will resume public internet traffic to your service at https://web.onbex.co.",
+      );
+    },
+  );
+
+  it.each(["", "https://app.example.com"])(
+    "names no address while disabled and the domains are not read yet (url %j)",
+    (url) => {
+      const { container } = render(
+        <PlatformSubdomainRow
+          serviceId="my-svc"
+          service={WEB}
+          url={url}
+          renderSubdomainPolicy="disabled"
+          domains={[]}
+        />,
+      );
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      expect(container).toHaveTextContent(
+        "Your service is not reachable at its platform subdomain.",
+      );
+    },
+  );
+
+  // A Blueprint's primary domain is the service's url with the subdomain on.
+  it("names the platform address in the Disable dialog when a custom domain is the url", async () => {
+    const user = userEvent.setup();
     const { container } = render(
       <PlatformSubdomainRow
         serviceId="my-svc"
         service={WEB}
-        url={null}
+        url="https://app.example.com"
         renderSubdomainPolicy="enabled"
+        domains={[domain("app.example.com")]}
       />,
     );
-
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(container).toHaveTextContent(
-      "Your service is reachable at its platform subdomain.",
+      "Your service is reachable at https://web.onbex.co.",
     );
-  });
-
-  it("keeps the URL as a link, in the is-not line, when the policy is disabled", () => {
-    const { container } = render(
-      <PlatformSubdomainRow
-        serviceId="my-svc"
-        service={WEB}
-        url="https://web.onbex.co"
-        renderSubdomainPolicy="disabled"
-      />,
+    await user.click(screen.getByRole("switch"));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "unreachable from the public internet at https://web.onbex.co.",
     );
-
-    expect(
-      screen.getByRole("link", { name: /web\.onbex\.co/ }),
-    ).toHaveAttribute("href", "https://web.onbex.co");
-    expect(container).toHaveTextContent(
-      "Your service is not reachable at https://web.onbex.co.",
-    );
-    expect(screen.getByText("Disabled")).toBeInTheDocument();
   });
 
   it("defaults to enabled when policy is null", () => {
@@ -161,7 +225,7 @@ describe("PlatformSubdomainRow", () => {
         service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy="enabled"
-        domains={[{ name: "app.example.com" }]}
+        domains={[domain("app.example.com")]}
       />,
     );
 
@@ -208,7 +272,7 @@ describe("PlatformSubdomainRow", () => {
         service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy="enabled"
-        domains={[{ name: "app.example.com" }]}
+        domains={[domain("app.example.com")]}
       />,
     );
 
@@ -237,9 +301,9 @@ describe("PlatformSubdomainRow", () => {
       <PlatformSubdomainRow
         serviceId="my-site"
         service={{ name: "docs", type: "static_site" }}
-        url="https://docs.onbex.co"
+        url=""
         renderSubdomainPolicy="disabled"
-        domains={[]}
+        domains={[domain("docs.example.com", "docs.onbex.co")]}
       />,
     );
 
@@ -273,7 +337,7 @@ describe("PlatformSubdomainRow", () => {
         service={WEB}
         url={null}
         renderSubdomainPolicy="enabled"
-        domains={[{ name: "app.example.com" }]}
+        domains={[{ name: "app.example.com", dnsRecord: null }]}
       />,
     );
 
@@ -292,7 +356,7 @@ describe("PlatformSubdomainRow", () => {
         service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy="enabled"
-        domains={[{ name: "qa-20260925.example.com" }]}
+        domains={[domain("qa-20260925.example.com")]}
       />,
     );
 

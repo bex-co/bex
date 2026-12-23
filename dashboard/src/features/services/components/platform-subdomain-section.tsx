@@ -10,6 +10,7 @@ import { PermissionTooltip } from "@/features/capabilities/components/permission
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { safeHttpHref } from "@/common/lib/external-url";
 import { useSubdomainPolicy } from "@/features/services/hooks/use-subdomain-policy";
+import { platformUrl } from "@/features/services/lib/platform-url";
 import { serviceSudoPhrase } from "@/features/services/lib/service-type";
 import type { CustomDomainView, ServiceView } from "@/features/services/types";
 
@@ -37,15 +38,17 @@ export function PlatformSubdomainRow({
   serviceId: string;
   /** The name and type the typed confirmation phrase is made of. */
   service: Pick<ServiceView, "name" | "type">;
+  /** The address that serves, which can be a custom domain or empty; the row
+   *  names the platform one (`platformUrl`). */
   url: string | null;
   renderSubdomainPolicy: string | null | undefined;
   /**
    * The service's custom domains, when the caller has them. With none, the
    * switch cannot turn the subdomain off and says so up front, in Render's
    * words, instead of a refusal toast after the click (w4/142). Absent =>
-   * no pre-check.
+   * no pre-check. Their DNS records name the platform address.
    */
-  domains?: Pick<CustomDomainView, "name">[];
+  domains?: Pick<CustomDomainView, "name" | "dnsRecord">[];
   withHeading?: boolean;
 }) {
   const { t } = useTranslations();
@@ -81,9 +84,10 @@ export function PlatformSubdomainRow({
       ? "services.platformSubdomainEnableTitle"
       : "services.platformSubdomainDisableTitle",
   );
-  const shownUrl = url ?? t("services.platformSubdomainItsSubdomain");
+  const address = platformUrl({ url, renderSubdomainPolicy, domains });
+  const shownUrl = address ?? t("services.platformSubdomainItsSubdomain");
   // Never place a non-http(s) scheme into href (codex-security target #4).
-  const safeUrl = safeHttpHref(url);
+  const safeUrl = safeHttpHref(address);
   // Render shows the URL as a link in both states (w4/844).
   const reachableUrl = safeUrl ? (
     <a
@@ -92,7 +96,7 @@ export function PlatformSubdomainRow({
       rel="noreferrer noopener"
       className="inline-flex items-center gap-1 font-medium break-all hover:underline"
     >
-      {url}
+      {address}
       <ExternalLink className="text-muted-foreground size-3" />
     </a>
   ) : (

@@ -55,6 +55,7 @@ import {
   EDGE_CACHE_PROFILE_COPY,
   edgeCachePlanState,
 } from "@/features/services/lib/edge-cache-state";
+import { platformUrl } from "@/features/services/lib/platform-url";
 import { formatRepoLabel } from "@/features/services/lib/repo";
 import {
   isCronCommandOperational,
@@ -886,6 +887,8 @@ function DomainsCardSkeleton({
 }) {
   const { t } = useTranslations();
   const enabled = (service.renderSubdomainPolicy ?? "enabled") === "enabled";
+  // The domains are not read yet, so a disabled subdomain has no address here.
+  const address = platformUrl(service);
 
   return (
     <Card>
@@ -942,14 +945,14 @@ function DomainsCardSkeleton({
                   .map((part, i) => (
                     <span key={i}>
                       {i > 0 &&
-                        (safeHttpHref(service.url ?? null) ? (
+                        (safeHttpHref(address) ? (
                           <span className="inline-flex items-center gap-1 font-medium break-all">
-                            {service.url}
+                            {address}
                             <span className="size-3 shrink-0" />
                           </span>
                         ) : (
                           <span className="font-medium">
-                            {service.url ??
+                            {address ??
                               t("services.platformSubdomainItsSubdomain")}
                           </span>
                         ))}
