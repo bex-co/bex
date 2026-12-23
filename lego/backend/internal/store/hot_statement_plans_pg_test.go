@@ -57,18 +57,20 @@ func (n planNode) walk(visit func(planNode)) {
 // product_inventory_batches per poll, the sweeps' month sums and the outbox
 // metrics all of usage_hourly's hot window (w22/104, w22/105, w22/106), the
 // disk meter's cursor all of usage_hourly (w22/109), the quarantine pass every
-// pending row to move the few with an expired attempt (w22/110), and a
-// workspace's coverage read could be planned like the fleet-wide one (w22/107).
-// A small table makes a sequential scan the right choice, so the tables are
-// seeded the way production's are skewed and analyzed first: one workspace
-// holds nearly every recorded model request, inventory holds weeks of
-// five-minute buckets, usage_hourly three months of every service's hourly rows
-// and a few disks', and the coverage tables ten days of hourly evidence for
-// every stream in 200 workspaces. Nor does any of them run a subplan once per
-// row, as the bandwidth sweep's attack-window test did. Both plan kinds are
-// forced because pgx's cached statements run custom plans five times per
-// connection and then the generic plan when it looks cheaper. The pool is
-// bex-api's own (ControlPlanePoolConfig).
+// pending row to move the few with an expired attempt (w22/110), and the
+// coverage reads every workspace's month of evidence or every window of the
+// last 49 hours against every stream (w22/107). A small table makes a
+// sequential scan the right choice, so the tables are seeded the way
+// production's are skewed and analyzed first: one workspace holds nearly every
+// recorded model request, inventory holds weeks of five-minute buckets,
+// usage_hourly three months of every service's hourly rows and a few disks',
+// and the coverage tables ten days of hourly evidence for every stream in 200
+// workspaces and five weeks of a churning workspace's short-lived services,
+// with the newest hours written after the analysis. Nor does any of them run a
+// subplan once per row, as the bandwidth sweep's attack-window test did. Both
+// plan kinds are forced because pgx's cached statements run custom plans five
+// times per connection and then the generic plan when it looks cheaper. The
+// pool is bex-api's own (ControlPlanePoolConfig).
 func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -174,11 +176,15 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	// each other three, and every service meters instance, egress and build. A
 	// fifth of the workspaces deleted a service on February 3. Each stream has
 	// a health row for every hour of the ten days to February 8 but a few
-	// never metered, and a few degraded or unavailable. They sit in 2001,
-	// behind every other test's coverage reads.
+	// never metered, and a few degraded or unavailable. A churning workspace,
+	// like bex-canary's QA runs on bex-db, starts a service every 15 minutes
+	// from January 1 and deletes it two hours later, so most of its streams
+	// closed before the month. The meters write the hours in order. They sit in
+	// 2001, behind every other test's coverage reads.
 	coverageFrom := time.Date(2001, 1, 29, 0, 0, 0, 0, time.UTC)
 	coverageServices := "srv-plans-cov-" + stamp + "-"
-	exec(`INSERT INTO tenants (id, name, plan) SELECT $1 || g, $1 || g, 'pro' FROM generate_series(1, 198) g`, coverageWorkspaces)
+	exec(`INSERT INTO tenants (id, name, plan) SELECT $1 || g, $1 || g, 'pro' FROM generate_series(1, 199) g`, coverageWorkspaces)
+	churn := coverageWorkspaces + "199"
 	exec(`INSERT INTO usage_source_streams (workspace_id, resource_kind, service_id, kind, source, expected_from, expected_through)
 		SELECT ws.id, 'service', $5 || ws.n || '-' || s, k.kind, k.source, $1,
 		       CASE WHEN ws.n % 5 = 0 AND s = 1 THEN $1::timestamptz + interval '5 days' END
@@ -186,16 +192,35 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 		     generate_series(1, CASE WHEN ws.n = 1 THEN 30 ELSE 3 END) s,
 		     (VALUES ('instance_seconds', 'instance'), ('egress_bytes', 'http'), ('build_seconds', 'build')) k(kind, source)`,
 		coverageFrom, busy.ID, quiet.ID, coverageWorkspaces, coverageServices)
-	exec(`INSERT INTO usage_source_health (workspace_id, resource_kind, service_id, kind, source, window_start, state)
-		SELECT stream.workspace_id, stream.resource_kind, stream.service_id, stream.kind, stream.source,
-		       stream.expected_from + h * interval '1 hour',
-		       CASE WHEN h % 53 = 0 THEN 'degraded' WHEN h % 71 = 0 THEN 'unavailable' ELSE 'healthy' END
-		FROM usage_source_streams AS stream, generate_series(0, 239) h
-		WHERE starts_with(stream.service_id, $1) AND h % 89 <> 1
-		  AND (stream.expected_through IS NULL OR stream.expected_from + h * interval '1 hour' < stream.expected_through)`,
-		coverageServices)
+	exec(`INSERT INTO usage_source_streams (workspace_id, resource_kind, service_id, kind, source, expected_from, expected_through)
+		SELECT $2, 'service', $3 || 'churn-' || s, k.kind, k.source,
+		       date_trunc('hour', $1::timestamptz + s * interval '15 minutes'),
+		       date_trunc('hour', $1::timestamptz + s * interval '15 minutes') + interval '2 hours'
+		FROM generate_series(0, 38*24*4 - 1) s,
+		     (VALUES ('instance_seconds', 'instance'), ('egress_bytes', 'http'), ('build_seconds', 'build')) k(kind, source)`,
+		time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), churn, coverageServices)
+	coverageClosed := coverageFrom.Add(240 * time.Hour)
+	// The newest 60 hours are written after the tables are analyzed: on bex-db
+	// usage_source_health is analyzed once a tenth of it changes, every few
+	// days, so the unmetered-hour gauge's 49 hours lie past what the planner
+	// has seen.
+	coverageHealth := func(from, to time.Time) {
+		t.Helper()
+		exec(`INSERT INTO usage_source_health (workspace_id, resource_kind, service_id, kind, source, window_start, state)
+			SELECT stream.workspace_id, stream.resource_kind, stream.service_id, stream.kind, stream.source, w.at,
+			       CASE WHEN n.h % 53 = 0 THEN 'degraded' WHEN n.h % 71 = 0 THEN 'unavailable' ELSE 'healthy' END
+			FROM usage_source_streams AS stream,
+			     generate_series(greatest(stream.expected_from, $2), least(COALESCE(stream.expected_through, $3), $3) - interval '1 hour',
+			                     interval '1 hour') AS w(at),
+			     LATERAL (SELECT (extract(epoch FROM w.at - stream.expected_from) / 3600)::int AS h) n
+			WHERE starts_with(stream.service_id, $1) AND n.h % 89 <> 1
+			ORDER BY w.at`,
+			coverageServices, from, to)
+	}
+	coverageHealth(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), coverageClosed.Add(-60*time.Hour))
 	exec(`ANALYZE agent_sessions, agent_model_usage_events, product_inventory_batches, usage_hourly, usage_monthly,
 		usage_source_streams, usage_source_health`)
+	coverageHealth(coverageClosed.Add(-60*time.Hour), coverageClosed)
 	sweepMonth := literals(inventoryFrom.AddDate(0, 2, 0).Format(time.RFC3339), inventoryFrom.AddDate(0, 2, 19).Format(time.RFC3339))
 	// The emitter's outbox metrics an hour after the last seeded window, with
 	// production's fast seal for the agent model cost meter and the payment
@@ -207,9 +232,10 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 
 	// A usage summary on February 8 reads its month so far, and the
 	// unmetered-hour gauge every workspace's last 49 hours.
-	coverageClosed := coverageFrom.Add(240 * time.Hour)
-	workspaceCoverage := literals(time.Date(2001, 2, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
-		coverageClosed.Format(time.RFC3339), quiet.ID)
+	workspaceCoverage := func(workspaceID string) string {
+		return literals(time.Date(2001, 2, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
+			coverageClosed.Format(time.RFC3339), workspaceID)
+	}
 	fleetCoverage := literals(usageSettledBefore(coverageClosed).Format(time.RFC3339), coverageClosed.Format(time.RFC3339))
 
 	lastBucket := inventoryFrom.Add(12095 * productInventoryInterval)
@@ -265,19 +291,28 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 			lookups: []indexLookup{{"usage_hourly", "usage_hourly_billing_attempted_idx", "billing_export_attempted_at"}},
 		},
 		{
-			name: "coverage_workspace", types: "timestamptz, timestamptz, text", sql: workspaceUsageCoverageStreamsSQL,
-			args: workspaceCoverage,
-			lookups: []indexLookup{
-				{"usage_source_streams", "usage_source_streams_workspace_idx", "workspace_id"},
-				{"usage_source_health", "usage_source_health_pkey", "window_start"},
-			},
+			// A workspace that holds most streams, as bex-canary does on bex-db,
+			// is rightly read whole when the planner knows it.
+			name: "coverage_workspace_streams", types: "timestamptz, timestamptz, text", sql: workspaceUsageCoverageStreamsSQL,
+			args:     workspaceCoverage(quiet.ID),
+			lookups:  []indexLookup{{"usage_source_streams", "usage_source_streams_workspace_idx", "workspace_id"}},
+			unsorted: true,
+		},
+		{
+			name: "coverage_workspace_health", types: "timestamptz, timestamptz, text", sql: workspaceUsageCoverageHealthSQL,
+			args:     workspaceCoverage(churn),
+			lookups:  []indexLookup{{"usage_source_health", "usage_source_health_workspace_window_idx", "workspace_id"}},
 			unsorted: true,
 		},
 		{
 			// Every stream is read, so its table may be read whole.
-			name: "coverage_fleet", types: "timestamptz, timestamptz", sql: fleetUsageCoverageStreamsSQL,
+			name: "coverage_fleet_streams", types: "timestamptz, timestamptz", sql: fleetUsageCoverageStreamsSQL,
+			args: fleetCoverage, unsorted: true,
+		},
+		{
+			name: "coverage_fleet_health", types: "timestamptz, timestamptz", sql: fleetUsageCoverageHealthSQL,
 			args:     fleetCoverage,
-			lookups:  []indexLookup{{"usage_source_health", "usage_source_health_pkey", "window_start"}},
+			lookups:  []indexLookup{{"usage_source_health", "usage_source_health_window_idx", "window_start"}},
 			unsorted: true,
 		},
 	} {

@@ -565,74 +565,98 @@ func (s *PGStore) CurrentUsageCoverage(ctx context.Context, workspaceID string, 
 	return aggregateUsageCoverage(streamByKey, streamOrder, monthStart, latestClosed, sandboxTotals, RetiredUsageDebtsOf(retired)), nil
 }
 
+// The coverage reads take the streams and their health windows in two
+// statements of one table each, and join them in Go by the stream's key. As
+// one SQL join, the plan rested on usage_source_health's statistics, which on
+// bex-db lag the newest hours by days: the planner expected one window in the
+// unmetered-hour gauge's 49 hours, compared every stream with every window
+// there, and took 670 ms a call. A churning workspace's month read every
+// workspace's windows, or looked up each of its thousands of streams' windows
+// one by one (w22/107). Neither statement has an ORDER BY: a stream's windows
+// go into a map, and only the streams are sorted, in Go.
+
 // fleetUsageCoverageStreamsSQL selects every workspace's coverage streams
-// expected anywhere in [$1, $2) with their health windows in that range, each
-// stream's windows read through usage_source_health's primary key. It has no
-// ORDER BY: sorting every window of every stream cost more than reading them,
-// and under a generic plan the sort spilled to disk (w22/107). A stream's
-// windows go into a map, so only the streams are sorted, in Go.
+// expected anywhere in [$1, $2).
 const fleetUsageCoverageStreamsSQL = `
-		SELECT stream.resource_kind, stream.service_id, stream.kind, stream.source,
-		       stream.expected_from, stream.expected_through,
-		       health.window_start, health.state
-		FROM usage_source_streams AS stream
-		LEFT JOIN usage_source_health AS health
-		  ON health.resource_kind = stream.resource_kind
-		 AND health.service_id = stream.service_id
-		 AND health.kind = stream.kind
-		 AND health.source = stream.source
-		 AND health.window_start >= $1
-		 AND health.window_start < $2
-		WHERE stream.expected_from < $2
-		  AND (stream.expected_through IS NULL OR stream.expected_through > $1)`
+		SELECT resource_kind, service_id, kind, source, expected_from, expected_through
+		FROM usage_source_streams
+		WHERE expected_from < $2
+		  AND (expected_through IS NULL OR expected_through > $1)`
 
 // workspaceUsageCoverageStreamsSQL is fleetUsageCoverageStreamsSQL for one
-// workspace ($3), whose streams it reads through
-// usage_source_streams_workspace_idx. The two are separate statements
-// (w22/107): as one, whose empty $3 meant every workspace, a pooled
-// connection's generic plan could not resolve the workspace filter, and one
-// workspace's read was planned like the fleet's.
+// workspace ($3), which it can read through
+// usage_source_streams_workspace_idx under either plan kind: the workspace
+// filter is not an empty-means-every-workspace parameter, which a generic
+// plan could not resolve.
 const workspaceUsageCoverageStreamsSQL = fleetUsageCoverageStreamsSQL + `
-		  AND stream.workspace_id = $3`
+		  AND workspace_id = $3`
+
+// fleetUsageCoverageHealthSQL selects every workspace's health windows in
+// [$1, $2), through usage_source_health_window_idx.
+const fleetUsageCoverageHealthSQL = `
+		SELECT resource_kind, service_id, kind, source, window_start, state
+		FROM usage_source_health
+		WHERE window_start >= $1 AND window_start < $2`
+
+// workspaceUsageCoverageHealthSQL is fleetUsageCoverageHealthSQL for one
+// workspace ($3), through usage_source_health_workspace_window_idx. A window
+// is written with its stream's workspace (upsertUsageSourceObservation), so
+// these are the windows of that workspace's streams.
+const workspaceUsageCoverageHealthSQL = fleetUsageCoverageHealthSQL + `
+		  AND workspace_id = $3`
 
 // usageCoverageStreams loads the coverage streams expected anywhere in
 // [from, to) with their health windows in that range: one workspace's, or with
-// workspaceID empty every workspace's. Streams come back in key order.
+// workspaceID empty every workspace's. Streams come back in key order. Both
+// reads see one snapshot, so a stream is never read without windows another
+// writer already committed beside it.
 func (s *PGStore) usageCoverageStreams(ctx context.Context, from, to time.Time, workspaceID string) (map[string]*usageCoverageStream, []string, error) {
-	sql, args := fleetUsageCoverageStreamsSQL, []any{from, to}
+	streamsSQL, healthSQL, args := fleetUsageCoverageStreamsSQL, fleetUsageCoverageHealthSQL, []any{from, to}
 	if workspaceID != "" {
-		sql, args = workspaceUsageCoverageStreamsSQL, append(args, workspaceID)
+		streamsSQL, healthSQL = workspaceUsageCoverageStreamsSQL, workspaceUsageCoverageHealthSQL
+		args = append(args, workspaceID)
 	}
-	rows, err := s.Pool.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, nil, err
+	key := func(resourceKind, serviceID, kind, source string) string {
+		return resourceKind + "\x00" + serviceID + "\x00" + kind + "\x00" + source
 	}
-	defer rows.Close()
 	streamByKey := map[string]*usageCoverageStream{}
-	for rows.Next() {
-		var resourceKind, serviceID, kind, source string
-		var expectedFrom time.Time
-		var expectedThrough, window *time.Time
-		var state *string
-		if err := rows.Scan(&resourceKind, &serviceID, &kind, &source, &expectedFrom,
-			&expectedThrough, &window, &state); err != nil {
-			return nil, nil, err
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, streamsSQL, args...)
+		if err != nil {
+			return err
 		}
-		key := resourceKind + "\x00" + serviceID + "\x00" + kind + "\x00" + source
-		stream := streamByKey[key]
-		if stream == nil {
-			stream = &usageCoverageStream{
-				ResourceKind: resourceKind, ServiceID: serviceID, Kind: kind,
-				Source: source, ExpectedFrom: expectedFrom, ExpectedThrough: expectedThrough,
-				Windows: map[time.Time]string{},
+		defer rows.Close()
+		for rows.Next() {
+			stream := &usageCoverageStream{Windows: map[time.Time]string{}}
+			if err := rows.Scan(&stream.ResourceKind, &stream.ServiceID, &stream.Kind, &stream.Source,
+				&stream.ExpectedFrom, &stream.ExpectedThrough); err != nil {
+				return err
 			}
-			streamByKey[key] = stream
+			streamByKey[key(stream.ResourceKind, stream.ServiceID, stream.Kind, stream.Source)] = stream
 		}
-		if window != nil && state != nil {
-			stream.Windows[window.UTC().Truncate(time.Hour)] = *state
+		if err := rows.Err(); err != nil {
+			return err
 		}
-	}
-	if err := rows.Err(); err != nil {
+		rows, err = tx.Query(ctx, healthSQL, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var resourceKind, serviceID, kind, source, state string
+			var window time.Time
+			if err := rows.Scan(&resourceKind, &serviceID, &kind, &source, &window, &state); err != nil {
+				return err
+			}
+			// A stream not expected in the range has no answer, so its
+			// windows are passed over.
+			if stream := streamByKey[key(resourceKind, serviceID, kind, source)]; stream != nil {
+				stream.Windows[window.UTC().Truncate(time.Hour)] = state
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
 		return nil, nil, err
 	}
 	return streamByKey, slices.Sorted(maps.Keys(streamByKey)), nil
