@@ -33,16 +33,17 @@ import (
 )
 
 // renderRateTable is render.com/docs/sandboxes-limits § API rate limits as
-// read on 2026-11-17, written out a second time so a changed constant fails
+// read on 2026-12-21 (w41/010; 100, 1,000, 1,000, 1,000, 400, 100 and 10 when
+// read on 2026-11-17), written out a second time so a changed constant fails
 // here instead of moving the expectation with it.
 var renderRateTable = map[RateClass]int{
-	RateClassCreate:     100,
-	RateClassTerminate:  1000,
-	RateClassExec:       1000,
-	RateClassFiles:      1000,
-	RateClassRead:       400,
-	RateClassGroupWrite: 100,
-	RateClassCapture:    10,
+	RateClassCreate:    6_000,
+	RateClassTerminate: 60_000,
+	RateClassExec:      100_000,
+	RateClassFiles:     100_000,
+	RateClassRead:      20_000,
+	RateClassWrite:     10_000,
+	RateClassCapture:   10,
 }
 
 // frozenLimits are limits on a clock the test moves.
@@ -103,8 +104,8 @@ func TestEveryClassAdmitsRendersRateThenRefusesAndRefills(t *testing.T) {
 func TestAClassSpendsOnlyItsOwnBucket(t *testing.T) {
 	limits, _ := frozenLimits(nil)
 	ctx := asUser("identity-1")
-	if got := spend(limits, ctx, RateClassCreate, 101); got != 100 {
-		t.Fatalf("creates admitted = %d, want 100", got)
+	if got := spend(limits, ctx, RateClassCreate, 6_001); got != 6_000 {
+		t.Fatalf("creates admitted = %d, want 6,000", got)
 	}
 	for class, perMinute := range renderRateTable {
 		if class == RateClassCreate {
@@ -129,24 +130,30 @@ func (f *fakeKeyCreators) APIKeyCreator(_ context.Context, clientID string) (str
 	return creator, ok, nil
 }
 
+// The definition of done of w41/010: one user's 6,000th create in a minute is
+// admitted, whichever of their keys or their session sends it, and the
+// 6,001st is refused rate_limited.
 func TestAUsersKeysAndSessionShareOneBucketAndAnotherUserDoesNot(t *testing.T) {
 	keys := &fakeKeyCreators{creators: map[string]string{"key-a": "identity-1", "key-b": "identity-1", "key-c": "identity-2"}}
 	limits, _ := frozenLimits(keys)
-	if got := spend(limits, asKey("key-a"), RateClassCreate, 60); got != 60 {
-		t.Fatalf("first key admitted %d, want 60", got)
+	if got := spend(limits, asKey("key-a"), RateClassCreate, 3_600); got != 3_600 {
+		t.Fatalf("first key admitted %d, want 3,600", got)
 	}
-	if got := spend(limits, asKey("key-b"), RateClassCreate, 30); got != 30 {
-		t.Fatalf("second key admitted %d, want 30", got)
+	if got := spend(limits, asKey("key-b"), RateClassCreate, 1_800); got != 1_800 {
+		t.Fatalf("second key admitted %d, want 1,800", got)
 	}
-	// The user's own session spends the same bucket: 10 are left.
-	if got := spend(limits, asUser("identity-1"), RateClassCreate, 20); got != 10 {
-		t.Fatalf("the user's session admitted %d, want the 10 the two keys left", got)
+	// The user's own session spends the same bucket: 600 are left, and the
+	// last of them is the user's 6,000th create.
+	if got := spend(limits, asUser("identity-1"), RateClassCreate, 600); got != 600 {
+		t.Fatalf("the user's session admitted %d, want the 600 the two keys left", got)
 	}
-	if got := spend(limits, asKey("key-b"), RateClassCreate, 1); got != 0 {
-		t.Fatal("the 101st create of one user was admitted through a second key")
+	err := limits.charge(asKey("key-b"), RateClassCreate, mcpRateLimitedCode, false)
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != mcpRateLimitedCode || !errors.Is(err, core.ErrTooManyRequests) {
+		t.Fatalf("the 6,001st create of one user, through a second key = %v, want a 429 coded %s", err, mcpRateLimitedCode)
 	}
-	if got := spend(limits, asKey("key-c"), RateClassCreate, 100); got != 100 {
-		t.Fatalf("another user's key admitted %d, want its own 100", got)
+	if got := spend(limits, asKey("key-c"), RateClassCreate, 6_000); got != 6_000 {
+		t.Fatalf("another user's key admitted %d, want its own 6,000", got)
 	}
 }
 
@@ -175,11 +182,12 @@ func TestAKeyWithNoKnownCreatorIsItsOwnCaller(t *testing.T) {
 
 // Render's limits are per user and nothing else (w22/022): members of one
 // workspace each spend their own buckets, and no bucket keyed on the workspace
-// refuses them together. 12 members spending Render's whole table (3,610) send
-// 43,320 operations, past the 10,000 a minute bex once bounded a workspace at.
+// refuses them together. Two members spending Render's whole table (296,010
+// each) send 592,020 operations, past the 10,000 a minute bex once bounded a
+// workspace at.
 func TestAWorkspacesMembersEachSpendTheirOwnBucketsAndNothingBoundsThemTogether(t *testing.T) {
 	limits, _ := frozenLimits(nil)
-	for member := range 12 {
+	for member := range 2 {
 		ctx := core.WithRateLimitScope(asUser(fmt.Sprintf("member-%d", member)), core.NewRateLimitScope(http.Header{}, nil, false))
 		for class, perMinute := range renderRateTable {
 			if got := spend(limits, ctx, class, perMinute+1); got != perMinute {
@@ -211,7 +219,10 @@ func TestRequestBucketsClassifiesOnlySandboxRoutes(t *testing.T) {
 		{http.MethodPost, "/v1/sandboxes", RateClassCreate},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/resume", RateClassCreate},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/terminate", RateClassTerminate},
-		{http.MethodPost, "/v1/sandboxes/sbx-1/suspend", RateClassTerminate},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/suspend", RateClassWrite},
+		{http.MethodPut, "/v1/sandboxes/sbx-1/ports/8080", RateClassWrite},
+		{http.MethodDelete, "/v1/sandboxes/sbx-1/ports/8080", RateClassWrite},
+		{http.MethodPost, "/v1/sandboxes/sbx-1/execs/exe-1/stop", RateClassWrite},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/exec", RateClassExec},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/runs/exec/token", RateClassExec},
 		{http.MethodPost, "/v1/sandboxes/sbx-1/files/upload/token", RateClassFiles},
@@ -219,12 +230,12 @@ func TestRequestBucketsClassifiesOnlySandboxRoutes(t *testing.T) {
 		{http.MethodGet, "/v1/sandboxes?ownerId=tea-a", RateClassRead},
 		{http.MethodGet, "/v1/sandboxes/sbx-1/execs/exe-1", RateClassRead},
 		{http.MethodGet, "/v1/sandbox-groups/" + group + "/snapshots", RateClassRead},
-		{http.MethodPatch, "/v1/sandbox-groups/" + group, RateClassGroupWrite},
-		{http.MethodDelete, "/v1/sandbox-groups/" + group + "/builds/sbb-1", RateClassGroupWrite},
-		{http.MethodDelete, "/v1/sandbox-groups/" + group + "/snapshots/snp-1", RateClassGroupWrite},
+		{http.MethodPatch, "/v1/sandbox-groups/" + group, RateClassWrite},
+		{http.MethodDelete, "/v1/sandbox-groups/" + group + "/builds/sbb-1", RateClassWrite},
+		{http.MethodDelete, "/v1/sandbox-groups/" + group + "/snapshots/snp-1", RateClassWrite},
 		{http.MethodGet, "/v1/sandbox-groups/" + group + "/credentials/sgc-1/versions", RateClassRead},
-		{http.MethodPost, "/v1/sandbox-groups/" + group + "/credentials", RateClassGroupWrite},
-		{http.MethodPost, "/v1/sandbox-groups/" + group + "/credentials/sgc-1/restore", RateClassGroupWrite},
+		{http.MethodPost, "/v1/sandbox-groups/" + group + "/credentials", RateClassWrite},
+		{http.MethodPost, "/v1/sandbox-groups/" + group + "/credentials/sgc-1/restore", RateClassWrite},
 		// Not sandbox operations: the general budget keeps them.
 		{http.MethodGet, "/v1/services", ""},
 		{http.MethodPost, "/graphql", ""},
@@ -380,10 +391,11 @@ func TestGraphQLRefundsTheGeneralBudgetOnlyForSandboxOnlyDocuments(t *testing.T)
 		t.Fatalf("general tokens after a mixed and a fragment document = %d, want 3", got)
 	}
 
-	// The 400 reads are spent by fields, not documents: 42 are gone, so the
-	// 359th further alias is refused with the general limiter's GraphQL code.
-	if got := spend(limits, asUser("identity-1"), RateClassRead, 400); got != 358 {
-		t.Fatalf("reads left = %d, want 358", got)
+	// The 20,000 reads are spent by fields, not documents: 42 are gone, so
+	// the 19,959th further alias is refused with the general limiter's
+	// GraphQL code.
+	if got := spend(limits, asUser("identity-1"), RateClassRead, 20_000); got != 19_958 {
+		t.Fatalf("reads left = %d, want 19,958", got)
 	}
 	res := run(`{ sandbox }`)
 	if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != gqlRateLimitedCode {
@@ -465,12 +477,12 @@ func TestSandboxChargeRefreshesRateLimitHeadersOnMCPAndGraphQL(t *testing.T) {
 		class                       RateClass
 		wantLimit, wantRem, wantRst string
 	}{
-		{RateClassRead, "400", "399", "1"},
-		{RateClassGroupWrite, "100", "99", "1"},
-		{RateClassCreate, "100", "99", "1"},
+		{RateClassRead, "20000", "19999", "1"},
+		{RateClassWrite, "10000", "9999", "1"},
+		{RateClassCreate, "6000", "5999", "1"},
 		{RateClassCapture, "10", "9", "6"},
-		{RateClassExec, "1000", "999", "1"},
-		{RateClassTerminate, "1000", "999", "1"},
+		{RateClassExec, "100000", "99999", "1"},
+		{RateClassTerminate, "60000", "59999", "1"},
 	} {
 		t.Run("charge/"+string(tc.class), func(t *testing.T) {
 			general := core.NewKeyedRateLimiter[string](500, 500, time.Minute, time.Minute).Bucket("id:user-" + string(tc.class))
@@ -530,8 +542,8 @@ func TestSandboxChargeRefreshesRateLimitHeadersOnMCPAndGraphQL(t *testing.T) {
 
 	// Same-class multi-field query decrements to the post-second-field remaining count.
 	res, h := runDoc("gql-multi-read", 500, `{ sandboxes sandboxGroups }`)
-	if res.HasErrors() || h.Get("RateLimit-Limit") != "400" || h.Get("RateLimit-Remaining") != "398" {
-		t.Fatalf("multi-read = errs:%v headers:%v, want Limit=400 Remaining=398", res.Errors, h)
+	if res.HasErrors() || h.Get("RateLimit-Limit") != "20000" || h.Get("RateLimit-Remaining") != "19998" {
+		t.Fatalf("multi-read = errs:%v headers:%v, want Limit=20000 Remaining=19998", res.Errors, h)
 	}
 
 	// Cross-class multi-field mutations report the tighter bucket in either order.
@@ -549,9 +561,13 @@ func TestSandboxChargeRefreshesRateLimitHeadersOnMCPAndGraphQL(t *testing.T) {
 	if res.HasErrors() || h.Get("RateLimit-Limit") != "3" || h.Get("RateLimit-Remaining") != "2" {
 		t.Fatalf("mixed (general=3) = errs:%v headers:%v, want Limit=3 Remaining=2", res.Errors, h)
 	}
-	res, h = runDoc("gql-mixed-wide-general", 500, `{ sandboxes services }`)
-	if res.HasErrors() || h.Get("RateLimit-Limit") != "400" || h.Get("RateLimit-Remaining") != "399" {
-		t.Fatalf("mixed (general=500) = errs:%v headers:%v, want Limit=400 Remaining=399", res.Errors, h)
+	res, h = runDoc("gql-mixed-general-500", 500, `{ sandboxes services }`)
+	if res.HasErrors() || h.Get("RateLimit-Limit") != "500" || h.Get("RateLimit-Remaining") != "499" {
+		t.Fatalf("mixed (general=500) = errs:%v headers:%v, want Limit=500 Remaining=499", res.Errors, h)
+	}
+	res, h = runDoc("gql-mixed-wide-general", 50_000, `{ sandboxes services }`)
+	if res.HasErrors() || h.Get("RateLimit-Limit") != "20000" || h.Get("RateLimit-Remaining") != "19999" {
+		t.Fatalf("mixed (general=50,000) = errs:%v headers:%v, want Limit=20000 Remaining=19999", res.Errors, h)
 	}
 
 	// A sibling field admitted after an earlier field hit 429 never overwrites Retry-After / Remaining=0.

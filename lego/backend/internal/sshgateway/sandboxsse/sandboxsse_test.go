@@ -540,7 +540,8 @@ func openExec(t *testing.T, url string, secret []byte, subject string) *http.Res
 
 // w22/m623: one caller's concurrent commands are held only to the sandbox
 // pool, never to the SSH session limiter's 5 per identity, so a client that
-// runs Render's 1,000 execs a minute in parallel meets Render's rate first.
+// runs many execs a minute in parallel meets the pool, not 5 (w41/010: at
+// Render's 100,000 a minute, commands longer than about 0.48 s fill it first).
 // At the pool's edge the gateway answers 429, and bex-api's own streams keep
 // a pool of their own that a full caller pool does not refuse.
 func TestOneCallerHoldsMoreThanFiveExecStreams(t *testing.T) {

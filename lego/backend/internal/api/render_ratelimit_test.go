@@ -574,7 +574,7 @@ func TestRenderRateLimitsAreOffWithTheGeneralLimiter(t *testing.T) {
 }
 
 // The REST mount asks the sandbox table first: a sandbox create spends the
-// sandbox create class (100), not Render's generic write row (30).
+// sandbox create class (6,000), not Render's generic write row (30).
 func TestTheSandboxTableComesBeforeRendersRows(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	srv.HydraAdminURL = fakeHydraURL(t)
@@ -583,7 +583,7 @@ func TestTheSandboxTableComesBeforeRendersRows(t *testing.T) {
 	srv.LimitRenderOperations()
 	h := restLimiter(t, srv)
 	id := core.Identity{Subject: "key-a", ClientID: "key-a", Method: core.MethodOAuth2}
-	for path, want := range map[string]string{"/v1/sandboxes": "100", "/v1/env-groups": "30"} {
+	for path, want := range map[string]string{"/v1/sandboxes": "6000", "/v1/env-groups": "30"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, reqWith(http.MethodPost, path, id))
 		if got := rec.Header().Get("RateLimit-Limit"); got != want {

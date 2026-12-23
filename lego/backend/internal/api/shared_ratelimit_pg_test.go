@@ -174,8 +174,8 @@ func TestSharedDeployRowAndServiceCreateAcrossTwoReplicasPG(t *testing.T) {
 	}
 }
 
-// w8/m579 DoD 1: sandbox rate classes (e.g. create 100/min) share the Postgres
-// store across both replicas.
+// w8/m579 DoD 1: sandbox rate classes (e.g. create, 6,000 a minute since
+// w41/010) share the Postgres store across both replicas.
 func TestSharedSandboxRateClassesAcrossTwoReplicasPG(t *testing.T) {
 	_, _, st := ownerGuardPG(t)
 	if _, err := st.Pool.Exec(context.Background(), `DELETE FROM rate_limit_buckets`); err != nil {
@@ -218,21 +218,28 @@ func TestSharedSandboxRateClassesAcrossTwoReplicasPG(t *testing.T) {
 	idB := core.Identity{Subject: "key-b", ClientID: "key-b", Method: core.MethodOAuth2}
 	ids := []core.Identity{idA, idB}
 
+	// The user's first 5,900 creates, taken from the shared bucket at once.
+	spent := sandbox.NewRateLimits(rateKeyCreators)
+	spent.SetSharedStore(st)
+	first := reqWith(http.MethodPost, "/v1/sandboxes", idA)
+	if _, wait, usedStore := core.TakeRateLimitBuckets(first.Context(), now, 5_900, spent.RequestBuckets(first)...); wait > 0 || !usedStore {
+		t.Fatalf("taking 5,900 creates from the shared bucket: wait %v, store %v", wait, usedStore)
+	}
 	for i := range 100 {
 		rec := httptest.NewRecorder()
 		handlers[i%2].ServeHTTP(rec, reqWith(http.MethodPost, "/v1/sandboxes", ids[i%2]))
 		if rec.Code != http.StatusOK {
-			t.Fatalf("sandbox create %d = %d, want 200", i+1, rec.Code)
+			t.Fatalf("sandbox create %d = %d, want 200", 5_901+i, rec.Code)
 		}
 		wantRem := strconv.Itoa(99 - i)
-		if rec.Header().Get("RateLimit-Limit") != "100" || rec.Header().Get("RateLimit-Remaining") != wantRem {
-			t.Fatalf("sandbox create %d headers = %v, want Limit 100 Remaining %s", i+1, rec.Header(), wantRem)
+		if rec.Header().Get("RateLimit-Limit") != "6000" || rec.Header().Get("RateLimit-Remaining") != wantRem {
+			t.Fatalf("sandbox create %d headers = %v, want Limit 6000 Remaining %s", 5_901+i, rec.Header(), wantRem)
 		}
 	}
 	rec := httptest.NewRecorder()
 	hB.ServeHTTP(rec, reqWith(http.MethodPost, "/v1/sandboxes", idA))
-	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("RateLimit-Limit") != "100" || rec.Header().Get("RateLimit-Remaining") != "0" {
-		t.Fatalf("101st sandbox create = %d %v, want 429 Limit 100 Remaining 0", rec.Code, rec.Header())
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("RateLimit-Limit") != "6000" || rec.Header().Get("RateLimit-Remaining") != "0" {
+		t.Fatalf("6,001st sandbox create = %d %v, want 429 Limit 6000 Remaining 0", rec.Code, rec.Header())
 	}
 }
 
@@ -273,7 +280,7 @@ func TestSharedMultiBucketRefusalMCPAndGraphQLBatchPG(t *testing.T) {
 	}
 
 	// A GraphQL sandbox-only query on replica A refunds its general token in
-	// Postgres and spends the sandbox read class (400/min), so the general
+	// Postgres and spends the sandbox read class (20,000 a minute), so the general
 	// budget observed on replica B stays at 495 while sandbox read drops by 1.
 	sbxGQL := do(t, hA, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes { id } }`))
 	if sbxGQL.Code != http.StatusOK {
@@ -284,8 +291,8 @@ func TestSharedMultiBucketRefusalMCPAndGraphQLBatchPG(t *testing.T) {
 		t.Fatalf("GraphQL general Remaining on replica B after sandbox-only query on A = %q, want 494 (sandbox query refunded its general token)", afterSbxGQL.Header().Get("RateLimit-Remaining"))
 	}
 	sbxREST := do(t, hB, http.MethodGet, "/v1/sandboxes?ownerId=tea-a", "token-a", "")
-	if sbxREST.Header().Get("RateLimit-Limit") != "400" || sbxREST.Header().Get("RateLimit-Remaining") != "398" {
-		t.Fatalf("REST sandbox read on replica B after GraphQL sandbox read on A = Limit %q Remaining %q, want 400 and 398", sbxREST.Header().Get("RateLimit-Limit"), sbxREST.Header().Get("RateLimit-Remaining"))
+	if sbxREST.Header().Get("RateLimit-Limit") != "20000" || sbxREST.Header().Get("RateLimit-Remaining") != "19998" {
+		t.Fatalf("REST sandbox read on replica B after GraphQL sandbox read on A = Limit %q Remaining %q, want 20000 and 19998", sbxREST.Header().Get("RateLimit-Limit"), sbxREST.Header().Get("RateLimit-Remaining"))
 	}
 
 	// All-or-nothing multi-bucket check across two RateLimiter instances:

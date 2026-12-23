@@ -1299,12 +1299,14 @@ func (s sdkWaitSchedule) reads(runningAfter time.Duration) []time.Duration {
 
 // A sandbox wait of SDK v1.13.0 reads the sandbox every 100 ms for its first
 // 2 seconds, where v1.12.0 began at 250 ms and doubled at once, and each read
-// spends the read class (Render's 400 a minute a user). The numbers ADR104
-// § API rate limits records: a wait spends 21 reads by the time a sandbox runs
-// at 2 seconds and 53 if it waits out its 60 seconds, so one wait never
-// exhausts the class, 19 waits that start together are all served, and a user
-// can keep starting 19 waited creates a minute, a fifth of what the create
-// class admits; past that a wait's read is refused, which ends the wait.
+// spends the read class (Render's 20,000 a minute a user since 2026-12-21,
+// w41/010; 400 before). The numbers ADR104 § API rate limits records: a wait
+// spends 21 reads by the time a sandbox runs at 2 seconds and 53 if it waits
+// out its 60 seconds, so one wait never exhausts the class, 984 waits that
+// start together are all served (20,664 reads, inside the class and its
+// refill over the 2 seconds), and a user can keep starting 952 waited creates
+// a minute, about a sixth of what the create class admits; past that a wait's
+// read is refused, which ends the wait.
 func TestAnSDKWaitsReadsAgainstTheReadClass(t *testing.T) {
 	c := loadSDKContract(t)
 	var req struct {
@@ -1352,19 +1354,20 @@ func TestAnSDKWaitsReadsAgainstTheReadClass(t *testing.T) {
 	if n := refused(every(0, 1), whole); n != 0 {
 		t.Errorf("one wait that never sees its sandbox run had %d of its %d reads refused, want none", n, len(whole))
 	}
-	if n := refused(every(0, 19), one); n != 0 {
-		t.Errorf("19 waits starting together had %d reads refused, want none", n)
+	if n := refused(every(0, 984), one); n != 0 {
+		t.Errorf("984 waits starting together had %d reads refused, want none", n)
 	}
-	if n := refused(every(0, 20), one); n == 0 {
-		t.Error("20 waits starting together were all served, want a refused read: they spend 420 reads in 2 seconds")
+	if n := refused(every(0, 985), one); n == 0 {
+		t.Error("985 waits starting together were all served, want a refused read: they spend 20,685 reads in 2 seconds")
 	}
-	// An hour at each pace: 19 a minute spends 399 reads a minute, inside the
-	// class's refill; 30 a minute spends 630 and runs the bucket dry.
-	if n := refused(every(time.Minute/19, 19*60), one); n != 0 {
-		t.Errorf("19 waited creates a minute for an hour had %d reads refused, want none", n)
+	// Ten minutes at each pace: 952 a minute spends 19,992 reads a minute,
+	// inside the class's refill; 1,500 a minute spends 31,500 and runs the
+	// bucket dry inside two minutes.
+	if n := refused(every(time.Minute/952, 952*10), one); n != 0 {
+		t.Errorf("952 waited creates a minute for ten minutes had %d reads refused, want none", n)
 	}
-	if n := refused(every(time.Minute/30, 30*60), one); n == 0 {
-		t.Error("30 waited creates a minute for an hour were all served, want refused reads")
+	if n := refused(every(time.Minute/1_500, 1_500*10), one); n == 0 {
+		t.Error("1,500 waited creates a minute for ten minutes were all served, want refused reads")
 	}
 }
 

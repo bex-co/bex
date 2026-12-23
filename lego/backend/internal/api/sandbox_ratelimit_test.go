@@ -170,6 +170,23 @@ func send(t *testing.T, h http.Handler, n int, method, path, token, body string,
 
 const rateCreateBody = `{"ownerId":"tea-a"}`
 
+// spendClass takes n tokens from the bucket the sandbox route method path
+// spends for token's user, as n requests would, without the n round trips:
+// Render's classes run to 100,000 a minute (w41/010), so a test sends over
+// HTTP only the requests around the edge it checks.
+func spendClass(t *testing.T, srv *Server, method, path, token string, n int) {
+	t.Helper()
+	key := rateKeys[token]
+	ctx := core.WithIdentity(t.Context(), core.Identity{Subject: key, ClientID: key, Method: core.MethodOAuth2})
+	buckets := srv.Sandbox.RateLimits.RequestBuckets(httptest.NewRequest(method, path, nil).WithContext(ctx))
+	if len(buckets) != 1 {
+		t.Fatalf("%s %s spends %d sandbox buckets, want its class's", method, path, len(buckets))
+	}
+	if _, wait, _ := core.TakeRateLimitBuckets(ctx, srv.RateLimiter.now(), n, buckets...); wait > 0 {
+		t.Fatalf("%s %s: fewer than %d tokens are left", method, path, n)
+	}
+}
+
 // rateSandbox creates one sandbox as token's caller and returns its id. It
 // spends one create of that caller's user.
 func rateSandbox(t *testing.T, h http.Handler, token string) string {
@@ -184,29 +201,30 @@ func rateSandbox(t *testing.T, h http.Handler, token string) string {
 	return box.ID
 }
 
-// The definition of done's first line: one user, two API keys, the 101st
-// create inside a minute is 429 and the first 100 succeed; another user has
-// their own 100. The 429 is the general limiter's, but for the wait its
-// message names.
-func TestSandboxCreateIsRefusedAtThe101stAcrossOneUsersAPIKeys(t *testing.T) {
-	_, h, created := rateLimitedSandboxServer(t, 500)
+// The definition of done's first line (w22/m443, at Render's 6,000 since
+// w41/010): one user, two API keys, the 6,000th create inside a minute is
+// admitted and the 6,001st is 429; another user has their own 6,000. The 429
+// is the general limiter's, but for the wait its message names.
+func TestSandboxCreateIsRefusedAtThe6001stAcrossOneUsersAPIKeys(t *testing.T) {
+	srv, h, created := rateLimitedSandboxServer(t, 500)
+	spendClass(t, srv, http.MethodPost, "/v1/sandboxes", "token-a", 5_900)
 	if n := send(t, h, 60, http.MethodPost, "/v1/sandboxes", "token-a", rateCreateBody, http.StatusCreated); n != 0 {
-		t.Fatalf("%d of the first key's 60 creates were rate limited", n)
+		t.Fatalf("%d of the first key's last 60 creates were rate limited", n)
 	}
 	if n := send(t, h, 40, http.MethodPost, "/v1/sandboxes", "token-b", rateCreateBody, http.StatusCreated); n != 0 {
-		t.Fatalf("%d of the second key's 40 creates were rate limited", n)
+		t.Fatalf("%d of the second key's 40 creates, the user's 5,961st to 6,000th, were rate limited", n)
 	}
 	refused := do(t, h, http.MethodPost, "/v1/sandboxes", "token-b", rateCreateBody)
 	general := generalRefusal(t)
 	retry, _ := strconv.Atoi(refused.Header().Get("Retry-After"))
 	want := strings.Replace(general.Body.String(), core.RateLimitExceededMessage(60), core.RateLimitExceededMessage(retry), 1)
 	if refused.Code != http.StatusTooManyRequests || refused.Body.String() != want {
-		t.Fatalf("101st create = %d %s, want the general limiter's 429 %s", refused.Code, refused.Body.String(), want)
+		t.Fatalf("6,001st create = %d %s, want the general limiter's 429 %s", refused.Code, refused.Body.String(), want)
 	}
 	if got := refused.Header().Get("Content-Type"); got != general.Header().Get("Content-Type") {
 		t.Fatalf("Content-Type = %q, want %q", got, general.Header().Get("Content-Type"))
 	}
-	for header, want := range map[string]string{"Retry-After": "1", "RateLimit-Limit": "100", "RateLimit-Remaining": "0", "RateLimit-Reset": "60"} {
+	for header, want := range map[string]string{"Retry-After": "1", "RateLimit-Limit": "6000", "RateLimit-Remaining": "0", "RateLimit-Reset": "60"} {
 		if got := refused.Header().Get(header); got != want {
 			t.Errorf("%s = %q, want %q", header, got, want)
 		}
@@ -215,15 +233,16 @@ func TestSandboxCreateIsRefusedAtThe101stAcrossOneUsersAPIKeys(t *testing.T) {
 		}
 	}
 	if got := created.Load(); got != 100 {
-		t.Fatalf("OpenSandbox saw %d creates, want 100: a refused create must not reach it", got)
+		t.Fatalf("OpenSandbox saw %d creates, want the 100 sent: a refused create must not reach it", got)
 	}
+	spendClass(t, srv, http.MethodPost, "/v1/sandboxes", "token-c", 5_900)
 	if n := send(t, h, 100, http.MethodPost, "/v1/sandboxes", "token-c", rateCreateBody, http.StatusCreated); n != 0 {
-		t.Fatalf("%d of another user's 100 creates were rate limited", n)
+		t.Fatalf("%d of another user's 5,901st to 6,000th creates were rate limited", n)
 	}
 	// An accepted sandbox call reports its class's bucket, as Render's
 	// RateLimit headers do.
 	read := do(t, h, http.MethodGet, "/v1/sandboxes?ownerId=tea-a", "token-a", "")
-	if read.Code != http.StatusOK || read.Header().Get("RateLimit-Limit") != "400" || read.Header().Get("RateLimit-Remaining") != "399" {
+	if read.Code != http.StatusOK || read.Header().Get("RateLimit-Limit") != "20000" || read.Header().Get("RateLimit-Remaining") != "19999" {
 		t.Fatalf("read = %d, RateLimit-Limit %q, RateLimit-Remaining %q", read.Code, read.Header().Get("RateLimit-Limit"), read.Header().Get("RateLimit-Remaining"))
 	}
 }
@@ -245,17 +264,20 @@ func generalRefusal(t *testing.T) *httptest.ResponseRecorder {
 // Each class has its own bucket, a sandbox call spends none of the general
 // budget, and a call that is not a sandbox operation spends no sandbox bucket.
 func TestSandboxClassesAndTheGeneralBudgetAreSeparate(t *testing.T) {
-	_, h, _ := rateLimitedSandboxServer(t, 500)
+	srv, h, _ := rateLimitedSandboxServer(t, 500)
 	group := "sbg-" + strings.Repeat("a", 20)
 	box := "/v1/sandboxes/" + rateSandbox(t, h, "token-a")
 
-	// 400 reads, then the 401st is refused. With the 100 creates below that is
-	// 500 sandbox calls: the whole of what the general budget used to allow.
+	// 20,000 reads, then the next is refused; the last 400 go over HTTP. With
+	// the 100 creates below that is 500 sandbox calls sent: the whole of what
+	// the general budget allows.
+	spendClass(t, srv, http.MethodGet, box, "token-a", 19_600)
 	if n := send(t, h, 401, http.MethodGet, box+"?ownerId=tea-a", "token-a", "", http.StatusOK); n != 1 {
-		t.Fatalf("%d of 401 reads were rate limited, want exactly the 401st", n)
+		t.Fatalf("%d of reads 19,601 to 20,001 were rate limited, want exactly the 20,001st", n)
 	}
+	spendClass(t, srv, http.MethodPost, "/v1/sandboxes", "token-a", 5_900)
 	if n := send(t, h, 100, http.MethodPost, "/v1/sandboxes", "token-a", rateCreateBody, http.StatusCreated); n != 1 {
-		t.Fatalf("%d of creates 2 to 101 were rate limited, want exactly the 101st", n)
+		t.Fatalf("%d of creates 5,902 to 6,001 were rate limited, want exactly the 6,001st", n)
 	}
 	// A terminate is still accepted after those 500, and 600 execs in a minute
 	// are all accepted (the second line of the definition of done). This
@@ -266,22 +288,28 @@ func TestSandboxClassesAndTheGeneralBudgetAreSeparate(t *testing.T) {
 	if n := send(t, h, 600, http.MethodPost, box+"/runs/stream/token?ownerId=tea-a", "token-a", `{"command":"true"}`, http.StatusServiceUnavailable); n != 0 {
 		t.Fatalf("%d of 600 execs in a minute were rate limited", n)
 	}
-	// 399 more make 1,000 of each; the next of each is refused.
+	// 99,400 more make 100,000 execs, the last 400 of them single-step execs
+	// through the user's other key; the next is refused.
+	spendClass(t, srv, http.MethodPost, box+"/runs/stream/token", "token-a", 99_000)
 	if n := send(t, h, 400, http.MethodPost, box+"/exec?ownerId=tea-a", "token-b", `{"command":"true"}`, http.StatusServiceUnavailable); n != 0 {
-		t.Fatalf("%d execs were rate limited inside the 1,000", n)
+		t.Fatalf("%d execs were rate limited inside the 100,000", n)
 	}
 	if n := send(t, h, 1, http.MethodPost, box+"/exec?ownerId=tea-a", "token-b", `{"command":"true"}`, http.StatusServiceUnavailable); n != 1 {
-		t.Fatal("the 1,001st exec was not rate limited: the mint and the single-step exec must share the exec class")
+		t.Fatal("the 100,001st exec was not rate limited: the mint and the single-step exec must share the exec class")
 	}
+	spendClass(t, srv, http.MethodPost, box+"/files/upload/token", "token-a", 99_000)
 	if n := send(t, h, 1001, http.MethodPost, box+"/files/upload/token?ownerId=tea-a&path=/tmp/x", "token-a", "", http.StatusServiceUnavailable); n != 1 {
-		t.Fatalf("%d of 1,001 file transfers were rate limited, want exactly the last", n)
+		t.Fatalf("%d of file transfers 99,001 to 100,001 were rate limited, want exactly the last", n)
 	}
+	spendClass(t, srv, http.MethodPost, box+"/terminate", "token-a", 59_000)
 	if n := send(t, h, 1000, http.MethodPost, box+"/terminate?ownerId=tea-a", "token-a", "", http.StatusNoContent); n != 1 {
-		t.Fatalf("%d of terminates 2 to 1,001 were rate limited, want exactly the last", n)
+		t.Fatalf("%d of terminates 59,002 to 60,001 were rate limited, want exactly the last", n)
 	}
-	// Group writes: 100, then refused. No store here, so each is a named 503.
+	// Writes: 10,000, then refused, a group's and a sandbox's alike. No store
+	// here, so each group write is a named 503.
+	spendClass(t, srv, http.MethodPost, box+"/suspend", "token-a", 9_900)
 	if n := send(t, h, 101, http.MethodPatch, "/v1/sandbox-groups/"+group, "token-a", `{"concurrencyLimit":5}`, http.StatusServiceUnavailable); n != 1 {
-		t.Fatalf("%d of 101 group writes were rate limited, want exactly the 101st", n)
+		t.Fatalf("%d of writes 9,901 to 10,001 were rate limited, want exactly the 10,001st", n)
 	}
 	// Captures: 10, then refused.
 	if n := send(t, h, 11, http.MethodPost, box+"/snapshots?ownerId=tea-a", "token-a", `{"kind":"filesystem"}`, http.StatusServiceUnavailable); n != 1 {
@@ -327,6 +355,7 @@ func gqlBody(query string) string {
 // the general limiter's code.
 func TestSandboxCreateSharesOneBucketAcrossRESTGraphQLAndMCP(t *testing.T) {
 	srv, h, created := rateLimitedSandboxServer(t, 500)
+	spendClass(t, srv, http.MethodPost, "/v1/sandboxes", "token-a", 5_900)
 	if n := send(t, h, 60, http.MethodPost, "/v1/sandboxes", "token-a", rateCreateBody, http.StatusCreated); n != 0 {
 		t.Fatalf("%d REST creates were rate limited", n)
 	}
@@ -337,7 +366,7 @@ func TestSandboxCreateSharesOneBucketAcrossRESTGraphQLAndMCP(t *testing.T) {
 			t.Fatalf("GraphQL create %d = %d %s", i+1, rec.Code, rec.Body.String())
 		}
 	}
-	// The user's own API key over MCP: the 101st create.
+	// The user's own API key over MCP: the 6,001st create.
 	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "key-a", ClientID: "key-a", Method: core.MethodOAuth2})
 	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "spawn_sandbox", Arguments: map[string]any{"workspaceId": "tea-a"}})
 	if err != nil {
@@ -345,7 +374,7 @@ func TestSandboxCreateSharesOneBucketAcrossRESTGraphQLAndMCP(t *testing.T) {
 	}
 	text, _ := res.Content[0].(*mcp.TextContent)
 	if !res.IsError || text == nil || !strings.HasPrefix(text.Text, "rate_limited: rate limit exceeded") {
-		t.Fatalf("MCP create after 100 = %+v, want a tool error coded rate_limited", res.Content)
+		t.Fatalf("MCP create after 6,000 = %+v, want a tool error coded rate_limited", res.Content)
 	}
 	// GraphQL refuses with the general limiter's code, and the HTTP response
 	// carries Retry-After and Render's RateLimit headers.
@@ -357,17 +386,17 @@ func TestSandboxCreateSharesOneBucketAcrossRESTGraphQLAndMCP(t *testing.T) {
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Errors) != 1 || body.Errors[0].Extensions["code"] != "RATE_LIMITED" {
-		t.Fatalf("GraphQL create after 100 = %d %s, want one error coded RATE_LIMITED", rec.Code, rec.Body.String())
+		t.Fatalf("GraphQL create after 6,000 = %d %s, want one error coded RATE_LIMITED", rec.Code, rec.Body.String())
 	}
-	if rec.Header().Get("Retry-After") != "1" || rec.Header().Get("RateLimit-Limit") != "100" || rec.Header().Get("RateLimit-Remaining") != "0" {
+	if rec.Header().Get("Retry-After") != "1" || rec.Header().Get("RateLimit-Limit") != "6000" || rec.Header().Get("RateLimit-Remaining") != "0" {
 		t.Fatalf("GraphQL refusal headers = %v", rec.Header())
 	}
 	// And REST refuses too.
 	if got := do(t, h, http.MethodPost, "/v1/sandboxes", "token-b", rateCreateBody).Code; got != http.StatusTooManyRequests {
-		t.Fatalf("REST create after 100 = %d", got)
+		t.Fatalf("REST create after 6,000 = %d", got)
 	}
 	if got := created.Load(); got != 100 {
-		t.Fatalf("OpenSandbox saw %d creates, want 100", got)
+		t.Fatalf("OpenSandbox saw %d creates, want the 100 sent", got)
 	}
 	// Another user's bucket is their own on GraphQL as on REST.
 	if rec := do(t, h, http.MethodPost, "/graphql", "token-c", create); strings.Contains(rec.Body.String(), `"errors"`) {
@@ -403,8 +432,8 @@ func TestGraphQLAndMCPSandboxRequestsLeaveTheGeneralBudget(t *testing.T) {
 	}
 	// 40 fields and 20 tool calls were 60 reads.
 	read := do(t, h, http.MethodGet, "/v1/sandboxes?ownerId=tea-a", "token-a", "")
-	if got := read.Header().Get("RateLimit-Remaining"); got != "339" {
-		t.Fatalf("reads remaining = %q, want 339 of 400 after 61", got)
+	if got := read.Header().Get("RateLimit-Remaining"); got != "19939" {
+		t.Fatalf("reads remaining = %q, want 19,939 of 20,000 after 61", got)
 	}
 	// The general budget is still whole: three mixed documents pass, and the
 	// fourth is the general limiter's own GraphQL 429.
@@ -458,31 +487,32 @@ func TestSandboxMCPAndGraphQLReportRenderClassRateLimitHeaders(t *testing.T) {
 		}
 	}
 
-	// REST control (read: 400).
-	assertRL("REST GET /v1/sandboxes", do(t, h, http.MethodGet, "/v1/sandboxes?ownerId=tea-a", "token-a", ""), "400", "399", "1")
+	// REST control (read: 20,000).
+	assertRL("REST GET /v1/sandboxes", do(t, h, http.MethodGet, "/v1/sandboxes?ownerId=tea-a", "token-a", ""), "20000", "19999", "1")
 
-	// MCP sandbox operations across four Render classes (400 / 100 / 10 / 1000).
-	assertRL("MCP list_sandboxes", postMCP("list_sandboxes", map[string]any{"workspaceId": "tea-a"}), "400", "398", "1")
-	assertRL("MCP list_sandbox_groups", postMCP("list_sandbox_groups", map[string]any{"workspaceId": "tea-a"}), "400", "397", "1")
-	assertRL("MCP create_sandbox_group", postMCP("create_sandbox_group", map[string]any{"workspaceId": "tea-a", "name": "ci"}), "100", "99", "1")
+	// MCP sandbox operations across four Render classes (20,000 / 10,000 / 10 / 100,000).
+	assertRL("MCP list_sandboxes", postMCP("list_sandboxes", map[string]any{"workspaceId": "tea-a"}), "20000", "19998", "1")
+	assertRL("MCP list_sandbox_groups", postMCP("list_sandbox_groups", map[string]any{"workspaceId": "tea-a"}), "20000", "19997", "1")
+	assertRL("MCP create_sandbox_group", postMCP("create_sandbox_group", map[string]any{"workspaceId": "tea-a", "name": "ci"}), "10000", "9999", "1")
 	assertRL("MCP create_sandbox_snapshot", postMCP("create_sandbox_snapshot", map[string]any{"workspaceId": "tea-a", "sandboxId": "sbx-1", "kind": "filesystem"}), "10", "9", "6")
-	assertRL("MCP sandbox_exec", postMCP("sandbox_exec", map[string]any{"workspaceId": "tea-a", "id": "sbx-1", "command": "true"}), "1000", "999", "1")
+	assertRL("MCP sandbox_exec", postMCP("sandbox_exec", map[string]any{"workspaceId": "tea-a", "id": "sbx-1", "command": "true"}), "100000", "99999", "1")
 
-	// GraphQL sandbox operations across read (400), create (100), group write (100),
-	// and terminate (1000), plus multi-field reads.
-	assertRL("GQL Query.sandboxes", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } }`)), "400", "396", "1")
-	assertRL("GQL Query.sandboxGroups", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxGroups(ownerId:"tea-a") { id } }`)), "400", "395", "1")
-	assertRL("GQL multi-field reads", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ a: sandboxes(ownerId:"tea-a") { id } b: sandboxGroups(ownerId:"tea-a") { id } }`)), "400", "393", "2")
-	assertRL("GQL Mutation.createSandbox", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`mutation { createSandbox(ownerId:"tea-a") { id } }`)), "100", "99", "1")
-	assertRL("GQL Mutation.createSandboxGroup", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`mutation { createSandboxGroup(ownerId:"tea-a", name:"g") { id } }`)), "100", "98", "2")
-	assertRL("GQL Mutation.terminateSandbox", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`mutation { terminateSandbox(id:"sbx-1", ownerId:"tea-a") }`)), "1000", "999", "1")
+	// GraphQL sandbox operations across read (20,000), create (6,000), write
+	// (10,000), and terminate (60,000), plus multi-field reads.
+	assertRL("GQL Query.sandboxes", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } }`)), "20000", "19996", "1")
+	assertRL("GQL Query.sandboxGroups", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxGroups(ownerId:"tea-a") { id } }`)), "20000", "19995", "1")
+	assertRL("GQL multi-field reads", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ a: sandboxes(ownerId:"tea-a") { id } b: sandboxGroups(ownerId:"tea-a") { id } }`)), "20000", "19993", "1")
+	assertRL("GQL Mutation.createSandbox", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`mutation { createSandbox(ownerId:"tea-a") { id } }`)), "6000", "5999", "1")
+	assertRL("GQL Mutation.createSandboxGroup", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`mutation { createSandboxGroup(ownerId:"tea-a", name:"g") { id } }`)), "10000", "9998", "1")
+	assertRL("GQL Mutation.terminateSandbox", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`mutation { terminateSandbox(id:"sbx-1", ownerId:"tea-a") }`)), "60000", "59999", "1")
 
-	// Mixed GraphQL document keeps the tighter of general vs sandbox class.
-	assertRL("GQL mixed (general=500, read=400)", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } services { id } }`)), "400", "392", "2")
+	// Mixed GraphQL document keeps the tighter of general vs sandbox class:
+	// here the general budget's 500.
+	assertRL("GQL mixed (general=500, read=20,000)", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } services { id } }`)), "500", "499", "1")
 
 	_, hLow, _ := rateLimitedSandboxServer(t, 3)
-	assertRL("GQL mixed (general=3, read=400)", do(t, hLow, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } services { id } }`)), "3", "2", "20")
-	assertRL("GQL pure-sandbox overrides general=3", do(t, hLow, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } }`)), "400", "398", "1")
+	assertRL("GQL mixed (general=3, read=20,000)", do(t, hLow, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } services { id } }`)), "3", "2", "20")
+	assertRL("GQL pure-sandbox overrides general=3", do(t, hLow, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } }`)), "20000", "19998", "1")
 }
 
 // Each member of a GraphQL batch pays a general token of its own (ADR006) and
@@ -509,8 +539,8 @@ func TestAGraphQLBatchRefundsEachSandboxOnlyMember(t *testing.T) {
 		t.Fatalf("%d of 2 mixed documents were limited after a batch that kept 2 of the general 3, want exactly the 2nd", n)
 	}
 	read := do(t, h, http.MethodGet, "/v1/sandboxes?ownerId=tea-a", "token-a", "")
-	if got := read.Header().Get("RateLimit-Remaining"); got != "365" {
-		t.Fatalf("reads remaining = %q, want 365 of 400 after 35", got)
+	if got := read.Header().Get("RateLimit-Remaining"); got != "19965" {
+		t.Fatalf("reads remaining = %q, want 19,965 of 20,000 after 35", got)
 	}
 }
 
@@ -520,8 +550,11 @@ func TestSandboxRateLimitsAreOffWithTheGeneralLimiter(t *testing.T) {
 	if srv.Sandbox.RateLimits != nil {
 		t.Fatal("sandbox limits are wired without a general limiter")
 	}
-	if n := send(t, h, 150, http.MethodPost, "/v1/sandboxes", "token-a", rateCreateBody, http.StatusCreated); n != 0 {
-		t.Fatalf("%d creates were rate limited with the limiter off", n)
+	// Past the capture class's 10; this server has no store, so each capture
+	// is a named 503.
+	box := "/v1/sandboxes/" + rateSandbox(t, h, "token-a")
+	if n := send(t, h, 15, http.MethodPost, box+"/snapshots?ownerId=tea-a", "token-a", `{"kind":"filesystem"}`, http.StatusServiceUnavailable); n != 0 {
+		t.Fatalf("%d captures were rate limited with the limiter off", n)
 	}
 }
 
@@ -565,7 +598,7 @@ func TestEveryLiveSandboxOperationHasARateClass(t *testing.T) {
 
 // The redeem routes of the exec and file connect tokens are public, and an
 // IP-keyed budget used to count every redeem: 60 a minute with a burst of 10,
-// far below the 1,000 execs a minute the mint allows. Only a token that does
+// far below the 100,000 execs a minute the mint allows (1,000 until w41/010). Only a token that does
 // not redeem spends it now.
 func TestARedeemedConnectTokenSpendsNoIPBudgetAndARefusedOneDoes(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

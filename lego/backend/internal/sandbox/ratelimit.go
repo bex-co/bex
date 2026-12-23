@@ -35,7 +35,8 @@ import (
 // Render's sandbox API rate limits (w22/m443, ADR104 D7): "These limits apply
 // per user, shared across that user's API keys. Requests over a limit fail
 // with HTTP 429." (render.com/docs/sandboxes-limits § API rate limits, read
-// 2026-11-17.) A sandbox operation spends one token of exactly one class and
+// 2026-11-17; the numbers as Render raised them, read 2026-12-21, w41/010.)
+// A sandbox operation spends one token of exactly one class and
 // none of bex-api's general per-subject budget (BEX_RATE_LIMIT), whichever of
 // REST, GraphQL and MCP carries it. Render documents no bound per workspace,
 // and bex keeps none (w22/022): each member of a workspace spends only their
@@ -49,12 +50,11 @@ const (
 	// takes a create's admission, so it is counted here (bex's assignment:
 	// Render's table has no resume row).
 	RateClassCreate RateClass = "create"
-	// RateClassTerminate is "Terminate a sandbox", and bex's pause.
+	// RateClassTerminate is "Terminate a sandbox".
 	RateClassTerminate RateClass = "terminate"
 	// RateClassExec is "Execute a command": one unit per command, charged at
 	// the single-step exec or at the run connect-token mint, whose token runs
-	// one command once. Stopping a command is counted here too (bex's
-	// assignment, w3/m749: Render's table has no stop row).
+	// one command once.
 	RateClassExec RateClass = "exec"
 	// RateClassFiles is "Upload or download a file or directory", charged at
 	// the file connect-token mint (one token, one transfer).
@@ -62,9 +62,12 @@ const (
 	// RateClassRead is "Read sandbox and sandbox group resources": sandboxes,
 	// their execution history, groups, and a group's images and snapshots.
 	RateClassRead RateClass = "read"
-	// RateClassGroupWrite is "Write sandbox group resources": groups, and the
-	// images and snapshots a group holds (import, delete).
-	RateClassGroupWrite RateClass = "group_write"
+	// RateClassWrite is "Write sandbox and sandbox group resources": groups,
+	// the images and snapshots a group holds (import, delete), and the writes
+	// to a sandbox that neither start nor end it: suspend, a port's expose and
+	// hide, and stopping a command (bex's assignment: Render's table names no
+	// operation per row).
+	RateClassWrite RateClass = "write"
 	// RateClassCapture is "Capture a snapshot". The store's count of a
 	// requester's accepted captures in the last minute
 	// (DefaultSnapshotCapturesPerMinute, w32/m285) is the same figure and
@@ -75,13 +78,13 @@ const (
 
 // rateClassPerMinute is Render's table: requests per minute, per user.
 var rateClassPerMinute = map[RateClass]int{
-	RateClassCreate:     100,
-	RateClassTerminate:  1000,
-	RateClassExec:       1000,
-	RateClassFiles:      1000,
-	RateClassRead:       400,
-	RateClassGroupWrite: 100,
-	RateClassCapture:    DefaultSnapshotCapturesPerMinute,
+	RateClassCreate:    6_000,
+	RateClassTerminate: 60_000,
+	RateClassExec:      100_000,
+	RateClassFiles:     100_000,
+	RateClassRead:      20_000,
+	RateClassWrite:     10_000,
+	RateClassCapture:   DefaultSnapshotCapturesPerMinute,
 }
 
 const (
@@ -100,25 +103,25 @@ const (
 // as the API's scope matrix names it. An operation missing here cannot be
 // mounted: registration panics (handle, limitedFields, addTool).
 //
-// Render's table has no row for a sandbox's ports (w22/m939): their reads take
-// the read row with every other sandbox read, and expose and hide take the
-// terminate row with suspend, the other write to one sandbox.
+// A sandbox's ports (w22/m939) and its commands are sandbox resources: their
+// reads take the read row, and a port's expose and hide and a command's stop
+// take the write row with suspend.
 //
 // A group's brokered credentials (ADR122) are sandbox group resources: their
 // reads and writes take those two rows. Render's table has no row for shared
 // filesystems (w6/m888), which sandboxes mount as they do a group's images, so
-// bex assigns their list to the read row and their create to the group-write
-// row.
+// bex assigns their list to the read row and their create and delete to the
+// write row.
 var rateClasses = map[string]RateClass{
 	"REST POST /v1/sandboxes":                              RateClassCreate,
 	"REST POST /v1/sandboxes/{id}/resume":                  RateClassCreate,
 	"REST POST /v1/sandboxes/{id}/terminate":               RateClassTerminate,
-	"REST POST /v1/sandboxes/{id}/suspend":                 RateClassTerminate,
-	"REST PUT /v1/sandboxes/{id}/ports/{port}":             RateClassTerminate,
-	"REST DELETE /v1/sandboxes/{id}/ports/{port}":          RateClassTerminate,
+	"REST POST /v1/sandboxes/{id}/suspend":                 RateClassWrite,
+	"REST PUT /v1/sandboxes/{id}/ports/{port}":             RateClassWrite,
+	"REST DELETE /v1/sandboxes/{id}/ports/{port}":          RateClassWrite,
 	"REST POST /v1/sandboxes/{id}/exec":                    RateClassExec,
 	"REST POST /v1/sandboxes/{id}/runs/{operation}/token":  RateClassExec,
-	"REST POST /v1/sandboxes/{id}/execs/{execId}/stop":     RateClassExec,
+	"REST POST /v1/sandboxes/{id}/execs/{execId}/stop":     RateClassWrite,
 	"REST POST /v1/sandboxes/{id}/files/{operation}/token": RateClassFiles,
 	"REST POST /v1/sandboxes/{id}/snapshots":               RateClassCapture,
 
@@ -139,26 +142,26 @@ var rateClasses = map[string]RateClass{
 	"REST GET /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/versions": RateClassRead,
 	"REST GET /v1/shared-filesystems":                                                  RateClassRead,
 
-	"REST POST /v1/sandbox-groups":                                                     RateClassGroupWrite,
-	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}":                                   RateClassGroupWrite,
-	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}":                                  RateClassGroupWrite,
-	"REST POST /v1/sandbox-groups/{sandboxGroupId}/set-default":                        RateClassGroupWrite,
-	"REST POST /v1/sandbox-groups/{sandboxGroupId}/builds":                             RateClassGroupWrite,
-	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/builds/{buildId}":                 RateClassGroupWrite,
-	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/snapshots/{snapshotId}":           RateClassGroupWrite,
-	"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials":                        RateClassGroupWrite,
-	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}":        RateClassGroupWrite,
-	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}":       RateClassGroupWrite,
-	"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/restore": RateClassGroupWrite,
-	"REST POST /v1/shared-filesystems":                                                 RateClassGroupWrite,
-	"REST DELETE /v1/shared-filesystems/{sharedFilesystemId}":                          RateClassGroupWrite,
+	"REST POST /v1/sandbox-groups":                                                     RateClassWrite,
+	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}":                                   RateClassWrite,
+	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}":                                  RateClassWrite,
+	"REST POST /v1/sandbox-groups/{sandboxGroupId}/set-default":                        RateClassWrite,
+	"REST POST /v1/sandbox-groups/{sandboxGroupId}/builds":                             RateClassWrite,
+	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/builds/{buildId}":                 RateClassWrite,
+	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/snapshots/{snapshotId}":           RateClassWrite,
+	"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials":                        RateClassWrite,
+	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}":        RateClassWrite,
+	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}":       RateClassWrite,
+	"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/restore": RateClassWrite,
+	"REST POST /v1/shared-filesystems":                                                 RateClassWrite,
+	"REST DELETE /v1/shared-filesystems/{sharedFilesystemId}":                          RateClassWrite,
 
 	"GQL Mutation.createSandbox":                 RateClassCreate,
-	"GQL Mutation.suspendSandbox":                RateClassTerminate,
+	"GQL Mutation.suspendSandbox":                RateClassWrite,
 	"GQL Mutation.terminateSandbox":              RateClassTerminate,
-	"GQL Mutation.exposeSandboxPort":             RateClassTerminate,
-	"GQL Mutation.hideSandboxPort":               RateClassTerminate,
-	"GQL Mutation.stopSandboxExecution":          RateClassExec,
+	"GQL Mutation.exposeSandboxPort":             RateClassWrite,
+	"GQL Mutation.hideSandboxPort":               RateClassWrite,
+	"GQL Mutation.stopSandboxExecution":          RateClassWrite,
 	"GQL Mutation.createSandboxSnapshot":         RateClassCapture,
 	"GQL Query.sandboxes":                        RateClassRead,
 	"GQL Query.sandbox":                          RateClassRead,
@@ -178,26 +181,26 @@ var rateClasses = map[string]RateClass{
 	"GQL Query.sandboxSnapshotsForGroup":         RateClassRead,
 	"GQL Query.sandboxBuildSources":              RateClassRead,
 	"GQL Query.sandboxSnapshot":                  RateClassRead,
-	"GQL Mutation.createSandboxGroup":            RateClassGroupWrite,
-	"GQL Mutation.updateSandboxGroup":            RateClassGroupWrite,
-	"GQL Mutation.deleteSandboxGroup":            RateClassGroupWrite,
-	"GQL Mutation.setDefaultSandboxGroup":        RateClassGroupWrite,
-	"GQL Mutation.setSandboxGroupEnvironment":    RateClassGroupWrite,
-	"GQL Mutation.createSandboxGroupCredential":  RateClassGroupWrite,
-	"GQL Mutation.updateSandboxGroupCredential":  RateClassGroupWrite,
-	"GQL Mutation.deleteSandboxGroupCredential":  RateClassGroupWrite,
-	"GQL Mutation.restoreSandboxGroupCredential": RateClassGroupWrite,
-	"GQL Mutation.importSandboxImage":            RateClassGroupWrite,
-	"GQL Mutation.deleteSandboxImage":            RateClassGroupWrite,
-	"GQL Mutation.deleteSandboxSnapshot":         RateClassGroupWrite,
+	"GQL Mutation.createSandboxGroup":            RateClassWrite,
+	"GQL Mutation.updateSandboxGroup":            RateClassWrite,
+	"GQL Mutation.deleteSandboxGroup":            RateClassWrite,
+	"GQL Mutation.setDefaultSandboxGroup":        RateClassWrite,
+	"GQL Mutation.setSandboxGroupEnvironment":    RateClassWrite,
+	"GQL Mutation.createSandboxGroupCredential":  RateClassWrite,
+	"GQL Mutation.updateSandboxGroupCredential":  RateClassWrite,
+	"GQL Mutation.deleteSandboxGroupCredential":  RateClassWrite,
+	"GQL Mutation.restoreSandboxGroupCredential": RateClassWrite,
+	"GQL Mutation.importSandboxImage":            RateClassWrite,
+	"GQL Mutation.deleteSandboxImage":            RateClassWrite,
+	"GQL Mutation.deleteSandboxSnapshot":         RateClassWrite,
 
 	"MCP spawn_sandbox":                          RateClassCreate,
 	"MCP stop_sandbox":                           RateClassTerminate,
-	"MCP suspend_sandbox":                        RateClassTerminate,
-	"MCP expose_sandbox_port":                    RateClassTerminate,
-	"MCP hide_sandbox_port":                      RateClassTerminate,
+	"MCP suspend_sandbox":                        RateClassWrite,
+	"MCP expose_sandbox_port":                    RateClassWrite,
+	"MCP hide_sandbox_port":                      RateClassWrite,
 	"MCP sandbox_exec":                           RateClassExec,
-	"MCP stop_sandbox_execution":                 RateClassExec,
+	"MCP stop_sandbox_execution":                 RateClassWrite,
 	"MCP create_sandbox_snapshot":                RateClassCapture,
 	"MCP list_sandboxes":                         RateClassRead,
 	"MCP list_sandbox_executions":                RateClassRead,
@@ -211,18 +214,18 @@ var rateClasses = map[string]RateClass{
 	"MCP get_sandbox_image":                      RateClassRead,
 	"MCP list_sandbox_snapshots":                 RateClassRead,
 	"MCP get_sandbox_snapshot":                   RateClassRead,
-	"MCP create_sandbox_group":                   RateClassGroupWrite,
-	"MCP update_sandbox_group":                   RateClassGroupWrite,
-	"MCP delete_sandbox_group":                   RateClassGroupWrite,
-	"MCP set_default_sandbox_group":              RateClassGroupWrite,
-	"MCP set_sandbox_group_environment":          RateClassGroupWrite,
-	"MCP create_sandbox_group_credential":        RateClassGroupWrite,
-	"MCP update_sandbox_group_credential":        RateClassGroupWrite,
-	"MCP delete_sandbox_group_credential":        RateClassGroupWrite,
-	"MCP restore_sandbox_group_credential":       RateClassGroupWrite,
-	"MCP import_sandbox_image":                   RateClassGroupWrite,
-	"MCP delete_sandbox_image":                   RateClassGroupWrite,
-	"MCP delete_sandbox_snapshot":                RateClassGroupWrite,
+	"MCP create_sandbox_group":                   RateClassWrite,
+	"MCP update_sandbox_group":                   RateClassWrite,
+	"MCP delete_sandbox_group":                   RateClassWrite,
+	"MCP set_default_sandbox_group":              RateClassWrite,
+	"MCP set_sandbox_group_environment":          RateClassWrite,
+	"MCP create_sandbox_group_credential":        RateClassWrite,
+	"MCP update_sandbox_group_credential":        RateClassWrite,
+	"MCP delete_sandbox_group_credential":        RateClassWrite,
+	"MCP restore_sandbox_group_credential":       RateClassWrite,
+	"MCP import_sandbox_image":                   RateClassWrite,
+	"MCP delete_sandbox_image":                   RateClassWrite,
+	"MCP delete_sandbox_snapshot":                RateClassWrite,
 }
 
 // RateClasses is the class of every sandbox operation, named as the API's
