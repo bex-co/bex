@@ -10,6 +10,7 @@
 #
 #   Kratos login (method=oidc, provider=google) -> provider authorize ->
 #   provider login -> callback -> Kratos exchanges the code, runs the mapper,
+#   asks bex-api's sign-up hook whether the provider verified the email,
 #   creates the identity + a first-party session -> /sessions/whoami returns
 #   the mapped, verified email and the google sign-in -> the settings flow
 #   asks the guard before saving an email change, a link or an unlink, and
@@ -35,8 +36,8 @@
 # a GitLab link and unlink and other changes through, and failing the flow
 # closed when unreachable. The
 # guard is a stub on the host standing in for bex-api's
-# /internal/kratos/settings-guard (whose own decisions internal/settingsguard's
-# tests pin).
+# /internal/kratos/settings-guard and sign-up-guard (whose own decisions
+# internal/settingsguard's tests pin).
 #
 # Kratos and Dex SHARE a network namespace (Dex joins `container:kratos`) so
 # `localhost:5556` is Dex from the host, from inside the Kratos container (its
@@ -136,9 +137,6 @@ selfservice:
     registration:
       enabled: true
       ui_url: $KRATOS_PUB/registration-stub
-      after:
-        password:
-          hooks: [{ hook: session }]
     settings:
       ui_url: $KRATOS_PUB/settings-stub
       privileged_session_max_age: 15m
@@ -175,6 +173,12 @@ BRIDGE=(BEX_BITBUCKET_OIDC_CLIENT_ID=bitbucket-unused BEX_BITBUCKET_OIDC_CLIENT_
   DEX_KRATOS_CLIENT_SECRET="$DEX_KRATOS_SECRET" DEX_ISSUER_URL="$DEX_ISSUER" KRATOS_PUBLIC_URL="$KRATOS_PUB")
 fragment BEX_GITLAB_OIDC_CLIENT_ID="$CLIENT_ID" BEX_GITLAB_OIDC_CLIENT_SECRET="$CLIENT_SECRET" \
   KRATOS_OIDC_GITLAB_ISSUER="$DEX_ISSUER" "${BRIDGE[@]}" >"$TMP/oidc.yaml"
+# Dex always reports an email verified, so one more provider stands in for one
+# that does not: GitLab's entry, its mapper's claim read as false.
+unsure="$(yq -r '.selfservice.methods.oidc.config.providers[] | select(.id == "gitlab") | .mapper_url' "$TMP/oidc.yaml" |
+  sed 's|^base64://||' | base64 --decode | sed 's/claims.email_verified == true/false/' | base64 | tr -d '\n')"
+MAPPER="base64://$unsure" yq -i '.selfservice.methods.oidc.config.providers |= . +
+  [(.[] | select(.id == "gitlab")) * {"id": "unsure", "label": "Unsure", "mapper_url": strenv(MAPPER)}]' "$TMP/oidc.yaml"
 
 docker rm -f "$KRATOS" >/dev/null 2>&1 || true
 # Kratos owns the shared netns and publishes its own ports AND Dex's :5556.
@@ -204,12 +208,14 @@ mkdir -p "$TMP/dex"
     .staticPasswords = [
       {"email": strenv(USER_EMAIL), "username": "dev", "userID": "1c2f0e3a-4b5c-6d7e-8f90-abcdef012345"},
       {"email": strenv(GITLAB_EMAIL), "username": "gitlab-dev", "userID": "2c2f0e3a-4b5c-6d7e-8f90-abcdef012345"},
-      {"email": strenv(BITBUCKET_EMAIL), "username": "bitbucket-dev", "userID": "3c2f0e3a-4b5c-6d7e-8f90-abcdef012345"}
+      {"email": strenv(BITBUCKET_EMAIL), "username": "bitbucket-dev", "userID": "3c2f0e3a-4b5c-6d7e-8f90-abcdef012345"},
+      {"email": "unsure-dev@bex.co", "username": "unsure-dev", "userID": "4c2f0e3a-4b5c-6d7e-8f90-abcdef012345"}
     ] |
     .staticPasswords[].hash = "$2a$10$NEz7tWCzOz6fF3oboUCTsuH9OEy.fFH8mYmwUYibQorTiL6Qh.Owi" |
     .staticClients += [{"id": strenv(CLIENT_ID), "secret": strenv(CLIENT_SECRET), "name": "Kratos (e2e stand-ins)",
       "redirectURIs": [strenv(KRATOS_PUB) + "/self-service/methods/oidc/callback/google",
-                       strenv(KRATOS_PUB) + "/self-service/methods/oidc/callback/gitlab"]}]
+                       strenv(KRATOS_PUB) + "/self-service/methods/oidc/callback/gitlab",
+                       strenv(KRATOS_PUB) + "/self-service/methods/oidc/callback/unsure"]}]
   ' >"$TMP/dex/config.yaml"
 docker rm -f "$DEX" >/dev/null 2>&1 || true
 docker run -d --name "$DEX" --network "container:$KRATOS" \
@@ -243,6 +249,14 @@ class Guard(http.server.BaseHTTPRequestHandler):
             self.send_header('Content-Length', '0')
             self.end_headers()
             return
+        if self.path == '/internal/kratos/sign-up-guard?rule=provider-sign-up':
+            # The sign-up hook, answered as bex-api answers it.
+            with open(os.path.join(tmp, 'signup.log'), 'a') as log:
+                log.write(json.dumps(body) + '\n')
+            ok = body['email'] in body['verified']
+            self.answer(200 if ok else 403, {} if ok else {'messages': [{'instance_ptr': '#/', 'messages': [
+                {'id': 4100007, 'text': 'refused by the e2e hook', 'type': 'error'}]}]})
+            return
         with open(os.path.join(tmp, 'guard.log'), 'a') as log:
             log.write(json.dumps({'path': self.path, 'auth': self.headers.get('Authorization'), 'body': body}) + '\n')
         mode = open(os.path.join(tmp, 'guard-mode')).read().strip()
@@ -251,13 +265,14 @@ class Guard(http.server.BaseHTTPRequestHandler):
             passes = not profile and ('/self-service/methods/oidc/callback/' in body['request_url'] or body.get('unlink', '') not in ('', 'google'))
             mode = 'allow' if passes else 'refuse'
         if mode == 'refuse':
-            out = json.dumps({'messages': [{'instance_ptr': '#/traits/email' if profile else '#/', 'messages': [
+            self.answer(403, {'messages': [{'instance_ptr': '#/traits/email' if profile else '#/', 'messages': [
                 {'id': 4100001 if profile else 4100002, 'text': 'refused by the e2e guard', 'type': 'error',
-                 'context': {'workspaces': ['Acme']}}]}]}).encode()
-            self.send_response(403)
+                 'context': {'workspaces': ['Acme']}}]}]})
         else:
-            out = b'{}'
-            self.send_response(200)
+            self.answer(200, {})
+    def answer(self, status, body):
+        out = json.dumps(body).encode()
+        self.send_response(status)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(out)))
         self.end_headers()
@@ -314,9 +329,9 @@ nodes = flow['ui']['nodes']
 action = flow['ui']['action']
 csrf = next(n['attributes']['value'] for n in nodes if n['attributes'].get('name') == 'csrf_token')
 providers = sorted(n['attributes'].get('value') for n in nodes if n['attributes'].get('name') == 'provider')
-assert providers == ['bitbucket', 'github', 'gitlab', 'google'], 'login flow provider nodes = %r, want all four' % providers
+assert providers == ['bitbucket', 'github', 'gitlab', 'google', 'unsure'], 'login flow provider nodes = %r, want all four and the stand-in' % providers
 labels = sorted(n['meta']['label']['text'] for n in nodes if n['attributes'].get('name') == 'provider')
-assert labels == ['Sign in with Bitbucket', 'Sign in with GitHub', 'Sign in with GitLab', 'Sign in with Google'], 'provider button labels = %r' % labels
+assert labels == ['Sign in with Bitbucket', 'Sign in with GitHub', 'Sign in with GitLab', 'Sign in with Google', 'Sign in with Unsure'], 'provider button labels = %r' % labels
 print('  ✓ 4a login flow carries an oidc node per provider (bitbucket, github, gitlab, google) — the buttons')
 
 # (2) Submit method=oidc. Kratos answers 422 browser_location_change_required
@@ -422,6 +437,19 @@ for provider, who in (('gitlab', gitlab_email), ('bitbucket', bitbucket_email)):
     code, back = provider_login(browser(), provider, who)
     assert code == 200 and back['identity']['id'] == up['identity']['id'], f'{provider}: signing back in = {code}, identity {back.get("identity", {}).get("id")}'
     print(f'  ✓ 4g {provider}: signed {who} up (verified, oidc/{provider}) and a fresh browser back in as the same identity')
+
+# (6c) A provider that has not verified the email makes no account: Kratos asks
+# bex-api first, shows its reason on the sign-up form and signs nobody in.
+unsure_email = 'unsure-dev@bex.co'
+op = browser()
+code, _ = provider_login(op, 'unsure', unsure_email)
+assert code == 401, f'an unverified provider email signed in: whoami {code}'
+found = get_json(f'{kratos_adm}/admin/identities?credentials_identifier={urllib.parse.quote(unsure_email)}')[1]
+assert found == [], f'an unverified provider email made an account: {found}'
+asked = [json.loads(line) for line in open(os.path.join(tmp, 'signup.log'))]
+assert [a['verified'] for a in asked] == [[email], [gitlab_email], [bitbucket_email], []], f'the sign-up hook was sent {asked}'
+assert asked[-1]['email'] == unsure_email, asked[-1]
+print('  ✓ 4g the sign-up hook ran once per new person; an email the provider had not verified made no account and no session')
 
 # (7) The settings guard: Kratos asks it before saving a profile change or an
 # unlink; a refusal is shown and nothing changes; an allow saves; and a guard

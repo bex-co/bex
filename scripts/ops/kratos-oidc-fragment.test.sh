@@ -2,8 +2,9 @@
 # Pins scripts/ops/lib/kratos-oidc-fragment.sh, the Kratos oidc.yaml config
 # fragment scripts/ops/auth-secrets.sh writes (docs/ADR012-auth.md §10, §9b;
 # w7/m465, w7/m468): each of the four social providers is enabled on its own
-# pair of credentials, none leaves oidc disabled, the login/registration hooks
-# mirror the password flow whenever a provider is on, and the settings guard
+# pair of credentials, none leaves oidc disabled, a provider's sign-in refuses
+# an unverified address and its sign-up asks bex-api whether the provider
+# verified the email (ADR012 §9e) whenever a provider is on, and the settings guard
 # hooks the profile and oidc settings methods with a parsed, authenticated
 # web_hook, beside the profile method's after-save hook (w7/105). Bitbucket is a generic provider at Dex's issuer, and Dex's config
 # (dex_bitbucket_config) is the other half of that bridge.
@@ -94,17 +95,22 @@ check "github keeps its provider and scope" \
 for name in github google gitlab bitbucket both all; do
   check "$name: login hook mirrors the password flow" \
     test "$(q "${!name}" '[.selfservice.flows.login.after.oidc.hooks[].hook] | join(",")')" = "require_verified_address"
-  check "$name: registration hooks mirror the password flow" \
-    test "$(q "${!name}" '[.selfservice.flows.registration.after.oidc.hooks[].hook] | join(",")')" = "show_verification_ui,session"
+  check "$name: a sign-up asks bex-api, then signs in" \
+    test "$(q "${!name}" '[.selfservice.flows.registration.after.oidc.hooks[].hook] | join(",")')" = "web_hook,session"
+  hook=".selfservice.flows.registration.after.oidc.hooks[0].config"
+  check "$name: the sign-up hook interrupts the flow, with no bearer" \
+    test "$(q "${!name}" "$hook.method + \" \" + $hook.url + \" \" + ($hook.response.parse | tostring) + \" \" + ($hook.auth // \"no auth\")")" \
+    = "POST http://bex-api.bex-system.svc.cluster.local:8091/internal/kratos/sign-up-guard?rule=provider-sign-up true no auth"
+  check "$name: the sign-up hook sends the email and the addresses the provider verified" \
+    grep -q '^function(ctx) { email: ctx.identity.traits.email, verified: .*\[a.value for a in ctx.identity.verifiable_addresses if a.verified\]' \
+    <<<"$(q "${!name}" "$hook.body" | sed 's|^base64://||' | base64 --decode)"
 done
 
 mapper() { # fragment, provider id → the decoded Jsonnet mapper
   provider "$1" "$2" | yq -r .mapper_url | sed 's|^base64://||' | base64 --decode
 }
-check "github's mapper is unchanged: email and name" \
-  test "$(mapper "$both" github)" = "local claims = std.extVar('claims'); { identity: { traits: { email: claims.email } + (if std.objectHas(claims, 'name') && claims.name != null then { name: claims.name } else {}) } }"
 verified_mapper="local claims = std.extVar('claims'); { identity: { traits: { email: claims.email } + (if std.objectHas(claims, 'name') && claims.name != null then { name: claims.name } else {}) } + (if std.objectHas(claims, 'email_verified') && claims.email_verified == true then { verified_addresses: [{ via: 'email', value: claims.email }] } else {}) }"
-for id in google gitlab bitbucket; do
+for id in github google gitlab bitbucket; do
   check "$id's mapper marks a provider-verified email verified" test "$(mapper "$all" "$id")" = "$verified_mapper"
 done
 

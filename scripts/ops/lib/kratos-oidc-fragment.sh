@@ -58,6 +58,9 @@ kratos_oidc_fragment() {
   kratos_oidc_pair BITBUCKET && [ -n "${DEX_KRATOS_CLIENT_SECRET:-}" ] && bitbucket=1
   [ -n "${KRATOS_SETTINGS_GUARD_URL:-}" ] && [ -n "${KRATOS_SETTINGS_GUARD_TOKEN:-}" ] && guard=1
   local any=$((github || google || gitlab || bitbucket))
+  # A provider's sign-up always asks bex-api, whether or not the settings guard
+  # is wired: without the hook an unverified email would become an account.
+  local guard_url="${KRATOS_SETTINGS_GUARD_URL:-http://bex-api.bex-system.svc.cluster.local:8091}"
 
   echo "selfservice:"
   echo "  methods:"
@@ -69,52 +72,58 @@ kratos_oidc_fragment() {
     echo "      config:"
     echo "        providers:"
     [ "$github" = 1 ] && kratos_oidc_provider github github "" GitHub \
-      "$BEX_GITHUB_OIDC_CLIENT_ID" "$BEX_GITHUB_OIDC_CLIENT_SECRET" unverified user:email
-    # Google's ID token carries email_verified for the account's address, so
-    # a Google sign-up needs no emailed code. Google is a generic OIDC
+      "$BEX_GITHUB_OIDC_CLIENT_ID" "$BEX_GITHUB_OIDC_CLIENT_SECRET" user:email
+    # Every provider says whether it verified the account's email, so a sign-up
+    # through one needs no emailed code (GitHub's `user:email` scope gives the
+    # primary address and its flag). Google is a generic OIDC
     # provider at Google's issuer, not Kratos's built-in `google` type: the
     # same redirect, callback and claims, and a Google sign-in completes only
     # through Google's redirect and Kratos's callback, never from an ID token
     # posted straight to a flow (the built-in type's native-app sign-in, which
     # no bex client uses).
     [ "$google" = 1 ] && kratos_oidc_provider google generic "${KRATOS_OIDC_GOOGLE_ISSUER:-https://accounts.google.com}" Google \
-      "$BEX_GOOGLE_OIDC_CLIENT_ID" "$BEX_GOOGLE_OIDC_CLIENT_SECRET" verified openid email profile
+      "$BEX_GOOGLE_OIDC_CLIENT_ID" "$BEX_GOOGLE_OIDC_CLIENT_SECRET" openid email profile
     # GitLab (gitlab.com): Kratos's built-in provider reads only GitLab's
     # /oauth/userinfo, which needs `openid` and carries email_verified with
     # `email` and the name with `profile`. Ory's GitLab guide also asks for
     # `read_user` (the REST API), which this provider never calls.
     [ "$gitlab" = 1 ] && kratos_oidc_provider gitlab gitlab "${KRATOS_OIDC_GITLAB_ISSUER:-}" GitLab \
-      "$BEX_GITLAB_OIDC_CLIENT_ID" "$BEX_GITLAB_OIDC_CLIENT_SECRET" verified openid email profile
+      "$BEX_GITLAB_OIDC_CLIENT_ID" "$BEX_GITLAB_OIDC_CLIENT_SECRET" openid email profile
     # Bitbucket through Dex, signing in as Dex's static client: Dex's
     # bitbucket-cloud connector takes the account's primary, confirmed email
     # and always reports it verified; its `name` claim is the username.
     [ "$bitbucket" = 1 ] && kratos_oidc_provider bitbucket generic "$(dex_issuer_url)" Bitbucket \
-      "$DEX_KRATOS_CLIENT_ID" "$DEX_KRATOS_CLIENT_SECRET" verified openid email profile
+      "$DEX_KRATOS_CLIENT_ID" "$DEX_KRATOS_CLIENT_SECRET" openid email profile
   fi
   if [ "$any" = 0 ] && [ "$guard" = 0 ]; then
     return 0
   fi
   echo "  flows:"
   if [ "$any" = 1 ]; then
-    cat <<'YAML'
+    cat <<YAML
     login:
-      # ADR075 D8 (w6/m42, revised 2026-08-20): mirror the base password flow's
-      # BACKSTOP — a returning unverified OIDC identity gets no session at
-      # login. A provider-verified address passes this hook untouched; an
-      # unverified one completes the same emailed-code verification flow.
+      # ADR075 D8: mirror the base password flow. A returning unverified OIDC
+      # identity gets no session at login; one with a verified address passes.
       after:
         oidc:
           hooks:
             - hook: require_verified_address
     registration:
-      # Mirror the base password flow (keep in lockstep): show_verification_ui
-      # routes a fresh signup with an UNVERIFIED address into the verification
-      # flow (it emits nothing when the provider verified the address), and
-      # session signs the new identity in.
+      # An account exists only once its email is verified (ADR075 D8): bex-api
+      # refuses a sign-up whose provider does not say it verified the email
+      # (lego/backend/internal/settingsguard/signup.go), before Kratos saves the
+      # identity, and session signs the new one in. No bearer: the answer depends
+      # on this request alone.
       after:
         oidc:
           hooks:
-            - hook: show_verification_ui
+            - hook: web_hook
+              config:
+                url: "${guard_url%/}/internal/kratos/sign-up-guard?rule=provider-sign-up"
+                method: POST
+                body: "base64://$(kratos_sign_up_body)"
+                response:
+                  parse: true
             - hook: session
 YAML
   fi
@@ -142,25 +151,30 @@ kratos_oidc_changed_credentials() {
     <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sort -u
 }
 
-# kratos_oidc_mapper EXPR — a base64 Jsonnet claims→traits mapper: the email
-# always, the display name when the provider supplies one (w4/m25), and, when
-# EXPR is "verified", the email marked verified if the provider says it is.
+# kratos_sign_up_body — the base64 Jsonnet body of the provider sign-up hook:
+# the new account's email, and the addresses its mapper marked verified.
+kratos_sign_up_body() {
+  local q="'"
+  printf '%s' "function(ctx) { email: ctx.identity.traits.email, verified: if std.objectHas(ctx.identity, ${q}verifiable_addresses${q}) && std.isArray(ctx.identity.verifiable_addresses) then [a.value for a in ctx.identity.verifiable_addresses if a.verified] else [] }" \
+    | base64 | tr -d '\n'
+}
+
+# kratos_oidc_mapper — the base64 Jsonnet claims→traits mapper every provider
+# uses: the email always, the display name when the provider supplies one
+# (w4/m25), and the email marked verified if the provider says it is.
 kratos_oidc_mapper() {
-  local q="'" verified=""
-  if [ "${1:-}" = verified ]; then
-    verified=" + (if std.objectHas(claims, ${q}email_verified${q}) && claims.email_verified == true then { verified_addresses: [{ via: ${q}email${q}, value: claims.email }] } else {})"
-  fi
+  local q="'" verified
+  verified=" + (if std.objectHas(claims, ${q}email_verified${q}) && claims.email_verified == true then { verified_addresses: [{ via: ${q}email${q}, value: claims.email }] } else {})"
   printf '%s' "local claims = std.extVar(${q}claims${q}); { identity: { traits: { email: claims.email } + (if std.objectHas(claims, ${q}name${q}) && claims.name != null then { name: claims.name } else {}) }${verified} }" \
     | base64 | tr -d '\n'
 }
 
-# kratos_oidc_provider ID PROVIDER ISSUER LABEL CLIENT_ID CLIENT_SECRET MAPPER SCOPE...
+# kratos_oidc_provider ID PROVIDER ISSUER LABEL CLIENT_ID CLIENT_SECRET SCOPE...
 # — one provider entry: Kratos's built-in PROVIDER, or, given ISSUER, a generic
-# OIDC provider at that issuer under the same id. MAPPER is kratos_oidc_mapper's
-# EXPR.
+# OIDC provider at that issuer under the same id.
 kratos_oidc_provider() {
-  local id="$1" provider="$2" issuer="$3" label="$4" client_id="$5" client_secret="$6" mapper="$7"
-  shift 7
+  local id="$1" provider="$2" issuer="$3" label="$4" client_id="$5" client_secret="$6"
+  shift 6
   if [ -n "$issuer" ]; then
     printf '          - id: %s\n            provider: generic\n            issuer_url: "%s"\n' "$id" "$issuer"
   else
@@ -168,7 +182,7 @@ kratos_oidc_provider() {
   fi
   printf '            label: %s\n            client_id: "%s"\n            client_secret: "%s"\n' \
     "$label" "$client_id" "$client_secret"
-  printf '            mapper_url: "base64://%s"\n            scope:\n' "$(kratos_oidc_mapper "$mapper")"
+  printf '            mapper_url: "base64://%s"\n            scope:\n' "$(kratos_oidc_mapper)"
   printf '              - %s\n' "$@"
 }
 
