@@ -107,14 +107,19 @@ func (s *Service) resolveWindow(q *LogQuery, check func(start, end, now time.Tim
 		return err
 	}
 	if q.Since.IsZero() {
-		end := now
-		if !q.End.IsZero() {
-			end = earlier(q.End, end)
-		}
-		q.Since = end.Add(-renderLookback)
+		q.Since = defaultWindowStart(q.End, now)
 	}
 	q.Since = core.CapQueryStart(s.MaxQueryHours, now, q.Since, q.End)
 	return nil
+}
+
+// defaultWindowStart is the start of a window that names none: renderLookback
+// before the earlier of its end, when it has one, and now.
+func defaultWindowStart(end, now time.Time) time.Time {
+	if !end.IsZero() {
+		now = earlier(end, now)
+	}
+	return now.Add(-renderLookback)
 }
 
 // Render's /v1/logs and /v1/logs/values answer a window they will not read

@@ -19,14 +19,17 @@ package logs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -507,4 +510,347 @@ func TestServiceLogsExcludeComponentJobPods(t *testing.T) {
 			t.Fatalf("job store reads = %+v", reads)
 		}
 	})
+}
+
+func jobLogsTestServer(t *testing.T, history LogHistorySource, jobs JobLookup) (*Service, *httptest.Server) {
+	t.Helper()
+	app := sampleApp("web")
+	app.Labels = map[string]string{core.LabelTenant: "tea-home", core.LabelAppID: jobLogSrvID}
+	svc := newService(nil, app)
+	svc.Base.Workspace = homeWorkspaceOnly{}
+	svc.Jobs = jobs
+	svc.History = history
+	svc.RequestPollInterval = 15 * time.Millisecond
+	svc.RevalidateInterval = time.Hour
+	svc.TailHeartbeatInterval = time.Hour
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	id := core.Identity{Subject: "alice", Method: "session"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r.WithContext(core.WithIdentity(r.Context(), id)))
+	}))
+	t.Cleanup(srv.Close)
+	return svc, srv
+}
+
+// w36/m1045 DoD 1 & 3: a bounded one-off job subscription
+// honors both inclusive bounds across WebSocket, NDJSON and dashboard SSE and
+// matches REST, GraphQL and MCP history (same IDs, timestamps, messages and
+// labels), including lines older than one minute and excluding lines after
+// endTime. End-only windows do not invert, omitted end allows new live lines,
+// and an unbounded WebSocket starts live.
+func TestJobTailHonorsExplicitTimeBoundsAndMatchesHistoryAcrossSurfaces(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	start := now.Add(-3 * time.Minute)
+	end := now.Add(-10 * time.Second)
+	stream := map[string]string{
+		"namespace": "default",
+		"app":       "web",
+		"app_id":    jobLogID,
+		"pod":       "job-x-abcde",
+		"container": "app",
+		LabelType:   LogTypeApp,
+		LabelLevel:  "info",
+	}
+	loki := newTimedLokiServer(t, []timedStoreEntry{
+		{stream: stream, at: start.Add(-time.Nanosecond), msg: "before-start"},
+		{stream: stream, at: start, msg: "at-start"},
+		{stream: stream, at: now.Add(-120 * time.Second), msg: "aged-120s"},
+		{stream: stream, at: now.Add(-20 * time.Second), msg: "aged-20s"},
+		{stream: stream, at: end, msg: "at-end"},
+		{stream: stream, at: end.Add(time.Nanosecond), msg: "after-end"},
+		{stream: stream, at: now.Add(-3 * time.Second), msg: "aged-3s"},
+	})
+	jobs := jobLookup{jobLogID: {ID: jobLogID, ServiceName: jobLogSrvID, TenantID: "tea-home"}}
+	svc, srv := jobLogsTestServer(t, NewLokiSource(loki.srv.URL, loki.srv.Client()), jobs)
+
+	id := core.Identity{Subject: "alice", Method: "session"}
+	ctx := core.WithIdentity(context.Background(), id)
+	startQ := url.QueryEscape(start.Format(time.RFC3339Nano))
+	endQ := url.QueryEscape(end.Format(time.RFC3339Nano))
+	wantMsgs := []string{"at-start", "aged-120s", "aged-20s", "at-end"}
+
+	// 1. REST, GraphQL and MCP history agree on the exact inclusive interval.
+	restResp, err := http.Get(srv.URL + "/v1/logs?resource=" + jobLogID + "&direction=forward&limit=100&startTime=" + startQ + "&endTime=" + endQ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restResp.Body.Close()
+	var restPage renderLogList
+	if restResp.StatusCode != http.StatusOK || json.NewDecoder(restResp.Body).Decode(&restPage) != nil {
+		t.Fatalf("REST /v1/logs status = %d", restResp.StatusCode)
+	}
+	wantIDs, gotRestMsgs := renderLogIDsAndMessages(restPage.Logs)
+	if !slices.Equal(gotRestMsgs, wantMsgs) {
+		t.Fatalf("REST job history = %v, want %v", gotRestMsgs, wantMsgs)
+	}
+
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqlRes := graphql.Do(graphql.Params{
+		Schema:  schema,
+		Context: ctx,
+		RequestString: fmt.Sprintf(`{ logs(resource: %q, direction: "forward", limit: 100, startTime: %q, endTime: %q) { logs { id message } } }`,
+			jobLogID, start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano)),
+	})
+	if len(gqlRes.Errors) > 0 {
+		t.Fatalf("GraphQL job logs: %v", gqlRes.Errors)
+	}
+	var gqlIDs, gqlMsgs []string
+	for _, raw := range gqlRes.Data.(map[string]any)["logs"].(map[string]any)["logs"].([]any) {
+		row := raw.(map[string]any)
+		gqlIDs = append(gqlIDs, row["id"].(string))
+		gqlMsgs = append(gqlMsgs, row["message"].(string))
+	}
+	if !slices.Equal(gqlIDs, wantIDs) || !slices.Equal(gqlMsgs, wantMsgs) {
+		t.Fatalf("GraphQL job history = (%v, %v), want (%v, %v)", gqlIDs, gqlMsgs, wantIDs, wantMsgs)
+	}
+
+	cs := mcpClientAs(t, svc, &id)
+	mcpOut, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "list_logs",
+		Arguments: map[string]any{
+			"resource":  []string{jobLogID},
+			"direction": "forward",
+			"limit":     100,
+			"startTime": start.Format(time.RFC3339Nano),
+			"endTime":   end.Format(time.RFC3339Nano),
+		},
+	})
+	if err != nil || mcpOut.IsError {
+		t.Fatalf("MCP job list_logs = %v %+v", err, mcpOut)
+	}
+	var mcpPage renderLogList
+	if err := json.Unmarshal([]byte(mcpOut.Content[0].(*mcp.TextContent).Text), &mcpPage); err != nil {
+		t.Fatal(err)
+	}
+	mcpIDs, mcpMsgs := renderLogIDsAndMessages(mcpPage.Logs)
+	if !slices.Equal(mcpIDs, wantIDs) || !slices.Equal(mcpMsgs, wantMsgs) {
+		t.Fatalf("MCP job history = (%v, %v), want (%v, %v)", mcpIDs, mcpMsgs, wantIDs, wantMsgs)
+	}
+
+	// 2. WebSocket, NDJSON and dashboard SSE match history's IDs, messages and labels.
+	for _, tc := range []struct {
+		name      string
+		transport string
+		path      string
+	}{
+		{"ws", "ws", "/v1/logs/subscribe?resource=" + jobLogID + "&startTime=" + startQ + "&endTime=" + endQ},
+		{"ndjson", "ndjson", "/v1/logs/subscribe?resource=" + jobLogID + "&startTime=" + startQ + "&endTime=" + endQ},
+		{"dashboard-sse", "sse", "/v1/logs/subscribe?resource=" + jobLogID + "&ownerId=tea-home&startTime=" + startQ + "&endTime=" + endQ},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := subscribeCollect(t, srv.URL, tc.transport, tc.path, "", len(wantMsgs), 120*time.Millisecond)
+			gotIDs, gotMsgs := renderLogIDsAndMessages(got)
+			if !slices.Equal(gotIDs, wantIDs) || !slices.Equal(gotMsgs, wantMsgs) {
+				t.Fatalf("%s job subscribe = (%v, %v), want (%v, %v)", tc.name, gotIDs, gotMsgs, wantIDs, wantMsgs)
+			}
+			for i := range got {
+				if !slices.Equal(got[i].Labels, restPage.Logs[i].Labels) {
+					t.Errorf("%s line %d labels = %v, want %v", tc.name, i, got[i].Labels, restPage.Logs[i].Labels)
+				}
+			}
+		})
+	}
+
+	// 3. End-only window (no startTime) does not invert and reads [end-1h, end].
+	endOnlyGot, _ := subscribeCollect(t, srv.URL, "ndjson", "/v1/logs/subscribe?resource="+jobLogID+"&endTime="+endQ, "", 5, 80*time.Millisecond)
+	if _, msgs := renderLogIDsAndMessages(endOnlyGot); !slices.Equal(msgs, []string{"before-start", "at-start", "aged-120s", "aged-20s", "at-end"}) {
+		t.Fatalf("job end-only subscribe = %v, want every line in [end-1h, end]", msgs)
+	}
+
+	// 4. Omitted end still allows newly arriving live lines.
+	liveMsg := "job-live-line"
+	openDone := make(chan []renderLog, 1)
+	go func() {
+		lines, _ := subscribeCollect(t, srv.URL, "ndjson", "/v1/logs/subscribe?resource="+jobLogID+"&startTime="+startQ, "", 7, 160*time.Millisecond)
+		openDone <- lines
+	}()
+	time.Sleep(40 * time.Millisecond)
+	loki.append(timedStoreEntry{stream: stream, at: time.Now().UTC(), msg: liveMsg})
+	openGot := <-openDone
+	if _, msgs := renderLogIDsAndMessages(openGot); !slices.Contains(msgs, "aged-120s") || !slices.Contains(msgs, "aged-3s") || !slices.Contains(msgs, liveMsg) {
+		t.Fatalf("job open-ended subscribe = %v, want aged-120s, aged-3s, and %q", msgs, liveMsg)
+	}
+
+	// 5. Unbounded WebSocket starts live (omits old lines, streams new ones).
+	wsLiveMsg := "job-ws-live-only"
+	wsDone := make(chan []renderLog, 1)
+	go func() {
+		lines, _ := subscribeCollect(t, srv.URL, "ws", "/v1/logs/subscribe?resource="+jobLogID, "", 2, 180*time.Millisecond)
+		wsDone <- lines
+	}()
+	time.Sleep(50 * time.Millisecond)
+	loki.append(timedStoreEntry{stream: stream, at: time.Now().UTC(), msg: wsLiveMsg})
+	wsGot := <-wsDone
+	if _, msgs := renderLogIDsAndMessages(wsGot); !slices.Contains(msgs, wsLiveMsg) || slices.Contains(msgs, "aged-120s") || slices.Contains(msgs, "aged-20s") || slices.Contains(msgs, "aged-3s") {
+		t.Fatalf("job unbounded WebSocket = %v, want only %q and no older lines", msgs, wsLiveMsg)
+	}
+}
+
+// w36/m1045 DoD 2 & 3: one-off job tails drain multi-page retained
+// backlogs larger than one poll budget without gaps or duplicates, honor
+// Last-Event-ID beside an explicit start, and bound idle polls once caught up.
+func TestJobTailMultiPageBacklogReconnectAndIdlePollBounded(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	start := now.Add(-5 * time.Minute)
+	end := now.Add(-2 * time.Minute)
+	stream := map[string]string{
+		"namespace": "default",
+		"app":       "web",
+		"app_id":    jobLogID,
+		"pod":       "job-x-abcde",
+		"container": "app",
+		LabelType:   LogTypeApp,
+		LabelLevel:  "info",
+	}
+
+	const total = 1150
+	entries := make([]timedStoreEntry, total)
+	for i := range total {
+		entries[i] = timedStoreEntry{
+			stream: stream,
+			at:     start.Add(time.Duration(i) * 100 * time.Millisecond),
+			msg:    fmt.Sprintf("job-backlog-%04d", i),
+		}
+	}
+	loki := newTimedLokiServer(t, entries)
+	var historyCalls atomic.Int32
+	baseHistory := NewLokiSource(loki.srv.URL, loki.srv.Client())
+	countingHistory := func(ctx context.Context, ns string, q LogQuery) ([]LogEntry, error) {
+		historyCalls.Add(1)
+		return baseHistory(ctx, ns, q)
+	}
+	jobs := jobLookup{jobLogID: {ID: jobLogID, ServiceName: jobLogSrvID, TenantID: "tea-home"}}
+	_, srv := jobLogsTestServer(t, countingHistory, jobs)
+
+	startQ := url.QueryEscape(start.Format(time.RFC3339Nano))
+	endQ := url.QueryEscape(end.Format(time.RFC3339Nano))
+	got, _ := subscribeCollect(t, srv.URL, "ndjson", "/v1/logs/subscribe?resource="+jobLogID+"&startTime="+startQ+"&endTime="+endQ, "", total, 80*time.Millisecond)
+	if len(got) != total {
+		t.Fatalf("job multi-page backlog emitted %d lines, want %d", len(got), total)
+	}
+	seenIDs := make(map[string]int, total)
+	for i, l := range got {
+		if want := fmt.Sprintf("job-backlog-%04d", i); l.Message != want {
+			t.Fatalf("job line[%d] = %q, want %q", i, l.Message, want)
+		}
+		seenIDs[l.ID]++
+		if seenIDs[l.ID] > 1 {
+			t.Fatalf("job duplicate line ID %q", l.ID)
+		}
+	}
+	if calls := historyCalls.Load(); calls > 14 {
+		t.Errorf("settled past job backlog made %d History calls, want <= 14 (no idle replays)", calls)
+	}
+
+	// SSE reconnect with Last-Event-ID older than one minute resumes at the
+	// later of startTime and Last-Event-ID and stops at endTime.
+	resumeAt := entries[900].at
+	wantResume := total - 900
+	gotResume, _ := subscribeCollect(t, srv.URL, "sse", "/v1/logs/subscribe?resource="+jobLogID+"&startTime="+startQ+"&endTime="+endQ, resumeAt.Format(time.RFC3339Nano), wantResume, 60*time.Millisecond)
+	if len(gotResume) != wantResume || gotResume[0].Message != "job-backlog-0900" || gotResume[len(gotResume)-1].Message != "job-backlog-1149" {
+		t.Fatalf("job SSE reconnect = %d lines, want %d (0900..1149)", len(gotResume), wantResume)
+	}
+
+	// Open-ended job tail with a 3-hour start catches up once and keeps
+	// subsequent idle polls bounded to ~1m.
+	openStart := now.Add(-3 * time.Hour)
+	idleLoki := newTimedLokiServer(t, []timedStoreEntry{
+		{stream: stream, at: now.Add(-2 * time.Hour), msg: "job-old-2h"},
+	})
+	idleSvc, _ := jobLogsTestServer(t, NewLokiSource(idleLoki.srv.URL, idleLoki.srv.Client()), jobs)
+	ctx, cancel := context.WithCancel(core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "session"}))
+	done := make(chan error, 1)
+	var idleGot []LogEntry
+	go func() {
+		done <- idleSvc.FollowLogs(ctx, LogQuery{App: jobLogID, Since: openStart}, func(e LogEntry) error {
+			idleGot = append(idleGot, e)
+			return nil
+		})
+	}()
+	waitFor(t, func() bool { return len(idleLoki.recorded()) >= 3 })
+	cancel()
+	<-done
+	if len(idleGot) != 1 || idleGot[0].Message != "job-old-2h" {
+		t.Fatalf("job open-ended tail emitted %+v, want [job-old-2h]", idleGot)
+	}
+	qs := idleLoki.recorded()
+	if !qs[0].start.Equal(openStart) {
+		t.Errorf("job initial catch-up started at %s, want %s", qs[0].start, openStart)
+	}
+	for i := 1; i < len(qs); i++ {
+		if span := qs[i].end.Sub(qs[i].start); span > time.Minute+2*time.Second {
+			t.Errorf("job idle poll %d spanned %s (%s..%s), want <= %s", i, span, qs[i].start, qs[i].end, time.Minute)
+		}
+	}
+}
+
+// w36/m1045: exercises bounded job log streaming backed by a real
+// PostgreSQL job row (store.PGStore) and NewLokiSource.
+func TestJobTailBoundedWindowWithPGStore(t *testing.T) {
+	pg := subscriptionPGStore(t)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	tenant, err := pg.CreateTenant(context.Background(), fmt.Sprintf("m1045-job-%d", now.UnixNano()), "pro")
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.Pool.Exec(context.Background(), `DELETE FROM tenants WHERE id = $1`, tenant.ID)
+	})
+	pgJobID := ids.New(ids.Job)
+	if _, err := pg.CreateJob(context.Background(), store.Job{
+		ID:           pgJobID,
+		TenantID:     tenant.ID,
+		ServiceName:  jobLogSrvID,
+		StartCommand: "echo done",
+		PlanID:       "plan-srv-006",
+		Status:       "succeeded",
+	}); err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.Pool.Exec(context.Background(), `DELETE FROM jobs WHERE id = $1`, pgJobID)
+	})
+	start := now.Add(-3 * time.Minute)
+	end := now.Add(-10 * time.Second)
+	stream := map[string]string{
+		"namespace": "default",
+		"app":       "web",
+		"app_id":    pgJobID,
+		"pod":       "job-pg-abcde",
+		"container": "app",
+		LabelType:   LogTypeApp,
+		LabelLevel:  "info",
+	}
+	loki := newTimedLokiServer(t, []timedStoreEntry{
+		{stream: stream, at: now.Add(-120 * time.Second), msg: "pg-job-120s"},
+		{stream: stream, at: now.Add(-20 * time.Second), msg: "pg-job-20s"},
+		{stream: stream, at: now.Add(-3 * time.Second), msg: "pg-job-3s"},
+	})
+	app := sampleApp("web")
+	app.Labels = map[string]string{core.LabelTenant: tenant.ID, core.LabelAppID: jobLogSrvID}
+	svc := newService(nil, app)
+	svc.Base.Workspace = fixedWorkspaces{"alice": {tenant.ID}}
+	svc.Jobs = pg
+	svc.History = NewLokiSource(loki.srv.URL, loki.srv.Client())
+	svc.RequestPollInterval = 15 * time.Millisecond
+	svc.RevalidateInterval = time.Hour
+	svc.TailHeartbeatInterval = time.Hour
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	id := core.Identity{Subject: "alice", Method: "session"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r.WithContext(core.WithIdentity(r.Context(), id)))
+	}))
+	defer srv.Close()
+
+	startQ := url.QueryEscape(start.Format(time.RFC3339Nano))
+	endQ := url.QueryEscape(end.Format(time.RFC3339Nano))
+	got, _ := subscribeCollect(t, srv.URL, "ws", "/v1/logs/subscribe?resource="+pgJobID+"&startTime="+startQ+"&endTime="+endQ, "", 2, 120*time.Millisecond)
+	if _, msgs := renderLogIDsAndMessages(got); !slices.Equal(msgs, []string{"pg-job-120s", "pg-job-20s"}) {
+		t.Fatalf("PG-backed job WS subscribe = %v, want [pg-job-120s pg-job-20s]", msgs)
+	}
 }

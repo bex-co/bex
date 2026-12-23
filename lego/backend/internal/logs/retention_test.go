@@ -24,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -657,4 +658,120 @@ func recentLines(lines map[string][]string) map[string][]string {
 		}
 	}
 	return out
+}
+
+// w36/m1045 DoD 2: bounded and resumed store-backed tails (sandbox groups
+// and one-off jobs) still enforce the workspace plan's retention floor,
+// clipping pre-retention starts and Last-Event-ID headers and skipping store
+// queries when the entire requested window predates retention.
+func TestStoreBackedTailsApplyPlanRetentionFloorWithExplicitBounds(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	start30d := now.Add(-30 * day)
+	end10s := now.Add(-10 * time.Second)
+	preStart := now.Add(-20 * day)
+	preEnd := now.Add(-10 * day)
+
+	for _, kind := range []string{"sandbox", "job"} {
+		t.Run(kind, func(t *testing.T) {
+			var mu sync.Mutex
+			var queries []LogQuery
+			streamLabels := map[string]string{LabelType: LogTypeApp, LabelLevel: "info", LabelInstance: "job-x-abcde"}
+			if kind == "sandbox" {
+				streamLabels = map[string]string{LabelSandbox: sbxMine, LabelType: LogTypeSandbox, LabelLevel: "info"}
+			}
+			stored := []LogEntry{
+				{Timestamp: now.Add(-15 * day).Format(time.RFC3339Nano), Message: "aged-15d", Labels: streamLabels},
+				{Timestamp: now.Add(-8 * day).Format(time.RFC3339Nano), Message: "aged-8d", Labels: streamLabels},
+				{Timestamp: now.Add(-6 * day).Format(time.RFC3339Nano), Message: "aged-6d", Labels: streamLabels},
+				{Timestamp: now.Add(-120 * time.Second).Format(time.RFC3339Nano), Message: "aged-120s", Labels: streamLabels},
+				{Timestamp: now.Add(-20 * time.Second).Format(time.RFC3339Nano), Message: "aged-20s", Labels: streamLabels},
+				{Timestamp: now.Add(-3 * time.Second).Format(time.RFC3339Nano), Message: "aged-3s", Labels: streamLabels},
+			}
+			history := func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+				mu.Lock()
+				queries = append(queries, q)
+				mu.Unlock()
+				var out []LogEntry
+				for _, e := range stored {
+					ts, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+					if !q.Since.IsZero() && ts.Before(q.Since) {
+						continue
+					}
+					if !q.End.IsZero() && ts.After(q.End) {
+						continue
+					}
+					labels := make(map[string]string, len(e.Labels))
+					for k, v := range e.Labels {
+						labels[k] = v
+					}
+					out = append(out, LogEntry{Timestamp: e.Timestamp, Message: e.Message, Labels: labels})
+				}
+				return out, nil
+			}
+
+			app := sampleApp("web")
+			app.Labels = map[string]string{core.LabelTenant: "tea-home", core.LabelAppID: jobLogSrvID}
+			svc := newService(nil, app)
+			svc.Base.Workspace = homeWorkspaceOnly{}
+			svc.Plans = &tenantPlans{plan: "hobby"}
+			svc.History = history
+			svc.Sandboxes = &scriptedSandboxes{workspace: "tea-home", visible: []string{sbxMine}}
+			svc.Jobs = jobLookup{jobLogID: {ID: jobLogID, ServiceName: jobLogSrvID, TenantID: "tea-home"}}
+			svc.RequestPollInterval = 15 * time.Millisecond
+			svc.RevalidateInterval = time.Hour
+			svc.TailHeartbeatInterval = time.Hour
+
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			id := core.Identity{Subject: "alice", Method: "session"}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mux.ServeHTTP(w, r.WithContext(core.WithIdentity(r.Context(), id)))
+			}))
+			defer srv.Close()
+
+			basePath := "/v1/logs/subscribe?resource=" + jobLogID
+			if kind == "sandbox" {
+				basePath = "/v1/logs/subscribe?resource=" + sbxGroup + "&sandbox=" + sbxMine
+			}
+
+			// 1. 30-day start with 10s-ago end on Hobby (7d retention): clips
+			// 15d and 8d lines, keeps 6d/120s/20s, excludes 3s.
+			got, _ := subscribeCollect(t, srv.URL, "ndjson",
+				basePath+"&startTime="+url.QueryEscape(start30d.Format(time.RFC3339Nano))+"&endTime="+url.QueryEscape(end10s.Format(time.RFC3339Nano)),
+				"", 3, 100*time.Millisecond)
+			if _, msgs := renderLogIDsAndMessages(got); !slices.Equal(msgs, []string{"aged-6d", "aged-120s", "aged-20s"}) {
+				t.Fatalf("%s 30d..10s on Hobby = %v, want [aged-6d aged-120s aged-20s]", kind, msgs)
+			}
+			mu.Lock()
+			if len(queries) == 0 || queries[0].Since.Before(now.Add(-7*day-time.Minute)) {
+				t.Errorf("%s first store query Since = %v, want floored near Hobby 7d retention", kind, queries)
+			}
+			queries = nil
+			mu.Unlock()
+
+			// 2. Wholly pre-retention window [now-20d, now-10d]: emits nothing
+			// and sends zero store queries (never an inverted range).
+			gotPre, _ := subscribeCollect(t, srv.URL, "ndjson",
+				basePath+"&startTime="+url.QueryEscape(preStart.Format(time.RFC3339Nano))+"&endTime="+url.QueryEscape(preEnd.Format(time.RFC3339Nano)),
+				"", 0, 80*time.Millisecond)
+			if len(gotPre) != 0 {
+				t.Fatalf("%s pre-retention window emitted %+v, want empty", kind, gotPre)
+			}
+			mu.Lock()
+			if len(queries) != 0 {
+				t.Errorf("%s pre-retention window made %d store queries, want 0", kind, len(queries))
+			}
+			queries = nil
+			mu.Unlock()
+
+			// 3. SSE reconnect carrying a pre-retention Last-Event-ID (20d ago)
+			// still applies Hobby's 7-day retention floor.
+			gotResume, _ := subscribeCollect(t, srv.URL, "sse",
+				basePath+"&endTime="+url.QueryEscape(end10s.Format(time.RFC3339Nano)),
+				preStart.Format(time.RFC3339Nano), 3, 100*time.Millisecond)
+			if _, msgs := renderLogIDsAndMessages(gotResume); !slices.Equal(msgs, []string{"aged-6d", "aged-120s", "aged-20s"}) {
+				t.Fatalf("%s SSE reconnect with 20d Last-Event-ID on Hobby = %v, want [aged-6d aged-120s aged-20s]", kind, msgs)
+			}
+		})
+	}
 }

@@ -1,17 +1,17 @@
 # w36 · m1045 — Honor explicit time bounds on sandbox and one-off job log streams
 
-**Worker:** worker36 **Goal:** A bounded subscription returns only matching retained lines, including the part of its requested window older than a minute. **Status:** todo (t001–t005 are written and were verified on 2026-12-13, but are not on `main`: rebase the stash and land it, see [Unblock 2026-12-23](#unblock-2026-12-23))
+**Worker:** worker36 **Goal:** A bounded subscription returns only matching retained lines, including the part of its requested window older than a minute. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Keep the requested end through both store-backed followers | 35m | w36/009 |
-| [t002](t002.md) | Read the retained backlog before switching to live polling | 45m | t001 |
-| [t003](t003.md) | Render parity | 20m | t002 |
-| [t004](t004.md) | Simplify | 15m | t003 |
-| [t005](t005.md) | Test coverage | 35m | t003 |
-| [t006](t006.md) | Closeout | 10m | t004, t005 |
+| [t001](done/t001.md) | Keep the requested end through both store-backed followers — **DONE** | 35m | w36/009 |
+| [t002](done/t002.md) | Read the retained backlog before switching to live polling — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | Render parity — **DONE** | 20m | t002 |
+| [t004](done/t004.md) | Simplify — **DONE** | 15m | t003 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 35m | t003 |
+| [t006](done/t006.md) | Closeout — **DONE** | 10m | t004, t005 |
 
 6 tasks, ~2h40m including 1h20m of implementation. The first task depends on w36/009.
 
@@ -24,16 +24,16 @@
 ## Source + Goal linkage
 
 - **Source:** W36 sandbox logs brainstorm, item 3, filed by `/pm` on 2026-12-12. Reproduced on `origin/main` at `d535540db8` with temporary local tests. A local Go probe called `followLogs` for each resource with a scripted history source, a start three minutes ago and an end ten seconds ago. Both tails returned the lines aged 20 and 3 seconds, omitting the 120-second line. `followSandboxLogs` and `followJobLogs` clear `pq.End`, and `drainStoreTail` moves a lagging cursor to the last minute.
-- **Render:** [Subscribe to new logs](https://api-docs.render.com/reference/subscribe-logs) defines `startTime` and `endTime` for jobs and sandbox groups. Use [List logs](https://api-docs.render.com/reference/list-logs) as the reference for explicit inclusive bounds. [w8-routine/288](../../w8-routine/done/288.md) covers unbounded WebSocket startup. [w21/016](../../w21/done/016.md) addressed the dashboard's custom range. Neither fixed the server's store-backed subscription.
-- **Goal linkage:** [ADR008, Render parity first](../../../docs/ADR008-vision.md#render-parity-first) and [operational observability](../../GOAL.md). The affected ADR018 rows are [Application logs](../../../docs/ADR018/logs.md) and [Render sandbox groups and snapshots](../../../docs/ADR018/render-operation-omissions.md) plus [One-off jobs](../../../docs/ADR018/services-lifecycle.md).
+- **Render:** [Subscribe to new logs](https://api-docs.render.com/reference/subscribe-logs) defines `startTime` and `endTime` for jobs and sandbox groups. Use [List logs](https://api-docs.render.com/reference/list-logs) as the reference for explicit inclusive bounds. [w8-routine/288](../../../w8-routine/done/288.md) covers unbounded WebSocket startup. [w21/016](../../../w21/done/016.md) addressed the dashboard's custom range. Neither fixed the server's store-backed subscription.
+- **Goal linkage:** [ADR008, Render parity first](../../../../docs/ADR008-vision.md#render-parity-first) and [operational observability](../../../GOAL.md). The affected ADR018 rows are [Application logs](../../../../docs/ADR018/logs.md) and [Render sandbox groups and snapshots](../../../../docs/ADR018/render-operation-omissions.md) plus [One-off jobs](../../../../docs/ADR018/services-lifecycle.md).
 - **Expected outcome:** The same explicit interval selects the same lines on history and on subscription, without replaying the full interval on every poll.
-- **Why now:** [w6/m998](../../w6/done/m998/README.md) extended this shared polling code to one-off jobs. A short job can finish entirely before the minute that the tail reads.
+- **Why now:** [w6/m998](../../../w6/done/m998/README.md) extended this shared polling code to one-off jobs. A short job can finish entirely before the minute that the tail reads.
 - **Render parity:** Included because the change affects tenant log reads. Compare bounded WebSocket, NDJSON and dashboard SSE results with REST, GraphQL and MCP history for the same sandbox and job. Preserve the existing unbounded start semantics. The reference check used public documentation, without a signed-in Render workspace.
 
 ## Progress
 
 - **Implemented (`t001`, `t002`, `t004`):** Preserved explicit inclusive `End` through `followSandboxLogs`, `followJobLogs`, `drainStoreTail`, emitted-line admission, and sandbox-group membership refreshes (`Until: q.End` with non-inverted `recheckSince`). Added `defaultTailSince` so end-only subscriptions default to `min(end, now) - 1h` (matching `GET /v1/logs`) while unbounded subscriptions keep starting live at `now - 1s`. Added `storeTailState` and shared `runStoreTailLoop` so store-backed tails drain multi-page retained backlogs from `max(startTime, Last-Event-ID, retentionFloor)` without clamping unread pages to `now - 1m`, advance through `ScanIncompleteError`-filtered spans and saturated single-nanosecond pages, stop querying settled past windows, and keep live polls bounded to one minute once caught up.
-- **Render parity (`t003`):** Recorded Render's documented contract (`subscribe-logs`/`list-logs`), absence of a live Render workspace probe, and bex's two implementation decisions in [ADR018 § Logs](../../../docs/ADR018/logs.md), [ADR018 § Render operation omissions](../../../docs/ADR018/render-operation-omissions.md), and [ADR018 § Services lifecycle](../../../docs/ADR018/services-lifecycle.md):
+- **Render parity (`t003`):** Recorded Render's documented contract (`subscribe-logs`/`list-logs`), absence of a live Render workspace probe, and bex's two implementation decisions in [ADR018 § Logs](../../../../docs/ADR018/logs.md), [ADR018 § Render operation omissions](../../../../docs/ADR018/render-operation-omissions.md), and [ADR018 § Services lifecycle](../../../../docs/ADR018/services-lifecycle.md):
   1. Bounded sandbox and one-off job `/v1/logs/subscribe` streams stay open on keepalives after draining through `endTime`, emitting nothing past `endTime` until disconnect or access loss (instead of closing WebSocket/SSE/NDJSON on `endTime`, which makes Render CLI v2.29+ and browser `EventSource` reconnect-loop).
   2. An `endTime`-only subscription (no `startTime` or `Last-Event-ID`) defaults its lower bound to one hour before `min(endTime, now)` (`renderWindow`), matching `GET /v1/logs` without inverting past windows, while omitting both bounds still starts live (`now - 1s`).
 - **Verification (`t005`):** Added unit, real-Loki, and disposable-tenant real-Postgres regression tests in `lego/backend/internal/logs/{sandbox_logs,job_logs,retention}_test.go`; confirmed all 6 unit regression tests fail when `sandbox_logs.go`, `job_logs.go`, and `service.go` are temporarily reverted to HEAD, and pass with `BEX_TEST_REQUIRE_DEPS=1 go test -race`, `go test -p 1 ./internal/logs/... ./internal/sandbox/... ./internal/api/...`, and `cd lego/operator && make lint` (`0 issues`).
@@ -55,3 +55,19 @@
   3. Rerun this milestone's tests and those of `w36/008` and `w36/m1047`, close t001–t006, run the ship gates and land.
   4. Once it is on `main`, drop the stash named `loopx/w36/m1045`.
 - **Acceptance:** the definition of done holds on `main`, and `git stash list` no longer lists `loopx/w36/m1045`.
+
+## Done 2026-12-23
+
+Merged onto `main` after `w36/008`, `w36/m1047` and the window refusals of `w6/338` and `w6/339`. The defect was still there: with `sandbox_logs.go`, `job_logs.go`, `rest.go` and `service.go` put back to `main`, the milestone's tests fail for both resource kinds.
+
+- **Kept from `main`:** the unmemoized live context, the 100-sandbox check on each refresh, the resolved partition of a multi-group read, and the latest membership applied before each poll.
+- **Changed from the saved code:**
+  - A tail's start is also clamped to `BEX_MAX_QUERY_HOURS`, as a history read's is, so both read the same window.
+  - Once caught up, a poll starts a minute before the last read that succeeded, not a minute before now, so lines stored during a longer store outage are still sent.
+  - A tail that is behind polls again at once. The dashboard's Live tail opens a sandbox group four hours back, and at ten pages every two seconds a busy group's new lines would have waited behind its backlog.
+  - `startTime` equal to `endTime` is refused before the stream opens (`w6/338`). The single instant is still read when a reconnect resumes at the end.
+- **Definition of done:**
+  1. `TestSandboxTailHonorsExplicitTimeBoundsAndMatchesHistoryAcrossSurfaces` and `TestJobTailHonorsExplicitTimeBoundsAndMatchesHistoryAcrossSurfaces` compare WebSocket, NDJSON and SSE with REST, GraphQL and MCP, lines on both bounds included. `TestSandboxTailBoundedWindowWithRealLoki` and `TestJobTailBoundedWindowWithPGStore` repeat it on a real Loki and a real job row.
+  2. `TestSandboxTailDrainsMultiPageBacklogAdvancesEmptySpansAndBoundsIdlePolls`, `TestJobTailMultiPageBacklogReconnectAndIdlePollBounded`, `TestStoreBackedTailsApplyPlanRetentionFloorWithExplicitBounds` and `TestMaxQueryHoursClampsStoreBackedTails`.
+  3. The same tests cover an unbounded WebSocket, idle polls and a resume from `Last-Event-ID` alone.
+- **Not checked:** a live Render workspace. The two choices Render's reference does not settle, an `endTime` alone and a window that is over, are in [ADR018 § Logs](../../../../docs/ADR018/logs.md).

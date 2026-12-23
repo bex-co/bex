@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,6 +85,7 @@ type scriptedSandboxes struct {
 	freshByGroup   map[string]int
 	lastSince      time.Time
 	lastUntil      time.Time
+	queries        []SandboxLogQuery
 	refuse         error // set to refuse every read from now on
 }
 
@@ -123,6 +125,7 @@ func (s *scriptedSandboxes) SandboxLogScope(_ context.Context, q SandboxLogQuery
 	s.scopeCalls++
 	s.lastSince = q.Since
 	s.lastUntil = q.Until
+	s.queries = append(s.queries, q)
 	if q.Fresh {
 		s.fresh++
 		if s.freshByGroup == nil {
@@ -265,6 +268,13 @@ func (s *scriptedSandboxes) resetCounts() {
 	s.freshByGroup = nil
 	s.lastSince = time.Time{}
 	s.lastUntil = time.Time{}
+	s.queries = nil
+}
+
+func (s *scriptedSandboxes) scopeQueries() []SandboxLogQuery {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.queries)
 }
 
 func (s *scriptedSandboxes) lastWindow() (time.Time, time.Time) {
@@ -2809,5 +2819,958 @@ func TestSandboxGroupLiveTailRefreshDiscoveryDemotionAndLimit(t *testing.T) {
 			namedTail.closeConn()
 			waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
 		})
+	}
+}
+
+// sandboxTailService is a logs service over history and sb whose tails poll
+// fast and are never rechecked or kept alive while a test runs.
+func sandboxTailService(history LogHistorySource, sb SandboxLogSource) *Service {
+	return &Service{
+		Base:                  &core.Base{Client: fakeClientWith(), Namespace: "default"},
+		History:               history,
+		Sandboxes:             sb,
+		RequestPollInterval:   15 * time.Millisecond,
+		RevalidateInterval:    time.Hour,
+		TailHeartbeatInterval: time.Hour,
+	}
+}
+
+// timedStoreEntry is one stored log line served by timedLokiServer.
+type timedStoreEntry struct {
+	stream map[string]string
+	at     time.Time
+	msg    string
+}
+
+// timedLokiQuery records one query_range call received by timedLokiServer.
+type timedLokiQuery struct {
+	start, end time.Time
+	limit      int
+	direction  string
+	query      string
+}
+
+// timedLokiServer emulates Loki's exclusive-end query_range over dynamic
+// entries, recording every query window so tests can assert both delivered
+// lines and bounded store reads.
+type timedLokiServer struct {
+	srv     *httptest.Server
+	mu      sync.Mutex
+	entries []timedStoreEntry
+	queries []timedLokiQuery
+}
+
+func newTimedLokiServer(t *testing.T, initial []timedStoreEntry) *timedLokiServer {
+	t.Helper()
+	ts := &timedLokiServer{entries: slices.Clone(initial)}
+	ts.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		startNS, _ := strconv.ParseInt(q.Get("start"), 10, 64)
+		endNS, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		dir := q.Get("direction")
+
+		ts.mu.Lock()
+		ts.queries = append(ts.queries, timedLokiQuery{
+			start:     time.Unix(0, startNS).UTC(),
+			end:       time.Unix(0, endNS).UTC(),
+			limit:     limit,
+			direction: dir,
+			query:     q.Get("query"),
+		})
+		var hits []timedStoreEntry
+		for _, e := range ts.entries {
+			if ns := e.at.UnixNano(); ns >= startNS && ns < endNS {
+				hits = append(hits, e)
+			}
+		}
+		ts.mu.Unlock()
+
+		slices.SortStableFunc(hits, func(a, b timedStoreEntry) int {
+			return a.at.Compare(b.at)
+		})
+		if limit > 0 && len(hits) > limit {
+			if dir == DirectionForward {
+				hits = hits[:limit]
+			} else {
+				hits = hits[len(hits)-limit:]
+			}
+		}
+		var result []map[string]any
+		for _, h := range hits {
+			result = append(result, map[string]any{
+				"stream": h.stream,
+				"values": [][]string{{strconv.FormatInt(h.at.UnixNano(), 10), h.msg}},
+			})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data":   map[string]any{"resultType": "streams", "result": result},
+		})
+	}))
+	t.Cleanup(ts.srv.Close)
+	return ts
+}
+
+func (ts *timedLokiServer) append(entries ...timedStoreEntry) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ts.entries = append(ts.entries, entries...)
+}
+
+func (ts *timedLokiServer) recorded() []timedLokiQuery {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return slices.Clone(ts.queries)
+}
+
+// subscribeCollect opens /v1/logs/subscribe over NDJSON, SSE (optionally with
+// Last-Event-ID) or WebSocket and returns its lines, with any SSE event ids. It
+// waits up to 5 seconds for wantCount lines, then keeps the tail open for
+// settle, so a duplicate or an out-of-range line shows.
+func subscribeCollect(t *testing.T, baseURL, transport, path, lastEventID string, wantCount int, settle time.Duration) ([]renderLog, []string) {
+	t.Helper()
+	switch transport {
+	case "ndjson", "sse":
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if transport == "sse" {
+			req.Header.Set("Accept", "text/event-stream")
+		}
+		if lastEventID != "" {
+			req.Header.Set("Last-Event-ID", lastEventID)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s GET %s: %v", transport, path, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(resp.Body)
+			t.Fatalf("%s GET %s = %d %s, want 200", transport, path, resp.StatusCode, body)
+		}
+		var timer *time.Timer
+		startSettle := func() {
+			if timer == nil {
+				timer = time.AfterFunc(settle, cancel)
+			}
+		}
+		defer func() {
+			if timer != nil {
+				timer.Stop()
+			}
+		}()
+		if wantCount == 0 {
+			startSettle()
+		}
+		var out []renderLog
+		var sseIDs []string
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		for sc.Scan() {
+			line := sc.Text()
+			if transport == "sse" {
+				if id, ok := strings.CutPrefix(line, "id: "); ok {
+					sseIDs = append(sseIDs, id)
+					continue
+				}
+				data, ok := strings.CutPrefix(line, "data: ")
+				if !ok {
+					continue
+				}
+				line = data
+			} else if strings.TrimSpace(line) == "" {
+				continue
+			}
+			var got renderLog
+			if err := json.Unmarshal([]byte(line), &got); err != nil {
+				t.Fatalf("%s decode %q: %v", transport, line, err)
+			}
+			out = append(out, got)
+			if wantCount > 0 && len(out) >= wantCount {
+				startSettle()
+			}
+		}
+		return out, sseIDs
+	case "ws":
+		wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + path
+		conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			status := 0
+			var body []byte
+			if resp != nil {
+				status = resp.StatusCode
+				body, _ = io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+			}
+			t.Fatalf("ws GET %s: dial failed (%d %s): %v", path, status, body, err)
+		}
+		defer conn.Close()
+		var out []renderLog
+		deadline := time.Now().Add(5 * time.Second)
+		if wantCount == 0 {
+			deadline = time.Now().Add(settle)
+		}
+		settled := false
+		for {
+			_ = conn.SetReadDeadline(deadline)
+			_, payload, err := conn.ReadMessage()
+			if err != nil {
+				break
+			}
+			var got renderLog
+			if err := json.Unmarshal(payload, &got); err != nil {
+				t.Fatalf("ws decode %q: %v", payload, err)
+			}
+			out = append(out, got)
+			if wantCount > 0 && !settled && len(out) >= wantCount {
+				settled = true
+				deadline = time.Now().Add(settle)
+			}
+		}
+		return out, nil
+	default:
+		t.Fatalf("unknown transport %q", transport)
+		return nil, nil
+	}
+}
+
+func renderLogIDsAndMessages(logs []renderLog) (ids, msgs []string) {
+	ids = make([]string, len(logs))
+	msgs = make([]string, len(logs))
+	for i, l := range logs {
+		ids[i] = l.ID
+		msgs[i] = l.Message
+	}
+	return ids, msgs
+}
+
+// w36/m1045 DoD 1 & 3: a bounded sandbox subscription honors
+// both inclusive bounds across WebSocket, NDJSON and dashboard SSE, returning
+// the exact same lines and IDs as REST, GraphQL and MCP history (including
+// lines older than one minute, and excluding lines after endTime). End-only
+// windows do not invert, omitted end continues streaming live output, and an
+// unbounded WebSocket starts live.
+func TestSandboxTailHonorsExplicitTimeBoundsAndMatchesHistoryAcrossSurfaces(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	start := now.Add(-3 * time.Minute)
+	end := now.Add(-10 * time.Second)
+	stream := map[string]string{
+		"namespace":  "tea-m1045-sandbox",
+		LabelSandbox: sbxMine,
+		LabelType:    LogTypeSandbox,
+		LabelLevel:   "info",
+	}
+	allEntries := []timedStoreEntry{
+		{stream: stream, at: start.Add(-time.Nanosecond), msg: "before-start"},
+		{stream: stream, at: start, msg: "at-start"},
+		{stream: stream, at: now.Add(-120 * time.Second), msg: "aged-120s"},
+		{stream: stream, at: now.Add(-20 * time.Second), msg: "aged-20s"},
+		{stream: stream, at: end, msg: "at-end"},
+		{stream: stream, at: end.Add(time.Nanosecond), msg: "after-end"},
+		{stream: stream, at: now.Add(-3 * time.Second), msg: "aged-3s"},
+	}
+	loki := newTimedLokiServer(t, allEntries)
+	sb := &scriptedSandboxes{workspace: "tea-m1045", visible: []string{sbxMine}}
+	svc := sandboxTailService(NewLokiSource(loki.srv.URL, loki.srv.Client()), sb)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	startQ := url.QueryEscape(start.Format(time.RFC3339Nano))
+	endQ := url.QueryEscape(end.Format(time.RFC3339Nano))
+	wantMsgs := []string{"at-start", "aged-120s", "aged-20s", "at-end"}
+
+	// 1. History surfaces: REST, GraphQL and MCP must all return the exact four
+	// inclusive lines (before-start, after-end and aged-3s excluded).
+	restRec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+sbxGroup+"&sandbox="+sbxMine+"&direction=forward&limit=100&startTime="+startQ+"&endTime="+endQ)
+	if restRec.Code != http.StatusOK {
+		t.Fatalf("REST /v1/logs = %d %s", restRec.Code, restRec.Body)
+	}
+	var restPage renderLogList
+	if err := json.Unmarshal(restRec.Body.Bytes(), &restPage); err != nil {
+		t.Fatal(err)
+	}
+	wantIDs, gotRestMsgs := renderLogIDsAndMessages(restPage.Logs)
+	if !slices.Equal(gotRestMsgs, wantMsgs) {
+		t.Fatalf("REST history messages = %v, want %v", gotRestMsgs, wantMsgs)
+	}
+
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqlRes := graphql.Do(graphql.Params{
+		Schema:  schema,
+		Context: context.Background(),
+		RequestString: fmt.Sprintf(`{ logs(resource: %q, sandbox: [%q], direction: "forward", limit: 100, startTime: %q, endTime: %q) { logs { id message timestamp } } }`,
+			sbxGroup, sbxMine, start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano)),
+	})
+	if len(gqlRes.Errors) > 0 {
+		t.Fatalf("GraphQL logs: %v", gqlRes.Errors)
+	}
+	var gqlIDs, gqlMsgs []string
+	for _, raw := range gqlRes.Data.(map[string]any)["logs"].(map[string]any)["logs"].([]any) {
+		row := raw.(map[string]any)
+		gqlIDs = append(gqlIDs, row["id"].(string))
+		gqlMsgs = append(gqlMsgs, row["message"].(string))
+	}
+	if !slices.Equal(gqlIDs, wantIDs) || !slices.Equal(gqlMsgs, wantMsgs) {
+		t.Fatalf("GraphQL history = (%v, %v), want (%v, %v)", gqlIDs, gqlMsgs, wantIDs, wantMsgs)
+	}
+
+	cs := mcpClient(t, svc)
+	mcpOut, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "list_logs",
+		Arguments: map[string]any{
+			"resource":  []string{sbxGroup},
+			"sandbox":   []string{sbxMine},
+			"direction": "forward",
+			"limit":     100,
+			"startTime": start.Format(time.RFC3339Nano),
+			"endTime":   end.Format(time.RFC3339Nano),
+		},
+	})
+	if err != nil || mcpOut.IsError {
+		t.Fatalf("MCP list_logs = %v %+v", err, mcpOut)
+	}
+	var mcpPage renderLogList
+	if err := json.Unmarshal([]byte(mcpOut.Content[0].(*mcp.TextContent).Text), &mcpPage); err != nil {
+		t.Fatal(err)
+	}
+	mcpIDs, mcpMsgs := renderLogIDsAndMessages(mcpPage.Logs)
+	if !slices.Equal(mcpIDs, wantIDs) || !slices.Equal(mcpMsgs, wantMsgs) {
+		t.Fatalf("MCP history = (%v, %v), want (%v, %v)", mcpIDs, mcpMsgs, wantIDs, wantMsgs)
+	}
+
+	// 2. All three subscription transports (WebSocket, NDJSON, dashboard SSE)
+	// deliver the exact same four lines once each, matching history's IDs and
+	// labels across multiple poll ticks, never emitting aged-3s.
+	for _, tc := range []struct {
+		name      string
+		transport string
+		path      string
+	}{
+		{"ws", "ws", "/v1/logs/subscribe?resource=" + sbxGroup + "&sandbox=" + sbxMine + "&startTime=" + startQ + "&endTime=" + endQ},
+		{"ndjson", "ndjson", "/v1/logs/subscribe?resource=" + sbxGroup + "&sandbox=" + sbxMine + "&startTime=" + startQ + "&endTime=" + endQ},
+		{"dashboard-sse", "sse", "/v1/logs/subscribe?resource=" + sbxGroup + "&ownerId=tea-m1045&sandbox=" + sbxMine + "&startTime=" + startQ + "&endTime=" + endQ},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, sseIDs := subscribeCollect(t, srv.URL, tc.transport, tc.path, "", len(wantMsgs), 120*time.Millisecond)
+			gotIDs, gotMsgs := renderLogIDsAndMessages(got)
+			if !slices.Equal(gotIDs, wantIDs) || !slices.Equal(gotMsgs, wantMsgs) {
+				t.Fatalf("%s delivered (%v, %v), want exact history match (%v, %v)", tc.name, gotIDs, gotMsgs, wantIDs, wantMsgs)
+			}
+			for i := range got {
+				if !slices.Equal(got[i].Labels, restPage.Logs[i].Labels) {
+					t.Errorf("%s line %d labels = %v, want %v", tc.name, i, got[i].Labels, restPage.Logs[i].Labels)
+				}
+			}
+			if tc.transport == "sse" && len(sseIDs) != len(wantMsgs) {
+				t.Errorf("SSE emitted %d id headers, want %d", len(sseIDs), len(wantMsgs))
+			}
+		})
+	}
+
+	// 3. A reconnect whose Last-Event-ID is the end leaves the single instant
+	// [end, end], which emits only the endpoint line, once. (As startTime and
+	// endTime that window is refused, w6/338.)
+	singleGot, _ := subscribeCollect(t, srv.URL, "sse", "/v1/logs/subscribe?resource="+sbxGroup+"&sandbox="+sbxMine+"&startTime="+startQ+"&endTime="+endQ, end.Format(time.RFC3339Nano), 1, 80*time.Millisecond)
+	if _, msgs := renderLogIDsAndMessages(singleGot); !slices.Equal(msgs, []string{"at-end"}) {
+		t.Fatalf("resume at the end = %v, want [at-end]", msgs)
+	}
+
+	// 4. End-only window (no startTime) does not create an inverted interval:
+	// a past endTime matches history's [end-1h, end], and a future endTime
+	// streams retained and newly arriving lines up to endTime.
+	endOnlyGot, _ := subscribeCollect(t, srv.URL, "ndjson", "/v1/logs/subscribe?resource="+sbxGroup+"&sandbox="+sbxMine+"&endTime="+endQ, "", 5, 80*time.Millisecond)
+	if _, msgs := renderLogIDsAndMessages(endOnlyGot); !slices.Equal(msgs, []string{"before-start", "at-start", "aged-120s", "aged-20s", "at-end"}) {
+		t.Fatalf("end-only subscribe = %v, want every line in [end-1h, end]", msgs)
+	}
+	futureEnd := time.Now().UTC().Add(5 * time.Minute)
+	futureEndQ := url.QueryEscape(futureEnd.Format(time.RFC3339Nano))
+	futureEndGot, _ := subscribeCollect(t, srv.URL, "ndjson", "/v1/logs/subscribe?resource="+sbxGroup+"&sandbox="+sbxMine+"&endTime="+futureEndQ, "", 7, 80*time.Millisecond)
+	if _, msgs := renderLogIDsAndMessages(futureEndGot); !slices.Contains(msgs, "aged-120s") || !slices.Contains(msgs, "aged-3s") {
+		t.Fatalf("future end-only subscribe = %v, want aged-120s and aged-3s", msgs)
+	}
+
+	// 5. Emission-side enforcement: even if a store source ignores pq.End and
+	// returns a line past End, drainStoreTail still passes pq.End and refuses
+	// to emit lines after End.
+	var observedQueries []LogQuery
+	scriptedSvc := sandboxTailService(func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+		observedQueries = append(observedQueries, q)
+		return []LogEntry{
+			{Timestamp: now.Add(-120 * time.Second).Format(time.RFC3339Nano), Message: "aged-120s", Labels: map[string]string{LabelSandbox: sbxMine, LabelType: LogTypeSandbox}},
+			{Timestamp: end.Format(time.RFC3339Nano), Message: "at-end", Labels: map[string]string{LabelSandbox: sbxMine, LabelType: LogTypeSandbox}},
+			{Timestamp: now.Add(-3 * time.Second).Format(time.RFC3339Nano), Message: "aged-3s", Labels: map[string]string{LabelSandbox: sbxMine, LabelType: LogTypeSandbox}},
+		}, nil
+	}, sb)
+	sCtx, sCancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer sCancel()
+	var scriptedOut []LogEntry
+	_ = scriptedSvc.FollowLogs(sCtx, LogQuery{App: sbxGroup, Sandbox: []string{sbxMine}, Since: start, End: end}, func(e LogEntry) error {
+		scriptedOut = append(scriptedOut, e)
+		return nil
+	})
+	if len(observedQueries) == 0 || !observedQueries[0].End.Equal(end) {
+		t.Fatalf("first poll End = %v, want %v", observedQueries, end)
+	}
+	if len(scriptedOut) != 2 || scriptedOut[0].Message != "aged-120s" || scriptedOut[1].Message != "at-end" {
+		t.Fatalf("emission-bounded tail = %+v, want only aged-120s and at-end", scriptedOut)
+	}
+
+	// 6. Omitted end still allows newly arriving live lines after draining the
+	// retained window.
+	liveMsg := "arrived-after-open"
+	openDone := make(chan []renderLog, 1)
+	go func() {
+		lines, _ := subscribeCollect(t, srv.URL, "ndjson", "/v1/logs/subscribe?resource="+sbxGroup+"&sandbox="+sbxMine+"&startTime="+startQ, "", 7, 160*time.Millisecond)
+		openDone <- lines
+	}()
+	time.Sleep(40 * time.Millisecond)
+	loki.append(timedStoreEntry{stream: stream, at: time.Now().UTC(), msg: liveMsg})
+	openGot := <-openDone
+	if _, msgs := renderLogIDsAndMessages(openGot); !slices.Contains(msgs, "aged-120s") || !slices.Contains(msgs, "aged-3s") || !slices.Contains(msgs, liveMsg) {
+		t.Fatalf("open-ended subscribe = %v, want aged-120s, aged-3s, and %q", msgs, liveMsg)
+	}
+
+	// 7. Unbounded WebSocket (no startTime, no endTime) starts live: old lines
+	// never replay, and a newly written line arrives.
+	wsLiveMsg := "ws-live-only"
+	wsDone := make(chan []renderLog, 1)
+	go func() {
+		lines, _ := subscribeCollect(t, srv.URL, "ws", "/v1/logs/subscribe?resource="+sbxGroup+"&sandbox="+sbxMine, "", 2, 180*time.Millisecond)
+		wsDone <- lines
+	}()
+	time.Sleep(50 * time.Millisecond)
+	loki.append(timedStoreEntry{stream: stream, at: time.Now().UTC(), msg: wsLiveMsg})
+	wsGot := <-wsDone
+	if _, msgs := renderLogIDsAndMessages(wsGot); !slices.Contains(msgs, wsLiveMsg) || slices.Contains(msgs, "aged-120s") || slices.Contains(msgs, "aged-20s") || slices.Contains(msgs, "aged-3s") {
+		t.Fatalf("unbounded WebSocket = %v, want only %q and no older retained lines", msgs, wsLiveMsg)
+	}
+}
+
+// w36/m1045: refreshing group membership on a bounded past window
+// preserves the original end, never sends an inverted [Since, Until] window,
+// never admits sandboxes created after end, and still ends on access loss.
+func TestSandboxTailRefreshKeepsEndAndAvoidsInvertedWindow(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	start := now.Add(-5 * time.Minute)
+	end := now.Add(-2 * time.Minute)
+	sbxAfterEnd := "sbx-d4b2c0j5lhkc73a1b999"
+	sb := &scriptedSandboxes{
+		workspace: "tea-m1045-refresh",
+		timed: []scriptedSandbox{
+			{id: sbxMine, createdAt: now.Add(-6 * time.Minute), terminatedAt: now.Add(-3 * time.Minute)},
+			{id: sbxAfterEnd, createdAt: now.Add(-30 * time.Second)},
+		},
+	}
+	var mu sync.Mutex
+	var queriedSandboxes [][]string
+	svc := sandboxTailService(func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+		mu.Lock()
+		queriedSandboxes = append(queriedSandboxes, slices.Clone(q.sandboxes))
+		mu.Unlock()
+		return []LogEntry{{
+			Timestamp: now.Add(-4 * time.Minute).Format(time.RFC3339Nano),
+			Message:   "past-sandbox-line",
+			Labels:    map[string]string{LabelSandbox: sbxMine, LabelType: LogTypeSandbox},
+		}}, nil
+	}, sb)
+	svc.RevalidateInterval = 15 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var emitted []LogEntry
+	var emitMu sync.Mutex
+	done := make(chan error, 1)
+	go func() {
+		done <- svc.FollowLogs(ctx, LogQuery{App: sbxGroup, Since: start, End: end}, func(e LogEntry) error {
+			emitMu.Lock()
+			emitted = append(emitted, e)
+			emitMu.Unlock()
+			return nil
+		})
+	}()
+
+	// Wait for at least two fresh recheck ticks after initial drain.
+	waitFor(t, func() bool {
+		_, fresh := sb.callCount()
+		return fresh >= 2
+	})
+	sb.setRefuse(core.SandboxGroupNotFound(sbxGroup))
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected tail to end after group access revocation")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("bounded tail did not stop after access revocation")
+	}
+
+	emitMu.Lock()
+	if len(emitted) != 1 || emitted[0].Message != "past-sandbox-line" {
+		t.Errorf("emitted = %+v, want exactly one past-sandbox-line", emitted)
+	}
+	emitMu.Unlock()
+
+	freshSeen := 0
+	for _, q := range sb.scopeQueries() {
+		if !q.Until.Equal(end) {
+			t.Errorf("SandboxLogScope Until = %s, want original end %s (fresh=%v)", q.Until, end, q.Fresh)
+		}
+		if q.Since.After(q.Until) {
+			t.Errorf("SandboxLogScope sent inverted interval Since=%s > Until=%s (fresh=%v)", q.Since, q.Until, q.Fresh)
+		}
+		if q.Fresh {
+			freshSeen++
+		}
+	}
+	if freshSeen < 2 {
+		t.Errorf("fresh recheck count = %d, want >= 2", freshSeen)
+	}
+	mu.Lock()
+	for i, ids := range queriedSandboxes {
+		if slices.Contains(ids, sbxAfterEnd) {
+			t.Errorf("store query %d included post-end sandbox %s: %v", i, sbxAfterEnd, ids)
+		}
+	}
+	mu.Unlock()
+}
+
+// w36/m1045 DoD 2 & 3: drains a multi-page backlog larger than one
+// 10-page poll budget without gaps or duplicates, advances through empty or
+// ScanIncompleteError-filtered spans, keeps idle polls bounded once caught up,
+// preserves cancellation mid-backlog, and honors SSE Last-Event-ID beside an
+// explicit startTime and endTime.
+func TestSandboxTailDrainsMultiPageBacklogAdvancesEmptySpansAndBoundsIdlePolls(t *testing.T) {
+	t.Run("multi-page backlog over poll budget and settled past idle", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		start := now.Add(-5 * time.Minute)
+		end := now.Add(-2 * time.Minute)
+		stream := map[string]string{
+			"namespace":  "tea-m1045-multi-sandbox",
+			LabelSandbox: sbxMine,
+			LabelType:    LogTypeSandbox,
+			LabelLevel:   "info",
+		}
+		const total = 1150 // > 10 pages of maxLogLimit (100)
+		entries := make([]timedStoreEntry, total)
+		for i := range total {
+			entries[i] = timedStoreEntry{
+				stream: stream,
+				at:     start.Add(time.Duration(i) * 100 * time.Millisecond),
+				msg:    fmt.Sprintf("backlog-%04d", i),
+			}
+		}
+		loki := newTimedLokiServer(t, entries)
+		var historyCalls atomic.Int32
+		baseHistory := NewLokiSource(loki.srv.URL, loki.srv.Client())
+		sb := &scriptedSandboxes{workspace: "tea-m1045-multi", visible: []string{sbxMine}}
+		svc := sandboxTailService(func(ctx context.Context, ns string, q LogQuery) ([]LogEntry, error) {
+			historyCalls.Add(1)
+			return baseHistory(ctx, ns, q)
+		}, sb)
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		startQ := url.QueryEscape(start.Format(time.RFC3339Nano))
+		endQ := url.QueryEscape(end.Format(time.RFC3339Nano))
+		got, _ := subscribeCollect(t, srv.URL, "ndjson", "/v1/logs/subscribe?resource="+sbxGroup+"&sandbox="+sbxMine+"&startTime="+startQ+"&endTime="+endQ, "", total, 80*time.Millisecond)
+		if len(got) != total {
+			t.Fatalf("multi-page backlog emitted %d lines, want %d", len(got), total)
+		}
+		seenIDs := make(map[string]int, total)
+		for i, line := range got {
+			wantMsg := fmt.Sprintf("backlog-%04d", i)
+			if line.Message != wantMsg {
+				t.Fatalf("line[%d] = %q, want %q", i, line.Message, wantMsg)
+			}
+			seenIDs[line.ID]++
+			if seenIDs[line.ID] > 1 {
+				t.Fatalf("duplicate line ID %q at index %d", line.ID, i)
+			}
+		}
+		// After draining [now-5m, now-2m] (~12-13 pages), subsequent idle ticks
+		// must not keep querying the store because now-1m > end.
+		if calls := historyCalls.Load(); calls > 14 {
+			t.Errorf("settled past-window backlog made %d History calls, want <= 14 (no idle replays)", calls)
+		}
+	})
+
+	t.Run("saturated single instant advances past it", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		start := now.Add(-5 * time.Minute)
+		atBurst := now.Add(-4 * time.Minute)
+		afterBurst := now.Add(-3 * time.Minute)
+		end := now.Add(-2 * time.Minute)
+		stream := map[string]string{
+			"namespace":  "tea-m1045-burst-sandbox",
+			LabelSandbox: sbxMine,
+			LabelType:    LogTypeSandbox,
+			LabelLevel:   "info",
+		}
+		entries := make([]timedStoreEntry, 0, maxLogLimit+1)
+		for i := range maxLogLimit {
+			entries = append(entries, timedStoreEntry{stream: stream, at: atBurst, msg: fmt.Sprintf("same-ns-%03d", i)})
+		}
+		entries = append(entries, timedStoreEntry{stream: stream, at: afterBurst, msg: "after-burst"})
+		loki := newTimedLokiServer(t, entries)
+		sb := &scriptedSandboxes{workspace: "tea-m1045-burst", visible: []string{sbxMine}}
+		svc := sandboxTailService(NewLokiSource(loki.srv.URL, loki.srv.Client()), sb)
+		ctx, cancel := context.WithCancel(context.Background())
+		var gotMu sync.Mutex
+		var got []LogEntry
+		done := make(chan error, 1)
+		go func() {
+			done <- svc.FollowLogs(ctx, LogQuery{App: sbxGroup, Sandbox: []string{sbxMine}, Since: start, End: end}, func(e LogEntry) error {
+				gotMu.Lock()
+				got = append(got, e)
+				gotMu.Unlock()
+				return nil
+			})
+		}()
+		waitFor(t, func() bool {
+			gotMu.Lock()
+			defer gotMu.Unlock()
+			return len(got) >= maxLogLimit+1
+		})
+		cancel()
+		<-done
+		gotMu.Lock()
+		defer gotMu.Unlock()
+		if len(got) != maxLogLimit+1 || got[len(got)-1].Message != "after-burst" {
+			t.Fatalf("saturated instant emitted %d lines (last=%q), want %d ending with after-burst", len(got), got[len(got)-1].Message, maxLogLimit+1)
+		}
+	})
+
+	t.Run("idle poll stays bounded on an open stream", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		start := now.Add(-3 * time.Hour)
+		stream := map[string]string{
+			"namespace":  "tea-m1045-idle-sandbox",
+			LabelSandbox: sbxMine,
+			LabelType:    LogTypeSandbox,
+			LabelLevel:   "info",
+		}
+		loki := newTimedLokiServer(t, []timedStoreEntry{
+			{stream: stream, at: now.Add(-2 * time.Hour), msg: "old-2h-line"},
+		})
+		sb := &scriptedSandboxes{workspace: "tea-m1045-idle", visible: []string{sbxMine}}
+		svc := sandboxTailService(NewLokiSource(loki.srv.URL, loki.srv.Client()), sb)
+		ctx, cancel := context.WithCancel(context.Background())
+		var gotMu sync.Mutex
+		var got []LogEntry
+		done := make(chan error, 1)
+		go func() {
+			done <- svc.FollowLogs(ctx, LogQuery{App: sbxGroup, Sandbox: []string{sbxMine}, Since: start}, func(e LogEntry) error {
+				gotMu.Lock()
+				got = append(got, e)
+				gotMu.Unlock()
+				return nil
+			})
+		}()
+		waitFor(t, func() bool { return len(loki.recorded()) >= 3 })
+		cancel()
+		<-done
+		gotMu.Lock()
+		if len(got) != 1 || got[0].Message != "old-2h-line" {
+			t.Fatalf("emitted = %+v, want [old-2h-line]", got)
+		}
+		gotMu.Unlock()
+		qs := loki.recorded()
+		if !qs[0].start.Equal(start) {
+			t.Errorf("initial catch-up started at %s, want %s", qs[0].start, start)
+		}
+		for i := 1; i < len(qs); i++ {
+			if span := qs[i].end.Sub(qs[i].start); span > time.Minute+2*time.Second {
+				t.Errorf("idle poll %d spanned %s (%s..%s), want <= %s", i, span, qs[i].start, qs[i].end, time.Minute)
+			}
+		}
+	})
+
+	t.Run("a long backlog does not wait for the poll interval", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		start := now.Add(-5 * time.Minute)
+		stream := map[string]string{
+			"namespace":  "tea-m1045-behind-sandbox",
+			LabelSandbox: sbxMine,
+			LabelType:    LogTypeSandbox,
+			LabelLevel:   "info",
+		}
+		const total = 2*storeTailMaxPages*maxLogLimit + 50 // three polls
+		entries := make([]timedStoreEntry, total)
+		for i := range entries {
+			entries[i] = timedStoreEntry{stream: stream, at: start.Add(time.Duration(i) * 100 * time.Millisecond), msg: fmt.Sprintf("b-%04d", i)}
+		}
+		loki := newTimedLokiServer(t, entries)
+		svc := sandboxTailService(NewLokiSource(loki.srv.URL, loki.srv.Client()), &scriptedSandboxes{workspace: "tea-m1045-behind", visible: []string{sbxMine}})
+		svc.RequestPollInterval = time.Hour
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		count := 0
+		_ = svc.FollowLogs(ctx, LogQuery{App: sbxGroup, Sandbox: []string{sbxMine}, Since: start}, func(LogEntry) error {
+			if count++; count == total {
+				cancel()
+			}
+			return nil
+		})
+		if count != total {
+			t.Fatalf("emitted %d lines before the first poll interval, want all %d", count, total)
+		}
+	})
+
+	t.Run("a refresh keeps an ended sandbox until its backlog is read", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		start := now.Add(-time.Hour)
+		ended := now.Add(-20 * time.Minute)
+		sb := &scriptedSandboxes{workspace: "tea-m1045-ended", timed: []scriptedSandbox{
+			{id: sbxMine, createdAt: start.Add(-time.Hour), terminatedAt: ended},
+		}}
+		mem := &sandboxMemoryStore{}
+		const total = 2*storeTailMaxPages*maxLogLimit + 50 // three polls
+		for i := range total {
+			mem.add("tea-m1045-ended"+sbxSandboxs, sbxMine, "info", start.Add(time.Duration(i)*time.Second), fmt.Sprintf("e-%04d", i))
+		}
+		svc := sandboxTailService(mem.history, sb)
+		svc.RevalidateInterval = 5 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		count := 0
+		_ = svc.FollowLogs(ctx, LogQuery{App: sbxGroup, Since: start}, func(LogEntry) error {
+			if count++; count%maxLogLimit == 0 {
+				// A refresh lands between two pages.
+				_, before := sb.callCount()
+				waitFor(t, func() bool { _, fresh := sb.callCount(); return fresh > before })
+			}
+			if count == total {
+				cancel()
+			}
+			return nil
+		})
+		if count != total {
+			t.Fatalf("emitted %d lines of an ended sandbox, want all %d", count, total)
+		}
+	})
+
+	t.Run("a store outage loses no line once caught up", func(t *testing.T) {
+		var mu sync.Mutex
+		var starts []time.Time
+		svc := sandboxTailService(func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			starts = append(starts, q.Since)
+			if len(starts) > 1 && len(starts) < 5 {
+				return nil, errors.New("store down")
+			}
+			return nil, nil
+		}, &scriptedSandboxes{workspace: "tea-m1045-outage", visible: []string{sbxMine}})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- svc.FollowLogs(ctx, LogQuery{App: sbxGroup, Sandbox: []string{sbxMine}, Since: time.Now().Add(-time.Hour)}, func(LogEntry) error { return nil })
+		}()
+		waitFor(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(starts) >= 6
+		})
+		cancel()
+		<-done
+		mu.Lock()
+		defer mu.Unlock()
+		// Reads 2 to 4 fail, so read 5 still starts where read 2 did, however
+		// long the store was down, and read 6 moves on.
+		if !starts[1].After(starts[0]) || !starts[4].Equal(starts[1]) || !starts[5].After(starts[4]) {
+			t.Fatalf("reads started at %v, want reads 2 to 5 at one instant and read 6 later", starts[:6])
+		}
+	})
+
+	t.Run("filtered empty spans advance via ScanIncompleteError", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		start := now.Add(-30 * time.Minute)
+		t1 := now.Add(-20 * time.Minute)
+		t2 := now.Add(-10 * time.Minute)
+		end := now.Add(-10 * time.Second)
+		var mu sync.Mutex
+		var starts []time.Time
+		sb := &scriptedSandboxes{workspace: "tea-m1045-scan", visible: []string{sbxMine}}
+		svc := sandboxTailService(func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+			mu.Lock()
+			starts = append(starts, q.Since)
+			step := len(starts)
+			mu.Unlock()
+			switch step {
+			case 1:
+				return nil, &ScanIncompleteError{ScannedTo: t1}
+			case 2:
+				return nil, &ScanIncompleteError{
+					Entries:   []LogEntry{{Timestamp: now.Add(-15 * time.Minute).Format(time.RFC3339Nano), Message: "match-1", Labels: map[string]string{LabelSandbox: sbxMine, LabelType: LogTypeSandbox}}},
+					ScannedTo: t2,
+				}
+			default:
+				if q.Since.Before(now.Add(-2 * time.Minute)) {
+					return []LogEntry{{Timestamp: now.Add(-30 * time.Second).Format(time.RFC3339Nano), Message: "match-2", Labels: map[string]string{LabelSandbox: sbxMine, LabelType: LogTypeSandbox}}}, nil
+				}
+				return nil, nil
+			}
+		}, sb)
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		var got []LogEntry
+		_ = svc.FollowLogs(ctx, LogQuery{App: sbxGroup, Sandbox: []string{sbxMine}, Since: start, End: end, Search: []string{"match"}}, func(e LogEntry) error {
+			got = append(got, e)
+			return nil
+		})
+		if len(got) != 2 || got[0].Message != "match-1" || got[1].Message != "match-2" {
+			t.Fatalf("filtered scan emitted %+v, want [match-1 match-2]", got)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(starts) < 3 || !starts[0].Equal(start) || !starts[1].Equal(t1) || !starts[2].Equal(t2) {
+			t.Fatalf("scan starts = %v, want [%s %s %s ...]", starts, start, t1, t2)
+		}
+	})
+
+	t.Run("cancellation stops mid-backlog", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		start := now.Add(-5 * time.Minute)
+		end := now.Add(-2 * time.Minute)
+		stream := map[string]string{
+			"namespace":  "tea-m1045-cancel-sandbox",
+			LabelSandbox: sbxMine,
+			LabelType:    LogTypeSandbox,
+			LabelLevel:   "info",
+		}
+		entries := make([]timedStoreEntry, 1150)
+		for i := range entries {
+			entries[i] = timedStoreEntry{stream: stream, at: start.Add(time.Duration(i) * 100 * time.Millisecond), msg: fmt.Sprintf("c-%04d", i)}
+		}
+		loki := newTimedLokiServer(t, entries)
+		var historyCalls atomic.Int32
+		baseHistory := NewLokiSource(loki.srv.URL, loki.srv.Client())
+		sb := &scriptedSandboxes{workspace: "tea-m1045-cancel", visible: []string{sbxMine}}
+		svc := sandboxTailService(func(ctx context.Context, ns string, q LogQuery) ([]LogEntry, error) {
+			historyCalls.Add(1)
+			return baseHistory(ctx, ns, q)
+		}, sb)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		count := 0
+		err := svc.FollowLogs(ctx, LogQuery{App: sbxGroup, Sandbox: []string{sbxMine}, Since: start, End: end}, func(LogEntry) error {
+			count++
+			if count == 150 {
+				cancel()
+			}
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled mid-backlog err = %v, want context.Canceled", err)
+		}
+		if calls := historyCalls.Load(); calls > 2 {
+			t.Errorf("cancel at line 150 still ran %d History page reads, want <= 2", calls)
+		}
+	})
+
+	t.Run("SSE reconnect respects Last-Event-ID and explicit start", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		t210 := now.Add(-210 * time.Second)
+		t150 := now.Add(-150 * time.Second)
+		t120 := now.Add(-120 * time.Second)
+		t20 := now.Add(-20 * time.Second)
+		end := now.Add(-10 * time.Second)
+		t3 := now.Add(-3 * time.Second)
+		stream := map[string]string{
+			"namespace":  "tea-m1045-sse-sandbox",
+			LabelSandbox: sbxMine,
+			LabelType:    LogTypeSandbox,
+			LabelLevel:   "info",
+		}
+		loki := newTimedLokiServer(t, []timedStoreEntry{
+			{stream: stream, at: t210, msg: "aged-210s"},
+			{stream: stream, at: t150, msg: "aged-150s"},
+			{stream: stream, at: t120, msg: "aged-120s"},
+			{stream: stream, at: t20, msg: "aged-20s"},
+			{stream: stream, at: t3, msg: "aged-3s"},
+		})
+		sb := &scriptedSandboxes{workspace: "tea-m1045-sse", visible: []string{sbxMine}}
+		svc := sandboxTailService(NewLokiSource(loki.srv.URL, loki.srv.Client()), sb)
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		startQ := url.QueryEscape(now.Add(-3 * time.Minute).Format(time.RFC3339Nano))
+		endQ := url.QueryEscape(end.Format(time.RFC3339Nano))
+
+		// Later Last-Event-ID (120s ago, still older than 1m) wins over startTime (3m ago).
+		gotLater, _ := subscribeCollect(t, srv.URL, "sse", "/v1/logs/subscribe?resource="+sbxGroup+"&sandbox="+sbxMine+"&startTime="+startQ+"&endTime="+endQ, t120.Format(time.RFC3339Nano), 2, 80*time.Millisecond)
+		if _, msgs := renderLogIDsAndMessages(gotLater); !slices.Equal(msgs, []string{"aged-120s", "aged-20s"}) {
+			t.Errorf("SSE reconnect with later Last-Event-ID = %v, want [aged-120s aged-20s]", msgs)
+		}
+
+		// Older Last-Event-ID (210s ago) yields to explicit startTime (3m ago).
+		gotOlder, _ := subscribeCollect(t, srv.URL, "sse", "/v1/logs/subscribe?resource="+sbxGroup+"&sandbox="+sbxMine+"&startTime="+startQ+"&endTime="+endQ, t210.Format(time.RFC3339Nano), 3, 80*time.Millisecond)
+		if _, msgs := renderLogIDsAndMessages(gotOlder); !slices.Equal(msgs, []string{"aged-150s", "aged-120s", "aged-20s"}) {
+			t.Errorf("SSE reconnect with older Last-Event-ID = %v, want [aged-150s aged-120s aged-20s]", msgs)
+		}
+
+		// Dashboard SSE reconnect with Last-Event-ID only (no explicit startTime or endTime).
+		gotResumeOnly, _ := subscribeCollect(t, srv.URL, "sse", "/v1/logs/subscribe?resource="+sbxGroup+"&ownerId=tea-m1045-sse&sandbox="+sbxMine, t120.Format(time.RFC3339Nano), 3, 80*time.Millisecond)
+		if _, msgs := renderLogIDsAndMessages(gotResumeOnly); !slices.Equal(msgs, []string{"aged-120s", "aged-20s", "aged-3s"}) {
+			t.Errorf("SSE reconnect with Last-Event-ID only = %v, want [aged-120s aged-20s aged-3s]", msgs)
+		}
+	})
+}
+
+// w36/m1045 DoD 1 against the real Loki container (when BEX_TEST_LOKI_URL is set).
+func TestSandboxTailBoundedWindowWithRealLoki(t *testing.T) {
+	base := os.Getenv("BEX_TEST_LOKI_URL")
+	if base == "" {
+		testenv.Skip(t, "BEX_TEST_LOKI_URL not set")
+	}
+	base = strings.TrimRight(base, "/")
+	now := time.Now().UTC().Truncate(time.Second)
+	ws := fmt.Sprintf("tea-m1045-loki-%d", time.Now().UnixNano())
+	start := now.Add(-3 * time.Minute)
+	end := now.Add(-10 * time.Second)
+	lokiPush(t, base,
+		sandboxLine(ws, sbxMine, "info", start, "loki-at-start"),
+		sandboxLine(ws, sbxMine, "info", now.Add(-120*time.Second), "loki-aged-120s"),
+		sandboxLine(ws, sbxMine, "info", now.Add(-20*time.Second), "loki-aged-20s"),
+		sandboxLine(ws, sbxMine, "info", end, "loki-at-end"),
+		sandboxLine(ws, sbxMine, "info", now.Add(-3*time.Second), "loki-aged-3s"),
+	)
+	hc := &http.Client{Timeout: 30 * time.Second}
+	sb := &scriptedSandboxes{workspace: ws, visible: []string{sbxMine}}
+	svc := sandboxTailService(NewLokiSource(base, hc), sb)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	startQ := url.QueryEscape(start.Format(time.RFC3339Nano))
+	endQ := url.QueryEscape(end.Format(time.RFC3339Nano))
+	want := []string{"loki-at-start", "loki-aged-120s", "loki-aged-20s", "loki-at-end"}
+	// Wait for Loki to index the pushed lines before checking subscribe.
+	waitFor(t, func() bool {
+		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+sbxGroup+"&sandbox="+sbxMine+"&direction=forward&limit=100&startTime="+startQ+"&endTime="+endQ)
+		var page renderLogList
+		return rec.Code == http.StatusOK && json.Unmarshal(rec.Body.Bytes(), &page) == nil && len(page.Logs) == len(want)
+	})
+	for _, transport := range []string{"ws", "ndjson", "sse"} {
+		got, _ := subscribeCollect(t, srv.URL, transport, "/v1/logs/subscribe?resource="+sbxGroup+"&sandbox="+sbxMine+"&startTime="+startQ+"&endTime="+endQ, "", len(want), 150*time.Millisecond)
+		if _, msgs := renderLogIDsAndMessages(got); !slices.Equal(msgs, want) {
+			t.Errorf("real Loki %s = %v, want %v", transport, msgs, want)
+		}
 	}
 }

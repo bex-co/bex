@@ -2653,6 +2653,10 @@ func (c *requestCursor) admit(e LogEntry) bool {
 	if err != nil {
 		return false
 	}
+	return c.admitAt(ts, e)
+}
+
+func (c *requestCursor) admitAt(ts time.Time, e LogEntry) bool {
 	if ts.Before(c.at) {
 		return false
 	}

@@ -167,13 +167,12 @@ func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuer
 }
 
 // followJobLogs tails a job's lines from the store, as a sandbox group's are
-// tailed: a poll of the window since the last line, each line once. It
-// re-checks the caller's access to the job's service as a service's tail does.
+// tailed (storeTailState). It re-checks the caller's access to the job's
+// service as a service's tail does, and, like one, ends without a reason when
+// that access is gone.
 func (s *Service) followJobLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
 	jobID := q.App
-	if q.Since.IsZero() {
-		q.Since = time.Now().Add(-time.Second)
-	}
+	q.Since = s.storeTailSince(q)
 	app, ok, err := s.jobTarget(ctx, &q)
 	if err != nil {
 		return err
@@ -186,36 +185,15 @@ func (s *Service) followJobLogs(ctx context.Context, q LogQuery, emit func(LogEn
 		return s.revalidateTailTarget(ctx, namespace, name)
 	}))
 	defer stopWatchdog()
-	pq := q.normalized()
-	pq.Direction, pq.Limit, pq.End = DirectionForward, maxLogLimit, time.Time{}
-	cursor := &requestCursor{at: q.Since, seen: map[string]struct{}{}}
-	poll := func() error {
+	pq, st := newStoreTailState(q)
+	err = s.runStoreTail(ctx, func() (bool, error) {
 		if !ok {
-			return nil
+			return false, nil
 		}
-		return s.drainStoreTail(ctx, namespace, jobID, pq, cursor, emit)
+		return s.drainStoreTail(ctx, namespace, jobID, pq, st, emit)
+	}, heartbeat)
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	if err := poll(); err != nil {
-		return err
-	}
-	ticker := time.NewTicker(s.requestPollInterval())
-	defer ticker.Stop()
-	beat := time.NewTicker(s.tailHeartbeatInterval())
-	defer beat.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			if err := poll(); err != nil {
-				return err
-			}
-		case <-beat.C:
-			if heartbeat != nil {
-				if err := heartbeat(); err != nil {
-					return err
-				}
-			}
-		}
-	}
+	return err
 }

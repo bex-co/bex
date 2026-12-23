@@ -19,6 +19,7 @@ package logs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,8 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // w6/328: Render's /v1/logs and /v1/logs/values answer a window they will not
@@ -579,6 +582,46 @@ func TestMaxQueryHoursClampsEveryLogRead(t *testing.T) {
 		}
 		if from, _ := lokiWindow(t, f); from.Before(before.Add(-24*time.Hour)) || from.After(time.Now().Add(-24*time.Hour)) {
 			t.Errorf("%s from 20 days back: store read from %s, want the 24 hours before now", r.name, from.UTC())
+		}
+	}
+}
+
+// The tails that read the store, a sandbox group's and a one-off job's, start
+// where a history read of their window does (w36/m1045).
+func TestMaxQueryHoursClampsStoreBackedTails(t *testing.T) {
+	app := sampleApp("web")
+	app.Labels = map[string]string{core.LabelTenant: "tea-home", core.LabelAppID: jobLogSrvID}
+	svc := newService(nil, app)
+	svc.Base.Workspace = homeWorkspaceOnly{}
+	svc.Jobs = jobLookup{jobLogID: {ID: jobLogID, ServiceName: jobLogSrvID, TenantID: "tea-home"}}
+	svc.Sandboxes = &scriptedSandboxes{workspace: "tea-home", visible: []string{sbxMine}}
+	svc.MaxQueryHours = 24
+	now := time.Now().Truncate(time.Second)
+	end := now.Add(-48 * time.Hour)
+	for _, resource := range []string{sbxGroup, jobLogID} {
+		for _, tc := range []struct {
+			name     string
+			end      time.Time
+			earliest time.Time
+		}{
+			{"to 48 hours back", end, end.Add(-24 * time.Hour)},
+			{"with no end", time.Time{}, now.Add(-24 * time.Hour)},
+		} {
+			ctx, cancel := context.WithCancel(core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "session"}))
+			var from time.Time
+			svc.History = func(_ context.Context, _ string, q LogQuery) ([]LogEntry, error) {
+				from = q.Since
+				cancel()
+				return nil, nil
+			}
+			err := svc.FollowLogs(ctx, LogQuery{App: resource, Since: now.Add(-20 * 24 * time.Hour), End: tc.end}, func(LogEntry) error { return nil })
+			cancel()
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("%s, 20 days %s: %v, want the tail followed", resource, tc.name, err)
+			}
+			if from.Before(tc.earliest) || from.After(tc.earliest.Add(time.Minute)) {
+				t.Errorf("%s, 20 days %s: store read from %s, want %s", resource, tc.name, from.UTC(), tc.earliest.UTC())
+			}
 		}
 	}
 }
