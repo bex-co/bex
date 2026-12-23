@@ -50,7 +50,7 @@ limitations under the License.
 // cluster-internal listener and authenticated by a static bearer
 // (BEX_KRATOS_SETTINGS_GUARD_TOKEN) that only Kratos holds. The settings
 // flow's after-save profile hook (changed.go, w7/105) shares both; it guards
-// nothing.
+// nothing. The sign-up and sign-in hooks are signup.go.
 package settingsguard
 
 import (

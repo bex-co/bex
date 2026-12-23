@@ -31,6 +31,11 @@ const ruAuth: Record<string, TranslationEntry> = {
     description:
       "Document title for the post-recovery reset-password landing page (renders the settings flow's password field)",
   },
+  "auth.registerResetPassword": {
+    message: "Сбросить или задать пароль",
+    description:
+      "Sign-up, after the message that the email already has an account: link to forgot-password",
+  },
   "auth.verificationTitle": {
     message: "Подтвердите адрес эл. почты",
     description: "Verification page hero title",
@@ -664,6 +669,12 @@ const ruAuth: Record<string, TranslationEntry> = {
       "Подтвердите адрес электронной почты, прежде чем подключать другой способ входа.",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
+  "auth.providerEmailUnverified": {
+    message:
+      "Адрес электронной почты этого аккаунта не подтверждён. Подтвердите его у провайдера и повторите попытку или зарегистрируйтесь по адресу электронной почты.",
+    description:
+      "Sign-up through GitHub or another provider whose account email is not verified there (bex message 4100007)",
   },
   "auth.submitThrottled": {
     message: "Слишком много попыток. Повторите попытку через несколько минут.",

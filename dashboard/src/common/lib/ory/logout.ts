@@ -1,3 +1,4 @@
+import { forgetOAuthContinue } from "@/features/onboarding/lib/password-setup";
 import type { FrontendApi } from "@ory/client-fetch";
 import { createFrontendApi } from "@/common/lib/ory/frontend";
 import { invalidateSessionCache } from "@/common/server-fn/session";
@@ -45,6 +46,8 @@ export async function clearBrowserAccountState(): Promise<void> {
   // next account signed in here.
   forgetReauthDrafts();
   forgetSqlHistory();
+  // And the client sign-in its sign-up was to go on to.
+  forgetOAuthContinue();
   // And the browser's other tabs: each one still showing this account reloads
   // as signed out (tab-account.ts).
   announceSignOut();

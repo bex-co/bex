@@ -348,6 +348,20 @@ describe("handleLoginChallenge", () => {
     );
   });
 
+  it("has a sign-up that still owes its password choose it first, then come back", async () => {
+    const calls = mockUpstreams({
+      sessionBody: session({
+        authentication_methods: [{ method: "code", aal: "aal1" }],
+      }),
+    });
+    const response = await handleLoginChallenge(req());
+    expect(response?.status).toBe(302);
+    expect(response?.headers.get("location")).toBe(
+      `/setup/password?next=${encodeURIComponent(`/auth/login?login_challenge=${CHALLENGE}`)}`,
+    );
+    expect(hydraCalls(calls)).toHaveLength(0);
+  });
+
   it("renders the page for a visit with no login challenge, asking nobody", async () => {
     const calls = mockUpstreams();
     expect(await handleLoginChallenge(req(""))).toBeNull();

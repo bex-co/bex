@@ -12,15 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useEffect } from "react";
-import { useNavigate } from "@tanstack/react-router";
-import { currentHref } from "@/common/lib/safe-next";
 import { useRootContext } from "@/common/hooks/use-root-context";
 import { VerificationRouteSkeleton } from "@/common/components/auth-route-skeletons";
 import {
   emailVerificationPath,
   emailVerificationRequired,
 } from "../lib/email-verification";
+import { useWallRedirect } from "../hooks/use-wall-redirect";
 
 /**
  * The verification wall for every chrome (authenticated, in-app) route
@@ -47,18 +45,10 @@ export function EmailVerificationGate({
 }: {
   children: React.ReactNode;
 }) {
-  const navigate = useNavigate();
   const { session } = useRootContext();
   const blocked = emailVerificationRequired(session);
 
-  useEffect(() => {
-    if (!blocked) return;
-    void navigate({
-      to: "/",
-      href: emailVerificationPath(currentHref()),
-      replace: true,
-    });
-  }, [blocked, navigate]);
+  useWallRedirect(blocked, emailVerificationPath);
 
   if (blocked) return <VerificationRouteSkeleton />;
   return children;

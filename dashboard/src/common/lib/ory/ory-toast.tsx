@@ -1,13 +1,8 @@
-import { useContext } from "react";
-import { IntlContext, IntlProvider, useIntl } from "react-intl";
+import { useIntl } from "react-intl";
 import { XIcon } from "lucide-react";
 import { toast } from "sonner";
-import {
-  OryLocales,
-  messageTestId,
-  type OryToastProps,
-} from "@ory/elements-react";
-import { useTranslations } from "@/common/hooks/use-translations";
+import { messageTestId, type OryToastProps } from "@ory/elements-react";
+import { OryIntl } from "@/common/lib/ory/ory-intl";
 import { useOryMessageText } from "@/common/lib/ory/ory-message-text";
 import { cn } from "@/common/lib/utils/utils.ts";
 
@@ -18,7 +13,8 @@ import { cn } from "@/common/lib/utils/utils.ts";
  * Ory's toast is styled with `.ory-elements .bg-interface-…` selectors, but
  * sonner portals it into the app-wide `<AppToaster />` — outside any
  * `.ory-elements` or `<IntlProvider>` ancestor — so none of those rules match
- * and `useIntl()` would throw without the provider this toast brings itself.
+ * and `useIntl()` would throw without the provider this toast brings itself
+ * (`OryIntl`).
  * Bringing it here rather than around the Toaster keeps `react-intl` and
  * `OryLocales` off non-Ory pages, and the toast stays translated after its
  * page is left while it is still open. Copy and test ids mirror Ory's
@@ -27,26 +23,10 @@ import { cn } from "@/common/lib/utils/utils.ts";
  * w7/m465) reads in the dashboard's language.
  */
 export function OryToast(props: OryToastProps) {
-  const existingIntl = useContext(IntlContext);
-  const { i18n: i18next } = useTranslations();
-
-  if (existingIntl) {
-    return <OryToastBody {...props} />;
-  }
-
-  const locale = i18next.language || "en";
-  const messages = (OryLocales as Record<string, Record<string, string>>)[
-    locale
-  ];
-
   return (
-    <IntlProvider
-      locale={locale}
-      defaultLocale="en"
-      messages={messages ?? OryLocales.en}
-    >
+    <OryIntl>
       <OryToastBody {...props} />
-    </IntlProvider>
+    </OryIntl>
   );
 }
 

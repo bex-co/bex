@@ -1,6 +1,40 @@
 import type { TranslationEntry } from "@/i18n";
 
 const ko: Record<string, TranslationEntry> = {
+  "onboarding.passwordSetupTitle": {
+    message: "비밀번호 설정",
+    description: "Title of the last step of an email sign-up (/setup/password)",
+  },
+  "onboarding.passwordSetupSubtitle": {
+    message:
+      "이메일 주소가 확인되었습니다. 로그인에 사용할 비밀번호를 설정하세요.",
+    description:
+      "Password step subtitle, above the address the person just confirmed with a code",
+  },
+  "onboarding.passwordSetupSubmit": {
+    message: "계속",
+    description: "Password step: saves the password and goes on",
+  },
+  "onboarding.passwordSetupFailed": {
+    message: "비밀번호를 저장하지 못했습니다. 다시 시도하세요.",
+    description:
+      "Password step: the save failed for a reason the sign-in service did not give",
+  },
+  "onboarding.passwordSetupExpired": {
+    message:
+      "이메일 주소를 확인한 지 시간이 지났습니다. 새 코드를 이메일로 보내 드리면 비밀번호를 설정할 수 있습니다.",
+    description:
+      "Password step subtitle on a later visit, when the email has to be confirmed again before a password can be set",
+  },
+  "onboarding.passwordSetupSendCode": {
+    message: "이메일로 코드 받기",
+    description:
+      "Password step on a later visit: signs out and emails an account recovery code",
+  },
+  "onboarding.passwordSetupSendCodeFailed": {
+    message: "처리하지 못했습니다. 다시 시도하세요.",
+    description: "Password step on a later visit: the button above failed",
+  },
   "onboarding.paymentSetupTitle": {
     message: "결제 수단 추가",
     description: "Sign-up payment wall hero title (/setup/payment)",

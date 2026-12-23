@@ -1,4 +1,5 @@
 import type { UiNode, UiText } from "@ory/client-fetch";
+import { parseBody } from "./json-body";
 
 /**
  * Traefik refuses a client's Kratos self-service submit past its budget
@@ -20,8 +21,8 @@ import type { UiNode, UiText } from "@ory/client-fetch";
  */
 
 /**
- * bex's id for the message. Kratos leaves the 41xxxxx range to integrations
- * (4100001, 4100002 and 4100004 are the settings guard's), so no Kratos message and
+ * bex's id for the message. Kratos leaves the 41xxxxx range to integrations (the
+ * others up to 4100007 are bex-api's Kratos web hooks'), so no Kratos message and
  * no Ory translation shares it; `ory-message-text.ts` words it.
  */
 export const SUBMIT_THROTTLED_MESSAGE_ID = 4100003;
@@ -53,15 +54,6 @@ function valueAt(body: unknown, path: string): unknown {
           : undefined,
       body,
     );
-}
-
-function parseBody(body: BodyInit | null | undefined): unknown {
-  if (typeof body !== "string") return undefined;
-  try {
-    return JSON.parse(body);
-  } catch {
-    return undefined;
-  }
 }
 
 /** The submit's flow kind and id, or null when the request is not a self-service submit. */

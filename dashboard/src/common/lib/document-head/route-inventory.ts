@@ -134,6 +134,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "services.$serviceId.shell.tsx",
     "services.index.tsx",
     "settings.tsx",
+    "setup.password.tsx",
     "setup.payment.tsx",
     "static.$serviceId.compute.tsx",
     "static.$serviceId.deploys.$deployId.tsx",

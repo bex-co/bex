@@ -1,3 +1,5 @@
+import type { UiNode, UiText } from "@ory/client-fetch";
+
 /**
  * Kratos answers a refused call with a machine-readable id — `session_aal2_required`,
  * `session_already_available`, `browser_location_change_required`, … — and that id,
@@ -14,15 +16,32 @@
 export async function oryErrorInfo(
   err: unknown,
 ): Promise<{ id?: string; redirectBrowserTo?: string }> {
-  const response = (err as { response?: Response })?.response;
-  if (!response) return {};
+  const body = (await errorBody(err)) as {
+    error?: { id?: string };
+    redirect_browser_to?: string;
+  } | null;
+  return { id: body?.error?.id, redirectBrowserTo: body?.redirect_browser_to };
+}
+
+/** The error a refused submit's flow carries, on a field or on the form, or
+ *  null when the answer is no flow. */
+export async function oryFlowError(err: unknown): Promise<UiText | null> {
+  const body = (await errorBody(err)) as {
+    ui?: { nodes?: UiNode[]; messages?: UiText[] };
+  } | null;
+  const messages = [
+    ...(body?.ui?.nodes ?? []).flatMap((node) => node.messages),
+    ...(body?.ui?.messages ?? []),
+  ];
+  return messages.find(({ type }) => type === "error") ?? null;
+}
+
+async function errorBody(err: unknown): Promise<unknown> {
+  const response = (err as { response?: Response } | null)?.response;
+  if (!response) return null;
   try {
-    const body = (await response.clone().json()) as {
-      error?: { id?: string };
-      redirect_browser_to?: string;
-    };
-    return { id: body.error?.id, redirectBrowserTo: body.redirect_browser_to };
+    return await response.clone().json();
   } catch {
-    return {};
+    return null;
   }
 }

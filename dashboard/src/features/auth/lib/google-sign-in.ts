@@ -1,8 +1,5 @@
-import {
-  isUiNodeInputAttributes,
-  type LoginFlow,
-  type SettingsFlow,
-} from "@ory/client-fetch";
+import { isUiNodeInputAttributes, type SettingsFlow } from "@ory/client-fetch";
+import { csrfToken } from "@/common/lib/ory/csrf-token";
 import { createFrontendApi } from "@/common/lib/ory/frontend";
 import { oryErrorInfo } from "@/common/lib/ory/errors";
 
@@ -25,21 +22,6 @@ async function withReturnTo<T>(
     if (id !== "self_service_flow_return_to_forbidden") throw err;
     return create();
   }
-}
-
-/** The login flow's anti-CSRF token, which its oidc submit carries. */
-function csrfToken(flow: LoginFlow): string | undefined {
-  for (const { attributes } of flow.ui.nodes) {
-    if (
-      isUiNodeInputAttributes(attributes) &&
-      attributes.name === "csrf_token"
-    ) {
-      return typeof attributes.value === "string"
-        ? attributes.value
-        : undefined;
-    }
-  }
-  return undefined;
 }
 
 /** Whether the settings flow offers to link Google: the identity has no

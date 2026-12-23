@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { Session } from "@ory/client-fetch";
-import { safeNext } from "@/common/lib/safe-next";
+import { withNext } from "@/common/lib/safe-next";
 
 /** The verification wall (ADR075 D8 revision 2026-10-06, w2/m168). */
 export const EMAIL_VERIFICATION_PATH = "/auth/verification";
@@ -25,9 +25,7 @@ export const EMAIL_VERIFICATION_PATH = "/auth/verification";
  * AND re-validated when read, so a tampered value can never redirect.
  */
 export function emailVerificationPath(next?: string | null): string {
-  const target = safeNext(next);
-  if (target === "/") return EMAIL_VERIFICATION_PATH;
-  return `${EMAIL_VERIFICATION_PATH}?next=${encodeURIComponent(target)}`;
+  return withNext(EMAIL_VERIFICATION_PATH, next);
 }
 
 /** The session identity's trait email, or undefined when it has none. */

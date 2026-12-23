@@ -5,6 +5,10 @@ import type {
 } from "@ory/client-fetch";
 import { hydraAdmin } from "@/common/server-fn/hydra-admin";
 import { fetchSession, sessionTimeMs } from "@/common/server-fn/session";
+import {
+  passwordSetupPath,
+  passwordSetupRequired,
+} from "@/features/onboarding/lib/password-setup";
 
 // A signed-in browser answers its own OAuth2 login challenge (w7/079,
 // docs/ADR012-auth.md §7). Hydra sends every authorization to the dashboard
@@ -25,6 +29,9 @@ import { fetchSession, sessionTimeMs } from "@/common/server-fn/session";
 // Kratos: a signed-out browser, a skippable request, a client that asked for a
 // fresh login (`prompt=login`) or a recent one (`max_age`), a hint naming
 // another person, and any request whose parameters this cannot read.
+//
+// A session that still owes its password (ADR075 D8) answers nothing yet: the
+// person chooses it first, and that page comes back here with the challenge.
 //
 // Nothing is granted here. The consent route still decides every grant (a
 // third-party agent's consent page, the device page's Authorize click before
@@ -122,9 +129,10 @@ export function sessionLoginAccept(
 
 /**
  * The /auth/login document request. A redirect to Hydra when this browser's
- * session answers the login challenge, else null: the login page renders as
- * before and Kratos takes the challenge. Any failure is a null, so the worst
- * case is the password form this replaces.
+ * session answers the login challenge, or to the password step when the session
+ * still owes it, else null: the login page renders as before and Kratos takes
+ * the challenge. Any failure is a null, so the worst case is the password form
+ * this replaces.
  */
 export async function handleLoginChallenge(
   request: Request,
@@ -140,6 +148,13 @@ export async function handleLoginChallenge(
   const state = await fetchSession(cookie);
   if (state === "unknown" || !state.session) return null;
   const { session } = state;
+  if (passwordSetupRequired(session)) {
+    const { pathname, search } = new URL(request.url);
+    return new Response(null, {
+      status: 302,
+      headers: { location: passwordSetupPath(`${pathname}${search}`) },
+    });
+  }
 
   try {
     const login = await hydra.getOAuth2LoginRequest({ loginChallenge });

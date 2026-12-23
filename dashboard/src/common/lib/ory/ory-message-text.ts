@@ -3,12 +3,14 @@ import type { UiText } from "@ory/client-fetch";
 import { uiTextToFormattedMessage } from "@ory/elements-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { conjunctionList } from "@/common/lib/format/language";
+import { PROVIDER_UNVERIFIED_MESSAGE_ID } from "@/common/lib/ory/sign-up-code";
 import { SUBMIT_THROTTLED_MESSAGE_ID } from "@/common/lib/ory/submit-throttle";
 
 /**
  * bex's own messages that need no more than their id, by that id: the edge's
- * refusal of a submit past its budget (submit-throttle.ts) and two refusals of
- * bex-api's Kratos settings guard (`lego/backend/internal/settingsguard`).
+ * refusal of a submit past its budget (submit-throttle.ts) and the refusals of
+ * bex-api's Kratos web hooks (`lego/backend/internal/settingsguard`) that this
+ * dashboard's pages can meet.
  * Kratos leaves the 41xxxxx range to web hooks, so Ory Elements has no
  * translation for them and would show their English `text`; the dashboard words
  * them itself.
@@ -19,6 +21,8 @@ const BEX_MESSAGES: ReadonlyMap<number, string> = new Map([
   [4100001, "auth.emailChangeOff"],
   // Linking a provider before the email is verified.
   [4100004, "auth.settingsGuardLinkUnverified"],
+  // A sign-up through a provider that has not verified the account's email.
+  [PROVIDER_UNVERIFIED_MESSAGE_ID, "auth.providerEmailUnverified"],
 ]);
 
 /**
@@ -45,7 +49,7 @@ function guardWorkspaces(message: UiText): string[] | null {
  * catalog, a refused disconnect with the workspaces listed the language's way
  * ("A, B and C"); everything else as Ory Elements words it. A refused
  * disconnect that names no workspace keeps the server's text, which does. Must
- * render inside an Ory flow (it reads Ory's react-intl context).
+ * render inside an Ory flow or `OryIntl` (it reads Ory's react-intl context).
  */
 export function useOryMessageText(message: UiText): string {
   const intl = useIntl();

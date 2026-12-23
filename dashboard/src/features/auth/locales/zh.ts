@@ -30,6 +30,11 @@ const zhAuth: Record<string, TranslationEntry> = {
     description:
       "Document title for the post-recovery reset-password landing page (renders the settings flow's password field)",
   },
+  "auth.registerResetPassword": {
+    message: "重置或设置密码",
+    description:
+      "Sign-up, after the message that the email already has an account: link to forgot-password",
+  },
   "auth.verificationTitle": {
     message: "验证你的邮箱",
     description: "Verification page hero title",
@@ -642,6 +647,12 @@ const zhAuth: Record<string, TranslationEntry> = {
     message: "请先验证你的邮箱地址，再关联其他登录方式。",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
+  "auth.providerEmailUnverified": {
+    message:
+      "该账户的邮箱地址尚未验证。请在提供商处验证后重试，或使用邮箱地址注册。",
+    description:
+      "Sign-up through GitHub or another provider whose account email is not verified there (bex message 4100007)",
   },
   "auth.submitThrottled": {
     message: "尝试次数过多。请几分钟后再试。",

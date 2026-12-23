@@ -1,6 +1,41 @@
 import type { TranslationEntry } from "@/i18n";
 
 const de: Record<string, TranslationEntry> = {
+  "onboarding.passwordSetupTitle": {
+    message: "Passwort festlegen",
+    description: "Title of the last step of an email sign-up (/setup/password)",
+  },
+  "onboarding.passwordSetupSubtitle": {
+    message:
+      "Deine E-Mail-Adresse ist bestätigt. Lege das Passwort fest, mit dem du dich anmeldest.",
+    description:
+      "Password step subtitle, above the address the person just confirmed with a code",
+  },
+  "onboarding.passwordSetupSubmit": {
+    message: "Weiter",
+    description: "Password step: saves the password and goes on",
+  },
+  "onboarding.passwordSetupFailed": {
+    message:
+      "Dein Passwort konnte nicht gespeichert werden. Versuche es erneut.",
+    description:
+      "Password step: the save failed for a reason the sign-in service did not give",
+  },
+  "onboarding.passwordSetupExpired": {
+    message:
+      "Die Bestätigung deiner E-Mail-Adresse liegt schon eine Weile zurück. Wir senden dir einen neuen Code, danach kannst du ein Passwort festlegen.",
+    description:
+      "Password step subtitle on a later visit, when the email has to be confirmed again before a password can be set",
+  },
+  "onboarding.passwordSetupSendCode": {
+    message: "Code per E-Mail senden",
+    description:
+      "Password step on a later visit: signs out and emails an account recovery code",
+  },
+  "onboarding.passwordSetupSendCodeFailed": {
+    message: "Das hat nicht geklappt. Versuche es erneut.",
+    description: "Password step on a later visit: the button above failed",
+  },
   "onboarding.paymentSetupTitle": {
     message: "Zahlungsmethode hinzufügen",
     description: "Sign-up payment wall hero title (/setup/payment)",

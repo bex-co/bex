@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { Card, CardContent } from "@/common/components/ui/card";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   ReservedOryButton,
@@ -222,6 +223,28 @@ export function AuthRouteSkeleton({
       </div>
       {featureRail ? <AuthFeatureRailSkeleton /> : null}
     </PendingFrame>
+  );
+}
+
+/** `/setup/password`: one card with the password field and its button. */
+export function PasswordSetupRouteSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <AuthRouteSkeleton route="password-setup">
+      <Region name="password-setup-card">
+        <Card>
+          <CardContent className="space-y-6">
+            <div className="space-y-2">
+              <span className="relative block w-fit text-sm leading-none font-medium">
+                <ReservedText>{t("orySettings.passwordLabel")}</ReservedText>
+              </span>
+              <Skeleton className="h-9 w-full" />
+            </div>
+            <Skeleton className="h-9 w-full" />
+          </CardContent>
+        </Card>
+      </Region>
+    </AuthRouteSkeleton>
   );
 }
 

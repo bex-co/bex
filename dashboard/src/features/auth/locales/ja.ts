@@ -31,6 +31,11 @@ const jaAuth: Record<string, TranslationEntry> = {
     description:
       "Document title for the post-recovery reset-password landing page (renders the settings flow's password field)",
   },
+  "auth.registerResetPassword": {
+    message: "パスワードを再設定または設定",
+    description:
+      "Sign-up, after the message that the email already has an account: link to forgot-password",
+  },
   "auth.verificationTitle": {
     message: "メールアドレスを確認",
     description: "Verification page hero title",
@@ -666,6 +671,12 @@ const jaAuth: Record<string, TranslationEntry> = {
       "別のログイン方法を連携する前に、メールアドレスを確認してください。",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
+  "auth.providerEmailUnverified": {
+    message:
+      "そのアカウントのメールアドレスは確認されていません。プロバイダーで確認してからもう一度お試しいただくか、メールアドレスで登録してください。",
+    description:
+      "Sign-up through GitHub or another provider whose account email is not verified there (bex message 4100007)",
   },
   "auth.submitThrottled": {
     message: "試行回数が多すぎます。数分後にもう一度お試しください。",

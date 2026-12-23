@@ -30,6 +30,11 @@ const enAuth: Record<string, TranslationEntry> = {
     description:
       "Document title for the post-recovery reset-password landing page (renders the settings flow's password field)",
   },
+  "auth.registerResetPassword": {
+    message: "Reset or set a password",
+    description:
+      "Sign-up, after the message that the email already has an account: link to forgot-password",
+  },
   "auth.verificationTitle": {
     message: "Verify your email",
     description: "Verification page hero title",
@@ -657,6 +662,12 @@ const enAuth: Record<string, TranslationEntry> = {
       "Verify your email address before you connect another way to sign in.",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
+  "auth.providerEmailUnverified": {
+    message:
+      "That account's email address isn't verified. Verify it with the provider and try again, or sign up with your email address.",
+    description:
+      "Sign-up through GitHub or another provider whose account email is not verified there (bex message 4100007)",
   },
   "auth.submitThrottled": {
     message: "Too many attempts. Please try again in a few minutes.",

@@ -1,9 +1,14 @@
+import { Link } from "@tanstack/react-router";
 import type {
   OryFlowComponentOverrides,
+  OryMessageContentProps,
   OryNodeButtonProps,
 } from "@ory/elements-react";
 import { getOryComponents } from "@ory/elements-react/theme";
+import { useTranslations } from "@/common/hooks/use-translations";
+import { EMPTY_LOGIN_SEARCH } from "@/common/lib/auth/auth";
 import { oryAuthFormOverrides } from "@/common/lib/ory/auth-form-overrides";
+import { OryMessageContent } from "@/common/lib/ory/ory-message-content";
 import {
   SIGN_UP_TERMS_CLASS,
   SignUpTerms,
@@ -31,8 +36,45 @@ export function SignUpNodeButton(props: OryNodeButtonProps) {
   );
 }
 
+/** Kratos: an account with this email exists already. */
+const EMAIL_TAKEN = new Set([4000007, 4000028]);
+
+const messageLinkClass = "font-medium underline underline-offset-4";
+
 /**
- * The sign-up page's overrides: the auth flows' own, plus the terms line. Kept
+ * Ory's message, with the ways in when the email already has an account: the
+ * code step has no "Sign in" of its own, and someone who left an earlier
+ * sign-up before the password has none to sign in with.
+ */
+function SignUpMessageContent(props: OryMessageContentProps) {
+  const { t } = useTranslations();
+  if (!EMAIL_TAKEN.has(props.message.id))
+    return <OryMessageContent {...props} />;
+  return (
+    <span className="leading-normal">
+      <OryMessageContent {...props} />{" "}
+      <Link
+        to="/auth/login"
+        search={EMPTY_LOGIN_SEARCH}
+        className={messageLinkClass}
+      >
+        {t("oryCard.registrationFooterLink")}
+      </Link>
+      {" · "}
+      <Link
+        to="/auth/forgot-password"
+        search={{ flow: undefined }}
+        className={messageLinkClass}
+      >
+        {t("auth.registerResetPassword")}
+      </Link>
+    </span>
+  );
+}
+
+/**
+ * The sign-up page's overrides: the auth flows' own, plus the terms line and
+ * the way in for an email that has an account. Kept
  * out of `auth-form-overrides.tsx`, which the other auth pages' tests load
  * under a mocked `@ory/elements-react/theme`.
  */
@@ -40,4 +82,5 @@ export function SignUpNodeButton(props: OryNodeButtonProps) {
 export const oryRegistrationFormOverrides: OryFlowComponentOverrides = {
   ...oryAuthFormOverrides,
   Node: { ...oryAuthFormOverrides.Node, Button: SignUpNodeButton },
+  Message: { Content: SignUpMessageContent },
 };

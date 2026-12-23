@@ -1,6 +1,40 @@
 import type { TranslationEntry } from "@/i18n/config";
 
 const en: Record<string, TranslationEntry> = {
+  "onboarding.passwordSetupTitle": {
+    message: "Choose a password",
+    description: "Title of the last step of an email sign-up (/setup/password)",
+  },
+  "onboarding.passwordSetupSubtitle": {
+    message:
+      "Your email address is verified. Choose the password you'll sign in with.",
+    description:
+      "Password step subtitle, above the address the person just confirmed with a code",
+  },
+  "onboarding.passwordSetupSubmit": {
+    message: "Continue",
+    description: "Password step: saves the password and goes on",
+  },
+  "onboarding.passwordSetupFailed": {
+    message: "We couldn't save your password. Try again.",
+    description:
+      "Password step: the save failed for a reason the sign-in service did not give",
+  },
+  "onboarding.passwordSetupExpired": {
+    message:
+      "It's been a while since you confirmed your email address. We'll email you a new code, then you can choose a password.",
+    description:
+      "Password step subtitle on a later visit, when the email has to be confirmed again before a password can be set",
+  },
+  "onboarding.passwordSetupSendCode": {
+    message: "Email me a code",
+    description:
+      "Password step on a later visit: signs out and emails an account recovery code",
+  },
+  "onboarding.passwordSetupSendCodeFailed": {
+    message: "We couldn't start that. Try again.",
+    description: "Password step on a later visit: the button above failed",
+  },
   "onboarding.paymentSetupTitle": {
     message: "Add a payment method",
     description: "Sign-up payment wall hero title (/setup/payment)",
@@ -58,7 +92,8 @@ const en: Record<string, TranslationEntry> = {
   },
   "onboarding.paymentSetupSelfHostConfirmCancel": {
     message: "Keep my account",
-    description: "Dismisses the self-host exit dialog without deleting anything",
+    description:
+      "Dismisses the self-host exit dialog without deleting anything",
   },
   "onboarding.paymentSetupSelfHostError": {
     message: "The account could not be deleted. Nothing was changed.",
@@ -85,7 +120,8 @@ const en: Record<string, TranslationEntry> = {
   },
   "onboarding.gettingStartedTitle": {
     message: "Get started with bex",
-    description: "Getting-started checklist title on an empty workspace Overview",
+    description:
+      "Getting-started checklist title on an empty workspace Overview",
   },
   "onboarding.gettingStartedSubtitle": {
     message: "A few steps to your first deploy.",
@@ -93,7 +129,8 @@ const en: Record<string, TranslationEntry> = {
   },
   "onboarding.gettingStartedDismiss": {
     message: "Dismiss getting started",
-    description: "Accessible label of the getting-started checklist's dismiss button",
+    description:
+      "Accessible label of the getting-started checklist's dismiss button",
   },
   "onboarding.gettingStartedDone": {
     message: "Done",

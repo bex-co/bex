@@ -1,6 +1,39 @@
 import type { TranslationEntry } from "@/i18n/config";
 
 const zh: Record<string, TranslationEntry> = {
+  "onboarding.passwordSetupTitle": {
+    message: "设置密码",
+    description: "Title of the last step of an email sign-up (/setup/password)",
+  },
+  "onboarding.passwordSetupSubtitle": {
+    message: "你的邮箱已验证。请设置你的登录密码。",
+    description:
+      "Password step subtitle, above the address the person just confirmed with a code",
+  },
+  "onboarding.passwordSetupSubmit": {
+    message: "继续",
+    description: "Password step: saves the password and goes on",
+  },
+  "onboarding.passwordSetupFailed": {
+    message: "无法保存你的密码，请重试。",
+    description:
+      "Password step: the save failed for a reason the sign-in service did not give",
+  },
+  "onboarding.passwordSetupExpired": {
+    message:
+      "距离你确认邮箱已有一段时间。我们会发送一个新的验证码，之后你就可以设置密码。",
+    description:
+      "Password step subtitle on a later visit, when the email has to be confirmed again before a password can be set",
+  },
+  "onboarding.passwordSetupSendCode": {
+    message: "发送验证码到邮箱",
+    description:
+      "Password step on a later visit: signs out and emails an account recovery code",
+  },
+  "onboarding.passwordSetupSendCodeFailed": {
+    message: "操作失败，请重试。",
+    description: "Password step on a later visit: the button above failed",
+  },
   "onboarding.paymentSetupTitle": {
     message: "添加付款方式",
     description: "Sign-up payment wall hero title (/setup/payment)",
@@ -58,7 +91,8 @@ const zh: Record<string, TranslationEntry> = {
   },
   "onboarding.paymentSetupSelfHostConfirmCancel": {
     message: "保留我的账号",
-    description: "Dismisses the self-host exit dialog without deleting anything",
+    description:
+      "Dismisses the self-host exit dialog without deleting anything",
   },
   "onboarding.paymentSetupSelfHostError": {
     message: "账号删除失败，未做任何更改。",
@@ -85,7 +119,8 @@ const zh: Record<string, TranslationEntry> = {
   },
   "onboarding.gettingStartedTitle": {
     message: "开始使用 bex",
-    description: "Getting-started checklist title on an empty workspace Overview",
+    description:
+      "Getting-started checklist title on an empty workspace Overview",
   },
   "onboarding.gettingStartedSubtitle": {
     message: "完成以下几步，即可进行首次部署。",
@@ -93,7 +128,8 @@ const zh: Record<string, TranslationEntry> = {
   },
   "onboarding.gettingStartedDismiss": {
     message: "关闭入门指引",
-    description: "Accessible label of the getting-started checklist's dismiss button",
+    description:
+      "Accessible label of the getting-started checklist's dismiss button",
   },
   "onboarding.gettingStartedDone": {
     message: "已完成",

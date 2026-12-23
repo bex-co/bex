@@ -31,6 +31,11 @@ const deAuth: Record<string, TranslationEntry> = {
     description:
       "Document title for the post-recovery reset-password landing page (renders the settings flow's password field)",
   },
+  "auth.registerResetPassword": {
+    message: "Passwort zurücksetzen oder festlegen",
+    description:
+      "Sign-up, after the message that the email already has an account: link to forgot-password",
+  },
   "auth.verificationTitle": {
     message: "Bestätige deine E-Mail-Adresse",
     description: "Verification page hero title",
@@ -671,6 +676,12 @@ const deAuth: Record<string, TranslationEntry> = {
       "Bestätige deine E-Mail-Adresse, bevor du eine weitere Anmeldemethode verbindest.",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
+  "auth.providerEmailUnverified": {
+    message:
+      "Die E-Mail-Adresse dieses Kontos ist nicht bestätigt. Bestätige sie beim Anbieter und versuche es erneut, oder registriere dich mit deiner E-Mail-Adresse.",
+    description:
+      "Sign-up through GitHub or another provider whose account email is not verified there (bex message 4100007)",
   },
   "auth.submitThrottled": {
     message: "Zu viele Versuche. Bitte versuche es in ein paar Minuten erneut.",

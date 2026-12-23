@@ -31,6 +31,11 @@ const esAuth: Record<string, TranslationEntry> = {
     description:
       "Document title for the post-recovery reset-password landing page (renders the settings flow's password field)",
   },
+  "auth.registerResetPassword": {
+    message: "Restablecer o crear una contraseña",
+    description:
+      "Sign-up, after the message that the email already has an account: link to forgot-password",
+  },
   "auth.verificationTitle": {
     message: "Verifica tu correo",
     description: "Verification page hero title",
@@ -672,6 +677,12 @@ const esAuth: Record<string, TranslationEntry> = {
       "Verifica tu dirección de correo electrónico antes de conectar otra forma de iniciar sesión.",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
+  "auth.providerEmailUnverified": {
+    message:
+      "La dirección de correo de esa cuenta no está verificada. Verifícala con el proveedor e inténtalo de nuevo, o regístrate con tu correo electrónico.",
+    description:
+      "Sign-up through GitHub or another provider whose account email is not verified there (bex message 4100007)",
   },
   "auth.submitThrottled": {
     message: "Demasiados intentos. Vuelve a intentarlo en unos minutos.",

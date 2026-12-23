@@ -1,4 +1,6 @@
 import type { UiNode } from "@ory/client-fetch";
+import { readJson, rebuildJson } from "./json-body";
+import { createSignUpCodeFetch } from "./sign-up-code";
 import { createSubmitThrottleFetch } from "./submit-throttle";
 
 /**
@@ -64,29 +66,13 @@ type JsonObject = Record<string, unknown>;
 export function createFlowSanitizingFetch(fetchFn: typeof fetch): typeof fetch {
   return async (input, init) => {
     const response = await fetchFn(input, init);
-    if (!(response.headers.get("content-type") ?? "").includes("json")) {
-      return response;
-    }
-    let body: JsonObject;
-    try {
-      body = (await response.clone().json()) as JsonObject;
-    } catch {
-      return response; // not a parseable JSON body — leave it alone
-    }
+    const body = (await readJson(response)) as JsonObject | null | undefined;
     const ui = body?.ui as { nodes?: unknown } | undefined;
     if (!ui || !Array.isArray(ui.nodes)) return response;
     const nodes = ui.nodes as UiNode[];
     const deduped = dedupeUiNodes(nodes);
     if (deduped.length === nodes.length) return response;
-    // Rebuilt body is already decoded — don't re-advertise the wire encoding
-    // or its old length.
-    const headers = new Headers(response.headers);
-    headers.delete("content-encoding");
-    headers.delete("content-length");
-    return new Response(
-      JSON.stringify({ ...body, ui: { ...ui, nodes: deduped } }),
-      { status: response.status, statusText: response.statusText, headers },
-    );
+    return rebuildJson(response, { ...body, ui: { ...ui, nodes: deduped } });
   };
 }
 
@@ -95,8 +81,11 @@ export function createFlowSanitizingFetch(fetchFn: typeof fetch): typeof fetch {
  * Elements' `sdk.options`). Defers to the current global `fetch` per call so
  * test mocks and SSR runtimes keep working. It also answers the edge's 429 on
  * a self-service submit with the flow and Render's "Too many attempts"
- * (submit-throttle.ts, w7/m1091).
+ * (submit-throttle.ts, w7/m1091), and orders sign-up as email, code, password
+ * (sign-up-code.ts).
  */
 export const sanitizedFlowFetch: typeof fetch = createFlowSanitizingFetch(
-  createSubmitThrottleFetch((input, init) => fetch(input, init)),
+  createSignUpCodeFetch(
+    createSubmitThrottleFetch((input, init) => fetch(input, init)),
+  ),
 );

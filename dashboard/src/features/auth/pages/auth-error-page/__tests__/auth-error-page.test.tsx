@@ -45,6 +45,17 @@ describe("AuthErrorPage", () => {
     ).toHaveAttribute("href", "/auth/login");
   });
 
+  it("keeps a service fault's own words to its operator", async () => {
+    getFlowError.mockResolvedValue({
+      id: "err-5",
+      error: { code: 500, message: "dial tcp 10.0.0.1:8091", reason: "hook" },
+    });
+    render(<AuthErrorPage id="err-5" />);
+    expect(
+      await screen.findByText(/couldn't be completed/),
+    ).toBeInTheDocument();
+  });
+
   it("explains a known Kratos error id in the reader's language", async () => {
     getFlowError.mockResolvedValue({
       id: "err-2",

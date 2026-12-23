@@ -30,6 +30,11 @@ const koAuth: Record<string, TranslationEntry> = {
     description:
       "Document title for the post-recovery reset-password landing page (renders the settings flow's password field)",
   },
+  "auth.registerResetPassword": {
+    message: "비밀번호 재설정 또는 설정",
+    description:
+      "Sign-up, after the message that the email already has an account: link to forgot-password",
+  },
   "auth.verificationTitle": {
     message: "이메일 인증",
     description: "Verification page hero title",
@@ -653,6 +658,12 @@ const koAuth: Record<string, TranslationEntry> = {
     message: "다른 로그인 방법을 연결하기 전에 이메일 주소를 인증하세요.",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
+  "auth.providerEmailUnverified": {
+    message:
+      "해당 계정의 이메일 주소가 확인되지 않았습니다. 제공업체에서 확인한 후 다시 시도하거나 이메일 주소로 가입하세요.",
+    description:
+      "Sign-up through GitHub or another provider whose account email is not verified there (bex message 4100007)",
   },
   "auth.submitThrottled": {
     message: "시도 횟수가 너무 많습니다. 몇 분 후에 다시 시도하세요.",

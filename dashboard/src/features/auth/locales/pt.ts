@@ -31,6 +31,11 @@ const ptAuth: Record<string, TranslationEntry> = {
     description:
       "Document title for the post-recovery reset-password landing page (renders the settings flow's password field)",
   },
+  "auth.registerResetPassword": {
+    message: "Redefinir ou criar uma senha",
+    description:
+      "Sign-up, after the message that the email already has an account: link to forgot-password",
+  },
   "auth.verificationTitle": {
     message: "Verifique seu e-mail",
     description: "Verification page hero title",
@@ -661,6 +666,12 @@ const ptAuth: Record<string, TranslationEntry> = {
       "Verifique seu endereço de e-mail antes de conectar outra forma de fazer login.",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
+  "auth.providerEmailUnverified": {
+    message:
+      "O endereço de e-mail dessa conta não foi verificado. Verifique-o com o provedor e tente novamente, ou cadastre-se com seu e-mail.",
+    description:
+      "Sign-up through GitHub or another provider whose account email is not verified there (bex message 4100007)",
   },
   "auth.submitThrottled": {
     message: "Muitas tentativas. Tente novamente em alguns minutos.",

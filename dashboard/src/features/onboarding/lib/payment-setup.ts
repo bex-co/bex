@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { safeNext } from "@/common/lib/safe-next";
+import { withNext } from "@/common/lib/safe-next";
 import type { BillingReadiness } from "@/features/usage/hooks/use-billing-onboarding";
 
 /** The sign-up payment wall (ADR075 D7, revised 2026-08-29). */
@@ -28,9 +28,7 @@ export const SELF_HOST_URL = "https://github.com/bex-co/bex";
  * AND re-validated when read, so a tampered stash can never redirect.
  */
 export function paymentSetupPath(next?: string | null): string {
-  const target = safeNext(next);
-  if (target === "/") return PAYMENT_SETUP_PATH;
-  return `${PAYMENT_SETUP_PATH}?next=${encodeURIComponent(target)}`;
+  return withNext(PAYMENT_SETUP_PATH, next);
 }
 
 export type PaymentSetupState =

@@ -1757,6 +1757,9 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 	// Its after-save profile hook (w7/105), on the same bearer: an account
 	// email change reaches the Stripe Customers that copy it.
 	settingsguard.RegisterChanged(internalRoot, settingsChanged)
+	// Kratos's sign-up and sign-in hooks: an account exists only once its email
+	// is verified. No bearer: the answers read nothing and grant nothing.
+	settingsguard.RegisterSignUp(internalRoot)
 	// The fleet rebuild verb (platform-rebuild) shares this listener and the
 	// control-plane bearer: like the projection API it writes across tenants.
 	internalRoot.Handle("POST "+deploys.PlatformRebuildPath, platformRebuild)

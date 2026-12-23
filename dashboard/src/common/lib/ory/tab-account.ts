@@ -1,3 +1,4 @@
+import { forgetOAuthContinue } from "@/features/onboarding/lib/password-setup";
 import type { Session } from "@ory/client-fetch";
 import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
 import { forgetSqlHistory } from "@/features/databases/lib/sql";
@@ -71,9 +72,10 @@ function leaveAccount(href: string): Promise<never> {
   if (!leaving) {
     leaving = true;
     // The rest of the tab's state lives in memory and goes with the document;
-    // these two survive a reload in the tab's sessionStorage.
+    // these survive a reload in the tab's sessionStorage.
     forgetReauthDrafts();
     forgetSqlHistory();
+    forgetOAuthContinue();
     reloadDocument(sameOriginHref(href));
   }
   return new Promise<never>(() => {});

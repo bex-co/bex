@@ -1,6 +1,40 @@
 import type { TranslationEntry } from "@/i18n";
 
 const ru: Record<string, TranslationEntry> = {
+  "onboarding.passwordSetupTitle": {
+    message: "Задайте пароль",
+    description: "Title of the last step of an email sign-up (/setup/password)",
+  },
+  "onboarding.passwordSetupSubtitle": {
+    message:
+      "Адрес электронной почты подтверждён. Задайте пароль, с которым будете входить.",
+    description:
+      "Password step subtitle, above the address the person just confirmed with a code",
+  },
+  "onboarding.passwordSetupSubmit": {
+    message: "Продолжить",
+    description: "Password step: saves the password and goes on",
+  },
+  "onboarding.passwordSetupFailed": {
+    message: "Не удалось сохранить пароль. Повторите попытку.",
+    description:
+      "Password step: the save failed for a reason the sign-in service did not give",
+  },
+  "onboarding.passwordSetupExpired": {
+    message:
+      "С подтверждения адреса электронной почты прошло время. Мы отправим новый код, и после этого вы сможете задать пароль.",
+    description:
+      "Password step subtitle on a later visit, when the email has to be confirmed again before a password can be set",
+  },
+  "onboarding.passwordSetupSendCode": {
+    message: "Отправить код на почту",
+    description:
+      "Password step on a later visit: signs out and emails an account recovery code",
+  },
+  "onboarding.passwordSetupSendCodeFailed": {
+    message: "Не удалось выполнить действие. Повторите попытку.",
+    description: "Password step on a later visit: the button above failed",
+  },
   "onboarding.paymentSetupTitle": {
     message: "Добавьте способ оплаты",
     description: "Sign-up payment wall hero title (/setup/payment)",

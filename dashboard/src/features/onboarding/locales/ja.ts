@@ -1,6 +1,40 @@
 import type { TranslationEntry } from "@/i18n";
 
 const ja: Record<string, TranslationEntry> = {
+  "onboarding.passwordSetupTitle": {
+    message: "パスワードを設定",
+    description: "Title of the last step of an email sign-up (/setup/password)",
+  },
+  "onboarding.passwordSetupSubtitle": {
+    message:
+      "メールアドレスを確認しました。サインインに使うパスワードを設定してください。",
+    description:
+      "Password step subtitle, above the address the person just confirmed with a code",
+  },
+  "onboarding.passwordSetupSubmit": {
+    message: "続ける",
+    description: "Password step: saves the password and goes on",
+  },
+  "onboarding.passwordSetupFailed": {
+    message: "パスワードを保存できませんでした。もう一度お試しください。",
+    description:
+      "Password step: the save failed for a reason the sign-in service did not give",
+  },
+  "onboarding.passwordSetupExpired": {
+    message:
+      "メールアドレスの確認から時間が経っています。新しいコードをメールで送信しますので、その後パスワードを設定してください。",
+    description:
+      "Password step subtitle on a later visit, when the email has to be confirmed again before a password can be set",
+  },
+  "onboarding.passwordSetupSendCode": {
+    message: "コードをメールで送信",
+    description:
+      "Password step on a later visit: signs out and emails an account recovery code",
+  },
+  "onboarding.passwordSetupSendCodeFailed": {
+    message: "処理できませんでした。もう一度お試しください。",
+    description: "Password step on a later visit: the button above failed",
+  },
   "onboarding.paymentSetupTitle": {
     message: "お支払い方法を追加",
     description: "Sign-up payment wall hero title (/setup/payment)",

@@ -18,7 +18,12 @@ const KNOWN_ERRORS: Record<string, string> = {
   self_service_flow_return_to_forbidden: "auth.errorReturnToForbidden",
 };
 
-type KratosError = { id?: string; reason?: string; message?: string };
+type KratosError = {
+  id?: string;
+  code?: number;
+  reason?: string;
+  message?: string;
+};
 
 /**
  * `/auth/error` — where Kratos sends a self-service error it cannot show in
@@ -26,7 +31,8 @@ type KratosError = { id?: string; reason?: string; message?: string };
  * CSRF mismatch, a forbidden return address. It reads the error by its `id`
  * — client-side, as Kratos answers it only with the browser's cookies — and
  * says what went wrong, with the way back to sign in. An unknown or missing
- * id reads as the generic failure.
+ * id reads as the generic failure, and so does a fault of the service itself (a
+ * 5xx), whose reason is written for its operator.
  */
 export default function AuthErrorPage({ id }: { id?: string }) {
   const { t } = useTranslations();
@@ -51,13 +57,15 @@ export default function AuthErrorPage({ id }: { id?: string }) {
   }, [id]);
 
   const known = error?.id ? KNOWN_ERRORS[error.id] : undefined;
+  const reason =
+    (error?.code ?? 0) < 500 ? error?.reason || error?.message : undefined;
   const message =
     error === undefined ? (
       <Skeleton className="mt-0.5 h-4 w-64" />
     ) : known ? (
       t(known)
     ) : (
-      error?.reason || error?.message || t("auth.errorGeneric")
+      reason || t("auth.errorGeneric")
     );
 
   return (

@@ -229,6 +229,12 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/register.tsx",
     destination: "/auth/sign-up",
   },
+  "/setup/password": {
+    kind: "render",
+    owner: "routes/setup.password.tsx",
+    shape: "password-setup",
+    regions: ["language-action", "page-header", "password-setup-card"],
+  },
   "/setup/payment": {
     kind: "render",
     owner: "routes/setup.payment.tsx",

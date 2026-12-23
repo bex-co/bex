@@ -55,6 +55,15 @@ export function safeNext(
   return path.startsWith("//") ? FALLBACK : path;
 }
 
+/** `path` carrying the guarded deep link as `?next=`, left off when it is "/". */
+export function withNext(
+  path: string,
+  next: string | null | undefined,
+): string {
+  const target = safeNext(next);
+  return target === "/" ? path : `${path}?next=${encodeURIComponent(target)}`;
+}
+
 /**
  * The current location as a root-relative href (`pathname + search + hash`) —
  * the value handed to a login `?next=` so sign-in returns the user to exactly

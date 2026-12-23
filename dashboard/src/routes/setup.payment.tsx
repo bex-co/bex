@@ -6,6 +6,10 @@ import {
   emailVerificationPath,
   emailVerificationRequired,
 } from "@/features/onboarding/lib/email-verification";
+import {
+  passwordSetupPath,
+  passwordSetupRequired,
+} from "@/features/onboarding/lib/password-setup";
 import PaymentSetupPage from "@/features/onboarding/pages/payment-setup-page";
 
 /**
@@ -16,7 +20,8 @@ import PaymentSetupPage from "@/features/onboarding/pages/payment-setup-page";
  * `requireAuth`'s default `next` brings a session-less visitor straight back.
  * An unverified session (a direct URL or bookmark) meets the verification wall
  * first, as sign-up orders it: no workspace query runs for it, so nothing
- * would ever load here (w6/079).
+ * would ever load here (w6/079). One that still owes its password meets that
+ * step first.
  */
 export const Route = createFileRoute("/setup/payment")({
   component: PaymentSetupPage,
@@ -25,6 +30,9 @@ export const Route = createFileRoute("/setup/payment")({
     requireAuth()(ctx);
     if (emailVerificationRequired(ctx.context.session)) {
       throw redirect({ href: emailVerificationPath(ctx.location.href) });
+    }
+    if (passwordSetupRequired(ctx.context.session)) {
+      throw redirect({ href: passwordSetupPath(ctx.search.next) });
     }
   },
   validateSearch: (search: Record<string, unknown>) => ({

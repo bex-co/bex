@@ -12,14 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useEffect } from "react";
 import { useQuery } from "@apollo/client/react";
-import { useNavigate } from "@tanstack/react-router";
 import { BillingReadinessDocument } from "@/graphql/definitions";
-import { currentHref } from "@/common/lib/safe-next";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { paymentSetupGateBlocks, paymentSetupPath } from "../lib/payment-setup";
+import { useWallRedirect } from "../hooks/use-wall-redirect";
 
 /**
  * The payment wall's backstop for every chrome (authenticated, in-app) route
@@ -47,7 +45,6 @@ import { paymentSetupGateBlocks, paymentSetupPath } from "../lib/payment-setup";
  * checking or unavailable, the page renders, as the gate always fails open.
  */
 export function PaymentSetupGate({ children }: { children: React.ReactNode }) {
-  const navigate = useNavigate();
   const { currentWorkspaceId } = useWorkspace();
   const capabilities = useCapabilities();
   const billingForbidden =
@@ -67,14 +64,7 @@ export function PaymentSetupGate({ children }: { children: React.ReactNode }) {
     billingForbidden,
   });
 
-  useEffect(() => {
-    if (!blocked) return;
-    void navigate({
-      to: "/",
-      href: paymentSetupPath(currentHref()),
-      replace: true,
-    });
-  }, [blocked, navigate]);
+  useWallRedirect(blocked, paymentSetupPath);
 
   // Paint nothing while the redirect is in flight: the page underneath would
   // otherwise fire its own queries and flash for one frame.
