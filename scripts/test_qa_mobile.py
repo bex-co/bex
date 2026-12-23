@@ -23,9 +23,11 @@ args = sys.argv[2:]
 here = pathlib.Path(os.environ["FAKE"])
 if args[-1] == "--show-sdk-platform-path":
     print(here / "platform")
-elif "swiftc" in args:
+elif "clang" in args:
     with open(here / "builds", "a") as builds:
         builds.write("built\n")
+    source = next(arg for arg in args if arg.endswith(".m"))
+    (here / "built.m").write_text(pathlib.Path(source).read_text())
     if os.environ.get("FAKE_BUILD_FAILS"):
         sys.exit("error: no such module")
     pathlib.Path(args[args.index("-o") + 1]).touch()
@@ -33,8 +35,6 @@ elif args[:2] == ["list", "devices"]:
     print((here / "devices.json").read_text())
 elif args[:2] == ["list", "devicetypes"]:
     print(json.dumps({"devicetypes": [{"identifier": "type-1", "bundlePath": str(here / "type")}]}))
-elif args[0] == "launch":
-    (here / "launch.json").write_text(json.dumps(args[1:]))
 elif args[0] == "io":
     # The test's directory stands for the external volume simctl cannot write to.
     if pathlib.Path(args[3]).resolve().is_relative_to(here.resolve()):
@@ -65,9 +65,8 @@ if sys.argv[1:] == ["-version"]:
     sys.exit(print(os.environ.get("FAKE_XCODE", "Xcode 1.0")))
 sent = {name[12:]: value for name, value in os.environ.items() if name.startswith("TEST_RUNNER_")}
 (pathlib.Path(os.environ["FAKE"]) / "xcodebuild.json").write_text(json.dumps({"argv": sys.argv[1:], "sent": sent}))
-print(json.dumps({"success": not os.environ.get("FAKE_TAP_FAILS")}, indent=2))
 if os.environ.get("FAKE_TEST_FAILS"):
-    sys.exit("Testing failed:\nDrag.swift:9: error: no such point")
+    sys.exit("Testing failed:\nTouch.m:9: error: -[Touch testTouch] : ((view) is true) failed - no such view")
 '''
 NODE = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -184,24 +183,31 @@ class QAMobileTest(unittest.TestCase):
         self.assertEqual(run["sent"], {"X1": "201.0", "Y1": "700.0", "X2": "201.0", "Y2": "300.0"})
         self.assertIn("platform=iOS Simulator,id=UDID-1", run["argv"])
         xctestrun = Path(run["argv"][run["argv"].index("-xctestrun") + 1])
-        host = plistlib.loads(xctestrun.read_bytes())["Drag"]["TestHostPath"].replace("__TESTROOT__", str(xctestrun.parent))
-        self.assertTrue((Path(host) / "PlugIns/Drag.xctest/Drag").exists())
-        self.assertEqual(plistlib.loads((Path(host) / "Info.plist").read_bytes())["CFBundleExecutable"], "XCTRunner")
+        test = plistlib.loads(xctestrun.read_bytes())["Touch"]
+        host = Path(test["TestHostPath"].replace("__TESTROOT__", str(xctestrun.parent)))
+        self.assertTrue((host / "PlugIns/Touch.xctest/Touch").exists())
+        info = plistlib.loads((host / "Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleExecutable"], "XCTRunner")
+        self.assertEqual(info["CFBundleIdentifier"], test["TestHostBundleIdentifier"])
         # Its results go with the command, and nothing lands in the checkout.
         self.assertFalse(Path(run["argv"][run["argv"].index("-derivedDataPath") + 1]).exists())
         self.assertEqual(checkout(), before)
         self.assertEqual(builds(), 1)
         self.assertEqual(self.helper("drag", "1", "2", "3", "4", FAKE_XCODE="Xcode 2.0").returncode, 0)
         self.assertEqual(builds(), 2)
+        # Under the same id, the simulator can go on running the build it already has.
+        hosts = [plistlib.loads(path.read_bytes())["Touch"]["TestHostBundleIdentifier"]
+                 for path in (self.root / "Library/Caches/bex-qa-mobile").glob("*/touch.xctestrun")]
+        self.assertEqual(len(set(hosts)), 2)
 
     def test_a_drag_that_fails_says_why_and_a_failed_build_is_not_kept(self):
         broken = self.helper("drag", "1", "2", "3", "4", FAKE_BUILD_FAILS="1")
         self.assertEqual(broken.returncode, 1)
-        self.assertIn("could not build the drag test: error: no such module", broken.stderr)
+        self.assertIn("could not build the touch test: error: no such module", broken.stderr)
         self.assertEqual(list((self.root / "Library/Caches/bex-qa-mobile").iterdir()), [])
         failed = self.helper("drag", "1", "2", "3", "4", FAKE_TEST_FAILS="1")
         self.assertEqual(failed.returncode, 1)
-        self.assertIn("the drag failed: Drag.swift:9: error: no such point", failed.stderr)
+        self.assertIn("the touch failed: no such view", failed.stderr)
 
     def test_a_locked_mac_is_named_and_gets_no_events(self):
         self.assertEqual(self.helper("unlocked").returncode, 0)
@@ -220,23 +226,27 @@ class QAMobileTest(unittest.TestCase):
         self.assertIn("screen is locked", result.stderr)
         self.assertNotIn("another app", result.stderr)
 
-    def test_an_alert_is_tapped_as_springboards_and_the_app_comes_back(self):
-        result = self.helper("tap", "121", "486", "--alert")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        run = self.recorded("xcodebuild")
-        self.assertEqual(run["sent"], {"TARGET_BUNDLE_ID": "com.apple.springboard", "ACTION": "tapByCoordinates",
-                                       "X": "121.0", "Y": "486.0"})
-        self.assertIn("platform=iOS Simulator,id=UDID-1", run["argv"])
-        self.assertEqual(self.recorded("launch"), ["UDID-1", "co.example.app"])
-        self.assertEqual(self.helper("tap", "1", "2", "--alert", FAKE_TAP_FAILS="1").returncode, 1)
-        self.assertEqual(self.helper("tap", "--id", "x", "--alert").returncode, 2)
+    def test_a_tap_lands_where_the_screenshot_shows_it_without_expo_mcp(self):
+        # expo-mcp's tap accepts alerts, turns its points with the device and waits for animations to end.
+        shutil.rmtree(self.root / "tools")
+        tap = self.helper("tap", "121", "486")
+        self.assertEqual(tap.returncode, 0, tap.stderr)
+        self.assertEqual(self.recorded("xcodebuild")["sent"], {"X1": "121.0", "Y1": "486.0"})
+        # Points go in as read off the screenshot, which stays portrait when the device turns.
+        self.assertIn("interfaceOrientation:UIInterfaceOrientationPortrait]", (self.root / "built.m").read_text())
+        by_id = self.helper("tap", "--id", "resource-search")
+        self.assertEqual(by_id.returncode, 0, by_id.stderr)
+        self.assertEqual(self.recorded("xcodebuild")["sent"], {"APP": "co.example.app", "ID": "resource-search"})
+        missing = self.helper("tap", "--id", "missing", FAKE_TEST_FAILS="1")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("the touch failed: no such view", missing.stderr)
+        self.assertEqual(self.helper("tap", "1").returncode, 2)
 
-    def test_tap_reports_a_test_id_that_is_not_on_screen(self):
-        hit = self.helper("tap", "--id", "resource-search")
+    def test_call_reports_a_test_id_that_is_not_on_screen(self):
+        hit = self.helper("call", "automation_find_view", '{"testID": "resource-search"}')
         self.assertEqual(hit.returncode, 0, hit.stderr)
         self.assertIn('"platform": "ios"', hit.stdout)
-        self.assertEqual(self.helper("tap", "--id", "missing").returncode, 1)
-        self.assertEqual(self.helper("tap", "1").returncode, 2)
+        self.assertEqual(self.helper("call", "automation_find_view", '{"testID": "missing"}').returncode, 1)
 
     def test_the_skill_names_only_commands_the_helper_has(self):
         usage = self.helper("--help").stdout

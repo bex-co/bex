@@ -47,14 +47,13 @@ Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-fi
    python3 scripts/qa-mobile.py screenshot /abs/shot.png
    python3 scripts/qa-mobile.py tap 201 505
    python3 scripts/qa-mobile.py tap --id resource-search
-   python3 scripts/qa-mobile.py tap 121 486 --alert
    python3 scripts/qa-mobile.py drag 201 700 201 300
    python3 scripts/qa-mobile.py type --clear 'text'
    python3 scripts/qa-mobile.py key return
    python3 scripts/qa-mobile.py call automation_find_view '{"testID":"app-drawer-button"}'
    ```
 
-   A screenshot has one pixel per point, so a position read off it is the position to tap. Look at a fresh screenshot before every tap on a point: a wrong guess can land on a destructive control. `tap` reaches the sign-in sheet too. While a system alert is up, a plain `tap` first accepts it, wherever the point is; `tap X Y --alert` presses the button at that point and then returns to the app. `drag` takes about 6 s; the first one after an Xcode or driver update also builds its UI test. `type` and `key` bring Simulator.app to the front and stop when another app takes it: run it again, do not fight the user for the screen. They need the terminal's Accessibility permission, and Simulator.app: Xcode 27's DeviceHub is not supported.
+   A screenshot has one pixel per point, so a position read off it is the position to tap. Look at a fresh screenshot before every tap on a point: a wrong guess can land on a destructive control. A touch goes to whatever is in front, the browser sheet and system alerts included, and lands on the point in the screenshot when the device is turned too. `tap --id` needs the view on screen: `drag` to it first. A `tap` or `drag` takes about 7 s; the first one after an Xcode or driver update also builds their UI test. `call` can wait 60 s at a time for a screen whose animations never end. `type` and `key` bring Simulator.app to the front and stop when another app takes it: run it again, do not fight the user for the screen. They need the terminal's Accessibility permission, and Simulator.app: Xcode 27's DeviceHub is not supported.
 
    App logs: `xcrun simctl spawn <udid> log show --last 2m --predicate 'process == "bex"'`. `call collect_app_logs` reads the JavaScript console and needs a development build with Metro (`yarn start`).
 
@@ -64,10 +63,10 @@ Keep screenshots, named `qa-<yyyymmdd>-<nonce>-<journey>-<n>.png`, under the git
 
 The app's own OAuth flow is the first journey. Never copy a keychain, inject a session or stub the API to get past it: a fake session is not evidence.
 
-1. Tap **Continue securely**, then **Continue** on the system alert. The dashboard login opens in the browser sheet with Email focused. To cancel the alert instead, `tap X Y --alert` on **Cancel**, read off a screenshot: the app returns to its sign-in screen.
+1. Tap **Continue securely**, then **Continue** on the system alert. The dashboard login opens in the browser sheet with Email focused. To cancel the alert instead, tap **Cancel**: the app returns to its sign-in screen.
 2. `bash scripts/qa-login.sh --type-field email`, tap the Password field, and check in a screenshot that Password has the focus and Email holds the email.
 3. Note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`) for § 5. Then `bash scripts/qa-login.sh --type-field password` and `python3 scripts/qa-mobile.py key return`, with no screenshot between them. Each command replaces the focused field's content, so a password typed into Email would be on screen: if step 2's focus was wrong, run `--type-field email` there again before any screenshot.
-4. Control returns to the app on its own. Relaunch it (`xcrun simctl terminate` and `launch`) and check that it is still signed in.
+4. Take a screenshot. If iOS asks **Save Password?**, tap **Not Now**, never **Save**: a saved password stays in the simulator and fills itself in next time. On **Authorize access**, drag up until **Approve** is clear of the browser's toolbar and tap it. Control then returns to the app on its own. Relaunch it (`xcrun simctl terminate` and `launch`) and check that it is still signed in.
 
 The script reads `QA_EMAIL`/`QA_PASSWORD` itself (environment, `.env`, then `muse.env`); never read those files or pass the password to `type`. Exit 2 means they are missing: ask the user to fill `.env`, never for the password in chat.
 
