@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { SkeletonSpan } from "@/common/components/ui/skeleton";
+import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   PLACEHOLDER_SENTINEL,
@@ -68,7 +69,7 @@ export function WebhookCreatorFrame() {
   return (
     <span className="flex min-w-0 items-center gap-1">
       <span className="size-5 shrink-0" />
-      <span className="truncate">someone@example.com</span>
+      <EmailText className="truncate">someone@example.com</EmailText>
     </span>
   );
 }

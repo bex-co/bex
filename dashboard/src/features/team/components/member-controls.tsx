@@ -1,6 +1,7 @@
 import { useId, type ReactNode, type Ref } from "react";
 import { Search } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
+import { EmailText } from "@/common/components/email-address";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import {
@@ -22,7 +23,8 @@ import { useTranslations } from "@/common/hooks/use-translations";
  * break points (an email's hyphen or dot), since a phone has no hover to
  * reveal a truncation, then the "You" badge on the caller's own row and any
  * further badges (`children`), which wrap to their own line when they don't
- * fit beside the name.
+ * fit beside the name. An email identity stays out of the server's HTML
+ * (`EmailText`).
  */
 export function MemberIdentity({
   identity,
@@ -62,12 +64,16 @@ export function MemberIdentity({
           <span aria-hidden="true" className="flex shrink-0">
             {avatar}
           </span>
-          <span className="min-w-0 break-words underline">{identity}</span>
+          <EmailText className="min-w-0 break-words underline">
+            {identity}
+          </EmailText>
         </a>
       ) : (
         <>
           {avatar}
-          <span className="min-w-0 max-w-full break-words">{identity}</span>
+          <EmailText className="min-w-0 max-w-full break-words">
+            {identity}
+          </EmailText>
         </>
       )}
       {isSelf && selfMarker === "suffix" ? (

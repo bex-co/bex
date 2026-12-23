@@ -9,6 +9,7 @@ import {
 } from "@/common/components/ui/dropdown-menu";
 import { TableRow, TableCell } from "@/common/components/ui/table";
 import { RelativeAge } from "@/common/components/relative-time";
+import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import { useMemberAvatarURL } from "@/features/avatars/hooks/use-member-avatar";
@@ -209,9 +210,9 @@ function CreatedBy({ email }: { email: string | null }) {
   return (
     <span className="flex min-w-0 items-center gap-1 text-sm">
       <UserAvatar email={email} imageURL={avatarURL} size="small" />
-      <span className="truncate" title={email}>
+      <EmailText className="truncate" title={email}>
         {email}
-      </span>
+      </EmailText>
     </span>
   );
 }

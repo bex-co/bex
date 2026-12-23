@@ -20,6 +20,7 @@ import {
   SidebarMenuItem,
   SidebarMenuSub,
 } from "@/common/components/ui/sidebar.tsx";
+import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
 import { useSidebarSessions } from "@/features/agent-sessions/hooks/use-sidebar-sessions";
@@ -324,7 +325,7 @@ function SessionCreator({ subject }: { subject: string }) {
   const label = useWorkspaceSubjectLabel(subject);
   return (
     <span className="min-w-0 truncate" data-testid="session-row-creator">
-      · {label}
+      · <EmailText>{label}</EmailText>
     </span>
   );
 }

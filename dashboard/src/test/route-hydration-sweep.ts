@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { cleanup } from "@testing-library/react";
 import { afterEach, expect, vi } from "vitest";
 import { a11yViolations } from "./axe";
+import { edgeRewrittenAddresses } from "./edge-email";
 import {
   BROWSER_ENVIRONMENT,
   CHINESE_BROWSER_ENVIRONMENT,
@@ -19,7 +20,8 @@ import {
 //
 // Swept: every route test, every `*page*.test.tsx`, and the forms that shipped
 // a mismatch. The wrapper below only records the element; the probe runs in
-// afterEach.
+// afterEach. The server's markup must also hold no email address the edge
+// rewrites (w6/341).
 
 const SWEPT_FILES =
   /(\/src\/routes\/__tests__\/|page[^/]*\.test\.tsx$|automation-form\.test\.tsx$)/;
@@ -162,6 +164,14 @@ afterEach(async () => {
     throw new Error(
       `hydration mismatch (server ${server.timeZone}/${server.language}, browser ${client.timeZone}/${client.language}):\n` +
         mismatches.map(describeMismatch).join("\n---\n"),
+    );
+  }
+  // w6/341: Cloudflare rewrites an address in the server's HTML, and its
+  // decoder, which the script policy refuses, breaks hydration in production.
+  const addresses = edgeRewrittenAddresses(probe.html);
+  if (addresses.length > 0) {
+    throw new Error(
+      `the server HTML holds ${[...new Set(addresses)].join(", ")}, which Cloudflare's Email Address Obfuscation rewrites; render it with EmailText or MailtoLink (src/common/components/email-address.tsx)`,
     );
   }
   const accessibility: string[] = [];

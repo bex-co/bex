@@ -2,6 +2,7 @@ import { useId } from "react";
 import { Mail } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
+import { MailtoLink } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCardRadioGroup } from "@/common/hooks/use-card-radio-group";
 import { cn } from "@/common/lib/utils/utils.ts";
@@ -136,10 +137,10 @@ export function PlanPicker({
               }
             />
             <Button asChild variant="outline" size="sm" className="mt-auto">
-              <a href={ENTERPRISE_CONTACT_HREF}>
+              <MailtoLink href={ENTERPRISE_CONTACT_HREF}>
                 {t("workspaces.planContact")}
                 <Mail aria-hidden="true" />
-              </a>
+              </MailtoLink>
             </Button>
           </div>
         ))}

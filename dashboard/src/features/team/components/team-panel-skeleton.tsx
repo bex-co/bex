@@ -24,6 +24,7 @@ import {
 import { Button } from "@/common/components/ui/button";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { TableActionsHead } from "@/common/components/panel-states";
+import { EmailText } from "@/common/components/email-address";
 import { SortableTableHead } from "@/features/projects/components/sortable-table-head";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
@@ -74,9 +75,9 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 {/* The member's 20 px avatar (w1/m648). */}
                 <Skeleton className="size-5 shrink-0 rounded-full" />
-                <span className="min-w-0 max-w-full break-words text-transparent">
+                <EmailText className="min-w-0 max-w-full break-words text-transparent">
                   {own.email}
-                </span>
+                </EmailText>
                 <span className="shrink-0 text-transparent">
                   {t("team.youSuffix")}
                 </span>

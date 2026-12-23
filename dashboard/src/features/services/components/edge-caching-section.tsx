@@ -14,6 +14,7 @@ import {
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { EmailText } from "@/common/components/email-address";
 import { useNow } from "@/common/hooks/use-now";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatMediumDateTime, formatTimeAgo } from "@/common/lib/format";
@@ -112,9 +113,9 @@ function LastPurgedValue({
                 imageURL={by.avatarURL}
                 size="small"
               />
-              <span title={by.email} className="text-foreground truncate">
+              <EmailText title={by.email} className="text-foreground truncate">
                 {by.email}
-              </span>
+              </EmailText>
             </span>
           ),
         },

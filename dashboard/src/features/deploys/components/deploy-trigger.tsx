@@ -4,6 +4,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
+import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   PLACEHOLDER_SENTINEL,
@@ -123,7 +124,7 @@ export function DeployRowTriggeredBy({
             size="small"
           />
         </span>
-        <span className="min-w-0 truncate pl-1">{user.email}</span>
+        <EmailText className="min-w-0 truncate pl-1">{user.email}</EmailText>
         {after.trim() ? (
           <span className={cn(/^\s/.test(after) && "pl-1")}>{after}</span>
         ) : null}
@@ -172,7 +173,7 @@ function TriggeredBy({
             imageURL={user.avatarURL}
             size="small"
           />
-          <span className="truncate">{user.email}</span>
+          <EmailText className="truncate">{user.email}</EmailText>
           <span className="sr-only">{action}</span>
         </span>
       </TooltipTrigger>

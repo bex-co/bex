@@ -22,6 +22,7 @@ import {
 import { SidebarTrigger, useSidebar } from "@/common/components/ui/sidebar.tsx";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { supportMailto } from "@/common/lib/support";
+import { MailtoLink } from "@/common/components/email-address";
 import { cn } from "@/common/lib/utils/utils";
 import { DashboardBreadcrumbs } from "./dashboard-breadcrumbs";
 import { GlobalSearch } from "./global-search";
@@ -142,10 +143,10 @@ export function HelpMenu() {
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
-          <a href={supportMailto()}>
+          <MailtoLink href={supportMailto()}>
             <LifeBuoy />
             {t("common.contactSupportSentence")}
-          </a>
+          </MailtoLink>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

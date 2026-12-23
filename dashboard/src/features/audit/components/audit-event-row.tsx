@@ -3,6 +3,7 @@ import { Badge } from "@/common/components/ui/badge";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
 import { LocalDateTime } from "@/common/components/local-time";
+import { EmailText } from "@/common/components/email-address";
 import type { AuditEvent } from "@/features/audit/types";
 import { shortUserAgent } from "@/features/audit/lib/short-user-agent";
 import { deletedUserLabel } from "@/features/audit/lib/audit-csv";
@@ -79,7 +80,11 @@ export function AuditEventRow({ event }: AuditEventRowProps) {
       <TableCell className="max-w-[16rem] truncate text-sm">
         {/* Inline, so the first line stays the cell's own (w4/684); the
             title carries the whole label the cell may truncate. */}
-        {subject ? <span title={actor}>{actor}</span> : t("audit.actorUnknown")}
+        {subject ? (
+          <EmailText title={actor}>{actor}</EmailText>
+        ) : (
+          t("audit.actorUnknown")
+        )}
         {actorDetail ? (
           <span
             className="text-muted-foreground block truncate text-xs"

@@ -111,6 +111,7 @@ import {
   serviceEventLabelKey,
 } from "@/features/events/service-event-catalog";
 import { ServiceEventRowsSkeleton } from "@/common/components/route-skeletons";
+import { EmailText } from "@/common/components/email-address";
 
 type EventDetails = ServiceEventView["details"];
 
@@ -806,7 +807,9 @@ function EventRow({
                     size="mini"
                   />
                 ) : null}
-                <span>{t("services.eventsActor", { actor: actorLabel })}</span>
+                <EmailText>
+                  {t("services.eventsActor", { actor: actorLabel })}
+                </EmailText>
               </span>
             )
           ) : null}

@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { ServiceShellCardsSkeleton } from "@/common/components/route-skeletons";
+import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SshHelpMessage } from "@/features/services/components/ssh-help-message";
 import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key";
@@ -359,7 +360,8 @@ function ShellSshLine({
             {/* A step smaller on a phone under 384 px, so a command naming
                 an instance still fits one line under the label. */}
             <code className="text-foreground min-w-0 font-mono text-xs leading-5 wrap-anywhere @max-[22rem]:text-[11px]">
-              {command}
+              {/* `ssh srv-…@ssh.<region>.bex.co` reads as an address. */}
+              <EmailText>{command}</EmailText>
             </code>
             <CopyTooltipButton
               value={command}

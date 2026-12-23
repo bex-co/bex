@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Info } from "lucide-react";
 import { useQuery } from "@apollo/client/react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
+import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { withNodes } from "@/common/lib/i18n-placeholder";
@@ -504,9 +505,9 @@ export function CanceledBy({ user, viaApi }: { user: DeployUser; viaApi: boolean
                 imageURL={user.avatarURL}
                 size="small"
               />
-              <span className="truncate" title={user.email}>
+              <EmailText className="truncate" title={user.email}>
                 {user.email}
-              </span>
+              </EmailText>
             </span>
           ),
         },

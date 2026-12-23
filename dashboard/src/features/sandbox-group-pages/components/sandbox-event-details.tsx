@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
+import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatBytes } from "@/common/lib/format/format-bytes";
 import { formatDuration } from "@/common/lib/format/format-duration";
@@ -75,7 +76,9 @@ export function SandboxLifecycleEventRow({
                         imageURL={event.user?.avatarDownload?.url}
                         size="small"
                       />
-                      <span className="min-w-0 break-all">{email}</span>
+                      <EmailText className="min-w-0 break-all">
+                        {email}
+                      </EmailText>
                     </span>
                   </DetailRow>
                 )}

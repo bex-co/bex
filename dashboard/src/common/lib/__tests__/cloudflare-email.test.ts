@@ -28,6 +28,8 @@ describe("restoreCloudflareEmails", () => {
     );
     restoreCloudflareEmails();
     expect(body.innerHTML).toBe("<p>Owner: qa@bex.co (you)</p>");
+    // One text node, as React rendered it: three in a row fail to hydrate.
+    expect(body.querySelector("p")!.childNodes).toHaveLength(1);
   });
 
   it("reads non-ASCII addresses and character references as text", () => {

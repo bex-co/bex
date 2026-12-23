@@ -22,6 +22,7 @@ import {
   ReservedButton,
   ReservedText,
 } from "@/common/components/reserved-skeleton";
+import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   DEFAULT_WORKSPACE_PRIVACY,
@@ -229,7 +230,9 @@ export function OrganizationMembersTableFrame({
                   >
                     <Skeleton className="size-5 shrink-0 rounded-full" />
                     <span className="relative min-w-0 break-words">
-                      <ReservedText>{email}</ReservedText>
+                      <ReservedText>
+                        <EmailText>{email}</EmailText>
+                      </ReservedText>
                     </span>
                   </div>
                   <span className="relative shrink-0">

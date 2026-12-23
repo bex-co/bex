@@ -8,6 +8,7 @@ import { withNodes } from "@/common/lib/i18n-placeholder";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
 import type { ServiceBase } from "@/features/services/lib/service-base";
+import { EmailText } from "@/common/components/email-address";
 
 type Trigger = NonNullable<NonNullable<ServiceEventView["details"]>["trigger"]>;
 type MessageKey = Parameters<Translate>[0];
@@ -143,7 +144,7 @@ export function EventDeployTrigger({
                       size="mini"
                       className="mr-1 inline-flex align-text-bottom"
                     />
-                    {actor}
+                    <EmailText>{actor}</EmailText>
                   </span>
                 ),
                 target: target && (

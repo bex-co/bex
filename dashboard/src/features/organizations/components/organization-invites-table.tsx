@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { EmailText } from "@/common/components/email-address";
 import { MoreHorizontal } from "lucide-react";
 import { InstantTooltip } from "@/common/components/instant-tooltip";
 import { TableActionsHead } from "@/common/components/panel-states";
@@ -110,7 +111,9 @@ function InviteRow({
     <TableRow className={MEMBER_ROW_CLASS}>
       <TableCell className="w-full max-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="min-w-0 max-w-full break-words">{invite.email}</span>
+          <EmailText className="min-w-0 max-w-full break-words">
+            {invite.email}
+          </EmailText>
           {toOrganizationRole(invite.role) === "OWNER" ? (
             <Badge variant="secondary" className="shrink-0">
               {t("organizations.roleOwner")}

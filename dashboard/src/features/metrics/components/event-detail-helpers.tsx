@@ -3,6 +3,7 @@ import type { Translate } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import type { EventTimelineDetailRow } from "@/features/metrics/components/event-timeline-panel";
+import { EmailText } from "@/common/components/email-address";
 
 export interface EventDetailUser {
   email?: string | null;
@@ -28,7 +29,7 @@ export function byMember(
           user: (
             <span className="ml-1 inline-flex items-center gap-1">
               <UserAvatar email={email} imageURL={imageURL} size="mini" />
-              {email}
+              <EmailText>{email}</EmailText>
             </span>
           ),
         },

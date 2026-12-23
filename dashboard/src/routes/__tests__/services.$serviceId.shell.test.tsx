@@ -240,7 +240,9 @@ describe("service Shell page", () => {
     expect(
       within(line).getByRole("button", { name: "Copy" }),
     ).toBeInTheDocument();
-    const code = within(line).getByText("ssh srv-example@ssh.bex.co");
+    const code = within(line)
+      .getByText("ssh srv-example@ssh.bex.co")
+      .closest("code");
     expect(code).toHaveClass("wrap-anywhere");
     expect(code).not.toHaveClass("whitespace-nowrap");
     expect(heading.closest("header")!.querySelector("h2 svg")).toBeNull();

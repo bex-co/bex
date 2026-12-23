@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
+import { EmailText } from "@/common/components/email-address";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { InviteKind } from "@/common/lib/invite-token";
 import {
@@ -129,7 +130,7 @@ function InviteDialogAccount({
       {email && (
         <div className="flex items-center gap-3 p-3">
           <UserAvatar email={email} />
-          <span className="min-w-0 break-words">{email}</span>
+          <EmailText className="min-w-0 break-words">{email}</EmailText>
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 p-3">

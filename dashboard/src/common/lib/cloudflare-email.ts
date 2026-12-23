@@ -4,9 +4,11 @@
 // and the edge adds a decoder script among the body's own scripts. That script
 // carries no nonce, so the script policy refuses it, and React would then
 // hydrate markup it did not render (#418): the obfuscated addresses, and the
-// refused decoder's tag where React expects its next script. The router puts
-// each address back and removes that tag before React hydrates, exactly as the
-// decoder does when it runs. Without obfuscation there is nothing to do.
+// refused decoder's tag where React expects its next script. The server's HTML
+// holds no address (`common/components/email-address.tsx`), so the edge has
+// nothing to rewrite; should one slip in, the router puts each address back
+// and removes that tag before React hydrates, exactly as the decoder does when
+// it runs. Without obfuscation there is nothing to do.
 
 const PROTECTED_LINK = "/cdn-cgi/l/email-protection#";
 const DECODER =
@@ -44,8 +46,11 @@ export function restoreCloudflareEmails(): void {
     ".__cf_email__[data-cfemail]",
   )) {
     const email = decode(element.getAttribute("data-cfemail") ?? "");
-    if (email !== undefined)
-      element.replaceWith(document.createTextNode(email));
+    const parent = element.parentNode;
+    if (email === undefined || !parent) continue;
+    element.replaceWith(document.createTextNode(email));
+    // One text node again where React rendered one ("Owner: qa@bex.co").
+    parent.normalize();
   }
   for (const decoder of document.querySelectorAll(DECODER)) decoder.remove();
 }
