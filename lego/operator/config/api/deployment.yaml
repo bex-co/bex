@@ -758,6 +758,17 @@ spec:
             # edge (sandbox-ports-resolver-ingress).
             - name: sandbox-ports
               containerPort: 8095
+          # bex-api listens only once its database answers (waitForDB alone
+          # allows two minutes), its migrations have run and its startup
+          # backfills are done. Liveness and readiness start after this passes,
+          # so a slow start gets five minutes instead of liveness's one
+          # (w36/015).
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             httpGet:
               path: /healthz

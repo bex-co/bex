@@ -1102,6 +1102,8 @@ type PGStore struct {
 	// gitWebhookReplayInstance identifies this API process's signing-epoch
 	// leases. It is process-local and never exposed as a public resource id.
 	gitWebhookReplayInstance string
+	// requestLocks bounds the connections request-path locks open.
+	requestLocks requestLockConns
 
 	// cliRefreshOnce/cliRefreshLocal back IdempotentCLIRefresh's replica-local
 	// response cache (codex-security 2026-08 F2): token responses are never
@@ -1112,22 +1114,43 @@ type PGStore struct {
 }
 
 func NewPGStore(pool *pgxpool.Pool) *PGStore {
-	return &PGStore{Pool: pool, gitWebhookReplayInstance: ids.New(ids.WebhookReplayLease)}
+	return &PGStore{Pool: pool, gitWebhookReplayInstance: ids.New(ids.WebhookReplayLease), requestLocks: newRequestLockConns()}
 }
 
-// ControlPlanePoolConfig is bex-api's pool configuration for bex-db: uri's,
-// with JIT off for every session (w22/m1130). Postgres compiles a plan whose
+// The query pool of each process on bex-db. Set, because pgx otherwise takes one
+// per CPU of the node (at least 4), and counted, because bex-db accepts 97
+// connections besides a superuser's (max_connections 100 less 3 reserved, read
+// 2026-12-23). The most each opens, with both replicas and a rollout's extra pod:
+//
+//   - bex-api: 3 × (APIPoolConns, 1 Blueprint sync listener, 6 request-path
+//     locks) = 39, and 7 exclusive passes that a starting pod tries while
+//     another holds them = 14 (advisory.go);
+//   - the S3 API and the SSH gateway: 3 × ConsumerPoolConns each = 24;
+//   - the log forwarder, which has one pod: ConsumerPoolConns = 4;
+//   - Grafana's two analytics roles, limited to 6 each = 12, and CloudNativePG's
+//     metrics exporter = 2.
+//
+// That is 95. Count again before raising one or adding an exclusive pass.
+const (
+	APIPoolConns      = 6
+	ConsumerPoolConns = 4
+)
+
+// NewControlPlanePool is a control-plane process's query pool on bex-db: uri's,
+// with maxConns connections at most (APIPoolConns or ConsumerPoolConns) and JIT
+// off for every session (w22/m1130). Postgres compiles a plan whose
 // estimated cost passes jit_above_cost, and a request-path statement's
 // estimate can pass it while the statement itself takes a millisecond: the
 // spend-ceiling check assumes its recursive CTE runs ten levels, and on bex-db
 // compiling its per-session sums took 109 ms against 0.2 ms to run them.
-func ControlPlanePoolConfig(uri string) (*pgxpool.Config, error) {
+func NewControlPlanePool(ctx context.Context, uri string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(uri)
 	if err != nil {
 		return nil, err
 	}
+	cfg.MaxConns = maxConns
 	cfg.ConnConfig.RuntimeParams["jit"] = "off"
-	return cfg, nil
+	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
 // Ping reports whether the database is reachable — the /healthz check.

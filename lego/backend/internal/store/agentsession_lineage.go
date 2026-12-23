@@ -186,7 +186,7 @@ func (s *PGStore) AgentSessionCeilingHeadroom(ctx context.Context, workspaceID, 
 // The lateral sum cannot become a join, so each session is one index read
 // whatever plan is chosen. Its row estimates are far too high (a recursive CTE
 // is assumed to run ten levels), which is why bex-api's pool turns JIT off
-// (ControlPlanePoolConfig).
+// (NewControlPlanePool).
 const agentSessionCeilingHeadroomSQL = `
 		WITH RECURSIVE chain AS (
 			SELECT id, parent_session_id, max_spend_microusd FROM agent_sessions

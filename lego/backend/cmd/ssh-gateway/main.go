@@ -149,7 +149,7 @@ func main() {
 	fgaURL := requiredEnv("BEX_OPENFGA_URL")
 	hostKeyPath := requiredEnv("BEX_SSH_HOST_KEY_PATH")
 
-	pool, err := pgxpool.New(ctx, dbURI)
+	pool, err := store.NewControlPlanePool(ctx, dbURI, store.ConsumerPoolConns)
 	if err != nil {
 		log.Fatalf("ssh gateway: database config: %v", err)
 	}

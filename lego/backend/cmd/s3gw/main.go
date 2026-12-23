@@ -38,7 +38,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
@@ -122,7 +121,7 @@ const (
 // build wires the S3 surface over the control plane, OpenFGA, OpenBao, Kratos
 // and Wasabi. It returns the closer of the database pool.
 func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3gw.Gateway, func()) {
-	pool, err := pgxpool.New(ctx, cfg.DBURI)
+	pool, err := store.NewControlPlanePool(ctx, cfg.DBURI, store.ConsumerPoolConns)
 	if err != nil {
 		log.Fatalf("bex-s3: database config: %v", err)
 	}

@@ -18,8 +18,10 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/semaphore"
 )
 
 // lockSubjectMembership serializes every path that can add a human subject's
@@ -85,53 +87,103 @@ func refuseDeletingSubject(ctx context.Context, tx pgx.Tx, subject string) error
 	return nil
 }
 
-// WithTenantAdvisoryLock runs fn while holding a transaction-scoped Postgres
-// advisory lock for tenantID. It coordinates count-then-write admission paths
-// across bex-api replicas even when the write itself reaches an external
-// provider before persisting its tenant binding.
-func (s *PGStore) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func() error) error {
-	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID); err != nil {
-			return err
-		}
-		return fn()
-	})
+// A lock held while its caller works sits on a connection outside the query
+// pool: the work asks the pool for connections of its own, so MaxConns holders
+// on the pool's would wait on each other for good, and everyone else with them
+// (w36/015). requestLockConns bounds how many a process opens for request-path
+// locks, by kind, so a burst queues here instead of filling bex-db. A caller
+// may hold one kind while it takes a later one, never an earlier or the same:
+// a workspace's, then a service's serving domains, then its deploy trigger.
+type requestLockConns struct {
+	workspace, servingDomain, deployTrigger *semaphore.Weighted
 }
 
-// WithAppAdvisoryLock runs fn while holding a transaction-scoped Postgres
-// advisory lock for one app's deploy triggers (w8/m46), so two bex-api
-// replicas cannot interleave a trigger's row image, CR patch and deploy-row
-// open. The prefix keeps this lock domain apart from the workspace and
-// subject locks above.
+// newRequestLockConns allows 6 connections in all, which the count at
+// APIPoolConns includes.
+func newRequestLockConns() requestLockConns {
+	return requestLockConns{
+		workspace:     semaphore.NewWeighted(2),
+		servingDomain: semaphore.NewWeighted(1),
+		deployTrigger: semaphore.NewWeighted(3),
+	}
+}
+
+// connectOutsidePool opens a connection the query pool does not count, for a
+// caller that holds it while other work needs the pool. The caller closes it.
+func (s *PGStore) connectOutsidePool(ctx context.Context) (*pgx.Conn, error) {
+	return pgx.ConnectConfig(ctx, s.Pool.Config().ConnConfig)
+}
+
+// closeLockConn releases conn's locks and closes it, also once the caller's
+// context has ended. Closing alone releases them too, but only when the server
+// notices, after the next caller may have tried.
+func closeLockConn(conn *pgx.Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock_all()`)
+	_ = conn.Close(ctx)
+}
+
+// withRequestLock runs fn holding the advisory lock lockSQL takes for key, on
+// one of the connections conns allows.
+func (s *PGStore) withRequestLock(ctx context.Context, conns *semaphore.Weighted, lockSQL, key string, fn func() error) error {
+	if err := conns.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer conns.Release(1)
+	conn, err := s.connectOutsidePool(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeLockConn(conn)
+	if _, err := conn.Exec(ctx, lockSQL, key); err != nil {
+		return err
+	}
+	return fn()
+}
+
+// WithTenantAdvisoryLock runs fn while holding a Postgres advisory lock for
+// tenantID. It coordinates count-then-write admission paths across bex-api
+// replicas even when the write itself reaches an external provider before
+// persisting its tenant binding.
+func (s *PGStore) WithTenantAdvisoryLock(ctx context.Context, tenantID string, fn func() error) error {
+	return s.withRequestLock(ctx, s.requestLocks.workspace, `SELECT pg_advisory_lock(hashtext($1))`, tenantID, fn)
+}
+
+// appLockSQL takes a per-app lock. Its keys are prefixed, which keeps them
+// apart from the workspace and subject locks above.
+const appLockSQL = `SELECT pg_advisory_lock(hashtextextended($1, 0))`
+
+// WithAppAdvisoryLock runs fn while holding a Postgres advisory lock for one
+// app's deploy triggers (w8/m46), so two bex-api replicas cannot interleave a
+// trigger's row image, CR patch and deploy-row open.
 func (s *PGStore) WithAppAdvisoryLock(ctx context.Context, appID string, fn func() error) error {
-	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx,
-			`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "deploy-trigger:"+appID); err != nil {
-			return err
-		}
-		return fn()
-	})
+	return s.withRequestLock(ctx, s.requestLocks.deployTrigger, appLockSQL, "deploy-trigger:"+appID, fn)
+}
+
+// WithServingDomainLock runs fn while holding a Postgres advisory lock for the
+// hostnames one app serves, so two replicas cannot each remove what the other
+// left as its last.
+func (s *PGStore) WithServingDomainLock(ctx context.Context, appID string, fn func() error) error {
+	// Its key keeps the name it had as a WithAppAdvisoryLock, which a replica
+	// of the release before still takes during a rollout.
+	return s.withRequestLock(ctx, s.requestLocks.servingDomain, appLockSQL, "deploy-trigger:serving-domain:"+appID, fn)
 }
 
 // RunExclusive runs fn only if no other session holds the named advisory lock,
 // for a periodic pass that every bex-api replica schedules but only one should
 // run (its external calls would otherwise be duplicated). The lock is
-// session-scoped on one pooled connection, so no transaction stays open for
-// the pass. ran is false when another replica holds it.
+// session-scoped on a connection of the pass's own, so no transaction stays
+// open for the pass and the pool stays free for its queries (w36/015). ran is
+// false when another replica holds it.
 func (s *PGStore) RunExclusive(ctx context.Context, name string, fn func(context.Context) error) (ran bool, err error) {
-	conn, err := s.Pool.Acquire(ctx)
+	conn, err := s.connectOutsidePool(ctx)
 	if err != nil {
 		return false, err
 	}
-	defer conn.Release()
+	defer closeLockConn(conn)
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, name).Scan(&ran); err != nil || !ran {
 		return false, err
 	}
-	defer func() {
-		if _, uerr := conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, name); uerr != nil {
-			// Closing the session releases the lock; the pool then discards it.
-			_ = conn.Conn().Close(context.WithoutCancel(ctx))
-		}
-	}()
 	return true, fn(ctx)
 }

@@ -25,8 +25,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
@@ -70,7 +68,7 @@ func (n planNode) walk(visit func(planNode)) {
 // subplan once per row, as the bandwidth sweep's attack-window test did. Both
 // plan kinds are forced because pgx's cached statements run custom plans five
 // times per connection and then the generic plan when it looks cheaper. The
-// pool is bex-api's own (ControlPlanePoolConfig).
+// pool is bex-api's own (NewControlPlanePool).
 func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -80,12 +78,7 @@ func TestPGHotStatementsReadThroughTheirIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	cfg, err := ControlPlanePoolConfig(uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.MaxConns = 1 // PREPARE and SET belong to one session
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	pool, err := NewControlPlanePool(ctx, uri, 1) // PREPARE and SET belong to one session
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,8 +18,16 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
 func TestWithTenantAdvisoryLockSerializesSameWorkspace(t *testing.T) {
@@ -107,5 +115,151 @@ func TestWithAppAdvisoryLockSerializesOneApp(t *testing.T) {
 	}
 	if err := <-secondDone; err != nil {
 		t.Fatalf("second lock: %v", err)
+	}
+}
+
+// newPoolTestStore is a store whose query pool holds maxConns connections, and
+// a context that ends the test's wait when the pool starves.
+func newPoolTestStore(t *testing.T, maxConns int32) (*PGStore, context.Context) {
+	t.Helper()
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	cfg, err := pgxpool.ParseConfig(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = maxConns
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	return NewPGStore(pool), ctx
+}
+
+// queryPool asks the store's query pool for a connection, as a pass's own
+// reads and writes do.
+func queryPool(ctx context.Context, st *PGStore) error {
+	var one int
+	return st.Pool.QueryRow(ctx, `SELECT 1`).Scan(&one)
+}
+
+// w36/015: a pass asks the query pool for connections while it holds its lock,
+// so more passes at once than the pool has connections must still finish, and
+// must leave the pool to everyone else meanwhile. bex-api starts seven passes
+// at boot.
+func TestRunExclusiveLeavesTheQueryPoolFree(t *testing.T) {
+	const passes = 8
+	st, ctx := newPoolTestStore(t, 4)
+	entered := make(chan struct{}, passes)
+	proceed := make(chan struct{})
+	errs := make(chan error, passes)
+	for i := range passes {
+		go func() {
+			ran, err := st.RunExclusive(ctx, fmt.Sprintf("w36-015-pass-%d", i), func(ctx context.Context) error {
+				entered <- struct{}{}
+				select {
+				case <-proceed:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				return queryPool(ctx, st)
+			})
+			if err == nil && !ran {
+				err = errors.New("the pass did not run, and no other holds its name")
+			}
+			errs <- err
+		}()
+	}
+	for i := range passes {
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatalf("only %d of %d passes got their lock", i, passes)
+		}
+	}
+	if err := queryPool(ctx, st); err != nil {
+		t.Fatalf("an unrelated query while %d passes run: %v", passes, err)
+	}
+	close(proceed)
+	for range passes {
+		if err := <-errs; err != nil {
+			t.Errorf("pass: %v", err)
+		}
+	}
+}
+
+// One name runs once at a time, in this process as across replicas, and is
+// free again as soon as the pass returns.
+func TestRunExclusiveRunsOneNameAtATime(t *testing.T) {
+	st, ctx := newPoolTestStore(t, 1)
+	const name = "w36-015-one-name"
+	boom := errors.New("boom")
+	ran, err := st.RunExclusive(ctx, name, func(ctx context.Context) error {
+		again, err := st.RunExclusive(ctx, name, func(context.Context) error { return nil })
+		if again || err != nil {
+			t.Errorf("a second pass while the first runs: ran %v, %v; want neither", again, err)
+		}
+		return boom
+	})
+	if !ran || !errors.Is(err, boom) {
+		t.Fatalf("first pass: ran %v, %v; want its own error", ran, err)
+	}
+	if ran, err := st.RunExclusive(ctx, name, func(context.Context) error { return nil }); !ran || err != nil {
+		t.Fatalf("a pass after the first returned: ran %v, %v", ran, err)
+	}
+}
+
+// w36/015: a request holds its lock while its reads and writes ask the query
+// pool for connections. Callers past the pool's size must finish, one lock
+// held inside another included (a Blueprint apply holds the workspace's, then
+// the service's domain lock, then its deploy trigger's), and leave the pool to
+// everyone else meanwhile.
+func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
+	const callers = 8
+	type lock func(st *PGStore, ctx context.Context, id string, fn func() error) error
+	nested := func(st *PGStore, ctx context.Context, id string, fn func() error) error {
+		return st.WithTenantAdvisoryLock(ctx, id, func() error {
+			return st.WithServingDomainLock(ctx, id, func() error {
+				return st.WithAppAdvisoryLock(ctx, id, fn)
+			})
+		})
+	}
+	for name, take := range map[string]lock{
+		"workspace":      (*PGStore).WithTenantAdvisoryLock,
+		"serving domain": (*PGStore).WithServingDomainLock,
+		"trigger":        (*PGStore).WithAppAdvisoryLock,
+		"nested":         nested,
+	} {
+		for _, key := range []string{"one key", "a key each"} {
+			t.Run(name+", "+key, func(t *testing.T) {
+				st, ctx := newPoolTestStore(t, 4)
+				var wg sync.WaitGroup
+				for i := range callers {
+					id := "w36-015-shared"
+					if key == "a key each" {
+						id = fmt.Sprintf("w36-015-%d", i)
+					}
+					wg.Go(func() {
+						if err := take(st, ctx, id, func() error {
+							// Time for the other callers to reach their locks.
+							time.Sleep(50 * time.Millisecond)
+							return queryPool(ctx, st)
+						}); err != nil {
+							t.Errorf("caller %d: %v", i, err)
+						}
+					})
+				}
+				time.Sleep(25 * time.Millisecond)
+				if err := queryPool(ctx, st); err != nil {
+					t.Errorf("an unrelated query meanwhile: %v", err)
+				}
+				wg.Wait()
+			})
+		}
 	}
 }

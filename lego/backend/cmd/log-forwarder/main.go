@@ -38,7 +38,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -93,7 +92,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("log-forwarder: %v", err)
 	}
-	pool, err := pgxpool.New(ctx, cfg.DBURI)
+	pool, err := store.NewControlPlanePool(ctx, cfg.DBURI, store.ConsumerPoolConns)
 	if err != nil {
 		log.Fatalf("log-forwarder: database config: %v", err)
 	}

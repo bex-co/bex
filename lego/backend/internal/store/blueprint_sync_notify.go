@@ -21,8 +21,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
@@ -47,7 +45,7 @@ func (s *PGStore) ListenBlueprintSyncs(ctx context.Context, notify func(Blueprin
 func (s *PGStore) listenBlueprintSyncsOnce(ctx context.Context, notify func(BlueprintSyncChange)) error {
 	// Keep LISTEN off the query pool. Even a one-slot pool must still serve
 	// the snapshot a notification prompts.
-	conn, err := pgx.ConnectConfig(ctx, s.Pool.Config().ConnConfig)
+	conn, err := s.connectOutsidePool(ctx)
 	if err != nil {
 		return err
 	}
