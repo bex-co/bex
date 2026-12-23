@@ -1842,14 +1842,15 @@ func (r *DatabaseReconciler) reconcilePooler(ctx context.Context, db *appv1alpha
 // upsertPooler creates or updates the Database's CNPG Pooler name, fronting
 // cluster, with labels. Its template follows the cluster's datastore class and
 // the certificate it serves (digest; "" for CNPG's own), so only those roll
-// PgBouncer. Its pods carry the database's region (holdPoolerRegion,
-// relabelPoolerPods).
+// PgBouncer. Its pods carry the database's environment and region, as its
+// instances do (holdPoolerLabels, relabelPoolerPods), and no isolation label:
+// the boundary selects by environment.
 func (r *DatabaseReconciler) upsertPooler(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured, name string, plan tiers.PostgresTier, digest string, labels map[string]string) error {
 	pooler := &unstructured.Unstructured{}
 	pooler.SetGroupVersionKind(cnpgPoolerGVK)
 	pooler.SetName(name)
 	pooler.SetNamespace(db.Namespace)
-	region := regionOf(db)
+	podLabels := templateEnvironmentLabels(db)
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pooler, func() error {
 		spec := poolerSpec(cluster.GetName(), plan)
 		if !poolerAdoptsDatastorePriority(pooler, cluster) {
@@ -1858,7 +1859,7 @@ func (r *DatabaseReconciler) upsertPooler(ctx context.Context, db *appv1alpha1.D
 		if digest != "" {
 			stampPoolerCertificate(spec, pooler, digest)
 		}
-		holdPoolerRegion(spec, pooler, region)
+		holdPoolerLabels(spec, pooler, podLabels)
 		if err := projectUnstructuredSpec(pooler, spec); err != nil {
 			return err
 		}
@@ -1870,61 +1871,45 @@ func (r *DatabaseReconciler) upsertPooler(ctx context.Context, db *appv1alpha1.D
 	if err != nil {
 		return err
 	}
-	return relabelPoolerPods(ctx, r.Client, db.Namespace, name, region)
+	return relabelPoolerPods(ctx, r.Client, db.Namespace, name, podLabels)
 }
 
 // cnpgPoolerNameLabel is CloudNativePG's label on a Pooler's PgBouncer pods.
 const cnpgPoolerNameLabel = "cnpg.io/poolerName"
 
-// holdPoolerRegion puts region on the PgBouncer pod template of a new
-// Pooler, or of one whose template carries it already: PgBouncer is one of the
-// database's pods, so it carries the database's region (w4/m712; metadata
-// only since w10/m1020). An existing Pooler without it keeps its template,
-// since a template change rolls PgBouncer: relabelPoolerPods gives its
-// running pods the label in place instead.
-func holdPoolerRegion(spec map[string]any, live *unstructured.Unstructured, region string) {
-	if region == "" {
-		return
+// holdPoolerLabels puts want (templateEnvironmentLabels) on the PgBouncer pod
+// template of a new Pooler. An existing Pooler keeps the in-place labels its
+// template has, or lacks, since a template change rolls PgBouncer and drops
+// every pooled connection: relabelPoolerPods moves its running pods instead.
+func holdPoolerLabels(spec map[string]any, live *unstructured.Unstructured, want map[string]string) {
+	if live.GetResourceVersion() != "" {
+		want, _, _ = unstructured.NestedStringMap(live.Object, "spec", "template", "metadata", "labels")
 	}
-	held, _, _ := unstructured.NestedString(live.Object, "spec", "template", "metadata", "labels", labelRegion)
-	if live.GetResourceVersion() != "" && held != region {
-		return
-	}
-	template, ok := spec["template"].(map[string]any)
-	if !ok {
-		template, _, _ = unstructured.NestedMap(live.Object, "spec", "template")
-		if template == nil {
-			template = map[string]any{}
-		}
-		spec["template"] = template
-	}
-	_ = unstructured.SetNestedField(template, region, "metadata", "labels", labelRegion)
-}
-
-// relabelPoolerPods gives the running PgBouncer pods of the Pooler name the
-// database's region in place, the one label a Pooler's pods take from the
-// Database: they carry neither environment label.
-func relabelPoolerPods(ctx context.Context, cl client.Client, namespace, name, region string) error {
-	if region == "" {
-		return nil
-	}
-	var pods corev1.PodList
-	if err := cl.List(ctx, &pods, client.InNamespace(namespace), client.MatchingLabels{cnpgPoolerNameLabel: name}); err != nil {
-		return err
-	}
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		owner := metav1.GetControllerOf(pod)
-		if owner == nil || owner.Kind != kindReplicaSet || !pod.DeletionTimestamp.IsZero() || pod.Labels[labelRegion] == region {
+	for _, key := range inPlacePodLabels {
+		if want[key] == "" {
 			continue
 		}
-		patch := client.MergeFrom(pod.DeepCopy())
-		pod.Labels = withEntry(pod.Labels, labelRegion, region)
-		if err := client.IgnoreNotFound(cl.Patch(ctx, pod, patch)); err != nil {
-			return err
+		template, ok := spec["template"].(map[string]any)
+		if !ok {
+			template, _, _ = unstructured.NestedMap(live.Object, "spec", "template")
+			if template == nil {
+				template = map[string]any{}
+			}
+			spec["template"] = template
 		}
+		_ = unstructured.SetNestedField(template, want[key], "metadata", "labels", key)
 	}
-	return nil
+}
+
+// relabelPoolerPods moves the running PgBouncer pods of the Pooler name to
+// want in place: the database's environment, which the workspace's private
+// networks select pods by, and its region. A pod born from a template that
+// holds another environment waits for this pass, and until then its database's
+// own network does not admit it.
+func relabelPoolerPods(ctx context.Context, cl client.Client, namespace, name string, want map[string]string) error {
+	return relabelPodsInPlace(ctx, cl, namespace, client.MatchingLabels{cnpgPoolerNameLabel: name}, want, func(_ *corev1.Pod, owner *metav1.OwnerReference) bool {
+		return owner.Kind == kindReplicaSet
+	})
 }
 
 // reconcilePoolerConnectionSecret projects the default credential

@@ -92,11 +92,12 @@ func environmentPeers(env string) []networkingv1.NetworkPolicyPeer {
 	}
 }
 
-// appTemplateEnvironmentLabels are the in-place labels an App's pod templates
-// should carry: its environment id and its region (w4/m712), and never the
-// isolation label, which an environment's toggle flips (w4/m342).
-func appTemplateEnvironmentLabels(app *appv1alpha1.App) map[string]string {
-	return withRegion(map[string]string{labelEnvironment: app.Labels[labelEnvironment]}, app)
+// templateEnvironmentLabels are the in-place labels the pod templates of obj, an
+// App or a Database's Pooler, should carry: its environment id and its region
+// (w4/m712), and never the isolation label, which an environment's toggle flips
+// (w4/m342).
+func templateEnvironmentLabels(obj metav1.Object) map[string]string {
+	return withRegion(map[string]string{labelEnvironment: obj.GetLabels()[labelEnvironment]}, obj)
 }
 
 // relabelAppPods moves the App's running pods to the environment labels its

@@ -66,6 +66,7 @@ func testHAStandbyIsOutsideEveryPrivateNetwork(t *testing.T, h *isolationHarness
 	isoApp := map[string]string{core.LabelEnvironment: "evm-iso"}
 	isoPrimary := instance("dpg-y", "evm-iso", core.CNPGPrimaryRole)
 	isoStandby := instance("dpg-y", "evm-iso", core.CNPGReplicaRole)
+	isoPooler := map[string]string{"cnpg.io/poolerName": "dpg-y-pooler", "cnpg.io/podRole": "pooler", core.LabelEnvironment: "evm-iso"}
 
 	for _, c := range []struct {
 		what     string
@@ -91,6 +92,10 @@ func testHAStandbyIsOutsideEveryPrivateNetwork(t *testing.T, h *isolationHarness
 		{"an isolated standby streaming from its primary", isoStandby, isoPrimary, postgresPort, true},
 		{"an isolated primary's isolation check", isoPrimary, isoStandby, cnpgStatusPort, true},
 		{"the workspace to an isolated primary", app, isoPrimary, postgresPort, false},
+		{"an isolated service to its environment's pooler", isoApp, isoPooler, poolerPort, true},
+		{"an isolated pooler to its primary", isoPooler, isoPrimary, postgresPort, true},
+		{"the workspace to an isolated pooler", app, isoPooler, poolerPort, false},
+		{"an isolated service to the workspace's pooler", isoApp, pooler, poolerPort, false},
 	} {
 		if got := h.reachableOn(t, c.from, c.to, c.port); got != c.want {
 			t.Errorf("%s on %d: reachable = %v, want %v", c.what, c.port, got, c.want)

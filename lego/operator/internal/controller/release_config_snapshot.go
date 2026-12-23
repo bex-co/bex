@@ -845,7 +845,7 @@ func (r *AppReconciler) applyServingDeployment(ctx context.Context, app *appv1al
 		// The environment labels never roll a pod: a template that differs
 		// from the stored one only in them keeps the stored values, and the
 		// running pods are relabelled in place (relabelAppPods, w4/m342).
-		holdIsolationLabel(&d.Spec.Template, prior != nil, prior, appTemplateEnvironmentLabels(app))
+		holdIsolationLabel(&d.Spec.Template, prior != nil, prior, templateEnvironmentLabels(app))
 		return prior
 	}
 	hold := r.holdDiskThroughRollout(ctx, app, runtime.Spec.Tier, params.replicas, project)

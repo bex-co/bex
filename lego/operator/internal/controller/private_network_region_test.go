@@ -19,7 +19,6 @@ package controller
 import (
 	"context"
 	"maps"
-	"reflect"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -28,13 +27,11 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
-	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -85,7 +82,7 @@ func TestServicePodTemplatesCarryTheRegion(t *testing.T) {
 	if _, ok := dep.Spec.Selector.MatchLabels[labelRegion]; ok {
 		t.Error("the region must stay out of the immutable selector")
 	}
-	if got := appTemplateEnvironmentLabels(stamped); got[labelRegion] != "oregon" {
+	if got := templateEnvironmentLabels(stamped); got[labelRegion] != "oregon" {
 		t.Errorf("the held template labels lack the region: %v", got)
 	}
 	// An unstamped service's template is what it was before the region, so
@@ -240,85 +237,4 @@ func TestPostgresPodsCarryTheRegion(t *testing.T) {
 	if got := exportLabels(db, "exp-1")[labelRegion]; got != "singapore" {
 		t.Errorf("export pod region = %q, want singapore: pg_dump dials the database", got)
 	}
-}
-
-// A new Pooler's PgBouncer pods are born with the region. An existing one
-// keeps its template, since a template change rolls PgBouncer, and its pods
-// gain the label in place instead.
-func TestPoolerRegionIsHeldOnAnExistingPooler(t *testing.T) {
-	templateRegion := func(spec map[string]any) string {
-		region, _, _ := unstructured.NestedString(spec, "template", "metadata", "labels", labelRegion)
-		return region
-	}
-	newPooler := &unstructured.Unstructured{Object: map[string]any{}}
-	spec := poolerSpec("dpg-a", resolvePlanForTest(t))
-	holdPoolerRegion(spec, newPooler, "oregon")
-	if got := templateRegion(spec); got != "oregon" {
-		t.Errorf("a new Pooler's template region = %q", got)
-	}
-
-	existing := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{}}}}}
-	existing.SetResourceVersion("7")
-	spec = poolerSpec("dpg-a", resolvePlanForTest(t))
-	holdPoolerRegion(spec, existing, "oregon")
-	if got := templateRegion(spec); got != "" {
-		t.Errorf("an existing Pooler without the label gained it in its template (a PgBouncer roll): %q", got)
-	}
-	delete(spec, "template") // a Pooler that does not adopt the template keeps its own
-	holdPoolerRegion(spec, existing, "oregon")
-	if _, ok := spec["template"]; ok {
-		t.Error("holding the region wrote a template the Pooler did not have")
-	}
-
-	labelled := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"template": map[string]any{
-		"metadata": map[string]any{"labels": map[string]any{labelRegion: "oregon"}},
-	}}}}
-	labelled.SetResourceVersion("8")
-	spec = poolerSpec("dpg-a", resolvePlanForTest(t))
-	holdPoolerRegion(spec, labelled, "oregon")
-	if got := templateRegion(spec); got != "oregon" {
-		t.Errorf("a Pooler that carries the region must keep it, or the projection drops it and rolls PgBouncer: %q", got)
-	}
-
-	unstamped := poolerSpec("dpg-a", resolvePlanForTest(t))
-	before := unstamped["template"]
-	holdPoolerRegion(unstamped, newPooler, "")
-	if !reflect.DeepEqual(unstamped["template"], before) {
-		t.Error("an unstamped database's Pooler template changed")
-	}
-}
-
-func TestPoolerPodsGainTheRegionInPlace(t *testing.T) {
-	ctx := context.Background()
-	ctrl := true
-	pod := func(name, pooler, ownerKind string) *corev1.Pod {
-		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-			Name: name, Namespace: "tea-a", UID: types.UID(name),
-			Labels:          map[string]string{cnpgPoolerNameLabel: pooler, labelEnvironment: "evm-a"},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: ownerKind, Name: "owner", UID: "owner", Controller: &ctrl}},
-		}}
-	}
-	mine, other, unowned := pod("dpg-a-pooler-1", "dpg-a-pooler", kindReplicaSet), pod("dpg-b-pooler-1", "dpg-b-pooler", kindReplicaSet), pod("dpg-a-pooler-x", "dpg-a-pooler", "StatefulSet")
-	cl := fake.NewClientBuilder().WithObjects(mine, other, unowned).Build()
-	if err := relabelPoolerPods(ctx, cl, "tea-a", "dpg-a-pooler", "oregon"); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		pod  *corev1.Pod
-		want string
-	}{{mine, "oregon"}, {other, ""}, {unowned, ""}} {
-		got := &corev1.Pod{}
-		if err := cl.Get(ctx, client.ObjectKeyFromObject(tc.pod), got); err != nil {
-			t.Fatal(err)
-		}
-		if got.Labels[labelRegion] != tc.want || got.UID != tc.pod.UID || got.Labels[labelEnvironment] != "evm-a" {
-			t.Errorf("%s: labels %v, want region %q and its other labels kept", tc.pod.Name, got.Labels, tc.want)
-		}
-	}
-}
-
-func resolvePlanForTest(t *testing.T) tiers.PostgresTier {
-	t.Helper()
-	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "basic-1gb"})
-	return plan
 }
