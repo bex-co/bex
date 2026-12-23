@@ -122,9 +122,9 @@
 #      tests of the packages it reaches, with the envtest control plane from a
 #      cache every run shares. Blocks: 888f91beb6 turned test (operator) red for
 #      ten pushes while CI's verdict came over an hour late (w22/m1207).
-#  23. The push adds code under scripts/ while scripts/ is over its line budget,
-#      or raises the budget (scripts/script-budget.py). Blocks: every incident
-#      added a check and nothing removed one (user decision 2026-12-22).
+#  23. Retired: a line budget for scripts/ (2026-12-22 to 2026-12-23, user
+#      decision). Four script commits in five add lines, so it stopped work and
+#      rewarded deleting a guard; gate 25 keeps unused scripts out instead.
 #  24. At HEAD, an ADR018 divergence or a Render ledger row names no live owner
 #      (scripts/adr018-owners.py, scripts/render-ledger-owners.py) and it did at
 #      the merge base. Blocks: 24 of references.yml's last 25 red runs failed
@@ -417,7 +417,6 @@ fi
 python3 -B scripts/board_ref_guard.py "$base" HEAD
 python3 -B scripts/manifest_flag_guard.py "$base" HEAD
 python3 -B scripts/migration_order_guard.py "$base" HEAD
-python3 -B scripts/script-budget.py "$base" HEAD
 if [ -n "$(git diff --name-only "$base"...HEAD -- .pm)" ]; then
   python3 -B scripts/pm-board-validate.py --base "$base" --head HEAD >&2
 fi

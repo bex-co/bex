@@ -138,7 +138,7 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 # and a push without dashboard changes runs nothing.
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
-cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$root/scripts/script-budget.py" "$repo/scripts/"
+cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$repo/scripts/"
 cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$repo/scripts/"
 # The gate sources its ~/.local/toolchains lookup from scripts/lib/.
@@ -421,12 +421,6 @@ printf '%s\n' "$(head -c 4000 /dev/zero | tr '\0' x)" >"$repo/AGENTS.md"
 commit prose
 if gate HEAD~1; then fail "agent prose over its budget must block the push"; fi
 grep -q "agent-context-budget: AGENTS.md is" "$tmp/err" || fail "the budget gate did not name the file: $(cat "$tmp/err")"
-git -C "$repo" reset -q --hard HEAD~1
-sed -i.bak 's/^LIMIT = .*/LIMIT = 1/' "$repo/scripts/script-budget.py" && rm "$repo/scripts/script-budget.py.bak"
-echo 'true' >"$repo/scripts/zz.sh"
-commit over-script-budget
-if gate HEAD~1; then fail "code added to scripts/ over its budget must block the push"; fi
-grep -q "script-budget: scripts/ holds" "$tmp/err" || fail "the script budget gate did not say why: $(cat "$tmp/err")"
 git -C "$repo" reset -q --hard HEAD~1
 echo 'true' >"$repo/scripts/zz.sh"
 commit uncalled-script
