@@ -393,6 +393,32 @@ func zotRetains(t *testing.T, storage map[string]any, repo string, pushes []push
 	return kept
 }
 
+// A Build Source carrier and a build cache share their workspace's glob, and
+// keep exactly what the catch-all kept them: neither has a live- tag, so the
+// pushed window decides, and both policies keep the newest five pushes.
+func TestACarrierAndACacheKeepUnderTheirWorkspacesGlobWhatTheCatchAllKept(t *testing.T) {
+	ctx := context.Background()
+	carrier := keptApp("tea-pro", "builds", "15")
+	carrier.Spec.Type = appv1alpha1.TypeBuildSource
+	glob := keptBuildsCreds(t, keptApp("tea-pro", "web", "15"), carrier).desiredStorage(ctx)
+	catchAll := keptBuildsCreds(t).desiredStorage(ctx)
+	digest := func(n int) string { return fmt.Sprintf("sha256:%064d", n) }
+	var builds, caches []pushed
+	for n := 1; n <= 12; n++ {
+		builds = append(builds, pushed{fmt.Sprintf("gen-%d", n), digest(n)})
+		caches = append(caches, pushed{"cache", digest(100 + n)})
+	}
+	for repo, pushes := range map[string][]pushed{"tea-pro/builds": builds, "tea-pro/web_cache": caches} {
+		got, want := zotRetains(t, glob, repo, pushes), zotRetains(t, catchAll, repo, pushes)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s keeps %v under its workspace's glob, where the catch-all kept %v", repo, got, want)
+		}
+		if len(got) == 0 {
+			t.Errorf("%s keeps nothing", repo)
+		}
+	}
+}
+
 // After 35 releases and a 36th build still rolling out, each plan keeps
 // exactly its count of replaced builds that went live besides the serving
 // one, as Render's "5 + current live build" reads (w41/m5), plus the rolling

@@ -1,18 +1,18 @@
 # w37 · m1146 — A new App's first push stops waiting on the Zot background pass its own ACL write starts
 
-**Worker:** worker37 **Goal:** creating an App stops restarting Zot's garbage collection, dedupe and scrub, so the App's first push is answered as an idle Zot answers it: `Uploaded in` within 3 s for the 30-byte static site, where it read `34.8s` on production pin `93e023a28f2b`, and no request of that push longer than 0.5 s in Zot's handler. **Status:** todo (t002, t003 done)
+**Worker:** worker37 **Goal:** creating an App stops restarting Zot's garbage collection, dedupe and scrub, so the App's first push is answered as an idle Zot answers it: `Uploaded in` within 3 s for the 30-byte static site, where it read `34.8s` on production pin `93e023a28f2b`, and no request of that push longer than 0.5 s in Zot's handler. **Status:** todo (t001–t004, t006 and t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Pin down, against the pinned Zot, which background task a first push waits on after a `config.json` write, and what makes the second reload | 1h | — |
+| [t001](done/t001.md) | Pin down, against the pinned Zot, which background task a first push waits on after a `config.json` write, and what makes the second reload — **DONE** | 1h | — |
 | [t002](done/t002.md) | A new App in a workspace that already has Apps makes one `config.json` write, and it leaves the storage block as it is — **DONE** | 1h45m | t001 |
 | [t003](done/t003.md) | Carry a Zot patch: a reload that changes no storage or extension setting restarts no background task — **DONE** | 2h30m | t001 |
-| [t004](t004.md) | Pin the patched Zot on production and in the harness | 1h | t002, t003 |
+| [t004](done/t004.md) | Pin the patched Zot on production and in the harness — **DONE** | 1h | t002, t003 |
 | [t005](t005.md) | Live check in `bex-canary`, then re-gate w37/m1139 | 45m | t004 |
-| [t006](t006.md) | Simplify | 20m | t002, t003, t004 |
-| [t007](t007.md) | Test coverage | 45m | t002, t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t002, t003, t004 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t002, t003, t004 |
 | [t008](t008.md) | Closeout | 10m | t005, t006, t007 |
 
 Total: **8 tasks, ~8h15m**.

@@ -31,7 +31,9 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/registry"
 )
 
-const testZotImage = "ghcr.io/project-zot/zot:v2.1.22@sha256:96cda11459ce6f8c60da3b03f03e9f67fd11b3ae2d82c4c04c92b3c608996080"
+// testZotImage is the Zot production runs (deploy/gitops/base/zot.yaml): bex's
+// build of v2.1.22 (deploy/zot, w37/m1146).
+const testZotImage = "ghcr.io/bex-co/bex-operator:zot-2.1.22-bex.1-2a179bd6e6c595a51f886856a7796f93fd60fd7e@sha256:c444108629edfb97c23532e421f9f5c79d2572f41c702f662877aa5f9777e30f"
 
 func startTestZot(t *testing.T, client *http.Client) string {
 	t.Helper()

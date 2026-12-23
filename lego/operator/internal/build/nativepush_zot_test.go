@@ -282,8 +282,9 @@ func startOperatorZot(t *testing.T, dir string, apps ...string) *operatorZot {
 }
 
 // push runs the native build's push phase (nativePushNarration, the pinned
-// skopeo, the Job's arguments) for app's image, with app's own credential.
-func (z *operatorZot) push(t *testing.T, dir, app string, image testImage) {
+// skopeo, the Job's arguments) for app's image, with app's own credential,
+// and returns its narration.
+func (z *operatorZot) push(t *testing.T, dir, app string, image testImage) string {
 	t.Helper()
 	work := filepath.Join(dir, app)
 	out, state, auth := filepath.Join(work, "output"), filepath.Join(work, "state"), filepath.Join(work, "auth")
@@ -320,6 +321,7 @@ func (z *operatorZot) push(t *testing.T, dir, app string, image testImage) {
 	if strings.Contains(string(got), z.host) || strings.Contains(string(got), "sha256:") {
 		t.Errorf("the push's log names the registry or a digest:\n%s", got)
 	}
+	return string(got)
 }
 
 // uploads reads Zot's log: the digests each repository's blob uploads

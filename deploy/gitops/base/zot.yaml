@@ -22,9 +22,14 @@ spec:
     targetRevision: "sha256:4476fc31b06e14b9386a00b3c9309925b3cc02f7f8ce5105b0bc82b2603a5422"
     helm:
       values: |
-        # Missing repository metadata must not abort blob GC (project-zot#4500).
+        # bex's Zot (deploy/zot, .github/workflows/zot-image.yml): v2.1.22, where
+        # missing repository metadata no longer aborts blob GC (project-zot#4500),
+        # plus a reload patch: a config reload that moves no storage, extension or
+        # scheduler setting (a new App's ACL) restarts no GC, dedupe or scrub
+        # (w37/m1146, docs/ADR060 D4).
         image:
-          tag: v2.1.22@sha256:96cda11459ce6f8c60da3b03f03e9f67fd11b3ae2d82c4c04c92b3c608996080
+          repository: ghcr.io/bex-co/bex-operator
+          tag: zot-2.1.22-bex.1-2a179bd6e6c595a51f886856a7796f93fd60fd7e@sha256:c444108629edfb97c23532e421f9f5c79d2572f41c702f662877aa5f9777e30f
         # NodePort 30500 lets kubelet on tenant nodes pull images via
         # 127.0.0.1:30500 (configured in the CAPH machine template's
         # containerd hosts.toml) without needing cluster-internal DNS.

@@ -47,8 +47,9 @@ if [ -f "$ZOT" ]; then
   helm template zot "$zot_archive" -n bex-registry -f "$tmp/zot-values.yaml" >"$tmp/zot-render.yaml"
   zot_image=$(yq -N 'select(.kind == "StatefulSet") | .spec.template.spec.containers[0].image' "$tmp/zot-render.yaml")
   scalar zot_image "$zot_image"
-  [ "$zot_image" = 'ghcr.io/project-zot/zot:v2.1.22@sha256:96cda11459ce6f8c60da3b03f03e9f67fd11b3ae2d82c4c04c92b3c608996080' ] \
-    || { echo "FAIL: Zot missing-metadata GC fix is not pinned in the rendered StatefulSet: $zot_image" >&2; fail=1; }
+  # bex's build of v2.1.22 (deploy/zot): the GC fix and the reload patch (w37/m1146).
+  [ "$zot_image" = 'ghcr.io/bex-co/bex-operator:zot-2.1.22-bex.1-2a179bd6e6c595a51f886856a7796f93fd60fd7e@sha256:c444108629edfb97c23532e421f9f5c79d2572f41c702f662877aa5f9777e30f' ] \
+    || { echo "FAIL: bex's Zot (GC fix, reload patch) is not pinned in the rendered StatefulSet: $zot_image" >&2; fail=1; }
   # Per-App pull credentials (w7/m36): the operator manages the full Zot config via
   # the zot-config Secret, so mountConfig must be false (chart must not override it).
   echo "$vals" | yq -e '.mountConfig == false' >/dev/null \

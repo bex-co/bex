@@ -59,8 +59,8 @@ import urllib.request
 import uuid
 
 IMAGE = os.environ.get("BEX_ZOT_IMAGE") or (
-    "ghcr.io/project-zot/zot:v2.1.22@"
-    "sha256:96cda11459ce6f8c60da3b03f03e9f67fd11b3ae2d82c4c04c92b3c608996080"
+    "ghcr.io/bex-co/bex-operator:zot-2.1.22-bex.1-2a179bd6e6c595a51f886856a7796f93fd60fd7e@"
+    "sha256:c444108629edfb97c23532e421f9f5c79d2572f41c702f662877aa5f9777e30f"
 )
 # lego/operator/internal/registry/zotconfig.go: defaultRetentionCount and
 # liveRetentionCount, in the order buildBaseZotConfig renders them.
