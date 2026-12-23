@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Install or upgrade bex's OpenCode plugin:
-#   curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s -- --enable-mcp
+# Install or upgrade bex's OpenCode plugin from bex-co/bex, with git. The
+# documented command runs the installer packgen generates from this file, which
+# needs only curl or wget:
+#   curl -fsSL https://raw.githubusercontent.com/bex-co/bex-opencode-plugin/main/install.sh | bash -s -- --enable-mcp
+# This one keeps the command documented before it working (w4/797).
 # Adapted from Render's install.sh (render-oss/render-opencode-plugin, MIT).
-# Render's plugin is a repository of its own, whose tarball the installer
-# downloads; bex's lives in bex-co/bex, so a shallow, sparse clone fetches only
-# this directory.
 set -euo pipefail
 
 REPOSITORY="${BEX_OPENCODE_PLUGIN_REPOSITORY:-https://github.com/bex-co/bex.git}"

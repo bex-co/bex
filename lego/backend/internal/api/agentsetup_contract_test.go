@@ -40,7 +40,8 @@ import (
 // its source of truth rather than from a copy here.
 
 // bexRepository is where the skills CLI's pack route and every bex plugin and
-// marketplace live (w4/m631, w4/m745, w4/729), Pi's and Claude Code's apart.
+// marketplace live (w4/m631, w4/m745, w4/729), apart from Pi's, Claude Code's
+// and OpenCode's.
 const bexRepository = "bex-co/bex"
 
 // piRepository holds only bex's Pi package at its root, as Render's
@@ -52,6 +53,12 @@ const piRepository = "bex-co/bex-pi-plugin"
 // marketplace that lists it, as Render's render-oss/render-plugin-claude-code
 // does: the same workflow fills it from plugins/claude-code/bex (w4/787).
 const claudeCodeRepository = "bex-co/bex-plugin-claude-code"
+
+// openCodeInstaller is the install.sh of the repository that holds only bex's
+// OpenCode plugin, as Render's render-oss/render-opencode-plugin does: it needs
+// curl or wget, where bex-co/bex's own needs git. The same workflow fills the
+// repository from plugins/opencode/bex (w4/797).
+const openCodeInstaller = "https://raw.githubusercontent.com/bex-co/bex-opencode-plugin/main/install.sh"
 
 // renderContractFields is each Render setup contract's field list, in order,
 // read from render.com/agents/<tool>.md on 2026-12-02. bex's contracts keep
@@ -103,7 +110,7 @@ type agentSetupFacts struct {
 }
 
 // openCodeMCPConfig is the server entry OpenCode's installer
-// (plugins/opencode/bex/install.sh) merges into opencode.json as mcp.bex.
+// (generated from plugins/opencode/bex) merges into opencode.json as mcp.bex.
 const openCodeMCPConfig = "../../../../plugins/opencode/bex/assets/mcp.json"
 
 // rawRepositoryFile is a file of the repository's main branch, as a
@@ -285,6 +292,7 @@ var (
 	codexInstall    = regexp.MustCompile(`codex plugin add ([\w.-]+)@([\w.-]+)`)
 	marketplaceAdd  = regexp.MustCompile(`(codex |/|claude )plugin marketplace add ([\w./-]+)`)
 	cursorPluginDir = regexp.MustCompile(`plugins/cursor/[\w.-]+`)
+	rawInstaller    = regexp.MustCompile(`https://raw\.githubusercontent\.com/[\w./-]+/install\.sh`)
 	piInstall       = regexp.MustCompile(`pi install ([\w./:-]+)`)
 	skillsAdd       = regexp.MustCompile(`npx skills add ([\w./:-]+)`)
 	skillsInstall   = regexp.MustCompile(`bex skills install --tool[ =]([\w-]+)`)
@@ -356,6 +364,11 @@ func agentSetupProblems(docs map[string]string, f agentSetupFacts) []string {
 		for _, m := range piInstall.FindAllStringSubmatch(doc, -1) {
 			if m[1] != "https://github.com/"+piRepository {
 				report(p, "installs Pi package %s, not https://github.com/%s", m[1], piRepository)
+			}
+		}
+		for _, installer := range rawInstaller.FindAllString(doc, -1) {
+			if installer != openCodeInstaller {
+				report(p, "runs installer %s, not %s", installer, openCodeInstaller)
 			}
 		}
 		for _, m := range skillsAdd.FindAllStringSubmatch(doc, -1) {
@@ -505,7 +518,8 @@ func TestAgentSetupContractCheckCatchesDrift(t *testing.T) {
 		{"another verification", "/agents/pi.md", "- Verify: `list_workspaces`", "- Verify: `list_services`", "verifies with \"list_services\""},
 		{"Render's API key", "/agents/codex.md", "--bearer-token-env-var BEX_API_KEY", "--bearer-token-env-var RENDER_API_KEY", "names Render's RENDER_API_KEY"},
 		{"Render's MCP server", "/agents.md", "The server name is `bex`", "The server name is `render`", "names Render's `render`"},
-		{"an installer the repository lacks", "/agents/opencode.md", "/plugins/opencode/bex/install.sh | bash -s", "/plugins/opencode/install.sh | bash -s", "plugins/opencode/install.sh, which bex-co/bex does not have"},
+		{"the monorepo's OpenCode installer, which needs git", "/agents/opencode.md", "/bex-co/bex-opencode-plugin/main/install.sh | bash -s", "/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s", "runs installer https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh, not"},
+		{"a file the repository lacks", "/agents/opencode.md", "/main/docs/ADR025-connect-an-agent.md", "/main/docs/ADR025-agents.md", "docs/ADR025-agents.md, which bex-co/bex does not have"},
 		{"a fallback config the installer does not write", "/agents/opencode.md", `"oauth":false`, `"oauth":true`, "differs from the installer's mcp.bex"},
 		{"an installer run without the MCP server", "/agents/opencode.md", "bash -s -- --enable-mcp`\n- MCP provided by", "bash`\n- MCP provided by", "does not pass --enable-mcp"},
 	}

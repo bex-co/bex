@@ -16,10 +16,10 @@ Use bex from OpenCode to deploy apps, validate Blueprints, debug failed deploys,
 Install the OpenCode plugin, skills, commands, and agent from GitHub:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/bex-co/bex-opencode-plugin/main/install.sh | bash
 ```
 
-The installer requires Node.js 18+ or Bun, and git: it fetches only this directory of `bex-co/bex`, with a shallow, sparse clone. It writes files to OpenCode's config directory: `$OPENCODE_CONFIG_DIR` when set, otherwise `$XDG_CONFIG_HOME/opencode`, otherwise `~/.config/opencode/`:
+The installer requires Node.js 18+ or Bun, and curl or wget, with which it downloads `bex-co/bex-opencode-plugin`'s tarball. It writes files to OpenCode's config directory: `$OPENCODE_CONFIG_DIR` when set, otherwise `$XDG_CONFIG_HOME/opencode`, otherwise `~/.config/opencode/`:
 
 - `plugins/bex.ts`
 - `skills/bex-*/SKILL.md`, with their references
@@ -30,13 +30,13 @@ The installer requires Node.js 18+ or Bun, and git: it fetches only this directo
 On upgrades, unchanged bundled files update automatically and obsolete bundled files are removed. A tracking manifest (`.bex-opencode-manifest.json`) records installed file hashes. Your modified files and unrelated files are preserved. Use `--force` to replace modified files:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s -- --force
+curl -fsSL https://raw.githubusercontent.com/bex-co/bex-opencode-plugin/main/install.sh | bash -s -- --force
 ```
 
 Preview changes without writing files:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s -- --dry-run
+curl -fsSL https://raw.githubusercontent.com/bex-co/bex-opencode-plugin/main/install.sh | bash -s -- --dry-run
 ```
 
 Install into a different OpenCode config directory with `--config-dir <path>`.
@@ -48,7 +48,7 @@ Restart OpenCode after installation.
 If you want OpenCode to use bex MCP tools, run the installer with `--enable-mcp`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s -- --enable-mcp
+curl -fsSL https://raw.githubusercontent.com/bex-co/bex-opencode-plugin/main/install.sh | bash -s -- --enable-mcp
 ```
 
 This merges the following server into `opencode.json`:
@@ -127,7 +127,7 @@ Delete what the installer wrote from OpenCode's config directory: `plugins/bex.t
 
 The skills under `assets/opencode/skills/` and `LICENSE` are generated: edit the skills pack in `lego/cli/internal/skills/`, then run `go run ./hack/plugins` from `lego/cli`. Everything else here is this plugin's own, adapted from Render's [OpenCode plugin](https://github.com/render-oss/render-opencode-plugin) at commit `99c82d0`.
 
-`go run ./hack/plugins -opencode-plugin <empty dir> -opencode-source <owner>/<repo>` from `lego/cli` writes this plugin as a GitHub repository of its own holds it (w4/797): the plugin at the repository's root, or under `-opencode-dir`, with an `install.sh` that downloads that repository's tarball with curl or wget instead of cloning `bex-co/bex`, this README's commands naming that repository's installer, and without this section.
+Once the tests below pass on `main`, `.github/workflows/sync-plugins.yml` publishes this plugin to [`bex-co/bex-opencode-plugin`](https://github.com/bex-co/bex-opencode-plugin) with `go run ./hack/plugins -opencode-plugin <empty dir> -opencode-source <owner>/<repo>` from `lego/cli` (w4/797): `assets/`, `LICENSE`, an `install.sh` that downloads that repository's tarball with curl or wget, and this README, whose Maintainers section sends changes back here. The `install.sh` in this directory clones `bex-co/bex` with git, so the command documented before 2026-12-23 keeps working; the published one is generated from it.
 
 Run the tests, then the real-OpenCode integration test, which installs the plugin with `install.sh` into an isolated OpenCode and drives it with a scripted local model and a fake bex CLI:
 

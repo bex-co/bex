@@ -120,7 +120,7 @@ func TestOpenCodePluginOfItsOwn(t *testing.T) {
 					t.Errorf("install.sh does not contain %q", line)
 				}
 			}
-			if gitCommand.MatchString(script) || strings.Contains(script, "bex-co/bex.git") || strings.Contains(script, openCodeInstaller) {
+			if gitCommand.MatchString(script) || strings.Contains(script, "bex-co/bex.git") {
 				t.Errorf("install.sh still fetches bex-co/bex with git:\n%s", script)
 			}
 			// The options, their parsing, the runtime check, and the install
@@ -152,8 +152,11 @@ func TestOpenCodePluginOfItsOwn(t *testing.T) {
 					t.Errorf("README does not contain %q", line)
 				}
 			}
+			if layout.source != openCodeRepository && strings.Contains(text, openCodeRepository) {
+				t.Errorf("README still names %s", openCodeRepository)
+			}
 			// What only bex-co/bex's clone needs, or only its checkout can do.
-			for _, monorepo := range []string{openCodeInstaller, "and git", "sparse", "git clone", "hack/plugins", "npm run verify"} {
+			for _, monorepo := range []string{"/bex-co/bex/main/", "and git", "sparse", "git clone", "hack/plugins", "npm run verify"} {
 				if strings.Contains(text, monorepo) {
 					t.Errorf("README still says %q", monorepo)
 				}
@@ -216,7 +219,7 @@ func TestOpenCodePluginOfItsOwnRefuses(t *testing.T) {
 
 // An installer or README that changed where the generator rewrites it fails,
 // rather than ship an installer that still clones bex-co/bex with git, or
-// bex-co/bex's commands to the repository's users.
+// a README that installs from another repository.
 func TestOpenCodePluginNeedsItsText(t *testing.T) {
 	for _, c := range []struct {
 		file, old, new, err string
@@ -227,7 +230,7 @@ func TestOpenCodePluginNeedsItsText(t *testing.T) {
 		{"install.sh", "Bun, and git.", "Bun, and git 2.25+.", "requirements"},
 		{"install.sh", "\n\"$RUNTIME\" ", "\ngit --version >/dev/null\n\"$RUNTIME\" ", "still needs git"},
 		{"README.md", openCodeInstaller, "https://bex.co/opencode/install.sh", "never runs"},
-		{"README.md", "and git: it fetches", "and git; it fetches", "installer requirements"},
+		{"README.md", "with which it downloads", "to download", "installer requirements"},
 		{"README.md", "\n## Maintainers\n", "\n## Contributing\n", "## Maintainers"},
 	} {
 		root := t.TempDir()

@@ -77,7 +77,6 @@ on:
       # OpenCode's installer entry (w4/789), and the files the contracts
       # fetch by raw URL, which the check finds by name at run time.
       - "plugins/opencode/bex/assets/mcp.json"
-      - "plugins/opencode/bex/install.sh"
       - "docs/ADR025-connect-an-agent.md"
       - "plugins/pi/bex/package.json"
       - "scripts/ops/auth-bootstrap-client.sh"
@@ -153,7 +152,6 @@ on:
       # OpenCode's installer entry (w4/789), and the files the contracts
       # fetch by raw URL, which the check finds by name at run time.
       - "plugins/opencode/bex/assets/mcp.json"
-      - "plugins/opencode/bex/install.sh"
       - "docs/ADR025-connect-an-agent.md"
       - "plugins/pi/bex/package.json"
       - "scripts/ops/auth-bootstrap-client.sh"

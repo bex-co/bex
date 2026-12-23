@@ -27,23 +27,29 @@ import (
 	"strings"
 )
 
-// OpenCode's installer runs from a raw URL of bex-co/bex and fetches
-// OpenCodeDir with a shallow, sparse git clone, since the monorepo's tarball
-// is about 50 MB, where Render's plugin is a repository of its own,
+// Render's OpenCode plugin is a repository of its own,
 // render-oss/render-opencode-plugin, whose installer downloads that
-// repository's tarball with curl or wget (w4/797). GenerateOpenCodePlugin
-// writes the tree such a repository holds: the assets the installer copies,
-// the LICENSE, the installer switched to the repository's tarball, and a
-// README whose commands fetch that installer. The tests stay in OpenCodeDir,
-// where CI runs them.
+// repository's tarball with curl or wget. OpenCodeDir's installer fetches
+// OpenCodeDir with a shallow, sparse git clone instead, since the monorepo's
+// tarball is about 50 MB (w4/797). GenerateOpenCodePlugin writes the tree a
+// repository of the plugin's own holds: the assets the installer copies, the
+// LICENSE, the installer switched to the repository's tarball, and a README
+// whose commands fetch that installer. The tests stay in OpenCodeDir, where CI
+// runs them, and .github/workflows/sync-plugins.yml publishes the tree to
+// openCodeRepository.
 
 // openCodeRuntime are OpenCodeDir's paths the installer reads, copied as
 // they are.
 var openCodeRuntime = []string{"assets", "LICENSE"}
 
-// openCodeInstaller is the raw URL of OpenCodeDir's install.sh, which its
-// header and the README's commands pipe to bash.
-const openCodeInstaller = "https://raw.githubusercontent.com/bex-co/bex/main/" + OpenCodeDir + "/install.sh"
+const (
+	// openCodeRepository is the published repository, which OpenCodeDir's
+	// README installs from.
+	openCodeRepository = "bex-co/bex-opencode-plugin"
+	// openCodeInstaller is the raw URL of its install.sh, which the README's
+	// commands pipe to bash.
+	openCodeInstaller = "https://raw.githubusercontent.com/" + openCodeRepository + "/main/install.sh"
+)
 
 var (
 	// openCodeHeader is install.sh's opening comment, up to its first command.
@@ -162,18 +168,17 @@ func openCodeTarballInstaller(script, installer, source, dir string) ([]byte, er
 	return []byte(script), nil
 }
 
-// openCodeReadme turns OpenCodeDir's README into the one the repository
-// carries: every command fetches the repository's installer, the
-// requirements name curl or wget, and Maintainers sends changes back to
-// OpenCodeDir.
+// openCodeReadme turns OpenCodeDir's README into the one source carries: its
+// commands and requirements name source instead of openCodeRepository, and
+// Maintainers sends changes back to OpenCodeDir.
 func openCodeReadme(readme, installer, source string) ([]byte, error) {
 	if !strings.Contains(readme, openCodeInstaller) {
 		return nil, fmt.Errorf("%s/README.md never runs %s", OpenCodeDir, openCodeInstaller)
 	}
 	readme = strings.ReplaceAll(readme, openCodeInstaller, installer)
 	readme, err := replaceOnce(readme,
-		regexp.MustCompile("The installer requires Node\\.js 18\\+ or Bun, and git: it fetches only this directory of `bex-co/bex`, with a shallow, sparse clone\\."),
-		"The installer requires Node.js 18+ or Bun, and curl or wget, with which it downloads `"+source+"`'s tarball.",
+		regexp.MustCompile("and curl or wget, with which it downloads `"+regexp.QuoteMeta(openCodeRepository)+"`'s tarball\\."),
+		"and curl or wget, with which it downloads `"+source+"`'s tarball.",
 		OpenCodeDir+"/README.md's installer requirements")
 	if err != nil {
 		return nil, err
