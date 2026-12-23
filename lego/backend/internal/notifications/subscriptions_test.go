@@ -24,6 +24,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -170,6 +171,92 @@ func TestUnregisterDeviceRoutesToTheDevicesOwnWorkspace(t *testing.T) {
 	}
 	if got, _ := svc.ListDeviceSubscriptions(core.WithWorkspace(alice, "tea-b")); len(got) != 0 {
 		t.Fatalf("tea-b devices after unregister = %+v", got)
+	}
+}
+
+// w5/m1156: sign-out ends what one phone registered during one login session,
+// in every workspace, and nothing else.
+func TestRevokeDeviceSessionReachesEveryWorkspaceOfThatSessionOnly(t *testing.T) {
+	audit := &auditRecorder{}
+	svc := subscriptionService(newFakeStore(), coretest.Members{"alice": {"tea-a", "tea-b", "tea-c"}, "bob": {"tea-a"}}, audit)
+	alice, bob := identity("alice"), identity("bob")
+	tokens := 0
+	register := func(ctx context.Context, workspace, device, session string) {
+		t.Helper()
+		tokens++ // one token is active in one row only
+		if _, err := svc.RegisterDeviceSubscription(core.WithWorkspace(ctx, workspace), RegisterDeviceInput{
+			DeviceID: device, SessionID: session, Provider: "expo", Platform: "ios",
+			Token: fmt.Sprintf("ExponentPushToken[%d]", tokens),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register(alice, "tea-a", "phone", "old")
+	register(alice, "tea-b", "phone", "old")
+	register(alice, "tea-c", "phone", "new") // signed in again before the late call
+	register(alice, "tea-a", "tablet", "old")
+	register(bob, "tea-a", "phone", "old")
+	audit.events = nil
+
+	if n, err := svc.RevokeDeviceSession(alice, " phone ", " old "); err != nil || n != 2 {
+		t.Fatalf("revoke = %d, %v; want both workspaces", n, err)
+	}
+	var audited []string
+	for _, ev := range audit.events {
+		if ev.Verb != auditRevokeSession || ev.Target != "notification-device:phone" {
+			t.Errorf("audit event = %+v", ev)
+		}
+		audited = append(audited, ev.Resource)
+	}
+	if want := []string{core.WorkspaceObject("tea-a"), core.WorkspaceObject("tea-b")}; !slices.Equal(audited, want) {
+		t.Errorf("audited workspaces = %v, want %v", audited, want)
+	}
+	for _, left := range []struct {
+		who       context.Context
+		workspace string
+		devices   int
+	}{{alice, "tea-a", 1}, {alice, "tea-b", 0}, {alice, "tea-c", 1}, {bob, "tea-a", 1}} {
+		got, err := svc.ListDeviceSubscriptions(core.WithWorkspace(left.who, left.workspace))
+		if err != nil || len(got) != left.devices {
+			t.Errorf("%s devices = %+v, %v; want %d", left.workspace, got, err, left.devices)
+		}
+	}
+	if n, err := svc.RevokeDeviceSession(alice, "phone", "old"); err != nil || n != 0 {
+		t.Errorf("a repeated revoke = %d, %v; want 0", n, err)
+	}
+}
+
+func TestRevokeDeviceSessionReachesAWorkspaceTheCallerLeft(t *testing.T) {
+	st := newFakeStore()
+	in := RegisterDeviceInput{DeviceID: "phone", SessionID: "session", Provider: "expo", Platform: "ios", Token: testPushToken}
+	member := subscriptionService(st, fakeWorkspace{"alice": "tea-a"}, nil)
+	if _, err := member.RegisterDeviceSubscription(identity("alice"), in); err != nil {
+		t.Fatal(err)
+	}
+	left := subscriptionService(st, fakeWorkspace{"alice": "tea-b"}, nil)
+	if n, err := left.RevokeDeviceSession(identity("alice"), "phone", "session"); err != nil || n != 1 {
+		t.Fatalf("revoke after leaving = %d, %v; want 1", n, err)
+	}
+}
+
+func TestRevokeDeviceSessionRefusals(t *testing.T) {
+	svc := subscriptionService(newFakeStore(), fakeWorkspace{"alice": "tea-a"}, nil)
+	narrowed := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "alice", Method: core.MethodOAuth2, Human: true, ClientID: "bex-mobile", CanonicalScopes: "openid",
+	})
+	for name, test := range map[string]struct {
+		ctx             context.Context
+		device, session string
+		want            error
+	}{
+		"no identity":      {context.Background(), "phone", "session", core.ErrForbidden},
+		"no capability":    {narrowed, "phone", "session", core.ErrForbidden},
+		"malformed device": {identity("alice"), "bad id", "session", core.ErrBadRequest},
+		"malformed login":  {identity("alice"), "phone", "", core.ErrBadRequest},
+	} {
+		if _, err := svc.RevokeDeviceSession(test.ctx, test.device, test.session); !errors.Is(err, test.want) {
+			t.Errorf("%s: error = %v, want %v", name, err, test.want)
+		}
 	}
 }
 

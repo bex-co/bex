@@ -12,9 +12,15 @@ export class NotificationInstallationStore {
     private readonly generateId: () => string,
   ) {}
 
+  /** Null on a phone that never registered for push. */
+  async existing(): Promise<string | null> {
+    const stored = await this.storage.getItemAsync(installationKey);
+    return stored && validInstallationId.test(stored) ? stored : null;
+  }
+
   async getOrCreate(): Promise<string> {
-    const existing = await this.storage.getItemAsync(installationKey);
-    if (existing && validInstallationId.test(existing)) return existing;
+    const existing = await this.existing();
+    if (existing) return existing;
     const created = this.generateId();
     if (!validInstallationId.test(created)) {
       throw new Error("invalid notification installation id");

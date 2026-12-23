@@ -1,7 +1,8 @@
 // Frequency-ranked repo quick-select for the composer. The ranking/bump math is
 // pure and unit-tested; AsyncStorage is a thin per-workspace wrapper. Repo names
 // are not secrets (the picker already lists them), so plain storage keyed by the
-// workspace id is fine — an old value is unreachable once the workspace changes.
+// workspace id is fine while the session lasts; clearRepoFrequency ends them
+// with it.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export interface RepoUse {
@@ -11,8 +12,25 @@ export interface RepoUse {
 
 export type RepoFrequency = Record<string, RepoUse>;
 
+const storagePrefix = "agent-repo-frequency:";
+
 function storageKey(ownerId: string): string {
-  return `agent-repo-frequency:${ownerId}`;
+  return `${storagePrefix}${ownerId}`;
+}
+
+// Session ends so far. A use still being recorded across one is not stored.
+let clears = 0;
+
+/** Forgets every workspace's repositories, out of the storage's `keys`. */
+export async function clearRepoFrequency(
+  keys: Promise<readonly string[]>,
+): Promise<void> {
+  clears += 1;
+  await Promise.all(
+    (await keys)
+      .filter((key) => key.startsWith(storagePrefix))
+      .map((key) => AsyncStorage.removeItem(key)),
+  );
 }
 
 // Pure: increment a repo's use count and stamp recency, returning a new map.
@@ -79,8 +97,9 @@ export async function recordRepoUse(
   repo: string,
   now: number = Date.now(),
 ): Promise<RepoFrequency> {
+  const session = clears;
   const next = bumpRepo(await loadRepoFrequency(ownerId), repo, now);
-  if (ownerId) {
+  if (ownerId && session === clears) {
     await AsyncStorage.setItem(storageKey(ownerId), JSON.stringify(next)).catch(
       () => undefined,
     );

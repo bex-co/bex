@@ -47,6 +47,13 @@ mutation MobileUnregisterNotificationDeviceSubscription(
   )
 }
 
+mutation MobileRevokeNotificationDeviceSession(
+  $deviceId: String!
+  $sessionId: String!
+) {
+  revokeNotificationDeviceSession(deviceId: $deviceId, sessionId: $sessionId)
+}
+
 query MobileNotificationInbox($ownerId: String!, $limit: Int!) {
   notificationInbox(ownerId: $ownerId, limit: $limit) {
     id

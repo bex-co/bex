@@ -5,26 +5,35 @@ import type {
   AuthStorage,
   OAuthTokenSet,
   OAuthTransport,
+  SessionCleanup,
   StoredSession,
 } from "./types";
 
 type Listener = (state: AuthState) => void;
 type SessionClearHook = (session: StoredSession | null) => Promise<void> | void;
 
+const noCleanup: SessionCleanup = {
+  clearLocal: async () => {},
+  release: async () => {},
+};
+
 export class SessionManager {
   private state: AuthState = { status: "loading" };
   private current: StoredSession | null = null;
   private listeners = new Set<Listener>();
+  private restorePromise?: Promise<void>;
   private refreshPromise?: Promise<StoredSession>;
   private establishPromise?: Promise<void>;
   private sessionClearHooks = new Set<SessionClearHook>();
   /**
-   * Monotonic auth epoch. Bumped the instant sign-out begins clearing state, so
-   * a token refresh that started under an earlier epoch can detect that the
-   * session it belonged to is gone and refuse to resurrect it (see
-   * refreshCurrent). Never decremented.
+   * Monotonic auth epoch. Bumped the instant a session ends or a new one is
+   * established, so a restore or token refresh that started under an earlier
+   * epoch can detect that the session it belonged to is gone and refuse to
+   * resurrect it (see refreshCurrent). Never decremented.
    */
   private authGeneration = 0;
+  /** The last removal of stored session data; a new session waits for it. */
+  private clearing: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly storage: AuthStorage,
@@ -33,6 +42,7 @@ export class SessionManager {
     private readonly now: () => number,
     private readonly newSessionId: () => string,
     private readonly onBoundaryReset: () => Promise<void> = async () => {},
+    private readonly cleanup: SessionCleanup = noCleanup,
   ) {}
 
   subscribe(listener: Listener): () => void {
@@ -74,22 +84,31 @@ export class SessionManager {
   }
 
   async restore(): Promise<void> {
+    this.restorePromise ??= this.restoreStored().finally(() => {
+      this.restorePromise = undefined;
+    });
+    await this.restorePromise;
+  }
+
+  private async restoreStored(): Promise<void> {
+    const generation = this.authGeneration;
+    const superseded = () => this.authGeneration !== generation;
     try {
       const session = await this.storage.load();
+      if (superseded()) return;
       await this.onBoundaryReset();
+      if (superseded()) return;
       if (!session) {
         this.current = null;
+        void this.clearStored(null);
         this.setState({ status: "signedOut" });
         return;
       }
       this.current = session;
       await this.forceRefresh();
-    } catch (error) {
-      if (authFailureCode(error) === "invalid_grant") {
-        await this.clearLocalSession();
-        return;
-      }
-      this.setState({ status: "expired" });
+    } catch {
+      // A refused session was ended by the refresh itself.
+      if (!superseded()) this.setState({ status: "expired" });
     }
   }
 
@@ -120,10 +139,12 @@ export class SessionManager {
       return;
     }
     const previous = this.current;
+    this.authGeneration += 1;
     if (previous) {
-      this.authGeneration += 1;
       await this.runSessionClearHooks(previous);
+      void this.clearStored(previous);
     }
+    await this.clearing;
     const session = this.toStored(tokens, this.newSessionId());
     try {
       await this.storage.save(session);
@@ -134,6 +155,10 @@ export class SessionManager {
     await this.onBoundaryReset();
     this.current = session;
     this.setState({ status: "signedIn", session });
+    if (previous)
+      void this.releaseSession(previous, previous.accessToken, [
+        previous.accessToken,
+      ]);
   }
 
   async getAccessToken(): Promise<string> {
@@ -146,10 +171,12 @@ export class SessionManager {
   }
 
   async forceRefresh(): Promise<StoredSession> {
-    this.refreshPromise ??= this.refreshCurrent().finally(() => {
-      this.refreshPromise = undefined;
+    if (this.refreshPromise) return this.refreshPromise;
+    const refresh = this.refreshCurrent().finally(() => {
+      if (this.refreshPromise === refresh) this.refreshPromise = undefined;
     });
-    return this.refreshPromise;
+    this.refreshPromise = refresh;
+    return refresh;
   }
 
   private async refreshCurrent(): Promise<StoredSession> {
@@ -162,11 +189,20 @@ export class SessionManager {
     const previous = this.current;
     if (!previous) throw new AuthFailure("invalid_grant");
     const superseded = () =>
-      this.authGeneration !== generation || this.current !== previous;
+      this.authGeneration !== generation ||
+      this.current?.sessionId !== previous.sessionId;
+    // Refreshed for this session's subject, and not in use yet.
+    let unused: string | null = null;
     try {
       const tokens = await this.transport.refresh(previous.refreshToken);
-      if (superseded()) return previous; // stale success — touch nothing
+      unused = tokens.accessToken;
+      if (superseded()) {
+        void this.revoke(unused);
+        return previous; // stale success — touch nothing
+      }
       if (tokens.subject !== previous.subject) {
+        void this.revoke(unused);
+        unused = null;
         throw new AuthFailure("invalid_response");
       }
       const session = this.toStored(tokens, previous.sessionId);
@@ -174,6 +210,7 @@ export class SessionManager {
       if (superseded()) {
         // Logout completed during the write — scrub the token we just persisted
         // so it cannot outlive the session, then discard.
+        void this.revoke(unused);
         await this.storage.clear().catch(() => undefined);
         return previous;
       }
@@ -184,14 +221,17 @@ export class SessionManager {
       // A stale FAILURE must not clobber newer state either: after logout (or a
       // re-login) the world moved on, so leave storage and published state as
       // the newer path left them.
-      if (superseded()) throw error;
+      if (superseded()) {
+        if (unused) void this.revoke(unused);
+        throw error;
+      }
       const code = authFailureCode(error);
       if (
         code === "invalid_grant" ||
         code === "invalid_response" ||
         code === "storage"
       ) {
-        await this.clearLocalSession();
+        await this.endSession(unused).cleared;
       } else {
         this.setState({ status: "expired" });
       }
@@ -200,31 +240,73 @@ export class SessionManager {
   }
 
   async signOut(): Promise<void> {
-    const current = this.current;
-    const revoke = current
-      ? this.transport.revoke(current.accessToken).catch(() => undefined)
-      : Promise.resolve();
-    await this.clearLocalSession();
-    await revoke;
+    const { cleared, released } = this.endSession(
+      this.current?.accessToken ?? null,
+    );
+    await Promise.all([cleared, released]);
   }
 
-  private async clearLocalSession(): Promise<void> {
-    // Every terminal path crosses the same boundary. This includes invalid_grant,
-    // invalid_response, and storage failures as well as explicit sign-out, so
-    // notification subscriptions/inboxes cannot survive a forced account clear.
+  /**
+   * Every terminal path crosses the same boundary: invalid_grant,
+   * invalid_response and storage failures as well as explicit sign-out.
+   * `cleared` is the phone's own part, up to the published sign-out; `released`
+   * is the network's, which nobody has to wait for. `accessToken` is one the
+   * server may still accept, or null.
+   */
+  private endSession(accessToken: string | null): {
+    cleared: Promise<void>;
+    released: Promise<void>;
+  } {
+    const ended = this.current;
     this.authGeneration += 1;
-    const previous = this.current;
     this.current = null;
+    this.refreshPromise = undefined;
     // Round-11 #10: drop the transport's memoized callback completion too, so
     // replaying the exact prior OAuth deep link after logout cannot restore the
-    // old token set from the memo ahead of any pending-state validation.
-    this.transport.reset?.();
+    // old token set from the memo ahead of any pending-state validation. A
+    // rotation it still holds has replaced `accessToken` on the server.
+    const held = this.transport.reset?.() ?? null;
+    return {
+      cleared: this.clearLocalSession(ended),
+      released: this.releaseSession(ended, held ?? accessToken, [
+        held,
+        accessToken,
+      ]),
+    };
+  }
+
+  private async clearLocalSession(ended: StoredSession | null): Promise<void> {
     this.setState({ status: "loading" });
-    const featureCleanup = this.runSessionClearHooks(previous);
+    const featureCleanup = this.runSessionClearHooks(ended);
+    const stored = this.clearStored(ended);
     await this.storage.clear().catch(() => undefined);
     await this.onBoundaryReset();
     this.setState({ status: "signedOut" });
-    await featureCleanup;
+    await Promise.all([featureCleanup, stored]);
+  }
+
+  private clearStored(session: StoredSession | null): Promise<void> {
+    this.clearing = this.clearing
+      .then(() => this.cleanup.clearLocal(session))
+      .catch(() => undefined);
+    return this.clearing;
+  }
+
+  /** Stops alerts while a token still works, then revokes. Never rejects. */
+  private async releaseSession(
+    ended: StoredSession | null,
+    accessToken: string | null,
+    revoked: (string | null)[],
+  ): Promise<void> {
+    if (ended)
+      await this.cleanup.release(ended, accessToken).catch(() => undefined);
+    await Promise.all(
+      [...new Set(revoked)].map((token) => token && this.revoke(token)),
+    );
+  }
+
+  private async revoke(accessToken: string): Promise<void> {
+    await this.transport.revoke(accessToken).catch(() => undefined);
   }
 
   private async runSessionClearHooks(

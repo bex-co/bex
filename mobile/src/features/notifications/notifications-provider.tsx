@@ -1,6 +1,4 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as SecureStore from "expo-secure-store";
-import { randomUUID } from "expo-crypto";
 import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
 import { Linking, Platform } from "react-native";
@@ -34,11 +32,12 @@ import {
 import { ExpoNotificationAdapter } from "./expo-adapter";
 import { ApolloNotificationSubscriptionClient } from "./graphql-client";
 import {
+  clearInboxes,
+  inboxKey,
   NotificationInboxStore,
   type NotificationInboxItem,
 } from "./inbox-store";
-import { NotificationInstallationStore } from "./installation-store";
-import { NotificationRegistrationPreference } from "./preferences";
+import { installation, preferences, sessionAlerts } from "./session-cleanup";
 import {
   NotificationRegistrationController,
   type NotificationRegistrationState,
@@ -75,8 +74,6 @@ const NotificationsContext = createContext<NotificationsContextValue | null>(
   null,
 );
 const native = new ExpoNotificationAdapter();
-const installation = new NotificationInstallationStore(SecureStore, randomUUID);
-const preference = new NotificationRegistrationPreference(AsyncStorage);
 // Badge writes are process-wide. A delayed native setter must finish before a
 // new workspace's count is applied, and queued obsolete writes are skipped.
 let badgeQueue: Promise<unknown> = Promise.resolve();
@@ -159,7 +156,7 @@ function createNotificationScope(
     ),
     store: new NotificationInboxStore(
       AsyncStorage,
-      `bex.notifications.inbox.v1:${sessionId}:${workspaceId}`,
+      inboxKey(sessionId, workspaceId),
       100,
       current,
     ),
@@ -388,13 +385,14 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       native,
       scope.subscriptions,
       () => installation.getOrCreate(),
-      preference,
+      preferences.forAccount(scope.binding.subject),
       () => live.current.network === "online",
       scope.ready,
       (next) => {
         if (scope.current()) setState(next);
       },
       () => scope.binding,
+      (register) => sessionAlerts.register(register),
     );
     registration.current = controller;
     if (ready)
@@ -404,17 +402,14 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     const rotated = Notifications.addPushTokenListener(() => {
       if (scope.ready()) void controller.repairAfterTokenRotation();
     });
-    const removeClearHook = authManager.registerSessionClearHook(
-      async (session) => {
-        signingOut.current = true;
-        mayPresent = null;
-        controller.dispose();
-        setLocal(null);
-        void writeBadge(0);
-        await scope.store.clear();
-        if (session) await controller.unregisterCurrent(session.accessToken);
-      },
-    );
+    const removeClearHook = authManager.registerSessionClearHook(() => {
+      signingOut.current = true;
+      mayPresent = null;
+      controller.dispose();
+      setLocal(null);
+      void writeBadge(0);
+      return scope.store.clear();
+    });
     return () => {
       controller.dispose();
       if (registration.current === controller) registration.current = null;
@@ -422,6 +417,21 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       removeClearHook();
     };
   }, [registration, network, ready, scope]);
+
+  // The cache of a workspace that was left does not wait for sign-out. Before
+  // the first selection there is nothing to tell a left workspace from.
+  const settled =
+    workspace.selected !== null ||
+    workspace.status === "choose" ||
+    workspace.status === "empty";
+  useEffect(() => {
+    if (!settled) return;
+    void AsyncStorage.getAllKeys()
+      .then((keys) =>
+        clearInboxes(AsyncStorage, keys, inboxKey(sessionId, workspaceId)),
+      )
+      .catch(() => undefined);
+  }, [settled, sessionId, workspaceId]);
 
   const enable = async () => {
     if (scope.ready()) await registration.current?.enableFromUserGesture();

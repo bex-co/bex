@@ -16,7 +16,6 @@ import { isRetryableNetworkError } from "./error-policy";
 const { authLink, refreshLink } = createAuthLinks({
   getAccessToken: () => authManager.getAccessToken(),
   forceRefresh: () => authManager.forceRefresh(),
-  signOut: () => authManager.signOut(),
 });
 
 const retryLink = new RetryLink({

@@ -2579,6 +2579,7 @@ type Mutation {
   resumeKeyValue(id: String!): KeyValue
   resumeService(id: String!): Service
   revokeApiKey(id: String!, ownerId: String): Boolean
+  revokeNotificationDeviceSession(deviceId: String!, sessionId: String!): Int
   revokeNotificationDeviceSubscriptions(ownerId: String): Int
   revokeObjectAccessKey(id: String!, ownerId: String): Boolean!
   revokeOrganizationAPIToken(organizationId: String!, tokenId: String!): Boolean

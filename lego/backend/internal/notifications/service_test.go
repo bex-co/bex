@@ -178,6 +178,20 @@ func (f *fakeStore) RevokeDevicePushSubscription(_ context.Context, tenantID, su
 	return true, nil
 }
 
+func (f *fakeStore) RevokeDevicePushSession(_ context.Context, subject, deviceID, sessionID string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var tenants []string
+	for key, sub := range f.devices {
+		if key[1] == subject && key[2] == deviceID && sub.SessionID == sessionID {
+			delete(f.devices, key)
+			tenants = append(tenants, key[0])
+		}
+	}
+	slices.Sort(tenants)
+	return tenants, nil
+}
+
 func (f *fakeStore) DevicePushSubscriptionWorkspaces(_ context.Context, subject, deviceID string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

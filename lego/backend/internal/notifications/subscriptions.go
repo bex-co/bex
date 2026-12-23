@@ -37,11 +37,17 @@ const (
 	auditRegisterDevice    = "notifications.RegisterDeviceSubscription"
 	auditUnregisterDevice  = "notifications.UnregisterDeviceSubscription"
 	auditRevokeDevices     = "notifications.RevokeDeviceSubscriptions"
+	auditRevokeSession     = "notifications.RevokeDeviceSession"
 	auditRegisterWebPush   = "notifications.RegisterWebPushSubscription"
 	auditUnregisterWebPush = "notifications.UnregisterWebPushSubscription"
 )
 
 var deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$`)
+
+var (
+	errInvalidDeviceID  = fmt.Errorf("%w: deviceId must be a safe opaque identifier", core.ErrBadRequest)
+	errInvalidSessionID = fmt.Errorf("%w: sessionId must be a safe opaque identifier", core.ErrBadRequest)
+)
 
 // RegisterDeviceInput is deliberately provider-neutral in shape while t001's
 // accepted vocabulary stays closed to the one configured transport, Expo.
@@ -171,7 +177,7 @@ func (s *Service) UnregisterDeviceSubscription(ctx context.Context, deviceID str
 		return false, err
 	}
 	if !deviceIDPattern.MatchString(deviceID) {
-		return false, fmt.Errorf("%w: deviceId must be a safe opaque identifier", core.ErrBadRequest)
+		return false, errInvalidDeviceID
 	}
 	changed, err := s.Store.RevokeDevicePushSubscription(ctx, tenantID, subject, deviceID)
 	if err != nil {
@@ -205,6 +211,43 @@ func (s *Service) RevokeDeviceSubscriptions(ctx context.Context) (int64, error) 
 		s.recordDeviceAudit(ctx, tenantID, auditRevokeDevices, "all")
 	}
 	return count, nil
+}
+
+// RevokeDeviceSession revokes what the caller's device registered during one
+// login session, in every workspace, and returns how many registrations that
+// was. The mobile app calls it at sign-out. The gate is can_view on the caller's
+// own workspace; the store matches their subject, so a registration in a
+// workspace they have since left is revoked too. Another member's device id,
+// or another session's, reads as 0.
+func (s *Service) RevokeDeviceSession(ctx context.Context, deviceID, sessionID string) (int64, error) {
+	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+		return 0, err
+	}
+	if s.Store == nil {
+		return 0, core.ErrNotificationsUnavailable
+	}
+	subject, ok, err := s.pushSubject(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, core.ErrForbidden
+	}
+	deviceID, sessionID = strings.TrimSpace(deviceID), strings.TrimSpace(sessionID)
+	if !deviceIDPattern.MatchString(deviceID) {
+		return 0, errInvalidDeviceID
+	}
+	if !deviceIDPattern.MatchString(sessionID) {
+		return 0, errInvalidSessionID
+	}
+	workspaces, err := s.Store.RevokeDevicePushSession(ctx, subject, deviceID, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	for _, workspaceID := range workspaces {
+		s.recordDeviceAudit(ctx, workspaceID, auditRevokeSession, deviceID)
+	}
+	return int64(len(workspaces)), nil
 }
 
 // scopeDevice routes an unscoped unregister to the workspace holding the
@@ -243,10 +286,10 @@ func normalizeDeviceInput(in RegisterDeviceInput) (RegisterDeviceInput, error) {
 	in.Platform = strings.ToLower(strings.TrimSpace(in.Platform))
 	in.Token = strings.TrimSpace(in.Token)
 	if !deviceIDPattern.MatchString(in.DeviceID) {
-		return RegisterDeviceInput{}, fmt.Errorf("%w: deviceId must be a safe opaque identifier", core.ErrBadRequest)
+		return RegisterDeviceInput{}, errInvalidDeviceID
 	}
 	if !deviceIDPattern.MatchString(in.SessionID) {
-		return RegisterDeviceInput{}, fmt.Errorf("%w: sessionId must be a safe opaque identifier", core.ErrBadRequest)
+		return RegisterDeviceInput{}, errInvalidSessionID
 	}
 	if in.Provider != "expo" {
 		return RegisterDeviceInput{}, fmt.Errorf("%w: provider must be expo", core.ErrBadRequest)

@@ -61,6 +61,7 @@ const allowedMutationNames = new Set([
   "MobileCancelCronRun",
   "MobileRegisterNotificationDeviceSubscription",
   "MobileUnregisterNotificationDeviceSubscription",
+  "MobileRevokeNotificationDeviceSession",
   "MobileMarkPushNotificationRead",
   "MobileAcceptWorkspaceInvite",
   "MobileAcceptOrganizationInvite",
@@ -126,6 +127,8 @@ const allowedGraphqlOperations: Record<string, string> = {
     "query|id|database,databaseSizes,name,schema,sizePretty,tables",
   MobilePostgresTableScans:
     "query|id|databaseTableScans,deadRows,indexScans,name,schema,seqScans",
+  MobileRevokeNotificationDeviceSession:
+    "mutation|deviceId,sessionId|revokeNotificationDeviceSession",
   MobileRegisterNotificationDeviceSubscription:
     "mutation|deviceId,ownerId,platform,provider,sessionId,token|createdAt,deviceId,lastRegisteredAt,platform,preferenceRef,provider,registerNotificationDeviceSubscription,updatedAt",
   MobileResourceStatus:
@@ -169,6 +172,8 @@ const allowedGraphqlOperations: Record<string, string> = {
 
 const allowedDirectWriteMethods = new Set([
   "src/features/auth/expo-oauth-transport.ts:POST",
+  // The sign-out's push revoke, which outlives the aborted Apollo requests.
+  "src/features/notifications/session-cleanup.ts:POST",
 ]);
 
 // Independent deny floor: updating the positive inventory must not silently

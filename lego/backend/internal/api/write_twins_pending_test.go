@@ -171,6 +171,7 @@ GQL Mutation.resumeDatabase | lifecycle or action verb (suspend, resume, restart
 GQL Mutation.resumeKeyValue | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 GQL Mutation.resumeService | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 GQL Mutation.revokeApiKey | delete or revoke: removes a resource and takes no field to compare
+GQL Mutation.revokeNotificationDeviceSession | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.revokeNotificationDeviceSubscriptions | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.revokeObjectAccessKey | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.revokeOrganizationAPIToken | delete or revoke: removes a resource and takes no field to compare
@@ -438,6 +439,7 @@ REST DELETE /v1/logs/streams/resource/{resourceId} | delete or revoke: removes a
 REST DELETE /v1/metrics-stream/{ownerId} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/notification-device-subscriptions | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/notification-device-subscriptions/{deviceId} | delete or revoke: removes a resource and takes no field to compare
+REST DELETE /v1/notification-device-subscriptions/{deviceId}/sessions/{id} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/notification-settings/owners/{ownerId}/slack | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/notification-webpush-subscriptions/{browserId} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/object-storage/{ownerId}/access-keys/{id} | delete or revoke: removes a resource and takes no field to compare

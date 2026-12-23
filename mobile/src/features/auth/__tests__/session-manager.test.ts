@@ -4,6 +4,7 @@ import type {
   AuthStorage,
   OAuthTokenSet,
   OAuthTransport,
+  SessionCleanup,
   StoredSession,
 } from "../types";
 import type { MobileConfig } from "../config";
@@ -32,7 +33,9 @@ class MemoryStorage implements AuthStorage {
   value: StoredSession | null = null;
   clears = 0;
   saveError?: Error;
+  loads = 0;
   async load() {
+    this.loads += 1;
     return this.value;
   }
   async save(value: StoredSession) {
@@ -70,13 +73,19 @@ class FakeTransport implements OAuthTransport {
     await Promise.resolve();
     return this.refreshResult;
   }
-  async revoke() {
+  async revoke(accessToken: string) {
     this.revokeCalls += 1;
+    this.revoked.push(accessToken);
     await this.revokeGate;
     if (this.revokeError) throw this.revokeError;
   }
+  held?: string;
+  revoked: string[] = [];
   reset() {
     this.resets += 1;
+    const held = this.held;
+    this.held = undefined;
+    return held;
   }
 }
 
@@ -85,6 +94,7 @@ function manager(
   transport: FakeTransport,
   now: () => number,
   onBoundaryReset: () => Promise<void> = async () => {},
+  cleanup?: SessionCleanup,
 ) {
   return new SessionManager(
     storage,
@@ -93,6 +103,7 @@ function manager(
     now,
     () => "session-123456789",
     onBoundaryReset,
+    cleanup,
   );
 }
 
@@ -400,5 +411,175 @@ describe("SessionManager transport reset (round-11 #10)", () => {
     expect(failed).toBe(true);
     expect(subject.getState().status).toBe("signedOut");
     expect(transport.resets).toBe(2);
+  });
+});
+
+function gate() {
+  let open = () => {};
+  const passed = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, passed };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Records what ends with a session, in order, in the transport's log. */
+function cleanupInto(log: string[], release = async () => {}): SessionCleanup {
+  return {
+    clearLocal: async (session) =>
+      void log.push(`clear:${session?.subject ?? "nobody"}`),
+    release: async (session, accessToken) => {
+      log.push(`release:${session.sessionId}:${accessToken}`);
+      await release();
+      log.push("released");
+    },
+  };
+}
+
+describe("SessionManager ends what the session started (w5/m1156)", () => {
+  it("shows sign-in at once and revokes the token only after the release", async () => {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    const answer = gate();
+    const subject = manager(
+      storage,
+      transport,
+      () => 0,
+      undefined,
+      cleanupInto(transport.revoked, () => answer.passed),
+    );
+    await subject.signIn();
+    const pending = subject.signOut();
+    await settle();
+    expect(subject.getState().status).toBe("signedOut");
+    expect(transport.revoked).toEqual([
+      "release:session-123456789:access-a",
+      "clear:identity-a",
+    ]);
+    answer.open();
+    await pending;
+    expect(transport.revoked.slice(2)).toEqual(["released", "access-a"]);
+  });
+
+  it("releases a session refused at start-up without a token or a wait", async () => {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    const first = manager(storage, transport, () => 0);
+    await first.signIn();
+    const log: string[] = [];
+    const never = gate();
+    transport.refreshError = new AuthFailure("invalid_grant");
+    const subject = manager(
+      storage,
+      transport,
+      () => 0,
+      undefined,
+      cleanupInto(log, () => never.passed),
+    );
+    await subject.restore();
+    expect(subject.getState().status).toBe("signedOut");
+    expect(log.sort()).toEqual([
+      "clear:identity-a",
+      "release:session-123456789:null",
+    ]);
+  });
+
+  it("clears leftovers at a start without a session", async () => {
+    const log: string[] = [];
+    const transport = new FakeTransport();
+    const subject = manager(
+      new MemoryStorage(),
+      transport,
+      () => 0,
+      undefined,
+      cleanupInto(log),
+    );
+    await subject.restore();
+    await settle();
+    expect(log).toEqual(["clear:nobody"]);
+  });
+
+  it("revokes a token whose refresh finished after sign-out", async () => {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    const subject = manager(storage, transport, () => 0);
+    await subject.signIn();
+    const answer = gate();
+    transport.refreshGate = answer.passed;
+    const pending = subject.forceRefresh().catch(() => undefined);
+    await subject.signOut();
+    answer.open();
+    await pending;
+    expect(transport.revoked).toEqual(["access-a", "access-b"]);
+    expect(storage.value).toBe(null);
+  });
+
+  it("releases and revokes with the newer token the transport still held", async () => {
+    const transport = new FakeTransport();
+    const subject = manager(
+      new MemoryStorage(),
+      transport,
+      () => 0,
+      undefined,
+      cleanupInto(transport.revoked),
+    );
+    await subject.signIn();
+    transport.held = "access-held";
+    await subject.signOut();
+    expect(transport.revoked).toEqual([
+      "release:session-123456789:access-held",
+      "clear:identity-a",
+      "released",
+      "access-held",
+      "access-a",
+    ]);
+  });
+
+  it("revokes a refreshed token of another subject and does not release with it", async () => {
+    const transport = new FakeTransport();
+    const subject = manager(
+      new MemoryStorage(),
+      transport,
+      () => 0,
+      undefined,
+      cleanupInto(transport.revoked),
+    );
+    await subject.signIn();
+    transport.refreshResult = {
+      ...transport.refreshResult,
+      subject: "identity-b",
+    };
+    await subject.forceRefresh().catch(() => undefined);
+    await settle();
+    expect(transport.revoked.includes("access-b")).toBe(true);
+    expect(transport.revoked.includes("release:session-123456789:null")).toBe(
+      true,
+    );
+  });
+
+  it("revokes a refreshed token it could not store", async () => {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    const subject = manager(storage, transport, () => 0);
+    await subject.signIn();
+    storage.saveError = new AuthFailure("storage");
+    await subject.forceRefresh().catch(() => undefined);
+    await settle();
+    expect(subject.getState().status).toBe("signedOut");
+    expect(transport.revoked).toEqual(["access-b"]);
+  });
+
+  it("keeps the rotated session when two restores run at once", async () => {
+    const storage = new MemoryStorage();
+    const transport = new FakeTransport();
+    await manager(storage, transport, () => 0).signIn();
+    const subject = manager(storage, transport, () => 0);
+    await Promise.all([subject.restore(), subject.restore()]);
+    expect(subject.getState().status).toBe("signedIn");
+    // A second read could bring back the refresh token the first one spent.
+    expect(storage.loads).toBe(1);
+    expect(transport.refreshCalls).toBe(1);
+    expect(transport.revoked).toEqual([]);
+    expect(storage.value?.accessToken).toBe("access-b");
   });
 });

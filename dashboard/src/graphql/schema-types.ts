@@ -2837,6 +2837,7 @@ export type Mutation = {
   resumeKeyValue: Maybe<KeyValue>;
   resumeService: Maybe<Service>;
   revokeApiKey: Maybe<Scalars['Boolean']['output']>;
+  revokeNotificationDeviceSession: Maybe<Scalars['Int']['output']>;
   revokeNotificationDeviceSubscriptions: Maybe<Scalars['Int']['output']>;
   revokeObjectAccessKey: Scalars['Boolean']['output'];
   revokeOrganizationAPIToken: Maybe<Scalars['Boolean']['output']>;
@@ -4060,6 +4061,12 @@ export type MutationResumeServiceArgs = {
 export type MutationRevokeApiKeyArgs = {
   id: Scalars['String']['input'];
   ownerId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationRevokeNotificationDeviceSessionArgs = {
+  deviceId: Scalars['String']['input'];
+  sessionId: Scalars['String']['input'];
 };
 
 

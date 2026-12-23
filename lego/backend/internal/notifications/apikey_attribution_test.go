@@ -370,6 +370,9 @@ func TestAPIKeyRefusedOnPushSettingsSubscriptionsAndInbox(t *testing.T) {
 			_, err = svc.UnregisterDeviceSubscription(ctx, "phone-1")
 			assertForbiddenCode(t, "UnregisterDeviceSubscription", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
 
+			_, err = svc.RevokeDeviceSession(ctx, "phone-1", "session-1")
+			assertForbiddenCode(t, "RevokeDeviceSession", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
+
 			_, err = svc.RevokeDeviceSubscriptions(ctx)
 			assertForbiddenCode(t, "RevokeDeviceSubscriptions", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
 

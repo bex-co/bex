@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -164,6 +165,41 @@ func TestPGStoreDevicePushSubscriptions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// w5/m1156: one login session's rows for one device, in every workspace.
+	second, err := st.CreateWorkspace(ctx, "push-test-2-"+stamp, PlanHobby, bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), second.ID) })
+	for i, row := range []DevicePushSubscription{
+		{TenantID: tenant.ID, Subject: bob, DeviceID: "phone", SessionID: "old"},
+		{TenantID: second.ID, Subject: bob, DeviceID: "phone", SessionID: "old"},
+		{TenantID: tenant.ID, Subject: alice, DeviceID: "phone", SessionID: "old"},
+		{TenantID: second.ID, Subject: bob, DeviceID: "tablet", SessionID: "old"},
+	} {
+		row.Provider, row.Platform = "expo", "ios"
+		row.Token = fmt.Sprintf("ExponentPushToken[session-%s-%d]", stamp, i)
+		if _, err := st.UpsertDevicePushSubscription(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := st.RevokeDevicePushSession(ctx, bob, "phone", "newer"); err != nil || len(got) != 0 {
+		t.Fatalf("another session's revoke = %v err=%v, want none", got, err)
+	}
+	ended, err := st.RevokeDevicePushSession(ctx, bob, "phone", "old")
+	slices.Sort(ended)
+	want := []string{tenant.ID, second.ID}
+	slices.Sort(want)
+	if err != nil || !slices.Equal(ended, want) {
+		t.Fatalf("session revoke = %v err=%v, want %v", ended, err, want)
+	}
+	if got, _ := st.DevicePushSubscriptionWorkspaces(ctx, alice, "phone"); len(got) != 1 {
+		t.Fatalf("another member's phone = %v, want it kept", got)
+	}
+	if got, _ := st.DevicePushSubscriptionWorkspaces(ctx, bob, "tablet"); len(got) != 1 {
+		t.Fatalf("the member's other device = %v, want it kept", got)
+	}
+
 	count, err := st.RevokeAllDevicePushSubscriptions(ctx, tenant.ID, bob)
 	if err != nil || count != 2 {
 		t.Fatalf("logout revoke count=%d err=%v", count, err)

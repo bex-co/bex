@@ -54,6 +54,8 @@ export function chooseWorkspace(
   );
 }
 
+export const workspaceSelectionPrefix = "bex.mobile.workspace.";
+
 export function workspaceSelectionKey(sessionId: string): string {
-  return `bex.mobile.workspace.${sessionId}`;
+  return `${workspaceSelectionPrefix}${sessionId}`;
 }

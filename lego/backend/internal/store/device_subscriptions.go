@@ -208,6 +208,25 @@ func (s *PGStore) DevicePushSubscriptionWorkspaces(ctx context.Context, subject,
 	return tenants, nil
 }
 
+// RevokeDevicePushSession revokes every active row subject registered for
+// deviceID during sessionID, and returns their workspaces. A row a newer
+// session of the same phone registered holds another session id and stays.
+func (s *PGStore) RevokeDevicePushSession(ctx context.Context, subject, deviceID, sessionID string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `
+		UPDATE device_push_subscriptions
+		SET revoked_at = now(), updated_at = now()
+		WHERE subject = $1 AND device_id = $2 AND session_id = $3 AND revoked_at IS NULL
+		RETURNING tenant_id`, subject, deviceID, sessionID)
+	if err != nil {
+		return nil, classifyPushSubscriptionError(err)
+	}
+	tenants, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, classifyPushSubscriptionError(err)
+	}
+	return tenants, nil
+}
+
 // RevokeAllDevicePushSubscriptions removes every active destination for the
 // caller in this workspace, used by explicit all-device logout/revocation.
 func (s *PGStore) RevokeAllDevicePushSubscriptions(ctx context.Context, tenantID, subject string) (int64, error) {

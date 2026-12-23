@@ -37,16 +37,10 @@ export class ApolloNotificationSubscriptionClient implements DeviceSubscriptionC
     });
   }
 
-  async unregister(deviceId: string, accessToken?: string): Promise<void> {
+  async unregister(deviceId: string): Promise<void> {
     await this.client.mutate({
       mutation: MobileUnregisterNotificationDeviceSubscriptionDocument,
       variables: { deviceId, ownerId: this.workspaceId },
-      context: accessToken
-        ? {
-            headers: { authorization: `Bearer ${accessToken}` },
-            skipAuthRefresh: true,
-          }
-        : undefined,
     });
   }
 

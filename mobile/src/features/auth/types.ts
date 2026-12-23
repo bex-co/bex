@@ -69,7 +69,20 @@ export interface OAuthTransport {
    * Drops any memoized callback completion and pending authorization state.
    * Called on every terminal session boundary (sign-out, forced account
    * clear) so a replayed deep link cannot resurrect the previous login's
-   * token set (round-11 #10). Optional so test fakes stay minimal.
+   * token set (round-11 #10). Returns the access token of a rotation it still
+   * held, for the caller to revoke. Optional so test fakes stay minimal.
    */
-  reset?(): void;
+  reset?(): string | undefined;
+}
+
+/** What outlives the screens of a session and has to end with it. */
+export interface SessionCleanup {
+  /** Removes what the phone stored for a session; null when it holds none. */
+  clearLocal(session: StoredSession | null): Promise<void>;
+  /**
+   * Stops the alerts the session registered. `accessToken` is one the server
+   * may still accept, or null. Resolves when the server answered or its time
+   * was up, so the caller can then revoke that token.
+   */
+  release(session: StoredSession, accessToken: string | null): Promise<void>;
 }

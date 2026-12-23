@@ -131,6 +131,8 @@ export class ExpoOAuthTransport implements OAuthTransport {
   private fetched?: Promise<DiscoveryDocument>;
   /** A rotation whose subject UserInfo has not confirmed yet. */
   private unconfirmed?: { replaces: string; token: TokenResponse };
+  /** Session ends so far. A rotation from before the last one is not kept. */
+  private resets = 0;
   private completion?: {
     redirectUrl: string;
     result: Promise<OAuthTokenSet>;
@@ -271,9 +273,12 @@ export class ExpoOAuthTransport implements OAuthTransport {
   }
 
   /** OAuthTransport.reset — see the interface doc. */
-  reset(): void {
+  reset(): string | undefined {
+    const held = this.unconfirmed?.token.accessToken;
+    this.resets += 1;
     this.completion = undefined;
     this.unconfirmed = undefined;
+    return held;
   }
 
   private async exchangeRedirect(redirectUrl: string): Promise<OAuthTokenSet> {
@@ -339,11 +344,20 @@ export class ExpoOAuthTransport implements OAuthTransport {
   }
 
   async refresh(refreshToken: string): Promise<OAuthTokenSet> {
+    const resets = this.resets;
     const discovery = await this.knownDiscovery();
+    if (this.resets !== resets) throw new AuthFailure("unavailable");
     const token = await this.rotate(refreshToken, discovery);
+    if (this.resets !== resets) {
+      // The session ended meanwhile, and nothing else knows this token.
+      if (this.unconfirmed?.token === token) this.unconfirmed = undefined;
+      void this.revoke(token.accessToken).catch(() => undefined);
+      throw new AuthFailure("unavailable");
+    }
     const subject = await this.confirmSubject(token, discovery);
-    this.unconfirmed = undefined;
-    return normalizeTokenResponse(token, subject, refreshToken);
+    const tokens = normalizeTokenResponse(token, subject, refreshToken);
+    if (this.unconfirmed?.token === token) this.unconfirmed = undefined;
+    return tokens;
   }
 
   /**

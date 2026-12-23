@@ -126,7 +126,11 @@ const adapters = {
   "./invite-provider": {
     useInvite: () => ({ state: inviteState }),
   },
-  "expo-crypto": { randomUUID: () => "11111111-1111-4111-8111-111111111111" },
+  "expo-crypto": {
+    randomUUID: () => "11111111-1111-4111-8111-111111111111",
+    CryptoDigestAlgorithm: { SHA256: "SHA-256" },
+    digestStringAsync: async (_, value) => `digest-of-${value}`,
+  },
   "expo-notifications": {
     setNotificationHandler: () => undefined,
     setBadgeCountAsync: async (count) => {
@@ -153,6 +157,7 @@ const adapters = {
     },
   },
   "@react-native-async-storage/async-storage": {
+    getAllKeys: async () => [...storage.keys()],
     getItem: async (key) => storage.get(key) ?? null,
     setItem: async (key, value) => {
       storage.set(key, value);
@@ -1243,6 +1248,28 @@ test("a delayed receipt and inbox response cannot publish into a switched worksp
   }
 });
 
+test("a workspace's cached inbox is cleared when it is left, and kept while it is open", async () => {
+  initialNotification = null;
+  const old = "bex.notifications.inbox.v1:test-session:tea-old";
+  const a = "bex.notifications.inbox.v1:test-session:tea-a";
+  const f = await fixture(undefined, true, [
+    [old, "[]"],
+    [a, "[]"],
+  ]);
+  try {
+    assert.ok(storage.has(old), "nothing is left before the first selection");
+    await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    assert.ok(storage.has(a));
+    assert.ok(!storage.has(old), "left by an earlier version of the app");
+    await React.act(async () => f.observed.workspace.switchWorkspace("tea-b"));
+    assert.ok(!storage.has(a));
+  } finally {
+    await f.close();
+  }
+});
+
 test("foreign-workspace and denied initial taps are terminal without routing details", async () => {
   for (const denied of [false, true]) {
     initialNotification = pushResponse(
@@ -1269,7 +1296,7 @@ test("foreign-workspace and denied initial taps are terminal without routing det
   }
 });
 
-test("the native subscription transport sends explicit workspace on list, register, and logout cleanup", async () => {
+test("the native subscription transport sends explicit workspace on list, register, and opt-out", async () => {
   const f = await fixture();
   try {
     await f.reply("MobileWorkspaces", workspaceData(["tea-a", "tea-b"]));
@@ -1314,10 +1341,7 @@ test("the native subscription transport sends explicit workspace on list, regist
       ownerId: "tea-b",
     });
     await registering;
-    const unregistering = api.unregister(
-      input.deviceId,
-      "synthetic-original-bearer",
-    );
+    const unregistering = api.unregister(input.deviceId);
     const unregistered = await replyNotification(
       f,
       "MobileUnregisterNotificationDeviceSubscription",
@@ -1327,11 +1351,6 @@ test("the native subscription transport sends explicit workspace on list, regist
       deviceId: input.deviceId,
       ownerId: "tea-b",
     });
-    assert.equal(
-      unregistered.operation.getContext().headers.authorization,
-      "Bearer synthetic-original-bearer",
-    );
-    assert.equal(unregistered.operation.getContext().skipAuthRefresh, true);
     await unregistering;
   } finally {
     await f.close();
@@ -1413,11 +1432,6 @@ test("logout hides items immediately and a delayed mark-read cannot navigate or 
       release();
       await opening;
     });
-    await replyNotification(
-      f,
-      "MobileUnregisterNotificationDeviceSubscription",
-      { unregisterNotificationDeviceSubscription: true },
-    );
     await React.act(async () => {
       await clearing;
     });

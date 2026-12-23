@@ -137,6 +137,10 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		changed, err := s.UnregisterDeviceSubscription(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")), r.PathValue("deviceId"))
 		return map[string]bool{"revoked": changed}, err
 	}))
+	mux.HandleFunc("DELETE /v1/notification-device-subscriptions/{deviceId}/sessions/{id}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
+		count, err := s.RevokeDeviceSession(r.Context(), r.PathValue("deviceId"), r.PathValue("id"))
+		return map[string]int64{"revoked": count}, err
+	}))
 	mux.HandleFunc("GET /v1/notification-webpush-subscriptions", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		return s.ListWebPushSubscriptions(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")))
 	}))

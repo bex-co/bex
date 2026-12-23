@@ -30,7 +30,7 @@ export interface DeviceSubscriptionClient {
     platform: "ios" | "android";
     token: string;
   }): Promise<void>;
-  unregister(deviceId: string, accessToken?: string): Promise<void>;
+  unregister(deviceId: string): Promise<void>;
 }
 
 export type NotificationBinding = {
@@ -65,6 +65,10 @@ export class NotificationRegistrationController {
       sessionId: "test-session",
       workspaceId: "test-workspace",
     }),
+    /** Keeps a registration apart from the end of an earlier session. */
+    private readonly exclusively: (
+      register: () => Promise<boolean>,
+    ) => Promise<void> = async (register) => void (await register()),
   ) {}
 
   async inspectAndRepair(): Promise<void> {
@@ -116,17 +120,15 @@ export class NotificationRegistrationController {
     }
   }
 
-  async unregisterCurrent(accessToken?: string): Promise<void> {
+  async unregisterCurrent(): Promise<void> {
     // Remote unregister must succeed before the local preference flips: doing it
     // the other way round leaves the server-side device row bound to this
     // subject forever on a failure, while the local "disabled" state makes
     // inspectAndRepair refuse to ever re-register it (w4/029.md #15).
-    if (!accessToken && !this.current()) return;
+    if (!this.current()) return;
     const deviceId = await this.installationId();
-    if (!accessToken && !this.current()) return;
-    await this.subscriptions.unregister(deviceId, accessToken);
-    // Logout cleanup uses the captured bearer/workspace but must not change
-    // preferences or UI belonging to a subsequent session.
+    if (!this.current()) return;
+    await this.subscriptions.unregister(deviceId);
     if (!this.current()) return;
     await this.preference.setEnabled(false).catch(() => undefined);
     this.setState("disabled");
@@ -140,19 +142,23 @@ export class NotificationRegistrationController {
     if (!this.projectId || !this.current()) return;
     const binding = this.binding();
     if (!serverAvailable && !(await this.pushAvailable())) return;
-    if (!this.current()) return;
-    await this.native.ensureAndroidChannel();
-    if (!this.current()) return;
-    const token = await this.native.expoToken(this.projectId);
-    if (!this.current()) return;
-    const deviceId = await this.installationId();
-    if (!this.current()) return;
-    await this.subscriptions.register({
-      deviceId,
-      sessionId: binding.sessionId,
-      provider: "expo",
-      platform: this.platform,
-      token,
+    const projectId = this.projectId;
+    await this.exclusively(async () => {
+      if (!this.current()) return false;
+      await this.native.ensureAndroidChannel();
+      if (!this.current()) return false;
+      const token = await this.native.expoToken(projectId);
+      if (!this.current()) return false;
+      const deviceId = await this.installationId();
+      if (!this.current()) return false;
+      await this.subscriptions.register({
+        deviceId,
+        sessionId: binding.sessionId,
+        provider: "expo",
+        platform: this.platform,
+        token,
+      });
+      return true;
     });
     if (!this.current()) return;
     await this.preference.setEnabled(true);

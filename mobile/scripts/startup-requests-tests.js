@@ -3,6 +3,7 @@
 // answered together, so the number of waves is the number of waits in a row.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
@@ -25,6 +26,10 @@ const appListeners = new Set();
 const networkListeners = new Set();
 let connectivity = "online";
 let auth;
+let uuids = 0;
+/** What the phone itself was told about push. */
+let native;
+let withNotifications = false;
 const AppState = {
   currentState: "active",
   addEventListener: (_, listener) => {
@@ -55,6 +60,7 @@ class AuthRequest {
 }
 
 let authSession;
+const router = { push: () => undefined };
 const adapters = {
   "react-native": {
     Platform: { OS: "ios", select: (values) => values.ios ?? values.default },
@@ -80,6 +86,7 @@ const adapters = {
   "@expo/vector-icons/Ionicons": { __esModule: true, default: "Ionicons" },
   "expo-router": {
     router: { replace: () => undefined },
+    useRouter: () => router,
     Redirect: ({ href }) => h("Text", null, `redirect ${href}`),
     Stack: Object.assign(Screens, { Screen: () => null }),
   },
@@ -93,7 +100,11 @@ const adapters = {
     deleteItemAsync: async (key) => void secure.delete(key),
   },
   "expo-crypto": {
-    randomUUID: () => "session-0000000002",
+    randomUUID: () =>
+      `00000000-0000-4000-8000-${String(++uuids).padStart(12, "0")}`,
+    CryptoDigestAlgorithm: { SHA256: "SHA-256" },
+    digestStringAsync: async (_, value) =>
+      createHash("sha256").update(value).digest("hex"),
     getRandomBytes: (length) => new Uint8Array(length),
   },
   "expo-web-browser": { maybeCompleteAuthSession: () => undefined },
@@ -115,7 +126,31 @@ const adapters = {
       AuthRequest,
     });
   },
+  "expo-notifications": {
+    AndroidImportance: { HIGH: 4 },
+    setNotificationHandler: () => undefined,
+    setBadgeCountAsync: async () => undefined,
+    getLastNotificationResponse: () => null,
+    addNotificationReceivedListener: () => ({ remove: () => undefined }),
+    addNotificationResponseReceivedListener: () => ({
+      remove: () => undefined,
+    }),
+    addPushTokenListener: () => ({ remove: () => undefined }),
+    getPermissionsAsync: async () => ({ status: "granted" }),
+    requestPermissionsAsync: async () => ({ status: "granted" }),
+    getExpoPushTokenAsync: async () => {
+      native.push("token");
+      return { data: "ExponentPushToken[synthetic]" };
+    },
+    setAutoServerRegistrationEnabledAsync: async (enabled) =>
+      void native.push(`upload ${enabled}`),
+    unregisterForNotificationsAsync: async () => {
+      if (connectivity === "offline") throw new Error("no network");
+      native.push("unregister");
+    },
+  },
   "@react-native-async-storage/async-storage": {
+    getAllKeys: async () => [...preferences.keys()],
     getItem: async (key) => preferences.get(key) ?? null,
     setItem: async (key, value) => void preferences.set(key, value),
     removeItem: async (key) => void preferences.delete(key),
@@ -138,7 +173,10 @@ const adapters = {
   "@/components/app-drawer/workspace-list": { WorkspaceList: () => null },
   "@/features/invites/received-invites": { ReceivedInvites: () => null },
   "@/features/notifications/notifications-provider": {
-    NotificationsProvider: passThrough,
+    NotificationsProvider: ({ children }) =>
+      h(withNotifications ? app.NotificationsProvider : React.Fragment, {
+        children: withNotifications ? h(Alerts, null, children) : children,
+      }),
   },
 };
 adapters["@/features/auth/config"] = adapters["./config"] = {
@@ -149,6 +187,8 @@ adapters["@/features/auth/config"] = adapters["./config"] = {
     oauthClientId: "bex-mobile",
     oauthRedirectUri: "co.bex.mobile:/oauth2redirect",
     oauthAudience: "https://api.test/mcp",
+    dashboardOrigin: "https://dashboard.test",
+    easProjectId: "project",
   },
 };
 loadAppWith(adapters);
@@ -170,6 +210,11 @@ translations = require("../src/translations/en").en;
 
 let app;
 let workspace;
+let alerts;
+function Alerts({ children }) {
+  alerts = app.useNotifications();
+  return children;
+}
 let stackMounts = 0;
 /** Mounting it again loses the deep link that opened the app. */
 function Screens() {
@@ -279,6 +324,33 @@ function newServer() {
     MobileViewerCapabilities: () => json({ data: access() }),
     MobileWorkspaceAccess: () =>
       json({ data: { ...workspaces("tea-a", "tea-b"), ...access() } }),
+    "/v1/oauth/revoke": () => new Response(null, { status: 204 }),
+    MobileRevokeNotificationDeviceSession: () =>
+      json({ data: { revokeNotificationDeviceSession: 2 } }),
+    MobileNotificationDeviceSubscriptions: () =>
+      json({
+        data: {
+          pushNotificationsAvailable: true,
+          notificationDeviceSubscriptions: [],
+        },
+      }),
+    MobileRegisterNotificationDeviceSubscription: ({ variables }) =>
+      json({
+        data: {
+          registerNotificationDeviceSubscription: {
+            __typename: "NotificationDeviceSubscription",
+            deviceId: variables.deviceId,
+            provider: "expo",
+            platform: "ios",
+            preferenceRef: "",
+            createdAt: "2026-09-07T00:00:00Z",
+            updatedAt: "2026-09-07T00:00:00Z",
+            lastRegisteredAt: "2026-09-07T00:00:00Z",
+          },
+        },
+      }),
+    MobileNotificationInbox: () =>
+      json({ data: { notificationInbox: [], unreadPushNotificationCount: 0 } }),
     MobileResourceStatus: () =>
       json({
         data: { services: [], databases: [], keyValues: [], projects: [] },
@@ -299,9 +371,14 @@ globalThis.fetch = (input, init = {}) => {
           : url.href,
       variables: body?.variables,
       form: body ? null : new URLSearchParams(init.body),
+      bearer: init.headers?.Authorization ?? init.headers?.authorization,
       resolve,
       reject,
     });
+    // As fetch does: an aborted request answers nobody.
+    init.signal?.addEventListener("abort", () =>
+      reject(new DOMException("Aborted", "AbortError")),
+    );
   });
 };
 const settle = () =>
@@ -332,6 +409,7 @@ async function launch() {
     MobileResourceStatusDocument: require("../src/generated-graphql")
       .MobileResourceStatusDocument,
     useQuery: require("@apollo/client/react").useQuery,
+    ...require("../src/features/notifications/notifications-provider"),
   };
   const { apolloClient } = require("../src/common/apollo/apollo-client");
   const root = createRoot();
@@ -413,6 +491,8 @@ function seed({ workspace = "tea-b", document = storedDiscovery() } = {}) {
   connectivity = "online";
   secure.clear();
   preferences.clear();
+  native = [];
+  withNotifications = false;
   secure.set(
     SESSION_KEY,
     JSON.stringify({
@@ -774,5 +854,294 @@ test("another subject from UserInfo ends the session before anything protected",
     assert.equal(await a.finish(), "redirect /sign-in");
     assert.ok(!a.requests.some(({ name }) => name.startsWith("Mobile")));
     assert.equal(storedSession(), null);
+  });
+});
+
+const INSTALLATION_KEY = "bex.notification.installation.v1";
+const PHONE = "11111111-1111-4111-8111-111111111111";
+const names = (a) => a.requests.map(({ name }) => name);
+const ended = (a) =>
+  a.requests
+    .filter(({ name }) => /revoke/i.test(name))
+    .map(({ name, bearer }) => `${name} ${bearer}`);
+async function signOut() {
+  await React.act(async () => void auth.signOut());
+  await settle();
+}
+async function signInAs(a, subject) {
+  server["/userinfo"] = () => json({ sub: subject });
+  a.waves.length = 0;
+  await React.act(async () => void auth.signIn());
+  await settle();
+  await a.finish();
+  assert.equal(auth.state.status, "signedIn");
+}
+
+test("sign-out ends the phone's alerts in every workspace before it revokes the token", async () => {
+  seed();
+  secure.set(INSTALLATION_KEY, PHONE);
+  await launched(async (a) => {
+    await a.finish();
+    a.requests.length = 0;
+    await signOut();
+    // Sign-in is there before the network answered anything.
+    assert.equal(a.screen(), "redirect /sign-in");
+    assert.equal(storedSession(), null);
+    assert.deepEqual(
+      inFlight.map(({ name }) => name),
+      ["MobileRevokeNotificationDeviceSession"],
+    );
+    await a.finish();
+    assert.deepEqual(ended(a), [
+      "MobileRevokeNotificationDeviceSession Bearer access-2",
+      "/v1/oauth/revoke Bearer access-2",
+    ]);
+    assert.deepEqual(a.requests[0].variables, {
+      deviceId: PHONE,
+      sessionId: "session-0000000001",
+    });
+    assert.deepEqual(native, [], "the server's answer is enough");
+  });
+});
+
+test("sign-out from the workspace error screen ends alerts too", async () => {
+  seed();
+  secure.set(INSTALLATION_KEY, PHONE);
+  server.MobileWorkspaceAccess = () => json({ errors: [{ message: "down" }] });
+  await launched(async (a) => {
+    await a.finish();
+    a.requests.length = 0;
+    await a.press("Sign out");
+    await a.finish();
+    assert.deepEqual(names(a), [
+      "MobileRevokeNotificationDeviceSession",
+      "/v1/oauth/revoke",
+    ]);
+    assert.ok(!JSON.stringify(a.requests).includes("no-workspace"));
+  });
+});
+
+test("sign-out without a network still tries the revoke, and the phone drops its token once online", async () => {
+  seed();
+  secure.set(INSTALLATION_KEY, PHONE);
+  await launched(async (a) => {
+    await a.finish();
+    a.requests.length = 0;
+    server.MobileRevokeNotificationDeviceSession = lost;
+    server["/v1/oauth/revoke"] = lost;
+    await network("offline");
+    await signOut();
+    assert.equal(a.screen(), "redirect /sign-in");
+    await a.finish();
+    assert.deepEqual(names(a), [
+      "MobileRevokeNotificationDeviceSession",
+      "/v1/oauth/revoke",
+    ]);
+    assert.ok(!native.includes("unregister"));
+    await network("online");
+    assert.deepEqual(native.slice(-2), ["upload false", "unregister"]);
+    native.length = 0;
+    await network("offline");
+    await network("online");
+    assert.deepEqual(native, [], "once is enough");
+  });
+});
+
+test("an answer that is not a revoke drops the phone's token", async () => {
+  for (const answer of [
+    () => json({ errors: [{ message: "Cannot query field" }] }, 400),
+    () => html(502),
+    () => json({}, 401),
+  ]) {
+    seed();
+    secure.set(INSTALLATION_KEY, PHONE);
+    server.MobileRevokeNotificationDeviceSession = answer;
+    await launched(async (a) => {
+      await a.finish();
+      await signOut();
+      await a.finish();
+      assert.deepEqual(native, ["upload false", "unregister"]);
+      assert.equal(a.count("/v1/oauth/revoke"), 1);
+    });
+  }
+});
+
+test("a session refused at start-up stops alerts on the phone and leaves nothing cached", async () => {
+  seed();
+  secure.set(INSTALLATION_KEY, PHONE);
+  for (const key of [
+    "bex.notifications.inbox.v1:session-0000000001:tea-b",
+    "agent-repo-frequency:tea-b",
+    "bex.theme-mode",
+  ])
+    preferences.set(key, "{}");
+  server["/token"] = () => json({ error: "invalid_grant" }, 400);
+  await launched(async (a) => {
+    assert.equal(await a.finish(), "redirect /sign-in");
+    assert.deepEqual(names(a).sort(), [DISCOVER, "/token"].sort());
+    assert.deepEqual(native, ["upload false", "unregister"]);
+    assert.deepEqual([...preferences.keys()], ["bex.theme-mode"]);
+  });
+});
+
+test("alerts come back with the same account and stay off for another", async () => {
+  seed();
+  withNotifications = true;
+  // The flag of the version before: one for the whole phone.
+  preferences.set("bex.notifications.enabled.v1", "1");
+  await launched(async (a) => {
+    await a.finish();
+    assert.equal(alerts.state, "enabled", "the upgrade keeps them on");
+    assert.ok(!preferences.has("bex.notifications.enabled.v1"));
+    await React.act(async () => void workspace.switchWorkspace("tea-a"));
+    await settle();
+    await a.finish();
+    preferences.set("agent-repo-frequency:tea-a", "{}");
+    preferences.set("agent-repo-frequency:tea-b", "{}");
+    preferences.set("bex.theme-mode", "dark");
+
+    await signOut();
+    await a.finish();
+    const left = [...preferences.keys()];
+    assert.equal(left.length, 2, left);
+    assert.ok(left.includes("bex.theme-mode"));
+    assert.match(left.join(), /bex\.notifications\.enabled\.v2:[0-9a-f]{64}/);
+
+    a.requests.length = 0;
+    await signInAs(a, "someone-else");
+    assert.equal(alerts.state, "disabled");
+    assert.equal(a.count("MobileRegisterNotificationDeviceSubscription"), 0);
+    await signOut();
+    await a.finish();
+
+    await signInAs(a, "user");
+    assert.equal(alerts.state, "enabled", "without a tap");
+    assert.equal(a.count("MobileRegisterNotificationDeviceSubscription"), 1);
+  });
+});
+
+test("a sign-in during the cleanup registers after it and keeps its alerts", async () => {
+  seed();
+  withNotifications = true;
+  preferences.set("bex.notifications.enabled.v1", "1");
+  await launched(async (a) => {
+    await a.finish();
+    native.length = 0;
+    await signOut();
+    const [revoke] = inFlight.splice(0);
+    assert.equal(revoke.name, "MobileRevokeNotificationDeviceSession");
+    await signInAs(a, "user");
+    assert.deepEqual(native, [], "the new session waits its turn");
+    await React.act(async () => revoke.reject(new TypeError("lost")));
+    await settle();
+    await a.finish();
+    assert.deepEqual(native, ["upload false", "unregister", "token"]);
+    assert.equal(alerts.state, "enabled");
+  });
+});
+
+test("opting in again after a refused start obtains a token and registers", async () => {
+  seed();
+  secure.set(INSTALLATION_KEY, PHONE);
+  withNotifications = true;
+  server["/token"] = () => json({ error: "invalid_grant" }, 400);
+  await launched(async (a) => {
+    await a.finish();
+    server["/token"] = newServer()["/token"];
+    await signInAs(a, "user");
+    assert.equal(alerts.state, "disabled");
+    await React.act(async () => void alerts.enable());
+    await settle();
+    await a.finish();
+    assert.equal(alerts.state, "enabled");
+    assert.deepEqual(native, ["upload false", "unregister", "token"]);
+    assert.equal(a.count("MobileRegisterNotificationDeviceSubscription"), 1);
+  });
+});
+
+test("signing out during a refresh revokes the new token and keeps none", async () => {
+  const confirmed = newServer()["/userinfo"];
+  for (const [point, userInfo] of [
+    ["/token", confirmed],
+    ["/userinfo", confirmed],
+    // Unconfirmed, the token never leaves the transport by itself.
+    ["/token", lost],
+    ["/userinfo", lost],
+  ]) {
+    seed();
+    await launched(async (a) => {
+      await a.finish();
+      a.requests.length = 0;
+      server["/userinfo"] = userInfo;
+      await React.act(async () => void auth.retryRestore());
+      await settle();
+      if (point === "/userinfo") await a.answer();
+      assert.ok(inFlight.some(({ name }) => name === point));
+      await signOut();
+      await a.finish();
+      const revoked = ended(a).map((line) => line.split(" ").at(-1));
+      assert.ok(revoked.includes("access-3"), `${point}: ${revoked}`);
+      assert.equal(a.screen(), "redirect /sign-in");
+      assert.equal(storedSession(), null);
+      // Nothing held: the next refresh starts from the new session's token.
+      a.requests.length = 0;
+      await signInAs(a, "user");
+      await React.act(async () => void auth.retryRestore());
+      await settle();
+      await a.finish();
+      const rotated = a.requests.filter(({ name }) => name === "/token").at(-1);
+      assert.equal(rotated.form.get("refresh_token"), "refresh-4");
+    });
+  }
+});
+
+test("a 401 and a lost refresh keep the session, which opens again online", async () => {
+  const unauthorized = () =>
+    json({ errors: [{ message: "unauthorized" }] }, 401);
+  seed();
+  await launched(async (a) => {
+    await a.finish();
+    server.MobileWorkspaceAccess = unauthorized;
+    server["/token"] = lost;
+    server[DISCOVER] = lost;
+    await appState("background", "active");
+    await a.finish();
+    assert.equal(auth.state.status, "expired");
+    assert.equal(storedSession().refreshToken, "refresh-2");
+    assert.equal(a.count("/v1/oauth/revoke"), 0);
+    await network("offline");
+    Object.assign(server, newServer());
+    await network("online");
+    assert.equal(await a.finish(), "status of tea-b loaded");
+  });
+  seed();
+  await launched(async (a) => {
+    await a.finish();
+    server.MobileWorkspaceAccess = unauthorized;
+    server["/token"] = () => json({ error: "invalid_grant" }, 400);
+    await appState("background", "active");
+    await a.finish();
+    assert.equal(auth.state.status, "signedOut");
+    assert.equal(storedSession(), null);
+  });
+});
+
+test("a repository use still being recorded at sign-out is not stored", async () => {
+  seed();
+  await launched(async (a) => {
+    await a.finish();
+    const {
+      recordRepoUse,
+    } = require("../src/features/agent-sessions/composer/repo-frequency");
+    await recordRepoUse("tea-b", "org/one");
+    assert.ok(preferences.has("agent-repo-frequency:tea-b"));
+    await React.act(async () => {
+      const recording = recordRepoUse("tea-b", "org/two");
+      void auth.signOut();
+      await recording;
+    });
+    await settle();
+    await a.finish();
+    assert.deepEqual([...preferences.keys()], []);
   });
 });

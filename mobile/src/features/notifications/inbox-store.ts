@@ -56,6 +56,25 @@ const isItem = (value: unknown): value is NotificationInboxItem => {
   );
 };
 
+const inboxPrefix = "bex.notifications.inbox.v1";
+
+export function inboxKey(sessionId: string, workspaceId: string): string {
+  return `${inboxPrefix}:${sessionId}:${workspaceId}`;
+}
+
+/** Clears every cached inbox among the storage's `keys` but the one kept. */
+export async function clearInboxes(
+  storage: KeyValueStorage,
+  keys: readonly string[],
+  kept?: string,
+): Promise<void> {
+  await Promise.all(
+    keys
+      .filter((key) => key.startsWith(inboxPrefix) && key !== kept)
+      .map((key) => new NotificationInboxStore(storage, key).clear()),
+  );
+}
+
 // A reset can create a new store for the same persistence key while an old
 // write is still pending. Serialize both instances, including logout cleanup.
 const storageQueues = new WeakMap<
@@ -66,7 +85,7 @@ const storageQueues = new WeakMap<
 export class NotificationInboxStore {
   constructor(
     private readonly storage: KeyValueStorage,
-    private readonly key = "bex.notifications.inbox.v1",
+    private readonly key = inboxPrefix,
     private readonly limit = 100,
     private readonly isCurrent: () => boolean = () => true,
   ) {}

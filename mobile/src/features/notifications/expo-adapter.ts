@@ -8,6 +8,18 @@ import { notificationPermissionState } from "./permission-state";
 
 export const notificationChannelId = "bex-alerts";
 
+/**
+ * Makes the phone itself stop receiving. expo-notifications uploads a fresh
+ * device token at every launch once an Expo token was read, which would undo
+ * the native call, so that upload is turned off first; reading an Expo token
+ * turns it on again. iOS unregisters on the spot, offline too. Android asks
+ * Firebase to delete the token, which fails without a network.
+ */
+export async function dropPushToken(): Promise<void> {
+  await Notifications.setAutoServerRegistrationEnabledAsync(false);
+  await Notifications.unregisterForNotificationsAsync();
+}
+
 export class ExpoNotificationAdapter implements NotificationNativeAdapter {
   async permission(): Promise<PermissionState> {
     return notificationPermissionState(

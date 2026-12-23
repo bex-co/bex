@@ -460,6 +460,18 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				return int(count), err
 			},
 		},
+		"revokeNotificationDeviceSession": &graphql.Field{
+			Type:        graphql.Int,
+			Description: "Revoke what one device registered during one login session, in all of the caller's workspaces. Returns the number of registrations revoked.",
+			Args: graphql.FieldConfigArgument{
+				"deviceId":  gqlutil.ReqArg(graphql.String),
+				"sessionId": gqlutil.ReqArg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				count, err := s.RevokeDeviceSession(p.Context, p.Args["deviceId"].(string), p.Args["sessionId"].(string))
+				return int(count), err
+			},
+		},
 		"registerNotificationWebPushSubscription": &graphql.Field{
 			Type: webPushSubscriptionGQLType,
 			Args: graphql.FieldConfigArgument{

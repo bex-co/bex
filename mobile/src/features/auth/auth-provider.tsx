@@ -15,6 +15,11 @@ import { SessionManager } from "./session-manager";
 import { mobileConfig } from "./config";
 import type { AuthState } from "./types";
 import { resetIdentityBoundary } from "@/common/apollo/data-boundary";
+import { useNetworkState } from "@/common/apollo/network-state";
+import {
+  sessionAlerts,
+  sessionCleanup,
+} from "@/features/notifications/session-cleanup";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -25,6 +30,7 @@ export const authManager = new SessionManager(
   Date.now,
   randomUUID,
   resetIdentityBoundary,
+  sessionCleanup,
 );
 
 type AuthContextValue = {
@@ -44,6 +50,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     authManager.restore().catch(() => undefined);
     return unsubscribe;
   }, []);
+  const network = useNetworkState();
+  useEffect(() => {
+    if (network !== "online") return;
+    void sessionAlerts.retry();
+    // A refresh that lost its connection left the session stored but closed.
+    if (authManager.getState().status === "expired")
+      void authManager.restore().catch(() => undefined);
+  }, [network]);
   const signIn = useCallback(() => authManager.signIn(), []);
   const completeSignIn = useCallback(
     (redirectUrl: string) => authManager.completeSignIn(redirectUrl),

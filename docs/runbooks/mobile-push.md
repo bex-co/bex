@@ -103,7 +103,15 @@ EXPO_PUBLIC_EAS_PROJECT_ID=<public EAS project UUID>
 
 Remote notifications require a native development or release build after adding `expo-notifications`; Expo Go is not release evidence. On Android, the client creates the `bex-alerts` channel before requesting a token. The permission prompt is shown only after the user explicitly enables notifications in the app.
 
-Denial is normal. A denied device remains usable, shows the disabled state, and can open OS settings later. Explicit logout clears local inbox/badge state first and attempts to revoke only that installation's subscription without making local logout depend on the network.
+Denial is normal. A denied device remains usable, shows the disabled state, and can open OS settings later. The choice belongs to the account: the same person keeps alerts after signing back in, and another account on the same phone starts with them off.
+
+Logout clears local inbox and badge state first and never waits for the network. Then it stops the alerts, before the token is revoked:
+
+1. The app calls `revokeNotificationDeviceSession(deviceId, sessionId)` (REST `DELETE /v1/notification-device-subscriptions/{deviceId}/sessions/{id}`), which revokes what this installation registered during this login session in every workspace. A registration by a newer session of the same phone stays.
+2. If that call fails, times out after 8 seconds, or cannot be made because the session was refused at start-up, the phone drops its native push token, and the provider then answers `DeviceNotRegistered` (§4). The app first turns off the Expo SDK's automatic token upload, which would otherwise register the phone again at the next launch.
+3. iOS drops the token without a network. Android has to reach Firebase, so an offline attempt fails; the app remembers it and tries again when it is next online, or at its next start. Until then an alert can still arrive on that Android phone.
+
+Opting in again obtains a token and registers as usual. A sign-in during the cleanup registers after it.
 
 ## 4. Delivery and receipt operations
 
