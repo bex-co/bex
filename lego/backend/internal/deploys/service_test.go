@@ -461,8 +461,8 @@ func (f *fakeStore) ListDeploys(_ context.Context, appID string, filter store.De
 }
 
 // BuildOrigins follows PGStore: in creation order, the first row running each
-// digest gives its FirstDeployedAt and the first that recorded a runtime its
-// Runtime.
+// digest gives its FirstDeployedAt and Plan, and the first that recorded a
+// runtime its Runtime.
 func (f *fakeStore) BuildOrigins(_ context.Context, appID string, digests []string) (map[string]store.BuildOrigin, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -478,7 +478,7 @@ func (f *fakeStore) BuildOrigins(_ context.Context, appID string, digests []stri
 			}
 			origin, seen := out[digest]
 			if !seen {
-				origin.FirstDeployedAt = d.CreatedAt
+				origin.FirstDeployedAt, origin.Plan = d.CreatedAt, d.Plan
 			}
 			if origin.Runtime == "" {
 				origin.Runtime = d.Runtime

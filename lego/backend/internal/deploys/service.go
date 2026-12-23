@@ -137,8 +137,9 @@ type DeployView struct {
 	Runtime string
 	// BuildGone reports that the build this deploy ran on is no longer kept,
 	// so it cannot be rolled back to: the registry does not hold it
-	// (BuildStored, w8/m156), the service is a Free web service and the
-	// build is 7 days old (freeBuildExpired, w41/m5), or a static site's
+	// (BuildStored, w8/m156), the build is 7 days old and the service is a
+	// Free web service or was one when it made the build (freeBuildExpired,
+	// w41/m5, w41/016), or a static site's
 	// deploy has no retained publication to restore (staticPublicationGone,
 	// w4/m197). RuntimeChanged reports that the deploy was built for a runtime
 	// other than the service's current one, which no rollback runs

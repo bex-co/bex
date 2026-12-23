@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -284,6 +285,106 @@ func TestTheFreeExpiryHoldsWhileEitherPlanIsFree(t *testing.T) {
 				t.Errorf("rollback precondition = %q, want no_eligible_rollback_target", pre)
 			}
 			wantExpired(t, svc, ds, rows[0])
+		})
+	}
+}
+
+// planDeploy records that appID's deploy id ran plan (Deploy.Plan, w5/m930).
+func planDeploy(ds *fakeStore, appID, id, plan string) {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	for i, row := range ds.byApp[appID] {
+		if row.ID == id {
+			ds.byApp[appID][i].Plan = plan
+		}
+	}
+}
+
+// upgradedService is a web service with Starter saved and running whose build
+// was made 8 days ago on builtOn (built). The plan change's deploy ran that
+// build again on Starter 2 days ago (moved), and a build of an hour ago
+// serves.
+func upgradedService(t *testing.T, builtOn string) (svc *Service, ds *fakeStore, built, moved store.Deploy) {
+	t.Helper()
+	ds = newFakeStore()
+	app := sampleApp("web", "srv-1")
+	app.Spec.Tier, app.Spec.Type, app.Status.ServedTier = "starter", appv1alpha1.TypeWebService, "starter"
+	app.Spec.Image = "docker.io/traefik/whoami:v1.10.4"
+	old, serving := "sha256:"+strings.Repeat("1", 64), "sha256:"+strings.Repeat("4", 64)
+	built = liveDeploy(t, ds, "srv-1", "docker.io/traefik/whoami:v1.10.1", 1, "docker.io/traefik/whoami@"+old)
+	moved = liveDeploy(t, ds, "srv-1", "docker.io/traefik/whoami:v1.10.1", 2, "docker.io/traefik/whoami@"+old)
+	live := liveDeploy(t, ds, "srv-1", "docker.io/traefik/whoami:v1.10.4", 3, "docker.io/traefik/whoami@"+serving)
+	for id, row := range map[string]struct {
+		age  time.Duration
+		plan string
+	}{built.ID: {8 * day, builtOn}, moved.ID: {2 * day, "starter"}, live.ID: {time.Hour, "starter"}} {
+		ageDeploy(ds, "srv-1", id, row.age)
+		planDeploy(ds, "srv-1", id, row.plan)
+	}
+	app.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: 3, Digest: serving}
+	svc, _ = newService(ds, app)
+	return svc, ds, mustDeploy(t, ds, "srv-1", built.ID), mustDeploy(t, ds, "srv-1", moved.ID)
+}
+
+// w41/016: Render's Free web service build "expires 7 days after it's
+// created" (render.com/docs/rollbacks § Build retention), and an expired build
+// is gone, so a paid plan brings none back. bex's registry still holds it
+// (ADR060 D4), so bex-api judges it by the plan its first deploy ran: a build
+// made on Free 8 days ago stays expired once both plans are Starter, on every
+// surface and under the Starter deploy that ran it again, while a build made
+// on a paid plan as long ago rolls back, and so does one whose deploy recorded
+// no plan.
+func TestAFreeWebServicesExpiredBuildStaysExpiredOnAPaidPlan(t *testing.T) {
+	buildAvailable := deployGQLType.Fields()["buildAvailable"].Resolve
+	available := func(t *testing.T, svc *Service, id string) bool {
+		t.Helper()
+		v, err := svc.Get(context.Background(), "web", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := buildAvailable(graphql.ResolveParams{Source: v})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.(bool)
+	}
+
+	t.Run("built on Free", func(t *testing.T) {
+		svc, ds, built, moved := upgradedService(t, "free")
+		if available(t, svc, built.ID) || available(t, svc, moved.ID) {
+			t.Error("buildAvailable is true for the build made on Free 8 days ago, want false under both of its deploys")
+		}
+		if gone := goneByID(t, svc); !gone[built.ID] || !gone[moved.ID] {
+			t.Errorf("BuildGone = %v, want the Free build gone under both of its deploys", gone)
+		}
+		if pre := rollbackPrecondition(t, svc, "web"); pre != core.PrecondNoEligibleRollbackTarget {
+			t.Errorf("rollback precondition = %q, want no_eligible_rollback_target", pre)
+		}
+		wantExpired(t, svc, ds, built)
+		wantExpired(t, svc, ds, moved)
+		for _, surface := range rollbackSurfaces() {
+			accepted, body := surface.roll(t, svc, built.ID)
+			if accepted || !strings.Contains(body, "no longer stored") || !strings.Contains(body, "kept for 7 days") {
+				t.Errorf("%s rollback to the expired Free build: accepted=%v %q, want the Free expiry", surface.name, accepted, body)
+			}
+		}
+	})
+
+	for name, builtOn := range map[string]string{
+		"built on Starter":                     "starter",
+		"built before deploys recorded a plan": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, _, built, _ := upgradedService(t, builtOn)
+			if !available(t, svc, built.ID) {
+				t.Error("buildAvailable is false for an 8-day-old build not made on Free")
+			}
+			if pre := rollbackPrecondition(t, svc, "web"); pre != "" {
+				t.Errorf("rollback precondition = %q, want none", pre)
+			}
+			if _, err := svc.Rollback(context.Background(), "web", built.ID); err != nil {
+				t.Fatalf("rollback to the 8-day-old build: %v", err)
+			}
 		})
 	}
 }

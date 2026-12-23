@@ -199,6 +199,19 @@ func freeRollbackLimited(a *appv1alpha1.App) bool {
 	return core.FreeWebService(a.Spec.Type, a.Spec.Tier) || core.FreeWebService(a.Spec.Type, a.RunningTier())
 }
 
+// builtOnFree reports whether d's build is a Free web service's whatever a's
+// plans are now: the first deploy that ran it ran the Free plan (origins),
+// or, for a build with no recorded origin, d itself did (w41/016). A plan no
+// deploy recorded (a row from before w5/m930) is not Free, so nothing is
+// refused on a guess.
+func builtOnFree(a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin) bool {
+	plan := d.Plan
+	if origin, ok := origins[d.PulledDigest()]; ok {
+		plan = origin.Plan
+	}
+	return plan != "" && core.FreeWebService(a.Spec.Type, plan)
+}
+
 // servesBuild reports whether d ran the build a serves right now.
 func servesBuild(a *appv1alpha1.App, d store.Deploy) bool {
 	serving := a.Status.ImageDigest
@@ -218,10 +231,12 @@ var _ buildOriginReader = (*store.PGStore)(nil)
 
 // buildOrigins reads the origin of each build rows ran, which the rollback
 // rules read where a row cannot answer for itself: a build's age counts from
-// the first deploy that ran it (freeBuildExpired), and a deploy that recorded
-// no runtime takes its build's (builtRuntime). It is read whatever the App's
-// plan, so the verb's second judgment, on the App under the trigger lock, has
-// it too. nil when no row ran a recorded digest.
+// the first deploy that ran it and its plan is that deploy's
+// (freeBuildExpired), and a deploy that recorded no runtime takes its build's
+// (builtRuntime). It is read whatever the App's plan, so the verb's second
+// judgment, on the App under the trigger lock, has it too, and so does a
+// paid service judging a build it made on Free. nil when no row ran a
+// recorded digest.
 func (s *Service) buildOrigins(ctx context.Context, a *appv1alpha1.App, rows ...store.Deploy) (map[string]store.BuildOrigin, error) {
 	reader, ok := s.Store.(buildOriginReader)
 	if !ok || appStoreID(a) == "" {
@@ -239,16 +254,22 @@ func (s *Service) buildOrigins(ctx context.Context, a *appv1alpha1.App, rows ...
 	return reader.BuildOrigins(ctx, appStoreID(a), digests)
 }
 
-// freeBuildExpired reports whether d is a deploy a Free web service replaced
-// whose build is freeBuildLifetime old or more: no rollback target, however
-// few deploys sit between, while one built since is, however deep it sits
-// (w41/m5). The age counts from the build's creation, the first deploy that
-// ran its digest (origins), so a configuration-only deploy, a restart or a
-// rollback that reused an older build carries that build's age; a deploy
-// whose build has no recorded origin counts from its own creation, which no
-// earlier origin can postdate. The build serving now never expires.
+// freeBuildExpired reports whether d is a replaced deploy whose build expired
+// as a Free web service's, freeBuildLifetime after it was made: no rollback
+// target, however few deploys sit between, while one built since is, however
+// deep it sits (w41/m5). That holds while either of a's plans is Free
+// (freeRollbackLimited), and for a build made on Free whatever plan a moved
+// to since (builtOnFree, w41/016): Render's expired build does not come back
+// with a paid plan. The age counts from the build's creation, the first
+// deploy that ran its digest (origins), so a configuration-only deploy, a
+// restart or a rollback that reused an older build carries that build's age;
+// a deploy whose build has no recorded origin counts from its own creation,
+// which no earlier origin can postdate. The build serving now never expires.
 func freeBuildExpired(a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin, now time.Time) bool {
-	if d.Status != store.DeployDeactivated || !freeRollbackLimited(a) || servesBuild(a, d) {
+	if d.Status != store.DeployDeactivated || servesBuild(a, d) {
+		return false
+	}
+	if !freeRollbackLimited(a) && !builtOnFree(a, d, origins) {
 		return false
 	}
 	built := d.CreatedAt
