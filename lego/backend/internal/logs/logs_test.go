@@ -163,8 +163,8 @@ func serveSubscribe(h http.Handler, rec *httptest.ResponseRecorder, req *http.Re
 }
 
 // fixtureDay is the day the pod-log fixtures are stamped. A read on Render's
-// surfaces without a startTime reads only the last hour (w5/197), so a test
-// that reads these months-old lines names the window that holds them.
+// surfaces without a startTime reads only the last seven days (w6/350), so a
+// test that reads these months-old lines names the window that holds them.
 const fixtureDay = "2026-07-05T00:00:00Z"
 
 func newService(logs map[string][]string, objs ...client.Object) *Service {

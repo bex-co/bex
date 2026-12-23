@@ -198,11 +198,14 @@ func TestLogTailAnswersRendersWindowRefusalsOnEveryTransport(t *testing.T) {
 // "start time must not be before 30 days ago", at the same age on a workspace
 // that keeps 7 days of logs and one that keeps 14, yet read one up to an hour
 // past the 30 days (read live 2026-12-23). The window's order is judged
-// first, and an endTime alone past the floor names an inverted window, since
-// Render's omitted start lies after it. bex's REST and MCP reads answer alike
-// and never ask the store. GraphQL, the dashboard's reads, clamps such a start
-// as it clamps any start past the cap: an old deploy's log panel and an older
-// page of a 30-day view opened an hour ago still read.
+// first. bex's REST and MCP reads answer alike and never ask the store.
+// GraphQL, the dashboard's reads, clamps such a start as it clamps any start
+// past the cap: an old deploy's log panel and an older page of a 30-day view
+// opened an hour ago still read.
+//
+// w6/350: an endTime alone seven days back or more names an inverted window,
+// since the omitted start lies seven days back, and every surface answers the
+// order sentence without asking the store; six days back reads.
 func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 	withRenderStartFloor(t)
 	f := newFakeLoki("")
@@ -260,7 +263,10 @@ func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 		{"31 days back, to an hour ahead", at(-31 * day), at(time.Hour), tooOld, "", true},
 		{"a year back alone", at(-365 * day), "", tooOld, "", true},
 		{"2020, to an earlier end", "2020-01-02T00:00:00Z", "2020-01-01T00:00:00Z", order, order, false},
-		{"an endTime alone 31 days back", "", at(-31 * day), order, "", false},
+		{"an endTime alone 31 days back", "", at(-31 * day), order, order, false},
+		{"an endTime alone 8 days back", "", at(-8 * day), order, order, false},
+		{"an endTime alone 7 days back", "", at(-7 * day), order, order, false},
+		{"an endTime alone 6 days back", "", at(-6 * day), "", "", false},
 		{"30 days and 59 minutes back", at(-30*day - 59*time.Minute), "", "", "", true},
 		{"30 days back, as render logs --start 30d sends it", at(-30 * day), "", "", "", false},
 		{"30 days before an end at now, the dashboard's newest-line read", at(-30 * day), at(0), "", "", false},
@@ -291,9 +297,10 @@ func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 }
 
 // Render's /v1/logs/subscribe refuses a startTime past the same floor before
-// it upgrades, and an endTime alone past it in the order sentence (read live
-// 2026-12-23, w6/339). bex's tail answers both on every transport and for a
-// project view, and still follows a start inside it.
+// it upgrades (read live 2026-12-23, w6/339), and an endTime alone a week or
+// more back in the order sentence, where two hours back upgrades (w6/350).
+// bex's tail answers both on every transport and for a project view, and
+// still follows a start inside the floor and an endTime alone inside the week.
 func TestLogTailAnswersRendersFloorRefusal(t *testing.T) {
 	withRenderStartFloor(t)
 	svc := newService(map[string][]string{"web-1": {time.Now().UTC().Format(time.RFC3339) + " first boot ok"}}, sampleApp("web"), podFor("web", "web-1"))
@@ -317,6 +324,7 @@ func TestLogTailAnswersRendersFloorRefusal(t *testing.T) {
 		{"31 days back, to a day back", at(-31 * day), at(-day), tooOld},
 		{"2020, to an earlier end", "2020-01-02T00:00:00Z", "2020-01-01T00:00:00Z", order},
 		{"an endTime alone 31 days back", "", at(-31 * day), order},
+		{"an endTime alone 8 days back", "", at(-8 * day), order},
 	} {
 		window := windowParams(tc.start, tc.end)
 		for _, transport := range []string{"ndjson", "sse", "ws"} {
@@ -336,12 +344,17 @@ func TestLogTailAnswersRendersFloorRefusal(t *testing.T) {
 
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&startTime="+url.QueryEscape(at(-30*day-59*time.Minute)), nil)
-	req.Header.Set("Accept", "text/event-stream")
-	serveSubscribe(mux, rec, req)
-	if rec.Code != http.StatusOK {
-		t.Errorf("a tail from 30 days and 59 minutes back = %d %s, want it followed", rec.Code, rec.Body.String())
+	for name, window := range map[string]string{
+		"a tail from 30 days and 59 minutes back":   "startTime=" + url.QueryEscape(at(-30*day-59*time.Minute)),
+		"a tail with an endTime alone 2 hours back": "endTime=" + url.QueryEscape(at(-2*time.Hour)),
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&"+window, nil)
+		req.Header.Set("Accept", "text/event-stream")
+		serveSubscribe(mux, rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s = %d %s, want it followed", name, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -380,7 +393,7 @@ func mcpRefusal(t *testing.T, cs *mcp.ClientSession, tool string, args map[strin
 }
 
 // An endTime in the future alone still reads the lines up to now: the default
-// hour counts back from now, not from the end, where it held nothing yet.
+// week counts back from now, not from the end, where it held nothing yet.
 func TestLogsUpToAFutureEndLookBackFromNow(t *testing.T) {
 	f := newFakeLoki(lokiResp(map[string]any{
 		"stream": `{"app":"web","pod":"web-9","container":"app"}`,
@@ -396,7 +409,7 @@ func TestLogsUpToAFutureEndLookBackFromNow(t *testing.T) {
 	}
 	start, err := strconv.ParseInt(f.lastValues.Get("start"), 10, 64)
 	if from := time.Unix(0, start); err != nil || from.Before(before.Add(-renderLookback)) || from.After(time.Now().Add(-renderLookback)) {
-		t.Errorf("Loki window starts at %s, want the hour before now (w5/197)", from.UTC())
+		t.Errorf("Loki window starts at %s, want seven days before now (w6/350)", from.UTC())
 	}
 
 	if since, _ := resolveCursorWindow(time.Time{}, time.Now().AddDate(4, 0, 0)); since.After(time.Now()) {

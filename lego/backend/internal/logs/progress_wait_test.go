@@ -229,7 +229,7 @@ func TestQueuedWaitNarrationIsNotSourcedFromFailureReason(t *testing.T) {
 func TestQueuedWaitLineIsIdenticalOnEveryLogSurface(t *testing.T) {
 	const wantLine = "==> Waiting for a build slot: this workspace has 2/2 builds running"
 	// The wait line is stamped at the fixture's transition; a read without a
-	// startTime reads only the last hour (w5/197).
+	// startTime reads only the last seven days (w6/350).
 	const since = "2026-09-14T10:00:00Z"
 	svc := queuedWaitService(t, waitingApp("web", appv1alpha1.ReasonBuildQueued, workspaceCapMessage))
 

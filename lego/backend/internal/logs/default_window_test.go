@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"testing"
@@ -30,19 +31,33 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// w5/197: Render's List logs and List log label values document startTime as
-// "Defaults to `now() - 1 hour`" (render-oss/cli pkg/client/types_gen.go,
-// ListLogsParams and ListLogsValuesParams), and its MCP server's list_logs and
-// list_log_label_values as "Defaults to 1 hour ago". Every bex read on those
-// surfaces reads the same hour, not the seven days bex read before.
+// w6/350: Render's live /v1/logs and /v1/logs/values start a read with no
+// startTime seven days before the request, whatever its endTime, on a
+// workspace that keeps 7 days of logs and one that keeps 14 (read live
+// 2026-12-23). Its contract documents an hour (w5/197), but its MCP server
+// sends no startTime of its own, so its list_logs and list_log_label_values
+// read the same week. Every bex read on those surfaces does too, and GraphQL's
+// beside them.
 
-// defaultWindowAges are the fixture lines' ages: three inside the last hour
-// and three outside it, one of them just past its edge.
-var defaultWindowAges = []time.Duration{10 * time.Minute, 30 * time.Minute, 50 * time.Minute, 70 * time.Minute, 3 * time.Hour, 3 * day}
+// week is how far back Render's omitted startTime lies.
+const week = 7 * day
 
-// inTheLastHour are the ages, in minutes, of the fixture lines a read without
-// a startTime returns.
-var inTheLastHour = []int{10, 30, 50}
+// defaultWindowAges are the fixture lines' ages: four inside the last seven
+// days, one of them an hour short of its edge, and two outside it, one an
+// hour past the edge.
+var defaultWindowAges = []time.Duration{10 * time.Minute, 3 * time.Hour, 3 * day, week - time.Hour, week + time.Hour, 10 * day}
+
+// agesSince are the fixture ages, in minutes, a read with no startTime returns
+// when its endTime lies endAge back: those inside [now-week, end].
+func agesSince(endAge time.Duration) []int {
+	var out []int
+	for _, age := range defaultWindowAges {
+		if age >= endAge && age < week {
+			out = append(out, int(age/time.Minute))
+		}
+	}
+	return out
+}
 
 // minutesOld reads a line's age in whole minutes back from its timestamp.
 func minutesOld(t *testing.T, now time.Time, stamp string) int {
@@ -54,8 +69,11 @@ func minutesOld(t *testing.T, now time.Time, stamp string) int {
 	return int(now.Sub(ts).Round(time.Minute) / time.Minute)
 }
 
+// ageLabel names a fixture line by its age in minutes.
+func ageLabel(minutes int) string { return fmt.Sprintf("m%05d", minutes) }
+
 // ageLabelLoki answers Loki's label-values API with one value per fixture
-// line inside the requested [start, end), named by its age in minutes, so a
+// line inside the requested [start, end), named by its age (ageLabel), so a
 // discovery shows exactly which lines the window reached.
 func ageLabelLoki(t *testing.T, now time.Time) *httptest.Server {
 	t.Helper()
@@ -65,7 +83,7 @@ func ageLabelLoki(t *testing.T, now time.Time) *httptest.Server {
 		values := []string{}
 		for _, age := range defaultWindowAges {
 			if ns := now.Add(-age).UnixNano(); ns >= start && ns < end {
-				values = append(values, fmt.Sprintf("m%04d", int(age/time.Minute)))
+				values = append(values, ageLabel(int(age/time.Minute)))
 			}
 		}
 		body, _ := json.Marshal(map[string]any{"status": "success", "data": values})
@@ -83,12 +101,18 @@ type pagedRead struct {
 }
 
 // readWithoutAStart reads web's logs with no startTime on REST, GraphQL and
-// MCP.
-func readWithoutAStart(t *testing.T, svc *Service) map[string]pagedRead {
+// MCP, up to end when it is set.
+func readWithoutAStart(t *testing.T, svc *Service, end string) map[string]pagedRead {
 	t.Helper()
 	out := map[string]pagedRead{}
 
-	env := decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?resource=web&limit=100"))
+	path, gqlEnd, mcpArgs := "/v1/logs?resource=web&limit=100", "", map[string]any{"resource": []string{"web"}, "limit": 100}
+	if end != "" {
+		path += "&endTime=" + url.QueryEscape(end)
+		gqlEnd = fmt.Sprintf(", endTime:%q", end)
+		mcpArgs["endTime"] = end
+	}
+	env := decodeLogList(t, serveREST(svc, http.MethodGet, path))
 	read := pagedRead{nextStartTime: env.NextStartTime, hasMore: env.HasMore}
 	for _, l := range env.Logs {
 		read.stamps = append(read.stamps, l.Timestamp)
@@ -99,7 +123,7 @@ func readWithoutAStart(t *testing.T, svc *Service) map[string]pagedRead {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := runQuery(t, schema, `{ logs(resource:"web", limit:100) { hasMore nextStartTime logs { timestamp } } }`)
+	data := runQuery(t, schema, `{ logs(resource:"web", limit:100`+gqlEnd+`) { hasMore nextStartTime logs { timestamp } } }`)
 	page := data["logs"].(map[string]any)
 	read = pagedRead{nextStartTime: page["nextStartTime"].(string), hasMore: page["hasMore"].(bool)}
 	for _, row := range page["logs"].([]any) {
@@ -107,9 +131,7 @@ func readWithoutAStart(t *testing.T, svc *Service) map[string]pagedRead {
 	}
 	out["GraphQL logs"] = read
 
-	res, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{"web"}, "limit": 100,
-	}})
+	res, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: mcpArgs})
 	if err != nil || res.IsError {
 		t.Fatalf("MCP list_logs = %+v, %v", res, err)
 	}
@@ -126,13 +148,19 @@ func readWithoutAStart(t *testing.T, svc *Service) map[string]pagedRead {
 }
 
 // valuesWithoutAStart reads web's `type` values with no startTime on REST,
-// GraphQL and MCP: a label the store answers (`level` answers Render's fixed
-// list without a read, w6/344).
-func valuesWithoutAStart(t *testing.T, svc *Service) map[string][]string {
+// GraphQL and MCP, up to end when it is set: a label the store answers
+// (`level` answers Render's fixed list without a read, w6/344).
+func valuesWithoutAStart(t *testing.T, svc *Service, end string) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}
 
-	rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource=web&label=type&limit=100")
+	path, gqlEnd, mcpArgs := "/v1/logs/values?resource=web&label=type&limit=100", "", map[string]any{"resource": []string{"web"}, "label": "type"}
+	if end != "" {
+		path += "&endTime=" + url.QueryEscape(end)
+		gqlEnd = fmt.Sprintf(", endTime:%q", end)
+		mcpArgs["endTime"] = end
+	}
+	rec := serveREST(svc, http.MethodGet, path)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("REST /v1/logs/values = %d %s", rec.Code, rec.Body.String())
 	}
@@ -147,14 +175,12 @@ func valuesWithoutAStart(t *testing.T, svc *Service) map[string][]string {
 		t.Fatal(err)
 	}
 	values = nil
-	for _, v := range runQuery(t, schema, `{ logLabelValues(resource:"web", label:"type") }`)["logLabelValues"].([]any) {
+	for _, v := range runQuery(t, schema, `{ logLabelValues(resource:"web", label:"type"`+gqlEnd+`) }`)["logLabelValues"].([]any) {
 		values = append(values, v.(string))
 	}
 	out["GraphQL logLabelValues"] = values
 
-	res, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_log_label_values", Arguments: map[string]any{
-		"resource": []string{"web"}, "label": "type",
-	}})
+	res, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_log_label_values", Arguments: mcpArgs})
 	if err != nil || res.IsError {
 		t.Fatalf("MCP list_log_label_values = %+v, %v", res, err)
 	}
@@ -166,9 +192,10 @@ func valuesWithoutAStart(t *testing.T, svc *Service) map[string][]string {
 	return out
 }
 
-// checkLastHour fails unless every surface returned exactly the last hour's
-// lines, as one complete page whose nextStartTime is that hour's start.
-func checkLastHour(t *testing.T, before time.Time, reads map[string]pagedRead) {
+// checkLastWeek fails unless every surface returned exactly the lines of
+// want's ages, as one complete page whose nextStartTime is seven days before
+// the read, whatever its endTime.
+func checkLastWeek(t *testing.T, before time.Time, reads map[string]pagedRead, want []int) {
 	t.Helper()
 	after := time.Now()
 	for surface, read := range reads {
@@ -177,20 +204,20 @@ func checkLastHour(t *testing.T, before time.Time, reads map[string]pagedRead) {
 			ages = append(ages, minutesOld(t, before, s))
 		}
 		slices.Sort(ages)
-		if !slices.Equal(ages, inTheLastHour) {
-			t.Errorf("%s without a startTime read lines %v minutes old, want the last hour's %v", surface, ages, inTheLastHour)
+		if !slices.Equal(ages, want) {
+			t.Errorf("%s without a startTime read lines %v minutes old, want %v", surface, ages, want)
 		}
 		if read.hasMore {
-			t.Errorf("%s: hasMore = true, want the hour read whole", surface)
+			t.Errorf("%s: hasMore = true, want the week read whole", surface)
 		}
 		start, err := time.Parse(time.RFC3339Nano, read.nextStartTime)
-		if err != nil || start.Before(before.Add(-renderLookback)) || start.After(after.Add(-renderLookback)) {
-			t.Errorf("%s: nextStartTime = %q, want the hour before now", surface, read.nextStartTime)
+		if err != nil || start.Before(before.Add(-week)) || start.After(after.Add(-week)) {
+			t.Errorf("%s: nextStartTime = %q, want seven days before now", surface, read.nextStartTime)
 		}
 	}
 }
 
-func TestEveryRenderSurfaceReadsTheLastHourWithoutAStart(t *testing.T) {
+func TestEveryRenderSurfaceReadsTheLastWeekWithoutAStart(t *testing.T) {
 	now := time.Now()
 	stamps := make([]time.Time, len(defaultWindowAges))
 	for i, age := range defaultWindowAges {
@@ -203,26 +230,38 @@ func TestEveryRenderSurfaceReadsTheLastHourWithoutAStart(t *testing.T) {
 	svc.History = NewLokiSource(store.URL, store.Client())
 	svc.LabelValues = NewLokiLabelValuesSource(labels.URL, labels.Client())
 
-	checkLastHour(t, now, readWithoutAStart(t, svc))
+	// With no endTime, and with one a day back: Render's nextStartTime is seven
+	// days before the read either way, not a span before the end.
+	for _, endAge := range []time.Duration{0, day} {
+		end := ""
+		if endAge > 0 {
+			end = now.Add(-endAge).UTC().Format(time.RFC3339Nano)
+		}
+		want := agesSince(endAge)
+		checkLastWeek(t, now, readWithoutAStart(t, svc, end), want)
 
-	want := []string{"m0010", "m0030", "m0050"}
-	for surface, got := range valuesWithoutAStart(t, svc) {
-		slices.Sort(got)
-		if !slices.Equal(got, want) {
-			t.Errorf("%s without a startTime = %v, want the last hour's %v", surface, got, want)
+		var wantValues []string
+		for _, age := range want {
+			wantValues = append(wantValues, ageLabel(age))
+		}
+		for surface, got := range valuesWithoutAStart(t, svc, end) {
+			slices.Sort(got)
+			if !slices.Equal(got, wantValues) {
+				t.Errorf("%s without a startTime, endTime %q = %v, want %v", surface, end, got, wantValues)
+			}
 		}
 	}
 
 	// An explicit startTime still reaches as far back as it names.
-	env := decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?resource=web&limit=100&startTime="+now.Add(-4*day).UTC().Format(time.RFC3339)))
+	env := decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?resource=web&limit=100&startTime="+now.Add(-11*day).UTC().Format(time.RFC3339)))
 	if len(env.Logs) != len(defaultWindowAges) {
-		t.Fatalf("a four-day startTime read %d lines, want all %d", len(env.Logs), len(defaultWindowAges))
+		t.Fatalf("an eleven-day startTime read %d lines, want all %d", len(env.Logs), len(defaultWindowAges))
 	}
 }
 
 // The pod-log fallback (no store) reads the container's whole log, so the
 // window holds there only because the adapters set the start before the read.
-func TestThePodLogFallbackReadsTheLastHourWithoutAStart(t *testing.T) {
+func TestThePodLogFallbackReadsTheLastWeekWithoutAStart(t *testing.T) {
 	now := time.Now()
 	lines := make([]string, 0, len(defaultWindowAges))
 	for _, age := range defaultWindowAges {
@@ -230,5 +269,5 @@ func TestThePodLogFallbackReadsTheLastHourWithoutAStart(t *testing.T) {
 	}
 	svc := newService(map[string][]string{"web-1": lines}, sampleApp("web"), podFor("web", "web-1"))
 
-	checkLastHour(t, now, readWithoutAStart(t, svc))
+	checkLastWeek(t, now, readWithoutAStart(t, svc, ""), agesSince(0))
 }

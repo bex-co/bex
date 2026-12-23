@@ -338,7 +338,7 @@ func (s *Service) storeTailSince(q LogQuery) time.Time {
 	case q.End.IsZero():
 		return now.Add(-storeTailSkew)
 	default:
-		return defaultWindowStart(q.End, now)
+		return defaultWindowStart(now)
 	}
 }
 

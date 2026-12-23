@@ -352,8 +352,8 @@ func backwardCursors(since, before time.Time) (string, string) {
 
 // resolveCursorWindow fills the read's defaults so REQUIRED cursors are never
 // empty when the caller omitted a bound. Render's surfaces always arrive with
-// a start, their last hour (renderWindow, w5/197); a page read without one
-// reads back lokiLookback, so the cursors name that same window. Cursors that
+// a start, their last seven days (renderWindow, w6/350); a page read without
+// one reads back lokiLookback, so the cursors name that same window. Cursors that
 // named a shorter window than the read put a backward page's next start after
 // its next end once its lines were older than it (w8/125).
 func resolveCursorWindow(since, end time.Time) (time.Time, time.Time) {

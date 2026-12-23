@@ -144,19 +144,19 @@ func TestLokiEndParamNudgesOnlyTheCallersEnd(t *testing.T) {
 	}
 }
 
-// w8/125, w5/197: with startTime omitted a read covers the last hour, as
-// Render documents, and the page cursors name that same hour. Cursors that
-// named a shorter window than the read handed a backward page whose oldest
-// line lay outside it a start after its end, which the next request refused
-// with a 400; a read longer than the cursors' window walked lines Render
-// would not return.
+// w8/125, w6/350: with startTime omitted a read covers the last seven days,
+// as Render's live API does, and the page cursors name that same window.
+// Cursors that named a shorter window than the read handed a backward page
+// whose oldest line lay outside it a start after its end, which the next
+// request refused with a 400; a read longer than the cursors' window walked
+// lines Render would not return.
 func TestBackwardPagesWithoutAStartFollowTheirCursorsToTheEnd(t *testing.T) {
 	now := time.Now().UTC()
-	var stamps, inHour []time.Time
-	for _, age := range []time.Duration{5*time.Hour + 30*time.Minute, 2 * time.Hour, 61 * time.Minute, 50 * time.Minute, 40 * time.Minute, 30 * time.Minute, 20 * time.Minute, 10 * time.Minute} {
+	var stamps, inWindow []time.Time
+	for _, age := range []time.Duration{week + 5*time.Hour, week + time.Minute, week - time.Hour, 3 * day, 50 * time.Minute, 40 * time.Minute, 30 * time.Minute, 20 * time.Minute, 10 * time.Minute} {
 		stamps = append(stamps, now.Add(-age))
-		if age < renderLookback {
-			inHour = append(inHour, now.Add(-age))
+		if age < week {
+			inWindow = append(inWindow, now.Add(-age))
 		}
 	}
 	srv := exclusiveEndLoki(t, stamps)
@@ -166,7 +166,7 @@ func TestBackwardPagesWithoutAStartFollowTheirCursorsToTheEnd(t *testing.T) {
 
 	seen := map[string]bool{}
 	path := "/v1/logs?resource=web&limit=2"
-	hourStart := ""
+	windowStart := ""
 	for page := 0; ; page++ {
 		if page == 10 {
 			t.Fatal("paging never ended")
@@ -183,23 +183,23 @@ func TestBackwardPagesWithoutAStartFollowTheirCursorsToTheEnd(t *testing.T) {
 		if start.After(end) {
 			t.Fatalf("cursors start %s after their end %s", env.NextStartTime, env.NextEndTime)
 		}
-		if hourStart == "" {
-			hourStart = env.NextStartTime
-			if from := now.Add(-renderLookback); start.Before(from) || start.After(time.Now().Add(-renderLookback)) {
-				t.Fatalf("first page's nextStartTime = %s, want the hour before now (%s)", env.NextStartTime, from.Format(time.RFC3339Nano))
+		if windowStart == "" {
+			windowStart = env.NextStartTime
+			if from := now.Add(-week); start.Before(from) || start.After(time.Now().Add(-week)) {
+				t.Fatalf("first page's nextStartTime = %s, want seven days before now (%s)", env.NextStartTime, from.Format(time.RFC3339Nano))
 			}
-		} else if env.NextStartTime != hourStart {
-			t.Fatalf("page %d's nextStartTime = %s, want the same hour's start %s", page, env.NextStartTime, hourStart)
+		} else if env.NextStartTime != windowStart {
+			t.Fatalf("page %d's nextStartTime = %s, want the same window's start %s", page, env.NextStartTime, windowStart)
 		}
 		if !env.HasMore {
 			break
 		}
 		path = "/v1/logs?resource=web&limit=2&startTime=" + env.NextStartTime + "&endTime=" + env.NextEndTime
 	}
-	if len(seen) != len(inHour) {
-		t.Fatalf("paged %d lines, want the last hour's %d", len(seen), len(inHour))
+	if len(seen) != len(inWindow) {
+		t.Fatalf("paged %d lines, want the last seven days' %d", len(seen), len(inWindow))
 	}
-	for _, s := range inHour {
+	for _, s := range inWindow {
 		if !seen[s.Format(time.RFC3339Nano)] {
 			t.Errorf("the line from %s ago was never paged", now.Sub(s))
 		}

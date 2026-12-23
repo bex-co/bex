@@ -59,11 +59,19 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/logs/subscribe", s.logsSubscribe)
 }
 
-// renderLookback is how far back a read on Render's logs surfaces reaches when
-// it names no startTime: Render's List logs and List log label values document
-// startTime as "Defaults to `now() - 1 hour`", and its MCP server's list_logs
-// and list_log_label_values as "Defaults to 1 hour ago" (w5/197).
-const renderLookback = time.Hour
+// renderLookback is how far back before now a read on Render's logs surfaces
+// starts when it names no startTime, whatever its endTime. Render's live
+// /v1/logs and /v1/logs/values answer a read with no startTime with a
+// nextStartTime seven days before the request, with an endTime a day or six
+// days back too, on a workspace that keeps 7 days of logs and one that keeps
+// 14, and refuse an endTime alone seven days or more back (read live
+// 2026-12-23, w6/339, w6/350). Its contract still documents "Defaults to
+// `now() - 1 hour`" and its MCP server's list_logs and list_log_label_values
+// "Defaults to 1 hour ago", but that server sends no startTime of its own
+// (render-mcp-server pkg/logs/tools.go at the pinned commit), so its reads
+// take the API's week too. bex read the documented hour from w5/197 until
+// w6/350.
+const renderLookback = 7 * 24 * time.Hour
 
 // renderWindow resolves a read's window on Render's logs surfaces and bounds
 // it by BEX_MAX_QUERY_HOURS. Every REST log read goes through it — the
@@ -90,11 +98,11 @@ func (s *Service) graphQLWindow(q *LogQuery) error {
 // resolveWindow judges the caller's window with check, then fills in an
 // omitted startTime and clamps the start to BEX_MAX_QUERY_HOURS.
 //
-// An omitted startTime reads the hour before the earlier of endTime and now:
-// Render's `now() - 1 hour` whenever the window ends now or later, and a
-// window that is never inverted when an endTime alone lies further back
-// (w8/120). Setting it here, before the read, is what makes the store, the
-// pod-log fallback and the page cursors all name that one hour.
+// An omitted startTime reads from renderLookback before now, whatever the
+// endTime, as Render's live API does; check has refused an endTime alone at
+// or before that start (checkWindowShape), so the window is never inverted.
+// Setting it here, before the read, is what makes the store, the pod-log
+// fallback and the page cursors all name that one window.
 //
 // A start more than the cap before the part of the window that can hold
 // lines, which ends at now (w8/123), is clamped to the cap, never refused
@@ -107,18 +115,16 @@ func (s *Service) resolveWindow(q *LogQuery, check func(start, end, now time.Tim
 		return err
 	}
 	if q.Since.IsZero() {
-		q.Since = defaultWindowStart(q.End, now)
+		q.Since = defaultWindowStart(now)
 	}
 	q.Since = core.CapQueryStart(s.MaxQueryHours, now, q.Since, q.End)
 	return nil
 }
 
 // defaultWindowStart is the start of a window that names none: renderLookback
-// before the earlier of its end, when it has one, and now.
-func defaultWindowStart(end, now time.Time) time.Time {
-	if !end.IsZero() {
-		now = earlier(end, now)
-	}
+// before now, whatever its end. checkWindowShape refuses an endTime alone at
+// or before it.
+func defaultWindowStart(now time.Time) time.Time {
 	return now.Add(-renderLookback)
 }
 
@@ -151,36 +157,32 @@ var renderStartFloor = func(now time.Time) time.Time { return now.Add(-renderOld
 // checkRenderWindow refuses the windows Render's logs reads and tail refuse:
 // the window's shape (checkWindowShape), then a startTime more than
 // renderOldestStart back. Render judges the order first, so a start years
-// back with an earlier end reads the order sentence. An endTime alone at or
-// before that floor answers the order sentence too, as on Render, whose
-// omitted start lies after it: a week back, where bex's is the hour before
-// the end (w5/197, w6/350). The service's own reads keep the inclusive
-// [t, t] window (core.ValidateInclusiveQueryRange, w8/043): page cursors and
-// the line-beyond probe can name one.
+// back with an earlier end reads the order sentence. The service's own reads
+// keep the inclusive [t, t] window (core.ValidateInclusiveQueryRange,
+// w8/043): page cursors and the line-beyond probe can name one.
 func checkRenderWindow(start, end, now time.Time) error {
 	if err := checkWindowShape(start, end, now); err != nil {
 		return err
 	}
-	floor := renderStartFloor(now)
-	switch {
-	case floor.IsZero():
-	case !start.IsZero() && start.Before(floor):
+	if floor := renderStartFloor(now); !floor.IsZero() && !start.IsZero() && start.Before(floor) {
 		return errLogStartTooOld
-	case start.IsZero() && !end.IsZero() && !end.After(floor):
-		return errLogWindowOrder
 	}
 	return nil
 }
 
-// checkWindowShape refuses a startTime equal to or after endTime, and a
-// startTime after now when endTime is omitted, in Render's sentences
-// (w6/328). A future startTime with a later endTime is a window that has not
-// begun, which Render reads as an empty page, and an endTime alone may lie
-// anywhere (w6/316) short of the floor checkRenderWindow adds.
+// checkWindowShape refuses a startTime equal to or after endTime, a startTime
+// after now when endTime is omitted, and an endTime alone at or before the
+// start an omitted one takes, renderLookback before now, in Render's
+// sentences (w6/328, w6/350). A future startTime with a later endTime is a
+// window that has not begun, which Render reads as an empty page, and an
+// endTime alone may lie anywhere after that start, the future included
+// (w6/316).
 func checkWindowShape(start, end, now time.Time) error {
 	switch {
 	case start.IsZero():
-		return nil
+		if !end.IsZero() && !end.After(defaultWindowStart(now)) {
+			return errLogWindowOrder
+		}
 	case end.IsZero():
 		if start.After(now) {
 			return errLogStartInFuture

@@ -272,8 +272,8 @@ func TestEveryReadSurfaceStopsAtThePlansWindow(t *testing.T) {
 }
 
 // A window wholly before the floor is an empty page, not an error, and the
-// default window (no startTime) is the last hour, inside every plan's window,
-// which holds none of these day-old lines (w5/197).
+// default window (no startTime) is the last seven days, every plan's shortest
+// window, which on Hobby is all it keeps (w6/350).
 func TestAWindowBeforeTheFloorIsAnEmptyPage(t *testing.T) {
 	svc, now := retentionService(t, "hobby", time.Time{})
 	from := now.Add(-20 * day).UTC().Format(time.RFC3339)
@@ -286,8 +286,14 @@ func TestAWindowBeforeTheFloorIsAnEmptyPage(t *testing.T) {
 		t.Fatalf("a window wholly before the floor = %d lines, hasMore=%v; want an empty last page", len(env.Logs), env.HasMore)
 	}
 
-	if env := decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?resource=web&limit=100")); len(env.Logs) != 0 || env.HasMore {
-		t.Fatalf("the default window = %d lines, hasMore=%v; want the last hour's none", len(env.Logs), env.HasMore)
+	env := decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?resource=web&limit=100"))
+	var ages []int
+	for _, l := range env.Logs {
+		ages = append(ages, ageOf(t, now, l.Timestamp))
+	}
+	slices.Sort(ages)
+	if want := visibleAges(7); !slices.Equal(ages, want) || env.HasMore {
+		t.Fatalf("the default window read ages %v, hasMore=%v; want the week's %v", ages, env.HasMore, want)
 	}
 }
 

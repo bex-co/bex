@@ -150,8 +150,8 @@ func logFilterArgs() graphql.FieldConfigArgument {
 		// startTime/endTime (w9/m1/t002): the RFC3339 window REST (?startTime=…&
 		// endTime=…) and MCP (list_logs) already accept — the deploy detail page
 		// scopes its log query to a deploy's createdAt..finishedAt window. An
-		// absent startTime reads the last hour, Render's default (w5/197); that
-		// and BEX_MAX_QUERY_HOURS are applied by the resolvers below
+		// absent startTime reads the last seven days, Render's default
+		// (w6/350); that and BEX_MAX_QUERY_HOURS are applied by the resolvers below
 		// (s.graphQLWindow), which differs from REST's s.renderWindow only in
 		// clamping a start before Render's 30-day floor (w6/339).
 		"startTime": gqlutil.Arg(graphql.String),

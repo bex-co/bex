@@ -121,7 +121,7 @@ func projectFixture(objs ...client.Object) (*Service, *fakeProject) {
 }
 
 // runProjectQuery reads the project view from the fixture day: without a
-// startTime the read covers only the last hour (w5/197).
+// startTime the read covers only the last seven days (w6/350).
 func runProjectQuery(t *testing.T, svc *Service, ctx context.Context, args string) (map[string]any, []error) {
 	t.Helper()
 	args += `, startTime:"` + fixtureDay + `"`
