@@ -326,6 +326,65 @@ assert "the refusal names the reason" "printf '%s' \"\$out\" | grep -q 'not over
 printf 'DEV_ENV_OBSERVABILITY=0\n' >"$override"
 assert "a benign override is accepted" "fake_devenv 10 env >/dev/null"
 
+echo "==> --help and surplus arguments run nothing (w1/312)"
+# The real entrypoint over stubbed subcommands: each prints its name and
+# arguments. Without the stubs these cases would act on the live cluster, so a
+# copy that did not take them ends the test here.
+args_stubs="$tmp/args-stubs.sh"
+cat >"$args_stubs" <<'STUBS'
+for fn in $(compgen -A function cmd_) print_env; do
+  eval "$fn() { echo \"ran $fn [\$*]\"; }"
+done
+STUBS
+args_script="$fake_repo/scripts/dev-env-args.sh"
+sed "/^# --- entrypoint -/r $args_stubs" scripts/dev-env.sh >"$args_script"
+if ! grep -q '^for fn in .*compgen -A function cmd_' "$args_script"; then
+  echo "FAIL: scripts/dev-env.sh has no entrypoint marker to put the stubs at" >&2
+  exit 1
+fi
+# shellcheck disable=SC2034 # args_* are read inside the eval'd assert conditions
+args_run() { # args...  -> args_out (stdout), args_err, args_rc
+  args_rc=0
+  args_out="$(bash "$args_script" "$@" 2>"$tmp/args.err")" || args_rc=$?
+  args_err="$(cat "$tmp/args.err")"
+}
+assert_ran() { # expected args...
+  # shellcheck disable=SC2034 # read inside the eval'd assert condition below
+  local want="ran $1"
+  shift
+  args_run "$@"
+  assert "'$*' runs its subcommand" "[ $args_rc -eq 0 ] && [ \"\$args_out\" = \"\$want\" ]"
+}
+assert_help() { # args...
+  args_run "$@"
+  assert "'$*' prints the usage and runs nothing" \
+    "[ $args_rc -eq 0 ] && [[ \$args_out == 'usage: '* && \$args_out != *'ran '* ]]"
+}
+assert_refused() { # args...
+  args_run "$@"
+  assert "'$*' is refused and runs nothing" \
+    "[ $args_rc -eq 2 ] && [ -z \"\$args_out\" ] && [[ \$args_err == *'error: unexpected argument '* ]]"
+}
+# Read from the dispatch, so a new subcommand is covered without a change here.
+subcommands="$(awk '/^# --- entrypoint -/ {on=1} on && /^[a-z-]+\) (cmd_|print_env)/ {sub(/\).*/, ""); print}' scripts/dev-env.sh)"
+assert "the dispatch's 12 or more subcommands were found" "[ $(wc -w <<<"$subcommands") -ge 12 ]"
+for sub in $subcommands; do
+  fn="cmd_${sub//-/_}"
+  [ "$sub" != env ] || fn=print_env
+  assert_ran "$fn []" 10 "$sub"
+  assert_help 10 "$sub" --help
+  assert_help 10 "$sub" -h
+  assert_refused 10 "$sub" --dry-rnu
+  assert_refused 10 "$sub" tea-abc surplus
+done
+assert_ran "cmd_down [--dry-run]" 10 down --dry-run
+assert_ran "cmd_agent_netpol [tea-abc]" 10 agent-netpol tea-abc
+assert_ran "cmd_agent_openrouter [tea-abc]" 10 agent-openrouter tea-abc
+assert_refused 10 down --dry-run surplus
+assert_refused 10 down ""
+assert_help --help
+assert_help 10 --help
+
 echo "==> agent image identity helpers (w1/m137)"
 bash scripts/dev-env-images.test.sh
 # Source the helpers without running the entrypoint: everything from the

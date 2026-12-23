@@ -2,7 +2,7 @@
 # One dev-environment implementation for every workstream (w1/m72).
 #
 #   bash scripts/dev-env.sh <N> up        # bring dev-N up (idempotent)
-#   bash scripts/dev-env.sh <N> down      # tear dev-N down
+#   bash scripts/dev-env.sh <N> down      # tear dev-N down (--dry-run: only print what it would)
 #   bash scripts/dev-env.sh <N> status    # health check + verification inventory
 #   bash scripts/dev-env.sh <N> clean     # reclaim logs/ and bin/ (refuses while up)
 #   bash scripts/dev-env.sh <N> env       # print the derived per-N values
@@ -40,9 +40,11 @@ TEMPLATES="scripts/dev-env"
 
 AGENT_TEMPLATES="scripts/dev-env/agent"
 
-usage() {
-  cat >&2 <<'EOF'
+print_usage() {
+  cat <<'EOF'
 usage: bash scripts/dev-env.sh <N> {up|down|status|clean|env|agent-up|agent-down|agent-netpol|agent-stub|agent-stub-off|agent-openrouter|agent-openrouter-off}
+       bash scripts/dev-env.sh <N> down --dry-run
+       bash scripts/dev-env.sh <N> {agent-netpol|agent-openrouter} <workspaceId>
   N   workstream number 1-10 (dev-N under .pm/wN/dev-N, or .pm/wN-<name>/dev-N
       once the workstream is renamed, as w8 became w8-routine)
 
@@ -51,6 +53,10 @@ OpenSandbox controller + lifecycle server, an in-cluster ssh-gateway, OpenFGA an
 OpenBao. It is OPT-IN and EXCLUSIVE — see the agent_* functions for why only one
 workstream can hold it at a time.
 EOF
+}
+
+usage() {
+  print_usage >&2
   exit 2
 }
 
@@ -2004,30 +2010,39 @@ cmd_agent_down() {
 }
 
 # --- entrypoint -------------------------------------------------------------
+for arg in "$@"; do
+  case "$arg" in
+  -h | --help) print_usage; exit 0 ;;
+  esac
+done
 [ $# -ge 2 ] || usage
 derive "$1"
-shift
-case "$1" in
+subcommand="$2"
+shift 2
+# An argument the subcommand does not take stops here: a mistyped
+# `down --dry-run` must not tear the environment down.
+allowed=0
+case "$subcommand" in
+down) [ "${1:-}" != --dry-run ] || allowed=1 ;;
+agent-netpol | agent-openrouter) [[ "${1:-}" == -* ]] || allowed=1 ;;
+esac
+if [ $# -gt "$allowed" ]; then
+  shift "$allowed"
+  echo "error: unexpected argument '$1' after '$subcommand'; nothing was run" >&2
+  usage
+fi
+case "$subcommand" in
 up) cmd_up ;;
-down)
-  shift
-  cmd_down "${1:-}"
-  ;;
+down) cmd_down "${1:-}" ;;
 status) cmd_status ;;
 clean) cmd_clean ;;
 env) print_env ;;
 agent-up) cmd_agent_up ;;
 agent-down) cmd_agent_down ;;
 agent-stub) cmd_agent_stub ;;
-agent-openrouter)
-  shift
-  cmd_agent_openrouter "${1:-}"
-  ;;
-agent-openrouter-off) cmd_agent_openrouter_off ;;
 agent-stub-off) cmd_agent_stub_off ;;
-agent-netpol)
-  shift
-  cmd_agent_netpol "${1:-}"
-  ;;
+agent-openrouter) cmd_agent_openrouter "${1:-}" ;;
+agent-openrouter-off) cmd_agent_openrouter_off ;;
+agent-netpol) cmd_agent_netpol "${1:-}" ;;
 *) usage ;;
 esac
