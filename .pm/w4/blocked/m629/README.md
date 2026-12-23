@@ -65,9 +65,6 @@ Both current releases were run on Linux arm64 with throwaway profiles against a 
 
 ## Gate
 
-t004 needs both:
-
-- production on the commit that seeds the ids (`e67a5bd4dc`);
-- `QA_EMAIL` and `QA_PASSWORD` in this checkout's `.env`, from the user, for `bash scripts/qa-login.sh`.
+t004 needs production on the commit that seeds the ids (`e67a5bd4dc`). The QA sign-in works from this checkout: `bash scripts/qa-login.sh` reads `muse.env` too, and w4/760 and w4/764 signed in with it (2026-12-23).
 
 Then a worker walks t004 with a throwaway profile of each editor and the configurations in ADR025, updates the "local stack" wording there and in ADR018, and closes with t008. `bex.co/docs/mcp-server` still says Zed cannot connect and VS Code needs an API key: [w4/861](../861.md).

@@ -66,14 +66,13 @@ Four gaps the branch had, found in the re-check and fixed before landing:
 
 ## Gate
 
-No live walk has run. t005 needs both credentials below; neither is in this checkout.
+No live walk has run. t005 needs the GitHub scope below. The QA sign-in it also needs works from this checkout: `bash scripts/qa-login.sh` reads `muse.env` too, and w4/760 and w4/764 signed in with it (2026-12-23).
 
-- `QA_EMAIL` and `QA_PASSWORD` in this checkout's `.env` (or `muse.env`), read by `bash scripts/qa-login.sh`, to create the services in `bex-canary`.
 - A GitHub token with the `delete_repo` scope (`gh auth refresh -h github.com -s delete_repo`). The current token can create a repository but not delete it, and t001/t005 require a disposable one that is deleted.
 
 dev-4 is no way round it: it needs the same disposable repository, and this checkout's kubeconfig no longer matches the shared cluster's certificate.
 
-Production carries the change: its pin `ef22e67e8d9f` contains `b5e4b34a31`. Checked 2026-12-22, both credentials are still missing: this checkout has no `.env`, and the `gh` token's scopes are `gist`, `read:org`, `repo` and `workflow`. With both in place:
+Production carries the change: its pin `ef22e67e8d9f` contains `b5e4b34a31`. Checked 2026-12-22, the `gh` token's scopes are `gist`, `read:org`, `repo` and `workflow`. With `delete_repo` added:
 
 1. Create an empty public repository, and a Free web service from it in `bex-canary`. Expect no deploy, `isGithubRepoEmpty: true`, and the notice on Deploys and Events.
 2. Manual Deploy, the deploy hook and REST `POST /v1/services/{id}/deploys` are each refused with the sentence and open nothing.
