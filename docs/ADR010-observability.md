@@ -434,7 +434,14 @@ Keep the existing PVC, WAL, three-day retention, scrape jobs and rules. Before c
   | WAL                           | 301 MB          | 269 MB          |
   | Working set, median (highest) | 543 MiB (1,309) | 642 MiB (1,411) |
 
-  Head series fell 25%, short of the 35% planned: the exporter's cut was 32% of the head, and twice as many pods were replaced a day afterwards, whose series stay in the head until it is truncated. Traefik and cAdvisor still store about 23,900 series nothing reads (w27/009). Steady memory did not fall, so the 2 GiB limit stays. The replay peak was 652 MiB at the last restart before the change and 578 MiB at the first one after it, which still replayed the dropped series; no restart since shows the full effect.
+  Head series fell 25%, short of the 35% planned: the exporter's cut was 32% of the head, and twice as many pods were replaced a day afterwards, whose series stay in the head until it is truncated. Traefik and cAdvisor still stored about 23,900 series nothing read (w27/009, next). Steady memory did not fall, so the 2 GiB limit stays. The replay peak was 652 MiB at the last restart before the change and 578 MiB at the first one after it, which still replayed the dropped series; no restart since shows the full effect.
+
+**The Traefik and cAdvisor jobs store only what something reads (w27/009, 2026-12-23).** They were then the two largest jobs, 31,941 and 21,292 series, of which 9,424 and 17,359 had no reader: the whole entrypoint histogram, every histogram's `_sum` and `_count`, and cAdvisor's task states, pressure, limits and thread counts. A keep rule on `__name__` in each job (`deploy/gitops/base/prometheus.yaml`) names the 6 and 14 metrics that are read.
+
+- **A new reader adds its name to the job's rule**, and `scripts/obs-scrape-keep-check.sh` fails one that does not: any `traefik_*` or `container_*` metric named in a rule, dashboard, source file or runbook, and any query that selects one of these jobs (`process_start_time_seconds{job="traefik"}`, which dates the HTTP egress counters).
+- **For a mean response time, use the buckets.** `_sum` over `_count` finds nothing now.
+- **A name that is not kept can still be read live**, without history: `kubectl get --raw /api/v1/nodes/<node>/proxy/metrics/cadvisor`, or port 9100 of a Traefik pod.
+- **Checked before it shipped:** Prometheus 3.13.5, given production's own Traefik page and two nodes' cAdvisor pages, stored the kept metrics with the same labels and values under the old rules and the new.
 
 ### Retention: ten days, capped by size (w21/091, 2026-11-16)
 

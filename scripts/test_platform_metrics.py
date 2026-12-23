@@ -517,6 +517,53 @@ def verify_sandbox_pod_scrape(prometheus):
         assert not any(label.startswith("__tmp") for label in stored), stored
 
 
+def verify_edge_and_container_names(prometheus):
+    """Traefik's and cAdvisor's jobs store only the names something reads
+    (w27/009). These are all the names production scraped from them on
+    2026-12-23; scripts/obs-scrape-keep-check.sh holds the kept ones to their
+    readers."""
+    jobs = {job["job_name"]: job["metric_relabel_configs"] for job in prometheus["scrape_configs"]
+            if job["job_name"] in ("traefik", "kubernetes-cadvisor")}
+    histogram = ("request_duration_seconds_bucket", "request_duration_seconds_sum", "request_duration_seconds_count")
+    counters = ("requests_total", "requests_bytes_total", "requests_tls_total", "responses_bytes_total")
+    scraped = {
+        "traefik": {f"traefik_{scope}_{name}" for scope in ("entrypoint", "router", "service") for name in histogram + counters}
+        | {"traefik_config_last_reload_success", "traefik_config_reloads_total", "traefik_open_connections",
+           "traefik_tls_certs_not_after", "process_start_time_seconds", "process_cpu_seconds_total",
+           "process_resident_memory_bytes", "process_open_fds", "go_goroutines", "go_info", "go_gc_duration_seconds",
+           "go_memstats_alloc_bytes"},
+        "kubernetes-cadvisor": {f"container_{name}" for name in (
+            "blkio_device_usage_total", "cpu_cfs_periods_total", "cpu_cfs_throttled_periods_total",
+            "cpu_cfs_throttled_seconds_total", "cpu_load_average_10s", "cpu_load_d_average_10s", "cpu_system_seconds_total",
+            "cpu_usage_seconds_total", "cpu_user_seconds_total", "file_descriptors", "fs_reads_bytes_total", "fs_reads_total",
+            "fs_writes_bytes_total", "fs_writes_total", "last_seen", "memory_cache", "memory_failcnt",
+            "memory_failures_total", "memory_kernel_usage", "memory_mapped_file", "memory_max_usage_bytes", "memory_rss",
+            "memory_swap", "memory_total_active_file_bytes", "memory_total_inactive_file_bytes", "memory_usage_bytes",
+            "memory_working_set_bytes", "oom_events_total", "pressure_cpu_stalled_seconds_total",
+            "pressure_cpu_waiting_seconds_total", "pressure_io_stalled_seconds_total", "pressure_io_waiting_seconds_total",
+            "pressure_memory_stalled_seconds_total", "pressure_memory_waiting_seconds_total", "processes", "sockets",
+            "spec_cpu_period", "spec_cpu_quota", "spec_cpu_shares", "spec_memory_limit_bytes",
+            "spec_memory_reservation_limit_bytes", "spec_memory_swap_limit_bytes", "start_time_seconds", "tasks_state",
+            "threads", "threads_max", "ulimits_soft")},
+    }
+    read = {
+        "traefik": {"traefik_router_request_duration_seconds_bucket", "traefik_router_requests_total",
+                    "traefik_router_responses_bytes_total", "traefik_service_request_duration_seconds_bucket",
+                    "traefik_service_requests_total",
+                    # Dates the counters of the HTTP egress windows (egressquery).
+                    "process_start_time_seconds"},
+        "kubernetes-cadvisor": {f"container_{name}" for name in (
+            "cpu_cfs_periods_total", "cpu_cfs_throttled_periods_total", "cpu_usage_seconds_total", "fs_reads_bytes_total",
+            "fs_reads_total", "fs_writes_bytes_total", "fs_writes_total", "memory_cache", "memory_rss",
+            "memory_working_set_bytes")},
+    }
+    for job, names in scraped.items():
+        # A container's own row, which cAdvisor's other rules leave alone.
+        rows = [{"__name__": name, "namespace": "tea-a", "pod": "p", "container": "app", "name": "c1"} for name in names]
+        kept = [row for row in rows if relabel(jobs[job], row) == row]
+        assert {row["__name__"] for row in kept} == read[job], f"{job} must store exactly the names something reads"
+
+
 def verify_filesystem_collector(resources, prometheus, environment):
     objects = yaml_objects(resources)
     daemonset = next(obj for obj in objects if obj["kind"] == "DaemonSet"
@@ -746,6 +793,7 @@ def main():
             verify_log_metric_filtering(alloy, loki)
             verify_datastore_activity_scrapes(prometheus)
             verify_sandbox_pod_scrape(prometheus)
+            verify_edge_and_container_names(prometheus)
             verify_kube_state_metrics_lists(resources)
             verify_info_metrics_have_samples(resources)
             verify_postgres_primary_signals(resources)

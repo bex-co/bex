@@ -120,7 +120,6 @@ measure prometheus "$(jq -cn --arg up "$([ -n "$prom_url" ] && echo true || echo
   --argjson rx "$(prom_query "container_network_receive_bytes_total{namespace=\"$namespace_a\",pod=\"$pod\"}")" \
   --argjson tx "$(prom_query "container_network_transmit_bytes_total{namespace=\"$namespace_a\",pod=\"$pod\"}")" \
   --argjson cpu "$(prom_query "count(container_cpu_usage_seconds_total{namespace=\"$namespace_a\",pod=\"$pod\",container!=\"\"})")" \
-  --argjson fs "$(prom_query "container_fs_usage_bytes{namespace=\"$namespace_a\",pod=\"$pod\"}")" \
-  '{reachable: ($up == "true"), networkReceiveSeries: ($rx | length), networkTransmitSeries: ($tx | length), cpuSeriesWithContainer: $cpu, fsUsageSeries: ($fs | length)}')"
+  '{reachable: ($up == "true"), networkReceiveSeries: ($rx | length), networkTransmitSeries: ($tx | length), cpuSeriesWithContainer: $cpu}')"
 
 pass "kubelet leg measured pod $pod on $node"

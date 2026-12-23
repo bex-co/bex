@@ -2,10 +2,10 @@
 #
 # Metrics history: bex-api's request metrics
 # (GET /v1/metrics/{http-requests,http-latency,bandwidth}, via
-# NewPrometheusRequestSource) query Traefik's per-service counters
-# (traefik_service_requests_total / _request_duration_seconds_bucket /
+# NewPrometheusRequestSource) query Traefik's per-router counters
+# (traefik_router_requests_total / _request_duration_seconds_bucket /
 # _responses_bytes_total, exposed by traefik.yaml's metrics.prometheus with
-# addServicesLabels), and its resource metrics (cpu/memory/instance-count, via
+# addRoutersLabels), and its resource metrics (cpu/memory/instance-count, via
 # NewPrometheusResourceSource) query the kubelets' cAdvisor series
 # (container_cpu_usage_seconds_total / container_memory_working_set_bytes).
 # Without this, request metrics return 503 and resource metrics fall back to
@@ -586,6 +586,15 @@ spec:
                     replacement: ${1}:9100
                   - source_labels: [__meta_kubernetes_pod_name]
                     target_label: pod
+                metric_relabel_configs:
+                  # Only the names something reads (w27/009). The histograms are
+                  # read by bucket, never by _sum or _count, and the process
+                  # start time dates the counters of the HTTP egress windows
+                  # (egressquery). A new reader adds its name here:
+                  # scripts/obs-scrape-keep-check.sh fails one that is missing.
+                  - source_labels: [__name__]
+                    regex: traefik_router_(request_duration_seconds_bucket|requests_total|responses_bytes_total)|traefik_service_(request_duration_seconds_bucket|requests_total)|process_start_time_seconds
+                    action: keep
               - job_name: traefik-websocket-meter
                 scrape_interval: 15s
                 kubernetes_sd_configs:
@@ -676,6 +685,13 @@ spec:
                   - source_labels: [__tmp_sandbox_pod]
                     regex: (.+)
                     target_label: __name__
+                  # Of what is left, only the names something reads (w27/009),
+                  # the two renamed above included. A new reader adds its name
+                  # here: scripts/obs-scrape-keep-check.sh fails one that is
+                  # missing.
+                  - source_labels: [__name__]
+                    regex: container_cpu_(usage_seconds|cfs_periods|cfs_throttled_periods)_total|container_memory_(working_set_bytes|rss|cache)|container_fs_(reads|writes)(_bytes)?_total|container_network_(receive|transmit)_bytes_total|sandbox_pod_(cpu_usage_seconds_total|memory_working_set_bytes)
+                    action: keep
                   - source_labels: [container, __tmp_datastore_network, __tmp_sandbox_pod]
                     regex: ";;"
                     action: drop

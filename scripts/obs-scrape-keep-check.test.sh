@@ -2,7 +2,8 @@
 # Regression tests for scripts/obs-scrape-keep-check.sh (w6/122): the current
 # tree passes; dropping a family an alert reads from its job's keep-list fails
 # and names the series (the w6/m334 bex_usage_* miss). The same holds for a
-# kube-state-metrics metric that is not on its allowlist.
+# kube-state-metrics metric that is not on its allowlist, and for a Traefik or
+# cAdvisor metric that its scrape job drops.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -48,7 +49,7 @@ prom=deploy/gitops/base/prometheus.yaml
 yq '.groups[0].rules += [{"alert": "QuotaFull", "expr": "kube_resourcequota{type=\"used\"} > 9"}]' \
   deploy/gitops/base/rules/alerting_rules.yml >"$tmp/rules.yml"
 expect_fail "a rule naming an unlisted metric" \
-  "kube_resourcequota (named in $tmp/rules.yml) is not exported: add ^kube_resourcequota\$ to" OBS_RULES_FILE="$tmp/rules.yml"
+  "kube_resourcequota (named in $tmp/rules.yml) is not stored: add ^kube_resourcequota\$ to" OBS_RULES_FILE="$tmp/rules.yml"
 
 sed 's/^\( *- \)^kube_pod_info\$$/&\n\1^kube_resourcequota$/' "$prom" >"$tmp/listed.yaml"
 if ! OBS_RULES_FILE="$tmp/rules.yml" OBS_PROMETHEUS_FILE="$tmp/listed.yaml" \
@@ -61,7 +62,7 @@ fi
 # The query's first name follows a JSON line break.
 printf '%s\n' '"expr": "sum(\nkube_limitrange)"' >"$tmp/dashboard.yaml"
 expect_fail "a dashboard naming an unlisted metric" \
-  "kube_limitrange (named in $tmp/dashboard.yaml) is not exported" OBS_READER_FILE="$tmp/dashboard.yaml"
+  "kube_limitrange (named in $tmp/dashboard.yaml) is not stored" OBS_READER_FILE="$tmp/dashboard.yaml"
 
 cat >"$tmp/query.go" <<'EOF'
 query := `{__name__=~"kube_pod_(info|owner)"}`
@@ -81,6 +82,46 @@ EOF
 
 sed '/^ *metricAllowlist:$/d; /^ *- ^[a-z0-9_]*\$$/d' "$prom" >"$tmp/unlisted.yaml"
 expect_fail "removing the allowlist" "sets no kube-state-metrics.metricAllowlist" OBS_PROMETHEUS_FILE="$tmp/unlisted.yaml"
+
+# Traefik and cAdvisor (w27/009): the scrape job drops the names nothing reads.
+printf '%s\n' '"expr": "sum(\nrate(traefik_entrypoint_requests_total[5m]))"' >"$tmp/dashboard.yaml"
+expect_fail "a dashboard naming a Traefik metric the scrape drops" \
+  "traefik_entrypoint_requests_total (named in $tmp/dashboard.yaml) is not stored: add traefik_entrypoint_requests_total to the traefik job's" \
+  OBS_READER_FILE="$tmp/dashboard.yaml"
+yq '.groups[0].rules += [{"alert": "OOMKilled", "expr": "increase(container_oom_events_total[5m]) > 0"}]' \
+  deploy/gitops/base/rules/alerting_rules.yml >"$tmp/rules.yml"
+expect_fail "a rule naming a cAdvisor metric the scrape drops" \
+  "container_oom_events_total (named in $tmp/rules.yml) is not stored: add container_oom_events_total to the kubernetes-cadvisor job's" \
+  OBS_RULES_FILE="$tmp/rules.yml"
+printf '%s\n' 'fmt.Sprintf("container_memory_%s", kind)' >"$tmp/query.go"
+expect_fail "a cAdvisor name built from parts" \
+  "container_memory_ (named in $tmp/query.go) is part of a metric name" OBS_READER_FILE="$tmp/query.go"
+# Every Go process exports this name, so only the job the query selects tells.
+printf '%s\n' '"expr": "go_goroutines{pod=\"a\", job=\"traefik\"}"' >"$tmp/dashboard.yaml"
+expect_fail "a query that selects the job and a name it drops" \
+  "go_goroutines (named in $tmp/dashboard.yaml) is not stored" OBS_READER_FILE="$tmp/dashboard.yaml"
+
+# Dropping a kept name names the reader it would blind, in the default scan.
+drop_kept() { # text of a keep rule, what replaces it, text the failure must contain
+  KEPT="$1" LEFT="$2" python3 -c 'import os, sys
+text = sys.stdin.read()
+assert text.count(os.environ["KEPT"]) == 1, "update this test with the keep rule: " + os.environ["KEPT"]
+print(text.replace(os.environ["KEPT"], os.environ["LEFT"]), end="")' <"$prom" >"$tmp/dropped.yaml"
+  expect_fail "dropping $1" "$3" OBS_PROMETHEUS_FILE="$tmp/dropped.yaml"
+}
+drop_kept '|requests_total)|process_start_time_seconds' '|requests_total)' \
+  "process_start_time_seconds (named in lego/backend/internal/egressquery/query.go) is not stored"
+drop_kept '|requests_total|responses_bytes_total)|traefik_service' '|requests_total)|traefik_service' \
+  "traefik_router_responses_bytes_total (named in lego/backend/internal/egressquery/query.go"
+drop_kept '(working_set_bytes|rss|cache)' '(working_set_bytes|rss)' \
+  "container_memory_cache (named in lego/backend/internal/metrics/source.go) is not stored"
+drop_kept 'sandbox_pod_(cpu_usage_seconds_total|memory_working_set_bytes)' 'sandbox_pod_memory_working_set_bytes' \
+  "sandbox_pod_cpu_usage_seconds_total (named in lego/backend/internal/sandbox/cpu_meter.go"
+
+# A job without its keep rule would store every name again.
+yq '.spec.source.helm.values |= sub("regex: container_cpu_[^\n]*\n *action: keep", "regex: .*")' "$prom" >"$tmp/unkept.yaml"
+expect_fail "removing the cAdvisor keep rule" \
+  "has no __name__ keep rule on the kubernetes-cadvisor job" OBS_PROMETHEUS_FILE="$tmp/unkept.yaml"
 
 [ "$fail" = 0 ] && echo "PASS: obs-scrape-keep-check tests"
 exit "$fail"

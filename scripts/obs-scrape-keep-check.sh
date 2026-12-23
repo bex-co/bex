@@ -16,12 +16,16 @@
 # A new bex_ family therefore fails closed until it is added to its job's
 # keep-list, or declared here with the job that emits it.
 #
-# kube-state-metrics filters at the exporter instead (w27/m1135): its
-# metricAllowlist in prometheus.yaml is that job's keep-list. It is checked
-# against every reader, not only alerts, because a dashboard, a bex-api query or
-# a runbook goes quietly empty too: each kube_* metric, or metric of one of its
-# custom resource families, named in the rule pack or in READER_PATHS must be on
-# the list.
+# Three jobs keep only the names something reads, and are checked against every
+# reader, not only alerts, because a dashboard, a bex-api query or a runbook
+# goes quietly empty too. Each metric of theirs named in the rule pack or in
+# READER_PATHS must be kept:
+#   - kube-state-metrics (w27/m1135): kube_* and its custom resource families.
+#     It filters at the exporter: its metricAllowlist in prometheus.yaml is that
+#     job's keep-list;
+#   - traefik and kubernetes-cadvisor (w27/009): the families in FAMILIES below.
+# A name that says nothing of its job (process_start_time_seconds) is checked
+# where a query selects the job: name{job="traefik"} must be on that job's list.
 #
 #   bash scripts/obs-scrape-keep-check.sh
 #   OBS_RULES_FILE=… OBS_PROMETHEUS_FILE=… bash scripts/obs-scrape-keep-check.sh
@@ -36,12 +40,14 @@ KEEP_ALL_SOURCES=(
   "bex_dashboard_=alloy"       # its dashboard request branch (log-shipper.yaml)
 )
 
-# Where kube-state-metrics readers live; gitops.yml runs on every one of them.
-# Left out: the allowlist itself, and this check with its test.
+# Where the readers live; gitops.yml runs on every one of them. Left out: the
+# keep-lists themselves, this check, and tests, which also name a metric to
+# prove that nothing reads it.
 READER_PATHS=(
   deploy lego scripts .github docs/runbooks
   ":!deploy/gitops/base/prometheus.yaml"
   ":!scripts/obs-scrape-keep-check*"
+  ":!*_test.go" ":!*_test.yml" ":!*.test.sh" ":!*/test_*.py"
 )
 
 RULES_FILE="${OBS_RULES_FILE:-deploy/gitops/base/rules/alerting_rules.yml}"
@@ -155,35 +161,66 @@ for name in sorted(used):
                     "keep-all source in scripts/obs-scrape-keep-check.sh")
     print(f"  DROPPED   {name:<56} -> no keep-list matches")
 
-families = ["kube"] + [r["metricNamePrefix"] for r in exporter["customResourceState"]["config"]["spec"]["resources"]]
-EXPORTED = re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(families)})_[a-z0-9_]*")
+# The names each of these jobs can send. Traefik's and cAdvisor's families are
+# spelled out, because shell variables and database columns also start with
+# traefik_ and container_. A name after ^ is a grep of the page Traefik or the
+# kubelet serves, which a keep rule leaves whole.
+custom = [r["metricNamePrefix"] for r in exporter["customResourceState"]["config"]["spec"]["resources"]]
+FAMILIES = {
+    "kube-state-metrics": rf"(?:{'|'.join(['kube', *custom])})_[a-z0-9_]*",
+    "traefik": r"(?<!\^)traefik_(?:config|entrypoint|open|router|service|tls)_[a-z0-9_]*",
+    "kubernetes-cadvisor": r"(?<!\^)(?:sandbox_pod_(?:cpu|memory)_[a-z0-9_]*"
+                           r"|container_(?:blkio|cpu|file|fs|hugetlb|last|llc|memory|network|oom|perf|pressure"
+                           r"|referenced|scrape|spec|start_time|tasks|threads|ulimits)_[a-z0-9_]*"
+                           r"|container_(?:processes|sockets|threads)(?![a-z0-9_]))",
+}
 NOT_METRICS = {"kube_context", "kube_namespace"}  # shell variables
+SELECTED = re.compile(r'([A-Za-z_:][\w:]*)\{[^{}]*?\bjob=~?\\?"([\w-]+)\\?"')
+for job in ("traefik", "kubernetes-cadvisor"):
+    if not jobs.get(job):
+        problems.append(f"{prom_path} has no __name__ keep rule on the {job} job: it would store every metric it scrapes")
 readers = {rules_source, *filter(None, open(readers_path).read().split("\0"))}
-reads = {}
+reads = {job: {} for job in FAMILIES}
+
+
+def read(job, name, path):
+    if name not in NOT_METRICS:
+        reads.setdefault(job, {}).setdefault(name, set()).add(path)
+
+
 for path in sorted(readers):
     if not os.path.isfile(path):  # deleted in the working tree
         continue
     # A dashboard's JSON writes a query's line break as \n, whose n would hide
     # the start of a name.
     text = open(path, encoding="utf-8", errors="replace").read().replace("\\n", "  ")
-    for match in EXPORTED.finditer(text):
-        name = match.group()
-        if name in NOT_METRICS or (name.endswith("_") and text[match.end():match.end() + 1] == "*"):
-            continue  # a variable, or a family named in prose (kube_pod_*)
-        reads.setdefault(name, set()).add(path)
-if not reads:
-    problems.append("found no reader of a kube-state-metrics metric — refusing to pass")
-for name, paths in sorted(reads.items()):
-    where = f"{name} (named in {', '.join(sorted(paths))})"
-    if name.endswith("_"):
-        problems.append(f"{where} is part of a metric name: write each kube-state-metrics name out, so this check can find it")
-    elif not any(re.fullmatch(r, name) for r in allowlist):
-        problems.append(f"{where} is not exported: add ^{name}$ to kube-state-metrics.metricAllowlist in "
-                        "prometheus.yaml, or, if it is not a metric, to NOT_METRICS in scripts/obs-scrape-keep-check.sh")
+    for job, family in FAMILIES.items():
+        for match in re.finditer(rf"(?<![A-Za-z0-9_]){family}", text):
+            name = match.group()
+            if not (name.endswith("_") and text[match.end():match.end() + 1] == "*"):  # prose: kube_pod_*
+                read(job, name, path)
+    for name, job in SELECTED.findall(text) if "job=" in text else ():  # a slow scan of every source file
+        # Prometheus adds up and scrape_* itself, whatever the job keeps.
+        if jobs.get(job) and name != "up" and not name.startswith("scrape_"):
+            read(job, name, path)
+for job, names in reads.items():
+    if not names:
+        problems.append(f"found no reader of a {job} metric — refusing to pass")
+    entry, keep = "{}", f"the {job} job's __name__ keep rule"
+    if job == "kube-state-metrics":
+        entry, keep = "^{}$", "kube-state-metrics.metricAllowlist"
+    for name, paths in sorted(names.items()):
+        where = f"{name} (named in {', '.join(sorted(paths))})"
+        if name.endswith("_"):
+            problems.append(f"{where} is part of a metric name: write each {job} name out, so this check can find it")
+        elif not any(re.fullmatch(r, name) for r in jobs.get(job, [])):
+            problems.append(f"{where} is not stored: add {entry.format(name)} to {keep} in prometheus.yaml, "
+                            "or, if it is not a metric, to NOT_METRICS in scripts/obs-scrape-keep-check.sh")
 
 if problems:
     print("\n".join(f"FAIL: {p}" for p in problems), file=sys.stderr)
     sys.exit(1)
 print(f"PASS: every bex_* series an alert reads is kept by its scrape job ({len(used)} series)")
-print(f"PASS: kube-state-metrics exports every metric of its own the repository reads ({len(reads)} metrics)")
+for job in FAMILIES:
+    print(f"PASS: {job} keeps every metric of its own the repository reads ({len(reads[job])} metrics)")
 PYEOF
