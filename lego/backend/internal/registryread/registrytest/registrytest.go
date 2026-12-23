@@ -26,7 +26,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -48,16 +50,19 @@ const (
 // Registry is the running registry.
 type Registry struct {
 	t    testing.TB
+	host string
 	push *httptest.Server // the registry with no auth, for fixtures
-	srv  *httptest.Server // what Host reaches
+	srv  *httptest.Server // what host reaches
+
+	mu     sync.Mutex
+	logins []string // see Logins
 }
 
 // New starts a registry for the test's lifetime.
 func New(t testing.TB) *Registry {
 	t.Helper()
 	reg := registry.New()
-	r := &Registry{t: t, push: httptest.NewServer(reg)}
-	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	return start(t, Host, reg, func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/token" {
 			u, p, ok := req.BasicAuth()
 			switch {
@@ -81,24 +86,48 @@ func New(t testing.TB) *Registry {
 			return
 		}
 		reg.ServeHTTP(w, req)
+	})
+}
+
+// start runs reg behind serve under host.
+func start(t testing.TB, host string, reg http.Handler, serve http.HandlerFunc) *Registry {
+	t.Helper()
+	r := &Registry{t: t, host: host, push: httptest.NewServer(reg)}
+	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if name, _, ok := req.BasicAuth(); ok {
+			r.mu.Lock()
+			r.logins = append(r.logins, name)
+			r.mu.Unlock()
+		}
+		serve(w, req)
 	}))
 	t.Cleanup(func() { r.push.Close(); r.srv.Close() })
 	return r
 }
 
-// Transport reaches Host in process and refuses every other host.
-func (r *Registry) Transport() http.RoundTripper { return routes{r.srv} }
+// Logins is the username of every login the registry was sent, in order.
+func (r *Registry) Logins() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.logins)
+}
 
-type routes struct{ srv *httptest.Server }
+// Transport reaches the registry's host in process and refuses every other.
+func (r *Registry) Transport() http.RoundTripper { return routes{r.host, r.srv} }
+
+type routes struct {
+	host string
+	srv  *httptest.Server
+}
 
 func (rt routes) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != Host {
+	if req.URL.Host != rt.host {
 		return nil, fmt.Errorf("registrytest: no route to %s", req.URL.Host)
 	}
 	target, _ := url.Parse(rt.srv.URL)
 	out := req.Clone(req.Context())
 	out.URL.Scheme, out.URL.Host = target.Scheme, target.Host
-	out.Host = Host
+	out.Host = rt.host
 	return http.DefaultTransport.RoundTrip(out)
 }
 

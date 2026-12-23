@@ -35,6 +35,6 @@ Total: **11 tasks, ~9h15m**.
 - **Evidence:** Render's OpenAPI and dialog have no host. bex answers the same body with 400 "registry AWS_ECR needs host" on REST, GraphQL and MCP.
 - **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first) and ADR018's [Registry credentials row](../../../docs/ADR018/deployment-sources-iac.md). Render parity applies: the change is on REST, GraphQL, MCP and the dashboard.
 - **Expected outcome:** a script or Terraform configuration written for Render creates and uses these credentials on bex with no added field, and one credential covers every region of an account.
-- **Why now:** ADR018 marks the row ✅, which hides the gap. [w27/006](../006.md) makes ECR logins work at all, and this milestone's pull work builds on it.
+- **Why now:** ADR018 marks the row ✅, which hides the gap. [w27/006](../done/006.md) makes ECR logins work at all, and this milestone's pull work builds on it.
 - **Not verified:** a real private pull from ECR or Google, which needs a private image and a cloud account ([w7/m873](../../w7/blocked/m873/README.md) waits for the same), and how Render's server matches hosts or logs in for Dockerfile builds.
 - **No divergence is signed off here.** `host` stays as an optional extra input. If t005's design fails, asking for a host on Docker builds needs the user's sign-off.

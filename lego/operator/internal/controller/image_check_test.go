@@ -55,9 +55,17 @@ func TestImageRefusalReasonNamesRendersCause(t *testing.T) {
 		}
 	}
 	for _, status := range []int{http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusTooManyRequests, http.StatusBadGateway} {
-		if imageGoneStatus(status) {
+		if imageGoneStatus(image, status, true) {
 			t.Errorf("status %d counts as the image gone", status)
 		}
+	}
+	// ECR answers a token it cannot read with 400, so no later pull works.
+	const ecrImage = "123456789012.dkr.ecr.us-east-1.amazonaws.com/web:1"
+	if !imageGoneStatus(ecrImage, http.StatusBadRequest, true) || imageGoneStatus(ecrImage, http.StatusBadRequest, false) {
+		t.Error("ECR's 400 counts as a refusal exactly when the check carried a credential")
+	}
+	if reason, _ := imageRefusalReason(ecrImage, http.StatusBadRequest, true); reason != appv1alpha1.ReasonImageCredentialRefused {
+		t.Errorf("ECR's 400 reason = %s, want the credential refused", reason)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bex-co/bex/lego/types/ecr"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -32,24 +33,32 @@ import (
 // credentialed says the pull carried the service's selected registry
 // credential: a 401 or 403 then means the registry refused that credential,
 // which is what the owner must fix (Docker Hub answers 401, GHCR 403, even for
-// a public image; w4/m301). Any other status keeps naming itself. Worded from
-// the shared templates, which the dashboard words in its own language (w4/566).
+// a public image; w4/m301), and so does ECR's 400 (ECRRefusedLogin). Any other
+// status keeps naming itself. Worded from the shared templates, which the
+// dashboard words in its own language (w4/566).
 func RegistryRefusal(image string, status int, credentialed bool) string {
 	imageParam := appv1alpha1.DeployReasonParam{Name: "image", Value: image}
 	hostParam := appv1alpha1.DeployReasonParam{Name: "host", Value: RegistryHost(image)}
 	statusParam := appv1alpha1.DeployReasonParam{Name: "status", Value: strconv.Itoa(status)}
-	switch status {
-	case http.StatusNotFound:
+	denied := status == http.StatusUnauthorized || status == http.StatusForbidden
+	switch {
+	case status == http.StatusNotFound:
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound, imageParam)
-	case http.StatusUnauthorized, http.StatusForbidden:
-		if credentialed {
-			return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageCredential, hostParam, imageParam, statusParam)
-		}
+	case credentialed && denied, ECRRefusedLogin(image, status, credentialed):
+		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageCredential, hostParam, imageParam, statusParam)
+	case denied:
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageAccess, imageParam, hostParam)
-	case http.StatusTooManyRequests:
+	case status == http.StatusTooManyRequests:
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRegistryRateLimited, hostParam, imageParam)
 	}
 	return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageRead, imageParam, statusParam)
+}
+
+// ECRRefusedLogin reports whether status is ECR refusing the credential a read
+// of image carried where another registry's would say nothing about it: ECR
+// answers a token it cannot read with 400, and only an expired one with 403.
+func ECRRefusedLogin(image string, status int, credentialed bool) bool {
+	return credentialed && status == http.StatusBadRequest && ecr.IsHost(RegistryHost(image))
 }
 
 // UserPullFailure is a node's failed pull of an image the user supplied,

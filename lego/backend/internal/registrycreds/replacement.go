@@ -349,7 +349,7 @@ func (s *Service) replacementCandidate(ctx context.Context, current store.Regist
 			return registryread.Credential{}, fmt.Errorf("%w: replacement credential has expired", core.ErrBadRequest)
 		}
 		password, err := s.storedSecret(ctx, current.WorkspaceID, existingID)
-		return registryread.Credential{Username: row.Username, Password: password}, err
+		return registryLogin(host, row.Username, password), err
 	}
 
 	req, err := normalizeCreateCredential(*newCredential)
@@ -362,5 +362,5 @@ func (s *Service) replacementCandidate(ctx context.Context, current store.Regist
 	if !sameRegistryHost(req.Host, host) {
 		return registryread.Credential{}, fmt.Errorf("%w: replacement must use the same registry host", core.ErrBadRequest)
 	}
-	return registryread.Credential{Username: req.Username, Password: req.Secret}, nil
+	return registryLogin(host, req.Username, req.Secret), nil
 }

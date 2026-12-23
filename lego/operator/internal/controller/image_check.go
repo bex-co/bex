@@ -220,7 +220,7 @@ func (r *AppReconciler) checkServedImage(ctx context.Context, app, holder *appv1
 	switch {
 	case err == nil:
 		recordImageServed(status, image, now)
-	case isRefused && imageGoneStatus(refused.Status):
+	case isRefused && imageGoneStatus(image, refused.Status, authorization != ""):
 		reason, msg := imageRefusalReason(image, refused.Status, authorization != "")
 		recordImageRefused(status, image, now, reason, msg)
 	case isBusy:
@@ -229,7 +229,7 @@ func (r *AppReconciler) checkServedImage(ctx context.Context, app, holder *appv1
 		log.Info("image check: the registry did not answer; retrying", "error", err.Error())
 		return max(min(imageCheckRetry, r.ImageCheckInterval), transient.RetryAfter)
 	default:
-		// An answer that says nothing about the image (a 400, a redirect the
+		// An answer that says nothing about the image (most 400s, a redirect the
 		// policy refuses, a credential that cannot be read) will not change
 		// soon: the count and the condition stay, and the next check is an
 		// interval away.
@@ -240,9 +240,11 @@ func (r *AppReconciler) checkServedImage(ctx context.Context, app, holder *appv1
 }
 
 // imageGoneStatus reports a registry answer that counts toward a refusal: not
-// found, or refused with the authorization the kubelet would pull with.
-func imageGoneStatus(status int) bool {
-	return status == http.StatusNotFound || status == http.StatusUnauthorized || status == http.StatusForbidden
+// found, or refused with the authorization the kubelet would pull with, which
+// credentialed says was the release's registry credential.
+func imageGoneStatus(image string, status int, credentialed bool) bool {
+	return status == http.StatusNotFound || status == http.StatusUnauthorized || status == http.StatusForbidden ||
+		predeploy.ECRRefusedLogin(image, status, credentialed)
 }
 
 // imageRefusalReason is the ImageAvailable reason and message for a refusal

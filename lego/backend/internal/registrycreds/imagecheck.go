@@ -83,7 +83,8 @@ func (s *Service) IsDeployableImage(ctx context.Context, imageURL, credentialID 
 		if err != nil {
 			return registryread.Verdict{}, err
 		}
-		cred = &registryread.Credential{Username: row.Username, Password: password}
+		login := registryLogin(row.Host, row.Username, password)
+		cred = &login
 	}
 
 	checker := s.imageChecker()

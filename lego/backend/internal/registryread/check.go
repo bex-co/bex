@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
+	"github.com/bex-co/bex/lego/types/ecr"
 	"github.com/bex-co/bex/lego/types/imageplatform"
 	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -199,7 +201,7 @@ func (c *Checker) Check(ctx context.Context, ref string, cred *Credential) Verdi
 		remote.WithRetryBackoff(remote.Backoff{Duration: time.Millisecond, Steps: 1}),
 		remote.WithRetryStatusCodes(),
 	}
-	fail := func(err error) Verdict { return classify(err, cred != nil, timeout) }
+	fail := func(err error) Verdict { return classify(err, parsed.Context().RegistryStr(), cred != nil, timeout) }
 
 	desc, err := remote.Get(parsed, opts...)
 	if err != nil {
@@ -288,7 +290,10 @@ func layerBytes(m *v1.Manifest) (int64, error) {
 // token endpoint's, which refuses a credential, not an image. The registry
 // client's text names the request's URL, with the reference's host,
 // repository and tag in it, so no reason carries it.
-func classify(err error, withCredential bool, timeout time.Duration) Verdict {
+//
+// ECR is the exception (ecrRefusedLogin): it has no token endpoint, so its
+// registry API also answers for the credential.
+func classify(err error, host string, withCredential bool, timeout time.Duration) Verdict {
 	if errors.Is(err, netutil.ErrBlockedAddress) {
 		return Refused(FailureInvalidInputURL, "the registry host resolves to a private or reserved address")
 	}
@@ -302,6 +307,9 @@ func classify(err error, withCredential bool, timeout time.Duration) Verdict {
 	var terr *transport.Error
 	if errors.As(err, &terr) {
 		registryAPI := terr.Request != nil && terr.Request.URL != nil && strings.HasPrefix(terr.Request.URL.Path, "/v2/")
+		if withCredential && registryAPI && ecr.IsHost(host) && ecrRefusedLogin(terr) {
+			return Refused(FailureInvalidRegistryCredential, "the registry refused the credential")
+		}
 		switch terr.StatusCode {
 		case http.StatusNotFound:
 			if !registryAPI { // not the image's answer, which FailureText would call it
@@ -324,6 +332,22 @@ func classify(err error, withCredential bool, timeout time.Duration) Verdict {
 		return Refused("", fmt.Sprintf("the registry did not answer within %s", timeout))
 	}
 	return Refused("", FailureText(err))
+}
+
+// ecrRefusedLogin reports whether ECR's answer refuses the credential itself:
+// 400 for a token it cannot read, 401 for a login name that is not its own and
+// 403 for an expired token, which its message names. Its other 403 is a good
+// login with no permission on the repository.
+func ecrRefusedLogin(answer *transport.Error) bool {
+	switch answer.StatusCode {
+	case http.StatusBadRequest, http.StatusUnauthorized:
+		return true
+	case http.StatusForbidden:
+		return slices.ContainsFunc(answer.Errors, func(d transport.Diagnostic) bool {
+			return strings.Contains(strings.ToLower(d.Message), "authorization token")
+		})
+	}
+	return false
 }
 
 // FailureText is what a registry's failure was, by kind and without the

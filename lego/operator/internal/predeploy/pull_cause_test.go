@@ -18,6 +18,7 @@ package predeploy
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -234,6 +235,27 @@ func TestRegistryHost(t *testing.T) {
 	} {
 		if got := RegistryHost(image); got != want {
 			t.Errorf("RegistryHost(%q) = %q, want %q", image, got, want)
+		}
+	}
+}
+
+// ECR answers a token it cannot read with 400, so with a credential the
+// message names the credential; every other 400 keeps naming the status.
+func TestRegistryRefusalNamesTheCredentialForECRs400(t *testing.T) {
+	const ecrHost = "123456789012.dkr.ecr.us-east-1.amazonaws.com"
+	for _, tc := range []struct {
+		image        string
+		credentialed bool
+		code         string
+	}{
+		{ecrHost + "/web:1", true, appv1alpha1.DeployReasonImageCredential},
+		{ecrHost + "/web:1", false, appv1alpha1.DeployReasonImageRead},
+		{ecrHost + ".example.com/web:1", true, appv1alpha1.DeployReasonImageRead},
+		{"ghcr.io/acme/web:1", true, appv1alpha1.DeployReasonImageRead},
+	} {
+		msg := RegistryRefusal(tc.image, http.StatusBadRequest, tc.credentialed)
+		if code, _, ok := appv1alpha1.ParseDeployReason(msg); !ok || code != tc.code || !strings.Contains(msg, "(HTTP 400)") {
+			t.Errorf("%s credentialed=%v: %q (code %q), want %s", tc.image, tc.credentialed, msg, code, tc.code)
 		}
 	}
 }

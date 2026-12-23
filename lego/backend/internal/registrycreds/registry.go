@@ -18,11 +18,12 @@ package registrycreds
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/registryread"
+	"github.com/bex-co/bex/lego/types/ecr"
 )
 
 // renderRegistries is Render's registryCredentialRegistry enum (w4/420). bex
@@ -39,8 +40,6 @@ var renderRegistryHosts = map[string]string{
 	"GITLAB": "registry.gitlab.com",
 }
 
-var ecrHostPattern = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com$`)
-
 // renderRegistry is the enum value for a stored host, "" for a self-hosted
 // registry Render has no value for.
 func renderRegistry(host string) string {
@@ -56,7 +55,7 @@ func renderRegistry(host string) string {
 	switch {
 	case canonical == "gcr.io" || strings.HasSuffix(canonical, ".gcr.io") || strings.HasSuffix(canonical, "-docker.pkg.dev"):
 		return "GOOGLE_ARTIFACT"
-	case ecrHostPattern.MatchString(canonical):
+	case ecr.IsHost(canonical):
 		return "AWS_ECR"
 	}
 	return ""
@@ -106,7 +105,20 @@ func registryHostRule(registry string) string {
 	case "GOOGLE_ARTIFACT":
 		return "gcr.io, a *.gcr.io host or a *-docker.pkg.dev host"
 	case "AWS_ECR":
-		return "an <account>.dkr.ecr.<region>.amazonaws.com host"
+		return "an <account>.dkr.ecr.<region>.amazonaws.com host, or the FIPS, dual-stack or China form of one"
 	}
 	return renderRegistryHosts[registry]
+}
+
+// registryLogin is what a stored credential for host signs in with: every read
+// and pull Secret takes it, so none sends a username the registry refuses.
+// Render has an ECR credential name the AWS account ID as its Username
+// (render.com/docs/deploying-an-image), and ECR takes only its own login name,
+// so an ECR host gets that one whatever is stored. The stored username stays
+// what the user entered and is what every surface shows.
+func registryLogin(host, username, password string) registryread.Credential {
+	if renderRegistry(host) == "AWS_ECR" {
+		username = ecr.LoginName
+	}
+	return registryread.Credential{Username: username, Password: password}
 }

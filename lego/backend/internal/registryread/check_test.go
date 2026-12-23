@@ -38,6 +38,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
+	"github.com/bex-co/bex/lego/backend/internal/registryread/registrytest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -376,6 +377,48 @@ func TestCheckCredentialThatCannotSeeTheImage(t *testing.T) {
 	}
 	wantVerdict(t, f.checker().Check(context.Background(), ref("acme/private:1"), &Credential{Username: user, Password: password}),
 		false, FailureDoesNotExist)
+}
+
+// ECR answers for the credential on the registry API itself: a token it cannot
+// read (400), a login name that is not its own (401) and an expired token (403)
+// are the credential's failures, not the image's.
+func TestCheckECRNamesTheCredential(t *testing.T) {
+	reg := registrytest.NewECR(t, registrytest.ECRHost)
+	reg.Push("acme/app:1", DefaultPlatform)
+	reg.Push("denied/app:1", DefaultPlatform)
+	c := &Checker{Transport: reg.Transport()}
+	for _, tc := range []struct {
+		name, repoTag string
+		cred          *Credential
+		deployable    bool
+		code, reason  string
+	}{
+		{"a good token", "acme/app:1", &Credential{"AWS", registrytest.ECRToken}, true, "", ""},
+		{"a token it cannot read", "acme/app:1", &Credential{"AWS", "garbled"}, false, FailureInvalidRegistryCredential, "the registry refused the credential"},
+		{"an account ID as the login name", "acme/app:1", &Credential{"123456789012", registrytest.ECRToken}, false, FailureInvalidRegistryCredential, "the registry refused the credential"},
+		{"an expired token", "acme/app:1", &Credential{"AWS", registrytest.ECRExpiredToken}, false, FailureInvalidRegistryCredential, "the registry refused the credential"},
+		{"a good token with no permission on the repository", "denied/app:1", &Credential{"AWS", registrytest.ECRToken}, false, FailureDoesNotExist, "the credential cannot read this image"},
+		{"a tag that is not there", "acme/app:2", &Credential{"AWS", registrytest.ECRToken}, false, FailureDoesNotExist, "the registry has no such image"},
+		{"no credential", "acme/app:1", nil, false, FailureDoesNotExist, "the registry refused an anonymous read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := c.Check(t.Context(), registrytest.ECRHost+"/"+tc.repoTag, tc.cred)
+			if got != (Verdict{Deployable: tc.deployable, Code: tc.code, Reason: tc.reason}) {
+				t.Fatalf("verdict = %+v, want deployable=%v %q %q", got, tc.deployable, tc.code, tc.reason)
+			}
+		})
+	}
+}
+
+// Another registry's 400 says nothing about the credential, a host that only
+// looks like ECR's included.
+func TestCheckKeepsOtherRegistries400(t *testing.T) {
+	const lookalike = registrytest.ECRHost + ".example.com"
+	reg := registrytest.NewECR(t, lookalike)
+	got := (&Checker{Transport: reg.Transport()}).Check(t.Context(), lookalike+"/acme/app:1", &Credential{"AWS", "garbled"})
+	if got != (Verdict{Reason: "the registry answered HTTP 400"}) {
+		t.Fatalf("verdict = %+v, want the HTTP status and no code", got)
+	}
 }
 
 // A registry that fails in a way none of Render's codes names answers no

@@ -382,6 +382,8 @@ func TestRESTAcceptsRendersRegistryEnum(t *testing.T) {
 		{`{"name":"c","registry":"GITLAB","username":"u","authToken":"t"}`, "GITLAB", "registry.gitlab.com"},
 		{`{"name":"d","registry":"GOOGLE_ARTIFACT","host":"us-docker.pkg.dev","username":"u","authToken":"t"}`, "GOOGLE_ARTIFACT", "us-docker.pkg.dev"},
 		{`{"name":"e","registry":"AWS_ECR","host":"123456789012.dkr.ecr.us-east-1.amazonaws.com","username":"u","authToken":"t"}`, "AWS_ECR", "123456789012.dkr.ecr.us-east-1.amazonaws.com"},
+		{`{"name":"e","registry":"AWS_ECR","host":"123456789012.dkr.ecr-fips.us-east-1.amazonaws.com","username":"u","authToken":"t"}`, "AWS_ECR", "123456789012.dkr.ecr-fips.us-east-1.amazonaws.com"},
+		{`{"name":"e","registry":"AWS_ECR","host":"123456789012.dkr-ecr.us-east-1.on.aws","username":"u","authToken":"t"}`, "AWS_ECR", "123456789012.dkr-ecr.us-east-1.on.aws"},
 		{`{"name":"f","host":"ghcr.io","username":"u","authToken":"t"}`, "GITHUB", "ghcr.io"},
 		{`{"name":"g","host":"registry.example.com:5000","username":"u","authToken":"t"}`, "", "registry.example.com:5000"},
 	} {

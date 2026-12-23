@@ -143,15 +143,10 @@ func (s *Service) materializePullSecret(ctx context.Context, workspaceID string,
 	// One Secret per credential: materializing B never rewrites the A that a
 	// serving release, its Restart or a rollback to it pulls with (w8/m529).
 	name := appv1alpha1.ExternalRegistryPullSecretName(app.Name, cred.ID)
-	if err := s.writePullSecret(ctx, app, name, host, cred.ID, cred.Username, password); err != nil {
+	if _, err := s.ensurePullSecret(ctx, app, name, host, cred.ID, registryLogin(host, cred.Username, password), ""); err != nil {
 		return "", false, err
 	}
 	return name, true, nil
-}
-
-func (s *Service) writePullSecret(ctx context.Context, app *appv1alpha1.App, name, host, credentialID, username, password string) error {
-	_, err := s.ensurePullSecret(ctx, app, name, host, credentialID, registryread.Credential{Username: username, Password: password}, "")
-	return err
 }
 
 func (s *Service) ensurePullSecret(ctx context.Context, app *appv1alpha1.App, name, host, credentialID string, credentials registryread.Credential, rotationFrom string) (*corev1.Secret, error) {
@@ -334,7 +329,7 @@ func (p pullSecretSource) RefreshHistoricalPullSecret(ctx context.Context, works
 			if err != nil {
 				return "", err
 			}
-			setPullSecret(&secret, app.Name, host, cred.ID, registryread.Credential{Username: cred.Username, Password: password})
+			setPullSecret(&secret, app.Name, host, cred.ID, registryLogin(host, cred.Username, password))
 			return name, p.s.Client.Update(ctx, &secret)
 		}
 	}

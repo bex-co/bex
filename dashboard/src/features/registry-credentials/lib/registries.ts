@@ -55,7 +55,13 @@ const FIXED_HOSTS: Record<string, RenderRegistry> = {
   "ghcr.io": "GITHUB",
   "registry.gitlab.com": "GITLAB",
 };
-const ECR_HOST = /^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com$/;
+/**
+ * A whole ECR private registry host, FIPS, dual-stack, China and European
+ * Sovereign Cloud ones included: a copy of lego/types/ecr's pattern. Anchored,
+ * since customers control other names under amazonaws.com and on.aws.
+ */
+const ECR_HOST =
+  /^[0-9]{12}\.(dkr\.ecr(-fips)?\.[a-z0-9-]+\.amazonaws\.(com|com\.cn|eu)|dkr-ecr(-fips)?\.[a-z0-9-]+\.on\.(aws|amazonwebservices\.(com\.cn|eu)))$/;
 
 /**
  * The registry a host belongs to, or null for a self-hosted registry Render
