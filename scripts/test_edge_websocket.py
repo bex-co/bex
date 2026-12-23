@@ -50,7 +50,14 @@ PLUGIN = ROOT / "deploy/gitops/charts/traefik-plugins/websocketegress"
 PLUGIN_FILES = (".traefik.yml", "go.mod", "websocketegress.go")
 READ_TIMEOUT = 3
 HOLD = 4 * READ_TIMEOUT
-RAW_BYTES = 1 << 20
+# What the app sends after its 101. The meter counts every byte of each, however
+# few there are and whatever they look like.
+PAYLOADS = {
+    "/raw": b"x" * (1 << 20),
+    "/short": b"abc",
+    "/http": b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+    "/http-open": b"HTTP/1.1 " + b"x" * 1000,
+}
 APP_ID = "srv-edge-websocket-test"
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 
@@ -123,13 +130,13 @@ class Backend(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path == "/raw":
+        if self.path in PAYLOADS:
             self.send_response(101)
             self.send_header("Upgrade", self.headers["Upgrade"])
             self.send_header("Connection", "Upgrade")
             self.end_headers()
             self.close_connection = True
-            self.wfile.write(b"x" * RAW_BYTES)
+            self.wfile.write(PAYLOADS[self.path])
             return
         if self.path in ("/events", "/known-length"):
             self.send_response(200)
@@ -398,19 +405,20 @@ class EdgeWebSocketTest(unittest.TestCase):
 
     def test_an_upgrade_to_any_protocol_is_metered_in_full(self):
         for name, target in self.entrypoints().items():
-            for protocol in ("raw", "websocket/13"):
-                with self.subTest(entrypoint=name, protocol=protocol):
+            for protocol, (path, payload) in itertools.product(("raw", "websocket/13"), PAYLOADS.items()):
+                with self.subTest(entrypoint=name, protocol=protocol, path=path):
                     before = self.metered()
                     with connect(*target) as sock:
-                        sock.sendall(f"GET /raw HTTP/1.1\r\nHost: edge.test\r\nUpgrade: {protocol}\r\n"
+                        sock.sendall(f"GET {path} HTTP/1.1\r\nHost: edge.test\r\nUpgrade: {protocol}\r\n"
                                      "Connection: Upgrade\r\n\r\n".encode())
                         answer = b""
                         while chunk := sock.recv(65536):
                             answer += chunk
                     head, body = answer.split(b"\r\n\r\n", 1)
                     self.assertIn(b" 101 ", head.split(b"\r\n", 1)[0])
-                    self.assertEqual(len(body), RAW_BYTES)
-                    self.assertEqual(self.metered() - before, RAW_BYTES)
+                    self.assertEqual(body, payload)
+                    # The payload exactly: the 101 head is not in it.
+                    self.assertEqual(self.metered() - before, len(payload))
 
     def test_an_upgrade_the_app_declines_still_streams(self):
         # A client may offer an upgrade the app ignores (recent Apache

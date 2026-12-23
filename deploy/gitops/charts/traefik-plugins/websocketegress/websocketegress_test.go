@@ -29,38 +29,51 @@ import (
 	"time"
 )
 
-func TestDownstreamCountsFramesButNotHandshake(t *testing.T) {
-	server, client := net.Pipe()
-	counter := &atomic.Uint64{}
-	wrapped := &downstreamConn{Conn: server, counter: counter, ingress: &atomic.Uint64{}}
-	done := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(io.Discard, client)
-		close(done)
-	}()
-	handshake := []byte("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n")
-	frame := []byte{0x81, 0x05, 'h', 'e', 'l', 'l', 'o'}
-	if _, err := wrapped.Write(append(handshake, frame...)); err != nil {
-		t.Fatal(err)
-	}
-	if got := counter.Load(); got != uint64(len(frame)) {
-		t.Fatalf("counter = %d, want frame bytes %d", got, len(frame))
-	}
-	_ = wrapped.Close()
-	_ = client.Close()
-	<-done
+// hijackableWriter hands over conn as net/http does: with a buffered writer
+// bound to the connection itself.
+type hijackableWriter struct {
+	*httptest.ResponseRecorder
+	conn net.Conn
 }
 
-func TestDownstreamCountsFrameWhenHandshakeAlreadyFlushed(t *testing.T) {
-	buffer := &recordingConn{}
-	counter := &atomic.Uint64{}
-	wrapped := &downstreamConn{Conn: buffer, counter: counter, ingress: &atomic.Uint64{}}
-	frame := []byte{0x82, 0x03, 1, 2, 3}
-	if _, err := wrapped.Write(frame); err != nil {
-		t.Fatal(err)
-	}
-	if counter.Load() != uint64(len(frame)) || !bytes.Equal(buffer.Bytes(), frame) {
-		t.Fatal("frame was not forwarded and counted exactly once")
+func (w hijackableWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return w.conn, bufio.NewReadWriter(bufio.NewReader(w.conn), bufio.NewWriter(w.conn)), nil
+}
+
+// The proxy writes the 101 head through Hijack's buffered writer and the
+// payload to the connection. Only the payload counts, every byte of it.
+func TestHijackCountsExactlyWhatFollowsTheHead(t *testing.T) {
+	const head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n"
+	for _, writes := range [][]string{
+		{"\x81\x05hello"},
+		{"a"},
+		{"HTTP"},
+		{"HTTP/1.1 200 OK\r\n\r\nok"},
+		{"HTTP/1.1 ", "no end of head"},
+		{head},
+	} {
+		conn, counter := &recordingConn{}, &atomic.Uint64{}
+		writer := &hijackWriter{ResponseWriter: hijackableWriter{httptest.NewRecorder(), conn}, counter: counter, ingress: &atomic.Uint64{}}
+		wrapped, buffered, err := writer.Hijack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = buffered.WriteString(head)
+		if err := buffered.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		for _, payload := range writes {
+			if _, err := wrapped.Write([]byte(payload)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		payload := strings.Join(writes, "")
+		if got := counter.Load(); got != uint64(len(payload)) {
+			t.Errorf("payload %q: counter = %d, want %d", payload, got, len(payload))
+		}
+		if got := conn.String(); got != head+payload {
+			t.Errorf("payload %q: the client received %q", payload, got)
+		}
 	}
 }
 
@@ -121,7 +134,7 @@ func TestDownstreamCountsOnlySuccessfullyWrittenBytes(t *testing.T) {
 	wantErr := errors.New("short write")
 	conn := &shortWriteConn{limit: 3, err: wantErr}
 	counter := &atomic.Uint64{}
-	wrapped := &downstreamConn{Conn: conn, counter: counter, ingress: &atomic.Uint64{}, decided: true}
+	wrapped := &downstreamConn{Conn: conn, counter: counter, ingress: &atomic.Uint64{}}
 	written, err := wrapped.Write([]byte("abcdef"))
 	if written != 3 || !errors.Is(err, wantErr) {
 		t.Fatalf("Write = (%d, %v), want (3, %v)", written, err, wantErr)
@@ -323,91 +336,6 @@ func TestFailedHijackDoesNotCount(t *testing.T) {
 	}
 	if counter.Load() != 0 {
 		t.Fatalf("failed hijack counter = %d, want 0", counter.Load())
-	}
-}
-
-func TestAbruptCloseLeavesCompleteFrameCountDeterministic(t *testing.T) {
-	conn := &recordingConn{}
-	counter := &atomic.Uint64{}
-	wrapped := &downstreamConn{Conn: conn, counter: counter, ingress: &atomic.Uint64{}}
-	handshake := []byte("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n")
-	frame := []byte{0x82, 0x04, 1, 2, 3, 4}
-	if _, err := wrapped.Write(append(handshake, frame...)); err != nil {
-		t.Fatal(err)
-	}
-	if err := wrapped.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if counter.Load() != uint64(len(frame)) {
-		t.Fatalf("counter after close = %d, want %d", counter.Load(), len(frame))
-	}
-}
-
-// TestOversizedHandshakeStaysPerConnection is the codex-security 2026-08 F4
-// regression: a 101 response whose header block exceeds maxHandshakeBytes is
-// one tenant's backend behaviour. Before the fix that branch stored false into
-// the process-global readiness flag — which only sync.Once can set true again
-// — permanently zeroing bex_websocket_meter_healthy for the fleet, and left
-// the connection in header-buffering mode so its frames were silently
-// discarded from the counter.
-func TestOversizedHandshakeStaysPerConnection(t *testing.T) {
-	// Only New() (once.Do + a successful listen) sets ready in production;
-	// establish the healthy baseline the overflow branch must not disturb.
-	processState.ready.Store(true)
-	defer processState.ready.Store(false)
-
-	conn := &recordingConn{}
-	counter := &atomic.Uint64{}
-	wrapped := &downstreamConn{Conn: conn, counter: counter, ingress: &atomic.Uint64{}}
-
-	// A header block past the cap with no terminator in sight.
-	header := append([]byte("HTTP/1.1 101 Switching Protocols\r\nX-Pad: "), bytes.Repeat([]byte("a"), maxHandshakeBytes)...)
-	if _, err := wrapped.Write(header); err != nil {
-		t.Fatal(err)
-	}
-
-	// The health gauge must be untouched by a per-connection overflow...
-	if !processState.ready.Load() {
-		t.Fatal("oversized handshake cleared the process-global health gauge")
-	}
-	// ...and the overflow is surfaced as its own monotonic counter instead.
-	if got := processState.handshakeOverflow.Load(); got != 1 {
-		t.Fatalf("handshakeOverflow = %d, want 1", got)
-	}
-
-	// Subsequent frames on the same connection must still be counted —
-	// conservatively attributed rather than silently dropped.
-	frame := []byte{0x82, 0x04, 1, 2, 3, 4}
-	before := counter.Load()
-	if _, err := wrapped.Write(frame); err != nil {
-		t.Fatal(err)
-	}
-	if counter.Load() != before+uint64(len(frame)) {
-		t.Fatalf("frame after oversized handshake: counter %d → %d; want +%d — egress must stay metered",
-			before, counter.Load(), len(frame))
-	}
-
-	// And the buffered prefix itself was counted, not discarded into a
-	// forever-growing pending slice.
-	if len(wrapped.pending) != 0 {
-		t.Fatalf("pending buffer = %d bytes after overflow; want 0", len(wrapped.pending))
-	}
-	if counter.Load() < uint64(maxHandshakeBytes) {
-		t.Fatalf("counter = %d; the oversized header bytes must be counted conservatively, not silently dropped", counter.Load())
-	}
-
-	// A second, ordinary connection must be entirely unaffected: it parses its
-	// handshake, excludes it, and counts only frames.
-	other := &downstreamConn{Conn: &recordingConn{}, counter: counter, ingress: &atomic.Uint64{}}
-	handshake := []byte("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n")
-	otherFrame := []byte{0x81, 0x02, 'o', 'k'}
-	before = counter.Load()
-	if _, err := other.Write(append(handshake, otherFrame...)); err != nil {
-		t.Fatal(err)
-	}
-	if counter.Load() != before+uint64(len(otherFrame)) {
-		t.Fatalf("second connection after another's overflow: counter %d → %d; want +%d",
-			before, counter.Load(), len(otherFrame))
 	}
 }
 
