@@ -25,16 +25,17 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: sync-plugins
-  cancel-in-progress: false
-
 jobs:
   sync:
     if: >-
       github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository))
+    # On the job, not the workflow: a run the `if` skips must not take the
+    # place of a waiting sync. A newer sync may.
+    concurrency:
+      group: sync-plugins
+      cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     # Main-only deployment rule over environment-scoped credentials; no manual
