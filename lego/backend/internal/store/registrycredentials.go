@@ -240,7 +240,7 @@ func registryCredentialName(ctx context.Context, tx pgx.Tx, appID, id string) (s
 	}
 	var name string
 	err := tx.QueryRow(ctx,
-		`SELECT c.name FROM registry_credentials c JOIN apps a ON a.tenant_id = c.workspace_id WHERE a.id = $1 AND c.id = $2`,
+		`SELECT c.name FROM apps a JOIN registry_credentials c ON c.workspace_id = a.tenant_id WHERE a.id = $1 AND c.id = $2`,
 		appID, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
