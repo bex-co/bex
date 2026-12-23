@@ -23,8 +23,10 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -150,6 +152,69 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 // mcpKnownProtocolVersions are the protocol versions the go-sdk knows, the
 // five mcp-go v1.4.0 knows too (mcp/version.go ValidProtocolVersions).
 var mcpKnownProtocolVersions = mcp.SupportedProtocolVersions()
+
+// mcpRequestMethods and mcpNotificationMethods are the methods the go-sdk's
+// handler accepts with an id and without one (v1.8.0, mcp/server.go
+// serverMethodInfos). mcp-go v1.4.0's dispatcher knows the same request
+// methods and, besides, mcpTaskMethods, which it refuses because Render's
+// server registers no tasks.
+var (
+	mcpRequestMethods = []string{
+		"initialize", "ping", "server/discover", "subscriptions/listen", "logging/setLevel", "completion/complete",
+		"tools/list", "tools/call", "prompts/list", "prompts/get",
+		"resources/list", "resources/templates/list", "resources/read", "resources/subscribe", "resources/unsubscribe",
+	}
+	mcpNotificationMethods = []string{
+		"notifications/initialized", "notifications/cancelled", "notifications/progress", "notifications/roots/list_changed",
+	}
+	mcpTaskMethods = []string{"tasks/get", "tasks/list", "tasks/result", "tasks/cancel"}
+)
+
+// mcpMessage is what bex reads of a POSTed JSON-RPC message before the go-sdk
+// does.
+type mcpMessage struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+}
+
+// answerUnservedMethod answers a message whose method bex does not serve as
+// mcp-go's dispatcher does for Render's server (server/request_handler.go
+// HandleMessage), and reports whether it did (w34-routine/559). The go-sdk
+// refuses one 400 in plain text before any middleware sees it, which a client
+// reads as a broken transport.
+//
+// A request gets the JSON-RPC error -32601 with its own id, under HTTP 200:
+// mcp-go maps error codes onto HTTP statuses only in the 2026-07-28 protocol.
+// A message without an id is a notification whatever its method, and is
+// acknowledged with 202. A message the go-sdk cannot read (another JSON-RPC
+// version, an id that is no string or number) keeps the go-sdk's refusal.
+func (m mcpMessage) answerUnservedMethod(w http.ResponseWriter) bool {
+	if m.JSONRPC != "2.0" {
+		return false
+	}
+	if len(m.ID) == 0 || string(m.ID) == "null" {
+		if slices.Contains(mcpNotificationMethods, m.Method) {
+			return false
+		}
+		w.WriteHeader(http.StatusAccepted)
+		return true
+	}
+	if strings.ContainsRune("{[tf", rune(m.ID[0])) || slices.Contains(mcpRequestMethods, m.Method) {
+		return false
+	}
+	refusal := jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Method " + m.Method + " not found"}
+	if slices.Contains(mcpTaskMethods, m.Method) {
+		refusal.Message = "tasks not supported"
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   jsonrpc.Error   `json:"error"`
+	}{"2.0", m.ID, refusal})
+	return true
+}
 
 type errReader struct{ err error }
 

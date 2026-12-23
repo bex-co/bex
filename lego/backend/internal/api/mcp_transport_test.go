@@ -308,6 +308,96 @@ func TestMCPNotificationReturnsEmpty202WithoutGzip(t *testing.T) {
 	}
 }
 
+// A method bex does not serve answers what mcp-go v1.4.0's dispatcher answers
+// for Render's server (w34-routine/559): the JSON-RPC error -32601 under HTTP
+// 200 with the request's own id, 202 for a message without one, and with no
+// session still the 404 that tells the client to initialize.
+func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
+	srv := fullyWiredServer()
+	for path, h := range map[string]http.Handler{
+		"/mcp":               srv.mcpHTTPHandler(),
+		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
+	} {
+		for _, c := range []struct{ id, method, message string }{
+			{`7`, "no/such", "Method no/such not found"},
+			{`"a-1"`, "no/such", "Method no/such not found"},
+			{`""`, "roots/list", "Method roots/list not found"},
+			{`9007199254740993`, "tools/List", "Method tools/List not found"},
+			{`1`, "notifications/initialized", "Method notifications/initialized not found"},
+			{`1`, "tasks/get", "tasks not supported"},
+			{`1`, "tasks/list", "tasks not supported"},
+			{`1`, "tasks/result", "tasks not supported"},
+			{`1`, "tasks/cancel", "tasks not supported"},
+		} {
+			// The progress token would otherwise pick the event stream.
+			body := `{"jsonrpc":"2.0","id":` + c.id + `,"method":"` + c.method + `","params":{"_meta":{"progressToken":"p1"}}}`
+			want := `{"jsonrpc":"2.0","id":` + c.id + `,"error":{"code":-32601,"message":"` + c.message + `"}}` + "\n"
+			for _, version := range []string{"2025-06-18", "2024-11-05", ""} {
+				rec := postMCP(t, h, body, map[string]string{"Mcp-Protocol-Version": version})
+				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
+					t.Errorf("%s %s in %q = %d %s %q, want 200 application/json %q", path, body, version, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
+				}
+			}
+			if rec := postMCP(t, h, body, map[string]string{mcpSessionHeader: ""}); rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
+				t.Errorf("%s %s with no session = %d %q, want mcp-go's 404", path, body, rec.Code, rec.Body.String())
+			}
+		}
+		for _, body := range []string{
+			`{"jsonrpc":"2.0","method":"no/such"}`,
+			`{"jsonrpc":"2.0","id":null,"method":"notifications/tasks/status"}`,
+			`{"jsonrpc":"2.0","method":"tools/list"}`,
+		} {
+			if rec := postMCP(t, h, body, nil); rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+				t.Errorf("%s %s = %d %q, want 202 and no body", path, body, rec.Code, rec.Body.String())
+			}
+			if rec := postMCP(t, h, body, map[string]string{mcpSessionHeader: ""}); rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
+				t.Errorf("%s %s with no session = %d %q, want mcp-go's 404", path, body, rec.Code, rec.Body.String())
+			}
+		}
+		// What the go-sdk cannot read keeps its refusal.
+		for _, body := range []string{
+			`{"jsonrpc":"1.0","id":1,"method":"no/such"}`,
+			`{"id":1,"method":"no/such"}`,
+			`{"jsonrpc":"2.0","id":{},"method":"no/such"}`,
+			`{"jsonrpc":"2.0","id":true,"method":"no/such"}`,
+		} {
+			if rec := postMCP(t, h, body, nil); rec.Code != http.StatusBadRequest || !strings.HasPrefix(rec.Body.String(), "malformed payload: ") {
+				t.Errorf("%s %s = %d %q, want the go-sdk's 400", path, body, rec.Code, rec.Body.String())
+			}
+		}
+	}
+}
+
+// mcpRequestMethods and mcpNotificationMethods are the go-sdk's own table: it
+// accepts every method in them and none that mcp-go refuses instead, so a
+// go-sdk upgrade that moves a method fails here.
+func TestMCPServedMethodsAreTheSDKs(t *testing.T) {
+	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return progressServer() },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	refused := func(id, method string) bool {
+		// The message has no params: a refusal for that comes after the method
+		// is accepted.
+		rec := postMCP(t, sdk, `{"jsonrpc":"2.0",`+id+`"method":"`+method+`"}`, nil)
+		body := rec.Body.String()
+		return strings.HasPrefix(body, "JSON RPC not handled: ") || strings.HasPrefix(body, "invalid request: unexpected id") || strings.HasPrefix(body, "invalid request: missing id")
+	}
+	for _, method := range mcpRequestMethods {
+		if refused(`"id":1,`, method) {
+			t.Errorf("the go-sdk refuses %s with an id, so mcpRequestMethods must not name it", method)
+		}
+	}
+	for _, method := range mcpNotificationMethods {
+		if refused("", method) {
+			t.Errorf("the go-sdk refuses %s without an id, so mcpNotificationMethods must not name it", method)
+		}
+	}
+	for _, method := range mcpTaskMethods {
+		if !refused(`"id":1,`, method) {
+			t.Errorf("the go-sdk serves %s now: decide what bex answers it", method)
+		}
+	}
+}
+
 // GET and DELETE answer what mcp-go v1.4.0 answers for Render's server
 // (w37/m990): a 2026-07-28 request is refused 405 with Allow: POST and
 // mcp-go's sentence, an unknown protocol version 400, and HEAD 200 and any

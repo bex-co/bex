@@ -103,16 +103,14 @@ func mcpSessionFrom(ctx context.Context) string {
 // any replica, or answers mcp-go's 404 "Invalid session ID", which tells the
 // client to initialize. A missing id is counted
 // (bex_api_mcp_sessionless_requests_total), so production says who meets
-// that answer. It reports false when it has answered the request.
+// that answer. In a session, a method bex does not serve is answered here too
+// (answerUnservedMethod). It reports false when it has answered the request.
 func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byte) (*http.Request, bool) {
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 		return r, true
 	}
 	id := r.Header.Get(mcpSessionHeader)
-	var message struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-	}
+	var message mcpMessage
 	if json.Unmarshal(body, &message) != nil {
 		if !validMCPSessionID(id) {
 			writeMCPParseError(w)
@@ -137,6 +135,9 @@ func (at mcpEndpoint) session(w http.ResponseWriter, r *http.Request, body []byt
 			at.metrics.observeSessionlessMCP(at.path, message.Method, r.Header.Get("User-Agent"))
 		}
 		http.Error(w, "Invalid session ID", http.StatusNotFound)
+		return r, false
+	}
+	if message.answerUnservedMethod(w) {
 		return r, false
 	}
 	return r.WithContext(withMCPSession(r.Context(), id)), true
