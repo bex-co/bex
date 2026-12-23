@@ -235,6 +235,29 @@ class QAMCPTest(LoopbackTest):
         self.assertEqual(result.returncode, 3)
         self.assertIn("within 0.5s", result.stderr)
 
+    def test_a_held_stream_reads_apart_from_no_answer(self):
+        """The Transport row of qa-find-bugs-mcp passes the first message and
+        fails the second (w34-routine/558)."""
+
+        def held(handler, body):
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/event-stream")
+            handler.end_headers()
+            time.sleep(2)
+            return 200, {}, ""
+
+        def silent(handler, body):
+            time.sleep(2)
+            return 200, {}, ""
+
+        row = next(line for line in (SKILLS / "qa-find-bugs-mcp" / "SKILL.md").read_text().splitlines() if line.startswith("| Transport |"))
+        for route, message in ((held, "the answer did not finish within"), (silent, "no answer within")):
+            self.server.routes[("GET", "/mcp")] = route
+            result = self.run_helper("--timeout", "0.5", "raw", "--method", "GET", "--accept", "text/event-stream")
+            self.assertEqual(result.returncode, 3)
+            self.assertIn(f"{message} 0.5s", result.stderr)
+            self.assertIn(f"`{message} 5.0s`", row)
+
     def test_rest_control_uses_the_same_bearer_on_the_api_origin(self):
         self.server.routes[("GET", "/v1/services")] = lambda h, b: as_json(200, [])
         result = self.run_helper("rest", "GET", "/v1/services?limit=5")
