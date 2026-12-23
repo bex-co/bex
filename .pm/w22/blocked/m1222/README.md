@@ -1,6 +1,6 @@
 # w22 · m1222 — A service's CPU and memory charts draw within 0.5 s of their Metrics sections, on a hard load and on an in-app navigation
 
-**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** blocked (t001, t003, t004 and t005 done in `df10545dc0` and `4dd61dfe6e`; t002 half built and waiting on the user's decision about CPU and memory values; t006 waits for a pin carrying `4dd61dfe6e`)
+**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** blocked (t001, t003, t004 and t005 done in `df10545dc0` and `4dd61dfe6e`; t002 half built and waiting on the user's decision about CPU and memory values; t006 timed pin `c021b2d71208` on 2026-12-23: points 2 and 3's percentages hold, point 1 does not, and [w22/128](../../128.md) carries what is left)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | bex-api: a percentage read sends its usage and limit queries to Prometheus at once — **DONE** | 30m | — |
 | [t004](done/t004.md) | bex-api: a metrics read finds its service without a cluster-wide List of Apps on every read — **DONE** | 1h30 | — |
 | [t005](done/t005.md) | Dashboard: on an in-app navigation, the chart reads leave with the click, not after the pending skeleton's minimum hold — **DONE** | 1h30 | — |
-| [t006](t006.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, and no shed | 45m | t002, t003, t004, t005 |
+| [t006](t006.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, and no shed (timed once on 2026-12-23; times again after w22/128) | 45m | t002, t003, t004, t005 |
 | [t007](t007.md) | Render parity | 30m | t006 |
 | [t008](t008.md) | Simplify | 15m | t007 |
 | [t009](t009.md) | Test coverage | 40m | t007 |
@@ -88,6 +88,56 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
 - **t003.** A percentage read sends its usage and limit queries to Prometheus at once.
 - **t004.** The chart reads of one service in flight together find it with one List of Apps.
 - **t005.** The first in-app navigation after a page load waited for a `whoami` of its own, 0.23 to 0.58 s, before the route resolved, and that drew and held the skeleton. The browser's session memo now starts with the server's answer. Inside that memo's minute the chart reads left 0.01 s after the click, with no skeleton.
+
+## Unblock record (2026-12-23, `/loopx w22`): production runs `4dd61dfe6e`
+
+- **Affected:** w22/m1222/t006. **Source:** verified finding, not a user decision.
+- **The pin half of the gate holds.** Pin `c021b2d71208` (commit `f367d6a6a3`, 2026-12-23T21:44Z) carries `4dd61dfe6e` (`git merge-base --is-ancestor`). Read from the cluster at 22:07Z:
+  - bex-api's ReplicaSet on the pin's image was created at 21:50:21Z. Both its pods were Ready, started at 21:50:21Z and 21:50:33Z, and they are the only serving endpoints of the Service. The previous release's two pods were terminating and out of the endpoints.
+  - The dashboard's ReplicaSet on the pin's image was created at 21:49:57Z, and its two pods started at 21:49:57Z and 21:50:15Z.
+- **What remains:** the user's decision on CPU and memory values (t002), unchanged. The milestone stays in `blocked/`.
+- **Next:** t006 times 5 hard loads and 5 in-app navigations from Events on this pin, reads the sheds before and after, and marks definition of done points 1 to 3.
+
+## Reading on production (2026-12-23, `/loopx w22`, pin `c021b2d71208`): nothing is shed and the percentages fit, but CPU and Memory still draw 0.33 to 0.82 s after their sections
+
+- **Method.** As w22/118, from 22:11Z to 22:19Z. The QA user (logged out afterwards) opened the busiest request-log service's Metrics page at the default 12-hour range. It is bex's own, still the busiest by request lines over the last hour, and ran one instance over the 12 hours. From the measuring host an unauthenticated `{ __typename }` answered in 0.25 to 0.32 s through Cloudflare's SJC edge, each on a new connection. A script in the page used the page's clock. It noted when the CPU and Memory titles first drew (the skeleton's included), when each chart first drew its line, and each GraphQL request's operation, send time, answer time, status and body.
+- **Runs.** A chart's draw and the first read's departure are in seconds after the section appeared, a read's time from its send to its answer. Bold marks a chart that missed 0.5 s.
+
+| Run | Sections appear | First chart read leaves | CPU draws | Memory draws | CPU% answered in | MEMORY% answered in |
+| --- | --- | --- | --- | --- | --- | --- |
+| Hard load 1 (22:11:05Z) | 1.03 after navigation | +0.05 | **+0.78** | **+0.78** | 0.69 | 0.68 |
+| Hard load 2 (22:11:40Z) | 0.90 | +0.05 | **+0.66** | **+0.63** | 0.61 | 0.58 |
+| Hard load 3 (22:11:57Z) | 1.83 | +0.04 | **+0.77** | **+0.75** | 0.72 | 0.71 |
+| Hard load 4 (22:12:05Z) | 1.60 | +0.05 | **+0.82** | **+0.63** | 0.76 | 0.58 |
+| Hard load 5 (22:12:13Z) | 2.00 | +0.05 | **+0.64** | +0.42 | 0.59 | 0.37 |
+| In-app 1 (22:12:40Z) | 0.06 after the click | −0.01 (0.04 after the click) | +0.33 | **+0.51** | 0.34 | 0.52 |
+| In-app 2 (22:12:49Z) | 0.04 | −0.01 (0.03) | **+0.59** | +0.48 | 0.60 | 0.49 |
+| In-app 3 (22:12:58Z) | 0.04 | −0.01 (0.03) | **+0.66** | **+0.66** | 0.67 | 0.67 |
+| In-app 4 (22:13:08Z) | 0.04 | −0.02 (0.03) | **+0.77** | **+0.79** | 0.77 | 0.80 |
+| In-app 5 (22:13:17Z) | 0.04 | −0.01 (0.03) | +0.41 | **+0.57** | 0.42 | 0.57 |
+
+- **What changed since w22/118.**
+  - On an in-app navigation no skeleton drew, and the chart reads left 0.026 to 0.046 s after the click, before the sections appeared (t005's production check). CPU and Memory drew 0.39 to 0.84 s after the click (before: 0.85 to 1.13 s).
+  - On a hard load the reads leave 0.04 to 0.05 s after the sections, as before. CPU drew 0.64 to 0.82 s after its section and Memory 0.42 to 0.78 s (before: 0.55 to 1.06 and 0.58 to 0.88 s).
+  - Each chart drew when its percentage read answered, or up to 0.05 s after. On in-app run 1 CPU drew 0.27 s before its CPU read answered, so the charts do not wait for the CPU and memory reads.
+- **Every read of the burst is slow, whatever its size.** The page sends 12 chart reads and 2 or 3 other requests at once. Each took 0.28 to 0.82 s on a hard load and 0.33 to 0.87 s in-app, the 64-byte `CPU_TARGET` included (0.28 to 0.69 s). One read alone takes about 0.25 to 0.3 s from this host.
+- **The answers' size (point 3), 22:13Z, gzipped as Cloudflare delivered them:**
+  - CPU: 125.5 KB of JSON, **18.0 KB** gzipped, over the 9.5 KB bound. A lone read took 0.61 to 0.63 s against 0.29 to 0.35 s for the three others, on new connections.
+  - Memory: 112.8 KB, 9.3 KB. It fits only because one instance ran in the window: with t001's eight it was 13.2 KB.
+  - CPU percentage: 103.9 KB, 8.0 KB. Memory percentage: 103.1 KB, 5.1 KB.
+  - Each holds one series of 1,441 points.
+- **Shedding: none.** `bex_api_auth_admission_sheds_total` was 0 for every cause on both serving bex-api pods at 22:08Z and at 22:19Z. Every answer was 200, and none carried `RATE_LIMITED` or `AUTH_OVERLOADED`. The previous release's two pods were terminating, out of the Service's endpoints, and served nothing.
+- **Where the burst's time goes.** Execution traces were taken with pprof on both pods during one hard load (22:14:47Z) and one in-app navigation (22:18:41Z), and deleted afterwards. The page's 15 requests split 7 or 8 to a pod. Tracing slows the process, and the client saw the same times as without it.
+  - **bex-api's time per request:** 43 to 661 ms in the burst. Most requests outside it took 6 to 90 ms.
+  - **Kratos whoami:** 5 to 221 ms per request in the burst (median 68 ms over 29), 3 to 7 ms alone. bex-api waits for Kratos's answer, not for its own admission gate. Each read sends one.
+  - **The List of Apps:** in the hard load's burst the two pods sent 7 and 6 Lists, one after another. The API server answered each in 3 to 6 ms or in about 100 ms, and a request waited up to 229 ms for them (332 ms in-app). t004's single flight shares a List only among reads at that step at the same instant, and the whoamis spread the reads' arrival there over 0.1 to 0.2 s.
+  - **The rate-limit transaction** (`TakeRateLimitBuckets`): 0 to 34 ms per request, 87 ms once.
+  - **CPU:** at most 76 ms of a request ran on a CPU, and it waited at most 23 ms for one. The graphql-go CPU is not the cost now.
+- **Verdict.**
+  - Point 1: **not met.** CPU drew 0.64 to 0.82 s after its section on every hard load and 0.33 to 0.77 s in-app; Memory 0.42 to 0.79 s.
+  - Point 2: **met.**
+  - Point 3: **met for both percentages and, at one instance, for memory; not for CPU** (18.0 KB). That waits on the user's decision in t002. REST, GraphQL and MCP were not compared here: t007 repeats that comparison.
+  - What is left for point 1 is bex-api's time in the burst, mostly the per-read whoami and the List of Apps. It is filed as [w22/128](../../128.md), and t006 times again once production carries it.
 
 ## Source + Goal linkage
 
