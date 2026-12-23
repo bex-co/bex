@@ -465,9 +465,10 @@ func (s *Service) stampPreparedRevision(ctx context.Context, claimed *corev1.Sec
 	return s.Client.Patch(ctx, stamp, client.MergeFromWithOptions(unstamped, client.MergeFromWithOptimisticLock{}))
 }
 
-// compensationContext bounds a write that undoes part of a failed create. It
-// outlives the request's cancellation, so a client gone mid-create cannot
-// strand what the create already wrote.
+// compensationContext bounds the writes that undo part of a failed create or
+// environment save. It outlives the request's cancellation and deadline, so a
+// client gone midway, or a request out of time, cannot strand what was already
+// written.
 func compensationContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 }

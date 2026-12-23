@@ -38,6 +38,7 @@ limitations under the License.
 package rollout
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -171,12 +172,23 @@ func (t *Tracker) enforceBilling(ctx context.Context, before *Snapshot, a *appv1
 // (AwaitAdoption). A write that holds its change for the next deploy answers
 // at once: it records the spec of the deploy ahead instead
 // (RecordRequestedRelease, w22/m787).
-func (t *Tracker) awaitAdoption(ctx context.Context, cl client.Reader, a *appv1alpha1.App, before *Snapshot) error {
+//
+// waited is how long the write has waited already, on its earlier attempts:
+// AdoptionWait bounds the write, not each attempt, so a locked patch that
+// retries cannot outlast its request (w34-routine/416).
+func (t *Tracker) awaitAdoption(ctx context.Context, cl client.Reader, a *appv1alpha1.App, before *Snapshot, waited *time.Duration) error {
 	if t == nil || !before.rolls {
 		return nil
 	}
+	left := cmp.Or(t.AdoptionWait, DefaultAdoptionWait) - *waited
+	if left <= 0 {
+		return ctx.Err()
+	}
 	lister, _ := t.Store.(DeployLister)
-	return AwaitAdoption(ctx, cl, lister, a, t.AdoptionWait)
+	start := time.Now()
+	err := AwaitAdoption(ctx, cl, lister, a, left)
+	*waited += time.Since(start)
+	return err
 }
 
 // CloneCredential is the clone-credential mint every deploy trigger uses
@@ -452,7 +464,7 @@ func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.Ap
 	if err := t.refresh(ctx, &cloneRefresh{}, before, a); err != nil {
 		return err
 	}
-	if err := t.awaitAdoption(ctx, cl, a, &before); err != nil {
+	if err := t.awaitAdoption(ctx, cl, a, &before, new(time.Duration)); err != nil {
 		return err
 	}
 	if err := cl.Patch(ctx, a, base); err != nil {
@@ -474,6 +486,7 @@ const lockedPatchAttempts = 5
 func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alpha1.App, trigger string, mutate func(*appv1alpha1.App) error) error {
 	var before Snapshot
 	var clone cloneRefresh
+	var waited time.Duration
 	tracked := false
 	if err := PatchAppLocked(ctx, cl, a, func(a *appv1alpha1.App) error {
 		before = beforeIn(ctx, a)
@@ -496,7 +509,7 @@ func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alp
 		}
 		// A wait that ends on the operator's adoption loses this patch's
 		// resourceVersion race, so the mutation runs again on the adopted App.
-		return t.awaitAdoption(ctx, cl, a, &before)
+		return t.awaitAdoption(ctx, cl, a, &before, &waited)
 	}); err != nil {
 		return err
 	}

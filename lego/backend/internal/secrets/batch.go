@@ -556,7 +556,9 @@ func (s *Service) patchEnvironmentSparse(ctx context.Context, service string, a 
 		if !envWrite.changed {
 			return cause
 		}
-		_, superseded, err := s.restoreMap(ctx, envPath(service), envWrite)
+		undoCtx, cancel := compensationContext(ctx)
+		defer cancel()
+		_, superseded, err := s.restoreMap(undoCtx, envPath(service), envWrite)
 		switch {
 		case err != nil:
 			return errors.Join(cause, err)
@@ -735,8 +737,11 @@ func (s *Service) deferServedBuildDeploy(ctx context.Context, a *appv1alpha1.App
 	return d.ID, nil
 }
 
-// cancelWaitingDeploy closes the waiting deploy of a save that did not deploy.
+// cancelWaitingDeploy closes the waiting deploy of a save that did not deploy,
+// even when the save's request has ended (compensationContext).
 func (s *Service) cancelWaitingDeploy(ctx context.Context, id string) {
+	ctx, cancel := compensationContext(ctx)
+	defer cancel()
 	if _, err := s.deployDeferrer().CancelDeferredDeploy(ctx, id, "", store.DeployCanceler{}); err != nil {
 		log.Printf("secrets: cancel the waiting deploy %s of an environment save: %v", id, err)
 	}
@@ -924,9 +929,23 @@ func applyFilePatch(files map[string]string, writes []SecretFilePatch) error {
 // back a change its store write merged into the namesake's map while it is
 // the latest, but projects nothing: the Secrets at its name are the
 // namesake's, and the answer is the replacement (w5/157).
+//
+// The undo outlives the request (compensationContext): a save cut off by its
+// deadline or a client gone is the one that most needs it (w34-routine/416).
 func (s *Service) compensateEnvironment(ctx context.Context, txn envPatchTxn, cause error) error {
+	cutOff := ctx.Err() != nil || errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, context.Canceled)
+	ctx, cancel := compensationContext(ctx)
+	defer cancel()
 	app := txn.originalApp
 	replaced := errors.Is(cause, core.ErrServiceReplaced)
+	if cutOff && !replaced {
+		switch left, err := s.specEnvLeft(ctx, app); {
+		case err != nil:
+			return envRestorationFailed()
+		case left:
+			return cause
+		}
+	}
 	if txn.cas && replaced {
 		return s.takeBackReplacedCASWrite(ctx, txn.service, txn.env.prior, txn.env.version)
 	}
@@ -980,6 +999,27 @@ func (s *Service) compensateEnvironment(ctx context.Context, txn envPatchTxn, ca
 		return secretChanged()
 	}
 	return refusedProjection(cause, app.Name)
+}
+
+// specEnvLeft reports whether a variable original held in spec.Env has left the
+// live App. A request cut off while its App patch was in flight cannot tell
+// whether the patch landed. If it did, the store holds the only copy of the
+// variables the patch moved there, so the save stands. An App deleted or
+// replaced since holds nothing to lose.
+func (s *Service) specEnvLeft(ctx context.Context, original *appv1alpha1.App) (bool, error) {
+	if len(original.Spec.Env) == 0 {
+		return false, nil
+	}
+	live := original.DeepCopy()
+	if err := core.RereadApp(ctx, s.Client, live); err != nil {
+		if apierrors.IsNotFound(err) || errors.Is(err, core.ErrServiceReplaced) {
+			return false, nil
+		}
+		return false, err
+	}
+	return slices.ContainsFunc(original.Spec.Env, func(held appv1alpha1.EnvVar) bool {
+		return !slices.ContainsFunc(live.Spec.Env, func(v appv1alpha1.EnvVar) bool { return v.Name == held.Name })
+	}), nil
 }
 
 // compensateCASEnvironment restores source first, then rolls the projection

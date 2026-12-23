@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -115,6 +117,35 @@ func TestARollingWriteWaitsForTheDeployAheadToBeAdopted(t *testing.T) {
 				t.Fatalf("rows %d, healthCheckPath %q; want the save written and recorded once", len(ds.created), a.Spec.HealthCheckPath)
 			}
 		})
+	}
+}
+
+// w34-routine/416: AdoptionWait bounds the write, not each attempt of a locked
+// patch. The operator updates the App's status while the write waits, so the
+// first patch loses the race; a retry that waited in full again outlasted the
+// request's budget.
+func TestALockedWriteThatRetriesDoesNotWaitTwice(t *testing.T) {
+	const wait = time.Second
+	patches := 0
+	cl, a := lockedPatchFixture(t, interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if patches++; patches == 1 {
+				return apierrors.NewConflict(schema.GroupResource{Resource: "apps"}, obj.GetName(), nil)
+			}
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	})
+	a.Status.ReleaseGeneration = 1
+	if err := cl.Update(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	ds := &listingDeployStore{open: []store.Deploy{{ID: "dep-ahead", Status: store.DeployCreated, Generation: 2}}}
+	start := time.Now()
+	if err := (&Tracker{Store: ds, AdoptionWait: wait}).PatchLocked(context.Background(), cl, a, store.TriggerConfigChange, healthCheck); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); patches != 2 || took < wait || took >= 2*wait {
+		t.Fatalf("%d patches in %s, want 2 after one wait of %s", patches, took, wait)
 	}
 }
 
