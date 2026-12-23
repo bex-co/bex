@@ -206,5 +206,24 @@ PY
 )"
 expect "every sandbox route the live scripts call is one bex-api mounts" "$unmounted" ""
 
+# Every leg sandbox-measure.yml offers names a script that exists. The move to
+# scripts/ops/ left it composing the old path, and a leg finds out only after it
+# has created its production fixtures.
+missing="$(python3 -I - "$here/../.." <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+text = (root / ".github/workflows/sandbox-measure.yml").read_text()
+legs = re.search(r"^      leg:\n.*?^        options:\n((?:          - \S+\n)+)", text, re.M | re.S)
+probe = re.search(r'BEX_VERIFY_PROBE="([^"]*\$\{BEX_MEASURE_LEG\}[^"]*)"', text)
+if not legs or not probe:
+    sys.exit("sandbox-measure.yml no longer lists its legs or composes BEX_VERIFY_PROBE as this test reads them")
+for leg in re.findall(r"- (\S+)", legs[1]):
+    path = probe[1].replace("${BEX_MEASURE_LEG}", leg)
+    if not (root / path).is_file():
+        print(path)
+PY
+)"
+expect "every leg sandbox-measure.yml offers has its script" "$missing" ""
+
 [ "$fails" = 0 ] || { echo "$fails case(s) failed"; exit 1; }
 echo "all cases passed"

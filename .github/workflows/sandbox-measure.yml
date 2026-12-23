@@ -104,7 +104,7 @@ jobs:
         # public (w5/m501, ADR019 §Decision 5): keyed hashes instead.
         run: |
           set -o pipefail
-          BEX_VERIFY_PROBE="scripts/measure-sandbox-${BEX_MEASURE_LEG}.sh" \
+          BEX_VERIFY_PROBE="scripts/ops/measure-sandbox-${BEX_MEASURE_LEG}.sh" \
             bash scripts/ops/verify-sandbox-isolation-live.sh 2>&1 | python3 scripts/ops/lib/public_log.py
       - name: Scrub app kubeconfig
         if: always()
