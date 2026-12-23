@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -122,6 +123,33 @@ func TestObjectAdminRefusesWhatItCannotKeep(t *testing.T) {
 	off := newObjectStorageAdmin(&core.Base{}, objectstorage.NewService(nil, nil), nil, "onbex.co")
 	if _, err := off.CreateAccessKey(ctx, "tea-aaaaaaaaaaaaaaaaaaaa", createAccessKeyRequest{Name: "x", Permission: "read"}); !errors.Is(adminError(err), core.ErrUnavailable) {
 		t.Errorf("without OpenBao CreateAccessKey = %v, want a 503", adminError(err))
+	}
+}
+
+func TestAnAccessKeyLifetimeIsBoundedWhateverItsSize(t *testing.T) {
+	a, repo, _ := newAdminForTest()
+	const workspace = "tea-aaaaaaaaaaaaaaaaaaaa"
+	ctx := sessionCtx(workspace)
+	for _, secs := range []int64{43201, 18446744075, 1 << 55, math.MaxInt64} {
+		_, err := a.CreateAccessKey(ctx, workspace, createAccessKeyRequest{Name: "x", Permission: "read", ExpiresInSeconds: secs})
+		if !errors.Is(err, objectstorage.ErrAccessKeyInvalidInput) {
+			t.Errorf("expiresInSeconds %d = %v, want ErrAccessKeyInvalidInput", secs, err)
+		}
+	}
+	if len(repo.Keys) != 0 {
+		t.Errorf("refused lifetimes left %d keys", len(repo.Keys))
+	}
+	persistent, err := a.CreateAccessKey(ctx, workspace, createAccessKeyRequest{Name: "x", Permission: "read"})
+	if err != nil || repo.Keys[persistent.ID].ExpiresAt != nil {
+		t.Errorf("no lifetime: expiresAt = %v, err = %v; want a persistent key", repo.Keys[persistent.ID].ExpiresAt, err)
+	}
+	before := time.Now()
+	longest, err := a.CreateAccessKey(ctx, workspace, createAccessKeyRequest{Name: "x", Permission: "read", ExpiresInSeconds: 43200})
+	if err != nil {
+		t.Fatalf("12 hours: %v", err)
+	}
+	if exp := repo.Keys[longest.ID].ExpiresAt; exp == nil || exp.Before(before.Add(12*time.Hour)) || exp.After(time.Now().Add(12*time.Hour)) {
+		t.Errorf("12 hours: expiresAt = %v, want 12 hours from now", exp)
 	}
 }
 

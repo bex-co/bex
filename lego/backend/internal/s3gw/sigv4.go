@@ -119,7 +119,8 @@ func parseAuth(r *http.Request, form authForm, now time.Time) (*parsedAuth, *Err
 		if err != nil || secs < 1 {
 			return nil, malformed("X-Amz-Expires must be a number of seconds, at least 1.")
 		}
-		if time.Duration(secs)*time.Second > maxPresignExpires {
+		// Compared in seconds: a time.Duration cannot hold every int64 of them.
+		if secs > int64(maxPresignExpires/time.Second) {
 			return nil, malformed("X-Amz-Expires must be less than a week (in seconds); that is, the given X-Amz-Expires must be less than 604800 seconds.")
 		}
 		p.expires = time.Duration(secs) * time.Second

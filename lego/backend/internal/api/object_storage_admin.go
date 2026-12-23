@@ -242,6 +242,11 @@ func (a *objectStorageAdmin) CreateAccessKey(ctx context.Context, ownerID string
 	if req.ExpiresInSeconds < 0 {
 		return accessKeyWire{}, fmt.Errorf("%w: expiresInSeconds must not be negative", objectstorage.ErrAccessKeyInvalidInput)
 	}
+	// Bounded in seconds, before the conversion: a time.Duration cannot hold
+	// every int64 number of seconds.
+	if req.ExpiresInSeconds > int64(objectstorage.MaxEphemeralKeyLife/time.Second) {
+		return accessKeyWire{}, fmt.Errorf("%w: an ephemeral key lives at most %s", objectstorage.ErrAccessKeyInvalidInput, objectstorage.MaxEphemeralKeyLife)
+	}
 	created, err := a.keys.Create(ctx, objectstorage.CreateKeyInput{
 		WorkspaceID: workspaceID, CreatedBy: caller.Subject, Name: name, Permission: req.Permission,
 		Lifetime: time.Duration(req.ExpiresInSeconds) * time.Second, SignIn: core.KeySignInStamp(ctx),

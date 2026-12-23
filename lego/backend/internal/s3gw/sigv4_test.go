@@ -177,19 +177,21 @@ func TestAPresignedURLExpiresAndIsBoundedToAWeek(t *testing.T) {
 	if got := codeOf(verifyAt(requestOf(t, presigned), exampleSecretKey, exampleNow.Add(-16*time.Minute))); got != "RequestTimeTooSkewed" {
 		t.Errorf("a URL dated in the future = %q, want RequestTimeTooSkewed", got)
 	}
-	over := requestOf(t, presigned)
-	q := over.URL.Query()
-	q.Set("X-Amz-Expires", "604801")
-	over.URL.RawQuery = q.Encode()
-	if got := codeOf(verifyAt(over, exampleSecretKey, exampleNow)); got != "AuthorizationQueryParametersError" {
-		t.Errorf("X-Amz-Expires over a week = %q, want AuthorizationQueryParametersError", got)
+	withExpires := func(expires string) string {
+		r := requestOf(t, presigned)
+		q := r.URL.Query()
+		q.Set("X-Amz-Expires", expires)
+		r.URL.RawQuery = q.Encode()
+		return codeOf(verifyAt(r, exampleSecretKey, exampleNow))
 	}
-	zero := requestOf(t, presigned)
-	q = zero.URL.Query()
-	q.Set("X-Amz-Expires", "0")
-	zero.URL.RawQuery = q.Encode()
-	if got := codeOf(verifyAt(zero, exampleSecretKey, exampleNow)); got != "AuthorizationQueryParametersError" {
-		t.Errorf("X-Amz-Expires 0 = %q", got)
+	for _, expires := range []string{"0", "604801", "9223372037", "18446744075", "36028797018963968", "9223372036854775807"} {
+		if got := withExpires(expires); got != "AuthorizationQueryParametersError" {
+			t.Errorf("X-Amz-Expires %s = %q, want AuthorizationQueryParametersError", expires, got)
+		}
+	}
+	// A whole week passes the bound; only the signature, made for another value, fails.
+	if got := withExpires("604800"); got != "SignatureDoesNotMatch" {
+		t.Errorf("X-Amz-Expires of a week = %q, want SignatureDoesNotMatch", got)
 	}
 }
 
