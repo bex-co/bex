@@ -238,63 +238,11 @@ func main() {
 	for _, w := range warnings {
 		log.Print(w)
 	}
-	if len(os.Args) > 1 && os.Args[1] == platformRebuildCommand {
-		os.Exit(runPlatformRebuild(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == logicalReplicationCommand {
-		os.Exit(runLogicalReplication(ctx, cfg, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == sandboxPortHoldCommand {
-		os.Exit(runSandboxPortHold(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == revokeOAuthGrantCommand {
-		os.Exit(runRevokeOAuthGrant(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == oidcRotateKeyCommand {
-		os.Exit(runOIDCRotateKey(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == oidcTestTokenCommand {
-		os.Exit(runOIDCTestToken(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == moveWorkspaceToOrganizationCommand {
-		os.Exit(runMoveWorkspaceToOrganization(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
-	}
-	// loadConfig already refused this route on a production control plane.
-	if err := agentsession.EnableDevModelRoute(cfg.AgentDevModelRoute, cfg.AgentDevModel, cfg.CPIdentity); err != nil {
-		log.Fatalf("bex-api: %v", err)
-	}
-	if cfg.AgentDevModelRoute != "" {
-		log.Printf("bex-api: DEV model route %q active for the claude agent profile (dev control plane %q)", cfg.AgentDevModelRoute, cfg.CPIdentity)
-	}
-	// loadConfig already validated the route and cleared it when the key is
-	// missing; the key itself is never logged.
-	if err := agentsession.EnablePlatformModelRoute(cfg.AgentPlatformModelRoute, cfg.AgentPlatformModel, cfg.AgentPlatformModels, cfg.AgentPlatformModelKey); err != nil {
-		log.Fatalf("bex-api: %v", err)
-	}
-	if cfg.AgentPlatformModelRoute != "" {
-		log.Printf("bex-api: PLATFORM model route %q active for the claude agent profile in every workspace", cfg.AgentPlatformModelRoute)
-	}
-	// The muse profile (ADR108) runs only on this bex-owned Meta key, in every
-	// workspace; the key is never logged.
-	if agentsession.EnablePlatformMetaRoute(cfg.AgentPlatformMetaKey) {
-		log.Printf("bex-api: PLATFORM Meta route active for the muse agent profile in every workspace")
-	}
+	runCommand(ctx, cfg)
+	enableAgentModelRoutes(cfg)
 	cpDBURI := cfg.CPDBURI
 	dashboardURL := cfg.DashboardURL
-	mobilePush, err := pushtransport.New(pushtransport.Config{
-		Provider: cfg.PushProvider, AccessToken: cfg.ExpoPushAccessToken,
-		Endpoint: cfg.ExpoPushURL,
-	})
-	if err != nil {
-		log.Fatalf("bex-api: push config: %v", err)
-	}
-	webPush, err := pushtransport.NewWebPush(pushtransport.WebPushConfig{
-		PublicKey: cfg.WebPushVAPIDPublicKey, PrivateKey: cfg.WebPushVAPIDPrivateKey,
-		Subscriber: cfg.WebPushSubscriber,
-	})
-	if err != nil {
-		log.Fatalf("bex-api: web push config: %v", err)
-	}
+	mobilePush, webPush := newPushTransports(cfg)
 	metricRegistry := prometheus.NewRegistry()
 	metricRegistry.MustRegister(prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	billingMetrics := billing.NewMetrics(metricRegistry)
@@ -646,72 +594,13 @@ func main() {
 	if ghClient != nil {
 		srv.AgentSessionCompleter.Heads = agentsession.BranchHeads{GitHub: ghClient, Connections: st}
 	}
-	// The /v1/sandboxes surface reports separately from agent sessions above:
-	// they share a runtime, but only this series answers whether the sandbox API
-	// itself is healthy — the gap ADR088's coverage table left unfiled (w5/m95).
-	if srv.Sandbox != nil {
-		m := sandbox.NewMetrics(metricRegistry)
-		srv.Sandbox.Metrics = m
-		if srv.AgentSessionCompleter != nil {
-			srv.AgentSessionCompleter.SandboxMetrics = m
-		}
-		if srv.AgentSessions != nil {
-			srv.AgentSessions.SandboxMetrics = m
-		}
-		// Idle suspension (w2/m278): pause sandboxes past idleTimeoutSeconds
-		// with no exec or file transfer. Every replica sweeps; the store's
-		// claim makes one of them pause each sandbox. Store-off has no
-		// activity record and no tenant keys to sweep.
-		if st != nil {
-			go (&sandbox.IdleSuspender{Service: srv.Sandbox, Tenants: st}).Run(ctx)
-			// Imports whose replica died are failed, so a caller is not left
-			// polling a build no one advances (w2/m358).
-			go srv.Sandbox.RunImageSweeper(ctx)
-			// Group deletes a request could not finish (w2/m359).
-			go srv.Sandbox.RunGroupDeleteSweeper(ctx)
-			// Snapshot captures are settled, and deleted and expired
-			// snapshots' images reaped (w32/m285).
-			go srv.Sandbox.RunSnapshotSweeper(ctx)
-		}
-		if cfg.SandboxPortsResolveAddr != "" {
-			startSandboxPortsResolver(ctx, cfg.SandboxPortsResolveAddr, srv.Sandbox.PortResolveHandler(), ready)
-		}
-	}
+	wireSandboxRuntime(ctx, cfg, srv, st, metricRegistry, ready)
 	// codex round-8 #9: the signed git webhook durably claims each processed
 	// delivery body so a captured (body, signature) pair cannot be replayed into
 	// repeated deploys. A configured webhook without this durable store is
 	// rejected below; store-less deployments must leave webhook secrets unset.
 	if st != nil {
-		srv.WebhookReplays = st
-		// w3/m248: verified deliveries are acknowledged once stored and
-		// processed by the inbox worker started after Handler below.
-		srv.WebhookInbox = st
-		// PR feedback (w9/m344, ADR047 D11) needs the App to read who
-		// commented and Kratos to link their GitHub sign-in to a member. A
-		// `/bex` takeover's reply links the session's dashboard page.
-		if srv.AgentSessions != nil && ghClient != nil && kratosAdminURL != "" {
-			srv.PRFeedback = &agentsessions.PRFeedback{Sessions: srv.AgentSessions, Store: st, GitHub: ghClient,
-				Identities: workspaces.NewKratosIdentities(kratosAdminURL), DashboardURL: cfg.DashboardURL}
-		}
-		// Pull request states (w9/m386) are read with the App's installation
-		// tokens; no extra webhook subscription is needed.
-		if srv.AgentSessions != nil && ghClient != nil {
-			srv.PRStates = &agentsessions.PRStates{Store: st, GitHub: ghClient}
-		}
-		srv.CLIRefreshes = st
-		// Replay claims are partitioned by the authenticated signing-secret epoch.
-		// Every replica leases the epochs it still accepts; only after all leases
-		// retire may maintenance purge that epoch without making an accepted old
-		// signature replayable again (codex-security U9MUKo finding 4).
-		epochs := store.GitWebhookReplayEpochs(cfg.WebhookSecret, cfg.GitHubWebhookSecret)
-		if _, err := st.MaintainGitWebhookReplayEpochs(ctx, epochs, time.Now()); err != nil {
-			log.Fatalf("bex-api: register git webhook replay epochs: %v", err)
-		}
-		go st.RunGitWebhookReplayMaintenance(ctx, epochs)
-		// One-shot ADR051 item-model backfill (w10/m16): rewrite legacy raw-chunk
-		// transcript turns into completed items, in the background so startup
-		// never waits on it. Idempotent; once drained it is one index probe.
-		go compactAgentTranscripts(ctx, st)
+		wireStoreServer(ctx, cfg, srv, st, ghClient)
 	}
 	// Membership rows and exact OpenFGA roles are joined by a transactional
 	// Postgres outbox. Drain it independently of request retries so an invite or
@@ -930,6 +819,150 @@ func main() {
 	if err := serve.UntilShutdown(ctx, httpSrv, serve.Options{Readiness: ready, DrainWindow: drainWindow, Streams: streams, StreamTimeout: streamDrainBound}); err != nil {
 		log.Fatalf("bex-api: %v", err)
 	}
+}
+
+// runCommand runs the one-shot command os.Args names, if any, and exits with
+// its status. It returns when bex-api is to serve.
+func runCommand(ctx context.Context, cfg *Config) {
+	if len(os.Args) > 1 && os.Args[1] == platformRebuildCommand {
+		os.Exit(runPlatformRebuild(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == logicalReplicationCommand {
+		os.Exit(runLogicalReplication(ctx, cfg, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == sandboxPortHoldCommand {
+		os.Exit(runSandboxPortHold(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == revokeOAuthGrantCommand {
+		os.Exit(runRevokeOAuthGrant(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == oidcRotateKeyCommand {
+		os.Exit(runOIDCRotateKey(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == oidcTestTokenCommand {
+		os.Exit(runOIDCTestToken(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == moveWorkspaceToOrganizationCommand {
+		os.Exit(runMoveWorkspaceToOrganization(ctx, cfg, os.Args[2:], os.Stdout, os.Stderr))
+	}
+}
+
+// enableAgentModelRoutes turns on the dev, platform and Meta model routes
+// loadConfig validated, and logs each that is active.
+func enableAgentModelRoutes(cfg *Config) {
+	// loadConfig already refused this route on a production control plane.
+	if err := agentsession.EnableDevModelRoute(cfg.AgentDevModelRoute, cfg.AgentDevModel, cfg.CPIdentity); err != nil {
+		log.Fatalf("bex-api: %v", err)
+	}
+	if cfg.AgentDevModelRoute != "" {
+		log.Printf("bex-api: DEV model route %q active for the claude agent profile (dev control plane %q)", cfg.AgentDevModelRoute, cfg.CPIdentity)
+	}
+	// loadConfig already validated the route and cleared it when the key is
+	// missing; the key itself is never logged.
+	if err := agentsession.EnablePlatformModelRoute(cfg.AgentPlatformModelRoute, cfg.AgentPlatformModel, cfg.AgentPlatformModels, cfg.AgentPlatformModelKey); err != nil {
+		log.Fatalf("bex-api: %v", err)
+	}
+	if cfg.AgentPlatformModelRoute != "" {
+		log.Printf("bex-api: PLATFORM model route %q active for the claude agent profile in every workspace", cfg.AgentPlatformModelRoute)
+	}
+	// The muse profile (ADR108) runs only on this bex-owned Meta key, in every
+	// workspace; the key is never logged.
+	if agentsession.EnablePlatformMetaRoute(cfg.AgentPlatformMetaKey) {
+		log.Printf("bex-api: PLATFORM Meta route active for the muse agent profile in every workspace")
+	}
+}
+
+// newPushTransports builds the mobile and web push transports; nil is one
+// that is not configured.
+func newPushTransports(cfg *Config) (pushtransport.Transport, *pushtransport.WebPush) {
+	mobilePush, err := pushtransport.New(pushtransport.Config{
+		Provider: cfg.PushProvider, AccessToken: cfg.ExpoPushAccessToken,
+		Endpoint: cfg.ExpoPushURL,
+	})
+	if err != nil {
+		log.Fatalf("bex-api: push config: %v", err)
+	}
+	webPush, err := pushtransport.NewWebPush(pushtransport.WebPushConfig{
+		PublicKey: cfg.WebPushVAPIDPublicKey, PrivateKey: cfg.WebPushVAPIDPrivateKey,
+		Subscriber: cfg.WebPushSubscriber,
+	})
+	if err != nil {
+		log.Fatalf("bex-api: web push config: %v", err)
+	}
+	return mobilePush, webPush
+}
+
+// wireSandboxRuntime gives the /v1/sandboxes surface its metrics, starts its
+// sweepers when the store is on, and serves its port resolver.
+func wireSandboxRuntime(ctx context.Context, cfg *Config, srv *api.Server, st *store.PGStore, metricRegistry *prometheus.Registry, ready *serve.Readiness) {
+	// The /v1/sandboxes surface reports separately from agent sessions:
+	// they share a runtime, but only this series answers whether the sandbox API
+	// itself is healthy — the gap ADR088's coverage table left unfiled (w5/m95).
+	if srv.Sandbox != nil {
+		m := sandbox.NewMetrics(metricRegistry)
+		srv.Sandbox.Metrics = m
+		if srv.AgentSessionCompleter != nil {
+			srv.AgentSessionCompleter.SandboxMetrics = m
+		}
+		if srv.AgentSessions != nil {
+			srv.AgentSessions.SandboxMetrics = m
+		}
+		// Idle suspension (w2/m278): pause sandboxes past idleTimeoutSeconds
+		// with no exec or file transfer. Every replica sweeps; the store's
+		// claim makes one of them pause each sandbox. Store-off has no
+		// activity record and no tenant keys to sweep.
+		if st != nil {
+			go (&sandbox.IdleSuspender{Service: srv.Sandbox, Tenants: st}).Run(ctx)
+			// Imports whose replica died are failed, so a caller is not left
+			// polling a build no one advances (w2/m358).
+			go srv.Sandbox.RunImageSweeper(ctx)
+			// Group deletes a request could not finish (w2/m359).
+			go srv.Sandbox.RunGroupDeleteSweeper(ctx)
+			// Snapshot captures are settled, and deleted and expired
+			// snapshots' images reaped (w32/m285).
+			go srv.Sandbox.RunSnapshotSweeper(ctx)
+		}
+		if cfg.SandboxPortsResolveAddr != "" {
+			startSandboxPortsResolver(ctx, cfg.SandboxPortsResolveAddr, srv.Sandbox.PortResolveHandler(), ready)
+		}
+	}
+}
+
+// wireStoreServer wires what the server reads from the control-plane store:
+// git webhook replay claims and their inbox, pull request feedback and states,
+// and CLI refreshes. It also starts the replay-epoch maintenance and the
+// transcript backfill.
+func wireStoreServer(ctx context.Context, cfg *Config, srv *api.Server, st *store.PGStore, ghClient *github.Client) {
+	srv.WebhookReplays = st
+	// w3/m248: verified deliveries are acknowledged once stored and
+	// processed by the inbox worker started after Handler below.
+	srv.WebhookInbox = st
+	// PR feedback (w9/m344, ADR047 D11) needs the App to read who
+	// commented and Kratos to link their GitHub sign-in to a member. A
+	// `/bex` takeover's reply links the session's dashboard page.
+	if srv.AgentSessions != nil && ghClient != nil && cfg.KratosAdminURL != "" {
+		srv.PRFeedback = &agentsessions.PRFeedback{Sessions: srv.AgentSessions, Store: st, GitHub: ghClient,
+			Identities: workspaces.NewKratosIdentities(cfg.KratosAdminURL), DashboardURL: cfg.DashboardURL}
+	}
+	// Pull request states (w9/m386) are read with the App's installation
+	// tokens; no extra webhook subscription is needed.
+	if srv.AgentSessions != nil && ghClient != nil {
+		srv.PRStates = &agentsessions.PRStates{Store: st, GitHub: ghClient}
+	}
+	srv.CLIRefreshes = st
+	// Replay claims are partitioned by the authenticated signing-secret epoch.
+	// Every replica leases the epochs it still accepts; only after all leases
+	// retire may maintenance purge that epoch without making an accepted old
+	// signature replayable again (codex-security U9MUKo finding 4).
+	epochs := store.GitWebhookReplayEpochs(cfg.WebhookSecret, cfg.GitHubWebhookSecret)
+	if _, err := st.MaintainGitWebhookReplayEpochs(ctx, epochs, time.Now()); err != nil {
+		log.Fatalf("bex-api: register git webhook replay epochs: %v", err)
+	}
+	go st.RunGitWebhookReplayMaintenance(ctx, epochs)
+	// One-shot ADR051 item-model backfill (w10/m16): rewrite legacy raw-chunk
+	// transcript turns into completed items, in the background so startup
+	// never waits on it. Idempotent; once drained it is one index probe.
+	go compactAgentTranscripts(ctx, st)
 }
 
 // publicRoot is the public listener's mux. /readyz mounts OUTSIDE the product

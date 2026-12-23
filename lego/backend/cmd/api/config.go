@@ -486,7 +486,100 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	// follows this, matching the pre-Load inline reads.
 	cpOn := cfg.CPDBURI != "" && !cfg.MCPStdio
 
-	// Core surface.
+	p.coreSurface(cfg)
+
+	// Push transports.
+	cfg.PushProvider = getenv("BEX_PUSH_PROVIDER")
+	cfg.ExpoPushAccessToken = getenv("BEX_EXPO_PUSH_ACCESS_TOKEN")
+	cfg.ExpoPushURL = getenv("BEX_EXPO_PUSH_URL")
+	cfg.WebPushVAPIDPublicKey = getenv("BEX_WEBPUSH_VAPID_PUBLIC_KEY")
+	cfg.WebPushVAPIDPrivateKey = getenv("BEX_WEBPUSH_VAPID_PRIVATE_KEY")
+	cfg.WebPushSubscriber = getenv("BEX_WEBPUSH_SUBSCRIBER")
+
+	// Observability.
+	cfg.LokiURL = getenv("BEX_LOKI_URL")
+	cfg.PromURL = getenv("BEX_PROM_URL")
+
+	p.auth(cfg, cpOn)
+
+	// Secrets.
+	cfg.OpenBaoURL = getenv("BEX_OPENBAO_URL")
+	cfg.OpenBaoJWTPath = getenv("BEX_OPENBAO_JWT_PATH")
+
+	// GitHub App.
+	cfg.GitHubAppID = getenv("BEX_GITHUB_APP_ID")
+	cfg.GitHubAppPrivateKey = getenv("BEX_GITHUB_APP_PRIVATE_KEY")
+	cfg.GitHubAppSlug = getenv("BEX_GITHUB_APP_SLUG")
+	cfg.GitHubAppClientID = getenv("BEX_GITHUB_APP_CLIENT_ID")
+	cfg.GitHubAppClientSecret = getenv("BEX_GITHUB_APP_CLIENT_SECRET")
+
+	// Slack app (w6/m1034). The OAuth base override points the install at a
+	// fake Slack on a dev control plane and is refused on production's.
+	cfg.SlackClientID = getenv("BEX_SLACK_CLIENT_ID")
+	cfg.SlackClientSecret = getenv("BEX_SLACK_CLIENT_SECRET")
+	cfg.SlackOAuthBaseURL = strings.TrimSpace(getenv("BEX_SLACK_OAUTH_BASE_URL"))
+	if (cfg.SlackClientID == "") != (cfg.SlackClientSecret == "") {
+		p.errorf("BEX_SLACK_CLIENT_ID and BEX_SLACK_CLIENT_SECRET must be set together")
+	}
+
+	// SMTP.
+	cfg.SMTPAddr = getenv("BEX_SMTP_ADDR")
+	cfg.SMTPFrom = getenv("BEX_SMTP_FROM")
+	cfg.SMTPUsername = getenv("BEX_SMTP_USERNAME")
+	cfg.SMTPPassword = getenv("BEX_SMTP_PASSWORD")
+
+	// Payment gate (ADR046/ADR075 D7): validated up front regardless of mode,
+	// as before.
+	mode, err := paymentMethodGate(getenv)
+	p.err(err)
+	cfg.RequirePaymentMethod = mode
+
+	if cpOn {
+		p.controlPlane(cfg, now)
+	}
+	// The cluster-internal listener address serves the control plane and/or the
+	// ADR088 ops-role verb; parse it whenever either will listen (a plain
+	// default read with no failure mode — an inert deployment's stale value
+	// still can't fail startup).
+	if cpOn || (cfg.OpsWorkspace != "" && cfg.OpsRoleToken != "" && !cfg.MCPStdio) {
+		cfg.CPAddr = p.str("BEX_CP_ADDR", ":8091")
+	}
+	cfg.BuildNamespace = getenv("BEX_BUILD_NAMESPACE")
+
+	// Git webhook secrets: codex round-8 #9 — a configured webhook without the
+	// durable replay-claim store must be rejected up front.
+	cfg.WebhookSecret = getenv("BEX_WEBHOOK_SECRET")
+	cfg.GitHubWebhookSecret = getenv("BEX_GITHUB_WEBHOOK_SECRET")
+	p.err(validateWebhookReplayConfig(cfg.WebhookSecret, cfg.GitHubWebhookSecret, cpOn))
+
+	p.hostedSandboxes(cfg)
+
+	p.agentSessions(cfg)
+	p.sandboxLimits(cfg)
+	// Round-11 #3, ADR075 §2, codex-security geyRc8 F1 + round 18 quotas.
+	cfg.MaxEnvGroupsPerWorkspace = p.zeroableInt("BEX_MAX_ENV_GROUPS_PER_WORKSPACE", 100)
+	cfg.MaxGitConnectionsPerWorkspace = p.zeroableInt("BEX_MAX_GIT_CONNECTIONS_PER_WORKSPACE", 10)
+	// ADR078 §2 (N:N): the mirror of the cap above — how many workspaces ONE
+	// installation may serve, and therefore how wide one push delivery fans out.
+	cfg.MaxWorkspacesPerGitInstallation = p.zeroableInt("BEX_MAX_WORKSPACES_PER_GIT_INSTALLATION", 10)
+	cfg.MaxRegistryCredentialsPerWorkspace = p.zeroableInt("BEX_MAX_REGISTRY_CREDS_PER_WORKSPACE", 50)
+	cfg.MaxCustomDomainsPerService = p.zeroableInt("BEX_MAX_CUSTOM_DOMAINS_PER_SERVICE", 100)
+	cfg.MaxCustomDomainsPerWorkspace = p.zeroableInt("BEX_MAX_CUSTOM_DOMAINS_PER_WORKSPACE", 500)
+
+	p.storage(cfg)
+
+	// Serving knobs — skipped in stdio mode (the HTTP surface never starts).
+	if !cfg.MCPStdio {
+		p.serving(cfg)
+	}
+
+	return cfg, p.warnings, errors.Join(p.errs...)
+}
+
+// coreSurface reads the addresses, domains, registries and identity knobs
+// every mode serves with.
+func (p *parser) coreSurface(cfg *Config) {
+	getenv := p.getenv
 	cfg.APIAddr = p.str("BEX_API_ADDR", ":8090")
 	cfg.Namespace = p.str("BEX_API_NAMESPACE", "default")
 	cfg.DashboardURL = getenv("BEX_DASHBOARD_URL")
@@ -552,20 +645,13 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	cfg.SandboxExecSecret = getenv("BEX_SANDBOX_EXEC_SECRET")
 	cfg.RequireVerifiedInviteEmail = defaultOnFlag(getenv("BEX_REQUIRE_VERIFIED_INVITE_EMAIL"))
 	cfg.RequireVerifiedEmail = defaultOnFlag(getenv("BEX_REQUIRE_VERIFIED_EMAIL"))
+}
 
-	// Push transports.
-	cfg.PushProvider = getenv("BEX_PUSH_PROVIDER")
-	cfg.ExpoPushAccessToken = getenv("BEX_EXPO_PUSH_ACCESS_TOKEN")
-	cfg.ExpoPushURL = getenv("BEX_EXPO_PUSH_URL")
-	cfg.WebPushVAPIDPublicKey = getenv("BEX_WEBPUSH_VAPID_PUBLIC_KEY")
-	cfg.WebPushVAPIDPrivateKey = getenv("BEX_WEBPUSH_VAPID_PRIVATE_KEY")
-	cfg.WebPushSubscriber = getenv("BEX_WEBPUSH_SUBSCRIBER")
-
-	// Observability.
-	cfg.LokiURL = getenv("BEX_LOKI_URL")
-	cfg.PromURL = getenv("BEX_PROM_URL")
-
-	// Auth.
+// auth reads OpenFGA, Kratos, Hydra and OAuth, and the ops-workspace pin.
+// With the control-plane store on, an unset OpenFGA refuses startup unless
+// BEX_ALLOW_INSECURE_AUTHZ=1.
+func (p *parser) auth(cfg *Config, cpOn bool) {
+	getenv := p.getenv
 	cfg.HydraAdminURL = getenv("BEX_HYDRA_ADMIN_URL")
 	cfg.KratosURL = getenv("BEX_KRATOS_URL")
 	cfg.KratosAdminURL = getenv("BEX_KRATOS_ADMIN_URL")
@@ -611,134 +697,96 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	}
 
 	cfg.KratosSettingsGuardToken = getenv("BEX_KRATOS_SETTINGS_GUARD_TOKEN")
+}
 
-	// Secrets.
-	cfg.OpenBaoURL = getenv("BEX_OPENBAO_URL")
-	cfg.OpenBaoJWTPath = getenv("BEX_OPENBAO_JWT_PATH")
-
-	// GitHub App.
-	cfg.GitHubAppID = getenv("BEX_GITHUB_APP_ID")
-	cfg.GitHubAppPrivateKey = getenv("BEX_GITHUB_APP_PRIVATE_KEY")
-	cfg.GitHubAppSlug = getenv("BEX_GITHUB_APP_SLUG")
-	cfg.GitHubAppClientID = getenv("BEX_GITHUB_APP_CLIENT_ID")
-	cfg.GitHubAppClientSecret = getenv("BEX_GITHUB_APP_CLIENT_SECRET")
-
-	// Slack app (w6/m1034). The OAuth base override points the install at a
-	// fake Slack on a dev control plane and is refused on production's.
-	cfg.SlackClientID = getenv("BEX_SLACK_CLIENT_ID")
-	cfg.SlackClientSecret = getenv("BEX_SLACK_CLIENT_SECRET")
-	cfg.SlackOAuthBaseURL = strings.TrimSpace(getenv("BEX_SLACK_OAUTH_BASE_URL"))
-	if (cfg.SlackClientID == "") != (cfg.SlackClientSecret == "") {
-		p.errorf("BEX_SLACK_CLIENT_ID and BEX_SLACK_CLIENT_SECRET must be set together")
+// controlPlane reads the knobs that exist only while the control-plane store
+// is on: its namespace, token and identity, retention, Stripe and the
+// outbound-webhook worker.
+func (p *parser) controlPlane(cfg *Config, now time.Time) {
+	getenv := p.getenv
+	cfg.CPAppsNamespace = p.str("BEX_CP_APPS_NAMESPACE", cfg.Namespace)
+	if d := getenv("BEX_CP_RESYNC"); d != "" {
+		v, err := time.ParseDuration(d)
+		if err != nil {
+			p.errorf("bad BEX_CP_RESYNC %q: %v", d, err)
+		}
+		cfg.CPResync, cfg.CPResyncSet = v, err == nil
 	}
+	cfg.CPToken = getenv("BEX_CP_TOKEN")
+	// w1/m53: the internal control-plane API grants workspace-admin and
+	// cross-tenant writes — an empty BEX_CP_TOKEN must abort startup rather
+	// than silently serve open. requireCPAuth logs the loud BEX_CP_INSECURE=1
+	// local-dev warning itself.
+	if err := requireCPAuth(cfg.CPToken, getenv("BEX_CP_INSECURE")); err != nil {
+		p.errs = append(p.errs, fmt.Errorf("control plane: %w", err))
+	}
+	// ADR043 D9: BEX_CP_IDENTITY is projected into a label; an invalid value
+	// would fail every namespace apply while ReconcileOnce collects those
+	// errors per-workspace without exiting — the process would come up
+	// healthy, provision nothing, and keep pruning.
+	cfg.CPIdentity = getenv("BEX_CP_IDENTITY")
+	if cfg.CPIdentity != "" && len(validation.IsValidLabelValue(cfg.CPIdentity)) != 0 {
+		p.errorf("BEX_CP_IDENTITY %q is not a valid Kubernetes label value", cfg.CPIdentity)
+	}
+	// w10/m778: the first step of a control-plane restore cutover
+	// (docs/runbooks/control-plane-restore.md). A malformed value refuses
+	// startup: a typo must never leave the prunes running mid-restore.
+	cfg.CPPrunePaused = p.trueFalse("BEX_CP_PRUNE_PAUSED")
+	// w9/m1116: a typo refuses startup rather than relabel every sandbox
+	// namespace with a level the namespace admission policy refuses.
+	switch v := getenv("BEX_SANDBOX_POD_SECURITY"); v {
+	case "", store.PodSecurityBaseline, store.PodSecurityPrivileged:
+		cfg.SandboxPodSecurity = v
+	default:
+		p.errorf("BEX_SANDBOX_POD_SECURITY %q must be %s or %s", v, store.PodSecurityBaseline, store.PodSecurityPrivileged)
+	}
+	cfg.UsageRetention, cfg.UsageRetentionSet = p.positiveInt("BEX_USAGE_RETENTION_MONTHS", usage.DefaultRetentionMonths)
+	cfg.AuditRetention, cfg.AuditRetentionSet = p.positiveInt("BEX_AUDIT_RETENTION_DAYS", audit.DefaultRetentionDays)
 
-	// SMTP.
-	cfg.SMTPAddr = getenv("BEX_SMTP_ADDR")
-	cfg.SMTPFrom = getenv("BEX_SMTP_FROM")
-	cfg.SMTPUsername = getenv("BEX_SMTP_USERNAME")
-	cfg.SMTPPassword = getenv("BEX_SMTP_PASSWORD")
-
-	// Payment gate (ADR046/ADR075 D7): validated up front regardless of mode,
-	// as before.
-	mode, err := paymentMethodGate(getenv)
+	// Stripe (w7/m47–m50, ADR040): the gate resolves before any secondary
+	// knob so a deployment with no runtime key stays completely inert.
+	secret, epoch, stripeEnabled, err := stripeBillingGate(getenv, now)
 	p.err(err)
-	cfg.RequirePaymentMethod = mode
-
-	// Control-plane block.
-	if cpOn {
-		cfg.CPAppsNamespace = p.str("BEX_CP_APPS_NAMESPACE", cfg.Namespace)
-		if d := getenv("BEX_CP_RESYNC"); d != "" {
-			v, err := time.ParseDuration(d)
-			if err != nil {
-				p.errorf("bad BEX_CP_RESYNC %q: %v", d, err)
-			}
-			cfg.CPResync, cfg.CPResyncSet = v, err == nil
-		}
-		cfg.CPToken = getenv("BEX_CP_TOKEN")
-		// w1/m53: the internal control-plane API grants workspace-admin and
-		// cross-tenant writes — an empty BEX_CP_TOKEN must abort startup rather
-		// than silently serve open. requireCPAuth logs the loud BEX_CP_INSECURE=1
-		// local-dev warning itself.
-		if err := requireCPAuth(cfg.CPToken, getenv("BEX_CP_INSECURE")); err != nil {
-			p.errs = append(p.errs, fmt.Errorf("control plane: %w", err))
-		}
-		// ADR043 D9: BEX_CP_IDENTITY is projected into a label; an invalid value
-		// would fail every namespace apply while ReconcileOnce collects those
-		// errors per-workspace without exiting — the process would come up
-		// healthy, provision nothing, and keep pruning.
-		cfg.CPIdentity = getenv("BEX_CP_IDENTITY")
-		if cfg.CPIdentity != "" && len(validation.IsValidLabelValue(cfg.CPIdentity)) != 0 {
-			p.errorf("BEX_CP_IDENTITY %q is not a valid Kubernetes label value", cfg.CPIdentity)
-		}
-		// w10/m778: the first step of a control-plane restore cutover
-		// (docs/runbooks/control-plane-restore.md). A malformed value refuses
-		// startup: a typo must never leave the prunes running mid-restore.
-		cfg.CPPrunePaused = p.trueFalse("BEX_CP_PRUNE_PAUSED")
-		// w9/m1116: a typo refuses startup rather than relabel every sandbox
-		// namespace with a level the namespace admission policy refuses.
-		switch v := getenv("BEX_SANDBOX_POD_SECURITY"); v {
-		case "", store.PodSecurityBaseline, store.PodSecurityPrivileged:
-			cfg.SandboxPodSecurity = v
-		default:
-			p.errorf("BEX_SANDBOX_POD_SECURITY %q must be %s or %s", v, store.PodSecurityBaseline, store.PodSecurityPrivileged)
-		}
-		cfg.UsageRetention, cfg.UsageRetentionSet = p.positiveInt("BEX_USAGE_RETENTION_MONTHS", usage.DefaultRetentionMonths)
-		cfg.AuditRetention, cfg.AuditRetentionSet = p.positiveInt("BEX_AUDIT_RETENTION_DAYS", audit.DefaultRetentionDays)
-
-		// Stripe (w7/m47–m50, ADR040): the gate resolves before any secondary
-		// knob so a deployment with no runtime key stays completely inert.
-		secret, epoch, stripeEnabled, err := stripeBillingGate(getenv, now)
+	cfg.StripeSecretKey, cfg.StripeEpoch, cfg.StripeEnabled = secret, epoch, stripeEnabled
+	if stripeEnabled {
+		pk, err := stripePublishableKey(getenv, secret, cfg.RequirePaymentMethod != paymentMethodOff)
 		p.err(err)
-		cfg.StripeSecretKey, cfg.StripeEpoch, cfg.StripeEnabled = secret, epoch, stripeEnabled
-		if stripeEnabled {
-			pk, err := stripePublishableKey(getenv, secret, cfg.RequirePaymentMethod != paymentMethodOff)
-			p.err(err)
-			cfg.StripePublishableKey = pk
-			cfg.StripeAPIURL = getenv("BEX_STRIPE_API_URL")
-			cfg.StripeCompCouponID = getenv("BEX_STRIPE_COMP_COUPON_ID")
-			cfg.StripePortalConfigurationID = getenv("BEX_STRIPE_PORTAL_CONFIGURATION_ID")
-			cfg.StripeTaxCode = getenv("BEX_STRIPE_TAX_CODE")
-			cfg.StripeTaxBehavior = getenv("BEX_STRIPE_TAX_BEHAVIOR")
-			cfg.StripeAgentModelMeter = getenv("BEX_STRIPE_AGENT_MODEL_METER") == "1"
-			cfg.StripeCustomDomainMeter = getenv("BEX_STRIPE_CUSTOM_DOMAIN_METER") == "1"
-			cfg.StripeSealHours, cfg.StripeSealHoursSet = p.positiveInt("BEX_STRIPE_SEAL_HOURS", billing.DefaultSealHours)
-			// The livemode parameter mirrors billing.NewStripe's derivation; the
-			// gate deliberately ignores it (any mode is supported since w4/m81
-			// t002 — the contract is pinned by TestDunningGate so a reintroduced
-			// live fence must fail there, not in an untestable Fatal here).
-			cfg.StripeDunningEnabled = dunningGate(getenv, !strings.Contains(secret, "_test_"))
-			if cfg.StripeDunningEnabled {
-				cfg.StripeGracePeriod = p.minuteDuration("BEX_STRIPE_GRACE_PERIOD", "168h")
-				cfg.StripeReconcileInterval = p.minuteDuration("BEX_STRIPE_RECONCILE_INTERVAL", "5m")
-			}
-			cfg.StripeWebhookSecret = getenv("BEX_STRIPE_WEBHOOK_SECRET")
+		cfg.StripePublishableKey = pk
+		cfg.StripeAPIURL = getenv("BEX_STRIPE_API_URL")
+		cfg.StripeCompCouponID = getenv("BEX_STRIPE_COMP_COUPON_ID")
+		cfg.StripePortalConfigurationID = getenv("BEX_STRIPE_PORTAL_CONFIGURATION_ID")
+		cfg.StripeTaxCode = getenv("BEX_STRIPE_TAX_CODE")
+		cfg.StripeTaxBehavior = getenv("BEX_STRIPE_TAX_BEHAVIOR")
+		cfg.StripeAgentModelMeter = getenv("BEX_STRIPE_AGENT_MODEL_METER") == "1"
+		cfg.StripeCustomDomainMeter = getenv("BEX_STRIPE_CUSTOM_DOMAIN_METER") == "1"
+		cfg.StripeSealHours, cfg.StripeSealHoursSet = p.positiveInt("BEX_STRIPE_SEAL_HOURS", billing.DefaultSealHours)
+		// The livemode parameter mirrors billing.NewStripe's derivation; the
+		// gate deliberately ignores it (any mode is supported since w4/m81
+		// t002 — the contract is pinned by TestDunningGate so a reintroduced
+		// live fence must fail there, not in an untestable Fatal here).
+		cfg.StripeDunningEnabled = dunningGate(getenv, !strings.Contains(secret, "_test_"))
+		if cfg.StripeDunningEnabled {
+			cfg.StripeGracePeriod = p.minuteDuration("BEX_STRIPE_GRACE_PERIOD", "168h")
+			cfg.StripeReconcileInterval = p.minuteDuration("BEX_STRIPE_RECONCILE_INTERVAL", "5m")
 		}
-
-		// Outbound-webhook delivery worker knobs (w3/m11 + w1/m67 F3).
-		backoff, err := webhooks.ParseBackoff(getenv("BEX_WEBHOOK_BACKOFF"))
-		p.err(err)
-		cfg.WebhookBackoff = backoff
-		cfg.WebhookRetention = p.quietInt("BEX_WEBHOOK_RETENTION_DAYS", "0")
-		cfg.WebhookKeep = p.quietInt("BEX_WEBHOOK_RETENTION_KEEP", "0")
-		cfg.MaxWebhookDeliveriesPerWorkspace = p.zeroableInt(
-			"BEX_MAX_WEBHOOK_DELIVERIES_PER_WORKSPACE", webhooks.DefaultMaxDeliveriesPerWorkspace)
+		cfg.StripeWebhookSecret = getenv("BEX_STRIPE_WEBHOOK_SECRET")
 	}
-	// The cluster-internal listener address serves the control plane and/or the
-	// ADR088 ops-role verb; parse it whenever either will listen (a plain
-	// default read with no failure mode — an inert deployment's stale value
-	// still can't fail startup).
-	if cpOn || (cfg.OpsWorkspace != "" && cfg.OpsRoleToken != "" && !cfg.MCPStdio) {
-		cfg.CPAddr = p.str("BEX_CP_ADDR", ":8091")
-	}
-	cfg.BuildNamespace = getenv("BEX_BUILD_NAMESPACE")
 
-	// Git webhook secrets: codex round-8 #9 — a configured webhook without the
-	// durable replay-claim store must be rejected up front.
-	cfg.WebhookSecret = getenv("BEX_WEBHOOK_SECRET")
-	cfg.GitHubWebhookSecret = getenv("BEX_GITHUB_WEBHOOK_SECRET")
-	p.err(validateWebhookReplayConfig(cfg.WebhookSecret, cfg.GitHubWebhookSecret, cpOn))
+	// Outbound-webhook delivery worker knobs (w3/m11 + w1/m67 F3).
+	backoff, err := webhooks.ParseBackoff(getenv("BEX_WEBHOOK_BACKOFF"))
+	p.err(err)
+	cfg.WebhookBackoff = backoff
+	cfg.WebhookRetention = p.quietInt("BEX_WEBHOOK_RETENTION_DAYS", "0")
+	cfg.WebhookKeep = p.quietInt("BEX_WEBHOOK_RETENTION_KEEP", "0")
+	cfg.MaxWebhookDeliveriesPerWorkspace = p.zeroableInt(
+		"BEX_MAX_WEBHOOK_DELIVERIES_PER_WORKSPACE", webhooks.DefaultMaxDeliveriesPerWorkspace)
+}
 
-	// Hosted sandboxes (ADR042/ADR047/ADR062).
+// hostedSandboxes reads the agent model routes and, once OpenSandbox is
+// configured, the sandbox images, broker and egress proxies
+// (ADR042/ADR047/ADR062).
+func (p *parser) hostedSandboxes(cfg *Config) {
+	getenv := p.getenv
 	cfg.AgentModelProxyURL = getenv("BEX_AGENT_MODEL_PROXY_URL")
 	cfg.AgentDevModelRoute = strings.TrimSpace(getenv("BEX_AGENT_DEV_MODEL_ROUTE"))
 	cfg.AgentDevModel = strings.TrimSpace(getenv("BEX_AGENT_DEV_MODEL"))
@@ -810,8 +858,13 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 			p.err(err)
 		}
 	}
+}
 
-	// Agent sessions / Browser Web Shell (docs/ADR035-ssh.md, ADR047).
+// agentSessions reads the Browser Web Shell and agent-session knobs
+// (docs/ADR035-ssh.md, ADR047), the Free instance and egress allowances, and
+// the crash-loop suspension.
+func (p *parser) agentSessions(cfg *Config) {
+	getenv := p.getenv
 	cfg.ShellTicketSecret = getenv("BEX_SHELL_TICKET_SECRET")
 	cfg.ShellWSURL = getenv("BEX_SHELL_WS_URL")
 	cfg.AgentSessionGatewayURL = getenv("BEX_AGENT_SESSION_GATEWAY_URL")
@@ -851,6 +904,12 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	cfg.AgentStatusRetryWindow = p.defaultedDuration("BEX_AGENT_STATUS_RETRY_WINDOW", 10*time.Minute)
 	cfg.AgentMaxLiveSandboxesPerWorkspace = p.zeroableInt("BEX_AGENT_MAX_LIVE_SANDBOXES_PER_WORKSPACE", 5)
 	cfg.MaxBlueprintGroupings = p.zeroableInt("BEX_MAX_BLUEPRINT_GROUPINGS", 1000)
+}
+
+// sandboxLimits reads the sandbox caps and snapshot registry, the image
+// compatibility set and the outbound IPs.
+func (p *parser) sandboxLimits(cfg *Config) {
+	getenv := p.getenv
 	// Render's sandbox numbers (render.com/docs/sandboxes-limits, read
 	// 2026-11-10, 2026-12-05 and 2026-12-21) are targets, not capacity (ADR104
 	// D7): 10 groups per workspace and the plan's concurrent sandboxes per group
@@ -897,16 +956,12 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	cfg.ImageCompatibilityWorkspaces = p.imageCompatibilityWorkspaces("BEX_IMAGE_COMPATIBILITY_WORKSPACES")
 	cfg.PrivateImagePortsDisabled = !p.onOff("BEX_PRIVATE_IMAGE_PORTS", true)
 	cfg.OutboundIPs = p.outboundIPs("BEX_OUTBOUND_IPS")
-	// Round-11 #3, ADR075 §2, codex-security geyRc8 F1 + round 18 quotas.
-	cfg.MaxEnvGroupsPerWorkspace = p.zeroableInt("BEX_MAX_ENV_GROUPS_PER_WORKSPACE", 100)
-	cfg.MaxGitConnectionsPerWorkspace = p.zeroableInt("BEX_MAX_GIT_CONNECTIONS_PER_WORKSPACE", 10)
-	// ADR078 §2 (N:N): the mirror of the cap above — how many workspaces ONE
-	// installation may serve, and therefore how wide one push delivery fans out.
-	cfg.MaxWorkspacesPerGitInstallation = p.zeroableInt("BEX_MAX_WORKSPACES_PER_GIT_INSTALLATION", 10)
-	cfg.MaxRegistryCredentialsPerWorkspace = p.zeroableInt("BEX_MAX_REGISTRY_CREDS_PER_WORKSPACE", 50)
-	cfg.MaxCustomDomainsPerService = p.zeroableInt("BEX_MAX_CUSTOM_DOMAINS_PER_SERVICE", 100)
-	cfg.MaxCustomDomainsPerWorkspace = p.zeroableInt("BEX_MAX_CUSTOM_DOMAINS_PER_WORKSPACE", 500)
+}
 
+// storage reads the disk-snapshot, agent-attachment and object-storage
+// credentials, refusing one configured by half.
+func (p *parser) storage(cfg *Config) {
+	getenv := p.getenv
 	// Disk snapshots (ADR082 D5).
 	cfg.DiskSnapshot = apps.S3DiskSnapshotConfig{
 		Endpoint:  getenv("BEX_DISK_SNAPSHOT_ENDPOINT"),
@@ -951,45 +1006,44 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	if cfg.ObjectGatewayToken != "" && len(cfg.ObjectGatewayToken) < minObjectGatewayTokenBytes {
 		p.errorf("BEX_OBJECT_STORAGE_GATEWAY_TOKEN must be at least %d characters", minObjectGatewayTokenBytes)
 	}
+}
 
-	// Serving knobs — skipped in stdio mode (the HTTP surface never starts).
-	if !cfg.MCPStdio {
-		cfg.PprofAddr = p.loopbackAddr("BEX_PPROF_ADDR")
-		cfg.MaxBodyBytes = int64(p.quietInt("BEX_MAX_BODY_BYTES", "2097152"))
-		cfg.MaxQueryHours = p.quietInt("BEX_MAX_QUERY_HOURS", "720")
-		cfg.MaxSSEConns = int64(p.quietInt("BEX_MAX_SSE_CONNS", "100"))
-		cfg.MaxSSEConnsPerSubject = p.quietInt("BEX_MAX_SSE_CONNS_PER_SUBJECT", "5")
-		cfg.MaxSSEConnsPerWorkspace = p.quietInt("BEX_MAX_SSE_CONNS_PER_WORKSPACE", "20")
-		// w4/034: the live log tail's authorization watchdog cadence. Negative
-		// disables.
-		cfg.LogStreamRevalidateInterval = p.signedDuration("BEX_LOG_STREAM_REVALIDATE_INTERVAL", logs.DefaultRevalidateInterval)
-		// Trusted-proxy CIDRs for rate-limit identity (w4/m33 P2 register).
-		// Malformed ⇒ fail closed.
-		proxies, err := core.ParseTrustedProxies(getenv("BEX_TRUSTED_PROXY_CIDRS"))
-		if err != nil {
-			p.errorf("bad BEX_TRUSTED_PROXY_CIDRS: %v", err)
-		}
-		cfg.TrustedProxies = proxies
-		// Rate limiting + request caps (w7/m3, w4/m31, w7/m60, w1/m67 F1). A
-		// rate of 0 disables the limiter in question.
-		cfg.RateLimitRPM, cfg.RateLimitBurst = p.rateLimit("BEX_RATE_LIMIT", "500", "BEX_RATE_BURST", "0")
-		cfg.DeviceRateRPM, cfg.DeviceRateBurst = p.rateLimit("BEX_DEVICE_RATE_LIMIT", "30", "BEX_DEVICE_RATE_BURST", "0")
-		cfg.WebhookRateRPM, cfg.WebhookRateBurst = p.rateLimit("BEX_WEBHOOK_RATE_LIMIT", "600", "BEX_WEBHOOK_RATE_BURST", "0")
-		cfg.DeployHookLookupRPM, cfg.DeployHookLookupBurst = p.rateLimit("BEX_DEPLOY_HOOK_LOOKUP_RATE_LIMIT", "60", "BEX_DEPLOY_HOOK_LOOKUP_RATE_BURST", "10")
-		cfg.AuthFailureRPM, cfg.AuthFailureBurst = p.rateLimit("BEX_AUTH_FAILURE_LIMIT", "60", "BEX_AUTH_FAILURE_BURST", "0")
-		inflight, err := strconv.Atoi(p.str("BEX_AUTH_MAX_INFLIGHT", "64"))
-		if err != nil {
-			p.errorf("bad BEX_AUTH_MAX_INFLIGHT: %v", err)
-		}
-		cfg.AuthMaxInflight = inflight
-		perCred, err := strconv.Atoi(p.str("BEX_AUTH_MAX_INFLIGHT_PER_CREDENTIAL", "64"))
-		if err != nil {
-			p.errorf("bad BEX_AUTH_MAX_INFLIGHT_PER_CREDENTIAL: %v", err)
-		}
-		cfg.AuthMaxInflightPerCredential = perCred
+// serving reads the HTTP surface's limits, which stdio mode never starts.
+func (p *parser) serving(cfg *Config) {
+	getenv := p.getenv
+	cfg.PprofAddr = p.loopbackAddr("BEX_PPROF_ADDR")
+	cfg.MaxBodyBytes = int64(p.quietInt("BEX_MAX_BODY_BYTES", "2097152"))
+	cfg.MaxQueryHours = p.quietInt("BEX_MAX_QUERY_HOURS", "720")
+	cfg.MaxSSEConns = int64(p.quietInt("BEX_MAX_SSE_CONNS", "100"))
+	cfg.MaxSSEConnsPerSubject = p.quietInt("BEX_MAX_SSE_CONNS_PER_SUBJECT", "5")
+	cfg.MaxSSEConnsPerWorkspace = p.quietInt("BEX_MAX_SSE_CONNS_PER_WORKSPACE", "20")
+	// w4/034: the live log tail's authorization watchdog cadence. Negative
+	// disables.
+	cfg.LogStreamRevalidateInterval = p.signedDuration("BEX_LOG_STREAM_REVALIDATE_INTERVAL", logs.DefaultRevalidateInterval)
+	// Trusted-proxy CIDRs for rate-limit identity (w4/m33 P2 register).
+	// Malformed ⇒ fail closed.
+	proxies, err := core.ParseTrustedProxies(getenv("BEX_TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		p.errorf("bad BEX_TRUSTED_PROXY_CIDRS: %v", err)
 	}
-
-	return cfg, p.warnings, errors.Join(p.errs...)
+	cfg.TrustedProxies = proxies
+	// Rate limiting + request caps (w7/m3, w4/m31, w7/m60, w1/m67 F1). A
+	// rate of 0 disables the limiter in question.
+	cfg.RateLimitRPM, cfg.RateLimitBurst = p.rateLimit("BEX_RATE_LIMIT", "500", "BEX_RATE_BURST", "0")
+	cfg.DeviceRateRPM, cfg.DeviceRateBurst = p.rateLimit("BEX_DEVICE_RATE_LIMIT", "30", "BEX_DEVICE_RATE_BURST", "0")
+	cfg.WebhookRateRPM, cfg.WebhookRateBurst = p.rateLimit("BEX_WEBHOOK_RATE_LIMIT", "600", "BEX_WEBHOOK_RATE_BURST", "0")
+	cfg.DeployHookLookupRPM, cfg.DeployHookLookupBurst = p.rateLimit("BEX_DEPLOY_HOOK_LOOKUP_RATE_LIMIT", "60", "BEX_DEPLOY_HOOK_LOOKUP_RATE_BURST", "10")
+	cfg.AuthFailureRPM, cfg.AuthFailureBurst = p.rateLimit("BEX_AUTH_FAILURE_LIMIT", "60", "BEX_AUTH_FAILURE_BURST", "0")
+	inflight, err := strconv.Atoi(p.str("BEX_AUTH_MAX_INFLIGHT", "64"))
+	if err != nil {
+		p.errorf("bad BEX_AUTH_MAX_INFLIGHT: %v", err)
+	}
+	cfg.AuthMaxInflight = inflight
+	perCred, err := strconv.Atoi(p.str("BEX_AUTH_MAX_INFLIGHT_PER_CREDENTIAL", "64"))
+	if err != nil {
+		p.errorf("bad BEX_AUTH_MAX_INFLIGHT_PER_CREDENTIAL: %v", err)
+	}
+	cfg.AuthMaxInflightPerCredential = perCred
 }
 
 // modelProxyPort derives the sessionegress model-proxy port from the

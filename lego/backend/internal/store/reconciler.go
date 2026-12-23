@@ -1409,6 +1409,85 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 	// interrupted (w4/m171). Resolve the neutral cancel_reason before recording
 	// build_ended facts so only genuine supersessions carry EventReasonSuperseded
 	// (w37/024).
+	cancelReason := r.deployCancelReason(ctx, open, cur, status, suspendEnded)
+	r.recordReleaseFacts(ctx, d, open, cur, status, cancelReason, matchesObservedRelease)
+	r.stampReleaseRecords(ctx, open, cur, matchesObservedRelease)
+	if status == "" {
+		return
+	}
+	// ran backfills Deploy.ResolvedImage (Rollback's restore target, w2/m10)
+	// only on a genuine live convergence — cur.Status.Image is the image the
+	// operator actually ran, whether resolved from a build or taken straight
+	// from spec.image — and Deploy.ImageSHA with the digest the operator
+	// recorded for this row's own release (w8/m122). Left empty on a
+	// failed/timed-out close: a deploy that never went live is correctly never
+	// a valid rollback target, and ran no digest.
+	ran := r.ranImage(ctx, open, cur, status, matchesObservedRelease)
+	// w9/011: a failing close carries its actionable cause rather than an opaque
+	// terminal state; deployCloseFailureReason owns the sourcing order.
+	failureReason, failureCode := deployCloseFailureReason(cur, open, status, matchesObservedRelease)
+	// A row first seen past its start stamps started_at from the operator's
+	// generation-attributed record of it, never from this transition's clock:
+	// the build window (w6/m123, w4/m156; w8/287's deploy that waited behind a
+	// failed one read queued through a 50 s build), else a failed pre-deploy
+	// step's start (w4/316), else the dispatch of a release with no build (a
+	// prebuilt image, a restart, a rollback, a config change reusing the
+	// artifact: w4/449 for a live close, w4/609 for one still rolling, which
+	// otherwise started 7–10 s after its instance was running, w5/m369).
+	// Without that evidence the start stays unknown. The records have second
+	// precision, so a start is held at the row's creation: "==> Deploy queued"
+	// always comes first.
+	startedAt := deployStartedAt(cur, open, status)
+	// w9/m345: a build refused for exhausted pipeline minutes is Render's
+	// pipeline_minutes_exhausted, beside the deploy_ended this close records.
+	// Written before the close, so a failed write leaves the row open and the
+	// next pass retries both, instead of closing a refusal no event names.
+	if fact, ok := pipelineMinutesExhaustedFact(open, cur, status); ok {
+		if _, err := r.Store.InsertServiceEventFact(ctx, fact); err != nil {
+			log.Printf("controlplane: record pipeline minutes exhausted %s: %v", open.ID, err)
+			return
+		}
+	}
+	ok, err := r.Store.TransitionDeploy(ctx, open.ID, status, ran, failureReason, failureCode, cancelReason, startedAt, deployCloseEnd(cur, open, status))
+	if err != nil {
+		log.Printf("controlplane: transition deploy %s to %s: %v", open.ID, status, err)
+		return
+	}
+	// The pass that closed the row starts the fan-out at once; the resync
+	// (resyncBuildFanouts) finishes one a restart interrupted. Backgrounded: it
+	// does API and store I/O per service.
+	if ok && status == DeployLive && d.Type == TypeBuildSource && r.BuildFanout != nil {
+		r.startFanout(ctx, BuiltSource{
+			TenantID: d.TenantID, CarrierID: d.ID, DeployID: open.ID, BuildDeployScope: open.BuildDeployScope, Commit: open.CommitInfo(), Namespace: cur.Namespace, Carrier: cur.Name, Image: cur.Status.Image,
+		})
+	}
+	// Notify only the pass that actually closed the row (ok) — a race with a
+	// concurrent Cancel must fire at most one notification for this deploy,
+	// matching CloseDeploy's own idempotency guard. Backgrounded: NotifyDeploy
+	// does per-recipient network I/O (an identity lookup + an SMTP send each),
+	// which must not block ReconcileOnce's loop over every OTHER app in this
+	// pass. context.WithoutCancel detaches from ctx's deadline — ctx is
+	// ReconcileOnce's per-pass context and may already be gone by the time a
+	// slow relay would otherwise get to send.
+	if ok && r.DeployNotifier != nil && IsTerminalDeployStatus(status) && status != DeployCanceled {
+		go r.DeployNotifier.NotifyDeploy(context.WithoutCancel(ctx), DeployNotification{
+			TenantID:            d.TenantID,
+			AppName:             d.Name,
+			Status:              status,
+			DeployID:            open.ID,
+			CommitMessage:       open.CommitMessage,
+			CommitSHA:           open.Commit,
+			RepoURL:             cur.Spec.Repo,
+			FailureReason:       failureReason,
+			NotifyOnFail:        cur.Spec.NotifyOnFail,
+			NotificationsToSend: cur.Spec.NotificationsToSend,
+		})
+	}
+}
+
+// deployCancelReason is the neutral cancel_reason a canceled close records,
+// empty for any other close and for a user cancel.
+func (r *Reconciler) deployCancelReason(ctx context.Context, open Deploy, cur *appv1alpha1.App, status string, suspendEnded bool) string {
 	cancelReason := ""
 	if status == DeployCanceled {
 		switch {
@@ -1423,6 +1502,13 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 			cancelReason = r.supersededCancelReason(ctx, open, cur)
 		}
 	}
+	return cancelReason
+}
+
+// recordReleaseFacts records what the pass observed of the row's release: its
+// pre-deploy status, stall, image-pull failure and lifecycle facts when the
+// row is the observed release, else the build facts that close an older row.
+func (r *Reconciler) recordReleaseFacts(ctx context.Context, d DesiredApp, open Deploy, cur *appv1alpha1.App, status, cancelReason string, matchesObservedRelease bool) {
 	if matchesObservedRelease {
 		// Project the pre-deploy step's outcome (w1/m33) onto the matching row
 		// first, so a migration failure is recorded even on the same pass that
@@ -1477,6 +1563,13 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 			}
 		}
 	}
+}
+
+// stampReleaseRecords copies onto the row the operator's records of its own
+// release that its deploy log narrates: the clone, the rollout, the
+// pre-deploy run, the rollback runtime and a queued dependency wait. Each is
+// stamped before the transition can start or close the row.
+func (r *Reconciler) stampReleaseRecords(ctx context.Context, open Deploy, cur *appv1alpha1.App, matchesObservedRelease bool) {
 	// w6/m771, w6/223, w6/225: how the operator cloned this row's own release,
 	// and for a direct static publish when its clone started and checked out.
 	// Stamped before the transition below can record the row's start or close,
@@ -1524,16 +1617,11 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 			log.Printf("controlplane: add deploy queued wait %s: %v", open.ID, err)
 		}
 	}
-	if status == "" {
-		return
-	}
-	// ran backfills Deploy.ResolvedImage (Rollback's restore target, w2/m10)
-	// only on a genuine live convergence — cur.Status.Image is the image the
-	// operator actually ran, whether resolved from a build or taken straight
-	// from spec.image — and Deploy.ImageSHA with the digest the operator
-	// recorded for this row's own release (w8/m122). Left empty on a
-	// failed/timed-out close: a deploy that never went live is correctly never
-	// a valid rollback target, and ran no digest.
+}
+
+// ranImage is what a live close records the row ran; empty for any other
+// close.
+func (r *Reconciler) ranImage(ctx context.Context, open Deploy, cur *appv1alpha1.App, status string, matchesObservedRelease bool) RanImage {
 	var ran RanImage
 	if status == DeployLive {
 		switch {
@@ -1547,20 +1635,12 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 		ran.Commit = builtCommit(cur, ran.Ref)
 		ran.URLs = liveURLs(cur)
 	}
-	// w9/011: a failing close carries its actionable cause rather than an opaque
-	// terminal state; deployCloseFailureReason owns the sourcing order.
-	failureReason, failureCode := deployCloseFailureReason(cur, open, status, matchesObservedRelease)
-	// A row first seen past its start stamps started_at from the operator's
-	// generation-attributed record of it, never from this transition's clock:
-	// the build window (w6/m123, w4/m156; w8/287's deploy that waited behind a
-	// failed one read queued through a 50 s build), else a failed pre-deploy
-	// step's start (w4/316), else the dispatch of a release with no build (a
-	// prebuilt image, a restart, a rollback, a config change reusing the
-	// artifact: w4/449 for a live close, w4/609 for one still rolling, which
-	// otherwise started 7–10 s after its instance was running, w5/m369).
-	// Without that evidence the start stays unknown. The records have second
-	// precision, so a start is held at the row's creation: "==> Deploy queued"
-	// always comes first.
+	return ran
+}
+
+// deployStartedAt is the start a transition to status stamps from the
+// operator's records, nil when they hold none.
+func deployStartedAt(cur *appv1alpha1.App, open Deploy, status string) *time.Time {
 	var startedAt *time.Time
 	switch status {
 	case DeployBuildFailed:
@@ -1577,51 +1657,7 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 	if startedAt != nil && startedAt.Before(open.CreatedAt) {
 		startedAt = &open.CreatedAt
 	}
-	// w9/m345: a build refused for exhausted pipeline minutes is Render's
-	// pipeline_minutes_exhausted, beside the deploy_ended this close records.
-	// Written before the close, so a failed write leaves the row open and the
-	// next pass retries both, instead of closing a refusal no event names.
-	if fact, ok := pipelineMinutesExhaustedFact(open, cur, status); ok {
-		if _, err := r.Store.InsertServiceEventFact(ctx, fact); err != nil {
-			log.Printf("controlplane: record pipeline minutes exhausted %s: %v", open.ID, err)
-			return
-		}
-	}
-	ok, err := r.Store.TransitionDeploy(ctx, open.ID, status, ran, failureReason, failureCode, cancelReason, startedAt, deployCloseEnd(cur, open, status))
-	if err != nil {
-		log.Printf("controlplane: transition deploy %s to %s: %v", open.ID, status, err)
-		return
-	}
-	// The pass that closed the row starts the fan-out at once; the resync
-	// (resyncBuildFanouts) finishes one a restart interrupted. Backgrounded: it
-	// does API and store I/O per service.
-	if ok && status == DeployLive && d.Type == TypeBuildSource && r.BuildFanout != nil {
-		r.startFanout(ctx, BuiltSource{
-			TenantID: d.TenantID, CarrierID: d.ID, DeployID: open.ID, BuildDeployScope: open.BuildDeployScope, Commit: open.CommitInfo(), Namespace: cur.Namespace, Carrier: cur.Name, Image: cur.Status.Image,
-		})
-	}
-	// Notify only the pass that actually closed the row (ok) — a race with a
-	// concurrent Cancel must fire at most one notification for this deploy,
-	// matching CloseDeploy's own idempotency guard. Backgrounded: NotifyDeploy
-	// does per-recipient network I/O (an identity lookup + an SMTP send each),
-	// which must not block ReconcileOnce's loop over every OTHER app in this
-	// pass. context.WithoutCancel detaches from ctx's deadline — ctx is
-	// ReconcileOnce's per-pass context and may already be gone by the time a
-	// slow relay would otherwise get to send.
-	if ok && r.DeployNotifier != nil && IsTerminalDeployStatus(status) && status != DeployCanceled {
-		go r.DeployNotifier.NotifyDeploy(context.WithoutCancel(ctx), DeployNotification{
-			TenantID:            d.TenantID,
-			AppName:             d.Name,
-			Status:              status,
-			DeployID:            open.ID,
-			CommitMessage:       open.CommitMessage,
-			CommitSHA:           open.Commit,
-			RepoURL:             cur.Spec.Repo,
-			FailureReason:       failureReason,
-			NotifyOnFail:        cur.Spec.NotifyOnFail,
-			NotificationsToSend: cur.Spec.NotificationsToSend,
-		})
-	}
+	return startedAt
 }
 
 // deployCloseFailureReason picks the failure_reason (+ optional event code)

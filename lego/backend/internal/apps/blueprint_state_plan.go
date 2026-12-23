@@ -652,6 +652,7 @@ func (r *blueprintActionResolver) associates(ctx context.Context, kind Blueprint
 	return blueprintResourceOwner(r.owners, claimKind, name, labels[core.LabelBlueprint]) == "", nil
 }
 
+//nolint:gocyclo // one judgment per resource kind and action; w22/m1210 dropped its split, which closes no gap by itself
 func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, resource BlueprintResourceIR, current BlueprintCurrentResource, exists bool) (BlueprintPlanAction, error) {
 	action := BlueprintPlanAction{Kind: resource.Kind, Name: resource.Name, SourcePath: resource.SourcePath, ResourceID: current.ID}
 	if !exists {

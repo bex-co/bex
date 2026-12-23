@@ -536,6 +536,7 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	return s.datastoreMetrics(ctx, q, false)
 }
 
+//nolint:gocyclo // until w22/m1218 moves this read onto one scope, authorization and argument flow; w22/m1220/t004 then splits it and drops this line
 func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, capWindow bool) ([]MetricSeries, error) {
 	// pg is a Postgres read's target: the Postgres or one of its read
 	// replicas (w6/m871). Zero for every other kind.

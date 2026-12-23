@@ -404,172 +404,21 @@ func ApplyBlueprintServiceSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpe
 // field re-ran the source switch and was listed as changed (w4/m229).
 func probeBlueprintServiceSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec, fields map[string]BlueprintField, only string) (bool, error) {
 	before := *dst.DeepCopy()
-	present := func(name string) bool {
-		_, ok := fields[name]
-		return ok
-	}
-	inScope := func(name string) bool { return only == "" || only == name }
-	applies := func(names ...string) bool {
-		return slices.ContainsFunc(names, func(name string) bool { return inScope(name) && present(name) })
-	}
-	omits := func(name string) bool { return inScope(name) && !present(name) }
-	// Refuse a shrink before anything is written, the same way the database
-	// twin below refuses one. A disk cannot be shrunk at any layer — CRD, API,
-	// or store — so a Blueprint that asks for it has to fail with a source
-	// location rather than be silently clamped to the current size.
-	if applies("disk") && want.Disk != nil && dst.Disk != nil && want.Disk.SizeGB < dst.Disk.SizeGB {
-		return false, &BlueprintFieldConflictError{
-			Path:    "disk.sizeGB",
-			Message: fmt.Sprintf("cannot shrink an existing disk (currently %dGB)", dst.Disk.SizeGB),
-		}
-	}
-	if applies("routes") {
-		if err := blueprintRuleBudget("routes", dst.Routes, want.Routes, blueprintRouteKey, maxStaticRoutes); err != nil {
-			return false, err
-		}
-	}
-	if applies("headers") {
-		if err := blueprintRuleBudget("headers", dst.Headers, want.Headers, blueprintHeaderKey, maxStaticHeaders); err != nil {
-			return false, err
-		}
+	p := blueprintServiceProbe{fields: fields, only: only}
+	if err := p.refuseOverBudget(dst, want); err != nil {
+		return false, err
 	}
 
 	for _, field := range blueprintServiceFieldAppliers {
-		if applies(field.names...) {
+		if p.applies(field.names...) {
 			field.apply(dst, want)
 		}
 	}
-	// A Git entry may take its repo from the Blueprint rather than declare
-	// one; on an image-backed service that is a source switch too (w8/m70).
-	if omits("repo") && !present("image") && want.Repo != "" && prebuiltImageSource(*dst) {
-		applyBlueprintRepo(dst, want)
-	}
-	// buildSource links the service to a build source, which then provides
-	// all its source and build configuration; an entry that builds its own
-	// source again unlinks it (ADR097 § Blueprints).
-	if applies("buildSource") && want.BuildSource != nil && (dst.BuildSource == nil || dst.BuildSource.Name != want.BuildSource.Name) {
-		linkBuildSourceSpec(dst, *want.BuildSource)
-	}
-	if omits("buildSource") && dst.BuildSource != nil && (dst.Repo != "" || dst.Image != "" || want.Repo != "" || want.Image != "") {
-		if dst.Repo == "" && dst.Image == "" {
-			dst.Repo, dst.Image, dst.Branch = want.Repo, want.Image, want.Branch
-		}
-		dst.BuildSource = nil
-	}
-	// A native or buildpack start command was baked into the image it built;
-	// left on a prebuilt image it would run as that image's /bin/sh command
-	// override, so a switch that declares no command drops it (w8/m70).
-	if prebuiltImageSource(*dst) && !prebuiltImageSource(before) && !present("startCommand") && !present("dockerCommand") &&
-		!readsDockerCommand(buildStrategy(before)) {
-		dst.StartCommand = ""
-	}
-
-	// runtime and x-bex.builder are one build strategy with several
-	// spellings, and an export writes a service's effective one (w4/193): a
-	// Dockerfile build with no spec.runtime as runtime docker, a prebuilt
-	// image as runtime image. Judged after every other field, against the
-	// source and build inputs the sync leaves, declaring the strategy the
-	// service builds with keeps its spelling, so bex's own export re-plans as
-	// noop (w5/m117). An omitted builder is preserved, as before.
-	if applies("runtime", "builder") {
-		next := *dst
-		// A probe of either half judges the pair the file declares, not the
-		// half alone: a Dockerfile build switching to the buildpack spelling
-		// (runtime docker beside x-bex.builder buildpack) moves the strategy
-		// only jointly, so an isolated probe would read a Dockerfile build
-		// either way and the plan would name nothing. Presence, not scope,
-		// decides each half: an undeclared half keeps the live value, as the
-		// whole apply does.
-		if present("runtime") {
-			next.Runtime = want.Runtime
-		}
-		if present("builder") {
-			next.Builder = want.Builder
-		}
-		// A source-kind switch takes the declared strategy even where the
-		// left-behind spelling resolves to the same build (a stale runtime
-		// image on a new repo reads as a Dockerfile build, w8/m70). The
-		// declared kind decides, so a runtime-only plan probe agrees.
-		if prebuiltImageSource(want) != prebuiltImageSource(before) || buildStrategy(next) != buildStrategy(*dst) {
-			dst.Runtime, dst.Builder = next.Runtime, next.Builder
-			// The Dockerfile-build settings an omission would keep do nothing
-			// on another build, which create and update refuse (w5/090). One
-			// the file declares there is refused before any apply.
-			if buildStrategy(*dst) != buildDockerfile {
-				if !present("dockerfilePath") {
-					dst.DockerfilePath = ""
-				}
-				if !present("dockerContext") {
-					dst.DockerContext = ""
-				}
-			}
-		}
-	}
-
-	if applies("buildFilter") {
-		if want.BuildFilter == nil {
-			dst.BuildFilter = nil
-		} else {
-			dst.BuildFilter = want.BuildFilter.DeepCopy()
-		}
-	} else if omits("buildFilter") && blueprintServiceOmission("buildFilter") == BlueprintClearOnOmission {
-		dst.BuildFilter = nil
-	}
-
-	// A declared scaling block owns autoscaling, and no count is applied beside
-	// it. numInstances alone stores the manual count and leaves autoscaling as
-	// it is: Render's numInstances "has no effect for services with autoscaling
-	// enabled", and a service "retains any existing autoscaling settings unless
-	// you add the scaling field" (render.com/docs/blueprint-spec, w4/m694).
-	if applies("scaling") {
-		if want.Autoscaling == nil {
-			turnOffAutoscaling(dst)
-		} else {
-			next := want.Autoscaling.DeepCopy()
-			// A file cannot name a turned-off criterion's percentage, so the
-			// one kept for it stays (w9/111).
-			if kept := before.Autoscaling; kept != nil {
-				next.DisabledCPUPercent = keptPercent(next.DisabledCPUPercent, next.TargetCPUPercent, kept.DisabledCPUPercent)
-				next.DisabledMemoryPercent = keptPercent(next.DisabledMemoryPercent, next.TargetMemoryPercent, kept.DisabledMemoryPercent)
-			}
-			dst.Autoscaling = next
-		}
-	} else if applies("numInstances") && !present("scaling") {
-		dst.Replicas = want.Replicas
-	}
-
-	// A service created when the hook was injected as its pre-deploy command
-	// (w8/m63) carries the hook text in the command slot with no hook field
-	// of its own: declaring the hook moves it out, so a spent hook is
-	// dropped and a pending one runs once instead of on every deploy. A
-	// real regular command — anything but the declared hook text on a
-	// service that never split — is preserved, as an omitted
-	// preDeployCommand always is (BlueprintPreserveOnOmission). Only the
-	// whole apply and the command's own probe judge it, so an unrelated
-	// field's probe never reports a change the file never asks for.
-	if (only == "" || only == "preDeployCommand") &&
-		!present("preDeployCommand") && present("initialDeployHook") &&
-		before.InitialDeployHook == "" &&
-		strings.TrimSpace(dst.PreDeployCommand) != "" &&
-		dst.PreDeployCommand == blueprintDeclaredHook(fields) {
-		dst.PreDeployCommand = ""
-	}
-
-	// A sync that moves a paid service to Free clears a stored pre-deploy
-	// command the manifest omits, as SetPlan does on the same move (w4/762):
-	// a free service carrying a paid-plan command is an end state every
-	// other writer refuses (checkPreDeployPlan), and the deploy would keep
-	// running the step. A declared command — even empty — stays owned by
-	// its own applier, and a legacy free service's command is preserved, as
-	// on the interactive move. Only the whole apply and the command's own
-	// probe judge it, so an unrelated field's probe never reports a change
-	// the file never asks for.
-	if (only == "" || only == "preDeployCommand") &&
-		!present("preDeployCommand") &&
-		present("plan") && want.Tier == "free" && core.PaidPlan(before.Tier) &&
-		strings.TrimSpace(dst.PreDeployCommand) != "" {
-		dst.PreDeployCommand = ""
-	}
+	p.applySource(dst, want, before)
+	p.applyBuildStrategy(dst, want, before)
+	p.applyBuildFilter(dst, want)
+	p.applyScaling(dst, want, before)
+	p.applyPreDeployCommand(dst, want, before)
 
 	// The disk rules hold for the service the sync leaves, not only for the
 	// fields one file declares together (validateCreateDisk): a disk attached,
@@ -582,48 +431,256 @@ func probeBlueprintServiceSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpe
 	// field that no longer fits it. Only the whole apply is judged: a
 	// single-field probe sees a combination the file never asks for.
 	if only == "" {
-		broken := diskShapeRefusals(before)
-		for _, refusal := range diskShapeRefusals(*dst) {
-			if slices.ContainsFunc(broken, func(b diskShapeRefusal) bool { return b.field == refusal.field }) {
-				continue
-			}
-			field, message := refusal.field, refusal.message
-			// The autoscaling is the live service's, and no field of the file
-			// turns it off (numInstances leaves it on, w4/m694), so the way
-			// out is on the service, as validateDisk words it.
-			if field == "scaling" && !present("scaling") {
-				message += "; turn autoscaling off on the service first"
-			}
-			if before.Disk == nil {
-				field = "disk"
-			}
-			*dst = before
-			return false, &BlueprintFieldConflictError{Path: field, Message: message}
-		}
-		// A disk attached outside the Blueprint meets a delay the file
-		// declares: refused as Render refuses the two in one file.
-		if dst.Disk != nil && present("maxShutdownDelaySeconds") {
-			*dst = before
-			return false, &BlueprintFieldConflictError{Path: "maxShutdownDelaySeconds", Message: diskShutdownDelayRefusal}
-		}
-		// A plan downgrade to Free must obey the same active-autoscaling,
-		// instance-cap and Maintenance Mode guards as SetPlan (w6/m795,
-		// w5/m931), judged on the merged spec so a Blueprint that scales down
-		// or clears maintenanceMode in the same sync still succeeds.
-		if present("plan") && dst.Tier != before.Tier {
-			err := planDowngradeError(&appv1alpha1.App{Spec: *dst}, dst.Tier, planLabel(dst.Tier))
-			if err == nil {
-				err = freePlanMaintenanceError(dst.Tier, dst.MaintenanceMode)
-			}
-			if err != nil {
-				msg := strings.TrimPrefix(err.Error(), core.ErrBadRequest.Error()+": ")
-				*dst = before
-				return false, &BlueprintFieldConflictError{Path: "plan", Message: msg}
-			}
+		if err := p.refuseServiceShape(dst, before); err != nil {
+			return false, err
 		}
 	}
 
 	return !reflect.DeepEqual(before, *dst), nil
+}
+
+// blueprintServiceProbe is the fields one Blueprint entry declares and, for
+// a plan probe, the one path it judges (only; empty for the whole apply).
+type blueprintServiceProbe struct {
+	fields map[string]BlueprintField
+	only   string
+}
+
+// present reports whether the entry declares name.
+func (p blueprintServiceProbe) present(name string) bool {
+	_, ok := p.fields[name]
+	return ok
+}
+
+func (p blueprintServiceProbe) inScope(name string) bool { return p.only == "" || p.only == name }
+
+// applies reports whether any of names is declared and judged.
+func (p blueprintServiceProbe) applies(names ...string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return p.inScope(name) && p.present(name) })
+}
+
+// omits reports whether name is judged and left undeclared.
+func (p blueprintServiceProbe) omits(name string) bool { return p.inScope(name) && !p.present(name) }
+
+// refuseOverBudget refuses a disk shrink, and routes or headers over their
+// limits, before anything is written.
+func (p blueprintServiceProbe) refuseOverBudget(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) error {
+	// Refuse a shrink before anything is written, the same way the database
+	// twin below refuses one. A disk cannot be shrunk at any layer — CRD, API,
+	// or store — so a Blueprint that asks for it has to fail with a source
+	// location rather than be silently clamped to the current size.
+	if p.applies("disk") && want.Disk != nil && dst.Disk != nil && want.Disk.SizeGB < dst.Disk.SizeGB {
+		return &BlueprintFieldConflictError{
+			Path:    "disk.sizeGB",
+			Message: fmt.Sprintf("cannot shrink an existing disk (currently %dGB)", dst.Disk.SizeGB),
+		}
+	}
+	if p.applies("routes") {
+		if err := blueprintRuleBudget("routes", dst.Routes, want.Routes, blueprintRouteKey, maxStaticRoutes); err != nil {
+			return err
+		}
+	}
+	if p.applies("headers") {
+		if err := blueprintRuleBudget("headers", dst.Headers, want.Headers, blueprintHeaderKey, maxStaticHeaders); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applySource takes the repo or build source the entry declares, or the one
+// an omission implies.
+func (p blueprintServiceProbe) applySource(dst *appv1alpha1.AppSpec, want, before appv1alpha1.AppSpec) {
+	// A Git entry may take its repo from the Blueprint rather than declare
+	// one; on an image-backed service that is a source switch too (w8/m70).
+	if p.omits("repo") && !p.present("image") && want.Repo != "" && prebuiltImageSource(*dst) {
+		applyBlueprintRepo(dst, want)
+	}
+	// buildSource links the service to a build source, which then provides
+	// all its source and build configuration; an entry that builds its own
+	// source again unlinks it (ADR097 § Blueprints).
+	if p.applies("buildSource") && want.BuildSource != nil && (dst.BuildSource == nil || dst.BuildSource.Name != want.BuildSource.Name) {
+		linkBuildSourceSpec(dst, *want.BuildSource)
+	}
+	if p.omits("buildSource") && dst.BuildSource != nil && (dst.Repo != "" || dst.Image != "" || want.Repo != "" || want.Image != "") {
+		if dst.Repo == "" && dst.Image == "" {
+			dst.Repo, dst.Image, dst.Branch = want.Repo, want.Image, want.Branch
+		}
+		dst.BuildSource = nil
+	}
+	// A native or buildpack start command was baked into the image it built;
+	// left on a prebuilt image it would run as that image's /bin/sh command
+	// override, so a switch that declares no command drops it (w8/m70).
+	if prebuiltImageSource(*dst) && !prebuiltImageSource(before) && !p.present("startCommand") && !p.present("dockerCommand") &&
+		!readsDockerCommand(buildStrategy(before)) {
+		dst.StartCommand = ""
+	}
+}
+
+// applyBuildStrategy takes the runtime and builder the entry declares.
+func (p blueprintServiceProbe) applyBuildStrategy(dst *appv1alpha1.AppSpec, want, before appv1alpha1.AppSpec) {
+	// runtime and x-bex.builder are one build strategy with several
+	// spellings, and an export writes a service's effective one (w4/193): a
+	// Dockerfile build with no spec.runtime as runtime docker, a prebuilt
+	// image as runtime image. Judged after every other field, against the
+	// source and build inputs the sync leaves, declaring the strategy the
+	// service builds with keeps its spelling, so bex's own export re-plans as
+	// noop (w5/m117). An omitted builder is preserved, as before.
+	if p.applies("runtime", "builder") {
+		next := *dst
+		// A probe of either half judges the pair the file declares, not the
+		// half alone: a Dockerfile build switching to the buildpack spelling
+		// (runtime docker beside x-bex.builder buildpack) moves the strategy
+		// only jointly, so an isolated probe would read a Dockerfile build
+		// either way and the plan would name nothing. Presence, not scope,
+		// decides each half: an undeclared half keeps the live value, as the
+		// whole apply does.
+		if p.present("runtime") {
+			next.Runtime = want.Runtime
+		}
+		if p.present("builder") {
+			next.Builder = want.Builder
+		}
+		// A source-kind switch takes the declared strategy even where the
+		// left-behind spelling resolves to the same build (a stale runtime
+		// image on a new repo reads as a Dockerfile build, w8/m70). The
+		// declared kind decides, so a runtime-only plan probe agrees.
+		if prebuiltImageSource(want) != prebuiltImageSource(before) || buildStrategy(next) != buildStrategy(*dst) {
+			dst.Runtime, dst.Builder = next.Runtime, next.Builder
+			// The Dockerfile-build settings an omission would keep do nothing
+			// on another build, which create and update refuse (w5/090). One
+			// the file declares there is refused before any apply.
+			if buildStrategy(*dst) != buildDockerfile {
+				if !p.present("dockerfilePath") {
+					dst.DockerfilePath = ""
+				}
+				if !p.present("dockerContext") {
+					dst.DockerContext = ""
+				}
+			}
+		}
+	}
+}
+
+// applyBuildFilter takes the declared build filter; an omitted one clears it.
+func (p blueprintServiceProbe) applyBuildFilter(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) {
+	if p.applies("buildFilter") {
+		if want.BuildFilter == nil {
+			dst.BuildFilter = nil
+		} else {
+			dst.BuildFilter = want.BuildFilter.DeepCopy()
+		}
+	} else if p.omits("buildFilter") && blueprintServiceOmission("buildFilter") == BlueprintClearOnOmission {
+		dst.BuildFilter = nil
+	}
+}
+
+// applyScaling takes the declared autoscaling, or the instance count beside
+// none.
+func (p blueprintServiceProbe) applyScaling(dst *appv1alpha1.AppSpec, want, before appv1alpha1.AppSpec) {
+	// A declared scaling block owns autoscaling, and no count is applied beside
+	// it. numInstances alone stores the manual count and leaves autoscaling as
+	// it is: Render's numInstances "has no effect for services with autoscaling
+	// enabled", and a service "retains any existing autoscaling settings unless
+	// you add the scaling field" (render.com/docs/blueprint-spec, w4/m694).
+	if p.applies("scaling") {
+		if want.Autoscaling == nil {
+			turnOffAutoscaling(dst)
+		} else {
+			next := want.Autoscaling.DeepCopy()
+			// A file cannot name a turned-off criterion's percentage, so the
+			// one kept for it stays (w9/111).
+			if kept := before.Autoscaling; kept != nil {
+				next.DisabledCPUPercent = keptPercent(next.DisabledCPUPercent, next.TargetCPUPercent, kept.DisabledCPUPercent)
+				next.DisabledMemoryPercent = keptPercent(next.DisabledMemoryPercent, next.TargetMemoryPercent, kept.DisabledMemoryPercent)
+			}
+			dst.Autoscaling = next
+		}
+	} else if p.applies("numInstances") && !p.present("scaling") {
+		dst.Replicas = want.Replicas
+	}
+}
+
+// applyPreDeployCommand drops a stored pre-deploy command the entry moves to
+// its hook, or that its Free plan cannot run.
+func (p blueprintServiceProbe) applyPreDeployCommand(dst *appv1alpha1.AppSpec, want, before appv1alpha1.AppSpec) {
+	// A service created when the hook was injected as its pre-deploy command
+	// (w8/m63) carries the hook text in the command slot with no hook field
+	// of its own: declaring the hook moves it out, so a spent hook is
+	// dropped and a pending one runs once instead of on every deploy. A
+	// real regular command — anything but the declared hook text on a
+	// service that never split — is preserved, as an omitted
+	// preDeployCommand always is (BlueprintPreserveOnOmission). Only the
+	// whole apply and the command's own probe judge it, so an unrelated
+	// field's probe never reports a change the file never asks for.
+	if (p.only == "" || p.only == "preDeployCommand") &&
+		!p.present("preDeployCommand") && p.present("initialDeployHook") &&
+		before.InitialDeployHook == "" &&
+		strings.TrimSpace(dst.PreDeployCommand) != "" &&
+		dst.PreDeployCommand == blueprintDeclaredHook(p.fields) {
+		dst.PreDeployCommand = ""
+	}
+
+	// A sync that moves a paid service to Free clears a stored pre-deploy
+	// command the manifest omits, as SetPlan does on the same move (w4/762):
+	// a free service carrying a paid-plan command is an end state every
+	// other writer refuses (checkPreDeployPlan), and the deploy would keep
+	// running the step. A declared command — even empty — stays owned by
+	// its own applier, and a legacy free service's command is preserved, as
+	// on the interactive move. Only the whole apply and the command's own
+	// probe judge it, so an unrelated field's probe never reports a change
+	// the file never asks for.
+	if (p.only == "" || p.only == "preDeployCommand") &&
+		!p.present("preDeployCommand") &&
+		p.present("plan") && want.Tier == "free" && core.PaidPlan(before.Tier) &&
+		strings.TrimSpace(dst.PreDeployCommand) != "" {
+		dst.PreDeployCommand = ""
+	}
+}
+
+// refuseServiceShape refuses the disk, shutdown-delay and Free-plan rules the
+// whole apply breaks, restoring dst to before.
+func (p blueprintServiceProbe) refuseServiceShape(dst *appv1alpha1.AppSpec, before appv1alpha1.AppSpec) error {
+	broken := diskShapeRefusals(before)
+	for _, refusal := range diskShapeRefusals(*dst) {
+		if slices.ContainsFunc(broken, func(b diskShapeRefusal) bool { return b.field == refusal.field }) {
+			continue
+		}
+		field, message := refusal.field, refusal.message
+		// The autoscaling is the live service's, and no field of the file
+		// turns it off (numInstances leaves it on, w4/m694), so the way
+		// out is on the service, as validateDisk words it.
+		if field == "scaling" && !p.present("scaling") {
+			message += "; turn autoscaling off on the service first"
+		}
+		if before.Disk == nil {
+			field = "disk"
+		}
+		*dst = before
+		return &BlueprintFieldConflictError{Path: field, Message: message}
+	}
+	// A disk attached outside the Blueprint meets a delay the file
+	// declares: refused as Render refuses the two in one file.
+	if dst.Disk != nil && p.present("maxShutdownDelaySeconds") {
+		*dst = before
+		return &BlueprintFieldConflictError{Path: "maxShutdownDelaySeconds", Message: diskShutdownDelayRefusal}
+	}
+	// A plan downgrade to Free must obey the same active-autoscaling,
+	// instance-cap and Maintenance Mode guards as SetPlan (w6/m795,
+	// w5/m931), judged on the merged spec so a Blueprint that scales down
+	// or clears maintenanceMode in the same sync still succeeds.
+	if p.present("plan") && dst.Tier != before.Tier {
+		err := planDowngradeError(&appv1alpha1.App{Spec: *dst}, dst.Tier, planLabel(dst.Tier))
+		if err == nil {
+			err = freePlanMaintenanceError(dst.Tier, dst.MaintenanceMode)
+		}
+		if err != nil {
+			msg := strings.TrimPrefix(err.Error(), core.ErrBadRequest.Error()+": ")
+			*dst = before
+			return &BlueprintFieldConflictError{Path: "plan", Message: msg}
+		}
+	}
+	return nil
 }
 
 // mergeBlueprintRules is how a declared `routes` or `headers` list syncs onto a

@@ -1791,295 +1791,312 @@ func view(r store.ServiceEventRow, service string) Event {
 	}
 	switch r.Source {
 	case store.EventSourceDeploy:
-		ev.Details.DeployID = r.DeployID
-		ev.Details.BuildID = r.DeployBuildID
-		// Enrich with deploy details for dashboard display (w1/m47)
-		ev.Details.Image = store.PublicImageRef(r.Image)
-		if ev.Details.Image != "" {
-			// Render's image.sha rides with the image, as on Deploy.imageSha.
-			ev.Details.ImageSHA = r.ImageSHA
-		}
-		ev.Details.CommitID = r.CommitID
-		ev.Details.CommitMessage = r.CommitMessage
-		ev.Details.StartedAt = r.StartedAt
-		ev.Details.FinishedAt = r.FinishedAt
-		// Same field server_restarted uses: the opener's identity subject
-		// (empty for unattributed git/hook triggers) — w4/072.
-		ev.Details.TriggeredByUser = r.Caller
-		if r.Phase == store.EventPhaseStarted {
-			ev.Type = TypeDeployStarted
-			ev.Details.Trigger = deployTrigger(r)
-			// w4/m112: while this deploy is still open, say why it is not
-			// progressing — the same column the deploy detail page reads, so
-			// the two surfaces cannot disagree. The store clears it as the row
-			// goes terminal, at which point the ended row's failureReason
-			// above owns the story.
-			ev.Details.StallReason = r.StallReason
-		} else {
-			ev.Type = TypeDeployEnded
-			ev.Details.DeployStatus = store.RenderDeployStatus(r.Status)
-			ev.Details.PreDeployStatus = r.PreDeployStatus
-			// The richer status and the reason ride only on failures (w1/m138):
-			// Render's succeeded/canceled already badge unambiguously. Gated on
-			// the closed failure vocabulary, not on "not succeeded" — an
-			// unrecognized status string must never be echoed onto a surface
-			// (TestEventsNeverCarryValues).
-			if store.DeployFailureStatus(r.Status) {
-				ev.Details.FullDeployStatus = r.Status
-				ev.Details.FailureReason = r.FailureReason
-			}
-			// w4/089: a supersede cancel carries a neutral cancelReason (+
-			// reasonCode) so the events feed can tell it apart from a user
-			// cancel, which leaves both empty.
-			if r.CancelReason != "" {
-				ev.Details.CancelReason = r.CancelReason
-				ev.Details.ReasonCode = r.ReasonCode
-			}
-			ev.Details.EndReason = deployEndReason(r)
-		}
+		viewDeploy(&ev, r)
 	case store.EventSourceAudit:
-		ev.Type = eventTypes[r.Verb]
-		if ev.Type == "" {
-			ev.Type = databaseAuditEventTypes[r.Verb]
-		}
-		actor := r.Caller
-		if r.ServiceEventActor != nil {
-			actor = *r.ServiceEventActor
-		}
-		// Only disk verbs record a disk (w2/064, w3/m317).
-		if r.DiskID != nil {
-			ev.Details.DiskID = *r.DiskID
-		}
-		switch ev.Type {
-		case TypeSuspenderAdded, TypeSuspenderRemoved:
-			if actor != "" {
-				ev.Details.Actor = "user"
-				if ev.Type == TypeSuspenderAdded {
-					ev.Details.SuspendedByUser = callerRef(actor)
-				} else {
-					ev.Details.ResumedByUser = callerRef(actor)
-				}
-			}
-		case TypeServerRestarted, TypeDiskSnapshotRestored:
-			ev.Details.TriggeredByUser = actor
-			if r.ServiceEventActor != nil {
-				ev.Details.User = callerRef(actor)
-			}
-			if ev.Type == TypeDiskSnapshotRestored {
-				ev.Details.InstanceID = ev.ServiceID
-				ev.Details.SnapshotCreatedAt = r.DiskSnapshotCreatedAt
-			}
-		case TypePlanChanged:
-			ev.Details.PlanFrom = r.PlanFrom
-			ev.Details.PlanTo = r.PlanTo
-		case TypeInstanceCountChanged:
-			ev.Details.InstanceCountFrom = r.InstanceCountFrom
-			ev.Details.InstanceCountTo = r.InstanceCountTo
-		case TypeAutoscalingConfigChanged:
-			ev.Details.AutoscalingMinFrom = r.AutoscalingMinFrom
-			ev.Details.AutoscalingMaxFrom = r.AutoscalingMaxFrom
-			ev.Details.AutoscalingMinTo = r.AutoscalingMinTo
-			ev.Details.AutoscalingMaxTo = r.AutoscalingMaxTo
-			ev.Details.AutoscalingCPUFrom, ev.Details.AutoscalingCPUTo = r.AutoscalingCPUFrom, r.AutoscalingCPUTo
-			ev.Details.AutoscalingMemoryFrom, ev.Details.AutoscalingMemoryTo = r.AutoscalingMemoryFrom, r.AutoscalingMemoryTo
-			ev.Details.AutoscalingEnabledFrom = r.AutoscalingEnabledFrom
-		case TypeServiceMoved:
-			ev.Details.ProjectFrom = r.ProjectFrom
-			ev.Details.ProjectTo = r.ProjectTo
-			if r.EnvironmentFrom != nil {
-				environmentID := ids.EnvironmentPublicID(*r.EnvironmentFrom)
-				ev.Details.EnvironmentFrom = &environmentID
-			}
-			if r.EnvironmentTo != nil {
-				environmentID := ids.EnvironmentPublicID(*r.EnvironmentTo)
-				ev.Details.EnvironmentTo = &environmentID
-			}
-		case TypePostgresCreated, TypePostgresRestarted:
-			ev.Details.User = callerRef(r.Caller)
-		case TypePostgresHAStatusChanged:
-			ev.Details.HighAvailabilityEnabled = r.HighAvailabilityEnabled
-			ev.Details.User = callerRef(actor)
-		case TypePostgresBackupStarted:
-			ev.Details.User = callerRef(actor)
-		case TypePostgresConnectionPoolEnabledChanged:
-			ev.Details.ConnectionPoolEnabled, ev.Details.User = r.ConnectionPoolEnabled, callerRef(r.Caller)
-		case TypePostgresDiskAutoscalingEnabledChanged:
-			ev.Details.DiskAutoscalingEnabled = r.DiskAutoscalingEnabled
-		case TypePostgresDiskSizeChanged:
-			ev.Details.DiskSizeFromGB, ev.Details.DiskSizeGB, ev.Details.User = r.DiskSizeFromGB, r.DiskSizeGB, callerRef(r.Caller)
-		case TypePostgresReadReplicasChanged:
-			ev.Details.ReadReplicasFrom, ev.Details.ReadReplicasTo = r.ReadReplicasFrom, r.ReadReplicasTo
-		case TypeDiskCreated, TypeDiskUpdated, TypeDiskDeleted:
-			ev.Details.DiskSizeFromGB, ev.Details.DiskSizeGB = r.DiskSizeFromGB, r.DiskSizeGB
-		case TypeMaintenanceModeEnabled:
-			ev.Details.MaintenanceEnabled = r.MaintenanceModeTo
-		case TypeMaintenanceModeURIUpdated:
-			ev.Details.MaintenanceURIFrom, ev.Details.MaintenanceURITo = r.MaintenanceURIFrom, r.MaintenanceURITo
-		case TypeEnvGroupLinked, TypeEnvGroupUnlinked:
-			if r.EnvGroupID != nil {
-				ev.Details.EnvGroupID = *r.EnvGroupID
-			}
-			if r.EnvGroupName != nil {
-				ev.Details.EnvGroupName = *r.EnvGroupName
-			}
-		case TypeDisplayNameChanged:
-			if r.DisplayNameFrom != nil && r.DisplayNameTo != nil {
-				ev.Details.DisplayNameFrom, ev.Details.DisplayNameTo = *r.DisplayNameFrom, *r.DisplayNameTo
-			}
-		case TypeArtifactSourceChanged:
-			if r.BuildSourceFrom == nil && r.BuildSourceTo == nil {
-				// Pre-w4/m510 apps.LinkBuildSource rows carried neither side
-				// (their sibling feed_only SetSourceAndRegistryCredential row
-				// is already the service event). Drop here so Get answers 404.
-				ev.Type = ""
-				break
-			}
-			if r.BuildSourceFrom != nil {
-				ev.Details.FromBuildSourceID = *r.BuildSourceFrom
-			}
-			if r.BuildSourceTo != nil {
-				ev.Details.ToBuildSourceID = *r.BuildSourceTo
-			}
-		case TypeCustomDomainAdded, TypeCustomDomainRemoved, TypeCustomDomainVerified:
-			if r.Domain != nil {
-				ev.Details.Domain = *r.Domain
-			}
-		case TypeKeyValueConfigRestart:
-			ev.Details.MaxmemoryPolicy = r.MaxmemoryPolicy
-			ev.Details.PersistenceMode = r.PersistenceMode
-		case TypeEdgeCacheEnabled, TypeEdgeCachePurged:
-			// A profile save names the way it turned the cache (w9/m345);
-			// one that left it as it was is no event, and Get answers 404.
-			if slices.Contains(core.EdgeCacheToggleVerbs, r.Verb) {
-				ev.Type, _ = store.ToggleEvent(r.EdgeCacheEnabledTo, TypeEdgeCacheEnabled, TypeEdgeCacheDisabled)
-			}
-			ev.Details.EdgeCacheTrigger = &EdgeCacheTrigger{System: r.Verb == core.AuditVerbSetPlanEdgeCache, User: callerRef(r.Caller)}
-		case TypeAutoDeployChanged:
-			// Discriminate: new rows carry the boolean; legacy rows keep the bex name.
-			if t, ok := store.ToggleEvent(r.AutoDeployEnabled, TypeAutoDeployEnabled, TypeAutoDeployDisabled); ok {
-				ev.Type = t
-			}
-			ev.Details.AutoDeployTrigger, ev.Details.AutoDeployReason = r.AutoDeployTrigger, r.AutoDeployReason
-		}
+		viewAudit(&ev, r)
 	case store.EventSourceFact:
-		ev.Type = r.FactType
-		ev.Details.DeployID = r.DeployID
-		ev.Details.Image = store.PublicImageRef(r.Image)
-		ev.Details.CommitID = r.CommitID
-		ev.Details.ReasonCode = r.ReasonCode
-		ev.Details.CancelReason = r.CancelReason
-		ev.Details.InstanceID = r.InstanceID
-		ev.Details.FromCount = r.FromCount
-		ev.Details.ToCount = r.ToCount
-		ev.Details.BranchFrom = r.BranchFrom
-		ev.Details.BranchTo = r.BranchTo
-		ev.Details.CommitURL = r.CommitURL
-		ev.Details.Status = r.FactStatus
-		ev.Details.CronJobRunID = r.FactRunID
-		if ev.Type == TypeCronJobRunEnded || ev.Type == TypePostgresUpgradeStarted ||
-			ev.Type == TypePostgresBackupCompleted || ev.Type == TypePostgresBackupFailed {
-			ev.Details.User = callerRef(r.Caller)
-		}
-		if ev.Type == TypeCronJobRunStarted && r.FactRunID == "" {
-			if name, ok := store.CronRunNameFromStartedKey(r.Key); ok {
-				ev.Details.CronJobRunID = ids.Derive(ids.CronRun, name)
-			}
-		}
-		ev.Details.ExitCode = r.FactExitCode
-		ev.Details.LeaderID = r.LeaderID
-		ev.Details.VersionFrom, ev.Details.VersionTo = r.VersionFrom, r.VersionTo
-		if u := r.DiskUsage; u != nil {
-			usage, threshold := u.UsagePercent, u.ThresholdPercent
-			ev.Details.DiskID, ev.Details.DiskName, ev.Details.MountPath = u.DiskID, u.DiskName, u.MountPath
-			ev.Details.UsagePercent, ev.Details.ThresholdPercent = &usage, &threshold
-		}
-		switch ev.Type {
-		case TypeBuildStarted:
-			// w4/710: build_started sends Render's required buildId (the
-			// deploy's dep- id, or bld- for a build-source carrier) and its
-			// deploy's trigger (w4/639).
-			ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
-			ev.Details.Trigger = deployTrigger(r)
-		case TypeBuildEnded:
-			ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
-			ev.Details.EndReason = buildEndReason(r, service)
-			// GraphQL reads the limit beside reasonCode oom_killed, as it
-			// does on server_failed.
-			ev.Details.MemoryLimit = r.BuildMemoryLimit
-		case TypePreDeployStarted:
-			ev.Details.DeployCommandExecutionID = r.DeployID
-		case TypePreDeployEnded:
-			ev.Details.DeployCommandExecutionID = r.DeployID
-			ev.Details.EndReason = preDeployEndReason(r)
-		case TypePipelineMinutesExhausted:
-			// The build and trigger of the deploy whose build was refused
-			// (w9/m345); the store joins that deploy's row.
-			ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
-			ev.Details.Trigger = deployTrigger(r)
-		case TypeZeroDowntimeRedeployStarted:
-			ev.Details.RedeployTrigger = r.ReasonCode
-			ev.Details.ReasonCode = ""
-		case TypeZeroDowntimeRedeployEnded:
-			ev.Details.ReasonCode = ""
-		case TypeSuspenderAdded, TypeSuspenderRemoved:
-			// A platform hold: the fact's reason is the suspender kind,
-			// Render's required actor (w5/m776).
-			ev.Details.Actor = r.ReasonCode
-			ev.Details.ReasonCode = ""
-		case TypeArtifactFetchFailed:
-			ev.Details.BuildID = r.ArtifactBuildID
-			ev.Details.Message = r.ArtifactMessage
-		case TypeServerFailed:
-			if r.ReasonCode == store.EventReasonEvicted {
-				ev.Details.EvictionReason = r.ServerFailedMessage
-			} else {
-				ev.Details.HealthCheckResult = r.ServerFailedMessage
-			}
-		case TypeCronJobRunEnded:
-			if r.ReasonCode == store.EventReasonOOMKilled {
-				ev.Details.MemoryLimit = r.FactMemoryLimit
-			}
-		case TypeJobRunEnded:
-			// Feed keys carry the "fact:" prefix the SQL composition adds;
-			// JobIDFromRunEndedKey reads the source key the jobs service
-			// recorded, so trim the prefix first.
-			ev.Details.JobID, _ = store.JobIDFromRunEndedKey(strings.TrimPrefix(r.Key, "fact:"))
-			if r.FactStatus != store.EventStatusFailed {
-				ev.Details.ReasonCode = ""
-				ev.Details.ExitCode = nil
-				break
-			}
-			switch r.ReasonCode {
-			case store.EventReasonOOMKilled:
-				ev.Details.MemoryLimit = r.FactMemoryLimit
-			case store.EventReasonEvicted:
-				ev.Details.EvictionReason = r.JobEvictionReason
-			}
-		case TypeImagePullFailed:
-			ev.Details.Message = r.ImagePullMessage
-		case TypeAutoscalingStarted:
-			ev.Details.CurrentCPU = r.CurrentCPU
-			ev.Details.TargetCPU = r.TargetCPU
-			ev.Details.CurrentMemory = r.CurrentMemory
-			ev.Details.TargetMemory = r.TargetMemory
-			ev.Details.AutoscalingReason = deriveAutoscalingReason(
-				r.FromCount, r.ToCount, r.CurrentCPU, r.TargetCPU, r.CurrentMemory, r.TargetMemory,
-			)
-		case TypeAutoscalingEnded:
-			ev.Details.AutoscalingReason = deriveAutoscalingReason(
-				r.FromCount, r.ToCount, r.CurrentCPU, r.TargetCPU, r.CurrentMemory, r.TargetMemory,
-			)
-		case TypePostgresWALArchiveFailed:
-			ev.Details.CoverageEnd = r.WALCoverageEnd
-		case TypePostgresBackupCompleted, TypePostgresBackupFailed,
-			TypePostgresPITRCheckpointCompleted, TypePostgresPITRCheckpointFailed:
-			ev.Details.RuntimeInSeconds = r.RuntimeSeconds
-		case TypePostgresRestoreSucceeded:
-			ev.Details.SourceDatabaseID = r.SourceDatabaseID
-			ev.Details.RecoveryTargetTime = r.RecoveryTargetTime
-		}
+		viewFact(&ev, r, service)
 	}
 	return ev
+}
+
+// viewDeploy fills a deploy row: deploy_started while the deploy is open,
+// deploy_ended once it is terminal.
+func viewDeploy(ev *Event, r store.ServiceEventRow) {
+	ev.Details.DeployID = r.DeployID
+	ev.Details.BuildID = r.DeployBuildID
+	// Enrich with deploy details for dashboard display (w1/m47)
+	ev.Details.Image = store.PublicImageRef(r.Image)
+	if ev.Details.Image != "" {
+		// Render's image.sha rides with the image, as on Deploy.imageSha.
+		ev.Details.ImageSHA = r.ImageSHA
+	}
+	ev.Details.CommitID = r.CommitID
+	ev.Details.CommitMessage = r.CommitMessage
+	ev.Details.StartedAt = r.StartedAt
+	ev.Details.FinishedAt = r.FinishedAt
+	// Same field server_restarted uses: the opener's identity subject
+	// (empty for unattributed git/hook triggers) — w4/072.
+	ev.Details.TriggeredByUser = r.Caller
+	if r.Phase == store.EventPhaseStarted {
+		ev.Type = TypeDeployStarted
+		ev.Details.Trigger = deployTrigger(r)
+		// w4/m112: while this deploy is still open, say why it is not
+		// progressing — the same column the deploy detail page reads, so
+		// the two surfaces cannot disagree. The store clears it as the row
+		// goes terminal, at which point the ended row's failureReason
+		// above owns the story.
+		ev.Details.StallReason = r.StallReason
+	} else {
+		ev.Type = TypeDeployEnded
+		ev.Details.DeployStatus = store.RenderDeployStatus(r.Status)
+		ev.Details.PreDeployStatus = r.PreDeployStatus
+		// The richer status and the reason ride only on failures (w1/m138):
+		// Render's succeeded/canceled already badge unambiguously. Gated on
+		// the closed failure vocabulary, not on "not succeeded" — an
+		// unrecognized status string must never be echoed onto a surface
+		// (TestEventsNeverCarryValues).
+		if store.DeployFailureStatus(r.Status) {
+			ev.Details.FullDeployStatus = r.Status
+			ev.Details.FailureReason = r.FailureReason
+		}
+		// w4/089: a supersede cancel carries a neutral cancelReason (+
+		// reasonCode) so the events feed can tell it apart from a user
+		// cancel, which leaves both empty.
+		if r.CancelReason != "" {
+			ev.Details.CancelReason = r.CancelReason
+			ev.Details.ReasonCode = r.ReasonCode
+		}
+		ev.Details.EndReason = deployEndReason(r)
+	}
+}
+
+// viewAudit fills an audit row: its verb names the type, and the type names
+// the details the row carries.
+func viewAudit(ev *Event, r store.ServiceEventRow) {
+	ev.Type = eventTypes[r.Verb]
+	if ev.Type == "" {
+		ev.Type = databaseAuditEventTypes[r.Verb]
+	}
+	actor := r.Caller
+	if r.ServiceEventActor != nil {
+		actor = *r.ServiceEventActor
+	}
+	// Only disk verbs record a disk (w2/064, w3/m317).
+	if r.DiskID != nil {
+		ev.Details.DiskID = *r.DiskID
+	}
+	switch ev.Type {
+	case TypeSuspenderAdded, TypeSuspenderRemoved:
+		if actor != "" {
+			ev.Details.Actor = "user"
+			if ev.Type == TypeSuspenderAdded {
+				ev.Details.SuspendedByUser = callerRef(actor)
+			} else {
+				ev.Details.ResumedByUser = callerRef(actor)
+			}
+		}
+	case TypeServerRestarted, TypeDiskSnapshotRestored:
+		ev.Details.TriggeredByUser = actor
+		if r.ServiceEventActor != nil {
+			ev.Details.User = callerRef(actor)
+		}
+		if ev.Type == TypeDiskSnapshotRestored {
+			ev.Details.InstanceID = ev.ServiceID
+			ev.Details.SnapshotCreatedAt = r.DiskSnapshotCreatedAt
+		}
+	case TypePlanChanged:
+		ev.Details.PlanFrom = r.PlanFrom
+		ev.Details.PlanTo = r.PlanTo
+	case TypeInstanceCountChanged:
+		ev.Details.InstanceCountFrom = r.InstanceCountFrom
+		ev.Details.InstanceCountTo = r.InstanceCountTo
+	case TypeAutoscalingConfigChanged:
+		ev.Details.AutoscalingMinFrom = r.AutoscalingMinFrom
+		ev.Details.AutoscalingMaxFrom = r.AutoscalingMaxFrom
+		ev.Details.AutoscalingMinTo = r.AutoscalingMinTo
+		ev.Details.AutoscalingMaxTo = r.AutoscalingMaxTo
+		ev.Details.AutoscalingCPUFrom, ev.Details.AutoscalingCPUTo = r.AutoscalingCPUFrom, r.AutoscalingCPUTo
+		ev.Details.AutoscalingMemoryFrom, ev.Details.AutoscalingMemoryTo = r.AutoscalingMemoryFrom, r.AutoscalingMemoryTo
+		ev.Details.AutoscalingEnabledFrom = r.AutoscalingEnabledFrom
+	case TypeServiceMoved:
+		ev.Details.ProjectFrom = r.ProjectFrom
+		ev.Details.ProjectTo = r.ProjectTo
+		if r.EnvironmentFrom != nil {
+			environmentID := ids.EnvironmentPublicID(*r.EnvironmentFrom)
+			ev.Details.EnvironmentFrom = &environmentID
+		}
+		if r.EnvironmentTo != nil {
+			environmentID := ids.EnvironmentPublicID(*r.EnvironmentTo)
+			ev.Details.EnvironmentTo = &environmentID
+		}
+	case TypePostgresCreated, TypePostgresRestarted:
+		ev.Details.User = callerRef(r.Caller)
+	case TypePostgresHAStatusChanged:
+		ev.Details.HighAvailabilityEnabled = r.HighAvailabilityEnabled
+		ev.Details.User = callerRef(actor)
+	case TypePostgresBackupStarted:
+		ev.Details.User = callerRef(actor)
+	case TypePostgresConnectionPoolEnabledChanged:
+		ev.Details.ConnectionPoolEnabled, ev.Details.User = r.ConnectionPoolEnabled, callerRef(r.Caller)
+	case TypePostgresDiskAutoscalingEnabledChanged:
+		ev.Details.DiskAutoscalingEnabled = r.DiskAutoscalingEnabled
+	case TypePostgresDiskSizeChanged:
+		ev.Details.DiskSizeFromGB, ev.Details.DiskSizeGB, ev.Details.User = r.DiskSizeFromGB, r.DiskSizeGB, callerRef(r.Caller)
+	case TypePostgresReadReplicasChanged:
+		ev.Details.ReadReplicasFrom, ev.Details.ReadReplicasTo = r.ReadReplicasFrom, r.ReadReplicasTo
+	case TypeDiskCreated, TypeDiskUpdated, TypeDiskDeleted:
+		ev.Details.DiskSizeFromGB, ev.Details.DiskSizeGB = r.DiskSizeFromGB, r.DiskSizeGB
+	case TypeMaintenanceModeEnabled:
+		ev.Details.MaintenanceEnabled = r.MaintenanceModeTo
+	case TypeMaintenanceModeURIUpdated:
+		ev.Details.MaintenanceURIFrom, ev.Details.MaintenanceURITo = r.MaintenanceURIFrom, r.MaintenanceURITo
+	case TypeEnvGroupLinked, TypeEnvGroupUnlinked:
+		if r.EnvGroupID != nil {
+			ev.Details.EnvGroupID = *r.EnvGroupID
+		}
+		if r.EnvGroupName != nil {
+			ev.Details.EnvGroupName = *r.EnvGroupName
+		}
+	case TypeDisplayNameChanged:
+		if r.DisplayNameFrom != nil && r.DisplayNameTo != nil {
+			ev.Details.DisplayNameFrom, ev.Details.DisplayNameTo = *r.DisplayNameFrom, *r.DisplayNameTo
+		}
+	case TypeArtifactSourceChanged:
+		if r.BuildSourceFrom == nil && r.BuildSourceTo == nil {
+			// Pre-w4/m510 apps.LinkBuildSource rows carried neither side
+			// (their sibling feed_only SetSourceAndRegistryCredential row
+			// is already the service event). Drop here so Get answers 404.
+			ev.Type = ""
+			break
+		}
+		if r.BuildSourceFrom != nil {
+			ev.Details.FromBuildSourceID = *r.BuildSourceFrom
+		}
+		if r.BuildSourceTo != nil {
+			ev.Details.ToBuildSourceID = *r.BuildSourceTo
+		}
+	case TypeCustomDomainAdded, TypeCustomDomainRemoved, TypeCustomDomainVerified:
+		if r.Domain != nil {
+			ev.Details.Domain = *r.Domain
+		}
+	case TypeKeyValueConfigRestart:
+		ev.Details.MaxmemoryPolicy = r.MaxmemoryPolicy
+		ev.Details.PersistenceMode = r.PersistenceMode
+	case TypeEdgeCacheEnabled, TypeEdgeCachePurged:
+		// A profile save names the way it turned the cache (w9/m345);
+		// one that left it as it was is no event, and Get answers 404.
+		if slices.Contains(core.EdgeCacheToggleVerbs, r.Verb) {
+			ev.Type, _ = store.ToggleEvent(r.EdgeCacheEnabledTo, TypeEdgeCacheEnabled, TypeEdgeCacheDisabled)
+		}
+		ev.Details.EdgeCacheTrigger = &EdgeCacheTrigger{System: r.Verb == core.AuditVerbSetPlanEdgeCache, User: callerRef(r.Caller)}
+	case TypeAutoDeployChanged:
+		// Discriminate: new rows carry the boolean; legacy rows keep the bex name.
+		if t, ok := store.ToggleEvent(r.AutoDeployEnabled, TypeAutoDeployEnabled, TypeAutoDeployDisabled); ok {
+			ev.Type = t
+		}
+		ev.Details.AutoDeployTrigger, ev.Details.AutoDeployReason = r.AutoDeployTrigger, r.AutoDeployReason
+	}
+}
+
+// viewFact fills a fact row: the platform recorded its type and details.
+func viewFact(ev *Event, r store.ServiceEventRow, service string) {
+	ev.Type = r.FactType
+	ev.Details.DeployID = r.DeployID
+	ev.Details.Image = store.PublicImageRef(r.Image)
+	ev.Details.CommitID = r.CommitID
+	ev.Details.ReasonCode = r.ReasonCode
+	ev.Details.CancelReason = r.CancelReason
+	ev.Details.InstanceID = r.InstanceID
+	ev.Details.FromCount = r.FromCount
+	ev.Details.ToCount = r.ToCount
+	ev.Details.BranchFrom = r.BranchFrom
+	ev.Details.BranchTo = r.BranchTo
+	ev.Details.CommitURL = r.CommitURL
+	ev.Details.Status = r.FactStatus
+	ev.Details.CronJobRunID = r.FactRunID
+	if ev.Type == TypeCronJobRunEnded || ev.Type == TypePostgresUpgradeStarted ||
+		ev.Type == TypePostgresBackupCompleted || ev.Type == TypePostgresBackupFailed {
+		ev.Details.User = callerRef(r.Caller)
+	}
+	if ev.Type == TypeCronJobRunStarted && r.FactRunID == "" {
+		if name, ok := store.CronRunNameFromStartedKey(r.Key); ok {
+			ev.Details.CronJobRunID = ids.Derive(ids.CronRun, name)
+		}
+	}
+	ev.Details.ExitCode = r.FactExitCode
+	ev.Details.LeaderID = r.LeaderID
+	ev.Details.VersionFrom, ev.Details.VersionTo = r.VersionFrom, r.VersionTo
+	if u := r.DiskUsage; u != nil {
+		usage, threshold := u.UsagePercent, u.ThresholdPercent
+		ev.Details.DiskID, ev.Details.DiskName, ev.Details.MountPath = u.DiskID, u.DiskName, u.MountPath
+		ev.Details.UsagePercent, ev.Details.ThresholdPercent = &usage, &threshold
+	}
+	switch ev.Type {
+	case TypeBuildStarted:
+		// w4/710: build_started sends Render's required buildId (the
+		// deploy's dep- id, or bld- for a build-source carrier) and its
+		// deploy's trigger (w4/639).
+		ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
+		ev.Details.Trigger = deployTrigger(r)
+	case TypeBuildEnded:
+		ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
+		ev.Details.EndReason = buildEndReason(r, service)
+		// GraphQL reads the limit beside reasonCode oom_killed, as it
+		// does on server_failed.
+		ev.Details.MemoryLimit = r.BuildMemoryLimit
+	case TypePreDeployStarted:
+		ev.Details.DeployCommandExecutionID = r.DeployID
+	case TypePreDeployEnded:
+		ev.Details.DeployCommandExecutionID = r.DeployID
+		ev.Details.EndReason = preDeployEndReason(r)
+	case TypePipelineMinutesExhausted:
+		// The build and trigger of the deploy whose build was refused
+		// (w9/m345); the store joins that deploy's row.
+		ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
+		ev.Details.Trigger = deployTrigger(r)
+	case TypeZeroDowntimeRedeployStarted:
+		ev.Details.RedeployTrigger = r.ReasonCode
+		ev.Details.ReasonCode = ""
+	case TypeZeroDowntimeRedeployEnded:
+		ev.Details.ReasonCode = ""
+	case TypeSuspenderAdded, TypeSuspenderRemoved:
+		// A platform hold: the fact's reason is the suspender kind,
+		// Render's required actor (w5/m776).
+		ev.Details.Actor = r.ReasonCode
+		ev.Details.ReasonCode = ""
+	case TypeArtifactFetchFailed:
+		ev.Details.BuildID = r.ArtifactBuildID
+		ev.Details.Message = r.ArtifactMessage
+	case TypeServerFailed:
+		if r.ReasonCode == store.EventReasonEvicted {
+			ev.Details.EvictionReason = r.ServerFailedMessage
+		} else {
+			ev.Details.HealthCheckResult = r.ServerFailedMessage
+		}
+	case TypeCronJobRunEnded:
+		if r.ReasonCode == store.EventReasonOOMKilled {
+			ev.Details.MemoryLimit = r.FactMemoryLimit
+		}
+	case TypeJobRunEnded:
+		// Feed keys carry the "fact:" prefix the SQL composition adds;
+		// JobIDFromRunEndedKey reads the source key the jobs service
+		// recorded, so trim the prefix first.
+		ev.Details.JobID, _ = store.JobIDFromRunEndedKey(strings.TrimPrefix(r.Key, "fact:"))
+		if r.FactStatus != store.EventStatusFailed {
+			ev.Details.ReasonCode = ""
+			ev.Details.ExitCode = nil
+			break
+		}
+		switch r.ReasonCode {
+		case store.EventReasonOOMKilled:
+			ev.Details.MemoryLimit = r.FactMemoryLimit
+		case store.EventReasonEvicted:
+			ev.Details.EvictionReason = r.JobEvictionReason
+		}
+	case TypeImagePullFailed:
+		ev.Details.Message = r.ImagePullMessage
+	case TypeAutoscalingStarted:
+		ev.Details.CurrentCPU = r.CurrentCPU
+		ev.Details.TargetCPU = r.TargetCPU
+		ev.Details.CurrentMemory = r.CurrentMemory
+		ev.Details.TargetMemory = r.TargetMemory
+		ev.Details.AutoscalingReason = deriveAutoscalingReason(
+			r.FromCount, r.ToCount, r.CurrentCPU, r.TargetCPU, r.CurrentMemory, r.TargetMemory,
+		)
+	case TypeAutoscalingEnded:
+		ev.Details.AutoscalingReason = deriveAutoscalingReason(
+			r.FromCount, r.ToCount, r.CurrentCPU, r.TargetCPU, r.CurrentMemory, r.TargetMemory,
+		)
+	case TypePostgresWALArchiveFailed:
+		ev.Details.CoverageEnd = r.WALCoverageEnd
+	case TypePostgresBackupCompleted, TypePostgresBackupFailed,
+		TypePostgresPITRCheckpointCompleted, TypePostgresPITRCheckpointFailed:
+		ev.Details.RuntimeInSeconds = r.RuntimeSeconds
+	case TypePostgresRestoreSucceeded:
+		ev.Details.SourceDatabaseID = r.SourceDatabaseID
+		ev.Details.RecoveryTargetTime = r.RecoveryTargetTime
+	}
 }
 
 // deployTrigger is Render's deploy trigger object for a deploy row's trigger,

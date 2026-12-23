@@ -3,8 +3,9 @@
 # error (errcheck, with the std-error-handling preset for the Close/Print family),
 # go vet, a dead assignment (ineffassign) and staticcheck's SA bug checks, plus
 # dead code (unused), the import DAG (depguard), the environment and MCP
-# registration rules (forbidigo) and the resource-id convention
-# (docs/ADR020-identifiers.md). It started narrower (9f28291ce5) and grew once the
+# registration rules (forbidigo), the resource-id convention
+# (docs/ADR020-identifiers.md) and a ceiling on a function's cyclomatic
+# complexity (gocyclo). It started narrower (9f28291ce5) and grew once the
 # findings were fixed (w22/114); add a linter the same way, with the module at
 # zero findings. Keep it green so `make lint` stays trusted.
 #
@@ -22,6 +23,7 @@ linters:
     - depguard
     - errcheck
     - forbidigo
+    - gocyclo
     - govet
     - ineffassign
     - staticcheck
@@ -29,6 +31,11 @@ linters:
   settings:
     staticcheck:
       checks: ["SA*", "-SA1019"]
+    # A function above 60 fails (w22/m1220), the ceiling the backend's largest
+    # were split to meet. An exception carries `//nolint:gocyclo // <reason>`
+    # on its declaration. Tests are left out.
+    gocyclo:
+      min-complexity: 60
     depguard:
       rules:
         # The workspace import DAG is operator → types ← backend:
@@ -131,7 +138,7 @@ linters:
         linters: [forbidigo]
         text: "only cmd/<binary> reads the environment"
       - path: _test\.go$
-        linters: [errcheck]
+        linters: [errcheck, gocyclo]
       - path: _test\.go$
         linters: [staticcheck]
         text: "SA4000|SA1012"

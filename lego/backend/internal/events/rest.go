@@ -495,21 +495,24 @@ func toRenderEvent(e Event) renderEvent {
 		// system's, still naming the caller who changed the plan (w9/088).
 		d.Trigger = &renderEdgeCacheTrigger{Manual: !t.System, User: toRenderUser(t.User), System: t.System}
 	}
+	// Each family names its own event types, so one of them at most fills the
+	// type's own fields.
+	renderRunDetails(&d, &e)
+	renderDatastoreDetails(&d, &e)
+	renderSettingsDetails(&d, &e)
+	return renderEvent{
+		ID:        e.ID,
+		Timestamp: e.At.UTC().Format(time.RFC3339),
+		ServiceID: e.ServiceID,
+		Type:      e.Type,
+		Details:   d,
+	}
+}
+
+// renderRunDetails fills the fields of a deploy, build, run, instance or
+// repository event.
+func renderRunDetails(d *renderDetails, e *Event) {
 	switch e.Type {
-	case TypePlanChanged:
-		d.From = e.Details.PlanFrom
-		d.To = e.Details.PlanTo
-	case TypeInstanceCountChanged:
-		d.FromInstances = e.Details.InstanceCountFrom
-		d.ToInstances = e.Details.InstanceCountTo
-	case TypeAutoscalingConfigChanged:
-		d.FromConfig = autoscalingSide(e.Details.AutoscalingEnabledFrom, e.Details.AutoscalingMinFrom, e.Details.AutoscalingMaxFrom, e.Details.AutoscalingCPUFrom, e.Details.AutoscalingMemoryFrom)
-		d.ToConfig = autoscalingSide(nil, e.Details.AutoscalingMinTo, e.Details.AutoscalingMaxTo, e.Details.AutoscalingCPUTo, e.Details.AutoscalingMemoryTo)
-		if !d.ToConfig.Enabled && d.FromConfig.Enabled {
-			kept := *d.FromConfig
-			kept.Enabled = false
-			d.ToConfig = &kept
-		}
 	case TypeBranchChanged:
 		d.From = &e.Details.BranchFrom
 		d.To = &e.Details.BranchTo
@@ -527,9 +530,6 @@ func toRenderEvent(e Event) renderEvent {
 		// The cause the deploy failed with, one of Render's four (w4/m669).
 		d.ImageURL, d.Message = e.Details.Image, cmp.Or(e.Details.Message, imagePullFailedMessage)
 		d.Image, d.ReasonCode = "", ""
-	case TypeArtifactSourceChanged:
-		d.FromBuildSourceID = e.Details.FromBuildSourceID
-		d.ToBuildSourceID = e.Details.ToBuildSourceID
 	case TypeArtifactFetchFailed:
 		d.BuildID = e.Details.BuildID
 		d.Message = cmp.Or(e.Details.Message, store.DefaultArtifactFetchFailedMessage)
@@ -540,11 +540,6 @@ func toRenderEvent(e Event) renderEvent {
 			d.Reason = reason
 		}
 		d.ReasonCode = ""
-	case TypeServiceMoved:
-		d.ProjectFrom = e.Details.ProjectFrom
-		d.ProjectTo = e.Details.ProjectTo
-		d.EnvironmentFrom = e.Details.EnvironmentFrom
-		d.EnvironmentTo = e.Details.EnvironmentTo
 	case TypeAutoscalingStarted, TypeAutoscalingEnded:
 		d.FromInstances = e.Details.FromCount
 		d.ToInstances = e.Details.ToCount
@@ -585,6 +580,14 @@ func toRenderEvent(e Event) renderEvent {
 		}
 	case TypePipelineMinutesExhausted:
 		d.BuildID = cmp.Or(e.Details.BuildID, e.Details.DeployID)
+	case TypeServerRestarted:
+		d.User = nil
+	}
+}
+
+// renderDatastoreDetails fills the fields of a Postgres or Key Value event.
+func renderDatastoreDetails(d *renderDetails, e *Event) {
+	switch e.Type {
 	case TypePostgresUnavailable:
 		if e.Details.ReasonCode == store.EventReasonOOMKilled {
 			d.OOM = new(true)
@@ -621,8 +624,35 @@ func toRenderEvent(e Event) renderEvent {
 		d.FromVersion, d.ToVersion = e.Details.VersionFrom, e.Details.VersionTo
 	case TypeKeyValueConfigRestart:
 		d.Reason, d.Message = keyValueConfigRestartReason, keyValueConfigRestartMessage(e.Details.PersistenceMode)
-	case TypeServerRestarted:
-		d.User = nil
+	}
+}
+
+// renderSettingsDetails fills the fields of a change to a service's settings,
+// disks, domains or linked environment groups.
+func renderSettingsDetails(d *renderDetails, e *Event) {
+	switch e.Type {
+	case TypePlanChanged:
+		d.From = e.Details.PlanFrom
+		d.To = e.Details.PlanTo
+	case TypeInstanceCountChanged:
+		d.FromInstances = e.Details.InstanceCountFrom
+		d.ToInstances = e.Details.InstanceCountTo
+	case TypeAutoscalingConfigChanged:
+		d.FromConfig = autoscalingSide(e.Details.AutoscalingEnabledFrom, e.Details.AutoscalingMinFrom, e.Details.AutoscalingMaxFrom, e.Details.AutoscalingCPUFrom, e.Details.AutoscalingMemoryFrom)
+		d.ToConfig = autoscalingSide(nil, e.Details.AutoscalingMinTo, e.Details.AutoscalingMaxTo, e.Details.AutoscalingCPUTo, e.Details.AutoscalingMemoryTo)
+		if !d.ToConfig.Enabled && d.FromConfig.Enabled {
+			kept := *d.FromConfig
+			kept.Enabled = false
+			d.ToConfig = &kept
+		}
+	case TypeArtifactSourceChanged:
+		d.FromBuildSourceID = e.Details.FromBuildSourceID
+		d.ToBuildSourceID = e.Details.ToBuildSourceID
+	case TypeServiceMoved:
+		d.ProjectFrom = e.Details.ProjectFrom
+		d.ProjectTo = e.Details.ProjectTo
+		d.EnvironmentFrom = e.Details.EnvironmentFrom
+		d.EnvironmentTo = e.Details.EnvironmentTo
 	case TypeDiskSnapshotRestored:
 		d.User = nil
 		d.DiskID = e.Details.DiskID
@@ -658,13 +688,6 @@ func toRenderEvent(e Event) renderEvent {
 		}
 	case TypeCustomDomainAdded, TypeCustomDomainRemoved, TypeCustomDomainVerified:
 		d.Domain = e.Details.Domain
-	}
-	return renderEvent{
-		ID:        e.ID,
-		Timestamp: e.At.UTC().Format(time.RFC3339),
-		ServiceID: e.ServiceID,
-		Type:      e.Type,
-		Details:   d,
 	}
 }
 

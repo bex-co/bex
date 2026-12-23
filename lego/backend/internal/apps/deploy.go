@@ -5584,6 +5584,8 @@ type stackChanges struct {
 // ConfigureMaintenanceMode; everything else lands in one merge patch, with the
 // deploy record, clone Secret, and restartedAt bump reserved for a
 // deploy-worthy spec change.
+//
+//nolint:gocyclo // w33/m804, parked, changes how a stack apply rolls a changed service; split it there
 func (s *Service) patchChangedStackService(ctx context.Context, req CreateRequest, existing, final *appv1alpha1.App, changes stackChanges) (AppView, error) {
 	if changes.domainsChanged {
 		if err := s.ensureHostsClaimable(ctx, final); err != nil {
