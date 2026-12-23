@@ -13,6 +13,14 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Approved queue — 2026-12-23 (mobile security scan)
+
+User selection 2026-12-23: `/pmx them to w5`, after a triage of a static scan of `mobile/`. All eight findings point at real code; one claim looks wrong and is settled by w5/m1157/t002, and four severities were lowered. The user saw the behavior changes first.
+
+- [ ] [240](240.md) — A log line full of erase codes no longer freezes the mobile log view (~45m)
+- [ ] **m1156** — [Signing out of the mobile app ends everything the session started](m1156/README.md) (10 tasks) ← from the scan's findings 1, 4 and 5, and a wrongful sign-out found in the triage
+- [ ] **m1157** — [Links and requests in the mobile app stay inside the chosen workspace and permission](m1157/README.md) (10 tasks) ← from the scan's findings 3, 6, 7 and 8
+
 ## Approved queue — 2026-12-23 (recap fix-by-the-way)
 
 User selection 2026-12-23: "use agent teams to verify all the proposals and then /pmx them to w5 if they are valid". Four agents checked six items. The owner checks in the ship gate were left out because [w1/307](../w1/done/307.md) already asks for them, and the production check of w5/m1155 was made during the review (its results are in 238).
