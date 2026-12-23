@@ -112,7 +112,7 @@ Total: **8 tasks, ~5h50m**.
   - **Why.** t001 took the Loki reads out of the batch, and they now answer alone in 0.26 to 0.52 s. The CPU and memory reads still travel in one batch with Deploys, MetricsRetention, MetricsFilters, ServiceInstances, MonthToDateBandwidth and ServiceEvents: 15 members, 9 of them `Metrics` reads.
     - bex-api runs a batch's members one after another. That adds up to about 0.8 s of server time, and the batch took 1.0 to 1.7 s.
     - Render's dashboard sends each operation in its own request.
-    - [w22/118](../../118.md) carries it.
+    - [w22/118](../118.md) carries it.
 - **Point 2.** The 12-hour half holds for a read alone, from 2026-12-16 above. The 7-day half for the busiest service is carried by [w22/m1206](../m1206/README.md), whose recorded series cover 7 days from about 2026-12-28T13:47Z. It was not timed again here: until then a 7-day read still scans most of its days in Loki.
 
 ### t005: Render parity
