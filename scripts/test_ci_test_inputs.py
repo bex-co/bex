@@ -361,7 +361,7 @@ class RunsRepo(Throwaway):
 class Affected(unittest.TestCase):
     def test_only_what_could_open_a_gap(self):
         changed = ["lego/backend/internal/x/a_test.go", "lego/backend/internal/x/a.go", "dashboard/src/b.test.tsx",
-                   "dashboard/src/b.tsx", ".github/workflows/dashboard-test.yml", ".github/workflows/mobile-test.yml",
+                   "dashboard/src/b.tsx", ".github/workflows/dashboard-test.yml", ".github/workflows/mobile-release.yml",
                    "scripts/ci_test_inputs.py", "docs/a.md"]
         self.assertEqual(cti.affected(changed), ["lego/backend/internal/x/a_test.go", "dashboard/src/b.test.tsx",
                                                  ".github/workflows/dashboard-test.yml", "scripts/ci_test_inputs.py"])

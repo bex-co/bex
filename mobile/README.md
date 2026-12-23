@@ -7,9 +7,10 @@ logs and metrics, cloud agent sessions, push notifications, and invites.
 
 ## Keeping up with the backend
 
-- `yarn codegen:backend` regenerates the GraphQL types from `lego/backend`. Run
-  it after changing a `.graphql` file here or the schema there; CI fails on a
-  stale result.
+- `yarn codegen` regenerates the GraphQL types from the backend's checked-in
+  schema (`lego/backend/internal/api/testdata/schema.graphql`). Run it after
+  changing a `.graphql` file here or that schema; the ship gate and CI fail on
+  a stale result.
 - `src/__tests__/backend-vocabulary.test.ts` reads the server's event types,
   statuses, service types, preconditions, session phases, push events, and usage
   meters from the Go source. It fails when the app does not know one; add the

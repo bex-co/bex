@@ -177,7 +177,7 @@ echo '{}' >"$repo/dashboard/package.json"
 # own trigger paths, gitops.yml's Postgres pin, the CLI pin check and the two
 # analytics suites, as stubs that log what ran and fail on demand, and the
 # backend dependencies' script.
-cp "$root/.github/workflows/"{cli,backend,operator}-test.yml "$repo/.github/workflows/"
+cp "$root/.github/workflows/"{cli,backend,operator,mobile}-test.yml "$repo/.github/workflows/"
 mkdir -p "$repo/lego/backend/internal/"{leaf,unit,db}
 echo 'package leaf' >"$repo/lego/backend/internal/leaf/leaf.go"
 echo 'package db // BEX_TEST_DB_URI' >"$repo/lego/backend/internal/db/db_test.go"
@@ -320,6 +320,8 @@ if [ "\$1" = test ] && [ -e "$tmp/check-overlap" ]; then
   "$tmp/overlap" dashboard backend || exit 1
 fi
 [ "\$1" = "\${YARN_FAIL:-}" ] && exit 1
+# The app's codegen, on a schema its committed types are behind.
+if [ "\$1" = codegen ] && [ -e "$tmp/mobile-types-stale" ]; then echo '// new' >>src/generated-graphql/index.ts; fi
 # A file the tests would trip over: only the committed tree counts.
 [ ! -e BROKEN ] || exit 1
 exit 0
@@ -506,6 +508,30 @@ grep -qx "dashboard test" "$tmp/yarn.log" || fail "a dashboard test change ran n
 grep -qE "dashboard (build|test:built-server)" "$tmp/yarn.log" && fail "a push of only dashboard tests and markdown built the server: $(cat "$tmp/yarn.log")"
 git -C "$repo" reset -q --hard HEAD~2
 
+# The mobile gate (27): a push to the app is checked for stale generated types
+# and tested; either failing blocks.
+mkdir -p "$repo/mobile/src/generated-graphql"
+echo '// types' >"$repo/mobile/src/generated-graphql/index.ts"
+commit "mobile source"
+rm -f "$tmp/yarn.log"
+gate HEAD~1 || fail "a passing mobile push failed the gate: $(cat "$tmp/err")"
+[ "$(cat "$tmp/yarn.log")" = "mobile install --frozen-lockfile
+mobile codegen
+mobile test" ] || fail "the mobile gate did not install, generate and test in mobile/: $(cat "$tmp/yarn.log")"
+if YARN_FAIL="test" gate HEAD~1; then fail "a failing mobile test did not block the push"; fi
+touch "$tmp/mobile-types-stale"
+rm -f "$tmp/yarn.log"
+if gate HEAD~1; then fail "stale mobile types did not block the push"; fi
+grep -q "GraphQL types are stale" "$tmp/err" || fail "the mobile gate did not name the stale types: $(cat "$tmp/err")"
+grep -qx "mobile test" "$tmp/yarn.log" && fail "the mobile tests ran on stale types"
+rm "$tmp/mobile-types-stale"
+echo '# note' >"$repo/mobile/NOTES.md"
+commit "mobile markdown"
+rm -f "$tmp/yarn.log"
+gate HEAD~1 || fail "a mobile markdown push failed the gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/yarn.log" ] || fail "a mobile markdown push ran yarn: $(cat "$tmp/yarn.log")"
+git -C "$repo" reset -q --hard HEAD~2
+
 # The secret scan (gate 7): the pushed commits are scanned, a finding blocks,
 # and a scanner that cannot run fails closed.
 grep -q -- "--log-opts=HEAD~1..HEAD" "$tmp/gitleaks.log" || fail "the gate did not scan the pushed commits: $(cat "$tmp/gitleaks.log")"
@@ -681,6 +707,16 @@ grep -qxF "lego/cli CI=true KUBECONFIG= go test ./..." "$tmp/cli.log" || fail "a
 grep -q "deps " "$tmp/cli.log" && fail "a markdown note started the backend suite"
 # The backend suite covers lego/backend/internal alone: no CLI, and with a CLI
 # change beside it no second run of the adapter packages.
+# The app's types and unit tests also read the backend's schema (gate 27).
+mkdir -p "$repo/mobile/src/generated-graphql"
+echo '// types' >"$repo/mobile/src/generated-graphql/index.ts"
+commit "mobile types"
+cli_push lego/backend/internal/api/testdata/schema.graphql "type Query"
+rm -f "$tmp/yarn.log"
+cli_gate HEAD~1 || fail "a schema push failed the gate: $(cat "$tmp/err")"
+grep -qx "mobile codegen" "$tmp/yarn.log" || fail "a schema push did not check the app's types: $(cat "$tmp/yarn.log")"
+grep -qx "mobile test:unit" "$tmp/yarn.log" || fail "a schema push did not run the app's unit tests: $(cat "$tmp/yarn.log")"
+grep -qx "mobile test" "$tmp/yarn.log" && fail "a push outside mobile/ ran the app's lint"
 cli_push lego/backend/internal/api/x.txt "a backend input"
 cli_gate HEAD~1 || fail "a backend push failed the gate: $(cat "$tmp/err")"
 grep -qxF "lego/backend CI= KUBECONFIG= go test -count=1 -p 4 -exec /stub/testdb example/db" "$tmp/cli.log" || fail "the backend suite did not run: $(cat "$tmp/cli.log")"

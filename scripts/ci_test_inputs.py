@@ -116,6 +116,7 @@ SUITES = {
     ".github/workflows/dashboard-test.yml": Suite(("dashboard",), (".test.ts", ".test.tsx", ".test.mjs", ".test.js"), {
         "lego/types/tiers/tiers.go": "a tool-call input inside an agent transcript fixture",
     }),
+    ".github/workflows/mobile-test.yml": Suite(("mobile",), (".test.ts", ".test.tsx", "-tests.js")),
     # Tests the pinned upstream controller with the carried patches; no test
     # source of its own to scan.
     ".github/workflows/opensandbox-controller-test.yml": Suite(("deploy/opensandbox/patches",)),
@@ -148,6 +149,7 @@ SUITES = {
         "mobile/.prettierrc": "written into ship-gates.test.sh's throwaway repository (gate 16's nested config)",
         "mobile/README.md": "written into ship-gates.test.sh's throwaway repository (gate 16's nested config)",
         "mobile/app.json": "written into test_qa_mobile.py's throwaway checkout",
+        "mobile/src/generated-graphql/index.ts": "written into ship-gates.test.sh's throwaway repository (gate 27)",
         "package.json": "a marker name in rt-pre-pr-check.sh's nearest-package lookup (the root, with no eslint, is "
                         "skipped) and a word in github-actions-validate.test.sh's message about tools/eas/package.json",
     }, runs=True),

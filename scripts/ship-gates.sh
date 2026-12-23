@@ -146,8 +146,15 @@
 #      full `make lint` by hand instead, and four deadcode runs at once ran the
 #      machine out of memory (w22/m1221). go-lint.yml runs all of it after the
 #      push.
+#  27. The push changes a path mobile-test.yml runs on (read from the workflow;
+#      markdown excluded) and the app's checks fail: the generated GraphQL
+#      types match the backend's checked-in schema, then `yarn test` (format,
+#      typecheck, lint, unit tests, Expo config), or only the unit tests when
+#      nothing under mobile/ changed. CI bundles the apps after the push.
+#      Blocks: both red mobile mains between 2026-12-11 and 2026-12-23
+#      were stale generated types (5c0fed3358, 81e90a48bc).
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25 and 26 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25, 26 and 27 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -158,7 +165,7 @@
 # push's base when it has none, and runs only the changed packages and their
 # importers; a shared input (types, a migration, go.mod, ...) runs them all,
 # as does BEX_SHIP_GATES_NO_CACHE=1. Gates
-# 3, 5, 14, 15 and 22 hash their complete input sets. Only a different commit
+# 3, 5, 14, 15, 22 and 27 hash their complete input sets. Only a different commit
 # can reuse results. Same-HEAD runs and BEX_SHIP_GATES_NO_CACHE=1 run fresh.
 # A push whose own change (its diff from the merge base, hunk positions and
 # blob ids left out) already passed within the TTL reruns no suite at all: a
@@ -516,6 +523,9 @@ cli_changed=$(grep -vxF -f <(printf '%s\n' "$backend_changed") <<<"$cli_triggere
 # the selector; scripts/operator_gate.py picks the tests they reach.
 operator_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workflows/operator-test.yml <<<"$all_changed")
 grep -qxF scripts/operator_gate.py <<<"$all_changed" && operator_changed+=$'\n'scripts/operator_gate.py
+# Gate 27: the paths mobile-test.yml runs on, from the workflow itself.
+mobile_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workflows/mobile-test.yml <<<"$all_changed" \
+  | sed '/\.md$/d')
 # Gate 26: the packages golangci-lint checks and the modules deadcode analyses.
 go_lint_plan=$(python3 -B scripts/go_lint_gate.py "$base" HEAD)
 # Gate 15: what the cli-analytics job's two test files read. gitops.yml's own
@@ -566,6 +576,7 @@ dashboard_pid=""
 analytics_pid=""
 cli_pid=""
 native_pid=""
+mobile_pid=""
 operator_pid=""
 go_lint_pid=""
 interrupted=0
@@ -573,7 +584,7 @@ on_signal() {
   local sig=$1 code=$2 pid
   trap - INT TERM
   interrupted=1
-  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid"; do
     [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
   done
   # A background subshell ignores SIGINT, and the operator tests and Go lint stop on TERM.
@@ -586,7 +597,7 @@ release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
   local pid deps_state=""
-  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$operator_pid" "$go_lint_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
   # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
@@ -803,6 +814,11 @@ elif suite == "operator":
     for path in blobs:
         if path in always or path.startswith(("lego/operator/", "lego/types/")) or matches_any(path, pats):
             selected.add(path)
+elif suite == "mobile":
+    pats = workflow_patterns(".github/workflows/mobile-test.yml")
+    for path in blobs:
+        if path in always or (matches_any(path, pats) and not path.endswith(".md")):
+            selected.add(path)
 elif suite == "native":
     exact = always | {p for p in native_sources_raw.splitlines() if p}
     native_re = re.compile(r"^\.github/(scripts/[^/]*native[^/]*|workflows/native-[^/]*)$")
@@ -861,7 +877,7 @@ own_change_passed() {
 own_reused=0
 if own_change_passed; then
   own_reused=1
-  analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed="" operator_changed=""
+  analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed="" mobile_changed="" operator_changed=""
   go_lint_plan=""
 fi
 
@@ -941,6 +957,27 @@ run_native_checks() (
   echo "ship-gates: native qualification sources changed — running the native suites" >&2
   python3 -B -m unittest discover -s .github/scripts -p 'test_native_oci_*.py'
   suite_cache_write native "$1"
+)
+
+run_mobile_checks() (
+  echo "ship-gates: mobile inputs changed — checking the app's generated types and running its tests" >&2
+  install_log=$(mktemp)
+  (cd mobile && yarn install --frozen-lockfile >"$install_log" 2>&1) || {
+    cat "$install_log" >&2
+    exit 1
+  }
+  rm -f "$install_log"
+  (cd mobile && yarn codegen)
+  git diff --exit-code -- mobile/src/generated-graphql >&2 || {
+    echo "ship-gates: the app's GraphQL types are stale (above): run \`yarn codegen\` in mobile/ and amend" >&2
+    exit 1
+  }
+  if grep -q '^mobile/' <<<"$mobile_changed"; then
+    (cd mobile && yarn test)
+  else
+    (cd mobile && yarn test:unit)
+  fi
+  suite_cache_write mobile "$1"
 )
 
 # A suite subshell runs a long step as a background child and waits for it, so
@@ -1265,6 +1302,13 @@ if [ -n "$dashboard_changed" ]; then
     dashboard_pid=$!
   fi
 fi
+if [ -n "$mobile_changed" ]; then
+  mobile_key=$(suite_cache_key mobile)
+  if ! suite_cache_hit mobile "$mobile_key"; then
+    run_mobile_checks "$mobile_key" &
+    mobile_pid=$!
+  fi
+fi
 if [ -n "$operator_changed" ]; then
   operator_key=$(suite_cache_key operator)
   if ! suite_cache_hit operator "$operator_key"; then
@@ -1277,7 +1321,7 @@ if [ -n "$go_lint_plan" ]; then
   go_lint_pid=$!
 fi
 suite_status=0
-for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$operator_pid" "$go_lint_pid"; do
+for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$mobile_pid" "$operator_pid" "$go_lint_pid"; do
   [ -z "$pid" ] || wait "$pid" || suite_status=$?
 done
 analytics_pid=""
@@ -1285,6 +1329,7 @@ cli_pid=""
 native_pid=""
 backend_pid=""
 dashboard_pid=""
+mobile_pid=""
 operator_pid=""
 go_lint_pid=""
 [ "$suite_status" -eq 0 ] || exit "$suite_status"

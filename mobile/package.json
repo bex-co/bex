@@ -21,7 +21,6 @@
     "expo:check": "EXPO_OFFLINE=1 expo install --check && expo config --type public",
     "expo:outdated": "expo install --check",
     "codegen": "graphql-codegen --config codegen.ts",
-    "codegen:backend": "bash scripts/generate-graphql.sh",
     "bundle:ios": "expo export --platform ios --output-dir dist/ios",
     "bundle:android": "expo export --platform android --output-dir dist/android",
     "bump": "node ./scripts/bump-version.js"

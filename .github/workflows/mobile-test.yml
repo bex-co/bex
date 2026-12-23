@@ -5,8 +5,6 @@ on:
     branches: [main]
     paths:
       - "mobile/**"
-      - "lego/backend/internal/**/graphql.go"
-      - "lego/backend/internal/api/schema_dump_test.go"
       - "lego/backend/internal/logs/testdata/display-text-vectors.json"
       # src/__tests__/backend-vocabulary.test.ts reads these.
       - "lego/backend/internal/agentsessions/models.go"
@@ -21,14 +19,12 @@ on:
       - "lego/backend/internal/postgres/insights.go"
       # src/features/keyvalue/__tests__/insights.test.ts reads this.
       - "lego/backend/internal/keyvalue/service.go"
-      # scripts/check-production-schema-tests.js reads this.
+      # The codegen and scripts/check-production-schema-tests.js read this.
       - "lego/backend/internal/api/testdata/schema.graphql"
       - ".github/workflows/mobile-test.yml"
   pull_request:
     paths:
       - "mobile/**"
-      - "lego/backend/internal/**/graphql.go"
-      - "lego/backend/internal/api/schema_dump_test.go"
       - "lego/backend/internal/logs/testdata/display-text-vectors.json"
       # src/__tests__/backend-vocabulary.test.ts reads these.
       - "lego/backend/internal/agentsessions/models.go"
@@ -43,7 +39,7 @@ on:
       - "lego/backend/internal/postgres/insights.go"
       # src/features/keyvalue/__tests__/insights.test.ts reads this.
       - "lego/backend/internal/keyvalue/service.go"
-      # scripts/check-production-schema-tests.js reads this.
+      # The codegen and scripts/check-production-schema-tests.js read this.
       - "lego/backend/internal/api/testdata/schema.graphql"
       - ".github/workflows/mobile-test.yml"
 
@@ -65,12 +61,6 @@ jobs:
     # x86-64-only binary (the ARM host ran it through binfmt QEMU).
     runs-on: ubuntu-latest
     timeout-minutes: 70
-    env:
-      # GOWORK=off, same as backend-test.yml/operator-test.yml: the schema-dump
-      # `go test` the codegen script runs resolves the backend module standalone
-      # via its `replace …/lego/types` directive (Go version from
-      # lego/backend/go.mod, the 1.26 line), so run it with the workspace off.
-      GOWORK: "off"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,16 +70,11 @@ jobs:
           sparse-checkout: |
             /*
             !/.pm/
+      - name: trigger paths cover the files the tests read
+        run: python3 -B scripts/ci_test_inputs.py .github/workflows/mobile-test.yml
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: lego/backend/go.mod
-          # Not cached: setup-go would reuse backend-test.yml's key (same Go
-          # version and go.sum), and this job's smaller cache could win the
-          # save and leave the backend suite with a cold build cache.
-          cache: false
       - name: enable corepack
         run: corepack enable
       - name: install dependencies
@@ -97,7 +82,7 @@ jobs:
         run: yarn install --frozen-lockfile
       - name: verify GraphQL types match the backend schema
         working-directory: mobile
-        run: yarn codegen:backend && git diff --exit-code -- src/generated-graphql
+        run: yarn codegen && git diff --exit-code -- src/generated-graphql
       - name: format, typecheck, lint, unit tests, Expo config
         working-directory: mobile
         run: yarn test

@@ -4,6 +4,9 @@ import { config as dotenvConfig } from "dotenv";
 dotenvConfig({ path: ".env" });
 
 const apiUrl = `${process.env.EXPO_PUBLIC_BEX_API_URL ?? "http://localhost:8090"}/graphql`;
+// The backend's checked-in schema, which a bex-api test keeps equal to the
+// served one.
+const goldenSchema = "../lego/backend/internal/api/testdata/schema.graphql";
 const schemaJSON = process.env.SCHEMA_JSON;
 const token = process.env.CODEGEN_BEARER_TOKEN;
 
@@ -13,7 +16,7 @@ const config: CodegenConfig = {
     ? schemaJSON
     : token
       ? [{ [apiUrl]: { headers: { Authorization: `Bearer ${token}` } } }]
-      : apiUrl,
+      : goldenSchema,
   documents: ["src/**/*.graphql"],
   generates: {
     "src/generated-graphql/index.ts": {
@@ -24,6 +27,9 @@ const config: CodegenConfig = {
       config: {
         avoidOptionals: { field: true, inputValue: false },
         defaultScalarType: "unknown",
+        // The golden schema has no descriptions, and rewording one in the
+        // backend must not make these types stale.
+        disableDescriptions: true,
         scalars: {
           DateTimeISO: "string",
           JSONObject: "Record<string, unknown>",
