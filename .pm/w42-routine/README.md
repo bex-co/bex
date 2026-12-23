@@ -6,7 +6,7 @@
 
 - [x] **m1** — [Mobile actions work in every workspace and say what happened](done/m1/README.md) (8 tasks, ~7.5h) ← from the 2026-12-21 `mobile-qa` run
 - [x] **m2** — [What the mobile app shows is complete, readable and stays put](done/m2/README.md) (8 tasks, ~9h) ← from the 2026-12-21 `mobile-qa` run
-- [ ] **m3** — [Live logs show the newest line, and a text-size change leaves the app readable](m3/README.md) (7 tasks, ~8h) ← from the 2026-12-23 `mobile-qa` run
+- [x] **m3** — [Live logs show the newest line, and a text-size change leaves the app readable](done/m3/README.md) (7 tasks, ~8h) ← from the 2026-12-23 `mobile-qa` run
 
 ## Inbox
 
