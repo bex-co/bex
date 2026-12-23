@@ -293,9 +293,24 @@ type renderFilterValues struct {
 	Values []string `json:"values"`
 }
 
-// filterValues reads the requested filter fields through the same verb GraphQL
+// renderFilters is Render's answer to a filter read: an entry, named by the
+// matching name, for each filter that has a value, and `[]` when none has.
+// Render answers a service with no host `[{"filter":"statusCode",…}]` alone,
+// and a suspended service or a filter that matches nothing `[]` (read live
+// 2026-12-22, w6/336).
+func renderFilters(values []MetricsFilterValues, names ...string) []renderFilterValues {
+	out := make([]renderFilterValues, 0, len(values))
+	for i, v := range values {
+		if len(v.Values) > 0 {
+			out = append(out, renderFilterValues{Filter: names[i], Values: v.Values})
+		}
+	}
+	return out
+}
+
+// filterValues reads the filter fields q asks for through the same verb GraphQL
 // metricsFilters uses, so the surfaces cannot disagree about what is queryable.
-func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly bool, hosts, statusCodes []string, fields ...string) ([]MetricsFilterValues, bool) {
+func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly bool, q MetricsFiltersQuery) ([]MetricsFilterValues, bool) {
 	v := r.URL.Query()
 	// The scope resolves (and authorizes) first, and a resource the caller
 	// cannot read gives way to the arguments' refusal, like metricQuery.
@@ -308,37 +323,28 @@ func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly 
 	if parseErr != nil {
 		parseErr = core.BadRequestSentence(parseErr.Error())
 	}
+	q.Start, q.End = start, end
 	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
-		return s.checkEmptyMetricsFilters(MetricsFiltersQuery{Start: start, End: end, Hosts: hosts, StatusCodes: statusCodes, OutputFilters: fields})
+		named := q
+		named.Resources = scopeReq.Resources
+		return s.checkEmptyMetricsFilters(named)
 	}); refusal != nil {
 		core.WriteErr(w, refusal)
 		return nil, false
 	}
-	resources := resolved.IDs
+	q.Resources = resolved.IDs
 	if resolved.Scoped && len(scopeReq.Resources) == 0 {
-		if resources, err = s.readableMetricResourceIDs(r.Context(), resolved.Resources); err != nil {
+		if q.Resources, err = s.readableMetricResourceIDs(r.Context(), resolved.Resources); err != nil {
 			core.WriteErr(w, err)
 			return nil, false
 		}
 	}
-	q := MetricsFiltersQuery{
-		Resources:     resources,
-		Start:         start,
-		End:           end,
-		Hosts:         hosts,
-		StatusCodes:   statusCodes,
-		OutputFilters: fields,
-	}
-	if len(resources) == 0 {
+	if len(q.Resources) == 0 {
 		if err := s.checkEmptyMetricsFilters(q); err != nil {
 			core.WriteErr(w, err)
 			return nil, false
 		}
-		empty := make([]MetricsFilterValues, len(fields))
-		for i, f := range fields {
-			empty[i] = MetricsFilterValues{Field: f, Values: []string{}}
-		}
-		return empty, true
+		return nil, true
 	}
 	values, err := s.MetricsFilters(r.Context(), q)
 	if err != nil {
@@ -348,13 +354,19 @@ func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly 
 	return values, true
 }
 
-// applicationFilters is Render's "List queryable instance values".
+// applicationFilters is Render's "List queryable instance values". It takes
+// Render's `instance`, which its document does not declare (read live
+// 2026-12-22, w6/336): the instances it names, an id of no instance's shape
+// refused in Render's sentence.
 func (s *Service) applicationFilters(w http.ResponseWriter, r *http.Request) {
-	values, ok := s.filterValues(w, r, false, nil, nil, filterFieldInstance)
+	values, ok := s.filterValues(w, r, false, MetricsFiltersQuery{
+		Instances:     r.URL.Query()["instance"],
+		OutputFilters: []string{filterFieldInstance},
+	})
 	if !ok {
 		return
 	}
-	core.WriteJSON(w, http.StatusOK, []renderFilterValues{{Filter: "instance", Values: values[0].Values}})
+	core.WriteJSON(w, http.StatusOK, renderFilters(values, "instance"))
 }
 
 // httpFilters is Render's "List queryable status codes and host values",
@@ -365,14 +377,15 @@ func (s *Service) applicationFilters(w http.ResponseWriter, r *http.Request) {
 // the next; bex always answers statusCode first.
 func (s *Service) httpFilters(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
-	values, ok := s.filterValues(w, r, true, nonEmptyValues(v["host"]), nonEmptyValues(v["statusCode"]), filterFieldStatusCode, filterFieldHost)
+	values, ok := s.filterValues(w, r, true, MetricsFiltersQuery{
+		Hosts:         nonEmptyValues(v["host"]),
+		StatusCodes:   nonEmptyValues(v["statusCode"]),
+		OutputFilters: []string{filterFieldStatusCode, filterFieldHost},
+	})
 	if !ok {
 		return
 	}
-	core.WriteJSON(w, http.StatusOK, []renderFilterValues{
-		{Filter: "statusCode", Values: values[0].Values},
-		{Filter: "host", Values: values[1].Values},
-	})
+	core.WriteJSON(w, http.StatusOK, renderFilters(values, "statusCode", "host"))
 }
 
 // pathFilters is Render's "List queryable paths" (GET /v1/metrics/filters/path):

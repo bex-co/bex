@@ -91,6 +91,9 @@ func TestMetricsRefusalsNeverEchoTheValue(t *testing.T) {
 		{"GraphQL aggregationMethod", func() error { return gqlAggregation(m, &MetricQuery{Metric: MetricCPU}) }},
 		{"GraphQL RESOURCE_TYPE", func() error { _, err := gqlScopeNarrowing("", []string{"server", m}, nil); return err }},
 		{"GraphQL ENVIRONMENT against filterDocument", func() error { return checkDocumentAgrees(envDoc, m, nil) }},
+		// Render's `invalid instance id: <id>` repeats only an id's
+		// characters (w6/336).
+		{"instance id", func() error { return checkInstanceIDs([]string{m + "-x"}, nil) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.call()

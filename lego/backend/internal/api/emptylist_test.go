@@ -122,6 +122,9 @@ var emptyListCases = []emptyListCase{
 	{route: "GET /v1/metrics/memory-rss", path: "/v1/metrics/memory-rss?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/memory-cache", path: "/v1/metrics/memory-cache?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/filters/path", path: "/v1/metrics/filters/path?resource=web", withApp: true},
+	// A filter with no value is left out, so a read with none is [] (w6/336).
+	{route: "GET /v1/metrics/filters/http", path: "/v1/metrics/filters/http?service=web", withApp: true},
+	{route: "GET /v1/metrics/filters/application", path: "/v1/metrics/filters/application?resource=web&instance=web-zzzzz", withApp: true},
 
 	// --- arrays NESTED in a response object. These are past core.WriteJSON's
 	// nil-slice guard, so each one is a construction-site guarantee and the
@@ -143,8 +146,6 @@ var neverEmptyArrayRoutes = map[string]string{
 	"GET /v1/metrics/bandwidth":                          "one series per resource, as Render answers a service that sent nothing (w6/317); its values are make([]renderMetricValue, 0, …) (metrics/bandwidth_sources.go hourlyMiB), asserted [] by TestBandwidthAnswersTheSourcesTotalHourByHour",
 	"GET /v1/webhooks/event-types":                       "webhooks.EventTypes, a sorted package var over a non-empty set (webhooks/service.go)",
 	"GET /v1/api-keys/permissions":                       "core.KeyPermissionCatalog, a package var over a non-empty set; every area, permission and level lists its entries (apikeys.PermissionCatalog)",
-	"GET /v1/metrics/filters/http":                       "one descriptor per supported HTTP filter; inner values[] via sortedStringSet (metrics/service.go)",
-	"GET /v1/metrics/filters/application":                "one descriptor per supported application filter, same helper",
 	"GET /v1/viewer/capabilities":                        "grants is append onto make([]CapabilityGrant, 0, 8) and is never empty (members/service.go)",
 	"GET /v1/notification-settings/push/availability":    "booleans only; no array",
 	"GET /v1/notification-settings/push/event-urgencies": "notifications.pushEventUrgencies, a package var with one row per selectable event (notifications/push_worker.go)",

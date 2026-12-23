@@ -26,6 +26,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -1819,11 +1820,15 @@ func appResourceID(app *appv1alpha1.App, fallback string) string {
 // fields across one or more resources over [Start, End] (default now-1h..now,
 // clamped to plan retention), with optional Hosts/StatusCodes cross-filters.
 type MetricsFiltersQuery struct {
-	App           string
-	Resources     []string
-	Start, End    time.Time
-	Hosts         []string
-	StatusCodes   []string
+	App         string
+	Resources   []string
+	Start, End  time.Time
+	Hosts       []string
+	StatusCodes []string
+	// Instances narrows the INSTANCE values to the instances named, in any
+	// form ids.MatchServiceInstance takes (Render's filters/application
+	// `instance`, read live 2026-12-22, w6/336).
+	Instances     []string
 	OutputFilters []string
 }
 
@@ -1905,6 +1910,10 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	if err != nil {
 		return nil, err
 	}
+	// Render judges an instance id before the window (w6/336).
+	if err := checkInstanceIDs(q.Instances, append(targetResourceIDs(targets), resources...)); err != nil {
+		return nil, err
+	}
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
@@ -1935,6 +1944,9 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkInstanceResources(ctx, q.Instances, targets); err != nil {
+		return nil, err
+	}
 
 	// Precompute HTTP filter values once when STATUS_CODE or HOST is requested
 	// so requesting both in one call performs a single Loki scan per resource.
@@ -1950,13 +1962,9 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	for _, field := range q.OutputFilters {
 		switch field {
 		case filterFieldResource:
-			idsOut := make([]string, 0, len(targets))
-			for _, t := range targets {
-				idsOut = append(idsOut, t.resourceID)
-			}
-			out = append(out, MetricsFilterValues{Field: field, Values: idsOut})
+			out = append(out, MetricsFilterValues{Field: field, Values: targetResourceIDs(targets)})
 		case filterFieldInstance:
-			instances, err := s.discoverInstanceFilterValues(ctx, targets, q.Start, q.End)
+			instances, err := s.discoverInstanceFilterValues(ctx, targets, q.Start, q.End, q.Instances)
 			if err != nil {
 				return nil, err
 			}
@@ -2055,12 +2063,51 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 	return targets, nil
 }
 
-func (s *Service) discoverInstanceFilterValues(ctx context.Context, targets []filterTarget, start, end time.Time) ([]string, error) {
+// targetResourceIDs is the public id of each target.
+func targetResourceIDs(targets []filterTarget) []string {
+	out := make([]string, len(targets))
+	for i, t := range targets {
+		out[i] = t.resourceID
+	}
+	return out
+}
+
+// checkInstanceResources answers Render's 404 for an instance whose resource
+// the read does not name and the caller cannot read: Render looks up the
+// resource each instance id names after the window (w6/336). An instance of a
+// resource the caller can read but the read does not name keeps nothing.
+func (s *Service) checkInstanceResources(ctx context.Context, instances []string, targets []filterTarget) error {
+	named := targetResourceIDs(targets)
+	checked := map[string]bool{}
+	for _, id := range instances {
+		resource, ok := instanceIDResource(id, named)
+		if !ok || slices.Contains(named, resource) || checked[resource] {
+			continue
+		}
+		checked[resource] = true
+		// A name of other characters is no resource's, so it is not looked up.
+		if !instanceIDCharacters.MatchString(resource) {
+			return core.ErrNotFound
+		}
+		if _, err := s.authorizeFilterTargets(ctx, []string{resource}); err != nil {
+			if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) || errors.Is(err, core.ErrBadRequest) {
+				return core.NotFoundSentence("not found: " + resource)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// discoverInstanceFilterValues lists the instances of targets over [start,
+// end], or of them only those selectors name (ids.ResolveInstanceSelectors).
+func (s *Service) discoverInstanceFilterValues(ctx context.Context, targets []filterTarget, start, end time.Time, selectors []string) ([]string, error) {
 	found := map[string]struct{}{}
 	for _, t := range targets {
 		// One resource's instances are named together, so two whose
 		// 5-character ids collide stay apart (w4/m736).
 		var pods []string
+		var live []ids.InstanceCandidate
 		clampedStart, kept, err := s.filterResourceWindow(ctx, t.tenant, t.notBefore, start, end)
 		if err != nil {
 			return nil, err
@@ -2082,6 +2129,7 @@ func (s *Service) discoverInstanceFilterValues(ctx context.Context, targets []fi
 			}
 			for _, p := range appPods {
 				pods = append(pods, p.Name)
+				live = append(live, ids.InstanceCandidate{Name: p.Name, UID: string(p.UID)})
 			}
 		case DatastoreDatabase:
 			dbPods, err := s.DatabasePods(ctx, t.db)
@@ -2109,7 +2157,15 @@ func (s *Service) discoverInstanceFilterValues(ctx context.Context, targets []fi
 			}
 			pods = append(pods, promPods...)
 		}
-		for _, id := range ids.ServiceInstanceIDs(t.resourceID, pods) {
+		named := ids.ServiceInstanceIDs(t.resourceID, pods)
+		if len(selectors) > 0 {
+			kept := map[string]string{}
+			for _, pod := range ids.ResolveInstanceSelectors(selectors, t.resourceID, instanceCandidates(live, pods)) {
+				kept[pod] = named[pod]
+			}
+			named = kept
+		}
+		for _, id := range named {
 			found[id] = struct{}{}
 		}
 	}

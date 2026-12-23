@@ -153,9 +153,13 @@ func (s *Service) checkEmptyDatastoreRead(q DatastoreMetricQuery) error {
 }
 
 // checkEmptyMetricsFilters refuses, for a scope with no resource to list
-// filter values of, what MetricsFilters refuses of any resource: the output
-// fields, the statusCode and host cross-filters, and the window.
+// filter values of, what MetricsFilters refuses of any resource: an instance
+// id's shape, the output fields, the statusCode and host cross-filters, and
+// the window.
 func (s *Service) checkEmptyMetricsFilters(q MetricsFiltersQuery) error {
+	if err := checkInstanceIDs(q.Instances, q.Resources); err != nil {
+		return err
+	}
 	start, err := s.capStart(q.Start, q.End)
 	if err != nil {
 		return err

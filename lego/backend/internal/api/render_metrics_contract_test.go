@@ -274,6 +274,8 @@ func TestRenderMetricsFilterReadsRefuseWhatRenderRefuses(t *testing.T) {
 		{"/metrics/filters/http?service=" + srv + "&resource=" + srv, "resource"},
 		{"/metrics/filters/http?service=" + srv + "&path=/x", "path"},
 		{"/metrics/filters/application?resource=" + srv + "&host=x.example.com", "host"},
+		{"/metrics/filters/http?service=" + srv + "&instance=" + srv + "-abc12", "instance"},
+		{"/metrics/filters/path?resource=" + srv + "&instance=" + srv + "-abc12", "instance"},
 		{"/metrics/cpu?resource=" + srv + "&foo=bar", "foo"},
 		// Render names one of several at random; bex names the first in order.
 		{"/metrics/filters/path?resource=" + srv + "&zzz=1&foo=bar&aaa=2" + window, "aaa"},
@@ -298,9 +300,25 @@ func TestRenderMetricsFilterReadsRefuseWhatRenderRefuses(t *testing.T) {
 		"/metrics/filters/http?service=" + srv + window + "&resolutionSeconds=60&host=web.onbex.co&statusCode=200",
 		"/metrics/filters/application?resource=" + srv + window,
 		"/metrics/filters/application?service=" + srv,
+		"/metrics/filters/application?resource=" + srv + "&instance=" + srv + "-abc12&instance=" + srv + "-abc12",
 	} {
 		if rec := do(t, h, http.MethodGet, "/v1"+query, testToken, ""); rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s = %d %s, want the read's 404", query, rec.Code, rec.Body)
+		}
+	}
+
+	// filters/application takes Render's undeclared `instance` and refuses an
+	// id of no instance's shape in its sentence, before the resource's 404
+	// (w6/336, read 2026-12-22).
+	for _, instance := range []string{"x", "", srv, srv + "-abc12-x"} {
+		query := "/metrics/filters/application?resource=" + srv + "&instance=" + instance
+		rec := do(t, h, http.MethodGet, "/v1"+query, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if want := "invalid instance id: " + instance; rec.Code != http.StatusBadRequest || body.Message != want {
+			t.Errorf("GET %s = %d %s, want 400 %q", query, rec.Code, rec.Body, want)
 		}
 	}
 }

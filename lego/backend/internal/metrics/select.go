@@ -19,7 +19,9 @@ package metrics
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -83,6 +85,49 @@ func validateInstanceSelection(instances []string) error {
 	return nil
 }
 
+// instanceIDResource is the resource an instance id belongs to, and false for
+// an id Render's live API refuses as malformed (read 2026-12-22, w6/336).
+// Render takes `<prefix>-<id>-<slug>`, three hyphen-separated parts whose
+// first two name the resource, and refuses any other shape. bex also takes
+// `<resource>-<slug>` for each of resources, as it names a read replica's
+// instances (`dpg-…-ro-<key>-<slug>`).
+func instanceIDResource(id string, resources []string) (string, bool) {
+	for _, r := range resources {
+		if slug, ok := strings.CutPrefix(id, r+"-"); ok && r != "" && !strings.Contains(slug, "-") {
+			return r, true
+		}
+	}
+	if parts := strings.Split(id, "-"); len(parts) == 3 {
+		return parts[0] + "-" + parts[1], true
+	}
+	return "", false
+}
+
+// instanceIDCharacters are the characters Render's and bex's instance ids are
+// made of. Render's refusals repeat the id; bex repeats only a value made of
+// these, since anything else may be a secret pasted into the wrong field
+// (ADR006 § A refusal names the field, w22/m1214).
+var instanceIDCharacters = regexp.MustCompile(`^[0-9a-z-]{0,64}$`)
+
+// checkInstanceIDs refuses what Render's filters/application refuses of its
+// `instance` filter, before the window (w6/336): an id of no instance's shape,
+// in Render's sentence. bex also bounds how many it takes.
+func checkInstanceIDs(instances, resources []string) error {
+	if len(instances) > maxSelectedInstances {
+		return fmt.Errorf("%w: at most %d instance values per request", core.ErrBadRequest, maxSelectedInstances)
+	}
+	for _, id := range instances {
+		if _, ok := instanceIDResource(id, resources); ok {
+			continue
+		}
+		if instanceIDCharacters.MatchString(id) {
+			return core.BadRequestSentence("invalid instance id: " + id)
+		}
+		return core.BadRequestSentence("invalid instance id")
+	}
+	return nil
+}
+
 // parseReplicaAggregate maps aggregateAllMethod onto ReplicaAggregate and the
 // legacy AggregateMax flag. Unknown methods error instead of being ignored.
 // Empty method leaves both unset (raw per-instance series).
@@ -112,26 +157,35 @@ func filterSeriesByInstances(resourceID string, selectors []string, series []Met
 	if len(selectors) == 0 {
 		return series
 	}
-	cands := make([]ids.InstanceCandidate, 0, len(live)+len(series))
-	seen := make(map[string]bool, len(live)+len(series))
-	for _, c := range live {
-		seen[c.Name] = true
-		cands = append(cands, c)
-	}
+	pods := make([]string, 0, len(series))
 	for _, ser := range series {
-		if pod := seriesPod(ser); pod != "" && !seen[pod] {
-			seen[pod] = true
-			cands = append(cands, ids.InstanceCandidate{Name: pod})
-		}
+		pods = append(pods, seriesPod(ser))
 	}
 	want := map[string]bool{}
-	for _, pod := range ids.ResolveInstanceSelectors(selectors, resourceID, cands) {
+	for _, pod := range ids.ResolveInstanceSelectors(selectors, resourceID, instanceCandidates(live, pods)) {
 		want[pod] = true
 	}
 	out := make([]MetricSeries, 0, len(series))
 	for _, ser := range series {
 		if want[seriesPod(ser)] {
 			out = append(out, ser)
+		}
+	}
+	return out
+}
+
+// instanceCandidates is live, with each pod's UID, and every other pod named.
+func instanceCandidates(live []ids.InstanceCandidate, pods []string) []ids.InstanceCandidate {
+	out := make([]ids.InstanceCandidate, 0, len(live)+len(pods))
+	seen := make(map[string]bool, len(live)+len(pods))
+	for _, c := range live {
+		seen[c.Name] = true
+		out = append(out, c)
+	}
+	for _, pod := range pods {
+		if pod != "" && !seen[pod] {
+			seen[pod] = true
+			out = append(out, ids.InstanceCandidate{Name: pod})
 		}
 	}
 	return out

@@ -1278,6 +1278,7 @@ func metricsFiltersQueryFromArgs(raw any) (savedsearch.ScopeRequest, MetricsFilt
 		Resources:     scopeReq.Resources,
 		Hosts:         nonEmptyValues(filters[filterFieldHost]),
 		StatusCodes:   nonEmptyValues(filters[filterFieldStatusCode]),
+		Instances:     filters[filterFieldInstance],
 		OutputFilters: outFilters,
 	}, httpOnly, nil
 }

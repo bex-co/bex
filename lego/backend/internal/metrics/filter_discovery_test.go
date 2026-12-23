@@ -265,11 +265,12 @@ func TestApplicationFilterDiscoveryHistoricalPodsStaticAndDatastores(t *testing.
 		t.Errorf("GraphQL web instances = %v, want %v", gqlOut[filterFieldInstance], wantWeb)
 	}
 
-	// 2. Static site still returns [] and never queries Prometheus for pods.
+	// 2. Static site answers [] as Render's does (w6/336) and never queries
+	// Prometheus for pods.
 	promCalls = nil
 	rec = serveREST(svc, "/v1/metrics/filters/application?resource="+siteID)
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got) != 1 || len(got[0].Values) != 0 {
-		t.Fatalf("static site instances = %d %s, want empty []", rec.Code, rec.Body)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("static site instances = %d %s, want []", rec.Code, rec.Body)
 	}
 	if len(promCalls) != 0 {
 		t.Errorf("static site queried Prometheus instances: %+v", promCalls)
@@ -551,4 +552,136 @@ func execMetricsFiltersGQL(t *testing.T, svc *Service, query string) map[string]
 		out[entry.Field] = entry.Values
 	}
 	return out
+}
+
+// TestRenderFilterReadsAnswerWhatRenderAnswers pins w6/336 against Render's
+// live filter reads (read-only, the reference account, 2026-12-22): a filter
+// with no value is left out and a read with none answers [], and
+// filters/application takes `instance`, refusing an id of no instance's shape
+// before the window, keeping nothing for an instance of no listed resource,
+// and answering 404 for an instance whose resource does not exist.
+func TestRenderFilterReadsAnswerWhatRenderAnswers(t *testing.T) {
+	const (
+		webID  = "srv-a0000000000000000001"
+		apiID  = "srv-a0000000000000000003"
+		pgID   = "dpg-d0000000000000000001"
+		gone   = "srv-a0000000000000000099"
+		window = "&startTime=1970-01-12T13:00:00Z&endTime=1970-01-12T12:00:00Z"
+	)
+	web := sampleApp("web")
+	web.Labels = map[string]string{core.LabelAppID: webID}
+	api := sampleApp("api")
+	api.Labels = map[string]string{core.LabelAppID: apiID}
+	pg := sampleDatabase(pgID, false)
+	pg.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "ro"}}
+	replicaID := core.ReadReplicaID(pgID, "ro")
+	replicaPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: appv1alpha1.ReadReplicaClusterName(pgID, "ro") + "-1", Namespace: "default",
+		Labels: map[string]string{core.PodLabelCNPGCluster: appv1alpha1.ReadReplicaClusterName(pgID, "ro")},
+	}}
+	svc := newService(nil, nil, web, api, pg, replicaPod,
+		podFor("web", "web-abc12-live1"), podFor("web", "web-abc12-live2"), podFor("api", "api-abc12-live1"))
+	live1 := ids.ServiceInstanceID(webID, "web-abc12-live1")
+	live2 := ids.ServiceInstanceID(webID, "web-abc12-live2")
+	apiInstance := ids.ServiceInstanceID(apiID, "api-abc12-live1")
+	replicaInstance := ids.ServiceInstanceID(replicaID, replicaPod.Name)
+
+	type answer struct {
+		code int
+		body string
+	}
+	// A refusal is compared by its message, the field Render's body has.
+	read := func(query string) answer {
+		rec := serveREST(svc, "/v1/metrics/filters/"+query)
+		body := strings.TrimSpace(rec.Body.String())
+		var refusal struct {
+			Message *string `json:"message"`
+		}
+		if rec.Code != http.StatusOK && json.Unmarshal(rec.Body.Bytes(), &refusal) == nil && refusal.Message != nil {
+			body = mustJSON(map[string]string{"message": *refusal.Message})
+		}
+		return answer{rec.Code, body}
+	}
+	listed := func(filter string, values ...string) answer {
+		return answer{http.StatusOK, mustJSON([]renderFilterValues{{Filter: filter, Values: values}})}
+	}
+	refused := func(code int, message string) answer {
+		return answer{code, mustJSON(map[string]string{"message": message})}
+	}
+	empty := answer{http.StatusOK, "[]"}
+
+	for _, tc := range []struct {
+		query string
+		want  answer
+	}{
+		{"application?resource=" + webID, listed("instance", live1, live2)},
+		{"application?resource=" + webID + "&instance=" + live1, listed("instance", live1)},
+		{"application?service=" + webID + "&instance=" + live2 + "&instance=" + apiInstance, listed("instance", live2)},
+		// Every form bex issues names its instance, the listed id answered.
+		{"application?resource=" + webID + "&instance=" + ids.LegacyNameInstanceID(webID, "web-abc12-live1"), listed("instance", live1)},
+		{"application?resource=" + replicaID + "&instance=" + replicaInstance, listed("instance", replicaInstance)},
+		// A well-formed id of no instance, or of a resource the read does
+		// not name, keeps nothing.
+		{"application?resource=" + webID + "&instance=" + webID + "-zzzzz", empty},
+		{"application?resource=" + webID + "&instance=" + webID + "-", empty},
+		{"application?resource=" + webID + "&instance=" + apiInstance, empty},
+		// An instance of a resource that does not exist is its 404.
+		{"application?resource=" + webID + "&instance=" + gone + "-zzzzz", refused(http.StatusNotFound, "not found: "+gone)},
+		{"application?resource=" + webID + "&instance=a-b-c", refused(http.StatusNotFound, "not found: a-b")},
+		{"application?resource=" + webID + "&instance=a-b-c&instance=" + live1, refused(http.StatusNotFound, "not found: a-b")},
+		// A pod's name is no instance id: Render reads its first two parts
+		// as the resource.
+		{"application?resource=" + webID + "&instance=web-abc12-live2", refused(http.StatusNotFound, "not found: web-abc12")},
+		// Any other shape is refused in Render's sentence, before the window
+		// and before a resource that does not exist.
+		{"application?resource=" + webID + "&instance=x", refused(http.StatusBadRequest, "invalid instance id: x")},
+		{"application?resource=" + webID + "&instance=", refused(http.StatusBadRequest, "invalid instance id: ")},
+		{"application?resource=" + webID + "&instance=" + webID, refused(http.StatusBadRequest, "invalid instance id: "+webID)},
+		{"application?resource=" + webID + "&instance=x-zzzzz", refused(http.StatusBadRequest, "invalid instance id: x-zzzzz")},
+		{"application?resource=" + webID + "&instance=" + live1 + "&instance=a-b-c-d", refused(http.StatusBadRequest, "invalid instance id: a-b-c-d")},
+		{"application?resource=" + webID + "&instance=" + live1 + "-x", refused(http.StatusBadRequest, "invalid instance id: "+live1+"-x")},
+		{"application?resource=" + webID + "&instance=x" + window, refused(http.StatusBadRequest, "invalid instance id: x")},
+		{"application?resource=" + webID + "&instance=a-b-c" + window, refused(http.StatusBadRequest, "end time must be after start time")},
+		{"application?resource=" + gone + "&instance=x", refused(http.StatusBadRequest, "invalid instance id: x")},
+		// A value of other characters is not repeated (ADR006), nor looked up.
+		{"application?resource=" + webID + "&instance=" + valueFreeMarker + "-x", refused(http.StatusBadRequest, "invalid instance id")},
+		{"application?resource=" + webID + "&instance=" + valueFreeMarker, refused(http.StatusNotFound, "not found")},
+		// filters/http leaves out a filter with no value; Prometheus alone
+		// knows no host.
+		{"http?service=" + webID, empty},
+	} {
+		if got := read(tc.query); got != tc.want {
+			t.Errorf("GET filters/%s = %d %s, want %d %s", tc.query, got.code, got.body, tc.want.code, tc.want.body)
+		}
+	}
+
+	// GraphQL metricsFilters narrows by its INSTANCE filter through the same
+	// verb, and keeps an entry for each output filter it was asked for: the
+	// dashboard reads an absent entry and an empty one alike, and Render's
+	// GraphQL cannot be read with an API key (w6/316).
+	gql := execMetricsFiltersGQL(t, svc, `{ metricsFilters(query: {
+		filters: [{field: "RESOURCE", values: ["`+webID+`"]}, {field: "INSTANCE", values: ["`+live2+`"]}],
+		outputFilters: ["INSTANCE", "HOST"]
+	}) { values { field values } } }`)
+	if !slices.Equal(gql[filterFieldInstance], []string{live2}) || gql[filterFieldHost] == nil || len(gql[filterFieldHost]) != 0 {
+		t.Errorf("GraphQL metricsFilters = %v, want INSTANCE [%s] and HOST []", gql, live2)
+	}
+
+	svc.MetricsFilterValuesSource = func(context.Context, MetricsFilterValuesRequest) ([]string, error) {
+		return []string{"200"}, nil
+	}
+	svc.HTTPFilterValuesSource = func(_ context.Context, req HTTPFilterValuesRequest) (HTTPFilterValues, error) {
+		if len(req.Hosts) > 0 || len(req.StatusCodes) > 0 {
+			return HTTPFilterValues{}, nil
+		}
+		return HTTPFilterValues{Hosts: []string{"web.example.com"}, StatusCodes: []string{"200"}}, nil
+	}
+	if got, want := read("http?service="+webID), (answer{http.StatusOK, mustJSON([]renderFilterValues{
+		{Filter: "statusCode", Values: []string{"200"}}, {Filter: "host", Values: []string{"web.example.com"}},
+	})}); got != want {
+		t.Errorf("filters/http = %+v, want %+v", got, want)
+	}
+	if got := read("http?service=" + webID + "&statusCode=599"); got != empty {
+		t.Errorf("filters/http that matches nothing = %+v, want []", got)
+	}
 }

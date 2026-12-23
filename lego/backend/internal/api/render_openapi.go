@@ -454,6 +454,10 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	"get-http-requests":  {"percentage": {}, "aggregateAllMethod": {}},
 	"get-http-latency":   {"percentage": {}, "aggregateAllMethod": {}},
 	"get-bandwidth":      {"percentage": {}, "aggregateAllMethod": {}},
+	// Render's live filters/application takes `instance`, which its document
+	// does not declare, and lists only the instances it names (read
+	// 2026-12-22, w6/336).
+	"list-application-filter-values": {"instance": {}},
 
 	// The audit-log lists answer only Render's events, the closed enum its
 	// SDKs read, unless includeBexEvents=true asks for bex's own rows beside

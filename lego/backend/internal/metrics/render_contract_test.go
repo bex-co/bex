@@ -473,12 +473,13 @@ func TestRESTFilterPathsUseRenderShapes(t *testing.T) {
 		t.Fatalf("filters/application = %d %s, want [{filter: instance, values: [one instance]}]", rec.Code, rec.Body)
 	}
 
+	// A filter with no value is left out, as Render answers a service with no
+	// host (w6/336).
 	var httpFilters []renderFilterValues
 	rec = serveREST(svc, "/v1/metrics/filters/http?resource=web")
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &httpFilters) != nil ||
-		len(httpFilters) != 2 || httpFilters[0].Filter != "statusCode" ||
-		strings.Join(httpFilters[0].Values, ",") != "200,404" || httpFilters[1].Filter != "host" || len(httpFilters[1].Values) != 0 {
-		t.Fatalf("filters/http (Prom-only) = %d %s, want statusCode [200 404] and empty host []", rec.Code, rec.Body)
+		len(httpFilters) != 1 || httpFilters[0].Filter != "statusCode" || strings.Join(httpFilters[0].Values, ",") != "200,404" {
+		t.Fatalf("filters/http (Prom-only) = %d %s, want statusCode [200 404] alone", rec.Code, rec.Body)
 	}
 	// Cross-filtering with Loki unwired reports 503 LOG_STORE_UNAVAILABLE rather than silently ignoring the filter.
 	if rec := serveREST(svc, "/v1/metrics/filters/http?resource=web&statusCode=404"); rec.Code != http.StatusServiceUnavailable ||
