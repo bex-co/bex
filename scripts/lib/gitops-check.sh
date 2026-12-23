@@ -1,0 +1,44 @@
+# shellcheck shell=bash
+# What a scripts/gitops-checks/ file that runs as its own process starts from.
+# Source it first, from the repository root:
+#
+#   cd "$(dirname "$0")/../.."
+#   . scripts/lib/gitops-check.sh
+#   render="$(gitops_render bex-operator-prod)"
+#
+# Such a check reads only the tree and the renders it names, sets nothing
+# another check reads, and never writes to a render. It reports a failure on
+# stderr and sets fail=1; the exit status follows by itself, so a check cannot
+# forget to return it. A command that fails unexpectedly fails the check.
+set -euo pipefail
+# Sorted captures are compared with text spelled out in C order (w5/231).
+export LC_ALL=C
+
+fail=0
+check_tmp="$(mktemp -d)"
+gitops_check_exit() {
+  local rc=$?
+  rm -rf "$check_tmp"
+  [ "$rc" -ne 0 ] || rc="$fail"
+  exit "$rc"
+}
+trap gitops_check_exit EXIT
+
+# gitops_render NAME: print the path of a rendered manifest. gitops-validate.sh
+# renders each once and names their directory in GITOPS_RENDERS; a check run
+# alone renders what it needs.
+gitops_render() {
+  local source out
+  case "$1" in
+    bex-operator-prod) source=lego/operator/config/prod ;;
+    *) echo "FAIL: gitops_render knows no render named $1" >&2; return 1 ;;
+  esac
+  if [ -n "${GITOPS_RENDERS:-}" ]; then
+    out="$GITOPS_RENDERS/$1.yaml"
+    [ -s "$out" ] || { echo "FAIL: $out is missing or empty" >&2; return 1; }
+  else
+    out="$check_tmp/$1.yaml"
+    kubectl kustomize "$source" >"$out" || return 1
+  fi
+  printf '%s\n' "$out"
+}

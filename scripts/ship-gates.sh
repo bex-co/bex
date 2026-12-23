@@ -122,6 +122,9 @@
 #      tests of the packages it reaches, with the envtest control plane from a
 #      cache every run shares. Blocks: 888f91beb6 turned test (operator) red for
 #      ten pushes while CI's verdict came over an hour late (w22/m1207).
+#  23. The push adds code under scripts/ while scripts/ is over its line budget,
+#      or raises the budget (scripts/script-budget.py). Blocks: every incident
+#      added a check and nothing removed one (user decision 2026-12-22).
 #
 # Gates 2, 3, 5, 6, 14, 15, 19, 20 and 22 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
@@ -397,6 +400,7 @@ fi
 python3 -B scripts/board_ref_guard.py "$base" HEAD
 python3 -B scripts/manifest_flag_guard.py "$base" HEAD
 python3 -B scripts/migration_order_guard.py "$base" HEAD
+python3 -B scripts/script-budget.py "$base" HEAD
 if [ -n "$(git diff --name-only "$base"...HEAD -- .pm)" ]; then
   python3 -B scripts/pm-board-validate.py --base "$base" --head HEAD >&2
 fi

@@ -49,9 +49,9 @@ scalar() {
   return 0
 }
 
-# One file per check, sourced in this shell and in this order: a check may read
-# what an earlier one set ($tmp, renders, helpers). Add a check as a new file
-# and a line here.
+# One file per check. Those sourced here share this shell and run in this order:
+# one may read what an earlier one set ($tmp, renders, helpers). A new check is
+# an independent one instead: see the end of this file.
 . scripts/gitops-checks/privileged-manifests-charts-have-immutable.sh
 . scripts/gitops-checks/retired-platform-source-config-paths-remain.sh
 . scripts/gitops-checks/terraform-owned-traefik-load-balancer-has.sh
@@ -89,10 +89,6 @@ scalar() {
 . scripts/gitops-checks/traefik-update-strategy-recreate-hostnetwork.sh
 . scripts/gitops-checks/traefik-roll-drains-native-ssh-hour-without.sh
 . scripts/gitops-checks/production-edge-services-expose-fixed-local.sh
-. scripts/gitops-checks/production-raw-tcp-edge-proxies-admitted.sh
-. scripts/gitops-checks/datastore-proxies-trust-fixed-terraform-load.sh
-. scripts/gitops-checks/sni-proxy-daemonsets-surge-drain-within.sh
-. scripts/gitops-checks/key-value-regional-multi-san-tls-certificate.sh
 . scripts/gitops-checks/sni-proxy-daemonset-static-server-take-own.sh
 . scripts/gitops-checks/agent-image-pre-pull-takes-bex-api-agent.sh
 . scripts/gitops-checks/coredns-runs-two-nodes-keeps-replica-through.sh
@@ -125,7 +121,6 @@ scalar() {
 . scripts/gitops-checks/sandbox-ports-secretless-edge-api-access-sbx.sh
 . scripts/gitops-checks/bex-s3-kill-switch-prod-overlay-patches-bex.sh
 . scripts/gitops-checks/static-publish-pull-secret-custody.sh
-. scripts/gitops-checks/agent-session-hibernation-stays-retired.sh
 . scripts/gitops-checks/prod-openbao-raft-config-carries-base.sh
 . scripts/gitops-checks/bex-api-reads-openbao-through-active-node.sh
 . scripts/gitops-checks/tenant-rollout-headroom-stays-preemptible.sh
@@ -137,5 +132,31 @@ scalar() {
 . scripts/gitops-checks/log-forwarder-reaches-four-sources-public.sh
 . scripts/gitops-checks/log-forwarder-scrape-keeps-metrics-stream.sh
 . scripts/gitops-checks/static-server-reaches-dns-api-server-peers.sh
+
+# Independent checks: each is its own process, reads the renders above and runs
+# alone too (scripts/lib/gitops-check.sh). They run at once and report in this
+# order. Add a check as a new file and a line here, and a manifest it must
+# refuse to scripts/gitops-checks.test.sh.
+independent_pids=()
+independent() {
+  GITOPS_RENDERS="$tmp" "$@" >"$tmp/independent-${#independent_pids[@]}" 2>&1 &
+  independent_pids+=("$!")
+}
+independent bash scripts/gitops-checks/production-raw-tcp-edge-proxies-admitted.sh
+independent bash scripts/gitops-checks/datastore-proxies-trust-fixed-terraform-load.sh
+independent bash scripts/gitops-checks/sni-proxy-daemonsets-surge-drain-within.sh
+independent bash scripts/gitops-checks/key-value-regional-multi-san-tls-certificate.sh
+independent bash scripts/gitops-checks/agent-session-hibernation-stays-retired.sh
+for i in "${!independent_pids[@]}"; do
+  rc=0
+  wait "${independent_pids[$i]}" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    cat "$tmp/independent-$i"
+  else
+    cat "$tmp/independent-$i" >&2
+    echo "FAIL: independent check $((i + 1)) exited $rc" >&2
+    fail=1
+  fi
+done
 
 [ "$fail" -eq 0 ] && echo "PASS: gitops tree renders" || { echo "FAIL: see errors above" >&2; exit 1; }

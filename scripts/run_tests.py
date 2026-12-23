@@ -59,6 +59,7 @@ ELSEWHERE = {
     "scripts/test_alert_digest.py": ".github/workflows/gitops.yml",
     "scripts/argocd-daemonset-health.test.sh": ".github/workflows/gitops.yml",
     "scripts/etcd-backup-cert-guard.test.sh": ".github/workflows/gitops.yml",
+    "scripts/gitops-checks.test.sh": ".github/workflows/gitops.yml",
     "scripts/gitops-hardening-guard.test.sh": ".github/workflows/gitops.yml",
     "scripts/gitops-validate-locale.test.sh": ".github/workflows/gitops.yml",
     "scripts/test_cli_analytics.py": ".github/workflows/gitops.yml",
