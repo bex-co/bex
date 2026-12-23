@@ -1,0 +1,86 @@
+# w37 · m1142 — Dependabot's critical and high alerts close, and the three red group updates land
+
+**Worker:** worker37 **Goal:** no shipped critical or high advisory stays open, Dependabot's three group updates are on `main`, and every tree with an alert gets its next security PR. **Status:** blocked (t001–t004, t007 and t008 done; t005 and t006 wait for the user and the native image qualification)
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](done/t001.md) | Triage the 117 open alerts by what bex ships — **DONE** | 1h | — |
+| [t002](done/t002.md) | Land the dashboard group (#575): a storage mock jsdom 30 accepts, and its lint — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Land the Go group (#588): find the update that breaks unit, integration, lint, govulncheck and the broker matrix — **DONE** | 1h30m | t001 |
+| [t004](done/t004.md) | Land the Actions group (#572): review the five upstream diffs and update `expected_actions` — **DONE** | 30m | — |
+| [t005](t005.md) | Bump the trees Dependabot does not watch, and add them to `.github/dependabot.yml` — **BLOCKED** | 1h30m | t001 |
+| [t006](t006.md) | Name a live owner in `.github/dependabot.yml` — **BLOCKED** | 15m | t002, t003, t004, t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
+| [t009](t009.md) | Closeout | 10m | t007, t008 |
+
+Total: **9 tasks, about 6h40m**.
+
+## Definition of done
+
+1. No critical or high Dependabot alert is open, except each dismissed with the user's OK and a not-applicable reason recorded in `## Triage`.
+2. #575, #588 and #572 are merged or superseded on `main`, with `main` green.
+3. Every manifest that had an alert is listed in `.github/dependabot.yml`.
+4. The native-base image is rebuilt with the updated tools and passes its qualification.
+5. `.github/dependabot.yml` names a live owner for the PRs it produces.
+
+## Triage
+
+Read 2026-12-23 with `gh api repos/bex-co/bex/dependabot/alerts?state=open`: 117 open (6 critical, 58 high, 42 moderate, 11 low). **Class:** _shipped_ runs in a runtime image, a plugin on users' machines, the mobile app's bundle or the dashboard's production bundle; _dev_ runs only in development, CI or the release job; _n/a_ cannot apply as published. **After** is what the lockfiles of this milestone's commits resolve, checked against each alert's vulnerable range.
+
+| Tree | Package | Alerts (c/h/m/l) | Class and reason | Clears it | After |
+| --- | --- | --- | --- | --- | --- |
+| `dashboard` | vite | #670 c | dev: the Vite dev server; production serves the built bundle | t002 | vite 8.x ≥ 8.1.7, closed |
+| `dashboard` | parse5 | #679 h | shipped: `hast-util-raw` in the transcript Markdown renderer | t002 | 8.1.1, closed |
+| `dashboard` | semver 6, minimatch | #672 m, #587 m | dev: Babel and lint tooling | t002 | closed |
+| `deploy/native-base` | cross-spawn | #581 c, #649 h, #654 h | n/a: Windows-only, and the image is Linux; webpack-cli's | t005 | 7.1.2, closed |
+| `deploy/native-base` | terser | #604 m | shipped: Webpack's minimizer in every native build | t005 | 5.51.4, closed |
+| `plugins/pi/bex` | cross-spawn | #631 c, #652 h, #657 h | shipped: pi-mcp-adapter's MCP client runs on users' machines, Windows included (`pi install` resolves `^7.0.6` afresh, so users already get 7.1.x) | t005 | 7.1.2, closed |
+| `plugins/pi/bex` | minimatch, vitest, @vitest/mocker | #632 h, #634 m, #629 m, #628 m, #630 m | dev: the Pi host the tests load, and the test runner | t005 | 11.0.22, 4.1.12, closed |
+| `plugins/opencode/bex` | cross-spawn, toml, effect, vitest, @vitest/mocker | #648 c, #651 h, #656 h, #643 h, #644 h, #647 h, #646 m, #640 m, #639 m, #641 m | dev: every dependency is a devDependency; OpenCode supplies `@opencode-ai/plugin` at run time | t005 | 7.1.2, 5.0.1, 4.0.0-beta.103, 4.1.12, closed |
+| `mobile` | cross-spawn, ws, terser, semver, node-forge | #582 c, #650 h, #655 h, #606 h, #607 h, #608 m, #673 m, #677 m, #609 l | dev: Expo CLI, Metro and React Native's dev middleware; the app's WebSocket is native and Metro's minifier runs at bundle time | t005 | 7.1.2, 7.5.16 and 8.23.4, 5.51.4, 6.3.2 and 7.8.6, 1.4.5, closed |
+| `mobile` | domutils, css-what | #686 h, #687 h, #682–#685 m, #667–#669 m | n/a: in the bundle through react-native-svg's css-select, but the app draws only `Svg`, `Path`, `Circle`, `G`, `Line`, `Rect` and `Text` and never calls `SvgXml`, `SvgCss` or `SvgUri`, the only callers of the XML and CSS parsers. The fix is domutils 4 and css-what 8 (ESM-only, domhandler 6), which css-select 5 does not accept | — | open: dismiss as not used |
+| `mobile` | plist | #680 h | dev: Expo prebuild's Xcode project tooling (`xcode` → `simple-plist`), reading the repository's own plists. The fix is plist 5, ESM-only, which `simple-plist` (`^3.0.5`) does not accept | — | withdrawn by GitHub on 2026-12-23 |
+| `mobile` | minimatch 10 | #605 m | dev: Expo and Metro tooling; the fix is minimatch 11, a major its parents do not accept | — | open (moderate) |
+| `tools/eas` | cross-spawn, joi, minimatch 5, nanoid, node-forge, ws, semver, ajv, yaml | #583 c, #653 h, #658 h, #551 h, #566 h, #543 m, #553 m, #549 l, #550 l, #538–#540 h, #546–#548 h, 22 node-forge (#554–#576, #610, #613), #612 h, #674 m, #675 m, #537 m, #541 m | dev: the release job's eas-cli, on a Linux runner, archiving this repository and talking to Expo's servers. eas-cli pins its dependencies exactly, so `package.json` `overrides` lift each to its security release in the same major; eas-cli 24.11.0 → 24.14.0 (#221) | t005 | closed |
+| `tools/eas` | tar | #545 h, #620 h | dev, as above | t005 | 7.5.24, closed |
+| `tools/eas` | tar | #614–#619 h, #621–#623 h, #625–#627 h, #637 h, #638 h, #662 h, #665 h, #666 h, #624 m | dev: the fixes are only in tar 8, a rewritten API (promises and web streams, no `onWriteEntry`) that no eas-cli uses: 28.5.0 still pins tar 7.5.22. The release job (`eas build --platform all`, store profiles only, none for a simulator) only creates the project archive (`tar.create`). eas-cli extracts with tar only to run a simulator build, from Expo's own artifact, and then only after the system `tar` fails (`utils/download.js`) | — | open: dismiss as not used with untrusted input |
+| `tools/eas` | plist | #681 h | dev: as for `mobile`, on the repository's own plists | — | withdrawn by GitHub on 2026-12-23 |
+| `tools/eas` | glob, minimatch 9/10, uuid 7/8, ts-deepmerge, diff | #578 m, #580 m, #567 m, #611 m, #542 m, #544 m, #536 l | dev: each fix is a major its eas-cli parent does not accept | — | open (moderate and low) |
+| `scripts/seccomp-render-v1` | containerd | #535 h | n/a: the generator calls only `contrib/seccomp.DefaultProfile`; the advisory is the containerd daemon's image handling, which it never runs. v2.3.7 also rewrites the generated profile's `socket(2)` rules, so containerd moves only with a reviewed regeneration (go.mod comment, and a Dependabot `ignore`) | — | open: dismiss as not applicable |
+
+After this milestone's commits: 79 of the 117 close and 38 stay open, none critical: 22 high (tar 17, plist 2, domutils 2, containerd 1), 15 moderate and 1 low. By the end of the day GitHub had withdrawn the plist advisory (#680, #681) and #550, and opened #688 (joi, low, which the joi override clears): 20 open highs are left, each a dismissal for the user to approve ([`.github/dependabot.yml`](../../../../.github/dependabot.yml): dismissing is the maintainer's call).
+
+## Action review (t004)
+
+Each of #572's five bumps, diffed upstream between the pinned SHAs (`gh api repos/<action>/compare/<old>...<new>`): no new permission, and no network host beyond the one the action already used.
+
+- `actions/setup-go` v7.0.0 → v7.1.0: new outputs (`GOPATH`, `GOROOT`, `GOCACHE` and the rest of `go env`) and `go-download-base-url`; still `node24`. Every use pins `go-version` or `go-version-file`.
+- `azure/setup-helm` v5.0.1 → v5.1.0: `version-file`, checksum verification against `get.helm.sh`'s `.sha256` (default `auto`), retries and a fallback base URL (default empty); the built-in fallback moves to Helm 4.3.1, which is used only for `version: latest`. All seven uses pin `v3.19.0`.
+- `sigstore/cosign-installer` v4.1.2 → v4.1.3: bootstrap cosign v3.1.4 with its new checksums, curl retries; the bootstrap binary verifies the requested release by its signature as before. Five of its 14 uses already pin `cosign-release: v3.1.4`; the nine that take the default move from cosign 3.0.6 to 3.1.4. packgen's CI example (`lego/cli/internal/skills/packgen/packgen.go`), pinned as `cli-release.yml` pins it, moves with it.
+- `docker/login-action` v4.6.0 → v4.8.0: registry-host parsing for the Buildx config directory, Docker Hub OIDC logging and token lifetime; every bex use logs in to `ghcr.io` with `GITHUB_TOKEN`.
+- `oras-project/setup-oras` v2.0.2 → v2.0.4: a `token` input, defaulting to the job's `GITHUB_TOKEN`, sent only when the download host is `github.com` and masked; the default ORAS moves to 1.4.0. All five uses pin `version: 1.3.1`.
+
+## Outcome (2026-12-23)
+
+- **Shipped:** the five action bumps (#572), the dashboard group (#575) and the Go group (#592, which superseded #588), each superseding its PR, with the holds below; eas-cli 24.14.0 (#221); in-major security releases in `mobile`, `tools/eas`, both plugins and `deploy/native-base`; six new Dependabot entries and a live owner in `.github/dependabot.yml`. 79 of the 117 alerts close once GitHub rescans `main`; no critical stays open.
+- **Held, each with its reason where it is pinned and a Dependabot `ignore`:** go-sdk v1.8.0 (w37/047), `@ory/elements-react` 1.2.1 (w37/048), `cronstrue` 2.50.0, `fuzzysort` 3.1.0, `react-intl` 7.1.13, and the seccomp generator's containerd v2.3.6.
+- **Waiting for the user** (`/unblock w37`):
+  1. OK to dismiss the 20 open highs `## Triage` marks dismissable: tar ×17 in `tools/eas`, domutils ×2 in `mobile`, containerd in `scripts/seccomp-render-v1` (definition of done 1).
+  2. Whether a scheduled Dependabot triage routine row is wanted (t006).
+- **Then:** t005 reads `native-common-image.yml`'s run on the push that carries `deploy/native-base/package-lock.json` (definition of done 4), and t009 closes the milestone. The open moderate and low alerts (15 and 1) need majors upstream has not shipped; definition of done 1 does not cover them.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm quality and performance improvement for w37`, 2026-12-23, item 2, filed with `/pm them to w37`.
+- **Evidence** (2026-12-23, `gh api repos/bex-co/bex/dependabot/alerts`, `gh pr checks`):
+  - 117 open alerts: 6 critical, 58 high, 42 medium, 11 low. The oldest critical (`cross-spawn`) opened 2026-12-01, Vite's dev-server one (#670) 2026-12-17.
+  - All three group PRs opened 2026-12-22 are red: #575 (dashboard, 58 updates, jsdom 30 breaks `dashboard/src/test/setup.ts:374`), #588 (Go, 17 updates, 7 checks fail), #572 (Actions, 5 updates, `scripts/github-actions-validate.sh`).
+  - Five trees with alerts are not in `.github/dependabot.yml`, and its triage owner, [w1/006](../../../w1/done/006.md), is closed.
+- **Goal linkage:** the supply chain of code bex ships: the native-base image every native build runs, the plugins users install, the mobile app and the dashboard bundle ([w7/m65](../../../w7/done/m65/README.md) set up the lanes; [w1/m39](../../../w1/done/m39/README.md) last cleared a spike).
+- **Expected outcome:** the alert list holds only what has just been published, and each tree gets a PR when an advisory lands.
+- **Why now:** Dependabot's quarterly batch opens on 2027-01-01 on top of three red PRs, and nobody owns them.
+- **Render parity omitted:** dependency versions and tests only, with no REST, GraphQL, MCP or dashboard behavior change.
+- **Decision state:** dismissing an alert and adding a triage routine wait for the user (t005, t006). If the user wants to review the action bumps themselves, t004 waits for them.
