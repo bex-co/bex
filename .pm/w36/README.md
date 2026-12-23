@@ -60,6 +60,7 @@
 - [x] **026** — **DONE 2026-12-23** — [`TestLiveAcceptance` runs only when asked for by name, and only on a mock cluster](done/026.md) (~40m) ← found during w36/015, 2026-12-23
 - [ ] **027** — [An environment group's content lock no longer holds a query-pool connection](027.md) (~1h) ← found during w36/015, 2026-12-23
 - [ ] **028** — [`TestLiveAcceptance` is deleted, or repaired so that it can pass](028.md) (~30m) ← found during w36/026, 2026-12-23
+- [ ] **029** — [An MCP request that panics outside its tool handler is answered and counted, as one inside it is](029.md) (~40m) ← found during w36/016, 2026-12-23
 - [x] **008** — [Refresh sandbox log access and membership on every live check](done/008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
 - [x] **009** — [Check the selected sandbox and time range before opening the stream](done/009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12
 - [x] **010** — [Withhold `Sandbox.source` email, cron-run `triggeredBy`/`canceledBy` emails, and `serviceInstances.deployId` from scoped keys and Billing callers lacking their Render permissions](done/010.md) (~55m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (scoped API keys, items 1–2 remainders), re-verified at `origin/main` `5f66615a4b` on 2026-12-12; transferred from w34-routine/453 (remainder), 454, 247
