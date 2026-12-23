@@ -14,13 +14,13 @@ on:
 permissions:
   contents: read
 
+# Each push to main checks only its own before..sha range, so every push needs
+# its own run and shares no group: a group replaces its pending run, or with
+# `queue: max` fails the next one once 100 are pending (2026-12-23). A PR's
+# range starts at its base, so its newest run covers the ones it cancels.
 concurrency:
-  group: repo-artifact-guard-${{ github.ref }}
-  # Every push's before..sha range must be checked, so never cancel and keep
-  # every pending run: a replaced pending run would leave its commits out of
-  # the next run's range. The job takes about a minute.
-  queue: max
-  cancel-in-progress: false
+  group: repo-artifact-guard-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   guard:

@@ -72,6 +72,15 @@ assert "tracking-issue helper passes" 0 "$(body "      # gh issue create is not 
       - uses: $PINNED
       - run: bash scripts/ops/lib/tracking-issue.sh open --label l --title t --body-file f")"
 
+# RED: a push workflow that queues its runs with `queue: max`: at 100 pending
+# runs GitHub fails the next push's (check 14), in either form of `on:`.
+# GREEN: `queue: max` where no push starts the run, or on one job.
+queue_body() { printf '%s\nconcurrency:\n  group: g\n  queue: max\n%s' "$1" "$(body "      - uses: $PINNED")"; }
+assert "push workflow with queue: max fails" 1 "$(queue_body $'on:\n  push:')" "check 14"
+assert "inline push trigger with queue: max fails" 1 "$(queue_body 'on: [pull_request, push]')" "check 14"
+assert "dispatched workflow with queue: max passes" 0 "$(queue_body $'on:\n  workflow_dispatch:')"
+assert "job-level queue: max passes" 0 "$(printf 'on:\n  push:\njobs:\n  x:\n    concurrency:\n      group: g\n      queue: max\n    steps:\n      - uses: %s' "$PINNED")"
+
 # --- ADR083 amendment 2026-11-09 / #CI-RUNNERS: GitHub-hosted runners --------
 ARM=ubuntu-24.04-arm
 job_body() {

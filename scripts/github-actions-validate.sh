@@ -41,6 +41,8 @@
 #     installed from a lockfile.
 # 13. Pinned BuildKit: every docker/setup-buildx-action step boots the
 #     `helper-buildkit` pin from the toolchain-freshness inventory.
+# 14. No capped push queue: a workflow that runs on push never queues its runs
+#     with a workflow-level `queue: max`.
 #
 # Setting WORKFLOWS_DIR overrides the scanned tree; the self-test
 # (github-actions-validate.test.sh) points it at fixtures to exercise the
@@ -855,6 +857,27 @@ tool_pin_problems="$(tool_pin_violations)"
 if [ -n "$tool_pin_problems" ]; then
   echo "FAIL: a credentialed job fetches an unlocked package, or a buildx builder is not the reviewed BuildKit pin (checks 12-13):" >&2
   printf '%s\n' "$tool_pin_problems" >&2
+  exit 1
+fi
+
+# 14. No capped push queue. `queue: max` keeps at most 100 pending runs in a
+# group and GitHub fails the next one with no job ("Queue is full for
+# concurrency group"), so a push workflow that serializes its runs this way
+# turns main red, with that push unchecked, once pushes outpace the runners
+# (repo-artifact-guard, 2026-12-23). Key the group by github.run_id when every
+# push needs its own run, or drop `queue` when the newest run covers the rest.
+capped_push_queues=""
+for wf in $(collect_workflow_files); do
+  if awk '/^[^[:space:]#]/ { top = $1 }
+      top == "on:" && /^(  push:|on:.*[^_[:alnum:]]push([^_[:alnum:]]|$))/ { push = 1 }
+      top == "concurrency:" && /^  queue:[[:space:]]*max([[:space:]]|$)/ { queue = 1 }
+      END { exit !(push && queue) }' "$wf"; then
+    capped_push_queues="$capped_push_queues $wf"
+  fi
+done
+if [ -n "$capped_push_queues" ]; then
+  echo "FAIL: a workflow that runs on push queues its runs with 'queue: max', which fails a push's run once 100 are pending (check 14); key the group by github.run_id instead:" >&2
+  printf '  %s\n' $capped_push_queues >&2
   exit 1
 fi
 
