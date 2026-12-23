@@ -67,9 +67,28 @@ const renderLookback = time.Hour
 
 // renderWindow resolves a read's window on Render's logs surfaces and bounds
 // it by BEX_MAX_QUERY_HOURS. Every REST log read goes through it — the
-// historical query AND label discovery — and so do GraphQL's
-// `logs`/`logLabelValues` (graphql.go, w9/m1/t002) and MCP's
-// `list_logs`/`list_log_label_values` (mcp.go, w9/004).
+// historical query AND label discovery — and so do MCP's
+// `list_logs`/`list_log_label_values` (mcp.go, w9/004). It refuses the
+// windows Render refuses, in Render's sentences (checkRenderWindow), before
+// the omitted start is filled in.
+func (s *Service) renderWindow(q *LogQuery) error {
+	return s.resolveWindow(q, checkRenderWindow)
+}
+
+// graphQLWindow is renderWindow for GraphQL's `logs`/`logLabelValues`
+// (graphql.go, w9/m1/t002), the reads the dashboard makes. Render has no
+// GraphQL API. These reads refuse the window's shape in Render's sentences
+// (checkWindowShape), but a start before Render's 30-day floor is clamped
+// like any start past the cap, never refused (w6/339): an old deploy's log
+// panel, an older page of a 30-day view opened more than an hour ago, and a
+// link to a range that ended before the floor read what is kept, or an empty
+// page, as they did before REST refused them.
+func (s *Service) graphQLWindow(q *LogQuery) error {
+	return s.resolveWindow(q, checkWindowShape)
+}
+
+// resolveWindow judges the caller's window with check, then fills in an
+// omitted startTime and clamps the start to BEX_MAX_QUERY_HOURS.
 //
 // An omitted startTime reads the hour before the earlier of endTime and now:
 // Render's `now() - 1 hour` whenever the window ends now or later, and a
@@ -78,17 +97,13 @@ const renderLookback = time.Hour
 // pod-log fallback and the page cursors all name that one hour.
 //
 // A start more than the cap before the part of the window that can hold
-// lines, which ends at now (w8/123), is clamped to the cap, never refused:
-// Render's List logs documents no range limit, so `--start 30d` or a start a
-// year back reads what is kept (w8/374). The default cap, 720 hours, is the
-// longest plan window and the store's retention, so the clamp hides no kept
-// line; the plan's own floor narrows the read further (floorAt).
-//
-// Only the window's own shape is refused, in Render's sentences
-// (checkRenderWindow), before the omitted start is filled in.
-func (s *Service) renderWindow(q *LogQuery) error {
+// lines, which ends at now (w8/123), is clamped to the cap, never refused
+// (w8/374). The default cap, 720 hours, is the longest plan window and the
+// store's retention, so the clamp hides no kept line; the plan's own floor
+// narrows the read further (floorAt).
+func (s *Service) resolveWindow(q *LogQuery, check func(start, end, now time.Time) error) error {
 	now := time.Now()
-	if err := checkRenderWindow(q.Since, q.End, now); err != nil {
+	if err := check(q.Since, q.End, now); err != nil {
 		return err
 	}
 	if q.Since.IsZero() {
@@ -104,20 +119,60 @@ func (s *Service) renderWindow(q *LogQuery) error {
 
 // Render's /v1/logs and /v1/logs/values answer a window they will not read
 // with these sentences alone, and /v1/logs/subscribe before it upgrades (read
-// live 2026-12-22, w6/328 and w6/338).
+// live 2026-12-22 and 2026-12-23, w6/328, w6/338 and w6/339).
 var (
 	errLogWindowOrder   = core.BadRequestSentence("start time must be before end time")
 	errLogStartInFuture = core.BadRequestSentence("start time must not be in the future")
+	errLogStartTooOld   = core.BadRequestSentence("start time must not be before 30 days ago")
 )
 
-// checkRenderWindow refuses the windows Render's logs reads and tail refuse: a
-// startTime equal to or after endTime, and a startTime after now when
-// endTime is omitted. A future startTime with a later endTime is a window
-// that has not begun, which Render reads as an empty page, and an endTime
-// alone may lie anywhere (w6/316). The service's own reads keep the inclusive
+// renderOldestStart is how far back Render's logs reads and tail take a
+// startTime. Render refuses an older one with "start time must not be before
+// 30 days ago" on every plan, a workspace that keeps 7 days of logs and one
+// that keeps 14 at the same age, yet reads a start up to an hour past the 30
+// days (read live 2026-12-23: 30 days, 59 minutes and 50 seconds back is
+// read, 30 days, an hour and 2 seconds back refused; w6/339). The hour keeps
+// `render logs --start 30d`, which the CLI counts back on its own clock,
+// inside the floor when the request arrives, and the dashboard's 30-day reads
+// with it.
+const renderOldestStart = 30*24*time.Hour + time.Hour
+
+// renderStartFloor is the oldest startTime Render's logs reads and tail take
+// at now; the zero time takes any. A variable so this package's tests, whose
+// fixtures are dated in the past, read them (TestMain);
+// TestRenderLogReadsRefuseAStartBeforeTheirFloor pins the production rule.
+var renderStartFloor = func(now time.Time) time.Time { return now.Add(-renderOldestStart) }
+
+// checkRenderWindow refuses the windows Render's logs reads and tail refuse:
+// the window's shape (checkWindowShape), then a startTime more than
+// renderOldestStart back. Render judges the order first, so a start years
+// back with an earlier end reads the order sentence. An endTime alone at or
+// before that floor answers the order sentence too, as on Render, whose
+// omitted start lies after it: a week back, where bex's is the hour before
+// the end (w5/197, w6/350). The service's own reads keep the inclusive
 // [t, t] window (core.ValidateInclusiveQueryRange, w8/043): page cursors and
 // the line-beyond probe can name one.
 func checkRenderWindow(start, end, now time.Time) error {
+	if err := checkWindowShape(start, end, now); err != nil {
+		return err
+	}
+	floor := renderStartFloor(now)
+	switch {
+	case floor.IsZero():
+	case !start.IsZero() && start.Before(floor):
+		return errLogStartTooOld
+	case start.IsZero() && !end.IsZero() && !end.After(floor):
+		return errLogWindowOrder
+	}
+	return nil
+}
+
+// checkWindowShape refuses a startTime equal to or after endTime, and a
+// startTime after now when endTime is omitted, in Render's sentences
+// (w6/328). A future startTime with a later endTime is a window that has not
+// begun, which Render reads as an empty page, and an endTime alone may lie
+// anywhere (w6/316) short of the floor checkRenderWindow adds.
+func checkWindowShape(start, end, now time.Time) error {
 	switch {
 	case start.IsZero():
 		return nil

@@ -164,6 +164,8 @@ func agesOf(t *testing.T, now time.Time, stamps []string) []int {
 }
 
 // forty days back: older than every plan's window, inside no query cap here.
+// REST and MCP refuse a start this old in production, past Render's 30-day
+// floor (w6/339), which TestMain lifts so these reads reach every plan's own.
 func fortyDaysAgo() string {
 	return time.Now().Add(-40 * day).UTC().Format(time.RFC3339)
 }

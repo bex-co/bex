@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +34,8 @@ import (
 
 // TestPinnedCLIScrollRequestPages replays the request the pinned Render CLI's
 // log viewer sends to load an older page, byte for byte as its own client
-// builds it (lego/cli/logs_scroll_contract_test.go records it from
+// builds it but for its window, moved to the last day below
+// (lego/cli/logs_scroll_contract_test.go records it from
 // logs.PaginationLogLimit, so a pin bump that changes the page size moves the
 // golden and this replay with it). It runs through the composed handler,
 // Render contract gate included, which refused this exact limit=1000 with a
@@ -58,6 +60,25 @@ func TestPinnedCLIScrollRequestPages(t *testing.T) {
 	}
 	if query.Get("limit") != fmt.Sprint(golden.PaginationLogLimit) {
 		t.Fatalf("the golden's limit %q is not the CLI's PaginationLogLimit %d", query.Get("limit"), golden.PaginationLogLimit)
+	}
+	// The golden's window is dated the day it was recorded, and Render's logs
+	// reads refuse a start more than 30 days back (w6/339): the replay moves
+	// both bounds forward by whole days, to end within the last one, and
+	// leaves every other byte as the CLI sent it.
+	first := golden.Query
+	recorded, err := time.Parse(time.RFC3339Nano, query.Get("endTime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shift := time.Since(recorded).Truncate(24 * time.Hour)
+	for _, key := range []string{"startTime", "endTime"} {
+		at, err := time.Parse(time.RFC3339Nano, query.Get(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		moved := at.Add(shift).Format(time.RFC3339Nano)
+		first = strings.Replace(first, key+"="+url.QueryEscape(query.Get(key)), key+"="+url.QueryEscape(moved), 1)
+		query.Set(key, moved)
 	}
 	resource := query.Get("resource")
 	end, err := time.Parse(time.RFC3339Nano, query.Get("endTime"))
@@ -94,7 +115,7 @@ func TestPinnedCLIScrollRequestPages(t *testing.T) {
 	})
 
 	var sizes []int
-	target := golden.Path + "?" + golden.Query // the first scroll exactly as the CLI sends it
+	target := golden.Path + "?" + first // the first scroll as the CLI sends it
 	for page := 0; ; page++ {
 		rec := do(t, h, http.MethodGet, target, testToken, "")
 		if rec.Code != http.StatusOK {

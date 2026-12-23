@@ -171,6 +171,58 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 	}
 }
 
+// w6/339: the composed server answers Render's floor on Render's logs
+// surfaces, REST's reads and tail and MCP's tools: a startTime more than 30
+// days and an hour back is refused before the store is asked. GraphQL's
+// logs, the dashboard's read, clamps it and reads.
+func TestRenderLogFloorAcrossSurfaces(t *testing.T) {
+	asked := 0
+	h, srv := serverWith(t, &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{
+		LogHistory: func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) {
+			asked++
+			return nil, nil
+		},
+		LogLabelValues: func(context.Context, string, string, logs.LogQuery) ([]string, error) {
+			asked++
+			return nil, nil
+		},
+	})
+	cs := mcpSession(t, srv)
+	const message = "start time must not be before 30 days ago"
+	start := time.Now().UTC().Add(-31 * 24 * time.Hour).Format(time.RFC3339)
+	for _, path := range []string{"/v1/logs?resource=web", "/v1/logs/values?resource=web&label=level", "/v1/logs/subscribe?resource=web"} {
+		rec := do(t, h, http.MethodGet, path+"&startTime="+start, testToken, "")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), message) {
+			t.Errorf("%s from 31 days back = %d %s, want 400 %q", path, rec.Code, rec.Body, message)
+		}
+	}
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_logs", map[string]any{"resource": []string{"web"}}},
+		{"list_log_label_values", map[string]any{"resource": []string{"web"}, "label": "level"}},
+	} {
+		tc.args["startTime"] = start
+		result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(result.Content)
+		if !result.IsError || !strings.Contains(string(payload), message) {
+			t.Errorf("%s from 31 days back = %s, want %q", tc.tool, payload, message)
+		}
+	}
+	if asked != 0 {
+		t.Errorf("the store was asked %d times for a refused window", asked)
+	}
+	gql(t, h, `{ logs(resource: "web", startTime: "`+start+`") { logs { timestamp } } }`)
+	gql(t, h, `{ logLabelValues(resource: "web", label: "level", startTime: "`+start+`") }`)
+	if asked == 0 {
+		t.Error("GraphQL's reads from 31 days back never asked the store, want them read")
+	}
+}
+
 func TestQueryUpstreamFailuresRemainRedacted(t *testing.T) {
 	upstream := errors.New("upstream failed: private-host/internal-token")
 	h, _ := serverWith(t, &core.Base{Client: fakeClient(sampleApp("web"), ownedDB("pg", "")), Namespace: "default"}, Deps{

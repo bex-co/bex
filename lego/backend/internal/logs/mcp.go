@@ -188,8 +188,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		// BEX_MAX_QUERY_HOURS bounds this surface too (w9/004), and an absent
 		// startTime reads the last hour (w5/197) — the same renderWindow
-		// REST's logsQuery/logsValues and GraphQL's resolvers call, so no
-		// adapter lets a caller scan the store unbounded.
+		// REST's logsQuery/logsValues call, and GraphQL's resolvers through
+		// graphQLWindow, so no adapter lets a caller scan the store unbounded.
 		if err := s.renderWindow(&jq); err != nil {
 			return nil, renderLogList{}, err
 		}

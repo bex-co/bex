@@ -189,6 +189,157 @@ func TestLogTailAnswersRendersWindowRefusalsOnEveryTransport(t *testing.T) {
 	}
 }
 
+// w6/339: Render's logs reads refuse a startTime more than 30 days back with
+// "start time must not be before 30 days ago", at the same age on a workspace
+// that keeps 7 days of logs and one that keeps 14, yet read one up to an hour
+// past the 30 days (read live 2026-12-23). The window's order is judged
+// first, and an endTime alone past the floor names an inverted window, since
+// Render's omitted start lies after it. bex's REST and MCP reads answer alike
+// and never ask the store. GraphQL, the dashboard's reads, clamps such a start
+// as it clamps any start past the cap: an old deploy's log panel and an older
+// page of a 30-day view opened an hour ago still read.
+func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
+	withRenderStartFloor(t)
+	f := newFakeLoki("")
+	defer f.srv.Close()
+	svc := newService(nil, sampleApp("web"))
+	svc.History = NewLokiSource(f.srv.URL, f.srv.Client())
+	svc.LabelValues = NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
+	svc.MaxQueryHours = 720
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := mcpLogsClient(t, svc)
+
+	const values = `{"status":"success","data":[]}`
+	type read struct {
+		name, body string
+		run        func(start, end string) string
+	}
+	render := []read{
+		{"REST /v1/logs", lokiResp(), func(start, end string) string {
+			return restRefusal(t, serveREST(svc, "GET", "/v1/logs?resource=web&"+windowParams(start, end).Encode()))
+		}},
+		{"REST /v1/logs/values", values, func(start, end string) string {
+			return restRefusal(t, serveREST(svc, "GET", "/v1/logs/values?resource=web&label=level&"+windowParams(start, end).Encode()))
+		}},
+		{"MCP list_logs", lokiResp(), func(start, end string) string {
+			return mcpRefusal(t, cs, "list_logs", windowMap(map[string]any{"resource": []string{"web"}}, start, end))
+		}},
+		{"MCP list_log_label_values", values, func(start, end string) string {
+			return mcpRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "level"}, start, end))
+		}},
+	}
+	graphQL := []read{
+		{"GraphQL logs", lokiResp(), func(start, end string) string {
+			return gqlRefusal(schema, `{ logs(resource:"web", `+windowArgs(start, end)+`) { hasMore logs { message } } }`)
+		}},
+		{"GraphQL logLabelValues", values, func(start, end string) string {
+			return gqlRefusal(schema, `{ logLabelValues(resource:"web", label:"level", `+windowArgs(start, end)+`) }`)
+		}},
+	}
+
+	now := time.Now().UTC()
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	const day = 24 * time.Hour
+	const order, tooOld = "start time must be before end time", "start time must not be before 30 days ago"
+	for _, tc := range []struct {
+		name, start, end string
+		want             string // Render's answer, "" for a read
+		graphQL          string // GraphQL's answer
+		clamped          bool   // GraphQL reads it from the cap, 720 hours back
+	}{
+		{"31 days back alone", at(-31 * day), "", tooOld, "", true},
+		{"31 days back, to 30 days less an hour back", at(-31 * day), at(-30*day + time.Hour), tooOld, "", false},
+		{"31 days back, to an hour ahead", at(-31 * day), at(time.Hour), tooOld, "", true},
+		{"a year back alone", at(-365 * day), "", tooOld, "", true},
+		{"2020, to an earlier end", "2020-01-02T00:00:00Z", "2020-01-01T00:00:00Z", order, order, false},
+		{"an endTime alone 31 days back", "", at(-31 * day), order, "", false},
+		{"30 days and 59 minutes back", at(-30*day - 59*time.Minute), "", "", "", true},
+		{"30 days back, as render logs --start 30d sends it", at(-30 * day), "", "", "", false},
+		{"30 days before an end at now, the dashboard's newest-line read", at(-30 * day), at(0), "", "", false},
+	} {
+		for _, r := range render {
+			f.body, f.lastPath, f.firstValues = r.body, "", nil
+			if got := r.run(tc.start, tc.end); got != tc.want {
+				t.Errorf("%s, %s: refusal %q, want %q", r.name, tc.name, got, tc.want)
+			}
+			if asked := f.lastPath != ""; asked != (tc.want == "") {
+				t.Errorf("%s, %s: the store asked = %t, want %t", r.name, tc.name, asked, tc.want == "")
+			}
+		}
+		for _, r := range graphQL {
+			f.body, f.lastPath, f.firstValues = r.body, "", nil
+			before := time.Now()
+			if got := r.run(tc.start, tc.end); got != tc.graphQL {
+				t.Errorf("%s, %s: refusal %q, want %q", r.name, tc.name, got, tc.graphQL)
+			}
+			if !tc.clamped {
+				continue
+			}
+			if from, _ := lokiWindow(t, f); from.Before(before.Add(-720*time.Hour)) || from.After(time.Now().Add(-720*time.Hour)) {
+				t.Errorf("%s, %s: store read from %s, want the 720 hours before now", r.name, tc.name, from.UTC())
+			}
+		}
+	}
+}
+
+// Render's /v1/logs/subscribe refuses a startTime past the same floor before
+// it upgrades, and an endTime alone past it in the order sentence (read live
+// 2026-12-23, w6/339). bex's tail answers both on every transport and for a
+// project view, and still follows a start inside it.
+func TestLogTailAnswersRendersFloorRefusal(t *testing.T) {
+	withRenderStartFloor(t)
+	svc := newService(map[string][]string{"web-1": {time.Now().UTC().Format(time.RFC3339) + " first boot ok"}}, sampleApp("web"), podFor("web", "web-1"))
+	srv := revalidationTestServer(svc)
+	defer srv.Close()
+	projectSvc, _ := projectFixture()
+
+	now := time.Now().UTC()
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	const day = 24 * time.Hour
+	const order, tooOld = "start time must be before end time", "start time must not be before 30 days ago"
+	message := func(body string) string {
+		var refusal struct{ Message string }
+		_ = json.Unmarshal([]byte(body), &refusal)
+		return refusal.Message
+	}
+	for _, tc := range []struct {
+		name, start, end, want string
+	}{
+		{"31 days back alone", at(-31 * day), "", tooOld},
+		{"31 days back, to a day back", at(-31 * day), at(-day), tooOld},
+		{"2020, to an earlier end", "2020-01-02T00:00:00Z", "2020-01-01T00:00:00Z", order},
+		{"an endTime alone 31 days back", "", at(-31 * day), order},
+	} {
+		window := windowParams(tc.start, tc.end)
+		for _, transport := range []string{"ndjson", "sse", "ws"} {
+			status, _, body := subscribeRefusal(t, srv.URL, transport, "/v1/logs/subscribe?resource=web&"+window.Encode())
+			if status != http.StatusBadRequest || message(body) != tc.want {
+				t.Errorf("%s over %s = %d %s, want 400 %q", tc.name, transport, status, body, tc.want)
+			}
+		}
+		view := url.Values{"project": {"prj-observed"}, "type": {"app"}}
+		for key, value := range window {
+			view[key] = value
+		}
+		if rec := subscribeProject(t, projectSvc, view, time.Second); rec.Code != http.StatusBadRequest || message(rec.Body.String()) != tc.want {
+			t.Errorf("%s on a project view = %d %s, want 400 %q", tc.name, rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&startTime="+url.QueryEscape(at(-30*day-59*time.Minute)), nil)
+	req.Header.Set("Accept", "text/event-stream")
+	serveSubscribe(mux, rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("a tail from 30 days and 59 minutes back = %d %s, want it followed", rec.Code, rec.Body.String())
+	}
+}
+
 // restRefusal is a REST answer's 400 message, or "" for a 200.
 func restRefusal(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
@@ -282,9 +433,10 @@ func TestLogsUpToAFarFutureEndQueryLokiOnlyUpToNow(t *testing.T) {
 
 // The query-hours cap measures the window that can hold lines: up to now,
 // not up to a future end (w8/123). A start past the cap is clamped to it, not
-// refused (w8/374): Render's List logs documents no range limit, so a start of
-// any age reads what is kept. Only an inverted window is a 400.
+// refused (w8/374). Render's surfaces refuse a start more than 30 days and an
+// hour back first (w6/339), so only GraphQL's reads clamp one that old.
 func TestLogQueryCapClampsAStartPastIt(t *testing.T) {
+	withRenderStartFloor(t)
 	svc := newService(nil, sampleApp("web"))
 	svc.MaxQueryHours = 720
 	limit := 720 * time.Hour
@@ -296,33 +448,44 @@ func TestLogQueryCapClampsAStartPastIt(t *testing.T) {
 		// wantSince is the clamped start; zero means "now minus the cap",
 		// which lies between the test's own clock readings.
 		wantSince time.Time
+		// pastFloor is a start Render's surfaces refuse, which GraphQL reads.
+		pastFloor bool
 	}{
-		{"inside the cap, future end", before.Add(-24 * time.Hour), before.Add(40 * 24 * time.Hour), before.Add(-24 * time.Hour)},
-		{"31 days back, future end", before.Add(-31 * 24 * time.Hour), before.Add(24 * time.Hour), time.Time{}},
-		{"30 days back, no end", before.Add(-limit), time.Time{}, time.Time{}},
-		{"400 days back, no end", before.Add(-400 * 24 * time.Hour), time.Time{}, time.Time{}},
-		{"a year back, past end", past.Add(-365 * 24 * time.Hour), past, past.Add(-limit)},
-		{"not begun", before.Add(24 * time.Hour), before.Add(40 * 24 * time.Hour), before.Add(24 * time.Hour)},
+		{"inside the cap, future end", before.Add(-24 * time.Hour), before.Add(40 * 24 * time.Hour), before.Add(-24 * time.Hour), false},
+		{"30 days and half an hour back, future end", before.Add(-limit - 30*time.Minute), before.Add(24 * time.Hour), time.Time{}, false},
+		{"30 days back, no end", before.Add(-limit), time.Time{}, time.Time{}, false},
+		{"31 days back, future end", before.Add(-31 * 24 * time.Hour), before.Add(24 * time.Hour), time.Time{}, true},
+		{"400 days back, no end", before.Add(-400 * 24 * time.Hour), time.Time{}, time.Time{}, true},
+		{"a year back, past end", past.Add(-365 * 24 * time.Hour), past, past.Add(-limit), true},
+		{"not begun", before.Add(24 * time.Hour), before.Add(40 * 24 * time.Hour), before.Add(24 * time.Hour), false},
 	} {
-		q := LogQuery{Since: tc.start, End: tc.end}
-		if err := svc.renderWindow(&q); err != nil {
-			t.Errorf("%s: err = %v, want the window clamped", tc.name, err)
-			continue
+		windows := map[string]func(*LogQuery) error{"graphQLWindow": svc.graphQLWindow}
+		if !tc.pastFloor {
+			windows["renderWindow"] = svc.renderWindow
 		}
-		if !q.End.Equal(tc.end) {
-			t.Errorf("%s: end = %s, want the caller's %s", tc.name, q.End.UTC(), tc.end.UTC())
-		}
-		if tc.wantSince.IsZero() {
-			if q.Since.Before(before.Add(-limit)) || q.Since.After(time.Now().Add(-limit)) {
-				t.Errorf("%s: start = %s, want now minus %s", tc.name, q.Since.UTC(), limit)
+		for name, window := range windows {
+			q := LogQuery{Since: tc.start, End: tc.end}
+			if err := window(&q); err != nil {
+				t.Errorf("%s, %s: err = %v, want the window clamped", name, tc.name, err)
+				continue
 			}
-		} else if !q.Since.Equal(tc.wantSince) {
-			t.Errorf("%s: start = %s, want %s", tc.name, q.Since.UTC(), tc.wantSince.UTC())
+			if !q.End.Equal(tc.end) {
+				t.Errorf("%s, %s: end = %s, want the caller's %s", name, tc.name, q.End.UTC(), tc.end.UTC())
+			}
+			if tc.wantSince.IsZero() {
+				if q.Since.Before(before.Add(-limit)) || q.Since.After(time.Now().Add(-limit)) {
+					t.Errorf("%s, %s: start = %s, want now minus %s", name, tc.name, q.Since.UTC(), limit)
+				}
+			} else if !q.Since.Equal(tc.wantSince) {
+				t.Errorf("%s, %s: start = %s, want %s", name, tc.name, q.Since.UTC(), tc.wantSince.UTC())
+			}
 		}
 	}
 
-	if err := svc.renderWindow(&LogQuery{Since: past, End: past.Add(-time.Minute)}); err == nil {
-		t.Error("an inverted window => nil, want a 400")
+	for name, window := range map[string]func(*LogQuery) error{"renderWindow": svc.renderWindow, "graphQLWindow": svc.graphQLWindow} {
+		if err := window(&LogQuery{Since: past, End: past.Add(-time.Minute)}); err == nil {
+			t.Errorf("%s: an inverted window => nil, want a 400", name)
+		}
 	}
 }
 
@@ -330,8 +493,10 @@ func TestLogQueryCapClampsAStartPastIt(t *testing.T) {
 // and label discovery, GraphQL's logs and logLabelValues, and MCP's list_logs
 // and list_log_label_values all answer a start past the cap, and the store is
 // asked only for the cap's span before the window's end. This is the scan
-// bound w9/004 and w9/m1/t008 added, without the 400 Render never sends.
+// bound w9/004 and w9/m1/t008 added, without a 400 Render does not send for a
+// start inside its 30-day floor (w6/339).
 func TestMaxQueryHoursClampsEveryLogRead(t *testing.T) {
+	withRenderStartFloor(t)
 	f := newFakeLoki("")
 	defer f.srv.Close()
 	svc := newService(nil, sampleApp("web"))
@@ -395,8 +560,8 @@ func TestMaxQueryHoursClampsEveryLogRead(t *testing.T) {
 	end := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
 	for _, r := range reads {
 		f.body, f.firstValues = r.body, nil
-		if err := r.run("2020-01-01T00:00:00Z", end.Format(time.RFC3339)); err != nil {
-			t.Errorf("%s over six years to %s: %v, want the window clamped", r.name, end, err)
+		if err := r.run(end.Add(-20*24*time.Hour).Format(time.RFC3339), end.Format(time.RFC3339)); err != nil {
+			t.Errorf("%s over 20 days to %s: %v, want the window clamped", r.name, end, err)
 			continue
 		}
 		from, to := lokiWindow(t, f)
@@ -406,19 +571,21 @@ func TestMaxQueryHoursClampsEveryLogRead(t *testing.T) {
 
 		f.body, f.firstValues = r.body, nil
 		before := time.Now()
-		if err := r.run(before.AddDate(0, 0, -400).UTC().Format(time.RFC3339), ""); err != nil {
-			t.Errorf("%s from 400 days back: %v, want the window clamped", r.name, err)
+		if err := r.run(before.AddDate(0, 0, -20).UTC().Format(time.RFC3339), ""); err != nil {
+			t.Errorf("%s from 20 days back: %v, want the window clamped", r.name, err)
 			continue
 		}
 		if from, _ := lokiWindow(t, f); from.Before(before.Add(-24*time.Hour)) || from.After(time.Now().Add(-24*time.Hour)) {
-			t.Errorf("%s from 400 days back: store read from %s, want the 24 hours before now", r.name, from.UTC())
+			t.Errorf("%s from 20 days back: store read from %s, want the 24 hours before now", r.name, from.UTC())
 		}
 	}
 }
 
 // A clamped window's page cursors name the clamped start (w8/374), so a client
-// paging on from them reads the same window and is never refused.
+// paging on from them reads the same window. A start half an hour past 30 days
+// is inside Render's floor (w6/339) and past the 720-hour cap.
 func TestClampedLogWindowCursorsNameTheClampedStart(t *testing.T) {
+	withRenderStartFloor(t)
 	now := time.Now()
 	older, newer := now.Add(-48*time.Hour), now.Add(-47*time.Hour)
 	f := newFakeLoki(lokiResp(map[string]any{
@@ -429,12 +596,12 @@ func TestClampedLogWindowCursorsNameTheClampedStart(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
 	svc.History = NewLokiSource(f.srv.URL, f.srv.Client())
 	svc.MaxQueryHours = 720
-	path := "/v1/logs?resource=web&limit=1&startTime=" + now.AddDate(0, 0, -400).UTC().Format(time.RFC3339)
+	path := "/v1/logs?resource=web&limit=1&startTime=" + now.Add(-720*time.Hour-30*time.Minute).UTC().Format(time.RFC3339)
 
 	before := time.Now()
 	env := decodeLogList(t, serveREST(svc, "GET", path))
 	if len(env.Logs) != 1 || env.Logs[0].Message != "newer" || !env.HasMore {
-		t.Fatalf("a 400-day start with limit 1 = %+v, want the newest line and hasMore", env)
+		t.Fatalf("a start past the cap with limit 1 = %+v, want the newest line and hasMore", env)
 	}
 	nextStart, err := time.Parse(time.RFC3339Nano, env.NextStartTime)
 	if err != nil || nextStart.Before(before.Add(-720*time.Hour)) || nextStart.After(time.Now().Add(-720*time.Hour)) {
@@ -450,7 +617,7 @@ func TestClampedLogWindowCursorsNameTheClampedStart(t *testing.T) {
 	nextStart, err = time.Parse(time.RFC3339, env.NextStartTime)
 	if len(env.Logs) != 0 || env.HasMore || err != nil ||
 		nextStart.Before(before.Add(-720*time.Hour).Truncate(time.Second)) || nextStart.After(time.Now().Add(-720*time.Hour)) {
-		t.Errorf("an empty 400-day read = %+v, want an empty last page whose cursor starts at the clamped start", env)
+		t.Errorf("an empty read past the cap = %+v, want an empty last page whose cursor starts at the clamped start", env)
 	}
 }
 

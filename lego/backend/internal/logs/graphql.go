@@ -153,8 +153,8 @@ func logFilterArgs() graphql.FieldConfigArgument {
 		// scopes its log query to a deploy's createdAt..finishedAt window. An
 		// absent startTime reads the last hour, Render's default (w5/197); that
 		// and BEX_MAX_QUERY_HOURS are applied by the resolvers below
-		// (s.renderWindow), the same call REST's logsQuery/logsValues make —
-		// not duplicated here.
+		// (s.graphQLWindow), which differs from REST's s.renderWindow only in
+		// clamping a start before Render's 30-day floor (w6/339).
 		"startTime": gqlutil.Arg(graphql.String),
 		"endTime":   gqlutil.Arg(graphql.String),
 	}
@@ -218,7 +218,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 						}
 						jq.Limit = int64(n)
 					}
-					if err := s.renderWindow(&jq); err != nil {
+					if err := s.graphQLWindow(&jq); err != nil {
 						return nil, err
 					}
 					page, resources, err := s.queryLoadedProjectLogPage(ctx, workspace, all, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], jq)
@@ -249,7 +249,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
 				q = jq
-				if err := s.renderWindow(&q); err != nil {
+				if err := s.graphQLWindow(&q); err != nil {
 					return nil, err
 				}
 				if scopeReq.Project != "" {
@@ -312,7 +312,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					if err != nil {
 						return nil, err
 					}
-					if err := s.renderWindow(&jq); err != nil {
+					if err := s.graphQLWindow(&jq); err != nil {
 						return nil, err
 					}
 					return s.queryLoadedProjectLabelValues(ctx, workspace, all, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], label, jq)
@@ -330,7 +330,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
 				q = jq
-				if err := s.renderWindow(&q); err != nil {
+				if err := s.graphQLWindow(&q); err != nil {
 					return nil, err
 				}
 				if scopeReq.Project != "" {

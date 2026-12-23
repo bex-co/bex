@@ -550,16 +550,17 @@ func TestMCPResultConformance(t *testing.T) {
 	if !strings.Contains(rendertest.MCPText(t, listEventsRes), rendertest.MCPCursorMarker) {
 		t.Fatalf("list_events lacked cursor marker: %s", rendertest.MCPText(t, listEventsRes))
 	}
+	// The last hour: Render's logs reads refuse a start more than 30 days
+	// back (w6/339), and conformEpoch is years back.
+	logsFrom := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 	call(t, "list_logs", map[string]any{
 		"resource":  []string{webName},
-		"startTime": conformEpoch.Add(-time.Hour).Format(time.RFC3339),
-		"endTime":   conformEpoch.Add(time.Minute).Format(time.RFC3339),
+		"startTime": logsFrom,
 	})
 	call(t, "list_log_label_values", map[string]any{
 		"resource":  []string{webName},
 		"label":     "level",
-		"startTime": conformEpoch.Add(-time.Hour).Format(time.RFC3339),
-		"endTime":   conformEpoch.Add(time.Minute).Format(time.RFC3339),
+		"startTime": logsFrom,
 	})
 	call(t, "get_metrics", map[string]any{
 		"resourceId":  webName,

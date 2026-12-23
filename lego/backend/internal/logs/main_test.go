@@ -24,8 +24,22 @@ import (
 
 // The package's tail tests feed pod logs dated in the past, so a tail with no
 // startTime keeps no lower bound here; TestATailWithNoStartTimeBeginsWhenItOpens
-// pins the production rule (w8/288).
+// pins the production rule (w8/288). Its reads name windows months back, so
+// Render's 30-day floor is lifted too;
+// TestRenderLogReadsRefuseAStartBeforeTheirFloor pins it (w6/339).
 func TestMain(m *testing.M) {
 	tailOpenedAt = func() time.Time { return time.Time{} }
+	renderStartFloor = func(time.Time) time.Time { return time.Time{} }
 	os.Exit(m.Run())
+}
+
+// productionStartFloor is the floor TestMain lifts.
+var productionStartFloor = renderStartFloor
+
+// withRenderStartFloor puts Render's 30-day floor back for one test.
+func withRenderStartFloor(t *testing.T) {
+	t.Helper()
+	prev := renderStartFloor
+	renderStartFloor = productionStartFloor
+	t.Cleanup(func() { renderStartFloor = prev })
 }

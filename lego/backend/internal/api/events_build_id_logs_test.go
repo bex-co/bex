@@ -43,7 +43,9 @@ import (
 // The same test checks build_started, pre_deploy_started, pre_deploy_ended's
 // deployCommandExecutionId and a build-source deploy_ended's buildId.
 func TestBuildEndedEventBuildIDDrivesBuildLogFilter(t *testing.T) {
-	at := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
+	// An hour back: Render's logs read refuses a start more than 30 days
+	// back (w6/339).
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	dep1 := ids.New(ids.Deploy)
 	dep2 := ids.New(ids.Deploy)
 	depBS := ids.New(ids.Deploy)

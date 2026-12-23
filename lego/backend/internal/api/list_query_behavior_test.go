@@ -373,17 +373,21 @@ func TestListLogsOwnerIDComposed(t *testing.T) {
 		Namespace: "default",
 		Workspace: coretest.Workspaces{"tea-aaaaaaaaaaaaaaaaaaaa", "tea-bbbbbbbbbbbbbbbbbbbb"},
 	}
+	// An hour back: Render's logs reads refuse a start more than 30 days
+	// back (w6/339).
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	line := at.Add(time.Second).Format(time.RFC3339)
 	h, _ := serverWith(t, base, Deps{
 		PodLogs: staticLogs(map[string][]string{
-			"web-a-1": {"2026-11-20T12:00:01Z alpha-only"},
-			"web-b-1": {"2026-11-20T12:00:01Z beta-only"},
+			"web-a-1": {line + " alpha-only"},
+			"web-b-1": {line + " beta-only"},
 		}),
 		LogLabelValues: func(_ context.Context, app, _ string, _ logs.LogQuery) ([]string, error) {
 			return []string{app}, nil
 		},
 	})
 
-	const start = "2026-11-20T12:00:00Z"
+	start := at.Format(time.RFC3339)
 	if rec := do(t, h, http.MethodGet, "/v1/logs?ownerId=tea-cccccccccccccccccccc&resource=srv-aaaaaaaaaaaaaaaaaaaa&startTime="+start, testToken, ""); rec.Code != http.StatusForbidden {
 		t.Errorf("foreign ownerId on /v1/logs = %d %s, want 403", rec.Code, rec.Body.String())
 	}
