@@ -77,6 +77,51 @@ func memberSetName(family string, limit uint32) string {
 	return "pods" + family + "_" + strconv.FormatUint(uint64(limit), 10)
 }
 
+// jointCapLabel is the cap label of the joint budget's refusals and Pods
+// (joint.go), beside each cap's number.
+const jointCapLabel = "joint"
+
+// connCapLabels lists the metrics' cap labels: each cap's number, then the
+// joint budget's.
+func connCapLabels() []string {
+	labels := make([]string, 0, len(connCaps)+1)
+	for _, limit := range connCaps {
+		labels = append(labels, strconv.FormatUint(uint64(limit), 10))
+	}
+	return append(labels, jointCapLabel)
+}
+
+// splitFamilies sorts addrs into "4" and "6", both always present, so a
+// write empties a family's set that holds none.
+func splitFamilies(addrs []netip.Addr) map[string][]netip.Addr {
+	out := map[string][]netip.Addr{"4": nil, "6": nil}
+	for _, addr := range addrs {
+		family := "4"
+		if addr.Is6() {
+			family = "6"
+		}
+		out[family] = append(out[family], addr)
+	}
+	for family := range out {
+		slices.SortFunc(out[family], netip.Addr.Compare)
+	}
+	return out
+}
+
+// groupMembers is the groups4 and groups6 sets' addresses: every address of
+// every group sandbox.
+func groupMembers(groups []groupSandbox) map[string][]netip.Addr {
+	var addrs []netip.Addr
+	for _, group := range groups {
+		addrs = append(addrs, group.addrs...)
+	}
+	out := map[string][]netip.Addr{}
+	for family, members := range splitFamilies(addrs) {
+		out["groups"+family] = members
+	}
+	return out
+}
+
 // minimalPrefixes drops every prefix another one already covers and sorts
 // the rest, so the excluded rules are few and their order is stable.
 func minimalPrefixes(prefixes []netip.Prefix) []netip.Prefix {

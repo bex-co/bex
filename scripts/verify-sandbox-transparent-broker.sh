@@ -41,16 +41,25 @@
 #      too, and it hears nothing from an unlisted address;
 #   6. an allow-all sandbox holds 4,096 connections and an allow-list sandbox
 #      1,024, Render's per-sandbox numbers, and each is refused the next;
-#   7. with the redirect removed, step 2's request reaches the destination
+#   7. one budget across a group sandbox's brokered 443 and its other ports
+#      (w41/m10, ADR022 § Outbound connection caps), with the egress meter
+#      built from the tree on the sandbox node: an allow-all sandbox holding
+#      2,048 brokered connections holds 2,048 on another port, a burst past
+#      them passes by at most JOINT_SLACK, the next on either port fails while
+#      the 4,096 still echo and cluster DNS still answers, another source
+#      reaches the same server meanwhile, and closing 10 lets 10 open; the
+#      same with the other port first; and with BEX_EGRESS_JOINT_BUDGET=off
+#      the other port opens 4,096 beside the 2,048 brokered;
+#   8. with the redirect removed, step 2's request reaches the destination
 #      directly with no credential: the check fails without the redirect.
 #
 # The control-plane node plays the internet on 8.8.8.8 (the credentialed host)
 # and 8.8.4.4 (a host with no credential) with an HTTPS echo, and on 9.9.9.9
-# with a server that speaks first, as SSH does; CoreDNS answers both names.
-# No third-party service is used. WITHOUT_REDIRECT=1 leaves
-# the 443 listener rule out (the redirect policy, and the allow-list policy's
-# listener), so step 2 fails. KEEP_CLUSTER=1 keeps the cluster, REUSE_CLUSTER=1
-# reuses it.
+# with a server that speaks first, as SSH does, on 443 and OTHER_PORT; CoreDNS
+# answers both names. No third-party service is used. WITHOUT_REDIRECT=1
+# leaves the 443 listener rule out (the redirect policy, and the allow-list
+# policy's listener), so step 2 fails. KEEP_CLUSTER=1 keeps the cluster,
+# REUSE_CLUSTER=1 reuses it.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -62,6 +71,7 @@ WITHOUT_REDIRECT=${WITHOUT_REDIRECT:-0}
 BROKER_IMAGE="bex/sandbox-broker-matrix:m1208"
 FIXTURE_IMAGE="bex/sandbox-broker-fixture:m1208"
 CLIENT_IMAGE="bex/sandbox-broker-client:m1208"
+METER_IMAGE="bex/egress-meter:m10"
 CP="${CLUSTER_NAME}-control-plane"
 SANDBOX_NODE="${CLUSTER_NAME}-worker"
 BROKER_NODE="${CLUSTER_NAME}-worker2"
@@ -79,6 +89,11 @@ CRED_IP=8.8.8.8
 PLAIN_HOST=plain.example.com
 PLAIN_IP=8.8.4.4
 BANNER_IP=9.9.9.9
+OTHER_PORT=2222
+# A burst may pass the joint budget by what it opens in one of the meter's
+# ticks (ADR022 § Outbound connection caps); w41/m8's matrix allows 5% past a
+# cap, and so does this one, printing how many passed.
+JOINT_SLACK=205
 HEADER_NAME=X-Matrix-Token
 HEADER_SECRET=matrix-header-secret
 QUERY_NAME=matrix_token
@@ -259,10 +274,11 @@ scratch_image() {
 }
 scratch_image "$BROKER_IMAGE" "$ROOT/lego/backend" ./cmd/sandbox-broker-matrix sandbox-broker-matrix
 scratch_image "$FIXTURE_IMAGE" "$ROOT/scripts/fixtures/sandbox-broker-matrix" ./main.go sandbox-broker-fixture
+scratch_image "$METER_IMAGE" "$ROOT/lego/operator" ./cmd/egress-meter egress-meter
 mkdir -p "$WORK/client"
 printf 'FROM python:3.13-alpine\nRUN apk add --no-cache curl\n' >"$WORK/client/Dockerfile"
 docker build -q -t "$CLIENT_IMAGE" "$WORK/client" >/dev/null
-kind load docker-image --name "$CLUSTER_NAME" "$BROKER_IMAGE" "$FIXTURE_IMAGE" "$CLIENT_IMAGE" >/dev/null
+kind load docker-image --name "$CLUSTER_NAME" "$BROKER_IMAGE" "$FIXTURE_IMAGE" "$CLIENT_IMAGE" "$METER_IMAGE" >/dev/null
 
 (cd "$ROOT/scripts/fixtures/sandbox-broker-matrix" && GOWORK=off go build -o "$WORK/fixture" ./main.go)
 mkdir -p "$WORK/echo" "$WORK/broker"
@@ -325,10 +341,12 @@ else:
 print(json.dumps(out))
 PY
 
-# The probes of steps 5 and 6 (w8-routine/m987), run in a sandbox:
+# The probes of steps 5 to 7 (w8-routine/m987, w41/m10), run in a sandbox:
 #   banner <host> <seconds>           connect and send nothing; read a greeting
 #   late-tls <host> <seconds> <path>  stay silent that long, then TLS and GET
 #   hold <host> <count> <tls|banner>  hold count connections, then try one more
+#   joint <host> <port1> <n1> <port2> <n2> <burst> <free> <hold> <slack>
+#                                     one budget across two ports (step 7)
 cat >"$WORK/probe.py" <<'PY'
 import asyncio, json, resource, socket, ssl, sys, time
 mode, args = sys.argv[1], sys.argv[2:]
@@ -411,12 +429,118 @@ async def hold(host, count, kind):
     return out
 
 
+async def joint(host, port1, n1, port2, n2, burst, free, hold_seconds, slack):
+    # Hold n1 greeted connections to host:port1, then open n2 + burst to
+    # port2 at once and count how many it held: a burst passes the budget by
+    # what it opens before the meter's next tick. If the sandbox is short of
+    # n1, or of n1 + n2, top it up after a pause: a sandbox stays in the
+    # joint set until the meter's next read of a member (a second) after an
+    # earlier run closed its connections, and the bound can refuse a little
+    # early. Close what passed, so exactly n1 + n2 are held; try past them
+    # on each port, holding each one that opens until one is refused, at
+    # most slack; echo on every held one; resolve cluster DNS; touch
+    # /tmp/joint-holding and stay at the budget hold_seconds for another
+    # source to show the server was not the bound; then close free of the
+    # port1 leg, open free again after the meter's member read, and try past
+    # them again.
+    port1, n1, port2, n2, burst, free, slack = int(port1), int(n1), int(port2), int(n2), int(burst), int(free), int(slack)
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    ip, gate = address(host), asyncio.Semaphore(256)
+
+    async def open_one(port, timeout=20):
+        async def go():
+            reader, writer = await asyncio.open_connection(ip, port)
+            if not (await reader.readline()).startswith(b"SSH-2.0-"):
+                raise ConnectionError("no greeting")
+            return reader, writer
+        return await asyncio.wait_for(go(), timeout)
+
+    async def many(port, count, timeout=20):
+        async def one():
+            async with gate:
+                try:
+                    return await open_one(port, timeout)
+                except Exception:
+                    return None
+        return [c for c in await asyncio.gather(*(one() for _ in range(count))) if c]
+
+    async def past(port):
+        # How many open before one is refused, or None if slack open. A
+        # refused tracked connection is reset at once; a refused brokered SYN
+        # is dropped, so its connect times out.
+        extra = []
+        try:
+            for _ in range(slack):
+                try:
+                    extra.append(await open_one(port, 5))
+                except Exception:
+                    return len(extra)
+            return None
+        finally:
+            for reader, writer in extra:
+                writer.close()
+
+    async def echo(conn, i):
+        reader, writer = conn
+        try:
+            line = f"held {i}\n".encode()
+            writer.write(line)
+            await writer.drain()
+            return (await asyncio.wait_for(reader.readline(), 15)) == line
+        except Exception:
+            return False
+
+    first = await many(port1, n1)
+    topped = 0
+    if len(first) < n1:
+        await asyncio.sleep(1.5)
+        more = await many(port1, n1 - len(first))
+        topped += len(more)
+        first += more
+    second = await many(port2, n2 + burst, 10)
+    total = len(first) + len(second)
+    passed = max(0, total - n1 - n2)
+    if len(first) == n1 and total < n1 + n2:
+        await asyncio.sleep(1.5)
+        more = await many(port2, n1 + n2 - total)
+        topped += len(more)
+        second += more
+    for reader, writer in second[n2:]:
+        writer.close()
+    second = second[:n2]
+    held = first + second
+    out = {"first": len(first), "second": len(second), "passed": passed, "topped_up": topped}
+    out["next_first"] = await past(port1)
+    out["next_second"] = await past(port2)
+    out["echo"] = sum(await asyncio.gather(*(echo(c, i) for i, c in enumerate(held))))
+    try:
+        socket.getaddrinfo("kube-dns.kube-system.svc.cluster.local", 53)
+        out["dns"] = True
+    except Exception:
+        out["dns"] = False
+    open("/tmp/joint-holding", "w").close()
+    await asyncio.sleep(float(hold_seconds))
+    for reader, writer in first[:free]:
+        writer.close()
+    await asyncio.sleep(1.5)
+    again = await many(port1, free)
+    out["reopened"] = len(again)
+    out["after_first"] = await past(port1)
+    out["after_second"] = await past(port2)
+    for reader, writer in held[free:] + again:
+        writer.close()
+    return out
+
+
 if mode == "banner":
     print(json.dumps(banner(*args)))
 elif mode == "late-tls":
     print(json.dumps(late_tls(*args)))
 elif mode == "hold":
     print(json.dumps(asyncio.run(hold(*args))))
+elif mode == "joint":
+    print(json.dumps(asyncio.run(joint(*args))))
 else:
     sys.exit(f"unknown mode {mode}")
 PY
@@ -562,6 +686,10 @@ spec:
       image: ${FIXTURE_IMAGE}
       imagePullPolicy: IfNotPresent
       args: [banner, "${BANNER_IP}:443"]
+    - name: banner-other
+      image: ${FIXTURE_IMAGE}
+      imagePullPolicy: IfNotPresent
+      args: [banner, "${BANNER_IP}:${OTHER_PORT}"]
   volumes: [{name: tls, secret: {secretName: echo-tls}}]
 ---
 apiVersion: v1
@@ -733,9 +861,80 @@ expect_probe "step 6: an allow-all sandbox holds 4,096 connections and is refuse
 expect_probe "step 6: an allow-list sandbox holds 1,024 connections to its listed host and is refused the next" \
   sbx-list "r['held'] == 1024 and not r['extra']" hold "$CRED_HOST" 1024 tls
 
-# Step 7: without the redirect, step 2's request goes straight to the host and
+# Step 7 (w41/m10): one budget across a group sandbox's brokered 443 and its
+# other ports, Render's 4,096 under allow-all (ADR022 § Outbound connection
+# caps). The egress meter, built from the tree, runs on the sandbox node only
+# from here on, so the broker's own caps of step 6 were shown without it. A
+# reused cluster's meter and table from an earlier run go first.
+k create namespace system --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n system delete daemonset egress-meter --ignore-not-found --wait=true >/dev/null
+k -n system wait --for=delete pod -l app.bex.co/component=egress-meter --timeout=2m >/dev/null 2>&1 || true
+docker exec "$SANDBOX_NODE" nft delete table inet bex_egress_conn_cap >/dev/null 2>&1 || true
+k apply -k "$ROOT/lego/operator/config/egress-meter" >/dev/null
+k -n system set image daemonset/egress-meter "egress-meter=${METER_IMAGE}" >/dev/null
+k -n system patch daemonset egress-meter --type=strategic -p \
+  "{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"${SANDBOX_NODE}\"}}}}}" >/dev/null
+k -n system rollout status daemonset/egress-meter --timeout=3m >/dev/null
+for _ in $(seq 1 60); do
+  docker exec "$SANDBOX_NODE" nft list set inet bex_egress_conn_cap groups4 2>/dev/null | grep -q "$(k -n "$NS" get pod sbx-all -o jsonpath='{.status.podIP}')" && break
+  sleep 1
+done
+docker exec "$SANDBOX_NODE" nft list set inet bex_egress_conn_cap groups4 | grep -q elements \
+  || fail "step 7: the egress meter never listed the group sandboxes"
+
+# joint_check <description> <check> <joint args...>: run the joint probe in
+# sbx-all; while it holds the budget, another source on the sandbox node
+# reaches the same server on both ports, so the server was not the bound.
+joint_check() {
+  local description=$1 check=$2 got pid
+  shift 2
+  in_sandbox sbx-all rm -f /tmp/joint-holding
+  in_sandbox sbx-all python3 /matrix/probe.py joint "$BANNER_IP" "$@" >"$WORK/joint.json" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 240); do
+    in_sandbox sbx-all test -f /tmp/joint-holding 2>/dev/null && break
+    sleep 1
+  done
+  for port in 443 "$OTHER_PORT"; do
+    docker exec "$SANDBOX_NODE" timeout 5 bash -c "exec 3<>/dev/tcp/${BANNER_IP}/${port}; head -c 8 <&3" | grep -q '^SSH-2.0' \
+      || fail "${description}: another source could not reach ${BANNER_IP}:${port} while the sandbox was at its budget"
+  done
+  wait "$pid" || true
+  got=$(cat "$WORK/joint.json")
+  if [[ "$(field "$got" "$check" 2>/dev/null)" != True ]]; then
+    for set in groups4 joint4 opens4; do
+      docker exec "$SANDBOX_NODE" nft list set inet bex_egress_conn_cap "$set" >&2 || true
+    done
+    k -n system logs daemonset/egress-meter --tail=20 >&2 || true
+    fail "${description}: got ${got}"
+  fi
+  printf 'ok: %s (past 4,096: the burst %s, then %s and %s before a refusal, after reopening %s and %s; topped up %s)\n' "$description" \
+    "$(field "$got" "r['passed']")" "$(field "$got" "r.get('next_first')")" "$(field "$got" "r.get('next_second')")" \
+    "$(field "$got" "r.get('after_first')")" "$(field "$got" "r.get('after_second')")" "$(field "$got" "r['topped_up']")"
+}
+# Every count of connections past 4,096 is at most JOINT_SLACK; None means
+# JOINT_SLACK opened and none was refused.
+PAST="all(r[k] is not None for k in ('next_first', 'next_second', 'after_first', 'after_second'))"
+AT_BUDGET="r['first'] == 2048 and r['second'] == 2048 and r['passed'] <= ${JOINT_SLACK} and ${PAST} and r['echo'] == 4096 and r['dns'] and r['reopened'] == 10"
+joint_check "step 7: an allow-all group sandbox holding 2,048 brokered connections holds 2,048 on ${OTHER_PORT}, and is refused the next on either" \
+  "$AT_BUDGET" 443 2048 "$OTHER_PORT" 2048 256 10 8 "$JOINT_SLACK"
+joint_check "step 7: with ${OTHER_PORT} first, it holds 2,048 brokered beside them and is refused the next on either" \
+  "$AT_BUDGET" "$OTHER_PORT" 2048 443 2048 256 10 8 "$JOINT_SLACK"
+refused_joint=$(docker exec "$SANDBOX_NODE" nft list counter inet bex_egress_conn_cap refused_joint | awk '/packets/ { print $2 }')
+[[ "${refused_joint:-0}" -gt 0 ]] || fail "step 7: the joint budget's counter refused nothing"
+printf 'ok: step 7: the joint budget refused %s new-connection packets\n' "$refused_joint"
+
+# Without the joint budget each leg keeps only its own cap: the other port
+# opens 4,096 beside the 2,048 brokered, so the checks above fail without it.
+k -n system set env daemonset/egress-meter BEX_EGRESS_JOINT_BUDGET=off >/dev/null
+k -n system rollout status daemonset/egress-meter --timeout=3m >/dev/null
+sleep 5
+joint_check "step 7: with BEX_EGRESS_JOINT_BUDGET=off the same sandbox opens 4,096 on ${OTHER_PORT} beside its 2,048 brokered" \
+  "r['first'] == 2048 and r['second'] == 4096 and r['passed'] == 0 and r['echo'] == 6144" 443 2048 "$OTHER_PORT" 4096 0 0 0 1
+
+# Step 8: without the redirect, step 2's request goes straight to the host and
 # gets no credential, so step 2 fails without it.
 k delete ciliumclusterwidenetworkpolicy sandbox-credential-broker-redirect >/dev/null
-expect_until 60 "step 7: without the redirect the same request gets no credential" \
+expect_until 60 "step 8: without the redirect the same request gets no credential" \
   sbx-all python "https://${CRED_HOST}/anything/h/1?x=1" "$NO_HEADER and $ECHO_ISSUER"
 printf 'PASS: a group sandbox'"'"'s client that ignores HTTPS_PROXY gets its credential through the transparent entry\n'

@@ -31,10 +31,23 @@ var errConnCapsUnsupported = errors.New("outbound connection caps need Linux nft
 
 func newConnCapper() *connCapper { return &connCapper{} }
 
-func (*connCapper) sync(map[netip.Addr]uint32, map[uint32]int, []netip.Prefix) error {
+func (*connCapper) sync(map[netip.Addr]uint32, map[uint32]int, []groupSandbox, []netip.Prefix) error {
 	return errConnCapsUnsupported
 }
+func (*connCapper) syncJoint([]netip.Addr) error        { return errConnCapsUnsupported }
 func (*connCapper) release() error                      { return nil }
 func (*connCapper) remove() error                       { return nil }
-func (*connCapper) refused() (map[uint32]uint64, error) { return nil, errConnCapsUnsupported }
+func (*connCapper) refused() (map[string]uint64, error) { return nil, errConnCapsUnsupported }
 func (*connCapper) pods() map[uint32]int                { return nil }
+
+// jointReader reads cilium-envoy's sockets and the conntrack table, Linux
+// only.
+type jointReader struct{}
+
+func newJointReader() *jointReader { return &jointReader{} }
+
+func (*jointReader) read([]groupSandbox, []netip.Prefix) (jointCounts, error) {
+	return jointCounts{}, errConnCapsUnsupported
+}
+
+func (*jointReader) opens() (map[netip.Addr]uint64, error) { return nil, errConnCapsUnsupported }

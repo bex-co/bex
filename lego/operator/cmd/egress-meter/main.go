@@ -57,10 +57,19 @@ func main() {
 		log.Fatalf("egress-meter: BEX_EGRESS_CONNECTION_CAPS=%q, want %q or %q",
 			caps, egressmeter.ConnCapsOn, egressmeter.ConnCapsOff)
 	}
+	// BEX_EGRESS_JOINT_BUDGET=off stops holding a group sandbox's brokered 443
+	// and its other ports to one budget, and keeps each leg's own cap (the
+	// kind matrix proves its check fails without it).
+	joint := cmp.Or(os.Getenv("BEX_EGRESS_JOINT_BUDGET"), egressmeter.ConnCapsOn)
+	if joint != egressmeter.ConnCapsOn && joint != egressmeter.ConnCapsOff {
+		log.Fatalf("egress-meter: BEX_EGRESS_JOINT_BUDGET=%q, want %q or %q",
+			joint, egressmeter.ConnCapsOn, egressmeter.ConnCapsOff)
+	}
 	meter := egressmeter.New(egressmeter.Config{
 		NodeName:       os.Getenv("BEX_EGRESS_NODE_NAME"),
 		ExcludedCIDRs:  csv(os.Getenv("BEX_EGRESS_EXCLUDED_CIDRS")),
 		ConnectionCaps: caps,
+		JointBudget:    joint,
 	}, client)
 
 	registry := prometheus.NewRegistry()

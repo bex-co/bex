@@ -115,6 +115,13 @@ const (
 	// /v1/sandboxes metering; it lives here so the stamp and the read can
 	// never drift apart.
 	LabelAgentSession = "bex.co/agent-session"
+	// LabelSandboxGroup is a /v1/sandboxes sandbox's immutable sandbox group
+	// id (`sbg-…`), persisted as a Pod label for Pod-bound credential
+	// brokering (w2/m534-m535). Stamped by bex-api; the credential broker
+	// redirect selects it, and the operator's egress meter reads it to hold a
+	// group sandbox's brokered 443 and its other ports to one outbound
+	// connection budget (w41/m10).
+	LabelSandboxGroup = "bex.co/sandbox-group"
 	// LabelSandboxEgress names a /v1/sandboxes sandbox's network policy
 	// posture: Render's networkPolicy default, SandboxEgressAllowAll,
 	// SandboxEgressAllowList or SandboxEgressDenyAll. Stamped by bex-api at

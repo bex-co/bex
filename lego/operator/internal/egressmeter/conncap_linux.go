@@ -32,12 +32,31 @@ import (
 )
 
 // connCapSetSize bounds each per-source counting set; a node has far fewer
-// Pod addresses.
-const connCapSetSize = 65535
+// Pod addresses. opensSetSize bounds the opens sets, which the meter reads
+// every jointTick: the kernel sizes a set's hash table by it, and a dump
+// walks the whole table. A node's group sandboxes take their addresses from
+// its Pod CIDR (a /24 on production).
+const (
+	connCapSetSize = 65535
+	opensSetSize   = 1024
+)
+
+func refusedCounterNameFor(label string) string { return "refused_" + label }
 
 func refusedCounterName(limit uint32) string {
-	return "refused_" + strconv.FormatUint(uint64(limit), 10)
+	return refusedCounterNameFor(strconv.FormatUint(uint64(limit), 10))
 }
+
+// The joint budget's objects (joint.go): the group sandboxes, the ones held
+// to their joint cap now, each group sandbox's new connections, and the
+// joint refusals' counter.
+var refusedJointCounter = refusedCounterNameFor(jointCapLabel)
+
+const jointPriority = -180
+
+func groupsSetName(family string) string { return "groups" + family }
+func jointSetName(family string) string  { return "joint" + family }
+func opensSetName(family string) string  { return "opens" + family }
 func countSetName(family string, limit uint32) string {
 	return "conns" + family + "_" + strconv.FormatUint(uint64(limit), 10)
 }
@@ -47,33 +66,49 @@ func countSetName(family string, limit uint32) string {
 // Pod addresses of each cap.
 type connCapRuleset struct {
 	table    *nftables.Table
-	counters map[uint32]*nftables.CounterObj
-	members  map[string]*nftables.Set // pods<4|6>_<cap>: the Pods held to cap
-	counts   map[string]*nftables.Set // conns<4|6>_<cap>: open connections per source
-	chains   map[string]*nftables.Chain
+	counters map[string]*nftables.CounterObj // by counter name
+	// members holds the sets the meter writes: pods<4|6>_<cap>, the Pods held
+	// to cap; groups<4|6>, the group sandboxes; joint<4|6>, the group
+	// sandboxes at their joint cap.
+	members map[string]*nftables.Set
+	counts  map[string]*nftables.Set // conns<4|6>_<cap>: open connections per source
+	opens   map[string]*nftables.Set // opens<4|6>: new connections per group sandbox
+	chains  map[string]*nftables.Chain
 }
 
 func newConnCapRuleset() *connCapRuleset {
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: ConnCapTable}
 	rs := &connCapRuleset{
 		table:    table,
-		counters: map[uint32]*nftables.CounterObj{},
+		counters: map[string]*nftables.CounterObj{},
 		members:  map[string]*nftables.Set{},
 		counts:   map[string]*nftables.Set{},
+		opens:    map[string]*nftables.Set{},
 		chains:   map[string]*nftables.Chain{},
 	}
-	for _, limit := range connCaps {
-		rs.counters[limit] = &nftables.CounterObj{Table: table, Name: refusedCounterName(limit)}
-		for _, family := range []string{"4", "6"} {
-			keyType := nftables.TypeIPAddr
-			if family == "6" {
-				keyType = nftables.TypeIP6Addr
-			}
-			members := memberSetName(family, limit)
-			rs.members[members] = &nftables.Set{Table: table, Name: members, KeyType: keyType}
-			counts := countSetName(family, limit)
-			rs.counts[counts] = &nftables.Set{Table: table, Name: counts, KeyType: keyType, Dynamic: true, Size: connCapSetSize}
+	keyType := func(family string) nftables.SetDatatype {
+		if family == "6" {
+			return nftables.TypeIP6Addr
 		}
+		return nftables.TypeIPAddr
+	}
+	for _, limit := range connCaps {
+		name := refusedCounterName(limit)
+		rs.counters[name] = &nftables.CounterObj{Table: table, Name: name}
+		for _, family := range []string{"4", "6"} {
+			members := memberSetName(family, limit)
+			rs.members[members] = &nftables.Set{Table: table, Name: members, KeyType: keyType(family)}
+			counts := countSetName(family, limit)
+			rs.counts[counts] = &nftables.Set{Table: table, Name: counts, KeyType: keyType(family), Dynamic: true, Size: connCapSetSize}
+		}
+	}
+	rs.counters[refusedJointCounter] = &nftables.CounterObj{Table: table, Name: refusedJointCounter}
+	for _, family := range []string{"4", "6"} {
+		for _, name := range []string{groupsSetName(family), jointSetName(family)} {
+			rs.members[name] = &nftables.Set{Table: table, Name: name, KeyType: keyType(family)}
+		}
+		opens := opensSetName(family)
+		rs.opens[opens] = &nftables.Set{Table: table, Name: opens, KeyType: keyType(family), Dynamic: true, Size: opensSetSize}
 	}
 	accept := nftables.ChainPolicyAccept
 	base := func(name string, hook *nftables.ChainHook) *nftables.Chain {
@@ -84,11 +119,20 @@ func newConnCapRuleset() *connCapRuleset {
 	// Pod's address after checking an allow-list sandbox's SNI.
 	rs.chains["forward"] = base("forward", nftables.ChainHookForward)
 	rs.chains["output"] = base("output", nftables.ChainHookOutput)
-	for _, name := range []string{"public4", "public6", "refuse"} {
+	// prerouting runs after conntrack (-200) and before Cilium's TPROXY in
+	// mangle (-150), so it sees a group sandbox's brokered 443 before Envoy
+	// accepts it, untracked, and its other new connections already tracked.
+	rs.chains["prerouting"] = base("prerouting", nftables.ChainHookPrerouting)
+	rs.chains["prerouting"].Priority = nftables.ChainPriorityRef(jointPriority)
+	for _, name := range connCapRegularChains {
 		rs.chains[name] = &nftables.Chain{Table: table, Name: name}
 	}
 	return rs
 }
+
+// connCapRegularChains are the table's regular chains, written before the
+// base chains so their jumps resolve.
+var connCapRegularChains = []string{"public4", "public6", "refuse", "joint", "opens"}
 
 // rules renders every chain's rules. Each new connection a host hook sees is
 // counted against its source address in every cap's counting set, a
@@ -133,9 +177,8 @@ func (rs *connCapRuleset) rules(excluded []netip.Prefix) map[string][][]expr.Any
 				&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(0)},
 				&expr.Verdict{Kind: expr.VerdictReturn},
 			},
-			append(matchFamily(unix.NFPROTO_IPV4), &expr.Verdict{Kind: expr.VerdictJump, Chain: "public4"}),
-			append(matchFamily(unix.NFPROTO_IPV6), &expr.Verdict{Kind: expr.VerdictJump, Chain: "public6"}),
 		)
+		rules = append(rules, publicJumps()...)
 		for _, family := range []string{"4", "6"} {
 			for _, limit := range connCaps {
 				counts, members := rs.counts[countSetName(family, limit)], rs.members[memberSetName(family, limit)]
@@ -150,8 +193,95 @@ func (rs *connCapRuleset) rules(excluded []netip.Prefix) map[string][][]expr.Any
 		}
 		out[hook] = rules
 	}
+	rs.jointRules(out)
 	return out
 }
+
+// jointRules renders the joint budget's chains (joint.go). prerouting sends a
+// joint member's packets to joint and a group sandbox's to opens. joint
+// refuses a new connection to a public destination: a tracked one is reset,
+// as in forward; a brokered SYN, which conntrack does not track, is dropped,
+// because a reset sent from here never reaches the sandbox (Cilium's
+// datapath claims replies on a connection it redirected to its proxy), so
+// the client's connect times out. opens counts each group sandbox's new
+// connections to public destinations, a tracked one once at its first packet
+// (its conntrack entry is not yet confirmed) and a brokered one per SYN.
+func (rs *connCapRuleset) jointRules(out map[string][][]expr.Any) {
+	for _, family := range []string{"4", "6"} {
+		for _, to := range []struct{ set, chain string }{{jointSetName(family), "joint"}, {groupsSetName(family), "opens"}} {
+			set := rs.members[to.set]
+			out["prerouting"] = append(out["prerouting"], append(matchFamily(familyProto(family)), loadSource(family),
+				&expr.Lookup{SourceRegister: 1, SetName: set.Name, SetID: set.ID},
+				&expr.Verdict{Kind: expr.VerdictJump, Chain: to.chain}))
+		}
+	}
+	refused := &expr.Objref{Type: int(nftables.ObjTypeCounter), Name: refusedJointCounter}
+	out["joint"] = append(publicJumps(),
+		append(ctState(expr.CtStateBitNEW), refused, &expr.Verdict{Kind: expr.VerdictJump, Chain: "refuse"}),
+		append(append(ctState(expr.CtStateBitUNTRACKED), tcpSYN()...), refused, &expr.Verdict{Kind: expr.VerdictDrop}),
+	)
+	out["opens"] = publicJumps()
+	for _, first := range [][]expr.Any{
+		append(ctState(expr.CtStateBitNEW), ctUnconfirmed()...),
+		append(ctState(expr.CtStateBitUNTRACKED), tcpSYN()...),
+	} {
+		for _, family := range []string{"4", "6"} {
+			opens := rs.opens[opensSetName(family)]
+			out["opens"] = append(out["opens"], append(append(slices.Clone(first), matchFamily(familyProto(family))...), loadSource(family),
+				&expr.Dynset{SrcRegKey: 1, SetName: opens.Name, SetID: opens.ID, Operation: unix.NFT_DYNSET_OP_UPDATE,
+					Exprs: []expr.Any{&expr.Counter{}}}))
+		}
+	}
+}
+
+// publicJumps sends a packet to the chain that accepts it at once when its
+// destination is in the private network.
+func publicJumps() [][]expr.Any {
+	return [][]expr.Any{
+		append(matchFamily(unix.NFPROTO_IPV4), &expr.Verdict{Kind: expr.VerdictJump, Chain: "public4"}),
+		append(matchFamily(unix.NFPROTO_IPV6), &expr.Verdict{Kind: expr.VerdictJump, Chain: "public6"}),
+	}
+}
+
+// ctState matches a packet whose conntrack state has bit.
+func ctState(bit uint32) []expr.Any {
+	return []expr.Any{
+		&expr.Ct{Register: 1, Key: expr.CtKeySTATE},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4,
+			Mask: binaryutil.NativeEndian.PutUint32(bit), Xor: binaryutil.NativeEndian.PutUint32(0)},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(0)},
+	}
+}
+
+// ctUnconfirmed matches a connection's first packet: conntrack confirms its
+// entry once that packet leaves the stack, so a retransmission of it is not
+// counted again.
+func ctUnconfirmed() []expr.Any {
+	return []expr.Any{
+		&expr.Ct{Register: 1, Key: expr.CtKeySTATUS},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4,
+			Mask: binaryutil.NativeEndian.PutUint32(ipsConfirmed), Xor: binaryutil.NativeEndian.PutUint32(0)},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(0)},
+	}
+}
+
+// tcpSYN matches a TCP packet with SYN set and ACK clear: a connection's
+// first packet, or its retransmission.
+func tcpSYN() []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 13, Len: 1},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 1, Mask: []byte{tcpFlagSYN | tcpFlagACK}, Xor: []byte{0}},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{tcpFlagSYN}},
+	}
+}
+
+const (
+	tcpFlagSYN   = 0x02
+	tcpFlagACK   = 0x10
+	ipsConfirmed = 1 << 3 // IPS_CONFIRMED, linux/netfilter/nf_conntrack_common.h
+)
 
 func familyProto(family string) byte {
 	if family == "6" {
@@ -199,11 +329,13 @@ func matchDestination(prefix netip.Prefix) []expr.Any {
 type connCapper struct {
 	dial func() (*nftables.Conn, error)
 
-	mu          sync.Mutex
-	ruleset     *connCapRuleset
-	excludedKey string
-	applied     map[string][]netip.Addr
-	podsPerCap  map[uint32]int
+	mu           sync.Mutex
+	ruleset      *connCapRuleset
+	excludedKey  string
+	applied      map[string][]netip.Addr
+	appliedJoint []netip.Addr // the joint set as written, while jointWritten
+	jointWritten bool
+	podsPerCap   map[uint32]int
 }
 
 func newConnCapper() *connCapper {
@@ -211,21 +343,23 @@ func newConnCapper() *connCapper {
 }
 
 // sync makes the table hold caps (Pod address → cap), for podsPerCap Pods,
-// with excluded as the uncounted destinations. It writes the chains only when
-// the table is new to this process or excluded changed, and the member sets
-// only when they changed; the counting sets are never rewritten.
-func (c *connCapper) sync(caps map[netip.Addr]uint32, podsPerCap map[uint32]int, excluded []netip.Prefix) error {
+// and groups as the group sandboxes, with excluded as the uncounted
+// destinations. It writes the chains only when the table is new to this
+// process or excluded changed, and the member sets only when they changed;
+// the counting sets are never rewritten. The joint set is syncJoint's.
+func (c *connCapper) sync(caps map[netip.Addr]uint32, podsPerCap map[uint32]int, groups []groupSandbox, excluded []netip.Prefix) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	key := prefixesKey(excluded)
 	if c.ruleset == nil || key != c.excludedKey {
 		if err := c.ensure(excluded); err != nil {
-			c.ruleset, c.applied = nil, nil
+			c.ruleset, c.applied, c.jointWritten = nil, nil, false
 			return err
 		}
-		c.excludedKey, c.applied = key, nil
+		c.excludedKey, c.applied, c.jointWritten = key, nil, false
 	}
 	desired := connCapMembers(caps)
+	maps.Copy(desired, groupMembers(groups))
 	if c.applied != nil && maps.EqualFunc(desired, c.applied, slices.Equal) {
 		c.podsPerCap = podsPerCap
 		return nil
@@ -235,16 +369,8 @@ func (c *connCapper) sync(caps map[netip.Addr]uint32, podsPerCap map[uint32]int,
 		return err
 	}
 	for name, addrs := range desired {
-		set := c.ruleset.members[name]
-		conn.FlushSet(set)
-		if len(addrs) > 0 {
-			elements := make([]nftables.SetElement, 0, len(addrs))
-			for _, addr := range addrs {
-				elements = append(elements, nftables.SetElement{Key: addr.AsSlice()})
-			}
-			if err := conn.SetAddElements(set, elements); err != nil {
-				return err
-			}
+		if err := replaceElements(conn, c.ruleset.members[name], addrs); err != nil {
+			return err
 		}
 	}
 	if err := conn.Flush(); err != nil {
@@ -252,6 +378,50 @@ func (c *connCapper) sync(caps map[netip.Addr]uint32, podsPerCap map[uint32]int,
 		return fmt.Errorf("write connection cap members: %w", err)
 	}
 	c.applied, c.podsPerCap = desired, podsPerCap
+	return nil
+}
+
+// replaceElements queues set's elements to become addrs.
+func replaceElements(conn *nftables.Conn, set *nftables.Set, addrs []netip.Addr) error {
+	conn.FlushSet(set)
+	if len(addrs) == 0 {
+		return nil
+	}
+	elements := make([]nftables.SetElement, 0, len(addrs))
+	for _, addr := range addrs {
+		elements = append(elements, nftables.SetElement{Key: addr.AsSlice()})
+	}
+	return conn.SetAddElements(set, elements)
+}
+
+// syncJoint makes the joint sets hold members (joint.go), writing only a
+// change. Before the table exists it can only hold none.
+func (c *connCapper) syncJoint(members []netip.Addr) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.jointWritten && slices.Equal(members, c.appliedJoint) {
+		return nil
+	}
+	if c.ruleset == nil {
+		if len(members) == 0 {
+			return nil
+		}
+		return errors.New("connection cap table not written yet")
+	}
+	conn, err := c.dial()
+	if err != nil {
+		return err
+	}
+	for family, addrs := range splitFamilies(members) {
+		if err := replaceElements(conn, c.ruleset.members[jointSetName(family)], addrs); err != nil {
+			return err
+		}
+	}
+	if err := conn.Flush(); err != nil {
+		c.jointWritten = false
+		return fmt.Errorf("write joint connection budget: %w", err)
+	}
+	c.appliedJoint, c.jointWritten = slices.Clone(members), true
 	return nil
 }
 
@@ -280,10 +450,10 @@ func (c *connCapper) write(excluded []netip.Prefix, replace bool) error {
 		conn.DelTable(rs.table)
 	}
 	conn.AddTable(rs.table)
-	for _, limit := range connCaps {
-		conn.AddObj(rs.counters[limit])
+	for _, name := range slices.Sorted(maps.Keys(rs.counters)) {
+		conn.AddObj(rs.counters[name])
 	}
-	for _, sets := range []map[string]*nftables.Set{rs.members, rs.counts} {
+	for _, sets := range []map[string]*nftables.Set{rs.members, rs.counts, rs.opens} {
 		for _, name := range slices.Sorted(maps.Keys(sets)) {
 			if err := conn.AddSet(sets[name], nil); err != nil {
 				return err
@@ -291,7 +461,7 @@ func (c *connCapper) write(excluded []netip.Prefix, replace bool) error {
 		}
 	}
 	// Regular chains first, so the base chains' jumps resolve.
-	for _, name := range []string{"public4", "public6", "refuse", "forward", "output"} {
+	for _, name := range append(slices.Clone(connCapRegularChains), "forward", "output", "prerouting") {
 		conn.AddChain(rs.chains[name])
 		conn.FlushChain(rs.chains[name])
 	}
@@ -322,7 +492,7 @@ func (c *connCapper) release() error {
 	for _, set := range c.ruleset.members {
 		conn.FlushSet(set)
 	}
-	c.applied = nil
+	c.applied, c.jointWritten = nil, false
 	return conn.Flush()
 }
 
@@ -334,7 +504,7 @@ func (c *connCapper) remove() error {
 	if err != nil {
 		return err
 	}
-	c.ruleset, c.applied, c.podsPerCap = nil, nil, nil
+	c.ruleset, c.applied, c.podsPerCap, c.jointWritten = nil, nil, nil, false
 	conn.DelTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: ConnCapTable})
 	if err := conn.Flush(); err != nil && !errors.Is(err, unix.ENOENT) {
 		return err
@@ -342,8 +512,9 @@ func (c *connCapper) remove() error {
 	return nil
 }
 
-// refused reads how many new-connection packets each cap refused.
-func (c *connCapper) refused() (map[uint32]uint64, error) {
+// refused reads how many new-connection packets each cap refused, by the
+// metric's cap label: the cap's number, or "joint" for the joint budget.
+func (c *connCapper) refused() (map[string]uint64, error) {
 	conn, err := c.dial()
 	if err != nil {
 		return nil, err
@@ -352,19 +523,19 @@ func (c *connCapper) refused() (map[uint32]uint64, error) {
 	if err != nil {
 		return nil, err
 	}
-	byName := make(map[string]uint32, len(connCaps))
-	for _, limit := range connCaps {
-		byName[refusedCounterName(limit)] = limit
+	byName := make(map[string]string, len(connCaps)+1)
+	for _, label := range connCapLabels() {
+		byName[refusedCounterNameFor(label)] = label
 	}
-	out := map[uint32]uint64{}
+	out := map[string]uint64{}
 	for _, object := range objects {
 		named, ok := object.(*nftables.NamedObj)
 		if !ok {
 			continue
 		}
-		limit, known := byName[named.Name]
+		label, known := byName[named.Name]
 		if counter, isCounter := named.Obj.(*expr.Counter); known && isCounter {
-			out[limit] = counter.Packets
+			out[label] = counter.Packets
 		}
 	}
 	if len(out) == 0 {

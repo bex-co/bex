@@ -1,18 +1,18 @@
 # w41 · m10 — A group sandbox's brokered 443 and its other ports share one outbound connection budget, as on Render
 
-**Worker:** worker41 **Goal:** a `/v1/sandboxes` sandbox in a group with brokered credentials holds at most Render's number of open outbound connections across every port. Under `allow-all` that is 4,096, its TCP 443 through the credential broker included, so no mix of 443 and other ports holds 8,192. The next connection on any port fails while the open ones keep working. A burst may pass the number by the lag ADR022 records, as Render's "some attempts might time out" allows in the other direction, and the private network stays uncounted. **Status:** todo
+**Worker:** worker41 **Goal:** a `/v1/sandboxes` sandbox in a group with brokered credentials holds at most Render's number of open outbound connections across every port. Under `allow-all` that is 4,096, its TCP 443 through the credential broker included, so no mix of 443 and other ports holds 8,192. The next connection on any port fails while the open ones keep working. A burst may pass the number by the lag ADR022 records, as Render's "some attempts might time out" allows in the other direction, and the private network stays uncounted. **Status:** todo (t001–t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The mechanism on kind: the node counts a group sandbox's brokered and tracked connections as one, and refuses both | 1h15m | — |
-| [t002](t002.md) | The egress meter refuses a group sandbox's next connection on every port once its two counts reach its cap | 2h | t001 |
-| [t003](t003.md) | The kind matrix holds a group sandbox's 443 and its other ports to one 4,096 | 1h30m | t002 |
-| [t004](t004.md) | ADR022, ADR122, ADR104, ADR018 and the docs ledger drop the 8,192 | 30m | t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t001](done/t001.md) | The mechanism on kind: the node counts a group sandbox's brokered and tracked connections as one, and refuses both — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | The egress meter refuses a group sandbox's next connection on every port once its two counts reach its cap — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | The kind matrix holds a group sandbox's 443 and its other ports to one 4,096 — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | ADR022, ADR122, ADR104, ADR018 and the docs ledger drop the 8,192 — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Production walk in `bex-canary` | 45m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 

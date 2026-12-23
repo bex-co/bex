@@ -22,6 +22,23 @@ chain output
   meta nfproto ipv6 ip6 saddr add @conns6_3000 { ip6 saddr ct count over 3000 } ip6 saddr @pods6_3000 counter name refused_3000 drop
   meta nfproto ipv6 ip6 saddr add @conns6_4096 { ip6 saddr ct count over 4096 } ip6 saddr @pods6_4096 counter name refused_4096 drop
   meta nfproto ipv6 ip6 saddr add @conns6_1024 { ip6 saddr ct count over 1024 } ip6 saddr @pods6_1024 counter name refused_1024 drop
+chain prerouting
+  meta nfproto ipv4 ip saddr ip saddr @joint4 jump joint
+  meta nfproto ipv4 ip saddr ip saddr @groups4 jump opens
+  meta nfproto ipv6 ip6 saddr ip6 saddr @joint6 jump joint
+  meta nfproto ipv6 ip6 saddr ip6 saddr @groups6 jump opens
+chain joint
+  meta nfproto ipv4 jump public4
+  meta nfproto ipv6 jump public6
+  ct state & new != 0 counter name refused_joint jump refuse
+  ct state & untracked != 0 meta l4proto tcp tcp flags & (syn | ack) == syn counter name refused_joint drop
+chain opens
+  meta nfproto ipv4 jump public4
+  meta nfproto ipv6 jump public6
+  ct state & new != 0 ct status & confirmed == 0 meta nfproto ipv4 ip saddr update @opens4 { ip saddr counter }
+  ct state & new != 0 ct status & confirmed == 0 meta nfproto ipv6 ip6 saddr update @opens6 { ip6 saddr counter }
+  ct state & untracked != 0 meta l4proto tcp tcp flags & (syn | ack) == syn meta nfproto ipv4 ip saddr update @opens4 { ip saddr counter }
+  ct state & untracked != 0 meta l4proto tcp tcp flags & (syn | ack) == syn meta nfproto ipv6 ip6 saddr update @opens6 { ip6 saddr counter }
 chain public4
   meta nfproto ipv4 ip daddr /8 0.0.0.0 accept
   meta nfproto ipv4 ip daddr /8 10.0.0.0 accept

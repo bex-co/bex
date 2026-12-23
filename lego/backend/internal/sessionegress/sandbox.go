@@ -53,7 +53,9 @@ const (
 	SandboxIDLabel = appv1alpha1.LabelSandboxID
 	// SandboxGroupLabel is the sandbox's immutable sandbox group id (`sbg-…`),
 	// persisted as a Pod label for Pod-bound credential brokering (w2/m534-m535).
-	SandboxGroupLabel = "bex.co/sandbox-group"
+	// Aliases the canonical key in lego/types (v1alpha1), which the operator's
+	// egress meter reads for a group sandbox's joint connection budget.
+	SandboxGroupLabel = appv1alpha1.LabelSandboxGroup
 	// EgressLabel names the enforced posture of a Render sandbox: allow-all,
 	// deny-all or allow-list. A sandbox Pod without it predates w32/m283 and
 	// keeps the legacy platform allowlist. Aliases the canonical key in

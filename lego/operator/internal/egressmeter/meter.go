@@ -97,6 +97,10 @@ type Config struct {
 	// Render's outbound connection cap (conncap.go), ConnCapsOff to remove
 	// the node's cap table, and empty to leave nftables untouched.
 	ConnectionCaps string
+	// JointBudget is ConnCapsOff to leave a group sandbox's joint set empty
+	// (joint.go), each leg keeping its own cap; with the caps on, anything
+	// else holds the two legs to one budget.
+	JointBudget string
 }
 
 const (
@@ -144,11 +148,15 @@ type Meter struct {
 	lastLossUnix    atomic.Int64
 	counterLoss     atomic.Bool
 
-	// caps holds the outbound connection caps; nil unless ConnCapsOn. Its
-	// health is its own: a cap the meter cannot write never stops metering.
-	caps        *connCapper
-	capsHealthy atomic.Int64
-	capsErrors  atomic.Uint64
+	// caps holds the outbound connection caps, and joint a group sandbox's
+	// one budget across its brokered 443 and its other ports (joint.go); both
+	// nil unless ConnCapsOn. Their health is their own: a cap the meter cannot
+	// write never stops metering.
+	caps         *connCapper
+	joint        *jointBudget
+	capsHealthy  atomic.Int64
+	jointHealthy atomic.Int64
+	capsErrors   atomic.Uint64
 }
 
 func New(config Config, client kubernetes.Interface) *Meter {
@@ -156,6 +164,12 @@ func New(config Config, client kubernetes.Interface) *Meter {
 	meter := &Meter{config: config, client: client}
 	if config.ConnectionCaps == ConnCapsOn {
 		meter.caps = newConnCapper()
+		meter.joint = &jointBudget{write: meter.caps.syncJoint}
+		meter.jointHealthy.Store(1)
+		if config.JointBudget != ConnCapsOff {
+			reader := newJointReader()
+			meter.joint.read, meter.joint.opens = reader.read, reader.opens
+		}
 	}
 	state, err := readCounterLossState(config.LossStatePath)
 	meter.stateErr = err
@@ -362,10 +376,13 @@ func (m *Meter) Run(ctx context.Context) {
 	defer reconcileTicker.Stop()
 	defer checkpointTicker.Stop()
 	defer m.Close()
+	jointDone := make(chan struct{})
+	go m.runJointBudget(ctx, jointDone)
 	for {
 		select {
 		case <-ctx.Done():
 			_ = m.checkpoint()
+			<-jointDone
 			m.releaseConnectionCaps()
 			return
 		case <-reconcileTicker.C:
@@ -475,7 +492,7 @@ func (m *Meter) syncConnectionCaps(observed observation, observeErr error) {
 	}
 	err := observeErr
 	if err == nil {
-		err = m.caps.sync(observed.pods.caps, observed.pods.capPods, observed.excluded)
+		err = m.caps.sync(observed.pods.caps, observed.pods.capPods, observed.pods.groups, observed.excluded)
 	}
 	if err != nil {
 		m.capsErrors.Add(1)
@@ -483,7 +500,41 @@ func (m *Meter) syncConnectionCaps(observed observation, observeErr error) {
 		log.Printf("egress-meter: connection caps: %v", err)
 		return
 	}
+	m.joint.observe(observed.pods.groups, observed.excluded)
 	m.capsHealthy.Store(1)
+}
+
+// runJointBudget keeps the joint set current every jointTick until ctx ends,
+// then closes done. After a failed tick it waits jointReadMinGap.
+func (m *Meter) runJointBudget(ctx context.Context, done chan<- struct{}) {
+	defer close(done)
+	if m.joint == nil {
+		return
+	}
+	ticker := time.NewTicker(jointTick)
+	defer ticker.Stop()
+	var retryAt time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			if now.Before(retryAt) {
+				continue
+			}
+			if err := m.joint.step(now); err != nil {
+				if m.jointHealthy.Swap(0) == 1 {
+					log.Printf("egress-meter: joint connection budget: %v", err)
+				}
+				m.capsErrors.Add(1)
+				retryAt = now.Add(jointReadMinGap)
+				continue
+			}
+			if m.jointHealthy.Swap(1) == 0 {
+				log.Printf("egress-meter: joint connection budget: reading again")
+			}
+		}
+	}
 }
 
 // releaseConnectionCaps stops refusing on a clean stop and keeps the counts
@@ -550,14 +601,16 @@ func egressAppID(pod *corev1.Pod) string {
 }
 
 // podAttribution is what the node's Pods mean for the meter: each attributed
-// Pod address's resource, how many Pods are attributed, and each address's
-// outbound connection cap with the number of Pods each cap holds.
+// Pod address's resource, how many Pods are attributed, each address's
+// outbound connection cap with the number of Pods each cap holds, and the
+// group sandboxes held to one budget across their legs.
 type podAttribution struct {
 	v4       map[[4]byte]ResourceKey
 	v6       map[[16]byte]ResourceKey
 	expected int
 	caps     map[netip.Addr]uint32
 	capPods  map[uint32]int
+	groups   []groupSandbox
 }
 
 // desiredPodResources resolves the short-lived packet identity (Pod IP) through
@@ -571,6 +624,7 @@ func desiredPodResources(pods []corev1.Pod) (podAttribution, error) {
 	v6Owners := map[[16]byte]types.UID{}
 	caps := map[netip.Addr]uint32{}
 	capPods := map[uint32]int{}
+	var groups []groupSandbox
 	expected := 0
 	for i := range pods {
 		pod := &pods[i]
@@ -593,6 +647,8 @@ func desiredPodResources(pods []corev1.Pod) (podAttribution, error) {
 		if limit != 0 && len(pod.Status.PodIPs) > 0 {
 			capPods[limit]++
 		}
+		grouped := limit != 0 && inSandboxGroup(pod, appID)
+		var groupAddrs []netip.Addr
 		for _, podIP := range pod.Status.PodIPs {
 			ip, err := netip.ParseAddr(podIP.IP)
 			if err != nil {
@@ -616,9 +672,25 @@ func desiredPodResources(pods []corev1.Pod) (podAttribution, error) {
 			if limit != 0 {
 				caps[ip.Unmap()] = limit
 			}
+			if grouped {
+				groupAddrs = append(groupAddrs, ip.Unmap())
+			}
+		}
+		if len(groupAddrs) > 0 {
+			groups = append(groups, groupSandbox{addrs: groupAddrs, cap: limit})
 		}
 	}
-	return podAttribution{v4: v4, v6: v6, expected: expected, caps: caps, capPods: capPods}, nil
+	return podAttribution{v4: v4, v6: v6, expected: expected, caps: caps, capPods: capPods, groups: groups}, nil
+}
+
+// inSandboxGroup reports whether a sandbox Pod is in a sandbox group, the
+// Pods sandbox-credential-broker-redirect and a group allow-list policy send
+// to the broker: their brokered and tracked connections share one budget.
+// Outside a group, an allow-list sandbox's HTTPS through Cilium's Envoy is
+// already tracked from its own address, so summing its Envoy sockets would
+// count it twice.
+func inSandboxGroup(pod *corev1.Pod, appID string) bool {
+	return appID == SandboxEgressAppID && pod.Labels[appv1alpha1.LabelSandboxGroup] != ""
 }
 
 func syncResourceMap4(m *ebpf.Map, desired map[[4]byte]ResourceKey) error {

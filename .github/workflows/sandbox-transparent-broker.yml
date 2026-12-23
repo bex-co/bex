@@ -3,9 +3,11 @@ name: Sandbox transparent credential broker (kind)
 # scripts/verify-sandbox-transparent-broker.sh (w4/m1208/t004, ADR122 D6 item
 # 8): on kind with production's Cilium flags, a group sandbox's client that
 # ignores HTTPS_PROXY gets its credential through the policy listener and the
-# broker's transparent entry; allow-list and deny-all keep their bounds; and
-# with the redirect removed the same request gets no credential. It builds the
-# broker from the tree and runs no production credential.
+# broker's transparent entry; allow-list and deny-all keep their bounds; the
+# egress meter holds a group sandbox's brokered 443 and its other ports to one
+# outbound connection budget (w41/m10); and with the redirect removed the same
+# request gets no credential. It builds the broker and the egress meter from
+# the tree and runs no production credential.
 
 on:
   push:
@@ -21,6 +23,12 @@ on:
       - "lego/backend/internal/sandbox/models.go"
       - "lego/backend/go.mod"
       - "lego/backend/go.sum"
+      - "lego/operator/cmd/egress-meter/**"
+      - "lego/operator/internal/egressmeter/**"
+      - "lego/operator/config/egress-meter/**"
+      - "lego/operator/go.mod"
+      - "lego/operator/go.sum"
+      - "lego/types/v1alpha1/**"
       - "deploy/gitops/base/sandbox-credential-broker.yaml"
       - "deploy/gitops/base/tenant-node-egress.yaml"
       - "deploy/gitops/base/bex-api-namespace-admission.yaml"
@@ -37,6 +45,12 @@ on:
       - "lego/backend/internal/sandbox/models.go"
       - "lego/backend/go.mod"
       - "lego/backend/go.sum"
+      - "lego/operator/cmd/egress-meter/**"
+      - "lego/operator/internal/egressmeter/**"
+      - "lego/operator/config/egress-meter/**"
+      - "lego/operator/go.mod"
+      - "lego/operator/go.sum"
+      - "lego/types/v1alpha1/**"
       - "deploy/gitops/base/sandbox-credential-broker.yaml"
       - "deploy/gitops/base/tenant-node-egress.yaml"
       - "deploy/gitops/base/bex-api-namespace-admission.yaml"
@@ -67,7 +81,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: lego/backend/go.mod
-          cache-dependency-path: lego/backend/go.sum
+          cache-dependency-path: |
+            lego/backend/go.sum
+            lego/operator/go.sum
       - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
         with:
           version: v3.19.0

@@ -50,6 +50,8 @@ type collector struct {
 	capsErrors     *prometheus.Desc
 	capPods        *prometheus.Desc
 	capRefused     *prometheus.Desc
+	jointSet       *prometheus.Desc
+	jointRead      *prometheus.Desc
 }
 
 func NewCollector(meter *Meter) prometheus.Collector {
@@ -68,10 +70,12 @@ func NewCollector(meter *Meter) prometheus.Collector {
 		mapPressure: prometheus.NewDesc("bex_egress_meter_resource_map_pressure_ratio", "Fraction of the bounded resource counter map currently occupied.", labels, nil),
 		startTime:   prometheus.NewDesc("bex_egress_meter_process_start_time_seconds", "Unix time when this exporter process started; pinned links and the persistent source identity preserve accounting across a restart.", labels, nil),
 		diagnostics: prometheus.NewDesc("bex_egress_meter_packets_total", "POST_ROUTING packets by bounded accounting decision; used to diagnose attribution and exclusion without sampled flows.", []string{"node", "source_instance", "decision"}, nil),
-		capsHealthy: prometheus.NewDesc("bex_egress_connection_cap_healthy", "1 when the last pass wrote every local App and sandbox Pod's outbound connection cap to the node's nftables table; byte metering does not depend on it.", labels, nil),
-		capsErrors:  prometheus.NewDesc("bex_egress_connection_cap_errors_total", "Passes that could not observe the node or write its outbound connection caps; the caps last written stay in force.", labels, nil),
-		capPods:     prometheus.NewDesc("bex_egress_connection_cap_pods", "Local Pods held to each outbound connection cap (800 Free, 3000 paid, 4096 allow-all sandbox, 1024 allow-list sandbox).", capLabels, nil),
-		capRefused:  prometheus.NewDesc("bex_egress_connection_cap_refused_total", "New outbound connection packets refused because their Pod already held its cap's number of connections open.", capLabels, nil),
+		capsHealthy: prometheus.NewDesc("bex_egress_connection_cap_healthy", "1 when the last pass wrote every local App and sandbox Pod's outbound connection cap to the node's nftables table, and the joint budget's last tick read its group sandboxes' connections; byte metering does not depend on it.", labels, nil),
+		capsErrors:  prometheus.NewDesc("bex_egress_connection_cap_errors_total", "Passes that could not observe the node or write its outbound connection caps, and joint budget ticks that could not read or write; the caps last written stay in force.", labels, nil),
+		capPods:     prometheus.NewDesc("bex_egress_connection_cap_pods", "Local Pods held to each outbound connection cap (800 Free, 3000 paid, 4096 allow-all sandbox, 1024 allow-list sandbox); cap=joint counts the group sandboxes whose brokered 443 and other connections share their cap.", capLabels, nil),
+		capRefused:  prometheus.NewDesc("bex_egress_connection_cap_refused_total", "New outbound connection packets refused because their Pod already held its cap's number of connections open; cap=joint counts a group sandbox's refused on its joint budget.", capLabels, nil),
+		jointSet:    prometheus.NewDesc("bex_egress_connection_cap_joint_members", "Local group sandboxes whose brokered 443 and other connections together reach their cap, or may have since the last full read, so their next connection on every port is refused.", labels, nil),
+		jointRead:   prometheus.NewDesc("bex_egress_connection_cap_joint_read_seconds", "Duration of the joint budget's last full read of the node's sockets and conntrack table.", labels, nil),
 	}
 }
 
@@ -97,7 +101,7 @@ func persistentSourceInstance(path string) string {
 }
 
 func (c *collector) Describe(ch chan<- *prometheus.Desc) {
-	for _, desc := range []*prometheus.Desc{c.bytes, c.healthy, c.expected, c.attributed, c.errors, c.lossEvents, c.lastLoss, c.unsupported, c.mapPressure, c.startTime, c.diagnostics, c.capsHealthy, c.capsErrors, c.capPods, c.capRefused} {
+	for _, desc := range []*prometheus.Desc{c.bytes, c.healthy, c.expected, c.attributed, c.errors, c.lossEvents, c.lastLoss, c.unsupported, c.mapPressure, c.startTime, c.diagnostics, c.capsHealthy, c.capsErrors, c.capPods, c.capRefused, c.jointSet, c.jointRead} {
 		ch <- desc
 	}
 }
@@ -147,15 +151,20 @@ func (c *collector) collectConnectionCaps(ch chan<- prometheus.Metric, base []st
 	if c.meter.caps == nil {
 		return
 	}
-	ch <- prometheus.MustNewConstMetric(c.capsHealthy, prometheus.GaugeValue, float64(c.meter.capsHealthy.Load()), base...)
+	healthy := c.meter.capsHealthy.Load() * c.meter.jointHealthy.Load()
+	ch <- prometheus.MustNewConstMetric(c.capsHealthy, prometheus.GaugeValue, float64(healthy), base...)
 	ch <- prometheus.MustNewConstMetric(c.capsErrors, prometheus.CounterValue, float64(c.meter.capsErrors.Load()), base...)
-	pods := c.meter.caps.pods()
+	pods := map[string]int{jointCapLabel: int(c.meter.joint.groupCount.Load())}
+	for limit, count := range c.meter.caps.pods() {
+		pods[strconv.FormatUint(uint64(limit), 10)] = count
+	}
 	refused, err := c.meter.caps.refused()
-	for _, limit := range connCaps {
-		label := strconv.FormatUint(uint64(limit), 10)
-		ch <- prometheus.MustNewConstMetric(c.capPods, prometheus.GaugeValue, float64(pods[limit]), base[0], base[1], label)
+	for _, label := range connCapLabels() {
+		ch <- prometheus.MustNewConstMetric(c.capPods, prometheus.GaugeValue, float64(pods[label]), base[0], base[1], label)
 		if err == nil {
-			ch <- prometheus.MustNewConstMetric(c.capRefused, prometheus.CounterValue, float64(refused[limit]), base[0], base[1], label)
+			ch <- prometheus.MustNewConstMetric(c.capRefused, prometheus.CounterValue, float64(refused[label]), base[0], base[1], label)
 		}
 	}
+	ch <- prometheus.MustNewConstMetric(c.jointSet, prometheus.GaugeValue, float64(c.meter.joint.pods.Load()), base...)
+	ch <- prometheus.MustNewConstMetric(c.jointRead, prometheus.GaugeValue, time.Duration(c.meter.joint.readSeconds.Load()).Seconds(), base...)
 }
