@@ -1963,11 +1963,8 @@ func (r *DatabaseReconciler) reconcilePooler(ctx context.Context, db *appv1alpha
 		}
 	}
 	if !db.Spec.Pooler {
-		if err := deleteOwned(ctx, r.Client, db, cnpgPoolerGVK, poolerName(db.Name)); err != nil {
-			return false, fmt.Errorf("remove pooler: %w", err)
-		}
-		if err := r.deletePoolerConnectionSecret(ctx, db); err != nil {
-			return false, fmt.Errorf("remove pooler credentials: %w", err)
+		if err := r.removePooler(ctx, db); err != nil {
+			return false, err
 		}
 		if db.Status.PoolerHost != "" {
 			if err := r.removePooledHost(ctx, db, appv1alpha1.DatabasePrivateHost(db.Name)); err != nil {
@@ -2248,13 +2245,45 @@ func deleteProjectedBackupCredential(ctx context.Context, cl client.Client, name
 	}))
 }
 
+// removePooler deletes the primary's Pooler and its connection Secret from a
+// Database that no longer asks for PgBouncer.
+//
+// The Secret is read only while the Database may still have it. A pass
+// creates it after the Pooler and after naming status.poolerHost, so a
+// Database with neither has none, and on every pass of a Database that never
+// had a pooler the uncached read was a GET answered 404: about one per pass,
+// up to 2 a second while CloudNativePG bootstraps a Cluster (w22/119). The
+// Pooler read is the manager's cache. The Secret goes before the Pooler, so a
+// pass that fails between the two leaves the Pooler as the record that the
+// Secret may remain; status.poolerHost is that record when a Pooler went first.
+func (r *DatabaseReconciler) removePooler(ctx context.Context, db *appv1alpha1.Database) error {
+	pooler := &unstructured.Unstructured{}
+	pooler.SetGroupVersionKind(cnpgPoolerGVK)
+	pooler.SetName(poolerName(db.Name))
+	pooler.SetNamespace(db.Namespace)
+	err := r.Get(ctx, client.ObjectKeyFromObject(pooler), pooler)
+	hasPooler := err == nil
+	if !hasPooler && !apierrors.IsNotFound(err) && !meta.IsNoMatchError(err) {
+		return fmt.Errorf("remove pooler: %w", err)
+	}
+	if hasPooler || db.Status.PoolerHost != "" {
+		if err := r.deletePoolerConnectionSecret(ctx, db); err != nil {
+			return fmt.Errorf("remove pooler credentials: %w", err)
+		}
+	}
+	if !hasPooler {
+		return nil
+	}
+	if err := deleteTolerantly(ctx, r.Client, pooler); err != nil {
+		return fmt.Errorf("remove pooler: %w", err)
+	}
+	return nil
+}
+
 func (r *DatabaseReconciler) deletePoolerConnectionSecret(ctx context.Context, db *appv1alpha1.Database) error {
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: db.CurrentPoolerSecretName(), Namespace: db.Namespace}}
-	// Existence check first: a Database without a pooler has no such Secret on
-	// any pass, and a blind Delete is a per-reconcile round trip that deletes
-	// nothing (w7/m84). secretClient() is the deliberately uncached client, so
-	// this is a read replacing a write rather than a round trip saved — see
-	// deleteOptionalObject for the full accounting.
+	// Existence check first, as deleteOptionalObject does (w7/m84): on the
+	// deliberately uncached secretClient() it is a read in place of a write.
 	_, err := deleteAndWait(ctx, r.secretClient(), secret)
 	return err
 }
