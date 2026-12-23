@@ -978,3 +978,126 @@ func datastoreNoun(kind string) string {
 	}
 	return "Postgres"
 }
+
+// activeConnections reads Render's active_connections for one resource — the
+// MCP get_metrics and GraphQL path, which names Render's metric type rather
+// than a REST route. Connection counts have no limit denominator, so
+// percentage is refused exactly as DatastoreMetrics refuses it for every
+// non cpu/memory metric; instance selection and replica aggregation apply to
+// the per-instance series identically to a service's, with unresolved
+// selectors narrowing to empty rather than broadening. A service answers no
+// series (activeConnectionsMetric).
+func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
+	kind := datastoreKindFor(resource)
+	// Authorization before window and kind/percentage validation, so a
+	// denied caller leaves its row. get_metrics has already answered a
+	// refusal that holds for every resource (argumentsBeforeResource).
+	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
+		return nil, err
+	}
+	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
+		return nil, err
+	}
+	if err := checkQuantileRange(q); err != nil {
+		return nil, err
+	}
+	metric, err := activeConnectionsMetric(kind, resource)
+	if err != nil {
+		return nil, err
+	}
+	q.Metric = renderActiveConnections
+	if _, err := checkMetricArgs(q); err != nil {
+		return nil, err
+	}
+	if metric == "" {
+		return nil, s.checkEmptyDatastoreRead(DatastoreMetricQuery{Kind: kind, Start: q.Start, End: q.End, Resolution: q.Resolution})
+	}
+	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
+		Kind: kind, Resource: resource, Metric: metric,
+		Start: q.Start, End: q.End, Resolution: q.Resolution,
+	})
+	if err != nil {
+		return nil, err
+	}
+	q.App, q.Metric = resource, metric
+	return applyInstanceSelection(q, series, nil)
+}
+
+// datastoreAppMetric answers one of Render's App-metric paths (cpu, memory,
+// *-limit, instance-count, http-*, bandwidth) for a datastore id (w8/061,
+// w34/m589). Render scopes them to Postgres and Key Value too. DatastoreMetrics
+// serves cpu, memory and their limits (w1/m180; Key Value memory is its
+// kv_memory series), normalizes percentage requests against each instance's
+// limit history from DatastoreResource before public instance-id projection,
+// and refuses every other pair by name after authorizing the resource, so it
+// is never mistaken for a missing id. Instance filtering and replica
+// aggregation apply to its per-instance series identically to a service's.
+func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
+	return s.datastoreAppMetricRead(ctx, q, resource, true)
+}
+
+// datastoreAppMetricInWindow is datastoreAppMetric past the window's check and
+// BEX_MAX_QUERY_HOURS cap, as metricsInWindow is Metrics': graphQLBandwidth
+// reads a datastore's egress over a window it has already checked and capped.
+func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
+	return s.datastoreAppMetricRead(ctx, q, resource, false)
+}
+
+func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, resource string, capWindow bool) ([]MetricSeries, error) {
+	kind := datastoreKindFor(resource)
+	// Authorization before window and filter validation, like Metrics
+	// authorizes the App before judging its window or filters, so a denied
+	// caller leaves its row. The REST and MCP reads have already answered a
+	// refusal that holds for every resource (argumentsBeforeResource).
+	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
+		return nil, err
+	}
+	if capWindow {
+		var err error
+		if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkQuantileRange(q); err != nil {
+		return nil, err
+	}
+	if !isAppMetric(q.Metric) {
+		return nil, unknownMetricError{}
+	}
+	// No datastore metric has a per-request status axis, so any statusCode
+	// filter is refused before any store — like the service read's refusal.
+	// Validation lives here (not in DatastoreMetrics) because StatusCodes are
+	// dropped when building the DatastoreMetricQuery below. Host/path and
+	// aggregateBy are judged here too, for the same reason: a refused
+	// filter must never cost a backend read or mask into a backend error.
+	statusCodes, err := normalizeStatusCodeFilters(q.StatusCodes)
+	if err != nil {
+		return nil, err
+	}
+	if len(statusCodes) > 0 || q.statusCodeMatchesNone {
+		return nil, fmt.Errorf("%w: statusCode filters apply only to http_requests and http_latency", core.ErrBadRequest)
+	}
+	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
+		return nil, fmt.Errorf("%w: host/path filters apply only to http_requests and http_latency", core.ErrBadRequest)
+	}
+	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
+		return nil, err
+	}
+	if err := checkGroupBy(q.Metric, q.GroupBy); err != nil {
+		return nil, err
+	}
+	if err := checkInstanceFilter(q.Metric, q.Instances); err != nil {
+		return nil, err
+	}
+	series, err := s.datastoreMetricsInWindow(ctx, DatastoreMetricQuery{
+		Kind: kind, Resource: resource, Metric: q.Metric,
+		Start: q.Start, End: q.End, Resolution: q.Resolution,
+		CPUAggregation: q.CPUAggregation,
+		Percentage:     q.Percentage,
+	})
+	if err != nil {
+		return nil, err
+	}
+	q.App = resource
+	return applyInstanceSelection(q, series, nil)
+}

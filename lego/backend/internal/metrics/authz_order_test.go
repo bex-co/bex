@@ -374,11 +374,11 @@ func TestAMissingMetricScopeNeedsActivityAccess(t *testing.T) {
 
 	reads := map[string]func(*Service) error{
 		"project": func(s *Service) error {
-			_, err := s.resolveMetricScope(ctx, savedsearch.ScopeRequest{Project: "prj-missing"}, maxMetricResources, keepAll)
+			_, err := s.openMetricRead(ctx, metricRead{scope: savedsearch.ScopeRequest{Project: "prj-missing"}, maxResources: maxMetricResources, keep: keepAll})
 			return err
 		},
 		"environment": func(s *Service) error {
-			_, err := s.resolveMetricScope(ctx, savedsearch.ScopeRequest{Environment: "evm-missing"}, maxMetricResources, keepAll)
+			_, err := s.openMetricRead(ctx, metricRead{scope: savedsearch.ScopeRequest{Environment: "evm-missing"}, maxResources: maxMetricResources, keep: keepAll})
 			return err
 		},
 		"project view": func(s *Service) error {

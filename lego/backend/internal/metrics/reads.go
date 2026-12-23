@@ -1,0 +1,301 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package metrics
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
+)
+
+// The reads past their scope: each reads the scope openMetricRead answered
+// for the scope a request names, as Render's REST read answers it. The REST
+// handlers only decode, open the read and encode (w22/m1218).
+
+// skipsUnreadable reports whether a read skips each resource of resolved the
+// caller may not read: a project or environment read whole is authorized as a
+// whole, and answers what it can read (w9/m621).
+func skipsUnreadable(resolved savedsearch.ResolvedScope, scope savedsearch.ScopeRequest) bool {
+	return resolved.Scoped && len(scope.Resources) == 0
+}
+
+// unreadable reports whether err refuses one resource to the caller.
+func unreadable(err error) bool {
+	return errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)
+}
+
+// metricSeries reads q.Metric of each resource in resolved, merged into one
+// answer, as Render's REST metric reads answer them.
+func (s *Service) metricSeries(ctx context.Context, q MetricQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]MetricSeries, error) {
+	if err := checkRESTMetricArgs(q, slices.Concat(scope.Resources, resolved.IDs)); err != nil {
+		return nil, err
+	}
+	// Render looks up the resource an instance id names once the window
+	// holds, on a read that names its resources, and answers 404 when it does
+	// not exist (read live 2026-12-22, w6/342), as filters/application does
+	// (w6/336).
+	if len(q.Instances) > 0 && instanceFilterSupported(q.Metric) && !resolved.Scoped {
+		if err := s.checkMetricNonPlanArgs(q); err != nil {
+			return nil, err
+		}
+		if err := s.checkInstanceResources(core.WithAuditVerb(ctx, AuditVerbMetrics), q.Instances, resolved.IDs); err != nil {
+			return nil, err
+		}
+	}
+	// The window cap lives in the shared service (Metrics); only the
+	// resource-array fan-out is adapter-shaped, so it is checked here.
+	if err := checkFanOut(max(len(scope.Resources), len(resolved.IDs)), 1, latencyFan(q.Metric, q.Quantiles)); err != nil {
+		return nil, err
+	}
+	if len(resolved.IDs) == 0 {
+		return nil, s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, q)
+	}
+	skip := skipsUnreadable(resolved, scope)
+	var all []MetricSeries
+	for _, res := range resolved.IDs {
+		if core.IsDatastoreResource(res) {
+			series, err := s.datastoreAppMetric(ctx, q, res)
+			if err != nil {
+				if skip && unreadable(err) {
+					continue
+				}
+				return nil, err
+			}
+			all = append(all, series...)
+			continue
+		}
+		q.App = res
+		series, err := s.MetricsWithQuantiles(ctx, q)
+		if err != nil {
+			if skip && unreadable(err) {
+				continue
+			}
+			return nil, err
+		}
+		for _, ser := range series {
+			all = append(all, restStatusCode(ser.MetricSeries, q.GroupBy))
+		}
+	}
+	return all, nil
+}
+
+// datastoreSeries reads base of each datastore in resolved, merged into one
+// answer. metricFor names the metric a resource of a kind reads.
+func (s *Service) datastoreSeries(ctx context.Context, base DatastoreMetricQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope, metricFor func(kind, resource string) (string, error)) ([]MetricSeries, error) {
+	if err := checkFanOut(len(resolved.IDs), 1, 1); err != nil {
+		return nil, err
+	}
+	if len(resolved.IDs) == 0 {
+		return nil, s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor))
+	}
+	if !resolved.Scoped {
+		if err := core.ValidateQueryRange(base.Start, base.End); err != nil {
+			return nil, err
+		}
+		for _, res := range resolved.IDs {
+			kind := base.Kind
+			if kind == "" {
+				kind = datastoreKindFor(res)
+			}
+			if _, err := metricFor(kind, res); err != nil {
+				return nil, err
+			}
+			switch kind {
+			case DatastoreDatabase, DatastoreKeyValue, DatastoreService:
+			default:
+				return nil, errUnknownDatastoreKind
+			}
+		}
+	}
+	skip := skipsUnreadable(resolved, scope)
+	var all []MetricSeries
+	for _, res := range resolved.IDs {
+		q := base
+		q.Resource = res
+		if q.Kind == "" {
+			q.Kind = datastoreKindFor(res)
+		}
+		var err error
+		if q.Metric, err = metricFor(q.Kind, res); err != nil {
+			if aerr := s.authorizeDatastoreResource(ctx, q.Kind, res); aerr != nil {
+				if skip && unreadable(aerr) {
+					continue
+				}
+				return nil, aerr
+			}
+			if werr := core.ValidateQueryRange(q.Start, q.End); werr != nil {
+				return nil, werr
+			}
+			return nil, err
+		}
+		if q.Metric == "" {
+			// A resource with no series to read (a service's active
+			// connections): named, so already authorized, it answers none
+			// once the read holds.
+			if err := s.checkEmptyDatastoreRead(q); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		series, err := s.DatastoreMetrics(ctx, q)
+		if err != nil {
+			if skip && unreadable(err) {
+				continue
+			}
+			return nil, err
+		}
+		projectPublicReplicaLagLabels(q.Metric, series)
+		all = append(all, series...)
+	}
+	return all, nil
+}
+
+// filterValues reads the filter fields q asks for of the resources in
+// resolved, each field with no value when there is none to read, through
+// one verb for REST and GraphQL, so the surfaces cannot disagree about what
+// is queryable.
+func (s *Service) filterValues(ctx context.Context, q MetricsFiltersQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]MetricsFilterValues, error) {
+	q.Resources = resolved.IDs
+	if skipsUnreadable(resolved, scope) {
+		var err error
+		if q.Resources, err = s.readableMetricResourceIDs(ctx, resolved.Resources); err != nil {
+			return nil, err
+		}
+	}
+	if len(q.Resources) == 0 {
+		if err := s.checkEmptyMetricsFilters(q); err != nil {
+			return nil, err
+		}
+		empty := make([]MetricsFilterValues, len(q.OutputFilters))
+		for i, f := range q.OutputFilters {
+			empty[i] = MetricsFilterValues{Field: f, Values: []string{}}
+		}
+		return empty, nil
+	}
+	return s.MetricsFilters(ctx, q)
+}
+
+// pathFilterValues suggests the paths q's filters keep of the services in
+// resolved, `[]` when none.
+func (s *Service) pathFilterValues(ctx context.Context, q PathFilterSuggestionsQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]string, error) {
+	q.Apps = resolved.IDs
+	if skipsUnreadable(resolved, scope) {
+		var err error
+		if q.Apps, err = s.readableMetricResourceIDs(ctx, resolved.Resources); err != nil {
+			return nil, err
+		}
+	}
+	if len(q.Apps) == 0 {
+		if err := s.checkEmptyPathFilterSuggestions(q); err != nil {
+			return nil, err
+		}
+		return []string{}, nil
+	}
+	return s.PathFilterSuggestions(ctx, q)
+}
+
+// bandwidthSeries is each service's hours of bandwidth in resolved
+// (bandwidthHours), `[]` when none.
+func (s *Service) bandwidthSeries(ctx context.Context, q MetricQuery, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]renderMetricSeries, error) {
+	if err := checkFanOut(max(len(scope.Resources), len(resolved.IDs)), 1, 1); err != nil {
+		return nil, err
+	}
+	read, last, err := s.bandwidthHours(q, s.Now())
+	if err != nil {
+		return nil, err
+	}
+	for i := range resolved.IDs {
+		if err := s.bandwidthOfAService(ctx, resolved, i); err != nil {
+			return nil, err
+		}
+	}
+	if len(resolved.IDs) == 0 {
+		if err := s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, read); err != nil {
+			return nil, err
+		}
+		return []renderMetricSeries{}, nil
+	}
+	skip := skipsUnreadable(resolved, scope)
+	out := make([]renderMetricSeries, 0, len(resolved.IDs))
+	for _, res := range resolved.IDs {
+		series, err := s.hourlyBandwidth(ctx, read, last, res)
+		if err != nil {
+			if skip && unreadable(err) {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, series)
+	}
+	return out, nil
+}
+
+// errBandwidthSourcesFloor is Render's refusal of a bandwidth-sources window
+// that starts before it kept them.
+var errBandwidthSourcesFloor = core.BadRequestSentence("bandwidth sources data is only available after 2025-03-09")
+
+// bandwidthSourceSeries is each service's hours of bandwidth in resolved by
+// traffic source, in MiB, a series per source that sent any. q is normalized
+// at now.
+func (s *Service) bandwidthSourceSeries(ctx context.Context, q MetricQuery, now time.Time, scope savedsearch.ScopeRequest, resolved savedsearch.ResolvedScope) ([]renderMetricSeries, error) {
+	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
+		return nil, err
+	}
+	// The floor holds for the window as requested, before the cap moves its
+	// start (w34-routine/478).
+	if q.Start.Before(bandwidthSourcesSince) {
+		return nil, errBandwidthSourcesFloor
+	}
+	read, last, err := s.bandwidthHours(q, now)
+	if err != nil {
+		return nil, err
+	}
+	// The widened reads skip Metrics' cap, so they name its verb themselves.
+	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
+	out := []renderMetricSeries{}
+	skip := skipsUnreadable(resolved, scope)
+	for _, res := range resolved.IDs {
+		if core.IsDatastoreResource(res) {
+			// Authorized already, and answered no series, as Render answers
+			// a Postgres that sent traffic within the hour (w6/318).
+			continue
+		}
+		read.App = res
+		for _, source := range bandwidthTrafficSources {
+			read.BandwidthSource = source.metric
+			series, err := s.metricsInWindow(ctx, read)
+			if err != nil {
+				if skip && unreadable(err) {
+					break
+				}
+				return nil, err
+			}
+			if values := hourlyMiB(read, last, series); len(values) > 0 {
+				out = append(out, renderMetricSeries{
+					Labels: []renderMetricLabel{{Field: LabelResource, Value: res}, {Field: LabelTrafficSource, Value: source.render}},
+					Unit:   bandwidthUnit,
+					Values: values,
+				})
+			}
+		}
+	}
+	return out, nil
+}

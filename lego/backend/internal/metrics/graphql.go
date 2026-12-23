@@ -18,7 +18,6 @@ package metrics
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -458,46 +457,18 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				var (
-					workspace string
-					all       []savedsearch.Resource
-					resolved  savedsearch.ResolvedScope
-				)
-				if rawScope.Project != "" || rawScope.Environment != "" {
-					if workspace, all, err = s.loadMetricScopeResources(p.Context, rawScope.Project, rawScope.Environment); err != nil {
-						return nil, err
-					}
-				} else {
-					resolved, err = savedsearch.ResolveScope(p.Context, nil, savedsearch.ScopeRequest{Resources: rawScope.Resources}, savedsearch.ScopePolicy{
-						MaxResources: maxMetricResources,
-					})
-					if err != nil {
-						return nil, err
-					}
-					if resolved.IDs, err = s.namedResources(p.Context, resolved); err != nil {
-						return nil, err
-					}
-				}
-				in, err := metricsQueryInputFromArgs(p.Args["query"])
+				in, parseErr := metricsQueryInputFromArgs(p.Args["query"])
+				resolved, err := s.openMetricRead(p.Context, metricRead{
+					scope:        rawScope,
+					narrowed:     &in.scope,
+					maxResources: maxMetricResources,
+					keep:         metricResourcePredicate(in.query.Metric),
+					named:        s.namedResources,
+					parseErr:     parseErr,
+					scopeFirst:   true,
+				})
 				if err != nil {
 					return nil, err
-				}
-				if rawScope.Project != "" || rawScope.Environment != "" {
-					resolved, err = savedsearch.FilterScope(workspace, all, in.scope, savedsearch.ScopePolicy{
-						MaxResources: maxMetricResources,
-						Keep:         metricResourcePredicate(in.query.Metric),
-					})
-					if err != nil {
-						return nil, err
-					}
-				} else {
-					if in.scope.Region != "" {
-						return nil, savedsearch.ErrMetricsRegionAlone
-					}
-					if len(in.scope.Resources) == 1 && len(rawScope.Resources) == 1 && in.scope.Resources[0] != rawScope.Resources[0] {
-						// CUSTOM replication selector rewrote primary -> read replica.
-						resolved.IDs = in.scope.Resources
-					}
 				}
 				series, err := s.graphQLMetrics(p.Context, in, resolved)
 				if err != nil {
@@ -519,15 +490,17 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				project, _ := input["project"].(string)
 				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbMetrics))
-				workspace, all, err := s.loadProjectMetricsResources(ctx, project)
+				q, parseErr := projectMetricsQueryFromArgs(p.Args["query"])
+				resolved, err := s.openMetricRead(ctx, metricRead{
+					scope:      savedsearch.ScopeRequest{Project: project},
+					view:       true,
+					parseErr:   parseErr,
+					scopeFirst: true,
+				})
 				if err != nil {
 					return nil, err
 				}
-				q, err := projectMetricsQueryFromArgs(p.Args["query"])
-				if err != nil {
-					return nil, err
-				}
-				result, err := s.runProjectMetrics(ctx, workspace, all, q)
+				result, err := s.runProjectMetrics(ctx, resolved.WorkspaceID, resolved.Resources, q)
 				if err == nil && q.Metric == MetricBandwidth {
 					for i := range result.Series {
 						bandwidthInMB(&result.Series[i].MetricSeries)
@@ -555,11 +528,14 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if kind == "" {
 					kind = DatastoreDatabase
 				}
-				if err := s.authorizeDatastoreResource(p.Context, kind, resource); err != nil {
-					return nil, err
-				}
-				q, err := datastoreMetricsQueryInputFromArgs(p.Args["query"])
-				if err != nil {
+				q, parseErr := datastoreMetricsQueryInputFromArgs(p.Args["query"])
+				if _, err := s.openMetricRead(p.Context, metricRead{
+					scope:        savedsearch.ScopeRequest{Resources: []string{resource}},
+					maxResources: 1,
+					named:        s.namedDatastores(kind),
+					parseErr:     parseErr,
+					scopeFirst:   true,
+				}); err != nil {
 					return nil, err
 				}
 				series, err := s.DatastoreMetrics(p.Context, q)
@@ -599,67 +575,27 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				input, _ := p.Args["query"].(map[string]any)
-				filters := metricsFilterValues(input)
-				var resolved savedsearch.ResolvedScope
-				if scopeReq.Project != "" || scopeReq.Environment != "" {
-					workspace, all, err := s.loadMetricScopeResources(p.Context, scopeReq.Project, scopeReq.Environment)
-					if err != nil {
-						return nil, err
-					}
-					if err := applyGQLScopeNarrowing(&scopeReq, filters, nil); err != nil {
-						return nil, err
-					}
-					resolved, err = savedsearch.FilterScope(workspace, all, scopeReq, savedsearch.ScopePolicy{
-						MaxResources: maxMetricResources,
-						Keep:         keepFilterResource(httpOnly),
-					})
-					if err != nil {
-						return nil, err
-					}
-				} else {
-					resolved, err = savedsearch.ResolveScope(p.Context, nil, savedsearch.ScopeRequest{Resources: scopeReq.Resources}, savedsearch.ScopePolicy{
-						MaxResources: maxMetricResources,
-					})
-					if err != nil {
-						return nil, err
-					}
-					if _, err := s.authorizeFilterTargets(core.WithAuditVerb(p.Context, AuditVerbMetricsFilters), resolved.IDs); err != nil {
-						return nil, err
-					}
-					if scopeReq.Region != "" {
-						return nil, savedsearch.ErrMetricsRegionAlone
-					}
-					if err := applyGQLScopeNarrowing(&scopeReq, filters, nil); err != nil {
-						return nil, err
-					}
+				// The narrowing and the window are judged only past
+				// authorization, like projectMetrics: an unauthorized caller
+				// reads the scope's refusal, never an argument's 400.
+				narrowed := scopeReq
+				parseErr := applyGQLScopeNarrowing(&narrowed, metricsFilterValues(input), nil)
+				if parseErr == nil && input != nil {
+					q.Start, q.End, _, parseErr = windowFromInput(input)
 				}
-				// The window is judged only past authorization, like
-				// projectMetrics: an unauthorized caller reads the
-				// scope's refusal, never the window's 400.
-				if input != nil {
-					start, end, _, err := windowFromInput(input)
-					if err != nil {
-						return nil, err
-					}
-					q.Start, q.End = start, end
+				resolved, err := s.openMetricRead(p.Context, metricRead{
+					scope:        scopeReq,
+					narrowed:     &narrowed,
+					maxResources: maxMetricResources,
+					keep:         keepFilterResource(httpOnly),
+					named:        s.namedFilterTargets,
+					parseErr:     parseErr,
+					scopeFirst:   true,
+				})
+				if err != nil {
+					return nil, err
 				}
-				q.Resources = resolved.IDs
-				if resolved.Scoped && len(scopeReq.Resources) == 0 {
-					if q.Resources, err = s.readableMetricResourceIDs(p.Context, resolved.Resources); err != nil {
-						return nil, err
-					}
-				}
-				if len(q.Resources) == 0 {
-					if err := s.checkEmptyMetricsFilters(q); err != nil {
-						return nil, err
-					}
-					empty := make([]MetricsFilterValues, len(q.OutputFilters))
-					for i, f := range q.OutputFilters {
-						empty[i] = MetricsFilterValues{Field: f, Values: []string{}}
-					}
-					return metricsFiltersResult{Values: empty}, nil
-				}
-				values, err := s.MetricsFilters(p.Context, q)
+				values, err := s.filterValues(p.Context, q, scopeReq, resolved)
 				if err != nil {
 					return nil, err
 				}
@@ -676,7 +612,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				resolved, err := s.resolveMetricScope(p.Context, savedsearch.ScopeRequest{Resources: q.Apps}, maxMetricResources, nil)
+				resolved, err := s.openMetricRead(p.Context, metricRead{
+					scope:        savedsearch.ScopeRequest{Resources: q.Apps},
+					maxResources: maxMetricResources,
+					scopeFirst:   true,
+				})
 				if err != nil {
 					return nil, err
 				}
@@ -731,7 +671,7 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery, resolv
 			q.Start, q.End, q.Resolution = hourlyRead(q.Start, completeThrough, now)
 		}
 	}
-	skipUnreadable := resolved.Scoped && len(in.scope.Resources) == 0
+	skipUnreadable := skipsUnreadable(resolved, in.scope)
 	anyRead := false
 	for _, res := range resolved.IDs {
 		var series []QuantileSeries
@@ -741,7 +681,7 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery, resolv
 			series, err = s.readGraphQLResource(ctx, q, res)
 		}
 		if err != nil {
-			if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
+			if skipUnreadable && unreadable(err) {
 				continue
 			}
 			return nil, err

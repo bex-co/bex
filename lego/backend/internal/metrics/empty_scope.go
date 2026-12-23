@@ -18,11 +18,9 @@ package metrics
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 )
 
 // A project, environment or region scope with nothing to read answers empty,
@@ -30,7 +28,7 @@ import (
 // refuse, so bad input is the same 400 whether or not the scope holds data
 // (w37/m927, w34-routine/479, w34-routine/033). Each check below is the one
 // the per-resource read itself runs. The scope is already authorized as a
-// whole (resolveMetricScope), so judging the input first leaks nothing.
+// whole (openMetricRead), so judging the input first leaks nothing.
 
 // checkEmptyMetricRead refuses, for a scope with no resource to read, what a
 // read of q.Metric refuses past authorization: the window, the arguments,
@@ -190,41 +188,4 @@ func (s *Service) checkEmptyPathFilterSuggestions(q PathFilterSuggestionsQuery) 
 	}
 	_, _, err = s.normalizeFilterWindow(start, q.End)
 	return err
-}
-
-// argumentsBeforeResource is the refusal a REST or MCP /metrics read answers
-// before it reads, given scopeErr from resolving and authorizing its scope and
-// parseErr from parsing its parameters (nil when the read may go on). Render
-// judges a read's arguments
-// before it looks up the resources the read names, and after the project or
-// environment it names (read live 2026-12-22, w6/329): a resource that does
-// not exist, or that the caller may not read, gives way to a refusal of the
-// arguments. Such a refusal is the same for every resource, so it tells the
-// caller nothing about the one named, and the scope has already been
-// authorized, so a denied caller has left its denied row.
-//
-// parseErr, a parameter that did not parse, answers first on any scope, as
-// Render's does, a scope that names nothing or a region alone included
-// (savedsearch.IsScopeMissing, read live 2026-12-22, w6/337). judge refuses
-// what a read of no resource refuses (the window, the step, the percentiles,
-// the filters), on a read that names its resources alone. Any other refusal
-// that is not a 404 or 403 (a scope too large, a store that is down) stands.
-func argumentsBeforeResource(scopeErr error, scope savedsearch.ScopeRequest, parseErr error, judge func() error) error {
-	if scopeErr == nil {
-		return parseErr
-	}
-	// A project or environment it cannot find reads as its 404 does, an
-	// environment outside the project included (savedsearch.ScopeNotFound).
-	var lost *savedsearch.ScopeNotFound
-	unread := errors.Is(scopeErr, core.ErrNotFound) || errors.Is(scopeErr, core.ErrForbidden) || errors.As(scopeErr, &lost)
-	if parseErr != nil && (unread || savedsearch.IsScopeMissing(scopeErr)) {
-		return parseErr
-	}
-	if !unread || scope.Project != "" || scope.Environment != "" {
-		return scopeErr
-	}
-	if err := judge(); err != nil {
-		return err
-	}
-	return scopeErr
 }

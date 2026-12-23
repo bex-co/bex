@@ -212,7 +212,7 @@ func TestMCPGetMetricsRenderSpellings(t *testing.T) {
 }
 
 // TestMCPGetMetricsUnscopedDedupeAndCap pins w9/m800/t001 (w31/521): unscoped
-// MCP get_metrics routes through resolveMetricScope so duplicate resource ids
+// MCP get_metrics routes through openMetricRead so duplicate resource ids
 // execute one read and return one object, > 50 resources return
 // too_many_resources with zero backend reads, and missing resourceId /
 // metricTypes refusals still fire first with Render's exact sentences.

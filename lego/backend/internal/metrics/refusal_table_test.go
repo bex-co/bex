@@ -77,19 +77,23 @@ var refusalCallers = []refusalCaller{
 }
 
 // refusalScope names a scope kind's target, its own or one that exists
-// nowhere, as a read of a service or of a datastore names it.
+// nowhere, as a read of a service or of a datastore names it. project, when
+// set, is named beside the target.
 type refusalScope struct {
 	kind              string
 	own, missing      string
 	ownPG, missingPG  string
 	resourceArg, gqlF string
+	project           string
 }
 
 var (
 	resourceScope    = refusalScope{kind: "resource", own: tableOwnService, missing: tableMissingService, ownPG: tableOwnPostgres, missingPG: tableMissingPG, resourceArg: "resource", gqlF: "RESOURCE"}
 	projectScope     = refusalScope{kind: "project", own: "prj-x", missing: "prj-missing", ownPG: "prj-x", missingPG: "prj-missing", resourceArg: "project", gqlF: "PROJECT"}
 	environmentScope = refusalScope{kind: "environment", own: projectEnv, missing: "evm-missing", ownPG: projectEnv, missingPG: "evm-missing", resourceArg: "environment", gqlF: "ENVIRONMENT"}
-	allScopes        = []refusalScope{resourceScope, projectScope, environmentScope}
+	// An environment beside its project, or beside a project it is not one of.
+	projectEnvScope = refusalScope{kind: "project environment", own: projectEnv, missing: "evm-other-project", ownPG: projectEnv, missingPG: "evm-other-project", resourceArg: "environment", gqlF: "ENVIRONMENT", project: "prj-x"}
+	allScopes       = []refusalScope{resourceScope, projectScope, environmentScope, projectEnvScope}
 )
 
 func (sc refusalScope) target(c refusalCaller, datastore bool) string {
@@ -152,8 +156,23 @@ func refusalTableService(t *testing.T, denied bool) (*Service, *metricsAuditRows
 }
 
 // tableProjects is the fixture's listing, with a project view that exists
-// nowhere answering as a project scope does.
+// nowhere answering as a project scope does, and a scope it cannot find
+// refused as projects.ProjectScopeResources refuses it
+// (savedsearch.ScopeNotFound).
 type tableProjects struct{ fakeProjects }
+
+func (p tableProjects) ProjectScopeResources(ctx context.Context, projectID, environmentID string) (string, []savedsearch.Resource, error) {
+	workspace, all, err := p.fakeProjects.ProjectScopeResources(ctx, projectID, environmentID)
+	switch {
+	case err == nil:
+		return workspace, all, nil
+	case projectID == "prj-missing":
+		return "", nil, &savedsearch.ScopeNotFound{Kind: "project", ID: projectID, Err: err}
+	case environmentID == "evm-missing" || environmentID == "evm-other-project":
+		return "", nil, &savedsearch.ScopeNotFound{Kind: "environment", ID: environmentID, Err: err}
+	}
+	return "", nil, err
+}
 
 func (p tableProjects) ProjectLogResources(ctx context.Context, projectID string) (string, []savedsearch.Resource, error) {
 	if projectID == "prj-missing" {
@@ -251,6 +270,10 @@ func restRead(name, path string, scopes []refusalScope, datastore bool, args ...
 			if strings.Contains(path, "?") {
 				sep = "&"
 			}
+			if sc.project != "" {
+				path += sep + "project=" + sc.project
+				sep = "&"
+			}
 			return path + sep + sc.resourceArg + "=" + target + arg.value
 		},
 	}
@@ -276,6 +299,9 @@ var (
 // REGION mars beside it for the region row.
 func gqlFilters(sc refusalScope, target string, arg refusalArg) (filters, rest string) {
 	filters = `{field: "` + sc.gqlF + `", values: ["` + target + `"]}`
+	if sc.project != "" {
+		filters = `{field: "PROJECT", values: ["` + sc.project + `"]}, ` + filters
+	}
 	if arg == gqlScopeRegion {
 		return filters + `, {field: "REGION", values: ["mars"]}`, ""
 	}
@@ -362,7 +388,11 @@ func refusalReads() []refusalRead {
 				if strings.Contains(arg.value, "metricTypes") {
 					types = ""
 				}
-				return `{"` + key + `": "` + target + `"` + types + arg.value + `}`
+				project := ""
+				if sc.project != "" {
+					project = `"project": "` + sc.project + `", `
+				}
+				return `{` + project + `"` + key + `": "` + target + `"` + types + arg.value + `}`
 			},
 		},
 		{

@@ -18,7 +18,6 @@ package metrics
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"net/http"
 	"slices"
@@ -179,75 +178,30 @@ func (s *Service) graphQLBandwidth(ctx context.Context, q MetricQuery, res strin
 }
 
 // bandwidthSources answers GET /v1/metrics/bandwidth-sources.
-func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
+func (s *Service) bandwidthSources(r *http.Request) (any, error) {
 	// The scope resolves (and authorizes) first, and a resource the caller
 	// cannot read gives way to the window's refusal, like metricQuery. The
-	// floor below is judged after the resource, as Render judges it (read
-	// live 2026-12-22, w6/329).
+	// floor is judged after the resource, as Render judges it (read live
+	// 2026-12-22, w6/329).
 	scopeReq := metricScopeFromQuery(r.URL.Query())
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxBandwidthSourceResources, keepMetricResource(MetricBandwidth))
-	if err == nil {
-		resolved.IDs, err = s.namedResources(r.Context(), resolved)
-	}
 	_, q, parseErr := parseMetricParams(r)
 	// An omitted startTime opens the window an hour before now, whatever
 	// endTime says, so an endTime alone before 2025-03-09 is an empty window,
 	// refused as one before the floor is judged (read live 2026-12-22, w6/316).
 	now := s.Now()
 	q = q.normalized(now)
-	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error { return core.ValidateQueryRange(q.Start, q.End) }); refusal != nil {
-		core.WriteErr(w, restNotFound(refusal))
-		return
-	}
-	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	// The floor holds for the window as requested, before the cap moves its
-	// start (w34-routine/478).
-	if q.Start.Before(bandwidthSourcesSince) {
-		core.WriteErrStatus(w, http.StatusBadRequest, "bandwidth sources data is only available after 2025-03-09")
-		return
-	}
-	read, last, err := s.bandwidthHours(q, now)
+	resolved, err := s.openMetricRead(r.Context(), metricRead{
+		scope:        scopeReq,
+		maxResources: maxBandwidthSourceResources,
+		keep:         keepMetricResource(MetricBandwidth),
+		named:        s.namedResources,
+		parseErr:     parseErr,
+		judge:        func() error { return core.ValidateQueryRange(q.Start, q.End) },
+	})
 	if err != nil {
-		core.WriteErr(w, err)
-		return
+		return nil, restNotFound(err)
 	}
-	// The widened reads skip Metrics' cap, so they name its verb themselves.
-	ctx := core.WithAuditVerb(r.Context(), AuditVerbMetrics)
-	out := []renderMetricSeries{}
-	answer := func(res, source string, series []MetricSeries) {
-		if values := hourlyMiB(read, last, series); len(values) > 0 {
-			out = append(out, renderMetricSeries{
-				Labels: []renderMetricLabel{{Field: LabelResource, Value: res}, {Field: LabelTrafficSource, Value: source}},
-				Unit:   bandwidthUnit,
-				Values: values,
-			})
-		}
-	}
-	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
-	for _, res := range resolved.IDs {
-		if core.IsDatastoreResource(res) {
-			// Authorized above, and answered no series, as Render answers a
-			// Postgres that sent traffic within the hour (w6/318).
-			continue
-		}
-		read.App = res
-		for _, source := range bandwidthTrafficSources {
-			read.BandwidthSource = source.metric
-			series, err := s.metricsInWindow(ctx, read)
-			if err != nil {
-				if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
-					break
-				}
-				core.WriteErr(w, err)
-				return
-			}
-			answer(res, source.render, series)
-		}
-	}
-	core.WriteJSON(w, http.StatusOK, out)
+	return s.bandwidthSourceSeries(r.Context(), q, now, scopeReq, resolved)
 }
 
 // hourlyRead is the stepped read under Render's hourly points (w8/414). It
@@ -305,63 +259,30 @@ func (s *Service) bandwidthHours(q MetricQuery, now time.Time) (read MetricQuery
 // 2026-12-22, w6/317): for each resource, one series of its hours
 // (bandwidthHours) in MiB, bandwidth-sources' total, labelled service and
 // resource. Render validates resolutionSeconds and then answers hours anyway.
-func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
+func (s *Service) bandwidth(r *http.Request) (any, error) {
 	// The scope resolves (and authorizes) first, and a resource the caller
 	// cannot read gives way to the arguments' refusal, as on every /metrics
 	// read (argumentsBeforeResource).
 	scopeReq := metricScopeFromQuery(r.URL.Query())
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepBandwidthService)
-	if err == nil {
-		resolved.IDs, err = s.namedResources(r.Context(), resolved)
-	}
 	_, q, parseErr := parseMetricParams(r)
-	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
-		read, _, err := s.bandwidthHours(q, s.Now())
-		if err != nil {
-			return err
-		}
-		return s.checkMetricNonPlanArgs(read)
-	}); refusal != nil {
-		core.WriteErr(w, restNotFound(refusal))
-		return
-	}
-	if err := checkFanOut(max(len(scopeReq.Resources), len(resolved.IDs)), 1, 1); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	read, last, err := s.bandwidthHours(q, s.Now())
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	for i := range resolved.IDs {
-		if err := s.bandwidthOfAService(r.Context(), resolved, i); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-	}
-	if len(resolved.IDs) == 0 {
-		if err := s.checkEmptyMetricRead(r.Context(), resolved.WorkspaceID, read); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		core.WriteJSON(w, http.StatusOK, []renderMetricSeries{})
-		return
-	}
-	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
-	out := make([]renderMetricSeries, 0, len(resolved.IDs))
-	for _, res := range resolved.IDs {
-		series, err := s.hourlyBandwidth(r.Context(), read, last, res)
-		if err != nil {
-			if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
-				continue
+	resolved, err := s.openMetricRead(r.Context(), metricRead{
+		scope:        scopeReq,
+		maxResources: maxMetricResources,
+		keep:         keepBandwidthService,
+		named:        s.namedResources,
+		parseErr:     parseErr,
+		judge: func() error {
+			read, _, err := s.bandwidthHours(q, s.Now())
+			if err != nil {
+				return err
 			}
-			core.WriteErr(w, err)
-			return
-		}
-		out = append(out, series)
+			return s.checkMetricNonPlanArgs(read)
+		},
+	})
+	if err != nil {
+		return nil, restNotFound(err)
 	}
-	core.WriteJSON(w, http.StatusOK, out)
+	return s.bandwidthSeries(r.Context(), q, scopeReq, resolved)
 }
 
 // bandwidthNotAService is Render's /metrics/bandwidth answer to a resource the

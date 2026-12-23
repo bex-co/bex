@@ -17,7 +17,6 @@ limitations under the License.
 package metrics
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -89,32 +88,31 @@ var datastoreMetricPaths = map[string]string{
 // RegisterREST mounts the Render metrics endpoints plus bex's datastore-metric
 // extensions.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
+	handle := func(path string, read func(*http.Request) (any, error)) {
+		mux.HandleFunc("GET /v1/metrics/"+path, core.HandleJSON(http.StatusOK, read))
+	}
 	for seg, metric := range metricPaths {
-		handler := func(w http.ResponseWriter, r *http.Request) {
-			s.metricQuery(w, r, metric)
-		}
+		read := func(r *http.Request) (any, error) { return s.metricQuery(r, metric) }
 		if metric == MetricBandwidth {
 			// Render's hourly MiB (w6/317, bandwidth_sources.go).
-			handler = s.bandwidth
+			read = s.bandwidth
 		}
-		mux.HandleFunc("GET /v1/metrics/"+seg, handler)
+		handle(seg, read)
 	}
 	for seg, metric := range datastoreMetricPaths {
-		mux.HandleFunc("GET /v1/metrics/"+seg, func(w http.ResponseWriter, r *http.Request) {
-			s.datastoreMetricQuery(w, r, metric)
-		})
+		handle(seg, func(r *http.Request) (any, error) { return s.datastoreMetricQuery(r, metric) })
 	}
 	// Render's own datastore paths (w1/m155). Render's query has no `kind`, so
 	// the resource id's prefix names it (datastoreKindFor).
-	mux.HandleFunc("GET /v1/metrics/disk-usage", func(w http.ResponseWriter, r *http.Request) {
-		s.datastoreMetricQuery(w, r, MetricDisk)
+	handle("disk-usage", func(r *http.Request) (any, error) { return s.datastoreMetricQuery(r, MetricDisk) })
+	handle("active-connections", func(r *http.Request) (any, error) {
+		return s.serveDatastoreResources(r, keepActiveConnectionsResource, activeConnectionsMetric)
 	})
-	mux.HandleFunc("GET /v1/metrics/active-connections", s.activeConnectionsQuery)
-	mux.HandleFunc("GET /v1/metrics/filters/application", s.applicationFilters)
-	mux.HandleFunc("GET /v1/metrics/filters/http", s.httpFilters)
-	mux.HandleFunc("GET /v1/metrics/filters/path", s.pathFilters)
+	handle("filters/application", s.applicationFilters)
+	handle("filters/http", s.httpFilters)
+	handle("filters/path", s.pathFilters)
 	// Render's hourly bandwidth by traffic source (w8/190, bandwidth_sources.go).
-	mux.HandleFunc("GET /v1/metrics/bandwidth-sources", s.bandwidthSources)
+	handle("bandwidth-sources", s.bandwidthSources)
 }
 
 // metricScopeFromQuery is Render's resource/project/environment/region scope,
@@ -122,7 +120,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 // (ScopeRequest.Trimmed, w37/m923). A blank resource stays, as "": Render
 // reads a present-but-empty `resource=` as a resource that exists nowhere
 // and answers 404 `not found: ` (read live 2026-12-23, w6/348), which
-// resolveMetricScope answers before any lookup could take the empty id to a
+// openMetricRead answers before any lookup could take the empty id to a
 // 500 (w4/370).
 func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
 	scope := savedsearch.ScopeRequest{
@@ -172,133 +170,6 @@ func activeConnectionsMetric(kind, _ string) (string, error) {
 	}
 }
 
-// activeConnections reads Render's active_connections for one resource — the
-// MCP get_metrics and GraphQL path, which names Render's metric type rather
-// than a REST route. Connection counts have no limit denominator, so
-// percentage is refused exactly as DatastoreMetrics refuses it for every
-// non cpu/memory metric; instance selection and replica aggregation apply to
-// the per-instance series identically to a service's, with unresolved
-// selectors narrowing to empty rather than broadening. A service answers no
-// series (activeConnectionsMetric).
-func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
-	kind := datastoreKindFor(resource)
-	// Authorization before window and kind/percentage validation, so a
-	// denied caller leaves its row. get_metrics has already answered a
-	// refusal that holds for every resource (argumentsBeforeResource).
-	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
-		return nil, err
-	}
-	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
-		return nil, err
-	}
-	if err := checkQuantileRange(q); err != nil {
-		return nil, err
-	}
-	metric, err := activeConnectionsMetric(kind, resource)
-	if err != nil {
-		return nil, err
-	}
-	q.Metric = renderActiveConnections
-	if _, err := checkMetricArgs(q); err != nil {
-		return nil, err
-	}
-	if metric == "" {
-		return nil, s.checkEmptyDatastoreRead(DatastoreMetricQuery{Kind: kind, Start: q.Start, End: q.End, Resolution: q.Resolution})
-	}
-	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
-		Kind: kind, Resource: resource, Metric: metric,
-		Start: q.Start, End: q.End, Resolution: q.Resolution,
-	})
-	if err != nil {
-		return nil, err
-	}
-	q.App, q.Metric = resource, metric
-	return applyInstanceSelection(q, series, nil)
-}
-
-// datastoreAppMetric answers one of Render's App-metric paths (cpu, memory,
-// *-limit, instance-count, http-*, bandwidth) for a datastore id (w8/061,
-// w34/m589). Render scopes them to Postgres and Key Value too. DatastoreMetrics
-// serves cpu, memory and their limits (w1/m180; Key Value memory is its
-// kv_memory series), normalizes percentage requests against each instance's
-// limit history from DatastoreResource before public instance-id projection,
-// and refuses every other pair by name after authorizing the resource, so it
-// is never mistaken for a missing id. Instance filtering and replica
-// aggregation apply to its per-instance series identically to a service's.
-func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
-	return s.datastoreAppMetricRead(ctx, q, resource, true)
-}
-
-// datastoreAppMetricInWindow is datastoreAppMetric past the window's check and
-// BEX_MAX_QUERY_HOURS cap, as metricsInWindow is Metrics': graphQLBandwidth
-// reads a datastore's egress over a window it has already checked and capped.
-func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
-	return s.datastoreAppMetricRead(ctx, q, resource, false)
-}
-
-func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, resource string, capWindow bool) ([]MetricSeries, error) {
-	kind := datastoreKindFor(resource)
-	// Authorization before window and filter validation, like Metrics
-	// authorizes the App before judging its window or filters, so a denied
-	// caller leaves its row. The REST and MCP reads have already answered a
-	// refusal that holds for every resource (argumentsBeforeResource).
-	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
-		return nil, err
-	}
-	if capWindow {
-		var err error
-		if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-			return nil, err
-		}
-	}
-	if err := checkQuantileRange(q); err != nil {
-		return nil, err
-	}
-	if !isAppMetric(q.Metric) {
-		return nil, unknownMetricError{}
-	}
-	// No datastore metric has a per-request status axis, so any statusCode
-	// filter is refused before any store — like the service read's refusal.
-	// Validation lives here (not in DatastoreMetrics) because StatusCodes are
-	// dropped when building the DatastoreMetricQuery below. Host/path and
-	// aggregateBy are judged here too, for the same reason: a refused
-	// filter must never cost a backend read or mask into a backend error.
-	statusCodes, err := normalizeStatusCodeFilters(q.StatusCodes)
-	if err != nil {
-		return nil, err
-	}
-	if len(statusCodes) > 0 || q.statusCodeMatchesNone {
-		return nil, fmt.Errorf("%w: statusCode filters apply only to http_requests and http_latency", core.ErrBadRequest)
-	}
-	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
-		return nil, fmt.Errorf("%w: host/path filters apply only to http_requests and http_latency", core.ErrBadRequest)
-	}
-	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
-		return nil, err
-	}
-	if err := checkGroupBy(q.Metric, q.GroupBy); err != nil {
-		return nil, err
-	}
-	if err := checkInstanceFilter(q.Metric, q.Instances); err != nil {
-		return nil, err
-	}
-	series, err := s.datastoreMetricsInWindow(ctx, DatastoreMetricQuery{
-		Kind: kind, Resource: resource, Metric: q.Metric,
-		Start: q.Start, End: q.End, Resolution: q.Resolution,
-		CPUAggregation: q.CPUAggregation,
-		Percentage:     q.Percentage,
-	})
-	if err != nil {
-		return nil, err
-	}
-	q.App = resource
-	return applyInstanceSelection(q, series, nil)
-}
-
-func (s *Service) activeConnectionsQuery(w http.ResponseWriter, r *http.Request) {
-	s.serveDatastoreResources(w, r, "", keepActiveConnectionsResource, activeConnectionsMetric)
-}
-
 // renderFilterValues is one entry of Render's filters/application and
 // filters/http responses.
 type renderFilterValues struct {
@@ -321,65 +192,49 @@ func renderFilters(values []MetricsFilterValues, names ...string) []renderFilter
 	return out
 }
 
-// filterValues reads the filter fields q asks for through the same verb GraphQL
-// metricsFilters uses, so the surfaces cannot disagree about what is queryable.
-func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly bool, q MetricsFiltersQuery) ([]MetricsFilterValues, bool) {
+// restFilterValues opens a filters/application or filters/http read and reads
+// the filter fields q asks for (Service.filterValues). The scope resolves (and
+// authorizes) first, and a resource the caller cannot read gives way to the
+// arguments' refusal, like metricQuery.
+func (s *Service) restFilterValues(r *http.Request, httpOnly bool, q MetricsFiltersQuery) ([]MetricsFilterValues, error) {
 	v := r.URL.Query()
-	// The scope resolves (and authorizes) first, and a resource the caller
-	// cannot read gives way to the arguments' refusal, like metricQuery.
 	scopeReq := metricScopeFromQuery(v)
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepFilterResource(httpOnly))
-	if err == nil && !resolved.Scoped {
-		_, err = s.authorizeFilterTargets(core.WithAuditVerb(r.Context(), AuditVerbMetricsFilters), resolved.IDs)
-	}
 	start, end, _, parseErr := parseTimeWindow(v)
 	if parseErr != nil {
 		parseErr = core.BadRequestSentence(parseErr.Error())
 	}
 	q.Start, q.End = start, end
-	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
-		named := q
-		named.Resources = scopeReq.Resources
-		return s.checkEmptyMetricsFilters(named)
-	}); refusal != nil {
-		core.WriteErr(w, restNotFound(refusal))
-		return nil, false
-	}
-	q.Resources = resolved.IDs
-	if resolved.Scoped && len(scopeReq.Resources) == 0 {
-		if q.Resources, err = s.readableMetricResourceIDs(r.Context(), resolved.Resources); err != nil {
-			core.WriteErr(w, err)
-			return nil, false
-		}
-	}
-	if len(q.Resources) == 0 {
-		if err := s.checkEmptyMetricsFilters(q); err != nil {
-			core.WriteErr(w, err)
-			return nil, false
-		}
-		return nil, true
-	}
-	values, err := s.MetricsFilters(r.Context(), q)
+	resolved, err := s.openMetricRead(r.Context(), metricRead{
+		scope:        scopeReq,
+		maxResources: maxMetricResources,
+		keep:         keepFilterResource(httpOnly),
+		named:        s.namedFilterTargets,
+		parseErr:     parseErr,
+		judge: func() error {
+			named := q
+			named.Resources = scopeReq.Resources
+			return s.checkEmptyMetricsFilters(named)
+		},
+	})
 	if err != nil {
-		core.WriteErr(w, err)
-		return nil, false
+		return nil, restNotFound(err)
 	}
-	return values, true
+	return s.filterValues(r.Context(), q, scopeReq, resolved)
 }
 
 // applicationFilters is Render's "List queryable instance values". It takes
 // Render's `instance`, which its document does not declare (read live
 // 2026-12-22, w6/336): the instances it names, an id of no instance's shape
 // refused in Render's sentence.
-func (s *Service) applicationFilters(w http.ResponseWriter, r *http.Request) {
-	values, ok := s.filterValues(w, r, false, MetricsFiltersQuery{
+func (s *Service) applicationFilters(r *http.Request) (any, error) {
+	values, err := s.restFilterValues(r, false, MetricsFiltersQuery{
 		Instances:     r.URL.Query()["instance"],
 		OutputFilters: []string{filterFieldInstance},
 	})
-	if !ok {
-		return
+	if err != nil {
+		return nil, err
 	}
-	core.WriteJSON(w, http.StatusOK, renderFilters(values, "instance"))
+	return renderFilters(values, "instance"), nil
 }
 
 // httpFilters is Render's "List queryable status codes and host values",
@@ -388,17 +243,17 @@ func (s *Service) applicationFilters(w http.ResponseWriter, r *http.Request) {
 // refuses `resource` here, and so does the REST gate (renderLiveQueryRefusals,
 // w6/327). Render lists the two filters in either order from one request to
 // the next; bex always answers statusCode first.
-func (s *Service) httpFilters(w http.ResponseWriter, r *http.Request) {
+func (s *Service) httpFilters(r *http.Request) (any, error) {
 	v := r.URL.Query()
-	values, ok := s.filterValues(w, r, true, MetricsFiltersQuery{
+	values, err := s.restFilterValues(r, true, MetricsFiltersQuery{
 		Hosts:         nonEmptyValues(v["host"]),
 		StatusCodes:   nonEmptyValues(v["statusCode"]),
 		OutputFilters: []string{filterFieldStatusCode, filterFieldHost},
 	})
-	if !ok {
-		return
+	if err != nil {
+		return nil, err
 	}
-	core.WriteJSON(w, http.StatusOK, renderFilters(values, "statusCode", "host"))
+	return renderFilters(values, "statusCode", "host"), nil
 }
 
 // errPathFiltersScopeMissing is Render's filters/path refusal of a read that
@@ -414,154 +269,76 @@ var errPathFiltersScopeMissing = core.BadRequestSentence("at least one serviceID
 // Empty results always serialize as []. It takes no window: Render's live API
 // refuses startTime, endTime and resolutionSeconds here, and so does the REST
 // gate (w6/327), so the read covers the default hour before now.
-func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
+func (s *Service) pathFilters(r *http.Request) (any, error) {
 	v := r.URL.Query()
 	// The scope resolves (and authorizes) before the filters are judged: an
 	// unauthorized caller reads 403/404, as Render's filters/path answers a
 	// missing resource before a bad filter (read live 2026-12-22, w6/329).
 	scopeReq := metricScopeFromQuery(v)
 	if len(scopeReq.Resources) == 0 && scopeReq.Project == "" && scopeReq.Environment == "" {
-		core.WriteErr(w, errPathFiltersScopeMissing)
-		return
+		return nil, errPathFiltersScopeMissing
 	}
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepFilterResource(true))
+	resolved, err := s.openMetricRead(r.Context(), metricRead{
+		scope:        scopeReq,
+		maxResources: maxMetricResources,
+		keep:         keepFilterResource(true),
+		named:        s.namedPathFilterTargets,
+	})
 	if err != nil {
-		core.WriteErr(w, restScopeNotFound(err))
-		return
+		return nil, restScopeNotFound(err)
 	}
-	if !resolved.Scoped {
-		for _, id := range resolved.IDs {
-			if _, err := s.AuthorizeAppAs(r.Context(), AuditVerbPathFilterSuggestions, core.RelCanViewActivity, id); err != nil {
-				core.WriteErr(w, err)
-				return
-			}
-		}
-	}
-	resources := resolved.IDs
-	if resolved.Scoped && len(scopeReq.Resources) == 0 {
-		if resources, err = s.readableMetricResourceIDs(r.Context(), resolved.Resources); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-	}
-	q := PathFilterSuggestionsQuery{
-		Apps:        resources,
+	return s.pathFilterValues(r.Context(), PathFilterSuggestionsQuery{
 		Hosts:       nonEmptyValues(v["host"]),
 		StatusCodes: nonEmptyValues(v["statusCode"]),
 		Paths:       nonEmptyValues(v["path"]),
-	}
-	if len(resources) == 0 {
-		if err := s.checkEmptyPathFilterSuggestions(q); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		core.WriteJSON(w, http.StatusOK, []string{})
-		return
-	}
-	paths, err := s.PathFilterSuggestions(r.Context(), q)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	core.WriteJSON(w, http.StatusOK, paths)
+	}, scopeReq, resolved)
 }
 
 // metricQuery serves one Render metrics endpoint but bandwidth's. Render's
 // `resource` (or `project`/`environment`/`region`) resolves to a bounded set
 // of resources; bex merges each resource's series into one response.
-func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric string) {
+func (s *Service) metricQuery(r *http.Request, metric string) (any, error) {
 	// The scope resolves (and authorizes) first, so a denied caller leaves
 	// its denied row, and a resource it cannot read then gives way to the
 	// arguments' refusal, as Render's does (argumentsBeforeResource).
-	scopeReq := metricScopeFromQuery(r.URL.Query())
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepMetricResource(metric))
-	if err == nil {
-		resolved.IDs, err = s.namedResources(r.Context(), resolved)
-	}
+	v := r.URL.Query()
+	scopeReq := metricScopeFromQuery(v)
 	_, q, parseErr := parseMetricParams(r)
 	q.Metric = metric
-	if parseErr == nil {
-		parseErr = instanceRefusal(metric, r.URL.Query(), err, scopeReq)
-	}
-	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
-		if err := checkRESTMetricArgs(q, scopeReq.Resources); err != nil {
-			return err
-		}
-		return s.checkMetricNonPlanArgs(q)
-	}); refusal != nil {
-		core.WriteErr(w, restNotFound(refusal))
-		return
-	}
-	if err := checkRESTMetricArgs(q, slices.Concat(scopeReq.Resources, resolved.IDs)); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	// Render looks up the resource an instance id names once the window
-	// holds, on a read that names its resources, and answers 404 when it does
-	// not exist (read live 2026-12-22, w6/342), as filters/application does
-	// (w6/336).
-	if len(q.Instances) > 0 && instanceFilterSupported(metric) && !resolved.Scoped {
-		if err := s.checkMetricNonPlanArgs(q); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		if err := s.checkInstanceResources(core.WithAuditVerb(r.Context(), AuditVerbMetrics), q.Instances, resolved.IDs); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-	}
-	// The window cap lives in the shared service (Metrics); only the
-	// resource-array fan-out is adapter-shaped, so it is checked here.
-	if err := checkFanOut(max(len(scopeReq.Resources), len(resolved.IDs)), 1, latencyFan(metric, q.Quantiles)); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	if len(resolved.IDs) == 0 {
-		if err := s.checkEmptyMetricRead(r.Context(), resolved.WorkspaceID, q); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
-		return
-	}
-
-	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
-	var all []MetricSeries
-	for _, res := range resolved.IDs {
-		if core.IsDatastoreResource(res) {
-			series, err := s.datastoreAppMetric(r.Context(), q, res)
-			if err != nil {
-				if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
-					continue
-				}
-				core.WriteErr(w, err)
-				return
+	resolved, err := s.openMetricRead(r.Context(), metricRead{
+		scope:        scopeReq,
+		maxResources: maxMetricResources,
+		keep:         keepMetricResource(metric),
+		named:        s.namedResources,
+		arguments: func(scopeErr error) error {
+			if parseErr != nil {
+				return parseErr
 			}
-			all = append(all, series...)
-			continue
-		}
-		q.App = res
-		series, err := s.MetricsWithQuantiles(r.Context(), q)
-		if err != nil {
-			if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
-				continue
+			return instanceRefusal(metric, v, scopeErr, scopeReq)
+		},
+		judge: func() error {
+			if err := checkRESTMetricArgs(q, scopeReq.Resources); err != nil {
+				return err
 			}
-			core.WriteErr(w, err)
-			return
-		}
-		for _, ser := range series {
-			all = append(all, restStatusCode(ser.MetricSeries, q.GroupBy))
-		}
+			return s.checkMetricNonPlanArgs(q)
+		},
+	})
+	if err != nil {
+		return nil, restNotFound(err)
 	}
-	core.WriteJSON(w, http.StatusOK, toRenderMetrics(all))
+	series, err := s.metricSeries(r.Context(), q, scopeReq, resolved)
+	if err != nil {
+		return nil, err
+	}
+	return toRenderMetrics(series), nil
 }
 
 // datastoreMetricQuery serves one datastore-metric endpoint (disk-usage/
 // disk-capacity/replication-lag/db-connections/...), honoring repeatable
 // `resource` (and `service`) and Render's `project`/`environment`/`region`
 // query parameters (w34/m589, w4/m596).
-func (s *Service) datastoreMetricQuery(w http.ResponseWriter, r *http.Request, metric string) {
-	s.serveDatastoreResources(w, r, metric, keepMetricResource(metric), func(_, _ string) (string, error) { return metric, nil })
+func (s *Service) datastoreMetricQuery(r *http.Request, metric string) (any, error) {
+	return s.serveDatastoreResources(r, keepMetricResource(metric), func(_, _ string) (string, error) { return metric, nil })
 }
 
 // emptyDatastoreRead is base as a read of no resource judges it. metricFor
@@ -572,7 +349,7 @@ func emptyDatastoreRead(base DatastoreMetricQuery, metricFor func(kind, resource
 	return base
 }
 
-func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request, metric string, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error)) {
+func (s *Service) serveDatastoreResources(r *http.Request, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error)) (any, error) {
 	// The scope resolves (and authorizes) first, and a resource the caller
 	// cannot read gives way to the arguments' refusal, like metricQuery.
 	// Render's document asks for one Postgres at a time on the gauges whose
@@ -580,98 +357,23 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 	// take several and answer each one's series (read 2026-12-23, w6/348).
 	v := r.URL.Query()
 	scopeReq := metricScopeFromQuery(v)
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keep)
-	if err == nil {
-		resolved.IDs, err = s.namedDatastoreResources(r.Context(), resolved, v.Get("kind"))
-	}
 	_, base, parseErr := parseDatastoreMetricParams(r)
-	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
-		return s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor))
-	}); refusal != nil {
-		core.WriteErr(w, restNotFound(refusal))
-		return
+	resolved, err := s.openMetricRead(r.Context(), metricRead{
+		scope:        scopeReq,
+		maxResources: maxMetricResources,
+		keep:         keep,
+		named:        s.namedDatastores(v.Get("kind")),
+		parseErr:     parseErr,
+		judge:        func() error { return s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor)) },
+	})
+	if err != nil {
+		return nil, restNotFound(err)
 	}
-	if err := checkFanOut(len(resolved.IDs), 1, 1); err != nil {
-		core.WriteErr(w, err)
-		return
+	series, err := s.datastoreSeries(r.Context(), base, scopeReq, resolved, metricFor)
+	if err != nil {
+		return nil, err
 	}
-	if len(resolved.IDs) == 0 {
-		if err := s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor)); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
-		return
-	}
-	if !resolved.Scoped {
-		if err := core.ValidateQueryRange(base.Start, base.End); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		for _, res := range resolved.IDs {
-			kind := base.Kind
-			if kind == "" {
-				kind = datastoreKindFor(res)
-			}
-			if metricFor != nil {
-				if _, err := metricFor(kind, res); err != nil {
-					core.WriteErr(w, err)
-					return
-				}
-			}
-			switch kind {
-			case DatastoreDatabase, DatastoreKeyValue, DatastoreService:
-			default:
-				core.WriteErr(w, errUnknownDatastoreKind)
-				return
-			}
-		}
-	}
-	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
-	var all []MetricSeries
-	for _, res := range resolved.IDs {
-		q := base
-		q.Resource = res
-		if q.Kind == "" {
-			q.Kind = datastoreKindFor(res)
-		}
-		if q.Metric, err = metricFor(q.Kind, res); err != nil {
-			if aerr := s.authorizeDatastoreResource(r.Context(), q.Kind, res); aerr != nil {
-				if skipUnreadable && (errors.Is(aerr, core.ErrNotFound) || errors.Is(aerr, core.ErrForbidden)) {
-					continue
-				}
-				core.WriteErr(w, aerr)
-				return
-			}
-			if werr := core.ValidateQueryRange(q.Start, q.End); werr != nil {
-				core.WriteErr(w, werr)
-				return
-			}
-			core.WriteErr(w, err)
-			return
-		}
-		if q.Metric == "" {
-			// A resource with no series to read (a service's active
-			// connections): named, so authorized above, it answers none
-			// once the read holds.
-			if err := s.checkEmptyDatastoreRead(q); err != nil {
-				core.WriteErr(w, err)
-				return
-			}
-			continue
-		}
-		series, err := s.DatastoreMetrics(r.Context(), q)
-		if err != nil {
-			if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
-				continue
-			}
-			core.WriteErr(w, err)
-			return
-		}
-		projectPublicReplicaLagLabels(q.Metric, series)
-		all = append(all, series...)
-	}
-	core.WriteJSON(w, http.StatusOK, toRenderMetrics(all))
+	return toRenderMetrics(series), nil
 }
 
 // parseTimeWindow parses the startTime/endTime/resolutionSeconds query params

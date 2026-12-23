@@ -466,19 +466,30 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// cannot read gives way to the arguments' refusal: Render's handler
 		// judges its own arguments before any read, and the REST read it
 		// makes judges the window before the resource (argumentsBeforeResource).
-		resolved, err := s.resolveMetricScope(ctx, scopeReq, maxMetricResources, keep)
-		if err == nil {
-			if resolved.IDs, err = s.namedResources(ctx, resolved); err != nil && namedMetricsResourceNotFound(ctx, in, byScope, err) {
-				return nil, nil, mcputil.ResourceNotFound(in.ResourceID)
-			}
-		}
 		scope, q, argErr := in.read()
-		if err != nil {
-			parseErr := in.checkBeforeWorkspace()
-			if parseErr == nil {
-				parseErr = argErr
-			}
-			return nil, nil, argumentsBeforeResource(err, scopeReq, parseErr, func() error {
+		resolved, err := s.openMetricRead(ctx, metricRead{
+			scope:        scopeReq,
+			maxResources: maxMetricResources,
+			keep:         keep,
+			named:        s.namedResources,
+			arguments: func(scopeErr error) error {
+				if namedMetricsResourceNotFound(ctx, in, byScope, scopeErr) {
+					return mcputil.ResourceNotFound(in.ResourceID)
+				}
+				if scopeErr != nil {
+					if err := in.checkBeforeWorkspace(); err != nil {
+						return err
+					}
+				} else if byScope && len(explicit) == 0 {
+					for _, mt := range in.MetricTypes {
+						if !isMCPMetricType(mt) {
+							return mcpMetricsError(unknownMetricError{}, mt)
+						}
+					}
+				}
+				return argErr
+			},
+			judge: func() error {
 				for _, metricType := range in.MetricTypes {
 					read := scope.forMetric(q, metricIDFor(metricType))
 					if read.Metric == MetricBandwidth {
@@ -492,20 +503,13 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 					}
 				}
 				return nil
-			})
+			},
+		})
+		if err != nil {
+			return nil, nil, err
 		}
 		resources := resolved.IDs
 		scoped := resolved.Scoped
-		if scoped && len(explicit) == 0 {
-			for _, mt := range in.MetricTypes {
-				if !isMCPMetricType(mt) {
-					return nil, nil, mcpMetricsError(unknownMetricError{}, mt)
-				}
-			}
-		}
-		if argErr != nil {
-			return nil, nil, argErr
-		}
 		if scoped && len(explicit) == 0 {
 			// A scope is authorized as a whole, so each metric's window, plan
 			// gates, arguments, percentiles and step are judged before any
@@ -537,7 +541,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err := checkFanOut(max(len(explicit), len(resources)), len(in.MetricTypes), quantileFan); err != nil {
 			return nil, nil, err
 		}
-		skipUnreadable := scoped && len(explicit) == 0
+		skipUnreadable := skipsUnreadable(resolved, scopeReq)
 		responses := make([]renderMetricsResponse, 0, len(resources))
 		for i, id := range resources {
 			resp := renderMetricsResponse{
@@ -573,7 +577,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				// successfully read for this resource.
 				err = s.mcpMetricReadError(read, err)
 				if err != nil {
-					if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
+					if skipUnreadable && unreadable(err) {
 						skipped = true
 						break
 					}
@@ -665,22 +669,21 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 			// without a kind answers alike on both surfaces.
 			kind = datastoreKindFor(resource)
 		}
-		// Authorize the target resource before parsing resolution, time window,
-		// or metric names so unauthorized or nonexistent callers receive 403/404.
-		if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
-			return nil, datastoreMetricsResult{}, err
+		q := DatastoreMetricQuery{Kind: kind, Resource: resource, Percentage: in.Percentage}
+		var parseErr error
+		if q.Resolution, parseErr = in.resolution(); parseErr == nil {
+			q.Start, q.End, parseErr = core.ParseTimeWindowArg(in.StartTime, in.EndTime)
 		}
-		resolution, err := in.resolution()
-		if err != nil {
-			return nil, datastoreMetricsResult{}, err
-		}
-		q := DatastoreMetricQuery{
-			Kind:       kind,
-			Resource:   resource,
-			Resolution: resolution,
-			Percentage: in.Percentage,
-		}
-		if q.Start, q.End, err = core.ParseTimeWindowArg(in.StartTime, in.EndTime); err != nil {
+		// The resource is authorized before its resolution, time window, or
+		// metric names are judged, so unauthorized or nonexistent callers
+		// receive 403/404.
+		if _, err := s.openMetricRead(ctx, metricRead{
+			scope:        savedsearch.ScopeRequest{Resources: []string{resource}},
+			maxResources: 1,
+			named:        s.namedDatastores(kind),
+			parseErr:     parseErr,
+			scopeFirst:   true,
+		}); err != nil {
 			return nil, datastoreMetricsResult{}, err
 		}
 		if err := checkFanOut(1, len(in.MetricTypes), 1); err != nil {

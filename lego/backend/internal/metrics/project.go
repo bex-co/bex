@@ -173,36 +173,6 @@ func (s *Service) loadMetricScopeResources(ctx context.Context, projectID, envir
 	return workspace, all, nil
 }
 
-// resolveMetricScope resolves Render's resource/project/environment/region
-// scope for metrics endpoints (w4/m596). A project or environment scope is
-// refused outright to a caller without can_view_activity on its workspace
-// (w9/m621) before region, membership, or cap validation runs: its reads skip
-// each resource they may not read, so a Billing member would otherwise get an
-// empty answer where every other surface answers 403.
-func (s *Service) resolveMetricScope(ctx context.Context, req savedsearch.ScopeRequest, maxResources int, keep func(savedsearch.Resource) bool) (savedsearch.ResolvedScope, error) {
-	policy := savedsearch.ScopePolicy{
-		RequireProjectForEnvironment: false,
-		MaxResources:                 maxResources,
-		Keep:                         keep,
-		Unavailable:                  ErrProjectMetricsUnavailable,
-	}
-	if req.Project == "" && req.Environment == "" {
-		resolved, err := savedsearch.ResolveScope(ctx, s.Projects, req, policy)
-		if err == nil && slices.Contains(resolved.IDs, "") {
-			return savedsearch.ResolvedScope{}, errBlankResource
-		}
-		return resolved, err
-	}
-	workspace, all, err := s.loadMetricScopeResources(ctx, req.Project, req.Environment)
-	if err != nil {
-		return savedsearch.ResolvedScope{}, err
-	}
-	if slices.Contains(req.Resources, "") {
-		return savedsearch.ResolvedScope{}, errBlankResource
-	}
-	return savedsearch.FilterScope(workspace, all, req, policy)
-}
-
 // errBlankResource answers a REST read naming a blank `resource` or
 // `service` (metricScopeFromQuery) as Render answers it, a resource that
 // exists nowhere (read live 2026-12-23, w6/348): 404 `not found: ` from
@@ -255,7 +225,7 @@ func (s *Service) readableMetricResourceIDs(ctx context.Context, resources []sav
 		switch {
 		case err == nil:
 			out = append(out, resources[i].ID)
-		case errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden):
+		case unreadable(err):
 		default:
 			return nil, err
 		}
@@ -486,7 +456,7 @@ func (s *Service) runProjectMetrics(ctx context.Context, workspace string, all [
 			status = ProjectResourceNotCharted
 		case err == nil:
 			read = append(read, rd)
-		case errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden):
+		case unreadable(err):
 			continue // unreadable or gone: never named
 		case errors.Is(err, core.ErrBadRequest) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 			return ProjectMetrics{}, err // the request's own fault, the same for every resource
@@ -629,14 +599,14 @@ func namesAService(resource string) bool {
 	return !isID && !core.IsDatastoreResource(resource)
 }
 
-// namedDatastoreResources is namedResources for serveDatastoreResources
+// namedDatastoreResources is namedResources for a datastore read
 // (w9/m800/t004): every explicit resource is authorized under
-// cmp.Or(baseKind, datastoreKindFor(id)) before any adapter parses time
-// windows or filter arguments, and multi-resource reads deduplicate by
-// canonical id (w37/m923). Kind/metric compatibility checks run afterwards in
-// serveDatastoreResources, so a caller who may not read a resource never
-// reads a refusal tied to it (argumentsBeforeResource answers only those that
-// hold for every resource).
+// cmp.Or(baseKind, datastoreKindFor(id)) before its time window or filter
+// arguments are judged, and multi-resource reads deduplicate by canonical id
+// (w37/m923). Kind/metric compatibility checks run afterwards in
+// datastoreSeries, so a caller who may not read a resource never reads a
+// refusal tied to it (argumentsBeforeResource answers only those that hold
+// for every resource).
 func (s *Service) namedDatastoreResources(ctx context.Context, resolved savedsearch.ResolvedScope, baseKind string) ([]string, error) {
 	if resolved.Scoped || len(resolved.IDs) == 0 {
 		return resolved.IDs, nil
