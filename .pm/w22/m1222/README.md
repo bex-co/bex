@@ -1,16 +1,16 @@
 # w22 · m1222 — A service's CPU and memory charts draw within 0.5 s of their Metrics sections, on a hard load and on an in-app navigation
 
-**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** todo
+**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** doing (t001, t003, t004 and t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Confirm the extra round trip a chart answer over about 10 KB costs, and choose how the four heavy reads fit under it | 45m | — |
+| [t001](done/t001.md) | Confirm the extra round trip a chart answer over about 10 KB costs, and choose how the four heavy reads fit under it — **DONE** | 45m | — |
 | [t002](t002.md) | bex-api: a 12-hour CPU, memory or percentage read at 30 s answers under t001's bound, on REST, GraphQL and MCP alike | 1h30 | t001 |
-| [t003](t003.md) | bex-api: a percentage read sends its usage and limit queries to Prometheus at once | 30m | — |
-| [t004](t004.md) | bex-api: a metrics read finds its service without a cluster-wide List of Apps on every read | 1h30 | — |
-| [t005](t005.md) | Dashboard: on an in-app navigation, the chart reads leave with the click, not after the pending skeleton's minimum hold | 1h30 | — |
+| [t003](done/t003.md) | bex-api: a percentage read sends its usage and limit queries to Prometheus at once — **DONE** | 30m | — |
+| [t004](done/t004.md) | bex-api: a metrics read finds its service without a cluster-wide List of Apps on every read — **DONE** | 1h30 | — |
+| [t005](done/t005.md) | Dashboard: on an in-app navigation, the chart reads leave with the click, not after the pending skeleton's minimum hold — **DONE** | 1h30 | — |
 | [t006](t006.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, and no shed | 45m | t002, t003, t004, t005 |
 | [t007](t007.md) | Render parity | 30m | t006 |
 | [t008](t008.md) | Simplify | 15m | t007 |
@@ -80,6 +80,14 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
   - **The 12 reads at once from the Node client** (5 bursts): CPU percentage 0.47 to 0.67 s, memory percentage 0.54 to 0.67 s, `CPU_TARGET` 0.23 to 0.60 s.
 - **Not tasked here.** The rate-limit row lock, the graphql-go CPU and the whoami are left out. If the target still misses after t002 to t005, t006 files the one that remains as its own item, with these figures.
 - **Render.** No Render account is available ([w10/002](../../w10/blocked/002.md)), so Render's own charts were not timed. t007 records what can be read without one.
+
+## What was built (2026-12-23, `/loopx w22`)
+
+- **t001, the bound.** An answer up to about 9.7 KB gzipped took one round trip from the measuring host, and every answer from 11.7 KB on took one more, 0.17 to 0.2 s. Inside the cluster no size cost more. The bound is 9.5 KB gzipped at bex-api's level. The levers and their sizes are in [ADR010](../../../docs/ADR010-observability.md#a-chart-answers-size-and-a-percentages-precision-w22m1222-2026-12-23) and [t001](done/t001.md).
+- **t002, half of it.** A CPU or memory percentage carries 3 significant digits on REST, GraphQL and MCP, and its 12-hour answer at 30 s is about 8 KB. CPU and memory themselves fit only below the precision Render's own clients decode, so they keep every digit until the user decides (t002).
+- **t003.** A percentage read sends its usage and limit queries to Prometheus at once.
+- **t004.** The chart reads of one service in flight together find it with one List of Apps.
+- **t005.** The first in-app navigation after a page load waited for a `whoami` of its own, 0.23 to 0.58 s, before the route resolved, and that drew and held the skeleton. The browser's session memo now starts with the server's answer. Inside that memo's minute the chart reads left 0.01 s after the click, with no skeleton.
 
 ## Source + Goal linkage
 

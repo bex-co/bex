@@ -94,6 +94,26 @@ export function invalidateSessionCache(): void {
   sessionCache = null;
 }
 
+/**
+ * Seed the browser memo with the live session the server rendered this
+ * document for (w22/m1222/t005). Hydration does not rerun the root
+ * `beforeLoad`, so the memo starts empty, and the first in-app navigation
+ * after a page load waited for its own `whoami` (0.25 to 0.56 s from a host
+ * far from bex) before any route resolved: long enough for a pending
+ * skeleton to draw and be held, and the page's reads waited behind it. Only
+ * a live session is seeded, and only into an empty memo; it then ages out by
+ * the TTL and its own expiry like any answer the browser got itself.
+ */
+export function primeSessionCache(session: Session | null | undefined): void {
+  if (import.meta.env.SSR || session == null || sessionCache !== null) return;
+  const expiresAt = sessionTimeMs(session.expires_at);
+  sessionCache = {
+    at: Date.now(),
+    state: Promise.resolve({ session, aal2Required: false, expiresAt }),
+    expiresAt,
+  };
+}
+
 async function fetchSessionUncached(cookie?: string): Promise<SessionState> {
   const onServer = import.meta.env.SSR || cookie !== undefined;
   const sent = cookie ?? (await getRequestCookie());

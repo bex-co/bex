@@ -21,6 +21,7 @@ import { useRootContext } from "@/common/hooks/use-root-context";
 import { useCallback, useEffect } from "react";
 import i18n from "@/i18n/init";
 import { holdTabToAccount } from "@/common/lib/ory/tab-account";
+import { primeSessionCache } from "@/common/server-fn/session";
 import { currentHref } from "@/common/lib/safe-next";
 
 export const RootComponent = () => {
@@ -70,9 +71,11 @@ export const RootComponent = () => {
   }, [router]);
 
   // Hydration trusts the server's root beforeLoad and does not rerun it, so
-  // the account the server rendered this document for becomes the tab's here.
+  // the account the server rendered this document for becomes the tab's here,
+  // and its session answers the first navigation's check (w22/m1222/t005).
   useEffect(() => {
     void holdTabToAccount(session, currentHref());
+    primeSessionCache(session);
   }, [session]);
 
   // Route heads read the same i18n singleton as visible page copy. Re-running

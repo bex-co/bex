@@ -164,7 +164,8 @@ func TestTheSnapshotPathLeavesTheEdgeCacheOut(t *testing.T) {
 		{"cpu", MetricQuery{Metric: MetricCPU}, unitCores, 0.3},
 		{"memory", MetricQuery{Metric: MetricMemory}, unitBytes, 300 * mi},
 		{"cpu %", MetricQuery{Metric: MetricCPU, Percentage: true}, unitPercentage, 60},
-		{"memory %", MetricQuery{Metric: MetricMemory, Percentage: true}, unitPercentage, 58.59375},
+		// 300Mi of 512Mi, to a percentage's three significant digits.
+		{"memory %", MetricQuery{Metric: MetricMemory, Percentage: true}, unitPercentage, 58.6},
 		{"cpu limit", MetricQuery{Metric: MetricCPULimit}, unitCores, 0.5},
 		{"memory limit", MetricQuery{Metric: MetricMemoryLimit}, unitBytes, 512 * mi},
 	} {

@@ -257,6 +257,10 @@ func aggregateReplicasAtTimestamps(app, method string, series []MetricSeries) []
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			continue
 		}
+		if unit == unitPercentage {
+			// An average or a sum of rounded percentages is rounded again.
+			v = roundPercent(v)
+		}
 		points = append(points, MetricPoint{Timestamp: ts, Value: v})
 	}
 	return []MetricSeries{{

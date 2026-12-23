@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fetchSession, invalidateSessionCache } from "../session";
+import {
+  fetchSession,
+  invalidateSessionCache,
+  primeSessionCache,
+} from "../session";
 
 const toSession = vi.fn();
 vi.mock("@/common/lib/ory/frontend", () => ({
@@ -213,6 +217,82 @@ describe("fetchSession expiry eviction", () => {
     vi.advanceTimersByTime(30_000);
     await fetchSession();
 
+    expect(toSession).toHaveBeenCalledTimes(1);
+  });
+});
+
+// w22/m1222/t005: hydration does not rerun the root beforeLoad, so the first
+// in-app navigation after a page load asked Kratos again and every route
+// waited for that round trip. The server's answer now seeds the memo.
+describe("primeSessionCache", () => {
+  const session = {
+    id: "session-1",
+    identity: { id: "user-1" },
+    expires_at: new Date("2026-01-01T01:00:00Z"),
+  } as unknown as Parameters<typeof primeSessionCache>[0];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    invalidateSessionCache();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    toSession.mockResolvedValue({ id: "from-kratos" });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("answers the first navigation's check without asking Kratos", async () => {
+    primeSessionCache(session);
+
+    expect(await fetchSession()).toEqual({
+      session,
+      aal2Required: false,
+      expiresAt: new Date("2026-01-01T01:00:00Z").getTime(),
+    });
+    expect(toSession).not.toHaveBeenCalled();
+  });
+
+  it("ages out by the memo's TTL like any answer", async () => {
+    primeSessionCache(session);
+    vi.advanceTimersByTime(61_000);
+
+    expect(await fetchSession()).toMatchObject({
+      session: { id: "from-kratos" },
+    });
+    expect(toSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("ages out at the session's own expiry", async () => {
+    primeSessionCache({
+      ...session,
+      expires_at: new Date("2026-01-01T00:00:10Z"),
+    } as typeof session);
+    vi.advanceTimersByTime(11_000);
+
+    await fetchSession();
+    expect(toSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("never replaces an answer the browser already has", async () => {
+    await fetchSession();
+    primeSessionCache(session);
+
+    expect(await fetchSession()).toMatchObject({
+      session: { id: "from-kratos" },
+    });
+    expect(toSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("seeds nothing for a signed-out document", async () => {
+    primeSessionCache(null);
+
+    await fetchSession();
+    expect(toSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not served to an explicit-cookie caller", async () => {
+    primeSessionCache(session);
+
+    await fetchSession("ory_kratos_session=other");
     expect(toSession).toHaveBeenCalledTimes(1);
   });
 });

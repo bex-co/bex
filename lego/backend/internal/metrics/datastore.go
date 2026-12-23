@@ -715,6 +715,18 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 	}
 	q.Start = start
 
+	// A percentage's limit read goes out with its usage read, as a service's
+	// does (resourceMetricRange, w22/m1222/t003).
+	var limits *pendingRead[[]MetricSeries]
+	if q.Percentage && (!kvInMemory || limitMetric != MetricMemoryLimit) {
+		limits = startRead(ctx, func(ctx context.Context) ([]MetricSeries, error) {
+			return s.readDatastoreResource(ctx, DatastoreResourceRequest{
+				Kind: q.Kind, Namespace: namespace, Resource: resource, Container: container, Metric: limitMetric,
+				Start: q.Start, End: q.End, Resolution: q.Resolution,
+			})
+		})
+		defer limits.abandon()
+	}
 	var series []MetricSeries
 	switch q.Metric {
 	case MetricDiskCapacity:
@@ -848,18 +860,15 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 	}
 	if q.Percentage && len(series) > 0 {
 		var limitLookup func(pod, ts string) (float64, bool)
-		if kvInMemory && limitMetric == MetricMemoryLimit {
+		if limits == nil {
 			limit := float64(kvInMemoryLimitBytes)
 			limitLookup = func(_, _ string) (float64, bool) { return limit, limit > 0 }
 		} else {
-			limits, limitErr := s.readDatastoreResource(ctx, DatastoreResourceRequest{
-				Kind: q.Kind, Namespace: namespace, Resource: resource, Container: container, Metric: limitMetric,
-				Start: q.Start, End: q.End, Resolution: q.Resolution,
-			})
+			limitSeries, limitErr := limits.wait()
 			if limitErr != nil {
 				return nil, limitErr
 			}
-			limitLookup = steppedLimitLookup(limits)
+			limitLookup = steppedLimitLookup(limitSeries)
 		}
 		// Normalize while labels still carry the raw pod name (the limit
 		// timelines' key); projection to public instance ids happens after.

@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -424,10 +425,16 @@ func TestLimitHistoryEndToEndOverHTTP(t *testing.T) {
 		podB = "web-abc12-def35"
 	)
 	base := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC).Unix()
-	var queries []string
+	// A percentage read sends its usage and limit queries at once (w22/m1222).
+	var (
+		mu      sync.Mutex
+		queries []string
+	)
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("query")
+		mu.Lock()
 		queries = append(queries, q)
+		mu.Unlock()
 		var result string
 		switch {
 		case strings.Contains(q, "container_cpu_usage_seconds_total"):

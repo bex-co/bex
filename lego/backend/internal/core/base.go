@@ -1779,8 +1779,7 @@ func (b *Base) resolveAuthorizedApp(ctx context.Context, verb, relation, name st
 	validLabel := validLabelLookupValue(name)
 	var byID appv1alpha1.AppList
 	if validLabel {
-		if err := b.Client.List(ctx, &byID,
-			client.MatchingLabels{LabelAppID: name}); err != nil {
+		if err := b.listAppsByID(ctx, name, &byID); err != nil {
 			return nil, err
 		}
 		byID.Items = serviceAppsFor(ctx, byID.Items)
@@ -2531,8 +2530,7 @@ func (b *Base) GetApp(ctx context.Context, relation, name string) (*appv1alpha1.
 	validLabel := validLabelLookupValue(name)
 	var byID appv1alpha1.AppList
 	if validLabel {
-		if err := b.Client.List(ctx, &byID,
-			client.MatchingLabels{LabelAppID: name}); err != nil {
+		if err := b.listAppsByID(ctx, name, &byID); err != nil {
 			return nil, err
 		}
 		byID.Items = serviceAppsFor(ctx, byID.Items)

@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -594,6 +595,9 @@ type Service struct {
 	// Projects lists a project's resources for its Service Metrics view
 	// (w3/m508); nil => a project read reports ErrProjectMetricsUnavailable.
 	Projects ProjectResources
+	// appLookups lets the chart reads of one service in flight together find
+	// it with one List of Apps (core.AppLookups, w22/m1222/t004).
+	appLookups core.AppLookups
 }
 
 // Fan-out budgets (codex r7 #13 / w4/029 #14): one API request multiplies
@@ -759,7 +763,7 @@ func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricS
 }
 
 func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([]MetricSeries, error) {
-	app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, q.App)
+	app, err := s.AuthorizeApp(core.WithAppLookups(ctx, &s.appLookups), core.RelCanViewActivity, q.App)
 	if err != nil {
 		return nil, err // ErrNotFound for unknown apps, exactly like Get
 	}
@@ -1265,7 +1269,7 @@ func normalizeUsageToPercentage(usage []MetricSeries, limitAt func(pod, ts strin
 			if !ok {
 				continue
 			}
-			points = append(points, MetricPoint{Timestamp: p.Timestamp, Value: p.Value / lim * 100})
+			points = append(points, MetricPoint{Timestamp: p.Timestamp, Value: roundPercent(p.Value / lim * 100)})
 		}
 		if len(points) == 0 {
 			continue
@@ -1275,6 +1279,27 @@ func normalizeUsageToPercentage(usage []MetricSeries, limitAt func(pod, ts strin
 		out = append(out, ser)
 	}
 	return out
+}
+
+// percentDigits is how many significant digits a percentage of a limit
+// carries on every surface (w22/m1222/t001): "25.9", "3.46", "0.0123". The
+// dashboard shows a percentage to one decimal place. A 12-hour read at 30 s
+// of eight instances gzips to about 8 KB with them, and to about 20 KB with
+// the 16 or 17 digits a division leaves, which from far away costs another
+// round trip between Cloudflare and bex-api. Percentages are bex's own
+// extension, so no Render value is changed by it.
+const percentDigits = 3
+
+// roundPercent rounds a percentage to percentDigits significant digits.
+func roundPercent(v float64) float64 {
+	if v == 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return v
+	}
+	rounded, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', percentDigits, 64), 64)
+	if err != nil {
+		return v
+	}
+	return rounded
 }
 
 // rangedResourceSeries funnels one resource-family metric through the ranged
@@ -1316,17 +1341,27 @@ func (s *Service) rangedResourceSeries(ctx context.Context, q MetricQuery, app *
 // (deleted pod, predated retention, zero limit) is omitted, never faked.
 // Without a limit source the pods' current spec limits stand in (the only
 // denominator available — production always wires both sources together).
+//
+// A percentage read sends its limit query with its usage query, not after it,
+// so it waits for one Prometheus round trip instead of two (w22/m1222/t003).
+// The usage read still decides: its error fails the read, and when it finds
+// nothing the limit read's answer, error included, is dropped.
 func (s *Service) resourceMetricRange(ctx context.Context, q MetricQuery, app *appv1alpha1.App) ([]MetricSeries, error) {
 	unit := resourceUnit(q.Metric)
+	var limits *pendingRead[func(pod, ts string) (float64, bool)]
 	if q.Percentage {
 		unit = unitPercentage
+		limits = startRead(ctx, func(ctx context.Context) (func(pod, ts string) (float64, bool), error) {
+			return s.percentageDenominators(ctx, q, app)
+		})
+		defer limits.abandon()
 	}
 	series, err := s.rangedResourceSeries(ctx, q, app, q.Metric, unit)
 	if err != nil {
 		return nil, err
 	}
-	if q.Percentage && len(series) > 0 {
-		limitAt, err := s.percentageDenominators(ctx, q, app)
+	if limits != nil && len(series) > 0 {
+		limitAt, err := limits.wait()
 		if err != nil {
 			return nil, err
 		}
@@ -1369,6 +1404,40 @@ func (s *Service) percentageDenominators(ctx context.Context, q MetricQuery, app
 		return nil, err
 	}
 	return steppedLimitLookup(limits), nil
+}
+
+// pendingRead is a read running in its own goroutine, started before the read
+// it goes with so the two are in flight together.
+type pendingRead[T any] struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	val    T
+	err    error
+}
+
+// startRead starts read with a context of its own, derived from ctx.
+func startRead[T any](ctx context.Context, read func(context.Context) (T, error)) *pendingRead[T] {
+	ctx, cancel := context.WithCancel(ctx)
+	p := &pendingRead[T]{done: make(chan struct{}), cancel: cancel}
+	go func() {
+		defer close(p.done)
+		p.val, p.err = read(ctx)
+	}()
+	return p
+}
+
+// wait returns the read's answer once it has one.
+func (p *pendingRead[T]) wait() (T, error) {
+	<-p.done
+	return p.val, p.err
+}
+
+// abandon cancels the read if it is still running and waits for it to
+// return, so no read outlives the request that started it. It is safe after
+// wait.
+func (p *pendingRead[T]) abandon() {
+	p.cancel()
+	<-p.done
 }
 
 // steppedLimitLookup adapts stepped limit series (raw pod names in the instance
