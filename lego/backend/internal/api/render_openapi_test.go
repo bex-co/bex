@@ -686,9 +686,10 @@ func TestOutboundIPsThroughComposedServer(t *testing.T) {
 		t.Fatalf("outbound-ips response diverges from the pinned outboundIps schema: %v", divergences)
 	}
 
+	// Render's read ignores a parameter it does not declare (w6/335).
 	w = do(t, h, http.MethodGet, "/v1/services/"+created.Service.ID+"/outbound-ips?bogusParam=1", testToken, "")
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unsupported query parameter") {
-		t.Fatalf("undeclared query on outbound-ips = %d, want 400 unsupported query parameter: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"type":"shared","ips":[]}` {
+		t.Fatalf("undeclared query on outbound-ips = %d, want the read: %s", w.Code, w.Body.String())
 	}
 
 	w = do(t, h, http.MethodGet, "/v1/services/srv-00000000000000000000/outbound-ips", testToken, "")
@@ -813,19 +814,22 @@ func TestRenderRequestValidatorNamesParameterConstraints(t *testing.T) {
 		}
 	}
 
-	// Unsupported (undeclared) params keep their own wording (w5/060).
+	// An undeclared param is not a constraint failure (w5/060): the read
+	// answers Render's sentence for it (w6/335).
 	w := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs?resource=srv-x&notARealParam=1", "", "")
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unsupported query parameter") {
-		t.Fatalf("undeclared param = %d %s, want unsupported query parameter", w.Code, w.Body.String())
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `schema: invalid path \"notARealParam\"`) {
+		t.Fatalf("undeclared param = %d %s, want Render's invalid path", w.Code, w.Body.String())
 	}
 }
 
 // TestRenderRequestValidatorNamesUnsupportedQuery is w8/059: an undeclared
 // query parameter is named in the refusal (sorted, quoted, capped), never the
-// anonymous "request contains an unsupported query parameter".
+// anonymous "request contains an unsupported query parameter". Since w6/335
+// that is the refusal of the operations whose Render answer is unread, the
+// writes; a read answers Render's.
 func TestRenderRequestValidatorNamesUnsupportedQuery(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/postgres", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("DELETE /v1/postgres/{id}", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	h, err := newRenderRequestValidator(mux)
@@ -837,14 +841,14 @@ func TestRenderRequestValidatorNamesUnsupportedQuery(t *testing.T) {
 		query string
 		want  string
 	}{
-		{"ownerId=tea-x&limt=5", `unsupported query parameter "limt" for list-postgres`},
-		{"zeta=1&ownerId=tea-x&alpha=2", `unsupported query parameters "alpha", "zeta" for list-postgres`},
-		{"a=1&b=1&c=1&d=1&e=1&f=1&g=1", `unsupported query parameters "a", "b", "c", "d", "e" and 2 more for list-postgres`},
-		{"bad%0Aname=1", `unsupported query parameter "bad\nname" for list-postgres`},
-		{long + "=1", `unsupported query parameter "` + strings.Repeat("x", 64) + `…" for list-postgres`},
+		{"confirm=x&limt=5", `unsupported query parameter "limt" for delete-postgres`},
+		{"zeta=1&confirm=x&alpha=2", `unsupported query parameters "alpha", "zeta" for delete-postgres`},
+		{"a=1&b=1&c=1&d=1&e=1&f=1&g=1", `unsupported query parameters "a", "b", "c", "d", "e" and 2 more for delete-postgres`},
+		{"bad%0Aname=1", `unsupported query parameter "bad\nname" for delete-postgres`},
+		{long + "=1", `unsupported query parameter "` + strings.Repeat("x", 64) + `…" for delete-postgres`},
 	}
 	for _, tc := range cases {
-		w := requestOpenAPITest(t, h, http.MethodGet, "/v1/postgres?"+tc.query, "", "")
+		w := requestOpenAPITest(t, h, http.MethodDelete, "/v1/postgres/dpg-c185th5c2rvvnhbfiltg?"+tc.query, "", "")
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("%s = %d, want 400: %s", tc.query, w.Code, w.Body.String())
 		}
@@ -855,7 +859,7 @@ func TestRenderRequestValidatorNamesUnsupportedQuery(t *testing.T) {
 			t.Fatalf("%s message = %q (err %v), want %q", tc.query, envelope.Message, err, tc.want)
 		}
 	}
-	if w := requestOpenAPITest(t, h, http.MethodGet, "/v1/postgres?ownerId=tea-x&limit=5", "", ""); w.Code != http.StatusNoContent {
+	if w := requestOpenAPITest(t, h, http.MethodDelete, "/v1/postgres/dpg-c185th5c2rvvnhbfiltg?confirm=x", "", ""); w.Code != http.StatusNoContent {
 		t.Fatalf("declared params = %d, want pass-through: %s", w.Code, w.Body.String())
 	}
 }
@@ -1143,7 +1147,8 @@ func TestRetiredPublicRESTAliasesAnswerJSONNotFound(t *testing.T) {
 // TestSandboxListQueryExtensionsPassTheGate admits Render's live
 // list-sandboxes `name` (CLI v2.36 `sandboxes list --name`, w5/m287) and
 // cursor/limit past the gate, which the pin predates; the production walk
-// found `name` refused there while handler tests passed.
+// found `name` refused there while handler tests passed. A parameter it does
+// not declare is ignored, as Render's list ignores one (w6/335).
 func TestSandboxListQueryExtensionsPassTheGate(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/sandboxes", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -1154,7 +1159,8 @@ func TestSandboxListQueryExtensionsPassTheGate(t *testing.T) {
 	for query, want := range map[string]int{
 		"?ownerId=tea-a&name=my%20agent":       http.StatusOK,
 		"?ownerId=tea-a&cursor=sbx-1&limit=20": http.StatusOK,
-		"?ownerId=tea-a&nonsense=1":            http.StatusBadRequest,
+		"?ownerId=tea-a&nonsense=1":            http.StatusOK,
+		"?ownerId=tea-a&limit=0&nonsense=1":    http.StatusBadRequest,
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sandboxes"+query, nil))

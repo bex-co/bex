@@ -93,6 +93,9 @@ type renderOpenAPIContract struct {
 	// stay untouched per w8/m55), resolved once at load time after
 	// applyRenderCompatibility.
 	explodeFalseQuery map[*openapi3.Operation][]string
+	// undeclaredQuery is each operation's undeclaredQueryAnswerFor, resolved
+	// once at load time like allowedQuery.
+	undeclaredQuery map[*openapi3.Operation]undeclaredQueryAnswer
 	// errorCodes is the errorCode vocabulary: the only codes Render's error
 	// body carries (w8/411).
 	errorCodes map[string]bool
@@ -147,6 +150,115 @@ var renderCommaListQueryCompatibility = map[string][]string{
 // field" (w6/327, read 2026-12-22), though its siblings take both.
 var renderLiveQueryRefusals = map[string][]string{
 	"list-http-filter-values": {"resource"},
+}
+
+// undeclaredQueryAnswer is how Render's live API answers a query parameter an
+// operation does not declare. A read-only sweep of every GET in the pinned
+// document on the reference account (w6/335, 2026-12-22; ADR018 § API
+// contract) found three answers, and its write routes were not read.
+type undeclaredQueryAnswer uint8
+
+const (
+	// undeclaredQueryNamed is bex's own refusal, naming every undeclared
+	// parameter and the operation, for an operation whose answer is unread:
+	// every write.
+	undeclaredQueryNamed undeclaredQueryAnswer = iota
+	// undeclaredQueryFilterField is `invalid filter parameter: foo is not a
+	// valid field`, naming one parameter bare.
+	undeclaredQueryFilterField
+	// undeclaredQuerySchemaPath is `could not parse filter parameters: schema:
+	// invalid path "foo"`, naming one parameter quoted and counting the rest.
+	undeclaredQuerySchemaPath
+	// undeclaredQueryIgnored answers as though the parameter were absent.
+	undeclaredQueryIgnored
+)
+
+// renderUndeclaredQueryAnswers names the answer of each read that declares
+// query parameters, keyed by compatOperationID. The other reads follow
+// undeclaredQueryAnswerFor's rules: every /metrics path answers
+// undeclaredQueryFilterField (w6/327), and a read declaring no query parameter
+// ignores one, as each of the 24 such reads swept did (retrieve-service,
+// retrieve-deploy, retrieve-event, the Postgres reads, retrieve-project, ...).
+// Two entries are their family's sentence: list-blueprint-syncs and
+// list-builds-in-build-source answer 404 for an id that exists nowhere before
+// they read their query, and the reference account has neither. The sandbox
+// reads ignore one on every route swept, so the family's others are taken to.
+var renderUndeclaredQueryAnswers = map[string]undeclaredQueryAnswer{
+	"list-services":                      undeclaredQueryFilterField,
+	"list-deploys":                       undeclaredQueryFilterField,
+	"get-env-vars-for-service":           undeclaredQueryFilterField,
+	"list-secret-files-for-service":      undeclaredQueryFilterField,
+	"list-events":                        undeclaredQueryFilterField,
+	"list-headers":                       undeclaredQueryFilterField,
+	"list-routes":                        undeclaredQueryFilterField,
+	"list-custom-domains":                undeclaredQueryFilterField,
+	"list-job":                           undeclaredQueryFilterField,
+	"list-env-groups":                    undeclaredQueryFilterField,
+	"list-blueprints":                    undeclaredQueryFilterField,
+	"list-blueprint-syncs":               undeclaredQueryFilterField,
+	"list-projects":                      undeclaredQueryFilterField,
+	"list-registry-credentials":          undeclaredQueryFilterField,
+	"list-build-sources":                 undeclaredQueryFilterField,
+	"list-builds-in-build-source":        undeclaredQueryFilterField,
+	"get-env-vars-for-build-source":      undeclaredQueryFilterField,
+	"list-secret-files-for-build-source": undeclaredQueryFilterField,
+	"list-owners":                        undeclaredQueryFilterField,
+
+	"list-postgres":                undeclaredQuerySchemaPath,
+	"list-key-value":               undeclaredQuerySchemaPath,
+	"list-disks":                   undeclaredQuerySchemaPath,
+	"list-environments":            undeclaredQuerySchemaPath,
+	"list-webhooks":                undeclaredQuerySchemaPath,
+	"list-webhook-events":          undeclaredQuerySchemaPath,
+	"listWorkflows":                undeclaredQuerySchemaPath,
+	"list-logs":                    undeclaredQuerySchemaPath,
+	"list-logs-values":             undeclaredQuerySchemaPath,
+	"subscribe-logs":               undeclaredQuerySchemaPath,
+	"list-resource-log-streams":    undeclaredQuerySchemaPath,
+	"list-notification-overrides":  undeclaredQuerySchemaPath,
+	"list-owner-audit-logs":        undeclaredQuerySchemaPath,
+	"list-organization-audit-logs": undeclaredQuerySchemaPath,
+
+	"list-sandboxes":             undeclaredQueryIgnored,
+	"retrieve-sandbox":           undeclaredQueryIgnored,
+	"list-sandbox-ports":         undeclaredQueryIgnored,
+	"retrieve-sandbox-port":      undeclaredQueryIgnored,
+	"list-sandbox-executions":    undeclaredQueryIgnored,
+	"retrieve-sandbox-execution": undeclaredQueryIgnored,
+	"list-sandbox-groups":        undeclaredQueryIgnored,
+	"list-sandbox-builds":        undeclaredQueryIgnored,
+	"list-sandbox-snapshots":     undeclaredQueryIgnored,
+	"retrieve-sandbox-snapshot":  undeclaredQueryIgnored,
+}
+
+// undeclaredQueryAnswerFor is the answer an operation gives a query parameter
+// it does not declare.
+func undeclaredQueryAnswerFor(path, method string, item *openapi3.PathItem, operation *openapi3.Operation) undeclaredQueryAnswer {
+	if answer, ok := renderUndeclaredQueryAnswers[compatOperationID(operation.OperationID)]; ok {
+		return answer
+	}
+	switch {
+	case method != http.MethodGet:
+		return undeclaredQueryNamed
+	case strings.HasPrefix(path, "/metrics/"):
+		return undeclaredQueryFilterField
+	case !declaresQuery(item, operation):
+		return undeclaredQueryIgnored
+	}
+	return undeclaredQueryNamed
+}
+
+// declaresQuery reports whether the document gives the operation, or its path,
+// a query parameter.
+func declaresQuery(item *openapi3.PathItem, operation *openapi3.Operation) bool {
+	for _, parameters := range []openapi3.Parameters{item.Parameters, operation.Parameters} {
+		for _, ref := range parameters {
+			if ref != nil && ref.Value != nil && ref.Value.In == openapi3.ParameterInQuery {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 var renderOptionalParameterCompatibility = map[string][]string{
@@ -487,6 +599,7 @@ func loadRenderOpenAPIContractData(data []byte, expectedSHA256 string) (*renderO
 		router:            router,
 		allowedQuery:      buildAllowedQueryNames(doc),
 		explodeFalseQuery: buildExplodeFalseQueryNames(doc),
+		undeclaredQuery:   buildUndeclaredQueryAnswers(doc),
 		errorCodes:        errorCodes,
 	}, nil
 }
@@ -528,6 +641,17 @@ func buildAllowedQueryNames(doc *openapi3.T) map[*openapi3.Operation]map[string]
 			}
 			maps.Copy(allowed, renderQueryExtensions[compatOperationID(operation.OperationID)])
 			index[operation] = allowed
+		}
+	}
+	return index
+}
+
+// buildUndeclaredQueryAnswers resolves every operation's undeclaredQueryAnswerFor.
+func buildUndeclaredQueryAnswers(doc *openapi3.T) map[*openapi3.Operation]undeclaredQueryAnswer {
+	index := map[*openapi3.Operation]undeclaredQueryAnswer{}
+	for path, item := range doc.Paths.Map() {
+		for method, operation := range item.Operations() {
+			index[operation] = undeclaredQueryAnswerFor(path, method, item, operation)
 		}
 	}
 	return index
@@ -1081,8 +1205,17 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if unknown := v.contract.unknownRenderQuery(route, r); len(unknown) > 0 {
-		core.WriteErrStatus(w, http.StatusBadRequest, unsupportedQueryMessage(unknown, route))
-		return
+		answer := v.contract.undeclaredQuery[route.Operation]
+		if answer != undeclaredQueryIgnored {
+			core.WriteErrStatus(w, http.StatusBadRequest, undeclaredQueryMessage(answer, unknown, route))
+			return
+		}
+		// The handler reads the request as though they were absent, as Render's does.
+		stripped := *r.URL
+		stripped.RawQuery = withoutQueryNames(r.URL.RawQuery, unknown)
+		r = r.WithContext(r.Context())
+		r.URL = &stripped
+		validationRequest.URL.RawQuery = stripped.RawQuery
 	}
 	operationID := compatOperationID(route.Operation.OperationID)
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
@@ -1294,18 +1427,29 @@ const (
 	maxUnknownQueryNameLen = 64
 )
 
-// unsupportedQueryMessage names the undeclared query parameters. The names are
-// caller-supplied, so each is truncated and %q-quoted (escaping control
-// characters), and only the first few are listed.
+// undeclaredQueryMessage is the refusal an operation answers undeclared query
+// parameters with. The names are caller-supplied, so each is truncated and
+// escaped as %q escapes it.
 //
-// A /metrics read answers Render's own sentence instead, which names one
-// parameter bare: every /metrics path Render serves says "invalid filter
-// parameter: foo is not a valid field" (w6/327, read 2026-12-22). With several,
-// Render names one at random; bex names the first in sorted order.
-func unsupportedQueryMessage(unknown []string, route *routers.Route) string {
-	if strings.HasPrefix(route.Path, "/metrics/") {
+// Render's two sentences name one parameter, at random when there are several;
+// bex names the first in sorted order. Render's schema sentence counts the
+// others as gorilla/schema does, ` (and 1 other error)`, and its filter
+// sentence names the parameter bare, which bex escapes all the same (w6/335).
+// An operation whose answer is unread keeps bex's own refusal, which names
+// the first few parameters and the operation (w8/059).
+func undeclaredQueryMessage(answer undeclaredQueryAnswer, unknown []string, route *routers.Route) string {
+	switch answer {
+	case undeclaredQueryFilterField:
 		quoted := quoteQueryName(unknown[0])
 		return fmt.Sprintf("invalid filter parameter: %s is not a valid field", quoted[1:len(quoted)-1])
+	case undeclaredQuerySchemaPath:
+		message := "could not parse filter parameters: schema: invalid path " + quoteQueryName(unknown[0])
+		if others := len(unknown) - 1; others == 1 {
+			message += " (and 1 other error)"
+		} else if others > 1 {
+			message += fmt.Sprintf(" (and %d other errors)", others)
+		}
+		return message
 	}
 	named := unknown[:min(len(unknown), maxNamedUnknownQuery)]
 	quoted := make([]string, 0, len(named))
@@ -1321,6 +1465,21 @@ func unsupportedQueryMessage(unknown []string, route *routers.Route) string {
 		noun = "parameters"
 	}
 	return fmt.Sprintf("unsupported query %s %s for %s", noun, list, route.Operation.OperationID)
+}
+
+// withoutQueryNames drops from a raw query every pair whose name is one of
+// names and keeps the others byte for byte.
+func withoutQueryNames(rawQuery string, names []string) string {
+	pairs := strings.Split(rawQuery, "&")
+	kept := pairs[:0]
+	for _, pair := range pairs {
+		key, _, _ := strings.Cut(pair, "=")
+		if name, err := url.QueryUnescape(key); err == nil && slices.Contains(names, name) {
+			continue
+		}
+		kept = append(kept, pair)
+	}
+	return strings.Join(kept, "&")
 }
 
 // quoteQueryName truncates a caller-supplied parameter name and %q-quotes it.
