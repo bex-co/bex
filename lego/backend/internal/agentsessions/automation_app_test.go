@@ -136,12 +136,23 @@ func TestCloudAgentsScopeLeavesAdminAutomationWritesToWriteScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	paused, err := svc.CreateAgentAutomation(caller("dev"), "tea-a", automationInput("paused"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PauseAgentAutomation(caller("dev"), "tea-a", paused.ID); err != nil {
+		t.Fatal(err)
+	}
 	own, err := svc.CreateAgentAutomation(admin, "tea-a", automationInput("own"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	withGH := automationInput("with-gh")
-	withGH.Template.AgentConfig.GitHubCLI = ptr(false)
+	createWithGH := func(ctx context.Context, name string, on bool) error {
+		in := automationInput(name)
+		in.Template.AgentConfig.GitHubCLI = ptr(on)
+		_, err := svc.CreateAgentAutomation(ctx, "tea-a", in)
+		return err
+	}
 
 	for name, call := range map[string]func(context.Context) error{
 		"take over": func(ctx context.Context) error {
@@ -152,8 +163,13 @@ func TestCloudAgentsScopeLeavesAdminAutomationWritesToWriteScope(t *testing.T) {
 			_, err := svc.PauseAgentAutomation(ctx, "tea-a", theirs.ID)
 			return err
 		},
+		"resume another's": func(ctx context.Context) error {
+			_, err := svc.ResumeAgentAutomation(ctx, "tea-a", paused.ID)
+			return err
+		},
 		"delete another's": func(ctx context.Context) error { return svc.DeleteAgentAutomation(ctx, "tea-a", theirs.ID) },
-		"choose gh":        func(ctx context.Context) error { _, err := svc.CreateAgentAutomation(ctx, "tea-a", withGH); return err },
+		"turn gh on":       func(ctx context.Context) error { return createWithGH(ctx, "gh-on", true) },
+		"turn gh off":      func(ctx context.Context) error { return createWithGH(ctx, "gh-off", false) },
 	} {
 		if err := call(admin); !core.IsInsufficientScope(err) || !strings.Contains(err.Error(), core.ScopeWrite) {
 			t.Errorf("%s = %v, want a refusal requiring bex.write", name, err)
@@ -162,11 +178,16 @@ func TestCloudAgentsScopeLeavesAdminAutomationWritesToWriteScope(t *testing.T) {
 	if row, err := st.GetAgentAutomation(ctx, theirs.ID); err != nil || row.CreatedBy != "dev" || !row.Enabled {
 		t.Fatalf("a refused write changed the automation: %+v, %v", row, err)
 	}
+	if row, err := st.GetAgentAutomation(ctx, paused.ID); err != nil || row.CreatedBy != "dev" || row.Enabled {
+		t.Fatalf("a refused resume changed the automation: %+v, %v", row, err)
+	}
 	if _, err := svc.PauseAgentAutomation(admin, "tea-a", own.ID); err != nil {
 		t.Errorf("pausing the caller's own automation = %v, want it allowed", err)
 	}
-	if _, err := svc.CreateAgentAutomation(adminAppCaller("admin", "app-one"), "tea-a", withGH); err != nil {
-		t.Errorf("choosing gh with bex.write = %v, want it allowed", err)
+	for name, on := range map[string]bool{"gh-on": true, "gh-off": false} {
+		if err := createWithGH(adminAppCaller("admin", "app-one"), name, on); err != nil {
+			t.Errorf("%s with bex.write = %v, want it allowed", name, err)
+		}
 	}
 }
 
