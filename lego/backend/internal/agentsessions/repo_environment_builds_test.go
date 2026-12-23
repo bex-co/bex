@@ -90,6 +90,50 @@ func TestParseBuildStatus(t *testing.T) {
 	}
 }
 
+// The steps are stored in a jsonb column, which cannot store NUL
+// (outputschema.go): a setup step whose output carries a NUL must lose it
+// before bounding, under the cap and over it alike, or recording the
+// build's completion fails outright. The name path already maps control
+// runes away (boundedText); the output tail path must make the same
+// storable cut (core.BoundText's rule, w34-routine/250).
+func TestParseBuildStatusStepOutputDropsNul(t *testing.T) {
+	cases := []struct {
+		name   string
+		output string
+		want   string
+	}{
+		{"under the cap", "a" + string(rune(0)) + "b", "ab"},
+		{"over the cap", strings.Repeat("x", maxBuildStepOutput+10) + string(rune(0)) + "tail", strings.Repeat("x", maxBuildStepOutput-4) + "tail"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rawJSON, err := json.Marshal(map[string]any{
+				"state": "succeeded",
+				"build": map[string]any{"steps": []map[string]any{
+					{"name": "deps", "exitCode": 0, "durationMs": 1, "output": tc.output},
+				}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			report, _, done := parseBuildStatus(string(rawJSON))
+			if !done {
+				t.Fatalf("parseBuildStatus(%s) not done", rawJSON)
+			}
+			var got []RepoEnvironmentBuildStep
+			if err := json.Unmarshal(report.steps, &got); err != nil || len(got) != 1 {
+				t.Fatalf("stored steps = %s (%v)", report.steps, err)
+			}
+			if strings.ContainsRune(got[0].Output, rune(0)) {
+				t.Errorf("stored output carries NUL jsonb cannot store: %q", got[0].Output[:min(len(got[0].Output), 20)])
+			}
+			if got[0].Output != tc.want {
+				t.Errorf("output len %d, want %d; got prefix %q", len(got[0].Output), len(tc.want), got[0].Output[:min(len(got[0].Output), 20)])
+			}
+		})
+	}
+}
+
 // ADR111 D3: the daily refresh rebuilds a repository that never built, whose
 // newest build is a day old (less its jitter), of another version, or a
 // settled success on an older agent image in its slot, and retries a build
