@@ -25,3 +25,4 @@
 - [ ] [013](013.md) — Mobile: names, labels and dialogs that do not fit the screen
 - [ ] [014](014.md) — Mobile: a link opened while Settings is open lands underneath it
 - [ ] [015](015.md) — Mobile: metric numbers ignore the chosen language, and two small wordings
+- [ ] [016](016.md) — Mobile: the Pre-deploy log filter always says "Logs are unavailable"
