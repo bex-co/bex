@@ -103,13 +103,14 @@ func (s *Service) renderWindow(q *LogQuery) error {
 }
 
 // Render's /v1/logs and /v1/logs/values answer a window they will not read
-// with these sentences alone (read live 2026-12-22, w6/328).
+// with these sentences alone, and /v1/logs/subscribe before it upgrades (read
+// live 2026-12-22, w6/328 and w6/338).
 var (
 	errLogWindowOrder   = core.BadRequestSentence("start time must be before end time")
 	errLogStartInFuture = core.BadRequestSentence("start time must not be in the future")
 )
 
-// checkRenderWindow refuses the windows Render's logs reads refuse: a
+// checkRenderWindow refuses the windows Render's logs reads and tail refuse: a
 // startTime equal to or after endTime, and a startTime after now when
 // endTime is omitted. A future startTime with a later endTime is a window
 // that has not begun, which Render reads as an empty page, and an endTime
@@ -297,6 +298,14 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	// is the only bound, and on the WebSocket transport with neither the tail
 	// begins when it opens (followLogs, w8/288); with a startTime and no resume
 	// (the first connect) the window is the bound.
+	//
+	// The caller's own window is judged first, as Render's subscribe judges
+	// it before the upgrade (w6/338); a resume is a line's timestamp, never
+	// the caller's, so it is not.
+	if err := checkRenderWindow(q.Since, q.End, time.Now()); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	resumeTail(r, &q)
 	// Refuse invalid bounds before writing streaming headers or upgrading to
 	// WebSocket; FollowLogs' validation would otherwise run after HTTP 200/101.
@@ -504,6 +513,10 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := newProjectView(v.Get("project"), v.Get("region"), rawDoc, &q)
 	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if err := checkRenderWindow(q.Since, q.End, time.Now()); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

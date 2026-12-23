@@ -100,9 +100,9 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 	for _, end := range []string{"2026-09-07T00:00:00Z", start} {
 		t.Run(end, func(t *testing.T) {
 			// Metrics answer Render's /metrics sentence (w6/316), and Render's
-			// logs reads theirs, an empty window included (w6/328). The other
-			// log reads keep the inclusive [t, t] window (w8/043) and refuse
-			// only an inverted one, in their own words.
+			// logs reads and tail theirs, an empty window included (w6/328,
+			// w6/338). The other log reads keep the inclusive [t, t] window
+			// (w8/043) and refuse only an inverted one, in their own words.
 			const metricsMessage, logsMessage, inclusiveMessage = "end time must be after start time",
 				"start time must be before end time", "startTime must be before or equal to endTime"
 			window := `start: "` + start + `", end: "` + end + `"`
@@ -117,16 +117,9 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 				assertQueryError(t, h, `{ databaseLogs(id: "dpg-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, inclusiveMessage)
 				assertQueryError(t, h, `{ keyValueLogs(id: "red-c185th5c2rvvnhbfiltg", startTime: "`+start+`", endTime: "`+end+`") { timestamp } }`, inclusiveMessage)
 			}
-			paths := []string{"/v1/metrics/memory?resource=web", "/v1/metrics/disk?resource=pg", "/v1/logs?resource=web", "/v1/logs/values?resource=web&label=level"}
-			if inverted {
-				paths = append(paths, "/v1/logs/subscribe?resource=web")
-			}
-			for _, path := range paths {
+			for _, path := range []string{"/v1/metrics/memory?resource=web", "/v1/metrics/disk?resource=pg", "/v1/logs?resource=web", "/v1/logs/values?resource=web&label=level", "/v1/logs/subscribe?resource=web"} {
 				message := metricsMessage
-				switch {
-				case strings.HasPrefix(path, "/v1/logs/subscribe"):
-					message = inclusiveMessage
-				case strings.HasPrefix(path, "/v1/logs"):
+				if strings.HasPrefix(path, "/v1/logs") {
 					message = logsMessage
 				}
 				rec := do(t, h, http.MethodGet, path+"&startTime="+start+"&endTime="+end, testToken, "")

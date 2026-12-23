@@ -377,9 +377,11 @@ export function LogViewer({
   // Tail" (w3/m528), whose click picks Live tail (w3/m537).
   const pickLiveTail = () => onRangeChange(LIVE_TAIL);
   const watch = useNewLogsWatch({
-    enabled: isPresetRange(range) && liveSupported && !planRefused,
+    enabled:
+      isPresetRange(range) && liveSupported && !planRefused && !history.loading,
     subscription,
     since: historyWindow.endTime,
+    lines,
     resetKey: viewKey,
     createEventSource,
   });

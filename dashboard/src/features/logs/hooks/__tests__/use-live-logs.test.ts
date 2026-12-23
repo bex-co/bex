@@ -7,6 +7,7 @@ import {
   type UseNewLogsWatchOptions,
 } from "../use-live-logs";
 import { FakeEventSource } from "@/test/mocks/event-source";
+import { fromRenderLog, type RenderLog } from "../../lib/map";
 
 const workspace = vi.hoisted(() => ({ id: "tea-test" as string | null }));
 vi.mock("@/features/workspaces/context/hooks", () => ({
@@ -494,15 +495,20 @@ describe("useNewLogsWatch", () => {
       },
     },
     since,
+    lines: [],
     resetKey: "1h",
     createEventSource: watchFactory,
     ...over,
   });
+  const shown = (timestamp: string) =>
+    fromRenderLog(renderLog("shown", "bv1", timestamp) as RenderLog);
+  const startOf = (stream: FakeEventSource) =>
+    new URL(stream.url, "http://x").searchParams.get("startTime");
   beforeEach(() => {
     streams = [];
   });
 
-  it("follows the tail's filters from the frozen window's end, and offers nothing before a line", () => {
+  it("follows the tail's filters, and offers nothing before a line", () => {
     const { result } = renderHook(() => useNewLogsWatch(opts()));
     expect(streams).toHaveLength(1);
     const url = new URL(streams[0].url, "http://x");
@@ -510,8 +516,71 @@ describe("useNewLogsWatch", () => {
     expect(url.searchParams.get("type")).toBe("app");
     expect(url.searchParams.get("text")).toBe("boom");
     expect(url.searchParams.get("level")).toBe("error");
-    expect(url.searchParams.get("startTime")).toBe(since);
     expect(result.current.available).toBe(false);
+  });
+
+  // w6/338: bex-api refuses a start ahead of its clock, as Render's subscribe
+  // does, and the frozen end is the browser's clock.
+  it("starts its tail at the newest line on screen, or an hour before the frozen end when none is", () => {
+    const { rerender } = renderHook(
+      (props: Partial<UseNewLogsWatchOptions>) => useNewLogsWatch(opts(props)),
+      { initialProps: {} },
+    );
+    expect(startOf(streams[0])).toBe("2026-07-05T09:36:30.000Z");
+    rerender({
+      lines: [
+        shown("2026-07-05T10:36:20.000Z"),
+        shown("2026-07-05T10:36:25.123456Z"),
+      ],
+    });
+    expect(streams).toHaveLength(2);
+    expect(streams[0].closed).toBe(true);
+    expect(startOf(streams[1])).toBe("2026-07-05T10:36:25.123456Z");
+  });
+
+  it("still finds a new line when the browser's clock runs a minute ahead of bex-api's", () => {
+    // The frozen end is the browser's clock, a minute past bex-api's.
+    const apiNow = Date.parse(since) - 60_000;
+    const at = (ms: number) => new Date(ms).toISOString();
+    for (const lines of [[], [shown(at(apiNow - 2_000))]]) {
+      streams = [];
+      const { result, unmount } = renderHook(() =>
+        useNewLogsWatch(opts({ lines })),
+      );
+      // A start bex-api's clock has passed: no 400, which an EventSource
+      // would never retry.
+      expect(Date.parse(startOf(streams[0]) ?? "")).toBeLessThanOrEqual(apiNow);
+      // The replay, and what came before the frozen end, is not new.
+      act(() => streams[0].frame(renderLog("old", "bv1", at(apiNow - 2_000))));
+      act(() => streams[0].frame(renderLog("soon", "bv1", at(apiNow + 5_000))));
+      expect(result.current.available).toBe(false);
+      act(() => streams[0].frame(renderLog("new", "bv1", at(apiNow + 61_000))));
+      expect(result.current.available).toBe(true);
+      unmount();
+    }
+  });
+
+  it("never offers a line already on screen, even one past the frozen end", () => {
+    const after = "2026-07-05T10:36:40.000Z";
+    const { result } = renderHook(() =>
+      useNewLogsWatch(opts({ lines: [shown(after)] })),
+    );
+    act(() => streams[0].frame(renderLog("40")));
+    expect(result.current.available).toBe(false);
+    act(() => streams[0].frame(renderLog("41")));
+    expect(result.current.available).toBe(true);
+  });
+
+  it("keeps a Dismiss when only the start moves", () => {
+    const { result, rerender } = renderHook(
+      (props: Partial<UseNewLogsWatchOptions>) => useNewLogsWatch(opts(props)),
+      { initialProps: {} },
+    );
+    act(() => streams[0].frame(renderLog("45")));
+    act(() => result.current.dismiss());
+    rerender({ lines: [shown("2026-07-05T10:36:20.000Z")] });
+    expect(result.current.available).toBe(false);
+    expect(streams).toHaveLength(1);
   });
 
   it("offers Live Tail at the first line newer than the snapshot, and closes the watch", () => {

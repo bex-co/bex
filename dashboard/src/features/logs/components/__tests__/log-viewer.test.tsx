@@ -1658,6 +1658,7 @@ describe("LogViewer row menu and new-log buttons (w3/m528)", () => {
     useNewLogsWatchSpy.mock.calls.at(-1)?.[0] as {
       enabled: boolean;
       since: string;
+      lines: LogLine[];
       subscription: Record<string, unknown>;
     };
   const viewport = (container: HTMLElement) =>
@@ -1676,6 +1677,12 @@ describe("LogViewer row menu and new-log buttons (w3/m528)", () => {
       endTime: string;
     };
     expect(watchArgs().since).toBe(history.endTime);
+    // The lines on screen, whose newest the watch's tail starts at (w6/338).
+    expect(watchArgs().lines.map((line) => line.message)).toEqual([
+      "m0",
+      "m1",
+      "m2",
+    ]);
     expect(watchArgs().subscription).toMatchObject({
       resource: "web",
       type: "app",
@@ -1698,6 +1705,11 @@ describe("LogViewer row menu and new-log buttons (w3/m528)", () => {
       />,
     );
     expect(watchArgs().enabled).toBe(false);
+    // A window whose first page has not answered: no line to start from yet.
+    historyState.loading = true;
+    rerender(<LogViewer key="loading" resource="web" />);
+    expect(watchArgs().enabled).toBe(false);
+    historyState.loading = false;
     // A filter the tail cannot follow.
     rerender(
       <LogViewer

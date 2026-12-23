@@ -469,13 +469,12 @@ describe("DatastoreLogViewer level and live tail (w5/m139)", () => {
       />,
     );
     // On Last hour, the tab only watches for a new line (w3/m528): one stream
-    // from the window's end, closed when Live tail opens the tail.
+    // from its newest line, a start bex-api's clock has passed (w6/338),
+    // closed when Live tail opens the tail.
     expect(streams).toHaveLength(1);
     const watch = new URL(streams[0].url, "http://x");
     expect(watch.searchParams.get("level")).toBe("warning");
-    expect(
-      Date.parse(watch.searchParams.get("startTime") ?? ""),
-    ).toBeGreaterThan(Date.now() - 60_000);
+    expect(watch.searchParams.get("startTime")).toBe(state.lines[0].timestamp);
     await pickRange("Live tail");
     expect(streams).toHaveLength(2);
     expect(streams[0].closed).toBe(true);

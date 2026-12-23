@@ -229,9 +229,14 @@ export function ProjectLogViewer({
   // On a preset range, a new line brings up Render's "New logs in Live
   // Tail" (w3/m528), whose click picks Live tail (w3/m537).
   const watch = useNewLogsWatch({
-    enabled: isPresetRange(range) && !planRefused && !tooManyResources,
+    enabled:
+      isPresetRange(range) &&
+      !planRefused &&
+      !tooManyResources &&
+      !history.loading,
     subscription,
     since: historyWindow.endTime,
+    lines,
     resetKey: viewKey,
     createEventSource,
   });

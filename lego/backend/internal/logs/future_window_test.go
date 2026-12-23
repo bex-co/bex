@@ -116,6 +116,79 @@ func TestLogWindowsAnswerRendersRefusalsOnEverySurface(t *testing.T) {
 	}
 }
 
+// w6/338: Render's /v1/logs/subscribe refuses the same windows before it
+// upgrades (read live 2026-12-22): a startTime equal to or after endTime, and
+// a startTime alone after now. bex's tail answers them on NDJSON, SSE and
+// WebSocket alike, and for a project view, before any streaming header. Only
+// the caller's own window is judged: a reconnect resumes from a line's
+// timestamp (Last-Event-ID), which may lie ahead of the API's clock, and a
+// future endTime alone is followed.
+func TestLogTailAnswersRendersWindowRefusalsOnEveryTransport(t *testing.T) {
+	svc := newService(map[string][]string{"web-1": {"2026-07-05T00:00:01Z first boot ok"}}, sampleApp("web"), podFor("web", "web-1"))
+	srv := revalidationTestServer(svc)
+	defer srv.Close()
+	projectSvc, _ := projectFixture()
+
+	now := time.Now().UTC()
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	const order, future = "start time must be before end time", "start time must not be in the future"
+	message := func(body string) string {
+		var refusal struct{ Message string }
+		_ = json.Unmarshal([]byte(body), &refusal)
+		return refusal.Message
+	}
+	for _, tc := range []struct {
+		name, start, end, want string
+	}{
+		{"equal", at(-30 * time.Minute), at(-30 * time.Minute), order},
+		{"inverted", at(-30 * time.Minute), at(-2 * time.Hour), order},
+		{"future start alone", at(10 * time.Minute), "", future},
+		{"future start, past end", at(10 * time.Minute), at(-30 * time.Minute), order},
+		{"future equal", at(10 * time.Minute), at(10 * time.Minute), order},
+	} {
+		window := windowParams(tc.start, tc.end)
+		for _, transport := range []string{"ndjson", "sse", "ws"} {
+			status, _, body := subscribeRefusal(t, srv.URL, transport, "/v1/logs/subscribe?resource=web&"+window.Encode())
+			if status != http.StatusBadRequest || message(body) != tc.want {
+				t.Errorf("%s over %s = %d %s, want 400 %q", tc.name, transport, status, body, tc.want)
+			}
+		}
+		for _, doc := range []string{"", `{"filters":[],"version":1}`} {
+			view := url.Values{"project": {"prj-observed"}, "type": {"app"}}
+			if doc != "" {
+				view.Set("filterDocument", doc)
+			}
+			for key, value := range window {
+				view[key] = value
+			}
+			if rec := subscribeProject(t, projectSvc, view, time.Second); rec.Code != http.StatusBadRequest || message(rec.Body.String()) != tc.want {
+				t.Errorf("%s on a project view (filterDocument %q) = %d %s, want 400 %q", tc.name, doc, rec.Code, rec.Body.String(), tc.want)
+			}
+		}
+	}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	for _, tc := range []struct {
+		name, query, resume string
+	}{
+		{"a resume ahead of now", "", at(time.Minute)},
+		{"a resume ahead of now, past a startTime", "&startTime=" + url.QueryEscape(at(-time.Hour)), at(time.Minute)},
+		{"a future endTime alone", "&endTime=" + url.QueryEscape(at(time.Hour)), ""},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web"+tc.query, nil)
+		req.Header.Set("Accept", "text/event-stream")
+		if tc.resume != "" {
+			req.Header.Set("Last-Event-ID", tc.resume)
+		}
+		serveSubscribe(mux, rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s = %d %s, want the tail followed", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // restRefusal is a REST answer's 400 message, or "" for a 200.
 func restRefusal(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()

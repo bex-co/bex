@@ -461,44 +461,79 @@ export type LogSubscription = Omit<
 
 export interface UseNewLogsWatchOptions {
   /** Watch only while the explorer is paused on a preset range whose tail
-   *  could run (not refused, not a filter the tail cannot follow). */
+   *  could run (not refused, not a filter the tail cannot follow), once its
+   *  window's first page has answered. */
   enabled: boolean;
   /** What the live tail would follow: the same resource or project scope,
    *  type, text and structured filters. */
   subscription: LogSubscription;
   /** The frozen window's end (ISO): only a line newer than it is new. */
   since: string;
+  /** The lines on screen, oldest first: the watch's tail starts at the
+   *  newest (newLogsWatchStart). */
+  lines: readonly LogLine[];
   /** The explorer's range and filters: a change starts over, so a Dismiss
    *  holds until Live, the range or a filter changes. */
   resetKey: string;
   createEventSource?: EventSourceFactory;
 }
 
+// How far before the frozen end a watch with no line on screen starts its
+// tail: the shortest preset's span, so the start stays inside the window that
+// answered empty, and a browser clock up to an hour fast still names a start
+// bex-api's clock has passed.
+const EMPTY_WATCH_LOOKBACK_MS = 60 * 60 * 1000;
+
+/**
+ * Where a paused view's watch starts its tail: the newest line on screen,
+ * which bex-api stamped, or an hour before the frozen end when none is. Never
+ * the frozen end itself: that is the browser's clock, and bex-api refuses a
+ * start ahead of its own, as Render's subscribe does (w6/338), with a 400 an
+ * EventSource never retries. The client-side filter still keeps everything up
+ * to the frozen end out, so what the start replays is never new.
+ */
+function newLogsWatchStart(lines: readonly LogLine[], since: string): string {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!Number.isNaN(Date.parse(lines[i].timestamp)))
+      return lines[i].timestamp;
+  }
+  const end = Date.parse(since);
+  return Number.isNaN(end)
+    ? since
+    : new Date(end - EMPTY_WATCH_LOOKBACK_MS).toISOString();
+}
+
 /**
  * Render's "New logs in Live Tail" for bex's Live switch (w3/m528). Render
  * keeps a `logAdded` subscription open on a relative range and flags its
  * first line; a paused bex explorer opens one tail subscription from its
- * frozen window's end and closes it at the first line newer than that end.
- * The lines on screen are never touched, and the API carries at most one line
- * per pause. `available` holds until Live, the range or a filter changes, or
- * `dismiss` hides it.
+ * newest line on screen and closes it at the first line newer than its frozen
+ * window's end. The lines on screen are never touched, and the API carries
+ * only what came after them. `available` holds until Live, the range or a
+ * filter changes, or `dismiss` hides it.
  */
 export function useNewLogsWatch({
   enabled,
   subscription,
   since,
+  lines,
   resetKey,
   createEventSource = defaultCreateEventSource,
 }: UseNewLogsWatchOptions): { available: boolean; dismiss: () => void } {
   const { currentWorkspaceId } = useWorkspace();
-  const url = currentWorkspaceId
-    ? subscribeUrl({
-        ...subscription,
-        ownerId: currentWorkspaceId,
-        startTime: since,
-      })
-    : null;
-  const key = JSON.stringify([enabled, resetKey, url]);
+  const start = newLogsWatchStart(lines, since);
+  const watched = (startTime: string) =>
+    currentWorkspaceId
+      ? subscribeUrl({
+          ...subscription,
+          ownerId: currentWorkspaceId,
+          startTime,
+        })
+      : null;
+  const url = watched(start);
+  // The start is where the tail picks up, not what is watched: a Dismiss
+  // outlives it.
+  const key = JSON.stringify([enabled, resetKey, watched(""), since]);
   const [watch, setWatch] = useState({ key, found: false, dismissed: false });
   let current = watch;
   if (watch.key !== key) {
@@ -524,9 +559,13 @@ export function useNewLogsWatch({
       } catch {
         return;
       }
-      // The tail may replay the snapshot's last second: only a line newer
-      // than the frozen end is new.
-      if (compareLogTimestamps(line.timestamp, since) <= 0) return;
+      // The tail replays from its start: only a line newer than both the
+      // frozen end and the newest line on screen is new.
+      if (
+        compareLogTimestamps(line.timestamp, since) <= 0 ||
+        compareLogTimestamps(line.timestamp, start) <= 0
+      )
+        return;
       es.close();
       setWatch((previous) =>
         previous.key === key ? { ...previous, found: true } : previous,
@@ -538,7 +577,7 @@ export function useNewLogsWatch({
       if (ev && typeof ev.data !== "undefined") es.close();
     };
     return () => es.close();
-  }, [enabled, found, dismissed, url, key, since, createEventSource]);
+  }, [enabled, found, dismissed, url, key, since, start, createEventSource]);
 
   const dismiss = useCallback(
     () =>

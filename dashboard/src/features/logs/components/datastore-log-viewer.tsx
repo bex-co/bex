@@ -300,9 +300,10 @@ function DatastoreLogs({
   // Tail" (w3/m528), whose click picks Live tail (w3/m537).
   const pickLiveTail = () => setRange(LIVE_TAIL);
   const watch = useNewLogsWatch({
-    enabled: isPresetRange(range),
+    enabled: isPresetRange(range) && !history.loading,
     subscription,
     since: win.endTime,
+    lines,
     resetKey: reader,
     createEventSource,
   });
