@@ -77,8 +77,9 @@ export function isSandboxGroupNavItemActive(
 }
 
 /**
- * The open page's sidebar label, which is also its heading except on
- * Credentials (sandboxGroupPageHeadingKey). Null off the group's pages.
+ * The open page's sidebar label, which is also the heading the layout draws
+ * over it, except on Credentials (sandboxGroupPageHeadingKey). Null off the
+ * group's pages.
  */
 export function sandboxGroupPageLabelKey(
   pathname: string,
@@ -88,16 +89,14 @@ export function sandboxGroupPageLabelKey(
 }
 
 /**
- * The open page's heading: its sidebar label, except Credentials, whose page
- * Render titles "Credential Brokering" under a sidebar entry "Credentials"
- * (w6/m865). Null off the group's pages.
+ * The heading the layout draws over the open page: its sidebar label, or none
+ * on Credentials, whose page draws Render's header itself, "Credential
+ * Brokering" with Add rule beside it (w6/m1161). Null off the group's pages.
  */
 export function sandboxGroupPageHeadingKey(
   pathname: string,
   sandboxGroupId: string,
 ): SidebarNavItem["labelKey"] | null {
   const labelKey = sandboxGroupPageLabelKey(pathname, sandboxGroupId);
-  return labelKey === "sandboxGroupPages.navCredentials"
-    ? "sandboxGroupPages.credentialsTitle"
-    : labelKey;
+  return labelKey === "sandboxGroupPages.navCredentials" ? null : labelKey;
 }

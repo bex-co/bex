@@ -240,6 +240,10 @@ const ZH_SAME_AS_EN = new Set<string>([
   "usage.billingMode",
   "agentSessions.agent.muse",
   "agentSessions.agent.deepseek",
+  // Where a credential preset's keys are made (w6/m1161): Google's and
+  // Anthropic's product names, which no locale translates.
+  "sandboxGroups.credKeysGoogle",
+  "sandboxGroups.credKeysAnthropic",
   // The service-type chooser's Key Value card (w1/m684).
   "environments.chooserCard.keyvalue.title",
   // Example commands in input placeholders.

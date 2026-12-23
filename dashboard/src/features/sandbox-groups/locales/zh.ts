@@ -192,7 +192,8 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     description: "Table column header for row actions",
   },
   "sandboxGroups.credPageDescription": {
-    message: "为匹配的出站请求添加凭据，而无需向沙盒代码暴露密钥。",
+    message:
+      "保护密钥安全。凭据代理会为此组中每个沙盒发出的匹配出站请求添加凭据，因此沙盒代码永远看不到它们。",
     description:
       "Sentence under the Credentials page's heading (Render's Credential Brokering)",
   },
@@ -200,35 +201,25 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     message: "规则",
     description: "Heading of the Credentials page's list of traffic rules",
   },
-  "sandboxGroups.credManageSecrets": {
-    message: "管理密钥",
-    description: "Button that opens the list of a group's credential secrets",
-  },
   "sandboxGroups.credAddRule": {
     message: "添加规则",
     description: "Button that starts a new traffic rule",
   },
-  "sandboxGroups.credAddCredential": {
-    message: "添加凭据",
-    description:
-      "Footer button of the Credentials (secrets) dialog that starts a new traffic rule",
-  },
   "sandboxGroups.credLimitReached": {
-    message: "此组已达到 {max} 个凭据的上限。",
-    description:
-      "Notice when a sandbox group has as many credentials as it may hold",
+    message: "此组已达到 {max} 条规则的上限。",
+    description: "Notice when a sandbox group has as many rules as it may hold",
   },
   "sandboxGroups.credSaved": {
     message: "凭据已保存。",
-    description: "Status after a traffic rule was saved",
+    description: "Toast after a rule was saved",
   },
   "sandboxGroups.credRestored": {
     message: "凭据版本已恢复。",
-    description: "Status after a credential version was restored",
+    description: "Toast after a credential version was restored",
   },
   "sandboxGroups.credDeleted": {
     message: "凭据已删除。",
-    description: "Status after a credential was deleted",
+    description: "Toast after a credential was deleted",
   },
   "sandboxGroups.credLoadError": {
     message: "无法加载凭据。",
@@ -254,13 +245,12 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credDisabled": {
     message: "已禁用",
-    description:
-      "Badge on a rule that is turned off, and its state in the Summary",
+    description: "Badge on a rule that is turned off",
   },
   "sandboxGroups.credEnabled": {
     message: "已启用",
     description:
-      "Checkbox and switch that turn a rule on, and its state in the Summary",
+      "Accessible name of the switch in Edit's side panel that turns a rule on",
   },
   "sandboxGroups.credAllMethods": {
     message: "全部方法",
@@ -287,27 +277,6 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     description:
       "Rule menu item, and the confirm button, that delete a credential",
   },
-  "sandboxGroups.credSecretsTitle": {
-    message: "凭据",
-    description: "Title of the dialog that lists a group's credential secrets",
-  },
-  "sandboxGroups.credSecretsDescription": {
-    message: "管理添加到匹配请求中的密钥。",
-    description: "Sentence under the Credentials (secrets) dialog's title",
-  },
-  "sandboxGroups.credSecretsEmpty": {
-    message: "暂无凭据。",
-    description: "Credentials (secrets) dialog with no credentials",
-  },
-  "sandboxGroups.credSecretsLoadError": {
-    message: "无法加载凭据。请关闭此窗口后重试。",
-    description: "Credentials (secrets) dialog when the list could not be read",
-  },
-  "sandboxGroups.credSecretHidden": {
-    message: "密钥值已隐藏",
-    description:
-      "Accessible name of a masked secret, and its note in the Summary",
-  },
   "sandboxGroups.credDeleteTitle": {
     message: "删除凭据？",
     description: "Title of the confirmation that deletes a credential",
@@ -321,12 +290,9 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     description: "Fallback when deleting a credential fails",
   },
   "sandboxGroups.credNewRuleTitle": {
-    message: "新建流量规则",
-    description: "Title of the dialog that creates a traffic rule",
-  },
-  "sandboxGroups.credEditTitle": {
-    message: "编辑 {id}",
-    description: "Dialog title when editing a sandbox group credential",
+    message: "新建规则",
+    description:
+      "Title of the rule dialog's first step, where a provider is chosen",
   },
   "sandboxGroups.credStepProviderHelp": {
     message: "这是哪种凭据？",
@@ -338,7 +304,7 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credStepBasics": {
     message: "基本信息",
-    description: "Step and Summary section: the credential's id and secret",
+    description: "Step of the rule dialog: the credential's id and secret",
   },
   "sandboxGroups.credStepBasicsHelp": {
     message: "为凭据命名并添加其密钥值。",
@@ -346,7 +312,7 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credStepMatching": {
     message: "流量匹配",
-    description: "Step and Summary section: which requests the rule matches",
+    description: "Step of the rule dialog: which requests the rule matches",
   },
   "sandboxGroups.credStepMatchingHelp": {
     message: "选择应接收凭据的请求。",
@@ -355,7 +321,7 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credStepInjection": {
     message: "凭据注入",
     description:
-      "Step and Summary section: how the secret is added to a request",
+      "Step of the rule dialog: how the secret is added to a request",
   },
   "sandboxGroups.credStepInjectionHelp": {
     message: "选择要添加到匹配请求中的值。",
@@ -376,6 +342,36 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credSetUpCustom": {
     message: "设置凭据",
     description: "Basics step heading after choosing Custom",
+  },
+  "sandboxGroups.credSetUpKeys": {
+    message: "前往<a>{name}</a>创建 API 密钥，然后在此处提供。",
+    description:
+      "Basics' sentence after choosing a preset; <a> links to the page where the provider's keys are made, which {name} names",
+  },
+  "sandboxGroups.credKeysBex": {
+    message: "bex 账户设置",
+    description:
+      "The page of bex's account settings where API keys are made, linked from the bex API preset",
+  },
+  "sandboxGroups.credKeysOpenAI": {
+    message: "OpenAI 控制台",
+    description:
+      "OpenAI's page where API keys are made, linked from the ChatGPT preset",
+  },
+  "sandboxGroups.credKeysGoogle": {
+    message: "Google AI Studio",
+    description:
+      "Google's page where API keys are made, linked from the Google preset",
+  },
+  "sandboxGroups.credKeysAnthropic": {
+    message: "Claude Console",
+    description:
+      "Anthropic's page where API keys are made, linked from the Anthropic preset",
+  },
+  "sandboxGroups.credKeysGithub": {
+    message: "GitHub 令牌设置",
+    description:
+      "GitHub's page where tokens are made, linked from the GitHub preset",
   },
   "sandboxGroups.credFieldId": {
     message: "凭据 ID",
@@ -408,7 +404,8 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credHostName": {
     message: "主机名",
-    description: "Label of the host a rule matches",
+    description:
+      "Label of the host a rule matches, and its Summary and version history row",
   },
   "sandboxGroups.credHostHelp": {
     message: "精确的公共主机名，不含协议、端口或通配符。",
@@ -425,7 +422,8 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credAdditionalConditions": {
     message: "附加条件",
-    description: "Heading over the methods and paths a rule matches",
+    description:
+      "Heading over the methods and paths a rule matches, and the Summary section showing them",
   },
   "sandboxGroups.credMethodsLegend": {
     message: "HTTP 方法",
@@ -437,23 +435,61 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credPaths": {
     message: "路径",
-    description: "Label of the paths a rule matches",
+    description:
+      "Label of the paths a rule matches, and its Summary and version history row",
   },
   "sandboxGroups.credPathsHelp": {
-    message: "每行一个精确的绝对路径。留空则允许所有路径。",
+    message: "每行一个路径。留空则允许所有路径。",
     description: "Help under the paths",
   },
   "sandboxGroups.credPathsInvalid": {
-    message: "请使用以 / 开头的精确路径，不含模式或查询字符串。",
+    message: "请使用以 / 开头的路径，可用通配符匹配请求路径中的一个或多个段",
     description: "Error under paths that are not exact absolute paths",
+  },
+  "sandboxGroups.credPathExamples": {
+    message: "路径示例",
+    description:
+      "Accessible name and title of the popover explaining path wildcards",
+  },
+  "sandboxGroups.credPathExamplesHelp": {
+    message: "路径可以使用通配符匹配请求路径中的一个或多个段。",
+    description: "First sentence of the Path examples popover",
+  },
+  "sandboxGroups.credPathExamplesPath": {
+    message: "路径",
+    description: "Column header of the Path examples table: the path",
+  },
+  "sandboxGroups.credPathExamplesDescription": {
+    message: "说明",
+    description:
+      "Column header of the Path examples table: what the path matches",
+  },
+  "sandboxGroups.credPathExampleExact": {
+    message: "匹配路径恰好为 <c>/user</c> 的请求。",
+    description: "Path examples row; <c> marks a path, kept as it is",
+  },
+  "sandboxGroups.credPathExampleOne": {
+    message:
+      "匹配在 <c>/users</c> 与 <c>/repos</c> 之间恰好有一个段的请求（例如 <c>/users/example/repos</c>）。",
+    description: "Path examples row; <c> marks a path, kept as it is",
+  },
+  "sandboxGroups.credPathExampleMany": {
+    message: "匹配在 <c>/users</c> 与 <c>/repos</c> 之间有一个或多个段的请求。",
+    description: "Path examples row; <c> marks a path, kept as it is",
   },
   "sandboxGroups.credValues": {
     message: "值",
-    description: "Heading over the injection type, name and template",
+    description:
+      "Legend over the injection type, name and template, and the Summary section showing them",
+  },
+  "sandboxGroups.credValuesHelp": {
+    message: "在密钥所在的位置使用 {token}，例如 Bearer {token}。",
+    description:
+      "Sentence under the Values legend; {token} is the secret placeholder",
   },
   "sandboxGroups.credInjectionType": {
     message: "注入类型",
-    description: "Label of the injection type select",
+    description: "Hidden label of the injection type select",
   },
   "sandboxGroups.credInjectionHeader": {
     message: "请求头",
@@ -473,28 +509,23 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credHeaderName": {
     message: "请求头名称",
-    description: "Label of the header a Header injection sets",
+    description:
+      "Hidden label and placeholder of the header a Header injection sets",
   },
   "sandboxGroups.credCookieName": {
     message: "Cookie 名称",
-    description: "Label of the cookie a Cookie injection sets",
+    description:
+      "Hidden label and placeholder of the cookie a Cookie injection sets",
   },
   "sandboxGroups.credQueryName": {
     message: "查询参数名称",
-    description: "Label of the parameter a Query parameter injection sets",
-  },
-  "sandboxGroups.credAdvanced": {
-    message: "高级",
-    description: "Collapsible section holding the value template",
+    description:
+      "Hidden label and placeholder of the parameter a Query parameter injection sets",
   },
   "sandboxGroups.credTemplate": {
     message: "值模板",
-    description: "Label of the value template in the rule dialog",
-  },
-  "sandboxGroups.credTemplateHelp": {
-    message: "使用 {token} 表示值。例如 Bearer {token}。",
     description:
-      "Help under the value template; {token} is the secret placeholder",
+      "Hidden label of the value template, and its version history row",
   },
   "sandboxGroups.credTemplateInvalid": {
     message: "最多包含 5 次 {token}，且不含其他替换。",
@@ -505,17 +536,32 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     message: "当前密钥值",
     description: "Note in Edit that the stored secret stays",
   },
-  "sandboxGroups.credEditBasics": {
-    message: "编辑基本信息",
-    description: "Summary button that returns to Basics",
+  "sandboxGroups.credMethods": {
+    message: "方法",
+    description:
+      "Summary and version history row: the HTTP methods a rule matches",
   },
-  "sandboxGroups.credEditMatching": {
-    message: "编辑匹配",
-    description: "Summary button that returns to Traffic Matching",
+  "sandboxGroups.credRequestsMatching": {
+    message: "匹配的请求",
+    description: "Summary section: the host a rule matches",
   },
-  "sandboxGroups.credEditInjection": {
-    message: "编辑注入",
-    description: "Summary button that returns to Credential Injection",
+  "sandboxGroups.credEdit": {
+    message: "编辑",
+    description: "Button on each Summary section that returns to its step",
+  },
+  "sandboxGroups.credEditRequestsMatching": {
+    message: "编辑匹配的请求",
+    description:
+      "Accessible name of the Summary's Edit button for Requests matching",
+  },
+  "sandboxGroups.credEditAdditionalConditions": {
+    message: "编辑附加条件",
+    description:
+      "Accessible name of the Summary's Edit button for Additional conditions",
+  },
+  "sandboxGroups.credEditValues": {
+    message: "编辑值",
+    description: "Accessible name of the Summary's Edit button for Values",
   },
   "sandboxGroups.credBack": {
     message: "返回",
@@ -579,22 +625,9 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     message: "凭据配置和版本历史。密钥值从不显示。",
     description: "Sentence under the version history's title",
   },
-  "sandboxGroups.credDomain": {
-    message: "域名",
-    description: "Version history row: the host a credential matches",
-  },
-  "sandboxGroups.credRequestRules": {
-    message: "请求规则",
-    description:
-      "Version history row: the methods and paths a credential matches",
-  },
   "sandboxGroups.credInjection": {
     message: "注入",
     description: "Version history row: how a credential is injected",
-  },
-  "sandboxGroups.credHistoryTemplate": {
-    message: "模板",
-    description: "Version history row: the credential's value template",
   },
   "sandboxGroups.credHistoryError": {
     message: "无法加载版本历史。",

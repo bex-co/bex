@@ -212,7 +212,7 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credPageDescription": {
     message:
-      "Añade credenciales a las solicitudes salientes que coincidan sin exponer secretos al código de tu sandbox.",
+      "Mantén tus secretos a salvo. La intermediación de credenciales añade credenciales a las solicitudes salientes que coincidan de cada sandbox de este grupo, para que el código de tu sandbox nunca las vea.",
     description:
       "Sentence under the Credentials page's heading (Render's Credential Brokering)",
   },
@@ -220,35 +220,25 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
     message: "Reglas",
     description: "Heading of the Credentials page's list of traffic rules",
   },
-  "sandboxGroups.credManageSecrets": {
-    message: "Administrar secretos",
-    description: "Button that opens the list of a group's credential secrets",
-  },
   "sandboxGroups.credAddRule": {
     message: "Añadir regla",
     description: "Button that starts a new traffic rule",
   },
-  "sandboxGroups.credAddCredential": {
-    message: "Añadir credencial",
-    description:
-      "Footer button of the Credentials (secrets) dialog that starts a new traffic rule",
-  },
   "sandboxGroups.credLimitReached": {
-    message: "Este grupo alcanzó el límite de {max} credenciales.",
-    description:
-      "Notice when a sandbox group has as many credentials as it may hold",
+    message: "Este grupo alcanzó el límite de {max} reglas.",
+    description: "Notice when a sandbox group has as many rules as it may hold",
   },
   "sandboxGroups.credSaved": {
     message: "Credencial guardada.",
-    description: "Status after a traffic rule was saved",
+    description: "Toast after a rule was saved",
   },
   "sandboxGroups.credRestored": {
     message: "Versión de la credencial restaurada.",
-    description: "Status after a credential version was restored",
+    description: "Toast after a credential version was restored",
   },
   "sandboxGroups.credDeleted": {
     message: "Credencial eliminada.",
-    description: "Status after a credential was deleted",
+    description: "Toast after a credential was deleted",
   },
   "sandboxGroups.credLoadError": {
     message: "No se pudieron cargar las credenciales.",
@@ -277,13 +267,12 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credDisabled": {
     message: "Deshabilitada",
-    description:
-      "Badge on a rule that is turned off, and its state in the Summary",
+    description: "Badge on a rule that is turned off",
   },
   "sandboxGroups.credEnabled": {
     message: "Habilitada",
     description:
-      "Checkbox and switch that turn a rule on, and its state in the Summary",
+      "Accessible name of the switch in Edit's side panel that turns a rule on",
   },
   "sandboxGroups.credAllMethods": {
     message: "Todos los métodos",
@@ -310,29 +299,6 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
     description:
       "Rule menu item, and the confirm button, that delete a credential",
   },
-  "sandboxGroups.credSecretsTitle": {
-    message: "Credenciales",
-    description: "Title of the dialog that lists a group's credential secrets",
-  },
-  "sandboxGroups.credSecretsDescription": {
-    message:
-      "Administra los secretos que se añaden a las solicitudes que coinciden.",
-    description: "Sentence under the Credentials (secrets) dialog's title",
-  },
-  "sandboxGroups.credSecretsEmpty": {
-    message: "Aún no hay credenciales.",
-    description: "Credentials (secrets) dialog with no credentials",
-  },
-  "sandboxGroups.credSecretsLoadError": {
-    message:
-      "No se pudieron cargar las credenciales. Cierra esta ventana e inténtalo de nuevo.",
-    description: "Credentials (secrets) dialog when the list could not be read",
-  },
-  "sandboxGroups.credSecretHidden": {
-    message: "Valor secreto oculto",
-    description:
-      "Accessible name of a masked secret, and its note in the Summary",
-  },
   "sandboxGroups.credDeleteTitle": {
     message: "¿Eliminar la credencial?",
     description: "Title of the confirmation that deletes a credential",
@@ -347,12 +313,9 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
     description: "Fallback when deleting a credential fails",
   },
   "sandboxGroups.credNewRuleTitle": {
-    message: "Nueva regla de tráfico",
-    description: "Title of the dialog that creates a traffic rule",
-  },
-  "sandboxGroups.credEditTitle": {
-    message: "Editar {id}",
-    description: "Dialog title when editing a sandbox group credential",
+    message: "Nueva regla",
+    description:
+      "Title of the rule dialog's first step, where a provider is chosen",
   },
   "sandboxGroups.credStepProviderHelp": {
     message: "¿Qué tipo de credencial es?",
@@ -364,7 +327,7 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credStepBasics": {
     message: "Información básica",
-    description: "Step and Summary section: the credential's id and secret",
+    description: "Step of the rule dialog: the credential's id and secret",
   },
   "sandboxGroups.credStepBasicsHelp": {
     message: "Ponle nombre a tu credencial y añade su valor secreto.",
@@ -372,7 +335,7 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credStepMatching": {
     message: "Coincidencia de tráfico",
-    description: "Step and Summary section: which requests the rule matches",
+    description: "Step of the rule dialog: which requests the rule matches",
   },
   "sandboxGroups.credStepMatchingHelp": {
     message: "Elige las solicitudes que deben recibir credenciales.",
@@ -381,7 +344,7 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credStepInjection": {
     message: "Inyección de credenciales",
     description:
-      "Step and Summary section: how the secret is added to a request",
+      "Step of the rule dialog: how the secret is added to a request",
   },
   "sandboxGroups.credStepInjectionHelp": {
     message:
@@ -403,6 +366,36 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credSetUpCustom": {
     message: "Configurar credencial",
     description: "Basics step heading after choosing Custom",
+  },
+  "sandboxGroups.credSetUpKeys": {
+    message: "Abre <a>{name}</a> y crea una clave de API. Compártela aquí.",
+    description:
+      "Basics' sentence after choosing a preset; <a> links to the page where the provider's keys are made, which {name} names",
+  },
+  "sandboxGroups.credKeysBex": {
+    message: "la configuración de tu cuenta de bex",
+    description:
+      "The page of bex's account settings where API keys are made, linked from the bex API preset",
+  },
+  "sandboxGroups.credKeysOpenAI": {
+    message: "el panel de OpenAI",
+    description:
+      "OpenAI's page where API keys are made, linked from the ChatGPT preset",
+  },
+  "sandboxGroups.credKeysGoogle": {
+    message: "Google AI Studio",
+    description:
+      "Google's page where API keys are made, linked from the Google preset",
+  },
+  "sandboxGroups.credKeysAnthropic": {
+    message: "Claude Console",
+    description:
+      "Anthropic's page where API keys are made, linked from the Anthropic preset",
+  },
+  "sandboxGroups.credKeysGithub": {
+    message: "la configuración de tokens de GitHub",
+    description:
+      "GitHub's page where tokens are made, linked from the GitHub preset",
   },
   "sandboxGroups.credFieldId": {
     message: "ID de credencial",
@@ -437,7 +430,8 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credHostName": {
     message: "Nombre de host",
-    description: "Label of the host a rule matches",
+    description:
+      "Label of the host a rule matches, and its Summary and version history row",
   },
   "sandboxGroups.credHostHelp": {
     message: "Nombre de host público exacto, sin esquema, puerto ni comodín.",
@@ -455,7 +449,8 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credAdditionalConditions": {
     message: "Condiciones adicionales",
-    description: "Heading over the methods and paths a rule matches",
+    description:
+      "Heading over the methods and paths a rule matches, and the Summary section showing them",
   },
   "sandboxGroups.credMethodsLegend": {
     message: "Métodos HTTP",
@@ -467,25 +462,65 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credPaths": {
     message: "Rutas",
-    description: "Label of the paths a rule matches",
+    description:
+      "Label of the paths a rule matches, and its Summary and version history row",
   },
   "sandboxGroups.credPathsHelp": {
     message:
-      "Una ruta absoluta exacta por línea. Déjalo en blanco para permitir todas las rutas.",
+      "Una ruta por línea. Déjalo en blanco para permitir todas las rutas.",
     description: "Help under the paths",
   },
   "sandboxGroups.credPathsInvalid": {
     message:
-      "Usa rutas exactas que empiecen por /, sin patrones ni cadenas de consulta.",
+      "Usa rutas que empiecen por /, con comodines para coincidir con uno o más segmentos de la ruta de la solicitud",
     description: "Error under paths that are not exact absolute paths",
+  },
+  "sandboxGroups.credPathExamples": {
+    message: "Ejemplos de rutas",
+    description:
+      "Accessible name and title of the popover explaining path wildcards",
+  },
+  "sandboxGroups.credPathExamplesHelp": {
+    message:
+      "Una ruta puede usar comodines para coincidir con uno o más segmentos de la ruta de la solicitud.",
+    description: "First sentence of the Path examples popover",
+  },
+  "sandboxGroups.credPathExamplesPath": {
+    message: "Ruta",
+    description: "Column header of the Path examples table: the path",
+  },
+  "sandboxGroups.credPathExamplesDescription": {
+    message: "Descripción",
+    description:
+      "Column header of the Path examples table: what the path matches",
+  },
+  "sandboxGroups.credPathExampleExact": {
+    message: "Coincide con las solicitudes exactamente a la ruta <c>/user</c>.",
+    description: "Path examples row; <c> marks a path, kept as it is",
+  },
+  "sandboxGroups.credPathExampleOne": {
+    message:
+      "Coincide con las solicitudes con exactamente un segmento entre <c>/users</c> y <c>/repos</c> (p. ej., <c>/users/example/repos</c>).",
+    description: "Path examples row; <c> marks a path, kept as it is",
+  },
+  "sandboxGroups.credPathExampleMany": {
+    message:
+      "Coincide con las solicitudes con uno o más segmentos entre <c>/users</c> y <c>/repos</c>.",
+    description: "Path examples row; <c> marks a path, kept as it is",
   },
   "sandboxGroups.credValues": {
     message: "Valores",
-    description: "Heading over the injection type, name and template",
+    description:
+      "Legend over the injection type, name and template, and the Summary section showing them",
+  },
+  "sandboxGroups.credValuesHelp": {
+    message: "Usa {token} donde va el secreto, por ejemplo Bearer {token}.",
+    description:
+      "Sentence under the Values legend; {token} is the secret placeholder",
   },
   "sandboxGroups.credInjectionType": {
     message: "Tipo de inyección",
-    description: "Label of the injection type select",
+    description: "Hidden label of the injection type select",
   },
   "sandboxGroups.credInjectionHeader": {
     message: "Encabezado",
@@ -505,28 +540,23 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credHeaderName": {
     message: "Nombre del encabezado",
-    description: "Label of the header a Header injection sets",
+    description:
+      "Hidden label and placeholder of the header a Header injection sets",
   },
   "sandboxGroups.credCookieName": {
     message: "Nombre de la cookie",
-    description: "Label of the cookie a Cookie injection sets",
+    description:
+      "Hidden label and placeholder of the cookie a Cookie injection sets",
   },
   "sandboxGroups.credQueryName": {
     message: "Nombre del parámetro de consulta",
-    description: "Label of the parameter a Query parameter injection sets",
-  },
-  "sandboxGroups.credAdvanced": {
-    message: "Avanzado",
-    description: "Collapsible section holding the value template",
+    description:
+      "Hidden label and placeholder of the parameter a Query parameter injection sets",
   },
   "sandboxGroups.credTemplate": {
     message: "Plantilla de valor",
-    description: "Label of the value template in the rule dialog",
-  },
-  "sandboxGroups.credTemplateHelp": {
-    message: "Usa {token} para el valor. Por ejemplo, Bearer {token}.",
     description:
-      "Help under the value template; {token} is the secret placeholder",
+      "Hidden label of the value template, and its version history row",
   },
   "sandboxGroups.credTemplateInvalid": {
     message:
@@ -538,17 +568,32 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
     message: "Valor secreto actual",
     description: "Note in Edit that the stored secret stays",
   },
-  "sandboxGroups.credEditBasics": {
-    message: "Editar información básica",
-    description: "Summary button that returns to Basics",
+  "sandboxGroups.credMethods": {
+    message: "Métodos",
+    description:
+      "Summary and version history row: the HTTP methods a rule matches",
   },
-  "sandboxGroups.credEditMatching": {
-    message: "Editar coincidencia",
-    description: "Summary button that returns to Traffic Matching",
+  "sandboxGroups.credRequestsMatching": {
+    message: "Solicitudes que coinciden",
+    description: "Summary section: the host a rule matches",
   },
-  "sandboxGroups.credEditInjection": {
-    message: "Editar inyección",
-    description: "Summary button that returns to Credential Injection",
+  "sandboxGroups.credEdit": {
+    message: "Editar",
+    description: "Button on each Summary section that returns to its step",
+  },
+  "sandboxGroups.credEditRequestsMatching": {
+    message: "Editar solicitudes que coinciden",
+    description:
+      "Accessible name of the Summary's Edit button for Requests matching",
+  },
+  "sandboxGroups.credEditAdditionalConditions": {
+    message: "Editar condiciones adicionales",
+    description:
+      "Accessible name of the Summary's Edit button for Additional conditions",
+  },
+  "sandboxGroups.credEditValues": {
+    message: "Editar valores",
+    description: "Accessible name of the Summary's Edit button for Values",
   },
   "sandboxGroups.credBack": {
     message: "Atrás",
@@ -614,22 +659,9 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
       "Configuración e historial de versiones de la credencial. Los valores secretos nunca se muestran.",
     description: "Sentence under the version history's title",
   },
-  "sandboxGroups.credDomain": {
-    message: "Dominio",
-    description: "Version history row: the host a credential matches",
-  },
-  "sandboxGroups.credRequestRules": {
-    message: "Reglas de solicitud",
-    description:
-      "Version history row: the methods and paths a credential matches",
-  },
   "sandboxGroups.credInjection": {
     message: "Inyección",
     description: "Version history row: how a credential is injected",
-  },
-  "sandboxGroups.credHistoryTemplate": {
-    message: "Plantilla",
-    description: "Version history row: the credential's value template",
   },
   "sandboxGroups.credHistoryError": {
     message: "No se pudo cargar el historial de versiones.",

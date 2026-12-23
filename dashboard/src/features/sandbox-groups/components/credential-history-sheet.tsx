@@ -16,8 +16,13 @@ import {
   useSandboxGroupCredentialVersions,
   type SandboxGroupCredential,
 } from "@/features/sandbox-groups/hooks/use-sandbox-group-credentials";
-import { CREDENTIAL_TEMPLATE_PLACEHOLDER } from "@/features/sandbox-groups/lib/credential-presets";
+import {
+  CREDENTIAL_INJECTION_LABEL,
+  CREDENTIAL_TEMPLATE_PLACEHOLDER,
+  toInjectionType,
+} from "@/features/sandbox-groups/lib/credential-presets";
 import { CredentialVersionsSkeleton } from "@/features/sandbox-groups/components/sandbox-group-skeletons";
+import { CredentialDetailRows } from "@/features/sandbox-groups/components/traffic-rule-dialog";
 
 export interface CredentialHistorySheetProps {
   sandboxGroupId: string;
@@ -36,9 +41,10 @@ export interface CredentialHistorySheetProps {
 
 /**
  * Render's version history (w6/m865, docs/render-artifacts/sandbox-groups.md
- * § Credentials): a side sheet with the rule's configuration, then its
- * retained versions, newest first, each restorable but the current one by a
- * caller who manages secrets, after "Restore version N?".
+ * § Credentials): a side sheet with the rule's configuration in Render's rows
+ * of 2026-12-22 (Host name, Methods, Paths, Injection, Value template,
+ * w6/m1161), then its retained versions, newest first, each restorable but
+ * the current one by a caller who manages secrets, after "Restore version N?".
  */
 export function CredentialHistorySheet({
   sandboxGroupId,
@@ -71,10 +77,32 @@ export function CredentialHistorySheet({
     onRestored();
   };
 
-  const rules = [
-    credential.methods.join(", ") || t("sandboxGroups.credAllMethods"),
-    credential.paths.join(", ") || t("sandboxGroups.credAllPaths"),
-  ].join(" · ");
+  const { injection } = credential;
+  const rows = [
+    [t("sandboxGroups.credHostName"), credential.domain],
+    [
+      t("sandboxGroups.credMethods"),
+      credential.methods.join(", ") || t("sandboxGroups.credAllMethods"),
+    ],
+    [
+      t("sandboxGroups.credPaths"),
+      credential.paths.join(", ") || t("sandboxGroups.credAllPaths"),
+    ],
+    [
+      t("sandboxGroups.credInjection"),
+      [
+        t(CREDENTIAL_INJECTION_LABEL[toInjectionType(injection.type)]),
+        injection.name,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ],
+    [
+      t("sandboxGroups.credTemplate"),
+      injection.template ?? CREDENTIAL_TEMPLATE_PLACEHOLDER,
+      true,
+    ],
+  ] as const;
 
   return (
     <>
@@ -96,31 +124,7 @@ export function CredentialHistorySheet({
             </SheetDescription>
           </SheetHeader>
           <div className="space-y-6 px-4 pb-6">
-            <dl className="text-muted-foreground space-y-2 text-xs break-words">
-              <dt className="text-foreground">
-                {t("sandboxGroups.credDomain")}
-              </dt>
-              <dd>{credential.domain}</dd>
-              <dt className="text-foreground">
-                {t("sandboxGroups.credRequestRules")}
-              </dt>
-              <dd>{rules}</dd>
-              <dt className="text-foreground">
-                {t("sandboxGroups.credInjection")}
-              </dt>
-              <dd>
-                {[credential.injection.type, credential.injection.name]
-                  .filter(Boolean)
-                  .join(" ")}
-              </dd>
-              <dt className="text-foreground">
-                {t("sandboxGroups.credHistoryTemplate")}
-              </dt>
-              <dd className="font-mono">
-                {credential.injection.template ??
-                  CREDENTIAL_TEMPLATE_PLACEHOLDER}
-              </dd>
-            </dl>
+            <CredentialDetailRows rows={rows} className="text-xs" />
             {loading ? (
               <CredentialVersionsSkeleton />
             ) : error && versions.length === 0 ? (

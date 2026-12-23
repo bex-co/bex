@@ -1,16 +1,9 @@
 import { useState } from "react";
-import { AlertCircle, KeyRound, MoreHorizontal, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { AlertCircle, MoreHorizontal } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/common/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,25 +30,27 @@ import { CredentialHistorySheet } from "@/features/sandbox-groups/components/cre
 import { useSandboxGroupDetail } from "@/features/sandbox-group-pages/lib/group-detail";
 import {
   CredentialRulesSkeleton,
-  CredentialsDescription,
-  CredentialsToolbarFrame,
+  CredentialsAddRuleFrame,
+  CredentialsHeader,
+  CredentialsRulesHeading,
 } from "./group-page-skeletons";
 
 type Open =
   | { kind: "create" }
-  | { kind: "secrets" }
   | { kind: "edit" | "history" | "delete"; credential: SandboxGroupCredential };
 
 /**
- * A sandbox group's Credentials page, Render's "Credential Brokering"
- * (w6/m865, docs/render-artifacts/sandbox-groups.md § Credentials): the rules
- * the group's sandboxes' outbound requests are matched against, each opening
- * Edit or its version history, with a menu of Version history, Edit
- * credential and Delete credential, Manage secrets, and Add rule up to the
- * group's 25. Who may do what is ADR122's split: anyone who can read the
- * group reads the rules, a Developer adds rules and edits a rule's
- * configuration (Render's create needs no Admin since 2026-12-22, w6/332), and
- * an Admin deletes and restores rules and changes a rule's domain and secret.
+ * A sandbox group's Credentials page, Render's "Credential Brokering" as its
+ * bundle of 2026-12-22 draws it (w6/m1161, docs/render-artifacts/
+ * sandbox-groups.md § Credentials): a header with Add rule up to the group's
+ * 25 rules, then the rules the group's sandboxes' outbound requests are
+ * matched against, each opening Edit or its version history, with a menu of
+ * Version history, Edit credential and Delete credential. A save, a restore
+ * and a delete are said in a toast. Who may do what is ADR122's split: anyone
+ * who can read the group reads the rules, a Developer adds rules and edits a
+ * rule's configuration (Render's create needs no Admin since 2026-12-22,
+ * w6/332), and an Admin deletes and restores rules and changes a rule's
+ * domain and secret.
  */
 export function SandboxGroupCredentialsPage() {
   const { t } = useTranslations();
@@ -70,29 +65,23 @@ export function SandboxGroupCredentialsPage() {
     useSandboxGroupCredentials(group.id, group.ownerId);
   const mutations = useSandboxGroupCredentialMutations(group.id, group.ownerId);
   const [open, setOpen] = useState<Open | null>(null);
-  const [status, setStatus] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState("");
 
   const atLimit = credentials.length >= MAX_GROUP_CREDENTIALS;
   const close = () => setOpen(null);
   const done = (message: string) => {
     setOpen(null);
-    setStatus(message);
+    toast.success(message);
     void refetch();
-  };
-  const create = () => {
-    setStatus("");
-    setOpen({ kind: "create" });
   };
 
   const confirmDelete = async (credential: SandboxGroupCredential) => {
     if (deleting) return;
     setDeleting(true);
-    setDeleteError("");
     const failure = await mutations.deleteCredential(credential.id);
     setDeleting(false);
-    if (failure) setDeleteError(failure);
+    // A failure keeps the confirmation open, as Render's does.
+    if (failure) toast.error(failure);
     else done(t("sandboxGroups.credDeleted"));
   };
 
@@ -125,10 +114,7 @@ export function SandboxGroupCredentialsPage() {
         {canManageSecrets ? (
           <DropdownMenuItem
             variant="destructive"
-            onSelect={() => {
-              setDeleteError("");
-              setOpen({ kind: "delete", credential });
-            }}
+            onSelect={() => setOpen({ kind: "delete", credential })}
           >
             {t("sandboxGroups.credMenuDelete")}
           </DropdownMenuItem>
@@ -157,7 +143,7 @@ export function SandboxGroupCredentialsPage() {
   if (capsLoading) {
     body = (
       <>
-        <CredentialsToolbarFrame />
+        <CredentialsRulesHeading pending />
         <CredentialRulesSkeleton rows={group.credentialCount ?? 0} />
       </>
     );
@@ -172,34 +158,7 @@ export function SandboxGroupCredentialsPage() {
   } else {
     body = (
       <>
-        <div
-          data-skeleton-region="credentials-toolbar"
-          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3"
-        >
-          <h3 className="text-base font-semibold">
-            {t("sandboxGroups.credRules")}
-          </h3>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setOpen({ kind: "secrets" })}
-            >
-              {t("sandboxGroups.credManageSecrets")}
-            </Button>
-            {canEdit ? (
-              <Button size="sm" disabled={atLimit} onClick={create}>
-                <Plus aria-hidden="true" />
-                {t("sandboxGroups.credAddRule")}
-              </Button>
-            ) : null}
-          </div>
-        </div>
-        {status ? (
-          <Alert role="status">
-            <AlertDescription>{status}</AlertDescription>
-          </Alert>
-        ) : null}
+        <CredentialsRulesHeading />
         {atLimit ? (
           <Alert role="note">
             <AlertDescription>
@@ -245,10 +204,13 @@ export function SandboxGroupCredentialsPage() {
                   }
                 >
                   <ProviderTile preset={presetForDomain(credential.domain)} />
-                  <span className="grid min-w-0 flex-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-x-2">
                       <span className="text-sm font-semibold [overflow-wrap:anywhere]">
                         {credential.id}
+                      </span>
+                      <span className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
+                        {credential.domain}
                       </span>
                       {!credential.enabled ? (
                         <Badge variant="outline">
@@ -256,17 +218,12 @@ export function SandboxGroupCredentialsPage() {
                         </Badge>
                       ) : null}
                     </span>
-                    <span className="min-w-0">
-                      <span className="block text-sm [overflow-wrap:anywhere]">
-                        {credential.domain}
-                      </span>
-                      <span className="text-muted-foreground block font-mono text-xs [overflow-wrap:anywhere]">
-                        {credential.methods.join(", ") ||
-                          t("sandboxGroups.credAllMethods")}
-                        {" · "}
-                        {credential.paths.join(", ") ||
-                          t("sandboxGroups.credAllPaths")}
-                      </span>
+                    <span className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
+                      {credential.methods.join(", ") ||
+                        t("sandboxGroups.credAllMethods")}
+                      {" · "}
+                      {credential.paths.join(", ") ||
+                        t("sandboxGroups.credAllPaths")}
                     </span>
                   </span>
                 </button>
@@ -281,76 +238,21 @@ export function SandboxGroupCredentialsPage() {
 
   return (
     <div className="space-y-4">
-      <CredentialsDescription />
+      <CredentialsHeader
+        action={
+          capsLoading ? (
+            <CredentialsAddRuleFrame />
+          ) : canView && canEdit ? (
+            <Button
+              disabled={atLimit}
+              onClick={() => setOpen({ kind: "create" })}
+            >
+              {t("sandboxGroups.credAddRule")}
+            </Button>
+          ) : null
+        }
+      />
       {body}
-
-      {open?.kind === "secrets" ? (
-        <Dialog open onOpenChange={(next) => !next && close()}>
-          <DialogContent className="flex max-h-[calc(100dvh-4rem)] flex-col">
-            <DialogHeader className="shrink-0">
-              <DialogTitle>{t("sandboxGroups.credSecretsTitle")}</DialogTitle>
-              <DialogDescription>
-                {t("sandboxGroups.credSecretsDescription")}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="min-h-0 overflow-y-auto">
-              {loading && credentials.length === 0 ? (
-                <CredentialRulesSkeleton rows={group.credentialCount ?? 0} />
-              ) : error && credentials.length === 0 ? (
-                <p role="alert" className="text-destructive text-sm">
-                  {t("sandboxGroups.credSecretsLoadError")}
-                </p>
-              ) : credentials.length === 0 ? (
-                <p className="text-muted-foreground text-sm">
-                  {t("sandboxGroups.credSecretsEmpty")}
-                </p>
-              ) : (
-                <ul className="divide-y">
-                  {credentials.map((credential) => (
-                    <li key={credential.id} className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        className="hover:bg-accent flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md py-2 text-left"
-                        onClick={() => setOpen({ kind: "history", credential })}
-                      >
-                        <span className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
-                          <KeyRound className="size-4" aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-sm break-all">
-                            {credential.id}
-                          </span>
-                          <span
-                            className="text-muted-foreground block font-mono text-xs"
-                            aria-label={t("sandboxGroups.credSecretHidden")}
-                          >
-                            ••••••••••••••••••••
-                          </span>
-                        </span>
-                      </button>
-                      {menu(credential)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {atLimit ? (
-                <p className="text-muted-foreground mt-3 text-xs">
-                  {t("sandboxGroups.credLimitReached", {
-                    max: MAX_GROUP_CREDENTIALS,
-                  })}
-                </p>
-              ) : null}
-            </div>
-            {canEdit ? (
-              <DialogFooter className="shrink-0">
-                <Button disabled={atLimit} onClick={create}>
-                  {t("sandboxGroups.credAddCredential")}
-                </Button>
-              </DialogFooter>
-            ) : null}
-          </DialogContent>
-        </Dialog>
-      ) : null}
 
       {(open?.kind === "create" || open?.kind === "edit") && canEdit ? (
         <TrafficRuleDialog
@@ -391,14 +293,7 @@ export function SandboxGroupCredentialsPage() {
           pending={deleting}
           closeOnConfirm={false}
           onConfirm={() => void confirmDelete(open.credential)}
-        >
-          {deleteError ? (
-            <Alert variant="destructive" role="alert">
-              <AlertCircle className="size-4" />
-              <AlertDescription>{deleteError}</AlertDescription>
-            </Alert>
-          ) : null}
-        </ConfirmDialog>
+        />
       ) : null}
     </div>
   );

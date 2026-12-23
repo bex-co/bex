@@ -197,7 +197,7 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credPageDescription": {
     message:
-      "샌드박스 코드에 시크릿을 노출하지 않고 일치하는 아웃바운드 요청에 자격 증명을 추가합니다.",
+      "시크릿을 안전하게 보호하세요. 자격 증명 브로커링은 이 그룹의 모든 샌드박스에서 나가는 일치하는 요청에 자격 증명을 추가하므로 샌드박스 코드는 이를 볼 수 없습니다.",
     description:
       "Sentence under the Credentials page's heading (Render's Credential Brokering)",
   },
@@ -205,35 +205,25 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     message: "규칙",
     description: "Heading of the Credentials page's list of traffic rules",
   },
-  "sandboxGroups.credManageSecrets": {
-    message: "시크릿 관리",
-    description: "Button that opens the list of a group's credential secrets",
-  },
   "sandboxGroups.credAddRule": {
     message: "규칙 추가",
     description: "Button that starts a new traffic rule",
   },
-  "sandboxGroups.credAddCredential": {
-    message: "자격 증명 추가",
-    description:
-      "Footer button of the Credentials (secrets) dialog that starts a new traffic rule",
-  },
   "sandboxGroups.credLimitReached": {
-    message: "이 그룹은 자격 증명 한도({max}개)에 도달했습니다.",
-    description:
-      "Notice when a sandbox group has as many credentials as it may hold",
+    message: "이 그룹은 규칙 한도({max}개)에 도달했습니다.",
+    description: "Notice when a sandbox group has as many rules as it may hold",
   },
   "sandboxGroups.credSaved": {
     message: "자격 증명을 저장했습니다.",
-    description: "Status after a traffic rule was saved",
+    description: "Toast after a rule was saved",
   },
   "sandboxGroups.credRestored": {
     message: "자격 증명 버전을 복원했습니다.",
-    description: "Status after a credential version was restored",
+    description: "Toast after a credential version was restored",
   },
   "sandboxGroups.credDeleted": {
     message: "자격 증명을 삭제했습니다.",
-    description: "Status after a credential was deleted",
+    description: "Toast after a credential was deleted",
   },
   "sandboxGroups.credLoadError": {
     message: "자격 증명을 불러올 수 없습니다.",
@@ -260,13 +250,12 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credDisabled": {
     message: "비활성화됨",
-    description:
-      "Badge on a rule that is turned off, and its state in the Summary",
+    description: "Badge on a rule that is turned off",
   },
   "sandboxGroups.credEnabled": {
     message: "활성화됨",
     description:
-      "Checkbox and switch that turn a rule on, and its state in the Summary",
+      "Accessible name of the switch in Edit's side panel that turns a rule on",
   },
   "sandboxGroups.credAllMethods": {
     message: "모든 메서드",
@@ -293,27 +282,6 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description:
       "Rule menu item, and the confirm button, that delete a credential",
   },
-  "sandboxGroups.credSecretsTitle": {
-    message: "자격 증명",
-    description: "Title of the dialog that lists a group's credential secrets",
-  },
-  "sandboxGroups.credSecretsDescription": {
-    message: "일치하는 요청에 추가되는 시크릿을 관리합니다.",
-    description: "Sentence under the Credentials (secrets) dialog's title",
-  },
-  "sandboxGroups.credSecretsEmpty": {
-    message: "아직 자격 증명이 없습니다.",
-    description: "Credentials (secrets) dialog with no credentials",
-  },
-  "sandboxGroups.credSecretsLoadError": {
-    message: "자격 증명을 불러올 수 없습니다. 이 창을 닫고 다시 시도하세요.",
-    description: "Credentials (secrets) dialog when the list could not be read",
-  },
-  "sandboxGroups.credSecretHidden": {
-    message: "시크릿 값 숨김",
-    description:
-      "Accessible name of a masked secret, and its note in the Summary",
-  },
   "sandboxGroups.credDeleteTitle": {
     message: "자격 증명을 삭제할까요?",
     description: "Title of the confirmation that deletes a credential",
@@ -328,12 +296,9 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Fallback when deleting a credential fails",
   },
   "sandboxGroups.credNewRuleTitle": {
-    message: "새 트래픽 규칙",
-    description: "Title of the dialog that creates a traffic rule",
-  },
-  "sandboxGroups.credEditTitle": {
-    message: "{id} 편집",
-    description: "Dialog title when editing a sandbox group credential",
+    message: "새 규칙",
+    description:
+      "Title of the rule dialog's first step, where a provider is chosen",
   },
   "sandboxGroups.credStepProviderHelp": {
     message: "어떤 종류의 자격 증명인가요?",
@@ -345,7 +310,7 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credStepBasics": {
     message: "기본 정보",
-    description: "Step and Summary section: the credential's id and secret",
+    description: "Step of the rule dialog: the credential's id and secret",
   },
   "sandboxGroups.credStepBasicsHelp": {
     message: "자격 증명의 이름을 지정하고 시크릿 값을 추가하세요.",
@@ -353,7 +318,7 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credStepMatching": {
     message: "트래픽 매칭",
-    description: "Step and Summary section: which requests the rule matches",
+    description: "Step of the rule dialog: which requests the rule matches",
   },
   "sandboxGroups.credStepMatchingHelp": {
     message: "자격 증명을 받을 요청을 선택하세요.",
@@ -362,7 +327,7 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credStepInjection": {
     message: "자격 증명 삽입",
     description:
-      "Step and Summary section: how the secret is added to a request",
+      "Step of the rule dialog: how the secret is added to a request",
   },
   "sandboxGroups.credStepInjectionHelp": {
     message: "일치하는 요청에 추가할 값을 선택하세요.",
@@ -383,6 +348,36 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credSetUpCustom": {
     message: "자격 증명 설정",
     description: "Basics step heading after choosing Custom",
+  },
+  "sandboxGroups.credSetUpKeys": {
+    message: "<a>{name}</a>에서 API 키를 만든 다음 여기에 공유하세요.",
+    description:
+      "Basics' sentence after choosing a preset; <a> links to the page where the provider's keys are made, which {name} names",
+  },
+  "sandboxGroups.credKeysBex": {
+    message: "bex 계정 설정",
+    description:
+      "The page of bex's account settings where API keys are made, linked from the bex API preset",
+  },
+  "sandboxGroups.credKeysOpenAI": {
+    message: "OpenAI 대시보드",
+    description:
+      "OpenAI's page where API keys are made, linked from the ChatGPT preset",
+  },
+  "sandboxGroups.credKeysGoogle": {
+    message: "Google AI Studio",
+    description:
+      "Google's page where API keys are made, linked from the Google preset",
+  },
+  "sandboxGroups.credKeysAnthropic": {
+    message: "Claude Console",
+    description:
+      "Anthropic's page where API keys are made, linked from the Anthropic preset",
+  },
+  "sandboxGroups.credKeysGithub": {
+    message: "GitHub 토큰 설정",
+    description:
+      "GitHub's page where tokens are made, linked from the GitHub preset",
   },
   "sandboxGroups.credFieldId": {
     message: "자격 증명 ID",
@@ -415,7 +410,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credHostName": {
     message: "호스트 이름",
-    description: "Label of the host a rule matches",
+    description:
+      "Label of the host a rule matches, and its Summary and version history row",
   },
   "sandboxGroups.credHostHelp": {
     message: "스킴, 포트, 와일드카드가 없는 정확한 공개 호스트 이름입니다.",
@@ -432,7 +428,8 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credAdditionalConditions": {
     message: "추가 조건",
-    description: "Heading over the methods and paths a rule matches",
+    description:
+      "Heading over the methods and paths a rule matches, and the Summary section showing them",
   },
   "sandboxGroups.credMethodsLegend": {
     message: "HTTP 메서드",
@@ -444,24 +441,65 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credPaths": {
     message: "경로",
-    description: "Label of the paths a rule matches",
+    description:
+      "Label of the paths a rule matches, and its Summary and version history row",
   },
   "sandboxGroups.credPathsHelp": {
-    message:
-      "한 줄에 정확한 절대 경로 하나. 모든 경로를 허용하려면 비워 두세요.",
+    message: "한 줄에 경로 하나. 모든 경로를 허용하려면 비워 두세요.",
     description: "Help under the paths",
   },
   "sandboxGroups.credPathsInvalid": {
-    message: "/로 시작하는 정확한 경로를 패턴이나 쿼리 문자열 없이 사용하세요.",
+    message:
+      "/로 시작하는 경로를 사용하세요. 와일드카드로 요청 경로의 세그먼트 하나 이상과 일치시킬 수 있습니다",
     description: "Error under paths that are not exact absolute paths",
+  },
+  "sandboxGroups.credPathExamples": {
+    message: "경로 예시",
+    description:
+      "Accessible name and title of the popover explaining path wildcards",
+  },
+  "sandboxGroups.credPathExamplesHelp": {
+    message:
+      "경로에 와일드카드를 사용해 요청 경로의 세그먼트 하나 이상과 일치시킬 수 있습니다.",
+    description: "First sentence of the Path examples popover",
+  },
+  "sandboxGroups.credPathExamplesPath": {
+    message: "경로",
+    description: "Column header of the Path examples table: the path",
+  },
+  "sandboxGroups.credPathExamplesDescription": {
+    message: "설명",
+    description:
+      "Column header of the Path examples table: what the path matches",
+  },
+  "sandboxGroups.credPathExampleExact": {
+    message: "정확히 <c>/user</c> 경로로 가는 요청과 일치합니다.",
+    description: "Path examples row; <c> marks a path, kept as it is",
+  },
+  "sandboxGroups.credPathExampleOne": {
+    message:
+      "<c>/users</c>와 <c>/repos</c> 사이에 세그먼트가 정확히 하나 있는 요청과 일치합니다(예: <c>/users/example/repos</c>).",
+    description: "Path examples row; <c> marks a path, kept as it is",
+  },
+  "sandboxGroups.credPathExampleMany": {
+    message:
+      "<c>/users</c>와 <c>/repos</c> 사이에 세그먼트가 하나 이상 있는 요청과 일치합니다.",
+    description: "Path examples row; <c> marks a path, kept as it is",
   },
   "sandboxGroups.credValues": {
     message: "값",
-    description: "Heading over the injection type, name and template",
+    description:
+      "Legend over the injection type, name and template, and the Summary section showing them",
+  },
+  "sandboxGroups.credValuesHelp": {
+    message:
+      "시크릿이 들어갈 자리에 {token}을(를) 사용하세요. 예: Bearer {token}",
+    description:
+      "Sentence under the Values legend; {token} is the secret placeholder",
   },
   "sandboxGroups.credInjectionType": {
     message: "삽입 유형",
-    description: "Label of the injection type select",
+    description: "Hidden label of the injection type select",
   },
   "sandboxGroups.credInjectionHeader": {
     message: "헤더",
@@ -481,28 +519,23 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credHeaderName": {
     message: "헤더 이름",
-    description: "Label of the header a Header injection sets",
+    description:
+      "Hidden label and placeholder of the header a Header injection sets",
   },
   "sandboxGroups.credCookieName": {
     message: "쿠키 이름",
-    description: "Label of the cookie a Cookie injection sets",
+    description:
+      "Hidden label and placeholder of the cookie a Cookie injection sets",
   },
   "sandboxGroups.credQueryName": {
     message: "쿼리 매개변수 이름",
-    description: "Label of the parameter a Query parameter injection sets",
-  },
-  "sandboxGroups.credAdvanced": {
-    message: "고급",
-    description: "Collapsible section holding the value template",
+    description:
+      "Hidden label and placeholder of the parameter a Query parameter injection sets",
   },
   "sandboxGroups.credTemplate": {
     message: "값 템플릿",
-    description: "Label of the value template in the rule dialog",
-  },
-  "sandboxGroups.credTemplateHelp": {
-    message: "값에는 {token}을(를) 사용하세요. 예: Bearer {token}",
     description:
-      "Help under the value template; {token} is the secret placeholder",
+      "Hidden label of the value template, and its version history row",
   },
   "sandboxGroups.credTemplateInvalid": {
     message: "{token}은(는) 최대 5번까지 포함하고 다른 치환은 사용하지 마세요.",
@@ -513,17 +546,32 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     message: "현재 시크릿 값",
     description: "Note in Edit that the stored secret stays",
   },
-  "sandboxGroups.credEditBasics": {
-    message: "기본 정보 편집",
-    description: "Summary button that returns to Basics",
+  "sandboxGroups.credMethods": {
+    message: "메서드",
+    description:
+      "Summary and version history row: the HTTP methods a rule matches",
   },
-  "sandboxGroups.credEditMatching": {
-    message: "매칭 편집",
-    description: "Summary button that returns to Traffic Matching",
+  "sandboxGroups.credRequestsMatching": {
+    message: "일치하는 요청",
+    description: "Summary section: the host a rule matches",
   },
-  "sandboxGroups.credEditInjection": {
-    message: "삽입 편집",
-    description: "Summary button that returns to Credential Injection",
+  "sandboxGroups.credEdit": {
+    message: "편집",
+    description: "Button on each Summary section that returns to its step",
+  },
+  "sandboxGroups.credEditRequestsMatching": {
+    message: "일치하는 요청 편집",
+    description:
+      "Accessible name of the Summary's Edit button for Requests matching",
+  },
+  "sandboxGroups.credEditAdditionalConditions": {
+    message: "추가 조건 편집",
+    description:
+      "Accessible name of the Summary's Edit button for Additional conditions",
+  },
+  "sandboxGroups.credEditValues": {
+    message: "값 편집",
+    description: "Accessible name of the Summary's Edit button for Values",
   },
   "sandboxGroups.credBack": {
     message: "뒤로",
@@ -589,22 +637,9 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
       "자격 증명 구성 및 버전 기록입니다. 시크릿 값은 표시되지 않습니다.",
     description: "Sentence under the version history's title",
   },
-  "sandboxGroups.credDomain": {
-    message: "도메인",
-    description: "Version history row: the host a credential matches",
-  },
-  "sandboxGroups.credRequestRules": {
-    message: "요청 규칙",
-    description:
-      "Version history row: the methods and paths a credential matches",
-  },
   "sandboxGroups.credInjection": {
     message: "삽입",
     description: "Version history row: how a credential is injected",
-  },
-  "sandboxGroups.credHistoryTemplate": {
-    message: "템플릿",
-    description: "Version history row: the credential's value template",
   },
   "sandboxGroups.credHistoryError": {
     message: "버전 기록을 불러올 수 없습니다.",

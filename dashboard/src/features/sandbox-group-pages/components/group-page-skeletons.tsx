@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import type { ReactNode } from "react";
 import {
   ReservedButton,
   ReservedText,
@@ -351,68 +351,82 @@ export function SandboxGroupSettingsSkeleton({
 }
 
 /**
- * Render's sentence under the Credentials page's heading (w6/m865); the
- * pending frame lays it out invisibly so it wraps where the page's will.
+ * The Credentials page's header, Render's page header since its bundle of
+ * 2026-12-22 (w6/m1161): "Credential Brokering" over Render's sentence, with
+ * `action` (Add rule) beside them. The pending frame lays the copy out
+ * invisibly so it wraps where the page's will.
  */
-export function CredentialsDescription({
+export function CredentialsHeader({
+  action,
   pending = false,
 }: {
+  action?: ReactNode;
   pending?: boolean;
 }) {
   const { t } = useTranslations();
+  const title = t("sandboxGroupPages.credentialsTitle");
   const text = t("sandboxGroups.credPageDescription");
   return (
-    <p
-      data-skeleton-region="credentials-description"
-      className="text-muted-foreground relative text-sm"
-    >
-      {pending ? <ReservedText>{text}</ReservedText> : text}
-    </p>
-  );
-}
-
-/**
- * The Credentials page's Rules row while it loads: the heading, Manage
- * secrets and, for a caller who may add rules (or while that is not known
- * yet), Add rule.
- */
-export function CredentialsToolbarFrame() {
-  const { t } = useTranslations();
-  const { canManage, loading } = useCapabilities();
-  return (
     <div
-      data-skeleton-region="credentials-toolbar"
-      aria-hidden="true"
-      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3"
+      data-skeleton-region="credentials-header"
+      className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3"
     >
-      <h3 className="relative text-base font-semibold">
-        <ReservedText>{t("sandboxGroups.credRules")}</ReservedText>
-      </h3>
-      <div className="flex flex-wrap items-center gap-2">
-        <ReservedButton variant="outline" size="sm">
-          {t("sandboxGroups.credManageSecrets")}
-        </ReservedButton>
-        {loading || canManage ? (
-          <ReservedButton variant="default" size="sm">
-            <Plus aria-hidden="true" />
-            {t("sandboxGroups.credAddRule")}
-          </ReservedButton>
-        ) : null}
+      <div className="min-w-0 space-y-1">
+        <h2 className="relative text-lg leading-7 font-semibold tracking-tight">
+          {pending ? <ReservedText>{title}</ReservedText> : title}
+        </h2>
+        <p className="text-muted-foreground relative max-w-[65ch] text-sm">
+          {pending ? <ReservedText>{text}</ReservedText> : text}
+        </p>
       </div>
+      {action}
     </div>
   );
 }
 
 /**
- * The rules list while it loads, in the shape the read will draw (w6/m865):
+ * Add rule's place in the header while the caller's capabilities load, or
+ * once they show the caller may add rules (Developer and up, w6/332).
+ */
+export function CredentialsAddRuleFrame() {
+  const { t } = useTranslations();
+  const { canCreate, loading } = useCapabilities();
+  return loading || canCreate ? (
+    <ReservedButton variant="default" aria-hidden="true">
+      {t("sandboxGroups.credAddRule")}
+    </ReservedButton>
+  ) : null;
+}
+
+/** The Rules heading over the list, Render's `h2` under the page header. */
+export function CredentialsRulesHeading({
+  pending = false,
+}: {
+  pending?: boolean;
+}) {
+  const { t } = useTranslations();
+  const text = t("sandboxGroups.credRules");
+  return (
+    <h3
+      data-skeleton-region="credentials-heading"
+      aria-hidden={pending || undefined}
+      className="relative text-sm font-semibold"
+    >
+      {pending ? <ReservedText>{text}</ReservedText> : text}
+    </h3>
+  );
+}
+
+/**
+ * The rules list while it loads, in the shape the read will draw (w6/m1161):
  * `rows` rules, the count the group's own read carries (`credentialCount`,
- * w1/230), each a provider tile, the id, the host over its methods and paths
- * and the row's menu; or, for a group with none, the empty card with its own
- * copy laid out invisibly.
+ * w1/230), each a provider tile, the id and host on one line over its methods
+ * and paths, and the row's menu; or, for a group with none, the empty card
+ * with its own copy laid out invisibly.
  */
 export function CredentialRulesSkeleton({ rows = 0 }: { rows?: number }) {
   const { t } = useTranslations();
-  const { canManage, loading } = useCapabilities();
+  const { canCreate, loading } = useCapabilities();
   if (rows === 0) {
     return (
       <div
@@ -425,7 +439,7 @@ export function CredentialRulesSkeleton({ rows = 0 }: { rows?: number }) {
         </p>
         <p className="text-muted-foreground relative mt-1 text-xs">
           <ReservedText>
-            {loading || canManage
+            {loading || canCreate
               ? t("sandboxGroups.credEmptyAdmin")
               : t("sandboxGroups.credEmptyReadOnly")}
           </ReservedText>
@@ -443,17 +457,13 @@ export function CredentialRulesSkeleton({ rows = 0 }: { rows?: number }) {
         <li key={idx} className="flex items-center gap-1 px-2 py-1">
           <div className="flex min-w-0 flex-1 items-center gap-3 px-2 py-2">
             <Skeleton className="size-8 shrink-0 rounded-md" />
-            <span className="grid min-w-0 flex-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-              <span className="flex h-5 items-center">
-                <Skeleton className="h-3.5 w-28 max-w-full" />
+            <span className="min-w-0 flex-1">
+              <span className="flex h-5 items-center gap-x-2">
+                <Skeleton className="h-3.5 w-24 max-w-full" />
+                <Skeleton className="h-3.5 w-32 max-w-full" />
               </span>
-              <span className="min-w-0">
-                <span className="flex h-5 items-center">
-                  <Skeleton className="h-3.5 w-36 max-w-full" />
-                </span>
-                <span className="flex h-4 items-center">
-                  <Skeleton className="h-3 w-44 max-w-full" />
-                </span>
+              <span className="flex h-4 items-center">
+                <Skeleton className="h-3 w-44 max-w-full" />
               </span>
             </span>
           </div>
@@ -465,10 +475,10 @@ export function CredentialRulesSkeleton({ rows = 0 }: { rows?: number }) {
 }
 
 /**
- * The Credentials page (w6/m865): Render's sentence, the Rules row and the
- * rules the group's own read counts. The layout's provider holds the group
- * while the page's chunks load, and the layout hands its cached read to its
- * own frame (w1/230).
+ * The Credentials page (w6/m1161): Render's header with Add rule, the Rules
+ * heading and the rules the group's own read counts. The layout's provider
+ * holds the group while the page's chunks load, and the layout hands its
+ * cached read to its own frame (w1/230).
  */
 export function SandboxGroupCredentialsPageSkeleton({
   group: cached,
@@ -478,8 +488,8 @@ export function SandboxGroupCredentialsPageSkeleton({
   const group = useLoadedSandboxGroup() ?? cached;
   return (
     <div className="space-y-4" aria-hidden="true">
-      <CredentialsDescription pending />
-      <CredentialsToolbarFrame />
+      <CredentialsHeader pending action={<CredentialsAddRuleFrame />} />
+      <CredentialsRulesHeading pending />
       <CredentialRulesSkeleton rows={group?.credentialCount ?? 0} />
     </div>
   );

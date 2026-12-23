@@ -1,5 +1,12 @@
-import { useCallback, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, ChevronRight, ShieldCheck } from "lucide-react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import { Trans } from "react-i18next";
+import { AlertCircle, ChevronRight, Info, ShieldCheck } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -13,6 +20,11 @@ import { Button } from "@/common/components/ui/button";
 import { Checkbox } from "@/common/components/ui/checkbox";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/common/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -34,6 +46,7 @@ import type {
 import type { SandboxGroupCredential } from "@/features/sandbox-groups/hooks/use-sandbox-group-credentials";
 import {
   CREDENTIAL_HTTP_METHODS,
+  CREDENTIAL_INJECTION_LABEL,
   CREDENTIAL_INJECTION_TYPES,
   CREDENTIAL_PRESETS,
   CREDENTIAL_TEMPLATE_PLACEHOLDER,
@@ -53,13 +66,14 @@ import {
 } from "@/features/sandbox-groups/lib/credential-presets";
 
 /**
- * Render's New Traffic Rule and Edit credential dialog (w6/m865,
- * docs/render-artifacts/sandbox-groups.md § Credentials). A new rule starts
- * on the provider presets, then Basics → Traffic Matching → Credential
- * Injection → Summary, each step checking its own fields before Continue.
- * Editing opens on Basics with a side panel of the steps and the Enabled
- * switch, and Save sends the configuration, plus the domain and a replaced
- * secret for a caller who manages secrets (ADR122's role split).
+ * Render's rule dialog (w6/m1161, docs/render-artifacts/sandbox-groups.md
+ * § Credentials). A new rule starts on the provider presets ("New rule"),
+ * then Basics → Traffic Matching → Credential Injection → Summary, the
+ * dialog's header naming each step, and each step checking its own fields
+ * before Continue. Editing opens on Basics with a side panel of the steps and
+ * the Enabled switch, and Save sends only what changed: the configuration,
+ * plus the domain and a replaced secret for a caller who manages secrets
+ * (ADR122's role split).
  */
 
 type Step = "provider" | "basics" | "matching" | "injection" | "review";
@@ -115,19 +129,19 @@ const STEP_DESCRIPTION = {
   review: "sandboxGroups.credStepReviewHelp",
 } as const;
 
-const INJECTION_LABEL: Record<CredentialInjectionType, string> = {
-  header: "sandboxGroups.credInjectionHeader",
-  basic: "sandboxGroups.credInjectionBasic",
-  cookie: "sandboxGroups.credInjectionCookie",
-  query: "sandboxGroups.credInjectionQuery",
-};
-
-const NAME_LABEL: Record<CredentialInjectionType, string> = {
+const NAME_LABEL = {
   header: "sandboxGroups.credHeaderName",
   basic: "sandboxGroups.credHeaderName",
   cookie: "sandboxGroups.credCookieName",
   query: "sandboxGroups.credQueryName",
-};
+} as const satisfies Record<CredentialInjectionType, string>;
+
+/** Render's Path examples, each path with what it matches. */
+const PATH_EXAMPLES = [
+  ["/user", "sandboxGroups.credPathExampleExact"],
+  ["/users/*/repos", "sandboxGroups.credPathExampleOne"],
+  ["/users/**/repos", "sandboxGroups.credPathExampleMany"],
+] as const;
 
 export interface TrafficRuleDialogProps {
   /** The rule being edited; none for a new one. */
@@ -165,7 +179,11 @@ function initialValues(credential?: SandboxGroupCredential): Values {
   };
 }
 
-/** A provider's tile: its initial, or Custom's shield. */
+/**
+ * A provider's tile: bex's own mark for its API, as Render draws its own for
+ * Render's; the initial of any other provider, GH for GitHub so it is not
+ * Google's G; Custom's shield.
+ */
 export function ProviderTile({
   preset,
   large = false,
@@ -183,6 +201,14 @@ export function ProviderTile({
     >
       {preset.id === "custom" ? (
         <ShieldCheck className={large ? "size-6" : "size-4"} />
+      ) : preset.id === "bex" ? (
+        <img
+          src="/logo.webp"
+          alt=""
+          className={cn("rounded-sm", large ? "size-6" : "size-4")}
+        />
+      ) : preset.id === "github" ? (
+        "GH"
       ) : (
         preset.label.charAt(0)
       )}
@@ -210,13 +236,11 @@ export function TrafficRuleDialog({
   const [injectionType, setInjectionType] = useState<CredentialInjectionType>(
     toInjectionType(credential?.injection.type ?? "header"),
   );
+  // Only Edit's switch turns a rule off: a new one is created enabled.
   const [enabled, setEnabled] = useState(credential?.enabled ?? true);
   const [methods, setMethods] = useState<string[]>(() => [
     ...(credential?.methods ?? []),
   ]);
-  const [advancedOpen, setAdvancedOpen] = useState(
-    initial.template !== CREDENTIAL_TEMPLATE_PLACEHOLDER,
-  );
   const [replaceSecret, setReplaceSecret] = useState(false);
   const [serverError, setServerError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -254,6 +278,8 @@ export function TrafficRuleDialog({
     const value = values[field];
     switch (field) {
       case "id":
+        // An existing rule's id is read-only, and Render leaves it unchecked.
+        if (editing) return undefined;
         if (!value) return t("sandboxGroups.credRequired");
         return isValidCredentialId(value)
           ? undefined
@@ -268,7 +294,9 @@ export function TrafficRuleDialog({
           ? undefined
           : t("sandboxGroups.credHostInvalid");
       case "paths":
-        return isValidCredentialPaths(value)
+        // An edit that leaves the paths as they were passes, as on Render.
+        return (editing && value === initial.paths) ||
+          isValidCredentialPaths(value)
           ? undefined
           : t("sandboxGroups.credPathsInvalid");
       case "name":
@@ -288,7 +316,6 @@ export function TrafficRuleDialog({
   const validate = (fields: readonly Field[]): Field | undefined => {
     const found = Object.fromEntries(fields.map((f) => [f, check(f)]));
     setErrors((prev) => ({ ...prev, ...found }));
-    if (found.template) setAdvancedOpen(true);
     return fields.find((f) => found[f]);
   };
 
@@ -305,8 +332,8 @@ export function TrafficRuleDialog({
       template: next.template,
     }));
     setInjectionType("header");
-    setAdvancedOpen(next.template !== CREDENTIAL_TEMPLATE_PLACEHOLDER);
     setErrors({});
+    setServerError("");
     setStep("basics");
   };
 
@@ -323,42 +350,67 @@ export function TrafficRuleDialog({
     else onClose();
   };
 
+  const injection = {
+    type: injectionType,
+    ...(injectionType === "basic" ? {} : { name: values.name }),
+    template: values.template || CREDENTIAL_TEMPLATE_PLACEHOLDER,
+  };
+  const paths = parsePathsText(values.paths);
+
+  /** An edit's patch: only the fields that changed, as Render sends. */
+  const changes = (
+    before: SandboxGroupCredential,
+  ): UpdateSandboxGroupCredentialInput => {
+    const injectionChanged =
+      injection.type !== before.injection.type ||
+      (injection.name || null) !== (before.injection.name || null) ||
+      injection.template !==
+        (before.injection.template ?? CREDENTIAL_TEMPLATE_PLACEHOLDER);
+    return {
+      ...(enabled !== before.enabled ? { enabled } : {}),
+      ...(methods.join(",") !== before.methods.join(",") ? { methods } : {}),
+      ...(paths.join("\n") !== initial.paths ? { paths } : {}),
+      ...(injectionChanged ? { injection } : {}),
+      ...(canManageSecrets && values.domain !== before.domain
+        ? { domain: values.domain }
+        : {}),
+      ...(canManageSecrets && replaceSecret ? { value: values.value } : {}),
+    };
+  };
+
+  const submit = async (send: () => Promise<string | null>) => {
+    setSubmitting(true);
+    setServerError("");
+    const failure = await send();
+    setSubmitting(false);
+    if (failure) setServerError(failure);
+    else onSaved();
+  };
+
   const save = async () => {
     const invalid = validate(FIELD_ORDER);
     if (invalid) {
       setStep(stepOf(invalid));
       return;
     }
-    setSubmitting(true);
-    setServerError("");
-    const config = {
-      enabled,
-      methods,
-      paths: parsePathsText(values.paths),
-      injection: {
-        type: injectionType,
-        ...(injectionType === "basic" ? {} : { name: values.name }),
-        template: values.template || CREDENTIAL_TEMPLATE_PLACEHOLDER,
-      },
-    };
-    const failure = editing
-      ? await onUpdate(credential.id, {
-          ...config,
-          ...(canManageSecrets ? { domain: values.domain } : {}),
-          ...(canManageSecrets && replaceSecret ? { value: values.value } : {}),
-        })
-      : await onCreate({
-          ...config,
+    if (!editing) {
+      await submit(() =>
+        onCreate({
           id: values.id,
           domain: values.domain,
           value: values.value,
-        });
-    setSubmitting(false);
-    if (failure) {
-      setServerError(failure);
+          enabled,
+          methods,
+          paths,
+          injection,
+        }),
+      );
       return;
     }
-    onSaved();
+    const patch = changes(credential);
+    // Nothing to send: Render closes without a request.
+    if (Object.keys(patch).length === 0) onClose();
+    else await submit(() => onUpdate(credential.id, patch));
   };
 
   const onSubmit = (e: FormEvent) => {
@@ -383,9 +435,28 @@ export function TrafficRuleDialog({
   const help = (field: Field, text: string) =>
     error(field) ?? <p className="text-muted-foreground text-xs">{text}</p>;
 
-  const reviewMethods = methods.join(", ") || t("sandboxGroups.credAllMethods");
-  const reviewPaths =
-    parsePathsText(values.paths).join(", ") || t("sandboxGroups.credAllPaths");
+  const settingUp = !editing && step === "basics";
+  const title = settingUp
+    ? preset.id === "custom"
+      ? t("sandboxGroups.credSetUpCustom")
+      : t("sandboxGroups.credSetUpProvider", { provider: preset.label })
+    : t(STEP_TITLE[step]);
+  const description =
+    settingUp && preset.keys ? (
+      <Trans
+        i18nKey="sandboxGroups.credSetUpKeys"
+        values={{ name: t(preset.keys.labelKey) }}
+        components={{ a: <KeysLink href={preset.keys.url} /> }}
+      />
+    ) : (
+      t(STEP_DESCRIPTION[step])
+    );
+
+  const nameLabel = t(NAME_LABEL[injectionType]);
+  const valuesSummary =
+    injectionType === "basic"
+      ? injection.template
+      : `${values.name}${injectionType === "header" ? ": " : "="}${injection.template}`;
 
   const updatedAt = credential?.version.updatedAt;
 
@@ -398,22 +469,6 @@ export function TrafficRuleDialog({
             editing ? "sm:max-w-3xl" : "sm:max-w-lg",
           )}
         >
-          <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12">
-            <DialogTitle className="[overflow-wrap:anywhere]">
-              {editing
-                ? t("sandboxGroups.credEditTitle", { id: credential.id })
-                : t("sandboxGroups.credNewRuleTitle")}
-            </DialogTitle>
-            {step === "provider" ? (
-              <DialogDescription>
-                {t(STEP_DESCRIPTION.provider)}
-              </DialogDescription>
-            ) : (
-              <DialogDescription className="sr-only">
-                {t(STEP_DESCRIPTION[step])}
-              </DialogDescription>
-            )}
-          </DialogHeader>
           <form
             ref={formRef}
             noValidate
@@ -422,11 +477,12 @@ export function TrafficRuleDialog({
           >
             {editing ? (
               <aside className="bg-muted/40 shrink-0 border-b p-5 md:w-[274px] md:border-r md:border-b-0">
-                <div className="flex items-center gap-2">
+                {/* Clear of the dialog's close button while the panel is on top. */}
+                <div className="flex items-center gap-2 pr-8 md:pr-0">
                   <ProviderTile preset={preset} />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold break-words">
-                      {credential.id}
+                    <p className="text-sm font-semibold [overflow-wrap:anywhere]">
+                      {credential.domain}
                     </p>
                     <p className="text-muted-foreground text-xs">
                       {updatedAt
@@ -467,6 +523,12 @@ export function TrafficRuleDialog({
             ) : null}
 
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12">
+                <DialogTitle className="[overflow-wrap:anywhere]">
+                  {title}
+                </DialogTitle>
+                <DialogDescription>{description}</DialogDescription>
+              </DialogHeader>
               <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
                 {step === "provider" ? (
                   <ul className="-mx-3 divide-y">
@@ -492,22 +554,7 @@ export function TrafficRuleDialog({
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  <div className="mb-6">
-                    <h2 className="text-base font-semibold">
-                      {!editing && step === "basics"
-                        ? preset.id === "custom"
-                          ? t("sandboxGroups.credSetUpCustom")
-                          : t("sandboxGroups.credSetUpProvider", {
-                              provider: preset.label,
-                            })
-                        : t(STEP_TITLE[step])}
-                    </h2>
-                    <p className="text-muted-foreground mt-1 text-sm">
-                      {t(STEP_DESCRIPTION[step])}
-                    </p>
-                  </div>
-                )}
+                ) : null}
 
                 {step === "basics" ? (
                   <div className="space-y-5">
@@ -550,14 +597,6 @@ export function TrafficRuleDialog({
                         />
                         {help("value", t("sandboxGroups.credSecretHelp"))}
                       </div>
-                    ) : null}
-                    {!editing ? (
-                      <CheckboxRow
-                        id="rule-enabled"
-                        checked={enabled}
-                        onChange={setEnabled}
-                        label={t("sandboxGroups.credEnabled")}
-                      />
                     ) : null}
                   </div>
                 ) : null}
@@ -629,7 +668,10 @@ export function TrafficRuleDialog({
                             aria-invalid={!!errors.paths}
                             onChange={(e) => setField("paths", e.target.value)}
                           />
-                          {help("paths", t("sandboxGroups.credPathsHelp"))}
+                          <div className="flex items-center gap-1">
+                            {help("paths", t("sandboxGroups.credPathsHelp"))}
+                            <PathExamples />
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -637,133 +679,132 @@ export function TrafficRuleDialog({
                 ) : null}
 
                 {step === "injection" ? (
-                  <div>
-                    <h3 className="text-muted-foreground mb-4 text-sm font-medium">
-                      {t("sandboxGroups.credValues")}
-                    </h3>
-                    <div className="space-y-4">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="rule-injection-type">
-                          {t("sandboxGroups.credInjectionType")}
-                        </Label>
-                        <Select
-                          value={injectionType}
-                          onValueChange={chooseInjectionType}
-                        >
-                          <SelectTrigger id="rule-injection-type">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {CREDENTIAL_INJECTION_TYPES.map((type) => (
-                              <SelectItem key={type} value={type}>
-                                {t(INJECTION_LABEL[type])}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      {injectionType !== "basic" ? (
-                        <div className="space-y-1.5">
-                          <Label htmlFor="rule-name">
-                            {t(NAME_LABEL[injectionType])}
-                          </Label>
-                          <Input
-                            id="rule-name"
-                            value={values.name}
-                            aria-invalid={!!errors.name}
-                            onChange={(e) => setField("name", e.target.value)}
-                          />
-                          {error("name")}
-                        </div>
-                      ) : null}
-                      <div className="rounded-md border">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          aria-expanded={advancedOpen}
-                          aria-controls="rule-advanced"
-                          className="w-full justify-between"
-                          onClick={() => setAdvancedOpen((open) => !open)}
-                        >
-                          {t("sandboxGroups.credAdvanced")}
-                          <ChevronRight
-                            aria-hidden="true"
-                            className={cn(
-                              "size-4 transition-transform",
-                              advancedOpen && "rotate-90",
-                            )}
-                          />
-                        </Button>
-                        {advancedOpen ? (
-                          <div
-                            id="rule-advanced"
-                            className="space-y-1.5 border-t p-3"
+                  <div className="space-y-4">
+                    <fieldset>
+                      <legend className="text-sm font-medium">
+                        {t("sandboxGroups.credValues")}
+                      </legend>
+                      <p className="text-muted-foreground text-xs">
+                        {t("sandboxGroups.credValuesHelp", {
+                          token: CREDENTIAL_TEMPLATE_PLACEHOLDER,
+                        })}
+                      </p>
+                      {/* Render's one row of three from sm up; below it, the type
+                          takes a line of its own so the fields stay legible. */}
+                      <div className="mt-2 grid grid-cols-2 items-start gap-2 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_minmax(0,1fr)]">
+                        <div className="col-span-2 sm:col-span-1">
+                          <Label
+                            htmlFor="rule-injection-type"
+                            className="sr-only"
                           >
-                            <Label htmlFor="rule-template">
-                              {t("sandboxGroups.credTemplate")}
+                            {t("sandboxGroups.credInjectionType")}
+                          </Label>
+                          <Select
+                            value={injectionType}
+                            onValueChange={chooseInjectionType}
+                          >
+                            <SelectTrigger
+                              id="rule-injection-type"
+                              className="w-full"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {CREDENTIAL_INJECTION_TYPES.map((type) => (
+                                <SelectItem key={type} value={type}>
+                                  {t(CREDENTIAL_INJECTION_LABEL[type])}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        {injectionType !== "basic" ? (
+                          <div className="space-y-1.5">
+                            <Label htmlFor="rule-name" className="sr-only">
+                              {nameLabel}
                             </Label>
                             <Input
-                              id="rule-template"
-                              value={values.template}
-                              aria-invalid={!!errors.template}
-                              onChange={(e) =>
-                                setField("template", e.target.value)
-                              }
+                              id="rule-name"
+                              placeholder={nameLabel}
+                              value={values.name}
+                              aria-invalid={!!errors.name}
+                              onChange={(e) => setField("name", e.target.value)}
                             />
-                            {help(
-                              "template",
-                              t("sandboxGroups.credTemplateHelp", {
-                                token: CREDENTIAL_TEMPLATE_PLACEHOLDER,
-                              }),
-                            )}
+                            {error("name")}
                           </div>
                         ) : null}
-                      </div>
-                      {editing && !replaceSecret ? (
-                        <div className="bg-muted/40 text-muted-foreground flex items-center gap-2 rounded-md p-3 text-xs">
-                          <ShieldCheck className="size-4" aria-hidden="true" />
-                          {t("sandboxGroups.credCurrentSecret")}
+                        <div
+                          className={cn(
+                            "space-y-1.5",
+                            injectionType === "basic" && "col-span-2",
+                          )}
+                        >
+                          <Label htmlFor="rule-template" className="sr-only">
+                            {t("sandboxGroups.credTemplate")}
+                          </Label>
+                          <Input
+                            id="rule-template"
+                            placeholder={CREDENTIAL_TEMPLATE_PLACEHOLDER}
+                            value={values.template}
+                            aria-invalid={!!errors.template}
+                            onChange={(e) =>
+                              setField("template", e.target.value)
+                            }
+                          />
+                          {error("template")}
                         </div>
-                      ) : null}
-                    </div>
+                      </div>
+                    </fieldset>
+                    {editing && !replaceSecret ? (
+                      <div className="bg-muted/40 text-muted-foreground flex items-center gap-2 rounded-md p-3 text-xs">
+                        <ShieldCheck className="size-4" aria-hidden="true" />
+                        {t("sandboxGroups.credCurrentSecret")}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
 
                 {step === "review" ? (
-                  <div className="space-y-6">
-                    <ReviewSection
-                      title={t("sandboxGroups.credStepBasics")}
-                      editLabel={t("sandboxGroups.credEditBasics")}
-                      onEdit={() => setStep("basics")}
-                      primary={values.id}
-                      secondary={`${enabled ? t("sandboxGroups.credEnabled") : t("sandboxGroups.credDisabled")} · ${t("sandboxGroups.credSecretHidden")}`}
-                    />
-                    <ReviewSection
-                      title={t("sandboxGroups.credStepMatching")}
-                      editLabel={t("sandboxGroups.credEditMatching")}
+                  <div className="space-y-5">
+                    <SummarySection
+                      title={t("sandboxGroups.credRequestsMatching")}
+                      editLabel={t("sandboxGroups.credEditRequestsMatching")}
                       onEdit={() => setStep("matching")}
-                      primary={values.domain}
-                      secondary={`${reviewMethods} · ${reviewPaths}`}
+                      rows={[[t("sandboxGroups.credHostName"), values.domain]]}
                     />
-                    <ReviewSection
-                      title={t("sandboxGroups.credStepInjection")}
-                      editLabel={t("sandboxGroups.credEditInjection")}
+                    <SummarySection
+                      title={t("sandboxGroups.credAdditionalConditions")}
+                      editLabel={t(
+                        "sandboxGroups.credEditAdditionalConditions",
+                      )}
+                      onEdit={() => setStep("matching")}
+                      rows={[
+                        [
+                          t("sandboxGroups.credMethods"),
+                          methods.join(", ") ||
+                            t("sandboxGroups.credAllMethods"),
+                        ],
+                        [
+                          t("sandboxGroups.credPaths"),
+                          paths.join(", ") || t("sandboxGroups.credAllPaths"),
+                        ],
+                      ]}
+                    />
+                    <SummarySection
+                      title={t("sandboxGroups.credValues")}
+                      editLabel={t("sandboxGroups.credEditValues")}
                       onEdit={() => setStep("injection")}
-                      primary={
-                        injectionType === "basic"
-                          ? t(INJECTION_LABEL.basic)
-                          : `${t(INJECTION_LABEL[injectionType])} · ${values.name}`
-                      }
-                      secondary={
-                        values.template || CREDENTIAL_TEMPLATE_PLACEHOLDER
-                      }
-                      last
+                      rows={[
+                        [
+                          t(CREDENTIAL_INJECTION_LABEL[injectionType]),
+                          valuesSummary,
+                        ],
+                      ]}
                     />
                   </div>
                 ) : null}
 
-                {serverError ? (
+                {serverError && step !== "provider" ? (
                   <Alert variant="destructive" className="mt-4" role="alert">
                     <AlertCircle className="size-4" />
                     <AlertDescription>{serverError}</AlertDescription>
@@ -810,6 +851,81 @@ export function TrafficRuleDialog({
   );
 }
 
+/**
+ * Render's Path examples toggletip beside the Paths help: what `*` and `**`
+ * match. Render's View docs link is left out, as bex publishes no sandbox
+ * docs page.
+ */
+function PathExamples() {
+  const { t } = useTranslations();
+  const label = t("sandboxGroups.credPathExamples");
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground size-6 shrink-0"
+          aria-label={label}
+        >
+          <Info className="size-3.5" aria-hidden="true" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="right"
+        align="start"
+        aria-label={label}
+        className="w-[25.5rem] max-w-[calc(100vw-2rem)] space-y-3 text-xs"
+      >
+        <p className="text-sm font-semibold">{label}</p>
+        <p>{t("sandboxGroups.credPathExamplesHelp")}</p>
+        <table className="w-full border text-left">
+          <thead>
+            <tr>
+              <th className="border p-2 font-semibold">
+                {t("sandboxGroups.credPathExamplesPath")}
+              </th>
+              <th className="border p-2 font-semibold">
+                {t("sandboxGroups.credPathExamplesDescription")}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {PATH_EXAMPLES.map(([path, key]) => (
+              <tr key={path} className="align-top">
+                <td className="border p-2">
+                  <code className="font-mono whitespace-nowrap">{path}</code>
+                </td>
+                <td className="border p-2">
+                  <Trans
+                    i18nKey={key}
+                    components={{ c: <code className="font-mono" /> }}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** The link to where a preset's keys are made, in a new tab as Render's. */
+function KeysLink({ href, children }: { href: string; children?: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-foreground underline underline-offset-4"
+    >
+      {children}
+    </a>
+  );
+}
+
 function CheckboxRow({
   id,
   checked,
@@ -835,31 +951,62 @@ function CheckboxRow({
   );
 }
 
-function ReviewSection({
+/** A Summary section: its title and Edit, over bordered label/value rows. */
+function SummarySection({
   title,
   editLabel,
   onEdit,
-  primary,
-  secondary,
-  last = false,
+  rows,
 }: {
   title: string;
   editLabel: string;
   onEdit: () => void;
-  primary: string;
-  secondary: string;
-  last?: boolean;
+  rows: readonly (readonly [string, string])[];
 }) {
+  const { t } = useTranslations();
   return (
-    <section className={cn(!last && "border-b pb-5")}>
-      <div className="mb-3 flex items-center justify-between gap-4">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        <Button type="button" variant="ghost" size="sm" onClick={onEdit}>
-          {editLabel}
+    <section>
+      <div className="mb-1 flex items-center justify-between gap-4">
+        <h3 className="text-muted-foreground text-xs">{title}</h3>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={editLabel}
+          onClick={onEdit}
+        >
+          {t("sandboxGroups.credEdit")}
         </Button>
       </div>
-      <p className="text-sm break-words">{primary}</p>
-      <p className="text-muted-foreground text-xs break-words">{secondary}</p>
+      <CredentialDetailRows rows={rows} className="text-sm" />
     </section>
+  );
+}
+
+/** A label and its value per row, in a bordered list: the Summary's sections
+ *  and the version history's configuration, as Render draws both. */
+export function CredentialDetailRows({
+  rows,
+  className,
+}: {
+  rows: readonly (readonly [label: string, value: string, mono?: boolean])[];
+  className?: string;
+}) {
+  return (
+    <dl className={cn("divide-y rounded-md border", className)}>
+      {rows.map(([label, value, mono]) => (
+        <div key={label} className="flex gap-4 px-4 py-2.5">
+          <dt className="text-muted-foreground w-28 shrink-0">{label}</dt>
+          <dd
+            className={cn(
+              "min-w-0 [overflow-wrap:anywhere]",
+              mono && "font-mono",
+            )}
+          >
+            {value}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }

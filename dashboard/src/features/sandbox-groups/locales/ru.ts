@@ -218,7 +218,7 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credPageDescription": {
     message:
-      "Добавляйте учётные данные к подходящим исходящим запросам, не раскрывая секреты коду песочницы.",
+      "Храните секреты в безопасности. Брокер учётных данных добавляет учётные данные к подходящим исходящим запросам из всех песочниц этой группы, так что код песочницы их никогда не видит.",
     description:
       "Sentence under the Credentials page's heading (Render's Credential Brokering)",
   },
@@ -226,35 +226,25 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     message: "Правила",
     description: "Heading of the Credentials page's list of traffic rules",
   },
-  "sandboxGroups.credManageSecrets": {
-    message: "Управление секретами",
-    description: "Button that opens the list of a group's credential secrets",
-  },
   "sandboxGroups.credAddRule": {
     message: "Добавить правило",
     description: "Button that starts a new traffic rule",
   },
-  "sandboxGroups.credAddCredential": {
-    message: "Добавить учётные данные",
-    description:
-      "Footer button of the Credentials (secrets) dialog that starts a new traffic rule",
-  },
   "sandboxGroups.credLimitReached": {
-    message: "Эта группа достигла лимита учётных данных: {max}.",
-    description:
-      "Notice when a sandbox group has as many credentials as it may hold",
+    message: "Эта группа достигла лимита правил: {max}.",
+    description: "Notice when a sandbox group has as many rules as it may hold",
   },
   "sandboxGroups.credSaved": {
     message: "Учётные данные сохранены.",
-    description: "Status after a traffic rule was saved",
+    description: "Toast after a rule was saved",
   },
   "sandboxGroups.credRestored": {
     message: "Версия учётных данных восстановлена.",
-    description: "Status after a credential version was restored",
+    description: "Toast after a credential version was restored",
   },
   "sandboxGroups.credDeleted": {
     message: "Учётные данные удалены.",
-    description: "Status after a credential was deleted",
+    description: "Toast after a credential was deleted",
   },
   "sandboxGroups.credLoadError": {
     message: "Не удалось загрузить учётные данные.",
@@ -283,13 +273,12 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credDisabled": {
     message: "Отключено",
-    description:
-      "Badge on a rule that is turned off, and its state in the Summary",
+    description: "Badge on a rule that is turned off",
   },
   "sandboxGroups.credEnabled": {
     message: "Включено",
     description:
-      "Checkbox and switch that turn a rule on, and its state in the Summary",
+      "Accessible name of the switch in Edit's side panel that turns a rule on",
   },
   "sandboxGroups.credAllMethods": {
     message: "Все методы",
@@ -316,28 +305,6 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description:
       "Rule menu item, and the confirm button, that delete a credential",
   },
-  "sandboxGroups.credSecretsTitle": {
-    message: "Учётные данные",
-    description: "Title of the dialog that lists a group's credential secrets",
-  },
-  "sandboxGroups.credSecretsDescription": {
-    message: "Управляйте секретами, которые добавляются к подходящим запросам.",
-    description: "Sentence under the Credentials (secrets) dialog's title",
-  },
-  "sandboxGroups.credSecretsEmpty": {
-    message: "Учётных данных пока нет.",
-    description: "Credentials (secrets) dialog with no credentials",
-  },
-  "sandboxGroups.credSecretsLoadError": {
-    message:
-      "Не удалось загрузить учётные данные. Закройте это окно и повторите попытку.",
-    description: "Credentials (secrets) dialog when the list could not be read",
-  },
-  "sandboxGroups.credSecretHidden": {
-    message: "Значение секрета скрыто",
-    description:
-      "Accessible name of a masked secret, and its note in the Summary",
-  },
   "sandboxGroups.credDeleteTitle": {
     message: "Удалить учётные данные?",
     description: "Title of the confirmation that deletes a credential",
@@ -352,12 +319,9 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Fallback when deleting a credential fails",
   },
   "sandboxGroups.credNewRuleTitle": {
-    message: "Новое правило трафика",
-    description: "Title of the dialog that creates a traffic rule",
-  },
-  "sandboxGroups.credEditTitle": {
-    message: "Редактировать {id}",
-    description: "Dialog title when editing a sandbox group credential",
+    message: "Новое правило",
+    description:
+      "Title of the rule dialog's first step, where a provider is chosen",
   },
   "sandboxGroups.credStepProviderHelp": {
     message: "Какой это тип учётных данных?",
@@ -369,7 +333,7 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credStepBasics": {
     message: "Основное",
-    description: "Step and Summary section: the credential's id and secret",
+    description: "Step of the rule dialog: the credential's id and secret",
   },
   "sandboxGroups.credStepBasicsHelp": {
     message: "Назовите учётные данные и добавьте значение секрета.",
@@ -377,7 +341,7 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credStepMatching": {
     message: "Сопоставление трафика",
-    description: "Step and Summary section: which requests the rule matches",
+    description: "Step of the rule dialog: which requests the rule matches",
   },
   "sandboxGroups.credStepMatchingHelp": {
     message: "Выберите запросы, которые должны получать учётные данные.",
@@ -386,7 +350,7 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credStepInjection": {
     message: "Подстановка учётных данных",
     description:
-      "Step and Summary section: how the secret is added to a request",
+      "Step of the rule dialog: how the secret is added to a request",
   },
   "sandboxGroups.credStepInjectionHelp": {
     message:
@@ -408,6 +372,36 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credSetUpCustom": {
     message: "Настройка учётных данных",
     description: "Basics step heading after choosing Custom",
+  },
+  "sandboxGroups.credSetUpKeys": {
+    message: "Откройте <a>{name}</a> и создайте ключ API. Укажите его здесь.",
+    description:
+      "Basics' sentence after choosing a preset; <a> links to the page where the provider's keys are made, which {name} names",
+  },
+  "sandboxGroups.credKeysBex": {
+    message: "настройки аккаунта bex",
+    description:
+      "The page of bex's account settings where API keys are made, linked from the bex API preset",
+  },
+  "sandboxGroups.credKeysOpenAI": {
+    message: "панель OpenAI",
+    description:
+      "OpenAI's page where API keys are made, linked from the ChatGPT preset",
+  },
+  "sandboxGroups.credKeysGoogle": {
+    message: "Google AI Studio",
+    description:
+      "Google's page where API keys are made, linked from the Google preset",
+  },
+  "sandboxGroups.credKeysAnthropic": {
+    message: "Claude Console",
+    description:
+      "Anthropic's page where API keys are made, linked from the Anthropic preset",
+  },
+  "sandboxGroups.credKeysGithub": {
+    message: "настройки токенов GitHub",
+    description:
+      "GitHub's page where tokens are made, linked from the GitHub preset",
   },
   "sandboxGroups.credFieldId": {
     message: "ID учетных данных",
@@ -442,7 +436,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credHostName": {
     message: "Имя хоста",
-    description: "Label of the host a rule matches",
+    description:
+      "Label of the host a rule matches, and its Summary and version history row",
   },
   "sandboxGroups.credHostHelp": {
     message:
@@ -460,7 +455,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credAdditionalConditions": {
     message: "Дополнительные условия",
-    description: "Heading over the methods and paths a rule matches",
+    description:
+      "Heading over the methods and paths a rule matches, and the Summary section showing them",
   },
   "sandboxGroups.credMethodsLegend": {
     message: "Методы HTTP",
@@ -473,25 +469,65 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credPaths": {
     message: "Пути",
-    description: "Label of the paths a rule matches",
+    description:
+      "Label of the paths a rule matches, and its Summary and version history row",
   },
   "sandboxGroups.credPathsHelp": {
-    message:
-      "Один точный абсолютный путь на строку. Оставьте пустым, чтобы разрешить все пути.",
+    message: "Один путь на строку. Оставьте пустым, чтобы разрешить все пути.",
     description: "Help under the paths",
   },
   "sandboxGroups.credPathsInvalid": {
     message:
-      "Используйте точные пути, начинающиеся с /, без шаблонов и строк запроса.",
+      "Используйте пути, начинающиеся с /, с подстановочными знаками для одного или нескольких сегментов пути запроса",
     description: "Error under paths that are not exact absolute paths",
+  },
+  "sandboxGroups.credPathExamples": {
+    message: "Примеры путей",
+    description:
+      "Accessible name and title of the popover explaining path wildcards",
+  },
+  "sandboxGroups.credPathExamplesHelp": {
+    message:
+      "Путь может содержать подстановочные знаки, соответствующие одному или нескольким сегментам пути запроса.",
+    description: "First sentence of the Path examples popover",
+  },
+  "sandboxGroups.credPathExamplesPath": {
+    message: "Путь",
+    description: "Column header of the Path examples table: the path",
+  },
+  "sandboxGroups.credPathExamplesDescription": {
+    message: "Описание",
+    description:
+      "Column header of the Path examples table: what the path matches",
+  },
+  "sandboxGroups.credPathExampleExact": {
+    message: "Соответствует запросам точно к пути <c>/user</c>.",
+    description: "Path examples row; <c> marks a path, kept as it is",
+  },
+  "sandboxGroups.credPathExampleOne": {
+    message:
+      "Соответствует запросам ровно с одним сегментом между <c>/users</c> и <c>/repos</c> (например, <c>/users/example/repos</c>).",
+    description: "Path examples row; <c> marks a path, kept as it is",
+  },
+  "sandboxGroups.credPathExampleMany": {
+    message:
+      "Соответствует запросам с одним или несколькими сегментами между <c>/users</c> и <c>/repos</c>.",
+    description: "Path examples row; <c> marks a path, kept as it is",
   },
   "sandboxGroups.credValues": {
     message: "Значения",
-    description: "Heading over the injection type, name and template",
+    description:
+      "Legend over the injection type, name and template, and the Summary section showing them",
+  },
+  "sandboxGroups.credValuesHelp": {
+    message:
+      "Используйте {token} там, где должен быть секрет, например Bearer {token}.",
+    description:
+      "Sentence under the Values legend; {token} is the secret placeholder",
   },
   "sandboxGroups.credInjectionType": {
     message: "Тип подстановки",
-    description: "Label of the injection type select",
+    description: "Hidden label of the injection type select",
   },
   "sandboxGroups.credInjectionHeader": {
     message: "Заголовок",
@@ -511,28 +547,23 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credHeaderName": {
     message: "Имя заголовка",
-    description: "Label of the header a Header injection sets",
+    description:
+      "Hidden label and placeholder of the header a Header injection sets",
   },
   "sandboxGroups.credCookieName": {
     message: "Имя cookie",
-    description: "Label of the cookie a Cookie injection sets",
+    description:
+      "Hidden label and placeholder of the cookie a Cookie injection sets",
   },
   "sandboxGroups.credQueryName": {
     message: "Имя параметра запроса",
-    description: "Label of the parameter a Query parameter injection sets",
-  },
-  "sandboxGroups.credAdvanced": {
-    message: "Дополнительно",
-    description: "Collapsible section holding the value template",
+    description:
+      "Hidden label and placeholder of the parameter a Query parameter injection sets",
   },
   "sandboxGroups.credTemplate": {
     message: "Шаблон значения",
-    description: "Label of the value template in the rule dialog",
-  },
-  "sandboxGroups.credTemplateHelp": {
-    message: "Используйте {token} для значения. Например, Bearer {token}.",
     description:
-      "Help under the value template; {token} is the secret placeholder",
+      "Hidden label of the value template, and its version history row",
   },
   "sandboxGroups.credTemplateInvalid": {
     message: "Используйте {token} не более пяти раз и без других подстановок.",
@@ -543,17 +574,32 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     message: "Текущее значение секрета",
     description: "Note in Edit that the stored secret stays",
   },
-  "sandboxGroups.credEditBasics": {
-    message: "Изменить основное",
-    description: "Summary button that returns to Basics",
+  "sandboxGroups.credMethods": {
+    message: "Методы",
+    description:
+      "Summary and version history row: the HTTP methods a rule matches",
   },
-  "sandboxGroups.credEditMatching": {
-    message: "Изменить сопоставление",
-    description: "Summary button that returns to Traffic Matching",
+  "sandboxGroups.credRequestsMatching": {
+    message: "Подходящие запросы",
+    description: "Summary section: the host a rule matches",
   },
-  "sandboxGroups.credEditInjection": {
-    message: "Изменить подстановку",
-    description: "Summary button that returns to Credential Injection",
+  "sandboxGroups.credEdit": {
+    message: "Изменить",
+    description: "Button on each Summary section that returns to its step",
+  },
+  "sandboxGroups.credEditRequestsMatching": {
+    message: "Изменить подходящие запросы",
+    description:
+      "Accessible name of the Summary's Edit button for Requests matching",
+  },
+  "sandboxGroups.credEditAdditionalConditions": {
+    message: "Изменить дополнительные условия",
+    description:
+      "Accessible name of the Summary's Edit button for Additional conditions",
+  },
+  "sandboxGroups.credEditValues": {
+    message: "Изменить значения",
+    description: "Accessible name of the Summary's Edit button for Values",
   },
   "sandboxGroups.credBack": {
     message: "Назад",
@@ -619,22 +665,9 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
       "Настройки и история версий учётных данных. Значения секретов никогда не отображаются.",
     description: "Sentence under the version history's title",
   },
-  "sandboxGroups.credDomain": {
-    message: "Домен",
-    description: "Version history row: the host a credential matches",
-  },
-  "sandboxGroups.credRequestRules": {
-    message: "Правила запросов",
-    description:
-      "Version history row: the methods and paths a credential matches",
-  },
   "sandboxGroups.credInjection": {
     message: "Подстановка",
     description: "Version history row: how a credential is injected",
-  },
-  "sandboxGroups.credHistoryTemplate": {
-    message: "Шаблон",
-    description: "Version history row: the credential's value template",
   },
   "sandboxGroups.credHistoryError": {
     message: "Не удалось загрузить историю версий.",

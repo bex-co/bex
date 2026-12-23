@@ -117,8 +117,8 @@ function RouteComponent() {
 /**
  * A sandbox group's pages share this layout (w1/m658), as Render's do: the
  * header (name, Default and id), the open page's heading, which is its
- * sidebar entry's label (Credentials' is Render's "Credential Brokering"),
- * and an `<Outlet/>` for the page. The sidebar is DashboardSidebar's
+ * sidebar entry's label (Credentials draws Render's "Credential Brokering"
+ * header itself, with Add rule beside it), and an `<Outlet/>` for the page. The sidebar is DashboardSidebar's
  * SandboxGroupSidebar: Sandboxes (the group's index) and Settings, then
  * Credentials, Snapshots and Images under Manage.
  */

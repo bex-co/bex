@@ -1280,11 +1280,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/sandbox-groups_.$sandboxGroupId.credentials.tsx",
     shape: "sandbox-group-credentials",
-    regions: [
-      "credentials-description",
-      "credentials-toolbar",
-      "credentials-list",
-    ],
+    regions: ["credentials-header", "credentials-heading", "credentials-list"],
   },
   "/sandbox-groups/$sandboxGroupId/snapshots": {
     kind: "render",

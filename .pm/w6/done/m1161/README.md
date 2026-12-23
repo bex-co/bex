@@ -1,25 +1,25 @@
 # w6 · m1161 — A sandbox group's Credentials page and its rule dialog draw Render's page of 2026-12-22
 
-**Worker:** worker6 **Goal:** a bex user opening a sandbox group's Credentials page sees the page Render's dashboard draws since its bundle of 2026-12-22: Add rule in the page header, no Manage secrets, saves, restores and deletes said in toasts, Render's row, its six-preset rule dialog with wildcard paths and its Summary, and Render's version history rows. § Credentials in `docs/render-artifacts/sandbox-groups.md` records that page. **Status:** todo
+**Worker:** worker6 **Goal:** a bex user opening a sandbox group's Credentials page sees the page Render's dashboard draws since its bundle of 2026-12-22: Add rule in the page header, no Manage secrets, saves, restores and deletes said in toasts, Render's row, its six-preset rule dialog with wildcard paths and its Summary, and Render's version history rows. § Credentials in `docs/render-artifacts/sandbox-groups.md` records that page. **Status:** done (2026-12-23)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Re-read Render's Credentials chunk and rewrite § Credentials from it | 45m | — |
-| [t002](t002.md) | The page: header, Rules, toasts, Render's row, no Manage secrets | 1h | t001 |
-| [t003](t003.md) | The rule dialog: six presets, step titles, wildcard paths, Values and Summary | 1h30m | t001 |
-| [t004](t004.md) | Version history's rows read Render's labels | 20m | t001 |
-| [t005](t005.md) | Render parity | 30m | t002, t003, t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t001](done/t001.md) | Re-read Render's Credentials chunk and rewrite § Credentials from it — **DONE** | 45m | — |
+| [t002](done/t002.md) | The page: header, Rules, toasts, Render's row, no Manage secrets — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | The rule dialog: six presets, step titles, wildcard paths, Values and Summary — **DONE** | 1h30m | t001 |
+| [t004](done/t004.md) | Version history's rows read Render's labels — **DONE** | 20m | t001 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t002, t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, about 5h15m**.
 
 ## Definition of done
 
-- [docs/render-artifacts/sandbox-groups.md § Credentials](../../../docs/render-artifacts/sandbox-groups.md#credentials-bundle-read-2026-12-09-w6m865) records the page from Render's bundle of 2026-12-22 or later, with the bundle's entry and chunk names, and its "What bex does" table names each difference bex keeps (provider tiles, the typed delete phrase, skeletons, docs links) and the preset bex offers in place of Render's own API.
+- [docs/render-artifacts/sandbox-groups.md § Credentials](../../../../docs/render-artifacts/sandbox-groups.md#credentials-bundle-read-2026-12-23-w6m1161) records the page from Render's bundle of 2026-12-22 or later, with the bundle's entry and chunk names, and its "What bex does" table names each difference bex keeps (provider tiles, the typed delete phrase, skeletons, docs links) and the preset bex offers in place of Render's own API.
 - In all eight languages, `dashboard/src/features/sandbox-group-pages/components/credentials-page.tsx`, `dashboard/src/features/sandbox-groups/components/traffic-rule-dialog.tsx` and `credential-history-sheet.tsx` draw what that record says, and the strings Render retired (Manage secrets, its Credentials dialog, Add Credential, Advanced, New Traffic Rule, "Create Rule", "Host Name", "One exact absolute path per line…") are gone from the code and the locales.
 - `credentials-page.test.tsx` asserts the new strings, the success toasts for a save, a restore and a delete, the error toast of a failed delete, the delete confirmation by the credential id, a rule saved with `*` and `**` paths and a path Render's check still refuses, and an edit that sends only the fields it changed.
 - `yarn lint && yarn test` in `dashboard/` pass.
@@ -44,7 +44,23 @@ Read on 2026-12-23 from entry `index-DNaoEKxd.js` (517 chunks), chunk `index-C1T
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w6/343](../done/343.md), filed by the w6/332 worker on 2026-12-22, promoted on 2026-12-23 by `/loopx w6` after the bundle read above showed more than its list: two new presets with key links, the dialog's header per step, Basics without Enabled, the Summary's new sections, edits sending only what changed and the history's new labels.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): bex's sandbox group pages follow Render's ([w6/m865](../done/m865/README.md)).
+- **Source:** inbox note [w6/343](../343.md), filed by the w6/332 worker on 2026-12-22, promoted on 2026-12-23 by `/loopx w6` after the bundle read above showed more than its list: two new presets with key links, the dialog's header per step, Basics without Enabled, the Summary's new sections, edits sending only what changed and the history's new labels.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): bex's sandbox group pages follow Render's ([w6/m865](../m865/README.md)).
 - **Expected outcome:** the Credentials page, its dialogs and its record match Render's page of 2026-12-22, with bex's recorded differences kept.
 - **Why now:** w6/332 changed who may add a rule on the same page, and the record already says the rest is stale. No API change is needed: bex-api takes `*` and `**` path segments (`lego/backend/internal/sandbox/credentials_validate.go`, `NormalizeCredentialPaths`) and the broker matches them (`lego/backend/internal/sshgateway/sandboxbroker/match.go`), and `updateSandboxGroupCredential` takes a partial patch. Render parity is included: the change is a dashboard surface.
+
+## Outcome (2026-12-23, `/loopx w6`)
+
+Verdict on triage: **work**. Render's bundle was still entry `index-DNaoEKxd.js` with chunk `index-C1TLYQNg.js`, and bex still drew Manage secrets, an in-page status, four presets and exact-only paths.
+
+| Definition of done | Evidence | Verdict |
+| --- | --- | --- |
+| § Credentials records the 2026-12-22 page | [sandbox-groups.md § Credentials](../../../../docs/render-artifacts/sandbox-groups.md#credentials-bundle-read-2026-12-23-w6m1161), read 2026-12-23 from entry `index-DNaoEKxd.js` (517 chunks), chunk `index-C1TLYQNg.js`, `ConfirmDeleteModal-jsCjonph.js` and `template-page-C77KGG4m.js`. Its What bex does table names the provider tiles, the typed delete phrase, the skeletons, the left-out docs links, the bex API preset in Render API's place, the Values row below 640 px and the paths the dialog refuses. The old anchor's links (ADR122, `dashboard-operations.md`, `dashboard-routes.md`, w6/253, w6/343, w6/m865) point at the new one, and `dashboard-operations.md`'s flag and operation rows describe the new page. | holds |
+| The three components draw the record in eight languages, and Render's retired strings are gone | `credentials-page.tsx`, `traffic-rule-dialog.tsx`, `credential-history-sheet.tsx`, `credential-presets.ts`, `group-page-skeletons.tsx` (the header, Rules heading and frame), `nav.ts` (the layout no longer heads Credentials) and the manifest's regions (`credentials-header`, `credentials-heading`, `credentials-list`). Sixteen keys are gone from every locale (Manage secrets, the secrets dialog, Add Credential, `credEditTitle`, Advanced, the old Summary buttons and history rows), and "New Traffic Rule", "Create Rule", "Host Name" and "One exact absolute path per line…" are reworded in all eight; `git grep` finds none of them in `dashboard/src` outside registry credentials' own Add Credential. | holds |
+| `credentials-page.test.tsx` pins the new behavior | 43 cases: the header, sentence and row; no Manage secrets; the toasts of a save, a restore and a delete; a failed delete's error toast with the confirmation still open; the delete confirmed by the credential id; a rule created with `/users/*/repos` and `/v1/**`; `/users/a*` refused with Render's message; an edit sending `{ methods }` alone, the domain and secret alone, or nothing when its changes come to nothing; unchanged paths the check would refuse passing an edit; the six presets and their key links; Path examples; the history's five rows; the frame's Add rule for a Developer and not a Viewer. Reverting seven behaviors one at a time (the partial patch, the empty-patch close, the wildcard check, the error toast, the success toasts, the unchanged-paths pass, the history labels) failed 3, 1, 4, 1, 4, 2 and 1 tests. | holds |
+| `yarn lint && yarn test` pass | `yarn lint` (typecheck, eslint, knip) passes; the tests the change reaches pass, and the ship gate runs them again. | holds |
+
+- **t005, Render parity.** The dev-6 stack's cluster API (`:55020`) refused connections, so the page was walked against `dashboard/scripts/local-bex.mjs`, which serves the group's credentials (reads only), at 1440 and 390 px: the header with Add rule, the rows, the six presets, Set up Anthropic with its Claude Console link, Traffic Matching with Path examples, the Values row, the Summary, Edit and Version history. The walk changed three things: Path examples keeps each path on one line, the Values row puts the type on its own line below 640 px, and Edit's side panel keeps clear of the dialog's close button on a narrow screen. Creates, edits, restores and deletes, and their toasts, are covered by the tests, as `local-bex` answers no credential writes. REST, GraphQL and MCP call the same `sandbox.Service` verbs, whose `NormalizeCredentialPaths` takes whole-segment `*` and `**` (`credentials_surfaces_test.go` creates `/v1/**` on each) and a partial patch (`credentials_surfaces.go` keeps a missing `methods` or `paths` as is). The paths the dialog refuses and bex-api takes (`%`, a leading `//`) are Render's dashboard check, recorded in the table; nothing was filed.
+- **t006, Simplify.** `/simplify` ran over the diff before the ship.
+- **Not done here.** A production walk: the definition of done does not ask for one, and the tests cover each flow.
+
