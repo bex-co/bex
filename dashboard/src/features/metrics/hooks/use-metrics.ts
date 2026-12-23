@@ -130,18 +130,20 @@ export interface UseMetricsResult {
 }
 
 /**
- * The Network card's reads, each sent in a request of its own (w22/m1176).
- * Requests and Response Times count the access log in the log store, which
- * takes seconds on a busy service over a long range, and bex-api answers a
- * batch only once its slowest member is done; Outbound Bandwidth adds up
- * several traffic sources. Alone, none of them holds the Application card's
- * CPU, memory and instance reads, which stay in one batch.
+ * Every chart read goes in a request of its own, as Render's dashboard sends
+ * each GraphQL operation (its Apollo client has an HttpLink and no
+ * BatchHttpLink). bex-api runs a batch's members one after another, so a batch
+ * answers after the sum of its members: the Network card's log-store reads
+ * held the CPU and memory charts for seconds (w22/m1176), and with their nine
+ * reads batched beside the page's own, those charts drew 1.1 to 1.6 s after
+ * the page opened (w22/118). Alone, each read answers in its own time.
+ *
+ * Each request is one Kratos whoami for a session, which the session's
+ * admission budget counts (BEX_AUTH_FAILURE_LIMIT, 60 a minute on each
+ * replica). A Metrics page polls about a dozen of these every 25 s, about
+ * 30 a minute.
  */
-const READ_ALONE: ReadonlySet<MetricId> = new Set([
-  "http_requests",
-  "http_latency",
-  "bandwidth",
-]);
+const READ_ALONE = { unbatched: true } as const;
 
 /**
  * Reads one bex-api metric for one App via GraphQL, polling by default so the
@@ -218,7 +220,7 @@ export function useMetrics(
     skipPollAttempt: skipPollWhenHidden,
     fetchPolicy: "cache-and-network",
     errorPolicy: "none",
-    context: READ_ALONE.has(metric) ? { unbatched: true } : undefined,
+    context: READ_ALONE,
   });
   const { data, loading, error } = useHeldRead(query, {
     field: "metrics",

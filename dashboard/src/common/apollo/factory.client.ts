@@ -27,6 +27,9 @@ let clientInstance: ReturnType<typeof createApolloCsrClientImpl> | null = null;
  * batch collapses the whole page's simultaneous reads into one (or few) POSTs
  * while keeping each operation's cache key and error identity intact. Aliases
  * would couple every chart into one document so a single shed fails them all.
+ * w4/m100/t001 has since raised that budget to 64 per session, and the Metrics
+ * charts go alone again (useMetrics, w22/118), as Render's dashboard sends
+ * every operation.
  */
 function createTerminatingLink() {
   const options: HttpLink.Options = {
@@ -39,8 +42,8 @@ function createTerminatingLink() {
     new HttpLink(options),
     new BatchHttpLink({
       ...options,
-      // Metrics + chrome on one route fire ~20 ops; keep under the server's
-      // batch cap of 32 so a page load is still one HTTP round trip.
+      // Keep under the server's batch cap of 32, so a page's simultaneous
+      // reads still go in one HTTP round trip.
       batchMax: 32,
       batchInterval: 10,
     }),

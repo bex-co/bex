@@ -15,9 +15,9 @@ const EXTERNAL_API_READS = new Set([
  * must never share that request (or its retry). A read whose answer is wanted
  * before its batch's slowest member also goes alone (`unbatched`): a create
  * page's plan catalog or Git connection, which the page's loading frame draws
- * from while the environments load (w1/182, w1/189), or a Metrics page's
- * request, latency and bandwidth chart (useMetrics, w22/m1176). So does a read
- * that waits on Stripe or GitHub (w22/m1090).
+ * from while the environments load (w1/182, w1/189), or every Metrics chart
+ * (useMetrics, w22/m1176, w22/118). So does a read that waits on Stripe or
+ * GitHub (w22/m1090).
  */
 export function bypassesBatch(operation: ApolloLink.Operation): boolean {
   const context = operation.getContext();
