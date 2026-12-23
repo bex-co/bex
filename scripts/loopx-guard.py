@@ -1920,6 +1920,7 @@ PRIVATE_DOCS = (
     ".claude/skills/loopx",
     ".claude/skills/pm/SKILL.md",
     ".claude/skills/pmx/SKILL.md",
+    ".claude/skills/triage-security-findings/SKILL.md",
 )
 
 

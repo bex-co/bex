@@ -2158,6 +2158,7 @@ class PushcheckTest(RemoteFixture):
         self.local_commit(".gitignore", "/.internal/\n", push=False)
         self.local_commit("scripts/pm-next-free.py", "# --worker .internal/wN numbers a private board\n", push=False)
         self.local_commit(".claude/skills/pm/SKILL.md", "Write it under `.internal/wN`.\n", push=False)
+        self.local_commit(".claude/skills/triage-security-findings/SKILL.md", "File it on `.internal/wN`.\n", push=False)
         self.record()
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 

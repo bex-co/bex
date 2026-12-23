@@ -1,0 +1,6 @@
+interface:
+  display_name: "Triage Security Findings"
+  short_description: "Verify a security report and plan its fixes privately"
+  default_prompt: "Use $triage-security-findings to verify a security report's findings and file the fixes on a private board."
+policy:
+  allow_implicit_invocation: false
