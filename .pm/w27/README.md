@@ -14,6 +14,7 @@
 - [ ] **006** — [An ECR credential entered as Render instructs can pull](006.md) (~60m) ← same brainstorm, item 1; w27/m1136's pull work builds on it
 - [ ] **007** — [A deploy names the registry credential that pulled its image](007.md) (~1h30m, minor) ← same brainstorm, item 5
 - [ ] **008** — [A bex-api restart no longer makes the first bandwidth read of a service re-read the whole month](008.md) (~1h) ← found by w27/m1134 on production, 2026-12-23: 0.71 s at five days of history, growing about 0.15 s a day
+- [ ] **009** — [Prometheus stops storing the Traefik and cAdvisor series nothing reads](009.md) (~1h) ← found by w27/m1135/t004 on production, 2026-12-23: about 23,900 of 79,900 active series
 
 ## Closed
 
