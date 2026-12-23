@@ -69,6 +69,35 @@ func TestEstimateIncludingPricesOnlyMinutesAboveTheAllowance(t *testing.T) {
 	}
 }
 
+// A plan change mid-month leaves one service's build minutes on two tiers.
+// Each charge line credits only what the allowance covered on that line:
+// the first tier's 450 minutes in full, the second's 50 of 150, with the
+// other 100 charged — never the resource's whole covered quantity on both.
+func TestEstimateIncludingCreditsEachTierLineWithItsOwnCoveredMinutes(t *testing.T) {
+	hobby := Default.IncludedFor(store.PlanHobby)[store.UsageKindBuildSeconds]
+	rows := []store.UsageSummaryRow{
+		{ServiceID: "srv-a", Kind: store.UsageKindBuildSeconds, Tier: "free", ResourceKind: store.ResourceKindService, Total: 450 * 60},
+		{ServiceID: "srv-a", Kind: store.UsageKindBuildSeconds, Tier: "starter", ResourceKind: store.ResourceKindService, Total: 150 * 60},
+	}
+	est := Default.EstimateIncluding(rows, Included{store.UsageKindBuildSeconds: hobby})
+	if est.TotalUSD != "0.35" {
+		t.Fatalf("total = %s, want 0.35 (100 charged minutes)", est.TotalUSD)
+	}
+	if len(est.Resources) != 1 || len(est.Resources[0].Charges) != 2 {
+		t.Fatalf("resources = %+v, want one resource with two tier lines", est.Resources)
+	}
+	byTier := map[string]ChargeLine{}
+	for _, c := range est.Resources[0].Charges {
+		byTier[c.Tier] = c
+	}
+	if got := byTier["free"]; got.Quantity != "450.00" || got.Included != "450.00" || got.CostUSD != "0.00" {
+		t.Errorf("free line = %+v, want quantity 450, included 450, $0", got)
+	}
+	if got := byTier["starter"]; got.Quantity != "150.00" || got.Included != "50.00" || got.CostUSD != "0.35" {
+		t.Errorf("starter line = %+v, want quantity 150, included 50, $0.35", got)
+	}
+}
+
 func TestIncludedBuildMinutesCatalogIsValidated(t *testing.T) {
 	base := string(sheetYAML)
 	for name, edit := range map[string][2]string{
