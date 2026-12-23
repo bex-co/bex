@@ -601,8 +601,10 @@ func NewAccountDeletionPendingError() *CodedError {
 
 // CodeEmailVerificationRequired is the auth gate's refusal for a human caller
 // whose Kratos trait email is not verified (ADR075 D8 revision, 2026-10-06).
-// Written by the middleware before any surface runs, so REST, GraphQL and MCP
-// clients all receive the same REST-shaped 403 body.
+// The middleware writes it as a REST-shaped 403 before any surface runs.
+// GraphQL, MCP and bex-native REST clients receive the code; on one of Render's
+// REST operations FilterErrorCodes drops it, as Render's errorCode vocabulary
+// has no such value.
 const CodeEmailVerificationRequired = "EMAIL_VERIFICATION_REQUIRED"
 
 // NewEmailVerificationRequiredError is the shared unverified-email refusal.

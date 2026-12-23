@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -152,6 +153,61 @@ func TestEmailVerificationGateExemptsMachineTokens(t *testing.T) {
 	}
 	if lookups.Load() != 0 {
 		t.Fatalf("machine token consulted the verification lookup")
+	}
+}
+
+// The composed handler, unlike the bare gate above, holds an error on one of
+// Render's operations to Render's errorCode vocabulary. The refusal's code is
+// not in it, so a Render operation answers without a code and every other
+// request keeps it.
+func TestEmailVerificationRefusalCodePerSurface(t *testing.T) {
+	srv := NewServer(&core.Base{Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.KratosURL = verifyKratos(t, false).URL
+	srv.RequireVerifiedEmail = true
+	muxes, err := srv.composedMuxes()
+	if err != nil {
+		t.Fatalf("composedMuxes: %v", err)
+	}
+	h, err := srv.Handler()
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	for _, tc := range []struct {
+		name, method, path string
+		routed             bool // registered on the REST mux
+		wantCode           any
+	}{
+		{name: "Render operation", method: http.MethodGet, path: "/v1/services", routed: true},
+		{name: "bex-native route", method: http.MethodGet, path: "/v1/api-keys", routed: true, wantCode: core.CodeEmailVerificationRequired},
+		{name: "unknown path", method: http.MethodGet, path: "/v1/no-such-route", wantCode: core.CodeEmailVerificationRequired},
+		{name: "GraphQL", method: http.MethodPost, path: "/graphql", wantCode: core.CodeEmailVerificationRequired},
+		{name: "MCP", method: http.MethodPost, path: "/mcp", wantCode: core.CodeEmailVerificationRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}"))
+			r.Header.Set("Content-Type", "application/json")
+			withSession(r)
+			if _, pattern := muxes.rest.Handler(r); (pattern != "") != tc.routed {
+				t.Fatalf("REST pattern = %q, want routed %t", pattern, tc.routed)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body %q", w.Code, w.Body.String())
+			}
+			var body map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("body not JSON: %v (%q)", err, w.Body.String())
+			}
+			if body["code"] != tc.wantCode {
+				t.Errorf("code = %v, want %v", body["code"], tc.wantCode)
+			}
+			want := core.NewEmailVerificationRequiredError().Error()
+			if body["message"] != want || body["error"] != want || body["id"] != "forbidden" {
+				t.Errorf("body = %v, want id forbidden and message %q", body, want)
+			}
+		})
 	}
 }
 
