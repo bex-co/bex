@@ -14,7 +14,7 @@
 - API key environment variable: `BEX_API_KEY`
 - Skills supported: Yes
 - Skills command: `git clone --depth 1 --filter=blob:none --sparse https://github.com/bex-co/bex /tmp/bex-plugin && git -C /tmp/bex-plugin sparse-checkout set plugins/cursor && mkdir -p ~/.cursor/plugins/local && cp -R /tmp/bex-plugin/plugins/cursor/bex ~/.cursor/plugins/local/bex; then Developer: Reload Window`
-- Skills fallback command: `npx skills add bex-co/bex`
+- Skills fallback command: `npx skills add bex-co/skills`
 - Skills directory: `Plugin-managed; ~/.cursor/skills/ for standalone skills`
 - Auth: OAuth
 - Restart required: Yes

@@ -70,7 +70,7 @@ func TestAnInstallServesItsOwnURLs(t *testing.T) {
 		"https://bex.example.test/agents/tasks.md",
 		"https://console.example.test/settings#api-keys",
 		"https://bex.co/llms.txt",
-		"npx skills add bex-co/bex",
+		"npx skills add bex-co/skills",
 	} {
 		if !strings.Contains(agents, want) {
 			t.Errorf("/agents.md lacks %q", want)

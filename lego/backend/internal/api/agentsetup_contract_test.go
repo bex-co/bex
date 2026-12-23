@@ -39,9 +39,8 @@ import (
 // fails when any of that drifts from what bex ships; it reads each fact from
 // its source of truth rather than from a copy here.
 
-// bexRepository is where the skills CLI's pack route and every bex plugin and
-// marketplace live (w4/m631, w4/m745, w4/729), apart from Pi's, Claude Code's
-// and OpenCode's.
+// bexRepository is where every bex plugin and marketplace lives (w4/m631,
+// w4/m745), apart from Pi's, Claude Code's and OpenCode's.
 const bexRepository = "bex-co/bex"
 
 // piRepository holds only bex's Pi package at its root, as Render's
@@ -59,6 +58,11 @@ const claudeCodeRepository = "bex-co/bex-plugin-claude-code"
 // curl or wget, where bex-co/bex's own needs git. The same workflow fills the
 // repository from plugins/opencode/bex (w4/797).
 const openCodeInstaller = "https://raw.githubusercontent.com/bex-co/bex-opencode-plugin/main/install.sh"
+
+// skillsRepository holds only bex's skills, as Render's render-oss/skills
+// does, where `npx skills add bex-co/bex` clones the whole monorepo. The same
+// workflow fills it from lego/cli/internal/skills/pack (w4/802).
+const skillsRepository = "bex-co/skills"
 
 // renderContractFields is each Render setup contract's field list, in order,
 // read from render.com/agents/<tool>.md on 2026-12-02. bex's contracts keep
@@ -372,8 +376,8 @@ func agentSetupProblems(docs map[string]string, f agentSetupFacts) []string {
 			}
 		}
 		for _, m := range skillsAdd.FindAllStringSubmatch(doc, -1) {
-			if m[1] != bexRepository {
-				report(p, "installs skills from %s, not %s", m[1], bexRepository)
+			if m[1] != skillsRepository {
+				report(p, "installs skills from %s, not %s", m[1], skillsRepository)
 			}
 		}
 		for _, m := range rawRepositoryFile.FindAllStringSubmatch(doc, -1) {
@@ -507,7 +511,7 @@ func TestAgentSetupContractCheckCatchesDrift(t *testing.T) {
 		{"wrong Cursor plugin directory", "/agents/cursor.md", "plugins/cursor/bex ", "plugins/cursor/bex-cursor ", "copies plugins/cursor/bex-cursor"},
 		{"wrong Pi source", "/agents/pi.md", "pi install https://github.com/bex-co/bex-pi-plugin", "pi install https://github.com/bex-co/bex", "installs Pi package https://github.com/bex-co/bex, not"},
 		{"wrong Pi skills directory", "/agents/pi.md", "/bex-pi-plugin/skills/", "/bex/plugins/pi/bex/skills/", "Skills directory"},
-		{"wrong skills source", "/agents/claude.md", "npx skills add bex-co/bex", "npx skills add bex-co/skills", "installs skills from bex-co/skills"},
+		{"the monorepo as the skills source", "/agents/claude.md", "npx skills add bex-co/skills", "npx skills add bex-co/bex", "installs skills from bex-co/bex, not"},
 		{"unaccepted --tool", "/agents.md", "Use `bex skills install` only", "Use `bex skills install --tool pi` only", "--tool pi"},
 		{"client ID the plugin does not use", "/agents/cursor.md", "OAuth client ID: `cursor`", "OAuth client ID: `codex`", "its plugin signs in as \"cursor\""},
 		{"client ID bex does not provision", "/agents/claude-desktop.md", "OAuth client ID: `claude`", "OAuth client ID: `claude-desktop`", "does not provision"},

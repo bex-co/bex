@@ -260,7 +260,7 @@ It needs Node.js 18+ or Bun and curl or wget, as Render's does, and no git: it d
 }
 ```
 
-Set `BEX_API_KEY` to a bex [API key](#the-api-key-alternative-headless--ci-any-client) in the environment OpenCode starts in, and restart OpenCode. Without the installer, merge the same entry by hand and install the skills with `npx skills add bex-co/bex`, Render's skills fallback.
+Set `BEX_API_KEY` to a bex [API key](#the-api-key-alternative-headless--ci-any-client) in the environment OpenCode starts in, and restart OpenCode. Without the installer, merge the same entry by hand and install the skills with `npx skills add bex-co/skills`, Render's skills fallback.
 
 ## Codex Desktop
 

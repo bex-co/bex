@@ -13,7 +13,7 @@
 - API key environment variable: `BEX_API_KEY`
 - Skills supported: Yes
 - Skills command: `pi install https://github.com/bex-co/bex-pi-plugin`
-- Skills fallback command: `npx skills add bex-co/bex`
+- Skills fallback command: `npx skills add bex-co/skills`
 - Skills directory: `~/.pi/agent/git/github.com/bex-co/bex-pi-plugin/skills/`
 - Auth: OAuth
 - Restart required: Yes

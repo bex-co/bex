@@ -14,7 +14,7 @@
 - API key environment variable: `BEX_API_KEY`
 - Skills supported: Yes
 - Skills command: `In Claude Code: /plugin install bex@bex-plugins`
-- Skills fallback command: `npx skills add bex-co/bex`
+- Skills fallback command: `npx skills add bex-co/skills`
 - Skills directory: `Plugin-managed; ~/.claude/skills/ for standalone skills`
 - Auth: OAuth
 - Restart required: No

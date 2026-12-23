@@ -83,7 +83,7 @@ Read **Skills supported** from the Setup contract.
 
 - If it is **No**, skip skills installation and verification.
 - If the preferred plugin or package installed skills, do not install a duplicate copy.
-- Otherwise run the contract's **Skills fallback command**. If none is provided, use `npx skills add bex-co/bex`.
+- Otherwise run the contract's **Skills fallback command**. If none is provided, use `npx skills add bex-co/skills`.
 - Use `bex skills install` only when the bex CLI is already installed. Do not install the CLI solely for this command.
 
 ## Step 5 - Verify

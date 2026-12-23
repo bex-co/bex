@@ -13,7 +13,7 @@
 - API key environment variable: `BEX_API_KEY`
 - Skills supported: Yes
 - Skills command: `curl -fsSL https://raw.githubusercontent.com/bex-co/bex-opencode-plugin/main/install.sh | bash`
-- Skills fallback command: `npx skills add bex-co/bex`
+- Skills fallback command: `npx skills add bex-co/skills`
 - Skills directory: `~/.config/opencode/skills/`
 - Auth: API key
 - Restart required: Yes
