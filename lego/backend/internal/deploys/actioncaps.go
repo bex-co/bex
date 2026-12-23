@@ -104,11 +104,11 @@ func RollbackActionable(a *appv1alpha1.App, d store.Deploy) bool {
 		return a.Spec.BuildCommit != "" && d.Commit != a.Spec.BuildCommit
 	}
 	if d.Generation <= 0 {
-		return d.ResolvedImage != a.Spec.Image
+		return !store.SameImageRef(d.ResolvedImage, a.Spec.Image)
 	}
 	// d.Image is the saved image the deploy was created from; a repository
 	// build is created from an empty one and keeps it.
-	return a.Spec.Image != d.Image && a.Spec.Image != d.ResolvedImage
+	return !store.SameImageRef(a.Spec.Image, d.Image) && !store.SameImageRef(a.Spec.Image, d.ResolvedImage)
 }
 
 // A cancel leaves both the requested generation and any image selection in

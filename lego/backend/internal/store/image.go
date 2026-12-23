@@ -145,6 +145,16 @@ func RenderImagePath(v string) string {
 	return reference.TagNameOnly(named).String()
 }
 
+// SameImageRef reports whether a and b name one image in the form a service
+// reads its imagePath back in (RenderImagePath): `nginx`, `nginx:latest` and
+// `docker.io/library/nginx:latest` are one reference. Comparing a stored image
+// with one a caller sends needs this, since a caller that writes back what it
+// read sends the qualified form while the stored value keeps its spelling
+// (w34-routine/382). Two tags of one digest stay two references.
+func SameImageRef(a, b string) bool {
+	return a == b || RenderImagePath(a) == RenderImagePath(b)
+}
+
 // PublicImageRef returns the tenant-facing form of a stored deploy image
 // reference (w4/m236). A reference whose registry host is cluster-internal
 // (the platform's own zot build registry, any *.svc or *.cluster.local host)

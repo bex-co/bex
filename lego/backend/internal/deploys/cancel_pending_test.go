@@ -46,6 +46,11 @@ func TestCancelOfThePendingDeployLeavesTheOlderOneRunning(t *testing.T) {
 		a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "2"}
 		return a
 	}
+	shortImageApp := func() *appv1alpha1.App {
+		a := imageApp()
+		a.Spec.Image = "web:v1"
+		return a
+	}
 	buildSourceApp := func() *appv1alpha1.App {
 		a := sampleApp("web", "srv-1")
 		a.Spec.Image, a.Spec.Repo = "", ""
@@ -72,6 +77,7 @@ func TestCancelOfThePendingDeployLeavesTheOlderOneRunning(t *testing.T) {
 		"a deploy behind a rollback":                                {repoApp(), store.TriggerRollback, "web@sha256:old", store.TriggerAPI, false, false, "2", "", "bbb"},
 		"an image-backed service":                                   {imageApp(), store.TriggerCreate, "web:v1", store.TriggerAPI, false, false, "2", "1", ""},
 		"an image service's deploy behind an --image deploy":        {imageApp(), store.TriggerAPI, "web@sha256:pinned", store.TriggerAPI, false, false, "2", "", ""},
+		"an image service's deploy behind its image, spelled out":   {shortImageApp(), store.TriggerAPI, "docker.io/library/web:v1", store.TriggerAPI, false, false, "2", "1", ""},
 		"a pushed commit behind an adopted rollback":                {repoApp(), store.TriggerRollback, "web@sha256:old", store.TriggerNewCommit, false, true, "2", "1", "bbb"},
 		"an image service's deploy behind an adopted --image":       {imageApp(), store.TriggerAPI, "web@sha256:pinned", store.TriggerAPI, false, true, "2", "1", ""},
 		"a build-source-linked service":                             {buildSourceApp(), store.TriggerCreate, "docker.io/library/nginx:1.27", store.TriggerAPI, false, false, "2", "1", ""},

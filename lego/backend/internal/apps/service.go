@@ -1332,7 +1332,7 @@ func effectiveType(specType string) string {
 // (w34-routine/074).
 func servingImage(a *appv1alpha1.App) string {
 	ref := a.ActiveReleaseConfig()
-	if ref == nil || ref.Image == "" || a.Spec.Image == "" || ref.Image == a.Spec.Image {
+	if ref == nil || ref.Image == "" || a.Spec.Image == "" || store.SameImageRef(ref.Image, a.Spec.Image) {
 		return ""
 	}
 	if resolvedFromSavedImage(a, ref.Image) {
@@ -1351,11 +1351,11 @@ func servingImage(a *appv1alpha1.App) string {
 }
 
 func resolvedFromSavedImage(a *appv1alpha1.App, image string) bool {
-	if v := a.Status.VerifiedImage; v != nil && v.Image == image && v.Source == a.Spec.Image {
+	if v := a.Status.VerifiedImage; v != nil && v.Image == image && store.SameImageRef(v.Source, a.Spec.Image) {
 		return true
 	}
 	for _, network := range []*appv1alpha1.ImageNetworkStatus{a.Status.ServingNetwork, a.Status.ImageNetwork} {
-		if network != nil && network.Image == image && network.Source == a.Spec.Image {
+		if network != nil && network.Image == image && store.SameImageRef(network.Source, a.Spec.Image) {
 			return true
 		}
 	}
@@ -6868,6 +6868,12 @@ func resolveSourcePatch(a *appv1alpha1.App, patch sourcePatch) (sourceFields, er
 		}
 		if err := store.ValidateImage(next.image); err != nil {
 			return sourceFields{}, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
+		}
+		// The current image written back in another spelling, such as the
+		// qualified form reads return, keeps the stored one and so changes
+		// nothing (w34-routine/382).
+		if store.SameImageRef(next.image, a.Spec.Image) {
+			next.image = a.Spec.Image
 		}
 		next.repo = ""
 	}

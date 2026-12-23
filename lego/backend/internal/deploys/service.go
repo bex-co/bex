@@ -1697,7 +1697,7 @@ func (s *Service) cancelSurvivor(ctx context.Context, a *appv1alpha1.App, appID 
 		savedImage = a.Spec.BuildSource.Image
 	}
 	selectsImage := func(row store.Deploy) bool {
-		return (row.Image != "" && row.Image != savedImage) || store.StaticRestoreRelease(a, row.Generation)
+		return (row.Image != "" && !store.SameImageRef(row.Image, savedImage)) || store.StaticRestoreRelease(a, row.Generation)
 	}
 	if (a.Spec.Repo == "" && a.Spec.Image == "" && a.Spec.BuildSource == nil) || !d.OverlapPending || selectsImage(d) || !sourceOnly(d) {
 		return nil, nil

@@ -359,19 +359,20 @@ func (r *AppReconciler) servingConfigurationDiffers(ctx context.Context, app *ap
 // servesSavedImage reports whether a served container image is the saved one.
 // An image-port service runs the digest its saved tag resolved to (w4/m243),
 // which counts as the saved image when the serving network records that
-// digest as resolved from exactly spec.image (w4/m243 t014). An override
-// resolves from another reference and still differs. A tag the registry
+// digest as resolved from spec.image (w4/m243 t014), however either is spelled
+// (sameExternalImage). An override resolves from another reference and still
+// differs. A tag the registry
 // re-points is not a saved change: Render re-pulls a tag on each deploy.
 func servesSavedImage(app *appv1alpha1.App, served, recordedSource string) bool {
-	if served == app.Spec.Image {
+	if sameExternalImage(served, app.Spec.Image) {
 		return true
 	}
 	// A rollback or Restart serves a release's digest as written; its record
 	// keeps the tag that digest was resolved from (w4/531).
-	if recordedSource != "" && recordedSource == app.Spec.Image {
+	if recordedSource != "" && sameExternalImage(recordedSource, app.Spec.Image) {
 		return true
 	}
-	if verified := app.Status.VerifiedImage; verified != nil && verified.Image == served && verified.Source == app.Spec.Image {
+	if verified := app.Status.VerifiedImage; verified != nil && verified.Image == served && sameExternalImage(verified.Source, app.Spec.Image) {
 		return true
 	}
 	if !app.Spec.HasImagePorts() {
@@ -383,7 +384,7 @@ func servesSavedImage(app *appv1alpha1.App, served, recordedSource string) bool 
 	// resolved from exactly the saved tag. Without it a new service reported
 	// "saved changes aren't live yet" for that window (w4/456).
 	for _, network := range []*appv1alpha1.ImageNetworkStatus{app.Status.ServingNetwork, app.Status.ImageNetwork} {
-		if network != nil && network.Image == served && network.Source == app.Spec.Image {
+		if network != nil && network.Image == served && sameExternalImage(network.Source, app.Spec.Image) {
 			return true
 		}
 	}

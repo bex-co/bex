@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -187,6 +188,21 @@ func sameExternalImageRepo(a, b string) bool {
 	hostA, repoA, okA := canonicalExternalImageRepo(a)
 	hostB, repoB, okB := canonicalExternalImageRepo(b)
 	return okA && okB && hostA == hostB && repoA == repoB
+}
+
+// sameExternalImage reports whether a and b are one image reference however
+// each is spelled: the same repository (Docker Hub's short forms normalized)
+// and the same tag and digest, where naming neither means latest. bex-api's
+// store.SameImageRef judges a saved image the same way (w34-routine/382).
+func sameExternalImage(a, b string) bool {
+	return a == b || (sameExternalImageRepo(a, b) && externalImageVersion(a) == externalImageVersion(b))
+}
+
+// externalImageVersion is the tag and digest suffix of an image reference, or
+// the default tag when it names neither.
+func externalImageVersion(image string) string {
+	_, _, repoPath, _, _ := parseExternalImageReference(image)
+	return cmp.Or(strings.TrimPrefix(image, repoPath), ":latest")
 }
 
 func canonicalExternalImageRepo(image string) (host, repo string, ok bool) {

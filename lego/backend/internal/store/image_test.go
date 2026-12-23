@@ -67,6 +67,38 @@ func TestRenderImagePathQualifiesLikeRender(t *testing.T) {
 	}
 }
 
+// The operator keeps a copy (sameExternalImage) with the same table.
+func TestSameImageRefIgnoresSpelling(t *testing.T) {
+	digest, other := "@sha256:"+strings.Repeat("a", 64), "@sha256:"+strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"traefik/whoami:v1.10.3", "docker.io/traefik/whoami:v1.10.3", true},
+		{"nginx", "nginx:latest", true},
+		{"nginx", "docker.io/library/nginx:latest", true},
+		{"index.docker.io/library/nginx:1", "nginx:1", true},
+		{"nginx" + digest, "docker.io/library/nginx" + digest, true},
+		{"nginx:1" + digest, "docker.io/library/nginx:1" + digest, true},
+		{"ghcr.io/acme/web", "ghcr.io/acme/web:latest", true},
+		{"reg.example.com:5000/app", "reg.example.com:5000/app:latest", true},
+		{"", "", true},
+		{"", "nginx", false},
+		{"traefik/whoami:v1.10.3", "traefik/whoami:v1.10.4", false},
+		{"ghcr.io/traefik/whoami:v1", "docker.io/traefik/whoami:v1", false},
+		{"nginx" + digest, "nginx" + other, false},
+		{"nginx" + digest, "nginx:latest", false},
+		{"nginx:1" + digest, "nginx" + digest, false},
+	} {
+		if got := SameImageRef(tc.a, tc.b); got != tc.want {
+			t.Errorf("SameImageRef(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+		if got := SameImageRef(tc.b, tc.a); got != tc.want {
+			t.Errorf("SameImageRef(%q, %q) = %v, want %v", tc.b, tc.a, got, tc.want)
+		}
+	}
+}
+
 func TestPublicImageRefStripsOnlyClusterInternalHosts(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	for in, want := range map[string]string{

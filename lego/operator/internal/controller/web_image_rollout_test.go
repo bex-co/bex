@@ -230,6 +230,10 @@ func TestServedDigestOfTheSavedTagIsTheSavedImage(t *testing.T) {
 	}{
 		{"the digest resolved from the saved tag", func(*appv1alpha1.App) {}, digest, true},
 		{"the saved tag itself", func(*appv1alpha1.App) {}, "docker.io/mendhak/http-https-echo:latest", true},
+		{"the saved tag, spelled short", func(*appv1alpha1.App) {}, "mendhak/http-https-echo", true},
+		{"a digest resolved from the saved tag, spelled short", func(a *appv1alpha1.App) {
+			a.Status.ServingNetwork.Source = "mendhak/http-https-echo"
+		}, digest, true},
 		{"a saved image change", func(a *appv1alpha1.App) { a.Spec.Image = "docker.io/mendhak/http-https-echo:v2" }, digest, false},
 		{"an override resolved from another reference", func(a *appv1alpha1.App) {
 			a.Status.ServingNetwork.Source = "docker.io/mendhak/http-https-echo:canary"

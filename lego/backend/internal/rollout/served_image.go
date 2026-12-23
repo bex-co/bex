@@ -195,29 +195,29 @@ func SelectReleaseImage(a *appv1alpha1.App, image string) {
 
 // servesSavedImage reports whether the live deploy runs a's saved image. The
 // row was created from it (a standard deploy records spec.image), or the
-// resolved reference is it as written, or — for an image-port service, which
-// runs the digest its tag resolved to (w4/m243) — a recorded network resolved
-// that digest from exactly spec.image (the operator's servesSavedImage reads
-// the networks the same way).
+// resolved reference is it, or — for an image-port service, which runs the
+// digest its tag resolved to (w4/m243) — a recorded network resolved that
+// digest from spec.image (the operator's servesSavedImage reads the networks
+// the same way). References match however each is spelled (store.SameImageRef).
 func servesSavedImage(a *appv1alpha1.App, live store.Deploy) bool {
-	return live.Image == a.Spec.Image || savedImageReference(a, live.ResolvedImage)
+	return store.SameImageRef(live.Image, a.Spec.Image) || savedImageReference(a, live.ResolvedImage)
 }
 
-// savedImageReference reports whether image is a's saved image: as written,
-// or the digest a recorded network resolved from exactly spec.image, or the
-// digest status.verifiedImage verified from exactly spec.image — the same
-// two records the operator's servesSavedImage and apps'
+// savedImageReference reports whether image is a's saved image: the reference
+// itself, however spelled (store.SameImageRef), or the digest a recorded
+// network resolved from it, or the digest status.verifiedImage verified from
+// it — the same two records the operator's servesSavedImage and apps'
 // resolvedFromSavedImage read, so the three copies cannot drift apart on
 // which records count.
 func savedImageReference(a *appv1alpha1.App, image string) bool {
-	if image == a.Spec.Image {
+	if store.SameImageRef(image, a.Spec.Image) {
 		return true
 	}
-	if v := a.Status.VerifiedImage; v != nil && v.Image == image && v.Source == a.Spec.Image {
+	if v := a.Status.VerifiedImage; v != nil && v.Image == image && store.SameImageRef(v.Source, a.Spec.Image) {
 		return true
 	}
 	for _, network := range []*appv1alpha1.ImageNetworkStatus{a.Status.ServingNetwork, a.Status.ImageNetwork} {
-		if network != nil && network.Image == image && network.Source == a.Spec.Image {
+		if network != nil && network.Image == image && store.SameImageRef(network.Source, a.Spec.Image) {
 			return true
 		}
 	}

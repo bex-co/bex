@@ -130,6 +130,12 @@ func TestRollbackToTheLiveDeployStaysARecovery(t *testing.T) {
 	if RollbackActionable(app, d) {
 		t.Error("the live deploy of an unchanged service is not a target")
 	}
+	// Nor when the saved image is the same reference in its short form.
+	short := app.DeepCopy()
+	short.Spec.Image = "traefik/whoami:v1.10.1"
+	if RollbackActionable(short, d) {
+		t.Error("the created image in another spelling is not drift")
+	}
 	// Nor when the saved image is spelled as the reference that ran, whatever
 	// the row was created from.
 	pinned := app.DeepCopy()

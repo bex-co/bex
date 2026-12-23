@@ -30,6 +30,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -236,7 +237,11 @@ var blueprintServiceFieldAppliers = []struct {
 		if want.Image != "" && want.Repo == "" {
 			dst.Repo = ""
 		}
-		dst.Image = want.Image
+		// The same image in another spelling keeps the stored one, as the
+		// source setter does (w34-routine/382).
+		if !store.SameImageRef(dst.Image, want.Image) {
+			dst.Image = want.Image
+		}
 		// image.creds rides the image field's presence: a resolved credential
 		// rebinding applies with it, while a creds-less image change leaves an
 		// existing binding untouched (preserve-on-omission, like the field).
