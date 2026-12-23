@@ -303,7 +303,8 @@ func registerMCPSessionTools(srv *mcp.Server, gate mcpWorkspaceGate) {
 		Name:  "get_selected_workspace",
 		Title: "Get selected workspace",
 		Description: "Get the workspace stored in the session compatibility fallback. " +
-			"Request-scoped workspaces supplied with an explicit workspaceId are not reflected by this tool.",
+			"Request-scoped workspaces supplied with an explicit workspaceId are not reflected by this tool. " +
+			"When no workspace is selected, the result says so and explains how to choose one.",
 		Annotations: mcputil.ReadOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		workspace, err := gate.sessions.selected(ctx)
@@ -311,7 +312,10 @@ func registerMCPSessionTools(srv *mcp.Server, gate mcpWorkspaceGate) {
 			return mcpCallError(ctx, core.MCPError(err)), nil, nil
 		}
 		if workspace == "" {
-			return mcpCallError(ctx, errNoWorkspace), nil, nil
+			// A normal result, not an error, since render-mcp-server a4d6fd3
+			// (#307): some clients reduce an error result to a bare code, which
+			// hides the steps for choosing a workspace.
+			return mcputil.RenderPlainText(errNoWorkspace.Error())
 		}
 		return mcputil.RenderPlainText(fmt.Sprintf("The currently selected workspace is: %s", workspace))
 	})

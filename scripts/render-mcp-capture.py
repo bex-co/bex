@@ -270,7 +270,8 @@ RESULT_FORMS = {
     "get_key_value": {"form": "object", "type": "KeyValueDetail"},
     "get_metrics": {"form": "object", "type": "MetricsResponse"},
     "get_postgres": {"form": "object", "type": "PostgresDetail"},
-    # pkg/owner/tools.go getSelectedWorkspace: "The currently selected workspace is: <id>".
+    # pkg/owner/tools.go getSelectedWorkspace: "The currently selected workspace is: <id>",
+    # or config.ErrNoWorkspace's sentence when none is selected (#307).
     "get_selected_workspace": {"form": "text"},
     "get_service": {"form": "object", "type": "Service"},
     "list_deploys": {"form": "arrayCursor", "type": "Deploy"},

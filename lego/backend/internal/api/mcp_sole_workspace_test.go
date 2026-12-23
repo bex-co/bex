@@ -179,9 +179,10 @@ func TestMCPNoWorkspaceRefusesACallerWithSeveral(t *testing.T) {
 // Every workspace-scoped tool the server lists refuses the same way, Render's
 // and bex's own alike, except the Render tools whose handlers never read the
 // workspace and the caller-scoped tools, which run. get_selected_workspace is
-// caller-scoped and answers the same sentence: with nothing selected, it is
-// Render's answer too. A tool whose Render handler checks arguments first is
-// called with valid ones, and answers the sentence as that handler words it.
+// caller-scoped and answers the same sentence with nothing selected, as a
+// normal result (requireNothingSelected). A tool whose Render handler checks
+// arguments first is called with valid ones, and answers the sentence as that
+// handler words it.
 func TestMCPNoWorkspaceRefusalCoversEveryWorkspaceScopedTool(t *testing.T) {
 	srv, base, _, _ := soleWorkspaceServer(t)
 	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
@@ -211,8 +212,8 @@ func TestMCPNoWorkspaceRefusalCoversEveryWorkspaceScopedTool(t *testing.T) {
 		refused := err == nil && res.IsError && mcpText(res) == renderNoWorkspaceFor(tool.Name)
 		switch {
 		case tool.Name == "get_selected_workspace":
-			if !refused {
-				t.Errorf("get_selected_workspace with nothing selected = %v %+v, want Render's no-workspace sentence", err, res)
+			if err != nil || res.IsError || mcpText(res) != renderNoWorkspace {
+				t.Errorf("get_selected_workspace with nothing selected = %v %+v, want Render's no-workspace sentence as a normal result", err, res)
 			}
 		case tool.Name == "get_blueprint":
 			// Under resource-workspace (w37/023), every non-empty blueprintId
@@ -1100,7 +1101,7 @@ func TestMCPResourceWorkspaceInferenceServesReadOnlyToolsWithoutSaving(t *testin
 			}
 
 			// Inference never persists the workspace to the session.
-			requireNoWorkspaceSelected(t, cs, "get_selected_workspace", nil)
+			requireNothingSelected(t, cs)
 			requireNoWorkspaceSelected(t, cs, "list_services", nil)
 		})
 	}
@@ -1412,7 +1413,7 @@ func TestMCPResourceWorkspaceInferenceOnRealMemberships(t *testing.T) {
 	if failed, text := callResult(t, personCS, "list_logs", map[string]any{"resource": []any{secondServiceID}}); failed {
 		t.Fatalf("list_logs(%s) = error %q", secondServiceID, text)
 	}
-	requireNoWorkspaceSelected(t, personCS, "get_selected_workspace", nil)
+	requireNothingSelected(t, personCS)
 
 	// Cross-workspace logs fail naming both workspaces.
 	if failed, got := callResult(t, personCS, "list_logs", map[string]any{"resource": []any{firstServiceID, secondServiceID}}); !failed || got != renderInferredDifferentWorkspaces(firstServiceID, first.ID, secondServiceID, second.ID) {

@@ -283,6 +283,12 @@ var callerScopedMCPTools = map[string]bool{
 	// (can_manage_keys); it lists the static catalog and whether the caller's
 	// own role there may grant each level, never another workspace's data.
 	"list_api_key_permissions": true,
+	// The calling session's own selection: arg-less, stored per session and
+	// caller, so another credential in the same session reads none
+	// (TestMCPSelectionIsTheCallersOwn). With nothing selected, as here, it
+	// answers how to choose a workspace, as a normal result
+	// (render-mcp-server #307, w34-routine/556).
+	"get_selected_workspace": true,
 }
 
 func TestCrossWorkspaceMCPMatrix(t *testing.T) {

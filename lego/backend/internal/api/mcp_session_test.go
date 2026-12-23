@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -53,6 +54,17 @@ func requireSelected(t *testing.T, cs *mcp.ClientSession, want string) {
 	}
 }
 
+// requireNothingSelected is Render's answer to get_selected_workspace in a
+// session with no selection since a4d6fd3 (render-mcp-server #307): the
+// no-workspace sentence as a normal result, where every other tool that needs
+// a workspace answers it as an error (requireNoWorkspaceSelected).
+func requireNothingSelected(t *testing.T, cs *mcp.ClientSession) {
+	t.Helper()
+	if failed, got := callResult(t, cs, "get_selected_workspace", nil); failed || got != renderNoWorkspace {
+		t.Fatalf("get_selected_workspace with nothing selected = error=%t %q, want Render's no-workspace sentence as a normal result", failed, got)
+	}
+}
+
 func selectWorkspace(t *testing.T, cs *mcp.ClientSession, id string) {
 	t.Helper()
 	if failed, got := callResult(t, cs, "select_workspace", map[string]any{"ownerID": id}); failed || got != "Workspace "+id+" selected" {
@@ -69,7 +81,7 @@ func TestMCPSelectedWorkspaceScopesCallsThatNameNone(t *testing.T) {
 	srv, _, first, second := soleWorkspaceServer(t)
 	cs := mcpSelectingSession(t, srv, person)
 	requireNoWorkspaceSelected(t, cs, "list_services", nil)
-	requireNoWorkspaceSelected(t, cs, "get_selected_workspace", nil)
+	requireNothingSelected(t, cs)
 
 	selectWorkspace(t, cs, second.ID)
 	requireSelected(t, cs, second.ID)
@@ -118,13 +130,13 @@ func TestMCPSelectWorkspaceRefusals(t *testing.T) {
 			t.Errorf("select_workspace %v = error=%t %q, want %q…", c.args, failed, got, c.want)
 		}
 	}
-	requireNoWorkspaceSelected(t, cs, "get_selected_workspace", nil)
+	requireNothingSelected(t, cs)
 
 	sessionless := mcpSessionIdentity(t, srv, person)
 	if failed, got := callResult(t, sessionless, "select_workspace", map[string]any{"ownerID": first.ID}); !failed || got != "cannot persist workspace without a session" {
 		t.Fatalf("sessionless select_workspace = error=%t %q, want Render's no-session refusal", failed, got)
 	}
-	requireNoWorkspaceSelected(t, sessionless, "get_selected_workspace", nil)
+	requireNothingSelected(t, sessionless)
 }
 
 // The selection belongs to the caller that made it: another credential that
@@ -137,7 +149,7 @@ func TestMCPSelectionIsTheCallersOwn(t *testing.T) {
 	}
 	selectWorkspace(t, in(person), first.ID)
 	requireSelected(t, in(person), first.ID)
-	requireNoWorkspaceSelected(t, in(core.Identity{Subject: "solo", Method: "session", Human: true}), "get_selected_workspace", nil)
+	requireNothingSelected(t, in(core.Identity{Subject: "solo", Method: "session", Human: true}))
 }
 
 // list_workspaces selects a caller's only workspace for the session, as
@@ -145,7 +157,7 @@ func TestMCPSelectionIsTheCallersOwn(t *testing.T) {
 func TestMCPListWorkspacesSelectsASoleWorkspace(t *testing.T) {
 	srv, _, first, _ := soleWorkspaceServer(t)
 	solo := mcpSelectingSession(t, srv, core.Identity{Subject: "solo", Method: "session", Human: true})
-	requireNoWorkspaceSelected(t, solo, "get_selected_workspace", nil)
+	requireNothingSelected(t, solo)
 	callTool[[]struct{ ID string }](t, solo, "list_workspaces", nil)
 	requireSelected(t, solo, first.ID)
 
@@ -153,7 +165,7 @@ func TestMCPListWorkspacesSelectsASoleWorkspace(t *testing.T) {
 	if listed := callTool[[]struct{ ID string }](t, both, "list_workspaces", nil); len(listed) != 2 {
 		t.Fatalf("list_workspaces = %+v, want both workspaces", listed)
 	}
-	requireNoWorkspaceSelected(t, both, "get_selected_workspace", nil)
+	requireNothingSelected(t, both)
 }
 
 // A selection lives 24 hours after it was last set or read, as Render's Redis
@@ -173,7 +185,18 @@ func TestMCPSelectedWorkspaceExpires(t *testing.T) {
 	}
 	now = now.Add(store.MCPSessionTTL)
 	requireNoWorkspaceSelected(t, cs, "list_services", nil)
-	requireNoWorkspaceSelected(t, cs, "get_selected_workspace", nil)
+	requireNothingSelected(t, cs)
+}
+
+// A selection that cannot be read is not "nothing selected": it stays a tool
+// error, and names nothing of the store.
+func TestMCPGetSelectedWorkspaceReadFailureIsAnError(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	srv.mcpSessions = &failingMCPSessions{err: errors.New("postgres://user:secret@10.0.0.9/bex down")}
+	cs := mcpSelectingSession(t, srv, person)
+	if failed, got := callResult(t, cs, "get_selected_workspace", nil); !failed || got != "internal error" {
+		t.Fatalf("get_selected_workspace with an unreadable selection = error=%t %q, want the error \"internal error\"", failed, got)
+	}
 }
 
 // Render's tools that never read the workspace ignore the selection too, so
