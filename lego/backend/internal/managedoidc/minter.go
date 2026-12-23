@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"time"
 
@@ -276,8 +277,9 @@ func (m *Minter) ensure(ctx context.Context, app *appv1alpha1.App, t target, now
 // freshAt reports secret's signing time when its tokens are the ones t
 // needs now: the same subject, the same build, exactly the grants' keys, each
 // token for its grant's audience (a redeploy with another
-// MONGODB_ATLAS_OIDC_AUDIENCE or GCP provider is replaced at once), the
-// credential configurations they need, and younger than RefreshAfter.
+// MONGODB_ATLAS_OIDC_AUDIENCE or GCP provider is replaced at once) with the
+// subject's groups (a token signed before them is replaced at once, w41/m7),
+// the credential configurations they need, and younger than RefreshAfter.
 func freshAt(secret *corev1.Secret, sub oidcissuer.Subject, t target, now time.Time) (time.Time, bool) {
 	issued, ok := issuedAt(secret)
 	if !ok || secret.Annotations[annotationSubject] != sub.String() || now.Sub(issued) >= RefreshAfter ||
@@ -287,7 +289,7 @@ func freshAt(secret *corev1.Secret, sub oidcissuer.Subject, t target, now time.T
 	want := 0
 	for _, g := range t.grants {
 		token := secret.Data[g.tokenFiles[0]]
-		if len(token) == 0 || audienceOf(token) != g.audience {
+		if len(token) == 0 || !signedFor(token, g.audience, sub) {
 			return issued, false
 		}
 		for _, name := range g.tokenFiles[1:] {
@@ -305,16 +307,18 @@ func freshAt(secret *corev1.Secret, sub oidcissuer.Subject, t target, now time.T
 	return issued, len(secret.Data) == want
 }
 
-// audienceOf is the aud claim of a token bex-api wrote, read back without
-// verifying it: the Secret is bex-api's own, and the claim only decides
-// whether to mint again. "" for anything that is not a token with one
-// audience.
-func audienceOf(token []byte) string {
-	var claims jwt.RegisteredClaims
-	if _, _, err := jwt.NewParser().ParseUnverified(string(token), &claims); err != nil || len(claims.Audience) != 1 {
-		return ""
+// signedFor reports whether token, one bex-api wrote, is for audience alone
+// and carries sub's groups. It reads the claims back without verifying them:
+// the Secret is bex-api's own, and they only decide whether to mint again.
+func signedFor(token []byte, audience string, sub oidcissuer.Subject) bool {
+	var claims struct {
+		jwt.RegisteredClaims
+		Groups []string `json:"groups"`
 	}
-	return claims.Audience[0]
+	if _, _, err := jwt.NewParser().ParseUnverified(string(token), &claims); err != nil {
+		return false
+	}
+	return len(claims.Audience) == 1 && claims.Audience[0] == audience && slices.Equal(claims.Groups, sub.Groups())
 }
 
 // generationOf is t's AnnotationManagedOIDCGeneration value: the build's

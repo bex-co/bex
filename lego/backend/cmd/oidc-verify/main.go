@@ -24,8 +24,10 @@ limitations under the License.
 // It fetches the issuer's discovery document (whose issuer must equal the
 // URL given), then its JWKS, verifies the token's ES256 signature, iss, aud
 // and exp, checks that every published kid is its key's RFC 7638 thumbprint,
-// and prints the verified claims and the published kids as JSON. Any failure
-// exits 1.
+// and prints the verified claims, the name of every claim the token carries
+// and the published kids as JSON. Render's groups and structured claims print
+// as the token has them, null when it lacks one, so a missing is_preview
+// never reads as false. Any failure exits 1.
 package main
 
 import (
@@ -37,8 +39,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,8 +56,23 @@ type report struct {
 	Audience []string `json:"aud"`
 	IssuedAt int64    `json:"iat"`
 	Expiry   int64    `json:"exp"`
-	KeyID    string   `json:"kid"`
-	Kids     []string `json:"jwksKids"`
+	rendersClaims
+	Claims []string `json:"claims"`
+	KeyID  string   `json:"kid"`
+	Kids   []string `json:"jwksKids"`
+}
+
+// rendersClaims are Render's groups and structured claims
+// (render.com/docs/oidc § Scoping access with claims), byte for byte as the
+// token has them: is_preview the string "false" prints as such, and an
+// absent claim as null.
+type rendersClaims struct {
+	Groups          json.RawMessage `json:"groups"`
+	WorkspaceID     json.RawMessage `json:"workspace_id"`
+	EnvironmentID   json.RawMessage `json:"environment_id"`
+	ServiceID       json.RawMessage `json:"service_id"`
+	IsPreview       json.RawMessage `json:"is_preview"`
+	ParentServiceID json.RawMessage `json:"parent_service_id"`
 }
 
 func main() {
@@ -102,9 +121,18 @@ func verify(issuer, audience, raw string) (report, error) {
 	if err != nil {
 		return report{}, err
 	}
+	var render rendersClaims
+	var all map[string]json.RawMessage
+	if err := idt.Claims(&render); err != nil {
+		return report{}, err
+	}
+	if err := idt.Claims(&all); err != nil {
+		return report{}, err
+	}
 	return report{
 		Issuer: idt.Issuer, Subject: idt.Subject, Audience: idt.Audience,
 		IssuedAt: idt.IssuedAt.Unix(), Expiry: idt.Expiry.Unix(),
+		rendersClaims: render, Claims: slices.Sorted(maps.Keys(all)),
 		KeyID: sig.Signatures[0].Header.KeyID, Kids: kids,
 	}, nil
 }

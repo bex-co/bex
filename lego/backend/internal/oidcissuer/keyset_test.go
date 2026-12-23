@@ -21,6 +21,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -166,6 +167,7 @@ const (
 	wsB  = "tea-d98210cbbpdc73dcrkvg"
 	srvA = "srv-c0000000000000000000"
 	evmA = "evm-c0000000000000000000"
+	crnA = "crn-d0ibji4funbc73fd4h30"
 )
 
 // TestSubjectIsRendersTemplate pins Render's sub claim and its refusals.
@@ -202,35 +204,51 @@ func TestSubjectIsRendersTemplate(t *testing.T) {
 
 // TestMintCarriesRendersClaims checks the claims and header byte-level: iss
 // is the workspace's issuer, exp is iat + 3600, aud is one string, the header
-// names the current key, and nothing else is claimed.
+// names the current key, Render's standard-service groups and structured
+// claims follow from the subject (an env- storage id written as its evm- one,
+// default outside every environment, a cron job's crn- id), and nothing else
+// is claimed: no preview claim or group, and no jti (ADR116 D3).
 func TestMintCarriesRendersClaims(t *testing.T) {
 	start := time.Date(2026, 11, 18, 9, 30, 15, 500_000_000, time.UTC)
 	f := newFixture(t, "https://oidc.bex.co", start)
-	tok, err := f.issuer.Mint(oidcissuer.Subject{Workspace: wsA, Service: srvA}, "sts.amazonaws.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	header, payload := tokenParts(t, tok.Raw)
-	if header["alg"] != "ES256" || header["typ"] != "JWT" || header["kid"] != f.store.kids()[0] || len(header) != 3 {
-		t.Errorf("header = %v", header)
-	}
-	want := map[string]any{
-		"iss": "https://oidc.bex.co/" + wsA,
-		"sub": "workspace:" + wsA + ":environment:default:service:" + srvA,
-		"aud": "sts.amazonaws.com",
-		"iat": float64(start.Truncate(time.Second).Unix()),
-		"exp": float64(start.Truncate(time.Second).Unix() + 3600),
-	}
-	if len(payload) != len(want) {
-		t.Errorf("payload has claims %v, want exactly %v", payload, want)
-	}
-	for k, v := range want {
-		if payload[k] != v {
-			t.Errorf("claim %s = %v, want %v", k, payload[k], v)
+	for _, tc := range []struct {
+		sub          oidcissuer.Subject
+		env, service string
+	}{
+		{oidcissuer.Subject{Workspace: wsA, Service: srvA}, "default", srvA},
+		{oidcissuer.Subject{Workspace: wsA, Environment: "env-c0000000000000000000", Service: srvA}, evmA, srvA},
+		{oidcissuer.Subject{Workspace: wsA, Environment: evmA, Service: crnA}, evmA, crnA},
+	} {
+		tok, err := f.issuer.Mint(tc.sub, "sts.amazonaws.com")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !tok.ExpiresAt.Equal(tok.IssuedAt.Add(time.Hour)) || tok.KeyID != header["kid"] {
-		t.Errorf("Token = %+v", tok)
+		header, payload := tokenParts(t, tok.Raw)
+		if header["alg"] != "ES256" || header["typ"] != "JWT" || header["kid"] != f.store.kids()[0] || len(header) != 3 {
+			t.Errorf("header = %v", header)
+		}
+		want := map[string]any{
+			"iss": "https://oidc.bex.co/" + wsA,
+			"sub": "workspace:" + wsA + ":environment:" + tc.env + ":service:" + tc.service,
+			"aud": "sts.amazonaws.com",
+			"iat": float64(start.Truncate(time.Second).Unix()),
+			"exp": float64(start.Truncate(time.Second).Unix() + 3600),
+			"groups": []any{
+				"workspace:" + wsA,
+				"workspace:" + wsA + ":environment:" + tc.env,
+				"workspace:" + wsA + ":service:" + tc.service,
+			},
+			"workspace_id":   wsA,
+			"environment_id": tc.env,
+			"service_id":     tc.service,
+			"is_preview":     false, // the boolean: a CEL claims.is_preview == false never matches "false"
+		}
+		if !reflect.DeepEqual(payload, want) {
+			t.Errorf("Mint(%+v) payload = %v, want exactly %v", tc.sub, payload, want)
+		}
+		if !tok.ExpiresAt.Equal(tok.IssuedAt.Add(time.Hour)) || tok.KeyID != header["kid"] {
+			t.Errorf("Token = %+v", tok)
+		}
 	}
 	if _, err := f.issuer.Mint(oidcissuer.Subject{Workspace: wsA, Service: srvA}, " "); err == nil {
 		t.Error("Mint with an empty audience succeeded")

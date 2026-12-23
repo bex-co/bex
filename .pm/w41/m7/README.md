@@ -1,18 +1,18 @@
 # w41 · m7 — Managed OIDC tokens carry Render's `jti`, `groups` and structured claims, so a provider rule written from Render's docs accepts bex's token
 
-**Worker:** worker41 **Goal:** every token bex-api signs carries, beside `iss`, `sub`, `aud`, `iat` and `exp`, Render's `jti` (a UUID), the three standard-service `groups` (`workspace:<tea>`, `workspace:<tea>:environment:<evm-…|default>`, `workspace:<tea>:service:<srv-…|crn-…>`) and Render's `workspace_id`, `environment_id`, `service_id` and `is_preview: false`. A MongoDB Atlas Group Membership rule, a Google Cloud `group/…` principal set, an Anthropic `claims.is_preview == false` CEL condition and an OpenAI `is_preview` mapping, each written from render.com/docs/oidc, then accept a bex token. ADR116, ADR018 and the docs ledger say so. **Status:** todo
+**Worker:** worker41 **Goal:** every token bex-api signs carries, beside `iss`, `sub`, `aud`, `iat` and `exp`, the three standard-service `groups` (`workspace:<tea>`, `workspace:<tea>:environment:<evm-…|default>`, `workspace:<tea>:service:<srv-…|crn-…>`) and Render's `workspace_id`, `environment_id`, `service_id` and `is_preview: false`. A MongoDB Atlas Group Membership rule, a Google Cloud `group/…` principal set, an Anthropic `claims.is_preview == false` CEL condition and an OpenAI `is_preview` mapping, each written from render.com/docs/oidc, then accept a bex token. ADR116, ADR018 and the docs ledger say so. Render's `jti` (a UUID) waits for a token per instance ([amendment 2026-12-22](#amendment-2026-12-22-no-jti-while-instances-share-a-token), [w41/017](../017.md)). **Status:** todo (t001–t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The issuer signs `jti`, `groups` and the structured claims | 45m | — |
-| [t002](t002.md) | Every token bex-api writes carries them, a running release's included | 30m | t001 |
-| [t003](t003.md) | `oidc-verify` and `oidc-issuer-verify.sh` check the new claims | 30m | t001 |
-| [t004](t004.md) | ADR116 D3, D12 and D13, ADR018 and the docs ledger say what bex's token carries | 45m | t001, t002, t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t001](done/t001.md) | The issuer signs `jti`, `groups` and the structured claims — **DONE** | 45m | — |
+| [t002](done/t002.md) | Every token bex-api writes carries them, a running release's included — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | `oidc-verify` and `oidc-issuer-verify.sh` check the new claims — **DONE** | 30m | t001 |
+| [t004](done/t004.md) | ADR116 D3, D12 and D13, ADR018 and the docs ledger say what bex's token carries — **DONE** | 45m | t001, t002, t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Production walk in `bex-canary` | 30m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
@@ -20,14 +20,13 @@ Total: **9 tasks, about 4h25m**.
 
 ## Definition of done
 
-- **Claims.** A token minted for a service in an environment carries exactly `iss`, `sub`, `aud`, `iat`, `exp`, `jti`, `groups`, `workspace_id`, `environment_id`, `service_id` and `is_preview`:
-  - `jti` is a UUID string, different in every token, the two copies of one token in a Secret (its `.jwt` and legacy key) aside.
+- **Claims.** A token minted for a service in an environment carries exactly `iss`, `sub`, `aud`, `iat`, `exp`, `groups`, `workspace_id`, `environment_id`, `service_id` and `is_preview` (amended 2026-12-22: no `jti`, [below](#amendment-2026-12-22-no-jti-while-instances-share-a-token)):
   - `groups` is `["workspace:<tea>", "workspace:<tea>:environment:<evm-…>", "workspace:<tea>:service:<srv-…>"]`, in that order, with `default` for a service in no environment and a `crn-` id for a cron job.
   - `workspace_id` is the `tea-` id, `environment_id` the `evm-` id (never the `env-` storage spelling) or `default`, `service_id` the `srv-` or `crn-` id, and `is_preview` is the boolean `false`.
   - No token carries `parent_service_id` or a `…:previews` or `…:preview_of:…` group: bex has no preview services ([`DO_NOT_DO.md`](../../DO_NOT_DO.md), "Do not build PR preview environments"), and Render omits all three for a standard service.
 - **Every token.** The runtime Secret (`<app>-oidc`), a service build's (`<app>-oidc-build`) and `/api oidc-test-token` carry the claims. A release deployed before the change gets them at its next refresh, at most 20 minutes after bex-api runs the change, with no redeploy.
 - **Verification.** `go run ./cmd/oidc-verify` reports the new claims, and `scripts/oidc-issuer-verify.sh` checks them beside its go-oidc verification. `bash scripts/oidc-issuer-verify.test.sh` passes.
-- **Docs.** ADR116 D3 lists the eleven claims and drops "There is no `nbf` and no `jti`". D12 says why a Build Source build still gets no token: Render's page at `cbcf7e0e3504` names no `bds-` subject and no Build Source. D13 no longer says Group Membership waits. The ADR018 § Identity, workspaces & account: Managed OIDC row and the `oidc` row of [docs-pages.md](../../../docs/render-artifacts/docs-pages.md) say what bex's token carries, and that row's hash is the page bex read in full.
+- **Docs.** ADR116 D3 lists the ten claims, records why there is no `jti`, and drops "There is no `nbf` and no `jti`: Render documents neither". D12 says why a Build Source build still gets no token: Render's page at `cbcf7e0e3504` names no `bds-` subject and no Build Source. D13 no longer says Group Membership waits. The ADR018 § Identity, workspaces & account: Managed OIDC row and the `oidc` row of [docs-pages.md](../../../docs/render-artifacts/docs-pages.md) say what bex's token carries, and that row's hash is the page bex read in full.
 - **Live.** On production, in `bex-canary`, a service's mounted token carries the claims, and `scripts/oidc-issuer-verify.sh` passes (t008).
 - **Suites.** These pass:
   - `go test ./internal/oidcissuer/... ./internal/managedoidc/... ./cmd/...` and `go test ./...` in `lego/backend`;
@@ -57,6 +56,18 @@ Total: **9 tasks, about 4h25m**.
   - **Only standard-service claims.** Render's preview groups, `is_preview: true` and `parent_service_id` belong to preview services, which bex does not build. bex mints Render's standard-service shape for every workload and adds no preview fields to `Subject`.
   - **No redeploy.** Render's "redeploy" covers releases its own rollout recorded before 2026-12-18, when it did not know whether a workload was a preview. bex knows: it has no preview services. So a running release's token carries the claims from its next refresh, at most 20 minutes after bex-api runs the change, not from its next deploy. Record this in t004's D3 and in the result's `decisions:`.
   - **Build Sources stay tokenless.** Render's rewritten page names no `bds-` subject and no Build Source, so D12's basis still holds. t004 records the re-read in D12 instead of building a `bds-` token.
-  - **`jti` is a UUID v4** (`github.com/google/uuid`, already in `lego/backend/go.mod`), as in Render's example (`8b7696d4-40d4-4bb6-a26a-36ad32f47a21`). One signing gives one `jti`, so a Secret's `.jwt` and legacy keys hold the same token.
+  - **`jti` is a UUID v4** (`github.com/google/uuid`, already in `lego/backend/go.mod`), as in Render's example (`8b7696d4-40d4-4bb6-a26a-36ad32f47a21`). One signing gives one `jti`, so a Secret's `.jwt` and legacy keys hold the same token. Superseded by the [amendment below](#amendment-2026-12-22-no-jti-while-instances-share-a-token): no `jti` while instances share a token.
 - **Render parity task included (t005):** the token is a tenant-facing surface. Every container and build that reads it (runtime, cron runs, pre-deploy, SSH, native and Dockerfile builds) must carry the claims, and each provider rule on Render's page must accept them. Managed OIDC has no REST, GraphQL, MCP or dashboard field (ADR116 D8), so no API surface changes.
 - **Production walk (t008):** needs a production pin that carries t001–t007. The milestone parks on that pin once they ship.
+
+## Amendment 2026-12-22: no `jti` while instances share a token
+
+- **Affects:** the Goal, the definition of done's **Claims** and **Docs** items, [t001](done/t001.md) (its step 5 asked for exactly this check) and the design bullet "`jti` is a UUID v4".
+- **Source:** verified evidence, found by t001 step 5. No user decision is involved.
+  - Anthropic's [WIF reference § JWT verification](https://platform.claude.com/docs/en/manage-claude/wif-reference#jwt-verification) (read 2026-12-22): "An assertion that carries a `jti` claim can be exchanged only once for each issuer … The issuer's `check_jti` field (enabled by default) controls this check. Assertions without a `jti` claim are not subject to it." Its SDK rereads `ANTHROPIC_IDENTITY_TOKEN_FILE` on every exchange.
+  - bex writes one `<app>-oidc` Secret per service, and every instance mounts it (ADR116 D9). A rolling deploy's new instance reads a token that the instance it replaces may already have exchanged.
+  - A `jti` would therefore make Anthropic refuse every instance's exchange but the first. That is the opposite of this milestone's goal, "an Anthropic `claims.is_preview == false` CEL condition … accept a bex token".
+- **Chosen behavior:** sign the ten claims without `jti`. No Render provider rule matches on `jti`, so every rule on Render's page accepts the token.
+  - Render's OIDC daemon runs beside each container and signs its tokens itself ([build write-up](https://render.com/blog/how-we-built-render-oidc)), so each Render instance most likely holds its own `jti`. Render does not say.
+  - The remaining gap is that Anthropic's replay protection, and OpenAI's opt-in "Prevent assertion replay", never apply to a bex token. [w41/017](../017.md) owns it: a token per instance, then the `jti`.
+- **Remaining gate:** t008's production walk, once production's pin carries this milestone's code.

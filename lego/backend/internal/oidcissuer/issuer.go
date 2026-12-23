@@ -81,6 +81,15 @@ func (s Subject) String() string {
 	return "workspace:" + s.Workspace + ":environment:" + s.environment() + ":service:" + s.Service
 }
 
+// Groups is Render's groups claim for a standard service: its workspace, its
+// environment (default outside every environment) and the service itself, in
+// Render's order, each spelled as in String. bex has no preview services, so
+// no …:previews or …:preview_of:… group is ever one of them.
+func (s Subject) Groups() []string {
+	workspace := "workspace:" + s.Workspace
+	return []string{workspace, workspace + ":environment:" + s.environment(), workspace + ":service:" + s.Service}
+}
+
 func (s Subject) environment() string {
 	if s.Environment == "" {
 		return DefaultEnvironment
@@ -113,7 +122,10 @@ type Token struct {
 
 // Mint signs a token for sub, audience aud, with the current key
 // (docs/ADR116-managed-oidc.md D3): iss is the workspace's issuer, exp is
-// iat + TokenLifetime, and the header names the key's kid.
+// iat + TokenLifetime, the header names the key's kid, and Render's
+// standard-service claims follow from sub. It signs no jti: every instance
+// of a service reads the same token, and Anthropic exchanges a token that
+// carries one only once (D3).
 func (i *Issuer) Mint(sub Subject, aud string) (Token, error) {
 	if err := sub.Validate(); err != nil {
 		return Token{}, err
@@ -134,6 +146,13 @@ func (i *Issuer) Mint(sub Subject, aud string) (Token, error) {
 		"aud": aud,
 		"iat": iat.Unix(),
 		"exp": exp.Unix(),
+		// Every bex workload is a standard service: no preview is ever
+		// minted for, so no token carries parent_service_id.
+		"groups":         sub.Groups(),
+		"workspace_id":   sub.Workspace,
+		"environment_id": sub.environment(),
+		"service_id":     sub.Service,
+		"is_preview":     false,
 	})
 	tok.Header["kid"] = key.ID
 	raw, err := tok.SignedString(key.Private)

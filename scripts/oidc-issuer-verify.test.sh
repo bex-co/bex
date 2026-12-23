@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for scripts/oidc-issuer-verify.sh with kubectl, curl and the verifier
 # stubbed: a healthy issuer passes, and each failure the script exists to catch
-# (a token another workspace's issuer accepts, a claim off Render's template,
+# (a token another workspace's issuer accepts, a claim off Render's template, a
+# token without Render's groups and structured claims or with a preview's,
 # discovery drifting from Render's, a malformed id answering, an edge refusing
 # Python's urllib or Perl's LWP, the API's wrappers answering OPTIONS and adding
 # their headers) fails it.
@@ -35,10 +36,24 @@ if [ "$issuer" != "$OIDC_ISSUER_BASE/tea-d98210cbbpdc73dcrkvg" ] && [ "$TEST_MOD
   echo "oidc: id token issued by a different provider" >&2
   exit 1
 fi
-sub="workspace:tea-d98210cbbpdc73dcrkvg:environment:default:service:srv-c0000000000000000000"
-[ "$TEST_MODE" != sub ] || sub="srv-c0000000000000000000"
-jq -cn --arg iss "$OIDC_ISSUER_BASE/tea-d98210cbbpdc73dcrkvg" --arg sub "$sub" \
-  '{iss: $iss, sub: $sub, aud: ["bex-oidc-verify"], iat: 1000, exp: 4600, kid: "k1", jwksKids: ["k1"]}'
+ws=tea-d98210cbbpdc73dcrkvg srv=srv-c0000000000000000000
+sub="workspace:$ws:environment:default:service:$srv"
+[ "$TEST_MODE" != sub ] || sub="$srv"
+report=$(jq -cn --arg iss "$OIDC_ISSUER_BASE/$ws" --arg sub "$sub" --arg ws "$ws" --arg srv "$srv" \
+  '{iss: $iss, sub: $sub, aud: ["bex-oidc-verify"], iat: 1000, exp: 4600,
+    groups: ["workspace:\($ws)", "workspace:\($ws):environment:default", "workspace:\($ws):service:\($srv)"],
+    workspace_id: $ws, environment_id: "default", service_id: $srv, is_preview: false, parent_service_id: null,
+    claims: ["aud", "environment_id", "exp", "groups", "iat", "is_preview", "iss", "service_id", "sub", "workspace_id"],
+    kid: "k1", jwksKids: ["k1"]}')
+case "$TEST_MODE" in
+  # A token signed before Render's groups and structured claims (w41/m7).
+  five) report=$(jq -c '.groups = null | .workspace_id = null | .environment_id = null | .service_id = null | .is_preview = null
+    | .claims = ["aud", "exp", "iat", "iss", "sub"]' <<<"$report") ;;
+  # A preview's claims, and is_preview as a string a CEL == false refuses.
+  preview) report=$(jq -c '.is_preview = "false" | .parent_service_id = "srv-c00000000000000000g0" | .claims += ["parent_service_id"]
+    | .groups[2] = "workspace:tea-d98210cbbpdc73dcrkvg:previews"' <<<"$report") ;;
+esac
+echo "$report"
 EOF
 cat >"$tmp/bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -157,7 +172,9 @@ expect_failure() { # expect_failure <mode> <message fragment>
   }
 }
 expect_failure cross "accepted a token issued for $ws"
-expect_failure sub "the verified claims are not Render's"
+expect_failure sub "the verified claims are not Render's (differing: sub)"
+expect_failure five "the verified claims are not Render's (differing: groups, workspace_id, environment_id, service_id, is_preview)"
+expect_failure preview "the verified claims are not Render's (differing: groups, is_preview, unexpected parent_service_id)"
 expect_failure drift "discovery differs from Render's"
 expect_failure malformed "/tea-abc/.well-known/openid-configuration answers 200"
 expect_failure bic "User-Agent Python-urllib/3.12: discovery|jwks 403"

@@ -8,8 +8,10 @@
 #    audience bex-oidc-verify, which no provider accepts).
 # 2. Verifies it with go-oidc (lego/backend/cmd/oidc-verify) given only
 #    <issuer base>/<tea>: discovery, JWKS, the ES256 signature, iss, aud and
-#    exp. Then checks Render's sub template, exp = iat + 3600, and that every
-#    published kid is its key's RFC 7638 thumbprint.
+#    exp. Then checks Render's sub template, exp = iat + 3600, Render's
+#    standard-service groups and structured claims (is_preview the boolean
+#    false, no other claim; ADR116 D3), and that every published kid is its
+#    key's RFC 7638 thumbprint, naming each claim that differs.
 # 3. Verifies the same token against another workspace's issuer and requires
 #    the refusal: each workspace is its own identity provider.
 # 4. Compares the discovery document, the JWKS members and both documents'
@@ -114,15 +116,27 @@ fi
   exit 1
 }
 
-# 2. Verify at the workspace's own issuer.
+# 2. Verify at the workspace's own issuer. oidc-test-token mints for a
+# service in no environment, so its groups name the default environment.
 if verify "$issuer" <"$tmp/token" >"$tmp/claims.json" 2>"$tmp/verify.err"; then
-  want_sub="workspace:$workspace:environment:default:service:$service"
-  if jq -e --arg iss "$issuer" --arg sub "$want_sub" --arg aud "$audience" \
-    '.iss == $iss and .sub == $sub and .aud == [$aud] and .exp - .iat == 3600 and (.kid as $k | .jwksKids | index($k)) != null' \
-    "$tmp/claims.json" >/dev/null; then
-    pass "a token for $service verifies through $issuer alone (kid $(jq -r .kid "$tmp/claims.json"), $(jq -r '.jwksKids | length' "$tmp/claims.json") published key(s), RFC 7638 kids)"
+  differ=$(jq -r --arg iss "$issuer" --arg aud "$audience" --arg ws "$workspace" --arg srv "$service" '
+    ["aud", "environment_id", "exp", "groups", "iat", "is_preview", "iss", "service_id", "sub", "workspace_id"] as $names
+    | [if .iss != $iss then "iss" else empty end,
+      if .sub != "workspace:\($ws):environment:default:service:\($srv)" then "sub" else empty end,
+      if .aud != [$aud] then "aud" else empty end,
+      if .exp - .iat != 3600 then "exp" else empty end,
+      if .groups != ["workspace:\($ws)", "workspace:\($ws):environment:default", "workspace:\($ws):service:\($srv)"] then "groups" else empty end,
+      if .workspace_id != $ws then "workspace_id" else empty end,
+      if .environment_id != "default" then "environment_id" else empty end,
+      if .service_id != $srv then "service_id" else empty end,
+      if .is_preview != false then "is_preview" else empty end,
+      if .claims == null then "claims" else ((.claims - $names)[] | "unexpected \(.)") end,
+      if (.kid as $k | .jwksKids | index($k)) == null then "kid" else empty end]
+    | join(", ")' "$tmp/claims.json" 2>&1) || differ="an unreadable report"
+  if [ -z "$differ" ]; then
+    pass "a token for $service verifies through $issuer alone with Render's claims (kid $(jq -r .kid "$tmp/claims.json"), $(jq -r '.jwksKids | length' "$tmp/claims.json") published key(s), RFC 7638 kids)"
   else
-    fail "the verified claims are not Render's: $(cat "$tmp/claims.json")"
+    fail "the verified claims are not Render's (differing: $differ): $(cat "$tmp/claims.json")"
   fi
 else
   fail "the token does not verify through $issuer: $(cat "$tmp/verify.err")"

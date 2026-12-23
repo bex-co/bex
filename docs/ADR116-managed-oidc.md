@@ -1,6 +1,6 @@
 # ADR116 — Managed OIDC: one issuer per workspace, Render's claims, an ES256 key set and its rotation
 
-**Status:** accepted (2026-11-18, w2/m476): the issuer, the signer, the key store, rotation and the public documents. Runtime delivery and AWS (D9) accepted 2026-11-18 with w2/m477. Anthropic and OpenAI (D10) accepted 2026-11-18 with w2/m478. GCP (D11) accepted 2026-11-18 with w2/m479. Build time (D12) accepted 2026-11-18 with w2/m480. MongoDB Atlas (D13) accepted 2026-12-22 with w41/m6; its production walk and a real Atlas cluster's acceptance are w41/m6/t011 and w41/m6/t012.
+**Status:** accepted (2026-11-18, w2/m476): the issuer, the signer, the key store, rotation and the public documents. Runtime delivery and AWS (D9) accepted 2026-11-18 with w2/m477. Anthropic and OpenAI (D10) accepted 2026-11-18 with w2/m478. GCP (D11) accepted 2026-11-18 with w2/m479. Build time (D12) accepted 2026-11-18 with w2/m480. MongoDB Atlas (D13) accepted 2026-12-22 with w41/m6; its production walk and a real Atlas cluster's acceptance are w41/m6/t011 and w41/m6/t012. D3's groups and structured claims accepted 2026-12-22 with w41/m7; its production walk is w41/m7/t008.
 
 **Basis:** Render parity first ([ADR008](ADR008-vision.md#render-parity-first), user decisions 2026-10-17 and 2026-10-20). The user filed w2/m476–m480 with `/pm them all to w2` on 2026-11-17, reopening the 2026-08-23 deferral in `.pm/FUTURE-MAYBE.md`. The choices below that the brainstorm left open (D2 host, D5 custody) are the worker's, with the basis given; none is a user decision.
 
@@ -37,17 +37,40 @@ Render has no REST, GraphQL, MCP, CLI or Blueprint surface for OIDC. Its setting
 
 ### D3 — Claims
 
-The JOSE header is `{"alg":"ES256","kid":"<kid>","typ":"JWT"}`. The payload has five claims:
+The JOSE header is `{"alg":"ES256","kid":"<kid>","typ":"JWT"}`. The payload has ten claims: Render's token for a standard service, less `jti` ([render.com/docs/oidc](https://render.com/docs/oidc) § Scoping access with claims, hash `cbcf7e0e3504`, read in full 2026-12-22, w41/m7).
 
 | Claim | Value |
 | --- | --- |
 | `iss` | `<BEX_OIDC_ISSUER_URL>/<tea>` |
-| `sub` | `workspace:<tea>:environment:<evm-…>:service:<srv-…>`, with `default` in place of the environment id for a service outside every environment (Render's template, [render.com/docs/oidc](https://render.com/docs/oidc) and [Keycard's Render guide](https://docs.keycard.ai/guides/deploy-to-render-without-secrets/)). An environment is written with its public `evm-` id, never the `env-` storage spelling. |
+| `sub` | `workspace:<tea>:environment:<evm-…>:service:<srv-…>`, with `default` in place of the environment id for a service outside every environment (Render's template, [render.com/docs/oidc](https://render.com/docs/oidc) and [Keycard's Render guide](https://docs.keycard.ai/guides/deploy-to-render-without-secrets/)), and a cron job's `crn-` id in place of `srv-`. An environment is written with its public `evm-` id, never the `env-` storage spelling. |
 | `aud` | one string per provider: `sts.amazonaws.com` (AWS), `api.anthropic.com` (Anthropic), `api.openai.com` (OpenAI), for GCP the workload identity provider's default audience, `https://iam.googleapis.com/projects/<project number>/locations/<location>/workloadIdentityPools/<pool>/providers/<provider>` (D11), and for MongoDB Atlas the trimmed `MONGODB_ATLAS_OIDC_AUDIENCE` (D13) |
 | `iat` | the signing time, in whole seconds |
 | `exp` | `iat` + 3600 (Render: "Each token Render signs expires 60 minutes after issuance") |
+| `groups` | `["workspace:<tea>", "workspace:<tea>:environment:<evm-…\|default>", "workspace:<tea>:service:<srv-…\|crn-…>"]`, in that order, each spelled as in `sub`: Render's three standard-service groups, "all standard services in workspace", "all standard services in environment" and "only the standard service with ID" |
+| `workspace_id` | `<tea>` |
+| `environment_id` | the `evm-` id, or `default` outside every environment ("Otherwise, this value is always `default`") |
+| `service_id` | the `srv-` or `crn-` id |
+| `is_preview` | the boolean `false` ("`false` for a standard service"), never the string |
 
-There is no `nbf` and no `jti`: Render documents neither, and none of the four providers requires them. Render publishes no sample token, so whether its tokens carry further claims is **unverified**. A provider rule that matches on a claim bex does not send would refuse bex's token, and that would be filed as drift when found.
+**Only the standard-service shape.** bex has no preview services (`.pm/DO_NOT_DO.md`, "Do not build PR preview environments"). Every workload is a standard service, and bex always knows it. So `is_preview` is always `false`. No token carries `parent_service_id` ("present only if the connecting service is a preview service") or a `…:previews` or `…:preview_of:…` group. The standard-service rules in Render's § Controlling access for preview services accept a bex token:
+
+- a Google Cloud principal set `group/workspace:<tea>` over `google.groups=assertion.groups`;
+- an Anthropic CEL `claims.is_preview == false`, alone or with `claims.sub.startsWith("workspace:<tea>:environment:<evm-…>:")`;
+- an OpenAI mapping that sets `is_preview` to `false`;
+- an Atlas Group Membership group (D13).
+
+AWS IAM matches the exact `sub` only.
+
+**No redeploy.** Render added `groups` and `is_preview` on 2026-12-18 and asks a service deployed before then to redeploy. bex needs no redeploy. The minter reads back whether a held token carries its subject's groups (`signedFor`, `internal/managedoidc/minter.go`). If not, it mints again on its next pass. So a release deployed before w41/m7 gets the claims within a minute of bex-api running the change.
+
+**No `jti` while instances share a token.** Render's example payload carries `jti`, "A unique token ID, represented as a UUID string". bex signs none, because of how its tokens are delivered:
+
+- Every instance of a service reads one `<app>-oidc` Secret (D9), as do its cron runs, pre-deploy step and SSH sessions. The instance a rolling deploy starts reads the token that the instance it replaces may already have exchanged.
+- Anthropic exchanges a token that carries a `jti` only once per issuer, unless the issuer turns `check_jti` off. Its [WIF reference § JWT verification](https://platform.claude.com/docs/en/manage-claude/wif-reference#jwt-verification) says "Assertions without a `jti` claim are not subject to it". So a shared token with a `jti` would be refused on every instance but the first.
+- Render's OIDC daemon runs beside each container and signs its tokens itself ([build write-up](https://render.com/blog/how-we-built-render-oidc)). So each Render instance most likely holds its own token. Render does not say.
+- AWS STS, Google STS and MongoDB Atlas document no replay check. OpenAI's "Prevent assertion replay" is off unless an administrator turns it on.
+
+[w41/017](../.pm/w41/017.md) gives each instance its own token and then signs `jti`. There is no `nbf`: Render documents none.
 
 The signer refuses a subject whose workspace, environment or service id is not well formed, and an empty audience.
 
@@ -178,7 +201,7 @@ Render's [Managed OIDC docs](https://render.com/docs/oidc) describe the native b
 | Builder | Build-time token | Basis |
 | --- | --- | --- |
 | Native (`runtime` `node`, `python`, `ruby`, `go`, `rust` or `elixir`; a static site's build command, which runs in the native Node environment) | yes | Render's first sentence. A static site is a Render service whose build runs natively; Render does not single it out, so it is treated as native. |
-| Build Source (`build_source`, `bds-…`) | no | Render's `sub` claim names a single `srv-…` service and documents no Build Source subject. Build source carriers never carry `app.bex.co/managed-oidc` and their builds do not decide OIDC, so a carrier carrying a trigger variable builds normally instead of waiting on an unmintable token. |
+| Build Source (`build_source`, `bds-…`) | no | Render's `sub` claim names a single service and documents no Build Source subject. Re-read in full 2026-12-22 at `cbcf7e0e3504` (w41/m7): its `{SERVICE_ID}` is `srv-`, `crn-` or `wfl-`, and the page names no `bds-` subject and no Build Source, which the `a7d968e5b817` read of 2026-12-21 had quoted. Build source carriers never carry `app.bex.co/managed-oidc` and their builds do not decide OIDC, so a carrier carrying a trigger variable builds normally instead of waiting on an unmintable token. |
 | Dockerfile (`runtime: docker`, `builder: dockerfile`, and `auto`, which builds the repository's Dockerfile) | yes | The Dockerfile mounts the documented BuildKit IDs and sets SDK file variables for the individual `RUN`. Ordinary service variables such as `AWS_ROLE_ARN` are build args (w1/m178). |
 | `builder: buildpack` (kpack, a bex-only builder no Render surface selects) | no | kpack refuses `secretKeyRef` in build env (`.pm/w1/done/121.md`), so a token could only travel as a plaintext field of the Image CR. Its build already gets only `BP_*`/`BPE_*` variables. |
 
@@ -220,7 +243,7 @@ Render, [render.com/docs/oidc](https://render.com/docs/oidc) § MongoDB Atlas (a
 
 **Build time** is D12's: a native build command reads `MONGODB_ATLAS_IDENTITY_TOKEN_FILE`, and a Dockerfile gets the BuildKit secret ID `mongodb-atlas.jwt` ([render.com/docs/docker-secrets](https://render.com/docs/docker-secrets)).
 
-**Group Membership waits for w41/m7.** Atlas's `GROUP` authorization reads the token's `groups` claim, which D3's five claims do not include until [w41/m7](../.pm/w41/m7/README.md) adds Render's structured claims. Until then only User ID (`USER`, the service's exact `sub`) authorizes a bex service, the type Render's guide selects for a single service.
+**Group Membership works since [w41/m7](../.pm/w41/m7/README.md).** Atlas's `GROUP` authorization (Groups Claim `groups`) reads D3's `groups` claim. A Federated Auth database group `workspace:<tea>`, `workspace:<tea>:environment:<evm-…|default>` or `workspace:<tea>:service:<srv-…|crn-…>` therefore authorizes every standard service in the workspace, every one in the environment, or the one service, as Render's § MongoDB Atlas preview rules and Group Membership subtab describe. User ID (`USER`, the service's exact `sub`) still works, and it is the type Render's guide selects for a single service. A real Atlas cluster accepting either type is w41/m6/t012.
 
 **Dashboard.** Render's Environment editor recommends Managed OIDC for no MongoDB credential (its bundle read 2026-12-22, [service-environment-page.md § MongoDB Atlas](render-artifacts/service-environment-page.md#mongodb-atlas-re-read-2026-12-22-w41m6)), so bex's banner has no Atlas rule (D8 amendment).
 
@@ -230,7 +253,7 @@ Render, [render.com/docs/oidc](https://render.com/docs/oidc) § MongoDB Atlas (a
 
 - ADR018's row "Managed OIDC for AI providers" names w2/m476–m480 as owners, and ADR030's open gap points at the same milestones. Both stay ✖ until delivery ships.
 - `BEX_OIDC_ISSUER_URL` is read in `lego/backend/cmd/api/config.go`.
-- `scripts/oidc-issuer-verify.sh` checks production: a token minted for a workspace verifies through that workspace's discovery with go-oidc, fails against another workspace's issuer, and discovery has Render's keys.
+- `scripts/oidc-issuer-verify.sh` checks production: a token minted for a workspace verifies through that workspace's discovery with go-oidc, carries exactly D3's ten claims (w41/m7), fails against another workspace's issuer, and discovery has Render's keys.
 - `scripts/oidc-aws-verify.sh` checks a running service (D9): its token file and variable, an `AssumeRoleWithWebIdentity` exchange at an STS trusting its workspace's issuer, a refusal for another audience, and the same across one refresh.
 - A native build with a trigger reads its tokens (D12); `TestNativeManagedOIDCPinnedBuildKit` checks the transport against the pinned BuildKit.
 - `scripts/oidc-audience-verify.sh` checks a running service with several providers (D10): each token is accepted only where its own audience is expected. For GCP it also checks that `GOOGLE_APPLICATION_CREDENTIALS` is an `external_account` file naming the token, and takes the audience from it (D11). Both scripts share `scripts/lib/oidc-sts.sh`.

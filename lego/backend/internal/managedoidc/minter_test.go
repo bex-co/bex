@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -188,6 +190,28 @@ func issued(t *testing.T, s *corev1.Secret) int64 {
 	return n
 }
 
+// wantRendersClaims checks a verified token's standard-service claims
+// (ADR116 D3, w41/m7): the groups of its workspace, environment and service
+// in Render's order, the three ids, is_preview the boolean false, and no jti
+// or preview claim.
+func wantRendersClaims(t *testing.T, what string, idt *oidc.IDToken, env, service string) {
+	t.Helper()
+	var claims map[string]any
+	if err := idt.Claims(&claims); err != nil {
+		t.Fatal(err)
+	}
+	groups := []any{"workspace:" + wsA, "workspace:" + wsA + ":environment:" + env, "workspace:" + wsA + ":service:" + service}
+	if !reflect.DeepEqual(claims["groups"], groups) || claims["workspace_id"] != wsA || claims["environment_id"] != env ||
+		claims["service_id"] != service || claims["is_preview"] != false {
+		t.Errorf("%s: claims %v; want Render's standard-service claims for %s in %s", what, claims, service, env)
+	}
+	for _, absent := range []string{"jti", "parent_service_id"} {
+		if _, has := claims[absent]; has {
+			t.Errorf("%s carries %s", what, absent)
+		}
+	}
+}
+
 // TestAPassWritesTheTokenAWSAcceptsAndReplacesItBeforeThirtyMinutes is the
 // definition of done's token: in the App's Secret, under the file name the
 // pods read, a bex-signed token that verifies through the workspace's
@@ -229,6 +253,7 @@ func TestAPassWritesTheTokenAWSAcceptsAndReplacesItBeforeThirtyMinutes(t *testin
 	if idt.Subject != wantSub || idt.Expiry.Sub(idt.IssuedAt) != time.Hour {
 		t.Fatalf("token sub %q, lifetime %v; want %q, 1h", idt.Subject, idt.Expiry.Sub(idt.IssuedAt), wantSub)
 	}
+	wantRendersClaims(t, "the runtime token", idt, evmA, srvA)
 	first := issued(t, s)
 
 	// A pass before RefreshAfter writes nothing; the one at RefreshAfter
@@ -329,6 +354,7 @@ func TestAServiceWithSeveralProvidersGetsOneTokenPerAudience(t *testing.T) {
 		if idt.Subject != wantSub || idt.Issuer != f.base+"/"+wsA {
 			t.Errorf("the %s token: iss %q sub %q, want the workspace's issuer and %q", own.Name, idt.Issuer, idt.Subject, wantSub)
 		}
+		wantRendersClaims(t, "the "+own.Name+" token", idt, evmA, srvA)
 		for _, other := range appv1alpha1.ManagedOIDCProviders {
 			if other.Name == own.Name {
 				continue
@@ -866,6 +892,7 @@ func TestAServiceBuildGetsItsOwnTokensWhileItBuilds(t *testing.T) {
 		if err != nil || idt.Subject != "workspace:"+wsA+":environment:"+evmA+":service:"+srvA {
 			t.Fatalf("the build's %s: %v (sub %v); want it verified for %s with the service's sub", file, err, idt, audience)
 		}
+		wantRendersClaims(t, "the build's "+file, idt, evmA, srvA)
 	}
 	if string(s.Data["gcp-credentials.json"]) != string(gcpCredentialConfiguration(gcpInputs, "/var/lib/render/oidc/gcp-token")) {
 		t.Fatalf("the build's credential configuration = %s", s.Data["gcp-credentials.json"])
@@ -939,5 +966,99 @@ func TestAServiceBuildGetsItsOwnTokensWhileItBuilds(t *testing.T) {
 				t.Fatalf("%s: %s exists (%v); want no token for a build that mounts none", name, secret, err)
 			}
 		}
+	}
+}
+
+// TestACronJobsTokenNamesItsCrnID: a cron job's App carries its crn- id, so
+// the token its runs read names it in sub, service_id and the service group,
+// with default for a cron job in no environment.
+func TestACronJobsTokenNamesItsCrnID(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	const crnA = "crn-d0ibji4funbc73fd4h30"
+	app := optedIn("nightly", crnA)
+	delete(app.Labels, core.LabelEnvironment)
+	cl := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(app).Build()
+	m := NewMinter(cl, f.issuer)
+	m.Now = f.clock.Now
+	if err := m.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s, ok := tokenSecret(t, cl, "nightly")
+	if !ok {
+		t.Fatal("no token Secret for the cron job")
+	}
+	p, err := oidc.NewProvider(ctx, f.base+"/"+wsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idt, err := p.Verifier(&oidc.Config{ClientID: "sts.amazonaws.com", SupportedSigningAlgs: []string{oidc.ES256}, Now: f.clock.Now}).Verify(ctx, string(s.Data["aws-token"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "workspace:" + wsA + ":environment:default:service:" + crnA; idt.Subject != want {
+		t.Fatalf("sub = %q, want %q", idt.Subject, want)
+	}
+	wantRendersClaims(t, "the cron job's token", idt, "default", crnA)
+}
+
+// TestATokenSignedBeforeTheGroupsIsReplacedAtOnce (w41/m7): a Secret written
+// before Render's groups and structured claims holds a token with five
+// claims. The next pass replaces it whatever its age, so a running release
+// gets the claims with no redeploy, and keeps the new one until it ages.
+func TestATokenSignedBeforeTheGroupsIsReplacedAtOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	cl := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(optedIn("web", srvA)).Build()
+	m := NewMinter(cl, f.issuer)
+	m.Now = f.clock.Now
+	pass := func() *corev1.Secret {
+		t.Helper()
+		f.reload(t)
+		if err := m.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		s, ok := tokenSecret(t, cl, "web")
+		if !ok {
+			t.Fatal("no token Secret")
+		}
+		return s
+	}
+	s := pass()
+	// The earlier signer's token: the same audience and subject, no groups.
+	// freshAt reads it back unverified, so the signing key does not matter.
+	now := f.clock.Now()
+	old, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"iss": f.base + "/" + wsA, "sub": s.Annotations[annotationSubject], "aud": "sts.amazonaws.com",
+		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+	}).SignedString([]byte("the earlier signer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Data = map[string][]byte{"aws-token": []byte(old), "aws.jwt": []byte(old)}
+	if err := cl.Update(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	before := issued(t, s)
+
+	f.clock.advance(time.Minute)
+	s = pass()
+	if issued(t, s) == before || string(s.Data["aws.jwt"]) == old || string(s.Data["aws-token"]) != string(s.Data["aws.jwt"]) {
+		t.Fatal("a token without the groups was kept until RefreshAfter")
+	}
+	p, err := oidc.NewProvider(ctx, f.base+"/"+wsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idt, err := p.Verifier(&oidc.Config{ClientID: "sts.amazonaws.com", SupportedSigningAlgs: []string{oidc.ES256}, Now: f.clock.Now}).Verify(ctx, string(s.Data["aws.jwt"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRendersClaims(t, "the replacement", idt, evmA, srvA)
+	replaced := issued(t, s)
+
+	f.clock.advance(time.Minute)
+	if s = pass(); issued(t, s) != replaced {
+		t.Fatal("a token with the groups was re-minted before RefreshAfter")
 	}
 }

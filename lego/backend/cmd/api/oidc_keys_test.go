@@ -19,9 +19,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"io"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
 // The OIDC operator commands refuse a bad invocation or a missing dependency
@@ -43,5 +49,52 @@ func TestOIDCCommandsRefuseWithoutDependencies(t *testing.T) {
 		if code := tc.run(context.Background(), &tc.cfg, tc.args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), tc.want) || out.Len() != 0 {
 			t.Errorf("%q: exit %d, stderr %q, stdout %q; want 2 and %q", tc.args, code, errOut.String(), out.String(), tc.want)
 		}
+	}
+}
+
+// oidc-test-token, which scripts/oidc-issuer-verify.sh mints with, prints a
+// token for a service in no environment with Render's standard-service
+// claims beside the five it always had (ADR116 D3, w41/m7).
+func TestOIDCTestTokenCarriesRendersClaims(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	const ws, srv = "tea-c0000000000000000000", "srv-c0000000000000000000"
+	var out, errOut bytes.Buffer
+	cfg := Config{OIDCIssuerURL: "https://oidc.bex.test", CPDBURI: uri}
+	if code := runOIDCTestToken(context.Background(), &cfg, []string{ws, srv}, &out, &errOut); code != 0 {
+		t.Fatalf("oidc-test-token: exit %d, stderr %q", code, errOut.String())
+	}
+	parts := strings.Split(strings.TrimSpace(out.String()), ".")
+	if len(parts) != 3 {
+		t.Fatalf("oidc-test-token printed %q, want one compact JWS", out.String())
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"iat", "exp"} {
+		if _, ok := claims[k].(float64); !ok {
+			t.Errorf("claim %s = %v, want a number", k, claims[k])
+		}
+		delete(claims, k)
+	}
+	want := map[string]any{
+		"iss":            "https://oidc.bex.test/" + ws,
+		"sub":            "workspace:" + ws + ":environment:default:service:" + srv,
+		"aud":            oidcTestTokenAudience,
+		"groups":         []any{"workspace:" + ws, "workspace:" + ws + ":environment:default", "workspace:" + ws + ":service:" + srv},
+		"workspace_id":   ws,
+		"environment_id": "default",
+		"service_id":     srv,
+		"is_preview":     false,
+	}
+	if !reflect.DeepEqual(claims, want) {
+		t.Errorf("claims besides iat and exp = %v, want exactly %v", claims, want)
 	}
 }
