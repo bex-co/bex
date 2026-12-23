@@ -627,6 +627,12 @@ func boundedBuildSteps(steps []RepoEnvironmentBuildStep) json.RawMessage {
 	for _, step := range steps[:min(len(steps), maxBuildSteps)] {
 		step.Name = boundedText(step.Name, maxBuildStepName)
 		step.DurationMs = max(step.DurationMs, 0)
+		// The steps land in a jsonb column, which cannot store NUL
+		// (outputschema.go) or invalid UTF-8: make the output storable
+		// before bounding it, as core.BoundText does for text columns.
+		// The tail cut can still split a rune at its head; ToValidUTF8
+		// drops the partial rune, as before.
+		step.Output = strings.ToValidUTF8(strings.ReplaceAll(step.Output, "\x00", ""), "")
 		if len(step.Output) > maxBuildStepOutput {
 			step.Output = strings.ToValidUTF8(step.Output[len(step.Output)-maxBuildStepOutput:], "")
 		}
