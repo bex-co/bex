@@ -1,0 +1,47 @@
+# w36 · m1151 — Audit and improve bex's prompts and agent files with `/claude-api prompt-audit` and `harness-audit`
+
+**Worker:** worker36 **Goal:** Every prompt bex owns, both the agent files its own workers load and the text it sends into customers' cloud agent sessions, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** todo
+
+## Tasks (in order)
+
+| id   | title                                                                                         | est | depends_on |
+| ---- | --------------------------------------------------------------------------------------------- | --- | ---------- |
+| t001 | Prompt-audit and improve the always-loaded and board-workflow agent files                    | 60m | —          |
+| t002 | Prompt-audit and improve the QA, routine and ops skills                                       | 60m | t001       |
+| t003 | Prompt-audit and improve the cloud coding agent overlay and the driver's tool descriptions    | 50m | —          |
+| t004 | Harness-audit the cloud agent driver's Claude route                                           | 50m | t003       |
+| t005 | Prompt-audit bex-authored MCP tool descriptions and skill-pack overrides; report upstream text | 40m | —          |
+| t006 | Devin and Render parity                                                                       | 30m | t001–t005  |
+| t007 | Simplify                                                                                      | 20m | t006       |
+| t008 | Test coverage                                                                                 | 30m | t006       |
+| t009 | Closeout                                                                                      | 10m | t007, t008 |
+
+## How every audit task runs
+
+- Invoke the guide by its subcommand with an explicit scope, target and edit request, e.g. `/claude-api prompt-audit <scope paths>. Target: <model>. Apply the proposed diff.` The guides apply edits only when the request asks for them. The user's request that filed this milestone asks to _improve_ the files, so each task asks for them.
+- Run the guide's steps yourself, in the order it gives. The guide says a sub-agent does not inherit its rules, so do not delegate the audit. During the audit, run no project code, and never read `.claude/settings*.json`, `.mcp.json`, `.env` files or a kubeconfig. Build, test and gate only after the audit's report and diff exist.
+- Apply high-confidence findings. Apply a medium-confidence finding only when the report gives a reason grounded in the repository or in the target model's documented behavior. Low-confidence findings stay in the report. A clean surface is a valid result: an empty diff beats a manufactured one.
+- Append the report under `## Audit report` in the task's own file. The board is public, so write `file:line`, pattern, reason and confidence, and quote no secret or other tenant's data. Each finding ends `applied`, `rejected: <reason>`, or `filed: <wN/NNN>`.
+- The always-loaded budget is already full: the root `AGENTS.md` is 2,553 of 2,560 B, and skill descriptions are 6,140 of 6,144 B (`python3 scripts/agent-context-budget.py --report` at `7e2321fdd9`). An edit may move or cut text there but must not grow it, and the guard must stay green.
+
+## Definition of done
+
+1. t001 to t005 each carry an `## Audit report` that states its scope, target model and assumptions, as the guide's Step 5 requires, and lists every finding with `file:line`, pattern, confidence and its outcome (`applied` / `rejected: …` / `filed: wN/NNN`). No high- or medium-confidence finding in an editable scope is left without an outcome.
+2. The applied diffs are on `main`, and these all pass on the resulting commit: `python3 scripts/agent-context-budget.py` (root `AGENTS.md` and loaded descriptions no larger than the baseline above), `bash scripts/skill-layout-validate.sh`, `bash scripts/docs-links-validate.sh`, `npm test` in `lego/agent-image/driver`, `go test ./...` in `lego/backend` and `lego/cli`, and `bash scripts/ship-gates.sh`.
+3. Text bound to an upstream source is unchanged by hand: the vendored skills in `skills-lock.json`, the generated `lego/cli/internal/skills/pack/`, and MCP tool descriptions that mirror Render's MCP server. Every finding there is filed as an inbox note that says whether fixing it would diverge from Render.
+4. Harness settings whose value only a measurement can set (caps, timeouts, budgets, effort) are not changed. Each is filed as an inbox note carrying the guide's confirmation method.
+5. Once the production pin carries t003's and t004's driver commits, one cloud agent session in a first-party fixture workspace (`scripts/lib/first_party_workspaces.txt`) boots with the new overlay text and delivers its pull request (t006).
+
+## Source + Goal linkage
+
+- **Source:** the user's `/pm use /claude-api to audit and improve prompts and agent files for w36`, 2026-12-22. The inventory was taken at `origin/main` `7e2321fdd9`. The `claude-api` skill's `prompt-audit` (`shared/prompt-audit.md`) and `harness-audit` (`shared/harness-audit.md`) subcommands are the method.
+- **Goal linkage:** bex is the AI-native Render alternative ([ADR008](../../../docs/ADR008-vision.md)). Two prompt surfaces carry that:
+  - The agent files every `/loopx` worker loads: `AGENTS.md` and about 330 KB of bex's own skills, such as `loopx` at 66 KB, `qa-find-bugs` at 28 KB and `pm` at 24 KB.
+  - The platform overlay ([ADR090](../../../docs/ADR090-agent-owned-delivery.md)) that `lego/agent-image/driver/src/overlay.ts` appends to the system prompt of every customer cloud agent session, together with the driver's tool descriptions ([ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md)).
+- **Expected outcome:** stale facts, contradictions between files, and instructions written for older models are fixed or deliberately kept with a reason. Workers and customer agent sessions then stop acting on them. The always-loaded budget does not grow.
+- **Why now:**
+  - The 2026-12-04 ablation behind `scripts/agent-context-budget.py` capped only the root `AGENTS.md`, nested guides and skill descriptions. Skill bodies and the overlay were never audited, and they grow by accretion, as that script's docstring says.
+  - Shouting emphasis is already nearly absent: 2 hits of `MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT` across bex's own skills, and 0 in the overlay. So the expected findings are the guide's Group 2 (stale facts and cross-file conflicts, for instance among `pm`, `pm-brainstorm`, `loopx/worker.md` and `AGENTS.md`) and over-prescriptive scripts. That is work for an audit, not a length cut.
+  - The current Claude generation (Opus 5.6, Sonnet 5.6, Fable 5.2) follows instructions more literally and changes request rules, for example a medium default effort and thinking that cannot be turned off. A stale line or setting therefore costs more on every worker run and every customer session.
+- **Render parity task included (as Devin parity):** t003 and t004 change the customer-facing cloud coding agent surface, whose reference product is Devin. t005 audits MCP tool descriptions, some of which mirror Render's MCP server. t006 checks both.
+- **Gap analysis:** no open or done board item audits skill bodies, the overlay or the driver harness against model generation. `/prune-agent-docs` targets a different question: whether text earns its context window, measured by ablation. This milestone keeps that skill's budget guard as a hard constraint.
