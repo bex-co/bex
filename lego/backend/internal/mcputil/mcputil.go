@@ -64,9 +64,10 @@ func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, O
 		// Transport-boundary panic isolation. REST (api.OriginMetrics' middleware)
 		// and GraphQL (gqlutil.NilOnError) already turn a handler panic into a
 		// single-request 500 / field error; the MCP SDK invokes each tool
-		// handler in a goroutine with no recover of its own, so without this one a
-		// lone handler panic crashes the whole bex-api process — a crash loop any
-		// authenticated MCP client could trigger. Convert it into the same
+		// handler in a goroutine with no recover of its own, so without a recover
+		// of bex's a lone handler panic crashes the whole bex-api process — a crash
+		// loop any authenticated MCP client could trigger (api.mcpRecoverPanics
+		// covers what runs around the handler). Convert it into the same
 		// generic, text-redacted "internal error" core.MCPError returns for any
 		// unclassified failure (parity with WriteErr); the raw panic value and
 		// stack are logged for diagnosis and never reach the client.

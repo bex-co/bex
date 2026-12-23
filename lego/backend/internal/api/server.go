@@ -2924,10 +2924,12 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 		srv.AddReceivingMiddleware(mcpMetricsMiddleware(s.OriginMetrics))
 	}
 	if toolset != nil {
-		// Outermost of all: a tool outside the toolset is neither listed nor
+		// Outside them all: a tool outside the toolset is neither listed nor
 		// reachable, and never counts as a call.
 		srv.AddReceivingMiddleware(mcpToolsetMiddleware(toolset))
 	}
+	// Outermost: a middleware added after it is not covered.
+	srv.AddReceivingMiddleware(mcpRecoverPanics)
 	return srv
 }
 

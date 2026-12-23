@@ -32,7 +32,7 @@ import (
 // mcputil recover inside registration helpers no metrics value reaches.
 var total = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Namespace: "bex", Subsystem: "api", Name: "panics_total",
-	Help: "Panics recovered in a bex-api request, by surface: an HTTP handler (rest/graphql/mcp/auth/internal), a GraphQL resolver (graphql) or an MCP tool (mcp). Zero in steady state.",
+	Help: "Panics recovered in a bex-api request, by surface: an HTTP handler (rest/graphql/mcp/auth/internal), a GraphQL resolver (graphql) or an MCP tool or request (mcp). Zero in steady state.",
 }, []string{"surface"})
 
 // Register registers bex_api_panics_total with every surface at 0: a series
@@ -50,9 +50,9 @@ func Register(reg prometheus.Registerer) {
 // Record counts a recovered panic on surface, one of core's Transport*
 // constants, and logs it with its stack. Call it from the deferred function
 // that recovered, while the stack still holds the frames that panicked. where
-// is the route pattern, field or tool name, never a path or an argument. The
-// value and the stack can carry customer data: they go to bex-api's own log
-// and nowhere else.
+// is the route pattern, field, tool or MCP method, never a path or an
+// argument. The value and the stack can carry customer data: they go to
+// bex-api's own log and nowhere else.
 func Record(surface, where string, value any) {
 	total.WithLabelValues(surface).Inc()
 	log.Printf("bex-api: panic: %s %s: %v\n%s", surface, where, value, debug.Stack())

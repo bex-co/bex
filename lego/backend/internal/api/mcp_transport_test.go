@@ -174,7 +174,7 @@ func TestMCPClientReadsJSONAnswers(t *testing.T) {
 // progressServer has one tool that reports one progress step when the call
 // asks for progress, then answers.
 func progressServer() *mcp.Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, &mcp.ServerOptions{SupportedProtocolVersions: mcpProtocolVersions})
 	mcputil.AddTool(srv, &mcp.Tool{Name: "tick"}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		if token := req.Params.GetProgressToken(); token != nil {
 			_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: token, Message: "step", Progress: 1})

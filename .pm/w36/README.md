@@ -60,7 +60,7 @@
 - [x] **026** — **DONE 2026-12-23** — [`TestLiveAcceptance` runs only when asked for by name, and only on a mock cluster](done/026.md) (~40m) ← found during w36/015, 2026-12-23
 - [x] **027** — **DONE 2026-12-23** — [An environment group's content lock no longer holds a query-pool connection](done/027.md) (~1h) ← found during w36/015, 2026-12-23
 - [ ] **028** — [`TestLiveAcceptance` is deleted, or repaired so that it can pass](028.md) (~30m) ← found during w36/026, 2026-12-23
-- [ ] **029** — [An MCP request that panics outside its tool handler is answered and counted, as one inside it is](029.md) (~40m) ← found during w36/016, 2026-12-23
+- [x] **029** — **DONE 2026-12-23** — [An MCP request that panics outside its tool handler is answered and counted, as one inside it is](done/029.md) (~40m) ← found during w36/016, 2026-12-23
 - [ ] **030** — [A Blueprint sync that only saves holds its source when a deploy lands beside it](030.md) (~40m) ← found during w36/018, 2026-12-23
 - [ ] **031** — [A verb that asks for a weaker role, or a key permission that covers more, also fails a test that says to ask first](031.md) (~1h) ← found during w36/019, 2026-12-23
 - [ ] **032** — [The loop guard tells a loop that broke a deploy which was already red for another reason](032.md) (~1h) ← found during w36/020, 2026-12-23

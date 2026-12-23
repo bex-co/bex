@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -653,10 +654,55 @@ func mcpMetricsMiddleware(m *OriginMetrics) mcp.Middleware {
 			outcome := &toolOutcomeRecorder{}
 			ctx = withToolOutcomeRecorder(ctx, outcome)
 			start := time.Now()
-			result, err := next(ctx, method, req)
-			m.observeMCPTool(call.Params.Name, outcome.classify(result, err), time.Since(start))
+			var result mcp.Result
+			err := errMCPPanicked // until next returns
+			// Deferred, so a call that panics past its tool's own recovery is an
+			// error here too, as one whose tool panicked is.
+			defer func() {
+				m.observeMCPTool(call.Params.Name, outcome.classify(result, err), time.Since(start))
+			}()
+			result, err = next(ctx, method, req)
 			return result, err
 		}
+	}
+}
+
+// errMCPPanicked is what an MCP request that panicked answers, in the words
+// mcputil.AddTool answers a tool's panic with. The panic is never in it.
+var errMCPPanicked = errors.New("internal error")
+
+// mcpRecoverPanics answers an MCP request that panics outside its tool's
+// handler, which mcputil.AddTool recovers: in a middleware of
+// buildMCPServerFor's, or in the SDK, which checks the arguments and encodes
+// the output around the handler (w36/029). The SDK handles each request on a
+// goroutine of its own, where a panic nothing recovers ends the process and
+// every request it is serving. A tool call answers the error result its tool's
+// panic would, any other request a JSON-RPC internal error.
+//
+// No middleware covers what the SDK does on that goroutine before and after
+// them: decode the message, encode the answer and write it. Only the write
+// runs bex's code, and mcpAnswerWriter covers it; FuzzMCPMessage watches the
+// rest.
+func mcpRecoverPanics(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (result mcp.Result, err error) {
+		defer func() {
+			p := recover()
+			if p == nil {
+				return
+			}
+			where := method
+			call, isCall := req.(*mcp.CallToolRequest)
+			if isCall && call.Params != nil && registeredMCPTool(call.Params.Name) {
+				where = call.Params.Name // never a name the caller made up
+			}
+			panics.Record(surfaceMCP, where, p)
+			if isCall {
+				result, err = mcpCallError(ctx, errMCPPanicked), nil
+			} else {
+				result, err = nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: errMCPPanicked.Error()}
+			}
+		}()
+		return next(ctx, method, req)
 	}
 }
 

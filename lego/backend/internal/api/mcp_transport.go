@@ -19,9 +19,12 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -82,11 +85,13 @@ func mcpStreamableHandler(srv *mcp.Server, at mcpEndpoint) http.Handler {
 		if !ok {
 			return
 		}
+		answer := &mcpAnswerWriter{ResponseWriter: w}
 		if mcpAsksForProgress(body) {
-			stream.ServeHTTP(w, r)
-			return
+			stream.ServeHTTP(answer, r)
+		} else {
+			single.ServeHTTP(mcpJSONResponseWriter{answer}, r)
 		}
-		single.ServeHTTP(mcpJSONResponseWriter{w}, r)
+		answer.rethrow()
 	})
 }
 
@@ -269,6 +274,71 @@ func mcpAsksForProgress(body []byte) bool {
 		}
 	}
 	return false
+}
+
+// mcpAnswerWriter keeps a panic in writing an MCP answer to its own request
+// (w36/029). The SDK writes from the goroutine that handled the message, past
+// every MCP middleware, and the write runs bex's own wrappers there (the held
+// audit rows, gzip, the request metrics). The panic becomes a failed write,
+// which ends the SDK's answer, and rethrow raises it again on the request's
+// own goroutine, where OriginMetrics counts and answers it as any HTTP
+// handler's. By then the SDK has let go of the writer.
+type mcpAnswerWriter struct {
+	http.ResponseWriter
+	panicked any
+}
+
+var errMCPAnswerPanicked = errors.New("writing the MCP answer panicked")
+
+// keep is deferred around each write: it holds the panic for rethrow and fails
+// the write with err.
+func (w *mcpAnswerWriter) keep(err *error) {
+	p := recover()
+	if p == nil {
+		return
+	}
+	*err = errMCPAnswerPanicked
+	if p != http.ErrAbortHandler {
+		// Raised again it has another stack, so it carries this one, which names
+		// the fault, to bex-api's log.
+		p = fmt.Sprintf("%v\n%s", p, debug.Stack())
+	}
+	w.panicked = p
+}
+
+func (w *mcpAnswerWriter) WriteHeader(code int) {
+	if w.panicked != nil {
+		return
+	}
+	defer w.keep(new(error))
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *mcpAnswerWriter) Write(b []byte) (n int, err error) {
+	if w.panicked != nil {
+		return 0, errMCPAnswerPanicked // nothing follows a write that stopped halfway
+	}
+	defer w.keep(&err)
+	return w.ResponseWriter.Write(b)
+}
+
+// FlushError is the flush http.ResponseController, and so the SDK, uses.
+func (w *mcpAnswerWriter) FlushError() (err error) {
+	if w.panicked != nil {
+		return errMCPAnswerPanicked
+	}
+	defer w.keep(&err)
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// Unwrap lets http.ResponseController reach the writer underneath.
+func (w *mcpAnswerWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// rethrow raises the panic a write met, if any.
+func (w *mcpAnswerWriter) rethrow() {
+	if w.panicked != nil {
+		panic(w.panicked)
+	}
 }
 
 // mcpJSONResponseWriter drops the SDK's no-transform from a JSON answer. The
