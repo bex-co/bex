@@ -73,7 +73,7 @@ No live walk has run. t005 needs both credentials below; neither is in this chec
 
 dev-4 is no way round it: it needs the same disposable repository, and this checkout's kubeconfig no longer matches the shared cluster's certificate.
 
-Once production carries `b5e4b34a31`:
+Production carries the change: its pin `ef22e67e8d9f` contains `b5e4b34a31`. Checked 2026-12-22, both credentials are still missing: this checkout has no `.env`, and the `gh` token's scopes are `gist`, `read:org`, `repo` and `workflow`. With both in place:
 
 1. Create an empty public repository, and a Free web service from it in `bex-canary`. Expect no deploy, `isGithubRepoEmpty: true`, and the notice on Deploys and Events.
 2. Manual Deploy, the deploy hook and REST `POST /v1/services/{id}/deploys` are each refused with the sentence and open nothing.
