@@ -227,9 +227,11 @@ func (s *Service) logsValues(w http.ResponseWriter, r *http.Request) {
 	}
 	// Render's limitParam on a bare array: at most `limit` values (20 when
 	// absent or below one, as /v1/logs reads it), the first in sorted order;
-	// Render does not document its order. GraphQL and MCP, which call
-	// LogLabelValues directly, keep every value.
-	if limit := core.PageLimitOrAbsent(int(min(q.Limit, core.MaxPageLimit))); len(all) > limit {
+	// Render does not document its order. A fixed list (renderListedValues)
+	// is answered whole, as Render answers `limit=2`. GraphQL and MCP, which
+	// call LogLabelValues directly, keep every value.
+	_, listed := renderListedValues[label]
+	if limit := core.PageLimitOrAbsent(int(min(q.Limit, core.MaxPageLimit))); !listed && len(all) > limit {
 		all = all[:limit]
 	}
 	core.WriteJSON(w, http.StatusOK, all)

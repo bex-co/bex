@@ -97,16 +97,16 @@ func TestMCPListLogsIsRESTsBody(t *testing.T) {
 	}
 
 	svc.LabelValues = func(context.Context, string, string, LogQuery) ([]string, error) {
-		return []string{"info", "error"}, nil
+		return []string{"503", "200"}, nil
 	}
 	values, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_log_label_values", Arguments: map[string]any{
-		"resource": []string{"web"}, "label": "level", "startTime": "2026-07-05T00:00:00Z", "endTime": "2026-07-05T01:00:00Z",
+		"resource": []string{"web"}, "label": "statusCode", "startTime": "2026-07-05T00:00:00Z", "endTime": "2026-07-05T01:00:00Z",
 	}})
 	if err != nil || values.IsError {
 		t.Fatalf("list_log_label_values: %v %+v", err, values)
 	}
 	rendertest.AssertRenderMCPResult(t, "list_log_label_values", values)
-	if text := rendertest.MCPText(t, values); text != `["error","info"]` {
+	if text := rendertest.MCPText(t, values); text != `["200","503"]` {
 		t.Errorf("list_log_label_values = %s, want Render's sorted bare array", text)
 	}
 	if values.StructuredContent != nil {

@@ -422,8 +422,8 @@ func TestANarratedBuildLineCarriesRendersBuildLevel(t *testing.T) {
 				t.Errorf("MCP type=build level=info = %q, want %q", mcpMsgs, c.written)
 			}
 
-			// Label values discover the narrated lines' level, and a level
-			// filter selects the instances and type those lines carry.
+			// A level filter selects the instances and type the narrated
+			// lines carry; level itself answers Render's fixed list (w6/344).
 			values := func(t *testing.T, label string, q LogQuery) []string {
 				t.Helper()
 				q.App, q.Types, q.Since, q.End = c.resource, []string{LogTypeBuild}, start, end
@@ -433,8 +433,8 @@ func TestANarratedBuildLineCarriesRendersBuildLevel(t *testing.T) {
 				}
 				return got
 			}
-			if got := values(t, LabelLevel, LogQuery{}); !slices.Equal(got, []string{buildLineLevel}) {
-				t.Errorf("level values = %q, want [%s]", got, buildLineLevel)
+			if got, want := values(t, LabelLevel, LogQuery{}), renderLevels; !slices.Equal(got, want) {
+				t.Errorf("level values = %q, want Render's %q", got, want)
 			}
 			if got := values(t, LabelType, LogQuery{Level: []string{"info"}}); !slices.Equal(got, []string{LogTypeBuild}) {
 				t.Errorf("type values at level=info = %q, want [build]", got)
@@ -442,7 +442,7 @@ func TestANarratedBuildLineCarriesRendersBuildLevel(t *testing.T) {
 			if got := values(t, LabelInstance, LogQuery{Level: []string{"info"}}); len(got) != 1 {
 				t.Errorf("instance values at level=info = %q, want the deploy's", got)
 			}
-			for _, label := range []string{LabelLevel, LabelType, LabelInstance} {
+			for _, label := range []string{LabelType, LabelInstance} {
 				if got := values(t, label, LogQuery{Level: []string{"error"}}); len(got) != 0 {
 					t.Errorf("%s values at level=error = %q, want none", label, got)
 				}

@@ -1230,11 +1230,8 @@ func TestSandboxGroup101SelectionStreamsAndLogRetentionNeverListsMembers(t *test
 			}}, nil
 		},
 		LabelValues: func(_ context.Context, _ string, label string, q LogQuery) ([]string, error) {
-			if !slices.Equal(q.sandboxes, []string{selected}) {
-				return nil, fmt.Errorf("unexpected sandboxes queried for values: %v", q.sandboxes)
-			}
-			if label == LabelLevel {
-				return []string{"info"}, nil
+			if !slices.Equal(q.sandboxes, []string{selected}) || label != LabelType {
+				return nil, fmt.Errorf("unexpected values read: %s of %v", label, q.sandboxes)
 			}
 			return []string{LogTypeSandbox}, nil
 		},
@@ -1312,8 +1309,8 @@ func TestSandboxGroup101SelectionStreamsAndLogRetentionNeverListsMembers(t *test
 	if err := json.Unmarshal(restLogsRec.Body.Bytes(), &restPage); err != nil || len(restPage.Logs) != 1 || restPage.Logs[0].Message != "selected-1-of-101" {
 		t.Fatalf("REST /v1/logs = %+v (%v)", restPage, err)
 	}
-	restValRec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+sbxGroup+"&sandbox="+selected+"&label=level&startTime="+startParam+"&endTime="+endParam)
-	if restValRec.Code != http.StatusOK || strings.TrimSpace(restValRec.Body.String()) != `["info"]` {
+	restValRec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+sbxGroup+"&sandbox="+selected+"&label=type&startTime="+startParam+"&endTime="+endParam)
+	if restValRec.Code != http.StatusOK || strings.TrimSpace(restValRec.Body.String()) != `["sandbox"]` {
 		t.Fatalf("REST /v1/logs/values selected 1/101 = %d %s", restValRec.Code, restValRec.Body)
 	}
 	if rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+sbxGroup+"&label=level&startTime="+startParam+"&endTime="+endParam); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "too_many_resources") {
@@ -1336,10 +1333,10 @@ func TestSandboxGroup101SelectionStreamsAndLogRetentionNeverListsMembers(t *test
 	gqlVals := graphql.Do(graphql.Params{
 		Schema:  schema,
 		Context: context.Background(),
-		RequestString: fmt.Sprintf(`{ logLabelValues(resource: %q, sandbox: [%q], label: "level", startTime: %q, endTime: %q) }`,
+		RequestString: fmt.Sprintf(`{ logLabelValues(resource: %q, sandbox: [%q], label: "type", startTime: %q, endTime: %q) }`,
 			sbxGroup, selected, now.Add(-5*time.Second).Format(time.RFC3339), now.Add(5*time.Second).Format(time.RFC3339)),
 	})
-	if len(gqlVals.Errors) > 0 || !slices.Equal(gqlVals.Data.(map[string]any)["logLabelValues"].([]any), []any{"info"}) {
+	if len(gqlVals.Errors) > 0 || !slices.Equal(gqlVals.Data.(map[string]any)["logLabelValues"].([]any), []any{"sandbox"}) {
 		t.Errorf("GraphQL logLabelValues selected 1/101 = %v %v", gqlVals.Data, gqlVals.Errors)
 	}
 	gqlUnfiltered := graphql.Do(graphql.Params{
@@ -1373,12 +1370,12 @@ func TestSandboxGroup101SelectionStreamsAndLogRetentionNeverListsMembers(t *test
 		Arguments: map[string]any{
 			"resource":  []string{sbxGroup},
 			"sandbox":   []string{selected},
-			"label":     "level",
+			"label":     "type",
 			"startTime": now.Add(-5 * time.Second).Format(time.RFC3339),
 			"endTime":   now.Add(5 * time.Second).Format(time.RFC3339),
 		},
 	})
-	if err != nil || mcpValsOut.IsError || strings.TrimSpace(mcpValsOut.Content[0].(*mcp.TextContent).Text) != `["info"]` {
+	if err != nil || mcpValsOut.IsError || strings.TrimSpace(mcpValsOut.Content[0].(*mcp.TextContent).Text) != `["sandbox"]` {
 		t.Errorf("MCP list_log_label_values selected 1/101 = %v %+v", err, mcpValsOut)
 	}
 	mcpUnfiltered, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
@@ -1438,7 +1435,7 @@ func TestSandboxGroupRetentionFloorAppliesBeforeCountingMembers(t *testing.T) {
 				if !slices.Equal(q.sandboxes, []string{liveID}) {
 					return nil, fmt.Errorf("expected only in-retention sandbox [%s], got %d sandboxes", liveID, len(q.sandboxes))
 				}
-				return []string{"info"}, nil
+				return []string{LogTypeSandbox}, nil
 			},
 			Sandboxes:             sb,
 			RequestPollInterval:   20 * time.Millisecond,
@@ -1467,8 +1464,8 @@ func TestSandboxGroupRetentionFloorAppliesBeforeCountingMembers(t *testing.T) {
 	if gotSince.Before(wantFloor.Add(-time.Minute)) || gotSince.After(wantFloor.Add(time.Minute)) {
 		t.Errorf("SandboxLogScope Since = %s, want Hobby retention floor near %s", gotSince, wantFloor)
 	}
-	if rec := serveREST(hobbySvc, http.MethodGet, "/v1/logs/values?resource="+sbxGroup+"&label=level&startTime="+startQ); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `["info"]` {
-		t.Errorf("Hobby 30d REST /v1/logs/values = %d %s, want 200 [\"info\"]", rec.Code, rec.Body)
+	if rec := serveREST(hobbySvc, http.MethodGet, "/v1/logs/values?resource="+sbxGroup+"&label=type&startTime="+startQ); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `["sandbox"]` {
+		t.Errorf("Hobby 30d REST /v1/logs/values = %d %s, want 200 [\"sandbox\"]", rec.Code, rec.Body)
 	}
 	for _, transport := range []string{"ndjson", "sse", "ws"} {
 		got := subscribeFirstLine(t, hobbySrv.URL, transport, "/v1/logs/subscribe?resource="+sbxGroup+"&startTime="+startQ)
@@ -1491,9 +1488,9 @@ func TestSandboxGroupRetentionFloorAppliesBeforeCountingMembers(t *testing.T) {
 	gqlVals := graphql.Do(graphql.Params{
 		Schema:        schema,
 		Context:       context.Background(),
-		RequestString: fmt.Sprintf(`{ logLabelValues(resource: %q, label: "level", startTime: %q) }`, sbxGroup, thirtyDaysAgo),
+		RequestString: fmt.Sprintf(`{ logLabelValues(resource: %q, label: "type", startTime: %q) }`, sbxGroup, thirtyDaysAgo),
 	})
-	if len(gqlVals.Errors) > 0 || !slices.Equal(gqlVals.Data.(map[string]any)["logLabelValues"].([]any), []any{"info"}) {
+	if len(gqlVals.Errors) > 0 || !slices.Equal(gqlVals.Data.(map[string]any)["logLabelValues"].([]any), []any{"sandbox"}) {
 		t.Errorf("Hobby 30d GraphQL logLabelValues = %v %v", gqlVals.Data, gqlVals.Errors)
 	}
 	cs := mcpClient(t, hobbySvc)
@@ -1505,8 +1502,8 @@ func TestSandboxGroupRetentionFloorAppliesBeforeCountingMembers(t *testing.T) {
 	}
 	if out, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "list_log_label_values",
-		Arguments: map[string]any{"resource": []string{sbxGroup}, "label": "level", "startTime": thirtyDaysAgo},
-	}); err != nil || out.IsError || strings.TrimSpace(out.Content[0].(*mcp.TextContent).Text) != `["info"]` {
+		Arguments: map[string]any{"resource": []string{sbxGroup}, "label": "type", "startTime": thirtyDaysAgo},
+	}); err != nil || out.IsError || strings.TrimSpace(out.Content[0].(*mcp.TextContent).Text) != `["sandbox"]` {
 		t.Errorf("Hobby 30d MCP list_log_label_values = %v %+v", err, out)
 	}
 
@@ -1901,19 +1898,26 @@ func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T)
 		t.Errorf("MCP combined forward = %v (hasMore=%v), want %v", got, mcpPage.HasMore, wantForward)
 	}
 
-	// 2. Label values (REST & MCP): only levels from the selected members
-	// (never warning/alert/emergency from unselected or hidden sandboxes).
-	wantLevels := []string{"critical", "debug", "error", "info"}
+	// 2. Label values (REST & MCP): the store is read for the selected members
+	// alone (never an unselected or hidden sandbox); level answers Render's
+	// fixed list without reading it (w6/344).
+	wantLevels := renderLevels
 	valBody, _ := getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=level&%s",
 		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, winQuery), http.StatusOK)
 	var gotLevels []string
 	if err := json.Unmarshal([]byte(valBody), &gotLevels); err != nil || !slices.Equal(gotLevels, wantLevels) {
 		t.Errorf("REST /v1/logs/values level = %s (%v), want %v", valBody, err, wantLevels)
 	}
+	store.resetCounts()
 	typeBody, _ := getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=type&%s",
 		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, winQuery), http.StatusOK)
 	if strings.TrimSpace(typeBody) != `["sandbox"]` {
 		t.Errorf("REST /v1/logs/values type = %s, want [\"sandbox\"]", typeBody)
+	}
+	if _, valReqs := store.recordedReads(); len(valReqs) != 2 ||
+		!slices.ContainsFunc(valReqs, func(r []string) bool { return slices.Equal(r, []string{sbxOneSel}) }) ||
+		!slices.ContainsFunc(valReqs, func(r []string) bool { return slices.Equal(r, []string{sbxTwoSel}) }) {
+		t.Errorf("type values read the store with sandboxes %v, want [%s] and [%s], the selected members alone", valReqs, sbxOneSel, sbxTwoSel)
 	}
 	_, _ = getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=instance&%s",
 		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, winQuery), http.StatusBadRequest)
@@ -1969,10 +1973,10 @@ func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T)
 		t.Errorf("store history reads for empty group2 = %v, want single read of [%s]", reads, sbxOneSel)
 	}
 	store.resetCounts()
-	onlyOneVals, _ := getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&label=level&%s",
+	onlyOneVals, _ := getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&label=type&%s",
 		sbxGroup, sbxGroup2, sbxOneSel, winQuery), http.StatusOK)
-	if strings.TrimSpace(onlyOneVals) != `["error","info"]` {
-		t.Errorf("group2 empty match values = %s, want [\"error\",\"info\"]", onlyOneVals)
+	if strings.TrimSpace(onlyOneVals) != `["sandbox"]` {
+		t.Errorf("group2 empty match values = %s, want [\"sandbox\"]", onlyOneVals)
 	}
 	_, valReqs := store.recordedReads()
 	if len(valReqs) != 1 || !slices.Equal(valReqs[0], []string{sbxOneSel}) {
@@ -2296,10 +2300,11 @@ func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T)
 		t.Fatal(err)
 	}
 	gqlCtx := core.WithIdentity(context.Background(), key)
+	store.resetCounts()
 	gqlRes := graphql.Do(graphql.Params{
 		Schema:  schema,
 		Context: gqlCtx,
-		RequestString: fmt.Sprintf(`{ logs(resource: %q, sandbox: [%q], direction: "forward", startTime: %q, endTime: %q) { logs { message resource sandbox } } logLabelValues(resource: %q, sandbox: [%q], label: "level", startTime: %q, endTime: %q) logRetention(resource: %q) { plan days } }`,
+		RequestString: fmt.Sprintf(`{ logs(resource: %q, sandbox: [%q], direction: "forward", startTime: %q, endTime: %q) { logs { message resource sandbox } } logLabelValues(resource: %q, sandbox: [%q], label: "type", startTime: %q, endTime: %q) logRetention(resource: %q) { plan days } }`,
 			sbxGroup, sbxOneSel, startStr, endStr, sbxGroup, sbxOneSel, startStr, endStr, sbxGroup),
 	})
 	if len(gqlRes.Errors) > 0 {
@@ -2309,8 +2314,11 @@ func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T)
 	if rows := gqlData["logs"].(map[string]any)["logs"].([]any); len(rows) != 3 {
 		t.Errorf("single-group GraphQL logs count = %d, want 3", len(rows))
 	}
-	if vals := gqlData["logLabelValues"].([]any); !slices.Equal(vals, []any{"error", "info"}) {
-		t.Errorf("single-group GraphQL logLabelValues = %v, want [error info]", vals)
+	if vals := gqlData["logLabelValues"].([]any); !slices.Equal(vals, []any{"sandbox"}) {
+		t.Errorf("single-group GraphQL logLabelValues = %v, want [sandbox]", vals)
+	}
+	if _, valReqs := store.recordedReads(); len(valReqs) != 1 || !slices.Equal(valReqs[0], []string{sbxOneSel}) {
+		t.Errorf("single-group GraphQL logLabelValues read the store with sandboxes %v, want [%s]", valReqs, sbxOneSel)
 	}
 	if ret := gqlData["logRetention"].(map[string]any); ret["plan"] != "pro" || ret["days"] != 14 {
 		t.Errorf("single-group GraphQL logRetention = %v, want pro/14", ret)

@@ -133,11 +133,6 @@ describe("LogFilterBar (w5/008, simplified w7/m42)", () => {
     expect(screen.queryByLabelText("Request path")).not.toBeInTheDocument();
   });
 
-  // w6/m131/t003. The request-log outage was invisible because the Method
-  // dropdown kept offering GET/POST/PUT/PATCH/DELETE from the static fallback
-  // while discovery authoritatively returned []. Every one of those five
-  // selected to an empty page that read as "this service had no traffic".
-  // A value the store says was never produced must not be offered.
   // w4/607: the panel was an unnamed dialog.
   it("names the Filters panel for assistive technology", async () => {
     const user = userEvent.setup();
@@ -146,18 +141,90 @@ describe("LogFilterBar (w5/008, simplified w7/m42)", () => {
     expect(screen.getByRole("dialog", { name: "Filters" })).toBeInTheDocument();
   });
 
+  // w6/m131/t003. The request-log outage was invisible because the Method
+  // dropdown kept offering GET/POST/PUT/PATCH/DELETE from the static fallback
+  // while discovery authoritatively returned []. Every one of those five
+  // selected to an empty page that read as "this service had no traffic".
+  // A value the store says was never produced must not be offered. Method
+  // and level answer Render's fixed lists since w6/344; a status code is
+  // still the lines' own.
   it("drops the static fallbacks once discovery answers with no values", async () => {
     const user = userEvent.setup();
     discoveryResolved = true; // the store answered: this App produced none
     discovered.mockReturnValue([]);
     renderBar();
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    await user.click(screen.getByLabelText("Method"));
-    for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+    await user.click(screen.getByLabelText("Status code"));
+    for (const status of ["2xx", "3xx", "4xx", "5xx"]) {
       expect(
-        screen.queryByRole("option", { name: method }),
+        screen.queryByRole("option", { name: status }),
       ).not.toBeInTheDocument();
     }
+  });
+
+  // w6/344: discovery answers Render's nine methods and eight levels, and
+  // the pickers list them in Render's order.
+  it("lists Render's methods and levels in Render's order", async () => {
+    const user = userEvent.setup();
+    discoveryResolved = true;
+    discovered.mockImplementation((label: string) =>
+      label === "method"
+        ? [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "DELETE",
+            "CONNECT",
+            "OPTIONS",
+            "TRACE",
+            "PATCH",
+          ]
+        : label === "level"
+          ? [
+              "debug",
+              "info",
+              "notice",
+              "warning",
+              "error",
+              "critical",
+              "alert",
+              "emergency",
+            ]
+          : [],
+    );
+    renderBar();
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    await user.click(screen.getByLabelText("Method"));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      "All methods",
+      "GET",
+      "HEAD",
+      "POST",
+      "PUT",
+      "DELETE",
+      "CONNECT",
+      "OPTIONS",
+      "TRACE",
+      "PATCH",
+    ]);
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByLabelText("Level"));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      "All levels",
+      "debug",
+      "info",
+      "notice",
+      "warning",
+      "error",
+      "critical",
+      "alert",
+      "emergency",
+    ]);
   });
 
   it("keeps the static fallbacks when discovery is unavailable, not empty", async () => {

@@ -2013,9 +2013,9 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 // progress and initial-deploy-hook lines q's window keeps, so
 // LogLabelValues on a type=build (or build-filtered) read discovers the
 // synthetic instances QueryLogs emits and translateInstanceFilter resolves
-// (w32/105), their type, and the level the build's narrated lines carry
-// (w4/837). Best-effort: a DeployProgress error adds nothing so Loki discovery
-// still works.
+// (w32/105) and their type; a level's values are Render's fixed list
+// (renderListedValues). Best-effort: a DeployProgress error adds nothing so
+// Loki discovery still works.
 func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource string, pc progressContext, label string) []string {
 	q, narrates := q.narrating()
 	if s.DeployProgress == nil || !slices.Contains(q.Types, LogTypeBuild) || !narrates {

@@ -71,6 +71,8 @@ func TestRequestLogsFollowThePlan(t *testing.T) {
 // request streams, and label discovery must not offer request-only values.
 // Before the fix lokiTypeMatcher returned the app+request union for an empty
 // Types before consulting noRequest. Pro keeps the union byte-for-byte.
+// method answers Render's fixed list on every plan, whatever the store holds
+// (w6/344).
 func TestHobbyAllTypesReadExcludesRequestStreams(t *testing.T) {
 	app := sampleApp("web")
 	app.Labels = map[string]string{core.LabelTenant: "tea-a"}
@@ -84,8 +86,8 @@ func TestHobbyAllTypesReadExcludesRequestStreams(t *testing.T) {
 		statusCode []string
 		method     []string
 	}{
-		"hobby": {matcher: `container="app"`, types: []string{"app", "build"}, statusCode: []string{}, method: []string{}},
-		"pro":   {matcher: `container=~"app|"`, types: []string{"app", "build", "request"}, statusCode: []string{"200", "503"}, method: []string{"GET"}},
+		"hobby": {matcher: `container="app"`, types: []string{"app", "build"}, statusCode: []string{}, method: renderMethods},
+		"pro":   {matcher: `container=~"app|"`, types: []string{"app", "build", "request"}, statusCode: []string{"200", "503"}, method: renderMethods},
 	}
 	for plan, want := range cases {
 		t.Run(plan, func(t *testing.T) {

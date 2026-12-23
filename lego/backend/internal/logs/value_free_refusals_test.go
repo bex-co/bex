@@ -22,6 +22,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,7 +136,7 @@ func TestSandboxLabelRefusalIsValueFreeAndPrecedesTheGroup(t *testing.T) {
 		Base:      &core.Base{Client: fakeClientWith(), Namespace: "default"},
 		Sandboxes: &scriptedSandboxes{workspace: "tea-1", visible: []string{sbxMine}},
 		LabelValues: func(context.Context, string, string, LogQuery) ([]string, error) {
-			return []string{"info"}, nil
+			return []string{LogTypeSandbox}, nil
 		},
 	}
 	ctx := context.Background()
@@ -147,11 +148,18 @@ func TestSandboxLabelRefusalIsValueFreeAndPrecedesTheGroup(t *testing.T) {
 			}
 		}
 	}
-	if got, err := svc.LogLabelValues(ctx, LabelLevel, LogQuery{App: sbxGroup}); err != nil || len(got) != 1 {
+	if got, err := svc.LogLabelValues(ctx, LabelType, LogQuery{App: sbxGroup}); err != nil || !slices.Equal(got, []string{LogTypeSandbox}) {
 		t.Errorf("a supported label = %v %v, want its values", got, err)
 	}
-	if _, err := svc.LogLabelValues(ctx, LabelLevel, LogQuery{App: unknownSbg}); !errors.Is(err, core.ErrNotFound) {
-		t.Errorf("a supported label on an unknown group = %v, want not found", err)
+	// level answers Render's fixed list (w6/344), but only once the group
+	// resolves.
+	if got, err := svc.LogLabelValues(ctx, LabelLevel, LogQuery{App: sbxGroup}); err != nil || !slices.Equal(got, renderLevels) {
+		t.Errorf("level = %v %v, want Render's %v", got, err, renderLevels)
+	}
+	for _, label := range []string{LabelType, LabelLevel} {
+		if _, err := svc.LogLabelValues(ctx, label, LogQuery{App: unknownSbg}); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("%s on an unknown group = %v, want not found", label, err)
+		}
 	}
 }
 

@@ -185,8 +185,9 @@ func valuesOnEverySurface(t *testing.T, svc *Service, label string, filters map[
 // The DoD, on REST, GraphQL and MCP alike: a text term only the 500 line
 // carries answers ["500"]; a host filter matching no request answers []; an
 // app read has no host; the hosts are those the requests used, narrowed by
-// the text like every other label; a call with no line filter answers as
-// before.
+// the text like every other label but level and method, which answer
+// Render's fixed lists whatever the filters (w6/344); a call with no line
+// filter answers as before.
 func TestLabelValuesNarrowByTheLineFilters(t *testing.T) {
 	f := storeOf(t, discoveryLines())
 	svc := storeService(f, sampleApp("web"))
@@ -196,8 +197,9 @@ func TestLabelValuesNarrowByTheLineFilters(t *testing.T) {
 		want    []string
 	}{
 		{LabelStatusCode, map[string]string{"text": "BOOM"}, []string{"500"}},
-		{LabelMethod, map[string]string{"text": "boom"}, []string{"POST"}},
-		{LabelLevel, map[string]string{"text": "boom"}, []string{"error"}},
+		{LabelMethod, map[string]string{"text": "boom"}, renderMethods},
+		{LabelLevel, map[string]string{"text": "boom"}, renderLevels},
+		{LabelLevel, map[string]string{"text": "nothing-carries-this"}, renderLevels},
 		{LabelType, map[string]string{"text": "boom"}, []string{LogTypeApp, LogTypeRequest}},
 		{LabelStatusCode, map[string]string{"path": "/api/*"}, []string{"500"}},
 		{LabelStatusCode, map[string]string{"host": "web.onbex.co"}, []string{"200", "404"}},
@@ -209,7 +211,8 @@ func TestLabelValuesNarrowByTheLineFilters(t *testing.T) {
 		{LabelHost, map[string]string{"text": "curl"}, []string{"web.onbex.co"}},
 		{LabelHost, map[string]string{"path": "/missing"}, []string{"web.onbex.co"}},
 		{LabelStatusCode, nil, []string{"200", "404", "500"}},
-		{LabelLevel, nil, []string{"error", "info", "warning"}},
+		{LabelLevel, nil, renderLevels},
+		{LabelMethod, nil, renderMethods},
 	} {
 		for surface, got := range valuesOnEverySurface(t, svc, tc.label, tc.filters) {
 			if got == nil {
@@ -313,9 +316,15 @@ var (
 
 func pick[T any](r *rand.Rand, from []T) T { return from[r.IntN(len(from))] }
 
-// labelsAgreeWithLogs checks the property for one query: each label's
-// discovery equals the set of that label's values on the lines a QueryLogs
-// of the same query returns. It counts the labels /logs returned a value of.
+// discoveredLabels are the labels whose values the lines decide: every label
+// a project view's discovery admits but level and method, which answer
+// Render's fixed lists (w6/344).
+var discoveredLabels = []string{LabelStatusCode, LabelType, LabelHost, LabelPath, LabelInstance}
+
+// labelsAgreeWithLogs checks the property for one query: each discovered
+// label's values equal the set of that label's values on the lines a
+// QueryLogs of the same query returns, and level and method answer Render's
+// lists whatever the query. It counts the labels /logs returned a value of.
 func labelsAgreeWithLogs(t *testing.T, svc *Service, q LogQuery, tag string, offered map[string]int) {
 	t.Helper()
 	ctx := context.Background()
@@ -325,7 +334,12 @@ func labelsAgreeWithLogs(t *testing.T, svc *Service, q LogQuery, tag string, off
 	if err != nil {
 		t.Fatalf("%s: QueryLogs(%+v): %v", tag, q, err)
 	}
-	for _, label := range []string{LabelStatusCode, LabelMethod, LabelLevel, LabelType, LabelHost, LabelPath} {
+	for label, want := range renderLists {
+		if got, err := svc.labelValues(ctx, label, q, projectDiscoverableLabels); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: %s values = %v, %v; want Render's list %v", tag, label, got, err, want)
+		}
+	}
+	for _, label := range discoveredLabels {
 		want := []string{}
 		for _, e := range entries {
 			if v := e.Labels[label]; v != "" && !slices.Contains(want, v) {
@@ -351,17 +365,19 @@ func labelsAgreeWithLogs(t *testing.T, svc *Service, q LogQuery, tag string, off
 }
 
 // A value is offered exactly when /logs, with the same filters and window,
-// returns a line carrying it (t003). First every text term in both modes,
-// every path and every host filter, over a corpus where each line's level is
-// its own, so the level values name exactly the lines each side matched;
-// then generated lines and filter combinations.
+// returns a line carrying it (t003), for every label but level and method,
+// which answer Render's lists (w6/344). First every text term in both modes,
+// every path and every host filter, over a corpus where each app line's pod
+// and each request line's status is its own, so the instance and status
+// values name exactly the lines each side matched; then generated lines and
+// filter combinations.
 func TestLabelValuesOfferExactlyWhatLogsReturns(t *testing.T) {
 	var corpus []storedLine
 	for i, w := range propWords {
-		corpus = append(corpus, appStored(fmt.Sprintf("app-%d", i), w))
-		request := requestStored("GET", propStatus[i%len(propStatus)], propHosts[i%len(propHosts)], propPaths[i%len(propPaths)], w)
-		request.labels["level"] = fmt.Sprintf("request-%d", i)
-		corpus = append(corpus, request)
+		app := appStored("info", w)
+		app.labels["pod"] = fmt.Sprintf("web-%d", i)
+		corpus = append(corpus, app)
+		corpus = append(corpus, requestStored("GET", fmt.Sprint(200+i), propHosts[i%len(propHosts)], propPaths[i%len(propPaths)], w))
 	}
 	svc := storeService(storeOf(t, corpus), sampleApp("web"))
 	offered := map[string]int{}
@@ -413,7 +429,7 @@ func TestLabelValuesOfferExactlyWhatLogsReturns(t *testing.T) {
 		labelsAgreeWithLogs(t, storeService(storeOf(t, lines), sampleApp("web")), q, fmt.Sprintf("seed %d", seed), offered)
 	}
 	// The property is only as strong as the cases that offer something.
-	for _, label := range []string{LabelStatusCode, LabelMethod, LabelLevel, LabelType, LabelHost, LabelPath} {
+	for _, label := range discoveredLabels {
 		if offered[label] < 40 {
 			t.Errorf("only %d cases offered a %s value; the cases are too narrow", offered[label], label)
 		}

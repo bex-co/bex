@@ -458,8 +458,7 @@ func (s *Service) queryLogLabelValues(ctx context.Context, resolved savedsearch.
 		}
 		all = append(all, values...)
 	}
-	slices.Sort(all)
-	return slices.Compact(all), nil
+	return mergedLabelValues(label, all), nil
 }
 
 // queryProjectLogPage reads one page of a project view, and the resources it
@@ -565,7 +564,7 @@ func (s *Service) queryLoadedProjectLabelValues(ctx context.Context, workspace s
 			return nil, err
 		}
 	}
-	return slices.Compact(slices.Sorted(slices.Values(values))), nil
+	return mergedLabelValues(label, values), nil
 }
 
 func resourceIDs(rs []savedsearch.Resource) []string {

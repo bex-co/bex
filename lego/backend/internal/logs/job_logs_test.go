@@ -441,9 +441,12 @@ func TestServiceLogsExcludeComponentJobPods(t *testing.T) {
 		svc.Base.Workspace = homeWorkspaceOnly{}
 		var queries []LogQuery
 		svc.LabelValues = func(_ context.Context, _ string, label string, q LogQuery) ([]string, error) {
-			if label == LabelLevel {
+			// type is a store-backed label (level answers Render's fixed
+			// list without a read, w6/344): its read carries the resolved
+			// instance filter.
+			if label == LabelType {
 				queries = append(queries, q)
-				return []string{"info"}, nil
+				return []string{LogTypeApp}, nil
 			}
 			// Return no historical instances from Loki so live ownPods is the
 			// only candidate source for translateInstanceFilter.
@@ -451,7 +454,7 @@ func TestServiceLogsExcludeComponentJobPods(t *testing.T) {
 		}
 
 		jobInstanceID := ids.ServiceInstanceID(jobLogSrvID, jobPod.Name)
-		if _, err := svc.LogLabelValues(ctx, LabelLevel, LogQuery{
+		if _, err := svc.LogLabelValues(ctx, LabelType, LogQuery{
 			App:      jobLogSrvID,
 			Instance: []string{jobInstanceID},
 			Since:    created,
@@ -466,7 +469,7 @@ func TestServiceLogsExcludeComponentJobPods(t *testing.T) {
 		}
 
 		queries = nil
-		if _, err := svc.LogLabelValues(ctx, LabelLevel, LogQuery{
+		if _, err := svc.LogLabelValues(ctx, LabelType, LogQuery{
 			App:      jobLogSrvID,
 			Instance: []string{"*"},
 			Since:    created,

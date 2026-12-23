@@ -156,28 +156,38 @@ func TestManagedPostgresLevelFilterGuards(t *testing.T) {
 	}
 }
 
+// w6/344: a Postgres's level and method answer Render's fixed lists, read
+// from no store, as Render's database answers them whatever its lines carry.
+// A level filter still narrows the store read of another label, and an
+// unknown label is still refused.
 func TestManagedPostgresLevelValues(t *testing.T) {
-	f := newFakeLoki(`{"status":"success","data":["warning","error","error"]}`)
+	f := newFakeLoki(`{"status":"success","data":["` + postgresID + `-1"]}`)
 	defer f.srv.Close()
 	svc := newService(nil, sampleDatabase(postgresID))
 	svc.LabelValues = NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
-	values, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: postgresID, Level: []string{"warning", "error"}})
-	if err != nil || !slices.Equal(values, []string{"error", "warning"}) {
-		t.Fatalf("level values = %v, err=%v", values, err)
+	ctx := context.Background()
+	for _, label := range []string{LabelLevel, LabelMethod} {
+		values, err := svc.LogLabelValues(ctx, label, LogQuery{App: postgresID, Level: []string{"warning", "error"}})
+		if err != nil || !slices.Equal(values, renderLists[label]) {
+			t.Fatalf("%s values = %v, err=%v; want Render's %v", label, values, err, renderLists[label])
+		}
 	}
-	if f.lastPath != "/loki/api/v1/label/level/values" || f.lastValues.Get("query") != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?", level=~"^(warning|warn|error)$"}` {
+	if f.lastPath != "" {
+		t.Fatalf("level and method values read the store: %s", f.lastPath)
+	}
+	values, err := svc.LogLabelValues(ctx, LabelInstance, LogQuery{App: postgresID, Level: []string{"warning", "error"}})
+	if err != nil || !slices.Equal(values, instancesOf(postgresID, postgresID+"-1")) {
+		t.Fatalf("instance values = %v, err=%v", values, err)
+	}
+	if f.lastPath != "/loki/api/v1/label/pod/values" || f.lastValues.Get("query") != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?", level=~"^(warning|warn|error)$"}` {
 		t.Fatalf("label source = %s %v", f.lastPath, f.lastValues)
 	}
-	// w22/076: a label Postgres lines never carry has no values; an unknown one is refused.
-	if values, err := svc.LogLabelValues(context.Background(), LabelMethod, LogQuery{App: postgresID}); err != nil || values == nil || len(values) != 0 {
-		t.Fatalf("Postgres method values = %v, err=%v; want []", values, err)
-	}
-	if _, err := svc.LogLabelValues(context.Background(), "bogus", LogQuery{App: postgresID}); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := svc.LogLabelValues(ctx, "bogus", LogQuery{App: postgresID}); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("Postgres bogus label values = %v, want bad request", err)
 	}
 	svc.LabelValues = nil
-	if _, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: postgresID}); !errors.Is(err, core.ErrLogStoreUnavailable) {
-		t.Fatalf("level values without store = %v, want unavailable", err)
+	if values, err := svc.LogLabelValues(ctx, LabelLevel, LogQuery{App: postgresID}); err != nil || !slices.Equal(values, renderLevels) {
+		t.Fatalf("level values without store = %v, err=%v; want Render's list", values, err)
 	}
 }
 
@@ -270,18 +280,23 @@ func TestKeyValueLevelOnEveryAdapter(t *testing.T) {
 	}
 }
 
-// w5/m139: Key Value lines carry a level now, so level discovery reads the
-// keyvalue stream's level index as Postgres's does.
+// w5/m139: a Key Value's instance discovery reads the keyvalue stream's
+// index as Postgres's does; its level answers Render's fixed list without it
+// (w6/344).
 func TestKeyValueLevelValues(t *testing.T) {
-	f := newFakeLoki(`{"status":"success","data":["info","warning"]}`)
+	f := newFakeLoki(`{"status":"success","data":["` + keyValueID + `-0"]}`)
 	defer f.srv.Close()
 	svc := newManagedTailService()
 	svc.LabelValues = NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
 	values, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: keyValueID})
-	if err != nil || !slices.Equal(values, []string{"info", "warning"}) {
-		t.Fatalf("level values = %v, err=%v", values, err)
+	if err != nil || !slices.Equal(values, renderLevels) || f.lastPath != "" {
+		t.Fatalf("level values = %v, err=%v, store read %q; want Render's list without the store", values, err, f.lastPath)
 	}
-	if f.lastPath != "/loki/api/v1/label/level/values" || f.lastValues.Get("query") != `{namespace="default", keyvalue="`+keyValueID+`"}` {
+	values, err = svc.LogLabelValues(context.Background(), LabelInstance, LogQuery{App: keyValueID})
+	if err != nil || !slices.Equal(values, instancesOf(keyValueID, keyValueID+"-0")) {
+		t.Fatalf("instance values = %v, err=%v", values, err)
+	}
+	if f.lastPath != "/loki/api/v1/label/pod/values" || f.lastValues.Get("query") != `{namespace="default", keyvalue="`+keyValueID+`"}` {
 		t.Fatalf("label source = %s %v", f.lastPath, f.lastValues)
 	}
 }

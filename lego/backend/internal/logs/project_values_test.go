@@ -158,12 +158,14 @@ func TestProjectValuesFollowTheViewsScope(t *testing.T) {
 // Every label the per-resource read discovers reads the same way across the
 // project (w3/084 reuses the read): a Postgres, whose lines carry only an
 // instance and a level, adds nothing to a service label rather than refusing
-// the whole read.
+// the whole read. level and method answer Render's fixed lists, in its order,
+// asking the store of no resource (w6/344).
 func TestProjectValuesReadEveryDiscoverableLabel(t *testing.T) {
-	svc, _, _ := projectValuesFixture()
+	svc, _, store := projectValuesFixture()
 	for label, want := range map[string][]string{
-		LabelMethod: {"GET", "POST"},
-		LabelLevel:  {"LOG", "error", "info"},
+		LabelStatusCode: {"200", "404"},
+		LabelMethod:     renderMethods,
+		LabelLevel:      renderLevels,
 	} {
 		got, errs := runProjectValues(t, svc, context.Background(), `project:"prj-observed", label:"`+label+`"`)
 		if errs != nil {
@@ -171,6 +173,11 @@ func TestProjectValuesReadEveryDiscoverableLabel(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s = %v, want %v", label, got, want)
+		}
+	}
+	for _, asked := range store.asked {
+		if strings.HasSuffix(asked, "/"+LabelLevel) || strings.HasSuffix(asked, "/"+LabelMethod) {
+			t.Errorf("the store was asked for %s", asked)
 		}
 	}
 }

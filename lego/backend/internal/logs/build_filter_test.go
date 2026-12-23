@@ -366,7 +366,7 @@ func TestLabelValuesTakeTheBuildFilter(t *testing.T) {
 	if selector := lokiSelectorFor("default", got); !strings.Contains(selector, `pod=~"^(bld-web-gen-5)-[^-]+$"`) || !strings.Contains(selector, `type="build"`) {
 		t.Errorf("values selector %s is not the build's", selector)
 	}
-	if values, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: "web", Types: []string{LogTypeApp}, Build: []string{"dep-second"}}); err != nil || len(values) != 0 {
+	if values, err := svc.LogLabelValues(context.Background(), LabelType, LogQuery{App: "web", Types: []string{LogTypeApp}, Build: []string{"dep-second"}}); err != nil || len(values) != 0 {
 		t.Errorf("app values under a build filter = %v %v, want none", values, err)
 	}
 }

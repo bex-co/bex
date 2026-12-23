@@ -1124,7 +1124,7 @@ func TestRequestStreamLabelsRenderTruthfully(t *testing.T) {
 // --- Label-value discovery ---
 
 func TestLogLabelValuesScopedToTheService(t *testing.T) {
-	f := newFakeLoki(`{"status":"success","data":["error","info","unknown"]}`)
+	f := newFakeLoki(`{"status":"success","data":["request","app"]}`)
 	defer f.srv.Close()
 
 	svc := &Service{
@@ -1133,15 +1133,15 @@ func TestLogLabelValuesScopedToTheService(t *testing.T) {
 		LabelValues: NewLokiLabelValuesSource(f.srv.URL, f.srv.Client()),
 	}
 
-	values, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: "web"})
+	values, err := svc.LogLabelValues(context.Background(), LabelType, LogQuery{App: "web"})
 	if err != nil {
 		t.Fatalf("LogLabelValues: %v", err)
 	}
-	if !slices.Equal(values, []string{"error", "info", "unknown"}) {
+	if !slices.Equal(values, []string{LogTypeApp, LogTypeRequest}) {
 		t.Errorf("values = %v", values)
 	}
 	// TENANCY: the label-values call is scoped to the requested App's streams, so
-	// service B's pods/levels can never surface in service A's discovery. An
+	// service B's pods/types can never surface in service A's discovery. An
 	// unscoped query here would enumerate the whole store.
 	q := f.lastValues.Get("query")
 	if !strings.Contains(q, `app="web"`) || !strings.Contains(q, `namespace="default"`) {
@@ -1172,16 +1172,23 @@ func TestLogLabelValuesScopedToTheService(t *testing.T) {
 	}
 }
 
-// With no store wired, every label of an App is refused honestly rather than
-// answered with an empty list or a guess: `host` too, which is read from the
-// request lines (w4/m883), not made up from the App's own URLs.
+// With no store wired, every label of an App whose values the lines carry is
+// refused honestly rather than answered with an empty list or a guess: `host`
+// too, which is read from the request lines (w4/m883), not made up from the
+// App's own URLs. `level` and `method` need no store: they answer Render's
+// fixed lists, in its order (w6/344).
 func TestLogLabelValuesNeedTheStore(t *testing.T) {
 	app := sampleApp("web")
 	app.Status.URLs = []string{"https://web.onbex.co/"}
 	svc := &Service{Base: &core.Base{Client: fakeClientWith(app), Namespace: "default"}}
-	for _, label := range []string{LabelHost, LabelLevel} {
+	for _, label := range []string{LabelHost, LabelType, LabelStatusCode, LabelInstance} {
 		if got, err := svc.LogLabelValues(context.Background(), label, LogQuery{App: "web"}); !errors.Is(err, core.ErrLogStoreUnavailable) {
 			t.Errorf("%s discovery without the store = %v, %v; want ErrLogStoreUnavailable", label, got, err)
+		}
+	}
+	for label, want := range map[string][]string{LabelLevel: renderLevels, LabelMethod: renderMethods} {
+		if got, err := svc.LogLabelValues(context.Background(), label, LogQuery{App: "web"}); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s discovery without the store = %v, %v; want Render's list %v", label, got, err, want)
 		}
 	}
 }

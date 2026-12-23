@@ -789,11 +789,11 @@ func TestRESTRequestLogsAndDiscovery(t *testing.T) {
 	}
 
 	// Discovery: GET /v1/logs/values?label=… returns Render's bare string array.
-	f.body = `{"status":"success","data":["error","info"]}`
-	rec = serveREST(svc, "GET", "/v1/logs/values?resource=web&label=level")
+	f.body = `{"status":"success","data":["503","200"]}`
+	rec = serveREST(svc, "GET", "/v1/logs/values?resource=web&label=statusCode")
 	var values []string
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &values) != nil || !slices.Equal(values, []string{"error", "info"}) {
-		t.Errorf("label discovery => [error info], got %d %s", rec.Code, rec.Body.String())
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &values) != nil || !slices.Equal(values, []string{"200", "503"}) {
+		t.Errorf("label discovery => [200 503], got %d %s", rec.Code, rec.Body.String())
 	}
 	// Render's limitParam: an unpaged discovery returns the first 20 values,
 	// and limit=100 every one of these 25 (w10/m377).
@@ -803,9 +803,17 @@ func TestRESTRequestLogsAndDiscovery(t *testing.T) {
 	}
 	f.body = `{"status":"success","data":[` + strings.Join(many, ",") + `]}`
 	for query, want := range map[string]int{"": 20, "&limit=100": 25, "&limit=3": 3} {
-		rec = serveREST(svc, "GET", "/v1/logs/values?resource=web&label=level"+query)
+		rec = serveREST(svc, "GET", "/v1/logs/values?resource=web&label=statusCode"+query)
 		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &values) != nil || len(values) != want || values[0] != "v00" {
 			t.Errorf("discovery%s => %d values from v00, got %d %s", query, want, rec.Code, rec.Body.String())
+		}
+	}
+	// level and method answer Render's fixed list whole, whatever the store
+	// holds and whatever the limit, as Render answers limit=2 (w6/344).
+	for _, label := range []string{LabelLevel, LabelMethod} {
+		rec = serveREST(svc, "GET", "/v1/logs/values?resource=web&limit=3&label="+label)
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &values) != nil || !slices.Equal(values, renderLists[label]) {
+			t.Errorf("%s discovery&limit=3 => Render's %v, got %d %s", label, renderLists[label], rec.Code, rec.Body.String())
 		}
 	}
 	if rec = serveREST(svc, "GET", "/v1/logs/values?resource=web"); rec.Code != 400 {

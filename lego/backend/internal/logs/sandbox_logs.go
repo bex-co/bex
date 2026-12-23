@@ -361,7 +361,8 @@ func (s *Service) querySandboxLogs(ctx context.Context, q LogQuery) ([]LogEntry,
 	return labelHistory(entries, err, target.resource)
 }
 
-// sandboxLogLabelValues discovers a sandbox group's level and type values.
+// sandboxLogLabelValues discovers a sandbox group's type values; its level
+// answers Render's fixed list (renderListedValues), as every resource's does.
 // The label is judged after the key's grant and before the group resolves,
 // as sandboxTarget judges the filters, so an unsupported label reads the same
 // 400 whether the group exists or not (w34-routine/452); the refusal names
@@ -376,6 +377,9 @@ func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q Log
 	target, err := s.sandboxTarget(ctx, &q)
 	if err != nil {
 		return nil, err
+	}
+	if listed, ok := listedValues(label); ok {
+		return listed, nil
 	}
 	if len(q.sandboxes) == 0 {
 		return []string{}, nil

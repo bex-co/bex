@@ -125,13 +125,14 @@ func readWithoutAStart(t *testing.T, svc *Service) map[string]pagedRead {
 	return out
 }
 
-// valuesWithoutAStart reads web's `level` values with no startTime on REST,
-// GraphQL and MCP.
+// valuesWithoutAStart reads web's `type` values with no startTime on REST,
+// GraphQL and MCP: a label the store answers (`level` answers Render's fixed
+// list without a read, w6/344).
 func valuesWithoutAStart(t *testing.T, svc *Service) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}
 
-	rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource=web&label=level&limit=100")
+	rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource=web&label=type&limit=100")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("REST /v1/logs/values = %d %s", rec.Code, rec.Body.String())
 	}
@@ -146,13 +147,13 @@ func valuesWithoutAStart(t *testing.T, svc *Service) map[string][]string {
 		t.Fatal(err)
 	}
 	values = nil
-	for _, v := range runQuery(t, schema, `{ logLabelValues(resource:"web", label:"level") }`)["logLabelValues"].([]any) {
+	for _, v := range runQuery(t, schema, `{ logLabelValues(resource:"web", label:"type") }`)["logLabelValues"].([]any) {
 		values = append(values, v.(string))
 	}
 	out["GraphQL logLabelValues"] = values
 
 	res, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_log_label_values", Arguments: map[string]any{
-		"resource": []string{"web"}, "label": "level",
+		"resource": []string{"web"}, "label": "type",
 	}})
 	if err != nil || res.IsError {
 		t.Fatalf("MCP list_log_label_values = %+v, %v", res, err)

@@ -389,8 +389,9 @@ func TestRequestFilterTailFollowsThePlan(t *testing.T) {
 
 // w4/585: Render emits no logs for a static site, so its request lines, which
 // bex's edge records, are read on no surface: a history read of them is
-// empty, discovery offers no request type, status or method, and a tail
-// without type=build streams nothing.
+// empty, discovery offers no request type or status, and a tail without
+// type=build streams nothing. method answers Render's fixed list, as Render's
+// static site does, never a value its edge recorded (w6/344).
 func TestAStaticSiteHasNoRuntimeLogs(t *testing.T) {
 	site := sampleApp("site")
 	site.Spec.Type = appv1alpha1.TypeStaticSite
@@ -409,9 +410,14 @@ func TestAStaticSiteHasNoRuntimeLogs(t *testing.T) {
 			t.Fatalf("static site history %v = %d lines, %v; want none", q.Types, len(entries), err)
 		}
 	}
-	for _, label := range []string{LabelType, LabelStatusCode, LabelMethod} {
+	for _, label := range []string{LabelType, LabelStatusCode} {
 		if values, err := svc.LogLabelValues(context.Background(), label, LogQuery{App: "site"}); err != nil || len(values) != 0 {
 			t.Fatalf("static site %s values = %v, %v; want none", label, values, err)
+		}
+	}
+	for _, q := range []LogQuery{{App: "site"}, {App: "site", Types: []string{LogTypeRequest}}} {
+		if values, err := svc.LogLabelValues(context.Background(), LabelMethod, q); err != nil || !slices.Equal(values, renderMethods) {
+			t.Fatalf("static site type=%v method values = %v, %v; want Render's %v", q.Types, values, err, renderMethods)
 		}
 	}
 	// A tail stays open and streams nothing, as a cron job's does between runs,

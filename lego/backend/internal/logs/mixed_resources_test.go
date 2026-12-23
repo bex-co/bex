@@ -371,18 +371,19 @@ func TestMixedResourceHistoryQueriesRESTAndMCP(t *testing.T) {
 
 // w32/107: mixed service + datastore label-value discovery skips datastores for
 // service-only labels and non-datastore filters, includes them on type=app, and
-// keeps the unknown label's 400.
+// keeps the unknown label's 400. level and method answer Render's fixed lists
+// whatever either resource's lines carry (w6/344).
 func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 	svc, _ := newMixedResourceService()
 	cs := connectTestMCP(t, svc)
 	const window = "startTime=2026-07-05T00:00:00Z&endTime=2026-07-05T01:00:00Z"
 
 	for _, ds := range []struct {
-		id    string
-		level string
+		id        string
+		instances []string
 	}{
-		{postgresID, "LOG"},
-		{keyValueID, "warning"},
+		{postgresID, instancesOf(postgresID, postgresID+"-1")},
+		{keyValueID, instancesOf(keyValueID, keyValueID+"-0")},
 	} {
 		cases := []struct {
 			name    string
@@ -397,10 +398,16 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 				want:    []string{"200", "404"},
 			},
 			{
-				name:    "label=method skips datastore",
+				name:    "label=method answers Render's list",
 				query:   "label=method",
 				mcpArgs: map[string]any{"label": "method"},
-				want:    []string{"GET", "POST"},
+				want:    renderMethods,
+			},
+			{
+				name:    "label=level&statusCode=200 answers Render's list",
+				query:   "label=level&statusCode=200",
+				mcpArgs: map[string]any{"label": "level", "statusCode": []string{"200"}},
+				want:    renderLevels,
 			},
 			{
 				name:    "label=type: a Postgres adds app, a Key Value nothing",
@@ -409,16 +416,16 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 				want:    []string{"app", "build", "request"},
 			},
 			{
-				name:    "label=level&type=app merges app and datastore",
-				query:   "label=level&type=app",
-				mcpArgs: map[string]any{"label": "level", "type": []string{"app"}},
-				want:    slices.Sorted(slices.Values([]string{"info", "error", ds.level})),
+				name:    "label=instance&type=app merges app and datastore",
+				query:   "label=instance&type=app",
+				mcpArgs: map[string]any{"label": "instance", "type": []string{"app"}},
+				want:    slices.Sorted(slices.Values(append(instancesOf("web", "web-1"), ds.instances...))),
 			},
 			{
-				name:    "label=level&statusCode=200 skips datastore",
-				query:   "label=level&statusCode=200",
-				mcpArgs: map[string]any{"label": "level", "statusCode": []string{"200"}},
-				want:    []string{"error", "info"},
+				name:    "label=instance&statusCode=200 skips datastore",
+				query:   "label=instance&statusCode=200",
+				mcpArgs: map[string]any{"label": "instance", "statusCode": []string{"200"}},
+				want:    instancesOf("web", "web-1"),
 			},
 			{
 				name:    "label=instance&type=build skips datastore",
@@ -470,10 +477,11 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 
 // w22/076: Render documents every label for every resource, so a read of a
 // Key Value or a Postgres alone, or of the two together, answers no values for
-// a label their lines never carry (host, method, statusCode, a Key Value's
-// type), on REST, GraphQL and MCP alike. instance and level keep their values,
-// a Postgres's type is Render's app whichever label its lines were stored
-// under (w6/326), and a label outside Render's six is still a 400.
+// a label their lines never carry (host, statusCode, a Key Value's type), on
+// REST, GraphQL and MCP alike. instance keeps its values, a Postgres's type is
+// Render's app whichever label its lines were stored under (w6/326), level and
+// method answer Render's fixed lists whatever the store holds (w6/344), and a
+// label outside Render's six is still a 400.
 func TestDatastoreLabelValuesAnswerEveryRenderLabel(t *testing.T) {
 	svc, _ := newMixedResourceService()
 	schema, err := gqlSchema(svc)
@@ -488,16 +496,18 @@ func TestDatastoreLabelValuesAnswerEveryRenderLabel(t *testing.T) {
 		resources []string
 		want      map[string][]string
 	}{
-		{[]string{postgresID}, map[string][]string{LabelInstance: pgInstances, LabelLevel: {"LOG"}, LabelType: {LogTypeApp}}},
-		{[]string{keyValueID}, map[string][]string{LabelInstance: kvInstances, LabelLevel: {"warning"}}},
+		{[]string{postgresID}, map[string][]string{LabelInstance: pgInstances, LabelType: {LogTypeApp}}},
+		{[]string{keyValueID}, map[string][]string{LabelInstance: kvInstances}},
 		{[]string{postgresID, keyValueID}, map[string][]string{
 			LabelInstance: slices.Sorted(slices.Values(append(slices.Clone(pgInstances), kvInstances...))),
-			LabelLevel:    {"LOG", "warning"},
 			LabelType:     {LogTypeApp},
 		}},
 	} {
 		for _, label := range DiscoverableLabels {
 			want := tc.want[label]
+			if listed, ok := renderLists[label]; ok {
+				want = listed
+			}
 			if want == nil {
 				want = []string{}
 			}
@@ -932,7 +942,7 @@ func TestProjectScopedQueriesFilterDatastoresByQuery(t *testing.T) {
 	if _, errs := runProjectQuery(t, svc, context.Background(), `project:"prj-observed", statusCode:["200"]`); errs != nil {
 		t.Fatalf("GraphQL bare project statusCode=200 errored: %v", errs)
 	}
-	if vals, errs := runProjectValues(t, svc, context.Background(), `project:"prj-observed", environment:"evm-1", label:"level", statusCode:["200"]`); errs != nil || !slices.Equal(vals, []string{"error", "info"}) {
+	if vals, errs := runProjectValues(t, svc, context.Background(), `project:"prj-observed", environment:"evm-1", label:"instance", statusCode:["200"]`); errs != nil || !slices.Equal(vals, instancesOf("web", "web-1")) {
 		t.Fatalf("GraphQL project+env values = %v, errs=%v", vals, errs)
 	}
 

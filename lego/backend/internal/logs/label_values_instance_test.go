@@ -137,6 +137,9 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 		slices.Sort(out)
 		return out
 	}
+	// level and method answer Render's fixed lists whatever an instance filter
+	// selects (w6/344), so the instance and type values are what show which
+	// lines a translated filter reached.
 
 	schema, err := gqlSchema(svc)
 	if err != nil {
@@ -232,9 +235,9 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 		want     []string
 	}{
 		{
-			name:     "service unfiltered level control",
-			resource: svcRes, label: LabelLevel,
-			want: []string{"error", "info", "unknown", "warning"},
+			name:     "service unfiltered type control",
+			resource: svcRes, label: LabelType,
+			want: []string{LogTypeApp, LogTypeRequest},
 		},
 		{
 			name:     "service unfiltered instance control",
@@ -242,9 +245,9 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: sorted(pubPod1, pubPod2, pubHist),
 		},
 		{
-			name:     "service exact public instance filters level",
+			name:     "service level under an exact public instance is Render's list",
 			resource: svcRes, label: LabelLevel, inst: []string{pubPod1},
-			want: []string{"unknown"},
+			want: renderLevels,
 		},
 		{
 			name:     "service exact public instance filters type",
@@ -258,8 +261,8 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 		},
 		{
 			name:     "service historical-only pod resolves from Loki",
-			resource: svcRes, label: LabelLevel, inst: []string{pubHist},
-			want: []string{"warning"},
+			resource: svcRes, label: LabelInstance, inst: []string{pubHist},
+			want: []string{pubHist},
 		},
 		{
 			name:     "service prefix wildcard filters instance",
@@ -267,19 +270,29 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: []string{pubPod2},
 		},
 		{
-			name:     "service regex filters level",
-			resource: svcRes, label: LabelLevel, inst: []string{"/" + prefix(svcRes, pubPod2) + "/"},
-			want: []string{"error"},
+			name:     "service regex filters instance",
+			resource: svcRes, label: LabelInstance, inst: []string{"/" + prefix(svcRes, pubPod2) + "/"},
+			want: []string{pubPod2},
 		},
 		{
-			name:     "service star wildcard returns all pod levels",
-			resource: svcRes, label: LabelLevel, inst: []string{"*"},
-			want: []string{"error", "unknown", "warning"},
+			name:     "service star wildcard returns all pods",
+			resource: svcRes, label: LabelInstance, inst: []string{"*"},
+			want: sorted(pubPod1, pubPod2, pubHist),
 		},
 		{
-			name:     "service unknown public instance returns empty level",
-			resource: svcRes, label: LabelLevel, inst: []string{svcRes + "-nonexistent"},
+			name:     "service star wildcard leaves out the podless request line",
+			resource: svcRes, label: LabelType, inst: []string{"*"},
+			want: []string{LogTypeApp},
+		},
+		{
+			name:     "service unknown public instance returns empty type",
+			resource: svcRes, label: LabelType, inst: []string{svcRes + "-nonexistent"},
 			want: []string{},
+		},
+		{
+			name:     "service method under an unknown public instance is Render's list",
+			resource: svcRes, label: LabelMethod, inst: []string{svcRes + "-nonexistent"},
+			want: renderMethods,
 		},
 		{
 			name:     "service unknown public instance returns empty instance",
@@ -317,9 +330,9 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: []string{},
 		},
 		{
-			name:     "postgres exact public instance filters level",
+			name:     "postgres level under an exact public instance is Render's list",
 			resource: pgRes, label: LabelLevel, inst: []string{pubPG1},
-			want: []string{"info"},
+			want: renderLevels,
 		},
 		{
 			name:     "postgres exact public instance filters instance",
@@ -327,9 +340,9 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: []string{pubPG1},
 		},
 		{
-			name:     "postgres regex filters level",
-			resource: pgRes, label: LabelLevel, inst: []string{"/" + prefix(pgRes, pubPG2) + "/"},
-			want: []string{"error"},
+			name:     "postgres regex filters instance",
+			resource: pgRes, label: LabelInstance, inst: []string{"/" + prefix(pgRes, pubPG2) + "/"},
+			want: []string{pubPG2},
 		},
 		{
 			name:     "postgres star wildcard returns both instances",
@@ -338,13 +351,13 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 		},
 		{
 			name:     "postgres unknown instance returns empty",
-			resource: pgRes, label: LabelLevel, inst: []string{pgRes + "-nonexistent"},
+			resource: pgRes, label: LabelInstance, inst: []string{pgRes + "-nonexistent"},
 			want: []string{},
 		},
 		{
-			name:     "keyvalue exact public instance filters level",
-			resource: kvRes, label: LabelLevel, inst: []string{pubKV1},
-			want: []string{"info"},
+			name:     "keyvalue method under an exact public instance is Render's list",
+			resource: kvRes, label: LabelMethod, inst: []string{pubKV1},
+			want: renderMethods,
 		},
 		{
 			name:     "keyvalue exact public instance filters instance",
@@ -352,9 +365,9 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: []string{pubKV1},
 		},
 		{
-			name:     "keyvalue wildcard filters level",
-			resource: kvRes, label: LabelLevel, inst: []string{prefix(kvRes, pubKV2) + "*"},
-			want: []string{"warning"},
+			name:     "keyvalue wildcard filters instance",
+			resource: kvRes, label: LabelInstance, inst: []string{prefix(kvRes, pubKV2) + "*"},
+			want: []string{pubKV2},
 		},
 		{
 			name:     "keyvalue unknown instance returns empty",
@@ -500,14 +513,14 @@ func TestProjectLogLabelValuesWithInstanceAndNegatedInstance(t *testing.T) {
 		want  []string
 	}{
 		{
-			name:  "IS exact service instance selects only that pod's level",
-			label: LabelLevel, doc: filterDoc("IS", pubWeb1),
-			want: []string{"warning"},
+			name:  "IS exact service instance selects only that pod",
+			label: LabelInstance, doc: filterDoc("IS", pubWeb1),
+			want: []string{pubWeb1},
 		},
 		{
-			name:  "IS exact postgres instance selects only postgres level",
-			label: LabelLevel, doc: filterDoc("IS", pubPG),
-			want: []string{"debug"},
+			name:  "IS exact postgres instance selects only the postgres pod",
+			label: LabelInstance, doc: filterDoc("IS", pubPG),
+			want: []string{pubPG},
 		},
 		{
 			name:  "IS wildcard on service selects all its pods",
@@ -515,9 +528,9 @@ func TestProjectLogLabelValuesWithInstanceAndNegatedInstance(t *testing.T) {
 			want: sorted(pubWeb0, pubWeb1),
 		},
 		{
-			name:  "IS_NOT exact service instance excludes only that pod across project",
+			name:  "IS_NOT exact service instance leaves level Render's list",
 			label: LabelLevel, doc: filterDoc("IS_NOT", pubWeb1),
-			want: []string{"debug", "error", "info"},
+			want: renderLevels,
 		},
 		{
 			name:  "IS_NOT exact service instance excludes only that pod from instance values",
@@ -531,13 +544,18 @@ func TestProjectLogLabelValuesWithInstanceAndNegatedInstance(t *testing.T) {
 		},
 		{
 			name:  "IS_NOT unknown instance excludes nothing",
-			label: LabelLevel, doc: filterDoc("IS_NOT", projectWeb+"-nonexistent"),
-			want: []string{"debug", "error", "info", "warning"},
+			label: LabelInstance, doc: filterDoc("IS_NOT", projectWeb+"-nonexistent"),
+			want: sorted(pubWeb0, pubWeb1, pubCron, pubPG),
 		},
 		{
 			name:  "IS unknown instance returns empty",
-			label: LabelLevel, doc: filterDoc("IS", projectWeb+"-nonexistent"),
+			label: LabelInstance, doc: filterDoc("IS", projectWeb+"-nonexistent"),
 			want: []string{},
+		},
+		{
+			name:  "IS unknown instance leaves method Render's list",
+			label: LabelMethod, doc: filterDoc("IS", projectWeb+"-nonexistent"),
+			want: renderMethods,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

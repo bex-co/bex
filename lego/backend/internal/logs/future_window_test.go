@@ -53,7 +53,9 @@ func TestLogWindowsAnswerRendersRefusalsOnEverySurface(t *testing.T) {
 	cs := mcpLogsClient(t, svc)
 
 	// Each read answers the refusal's text, or "" when it reads the window;
-	// body is the store's answer to a window that is read.
+	// body is the store's answer to a window that is read. The label reads
+	// ask for `type`, which the store answers: `level` answers Render's fixed
+	// list without a read (w6/344).
 	const values = `{"status":"success","data":[]}`
 	reads := []struct {
 		name, body string
@@ -63,19 +65,19 @@ func TestLogWindowsAnswerRendersRefusalsOnEverySurface(t *testing.T) {
 			return restRefusal(t, serveREST(svc, "GET", "/v1/logs?resource=web&"+windowParams(start, end).Encode()))
 		}},
 		{"REST /v1/logs/values", values, func(start, end string) string {
-			return restRefusal(t, serveREST(svc, "GET", "/v1/logs/values?resource=web&label=level&"+windowParams(start, end).Encode()))
+			return restRefusal(t, serveREST(svc, "GET", "/v1/logs/values?resource=web&label=type&"+windowParams(start, end).Encode()))
 		}},
 		{"GraphQL logs", lokiResp(), func(start, end string) string {
 			return gqlRefusal(schema, `{ logs(resource:"web", `+windowArgs(start, end)+`) { hasMore logs { message } } }`)
 		}},
 		{"GraphQL logLabelValues", values, func(start, end string) string {
-			return gqlRefusal(schema, `{ logLabelValues(resource:"web", label:"level", `+windowArgs(start, end)+`) }`)
+			return gqlRefusal(schema, `{ logLabelValues(resource:"web", label:"type", `+windowArgs(start, end)+`) }`)
 		}},
 		{"MCP list_logs", lokiResp(), func(start, end string) string {
 			return mcpRefusal(t, cs, "list_logs", windowMap(map[string]any{"resource": []string{"web"}}, start, end))
 		}},
 		{"MCP list_log_label_values", values, func(start, end string) string {
-			return mcpRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "level"}, start, end))
+			return mcpRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "type"}, start, end))
 		}},
 	}
 
@@ -222,13 +224,13 @@ func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 			return restRefusal(t, serveREST(svc, "GET", "/v1/logs?resource=web&"+windowParams(start, end).Encode()))
 		}},
 		{"REST /v1/logs/values", values, func(start, end string) string {
-			return restRefusal(t, serveREST(svc, "GET", "/v1/logs/values?resource=web&label=level&"+windowParams(start, end).Encode()))
+			return restRefusal(t, serveREST(svc, "GET", "/v1/logs/values?resource=web&label=type&"+windowParams(start, end).Encode()))
 		}},
 		{"MCP list_logs", lokiResp(), func(start, end string) string {
 			return mcpRefusal(t, cs, "list_logs", windowMap(map[string]any{"resource": []string{"web"}}, start, end))
 		}},
 		{"MCP list_log_label_values", values, func(start, end string) string {
-			return mcpRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "level"}, start, end))
+			return mcpRefusal(t, cs, "list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "type"}, start, end))
 		}},
 	}
 	graphQL := []read{
@@ -236,7 +238,7 @@ func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 			return gqlRefusal(schema, `{ logs(resource:"web", `+windowArgs(start, end)+`) { hasMore logs { message } } }`)
 		}},
 		{"GraphQL logLabelValues", values, func(start, end string) string {
-			return gqlRefusal(schema, `{ logLabelValues(resource:"web", label:"level", `+windowArgs(start, end)+`) }`)
+			return gqlRefusal(schema, `{ logLabelValues(resource:"web", label:"type", `+windowArgs(start, end)+`) }`)
 		}},
 	}
 
@@ -511,7 +513,7 @@ func TestMaxQueryHoursClampsEveryLogRead(t *testing.T) {
 		"stream": `{"app":"web","pod":"web-9","container":"app"}`,
 		"values": `[["1751673601000000000","a line"]]`,
 	})
-	const values = `{"status":"success","data":["info"]}`
+	const values = `{"status":"success","data":["app"]}`
 	gql := func(q string) error {
 		if res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: context.Background()}); len(res.Errors) > 0 {
 			return res.Errors[0]
@@ -541,19 +543,19 @@ func TestMaxQueryHoursClampsEveryLogRead(t *testing.T) {
 			return rest("/v1/logs?resource=web&" + windowParams(start, end).Encode())
 		}},
 		{"REST /v1/logs/values", values, func(start, end string) error {
-			return rest("/v1/logs/values?resource=web&label=level&" + windowParams(start, end).Encode())
+			return rest("/v1/logs/values?resource=web&label=type&" + windowParams(start, end).Encode())
 		}},
 		{"GraphQL logs", lines, func(start, end string) error {
 			return gql(`{ logs(resource:"web", ` + windowArgs(start, end) + `) { logs { message } } }`)
 		}},
 		{"GraphQL logLabelValues", values, func(start, end string) error {
-			return gql(`{ logLabelValues(resource:"web", label:"level", ` + windowArgs(start, end) + `) }`)
+			return gql(`{ logLabelValues(resource:"web", label:"type", ` + windowArgs(start, end) + `) }`)
 		}},
 		{"MCP list_logs", lines, func(start, end string) error {
 			return mcpCall("list_logs", windowMap(map[string]any{"resource": []string{"web"}}, start, end))
 		}},
 		{"MCP list_log_label_values", values, func(start, end string) error {
-			return mcpCall("list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "level"}, start, end))
+			return mcpCall("list_log_label_values", windowMap(map[string]any{"resource": []string{"web"}, "label": "type"}, start, end))
 		}},
 	}
 

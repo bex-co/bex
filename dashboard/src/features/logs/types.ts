@@ -255,6 +255,18 @@ export const APP_LOG_LEVELS = [
  *  a Valkey line's `level` label takes. */
 export const LOG_LEVELS = ["debug", "info", "warning", "error"] as const;
 
-/** The request methods a method filter offers before discovery answers (the
- *  service Logs tab). */
-export const LOG_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+/** The service Logs tab's Method choices: the nine methods Render's
+ *  `logValues` answers for `method` on every resource, in its order, which
+ *  bex's `logLabelValues` answers too (w6/344), so the list reads the same
+ *  before and after discovery answers. */
+export const LOG_METHODS = [
+  "GET",
+  "HEAD",
+  "POST",
+  "PUT",
+  "DELETE",
+  "CONNECT",
+  "OPTIONS",
+  "TRACE",
+  "PATCH",
+] as const;

@@ -251,11 +251,25 @@ func TestMultiGroupSandboxRepeatedSelectorsAndLimits(t *testing.T) {
 		}
 	}
 
-	// Label discovery and MCP list_logs / list_log_label_values also deduplicate cleanly.
-	valRec := serveREST(svc, http.MethodGet, fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&resource=%s&sandbox=%s&sandbox=%s&sandbox=%s&label=level&%s",
+	// Label discovery and MCP list_logs / list_log_label_values also
+	// deduplicate cleanly: each distinct group's store read names its selected
+	// sandboxes once. level answers Render's fixed list (w6/344).
+	store.resetCounts()
+	valRec := serveREST(svc, http.MethodGet, fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&resource=%s&sandbox=%s&sandbox=%s&sandbox=%s&label=type&%s",
 		sbxGroup, sbxGroup, sbxGroup2, sbxOneSel, sbxOneSel, sbxTwoSel, win))
-	if valRec.Code != http.StatusOK || strings.TrimSpace(valRec.Body.String()) != `["error","info"]` {
-		t.Errorf("repeated values = %d %s, want [\"error\",\"info\"]", valRec.Code, valRec.Body)
+	if valRec.Code != http.StatusOK || strings.TrimSpace(valRec.Body.String()) != `["sandbox"]` {
+		t.Errorf("repeated values = %d %s, want [\"sandbox\"]", valRec.Code, valRec.Body)
+	}
+	if _, valReqs := store.recordedReads(); len(valReqs) != 2 ||
+		!slices.ContainsFunc(valReqs, func(r []string) bool { return slices.Equal(r, []string{sbxOneSel}) }) ||
+		!slices.ContainsFunc(valReqs, func(r []string) bool { return slices.Equal(r, []string{sbxTwoSel}) }) {
+		t.Errorf("repeated values read the store with sandboxes %v, want [%s] and [%s] once each", valReqs, sbxOneSel, sbxTwoSel)
+	}
+	levelRec := serveREST(svc, http.MethodGet, fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&resource=%s&sandbox=%s&sandbox=%s&sandbox=%s&label=level&%s",
+		sbxGroup, sbxGroup, sbxGroup2, sbxOneSel, sbxOneSel, sbxTwoSel, win))
+	var levels []string
+	if levelRec.Code != http.StatusOK || json.Unmarshal(levelRec.Body.Bytes(), &levels) != nil || !slices.Equal(levels, renderLevels) {
+		t.Errorf("repeated level values = %d %s, want Render's %v", levelRec.Code, levelRec.Body, renderLevels)
 	}
 	cs := connectTestMCP(t, svc)
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{

@@ -120,9 +120,11 @@ func (p *tenantPlans) readCount() int {
 	return p.reads
 }
 
-// retentionLabelLoki answers Loki's label-values API with one `level` value
-// per fixture line inside the requested [start, end), named by its age, so a
-// discovery shows exactly which days the window reached.
+// retentionLabelLoki answers Loki's label-values API with one value per
+// fixture line inside the requested [start, end), named by its age, whatever
+// the label, so a discovery shows exactly which days the window reached. The
+// reads probe `type`, which the store answers: `level` and `method` answer
+// Render's fixed lists without a read (w6/344).
 func retentionLabelLoki(t *testing.T, now time.Time) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +223,7 @@ func readEverySurface(t *testing.T, svc *Service, now time.Time) map[string][]in
 	}
 	seen["MCP list_logs"] = agesOf(t, now, stamps)
 
-	rec = serveREST(svc, http.MethodGet, "/v1/logs/values?resource=web&label=level&limit=100&startTime="+start)
+	rec = serveREST(svc, http.MethodGet, "/v1/logs/values?resource=web&label=type&limit=100&startTime="+start)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("REST /v1/logs/values from 40 days ago = %d %s", rec.Code, rec.Body.String())
 	}
@@ -368,9 +370,9 @@ func TestDatastoreAndBuildLogsStopAtThePlansWindow(t *testing.T) {
 			t.Errorf("%s read ages %v, want %v", name, got, visibleAges(7))
 		}
 	}
-	values, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: postgresID, Since: since})
+	values, err := svc.LogLabelValues(context.Background(), LabelType, LogQuery{App: postgresID, Since: since})
 	if err != nil || slices.Contains(values, "age08") || !slices.Contains(values, "age07") {
-		t.Fatalf("postgres level values = %v, %v; want day 7 and not day 8", values, err)
+		t.Fatalf("postgres type values = %v, %v; want day 7 and not day 8", values, err)
 	}
 }
 

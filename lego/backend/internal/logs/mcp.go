@@ -229,7 +229,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title: "List log label values",
 		Description: "List all values a given log label (host | instance | level | method | statusCode | type) takes in the logs matching the provided filters. " +
 			"Use it to discover what values are available for filtering with list_logs, instead of guessing. " +
-			"Every filter narrows the values as it narrows list_logs, text, path and host included: a value is listed when a line list_logs returns for the same filters carries it.",
+			"Every filter narrows the values as it narrows list_logs, text, path and host included: a value is listed when a line list_logs returns for the same filters carries it. " +
+			"level and method list every value they can take, for every resource, as Render's do.",
 		InputSchema: mcputil.InputSchema[listLogLabelValuesArgs](
 			mcputil.PropEnum("direction", mcpLogDirections...),
 			mcputil.PropEnum("label", DiscoverableLabels...),

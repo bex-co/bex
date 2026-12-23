@@ -19,7 +19,6 @@ package logs
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/graphql-go/graphql"
@@ -357,7 +356,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 						}
 						values = append(values, got...)
 					}
-					return slices.Compact(slices.Sorted(slices.Values(values))), nil
+					return mergedLabelValues(label, values), nil
 				}
 				if err := s.checkSandboxShape(ctx, []string{q.App}, q); err != nil {
 					return nil, err

@@ -119,7 +119,9 @@ const STATUS_CLASSES = ["2xx", "3xx", "4xx", "5xx"];
 // so all five selected to an empty page that read as "no traffic". Fallbacks
 // still carry the UI while loading and when discovery is UNAVAILABLE (no store
 // => 503), where they are a guess in place of an answer rather than a
-// contradiction of one.
+// contradiction of one. Since w6/344 discovery answers Render's fixed lists
+// for level and method, as Render's does, so only the status codes and
+// instances an empty answer can still empty.
 function mergeOptions(
   fallback: readonly string[],
   discovery: LogLabelDiscovery,

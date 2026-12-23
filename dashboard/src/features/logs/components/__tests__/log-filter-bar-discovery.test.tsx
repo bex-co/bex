@@ -221,19 +221,21 @@ describe("LogFilterBar label reads (w22/m1131)", () => {
     expect(commonValues()).toEqual(["web.onbex.co"]);
   });
 
-  it("offers a method first seen after load on the next poll (w4/178)", async () => {
+  // A status code, as a method did before discovery answered Render's fixed
+  // method list (w6/344).
+  it("offers a status code first seen after load on the next poll (w4/178)", async () => {
     const { client } = transport({
-      method: [["GET"], ["GET", "OPTIONS"]],
+      statusCode: [["200"], ["200", "503"]],
     });
     mount(client);
     await tick(0);
-    await typeChip("method");
-    expect(commonValues()).not.toContain("OPTIONS");
+    await typeChip("status_code");
+    expect(commonValues()).not.toContain("503");
     await user.keyboard("{Escape}");
 
     await tick(RESOURCE_POLL_INTERVAL_MS);
-    await user.keyboard("method:");
+    await user.keyboard("status_code:");
     await tick(0);
-    expect(commonValues()).toContain("OPTIONS");
+    expect(commonValues()).toContain("503");
   });
 });

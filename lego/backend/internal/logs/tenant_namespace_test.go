@@ -126,7 +126,7 @@ func TestLogLabelValues_TenantNamespace(t *testing.T) {
 		Base:        &core.Base{Client: cl, Namespace: "default"},
 		LabelValues: capturingLabelValues(&gotNS),
 	}
-	if _, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: "srv-1"}); err != nil {
+	if _, err := svc.LogLabelValues(context.Background(), LabelType, LogQuery{App: "srv-1"}); err != nil {
 		t.Fatalf("LogLabelValues: %v", err)
 	}
 	if gotNS != logTestWS {

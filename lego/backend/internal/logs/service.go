@@ -148,6 +148,35 @@ var DiscoverableLabels = []string{LabelHost, LabelInstance, LabelLevel, LabelMet
 // MCP keep DiscoverableLabels.
 var projectDiscoverableLabels = []string{LabelHost, LabelInstance, LabelLevel, LabelMethod, LabelPath, LabelStatusCode, LabelType}
 
+// renderListedValues are the labels Render's `/logs/values` answers with one
+// fixed list, in its order, for every resource and whatever filters sit
+// beside them: all eight syslog levels and nine HTTP methods, read on a web
+// service, a static site, a cron job and a database whose lines carry fewer
+// (w6/344). `limit` does not shorten them.
+var renderListedValues = map[string][]string{
+	LabelLevel:  {"debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"},
+	LabelMethod: {"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH"},
+}
+
+// listedValues is label's fixed list (renderListedValues), a copy the caller
+// may keep, and whether it has one.
+func listedValues(label string) ([]string, bool) {
+	values, ok := renderListedValues[label]
+	return slices.Clone(values), ok
+}
+
+// mergedLabelValues is the answer of a read that joins several resources'
+// values for label: its fixed list, or the distinct values sorted, never nil
+// (an empty answer is the bare array []).
+func mergedLabelValues(label string, values []string) []string {
+	if listed, ok := listedValues(label); ok {
+		return listed
+	}
+	out := append([]string{}, values...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // Render defaults the logs `limit` to 20 and caps it at 100; bex matches so a
 // Render client sees identical paging. defaultLogTail caps the MCP list_logs
 // read when the caller gives no limit.
@@ -1707,7 +1736,9 @@ func (q LogQuery) filter(entries []LogEntry) []LogEntry {
 // matching the provided filters": every filter the query carries, the line filters
 // (text, path, host) included, narrows them (w4/m883). `host` is read from the
 // matching request lines, as `path` is: it is not a stream label (the cardinality
-// budget keeps it in the line).
+// budget keeps it in the line). `level` and `method` are the exception: they
+// answer Render's fixed lists (renderListedValues) once the read is authorized
+// and its filters judged, whatever the lines carry (w6/344).
 func (s *Service) LogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
 	return s.labelValues(ctx, label, q, DiscoverableLabels)
 }
@@ -1742,10 +1773,16 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 	}
 	isBuildSource, empty := scopeAppLogRead(app, &q)
 	if empty || !q.narrowToBuilds() {
+		if listed, ok := listedValues(label); ok {
+			return listed, nil
+		}
 		return []string{}, nil
 	}
 	if err := s.applyWorkspacePlan(ctx, app, &q, true); err != nil {
 		return nil, err
+	}
+	if listed, ok := listedValues(label); ok {
+		return listed, nil
 	}
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
@@ -1755,8 +1792,8 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 			return nil, err
 		}
 	}
-	if q.noRequest && (label == LabelStatusCode || label == LabelMethod) {
-		// Request-only labels: a plan without HTTP request logs has none to
+	if q.noRequest && label == LabelStatusCode {
+		// A request-only label: a plan without HTTP request logs has none to
 		// discover (w8/m138 t012).
 		return []string{}, nil
 	}
@@ -1786,7 +1823,7 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 		values = append(values, vals...)
 	}
 	// The labels a deploy's narrated lines carry (progressLabelValues).
-	if label == LabelInstance || label == LabelType || label == LabelLevel {
+	if label == LabelInstance || label == LabelType {
 		values = append(values, s.progressLabelValues(ctx, nq, resource, newProgressContext(app), label)...)
 	}
 	if label == LabelInstance {
@@ -1827,13 +1864,14 @@ func datastoreLogLabels(resource string) []string {
 	return []string{LabelInstance, LabelLevel}
 }
 
-// datastoreLogLabelValues discovers a managed datastore's instance and level
-// values, and a Postgres's type (datastoreLogLabels); only the store indexes
-// the level. Any other admitted label has no values: Render documents every
-// label for every resource, and a datastore's lines carry no host, method or
-// statusCode, nor a Key Value's a type a filter names (they read keyvalue), so
-// a datastore-only read answers [] rather than refusing (w22/076), as one
-// whose filters match none of its lines does (w6/333).
+// datastoreLogLabelValues discovers a managed datastore's instance values,
+// and a Postgres's type (datastoreLogLabels); level and method answer Render's
+// fixed lists (renderListedValues), as on every resource. Any other admitted
+// label has no values: Render documents every label for every resource, and a
+// datastore's lines carry no host or statusCode, nor a Key Value's a type a
+// filter names (they read keyvalue), so a datastore-only read answers []
+// rather than refusing (w22/076), as one whose filters match none of its
+// lines does (w6/333).
 func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
 	// Store-read values, or pod names, which carry no time.
 	target, err := s.datastoreTarget(ctx, &q, true)
@@ -1842,6 +1880,9 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 	}
 	if err := checkLabel(label, admitted); err != nil {
 		return nil, err
+	}
+	if listed, ok := listedValues(label); ok {
+		return listed, nil
 	}
 	if target.idle || !slices.Contains(datastoreLogLabels(target.resource), label) {
 		return []string{}, nil
@@ -1865,9 +1906,6 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 			}
 		}
 		return slices.Compact(slices.Sorted(slices.Values(values))), nil
-	}
-	if label == LabelLevel {
-		return nil, core.ErrLogStoreUnavailable
 	}
 	pods, err := target.list(ctx)
 	if err != nil {

@@ -147,8 +147,14 @@ func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuer
 		return nil, err
 	}
 	ok, err := s.jobTargetRest(ctx, &q, app, jobID)
-	if err != nil || !ok {
-		return []string{}, err
+	if err != nil {
+		return nil, err
+	}
+	if listed, isListed := listedValues(label); isListed {
+		return listed, nil
+	}
+	if !ok {
+		return []string{}, nil
 	}
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
