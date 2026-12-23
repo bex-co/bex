@@ -27,6 +27,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -209,6 +210,48 @@ func TestProjectScopeResourcesDecisionMatrix(t *testing.T) {
 	}
 	if _, _, err := w.neither.ProjectScopeResources(member, "", w.pubA); !errors.Is(err, core.ErrUnavailable) {
 		t.Fatalf("neither environment-only = %v, want unavailable", err)
+	}
+}
+
+// TestProjectScopeRefusalsNameTheScope (w6/351): each 404 of a project or
+// environment, and an environment outside the project, names the kind and
+// the id the request gave (savedsearch.ScopeNotFound), alike for one that
+// exists nowhere and one outside the workspace a request names, so Render's
+// REST sentence `not found: project: <id>` tells a caller nothing the status
+// does not. A refusal of a scope the caller may not view names none.
+func TestProjectScopeRefusalsNameTheScope(t *testing.T) {
+	w := newScopeWorld()
+	member := ctxAs("member")
+	named := core.WithWorkspace(member, "tea-own")
+	for _, tc := range []struct {
+		name         string
+		ctx          context.Context
+		svc          *Service
+		project, env string
+		kind, id     string
+	}{
+		{"unknown project", member, w.getter, "prj-missing", "", "project", "prj-missing"},
+		{"project outside the named workspace", named, w.getter, otherProject.ID, "", "project", otherProject.ID},
+		{"unknown environment", member, w.getter, "", w.missing, "environment", w.missing},
+		{"environment outside the named workspace", named, w.getter, "", w.pubC, "environment", w.pubC},
+		{"unknown environment with project", member, w.getter, ownProject.ID, w.missing, "environment", w.missing},
+		{"environment with project outside the named workspace", named, w.getter, ownProject.ID, w.pubC, "environment", w.pubC},
+		{"viewable environment of another project", member, w.getter, ownProject.ID, w.pubB, "environment", w.pubB},
+		{"lister unknown environment with project", member, w.lister, ownProject.ID, w.missing, "environment", w.missing},
+		{"cross-workspace project", member, w.getter, otherProject.ID, "", "", ""},
+		{"cross-workspace environment", member, w.getter, "", w.pubC, "", ""},
+		{"neither scope", member, w.getter, "", "", "", ""},
+	} {
+		_, _, err := tc.svc.ProjectScopeResources(tc.ctx, tc.project, tc.env)
+		var scope *savedsearch.ScopeNotFound
+		switch {
+		case err == nil:
+			t.Errorf("%s: no refusal", tc.name)
+		case tc.kind == "" && errors.As(err, &scope):
+			t.Errorf("%s: %v names the scope %s %s, want it unnamed", tc.name, err, scope.Kind, scope.ID)
+		case tc.kind != "" && (!errors.As(err, &scope) || scope.Kind != tc.kind || scope.ID != tc.id):
+			t.Errorf("%s: %v names %+v, want %s %s", tc.name, err, scope, tc.kind, tc.id)
+		}
 	}
 }
 

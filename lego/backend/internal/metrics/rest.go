@@ -426,7 +426,7 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 	}
 	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepFilterResource(true))
 	if err != nil {
-		core.WriteErr(w, err)
+		core.WriteErr(w, restScopeNotFound(err))
 		return
 	}
 	if !resolved.Scoped {
@@ -480,6 +480,9 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 	}
 	_, q, parseErr := parseMetricParams(r)
 	q.Metric = metric
+	if parseErr == nil {
+		parseErr = instanceRefusal(metric, r.URL.Query(), err, scopeReq)
+	}
 	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
 		if err := checkRESTMetricArgs(q, scopeReq.Resources); err != nil {
 			return err
@@ -791,6 +794,74 @@ func parseRESTStatusCode(v url.Values) (codes []string, none bool, err error) {
 	return []string{strconv.FormatInt(code, 10)}, false, nil
 }
 
+// CheckRESTStatusCode refuses the statusCode of a REST http-requests or
+// http-latency read as parseRESTStatusCode does. Render judges it before every
+// other parameter, one its document does not declare included (read live
+// 2026-12-23, w6/351), so the REST gate calls it first.
+func CheckRESTStatusCode(v url.Values) error {
+	_, _, err := parseRESTStatusCode(v)
+	return err
+}
+
+// InvalidValue is Render's REST refusal of a /metrics parameter whose value
+// is not one it takes, `field <name> has invalid value: <v>` (read live
+// 2026-12-23, w6/351). It repeats the value only when it is made of an id's
+// characters (core.IDCharacters, ADR006).
+func InvalidValue(field, value string) error {
+	msg := "field " + field + " has invalid value"
+	if core.IDCharacters.MatchString(value) {
+		msg += ": " + value
+	}
+	return core.BadRequestSentence(msg)
+}
+
+// parseRESTGroupBy reads aggregateBy as Render's live http-requests and
+// http-latency take it (read 2026-12-23, w6/351): `statusCode` or `host`,
+// spelled so, and anything else, an empty value or `HOST` included, refused
+// as InvalidValue. Render reads two values as one breakdown by both; bex
+// reads the first.
+func parseRESTGroupBy(v url.Values) (string, error) {
+	var groupBy string
+	for i, by := range v["aggregateBy"] {
+		group, ok := restGroupBys[by]
+		if !ok {
+			return "", InvalidValue("aggregateBy", by)
+		}
+		if i == 0 {
+			groupBy = group
+		}
+	}
+	return groupBy, nil
+}
+
+// restGroupBys are the aggregateBy values REST takes, and the breakdown each
+// names.
+var restGroupBys = map[string]string{"statusCode": groupByStatus, "host": groupByHost}
+
+// errInstanceNotAFilter is Render's REST refusal of `instance` on a read
+// whose series have no instance: instance-count, cpu-target, memory-target,
+// http-requests and http-latency answer any instance, a well-formed or an
+// empty one included, with it (read live 2026-12-23, w6/351).
+var errInstanceNotAFilter = core.BadRequestSentence("invalid filter for query name")
+
+// instanceRefusal is errInstanceNotAFilter for a read of metric that names an
+// instance, given scopeErr from resolving its scope, where Render judges it:
+// after a parameter that does not parse, a region alone or outside Render's,
+// and the 404 of a project or environment, and before a read that names
+// nothing, a resource's 404 and every other argument (read live 2026-12-23,
+// w6/351). It is nil where the scope's refusal answers first, and
+// argumentsBeforeResource orders it among the rest as a parameter that does
+// not parse.
+func instanceRefusal(metric string, v url.Values, scopeErr error, scope savedsearch.ScopeRequest) error {
+	if !v.Has("instance") || instanceFilterSupported(metric) {
+		return nil
+	}
+	if scopeErr != nil && (scope.Project != "" || scope.Environment != "" || errors.Is(scopeErr, savedsearch.ErrMetricsRegionAlone)) {
+		return nil
+	}
+	return errInstanceNotAFilter
+}
+
 // checkRESTMetricArgs refuses what Render's REST read judges once its
 // parameters parse and before its window (read live 2026-12-22, w6/342): an
 // instance id of no instance's shape, on a read that takes instances, and an
@@ -837,11 +908,34 @@ func namedNotFound(name string, err error) error {
 // nothing the status did not. It repeats the name only when it is made of an
 // id's characters (core.IDCharacters, ADR006).
 func restNotFound(err error) error {
+	if errors.As(err, new(*savedsearch.ScopeNotFound)) {
+		return restScopeNotFound(err)
+	}
 	var named *notFoundNamed
 	if errors.As(err, &named) && core.IDCharacters.MatchString(named.name) {
 		return core.NotFoundSentence("not found: " + named.name)
 	}
 	return err
+}
+
+// restScopeNotFound is Render's REST answer to a project or environment a
+// /metrics read names that it cannot find, on every read, filters/path
+// included: 404 `not found: project: <id>` or `not found: environment: <id>`,
+// for one that exists nowhere and for an environment outside the project the
+// read names alike (read live 2026-12-23, w6/351). Every such refusal reads
+// alike, so the sentence tells a caller nothing the status did not, and a
+// scope the caller may not view still answers 403. It repeats the id only
+// when it is made of an id's characters (core.IDCharacters, ADR006).
+func restScopeNotFound(err error) error {
+	var scope *savedsearch.ScopeNotFound
+	if !errors.As(err, &scope) {
+		return err
+	}
+	msg := "not found: " + scope.Kind
+	if core.IDCharacters.MatchString(scope.ID) {
+		msg += ": " + scope.ID
+	}
+	return core.NotFoundSentence(msg)
 }
 
 // parseMetricParams maps Render's metrics query string onto a ScopeRequest + a
@@ -852,7 +946,7 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}
-	groupBy, err := requestGroupBy("aggregateBy", v.Get("aggregateBy"))
+	groupBy, err := parseRESTGroupBy(v)
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
 	}

@@ -277,8 +277,9 @@ func TestMCPGetMetricsScopesEachArgumentToRendersReads(t *testing.T) {
 				t.Errorf("REST cpu %s = %d %s, want 400", query, rec.Code, rec.Body)
 			}
 		}
-		if rec := serveREST(svc, "/v1/metrics/http-latency?resource=web&aggregateBy=host"); rec.Code != http.StatusBadRequest {
-			t.Errorf("REST latency aggregateBy=host = %d, want 400", rec.Code)
+		// Render's REST http-latency takes aggregateBy=host (w6/351).
+		if rec := serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile=0.95&aggregateBy=host"); rec.Code != http.StatusOK {
+			t.Errorf("REST latency aggregateBy=host = %d %s, want 200", rec.Code, rec.Body)
 		}
 	})
 }

@@ -163,11 +163,10 @@ const (
 	groupByHost   = "host"
 )
 
-// requestGroupBy maps Render's request-count breakdown — REST `aggregateBy`, MCP
-// `aggregateHttpRequestCountsBy`, both `statusCode|host` — onto
-// MetricQuery.GroupBy. One mapping for both surfaces (w1/m155): REST used to
-// read a non-Render `groupBy` the request validator refuses, and dropped
-// Render's `aggregateBy` on the floor.
+// requestGroupBy maps Render's MCP request-count breakdown,
+// `aggregateHttpRequestCountsBy` (`statusCode|host`), onto MetricQuery.GroupBy.
+// REST's `aggregateBy` maps onto the same values (parseRESTGroupBy), refused
+// in Render's REST sentence (w6/351).
 func requestGroupBy(param, by string) (string, error) {
 	switch strings.TrimSpace(by) {
 	case "":

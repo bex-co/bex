@@ -57,20 +57,16 @@ func checkCPUAggregation(metric, agg string) error {
 }
 
 // checkGroupBy refuses a request breakdown on a metric whose series do not
-// carry its axis: a status code or method on anything but the two request
-// metrics, a request host on anything but http_requests, whose host breakdown
-// reads the request-log store. A breakdown the read ignored answered the
-// ungrouped series with a 200 (w34-routine/280).
+// carry its axis: a status code, method or request host on anything but the
+// two request metrics. A host breakdown reads the request-log store, latency's
+// as Render's live http-latency takes aggregateBy=host (read 2026-12-23,
+// w6/351). A breakdown the read ignored answered the ungrouped series with a
+// 200 (w34-routine/280).
 func checkGroupBy(metric, groupBy string) error {
 	switch groupBy {
 	case "":
 		return nil
-	case groupByHost:
-		if metric == MetricHTTPRequests {
-			return nil
-		}
-		return fmt.Errorf("%w: aggregateBy=host applies only to http_requests", core.ErrBadRequest)
-	case groupByStatus, groupByMethod:
+	case groupByHost, groupByStatus, groupByMethod:
 		if metric == MetricHTTPRequests || metric == MetricHTTPLatency {
 			return nil
 		}

@@ -359,6 +359,18 @@ func (s *Service) ProjectLogResources(ctx context.Context, projectID string) (st
 // the field (w22/m1214).
 var errEnvironmentOutsideProject = fmt.Errorf("%w: environment does not belong to the project", core.ErrBadRequest)
 
+// scopeNotFound keeps kind and the id the request gave with err when err
+// refuses the scope as one that cannot be found (savedsearch.ScopeNotFound):
+// a 404, alike for a scope that exists nowhere and one outside a workspace the
+// request names, or an environment outside the project. Any other refusal (a
+// 403, a store that is down) is returned as it is.
+func scopeNotFound(kind, id string, err error) error {
+	if errors.Is(err, core.ErrNotFound) || errors.Is(err, errEnvironmentOutsideProject) {
+		return &savedsearch.ScopeNotFound{Kind: kind, ID: id, Err: err}
+	}
+	return err
+}
+
 // ProjectScopeResources resolves the resources of a project, an environment,
 // or an environment within a project for Render's project-scoped logs and
 // metrics reads (w4/m596). An unknown project or environment returns 404 to a
@@ -367,6 +379,7 @@ var errEnvironmentOutsideProject = fmt.Errorf("%w: environment does not belong t
 // is (forbidden unnamed, not found in a named workspace — ADR072's by-id
 // matrix, pinned by TestProjectScopeResourcesDecisionMatrix); an environment
 // that exists and is viewable but belongs to a different project returns 400.
+// Each 404, and the 400, names the scope it refuses (scopeNotFound).
 func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environmentID string) (string, []savedsearch.Resource, error) {
 	// A scoped API key reading project/environment scopes through logs or
 	// metrics must hold projects: read (w31/253).
@@ -386,10 +399,10 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 		}
 		env, err := getter.GetEnvironment(ctx, environmentID)
 		if err != nil {
-			return "", nil, s.unresolvedID(ctx, core.RelCanView, store.MapError(err))
+			return "", nil, scopeNotFound("environment", environmentID, s.unresolvedID(ctx, core.RelCanView, store.MapError(err)))
 		}
 		if err := s.AuthorizeOnOwner(ctx, core.RelCanView, env.TenantID, "environment"); err != nil {
-			return "", nil, err
+			return "", nil, scopeNotFound("environment", environmentID, err)
 		}
 		all, err := s.projectResources(ctx, env.TenantID, env.ProjectID)
 		if err != nil {
@@ -404,7 +417,7 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 
 	p, err := s.authorizedProject(ctx, core.RelCanView, projectID)
 	if err != nil {
-		return "", nil, err
+		return "", nil, scopeNotFound("project", projectID, err)
 	}
 	pubEnv := ""
 	if environmentID != "" {
@@ -412,13 +425,13 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 		if getter, ok := s.Store.(projectEnvironmentGetter); ok {
 			env, err := getter.GetEnvironment(ctx, environmentID)
 			if err != nil {
-				return "", nil, store.MapError(err)
+				return "", nil, scopeNotFound("environment", environmentID, store.MapError(err))
 			}
 			if err := s.AuthorizeOnOwner(ctx, core.RelCanView, env.TenantID, "environment"); err != nil {
-				return "", nil, err
+				return "", nil, scopeNotFound("environment", environmentID, err)
 			}
 			if env.ProjectID != p.ID {
-				return "", nil, errEnvironmentOutsideProject
+				return "", nil, scopeNotFound("environment", environmentID, errEnvironmentOutsideProject)
 			}
 		} else if lister, ok := s.Store.(projectEnvironmentLister); ok {
 			envs, err := lister.ListEnvironmentsForProjects(ctx, []string{p.ID})
@@ -433,7 +446,7 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 				}
 			}
 			if !found {
-				return "", nil, errEnvironmentOutsideProject
+				return "", nil, scopeNotFound("environment", environmentID, errEnvironmentOutsideProject)
 			}
 		}
 	}

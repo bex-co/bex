@@ -55,6 +55,20 @@ func IsScopeMissing(err error) bool {
 	return slices.ContainsFunc(scopeMissing, func(missing error) bool { return errors.Is(err, missing) })
 }
 
+// ScopeNotFound is a read's refusal of the project or environment its scope
+// names as one it cannot find: the scope's 404, or an environment outside the
+// project the read names. It keeps the kind ("project" or "environment") and
+// the id the request gave, which Render's REST /metrics reads repeat as 404
+// `not found: project: <id>` (read live 2026-12-23, w6/351). Every other
+// surface answers Err as it is.
+type ScopeNotFound struct {
+	Kind, ID string
+	Err      error
+}
+
+func (e *ScopeNotFound) Error() string { return e.Err.Error() }
+func (e *ScopeNotFound) Unwrap() error { return e.Err }
+
 // ScopeLister resolves the resources of a project or an environment to a caller
 // who may view it; projects.Service satisfies it.
 type ScopeLister interface {

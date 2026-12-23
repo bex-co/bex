@@ -1084,7 +1084,8 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 			// other metric's series carries the axis, so grouping one would
 			// collapse every resource into a single series labeled with an
 			// empty group. projectMetrics refuses the same combination by
-			// name; HOST is refused per resource by Metrics.
+			// name; HOST groups http_requests and http_latency, as REST's do
+			// (w6/351), and Metrics refuses it per resource on any other.
 			if q.Metric != MetricHTTPRequests {
 				return gqlMetricsQuery{}, fmt.Errorf("%w: aggregateBy %s applies only to %s", core.ErrBadRequest, field, MetricHTTPRequests)
 			}

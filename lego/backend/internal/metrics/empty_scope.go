@@ -213,7 +213,10 @@ func argumentsBeforeResource(scopeErr error, scope savedsearch.ScopeRequest, par
 	if scopeErr == nil {
 		return parseErr
 	}
-	unread := errors.Is(scopeErr, core.ErrNotFound) || errors.Is(scopeErr, core.ErrForbidden)
+	// A project or environment it cannot find reads as its 404 does, an
+	// environment outside the project included (savedsearch.ScopeNotFound).
+	var lost *savedsearch.ScopeNotFound
+	unread := errors.Is(scopeErr, core.ErrNotFound) || errors.Is(scopeErr, core.ErrForbidden) || errors.As(scopeErr, &lost)
 	if parseErr != nil && (unread || savedsearch.IsScopeMissing(scopeErr)) {
 		return parseErr
 	}

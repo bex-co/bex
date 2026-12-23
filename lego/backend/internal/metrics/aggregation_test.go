@@ -225,9 +225,11 @@ func TestHostBreakdownReadsTheRequestLogStoreOnly(t *testing.T) {
 		t.Errorf("ungrouped count with Loki down = %d (counter called %v), want the counter fallback", rec.Code, counterCalled)
 	}
 
-	// Render scopes the host breakdown to request counts.
-	if rec := serveREST(svc, "/v1/metrics/http-latency?resource=web&aggregateBy=host"); rec.Code != http.StatusBadRequest {
-		t.Errorf("latency aggregateBy=host = %d, want 400", rec.Code)
+	// Render's live http-latency breaks latency down by host too (read
+	// 2026-12-23, w6/351), from the same store.
+	lokiErr, lokiAsked = nil, RequestMetricsRequest{}
+	if rec := serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile=0.95&aggregateBy=host"); rec.Code != http.StatusOK || lokiAsked.Metric != MetricHTTPLatency || lokiAsked.GroupBy != groupByHost {
+		t.Errorf("latency aggregateBy=host = %d %s, asked %+v; want the request-log store's latency by host", rec.Code, rec.Body, lokiAsked)
 	}
 }
 
@@ -256,6 +258,13 @@ func TestGraphQLHostBreakdownIsNotDropped(t *testing.T) {
 	}
 	if got != groupByHost {
 		t.Errorf("GraphQL HOST reached the source as %q, want host", got)
+	}
+	// Latency breaks down by host as REST's http-latency does (w6/351).
+	got = ""
+	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_LATENCY", aggregateBy: ["HOST"]}) { series { unit } } }`})
+	if len(res.Errors) > 0 || got != groupByHost {
+		t.Errorf("GraphQL HTTP_LATENCY by HOST: errors %v, reached the source as %q; want host", res.Errors, got)
 	}
 }
 

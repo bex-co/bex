@@ -19,6 +19,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -32,6 +33,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -77,7 +79,7 @@ var renderMetricsParamVerdicts = map[string]map[string]string{
 	"/metrics/cpu-target": {
 		"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed,
 		"project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed,
-		"instance": "refused: a target is App configuration with no instance axis",
+		"instance": "refused: Render's live read answers `invalid filter for query name` (w6/351)",
 	},
 	"/metrics/disk-capacity": {"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed},
 	"/metrics/disk-usage":    {"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed},
@@ -109,7 +111,7 @@ var renderMetricsParamVerdicts = map[string]map[string]string{
 	"/metrics/http-requests": {
 		"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed,
 		"project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed,
-		"host": metricsParamServed, "path": metricsParamServed, "aggregateBy": "served: statusCode; host refused with a 400 (no host axis)",
+		"host": metricsParamServed, "path": metricsParamServed, "aggregateBy": "served: statusCode and host",
 	},
 	"/metrics/instance-count": {"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed},
 	"/metrics/memory":         {"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed, "instance": metricsParamServed},
@@ -117,7 +119,7 @@ var renderMetricsParamVerdicts = map[string]map[string]string{
 	"/metrics/memory-target": {
 		"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed,
 		"project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed,
-		"instance": "refused: a target is App configuration with no instance axis",
+		"instance": "refused: Render's live read answers `invalid filter for query name` (w6/351)",
 	},
 	"/metrics/replication-lag": {"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed},
 }
@@ -979,5 +981,230 @@ func TestRenderMetricsReadsAnswerWhatRendersLiveReadAnswers(t *testing.T) {
 		if status != wantStatus || !strings.HasSuffix(msg, want) {
 			t.Errorf("GET %s = %d %s, want %d %q", query, status, body, wantStatus, want)
 		}
+	}
+}
+
+// w6351Projects is one project holding a web service, with one environment,
+// and a second project with an environment of its own, served to the real
+// projects feature.
+type w6351Projects struct {
+	sweepProjectStore
+	project, other store.Project
+	env, otherEnv  store.Environment
+	web            store.ProjectService
+}
+
+func (p w6351Projects) GetProject(_ context.Context, id string) (store.Project, error) {
+	for _, project := range []store.Project{p.project, p.other} {
+		if id == project.ID {
+			return project, nil
+		}
+	}
+	return store.Project{}, fmt.Errorf("project: %w", store.ErrNotFound)
+}
+
+func (p w6351Projects) GetEnvironment(_ context.Context, id string) (store.Environment, error) {
+	for _, env := range []store.Environment{p.env, p.otherEnv} {
+		if ids.EnvironmentStorageID(id) == env.ID {
+			return env, nil
+		}
+	}
+	return store.Environment{}, fmt.Errorf("environment: %w", store.ErrNotFound)
+}
+
+func (p w6351Projects) ListProjectServices(_ context.Context, projectID string) ([]store.ProjectService, error) {
+	if projectID == p.project.ID {
+		return []store.ProjectService{p.web}, nil
+	}
+	return nil, nil
+}
+
+// w6/351: what Render's live /metrics reads answered beyond w6/342 (read
+// 2026-12-23 with the reference account's Render CLI login): a project or
+// environment it cannot find is `not found: project: <id>`, `instance` on a
+// read whose series have no instance is `invalid filter for query name`,
+// http-latency takes aggregateBy, an aggregateBy it does not take is `field
+// aggregateBy has invalid value: <v>`, and a statusCode that does not parse
+// answers before every other parameter.
+func TestRenderMetricsScopeInstanceAndBreakdownAnswerRendersLiveRead(t *testing.T) {
+	const (
+		ws      = "tea-cli"
+		missing = "srv-c185th5c2rvvnhbfiltg"
+		noPrj   = "prj-c185th5c2rvvnhbfiltg"
+		noEnv   = "evm-c185th5c2rvvnhbfiltg"
+		past    = "&endTime=2020-01-01T00:00:00Z" // an hour back from now ends before it starts
+	)
+	webID := ids.New(ids.Service)
+	web := conformApp("web", webID)
+	web.Spec.Type = appv1alpha1.TypeWebService
+	web.Labels[core.LabelTenant] = ws
+	prjID, otherPrjID := ids.New(ids.Project), ids.New(ids.Project)
+	envID, otherEnvID := ids.New(ids.Environment), ids.New(ids.Environment)
+	var groups []string
+	h, _ := serverWith(t, &core.Base{
+		Client: fakeClient(web), Namespace: "default",
+		Workspace: fakeWorkspace{"client-1": ws}, Plans: proPlan(),
+	}, Deps{
+		APIKeys: newFakeKeyStore(),
+		ProjectsStore: w6351Projects{
+			project:  store.Project{ID: prjID, TenantID: ws, Name: "shop"},
+			other:    store.Project{ID: otherPrjID, TenantID: ws, Name: "blog"},
+			env:      store.Environment{ID: ids.EnvironmentStorageID(envID), ProjectID: prjID, TenantID: ws},
+			otherEnv: store.Environment{ID: ids.EnvironmentStorageID(otherEnvID), ProjectID: otherPrjID, TenantID: ws},
+			web:      store.ProjectService{ID: webID, Name: "web", Type: appv1alpha1.TypeWebService, EnvironmentID: envID},
+		},
+		RequestLogMetrics: func(_ context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+			groups = append(groups, req.GroupBy)
+			labels := map[string]string{}
+			switch req.GroupBy {
+			case "host":
+				labels["host"] = "web.onbex.co"
+			case "status":
+				labels["code"] = "200"
+			}
+			return []metrics.MetricSeries{{Labels: labels, Unit: "seconds", Points: []metrics.MetricPoint{{Timestamp: "2026-12-23T21:30:00Z", Value: 0.04}}}}, nil
+		},
+		ResourceMetricsRange: func(context.Context, metrics.ResourceMetricsRangeRequest) ([]metrics.MetricSeries, error) {
+			return []metrics.MetricSeries{{Labels: map[string]string{"instance": "web-6f7d9c-x2x7k"}, Unit: "cpu", Points: []metrics.MetricPoint{{Timestamp: "2026-12-23T21:30:00Z", Value: 0.2}}}}, nil
+		},
+	})
+	read := func(query string) (int, string, string) {
+		t.Helper()
+		rec := do(t, h, http.MethodGet, "/v1/metrics/"+query, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body.Message, strings.TrimSpace(rec.Body.String())
+	}
+	expect := func(query string, status int, msg string) {
+		t.Helper()
+		got, gotMsg, body := read(query)
+		if got != status || (msg != "-" && gotMsg != msg) {
+			t.Errorf("GET %s = %d %s, want %d %q", query, got, body, status, msg)
+		}
+	}
+
+	// A project that exists nowhere is `not found: project: <id>` on every
+	// read of the pinned document, filters/path included.
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	walked := 0
+	for path := range contract.document.Paths.Map() {
+		if !strings.HasPrefix(path, "/metrics/") {
+			continue
+		}
+		if _, omitted := renderOperationOmissions[contract.document.Paths.Find(path).Get.OperationID]; omitted {
+			continue
+		}
+		walked++
+		expect(strings.TrimPrefix(path, "/metrics/")+"?project="+noPrj, http.StatusNotFound, "not found: project: "+noPrj)
+	}
+	if walked < 20 {
+		t.Fatalf("walked %d /metrics paths, want every one the pinned document lists", walked)
+	}
+	for query, want := range map[string]string{
+		"cpu?environment=" + noEnv:                                      "not found: environment: " + noEnv,
+		"disk-usage?environment=" + noEnv:                               "not found: environment: " + noEnv,
+		"filters/path?environment=" + noEnv:                             "not found: environment: " + noEnv,
+		"cpu?project=" + prjID + "&environment=" + noEnv:                "not found: environment: " + noEnv,
+		"cpu?project=" + noPrj + "&environment=" + noEnv:                "not found: project: " + noPrj,
+		"cpu?project=" + noPrj + "&resource=" + webID:                   "not found: project: " + noPrj,
+		"cpu?project=" + noPrj + "&region=mars":                         "not found: project: " + noPrj,
+		"cpu?project=" + noPrj + past:                                   "not found: project: " + noPrj,
+		"cpu?project=" + noPrj + "&aggregationMethod=AVG&instance=bogu": "not found: project: " + noPrj,
+		"cpu?environment=" + noEnv + "&region=oregon":                   "not found: environment: " + noEnv,
+		"http-latency?project=" + noPrj:                                 "not found: project: " + noPrj,
+		// An environment of another project reads as one that exists
+		// nowhere, as Render's does.
+		"cpu?project=" + prjID + "&environment=" + otherEnvID:          "not found: environment: " + otherEnvID,
+		"filters/path?project=" + prjID + "&environment=" + otherEnvID: "not found: environment: " + otherEnvID,
+		// A value of other characters than an id's is not repeated (ADR006).
+		"cpu?project=PRJ-UPPER":         "not found: project",
+		"cpu?environment=Sk-Live-Token": "not found: environment",
+	} {
+		expect(query, http.StatusNotFound, want)
+	}
+	// A parameter that does not parse answers before the project's 404.
+	expect("cpu?project="+noPrj+"&startTime=bogus", http.StatusBadRequest, "-")
+	// The project and environment that exist read.
+	expect("cpu?project="+prjID+"&environment="+envID, http.StatusOK, "-")
+
+	// `instance` on a read whose series have no instance, a well-formed or an
+	// empty one included, is `invalid filter for query name`: after a
+	// parameter that does not parse, a region alone or outside Render's and
+	// the project's 404, before a read that names nothing, a resource's 404,
+	// the window and a missing quantile.
+	const notAFilter = "invalid filter for query name"
+	for _, path := range []string{"instance-count?", "cpu-target?", "memory-target?", "http-requests?", "http-latency?quantile=0.95&", "http-latency?"} {
+		for _, args := range []string{
+			"resource=" + webID + "&instance=bogus",
+			"resource=" + webID + "&instance=" + webID + "-abcde",
+			"resource=" + webID + "&instance=",
+			"resource=" + webID + "&instance=a&instance=b",
+			"instance=bogus",
+			"resource=" + missing + "&instance=bogus",
+			"resource=" + webID + "&resource=" + missing + "&instance=bogus",
+			"resource=&instance=bogus",
+			"project=" + prjID + "&instance=bogus",
+			"project=" + prjID + "&region=oregon&instance=bogus",
+			"resource=" + webID + "&instance=bogus" + past,
+		} {
+			expect(path+args, http.StatusBadRequest, notAFilter)
+		}
+		expect(path+"project="+noPrj+"&instance=bogus", http.StatusNotFound, "not found: project: "+noPrj)
+		expect(path+"project="+prjID+"&resource=&instance=bogus", http.StatusNotFound, "not found: ")
+		expect(path+"region=oregon&instance=bogus", http.StatusBadRequest, "filtering metrics by region requires a project or environment filter")
+		expect(path+"resource="+webID+"&region=oregon&instance=bogus", http.StatusBadRequest, "filtering metrics by region requires a project or environment filter")
+		for _, args := range []string{"project=" + prjID + "&region=mars", "resource=" + webID + "&startTime=bogus", "resource=" + webID + "&resolutionSeconds=10"} {
+			if status, msg, body := read(path + args + "&instance=bogus"); status != http.StatusBadRequest || msg == notAFilter {
+				t.Errorf("GET %s&instance=bogus = %d %s, want its own 400 first", path+args, status, body)
+			}
+		}
+	}
+	expect("http-requests?resource="+webID+"&instance=bogus&statusCode=abc", http.StatusBadRequest, "invalid filter parameter: could not parse input abc for field statusCode")
+	expect("http-requests?resource="+webID+"&instance=bogus&aggregateBy=bogus", http.StatusBadRequest, "field aggregateBy has invalid value: bogus")
+	expect("http-latency?resource="+webID+"&instance=bogus&quantile=abc", http.StatusBadRequest, "invalid filter parameter: could not parse input abc for field quantile")
+	// The reads that take instances keep their own answer.
+	expect("cpu?resource="+webID+"&instance=bogus", http.StatusBadRequest, "invalid instance id: bogus")
+	expect("memory-limit?resource="+webID+"&instance="+webID+"-abcde", http.StatusOK, "-")
+
+	// http-latency breaks down by host or status code, as http-requests does.
+	for by, group := range map[string]string{"host": "host", "statusCode": "status"} {
+		for _, path := range []string{"http-latency?quantile=0.95&", "http-requests?"} {
+			groups = nil
+			query := path + "resource=" + webID + "&aggregateBy=" + by
+			status, _, body := read(query)
+			if status != http.StatusOK || len(groups) != 1 || groups[0] != group || !strings.Contains(body, `"field":"`+by+`"`) {
+				t.Errorf("GET %s = %d %s, read %v; want 200 with a series per %s", query, status, body, groups, by)
+			}
+		}
+	}
+	expect("http-latency?resource="+webID+"&aggregateBy=host", http.StatusBadRequest, "required parameter [quantile] not present")
+	for _, path := range []string{"http-latency?quantile=0.95&", "http-requests?"} {
+		for value, want := range map[string]string{
+			"bogus": "field aggregateBy has invalid value: bogus",
+			"":      "field aggregateBy has invalid value: ",
+			// A value of other characters than an id's is not repeated (ADR006).
+			"HOST": "field aggregateBy has invalid value",
+		} {
+			expect(path+"resource="+webID+"&aggregateBy="+value, http.StatusBadRequest, want)
+			expect(path+"resource="+missing+"&aggregateBy="+value, http.StatusBadRequest, want)
+		}
+	}
+
+	// A statusCode that does not parse answers before every other parameter,
+	// one the document does not declare included.
+	const badCode = "invalid filter parameter: could not parse input abc for field statusCode"
+	for _, path := range []string{"http-latency?", "http-requests?"} {
+		for _, args := range []string{
+			"aggregateBy=bogus", "resolutionSeconds=10", "resolutionSeconds=abc", "quantile=abc",
+			"foo=1", "startTime=bogus", "endTime=bogus", "percentage=true", "region=oregon", "instance=bogus",
+		} {
+			expect(path+"resource="+webID+"&statusCode=abc&"+args, http.StatusBadRequest, badCode)
+		}
+		expect(path+"resource="+webID+"&statusCode=1&statusCode=2&aggregateBy=bogus&foo=1", http.StatusBadRequest, "field statusCode only accepts one value")
 	}
 }

@@ -451,16 +451,22 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// it — found by the w5/m90 t008 live walkthrough driving the real
 	// composed server (bare-mux tests never see the gate, the same shape as
 	// the w6/m96 blueprint ownerId miss above).
-	"get-cpu":            {"percentage": {}, "aggregateAllMethod": {}},
-	"get-memory":         {"percentage": {}, "aggregateAllMethod": {}},
-	"get-cpu-target":     {"percentage": {}, "aggregateAllMethod": {}},
-	"get-memory-target":  {"percentage": {}, "aggregateAllMethod": {}},
-	"get-instance-count": {"percentage": {}, "aggregateAllMethod": {}},
+	"get-cpu":           {"percentage": {}, "aggregateAllMethod": {}},
+	"get-memory":        {"percentage": {}, "aggregateAllMethod": {}},
+	"get-cpu-target":    {"percentage": {}, "aggregateAllMethod": {}},
+	"get-memory-target": {"percentage": {}, "aggregateAllMethod": {}},
+	// Render's live instance-count, http-requests and http-latency take
+	// `instance`, which their document does not declare, to refuse it as
+	// cpu-target and memory-target do: `invalid filter for query name` (read
+	// 2026-12-23, w6/351; metrics.instanceRefusal).
+	"get-instance-count": {"percentage": {}, "aggregateAllMethod": {}, "instance": {}},
 	// Render's live http-requests and http-latency take `statusCode`, which
 	// its document does not declare: one integer, the requests answered with
-	// it (read 2026-12-22, w6/342; metrics.parseRESTStatusCode).
-	"get-http-requests": {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}},
-	"get-http-latency":  {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}},
+	// it (read 2026-12-22, w6/342; metrics.parseRESTStatusCode). Render's
+	// http-latency also takes `aggregateBy`, a breakdown by host or status
+	// code as http-requests declares it (read 2026-12-23, w6/351).
+	"get-http-requests": {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}, "instance": {}},
+	"get-http-latency":  {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}, "instance": {}, "aggregateBy": {}},
 	"get-bandwidth":     {"percentage": {}, "aggregateAllMethod": {}},
 	// Render's live filters/application takes `instance`, which its document
 	// does not declare, and lists only the instances it names (read
@@ -514,6 +520,18 @@ func admitBexEventTypes(operationID string, validationRequest *http.Request) {
 	}
 	query.Del("type")
 	validationRequest.URL.RawQuery = query.Encode()
+}
+
+// judgeStatusCodeFirst refuses http-requests' and http-latency's statusCode
+// as Render's live reads do: before every other parameter, one their document
+// does not declare, a startTime that does not parse and an aggregateBy or
+// quantile they do not take included (read 2026-12-23, w6/351;
+// metrics.CheckRESTStatusCode).
+func judgeStatusCodeFirst(operationID string, r *http.Request) error {
+	if operationID != "get-http-requests" && operationID != "get-http-latency" {
+		return nil
+	}
+	return metrics.CheckRESTStatusCode(r.URL.Query())
 }
 
 // judgeLogLabel refuses list-logs-values' label as Render's live read does
@@ -1272,6 +1290,11 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErrStatus(w, http.StatusBadRequest, "request body is not allowed for this operation")
 		return
 	}
+	operationID := compatOperationID(route.Operation.OperationID)
+	if err := judgeStatusCodeFirst(operationID, r); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	if unknown := v.contract.unknownRenderQuery(route, r); len(unknown) > 0 {
 		answer := v.contract.undeclaredQuery[route.Operation]
 		if answer != undeclaredQueryIgnored {
@@ -1285,7 +1308,6 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		r.URL = &stripped
 		validationRequest.URL.RawQuery = stripped.RawQuery
 	}
-	operationID := compatOperationID(route.Operation.OperationID)
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
 	admitBexEventTypes(operationID, validationRequest)
 	if err := judgeLogLabel(operationID, validationRequest); err != nil {
@@ -1653,6 +1675,12 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	"get-http-latency": {"quantile": {refuse: func(_ string, value any) error {
 		text, _ := value.(string)
 		return metrics.UnparsedInput("quantile", text)
+	}}},
+	// An aggregateBy outside the enum is Render's live sentence, as on
+	// http-latency, which judges it in the handler (read 2026-12-23, w6/351).
+	"get-http-requests": {"aggregateBy": {refuse: func(_ string, value any) error {
+		text, _ := value.(string)
+		return metrics.InvalidValue("aggregateBy", text)
 	}}},
 }
 
