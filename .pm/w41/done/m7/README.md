@@ -1,6 +1,6 @@
 # w41 · m7 — Managed OIDC tokens carry Render's `jti`, `groups` and structured claims, so a provider rule written from Render's docs accepts bex's token
 
-**Worker:** worker41 **Goal:** every token bex-api signs carries, beside `iss`, `sub`, `aud`, `iat` and `exp`, the three standard-service `groups` (`workspace:<tea>`, `workspace:<tea>:environment:<evm-…|default>`, `workspace:<tea>:service:<srv-…|crn-…>`) and Render's `workspace_id`, `environment_id`, `service_id` and `is_preview: false`. A MongoDB Atlas Group Membership rule, a Google Cloud `group/…` principal set, an Anthropic `claims.is_preview == false` CEL condition and an OpenAI `is_preview` mapping, each written from render.com/docs/oidc, then accept a bex token. ADR116, ADR018 and the docs ledger say so. Render's `jti` (a UUID) waits for a token per instance ([amendment 2026-12-22](#amendment-2026-12-22-no-jti-while-instances-share-a-token), [w41/017](../../017.md)). **Status:** blocked (t001–t007 done in `7b188475f9`; t008 needs a production pin carrying `7b188475f9`, then t009)
+**Worker:** worker41 **Goal:** every token bex-api signs carries, beside `iss`, `sub`, `aud`, `iat` and `exp`, the three standard-service `groups` (`workspace:<tea>`, `workspace:<tea>:environment:<evm-…|default>`, `workspace:<tea>:service:<srv-…|crn-…>`) and Render's `workspace_id`, `environment_id`, `service_id` and `is_preview: false`. A MongoDB Atlas Group Membership rule, a Google Cloud `group/…` principal set, an Anthropic `claims.is_preview == false` CEL condition and an OpenAI `is_preview` mapping, each written from render.com/docs/oidc, then accept a bex token. ADR116, ADR018 and the docs ledger say so. Render's `jti` (a UUID) waits for a token per instance ([amendment 2026-12-22](#amendment-2026-12-22-no-jti-while-instances-share-a-token), [w41/017](../../017.md)). **Status:** done (t001–t007 in `7b188475f9`; t008 walked production pin `93e023a28f2b` in `bex-canary` on 2026-12-23; t009 closed it)
 
 ## Tasks (in order)
 
@@ -13,8 +13,8 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Production walk in `bex-canary` | 30m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t008](done/t008.md) | Production walk in `bex-canary` — **DONE** | 30m | t006, t007 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 4h25m**.
 
@@ -49,9 +49,9 @@ Total: **9 tasks, about 4h25m**.
     - `Subject` (`issuer.go:72`) already holds the workspace, the environment (respelled `evm-`, or `default`) and the service (`srv-` or `crn-`), so every new claim derives from it. Mint's only callers are the minter (`managedoidc/minter.go:250`) and `/api oidc-test-token` (`cmd/api/oidc_keys.go:119`).
     - bex has no preview services: PR previews and preview environments are a `DO_NOT_DO.md` non-goal, `pullRequestPreviewsEnabled` and `previews` are refused (`apps/rest.go:651`), and `IS_PULL_REQUEST` is always `false`. So every bex workload is a standard service, and bex always knows it.
     - Build Sources get no build token ([ADR116 D12](../../../../docs/ADR116-managed-oidc.md#d12--build-time-w2m480)), because Render documented no Build Source subject. The `a7d968e5b817` read said it did; `cbcf7e0e3504` says it does not.
-- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). The token is what every Managed OIDC service reads. A provider rule written from Render's docs that matches `groups` or `is_preview` refuses every bex token today, and Atlas's Group Membership type cannot work at all ([w41/m6](../m6/README.md) walks User ID only).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). The token is what every Managed OIDC service reads. A provider rule written from Render's docs that matches `groups` or `is_preview` refuses every bex token today, and Atlas's Group Membership type cannot work at all ([w41/m6](../../blocked/m6/README.md) walks User ID only).
 - **Expected outcome:** the provider rules on Render's page accept a bex token. An Atlas, GCP, Anthropic or OpenAI rule scoped to a workspace, an environment or one service by group or by `is_preview` works on bex as on Render.
-- **Why now:** Render added the claims on 2026-12-18 and documented them on 2026-12-21. [w41/m6](../m6/README.md) shipped Atlas, whose Group Membership type needs `groups`.
+- **Why now:** Render added the claims on 2026-12-18 and documented them on 2026-12-21. [w41/m6](../../blocked/m6/README.md) shipped Atlas, whose Group Membership type needs `groups`.
 - **Design (the item's open choices, decided for parity):**
   - **Only standard-service claims.** Render's preview groups, `is_preview: true` and `parent_service_id` belong to preview services, which bex does not build. bex mints Render's standard-service shape for every workload and adds no preview fields to `Subject`.
   - **No redeploy.** Render's "redeploy" covers releases its own rollout recorded before 2026-12-18, when it did not know whether a workload was a preview. bex knows: it has no preview services. So a running release's token carries the claims from its next refresh, at most 20 minutes after bex-api runs the change, not from its next deploy. Record this in t004's D3 and in the result's `decisions:`.
@@ -71,3 +71,10 @@ Total: **9 tasks, about 4h25m**.
   - Render's OIDC daemon runs beside each container and signs its tokens itself ([build write-up](https://render.com/blog/how-we-built-render-oidc)), so each Render instance most likely holds its own `jti`. Render does not say.
   - The remaining gap is that Anthropic's replay protection, and OpenAI's opt-in "Prevent assertion replay", never apply to a bex token. [w41/017](../../017.md) owns it: a token per instance, then the `jti`.
 - **Remaining gate:** t008's production walk, once production's pin carries `7b188475f9`.
+
+## Unblock 2026-12-23: production's pin carries `7b188475f9`
+
+- **Affects:** [t008](done/t008.md), then [t009](done/t009.md).
+- **Source:** verified finding, no user decision. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `593bfa5cea`, pinning `93e023a28f2b`, and `git merge-base --is-ancestor 7b188475f9 93e023a28f2b` exits 0. [w41/m6/t011](../../blocked/m6/done/t011.md) walked the same pin and read the new claims on its Atlas token in passing.
+- **Chosen behavior:** none changes. The gate cleared by itself, so the milestone leaves `blocked/` with nothing else open.
+- **Next:** t008 runs `scripts/oidc-issuer-verify.sh` against production and reads a `bex-canary` service's mounted token in an environment over SSH, then deletes every fixture. t009 closes the milestone once its definition of done holds.
