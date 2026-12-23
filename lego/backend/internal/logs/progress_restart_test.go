@@ -550,6 +550,101 @@ func TestRestartLinesUseObservedAtSubSecondAndInterleaveWithOutput(t *testing.T)
 	})
 }
 
+// w34-routine/490: on a native image that writes no `==> Running` itself, every
+// restarted run reads its own narrated copy, also when the row's starts do not
+// show it: a restart in the first start's whole second shares that start's
+// record, two instances that restart in one second share one, and a restart
+// past the tenth start has none. The first exit's verdict stays between the
+// first run and the restart it led to, and each line keeps the id the live
+// tail sent it with before the deploy settled.
+func TestEveryRestartedRunNarratesItsRunningLine(t *testing.T) {
+	web := progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeWebService}
+	opening := []string{"==> Build queued", rolloutBuilding, rendersDeploying, rendersWebConc1}
+	otherInstance := "srv-d4restart0000000000-7gvr2"
+	code0, code1 := int32(0), int32(1)
+	run2 := firstAppStart.Add(6 * time.Second)
+	tenStarts := make([]time.Time, appv1alpha1.MaxReleaseRolloutAppStarts)
+	for i := range tenStarts {
+		tenStarts[i] = firstAppStart.Add(time.Duration(i) * time.Second)
+	}
+	pastTen := firstAppStart.Add(20 * time.Second)
+	tenRunning := slices.Repeat([]string{rendersRunning}, len(tenStarts))
+	for _, c := range []struct {
+		name     string
+		starts   []time.Time
+		exit     time.Time
+		code     *int32
+		restarts []InstanceRestart
+		want     []string
+	}{
+		{
+			"a restart in the first start's second, exit 1", []time.Time{firstAppStart}, firstAppStart, &code1,
+			[]InstanceRestart{{At: firstAppStart, Instance: restartInstance}},
+			[]string{rendersRunning, rendersExited1, rendersTroubleshoot, restartedLine(restartInstance), rendersRunning},
+		},
+		{
+			"a restart in the first start's second, exit 0", []time.Time{firstAppStart}, firstAppStart, &code0,
+			[]InstanceRestart{{At: firstAppStart, Instance: restartInstance}},
+			[]string{rendersRunning, exitedEarly, rendersTroubleshoot, restartedLine(restartInstance), rendersRunning},
+		},
+		{
+			"a restart in the first start's second, noticed later in it", []time.Time{firstAppStart}, firstAppStart, &code1,
+			[]InstanceRestart{{At: firstAppStart, ObservedAt: firstAppStart.Add(605 * time.Millisecond), Instance: restartInstance}},
+			[]string{rendersRunning, rendersExited1, rendersTroubleshoot, rendersRunning, restartedLine(restartInstance)},
+		},
+		{
+			"two instances that restart in one second", []time.Time{firstAppStart, run2}, firstAppStart.Add(4 * time.Second), &code1,
+			[]InstanceRestart{
+				{At: run2, ObservedAt: run2.Add(180 * time.Millisecond), Instance: otherInstance},
+				{At: run2, ObservedAt: run2.Add(420 * time.Millisecond), Instance: restartInstance},
+			},
+			[]string{
+				rendersRunning, rendersExited1, rendersTroubleshoot, rendersRunning, rendersRunning,
+				restartedLine(otherInstance), restartedLine(restartInstance),
+			},
+		},
+		{
+			"a restart past the tenth start", tenStarts, firstAppStart.Add(15 * time.Second), &code1,
+			[]InstanceRestart{{At: pastTen, Instance: restartInstance}},
+			slices.Concat(tenRunning, []string{rendersExited1, rendersTroubleshoot, restartedLine(restartInstance), rendersRunning}),
+		},
+		{
+			"a restart past the tenth start, noticed after it", tenStarts, firstAppStart.Add(15 * time.Second), &code1,
+			[]InstanceRestart{{At: pastTen, ObservedAt: pastTen.Add(340 * time.Millisecond), Instance: restartInstance}},
+			slices.Concat(tenRunning, []string{rendersExited1, rendersTroubleshoot, rendersRunning, restartedLine(restartInstance)}),
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			open := nativeRollout("update_in_progress")
+			open.FinishedAt = time.Time{}
+			open.AppStartedAt, open.AppRestarts = c.starts, c.restarts
+			open.FirstExitAt, open.FirstExitCode = c.exit, c.code
+			settled := open
+			settled.Status, settled.FinishedAt, settled.ExitCode = "update_failed", firstAppStart.Add(35*time.Second), c.code
+
+			if got, want := story(settled, web), slices.Concat(opening, c.want); !slices.Equal(got, want) {
+				t.Errorf("story:\n got %q\nwant %q", got, want)
+			}
+			ids := map[string]bool{}
+			for _, e := range progressLines(settled, web) {
+				if ids[logID(e)] {
+					t.Errorf("two lines share the id of %q at %s", e.Message, e.Timestamp)
+				}
+				ids[logID(e)] = true
+			}
+			for _, e := range progressLines(open, web) {
+				if !ids[logID(e)] {
+					t.Errorf("%q at %s changes its id once the deploy settles, so the tail sends it again", e.Message, e.Timestamp)
+				}
+			}
+			settled.InstanceAnnounces = true
+			if got := story(settled, web); slices.Contains(got, rendersRunning) {
+				t.Errorf("an instance that writes its own Running line has it narrated too: %q", got)
+			}
+		})
+	}
+}
+
 // w6/227: when a restart carries ObservedAt in the first exit's own second,
 // the live tail emits it at ObservedAt before the deploy settles and does not
 // duplicate it once settlement places the verdict pair ahead of it; history

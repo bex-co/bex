@@ -118,10 +118,11 @@ type DeployProgress struct {
 	// Render's rollout lines (rolloutLines).
 	RolloutStartedAt time.Time
 	AppStartedAt     []time.Time
-	// AppRestarts are the starts among AppStartedAt that restarted an
-	// instance, each with that instance's public id and when the platform
-	// first observed the restart (w6/m772, w6/227); nil for a row an older
-	// control plane stamped. Each writes Render's `==> Instance <id>
+	// AppRestarts are the starts that restarted an instance, each with that
+	// instance's public id and when the platform first observed the restart
+	// (w6/m772, w6/227); nil for a row an older control plane stamped.
+	// AppStartedAt may not show one: it holds each whole second once and stops
+	// at ten starts. Each writes Render's `==> Instance <id>
 	// restarted` at ObservedAt when recorded, falling back to At for older
 	// rows.
 	AppRestarts           []InstanceRestart
@@ -1090,10 +1091,10 @@ func hasFirstExitVerdict(d DeployProgress) bool {
 // deploy that built, or one that reruns bex's own build; any other keeps
 // bex's own line at its start), the
 // WEB_CONCURRENCY line when the release's instance got that default, one
-// `==> Running '<command>'` at each recorded start of a native start command
-// whose instance does not write that line itself, `==> Instance <id>
-// restarted` at each recorded restart of an instance, before that start's
-// `Running` line and on every runtime (w6/m772), and — for a failed rollout
+// `==> Running '<command>'` at each recorded start and restart of a native
+// start command whose instance does not write that line itself, `==> Instance
+// <id> restarted` when the platform noticed each recorded restart of an
+// instance, on every runtime (w6/m772, w6/227), and — for a failed rollout
 // with a recorded first non-OOM exit (w32/m591) — its single `==> Exited with
 // status N` (`==> Application exited early` for status 0) and troubleshooting
 // pair right after run 1's exit. An image built
@@ -1112,7 +1113,8 @@ func rolloutLines(d DeployProgress, deploying bool) []LogEntry {
 
 func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEntry {
 	verdict := includeClosing && hasFirstExitVerdict(d)
-	hasRollout := !d.RolloutStartedAt.IsZero() && (d.FinishedAt.IsZero() || !d.RolloutStartedAt.After(d.FinishedAt))
+	closed := func(t time.Time) bool { return !d.FinishedAt.IsZero() && t.After(d.FinishedAt) }
+	hasRollout := !d.RolloutStartedAt.IsZero() && !closed(d.RolloutStartedAt)
 	if !hasRollout && !verdict {
 		return nil
 	}
@@ -1121,7 +1123,7 @@ func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEnt
 		if !after.IsZero() && !t.After(after) {
 			t = after.Add(rolloutLineStep)
 		}
-		if !d.FinishedAt.IsZero() && t.After(d.FinishedAt) {
+		if closed(t) {
 			t = d.FinishedAt
 		}
 		return t
@@ -1178,102 +1180,64 @@ func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEnt
 		}
 		return out
 	}
+	var restarts []InstanceRestart
+	for _, r := range d.AppRestarts {
+		if r.Instance != "" && !r.At.IsZero() && !closed(r.At) {
+			restarts = append(restarts, r)
+		}
+	}
+	// An event is one line: the restart line of instance, or a `Running` line
+	// when instance is empty. restart marks both lines of a restart.
 	type rolloutEvent struct {
-		at        time.Time
-		startAt   time.Time
-		instance  string
-		isRestart bool
+		at       time.Time
+		instance string
+		restart  bool
 	}
 	var events []rolloutEvent
-	var firstStart time.Time
 	if narrateRunning {
-		for _, start := range d.AppStartedAt {
-			if !d.FinishedAt.IsZero() && start.After(d.FinishedAt) {
+		// Every restart writes its own run's `Running` below, so the starts
+		// left here are first runs. The oldest start always is one, even in a
+		// restart's second: starts in the same second share one record.
+		for i, start := range d.AppStartedAt {
+			if closed(start) {
 				break
 			}
-			if firstStart.IsZero() {
-				firstStart = start
+			restarted := slices.ContainsFunc(restarts, func(r InstanceRestart) bool { return r.At.Equal(start) })
+			if i == 0 || !restarted {
+				events = append(events, rolloutEvent{at: start})
 			}
-			events = append(events, rolloutEvent{at: start, startAt: start})
 		}
 	}
-	hasRestarts := false
-	for _, r := range d.AppRestarts {
-		if r.Instance == "" {
-			continue
+	for _, r := range restarts {
+		events = append(events, rolloutEvent{at: r.stamp(), instance: r.Instance, restart: true})
+		if narrateRunning {
+			events = append(events, rolloutEvent{at: r.At, restart: true})
 		}
-		t := r.stamp()
-		if t.IsZero() {
-			continue
-		}
-		if !d.FinishedAt.IsZero() && ((!r.At.IsZero() && r.At.After(d.FinishedAt)) || (r.At.IsZero() && t.After(d.FinishedAt))) {
-			continue
-		}
-		events = append(events, rolloutEvent{at: t, startAt: r.At, instance: r.Instance, isRestart: true})
-		hasRestarts = true
 	}
-	slices.SortStableFunc(events, func(a, b rolloutEvent) int {
-		if c := a.at.Compare(b.at); c != 0 {
-			return c
+	// The sort is stable, so at one moment a first run's `Running` leads and a
+	// restart's line precedes its run's `Running` (BirkeHealth/moc#15).
+	slices.SortStableFunc(events, func(a, b rolloutEvent) int { return a.at.Compare(b.at) })
+	for i, ev := range events {
+		// A restart follows an exit, so one in the first exit's own second is
+		// after it. A row with no restart recorded takes its second start for
+		// one.
+		afterExit := ev.at.After(d.FirstExitAt) ||
+			(ev.restart && ev.at.Equal(d.FirstExitAt)) ||
+			(i > 0 && len(restarts) == 0)
+		if verdict && afterExit {
+			emitVerdict()
+			verdict = false
 		}
-		if a.isRestart == b.isRestart {
-			return 0
-		}
-		// At an exact timestamp tie (a row without ObservedAt, or a
-		// clock-skewed restart clamped to StartedAt): if the tie falls on the
-		// initial start second, run 0's `Running` precedes the restart; on any
-		// later start second, `Instance <id> restarted` precedes that run's
-		// `Running` line (BirkeHealth/moc#15).
-		if !firstStart.IsZero() && a.at.Equal(firstStart) {
-			if a.isRestart {
-				return 1
-			}
-			return -1
-		}
-		if a.isRestart {
-			return -1
-		}
-		return 1
-	})
-	emittedVerdict := false
-	startIdx := 0
-	for _, ev := range events {
-		if verdict && !emittedVerdict {
-			var afterExit bool
-			if ev.isRestart {
-				afterExit = !ev.at.Before(d.FirstExitAt) || (!ev.startAt.IsZero() && !ev.startAt.Before(d.FirstExitAt))
-			} else {
-				afterExit = ev.at.After(d.FirstExitAt) ||
-					(startIdx > 0 && !hasRestarts) ||
-					(startIdx > 0 && !ev.at.Before(d.FirstExitAt) && hasRestartAt(d.AppRestarts, ev.at))
-			}
-			if afterExit {
-				emitVerdict()
-				emittedVerdict = true
-			}
-		}
-		if ev.isRestart {
+		if ev.instance != "" {
 			add(ev.at, styled(renderlog.PlatformWarning, fmt.Sprintf(instanceRestartedLineFormat, ev.instance)))
 		} else {
 			put(buildWrittenEntry, ev.at, runningLine(d.StartCommand))
-			startIdx++
 		}
 	}
-	if verdict && !emittedVerdict {
+	if verdict {
 		emitVerdict()
 	}
 	return out
-}
-
-// hasRestartAt reports whether restarts records a named instance restarted at
-// start.
-func hasRestartAt(restarts []InstanceRestart, start time.Time) bool {
-	for _, r := range restarts {
-		if r.At.Equal(start) && r.Instance != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // runningLine is the narration's copy of the native instance's `==> Running
