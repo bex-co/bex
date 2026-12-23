@@ -222,6 +222,16 @@ spec:
            (!has(v.projected) || v.projected.?sources.orValue([]).all(s, !has(s.secret) || !(s.secret.name in variables.crownSecrets))))))
       reason: Forbidden
       message: operator-authored workloads may not join host namespaces, pin a node directly, mount host paths, or mount CAPI administrator Secrets directly or through a projected volume
+    # Managed OIDC per-instance tokens (docs/ADR116-managed-oidc.md D9,
+    # w41/m9): the one inline CSI volume an operator-authored workload may
+    # carry is the node driver managed-oidc.csi.bex.co's, read-only. Another
+    # driver could hand a tenant pod whatever its node plugin mounts.
+    - expression: >-
+        request.operation == 'DELETE' || !has(variables.pod.volumes) ||
+        variables.pod.volumes.all(v, !has(v.csi) ||
+          (v.csi.driver == 'managed-oidc.csi.bex.co' && v.csi.?readOnly.orValue(false)))
+      reason: Forbidden
+      message: operator-authored workloads may mount no CSI volume but managed-oidc.csi.bex.co's, and that one read-only
     # Placement grammar: tolerations must name a key — an empty-key Exists
     # toleration tolerates every taint (control-plane included), and the
     # control-plane/master keys reach the etcd nodes directly.
@@ -654,6 +664,12 @@ spec:
            (!has(v.projected) || v.projected.?sources.orValue([]).all(s, !has(s.secret) || !(s.secret.name in variables.crownSecrets))))))
       reason: Forbidden
       message: day-to-day-authored workloads may not join host namespaces, pin a node directly, mount host paths, or mount CAPI administrator Secrets directly or through a projected volume
+    - expression: >-
+        !has(variables.pod.volumes) ||
+        variables.pod.volumes.all(v, !has(v.csi) ||
+          (v.csi.driver == 'managed-oidc.csi.bex.co' && v.csi.?readOnly.orValue(false)))
+      reason: Forbidden
+      message: day-to-day-authored workloads may mount no CSI volume but managed-oidc.csi.bex.co's, and that one read-only
     - expression: >-
         (!has(variables.pod.tolerations) || variables.pod.tolerations.all(t,
           (has(t.key) && t.key != '' && !t.key.startsWith('node-role.kubernetes.io/control-plane') && t.key != 'node-role.kubernetes.io/master' && t.key != 'bex.co/platform')))

@@ -1064,6 +1064,28 @@ spec:
                   - source_labels: [__name__]
                     regex: bex_(app_direct_egress_bytes_total|egress_meter_.*)
                     action: keep
+              # Managed OIDC's node driver (w41/m9, docs/ADR116-managed-oidc.md D9),
+              # one per node that runs tenant services: its refresh failures and
+              # the oldest answer a pod on the node reads.
+              - job_name: bex-oidc-csi
+                scrape_interval: 30s
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: [bex-system]
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_pod_label_app_bex_co_component]
+                    action: keep
+                    regex: oidc-csi
+                  - source_labels: [__meta_kubernetes_pod_ip]
+                    target_label: __address__
+                    replacement: ${1}:9810
+                  - source_labels: [__meta_kubernetes_pod_node_name]
+                    target_label: node
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: bex_managed_oidc_csi_.*
+                    action: keep
               # Public Postgres front doors: backend→client bytes are counted
               # inside the SNI splice, labeled by the parent Database id. The
               # egress meter reads the bytes, health, process start and drained

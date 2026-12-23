@@ -55,6 +55,14 @@ rules:
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list"]
+  # Managed OIDC per-instance tokens (docs/ADR116-managed-oidc.md D9, w41/m9):
+  # the node driver managed-oidc.csi.bex.co proves a pod with the pod's own
+  # ServiceAccount token, and bex-api reviews it before it signs anything for
+  # that pod. A review reads nothing; the Pod and App reads stay namespaced
+  # (bex-tenant-api).
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

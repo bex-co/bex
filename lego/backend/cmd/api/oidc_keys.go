@@ -116,6 +116,7 @@ func runOIDCTestToken(ctx context.Context, cfg *Config, args []string, out, errO
 		fmt.Fprintln(errOut, err)
 		return 2
 	}
+	// One person tests with it, so it carries a jti like a pod's own token.
 	tok, err := issuer.Mint(sub, oidcTestTokenAudience)
 	if err != nil {
 		fmt.Fprintln(errOut, err)

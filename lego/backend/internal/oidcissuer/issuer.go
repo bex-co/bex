@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 
 	"github.com/bex-co/bex/lego/backend/internal/id"
 )
@@ -120,13 +121,31 @@ type Token struct {
 	ExpiresAt time.Time
 }
 
-// Mint signs a token for sub, audience aud, with the current key
-// (docs/ADR116-managed-oidc.md D3): iss is the workspace's issuer, exp is
-// iat + TokenLifetime, the header names the key's kid, and Render's
-// standard-service claims follow from sub. It signs no jti: every instance
-// of a service reads the same token, and Anthropic exchanges a token that
-// carries one only once (D3).
+// Mint signs a token for one reader: a pod's own file, a build's, a token a
+// person tests with. It carries Render's eleven claims
+// (docs/ADR116-managed-oidc.md D3), jti a UUID v4 that is new for each
+// signing, as Render's "unique token ID, represented as a UUID string". A
+// provider that checks jti (Anthropic's check_jti, OpenAI's "Prevent
+// assertion replay") exchanges it once.
 func (i *Issuer) Mint(sub Subject, aud string) (Token, error) {
+	return i.mint(sub, aud, uuid.NewString())
+}
+
+// MintShared signs a token that several readers share: the shared
+// <app>-oidc Secret, which every instance of a release decided before
+// per-instance delivery reads (D9). It carries D3's claims less jti, since
+// Anthropic would exchange a shared jti for the first reader alone and
+// refuse every other; "assertions without a jti claim are not subject to
+// it".
+func (i *Issuer) MintShared(sub Subject, aud string) (Token, error) {
+	return i.mint(sub, aud, "")
+}
+
+// mint signs sub's token for aud with the current key: iss is the
+// workspace's issuer, exp is iat + TokenLifetime, the header names the key's
+// kid, and Render's standard-service claims follow from sub; jti when one is
+// given.
+func (i *Issuer) mint(sub Subject, aud, jti string) (Token, error) {
 	if err := sub.Validate(); err != nil {
 		return Token{}, err
 	}
@@ -140,7 +159,7 @@ func (i *Issuer) Mint(sub Subject, aud string) (Token, error) {
 	}
 	iat := now.Truncate(time.Second)
 	exp := iat.Add(TokenLifetime)
-	tok := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
+	claims := jwt.MapClaims{
 		"iss": i.URL(sub.Workspace),
 		"sub": sub.String(),
 		"aud": aud,
@@ -153,7 +172,11 @@ func (i *Issuer) Mint(sub Subject, aud string) (Token, error) {
 		"environment_id": sub.environment(),
 		"service_id":     sub.Service,
 		"is_preview":     false,
-	})
+	}
+	if jti != "" {
+		claims["jti"] = jti
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
 	tok.Header["kid"] = key.ID
 	raw, err := tok.SignedString(key.Private)
 	if err != nil {

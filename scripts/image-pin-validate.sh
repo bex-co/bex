@@ -129,6 +129,7 @@ lego/operator/config/pg-sni-proxy/daemonset.yaml	pg-sni-proxy:latest	kustomize `
 lego/operator/config/kv-sni-proxy/daemonset.yaml	kv-sni-proxy:latest	kustomize `images:` placeholder for the manager image's /kv-sni-proxy entrypoint under its own pin (w6/m470) — deploy/gitops/base/bex.yaml rewrites it to an operator digest deploy.yml pushed, held while the binary is unchanged
 lego/operator/config/egress-meter/daemonset.yaml	controller:latest	same manager image, /egress-meter entrypoint; rewritten by the same kustomize edit
 lego/operator/config/listener-reader/daemonset.yaml	controller:latest	same manager image, /listener-reader entrypoint; rewritten by the same kustomize edit (w6/m530)
+lego/operator/config/oidc-csi/daemonset.yaml	controller:latest	same manager image, /oidc-csi entrypoint; rewritten by the same kustomize edit (w41/m9)
 lego/operator/config/api/agent-image-prewarm.yaml	bex-agent-sandbox:from-bex-api	kustomize replacement placeholder (w22/m1173): config/api's kustomization copies bex-api's BEX_AGENT_SESSION_IMAGE into it, the agent image deploy.yml pins by digest, and scripts/gitops-validate.sh fails on the RENDERED output unless the two match
 lego/operator/config/drain-guard/deployment.yaml	controller:latest	same manager image, /drain-guard entrypoint; rewritten by the same kustomize edit (config/prod)
 lego/operator/config/apiserver-handoff/daemonset.yaml	controller:latest	same manager image, /apiserver-handoff entrypoint; rewritten by the same kustomize edit (config/prod, w9/m1192)

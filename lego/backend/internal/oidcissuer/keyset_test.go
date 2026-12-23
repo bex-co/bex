@@ -28,6 +28,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -206,8 +208,9 @@ func TestSubjectIsRendersTemplate(t *testing.T) {
 // is the workspace's issuer, exp is iat + 3600, aud is one string, the header
 // names the current key, Render's standard-service groups and structured
 // claims follow from the subject (an env- storage id written as its evm- one,
-// default outside every environment, a cron job's crn- id), and nothing else
-// is claimed: no preview claim or group, and no jti (ADR116 D3).
+// default outside every environment, a cron job's crn- id), Mint adds a UUID
+// v4 jti new for each signing, MintShared signs none, and nothing else is
+// claimed: no preview claim or group (ADR116 D3, w41/m9).
 func TestMintCarriesRendersClaims(t *testing.T) {
 	start := time.Date(2026, 11, 18, 9, 30, 15, 500_000_000, time.UTC)
 	f := newFixture(t, "https://oidc.bex.co", start)
@@ -223,7 +226,30 @@ func TestMintCarriesRendersClaims(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		shared, err := f.issuer.MintShared(tc.sub, "sts.amazonaws.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := f.issuer.Mint(tc.sub, "sts.amazonaws.com")
+		if err != nil {
+			t.Fatal(err)
+		}
 		header, payload := tokenParts(t, tok.Raw)
+		jti, _ := payload["jti"].(string)
+		if id, err := uuid.Parse(jti); err != nil || id.Version() != 4 || id.Variant() != uuid.RFC4122 || id.String() != jti {
+			t.Errorf("Mint(%+v) jti = %q, want a UUID v4 string", tc.sub, payload["jti"])
+		}
+		if _, againPayload := tokenParts(t, again.Raw); againPayload["jti"] == jti {
+			t.Errorf("two signings for one subject and audience carried the same jti %q", jti)
+		}
+		delete(payload, "jti")
+		_, sharedPayload := tokenParts(t, shared.Raw)
+		if _, has := sharedPayload["jti"]; has {
+			t.Errorf("MintShared(%+v) carried a jti: %v", tc.sub, sharedPayload["jti"])
+		}
+		if !reflect.DeepEqual(sharedPayload, payload) {
+			t.Errorf("MintShared(%+v) payload = %v, want Mint's without jti %v", tc.sub, sharedPayload, payload)
+		}
 		if header["alg"] != "ES256" || header["typ"] != "JWT" || header["kid"] != f.store.kids()[0] || len(header) != 3 {
 			t.Errorf("header = %v", header)
 		}

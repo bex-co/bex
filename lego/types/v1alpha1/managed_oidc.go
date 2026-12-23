@@ -193,6 +193,14 @@ type ManagedOIDCStatus struct {
 	// Decisions persisted before this field existed use the legacy filenames.
 	// +optional
 	RenderFileNames bool `json:"renderFileNames,omitempty"`
+	// InstanceTokens records that the release's pods each read tokens of
+	// their own, signed with a jti for that pod, from a volume of
+	// ManagedOIDCCSIDriver (w41/m9). A decision without it, recorded before
+	// the driver or restored from a template that mounts the shared
+	// <app>-oidc Secret, keeps that Secret for the life of its release. A
+	// build decision never sets it: builds read <app>-oidc-build.
+	// +optional
+	InstanceTokens bool `json:"instanceTokens,omitempty"`
 	// GCP is the release's Google Cloud inputs, set when its environment sets
 	// GCP_WORKLOAD_IDENTITY_PROVIDER: what the credential configuration and
 	// the token's audience are made of, or why they cannot be (Refused, and

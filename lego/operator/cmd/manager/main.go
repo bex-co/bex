@@ -520,6 +520,9 @@ func setupAppReconciler(
 		BackupHelperImage:     backupHelperImage(uncachedClient),
 		// On only where kube-apiserver and every App node's kubelet have ImageVolume.
 		HealthProbeImageVolume: os.Getenv("BEX_HEALTH_PROBE_IMAGE_VOLUME") == "true",
+		// Set with the node driver's DaemonSet (config/oidc-csi): a release
+		// decided then reads Managed OIDC tokens of its own (ADR116 D9).
+		ManagedOIDCInstanceTokens: os.Getenv("BEX_MANAGED_OIDC_INSTANCE_TOKENS") == "true",
 		// Nightly persistent-disk snapshots (ADR082 D5). Every field must be
 		// present or no snapshot is taken: a disk snapshot is a full copy of a
 		// tenant filesystem leaving the cluster, so a half-configured store

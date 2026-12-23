@@ -1,27 +1,28 @@
 # w41 · m9 — Each instance reads a Managed OIDC token of its own, so bex's tokens carry Render's `jti`
 
-**Worker:** worker41 **Goal:** every container bex runs for a service reads its own tokens, signed with a `jti` of its own, at the same path as today (`/var/lib/render/oidc/<file>`). This covers every instance, the instance a rolling deploy starts, each cron run, the pre-deploy step and the initial deploy hook. A node driver writes them into the pod's memory before the container starts and keeps them fresh, as Render's OIDC Daemon does. Anthropic's single-use check (`check_jti`, on by default) and OpenAI's opt-in "Prevent assertion replay" then apply to a bex token as to Render's. A build's token carries a `jti` too. **Status:** todo
+**Worker:** worker41 **Goal:** every container bex runs for a service reads its own tokens, signed with a `jti` of its own, at the same path as today (`/var/lib/render/oidc/<file>`). This covers every instance, the instance a rolling deploy starts, each cron run, the pre-deploy step and the initial deploy hook. A node driver writes them into the pod's memory before the container starts and keeps them fresh, as Render's OIDC Daemon does. Anthropic's single-use check (`check_jti`, on by default) and OpenAI's opt-in "Prevent assertion replay" then apply to a bex token as to Render's. A build's token carries a `jti` too. **Status:** todo (t001–t012 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | ADR116 D9 records per-instance delivery through a CSI driver, its refresh cadence and the `jti` | 45m | — |
-| [t002](t002.md) | The signer signs a UUID `jti` on request, and the shared Secret's tokens stay without one | 30m | t001 |
-| [t003](t003.md) | bex-api signs a pod's own tokens for the pod that proves it is that pod | 1h30m | t002 |
-| [t004](t004.md) | The node driver `managed-oidc.csi.bex.co` writes a pod's tokens before it starts and refreshes them | 2h | t003 |
-| [t005](t005.md) | The driver runs on every node that runs tenant workloads, in production and kind | 1h | t004 |
-| [t006](t006.md) | A new release mounts the driver's volume in every container, and the shared Secret serves only the releases decided before | 1h30m | t004 |
-| [t007](t007.md) | A build's token carries a `jti`, and each build attempt reads its own | 30m | t002 |
-| [t008](t008.md) | Kind proof: distinct `jti`s per instance, and each instance's token is exchanged once with a replay-checking verifier | 1h15m | t005, t006, t007 |
-| [t009](t009.md) | ADR116 D3, ADR018, the docs ledger and FUTURE-MAYBE drop the gap | 30m | t008 |
-| [t010](t010.md) | Render parity | 30m | t009 |
-| [t011](t011.md) | Simplify | 15m | t010 |
-| [t012](t012.md) | Test coverage | 30m | t010 |
-| [t013](t013.md) | Production walk in `bex-canary` | 45m | t011, t012 |
+| [t001](done/t001.md) | ADR116 D9 records per-instance delivery through a CSI driver, its refresh cadence and the `jti` — **DONE** | 45m | — |
+| [t002](done/t002.md) | The signer signs a UUID `jti` on request, and the shared Secret's tokens stay without one — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | bex-api signs a pod's own tokens for the pod that proves it is that pod — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | The node driver `managed-oidc.csi.bex.co` writes a pod's tokens before it starts and refreshes them — **DONE** | 2h | t003 |
+| [t005](done/t005.md) | The driver runs on every node that runs tenant workloads, in production and kind — **DONE** | 1h | t004 |
+| [t006](done/t006.md) | A new release mounts the driver's volume in every container, and the shared Secret serves only the releases decided before — **DONE** | 1h30m | t004 |
+| [t007](done/t007.md) | A build's token carries a `jti`, and each build attempt reads its own — **DONE** | 30m | t002 |
+| [t008](done/t008.md) | Kind proof: distinct `jti`s per instance, and each instance's token is exchanged once with a replay-checking verifier — **DONE** | 1h15m | t005, t006, t007 |
+| [t009](done/t009.md) | ADR116 D3, ADR018, the docs ledger and FUTURE-MAYBE drop the gap — **DONE** | 30m | t008 |
+| [t010](done/t010.md) | Render parity — **DONE** | 30m | t009 |
+| [t011](done/t011.md) | Simplify — **DONE** | 15m | t010 |
+| [t012](done/t012.md) | Test coverage — **DONE** | 30m | t010 |
+| [t015](t015.md) | Turn per-instance delivery on once a pin carries the driver | 30m | t012 |
+| [t013](t013.md) | Production walk in `bex-canary` | 45m | t011, t012, t015 |
 | [t014](t014.md) | Closeout | 10m | t013 |
 
-Total: **14 tasks, about 11h40m**.
+Total: **15 tasks, about 12h10m**.
 
 ## Definition of done
 
@@ -73,4 +74,4 @@ Total: **14 tasks, about 11h40m**.
   - **Builds keep their Secret.** A build's token already belongs to that build alone (generation-scoped), and the build Jobs' admission policy admits only Secret and emptyDir volumes. t007 adds the `jti` and gives a retried attempt a fresh token.
   - **Residual, recorded rather than built:** two processes in one instance that each exchange the same file with Anthropic before it rotates are refused `jti_reused` on the second. Examples are gunicorn or Puma workers, a Node cluster, and an SSH session's test exchange after the app's. The issuer's `check_jti` can be turned off. Render's per-instance file would behave the same; Render does not say. t001 records this in D9, and t013 reports it among the decisions.
 - **Render parity task included (t010):** the token file in every container and build is tenant-facing. Managed OIDC has no REST, GraphQL, MCP or dashboard field (ADR116 D8), so no API surface changes.
-- **Production walk (t013):** needs a production pin that carries t001–t012. The milestone parks on that pin once they ship.
+- **Production walk (t013):** needs a production pin that carries t001–t012, then t015, which wires the driver in once a pin's image has its binary (added 2026-12-23: Argo applies a manifest at the push, the image moves at the pin, `scripts/manifest_flag_guard.py`), then a pin that carries t015. The milestone parks on each pin in turn.

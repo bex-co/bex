@@ -369,6 +369,7 @@ func main() {
 	agentSpawns := &lateHandler{}
 	sessionWakes := &lateHandler{}
 	sandboxBroker := &lateHandler{}
+	managedOIDCPodTokens := &lateHandler{}
 	identityClaims := identityClaimsHandler(cfg, deps.Identities)
 
 	// Control plane (source of truth, w1/m2): opt-in via BEX_CP_DB_URI. When set,
@@ -492,7 +493,7 @@ func main() {
 		// ADR112 D4: the public bucket gateway's two verbs, mounted on :8091 when
 		// BEX_OBJECT_STORAGE_GATEWAY_TOKEN is set.
 		objectGateway := (&objectgw.Verbs{Token: cfg.ObjectGatewayToken, Service: deps.ObjectStorage, BaseDomain: cfg.BaseDomain}).Handler()
-		startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), settingsChangedHandler(cfg, st, deps.Identities, deps.WorkspaceCustomerEmail), platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway, ready)
+		startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), settingsChangedHandler(cfg, st, deps.Identities, deps.WorkspaceCustomerEmail), platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, managedOIDCPodTokens, objectGateway, ready)
 	} else if opsRole != nil && !cfg.MCPStdio {
 		// ADR088 §4: without the control plane there is no :8091 mux to share,
 		// so a configured ops-role verb gets its own minimal cluster-internal
@@ -690,7 +691,11 @@ func main() {
 		go stripeLifecycleReconciler.Run(ctx)
 	}
 
-	wireReconcilers(ctx, srv, rec, st, cl, base, cfg, managedOIDCMinter(srv, st, cl, metricRegistry))
+	minter, podTokens := managedOIDCWorkers(srv, st, cl, metricRegistry)
+	if podTokens != nil {
+		managedOIDCPodTokens.set(podTokens)
+	}
+	wireReconcilers(ctx, srv, rec, st, cl, base, cfg, minter)
 	startDeliveryWorkers(ctx, cfg, srv, st, deps.Mailer, mobilePush, webPush, pushMetrics, webhookMetrics)
 	srv.CORSOrigin = cfg.CORSOrigin
 	srv.HydraAdminURL = hydraAdminURL
@@ -1605,7 +1610,7 @@ func (t thresholdCharger) ChargeThreshold(ctx context.Context, charge agentsessi
 // unauthenticated. Fail closed at startup when BEX_CP_TOKEN is empty (w1/m53:
 // the token was set nowhere in prod, so the API had been serving open behind
 // the NetworkPolicy alone). BEX_CP_INSECURE=1 is a loud local-dev override.
-func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore, rec *store.Reconciler, granter store.MembershipGranter, stripeBillingAdmin store.BillingAdmin, metricRegistry *prometheus.Registry, originMetrics *api.OriginMetrics, agentMetrics *agentsessions.CompletionMetrics, ghClient *github.Client, modelMinter *agentsession.ModelMinter, twoFactor *twofactor.Gate, opsRole *opsrole.Handler, identityClaims *identityclaims.Handler, settingsGuard *settingsguard.Handler, settingsChanged *settingsguard.Changed, platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway http.Handler, ready *serve.Readiness) {
+func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore, rec *store.Reconciler, granter store.MembershipGranter, stripeBillingAdmin store.BillingAdmin, metricRegistry *prometheus.Registry, originMetrics *api.OriginMetrics, agentMetrics *agentsessions.CompletionMetrics, ghClient *github.Client, modelMinter *agentsession.ModelMinter, twoFactor *twofactor.Gate, opsRole *opsrole.Handler, identityClaims *identityclaims.Handler, settingsGuard *settingsguard.Handler, settingsChanged *settingsguard.Changed, platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, managedOIDCPodTokens, objectGateway http.Handler, ready *serve.Readiness) {
 	// requireCPAuth ran in loadConfig — before migrations — so an empty
 	// BEX_CP_TOKEN (without the loud BEX_CP_INSECURE=1 local-dev override)
 	// never reaches this point.
@@ -1776,6 +1781,12 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 			})
 		}
 	}
+	// ADR116 D9 (w41/m9): the node driver managed-oidc.csi.bex.co asks here
+	// for one pod's Managed OIDC files, proving the pod with the pod's own
+	// ServiceAccount token, which the handler reviews; it holds no other
+	// credential. Late-bound: the issuer is built after :8091. Unbound (no
+	// issuer), it answers 503, and no pod mounts the driver's volume.
+	internalRoot.Handle("POST "+appv1alpha1.ManagedOIDCPodTokensPath, managedOIDCPodTokens)
 	// ADR112 D4: the public bucket gateway's two calls (which bucket is this
 	// host, and the bytes it sent), behind their own bearer, only when it is set.
 	if cfg.ObjectGatewayToken != "" {
@@ -2265,18 +2276,20 @@ func wireAgentSessions(deps *api.Deps, cfg *Config) {
 	deps.CustomDomainMeter = cfg.StripeCustomDomainMeter
 }
 
-// managedOIDCMinter is the Managed OIDC token worker
-// (docs/ADR116-managed-oidc.md D9), or nil when no issuer runs. It needs the
-// control-plane store for its single-writer lock and a cluster client to read
-// Apps and write their token Secrets.
-func managedOIDCMinter(srv *api.Server, st *store.PGStore, cl client.Client, reg prometheus.Registerer) *managedoidc.Minter {
+// managedOIDCWorkers is the Managed OIDC token worker and the node driver's
+// pod-token answer (docs/ADR116-managed-oidc.md D9; w41/m9), or nil and nil
+// when no issuer runs. The worker needs the control-plane store for its
+// single-writer lock; both need a cluster client, to read Apps and write
+// their token Secrets, and to review a pod's token and read the Pod.
+func managedOIDCWorkers(srv *api.Server, st *store.PGStore, cl client.Client, reg prometheus.Registerer) (*managedoidc.Minter, *managedoidc.PodTokens) {
 	if srv.OIDCIssuer == nil || st == nil || cl == nil {
-		return nil
+		return nil, nil
 	}
+	metrics := managedoidc.NewMetrics(reg)
 	m := managedoidc.NewMinter(cl, srv.OIDCIssuer)
 	m.Exclusive = st.RunExclusive
-	m.Metrics = managedoidc.NewMetrics(reg)
-	return m
+	m.Metrics = metrics
+	return m, &managedoidc.PodTokens{Client: cl, Issuer: srv.OIDCIssuer, Metrics: metrics}
 }
 
 func wireReconcilers(ctx context.Context, srv *api.Server, rec *store.Reconciler, st *store.PGStore, cl client.WithWatch, base *core.Base, cfg *Config, minter *managedoidc.Minter) {

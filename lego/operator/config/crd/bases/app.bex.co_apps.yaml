@@ -1321,6 +1321,15 @@ spec:
                       belongs to.
                     format: int64
                     type: integer
+                  instanceTokens:
+                    description: |-
+                      InstanceTokens records that the release's pods each read tokens of
+                      their own, signed with a jti for that pod, from a volume of
+                      ManagedOIDCCSIDriver (w41/m9). A decision without it, recorded before
+                      the driver or restored from a template that mounts the shared
+                      <app>-oidc Secret, keeps that Secret for the life of its release. A
+                      build decision never sets it: builds read <app>-oidc-build.
+                    type: boolean
                   mongodbAtlas:
                     description: |-
                       MongoDBAtlas is the release's MongoDB Atlas input, set when its
@@ -2059,6 +2068,15 @@ spec:
                       belongs to.
                     format: int64
                     type: integer
+                  instanceTokens:
+                    description: |-
+                      InstanceTokens records that the release's pods each read tokens of
+                      their own, signed with a jti for that pod, from a volume of
+                      ManagedOIDCCSIDriver (w41/m9). A decision without it, recorded before
+                      the driver or restored from a template that mounts the shared
+                      <app>-oidc Secret, keeps that Secret for the life of its release. A
+                      build decision never sets it: builds read <app>-oidc-build.
+                    type: boolean
                   mongodbAtlas:
                     description: |-
                       MongoDBAtlas is the release's MongoDB Atlas input, set when its

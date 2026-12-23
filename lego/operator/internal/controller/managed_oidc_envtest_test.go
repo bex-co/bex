@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,23 +63,90 @@ func TestWithManagedOIDCReplacesTheServicesOwnValueAndKeepsPortLast(t *testing.T
 }
 
 // TestTemplateManagedOIDCReadsWhatTheProjectionWrote: a restored template's
-// mounts are recognized from the platform’s Secret projection, so a cancel
-// that restores a release keeps its tokens minted.
+// mounts and delivery are recognized from the platform's projection, the
+// shared Secret's or the driver's volume, so a cancel that restores a release
+// keeps its tokens signed the way its pods read them.
 func TestTemplateManagedOIDCReadsWhatTheProjectionWrote(t *testing.T) {
 	aws, _ := appv1alpha1.ManagedOIDCProviderNamed("aws")
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web"}}
-	var tmpl corev1.PodTemplateSpec
-	tmpl.Spec.Containers = []corev1.Container{{Name: appContainerName, Env: []corev1.EnvVar{{Name: portEnvName, Value: "10000"}}}}
-	withManagedOIDCPod(&tmpl, app, oidcMounts{providers: []appv1alpha1.ManagedOIDCProvider{aws}})
-	if got, renderFileNames := templateManagedOIDC(tmpl); len(got) != 1 || got[0] != "aws" || !renderFileNames {
-		t.Fatalf("providers read back = %v, want [aws]", got)
-	}
-	if _, ok := tmpl.Annotations[managedOIDCGCPAnnotation]; ok {
-		t.Fatalf("a template without GCP carries the GCP inputs annotation: %v", tmpl.Annotations)
+	for _, instanceTokens := range []bool{false, true} {
+		var tmpl corev1.PodTemplateSpec
+		tmpl.Spec.Containers = []corev1.Container{{Name: appContainerName, Env: []corev1.EnvVar{{Name: portEnvName, Value: "10000"}}}}
+		withManagedOIDCPod(&tmpl, app, oidcMounts{providers: []appv1alpha1.ManagedOIDCProvider{aws}, instanceTokens: instanceTokens})
+		got := templateManagedOIDC(tmpl)
+		if got == nil || !slices.Equal(got.Providers, []string{"aws"}) || !got.RenderFileNames || got.InstanceTokens != instanceTokens {
+			t.Fatalf("instance tokens %v: decision read back = %+v, want [aws] with Render's names", instanceTokens, got)
+		}
+		if _, ok := tmpl.Annotations[managedOIDCGCPAnnotation]; ok {
+			t.Fatalf("a template without GCP carries the GCP inputs annotation: %v", tmpl.Annotations)
+		}
 	}
 	user := corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: appContainerName, Env: []corev1.EnvVar{{Name: oidcFileEnv, Value: "/tmp/mine"}}}}}}
-	if got, renderFileNames := templateManagedOIDC(user); len(got) != 0 || renderFileNames {
-		t.Fatalf("a service's own %s is no mount: %v", oidcFileEnv, got)
+	if got := templateManagedOIDC(user); got != nil {
+		t.Fatalf("a service's own %s is no mount: %+v", oidcFileEnv, got)
+	}
+	other := corev1.PodTemplateSpec{Spec: corev1.PodSpec{Volumes: []corev1.Volume{{Name: managedOIDCVolumeName,
+		VolumeSource: corev1.VolumeSource{CSI: &corev1.CSIVolumeSource{Driver: "other.csi.example", VolumeAttributes: map[string]string{"providers": "aws"}}}}}}}
+	if got := templateManagedOIDC(other); got != nil {
+		t.Fatalf("another driver's volume is no mount: %+v", got)
+	}
+}
+
+// TestADriverDeliveredReleaseMountsItsOwnTokens (w41/m9, ADR116 D9
+// amendment): a release decided with instance tokens mounts a read-only
+// volume of managed-oidc.csi.bex.co whose attributes record its providers
+// and its GCP and Atlas inputs, sets the same file variables, carries no
+// inputs annotation, and a cancel that restores the template records the
+// same decision.
+func TestADriverDeliveredReleaseMountsItsOwnTokens(t *testing.T) {
+	st := &appv1alpha1.ManagedOIDCStatus{Generation: 4, Providers: []string{"aws", "gcp", "mongodb-atlas"}, PlanAllowed: true, RenderFileNames: true, InstanceTokens: true,
+		GCP:          &appv1alpha1.ManagedOIDCGCP{WorkloadIdentityProvider: "projects/123/locations/global/workloadIdentityPools/p/providers/x", ServiceAccountEmail: "ci@p.iam.gserviceaccount.com"},
+		MongoDBAtlas: &appv1alpha1.ManagedOIDCAtlas{Audience: "atlas-prod"}}
+	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Generation: 4}}
+	app.Status.ManagedOIDC = st
+	var tmpl corev1.PodTemplateSpec
+	tmpl.Spec.Containers = []corev1.Container{{Name: appContainerName, Env: []corev1.EnvVar{{Name: portEnvName, Value: "10000"}}}}
+	withManagedOIDCPod(&tmpl, app, mountsOf(st))
+	if len(tmpl.Spec.Volumes) != 1 || tmpl.Spec.Volumes[0].CSI == nil || tmpl.Spec.Volumes[0].Secret != nil {
+		t.Fatalf("volumes = %+v, want the driver's volume alone", tmpl.Spec.Volumes)
+	}
+	csi := tmpl.Spec.Volumes[0].CSI
+	wantAttrs := map[string]string{
+		"providers":                   "aws,gcp,mongodb-atlas",
+		"gcpWorkloadIdentityProvider": st.GCP.WorkloadIdentityProvider,
+		"gcpServiceAccountEmail":      st.GCP.ServiceAccountEmail,
+		"mongodbAtlasAudience":        "atlas-prod",
+	}
+	if csi.Driver != "managed-oidc.csi.bex.co" || csi.ReadOnly == nil || !*csi.ReadOnly || !maps.Equal(csi.VolumeAttributes, wantAttrs) {
+		t.Fatalf("CSI volume = %+v, want the driver, read-only, attributes %v", csi, wantAttrs)
+	}
+	c := tmpl.Spec.Containers[0]
+	if !slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+		return equality.Semantic.DeepEqual(m, corev1.VolumeMount{Name: managedOIDCVolumeName, MountPath: "/var/lib/render/oidc", ReadOnly: true})
+	}) {
+		t.Fatalf("mounts = %+v", c.VolumeMounts)
+	}
+	for name, value := range map[string]string{
+		oidcFileEnv:                         oidcFilePath,
+		"GOOGLE_APPLICATION_CREDENTIALS":    "/var/lib/render/oidc/gcp-credentials.json",
+		"MONGODB_ATLAS_IDENTITY_TOKEN_FILE": "/var/lib/render/oidc/mongodb-atlas.jwt",
+	} {
+		if !slices.Contains(c.Env, corev1.EnvVar{Name: name, Value: value}) {
+			t.Fatalf("env lacks %s=%s: %+v", name, value, c.Env)
+		}
+	}
+	if c.Env[len(c.Env)-1].Name != portEnvName {
+		t.Fatalf("PORT is not last: %+v", c.Env)
+	}
+	if len(tmpl.Annotations) != 0 {
+		t.Fatalf("a driver-delivered template carries inputs annotations: %v", tmpl.Annotations)
+	}
+	app.Status.ManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 9, Providers: []string{"openai"}, PlanAllowed: true, RenderFileNames: true, InstanceTokens: true}
+	recordManagedOIDCOf(app, tmpl)
+	restored := *app.Status.ManagedOIDC
+	restored.Generation = st.Generation
+	if !equality.Semantic.DeepEqual(&restored, st) {
+		t.Fatalf("restored decision = %+v, want the template's %+v", &restored, st)
 	}
 }
 
@@ -205,7 +273,7 @@ func TestExistingManagedOIDCReleaseRetainsItsCredentialPaths(t *testing.T) {
 var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 	var r *AppReconciler
 	BeforeEach(func() {
-		r = &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes}
+		r = &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes, ManagedOIDCInstanceTokens: true}
 	})
 	pass := func(nn types.NamespacedName) {
 		GinkgoHelper()
@@ -267,26 +335,22 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		Fail("no app container")
 		return corev1.Container{}
 	}
-	// expectMountedProviders checks the token directory on spec lists
-	// exactly files, one per provider, and the app container names each with
-	// its provider's variable.
-	expectMountedProviders := func(spec corev1.PodSpec, app string, files map[string]string) {
+	// tokenVolume is spec's token directory.
+	tokenVolume := func(spec corev1.PodSpec) *corev1.Volume {
 		GinkgoHelper()
-		var vol *corev1.Volume
 		for i := range spec.Volumes {
 			if spec.Volumes[i].Name == managedOIDCVolumeName {
-				vol = &spec.Volumes[i]
+				return &spec.Volumes[i]
 			}
 		}
-		Expect(vol).NotTo(BeNil(), "the token volume")
-		Expect(vol.Secret).NotTo(BeNil())
-		Expect(vol.Secret.SecretName).To(Equal(app + "-oidc"))
-		Expect(vol.Secret.Optional).To(BeNil(), "required: the container waits for its token")
-		items := make([]corev1.KeyToPath, 0, len(files))
-		for _, file := range files {
-			items = append(items, corev1.KeyToPath{Key: file, Path: file})
-		}
-		Expect(vol.Secret.Items).To(ConsistOf(items))
+		Fail("no token volume")
+		return nil
+	}
+	// expectFileVariables checks the token directory is mounted read-only
+	// at Render's path, the app container names each of files with its
+	// provider's variable, and no other provider's.
+	expectFileVariables := func(spec corev1.PodSpec, files map[string]string) {
+		GinkgoHelper()
 		c := appContainerOf(spec)
 		Expect(c.VolumeMounts).To(ContainElement(corev1.VolumeMount{Name: managedOIDCVolumeName, MountPath: "/var/lib/render/oidc", ReadOnly: true}))
 		for fileEnv, file := range files {
@@ -308,10 +372,46 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		}
 		Expect(c.Env[len(c.Env)-1].Name).To(Equal(portEnvName), "PORT stays last")
 	}
+	// expectMountedProviders checks a release decided since w41/m9: the
+	// driver's read-only volume, whose attributes name exactly the providers
+	// of files, and the app container names each file with its provider's
+	// variable. It returns the volume's attributes.
+	expectMountedProviders := func(spec corev1.PodSpec, app string, files map[string]string) map[string]string {
+		GinkgoHelper()
+		vol := tokenVolume(spec)
+		Expect(vol.Secret).To(BeNil(), "a release decided now does not read the shared %s-oidc", app)
+		Expect(vol.CSI).NotTo(BeNil(), "the driver's volume")
+		Expect(vol.CSI.Driver).To(Equal("managed-oidc.csi.bex.co"))
+		Expect(vol.CSI.ReadOnly).To(Equal(new(true)))
+		var providers []string
+		for _, p := range appv1alpha1.ManagedOIDCProviders {
+			if _, mounted := files[p.FileEnv]; mounted {
+				providers = append(providers, p.Name)
+			}
+		}
+		Expect(vol.CSI.VolumeAttributes).To(HaveKeyWithValue("providers", strings.Join(providers, ",")))
+		expectFileVariables(spec, files)
+		return vol.CSI.VolumeAttributes
+	}
+	// expectSharedSecret checks a release decided before w41/m9: the shared
+	// Secret, listing exactly files, one per provider.
+	expectSharedSecret := func(spec corev1.PodSpec, app string, files map[string]string) {
+		GinkgoHelper()
+		vol := tokenVolume(spec)
+		Expect(vol.Secret).NotTo(BeNil())
+		Expect(vol.Secret.SecretName).To(Equal(app + "-oidc"))
+		Expect(vol.Secret.Optional).To(BeNil(), "required: the container waits for its token")
+		items := make([]corev1.KeyToPath, 0, len(files))
+		for _, file := range files {
+			items = append(items, corev1.KeyToPath{Key: file, Path: file})
+		}
+		Expect(vol.Secret.Items).To(ConsistOf(items))
+		expectFileVariables(spec, files)
+	}
 	// expectMounted checks the AWS token directory and its variable on spec.
 	expectMounted := func(spec corev1.PodSpec, app string) {
 		GinkgoHelper()
-		expectMountedProviders(spec, app, map[string]string{oidcFileEnv: "aws.jwt"})
+		Expect(expectMountedProviders(spec, app, map[string]string{oidcFileEnv: "aws.jwt"})).To(HaveLen(1), "AWS needs no inputs")
 	}
 	expectNotMounted := func(spec corev1.PodSpec) {
 		GinkgoHelper()
@@ -323,7 +423,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		}
 	}
 
-	It("uses the selected legacy token path on Restart and rollback into new generations", func() {
+	It("uses the selected release's token path and delivery on Restart and rollback into new generations", func() {
 		nn := create("oidc-legacy-restart", true, func(app *appv1alpha1.App) {
 			app.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}}
 		})
@@ -331,12 +431,31 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		serveEnvtestRelease(nn, func() { passN(nn) })
 		app := envtestApp(nn)
 		generation := releaseGeneration(app)
+		// A Restart of a release decided since w41/m9 keeps the driver.
+		update(nn, func(app *appv1alpha1.App) {
+			next := app.Generation + 1
+			app.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{
+				Generation: next, SourceGeneration: generation, Image: app.Status.Image, PreserveGroupValues: true,
+			}
+			metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(next, 10))
+		})
+		passN(nn)
+		Expect(envtestApp(nn).Status.ManagedOIDC.InstanceTokens).To(BeTrue())
+		expectMounted(envtestDeployment(nn).Spec.Template.Spec, nn.Name)
+		serveEnvtestRelease(nn, func() { passN(nn) })
+
+		// The selected release was decided before w7/m881 and w41/m9: the
+		// shared Secret under the legacy name.
 		legacy, err := r.readRuntimeConfigRecord(ctx, app, generation)
 		Expect(err).NotTo(HaveOccurred())
 		for i := range legacy.template.Spec.Volumes {
 			v := &legacy.template.Spec.Volumes[i]
 			if v.Name == managedOIDCVolumeName {
-				v.Secret.Items = []corev1.KeyToPath{{Key: "aws-token", Path: "aws-token"}}
+				v.VolumeSource = corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+					SecretName: appv1alpha1.ManagedOIDCSecretName(nn.Name), DefaultMode: new(corev1.SecretVolumeSourceDefaultMode),
+					Items: []corev1.KeyToPath{{Key: "aws-token", Path: "aws-token"}},
+				}}
 			}
 		}
 		for i := range legacy.template.Spec.Containers {
@@ -362,7 +481,8 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 			st := envtestApp(nn).Status.ManagedOIDC
 			Expect(st.Generation).To(BeNumerically(">", generation))
 			Expect(st.RenderFileNames).To(BeFalse())
-			expectMountedProviders(envtestDeployment(nn).Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws-token"})
+			Expect(st.InstanceTokens).To(BeFalse(), "a restart or rollback keeps the selected release's delivery")
+			expectSharedSecret(envtestDeployment(nn).Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws-token"})
 			serveEnvtestRelease(nn, func() { passN(nn) })
 		}
 	})
@@ -447,17 +567,12 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		passN(nn)
 		tmpl := envtestDeployment(nn).Spec.Template
 		spec := tmpl.Spec
-		var vol *corev1.Volume
-		for i := range spec.Volumes {
-			if spec.Volumes[i].Name == managedOIDCVolumeName {
-				vol = &spec.Volumes[i]
-			}
-		}
-		Expect(vol).NotTo(BeNil(), "the token volume")
-		Expect(vol.Secret.Items).To(Equal([]corev1.KeyToPath{
-			{Key: "aws.jwt", Path: "aws.jwt"},
-			{Key: "gcp.jwt", Path: "gcp.jwt"},
-			{Key: "gcp-credentials-jwt.json", Path: "gcp-credentials.json"},
+		// The pod's own volume records what bex-api signs and writes for it:
+		// gcp.jwt, and gcp-credentials.json naming it.
+		Expect(tokenVolume(spec).CSI.VolumeAttributes).To(Equal(map[string]string{
+			"providers":                   "aws,gcp",
+			"gcpWorkloadIdentityProvider": provider,
+			"gcpServiceAccountEmail":      "svc@my-project.iam.gserviceaccount.com",
 		}))
 		c := appContainerOf(spec)
 		var named []corev1.EnvVar
@@ -474,8 +589,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		st := envtestApp(nn).Status.ManagedOIDC
 		Expect(st.Mounted()).To(Equal([]string{"aws", "gcp"}))
 		Expect(st.GCP).To(Equal(&want))
-		Expect(tmpl.Annotations).To(HaveKeyWithValue(managedOIDCGCPAnnotation,
-			`{"workloadIdentityProvider":"`+provider+`","serviceAccountEmail":"svc@my-project.iam.gserviceaccount.com"}`))
+		Expect(tmpl.Annotations).NotTo(HaveKey(managedOIDCGCPAnnotation), "the volume's attributes carry the inputs")
 		serveEnvtestRelease(nn, func() { passN(nn) })
 
 		// The next deploy names the project by its id: AWS stays, GCP goes,
@@ -495,11 +609,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		Expect(st.GCP.Refused).To(ContainSubstring(`names project "my-project" by its ID`))
 		Expect(st.GCP.WorkloadIdentityProvider).To(BeEmpty(), "nothing to mint for")
 		tmpl = envtestDeployment(nn).Spec.Template
-		for _, v := range tmpl.Spec.Volumes {
-			if v.Name == managedOIDCVolumeName {
-				Expect(v.Secret.Items).To(Equal([]corev1.KeyToPath{{Key: "aws.jwt", Path: "aws.jwt"}}))
-			}
-		}
+		Expect(tokenVolume(tmpl.Spec).CSI.VolumeAttributes).To(Equal(map[string]string{"providers": "aws"}))
 		named = nil
 		for _, e := range appContainerOf(tmpl.Spec).Env {
 			if e.Name == "GOOGLE_APPLICATION_CREDENTIALS" {
@@ -524,11 +634,12 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		})
 		passN(nn)
 		tmpl := envtestDeployment(nn).Spec.Template
-		expectMountedProviders(tmpl.Spec, nn.Name, map[string]string{atlasFileEnv: "mongodb-atlas.jwt"})
+		Expect(expectMountedProviders(tmpl.Spec, nn.Name, map[string]string{atlasFileEnv: "mongodb-atlas.jwt"})).
+			To(HaveKeyWithValue("mongodbAtlasAudience", "mongodb-atlas-prod"))
 		st := envtestApp(nn).Status.ManagedOIDC
 		Expect(st.Mounted()).To(Equal([]string{"mongodb-atlas"}))
 		Expect(st.MongoDBAtlas).To(Equal(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-prod"}))
-		Expect(tmpl.Annotations).To(HaveKeyWithValue(managedOIDCAtlasAnnotation, `{"audience":"mongodb-atlas-prod"}`))
+		Expect(tmpl.Annotations).NotTo(HaveKey(managedOIDCAtlasAnnotation))
 		Expect(tmpl.Annotations).NotTo(HaveKey(managedOIDCGCPAnnotation))
 		serveEnvtestRelease(nn, func() { passN(nn) })
 
@@ -545,7 +656,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		passN(nn)
 		st = envtestApp(nn).Status.ManagedOIDC
 		Expect(st.MongoDBAtlas).To(Equal(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-staging"}))
-		Expect(envtestDeployment(nn).Spec.Template.Annotations).To(HaveKeyWithValue(managedOIDCAtlasAnnotation, `{"audience":"mongodb-atlas-staging"}`))
+		Expect(tokenVolume(envtestDeployment(nn).Spec.Template.Spec).CSI.VolumeAttributes).To(HaveKeyWithValue("mongodbAtlasAudience", "mongodb-atlas-staging"))
 		serveEnvtestRelease(nn, func() { passN(nn) })
 
 		// A deploy with a third audience is canceled before it reaches the
@@ -564,6 +675,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		})
 		passN(nn)
 		Expect(envtestDeployment(nn).Spec.Template.Annotations).To(Equal(served.Annotations))
+		Expect(tokenVolume(envtestDeployment(nn).Spec.Template.Spec).CSI.VolumeAttributes).To(Equal(tokenVolume(served.Spec).CSI.VolumeAttributes))
 		st = envtestApp(nn).Status.ManagedOIDC
 		Expect(st.Mounted()).To(Equal([]string{"mongodb-atlas"}))
 		Expect(st.MongoDBAtlas).To(Equal(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-staging"}),
@@ -729,13 +841,76 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		passN(nn)
 		cron := &batchv1.CronJob{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: appv1alpha1.CronJobName(nn.Name), Namespace: nn.Namespace}, cron)).To(Succeed())
-		expectMountedProviders(cron.Spec.JobTemplate.Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws.jwt", atlasFileEnv: "mongodb-atlas.jwt"})
-		Expect(cron.Spec.JobTemplate.Spec.Template.Annotations).To(HaveKeyWithValue(managedOIDCAtlasAnnotation, `{"audience":"mongodb-atlas-prod"}`))
+		Expect(expectMountedProviders(cron.Spec.JobTemplate.Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws.jwt", atlasFileEnv: "mongodb-atlas.jwt"})).
+			To(HaveKeyWithValue("mongodbAtlasAudience", "mongodb-atlas-prod"))
 		// The template compares equal to itself on the next pass: nothing churns.
 		before := cron.Spec.JobTemplate.Spec.Template.DeepCopy()
 		passN(nn)
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: appv1alpha1.CronJobName(nn.Name), Namespace: nn.Namespace}, cron)).To(Succeed())
 		Expect(equality.Semantic.DeepEqual(*before, cron.Spec.JobTemplate.Spec.Template)).To(BeTrue())
+	})
+
+	// w41/m9, the D9 amendment: a release decided before the driver keeps
+	// the shared Secret until its next deploy, a cancel back to it restores
+	// the Secret and records that delivery (so bex-api keeps minting it), and
+	// the next deploy that goes through reads tokens of its own.
+	It("keeps the shared Secret for a release decided before per-instance tokens until its next deploy (w41/m9)", func() {
+		nn := create("oidc-transition", true, func(a *appv1alpha1.App) {
+			a.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}}
+		})
+		passN(nn)
+		app := envtestApp(nn)
+		generation := releaseGeneration(app)
+		app.Status.ManagedOIDC.InstanceTokens = false
+		Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
+		passN(nn)
+		shared := map[string]string{oidcFileEnv: "aws.jwt"}
+		expectSharedSecret(envtestDeployment(nn).Spec.Template.Spec, nn.Name, shared)
+		serveEnvtestRelease(nn, func() { passN(nn) })
+		// Its recorded template is the shared Secret's, as a release decided
+		// before the driver recorded it.
+		record, err := r.readRuntimeConfigRecord(ctx, envtestApp(nn), generation)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(templateManagedOIDC(record.template).InstanceTokens).To(BeFalse())
+		before := envtestDeployment(nn).Spec.Template.DeepCopy()
+		passN(nn)
+		Expect(equality.Semantic.DeepEqual(*before, envtestDeployment(nn).Spec.Template)).To(BeTrue(), "a decision never rolls a running release")
+
+		// A deploy canceled before it reaches the Deployment: the served
+		// template, Secret and all, and its delivery come back.
+		update(nn, func(a *appv1alpha1.App) {
+			a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			stampRelease(a)
+		})
+		update(nn, func(a *appv1alpha1.App) {
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationCanceledReleaseGeneration, strconv.FormatInt(a.Generation, 10))
+		})
+		passN(nn)
+		expectSharedSecret(envtestDeployment(nn).Spec.Template.Spec, nn.Name, shared)
+		st := envtestApp(nn).Status.ManagedOIDC
+		Expect(st.InstanceTokens).To(BeFalse(), "bex-api keeps writing the Secret the restored pods read")
+		Expect(st.Mounted()).To(Equal([]string{"aws"}))
+
+		// The next deploy reads tokens of its own.
+		update(nn, func(a *appv1alpha1.App) {
+			a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(a.Generation+1, 10))
+		})
+		passN(nn)
+		Expect(envtestApp(nn).Status.ManagedOIDC.InstanceTokens).To(BeTrue())
+		expectMounted(envtestDeployment(nn).Spec.Template.Spec, nn.Name)
+	})
+
+	// Until the node driver runs on every tenant node, the operator decides
+	// as before: a new release reads the shared Secret (w41/m9 rollout).
+	It("keeps the shared Secret for a new release while the driver is not on (w41/m9)", func() {
+		r.ManagedOIDCInstanceTokens = false
+		nn := create("oidc-driver-off", true, func(a *appv1alpha1.App) {
+			a.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}}
+		})
+		passN(nn)
+		Expect(envtestApp(nn).Status.ManagedOIDC.InstanceTokens).To(BeFalse())
+		expectSharedSecret(envtestDeployment(nn).Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws.jwt"})
 	})
 
 	It("mounts the token in the pre-deploy step", func() {

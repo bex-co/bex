@@ -4,15 +4,18 @@
 #
 # Emits the .metadata.name of every Deployment/DaemonSet that is NOT one of the
 # deliberately-privileged exemptions (egress-meter; apiserver-handoff, w9/m1192,
-# which must be root to move a static pod manifest kubeadm owns, and whose
-# whole privilege set scripts/gitops-validate.sh pins) AND is below the hardened
+# which must be root to move a static pod manifest kubeadm owns; oidc-csi,
+# w41/m9, Managed OIDC's node driver, which must mount into the kubelet's pod
+# directory; scripts/gitops-validate.sh pins the whole privilege set of the
+# first two, and lego/operator/internal/oidccsi/manifests_test.go the third's)
+# AND is below the hardened
 # baseline: pod-level runAsNonRoot:true + seccompProfile RuntimeDefault, and each
 # container allowPrivilegeEscalation:false + readOnlyRootFilesystem:true +
 # capabilities.drop containing ALL. Fail-closed: a MISSING field (a workload with
 # no securityContext at all — the static-server bug) is non-compliant, not passed.
 # Run with `yq ea` over a rendered (multi-doc) manifest stream.
 select(.kind == "Deployment" or .kind == "DaemonSet")
-| select(.metadata.name != "bex-egress-meter" and .metadata.name != "bex-apiserver-handoff")
+| select(.metadata.name != "bex-egress-meter" and .metadata.name != "bex-apiserver-handoff" and .metadata.name != "bex-oidc-csi")
 | select(
     (.spec.template.spec.securityContext.runAsNonRoot != true)
     or (.spec.template.spec.securityContext.seccompProfile.type != "RuntimeDefault")

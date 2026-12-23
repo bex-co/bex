@@ -29,47 +29,55 @@ import (
 )
 
 // Managed OIDC delivery (docs/ADR116-managed-oidc.md D9, w2/m477; D10,
-// w2/m478; D11, w2/m479; D13, w41/m6). A release whose environment sets a
-// provider's trigger variable (AWS_ROLE_ARN, GCP_WORKLOAD_IDENTITY_PROVIDER,
-// ANTHROPIC_FEDERATION_RULE_ID, OPENAI_IDENTITY_PROVIDER_ID,
-// MONGODB_ATLAS_OIDC_AUDIENCE), in a workspace whose plan includes Managed
-// OIDC (LabelManagedOIDC), mounts the App's token Secret read-only at
-// /var/lib/render/oidc and gets each provider's file variable
-// (AWS_WEB_IDENTITY_TOKEN_FILE, GOOGLE_APPLICATION_CREDENTIALS,
+// w2/m478; D11, w2/m479; D13, w41/m6; the D9 amendment, w41/m9). A release
+// whose environment sets a provider's trigger variable (AWS_ROLE_ARN,
+// GCP_WORKLOAD_IDENTITY_PROVIDER, ANTHROPIC_FEDERATION_RULE_ID,
+// OPENAI_IDENTITY_PROVIDER_ID, MONGODB_ATLAS_OIDC_AUDIENCE), in a workspace
+// whose plan includes Managed OIDC (LabelManagedOIDC), mounts a token
+// directory read-only at /var/lib/render/oidc and gets each provider's file
+// variable (AWS_WEB_IDENTITY_TOKEN_FILE, GOOGLE_APPLICATION_CREDENTIALS,
 // ANTHROPIC_IDENTITY_TOKEN_FILE, OPENAI_IDENTITY_TOKEN_FILE,
 // MONGODB_ATLAS_IDENTITY_TOKEN_FILE) in every container bex runs for it:
-// instances, cron runs, the pre-deploy step and
-// the initial deploy hook (which copies the instance's template). SSH and
-// shell sessions exec into an instance and inherit both. bex-api mints the
-// Secret and keeps it fresh; the operator never sees a token. A release that
-// sets no trigger gets a pod template without a trace of any of it.
+// instances, cron runs, the pre-deploy step and the initial deploy hook
+// (which copies the instance's template). SSH and shell sessions exec into an
+// instance and inherit both. A release decided since w41/m9 mounts a volume
+// of the node driver managed-oidc.csi.bex.co, whose attributes record the
+// release's providers and inputs, so each pod reads tokens of its own, each
+// with a jti. A release decided before mounts the App's shared <app>-oidc
+// Secret until its next deploy. bex-api signs either way; the operator never
+// sees a token. A release that sets no trigger gets a pod template without a
+// trace of any of it.
 
 // managedOIDCVolumeName names the token directory's volume.
 const managedOIDCVolumeName = "bex-oidc"
 
 // managedOIDCGCPAnnotation and managedOIDCAtlasAnnotation carry, on a pod
 // template that mounts GCP's credential configuration or MongoDB Atlas's
-// token, the inputs it was decided with (JSON ManagedOIDCGCP and
-// ManagedOIDCAtlas), so a cancel that restores the template verbatim restores
-// what bex-api writes for it too: the configuration, and the audience each
-// token is minted for. A template that mounts neither carries neither.
+// token from the shared Secret, the inputs it was decided with (JSON
+// ManagedOIDCGCP and ManagedOIDCAtlas), so a cancel that restores the
+// template verbatim restores what bex-api writes for it too: the
+// configuration, and the audience each token is minted for. A template that
+// mounts neither carries neither, and neither does one that mounts the
+// driver's volume, whose attributes hold the same inputs.
 const (
 	managedOIDCGCPAnnotation   = "app.bex.co/managed-oidc-gcp"
 	managedOIDCAtlasAnnotation = "app.bex.co/managed-oidc-mongodb-atlas"
 )
 
 // oidcMounts is a release's Managed OIDC mounts: the providers whose files
-// its pods read and, for those whose audience the release fixes (GCP,
-// MongoDB Atlas), the inputs it recorded. The zero value mounts nothing.
+// its pods read, for those whose audience the release fixes (GCP, MongoDB
+// Atlas) the inputs it recorded, and whether each pod reads tokens of its own
+// (the driver's volume) or the shared Secret. The zero value mounts nothing.
 type oidcMounts struct {
-	providers []appv1alpha1.ManagedOIDCProvider
-	gcp       *appv1alpha1.ManagedOIDCGCP
-	atlas     *appv1alpha1.ManagedOIDCAtlas
+	providers      []appv1alpha1.ManagedOIDCProvider
+	gcp            *appv1alpha1.ManagedOIDCGCP
+	atlas          *appv1alpha1.ManagedOIDCAtlas
+	instanceTokens bool
 }
 
 // mountsOf is the mounts st decides.
 func mountsOf(st *appv1alpha1.ManagedOIDCStatus) oidcMounts {
-	m := oidcMounts{providers: st.MountedProviders()}
+	m := oidcMounts{providers: st.MountedProviders(), instanceTokens: st != nil && st.InstanceTokens}
 	if slices.ContainsFunc(m.providers, isGCP) {
 		m.gcp = st.GCP
 	}
@@ -124,11 +132,17 @@ func (r *AppReconciler) managedOIDC(ctx context.Context, app, view *appv1alpha1.
 		if decision, err = r.decideManagedOIDC(ctx, app, view, gen); err != nil {
 			return oidcMounts{}, err
 		}
+		// A release decided now reads tokens of its own in each pod, each
+		// with a jti, where the driver runs (D9 amendment, w41/m9).
+		decision.InstanceTokens = r.ManagedOIDCInstanceTokens
 		// Restart and rollback materialize a historical template into a new
-		// generation. That template still names the selected release's files.
+		// generation. That template still names the selected release's files
+		// and its delivery: a release decided before w41/m9 keeps the shared
+		// Secret until its next deploy.
 		if record != nil {
-			if providers, renderFileNames := templateManagedOIDC(record.template); len(providers) > 0 {
-				decision.RenderFileNames = renderFileNames
+			if restored := templateManagedOIDC(record.template); restored != nil && len(restored.Providers) > 0 {
+				decision.RenderFileNames = restored.RenderFileNames
+				decision.InstanceTokens = restored.InstanceTokens
 			}
 		}
 	}
@@ -179,58 +193,92 @@ func (r *AppReconciler) decideManagedOIDC(ctx context.Context, app, view *appv1a
 
 // recordManagedOIDCOf records the decision a restored template carries: a
 // cancel over a served release re-applies that release's recorded template
-// verbatim, so its mounts, not a fresh decision, are what the pods read and
-// what bex-api must keep minting for.
+// verbatim, so its mounts and its delivery, not a fresh decision, are what
+// the pods read and what bex-api must keep signing for.
 func recordManagedOIDCOf(app *appv1alpha1.App, tmpl corev1.PodTemplateSpec) {
-	names, renderFileNames := templateManagedOIDC(tmpl)
-	st := &appv1alpha1.ManagedOIDCStatus{Generation: releaseGeneration(app), Providers: names, PlanAllowed: len(names) > 0, RenderFileNames: renderFileNames}
-	if slices.Contains(names, appv1alpha1.ManagedOIDCGCPName) {
+	st := templateManagedOIDC(tmpl)
+	if st == nil {
+		st = &appv1alpha1.ManagedOIDCStatus{}
+	}
+	st.Generation = releaseGeneration(app)
+	st.PlanAllowed = len(st.Providers) > 0
+	app.Status.ManagedOIDC = st
+}
+
+// templateManagedOIDC reads a template's decision back from its token
+// volume: the driver's volume records it in its attributes; the shared
+// Secret's lists each provider's file, and the inputs annotations carry GCP's
+// and Atlas's. nil for a template that mounts neither.
+func templateManagedOIDC(tmpl corev1.PodTemplateSpec) *appv1alpha1.ManagedOIDCStatus {
+	i := slices.IndexFunc(tmpl.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == managedOIDCVolumeName })
+	if i < 0 {
+		return nil
+	}
+	volume := tmpl.Spec.Volumes[i]
+	switch {
+	case volume.CSI != nil && volume.CSI.Driver == appv1alpha1.ManagedOIDCCSIDriver:
+		st, err := appv1alpha1.ManagedOIDCStatusFromCSIAttributes(volume.CSI.VolumeAttributes)
+		if err != nil {
+			return nil
+		}
+		return st
+	case volume.Secret == nil:
+		return nil
+	}
+	st := &appv1alpha1.ManagedOIDCStatus{}
+	for _, p := range appv1alpha1.ManagedOIDCProviders {
+		if slices.ContainsFunc(volume.Secret.Items, func(item corev1.KeyToPath) bool { return item.Path == p.File }) {
+			st.RenderFileNames = true
+			st.Providers = append(st.Providers, p.Name)
+		} else if slices.ContainsFunc(volume.Secret.Items, func(item corev1.KeyToPath) bool { return item.Path == p.LegacyFile() }) {
+			st.Providers = append(st.Providers, p.Name)
+		}
+	}
+	if slices.Contains(st.Providers, appv1alpha1.ManagedOIDCGCPName) {
 		var gcp appv1alpha1.ManagedOIDCGCP
 		if json.Unmarshal([]byte(tmpl.Annotations[managedOIDCGCPAnnotation]), &gcp) == nil && gcp.WorkloadIdentityProvider != "" {
 			st.GCP = &gcp
 		}
 	}
-	if slices.Contains(names, appv1alpha1.ManagedOIDCMongoDBAtlasName) {
+	if slices.Contains(st.Providers, appv1alpha1.ManagedOIDCMongoDBAtlasName) {
 		var atlas appv1alpha1.ManagedOIDCAtlas
 		if json.Unmarshal([]byte(tmpl.Annotations[managedOIDCAtlasAnnotation]), &atlas) == nil && atlas.Audience != "" {
 			st.MongoDBAtlas = &atlas
 		}
 	}
-	app.Status.ManagedOIDC = st
+	return st
 }
 
-// templateManagedOIDC reads the provider and file decisions back from the
-// restored template's platform-managed Secret mount.
-func templateManagedOIDC(tmpl corev1.PodTemplateSpec) ([]string, bool) {
-	var names []string
-	var renderFileNames bool
-	for _, volume := range tmpl.Spec.Volumes {
-		if volume.Name != managedOIDCVolumeName || volume.Secret == nil {
-			continue
-		}
-		for _, p := range appv1alpha1.ManagedOIDCProviders {
-			if slices.ContainsFunc(volume.Secret.Items, func(item corev1.KeyToPath) bool { return item.Path == p.File }) {
-				renderFileNames = true
-				names = append(names, p.Name)
-			} else if slices.ContainsFunc(volume.Secret.Items, func(item corev1.KeyToPath) bool { return item.Path == p.LegacyFile() }) {
-				names = append(names, p.Name)
-			}
-		}
-		break
-	}
-	return names, renderFileNames
-}
-
-// managedOIDCVolume is the read-only token directory for providers, or
-// (nil, nil) for none. The Secret is required and each provider's key is
-// listed, so a container does not start before its tokens exist: Render
-// writes them "before the service ever starts". The mode is the API server's
-// default, spelled out so a template built after its server defaults
-// (cronPodSpec) compares equal to the stored one; it leaves every file
-// readable by the container's user.
-func managedOIDCVolume(app *appv1alpha1.App, providers []appv1alpha1.ManagedOIDCProvider) (*corev1.Volume, *corev1.VolumeMount) {
+// managedOIDCVolume is m's read-only token directory, or (nil, nil) when it
+// mounts nothing. Either way a container does not start before its tokens
+// exist: Render writes them "before the service ever starts". The driver's
+// volume is published, with the pod's own files, before the kubelet starts
+// a container; its attributes are what bex-api signs from, so they record
+// the release's providers and inputs. The shared Secret is required and each
+// provider's key is listed. Its mode is the API server's default, spelled out
+// so a template built after its server defaults (cronPodSpec) compares equal
+// to the stored one; it leaves every file readable by the container's user.
+func managedOIDCVolume(app *appv1alpha1.App, m oidcMounts) (*corev1.Volume, *corev1.VolumeMount) {
+	providers := m.providers
 	if len(providers) == 0 {
 		return nil, nil
+	}
+	mount := corev1.VolumeMount{Name: managedOIDCVolumeName, MountPath: appv1alpha1.ManagedOIDCMountPath, ReadOnly: true}
+	if m.instanceTokens {
+		names := make([]string, len(providers))
+		for i, p := range providers {
+			names[i] = p.Name
+		}
+		decision := appv1alpha1.ManagedOIDCStatus{Providers: names, PlanAllowed: true, GCP: m.gcp, MongoDBAtlas: m.atlas}
+		vol := corev1.Volume{
+			Name: managedOIDCVolumeName,
+			VolumeSource: corev1.VolumeSource{CSI: &corev1.CSIVolumeSource{
+				Driver:           appv1alpha1.ManagedOIDCCSIDriver,
+				ReadOnly:         new(true),
+				VolumeAttributes: decision.ManagedOIDCCSIAttributes(),
+			}},
+		}
+		return &vol, &mount
 	}
 	var items []corev1.KeyToPath
 	for _, p := range providers {
@@ -247,7 +295,6 @@ func managedOIDCVolume(app *appv1alpha1.App, providers []appv1alpha1.ManagedOIDC
 			DefaultMode: ptr.To(corev1.SecretVolumeSourceDefaultMode),
 		}},
 	}
-	mount := corev1.VolumeMount{Name: managedOIDCVolumeName, MountPath: appv1alpha1.ManagedOIDCMountPath, ReadOnly: true}
 	return &vol, &mount
 }
 
@@ -270,13 +317,13 @@ func withManagedOIDC(env []corev1.EnvVar, providers []appv1alpha1.ManagedOIDCPro
 }
 
 // withManagedOIDCPod adds m's token directory and file variables to tmpl's
-// app container (an instance's or a cron run's pod template), and the inputs
-// annotation of GCP and of MongoDB Atlas when it mounts their files; a
-// template without them carries no such annotation.
+// app container (an instance's or a cron run's pod template), and, on the
+// shared Secret's, the inputs annotation of GCP and of MongoDB Atlas when it
+// mounts their files; a template without them carries no such annotation.
 func withManagedOIDCPod(tmpl *corev1.PodTemplateSpec, app *appv1alpha1.App, m oidcMounts) {
 	delete(tmpl.Annotations, managedOIDCGCPAnnotation)
 	delete(tmpl.Annotations, managedOIDCAtlasAnnotation)
-	vol, mount := managedOIDCVolume(app, m.providers)
+	vol, mount := managedOIDCVolume(app, m)
 	if vol == nil {
 		return
 	}
@@ -289,6 +336,9 @@ func withManagedOIDCPod(tmpl *corev1.PodTemplateSpec, app *appv1alpha1.App, m oi
 	c.Env = withManagedOIDC(c.Env, m.providers)
 	c.VolumeMounts = append(c.VolumeMounts, *mount)
 	spec.Volumes = append(spec.Volumes, *vol)
+	if m.instanceTokens {
+		return
+	}
 	if m.gcp != nil {
 		annotateOIDCInputs(tmpl, managedOIDCGCPAnnotation, m.gcp)
 	}

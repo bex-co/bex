@@ -2,7 +2,7 @@
 # Tests for scripts/oidc-issuer-verify.sh with kubectl, curl and the verifier
 # stubbed: a healthy issuer passes, and each failure the script exists to catch
 # (a token another workspace's issuer accepts, a claim off Render's template, a
-# token without Render's groups and structured claims or with a preview's,
+# token without Render's groups, structured claims or jti, or with a preview's,
 # discovery drifting from Render's, a malformed id answering, an edge refusing
 # Python's urllib or Perl's LWP, the API's wrappers answering OPTIONS and adding
 # their headers) fails it.
@@ -43,12 +43,15 @@ report=$(jq -cn --arg iss "$OIDC_ISSUER_BASE/$ws" --arg sub "$sub" --arg ws "$ws
   '{iss: $iss, sub: $sub, aud: ["bex-oidc-verify"], iat: 1000, exp: 4600,
     groups: ["workspace:\($ws)", "workspace:\($ws):environment:default", "workspace:\($ws):service:\($srv)"],
     workspace_id: $ws, environment_id: "default", service_id: $srv, is_preview: false, parent_service_id: null,
-    claims: ["aud", "environment_id", "exp", "groups", "iat", "is_preview", "iss", "service_id", "sub", "workspace_id"],
+    jti: "8b7696d4-40d4-4bb6-a26a-36ad32f47a21",
+    claims: ["aud", "environment_id", "exp", "groups", "iat", "is_preview", "iss", "jti", "service_id", "sub", "workspace_id"],
     kid: "k1", jwksKids: ["k1"]}')
 case "$TEST_MODE" in
   # A token signed before Render's groups and structured claims (w41/m7).
-  five) report=$(jq -c '.groups = null | .workspace_id = null | .environment_id = null | .service_id = null | .is_preview = null
+  five) report=$(jq -c '.groups = null | .workspace_id = null | .environment_id = null | .service_id = null | .is_preview = null | .jti = null
     | .claims = ["aud", "exp", "iat", "iss", "sub"]' <<<"$report") ;;
+  # A token signed before w41/m9: Render's ten claims less jti.
+  nojti) report=$(jq -c '.jti = null | .claims -= ["jti"]' <<<"$report") ;;
   # A preview's claims, and is_preview as a string a CEL == false refuses.
   preview) report=$(jq -c '.is_preview = "false" | .parent_service_id = "srv-c00000000000000000g0" | .claims += ["parent_service_id"]
     | .groups[2] = "workspace:tea-d98210cbbpdc73dcrkvg:previews"' <<<"$report") ;;
@@ -173,7 +176,8 @@ expect_failure() { # expect_failure <mode> <message fragment>
 }
 expect_failure cross "accepted a token issued for $ws"
 expect_failure sub "the verified claims are not Render's (differing: sub)"
-expect_failure five "the verified claims are not Render's (differing: groups, workspace_id, environment_id, service_id, is_preview)"
+expect_failure five "the verified claims are not Render's (differing: groups, workspace_id, environment_id, service_id, is_preview, missing environment_id, missing groups, missing is_preview, missing jti, missing service_id, missing workspace_id)"
+expect_failure nojti "the verified claims are not Render's (differing: missing jti)"
 expect_failure preview "the verified claims are not Render's (differing: groups, is_preview, unexpected parent_service_id)"
 expect_failure drift "discovery differs from Render's"
 expect_failure malformed "/tea-abc/.well-known/openid-configuration answers 200"

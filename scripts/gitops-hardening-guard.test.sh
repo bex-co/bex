@@ -89,6 +89,16 @@ spec: { template: { spec: { containers: [ { name: c } ] } } }
 YAML
 } | flagged)"
 
+# (e) w41/m9: Managed OIDC's node driver is exempt too (its privileged mount
+# into the kubelet's pod directory; internal/oidccsi/manifests_test.go pins
+# the whole set).
+expect "oidc-csi exempt" "" "$( { cat <<'YAML'
+kind: DaemonSet
+metadata: { name: bex-oidc-csi }
+spec: { template: { spec: { containers: [ { name: c, securityContext: { privileged: true, runAsUser: 0 } } ] } } }
+YAML
+} | flagged)"
+
 if [ "$fail" -ne 0 ]; then
   echo "platform-pod hardening guard self-test FAILED" >&2
   exit 1

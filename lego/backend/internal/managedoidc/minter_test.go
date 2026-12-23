@@ -33,6 +33,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -192,9 +193,11 @@ func issued(t *testing.T, s *corev1.Secret) int64 {
 
 // wantRendersClaims checks a verified token's standard-service claims
 // (ADR116 D3, w41/m7): the groups of its workspace, environment and service
-// in Render's order, the three ids, is_preview the boolean false, and no jti
-// or preview claim.
-func wantRendersClaims(t *testing.T, what string, idt *oidc.IDToken, env, service string) {
+// in Render's order, the three ids, is_preview the boolean false, and no
+// preview claim. jti is whether it must carry a UUID v4 jti (one reader:
+// a build's or a pod's token, w41/m9) or must carry none (the shared Secret).
+// It returns the jti.
+func wantRendersClaims(t *testing.T, what string, idt *oidc.IDToken, env, service string, jti bool) string {
 	t.Helper()
 	var claims map[string]any
 	if err := idt.Claims(&claims); err != nil {
@@ -205,11 +208,17 @@ func wantRendersClaims(t *testing.T, what string, idt *oidc.IDToken, env, servic
 		claims["service_id"] != service || claims["is_preview"] != false {
 		t.Errorf("%s: claims %v; want Render's standard-service claims for %s in %s", what, claims, service, env)
 	}
-	for _, absent := range []string{"jti", "parent_service_id"} {
-		if _, has := claims[absent]; has {
-			t.Errorf("%s carries %s", what, absent)
-		}
+	if _, has := claims["parent_service_id"]; has {
+		t.Errorf("%s carries parent_service_id", what)
 	}
+	id, _ := claims["jti"].(string)
+	if parsed, err := uuid.Parse(id); jti && (err != nil || parsed.Version() != 4 || parsed.String() != id) {
+		t.Errorf("%s: jti %v, want a UUID v4 string", what, claims["jti"])
+	}
+	if _, present := claims["jti"]; !jti && present {
+		t.Errorf("%s carries jti %v, but every instance reads it", what, claims["jti"])
+	}
+	return id
 }
 
 // TestAPassWritesTheTokenAWSAcceptsAndReplacesItBeforeThirtyMinutes is the
@@ -253,7 +262,7 @@ func TestAPassWritesTheTokenAWSAcceptsAndReplacesItBeforeThirtyMinutes(t *testin
 	if idt.Subject != wantSub || idt.Expiry.Sub(idt.IssuedAt) != time.Hour {
 		t.Fatalf("token sub %q, lifetime %v; want %q, 1h", idt.Subject, idt.Expiry.Sub(idt.IssuedAt), wantSub)
 	}
-	wantRendersClaims(t, "the runtime token", idt, evmA, srvA)
+	wantRendersClaims(t, "the runtime token", idt, evmA, srvA, false)
 	first := issued(t, s)
 
 	// A pass before RefreshAfter writes nothing; the one at RefreshAfter
@@ -354,7 +363,7 @@ func TestAServiceWithSeveralProvidersGetsOneTokenPerAudience(t *testing.T) {
 		if idt.Subject != wantSub || idt.Issuer != f.base+"/"+wsA {
 			t.Errorf("the %s token: iss %q sub %q, want the workspace's issuer and %q", own.Name, idt.Issuer, idt.Subject, wantSub)
 		}
-		wantRendersClaims(t, "the "+own.Name+" token", idt, evmA, srvA)
+		wantRendersClaims(t, "the "+own.Name+" token", idt, evmA, srvA, false)
 		for _, other := range appv1alpha1.ManagedOIDCProviders {
 			if other.Name == own.Name {
 				continue
@@ -887,12 +896,17 @@ func TestAServiceBuildGetsItsOwnTokensWhileItBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One build reads them, so each carries a jti of its own (w41/m9).
+	jtis := map[string]bool{}
 	for file, audience := range map[string]string{"aws-token": "sts.amazonaws.com", "gcp-token": gcpInputs.Audience()} {
 		idt, err := p.Verifier(&oidc.Config{ClientID: audience, SupportedSigningAlgs: []string{oidc.ES256}, Now: f.clock.Now}).Verify(ctx, string(s.Data[file]))
 		if err != nil || idt.Subject != "workspace:"+wsA+":environment:"+evmA+":service:"+srvA {
 			t.Fatalf("the build's %s: %v (sub %v); want it verified for %s with the service's sub", file, err, idt, audience)
 		}
-		wantRendersClaims(t, "the build's "+file, idt, evmA, srvA)
+		jtis[wantRendersClaims(t, "the build's "+file, idt, evmA, srvA, true)] = true
+	}
+	if len(jtis) != 2 {
+		t.Fatalf("the build's two tokens carry jtis %v, want one each", jtis)
 	}
 	if string(s.Data["gcp-credentials.json"]) != string(gcpCredentialConfiguration(gcpInputs, "/var/lib/render/oidc/gcp-token")) {
 		t.Fatalf("the build's credential configuration = %s", s.Data["gcp-credentials.json"])
@@ -999,7 +1013,7 @@ func TestACronJobsTokenNamesItsCrnID(t *testing.T) {
 	if want := "workspace:" + wsA + ":environment:default:service:" + crnA; idt.Subject != want {
 		t.Fatalf("sub = %q, want %q", idt.Subject, want)
 	}
-	wantRendersClaims(t, "the cron job's token", idt, "default", crnA)
+	wantRendersClaims(t, "the cron job's token", idt, "default", crnA, false)
 }
 
 // TestATokenSignedBeforeTheGroupsIsReplacedAtOnce (w41/m7): a Secret written
@@ -1054,11 +1068,108 @@ func TestATokenSignedBeforeTheGroupsIsReplacedAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRendersClaims(t, "the replacement", idt, evmA, srvA)
+	wantRendersClaims(t, "the replacement", idt, evmA, srvA, false)
 	replaced := issued(t, s)
 
 	f.clock.advance(time.Minute)
 	if s = pass(); issued(t, s) != replaced {
 		t.Fatal("a token with the groups was re-minted before RefreshAfter")
+	}
+}
+
+// TestAnInstanceTokenReleaseRetiresTheSharedSecretOnceItServes (w41/m9,
+// ADR116 D9 amendment): a release whose pods read tokens of their own gets
+// nothing in <app>-oidc. While it rolls out, the old release's pods keep the
+// Secret they read; once it serves, the Secret goes, so a driver-delivered
+// release keeps no runtime token in etcd. A Secret another App lifetime owns
+// stays, and a rollback to a release that mounts the Secret gets it again.
+func TestAnInstanceTokenReleaseRetiresTheSharedSecretOnceItServes(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	app := optedIn("web", srvA)
+	app.Status.ActiveRevision = "rev-3"
+	// The same name, written for an App lifetime that is gone.
+	foreign := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: wsA, Name: appv1alpha1.ManagedOIDCSecretName("api"),
+		Labels:          map[string]string{"app.kubernetes.io/managed-by": managedBy},
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: appv1alpha1.SchemeGroupVersion.String(), Kind: "App", Name: "api", UID: "uid-an-earlier-api"}}}}
+	api := optedIn("api", srvB)
+	api.Status.ManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 7, Providers: []string{"aws"}, PlanAllowed: true, RenderFileNames: true, InstanceTokens: true}
+	api.Status.ActiveRevision = "rev-7"
+	cl := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(app, api, foreign).WithStatusSubresource(app, api).Build()
+	m := NewMinter(cl, f.issuer)
+	m.Now = f.clock.Now
+	pass := func() {
+		t.Helper()
+		f.reload(t)
+		if err := m.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setStatus := func(mutate func(*appv1alpha1.AppStatus)) {
+		t.Helper()
+		var cur appv1alpha1.App
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &cur); err != nil {
+			t.Fatal(err)
+		}
+		mutate(&cur.Status)
+		if err := cl.Status().Update(ctx, &cur); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pass()
+	before, ok := tokenSecret(t, cl, "web")
+	if !ok {
+		t.Fatal("a release decided before the driver got no shared Secret")
+	}
+	if _, ok := tokenSecret(t, cl, "api"); !ok {
+		t.Fatal("another App lifetime's Secret was deleted")
+	}
+
+	// Rolling out: the new release reads its own tokens, the old pods still
+	// read the Secret. It is neither refreshed for the new decision nor
+	// deleted under the old pods.
+	setStatus(func(st *appv1alpha1.AppStatus) {
+		st.ManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 4, Providers: []string{"aws"}, PlanAllowed: true, RenderFileNames: true, InstanceTokens: true}
+	})
+	f.clock.advance(RefreshAfter + time.Minute)
+	pass()
+	held, ok := tokenSecret(t, cl, "web")
+	if !ok || issued(t, held) != issued(t, before) {
+		t.Fatalf("while the release rolls out the shared Secret must stay as it was (present %v)", ok)
+	}
+
+	// Serving: the Secret goes.
+	setStatus(func(st *appv1alpha1.AppStatus) { st.ActiveRevision = "rev-4" })
+	pass()
+	if _, ok := tokenSecret(t, cl, "web"); ok {
+		t.Fatal("the shared Secret outlived the last release that read it")
+	}
+
+	// A rollback to a release that mounts the Secret records that decision
+	// again; its pods wait for the Secret, which the next pass writes.
+	setStatus(func(st *appv1alpha1.AppStatus) {
+		st.ManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 5, Providers: []string{"aws"}, PlanAllowed: true}
+		st.ActiveRevision = "rev-4"
+	})
+	pass()
+	if s, ok := tokenSecret(t, cl, "web"); !ok || len(s.Data["aws-token"]) == 0 {
+		t.Fatal("a rollback to a Secret-delivered release got no shared Secret")
+	}
+	// Serving again on the Secret: it stays and is refreshed.
+	setStatus(func(st *appv1alpha1.AppStatus) { st.ActiveRevision = "rev-5" })
+	pass()
+	if _, ok := tokenSecret(t, cl, "web"); !ok {
+		t.Fatal("the shared Secret of the release that reads it was deleted")
+	}
+
+	// A release that drops every trigger serves: nothing reads the Secret.
+	setStatus(func(st *appv1alpha1.AppStatus) {
+		st.ManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 6, PlanAllowed: true, RenderFileNames: true, InstanceTokens: true}
+		st.ActiveRevision = "rev-6"
+	})
+	pass()
+	if _, ok := tokenSecret(t, cl, "web"); ok {
+		t.Fatal("a serving release without a trigger left the shared Secret behind")
 	}
 }

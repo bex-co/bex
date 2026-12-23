@@ -236,7 +236,11 @@ func (r *AppReconciler) hookJobOptions(app *appv1alpha1.App, dep *appsv1.Deploym
 			// on the instance's node and mounts it as the instance does.
 			opts.HostUsers = pod.HostUsers
 		case volume.Projected != nil, volume.Secret != nil:
-			// Secret files.
+			// Secret files, and a release decided before w41/m9's shared
+			// Managed OIDC Secret.
+		case volume.CSI != nil && volume.CSI.Driver == appv1alpha1.ManagedOIDCCSIDriver:
+			// Managed OIDC's token directory: the hook's pod reads tokens of
+			// its own, as each instance does (ADR116 D9 amendment).
 		default:
 			continue // the instance's own scratch (the health-probe helper)
 		}

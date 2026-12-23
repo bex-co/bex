@@ -1,0 +1,33 @@
+# The CSIDriver object of managed-oidc.csi.bex.co, the Managed OIDC node
+# driver (docs/ADR116-managed-oidc.md D9, w41/m9), whose DaemonSet is
+# lego/operator/config/oidc-csi. It lives here because a CSIDriver's name must
+# be the driver's own, and config/default prefixes every name with bex-.
+#
+# - attachRequired: false: nothing to attach; the node plugin does it all.
+# - podInfoOnMount: true: the kubelet passes the pod's name and namespace, which
+#   the driver logs.
+# - volumeLifecycleModes: [Ephemeral]: only inline volumes in a pod's spec, so
+#   each volume belongs to one pod and lives as long as it.
+# - tokenRequests: the kubelet hands the driver the pod's own ServiceAccount
+#   token for this audience, which bex-api reviews to learn which pod asks.
+# - serviceAccountTokenInSecrets: it hands that token in the request's secrets,
+#   which nothing logs, not in the volume context (Kubernetes 1.35).
+# - requiresRepublish: the kubelet calls NodePublishVolume again about once a
+#   minute, which refreshes the token it passes and lets the driver refresh the
+#   files every 5 minutes.
+# - fsGroupPolicy: None: the files are world-readable; the kubelet changes no
+#   ownership.
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: managed-oidc.csi.bex.co
+spec:
+  attachRequired: false
+  podInfoOnMount: true
+  volumeLifecycleModes: [Ephemeral]
+  tokenRequests:
+    - audience: managed-oidc.csi.bex.co
+      expirationSeconds: 3600
+  serviceAccountTokenInSecrets: true
+  requiresRepublish: true
+  fsGroupPolicy: None

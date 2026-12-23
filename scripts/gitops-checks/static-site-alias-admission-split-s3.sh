@@ -98,13 +98,14 @@ for required_privilege_clause in \
 done
 # DELETE is namespace-confined above, but must not re-validate the old Pod
 # against today's CREATE/UPDATE grammar: doing so could make a legacy workload
-# impossible for the operator to clean up. Each of the nine shape validations
+# impossible for the operator to clean up. Each of the ten shape validations
 # (the seventh is the w2/m247 priority grammar, the eighth the w2/m250 pool
-# grammar, the ninth the w21/m409 host-port rule) explicitly short-circuits on
-# DELETE.
+# grammar, the ninth the w21/m409 host-port rule, the tenth the w41/m9 rule
+# that the only CSI volume is Managed OIDC's, read-only) explicitly
+# short-circuits on DELETE.
 operator_delete_shape_bypasses="$(grep -Fc "request.operation == 'DELETE' ||" deploy/gitops/base/operator-workload-admission.yaml || true)"
-if [ "$operator_delete_shape_bypasses" -ne 9 ]; then
-  echo "FAIL: operator workload admission has $operator_delete_shape_bypasses DELETE shape bypasses, want 9" >&2
+if [ "$operator_delete_shape_bypasses" -ne 10 ]; then
+  echo "FAIL: operator workload admission has $operator_delete_shape_bypasses DELETE shape bypasses, want 10" >&2
   fail=1
 fi
 # w21/m409: the activator, drain-guard and node-fence (w10/m779) identities hold

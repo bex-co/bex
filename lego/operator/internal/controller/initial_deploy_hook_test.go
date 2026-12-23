@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -498,26 +499,29 @@ func TestInitialDeployHookMountsTheServiceDisk(t *testing.T) {
 
 // docs/ADR116-managed-oidc.md D9, D13 (w41/m6): the hook copies the
 // instance's template, so it reads the release's Managed OIDC tokens where
-// the instance does, MongoDB Atlas's included, under the same variables.
+// the instance does, MongoDB Atlas's included, under the same variables: its
+// own, from the driver's volume, whose attributes record the release's
+// providers and Atlas audience (the D9 amendment, w41/m9).
 func TestInitialDeployHookReadsTheReleasesManagedOIDCTokens(t *testing.T) {
 	app := hookApp()
 	app.Labels = map[string]string{appv1alpha1.LabelManagedOIDC: appv1alpha1.ManagedOIDCEnabled}
 	app.Spec.Env = []appv1alpha1.EnvVar{{Name: "AWS_ROLE_ARN", Value: "arn:aws:iam::123456789012:role/seed"}, {Name: "MONGODB_ATLAS_OIDC_AUDIENCE", Value: "mongodb-atlas-prod"}}
 	r, cl, nn := lifecycleFixture(t, app)
+	r.ManagedOIDCInstanceTokens = true
 	goLive(t, r, cl, nn, 1)
 	hook, ok := storedJob(t, cl, hookJobKey(1))
 	if !ok {
 		t.Fatal("no hook Job")
 	}
 	pod := hook.Spec.Template.Spec
-	var items []corev1.KeyToPath
+	var attrs map[string]string
 	for _, v := range pod.Volumes {
-		if v.Name == managedOIDCVolumeName && v.Secret != nil && v.Secret.SecretName == appv1alpha1.ManagedOIDCSecretName("web") {
-			items = v.Secret.Items
+		if v.Name == managedOIDCVolumeName && v.CSI != nil && v.CSI.Driver == appv1alpha1.ManagedOIDCCSIDriver && v.CSI.ReadOnly != nil && *v.CSI.ReadOnly {
+			attrs = v.CSI.VolumeAttributes
 		}
 	}
-	if want := []corev1.KeyToPath{{Key: "aws.jwt", Path: "aws.jwt"}, {Key: "mongodb-atlas.jwt", Path: "mongodb-atlas.jwt"}}; !slices.Equal(items, want) {
-		t.Fatalf("hook token volume items = %v, want %v", items, want)
+	if want := map[string]string{"providers": "aws,mongodb-atlas", "mongodbAtlasAudience": "mongodb-atlas-prod"}; !maps.Equal(attrs, want) {
+		t.Fatalf("hook token volume attributes = %v, want the driver's read-only volume with %v", attrs, want)
 	}
 	c := pod.Containers[0]
 	if !slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {

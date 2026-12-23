@@ -16,12 +16,16 @@ limitations under the License.
 
 // Package managedoidc keeps every opted-in service's Managed OIDC tokens
 // fresh (docs/ADR116-managed-oidc.md D9, w2/m477). The operator decides, per
-// release, which providers a service's pods mount (status.managedOIDC); this
-// worker mints those providers' tokens through the workspace's issuer and
-// writes them to the App's <app>-oidc Secret, replacing each before a third
-// of its life has passed, with GCP's credential configuration beside its
-// token (D11, w2/m479) and MongoDB Atlas's token for the audience the release
-// chose (D13, w41/m6). One bex-api replica writes at a time.
+// release, which providers a service's pods mount (status.managedOIDC). A
+// release decided since w41/m9 reads tokens of its own in each pod, which
+// PodTokens signs for the node driver (podtokens.go). For a release decided
+// before, this worker mints those providers' tokens through the workspace's
+// issuer and writes them to the App's shared <app>-oidc Secret, replacing
+// each before a third of its life has passed, with GCP's credential
+// configuration beside its token (D11, w2/m479) and MongoDB Atlas's token
+// for the audience the release chose (D13, w41/m6); it deletes that Secret
+// once no serving release reads it. It also writes a build's tokens (D12).
+// One bex-api replica writes at a time.
 package managedoidc
 
 import (
@@ -36,7 +40,9 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -83,6 +89,10 @@ type Minter struct {
 	Now       func() time.Time // nil means time.Now
 
 	wake chan struct{}
+	// retired is the App lifetimes whose shared Secret this process has
+	// deleted, by the release generation that retired it, so a pass does not
+	// read it again every minute.
+	retired map[types.UID]int64
 }
 
 // NewMinter returns a Minter whose Kick wakes Run.
@@ -151,27 +161,91 @@ apps:
 			}
 			oldest = max(oldest, age)
 		}
+		if minted >= MaxMintsPerPass {
+			m.Kick()
+			break
+		}
+		read, err := m.retireShared(ctx, app)
+		if err != nil {
+			m.Metrics.failed()
+			errs = append(errs, fmt.Errorf("%s/%s: %w", app.Namespace, appv1alpha1.ManagedOIDCSecretName(app.Name), err))
+		}
+		if read {
+			minted++
+		}
 	}
+	// Forget the App lifetimes that are gone.
+	listed := make(map[types.UID]bool, len(services))
+	for i := range services {
+		listed[services[i].UID] = true
+	}
+	maps.DeleteFunc(m.retired, func(uid types.UID, _ int64) bool { return !listed[uid] })
 	m.Metrics.observe(oldest)
 	return errors.Join(errs...)
 }
 
-// target is one Secret of an App's tokens: the running release's, or the
-// build's, whose generation is the release it builds, so a new build
-// never takes an earlier build's tokens.
+// retireShared deletes app's shared <app>-oidc Secret once a release that
+// does not read it serves: its decision reads tokens of its own
+// (InstanceTokens) or mounts none, and status.activeRevision is that
+// release. Until then the old release's pods may still read the Secret, and
+// a cancel may restore their template. A rollback to a release that mounts
+// it records that decision again, and targetsOf writes it before the pods
+// start. Only a Secret this bex-api wrote for this App lifetime goes. read
+// reports a request to the API server, which counts toward a pass's bound.
+func (m *Minter) retireShared(ctx context.Context, app *appv1alpha1.App) (read bool, err error) {
+	// Every decision since w41/m9 records InstanceTokens, with a trigger or
+	// none; one before it that mounts nothing never had a Secret written for
+	// it here, or its token has long expired.
+	st := app.Status.ManagedOIDC
+	if st == nil || !st.InstanceTokens {
+		return false, nil
+	}
+	if gen, ok := appv1alpha1.RevisionGeneration(app.Status.ActiveRevision); !ok || gen != st.Generation || m.retired[app.UID] == gen {
+		return false, nil
+	}
+	// The metadata alone: the tokens are not needed to decide.
+	secret := &metav1.PartialObjectMetadata{}
+	secret.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Secret"))
+	err = m.Client.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: appv1alpha1.ManagedOIDCSecretName(app.Name)}, secret)
+	switch {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return true, err
+	case secret.Labels[appv1alpha1.ManagedAppLabel] == managedBy &&
+		slices.ContainsFunc(secret.OwnerReferences, func(o metav1.OwnerReference) bool { return o.UID == app.UID }):
+		if err := m.Client.Delete(ctx, secret, client.Preconditions{UID: &secret.UID}); err != nil && !apierrors.IsNotFound(err) {
+			return true, err
+		}
+	}
+	if m.retired == nil {
+		m.retired = map[types.UID]int64{}
+	}
+	m.retired[app.UID] = st.Generation
+	return true, nil
+}
+
+// target is one Secret of an App's tokens: the running release's shared
+// one, or the build's, whose generation is the release it builds, so a new
+// build never takes an earlier build's tokens.
 type target struct {
 	secret     string
 	generation int64
 	grants     []grant
+	// shared: every instance of the release reads these tokens, so they
+	// carry no jti (oidcissuer.Issuer.MintShared).
+	shared bool
 }
 
 // targetsOf is the Secrets app needs tokens in now: the running release's
-// mounts (status.managedOIDC) and, while the App builds, its build's
-// (status.buildManagedOIDC, docs/ADR116-managed-oidc.md D12, w2/m480).
+// shared mounts (status.managedOIDC, a decision without InstanceTokens) and,
+// while the App builds, its build's (status.buildManagedOIDC,
+// docs/ADR116-managed-oidc.md D12, w2/m480).
 func targetsOf(app *appv1alpha1.App) []target {
 	var out []target
-	if providers := appv1alpha1.ManagedOIDCProvidersNamed(app.Status.ManagedOIDC.Mounted()); len(providers) > 0 {
-		out = append(out, target{secret: appv1alpha1.ManagedOIDCSecretName(app.Name), grants: grantsOf(app.Status.ManagedOIDC, providers, true)})
+	if st := app.Status.ManagedOIDC; st != nil && !st.InstanceTokens {
+		if providers := appv1alpha1.ManagedOIDCProvidersNamed(st.Mounted()); len(providers) > 0 {
+			out = append(out, target{secret: appv1alpha1.ManagedOIDCSecretName(app.Name), grants: grantsOf(st, providers, true), shared: true})
+		}
 	}
 	if b := app.Status.BuildingManagedOIDC(); b != nil {
 		out = append(out, target{secret: appv1alpha1.ManagedOIDCBuildSecretName(app.Name), generation: b.Generation, grants: grantsOf(b, b.MountedProviders(), false)})
@@ -204,20 +278,22 @@ type grant struct {
 // inputs (st.AudienceOf), and GCP's configuration too; a release that mounts
 // either without them (never decided so) gets an empty audience, which the
 // signer refuses, so the pass reports it instead of minting for nobody.
-func grantsOf(st *appv1alpha1.ManagedOIDCStatus, providers []appv1alpha1.ManagedOIDCProvider, runtime bool) []grant {
+// shared is the runtime <app>-oidc Secret; otherwise the files are one
+// reader's, a build's or a pod's, exactly as its decision names them.
+func grantsOf(st *appv1alpha1.ManagedOIDCStatus, providers []appv1alpha1.ManagedOIDCProvider, shared bool) []grant {
 	out := make([]grant, 0, len(providers))
 	for _, p := range providers {
 		g := grant{provider: p.Name, audience: st.AudienceOf(p), tokenFiles: []string{p.File}}
-		// Runtime Secrets are shared across rollout and rollback. Preserve the
-		// old projections alongside the new ones using the very same tokens.
+		// The shared Secret serves rollout and rollback. Preserve the old
+		// projections alongside the new ones using the very same tokens.
 		// MongoDB Atlas never had a legacy release, but a rollback to a release
 		// recorded before the .jwt names mounts every provider by its legacy
 		// name (ManagedOIDCStatus.MountedProviders), so it gets the key too.
-		if runtime {
+		if shared {
 			g.tokenFiles = append(g.tokenFiles, p.LegacyFile())
 		}
 		if p.Config != "" && st.GCP != nil && st.GCP.WorkloadIdentityProvider != "" {
-			if runtime {
+			if shared {
 				g.configs = map[string][]byte{
 					p.RuntimeConfigKey(): gcpCredentialConfiguration(*st.GCP, p.Path()),
 					p.Config:             gcpCredentialConfiguration(*st.GCP, appv1alpha1.ManagedOIDCMountPath+"/"+p.LegacyFile()),
@@ -246,19 +322,15 @@ func (m *Minter) ensure(ctx context.Context, app *appv1alpha1.App, t target, now
 			issued = held
 			return nil
 		}
-		data := make(map[string][]byte, len(t.grants))
-		for _, g := range t.grants {
-			tok, err := m.Issuer.Mint(sub, g.audience)
-			if err != nil {
-				return fmt.Errorf("mint %s token: %w", g.provider, err)
-			}
-			token := []byte(tok.Raw)
-			for _, name := range g.tokenFiles {
-				data[name] = token
-			}
-			maps.Copy(data, g.configs)
-			issued = tok.IssuedAt
+		mint := m.Issuer.Mint
+		if t.shared {
+			mint = m.Issuer.MintShared
 		}
+		data, signed, err := signGrants(mint, sub, t.grants)
+		if err != nil {
+			return err
+		}
+		issued = signed
 		fill(secret, app, sub, issued, data)
 		if gen := generationOf(t); gen != "" {
 			secret.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration] = gen
@@ -272,6 +344,25 @@ func (m *Minter) ensure(ctx context.Context, app *appv1alpha1.App, t target, now
 		return now.Sub(held), false, err
 	}
 	return now.Sub(issued), op != controllerutil.OperationResultNone, nil
+}
+
+// signGrants is grants' files for sub: each provider's token, signed by mint
+// for its own audience under every name it is read by, and its credential
+// configuration. issued is the signing time.
+func signGrants(mint func(oidcissuer.Subject, string) (oidcissuer.Token, error), sub oidcissuer.Subject, grants []grant) (files map[string][]byte, issued time.Time, err error) {
+	files = make(map[string][]byte, len(grants))
+	for _, g := range grants {
+		tok, err := mint(sub, g.audience)
+		if err != nil {
+			return nil, time.Time{}, fmt.Errorf("mint %s token: %w", g.provider, err)
+		}
+		for _, name := range g.tokenFiles {
+			files[name] = []byte(tok.Raw)
+		}
+		maps.Copy(files, g.configs)
+		issued = tok.IssuedAt
+	}
+	return files, issued, nil
 }
 
 // freshAt reports secret's signing time when its tokens are the ones t
@@ -346,7 +437,7 @@ func fill(secret *corev1.Secret, app *appv1alpha1.App, sub oidcissuer.Subject, i
 	if secret.Labels == nil {
 		secret.Labels = map[string]string{}
 	}
-	secret.Labels["app.kubernetes.io/managed-by"] = managedBy
+	secret.Labels[appv1alpha1.ManagedAppLabel] = managedBy
 	secret.Labels[appv1alpha1.LabelApp] = app.Name
 	secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
 	if secret.Annotations == nil {

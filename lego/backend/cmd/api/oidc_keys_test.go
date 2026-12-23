@@ -27,6 +27,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
@@ -55,7 +57,8 @@ func TestOIDCCommandsRefuseWithoutDependencies(t *testing.T) {
 
 // oidc-test-token, which scripts/oidc-issuer-verify.sh mints with, prints a
 // token for a service in no environment with Render's standard-service
-// claims beside the five it always had (ADR116 D3, w41/m7).
+// claims beside the five it always had (ADR116 D3, w41/m7), and a UUID jti,
+// since one person tests with it (w41/m9).
 func TestOIDCTestTokenCarriesRendersClaims(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -100,6 +103,10 @@ func TestOIDCTestTokenCarriesRendersClaims(t *testing.T) {
 		}
 		delete(claims, k)
 	}
+	if jti, _ := claims["jti"].(string); uuid.Validate(jti) != nil || len(jti) != 36 {
+		t.Errorf("claim jti = %v, want a UUID string", claims["jti"])
+	}
+	delete(claims, "jti")
 	want := map[string]any{
 		"iss":            "https://oidc.bex.test/" + ws,
 		"sub":            "workspace:" + ws + ":environment:default:service:" + srv,
@@ -111,6 +118,6 @@ func TestOIDCTestTokenCarriesRendersClaims(t *testing.T) {
 		"is_preview":     false,
 	}
 	if !reflect.DeepEqual(claims, want) {
-		t.Errorf("claims besides iat and exp = %v, want exactly %v", claims, want)
+		t.Errorf("claims besides iat, exp and jti = %v, want exactly %v", claims, want)
 	}
 }

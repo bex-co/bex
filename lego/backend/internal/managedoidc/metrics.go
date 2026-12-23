@@ -22,10 +22,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Metrics meters the minter. A nil *Metrics records nothing.
+// Metrics meters the minter and the pod-token answers. A nil *Metrics
+// records nothing.
 type Metrics struct {
-	failures prometheus.Counter
-	oldest   prometheus.Gauge
+	failures   prometheus.Counter
+	oldest     prometheus.Gauge
+	podAnswers *prometheus.CounterVec
 }
 
 // NewMetrics registers the minter's series on registerer.
@@ -39,9 +41,19 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Namespace: "bex", Subsystem: "managed_oidc", Name: "oldest_token_age_seconds",
 			Help: "Age, at the end of the last minter pass, of the oldest Managed OIDC token a running service reads; 0 when none. A token lives 3600 s and is replaced at 1200 s, so a value near 3600 means services are about to lose access.",
 		}),
+		podAnswers: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "managed_oidc", Name: "pod_token_requests_total",
+			Help: "Answers to the node driver managed-oidc.csi.bex.co for one pod's tokens, by result: issued (the files), withheld (no new tokens: below Pro or a service being deleted), refused (a token, pod or App that does not qualify) or failed (the review, a read or the signer failed). A pod keeps its previous files on any but issued.",
+		}, []string{"result"}),
 	}
-	registerer.MustRegister(m.failures, m.oldest)
+	registerer.MustRegister(m.failures, m.oldest, m.podAnswers)
 	return m
+}
+
+func (m *Metrics) podTokens(result string) {
+	if m != nil {
+		m.podAnswers.WithLabelValues(result).Inc()
+	}
 }
 
 func (m *Metrics) failed() {

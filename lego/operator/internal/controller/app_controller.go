@@ -494,6 +494,14 @@ type AppReconciler struct {
 	// API server and every kubelet that runs an App have ImageVolume: an API
 	// server without it drops the volume's source, and the pods are Invalid.
 	HealthProbeImageVolume bool
+	// ManagedOIDCInstanceTokens has each release decided from now on read
+	// Managed OIDC tokens of its own, from the node driver
+	// managed-oidc.csi.bex.co, in place of the shared <app>-oidc Secret
+	// (docs/ADR116-managed-oidc.md D9 amendment, w41/m9). It is set
+	// (BEX_MANAGED_OIDC_INSTANCE_TOKENS) only where that driver runs on every
+	// node that runs tenant workloads: a pod whose volume no driver serves
+	// never starts.
+	ManagedOIDCInstanceTokens bool
 	// StaticStore is the object-store target for static_site publishing
 	// (BEX_STATIC_S3_ENDPOINT/BUCKET + BEX_STATIC_PUBLISH_S3_SECRET).
 	// Unconfigured => static_site Apps are rejected with a clear status, the way
@@ -8965,7 +8973,7 @@ func (r *AppReconciler) preDeployReleaseInputs(ctx context.Context, app *appv1al
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if vol, mount := managedOIDCVolume(app, oidc.providers); vol != nil {
+	if vol, mount := managedOIDCVolume(app, oidc); vol != nil {
 		vols = append(vols, *vol)
 		mounts = append(mounts, *mount)
 	}

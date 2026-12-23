@@ -25,9 +25,20 @@ limitations under the License.
 // URL given), then its JWKS, verifies the token's ES256 signature, iss, aud
 // and exp, checks that every published kid is its key's RFC 7638 thumbprint,
 // and prints the verified claims, the name of every claim the token carries
-// and the published kids as JSON. Render's groups and structured claims print
-// as the token has them, null when it lacks one, so a missing is_preview
-// never reads as false. Any failure exits 1.
+// and the published kids as JSON. Render's groups, structured claims and jti
+// print as the token has them, null when it lacks one, so a missing
+// is_preview never reads as false. Any failure exits 1.
+//
+//	oidc-verify --issuer … --audience … --seen <file> < token
+//
+// With --seen it is also a relying party that checks replay, as Anthropic's
+// check_jti and OpenAI's "Prevent assertion replay" do: it accepts a token
+// whose jti it has not accepted before, and records the jti in the file until
+// the token's exp; a jti already there is refused, exit 1, "jti_reused". A
+// token without a jti is not subject to it ("Assertions without a jti claim
+// are not subject to it"). The kind proof (lego/operator/internal/oidccsi,
+// TestKindProof) exchanges
+// each instance's token with it (w41/m9).
 package main
 
 import (
@@ -73,14 +84,17 @@ type rendersClaims struct {
 	ServiceID       json.RawMessage `json:"service_id"`
 	IsPreview       json.RawMessage `json:"is_preview"`
 	ParentServiceID json.RawMessage `json:"parent_service_id"`
+	// JTI is Render's "unique token ID, represented as a UUID string".
+	JTI json.RawMessage `json:"jti"`
 }
 
 func main() {
 	issuer := flag.String("issuer", "", "the workspace's issuer URL, e.g. https://oidc.bex.co/tea-…")
 	audience := flag.String("audience", "", "the audience the token must carry")
+	seen := flag.String("seen", "", "a file of the jtis already exchanged: refuse one of them, record a new one")
 	flag.Parse()
 	if *issuer == "" || *audience == "" || flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: oidc-verify --issuer <url> --audience <aud> < token")
+		fmt.Fprintln(os.Stderr, "usage: oidc-verify --issuer <url> --audience <aud> [--seen <file>] < token")
 		os.Exit(2)
 	}
 	raw, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -89,11 +103,49 @@ func main() {
 		os.Exit(2)
 	}
 	out, err := verify(*issuer, *audience, strings.TrimSpace(raw))
+	if err == nil && *seen != "" {
+		err = exchangeOnce(*seen, out, time.Now())
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "oidc-verify:", err)
 		os.Exit(1)
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(out)
+}
+
+// errJTIReused is a second exchange of one jti, as Anthropic names it.
+var errJTIReused = errors.New("jti_reused: this token's jti was already exchanged")
+
+// exchangeOnce is the replay check of a relying party that keeps every jti it
+// accepted until that token's exp, in the file at path: one line per jti,
+// "<jti> <exp>". It refuses rep's jti when the file holds it, and records it
+// otherwise. A token without a jti passes unrecorded.
+func exchangeOnce(path string, rep report, now time.Time) error {
+	var jti string
+	if len(rep.JTI) == 0 || string(rep.JTI) == "null" {
+		return nil
+	}
+	if err := json.Unmarshal(rep.JTI, &jti); err != nil || jti == "" {
+		return fmt.Errorf("the token's jti %s is not a string", rep.JTI)
+	}
+	held, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var kept []string
+	for line := range strings.Lines(string(held)) {
+		var seenJTI string
+		var exp int64
+		if _, err := fmt.Sscanf(line, "%s %d", &seenJTI, &exp); err != nil || exp <= now.Unix() {
+			continue // expired: the token itself is refused now
+		}
+		if seenJTI == jti {
+			return errJTIReused
+		}
+		kept = append(kept, fmt.Sprintf("%s %d\n", seenJTI, exp))
+	}
+	kept = append(kept, fmt.Sprintf("%s %d\n", jti, rep.Expiry))
+	return os.WriteFile(path, []byte(strings.Join(kept, "")), 0o600)
 }
 
 func verify(issuer, audience, raw string) (report, error) {

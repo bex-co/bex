@@ -1,0 +1,136 @@
+# managed-oidc.csi.bex.co, the Managed OIDC node driver
+# (docs/ADR116-managed-oidc.md D9, w41/m9): Render's OIDC Daemon in
+# Kubernetes' shape. For each pod that mounts its ephemeral inline volume, it
+# asks bex-api's :8091 listener for the pod's own token files before the
+# container starts, keeps them in a directory of the volume's own under the
+# host's tmpfs /run/bex-oidc-csi, bind-mounts that directory read-only at the
+# volume's target, and refreshes it every 5 minutes on the kubelet's
+# republish calls. Its CSIDriver object is deploy/gitops/base/managed-oidc-csi.yaml.
+#
+# config/default wires it in, and the manager's
+# BEX_MANAGED_OIDC_INSTANCE_TOKENS has new releases mount it, only once a
+# production pin's operator image carries /oidc-csi (w41/m9/t015): Argo applies
+# a manifest at the push and the image moves at the next pin.
+#
+# It runs on every node that runs tenant services, cron runs and pre-deploy
+# steps: the untainted tenant pool and the dedicated serving pools. A tenant
+# pod on a node without it would wait on its volume. Sandboxes and builds get
+# no Managed OIDC volume, so the sandbox and build pools need none.
+#
+# The driver container is privileged and runs as root: mount(2) needs
+# CAP_SYS_ADMIN, and a mount it makes under the kubelet's pod directory must
+# propagate to the host (Bidirectional, which only a privileged container may
+# ask for). That is the one way it falls below the platform baseline;
+# lego/operator/internal/oidccsi/manifests_test.go pins the whole set. The
+# registrar beside it is unprivileged.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: oidc-csi
+  namespace: system
+spec:
+  selector:
+    matchLabels:
+      app.bex.co/component: oidc-csi
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.bex.co/component: oidc-csi
+    spec:
+      serviceAccountName: oidc-csi
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - key: bex.co/serving-pool
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: node-driver-registrar
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.17.0@sha256:f9de845b170155199f2a2a3f9531cf13d78e31235e9db6b6582a8b0db0a50dad
+          args:
+            - --v=2
+            - --csi-address=/csi/csi.sock
+            - --kubelet-registration-path=/var/lib/kubelet/plugins/managed-oidc.csi.bex.co/csi.sock
+          resources:
+            requests: { cpu: 5m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+            - name: registration-dir
+              mountPath: /registration
+        - name: oidc-csi
+          image: controller:latest
+          imagePullPolicy: IfNotPresent
+          command: ["/oidc-csi"]
+          # Settings travel as env vars, which an older image ignores.
+          env:
+            - name: BEX_OIDC_CSI_NODE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: BEX_OIDC_CSI_ENDPOINT
+              value: unix:///csi/csi.sock
+            - name: BEX_OIDC_CSI_STATE_DIR
+              value: /run/bex-oidc-csi
+            - name: BEX_OIDC_CSI_API_URL
+              value: http://bex-api.bex-system.svc:8091
+            - name: BEX_OIDC_CSI_REFRESH_AFTER
+              value: 5m
+            - name: BEX_OIDC_CSI_METRICS_ADDR
+              value: ":9810"
+          ports:
+            - name: metrics
+              containerPort: 9810
+              protocol: TCP
+          readinessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+            - name: pods-mount-dir
+              mountPath: /var/lib/kubelet/pods
+              mountPropagation: Bidirectional
+            - name: state
+              mountPath: /run/bex-oidc-csi
+      volumes:
+        - name: socket-dir
+          hostPath:
+            path: /var/lib/kubelet/plugins/managed-oidc.csi.bex.co
+            type: DirectoryOrCreate
+        - name: pods-mount-dir
+          hostPath:
+            path: /var/lib/kubelet/pods
+            type: Directory
+        - name: registration-dir
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+            type: Directory
+        - name: state
+          hostPath:
+            path: /run/bex-oidc-csi
+            type: DirectoryOrCreate
