@@ -19,7 +19,7 @@ const getRequestCookie = createIsomorphicFn()
   .client(() => undefined);
 
 /**
- * What Kratos says about the browser behind this request. `session` is null
+ * What Kratos answered about the browser behind this request. `session` is null
  * whenever `whoami` refuses — but *why* it refused matters: under the
  * `highest_available` AAL policy (docs/ADR012-auth.md § MFA) someone who signed in
  * with a password but still owes a second factor holds a perfectly live aal1
@@ -28,7 +28,7 @@ const getRequestCookie = createIsomorphicFn()
  * apart — so it says which it is, instead of leaving the login page to
  * rediscover it by minting a trial flow (w4/m17).
  */
-export type SessionState = {
+export type KnownSession = {
   session: Session | null;
   /** A live aal1 session owing its second factor: challenge, don't sign in. */
   aal2Required: boolean;
@@ -42,6 +42,28 @@ export type SessionState = {
    */
   expiresAt?: number;
 };
+
+/**
+ * `"unknown"` when the check itself failed (w39/m3): Kratos answered a 5xx or a
+ * 429, was unreachable, or stalled. It says nothing about the browser, so it is
+ * neither a sign-out nor a session, and a caller that grants or shows anything
+ * on it is wrong. A bare string rather than a flag, so a caller cannot read
+ * `session` before handling it.
+ */
+export type SessionState = KnownSession | "unknown";
+
+const SIGNED_OUT: KnownSession = { session: null, aal2Required: false };
+
+/** Kratos's session cookie, under its default name, as bex-api reads it. */
+const SESSION_COOKIE = /(?:^|;)\s*ory_kratos_session=/;
+
+/**
+ * How long `whoami` may take. Node's fetch waits 300 s on its own, and the
+ * pods' liveness probe allows a page 5 s. A browser gets longer, since its own
+ * network may be the slow part.
+ */
+const SERVER_DEADLINE_MS = 2_500;
+const BROWSER_DEADLINE_MS = 10_000;
 
 /**
  * How long a browser-side `whoami` answer is reused before asking Kratos
@@ -73,18 +95,32 @@ export function invalidateSessionCache(): void {
 }
 
 async function fetchSessionUncached(cookie?: string): Promise<SessionState> {
+  const onServer = import.meta.env.SSR || cookie !== undefined;
+  const sent = cookie ?? (await getRequestCookie());
+  // No session cookie is a signed-out browser, whatever state Kratos is in. A
+  // browser cannot see its own (HttpOnly) cookie, so there Kratos is asked.
+  if (onServer && !SESSION_COOKIE.test(sent ?? "")) return SIGNED_OUT;
   try {
-    const session = await createFrontendApi(
-      cookie ?? (await getRequestCookie()),
-    ).toSession();
+    const session = await createFrontendApi(sent).toSession(undefined, {
+      signal: AbortSignal.timeout(
+        onServer ? SERVER_DEADLINE_MS : BROWSER_DEADLINE_MS,
+      ),
+    });
     return {
       session,
       aal2Required: false,
       expiresAt: sessionTimeMs(session.expires_at),
     };
   } catch (err) {
-    const { id } = await oryErrorInfo(err);
-    return { session: null, aal2Required: id === "session_aal2_required" };
+    const status = (err as { response?: Response } | null)?.response?.status;
+    if (status === 401) return SIGNED_OUT;
+    if (status === 403) {
+      const { id } = await oryErrorInfo(err);
+      if (id === "session_aal2_required") {
+        return { session: null, aal2Required: true };
+      }
+    }
+    return "unknown";
   }
 }
 
@@ -123,7 +159,7 @@ function isCacheUsable(now: number): boolean {
  * share one in-flight request). Never on the server: module state there
  * outlives a request, so a memo would leak one visitor's session into
  * another's render — every SSR call consults Kratos with the request's own
- * Cookie header.
+ * Cookie header. An "unknown" is not memoized, so the next call asks again.
  */
 export async function fetchSession(cookie?: string): Promise<SessionState> {
   if (import.meta.env.SSR || cookie !== undefined) {
@@ -133,12 +169,18 @@ export async function fetchSession(cookie?: string): Promise<SessionState> {
   if (!isCacheUsable(now)) {
     const entry: SessionCacheEntry = { at: now, state: fetchSessionUncached() };
     // Record the resolved expiry so `isCacheUsable` can evict a lapsed session
-    // on the very next read (the fetch never rejects — it resolves a
-    // null-session state on failure).
+    // on the very next read (the fetch never rejects — it resolves "unknown"
+    // on failure).
     void entry.state.then((s) => {
-      entry.expiresAt = s.expiresAt;
+      if (s !== "unknown") entry.expiresAt = s.expiresAt;
+      else if (sessionCache === entry) sessionCache = null;
     });
     sessionCache = entry;
   }
   return sessionCache!.state;
+}
+
+/** A server route's answer when the session check came back "unknown". */
+export function sessionUnavailable(): Response {
+  return new Response("could not check the session", { status: 503 });
 }

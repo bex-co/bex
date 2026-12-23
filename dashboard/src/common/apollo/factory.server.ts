@@ -12,6 +12,7 @@ import { apolloDefaultOptions } from "./default-options";
 import { createRetryLink } from "./retry-link";
 import { bypassesBatch } from "./batch-split";
 import { logServerError } from "@/common/lib/server-log";
+import { UnavailableError } from "@/common/lib/unavailable-error";
 
 import { getRequestHeader } from "@tanstack/react-start/server";
 
@@ -98,6 +99,36 @@ export function ssrForwardedHeaders(
 }
 
 /**
+ * How long one document may wait on bex-api, over all its reads (w39/m3).
+ * Measured on production on 2026-12-22: of 32,761 GraphQL requests in five
+ * days 8 took over 5 s and 2 over 10 s, and the slowest read a loader makes,
+ * Usage, always answered within 5 s (6 s with the network, from outside the
+ * cluster). bex-api's own budgets (25 s and up) are for a caller that shows
+ * progress; here the browser shows nothing until the document answers.
+ */
+const DOCUMENT_DEADLINE_MS = 8_000;
+
+/**
+ * A `fetch` whose requests all end at one deadline, counted from its creation.
+ * The deadline rides here and not in an operation's context, where a signal
+ * would take the read out of its batch (`bypassesBatch`).
+ */
+function fetchWithDeadline(ms: number): typeof fetch {
+  const deadline = new AbortController();
+  setTimeout(
+    () => deadline.abort(new UnavailableError(`bex-api over ${ms}ms`)),
+    ms,
+  ).unref();
+  return (input, init) =>
+    fetch(input, {
+      ...init,
+      signal: init?.signal
+        ? AbortSignal.any([init.signal, deadline.signal])
+        : deadline.signal,
+    });
+}
+
+/**
  * One HTTP request for the reads a loader starts together. bex-api admits and
  * authenticates each request once, a Kratos whoami and a rate-limit row lock
  * apiece, so the overview's five parallel reads cost one of each instead of
@@ -107,7 +138,7 @@ export function ssrForwardedHeaders(
 function createTerminatingLink() {
   const options: HttpLink.Options = {
     uri: config.ssrApiUrl,
-    fetch,
+    fetch: fetchWithDeadline(DOCUMENT_DEADLINE_MS),
     headers: ssrForwardedHeaders((name) => getRequestHeader(name)),
   };
   return ApolloLink.split(
@@ -125,7 +156,7 @@ function createTerminatingLink() {
   );
 }
 
-/** Create an Apollo client for server-side rendering. */
+/** Create an Apollo client for server-side rendering, one per document. */
 export function createApolloSsrClient() {
   // Retry transient read failures (w1/m52 t003) on the SSR side too, so a
   // page rendered mid-roll dehydrates data instead of a stranded error state.

@@ -583,6 +583,17 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "Something went wrong.",
     description: "Fallback error message when none is provided",
   },
+  "common.unavailableTitle": {
+    message: "We couldn't load this page",
+    description:
+      "Error page heading when the sign-in check or bex-api failed or did not answer in time; shown with a Try again button (w39/m3)",
+  },
+  "common.unavailableMessage": {
+    message:
+      "bex is having trouble loading this page. Try again in a few minutes.",
+    description:
+      "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
+  },
   "common.loadErrorRetry": {
     message:
       "Something went wrong while loading. Refresh the page to try again.",

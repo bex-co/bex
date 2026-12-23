@@ -1,6 +1,6 @@
 import type { OAuth2ConsentSession } from "@ory/client-fetch";
 import { hydraAdmin } from "@/common/server-fn/hydra-admin";
-import { fetchSession } from "@/common/server-fn/session";
+import { fetchSession, sessionUnavailable } from "@/common/server-fn/session";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
 import { config } from "@/config/config";
 import { ssrForwardedHeaders } from "@/common/apollo/factory.server";
@@ -35,11 +35,13 @@ export type ConnectedAgentView = {
   grantedAt: string | null;
 };
 
-async function subjectFor(request: Request): Promise<string | null> {
-  const cookie = request.headers.get("cookie");
-  if (!cookie) return null;
-  const { session } = await fetchSession(cookie);
-  return session?.identity?.id ?? null;
+/** Whose agents these are, as `subject` (null when signed out), or "unknown". */
+async function subjectFor(
+  request: Request,
+): Promise<{ subject: string | null } | "unknown"> {
+  const state = await fetchSession(request.headers.get("cookie") ?? "");
+  if (state === "unknown") return state;
+  return { subject: state.session?.identity?.id ?? null };
 }
 
 /** The later of two RFC 3339 grant dates, treating null as "unknown, not later." */
@@ -95,7 +97,9 @@ function mergeByClient(sessions: OAuth2ConsentSession[]): ConnectedAgentView[] {
 
 /** Every OAuth2 client the signed-in human has granted consent to, newest first. */
 export async function listConnectedAgents(request: Request): Promise<Response> {
-  const subject = await subjectFor(request);
+  const caller = await subjectFor(request);
+  if (caller === "unknown") return sessionUnavailable();
+  const { subject } = caller;
   if (!subject) return Response.json([]);
 
   const hydra = hydraAdmin();
@@ -124,7 +128,9 @@ export async function revokeConnectedAgent(
     return new Response("revoke refused: cross-site request", { status: 403 });
   }
 
-  const subject = await subjectFor(request);
+  const caller = await subjectFor(request);
+  if (caller === "unknown") return sessionUnavailable();
+  const { subject } = caller;
   if (!subject) return new Response("no session", { status: 401 });
 
   let clientId: string;

@@ -10,4 +10,8 @@ export type RouterContext = {
    * (`session_aal2_required`) — `requireAuth` sends those users to the login
    * page's step-up rather than to a sign-in form (docs/ADR012-auth.md § MFA). */
   aal2Required?: boolean;
+  /** The root's session fetch could not tell whether anyone is signed in.
+   * `session` is null then, and `requireAuth` shows a retry page instead of
+   * reading that as signed out (w39/m3). */
+  sessionUnknown?: boolean;
 };

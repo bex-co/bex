@@ -102,7 +102,8 @@ export type ConsentErrorCode =
   | "scope_required"
   | "not_configured"
   | "headless_accept_failed"
-  | "wrong_user";
+  | "wrong_user"
+  | "session_unavailable";
 
 export type ConsentErrorResult = {
   errorCode: ConsentErrorCode;
@@ -207,8 +208,7 @@ function consentRedirectOrigin(
 
 /** What Kratos says about this request's cookies: the session, or why not. */
 async function sessionFor(request: Request): Promise<SessionState> {
-  const cookie = request.headers.get("cookie");
-  return cookie ? fetchSession(cookie) : { session: null, aal2Required: false };
+  return fetchSession(request.headers.get("cookie") ?? "");
 }
 
 /**
@@ -694,10 +694,10 @@ function signInOf(session: Session): BexSignIn {
  * how the browser session that consents signed in. bex-api reads it from
  * Hydra's introspection (`ext.bex_sign_in`, internal/api/auth.go) to decide
  * whether the token's human signed in with Google. Only the request's own
- * session counts, and only when it is the challenge's subject; otherwise
- * (none, another identity's, or a whoami that failed, which `fetchSession`
- * reports as no session) the claim is left out, which bex-api reads as not
- * signed in with Google. It never fails the consent itself.
+ * session counts, and only when it is the challenge's subject; otherwise (none,
+ * or another identity's) the claim is left out, which bex-api reads as not
+ * signed in with Google. A session that could not be checked never gets here:
+ * the consent is not granted then (w39/m3).
  */
 function consentSignIn(
   consent: OAuth2ConsentRequest,
@@ -948,8 +948,11 @@ export async function handleConsent(
 
   if (isTrusted(consent)) {
     // No consent page, so no session was needed until now: the sign-in
-    // stamp asks Kratos for the request's own.
-    const signIn = consentSignIn(consent, (await sessionFor(request)).session);
+    // stamp asks Kratos for the request's own. When Kratos cannot say, the
+    // challenge stays live for a retry rather than granting on a guess.
+    const state = await sessionFor(request);
+    if (state === "unknown") return { errorCode: "session_unavailable" };
+    const signIn = consentSignIn(consent, state.session);
     let redirectTo: string;
     try {
       redirectTo = await acceptConsent(
@@ -987,7 +990,9 @@ export async function handleConsent(
   }
 
   // Only the human whose login minted this challenge may answer it.
-  const { session, aal2Required } = await sessionFor(request);
+  const state = await sessionFor(request);
+  if (state === "unknown") return { errorCode: "session_unavailable" };
+  const { session, aal2Required } = state;
   if (!session) return loginFirst(url, consentChallenge, aal2Required);
   if (consent.subject && consent.subject !== session.identity?.id) {
     return { errorCode: "wrong_user" };
@@ -1040,7 +1045,11 @@ export async function handleConsentDecision(
 
   // Authenticate before buffering the body: an unauthenticated request is
   // refused before request.formData() allocates anything (codex-security #11).
-  const { session } = await sessionFor(request);
+  const state = await sessionFor(request);
+  if (state === "unknown") {
+    return refuse("consent refused: could not check session");
+  }
+  const { session } = state;
   if (!session) return refuse("consent refused: no session");
 
   // Early fast-reject on a declared oversize, then stream-bound the real read:

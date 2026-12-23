@@ -590,6 +590,17 @@ const esCommon: Record<string, TranslationEntry> = {
     message: "Algo salió mal.",
     description: "Fallback error message when none is provided",
   },
+  "common.unavailableTitle": {
+    message: "No pudimos cargar esta página",
+    description:
+      "Error page heading when the sign-in check or bex-api failed or did not answer in time; shown with a Try again button (w39/m3)",
+  },
+  "common.unavailableMessage": {
+    message:
+      "bex tiene problemas para cargar esta página. Inténtalo de nuevo en unos minutos.",
+    description:
+      "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
+  },
   "common.loadErrorRetry": {
     message:
       "Algo salió mal al cargar. Actualiza la página para intentarlo de nuevo.",

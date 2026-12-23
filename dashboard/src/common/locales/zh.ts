@@ -575,6 +575,16 @@ const zhCommon: Record<string, TranslationEntry> = {
     message: "出错了。",
     description: "Fallback error message when none is provided",
   },
+  "common.unavailableTitle": {
+    message: "无法加载此页面",
+    description:
+      "Error page heading when the sign-in check or bex-api failed or did not answer in time; shown with a Try again button (w39/m3)",
+  },
+  "common.unavailableMessage": {
+    message: "bex 加载此页面时遇到问题。请过几分钟再试。",
+    description:
+      "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
+  },
   "common.loadErrorRetry": {
     message: "加载时出错，请刷新页面重试。",
     description:

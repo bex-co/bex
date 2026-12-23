@@ -89,6 +89,14 @@ describe("handleUnauthenticated (w3/m80 t001)", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it("does NOT redirect when the re-check could not tell (w39/m3)", async () => {
+    mockFetchSession.mockResolvedValue("unknown");
+
+    await handleUnauthenticated();
+
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it("redirects at most once across a burst of concurrent 401s", async () => {
     mockFetchSession.mockResolvedValue({ session: null, aal2Required: false });
 

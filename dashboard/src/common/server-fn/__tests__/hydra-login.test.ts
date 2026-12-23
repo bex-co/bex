@@ -370,6 +370,7 @@ describe("handleLoginChallenge", () => {
   it.each([
     ["signed out", 401],
     ["owing a second factor (whoami 403 session_aal2_required)", 403],
+    ["whose session Kratos could not check", 503],
   ])(
     "leaves a browser %s to Kratos, without asking Hydra",
     async (_what, status) => {

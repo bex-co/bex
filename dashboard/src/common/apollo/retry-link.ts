@@ -2,6 +2,7 @@ import type { ApolloLink, ErrorLike } from "@apollo/client";
 import { ServerError } from "@apollo/client/errors";
 import { RetryLink } from "@apollo/client/link/retry";
 import { getMainDefinition } from "@apollo/client/utilities";
+import { isUnavailableError } from "@/common/lib/unavailable-error";
 
 /**
  * Whether a failed operation is safe and worth retrying (w1/m52 t003): READS
@@ -12,6 +13,10 @@ import { getMainDefinition } from "@apollo/client/utilities";
  * - a network/transport failure (fetch rejected — the link error has no HTTP
  *   status), e.g. the connection reset when a pod rolls, and
  * - 5xx/429 responses, e.g. the LB's 502 while endpoints catch up.
+ *
+ * A request that ran out of time is not retried either: the server render's
+ * deadline (`factory.server.ts`) covers the whole document, so another attempt
+ * has no time left and only adds its backoff.
  *
  * 4xx like 401/403/400 are deterministic answers, not blips — retrying them
  * only delays the real error state. GraphQL execution errors never reach a
@@ -24,6 +29,7 @@ export function shouldRetry(
 ): boolean {
   // Retrying with the same canceled signal cannot reach the server.
   if (operation.getContext().fetchOptions?.signal?.aborted) return false;
+  if (isUnavailableError(error) || error.name === "TimeoutError") return false;
   const definition = getMainDefinition(operation.query);
   const isQuery =
     definition.kind === "OperationDefinition" &&

@@ -288,6 +288,34 @@ describe("handleDeviceConfirm", () => {
     expect(response.status).toBe(502);
   });
 
+  // w39/m3: a session check that failed never pairs a device.
+  it("neither confirms nor bounces to sign-in when the session is unknown", async () => {
+    fetchSessionMock.mockResolvedValue("unknown");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(
+      await handleDeviceVerification(
+        new Request(
+          `${DASHBOARD}/auth/device?user_code=ABCDEF&device_challenge=challenge-1`,
+        ),
+      ),
+    ).toEqual({ errorCode: "session_unavailable" });
+
+    const form = new FormData();
+    form.set("user_code", "ABCDEF");
+    form.set("device_challenge", "challenge-1");
+    const confirm = await handleDeviceConfirm(
+      new Request(`${DASHBOARD}/auth/device`, {
+        method: "POST",
+        body: form,
+        headers: { origin: DASHBOARD },
+      }),
+    );
+    expect(confirm.status).toBe(403);
+    expect(await confirm.text()).toContain("could not check session");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("refuses a cross-site or session-less confirmation", async () => {
     fetchSessionMock.mockResolvedValue({ session: null });
     const form = new FormData();

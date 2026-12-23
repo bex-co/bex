@@ -57,7 +57,8 @@ export type DeviceErrorCode =
   | "missing_code"
   | "invalid_code"
   | "unconfigured"
-  | "unexpected_client";
+  | "unexpected_client"
+  | "session_unavailable";
 
 export type DeviceErrorResult = { errorCode: DeviceErrorCode };
 
@@ -130,13 +131,12 @@ export async function handleDeviceVerification(
     return Response.redirect(verify.toString(), 302);
   }
 
-  const { session, aal2Required } = await fetchSession(
-    request.headers.get("cookie") ?? "",
-  );
-  if (session) {
+  const state = await fetchSession(request.headers.get("cookie") ?? "");
+  if (state === "unknown") return { errorCode: "session_unavailable" };
+  if (state.session) {
     return { userCode, challenge };
   }
-  return loginFirst(requestURL, userCode, challenge, aal2Required);
+  return loginFirst(requestURL, userCode, challenge, state.aal2Required);
 }
 
 /**
@@ -176,8 +176,13 @@ export async function handleDeviceConfirm(request: Request): Promise<Response> {
   if (!isSameOrigin(request, url)) {
     return error("device confirmation refused: cross-site", 403);
   }
-  const { session } = await fetchSession(request.headers.get("cookie") ?? "");
-  if (!session) return error("device confirmation refused: no session", 403);
+  const state = await fetchSession(request.headers.get("cookie") ?? "");
+  if (state === "unknown") {
+    return error("device confirmation refused: could not check session", 403);
+  }
+  if (!state.session) {
+    return error("device confirmation refused: no session", 403);
+  }
 
   let form: FormData;
   try {

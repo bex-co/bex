@@ -27,6 +27,7 @@ function otherSession(id = "session-other") {
 
 function mockUpstreams(opts: {
   whoamiOk?: boolean;
+  whoamiStatus?: number;
   otherSessions?: unknown[];
   listOk?: boolean;
   disableOneOk?: boolean;
@@ -39,7 +40,7 @@ function mockUpstreams(opts: {
       calls.push({ url, init });
       if (url.includes("/sessions/whoami")) {
         return new Response(JSON.stringify(currentSession()), {
-          status: opts.whoamiOk === false ? 401 : 200,
+          status: opts.whoamiStatus ?? (opts.whoamiOk === false ? 401 : 200),
         });
       }
       const method = init?.method ?? "GET";
@@ -65,7 +66,7 @@ function mockUpstreams(opts: {
   return calls;
 }
 
-const req = (cookie: string | null = "ory_session=live") =>
+const req = (cookie: string | null = "ory_kratos_session=live") =>
   new Request(`${DASHBOARD}/api/sessions`, {
     headers: cookie ? { cookie } : {},
   });
@@ -75,7 +76,8 @@ const postReq = (
   opts: { origin?: string | null; cookie?: string | null } = {},
 ) => {
   const origin = opts.origin === undefined ? DASHBOARD : opts.origin;
-  const cookie = opts.cookie === undefined ? "ory_session=live" : opts.cookie;
+  const cookie =
+    opts.cookie === undefined ? "ory_kratos_session=live" : opts.cookie;
   const headers: Record<string, string> = {
     "content-type": "application/json",
   };
@@ -130,6 +132,20 @@ describe("listSessions", () => {
   });
 });
 
+// w39/m3: a session check that failed is neither "no sessions" nor "signed out".
+describe("when Kratos cannot say who is signed in", () => {
+  it("answers 503 to the list and to a revoke, and revokes nothing", async () => {
+    const calls = mockUpstreams({ whoamiStatus: 500 });
+    expect((await listSessions(req())).status).toBe(503);
+    expect(
+      (await revokeSession(postReq({ action: "sign-out-others" }))).status,
+    ).toBe(503);
+    expect(calls.every(({ url }) => url.includes("/sessions/whoami"))).toBe(
+      true,
+    );
+  });
+});
+
 describe("revokeSession", () => {
   it("refuses a cross-site request", async () => {
     mockUpstreams({});
@@ -149,7 +165,7 @@ describe("revokeSession", () => {
       headers: {
         "content-type": "text/plain",
         origin: "https://dashboard.bex.co",
-        cookie: "ory_session=live",
+        cookie: "ory_kratos_session=live",
       },
       body: JSON.stringify({ action: "revoke", id: "session-other" }),
     });

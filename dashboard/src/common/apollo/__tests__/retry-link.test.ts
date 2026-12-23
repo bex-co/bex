@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { ApolloLink, Observable, gql, type ApolloClient } from "@apollo/client";
 import { ServerError } from "@apollo/client/errors";
+import { UnavailableError } from "@/common/lib/unavailable-error";
 import { createRetryLink } from "../retry-link";
 
 const QUERY = gql`
@@ -73,6 +74,16 @@ describe("createRetryLink (w1/m52 t003)", () => {
       query: QUERY,
       context: { fetchOptions: { signal: controller.signal } },
     });
+    expect(error).toBe(failure);
+    expect(flaky.attempts()).toBe(1);
+  });
+
+  it.each([
+    ["an elapsed render deadline", new UnavailableError("bex-api over 8000ms")],
+    ["a timeout", new DOMException("timed out", "TimeoutError")],
+  ])("does not retry %s", async (_, failure) => {
+    const flaky = flakyLink(failure, 99);
+    const { error } = await run(flaky.link, { query: QUERY });
     expect(error).toBe(failure);
     expect(flaky.attempts()).toBe(1);
   });

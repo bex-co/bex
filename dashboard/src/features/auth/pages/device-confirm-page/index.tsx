@@ -26,6 +26,7 @@ function deviceErrorCopy(
 ): { title: string; subtitle: string } {
   switch (code) {
     case "unconfigured":
+    case "session_unavailable":
       return {
         title: t("auth.deviceUnavailableTitle"),
         subtitle: t("auth.deviceUnavailableSubtitle"),
@@ -77,9 +78,17 @@ export default function DeviceConfirmPage() {
     return (
       <AuthPageShell title={title} subtitle={subtitle}>
         {!needsDocumentLoad && (
-          <Button asChild variant="outline">
-            <a href="/">{t("common.goHome")}</a>
-          </Button>
+          <div className="flex justify-center gap-3">
+            <Button asChild variant="outline">
+              <a href="/">{t("common.goHome")}</a>
+            </Button>
+            {/* The challenge is still live, so the same URL can answer. */}
+            {deviceErrorCode === "session_unavailable" && (
+              <Button onClick={() => window.location.reload()}>
+                {t("common.tryAgain")}
+              </Button>
+            )}
+          </div>
         )}
       </AuthPageShell>
     );

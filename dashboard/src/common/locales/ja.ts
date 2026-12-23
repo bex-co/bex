@@ -578,6 +578,17 @@ const jaCommon: Record<string, TranslationEntry> = {
     message: "問題が発生しました。",
     description: "Fallback error message when none is provided",
   },
+  "common.unavailableTitle": {
+    message: "このページを読み込めませんでした",
+    description:
+      "Error page heading when the sign-in check or bex-api failed or did not answer in time; shown with a Try again button (w39/m3)",
+  },
+  "common.unavailableMessage": {
+    message:
+      "bex でこのページの読み込みに問題が発生しています。数分後にもう一度お試しください。",
+    description:
+      "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
+  },
   "common.loadErrorRetry": {
     message:
       "読み込み中に問題が発生しました。ページを更新して、もう一度お試しください。",

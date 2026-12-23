@@ -50,6 +50,7 @@ function consentErrorCopy(
       };
     case "not_configured":
     case "headless_accept_failed":
+    case "session_unavailable":
       return {
         title: t("auth.consentUnavailableTitle"),
         subtitle: t("auth.consentUnavailableSubtitle"),
@@ -103,9 +104,17 @@ export default function ConsentPage() {
     return (
       <AuthPageShell title={title} subtitle={subtitle}>
         {!needsDocumentLoad && (
-          <Button asChild variant="outline">
-            <a href="/">{t("common.goHome")}</a>
-          </Button>
+          <div className="flex justify-center gap-3">
+            <Button asChild variant="outline">
+              <a href="/">{t("common.goHome")}</a>
+            </Button>
+            {/* The challenge is still live, so the same URL can answer. */}
+            {consentErrorCode === "session_unavailable" && (
+              <Button onClick={() => window.location.reload()}>
+                {t("common.tryAgain")}
+              </Button>
+            )}
+          </div>
         )}
       </AuthPageShell>
     );

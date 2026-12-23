@@ -197,7 +197,7 @@ afterEach(() => {
 });
 
 /** A consent GET as the browser makes it: session cookie, challenge in the query. */
-const req = (qs: string, cookie: string | null = "ory_session=live") =>
+const req = (qs: string, cookie: string | null = "ory_kratos_session=live") =>
   new Request(`${DASHBOARD}/auth/consent${qs}`, {
     headers: cookie ? { cookie } : {},
   });
@@ -218,7 +218,8 @@ const decisionReq = (
   };
   const origin = opts.origin === undefined ? DASHBOARD : opts.origin;
   if (origin) headers.origin = origin;
-  const cookie = opts.cookie === undefined ? "ory_session=live" : opts.cookie;
+  const cookie =
+    opts.cookie === undefined ? "ory_kratos_session=live" : opts.cookie;
   if (cookie) headers.cookie = cookie;
   return new Request(`${DASHBOARD}/auth/consent`, {
     method: "POST",
@@ -845,7 +846,7 @@ describe("handleConsentDecision (POST)", () => {
           "content-type": "application/x-www-form-urlencoded",
           origin: DASHBOARD,
           "x-forwarded-host": "dashboard.bex.co",
-          cookie: "ory_session=live",
+          cookie: "ory_kratos_session=live",
         },
         body,
       }),
@@ -1023,7 +1024,7 @@ describe("grant report (GrantOAuthAccessEvent, w4/m454)", () => {
     // The cookie, and where the member is for the rows' source_ip and
     // user_agent (w9/m450), as an SSR query forwards them.
     const headers = new Headers(reports[0].init?.headers);
-    expect(headers.get("cookie")).toBe("ory_session=live");
+    expect(headers.get("cookie")).toBe("ory_kratos_session=live");
     expect(headers.get("user-agent")).toBe("Mozilla/5.0 (member browser)");
     expect(headers.get("true-client-ip")).toBe("198.51.100.23");
     expect(JSON.parse(reports[0].init?.body as string)).toEqual({
@@ -1996,7 +1997,7 @@ describe("sign-in stamp (w7/m465)", () => {
     // Kratos was asked with the browser's cookie, never on another's behalf.
     expect(whoamiCalls(calls)).toHaveLength(1);
     expect(new Headers(whoamiCalls(calls)[0].init?.headers).get("cookie")).toBe(
-      "ory_session=live",
+      "ory_kratos_session=live",
     );
   });
 
@@ -2087,9 +2088,13 @@ describe("sign-in stamp (w7/m465)", () => {
 
   it.each([
     ["answers 401", { sessionOk: false }],
-    ["answers 500", { sessionStatus: 500 }],
-    ["owes a second factor", { sessionStatus: 403 }],
-    ["is unreachable", { sessionUnreachable: true }],
+    [
+      "owes a second factor",
+      {
+        sessionStatus: 403,
+        sessionBody: { error: { id: "session_aal2_required" } },
+      },
+    ],
   ])(
     "never fails a headless consent when whoami %s: it only leaves the claim out",
     async (_, opts) => {
@@ -2105,6 +2110,31 @@ describe("sign-in stamp (w7/m465)", () => {
       expect("session" in acceptBody(calls)).toBe(false);
     },
   );
+
+  // w39/m3: a session check that failed grants nothing, on any path.
+  it.each([
+    ["answers 500", { sessionStatus: 500 }],
+    ["is unreachable", { sessionUnreachable: true }],
+  ])("grants nothing when whoami %s, and offers a retry", async (_, opts) => {
+    const approve = {
+      consent_challenge: CHALLENGE,
+      decision: "approve",
+      csrf_token: csrf(),
+    };
+    for (const skip of [true, false]) {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest({ skip }),
+        ...opts,
+      });
+      expect(
+        await handleConsent(req(`?consent_challenge=${CHALLENGE}`)),
+      ).toEqual({ errorCode: "session_unavailable" });
+      const decided = await handleConsentDecision(decisionReq(approve));
+      expect(decided.status).toBe(403);
+      expect(await decided.text()).toContain("could not check session");
+      expect([...accepts(calls), ...rejects(calls)]).toHaveLength(0);
+    }
+  });
 
   it("keeps a profile-claims client's id_token claims beside the sign-in in one session", async () => {
     process.env.OAUTH_PROFILE_CLAIMS_CLIENTS = "first-party-rp";

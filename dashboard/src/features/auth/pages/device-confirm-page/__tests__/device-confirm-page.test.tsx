@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type {
   DeviceErrorCode,
   DeviceView,
@@ -37,6 +37,7 @@ const view = (overrides: Partial<DeviceView> = {}): DeviceView => ({
 });
 
 const replace = vi.fn();
+const reload = vi.fn();
 
 beforeEach(() => {
   routeData.device = null;
@@ -44,9 +45,11 @@ beforeEach(() => {
   routeData.userCode = undefined;
   routeData.challenge = undefined;
   replace.mockClear();
+  reload.mockClear();
   vi.stubGlobal("location", {
     href: "https://dashboard.bex.co/auth/device?user_code=ABCD-EFGH&device_challenge=challenge-1",
     replace,
+    reload,
   });
 });
 
@@ -122,6 +125,20 @@ describe("DeviceConfirmPage", () => {
       expect(screen.getByText(expectedTitle)).toBeInTheDocument();
     },
   );
+
+  it("offers a retry of the same URL when the session could not be checked (w39/m3)", () => {
+    routeData.deviceErrorCode = "session_unavailable";
+    routeData.challenge = "challenge-1";
+
+    render(<DeviceConfirmPage />);
+
+    expect(
+      screen.getByText("Device authorization unavailable"),
+    ).toBeInTheDocument();
+    expect(reload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(reload).toHaveBeenCalledOnce();
+  });
 
   it("never reloads a recovered error code — the handler already answered", () => {
     routeData.device = null;

@@ -1,5 +1,5 @@
 import { redirect } from "@tanstack/react-router";
-import { requireAuth } from "@/common/lib/auth/auth";
+import { requireAuth, type AuthContext } from "@/common/lib/auth/auth";
 import {
   titleLoaderFetchPolicy,
   translatedTitleHead,
@@ -69,7 +69,7 @@ export function validateOverviewSearch(
  */
 export function overviewBeforeLoad(ctx: {
   search: OverviewSearch;
-  context: Pick<RouterContext, "session" | "aal2Required">;
+  context: AuthContext;
   location: { href: string };
 }): void {
   if (ctx.search.new === LEGACY_DATABASE_CREATE) {

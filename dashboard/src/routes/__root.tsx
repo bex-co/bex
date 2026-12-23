@@ -47,7 +47,13 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     // `aal2Required` rides along with the session: it is the same whoami call's
     // other answer (a live session that owes a second factor), and `requireAuth`
     // needs it to redirect to the step-up (w4/m17).
-    const { session, aal2Required } = await sessionPromise;
+    const answer = await sessionPromise;
+    // A failed check never throws here: a public page renders as it does for
+    // anyone signed out, and only `requireAuth` tells the two apart (w39/m3).
+    const sessionUnknown = answer === "unknown";
+    const { session, aal2Required } = sessionUnknown
+      ? { session: null, aal2Required: false }
+      : answer;
     // In the browser, a tab renders only the account it was filled under: when
     // another account is signed in now, the tab reloads the destination as that
     // account instead of rendering it from this one's cache (tab-account.ts).
@@ -72,6 +78,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     return {
       session,
       aal2Required,
+      sessionUnknown,
       language,
       dashboardOrigin,
       // Route loaders scope their reads to this workspace. bex-api refuses an

@@ -21,7 +21,7 @@ describe("fetchSession", () => {
     const session = { id: "session-1", identity: { id: "user-1" } };
     toSession.mockResolvedValue(session);
 
-    expect(await fetchSession("ory_session=live")).toEqual({
+    expect(await fetchSession("ory_kratos_session=live")).toEqual({
       session,
       aal2Required: false,
     });
@@ -37,7 +37,7 @@ describe("fetchSession", () => {
       refused(403, { error: { id: "session_aal2_required" } }),
     );
 
-    expect(await fetchSession("ory_session=aal1")).toEqual({
+    expect(await fetchSession("ory_kratos_session=aal1")).toEqual({
       session: null,
       aal2Required: true,
     });
@@ -48,21 +48,66 @@ describe("fetchSession", () => {
       refused(401, { error: { id: "session_inactive" } }),
     );
 
-    expect(await fetchSession("ory_session=stale")).toEqual({
+    expect(await fetchSession("ory_kratos_session=stale")).toEqual({
       session: null,
       aal2Required: false,
     });
   });
 
-  it("reports no session when Kratos is unreachable", async () => {
-    // No response to read an error id off — a transport failure is not a step-up.
-    toSession.mockRejectedValue(new TypeError("fetch failed"));
+  // w39/m3: a fault says nothing about the browser, on the server (an explicit
+  // cookie) and in the browser alike, and it is never remembered.
+  describe.each([
+    ["on the server", "ory_kratos_session=live"],
+    ["in the browser", undefined],
+  ])("%s", (_, cookie) => {
+    it.each([
+      ["500", refused(500, { error: {} })],
+      ["503", refused(503, "upstream down")],
+      ["429", refused(429, {})],
+      ["a 403 that names no second factor", refused(403, {})],
+      ["a network error", new TypeError("fetch failed")],
+    ])("answers unknown for %s and asks again", async (_what, fault) => {
+      const session = { id: "session-1" };
+      toSession.mockRejectedValueOnce(fault).mockResolvedValueOnce(session);
 
-    expect(await fetchSession("ory_session=live")).toEqual({
-      session: null,
-      aal2Required: false,
+      expect(await fetchSession(cookie)).toBe("unknown");
+      expect(await fetchSession(cookie)).toMatchObject({ session });
+    });
+
+    it("answers unknown when Kratos stalls past the deadline", async () => {
+      const deadline = new AbortController();
+      const timeout = vi
+        .spyOn(AbortSignal, "timeout")
+        .mockReturnValue(deadline.signal);
+      toSession.mockImplementationOnce(
+        (_params, { signal }: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason));
+          }),
+      );
+      try {
+        const answer = fetchSession(cookie);
+        await vi.waitFor(() => expect(toSession).toHaveBeenCalled());
+        deadline.abort();
+        expect(await answer).toBe("unknown");
+        // The liveness probe allows the pod's page 5 s in all.
+        if (cookie) expect(timeout.mock.calls[0][0]).toBeLessThanOrEqual(3_000);
+      } finally {
+        timeout.mockRestore();
+      }
     });
   });
+
+  it.each(["", "theme=dark; not_ory_kratos_session=x"])(
+    "is signed out without asking Kratos when the request's cookies are %j",
+    async (cookie) => {
+      expect(await fetchSession(cookie)).toEqual({
+        session: null,
+        aal2Required: false,
+      });
+      expect(toSession).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("fetchSession browser memo", () => {
@@ -87,9 +132,7 @@ describe("fetchSession browser memo", () => {
     const c = await fetchSession();
 
     expect(toSession).toHaveBeenCalledTimes(1);
-    expect(a.session).toEqual(session);
-    expect(b.session).toEqual(session);
-    expect(c.session).toEqual(session);
+    for (const state of [a, b, c]) expect(state).toMatchObject({ session });
   });
 
   it("asks Kratos again once the TTL lapses", async () => {
@@ -115,7 +158,7 @@ describe("fetchSession browser memo", () => {
     // Explicit cookies come from server route handlers (hydra-consent.ts):
     // per-request truth, never shared state.
     await fetchSession();
-    await fetchSession("ory_session=other");
+    await fetchSession("ory_kratos_session=other");
 
     expect(toSession).toHaveBeenCalledTimes(2);
   });
@@ -137,8 +180,8 @@ describe("fetchSession expiry eviction", () => {
     const exp = new Date("2026-01-01T01:00:00Z");
     toSession.mockResolvedValue({ ...base, expires_at: exp });
 
-    const state = await fetchSession("ory_session=live");
-    expect(state.expiresAt).toBe(exp.getTime());
+    const state = await fetchSession("ory_kratos_session=live");
+    expect(state).toMatchObject({ expiresAt: exp.getTime() });
   });
 
   it("re-consults Kratos once a memoized session passes its expires_at", async () => {

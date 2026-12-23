@@ -8,6 +8,9 @@ import {
   translatedTitle,
 } from "@/common/lib/document-head";
 import { reportRouteError } from "@/common/lib/report-route-error";
+import { setDocumentStatus } from "@/common/lib/document-status";
+import { isUnavailableError } from "@/common/lib/unavailable-error";
+import { invalidateSessionCache } from "@/common/server-fn/session";
 
 /** A route may throw anything, not only an Error. */
 function messageOf(error: unknown): string | undefined {
@@ -40,17 +43,31 @@ export default function ErrorPage({ error, reset }: ErrorComponentProps) {
 
   // w4/m88: SSR document failures must reach the pod stream (k9s/Loki). The
   // isomorphic helper no-ops in the browser so client navigations stay quiet.
-  void reportRouteError(error, 500);
+  const unavailable = isUnavailableError(error);
+  if (unavailable) setDocumentStatus(503);
+  void reportRouteError(error, unavailable ? 503 : 500);
 
   const handleGoBack = () => {
     window.history.back();
   };
 
-  const errorMessage = messageOf(error) || t("common.errorDefaultMessage");
+  // Re-run the route in place, at the same path, query and hash. The session is
+  // asked for afresh too: it may be what could not be read.
+  const retry = () => {
+    invalidateSessionCache();
+    void router.invalidate().then(reset);
+  };
+
+  const titleKey = unavailable
+    ? "common.unavailableTitle"
+    : "common.errorTitle";
+  const errorMessage = unavailable
+    ? t("common.unavailableMessage")
+    : messageOf(error) || t("common.errorDefaultMessage");
 
   return (
     <>
-      <DashboardDocumentTitle title={translatedTitle("common.errorTitle")} />
+      <DashboardDocumentTitle title={translatedTitle(titleKey)} />
       <div className="min-h-screen flex items-center justify-center bg-background px-4 sm:px-6 lg:px-8">
         <div className="w-full max-w-2xl text-center space-y-8">
           {/* Icon Section */}
@@ -63,7 +80,7 @@ export default function ErrorPage({ error, reset }: ErrorComponentProps) {
           {/* Content Section */}
           <div className="space-y-4">
             <h1 className="text-4xl font-bold tracking-tight text-foreground">
-              {t("common.errorTitle")}
+              {t(titleKey)}
             </h1>
             <p className="text-lg text-muted-foreground max-w-md mx-auto">
               {errorMessage}
@@ -74,7 +91,7 @@ export default function ErrorPage({ error, reset }: ErrorComponentProps) {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
             <Button
               asChild
-              variant="default"
+              variant={unavailable ? "outline" : "default"}
               size="lg"
               className="min-w-[140px]"
             >
@@ -93,12 +110,10 @@ export default function ErrorPage({ error, reset }: ErrorComponentProps) {
               {t("common.goBack")}
             </Button>
             <Button
-              variant="outline"
+              variant={unavailable ? "default" : "outline"}
               size="lg"
               onClick={() =>
-                isStaleChunkError(error)
-                  ? window.location.reload()
-                  : void router.invalidate().then(reset)
+                isStaleChunkError(error) ? window.location.reload() : retry()
               }
               className="min-w-[140px]"
             >

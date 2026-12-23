@@ -4,6 +4,7 @@ import {
   DatabaseInstanceTypesDocument,
   ProjectsDocument,
 } from "@/graphql/definitions";
+import { isUnavailableError } from "@/common/lib/unavailable-error";
 import { overviewLoader } from "@/features/projects/lib/overview-route";
 
 // w36/m1147: a server render's reads that start together share one POST, as
@@ -103,5 +104,49 @@ describe("the SSR client's batching", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(posts.map((post) => post.operations)).toEqual([["Projects"]]);
     await read;
+  });
+});
+
+// w39/m3: a bex-api that accepts a request and never answers must not hold the
+// document: one deadline over all the render's reads, and no second attempt.
+describe("the SSR client's deadline", () => {
+  it("ends every read of the document at once, after one attempt each", async () => {
+    vi.useFakeTimers();
+    const stalled = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init.signal!;
+          if (signal.aborted) reject(signal.reason);
+          signal.addEventListener("abort", () => reject(signal.reason));
+        }),
+    );
+    vi.stubGlobal("fetch", stalled);
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const client = createApolloSsrClient();
+    const errors: unknown[] = [];
+    const read = (ownerId: string, unbatched = false) =>
+      client
+        .query({
+          query: ProjectsDocument,
+          variables: { ownerId },
+          context: { unbatched },
+        })
+        .catch((err: unknown) => errors.push(err));
+
+    void read("tea-1");
+    void read("tea-2");
+    void read("tea-3", true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    // A loader's later read shares what is left, not a deadline of its own.
+    void read("tea-4");
+    await vi.advanceTimersByTimeAsync(2_990);
+    expect(errors).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(errors).toHaveLength(4);
+    expect(errors.every(isUnavailableError)).toBe(true);
+    // The batch, the unbatched read and the later one; none was retried.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(stalled).toHaveBeenCalledTimes(3);
   });
 });

@@ -1,6 +1,6 @@
 import type { Session } from "@ory/client-fetch";
 import { createFrontendApi } from "@/common/lib/ory/frontend";
-import { fetchSession } from "@/common/server-fn/session";
+import { fetchSession, sessionUnavailable } from "@/common/server-fn/session";
 import { isSameOrigin } from "@/common/server-fn/same-origin";
 import {
   boundedJsonErrorResponse,
@@ -50,7 +50,9 @@ export async function listSessions(request: Request): Promise<Response> {
   const cookie = request.headers.get("cookie");
   if (!cookie) return Response.json([]);
 
-  const { session: current } = await fetchSession(cookie);
+  const state = await fetchSession(cookie);
+  if (state === "unknown") return sessionUnavailable();
+  const { session: current } = state;
   if (!current) return Response.json([]);
 
   try {
@@ -77,8 +79,9 @@ export async function revokeSession(request: Request): Promise<Response> {
 
   const cookie = request.headers.get("cookie");
   if (!cookie) return new Response("no session", { status: 401 });
-  const { session } = await fetchSession(cookie);
-  if (!session) return new Response("no session", { status: 401 });
+  const state = await fetchSession(cookie);
+  if (state === "unknown") return sessionUnavailable();
+  if (!state.session) return new Response("no session", { status: 401 });
 
   let body: { action?: string; id?: string };
   try {

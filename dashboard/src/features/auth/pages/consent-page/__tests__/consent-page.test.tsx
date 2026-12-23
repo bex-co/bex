@@ -42,6 +42,7 @@ const view = (overrides: Partial<ConsentView> = {}): ConsentView => ({
 });
 
 const replace = vi.fn();
+const reload = vi.fn();
 
 beforeEach(() => {
   routeData.consent = null;
@@ -49,9 +50,11 @@ beforeEach(() => {
   routeData.consentRequiredScopes = null;
   routeData.challenge = undefined;
   replace.mockClear();
+  reload.mockClear();
   vi.stubGlobal("location", {
     href: "https://dashboard.bex.co/auth/consent?consent_challenge=challenge-1",
     replace,
+    reload,
   });
 });
 
@@ -231,6 +234,18 @@ describe("ConsentPage", () => {
     expect(
       screen.getByText(/bex\.read, bex\.write, bex\.sensitive/),
     ).toBeInTheDocument();
+  });
+
+  it("offers a retry of the same URL when the session could not be checked (w39/m3)", () => {
+    routeData.consentErrorCode = "session_unavailable";
+    routeData.challenge = "challenge-1";
+
+    render(<ConsentPage />);
+
+    expect(screen.getByText("Authorization unavailable")).toBeInTheDocument();
+    expect(reload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("never reloads a recovered error code — the handler already answered", () => {

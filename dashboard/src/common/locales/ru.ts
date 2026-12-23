@@ -596,6 +596,17 @@ const ruCommon: Record<string, TranslationEntry> = {
     message: "Что-то пошло не так.",
     description: "Fallback error message when none is provided",
   },
+  "common.unavailableTitle": {
+    message: "Не удалось загрузить страницу",
+    description:
+      "Error page heading when the sign-in check or bex-api failed or did not answer in time; shown with a Try again button (w39/m3)",
+  },
+  "common.unavailableMessage": {
+    message:
+      "У bex возникли проблемы с загрузкой этой страницы. Повторите попытку через несколько минут.",
+    description:
+      "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
+  },
   "common.loadErrorRetry": {
     message:
       "При загрузке что-то пошло не так. Обновите страницу и повторите попытку.",

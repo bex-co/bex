@@ -137,8 +137,9 @@ export async function handleLoginChallenge(
   const hydra = hydraAdmin();
   if (!hydra) return null;
 
-  const { session } = await fetchSession(cookie);
-  if (!session) return null;
+  const state = await fetchSession(cookie);
+  if (state === "unknown" || !state.session) return null;
+  const { session } = state;
 
   try {
     const login = await hydra.getOAuth2LoginRequest({ loginChallenge });

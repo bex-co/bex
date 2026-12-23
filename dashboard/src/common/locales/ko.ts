@@ -578,6 +578,17 @@ const koCommon: Record<string, TranslationEntry> = {
     message: "문제가 발생했습니다.",
     description: "Fallback error message when none is provided",
   },
+  "common.unavailableTitle": {
+    message: "이 페이지를 불러오지 못했습니다",
+    description:
+      "Error page heading when the sign-in check or bex-api failed or did not answer in time; shown with a Try again button (w39/m3)",
+  },
+  "common.unavailableMessage": {
+    message:
+      "bex에서 이 페이지를 불러오는 데 문제가 있습니다. 몇 분 후 다시 시도하세요.",
+    description:
+      "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
+  },
   "common.loadErrorRetry": {
     message:
       "불러오는 중 문제가 발생했습니다. 페이지를 새로 고친 후 다시 시도하세요.",

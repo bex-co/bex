@@ -590,6 +590,17 @@ const ptCommon: Record<string, TranslationEntry> = {
     message: "Algo deu errado.",
     description: "Fallback error message when none is provided",
   },
+  "common.unavailableTitle": {
+    message: "Não foi possível carregar esta página",
+    description:
+      "Error page heading when the sign-in check or bex-api failed or did not answer in time; shown with a Try again button (w39/m3)",
+  },
+  "common.unavailableMessage": {
+    message:
+      "O bex está com problemas para carregar esta página. Tente novamente em alguns minutos.",
+    description:
+      "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
+  },
   "common.loadErrorRetry": {
     message:
       "Algo deu errado ao carregar. Atualize a página para tentar novamente.",

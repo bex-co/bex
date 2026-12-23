@@ -4985,6 +4985,22 @@ const server = createServer((req, res) => {
     ]);
   }
 
+  // A server render asks for the session only with Kratos's cookie, so the first
+  // visit goes to the sign-in page. Its login flow is refused as Kratos refuses
+  // one for a live session, which sends the browser on, now with the cookie.
+  if (
+    url.pathname === "/sessions/whoami" ||
+    url.pathname === "/self-service/login/browser"
+  ) {
+    res.setHeader(
+      "Set-Cookie",
+      "ory_kratos_session=local-dev; Path=/; HttpOnly; SameSite=Lax",
+    );
+  }
+  if (url.pathname === "/self-service/login/browser") {
+    return json(res, 400, { error: { id: "session_already_available" } });
+  }
+
   // Kratos session check — return a fixed active session so the auth guard passes.
   if (url.pathname === "/sessions/whoami") {
     return json(res, 200, {

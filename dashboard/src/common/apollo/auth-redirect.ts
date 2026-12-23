@@ -40,8 +40,9 @@ export function resetAuthRedirectForTests(): void {
  * session is actually gone before bouncing: a 401 with a still-live Kratos
  * session (clock skew, or a transient auth-upstream blip on bex-api's side)
  * must NOT force a logout, so those fall through and surface as an ordinary
- * error the user can retry. When the session is genuinely gone, hard-navigate
- * to login carrying `next` back to the current page.
+ * error the user can retry. So does a re-check that could not tell (w39/m3).
+ * When the session is genuinely gone, hard-navigate to login carrying `next`
+ * back to the current page.
  *
  * The hard navigation (not a soft router hop) is deliberate: it clears the
  * singleton Apollo cache of the prior session's data and re-runs SSR
@@ -55,7 +56,9 @@ export async function handleUnauthenticated(): Promise<void> {
   if (window.location.pathname.startsWith("/auth/")) return;
 
   invalidateSessionCache();
-  const { session, aal2Required } = await fetchSession();
+  const state = await fetchSession();
+  if (state === "unknown") return; // could not tell — not an expiry either
+  const { session, aal2Required } = state;
   if (session) return; // 401 but the session is still live — not an expiry
   if (redirecting) return; // a concurrent 401 already won the race
 

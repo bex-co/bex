@@ -182,7 +182,7 @@ describe("handleConsentDecision body bound (finding 11)", () => {
     // Content-Length — the exact bypass the old length-only guard allowed.
     const { request } = streamedRequest(16 * 1024, {
       totalChunks: 16,
-      headers: { origin: DASHBOARD, cookie: "ory_session=live" },
+      headers: { origin: DASHBOARD, cookie: "ory_kratos_session=live" },
       url: `${DASHBOARD}/auth/consent`,
     });
     const res = await handleConsentDecision(request);

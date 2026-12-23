@@ -586,6 +586,17 @@ const deCommon: Record<string, TranslationEntry> = {
     message: "Etwas ist schiefgelaufen.",
     description: "Fallback error message when none is provided",
   },
+  "common.unavailableTitle": {
+    message: "Diese Seite konnte nicht geladen werden",
+    description:
+      "Error page heading when the sign-in check or bex-api failed or did not answer in time; shown with a Try again button (w39/m3)",
+  },
+  "common.unavailableMessage": {
+    message:
+      "bex hat gerade Probleme, diese Seite zu laden. Versuche es in ein paar Minuten noch einmal.",
+    description:
+      "Error page text when the sign-in check or bex-api failed or did not answer in time (w39/m3)",
+  },
   "common.loadErrorRetry": {
     message:
       "Beim Laden ist etwas schiefgelaufen. Lade die Seite neu, um es erneut zu versuchen.",

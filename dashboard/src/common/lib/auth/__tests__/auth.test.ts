@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Session } from "@ory/client-fetch";
+import { isUnavailableError } from "@/common/lib/unavailable-error";
 import { requireAuth, EMPTY_LOGIN_SEARCH } from "../auth";
 
 /**
@@ -35,6 +36,20 @@ describe("requireAuth", () => {
       next: "/usage",
       aal: undefined,
     });
+  });
+
+  it("reports a failed session check instead of sending anyone to sign in (w39/m3)", () => {
+    let thrown: unknown;
+    try {
+      requireAuth()({
+        context: { session: null, sessionUnknown: true },
+        location: { href: "/usage" },
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    // Hydration rebuilds the error from its message alone.
+    expect(isUnavailableError(new Error((thrown as Error).message))).toBe(true);
   });
 
   it("asks for the second-factor step-up when the session fetch says one is owed", () => {

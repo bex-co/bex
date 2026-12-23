@@ -35,6 +35,7 @@ function session(identityID = SUBJECT) {
 function mockUpstreams(opts: {
   sessionBody?: unknown;
   sessionOk?: boolean;
+  sessionStatus?: number;
   consentSessions?: unknown[];
   listOk?: boolean;
   revokeOk?: boolean;
@@ -46,7 +47,7 @@ function mockUpstreams(opts: {
       calls.push({ url, init });
       if (url.includes("/sessions/whoami")) {
         return new Response(JSON.stringify(opts.sessionBody ?? session()), {
-          status: opts.sessionOk === false ? 401 : 200,
+          status: opts.sessionStatus ?? (opts.sessionOk === false ? 401 : 200),
         });
       }
       if (url.includes("/admin/oauth2/auth/sessions/consent")) {
@@ -69,7 +70,7 @@ function mockUpstreams(opts: {
   return calls;
 }
 
-const req = (cookie: string | null = "ory_session=live") =>
+const req = (cookie: string | null = "ory_kratos_session=live") =>
   new Request(`${DASHBOARD}/api/connected-agents`, {
     headers: cookie ? { cookie } : {},
   });
@@ -83,7 +84,8 @@ const postReq = (
   } = {},
 ) => {
   const origin = opts.origin === undefined ? DASHBOARD : opts.origin;
-  const cookie = opts.cookie === undefined ? "ory_session=live" : opts.cookie;
+  const cookie =
+    opts.cookie === undefined ? "ory_kratos_session=live" : opts.cookie;
   const headers: Record<string, string> = {
     "content-type": "application/json",
     ...opts.headers,
@@ -103,6 +105,20 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   delete process.env.HYDRA_ADMIN_URL;
+});
+
+// w39/m3: a session check that failed is neither "no agents" nor "signed out".
+describe("when Kratos cannot say who is signed in", () => {
+  it("answers 503 to the list and to a revoke, and revokes nothing", async () => {
+    const calls = mockUpstreams({ sessionStatus: 500 });
+    expect((await listConnectedAgents(req())).status).toBe(503);
+    expect(
+      (await revokeConnectedAgent(postReq({ clientId: "some-client" }))).status,
+    ).toBe(503);
+    expect(calls.every(({ url }) => url.includes("/sessions/whoami"))).toBe(
+      true,
+    );
+  });
 });
 
 describe("listConnectedAgents", () => {
@@ -201,7 +217,7 @@ describe("revokeConnectedAgent", () => {
       headers: {
         "content-type": "text/plain",
         origin: "https://dashboard.bex.co",
-        cookie: "ory_session=live",
+        cookie: "ory_kratos_session=live",
       },
       body: JSON.stringify({ clientId: "some-client" }),
     });
@@ -248,7 +264,7 @@ describe("revokeConnectedAgent", () => {
     // rows (w4/m454 over w9/m450's source_ip and user_agent).
     const headers = new Headers(marker?.init?.headers);
     expect(headers.get("content-type")).toBe("application/json");
-    expect(headers.get("cookie")).toBe("ory_session=live");
+    expect(headers.get("cookie")).toBe("ory_kratos_session=live");
     expect(headers.get("user-agent")).toBe("Mozilla/5.0 (member browser)");
     expect(headers.get("true-client-ip")).toBe("198.51.100.23");
     expect(marker?.init?.body).toBe(

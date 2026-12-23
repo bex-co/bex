@@ -1,6 +1,7 @@
 import { createStart, createMiddleware } from "@tanstack/react-start";
 import { CSP_NONCE_HEADER } from "../server/security-headers";
 import { createCspNonce } from "@/common/lib/csp-nonce";
+import type { DocumentStatus } from "@/common/lib/document-status";
 
 /**
  * Whether a request renders a document. Server functions (`/_serverFn/*`) and
@@ -58,6 +59,29 @@ const cspNonceMiddleware = createMiddleware({
   return result;
 });
 
+/**
+ * Answer a document with the status its render chose (`setDocumentStatus`): 503
+ * for a page a failed dependency kept from drawing, where the router says 500.
+ */
+const documentStatusMiddleware = createMiddleware({
+  type: "request",
+}).server(async ({ next, pathname, handlerType }) => {
+  if (!rendersDocument({ pathname, handlerType })) return next();
+  const documentStatus: DocumentStatus = {};
+  const result = await next({ context: { documentStatus } });
+  const { code } = documentStatus;
+  if (code === undefined) return result;
+  const { body, headers } = result.response;
+  return {
+    ...result,
+    response: new Response(body, { status: code, headers }),
+  };
+});
+
 export const startInstance = createStart(() => ({
-  requestMiddleware: [i18nRequestMiddleware, cspNonceMiddleware],
+  requestMiddleware: [
+    i18nRequestMiddleware,
+    documentStatusMiddleware,
+    cspNonceMiddleware,
+  ],
 }));
