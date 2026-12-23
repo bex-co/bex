@@ -55,9 +55,9 @@ if tool=='df':
  assert args[0]=='-Pk';event(work_dir=args[1]);available=1 if mode=='low_disk' else 40*1024*1024
  print('Filesystem 1024-blocks Used Available Capacity Mounted on');print('controlled 999999999 1',available,'1%',args[1]);sys.exit(0)
 if tool=='sleep':
- assert args in (['5'],['10']);event(reports_present={a:(root/('native-'+a+'.spdx.json')).exists() for a in ('amd64','arm64')});sys.exit(0)
+ assert args in (['5'],['10'],['30'],['60']);event(reports_present={a:(root/('native-'+a+'.spdx.json')).exists() for a in ('amd64','arm64')});sys.exit(0)
 if tool=='timeout':
- assert args[0]=='--kill-after=10s';assert args[1]==('5m' if args[2]=='cosign' else '30m');assert args[2] in ('python3','syft','cosign');event();sys.exit(subprocess.call(args[2:]))
+ assert args[0]=='--kill-after=10s';assert args[1]==('5m' if args[2] in ('cosign','docker') else '30m');assert args[2] in ('python3','syft','cosign','docker');event();sys.exit(subprocess.call(args[2:]))
 if tool=='native-oci-stage.py':
  arch=option('--platform').split('/')[1];layout=pathlib.Path(option('--output'));proof=pathlib.Path(option('--proof'))
  assert args==['--ref',os.environ['REF'],'--platform','linux/'+arch,'--output',str(layout),'--proof',str(root/('native-'+arch+'-oci-stage.json'))]
@@ -83,7 +83,10 @@ if tool=='syft':
   print('{"partial":');sys.exit(17)
  print(json.dumps({'CONTROL_ONLY':True,'spdxVersion':'SPDX-2.3','root':os.environ['REF'],'platform':'linux/'+arch,'unfilteredExtraField':{'unfixed':True,'allFieldsRetained':[1,2,3]}}));sys.exit(0)
 if tool=='docker':
- assert args[:4]==['buildx','imagetools','create','--tag'] and args[-1]==os.environ['REF'];event();sys.exit(0)
+ assert args[:4]==['buildx','imagetools','create','--tag'] and args[-1]==os.environ['REF'];event()
+ if mode=='tag_fail' or (mode=='tag_transient' and sum(x['tool']=='docker' for x in past)<2):
+  print('ERROR: httpReadSeeker: failed open: content at '+os.environ['REF']+' not found: not found',file=sys.stderr);sys.exit(1)
+ sys.exit(0)
 assert tool=='cosign' and os.environ['GODEBUG']=='gctrace=0'
 event(GODEBUG=os.environ['GODEBUG'])
 if args[0]=='signing-config':
@@ -203,6 +206,23 @@ class PublisherShellControls(unittest.TestCase):
         self.assertNotEqual(process.returncode, 0)
         self.assert_counts(events, (1, 0), (1, 0), 4, 0)
         self.assertEqual(sum(x["argv"][-2:] == ["native-amd64.trivy.json", REF] for x in self.attests(events)), 3)
+
+    def test_transient_registry_miss_retries_the_tag_not_the_signing(self):
+        # Run 51366524650: GHCR answered one read of the signed candidate "not
+        # found", and the only commands here without a retry failed the run.
+        process, _, events = self.run_case("tag_transient")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assert_counts(events, (1, 0), (1, 0), 2, 4)
+        immutable, floating = REPOSITORY + ":native-" + MATRIX_NAME + "-" + "c" * 40, REPOSITORY + ":native-" + MATRIX_NAME
+        self.assertEqual([x["argv"][4] for x in self.tools(events, "docker")], [immutable] * 3 + [floating])
+        self.assertEqual([x["argv"] for x in self.tools(events, "sleep")], [["30"], ["60"]])
+
+    def test_exhausted_tag_fails_the_step_and_never_moves_the_floating_tag(self):
+        process, root, events = self.run_case("tag_fail")
+        self.assertNotEqual(process.returncode, 0)
+        self.assert_counts(events, (1, 0), (1, 0), 2, 3)
+        self.assertNotIn(REPOSITORY + ":native-" + MATRIX_NAME, [x["argv"][4] for x in self.tools(events, "docker")])
+        self.assertFalse((root / "summary").exists())
 
     def test_low_disk_exits_before_any_stage_scan_or_sign(self):
         process, _, events = self.run_case("low_disk")
