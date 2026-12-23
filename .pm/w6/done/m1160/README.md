@@ -61,7 +61,7 @@ Total: **11 tasks, about 7h40m**.
   - PgHero deployed from the replica's Apps connected to the replica.
   - The version-upgrade page drew nothing and sent no request of its own.
   - No replica declared before the deploy exists on production, so that line of the definition of done rests on `TestARenamedReadReplicaKeepsEveryObject` and on the fixture's unkeyed replica, which carried the pre-milestone names.
-- **t008:** REST, GraphQL and MCP agree on a renamed replica's id, name and refusals. The Blueprint name matching is recorded in `blueprint-pages.md`. `postgres-admin-apps.md` now says a replica's `apps` route draws the page. The override row's composed name is filed as [w6/340](../../340.md).
+- **t008:** REST, GraphQL and MCP agree on a renamed replica's id, name and refusals. The Blueprint name matching is recorded in `blueprint-pages.md`. `postgres-admin-apps.md` now says a replica's `apps` route draws the page. The override row's composed name is filed as [w6/340](../340.md).
 - **t009:** `/simplify` reused `core.ReadReplicaStatus` in two lookups, merged `renameReadReplica`'s exits and corrected the comments still naming a replica's id by its name.
 - **t010:** four tests for a renamed replica in the log forwarder, the metrics stream, Logs and Restart, each failing with its code reverted.
 

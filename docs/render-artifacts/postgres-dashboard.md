@@ -290,13 +290,12 @@ The reference account (Render CLI, read only) holds no Postgres, so a replica's 
 - **Apps (w6/m1160).** `/apps` draws the Apps page for the replica's id, still with no sidebar entry. `postgresAdminApps` and `deployPostgresAdminApp` take a replica's id, authorized as its Postgres: Deploy app connects pgAdmin or PgHero to the replica's own internal host with its Postgres's credential, names the service `<app>-<replica id>`, and links it to the replica, whose page then shows it as deployed and whose Postgres's page does not. A replica that is not provisioned yet answers `503` as a Postgres without its address does.
 - **Version upgrade (w6/m1160).** `/version-upgrade` keeps its URL and draws the sidebar and header with nothing under them, as Render's page draws nothing for a replica: no reads and no writes.
 - **Logs** reads the replica's own id, which bex-api answers with the replica's CNPG cluster's lines alone, authorized as its Postgres, on REST, GraphQL, MCP and the live tail. **Metrics** reads the replica's id and draws its Replication Lag, with no replica selector; the Postgres's `?replica=<name>` links from w6/m871's selector land on that replica's Metrics.
-- The Postgres's Read Replicas field links each name to the replica's Info, the Observability page's Overrides row links a replica's Info at `#service-log-stream`, and the old `#service-log-stream-<replica id>` anchor on the Postgres's Info lands there too.
+- The Postgres's Read Replicas field links each name to the replica's Info, the Observability page's Overrides row names a replica by its own name, as Render's row reads the resource's own name ([w6/340](../../.pm/w6/done/340.md), ADR129 D8d), and links its Info at `#service-log-stream`, and the old `#service-log-stream-<replica id>` anchor on the Postgres's Info lands there too.
 - A replica's `dashboardUrl` is `<dashboard>/d/<replica id>` on REST, GraphQL and MCP.
 
 ### Still apart
 
 - A taken replica name shows under the field, and a taken Postgres name in a toast, where Render's Name field says "Name in use" under the field for both.
-- The Observability page's Overrides row names a replica `<Postgres name>-<replica name>` (ADR129 D8d), where Render's row reads the resource's own name, which for a replica is the replica's: [w6/340](../../.pm/w6/340.md).
 - Render's PostgreSQL Configuration Overrides card has no bex counterpart on Info, for a primary or a replica.
 - The plan badge opens `/plan` for every viewer, where Render opens `info#postgres-instance` for a viewer who cannot update the database.
 - Render's Postgres Instance note is a tooltip; bex's is a line under the plan. Render's Delete Replica asks the user to type `sudo delete database <name>`; bex's asks one confirmation, as its Remove did.

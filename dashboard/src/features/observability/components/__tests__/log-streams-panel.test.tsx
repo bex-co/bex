@@ -318,7 +318,8 @@ describe("the overrides list", () => {
       }),
       override({
         id: "dpg-d1abcdefghijklmnopq0-ro-read-replica",
-        name: "main-db-read-replica",
+        // A renamed replica: its own name, its first name kept in its id.
+        name: "Analytics EU",
         type: "POSTGRES",
         subtype: null,
       }),
@@ -349,8 +350,9 @@ describe("the overrides list", () => {
     );
     expect(hrefs).toEqual({
       "main-db": "/databases/dpg-d1abcdefghijklmnopq0/info#service-log-stream",
-      // A replica's row opens the replica's own Info (w6/m1158).
-      "main-db-read-replica":
+      // A replica's row reads its own name (w6/340) and opens its own Info
+      // (w6/m1158).
+      "Analytics EU":
         "/databases/dpg-d1abcdefghijklmnopq0-ro-read-replica/info#service-log-stream",
       cache: "/keyvalue/red-d1abcdefghijklmnopq0/info#service-log-stream",
       nightly: "/services/crn-d1abcdefghijklmnopq0/settings#service-log-stream",
@@ -362,7 +364,7 @@ describe("the overrides list", () => {
       within(screen.getByRole("row", { name: new RegExp(name) }))
         .getByRole("img")
         .getAttribute("aria-label");
-    expect(types("main-db-read-replica")).toBe("Postgres");
+    expect(types("Analytics EU")).toBe("Postgres");
     expect(types("cache")).toBe("Key Value");
     expect(types("nightly")).toBe("Cron Job");
     expect(types("internal")).toBe("Private Service");

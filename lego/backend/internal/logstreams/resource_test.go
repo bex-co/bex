@@ -33,13 +33,22 @@ import (
 // TestEachOverrideNamesItsResource: Render's Overrides table shows each row's
 // resource by name, read from logStreamSettings' `resource {id name type
 // subtype}` (docs/render-artifacts/observability-page.md), so bex's list names
-// a service, a cron job, a Postgres, its read replica (`<name>-<replica>`, as
-// the log and metrics streams name it) and a Key Value. A row whose resource
-// is gone, or is another workspace's, names nothing and is not listed, as no
-// row of Render's is (w22/081).
+// a service, a cron job, a Postgres, its read replica (by the replica's own
+// name, which a rename changes while its key and id stay, w6/340) and a Key
+// Value. A row whose resource is gone, or is another workspace's, names
+// nothing and is not listed, as no row of Render's is (w22/081).
 func TestEachOverrideNamesItsResource(t *testing.T) {
 	svc, st, _ := newTest("scale")
 	ctx := as("admin")
+	// The replica renamed to a free-form label: its key keeps its id.
+	var db appv1alpha1.Database
+	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: testWS, Name: testDB}, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Spec.ReadReplicas[0] = appv1alpha1.DatabaseReadReplica{Name: "Analytics EU", Key: "read-replica"}
+	if err := svc.Client.Update(context.Background(), &db); err != nil {
+		t.Fatal(err)
+	}
 	const (
 		testCron = "crn-aaaaaaaaaaaaaaaaaaaa"
 		testKV   = "red-aaaaaaaaaaaaaaaaaaaa"
@@ -73,7 +82,7 @@ func TestEachOverrideNamesItsResource(t *testing.T) {
 		testSrv:     {ID: testSrv, Name: "web", Type: ResourceServer, Subtype: "web"},
 		testCron:    {ID: testCron, Name: "nightly", Type: ResourceCronJob},
 		testDB:      {ID: testDB, Name: "main-db", Type: ResourcePostgres},
-		testReplica: {ID: testReplica, Name: "main-db-read-replica", Type: ResourcePostgres},
+		testReplica: {ID: testReplica, Name: "Analytics EU", Type: ResourcePostgres},
 		testKV:      {ID: testKV, Name: "cache", Type: ResourceRedis},
 	}
 	list, err := svc.ListResources(ctx, testWS)

@@ -532,8 +532,8 @@ var serverSubtypes = map[string]string{
 
 // workspaceResources is every resource of ws an override can name, by its
 // id: its services, its Postgres instances and their read replicas (a
-// replica named `<name>-<replica>`, as the log and metrics streams name it,
-// ADR129 D8c and D13), and its Key Values.
+// replica by its own name, as REST, GraphQL and MCP name it, ADR129 D8d),
+// and its Key Values.
 func (s *Service) workspaceResources(ctx context.Context, ws string) (map[string]Resource, error) {
 	out := map[string]Resource{}
 	var apps appv1alpha1.AppList
@@ -555,11 +555,10 @@ func (s *Service) workspaceResources(ctx context.Context, ws string) (map[string
 	}
 	for i := range dbs.Items {
 		d := &dbs.Items[i]
-		name := cmp.Or(d.Spec.Name, d.Name)
-		out[d.Name] = Resource{ID: d.Name, Name: name, Type: ResourcePostgres}
+		out[d.Name] = Resource{ID: d.Name, Name: cmp.Or(d.Spec.Name, d.Name), Type: ResourcePostgres}
 		for _, r := range d.Spec.ReadReplicas {
 			id := core.ReadReplicaID(d.Name, r.IDKey())
-			out[id] = Resource{ID: id, Name: name + "-" + r.Name, Type: ResourcePostgres}
+			out[id] = Resource{ID: id, Name: r.Name, Type: ResourcePostgres}
 		}
 	}
 	var kvs appv1alpha1.KeyValueList

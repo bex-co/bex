@@ -307,7 +307,7 @@ const RESOURCE_LINK_CLASS = "text-primary truncate hover:underline";
  * name, and a link to where its log stream is set (null for a type bex does
  * not know). A service's links to its Log Stream section, as Render's does; a
  * Postgres's or Key Value's to its own page, where Render's own link lands
- * too; a read replica's to its Postgres's Info, which lists it.
+ * too; a read replica's to its own Info.
  */
 function resourceDisplay(
   r: LogStreamResourceView,
