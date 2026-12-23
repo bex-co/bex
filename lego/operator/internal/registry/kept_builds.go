@@ -23,6 +23,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -61,6 +62,33 @@ import (
 // The +1 lives here, in the registry's rule, so the label, the plan-change
 // effect and the plan comparison keep the count render.com/pricing prints.
 const servingBuild = 1
+
+// SupersededLiveTags is every live- tag in stored (tag → the digest it names)
+// other than newest that names the build newest names, sorted; nil when
+// newest is not a live- tag stored holds. newest is the serving release's own
+// tag, the latest live- push, so each of the others names its build again at
+// an older push.
+//
+// A rollback is a release of a build an older live- tag already names, and
+// Zot's window keeps the newest N live- tags, not builds: until the older tag
+// ages out, two of the N slots hold one build and the repository keeps one
+// replaced build fewer than Render's "5 + current live build" (w41/015).
+// Deleting the older tags counts each build once; the manifest stays under
+// newest.
+func SupersededLiveTags(stored map[string]string, newest string) []string {
+	digest, ok := stored[newest]
+	if !ok || !strings.HasPrefix(newest, LiveTagPrefix) {
+		return nil
+	}
+	var older []string
+	for tag, d := range stored {
+		if d == digest && tag != newest && strings.HasPrefix(tag, LiveTagPrefix) {
+			older = append(older, tag)
+		}
+	}
+	slices.Sort(older)
+	return older
+}
 
 // keptBuildsOf is the count app's LabelKeptBuilds carries. ok is false when
 // the label is absent or not a positive integer: Zot reads a zero count as no

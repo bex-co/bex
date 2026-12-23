@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -41,7 +42,7 @@ func (r *AppReconciler) protectServingImage(ctx context.Context, app *appv1alpha
 	if d == nil || d.Digest == "" {
 		return
 	}
-	tag := registry.LiveTagPrefix + strconv.FormatInt(d.Generation, 10)
+	tag := liveTag(d.Generation)
 	if app.Status.ProtectedImageTag == tag {
 		r.refreshStoredImages(ctx, app, false)
 		return
@@ -68,6 +69,11 @@ func (r *AppReconciler) protectServingImage(ctx context.Context, app *appv1alpha
 	}
 	app.Status.ProtectedImageTag = tag
 	r.refreshStoredImages(ctx, app, true)
+}
+
+// liveTag is the tag the release of generation is pushed as once it serves.
+func liveTag(generation int64) string {
+	return registry.LiveTagPrefix + strconv.FormatInt(generation, 10)
 }
 
 // protectPublishedImage runs protectServingImage once the status naming the
@@ -109,6 +115,10 @@ const (
 // build that is serving right now is among them. Anything else keeps the
 // previous reading, which stays safe however old it gets, because it carries
 // the generation it was read at and says nothing about later builds.
+//
+// A whole and plausible reading also deletes the older live- tags of the
+// serving build (registry.SupersededLiveTags), which a rollback leaves
+// behind, so the plan's window of live- tags counts each build once.
 func (r *AppReconciler) refreshStoredImages(ctx context.Context, app *appv1alpha1.App, released bool) {
 	serving := app.Status.ImageDigest
 	if r.PerAppRegistry == nil || serving == nil {
@@ -120,16 +130,28 @@ func (r *AppReconciler) refreshStoredImages(ctx context.Context, app *appv1alpha
 	}
 	readCtx, cancel := context.WithTimeout(ctx, storedImagesTimeout)
 	defer cancel()
-	digests, err := r.PerAppRegistry.StoredDigestsFor(readCtx, appIdentity(app), app.Namespace)
+	log := logf.FromContext(ctx)
+	tags, err := r.PerAppRegistry.StoredTagsFor(readCtx, appIdentity(app), app.Namespace)
+	digests := slices.Compact(slices.Sorted(maps.Values(tags)))
 	if err == nil && !slices.Contains(digests, serving.Digest) {
 		err = fmt.Errorf("the listing does not hold the serving build %s", serving.Digest)
 	}
 	if err != nil {
 		r.storedImagesRead.Store(key, time.Now().Add(storedImagesRetry))
-		logf.FromContext(ctx).Info("stored image listing failed; keeping the previous one", "error", err.Error())
+		log.Info("stored image listing failed; keeping the previous one", "error", err.Error())
 		return
 	}
 	r.storedImagesRead.Store(key, time.Now().Add(storedImagesInterval))
+	// Each deleted tag's manifest stays under the serving tag, so the digests
+	// read stand. A failed deletion is retried at the next reading.
+	newest := liveTag(serving.Generation)
+	if older := registry.SupersededLiveTags(tags, newest); len(older) > 0 {
+		if err := r.PerAppRegistry.DeleteTagsFor(readCtx, appIdentity(app), app.Namespace, older); err != nil {
+			log.Info("superseded live image tags not deleted; retrying at the next reading", "tags", older, "error", err.Error())
+		} else {
+			log.Info("superseded live image tags deleted", "tags", older, "serving", newest)
+		}
+	}
 	if s := app.Status.StoredImages; s != nil && s.Generation == serving.Generation && slices.Equal(s.Digests, digests) {
 		return
 	}

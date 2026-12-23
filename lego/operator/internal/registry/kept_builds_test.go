@@ -352,6 +352,88 @@ func TestEachPlanKeepsItsBuildsAndNeverTheServingOrRollingOne(t *testing.T) {
 	}
 }
 
+// storedTags is what a reading of pushes finds: each tag names the manifest
+// of its latest push.
+func storedTags(pushes []pushed) map[string]string {
+	out := make(map[string]string, len(pushes))
+	for _, p := range pushes {
+		out[p.tag] = p.digest
+	}
+	return out
+}
+
+// A rollback to a build in the middle of the window releases it again as
+// live-<next>, and the operator deletes the older live- tag naming it
+// (SupersededLiveTags), so Zot's window of newest live- tags counts each build
+// once: after the rollback each plan still keeps its count of replaced builds
+// besides the serving one, Render's "5 + current live build" (w41/015).
+func TestARollbackToAMiddleBuildKeepsThePlansCountOfReplacedBuilds(t *testing.T) {
+	ctx := context.Background()
+	c := keptBuildsCreds(t,
+		keptApp("tea-hobby", "web", "5"), keptApp("tea-pro", "web", "15"),
+		keptApp("tea-scale", "web", "30"), keptApp("tea-old", "web", ""),
+	)
+	storage := c.desiredStorage(ctx)
+	digest := func(n int) string { return fmt.Sprintf("sha256:%064d", n) }
+	const releases = 35
+	var pushes []pushed
+	for n := 1; n <= releases; n++ {
+		pushes = append(pushes, pushed{fmt.Sprintf("gen-%d", n), digest(n)}, pushed{fmt.Sprintf("live-%d", n), digest(n)})
+	}
+
+	for repo, replaced := range map[string]int{
+		"tea-hobby/web": 5, "tea-pro/web": 15, "tea-scale/web": 30,
+		"tea-old/web": liveRetentionCount - 1, // no label: today's ten live builds
+	} {
+		// Release 36 rolls back to the build halfway into those kept.
+		back := releases - replaced/2
+		serving := fmt.Sprintf("live-%d", releases+1)
+		rolled := append(slices.Clone(pushes), pushed{serving, digest(back)})
+		if got := len(zotRetains(t, storage, repo, rolled)); got != replaced {
+			t.Fatalf("%s: with both live- tags of build %d the window keeps %d builds, want %d: the rollback does not exercise the double count", repo, back, got, replaced)
+		}
+
+		older := SupersededLiveTags(storedTags(rolled), serving)
+		if want := []string{fmt.Sprintf("live-%d", back)}; !slices.Equal(older, want) {
+			t.Fatalf("%s: superseded tags = %v, want %v", repo, older, want)
+		}
+		cleaned := slices.DeleteFunc(slices.Clone(rolled), func(p pushed) bool { return slices.Contains(older, p.tag) })
+		got := zotRetains(t, storage, repo, cleaned)
+		// The serving build and the newest builds it replaced. The pushed
+		// window's five gen- tags name builds among those already.
+		want := map[string]bool{digest(back): true}
+		for n := releases; len(want) < replaced+1; n-- {
+			want[digest(n)] = true
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s keeps %d builds after the rollback to build %d, want the serving build and the %d replaced ones before it", repo, len(got), back, replaced)
+		}
+	}
+}
+
+// Only the other live- tags of the serving tag's build are superseded: its
+// gen- tags, other builds' tags and the serving tag itself stay, and a reading
+// that does not hold the serving tag supersedes nothing.
+func TestSupersededLiveTagsAreTheOlderLiveTagsOfTheServingBuild(t *testing.T) {
+	a, b := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	stored := map[string]string{
+		"gen-3": a, "live-3": a, "live-5": a, // two earlier releases of build a
+		"gen-4": b, "live-4": b,
+		"live-6":       a, // the rollback to build a, serving
+		"sha256-a.sig": a,
+	}
+	for newest, want := range map[string][]string{
+		"live-6": {"live-3", "live-5"},
+		"live-4": nil, // its build has no other live- tag
+		"live-9": nil, // not in the reading
+		"gen-3":  nil, // not a live- tag
+	} {
+		if got := SupersededLiveTags(stored, newest); !slices.Equal(got, want) {
+			t.Errorf("SupersededLiveTags(%s) = %v, want %v", newest, got, want)
+		}
+	}
+}
+
 // The policies decode into the shape the typed block renders, so the stored
 // document compares equal to a fresh rendering and setZotStorage is a no-op.
 func TestDesiredStorageRoundTripsThroughTheSecret(t *testing.T) {

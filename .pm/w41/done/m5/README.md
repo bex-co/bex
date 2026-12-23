@@ -73,4 +73,4 @@ Every item of the definition of done holds:
 - **Runtime.** REST, GraphQL and MCP refuse a deploy built for another runtime with a 409 naming both, opening no row and leaving auto-deploy on; `deployActions`, the Deploys list and the deploy page offer it no Rollback; a deploy with no recorded runtime is not refused.
 - **Docs.** ADR018 § Deploys (Rollback), ADR060 D4 and the `free` and `rollbacks` rows of docs-pages.md say what bex does.
 - **Suites.** `go test` for `lego/backend` (`internal/deploys`, `internal/core`, `internal/store` and `internal/api` with the real dependencies), `make lint` (from `lego/operator/`), the operator's registry tests, and `yarn lint` with the affected `vitest` files in `dashboard/` pass locally; the ship gate runs the rest.
-- **Follow-ups:** [w41/015](../../015.md) (a rollback leaves the registry one build short until its older tag ages out) and [w41/016](../../016.md).
+- **Follow-ups:** [w41/015](../../done/015.md) (a rollback leaves the registry one build short until its older tag ages out) and [w41/016](../../016.md).

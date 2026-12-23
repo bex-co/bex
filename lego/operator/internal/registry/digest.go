@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
@@ -219,24 +218,24 @@ func (c *Creds) ResolveBuiltDigestFor(ctx context.Context, id identity.Identity,
 	return ResolveDigest(ctx, c.HTTPClient, c.Registry, id.Repo(), tag, id.ZotUsername(), password)
 }
 
-// maxStoredDigests bounds one reading of a repository (StoredDigestsFor), and
+// maxStoredDigests bounds one reading of a repository (StoredTagsFor), and
 // is the CRD's bound on status.storedImages.digests. Retention keeps fifteen
 // tags or so; a repository far past that is not read, and its previous
 // reading stands.
 const maxStoredDigests = 64
 
-// StoredDigestsFor reads which manifests id's repository still holds: the
-// digest behind each of its tags, sorted and deduplicated (w8/m156). The
-// registry keeps a bounded history, and what it kept is not derivable from
-// outside: the live- window and the pushed window are counted separately and
-// cache and signature tags share the second.
+// StoredTagsFor reads which manifests id's repository still holds: the digest
+// behind each of its tags (w8/m156). The registry keeps a bounded history, and
+// what it kept is not derivable from outside: the live- window and the pushed
+// window are counted separately and cache and signature tags share the
+// second.
 //
 // The reading is all or nothing, because bex-api refuses a rollback to a
 // build that is not in it. Only a tag the registry answers 404 for is left
 // out: retention removed it between the listing and the lookup. Any other
 // failure fails the reading, so a registry that could not be asked never
 // reads as a build that is gone.
-func (c *Creds) StoredDigestsFor(ctx context.Context, id identity.Identity, appNS string) ([]string, error) {
+func (c *Creds) StoredTagsFor(ctx context.Context, id identity.Identity, appNS string) (map[string]string, error) {
 	password, err := c.readPasswordFor(ctx, id, appNS)
 	if err != nil {
 		return nil, fmt.Errorf("read credential for the repository listing: %w", err)
@@ -248,7 +247,7 @@ func (c *Creds) StoredDigestsFor(ctx context.Context, id identity.Identity, appN
 	if len(tags) > maxStoredDigests {
 		return nil, fmt.Errorf("repository %s has %d tags, more than the %d a reading resolves", id.Repo(), len(tags), maxStoredDigests)
 	}
-	digests := make([]string, 0, len(tags))
+	stored := make(map[string]string, len(tags))
 	for _, tag := range tags {
 		digest, err := ResolveDigest(ctx, c.HTTPClient, c.Registry, id.Repo(), tag, id.ZotUsername(), password)
 		if errors.Is(err, ErrManifestNotFound) {
@@ -257,10 +256,64 @@ func (c *Creds) StoredDigestsFor(ctx context.Context, id identity.Identity, appN
 		if err != nil {
 			return nil, err
 		}
-		digests = append(digests, digest)
+		stored[tag] = digest
 	}
-	slices.Sort(digests)
-	return slices.Compact(digests), nil
+	return stored, nil
+}
+
+// DeleteTagsFor removes tags from id's repository with the App's own
+// credential, which may delete in its own repository (zotReadWriteActions).
+// Each manifest stays while another tag names it.
+func (c *Creds) DeleteTagsFor(ctx context.Context, id identity.Identity, appNS string, tags []string) error {
+	password, err := c.readPasswordFor(ctx, id, appNS)
+	if err != nil {
+		return fmt.Errorf("read credential for the tag deletion: %w", err)
+	}
+	for _, tag := range tags {
+		if err := DeleteTag(ctx, c.HTTPClient, c.Registry, id.Repo(), tag, id.ZotUsername(), password); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteTag removes tag from repo (DELETE /v2/<repo>/manifests/<tag>). Zot
+// v2.1.22 drops that tag alone and keeps a manifest another tag still names
+// (scripts/verify-zot-retention.py --rollback). tag must be a tag: a digest
+// in its place would delete the manifest under every tag, so one is refused
+// before any request. A tag already gone (404) is not an error.
+func DeleteTag(ctx context.Context, httpClient *http.Client, registryHost, repo, tag, username, password string) error {
+	if !imageTagPattern.MatchString(tag) {
+		return fmt.Errorf("delete tag %s/%s: %q is not a tag", registryHost, repo, tag)
+	}
+	requestCtx, cancel := boundedhttp.WithTimeout(ctx)
+	defer cancel()
+	if httpClient == nil {
+		httpClient = defaultHTTPClient
+	}
+	base, err := baseFor(registryHost, username)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodDelete,
+		fmt.Sprintf("%s/v2/%s/manifests/%s", base, repo, tag), nil)
+	if err != nil {
+		return err
+	}
+	if username != "" {
+		req.SetBasicAuth(username, password)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusAccepted, http.StatusOK, http.StatusNotFound:
+		return nil
+	}
+	body, _ := boundedhttp.ReadAll(resp.Body)
+	return fmt.Errorf("delete tag %s/%s:%s: status %d: %s", registryHost, repo, tag, resp.StatusCode, body)
 }
 
 // BasicAuthFromDockerConfig extracts the basic-auth pair a dockerconfigjson

@@ -134,3 +134,47 @@ func TestListTagsDecodesBody(t *testing.T) {
 		t.Fatalf("tags = %v", tags)
 	}
 }
+
+// DeleteTag sends DELETE /v2/<repo>/manifests/<tag> with the credential, and a
+// tag already gone is no failure; any other refusal is.
+func TestDeleteTag(t *testing.T) {
+	var requests []string
+	status := http.StatusAccepted
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, _ := r.BasicAuth()
+		requests = append(requests, r.Method+" "+r.URL.Path+" "+u+":"+p)
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	for _, answer := range []int{http.StatusAccepted, http.StatusNotFound} {
+		status = answer
+		if err := DeleteTag(context.Background(), nil, host, "tea-x/web", "live-3", "app-tea-x-web", "pw"); err != nil {
+			t.Fatalf("answer %d: %v", answer, err)
+		}
+	}
+	if want := "DELETE /v2/tea-x/web/manifests/live-3 app-tea-x-web:pw"; len(requests) != 2 || requests[0] != want {
+		t.Fatalf("requests = %q, want two of %q", requests, want)
+	}
+	status = http.StatusForbidden
+	if err := DeleteTag(context.Background(), nil, host, "tea-x/web", "live-3", "app-tea-x-web", "pw"); err == nil {
+		t.Fatal("a refused deletion read as done")
+	}
+}
+
+// A digest in the tag's place would delete the manifest under every tag, so
+// it is refused before any request.
+func TestDeleteTagRefusesADigest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("request sent: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(srv.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	for _, ref := range []string{testDigest, "", "live-3/../x"} {
+		if err := DeleteTag(context.Background(), nil, host, "tea-x/web", ref, "", ""); err == nil {
+			t.Errorf("DeleteTag(%q) = nil, want a refusal", ref)
+		}
+	}
+}

@@ -45,15 +45,17 @@ import (
 // rollback to a build that is gone.
 
 // fakeTagRegistry serves a repository's tag list and each tag's digest to one
-// user, and counts the listings.
+// user, counts the listings, and deletes a tag as Zot does: the tag alone.
 type fakeTagRegistry struct {
-	mu       sync.Mutex
-	repo     string
-	user     string
-	pass     string
-	tags     map[string]string // tag -> digest; "" answers 404, as a tag retention just removed
-	failTag  string            // answers 503: the registry could not be asked
-	listings int
+	mu          sync.Mutex
+	repo        string
+	user        string
+	pass        string
+	tags        map[string]string // tag -> digest; "" answers 404, as a tag retention just removed
+	failTag     string            // answers 503: the registry could not be asked
+	failDeletes bool              // every DELETE answers 503
+	listings    int
+	deleted     []string // tags deleted, in order
 }
 
 func (f *fakeTagRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +87,15 @@ func (f *fakeTagRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Docker-Content-Digest", digest)
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, base+"/manifests/"):
+		if f.failDeletes {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		tag := strings.TrimPrefix(r.URL.Path, base+"/manifests/")
+		delete(f.tags, tag)
+		f.deleted = append(f.deleted, tag)
+		w.WriteHeader(http.StatusAccepted)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -162,6 +173,65 @@ func TestRefreshStoredImagesPublishesWhatTheRegistryHolds(t *testing.T) {
 	r.refreshStoredImages(context.Background(), app, false)
 	if got := app.Status.StoredImages.Digests; !slices.Equal(got, []string{digestOf("a")}) {
 		t.Fatalf("storedImages after retention = %v, want only the live build", got)
+	}
+}
+
+// A rollback releases build a again as live-9 while live-7 still names it,
+// and Zot's window counts tags: the reading deletes live-7, so the window
+// counts the build once (w41/015). The build stays listed under live-9 and
+// gen-7, and a deletion that fails is retried at the next reading.
+func TestRefreshStoredImagesDeletesTheOlderLiveTagOfARolledBackBuild(t *testing.T) {
+	r, app, reg := storedImagesFixture(t, map[string]string{
+		"gen-7": digestOf("a"), "live-7": digestOf("a"),
+		"gen-8": digestOf("b"), "live-8": digestOf("b"),
+		"live-9": digestOf("a"), // the rollback's release, serving build a
+	})
+	app.Status.ImageDigest.Generation = 9
+	key := app.Namespace + "/" + app.Name
+	want := []string{digestOf("a"), digestOf("b")}
+
+	reg.failDeletes = true
+	r.refreshStoredImages(context.Background(), app, true)
+	if app.Status.StoredImages == nil || !slices.Equal(app.Status.StoredImages.Digests, want) {
+		t.Fatalf("with the deletion refused: storedImages = %+v, want %v published", app.Status.StoredImages, want)
+	}
+	if _, ok := reg.tags["live-7"]; !ok {
+		t.Fatal("live-7 is gone though its deletion was refused")
+	}
+
+	reg.failDeletes = false
+	r.storedImagesRead.Store(key, time.Now().Add(-time.Second))
+	r.refreshStoredImages(context.Background(), app, false)
+	if !slices.Equal(reg.deleted, []string{"live-7"}) {
+		t.Fatalf("deleted %q, want live-7 alone", reg.deleted)
+	}
+	if !slices.Equal(app.Status.StoredImages.Digests, want) {
+		t.Fatalf("storedImages = %v after the deletion, want %v", app.Status.StoredImages.Digests, want)
+	}
+
+	// Nothing is left to delete at the next reading.
+	r.storedImagesRead.Store(key, time.Now().Add(-time.Second))
+	r.refreshStoredImages(context.Background(), app, false)
+	if len(reg.deleted) != 1 {
+		t.Fatalf("deleted %q, want live-7 once", reg.deleted)
+	}
+}
+
+// A reading that is not whole and plausible deletes nothing either: a listing
+// that lacks the serving build, or one tag the registry could not answer.
+func TestRefreshStoredImagesDeletesNothingOnAnImplausibleReading(t *testing.T) {
+	for name, tags := range map[string]map[string]string{
+		// live-9 names another build than the serving one, a.
+		"the listing lacks the serving build": {"live-9": digestOf("b"), "live-7": digestOf("b")},
+		"the registry fails for one tag":      {"live-9": digestOf("a"), "live-7": digestOf("a"), "gen-6": digestOf("c")},
+	} {
+		r, app, reg := storedImagesFixture(t, tags)
+		app.Status.ImageDigest.Generation = 9
+		reg.failTag = "gen-6"
+		r.refreshStoredImages(context.Background(), app, true)
+		if len(reg.deleted) != 0 || app.Status.StoredImages != nil {
+			t.Errorf("%s: deleted %q, published %+v; want neither", name, reg.deleted, app.Status.StoredImages)
+		}
 	}
 }
 

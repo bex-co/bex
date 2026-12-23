@@ -16,6 +16,7 @@ Runs only disposable Docker containers.
   python3 scripts/verify-zot-retention.py               # the rules as bex renders them
   python3 scripts/verify-zot-retention.py --legacy      # catch-all first: reproduces the loss
   python3 scripts/verify-zot-retention.py --kept-builds # a plan's count ahead of the catch-all
+  python3 scripts/verify-zot-retention.py --rollback    # a rollback drops the older live- tag
 
 With --legacy it passes when the old order loses every build that went live,
 which is the defect; any other outcome fails.
@@ -29,6 +30,18 @@ while a second repository the same builds are pushed to stays on the
 catch-all's ten. The plan is Hobby: Render keeps "5 + current live build"
 (render.com/docs/rollbacks, w41/m5), so the policy keeps six live- builds, the
 serving one and the five it replaced.
+
+With --rollback (w41/015) two repositories under that Hobby policy take twelve
+builds that each went live, then a rollback to build ROLLBACK_TO: live-13 is
+pushed at that build's manifest, as the operator's protectServingImage does.
+In the first repository the older live- tag naming the same build is then
+deleted (DELETE /v2/<repo>/manifests/<tag>), as the operator's stored-image
+reading does (registry.SupersededLiveTags); the second keeps it, as bex did
+before. Six builds that never went live follow, which age the restored
+build's gen- tag out. It asserts that deleting one tag keeps the manifest
+another tag names, and that after retention the first repository holds the
+serving build under live-13 alone and the five it replaced, Render's "5 +
+current live build", while the second holds one fewer.
 """
 
 import hashlib
@@ -61,6 +74,9 @@ REPO = "tea-fixture/web"
 HOBBY_KEPT_BUILDS = 5
 KEPT = {"patterns": ["^live-.*"], "mostRecentlyPushedCount": HOBBY_KEPT_BUILDS + 1}
 OTHER = "tea-other/web"
+# --rollback: the build the service rolls back to, in the middle of the six
+# live builds the Hobby policy keeps.
+ROLLBACK_TO = 10
 
 
 def docker(*args, check=True):
@@ -72,10 +88,16 @@ def docker(*args, check=True):
 def main():
     legacy = "--legacy" in sys.argv[1:]
     kept_builds = "--kept-builds" in sys.argv[1:]
-    assert not (legacy and kept_builds), "--legacy and --kept-builds are separate runs"
+    rollback = "--rollback" in sys.argv[1:]
+    assert legacy + kept_builds + rollback <= 1, "--legacy, --kept-builds and --rollback are separate runs"
     keep_tags = [PUSHED, LIVE] if legacy else [LIVE, PUSHED]
     policies = [{"repositories": ["**"], "deleteUntagged": True, "keepTags": keep_tags}]
     live_kept = {REPO: LIVE["mostRecentlyPushedCount"]}
+    if rollback:
+        policies.insert(0, {
+            "repositories": [REPO, OTHER], "deleteUntagged": True, "keepTags": [KEPT, PUSHED],
+        })
+        live_kept = {REPO: KEPT["mostRecentlyPushedCount"], OTHER: KEPT["mostRecentlyPushedCount"]}
     if kept_builds:
         policies.insert(0, {
             "repositories": [REPO], "deleteUntagged": True, "keepTags": [KEPT, PUSHED],
@@ -174,20 +196,52 @@ def main():
             digests = {}
             for number in range(1, LIVE_BUILDS + 1):
                 digests[number] = build(number, live=True)
-            for number in range(LIVE_BUILDS + 1, LIVE_BUILDS + LATER_BUILDS + 1):
-                digests[number] = build(number, live=False)
 
             def stored(repo, number):
                 return request(f"/v2/{repo}/manifests/{digests[number]}")[0] == 200
 
+            def tags(repo):
+                code, _, body = request(f"/v2/{repo}/tags/list")
+                assert code == 200, ("tags list", repo, code)
+                return set(json.loads(body)["tags"])
+
+            # The build each live- tag names, oldest push first, per repository.
+            live_order = {repo: list(range(1, LIVE_BUILDS + 1)) for repo in repos}
+            first_later = LIVE_BUILDS + 1
+            if rollback:
+                # Generation 13 is the rollback: it builds nothing, and its
+                # release pushes live-13 at the restored build's manifest.
+                rolled = LIVE_BUILDS + 1
+                older, newer = f"live-{ROLLBACK_TO}", f"live-{rolled}"
+                for repo in repos:
+                    code, headers, manifest = request(f"/v2/{repo}/manifests/{digests[ROLLBACK_TO]}")
+                    assert code == 200, ("read the restored manifest", repo, code)
+                    code, _, _ = request(
+                        f"/v2/{repo}/manifests/{newer}", "PUT", manifest, headers["Content-Type"],
+                    )
+                    assert code == 201, ("rollback tag push", repo, code)
+                    live_order[repo].append(ROLLBACK_TO)
+                time.sleep(1.1)
+                code, _, body = request(f"/v2/{REPO}/manifests/{older}", "DELETE")
+                assert code == 202, ("delete the older live- tag", code, body)
+                live_order[REPO].remove(ROLLBACK_TO)  # its first, older entry
+                held_tags = tags(REPO)
+                assert older not in held_tags and newer in held_tags, sorted(held_tags)
+                assert stored(REPO, ROLLBACK_TO), f"deleting {older} removed the manifest {newer} names"
+                print(f"{REPO}: DELETE {older} answered 202; build {ROLLBACK_TO} is still stored under {newer}")
+                first_later = rolled + 1
+            # Builds that never went live, which age gen- tags out of the
+            # pushed window, so a build older than them is held by its live-
+            # tag alone.
+            last = first_later + LATER_BUILDS - 1
+            for number in range(first_later, last + 1):
+                digests[number] = build(number, live=False)
+
             # The newest live- builds the repository's policy keeps, and the
             # five newest of the builds that never went live.
-            pushed_kept = set(range(
-                LIVE_BUILDS + LATER_BUILDS - PUSHED["mostRecentlyPushedCount"] + 1,
-                LIVE_BUILDS + LATER_BUILDS + 1,
-            ))
+            pushed_kept = set(range(last - PUSHED["mostRecentlyPushedCount"] + 1, last + 1))
             want = {
-                repo: set(range(LIVE_BUILDS - count + 1, LIVE_BUILDS + 1)) | pushed_kept
+                repo: set(live_order[repo][-count:]) | pushed_kept
                 for repo, count in live_kept.items()
             }
             want_kept = want[REPO]
@@ -211,13 +265,28 @@ def main():
             held = holdings()
             kept = held[REPO]
             order = "catch-all first (legacy)" if legacy else "live- first"
-            if kept_builds:
+            if kept_builds or rollback:
                 for repo in repos:
                     print(f"{repo} ({live_kept[repo]} live kept): builds stored after retention: {sorted(held[repo])}")
                 for repo in repos:
                     missing, extra = sorted(want[repo] - held[repo]), sorted(held[repo] - want[repo])
                     assert not missing, f"{repo}: builds {missing} are gone"
                     assert not extra, f"{repo}: builds {extra} should have been removed"
+                if rollback:
+                    # Only live-13 names the restored build now: its gen- tag
+                    # aged out of the pushed window.
+                    held_tags = tags(REPO)
+                    assert f"gen-{ROLLBACK_TO}" not in held_tags and older not in held_tags, sorted(held_tags)
+                    replaced = {
+                        repo: sorted(set(live_order[repo][-KEPT["mostRecentlyPushedCount"]:]) - {ROLLBACK_TO})
+                        for repo in repos
+                    }
+                    print(
+                        f"PASS: after the rollback to build {ROLLBACK_TO}, {REPO}, which deleted {older}, holds it "
+                        f"under {newer} alone and {len(replaced[REPO])} replaced live builds {replaced[REPO]}; "
+                        f"{OTHER}, which kept {older}, holds {len(replaced[OTHER])} {replaced[OTHER]}"
+                    )
+                    return
                 print(
                     f"PASS: {REPO}'s own policy, listed first, kept its {live_kept[REPO]} newest live- builds; "
                     f"{OTHER} stayed on the catch-all's {live_kept[OTHER]}"
