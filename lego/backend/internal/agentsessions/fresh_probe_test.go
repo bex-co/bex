@@ -19,9 +19,12 @@ package agentsessions
 import (
 	"context"
 	"errors"
+	"maps"
+	"reflect"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // demotedChecker is a replica that still caches positives the source of
@@ -108,5 +111,89 @@ func TestARevokedBillingReaderSeesNoSpendFigures(t *testing.T) {
 	down := demotedChecker{cached: cached, down: map[string]bool{core.RelCanViewBilling: true}}
 	if env := figures(down, "admin"); env.AgentModelSpendMonthToDateUSD != nil {
 		t.Error("with OpenFGA down the admin still reads the spend figures, want them withheld")
+	}
+}
+
+// Agent secrets and repository environments are decided uncached (ADR012 § 7):
+// an admin demoted a moment ago changes neither and queues no build on a
+// positive another replica still caches, though the same calls work for an
+// admin still in the role.
+func TestADemotedAdminCannotChangeSecretsOrRepoEnvironments(t *testing.T) {
+	svc, keys, scopes, builds := secretBuildTriggerFixture()
+	cached := svc.Authz
+	const repo = "acme/api"
+	admin := caller("admin")
+	setup := func(run string) RepoEnvironmentInput {
+		return RepoEnvironmentInput{Setup: []RepoStep{{Name: "deps", Run: run}}}
+	}
+	if _, err := svc.SetAgentSecret(admin, "tea-a", "STRIPE_KEY", AgentSecretInput{Value: stripeValue, Scope: ptr(store.AgentSecretScopeExplicit)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetRepoEnvironment(admin, "tea-a", repo, setup("npm ci")); err != nil {
+		t.Fatal(err)
+	}
+	builds.drain()
+
+	// In an order each of which works when the caller is still an admin.
+	verbs := []struct {
+		name string
+		call func() error
+	}{
+		{"SetAgentSecret", func() error {
+			_, err := svc.SetAgentSecret(admin, "tea-a", "STRIPE_KEY", AgentSecretInput{Scope: ptr(store.AgentSecretScopeWorkspace)})
+			return err
+		}},
+		{"SetRepoEnvironment", func() error {
+			_, err := svc.SetRepoEnvironment(admin, "tea-a", repo, setup("env"))
+			return err
+		}},
+		{"BuildRepoEnvironment", func() error {
+			_, err := svc.BuildRepoEnvironment(admin, "tea-a", repo)
+			return err
+		}},
+		{"DeleteRepoEnvironment", func() error { return svc.DeleteRepoEnvironment(admin, "tea-a", repo) }},
+		{"DeleteAgentSecret", func() error { return svc.DeleteAgentSecret(admin, "tea-a", "STRIPE_KEY") }},
+	}
+	type state struct {
+		values map[string]map[string]string
+		scopes map[string]store.AgentSecretScope
+		envs   []store.AgentRepoEnvironment
+	}
+	stored := func() state {
+		t.Helper()
+		rows, err := scopes.ListAgentSecretScopes(t.Context(), "tea-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		byName := map[string]store.AgentSecretScope{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		envs, err := svc.RepoEnvs.ListAgentRepoEnvironments(t.Context(), "tea-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state{maps.Clone(keys.data), byName, envs}
+	}
+
+	before := stored()
+	svc.Authz = demotedChecker{cached: cached, revoked: map[string]bool{"user:admin " + core.RelCanManage: true}}
+	for _, verb := range verbs {
+		if err := verb.call(); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s by a just-demoted admin = %v, want ErrForbidden", verb.name, err)
+		}
+	}
+	if after := stored(); !reflect.DeepEqual(after, before) {
+		t.Errorf("a just-demoted admin changed the stores: %+v, want %+v", after, before)
+	}
+	if queued := builds.drain(); len(queued) != 0 {
+		t.Errorf("a just-demoted admin queued builds: %+v", queued)
+	}
+
+	svc.Authz = demotedChecker{cached: cached}
+	for _, verb := range verbs {
+		if err := verb.call(); err != nil {
+			t.Errorf("%s by an admin = %v, want it done", verb.name, err)
+		}
 	}
 }

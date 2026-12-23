@@ -347,6 +347,10 @@ func (r *recordingRepoBuilds) QueueAgentRepoEnvironmentBuild(_ context.Context, 
 	}, nil
 }
 
+func (r *recordingRepoBuilds) AgentRepoSnapshotInUse(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+
 func (r *recordingRepoBuilds) LatestAgentRepoEnvironmentBuilds(_ context.Context, _ string) ([]store.AgentRepoEnvironmentBuild, error) {
 	return nil, nil
 }
