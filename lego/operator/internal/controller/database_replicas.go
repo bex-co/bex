@@ -65,6 +65,10 @@ const (
 	// readReplicaSourceName names the primary in a replica cluster's
 	// externalClusters, bootstrap and replica stanzas.
 	readReplicaSourceName = "primary"
+	// paramArchiveMode is PostgreSQL's archive_mode, which CloudNativePG's
+	// defaulting webhook sets in every Cluster's spec by its role, whatever
+	// a write asks for: on for a primary, always for a replica cluster.
+	paramArchiveMode = "archive_mode"
 )
 
 // readReplicasProvisioned reports whether a Database's declared replicas get
@@ -217,6 +221,10 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, key string, primary map[st
 	// siblings no lower, and the same preloaded libraries for the same image.
 	// pg_failover_slots stays with the primary's own standby: a replica is no
 	// failover target, so it copies no logical slot (syncsSlotsWithModule).
+	// archive_mode stays CloudNativePG's: the primary's spec carries the on
+	// its webhook wrote there, and copying it made every pass write the
+	// replica for the webhook to put always back. While CloudNativePG
+	// bootstrapped a replica those writes lost about 250 races (w22/124).
 	postgresql := map[string]any{}
 	for _, key := range []string{"parameters", "shared_preload_libraries"} {
 		if value, ok, _ := unstructured.NestedFieldCopy(primary, "postgresql", key); ok {
@@ -224,7 +232,10 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, key string, primary map[st
 		}
 	}
 	if parameters, ok := postgresql["parameters"].(map[string]any); ok {
-		maps.DeleteFunc(parameters, func(name string, _ any) bool { return failoverSlotsParameter(strings.ToLower(name)) })
+		maps.DeleteFunc(parameters, func(name string, _ any) bool {
+			name = strings.ToLower(name)
+			return failoverSlotsParameter(name) || name == paramArchiveMode
+		})
 	}
 	if len(postgresql) > 0 {
 		spec["postgresql"] = postgresql

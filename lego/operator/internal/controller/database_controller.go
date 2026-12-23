@@ -2893,9 +2893,10 @@ func (r *DatabaseReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&appv1alpha1.Database{}, builder.WithPredicates(generationDeletionOrFinalizerPredicate{})).
 		// CNPG reports readiness and major-upgrade progress through Cluster status
-		// updates, which do not advance metadata.generation. Watch resourceVersion
-		// so Database.status promptly reflects Upgrading, Failed, and Ready.
-		Owns(owned, builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		// updates, which do not advance metadata.generation. Watch status too, so
+		// Database.status promptly reflects Upgrading, Failed, and Ready, but not
+		// the phaseReason CNPG flips while an instance starts (w22/124).
+		Owns(owned, builder.WithPredicates(cnpgClusterChangedPredicate{})).
 		// CNPG's verdict on the application database (its extensions) is a
 		// status update too; without this an existing Ready database would
 		// report it only on an unrelated Cluster change.
