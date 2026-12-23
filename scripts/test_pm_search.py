@@ -149,6 +149,83 @@ class PMSearchTest(unittest.TestCase):
         self.assertIn("w34-routine/379", proc.stdout)
         self.assertNotIn("w6/m793", proc.stdout)
 
+    def test_phrase_without_matches_counts_items_holding_all_its_words(self) -> None:
+        # Several items hold "autoscaling"; only w6/m793 also holds "pod".
+        proc = run_search(self.root, "--rev", "HEAD", "autoscaling pod")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            proc.stdout.splitlines(),
+            [
+                "pm-search (HEAD): 0 matching item(s) (open: 0, blocked: 0, done: 0)",
+                '"autoscaling pod" is matched as an exact phrase; '
+                "--all autoscaling pod matches 1 (open: 1, blocked: 0, done: 0)",
+            ],
+        )
+
+    def test_phrase_hint_keeps_the_filters_and_the_revision(self) -> None:
+        phrase = "drill autoscaling"  # both words only in the blocked w10/m810
+        for filters, expected in (
+            ([], "matches 1 (open: 0, blocked: 1, done: 0)"),
+            (["--status", "open,done"], "matches 0 "),
+            (["--workstream", "w6"], "matches 0 "),
+        ):
+            with self.subTest(filters=filters):
+                proc = run_search(self.root, "--rev", "HEAD", *filters, phrase)
+                self.assertIn(f"--all drill autoscaling {expected}", proc.stdout)
+
+        write(self.root / ".pm/w12/001.md", "# Autoscaling drill two\n")
+        self.assertIn("matches 1 ", run_search(self.root, "--rev", "HEAD", phrase).stdout)
+        self.assertIn("matches 2 ", run_search(self.root, "--rev", "WORKTREE", phrase).stdout)
+
+    def test_phrase_hint_with_several_terms(self) -> None:
+        # Any-term search: each phrase gets its own count, single words get none.
+        proc = run_search(
+            self.root, "--rev", "HEAD", "autoscaling pod", "absentword", "drill autoscaling"
+        )
+        self.assertEqual(
+            [line.split(" matches ")[0] for line in proc.stdout.splitlines()[1:]],
+            [
+                '"autoscaling pod" is matched as an exact phrase; --all autoscaling pod',
+                '"drill autoscaling" is matched as an exact phrase; --all drill autoscaling',
+            ],
+        )
+        # --all: every term stays required, so one count covers them all.
+        proc = run_search(self.root, "--rev", "HEAD", "--all", "autoscaling pod", "deadband")
+        self.assertEqual(
+            proc.stdout.splitlines()[1:],
+            [
+                '"autoscaling pod" is matched as an exact phrase; '
+                "--all autoscaling pod deadband matches 1 (open: 1, blocked: 0, done: 0)"
+            ],
+        )
+
+    def test_all_with_several_phrases_names_each(self) -> None:
+        proc = run_search(self.root, "--rev", "HEAD", "--all", "autoscaling pod", "deadband cpu")
+        self.assertIn(
+            '"autoscaling pod", "deadband cpu" are matched as exact phrases; '
+            "--all autoscaling pod deadband cpu matches 1 ",
+            proc.stdout,
+        )
+
+    def test_no_phrase_hint_for_a_single_word_a_match_or_json(self) -> None:
+        for terms in (["absentword"], [" absentword "], ["autoscaling live"]):
+            with self.subTest(terms=terms):
+                proc = run_search(self.root, "--rev", "HEAD", *terms)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertNotIn("exact phrase", proc.stdout)
+
+        proc = run_search(self.root, "--rev", "HEAD", "--json", "autoscaling pod")
+        self.assertEqual(
+            json.loads(proc.stdout),
+            {
+                "source": "HEAD",
+                "terms": ["autoscaling pod"],
+                "counts": {"open": 0, "blocked": 0, "done": 0},
+                "results": [],
+            },
+        )
+        self.assertEqual(proc.stderr, "")
+
     def test_explicit_missing_rev_exits_2(self) -> None:
         proc = run_search(self.root, "--rev", "no-such-ref", "autoscal")
         self.assertEqual(proc.returncode, 2)

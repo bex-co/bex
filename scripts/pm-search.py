@@ -22,6 +22,9 @@ inboxes like w34-routine), blocked items, and done archives in one pass so
                                [--open-only] [--workstream wN] [--all]
                                [--limit N] [--json] <term>...
 
+A term that holds a space is matched as an exact phrase. When a search finds
+nothing, the text output also counts the items that hold all of its words.
+
 --rev defaults to `origin/main` (falling back to the working tree when
 origin/main is unavailable). Pass `--rev WORKTREE` to search local disk.
 
@@ -34,6 +37,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from collections import defaultdict
@@ -357,6 +361,30 @@ def parse_statuses(raw: str, open_only: bool) -> set[str]:
     return chosen
 
 
+def count_statuses(results: list[dict[str, object]]) -> dict[str, int]:
+    return {s: sum(1 for r in results if r["status"] == s) for s in STATUS_ORDER}
+
+
+def format_counts(counts: dict[str, int]) -> str:
+    return ", ".join(f"{s}: {counts[s]}" for s in STATUS_ORDER)
+
+
+def phrase_word_groups(terms: list[str], require_all: bool) -> list[tuple[list[str], list[str]]]:
+    """Return (quoted phrases, separate words to retry with --all) for each retry worth suggesting.
+
+    Under --all every term must match, so one retry covers them all; otherwise
+    each phrase could have matched alone and gets its own.
+    """
+    groups = [terms] if require_all else [[t] for t in terms]
+    retries = []
+    for group in groups:
+        phrases = [t.strip() for t in group if len(t.split()) > 1]
+        if phrases:
+            words = list(dict.fromkeys(w for t in group for w in t.split()))
+            retries.append((phrases, words))
+    return retries
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Search .pm milestones and inbox notes across all workstreams."
@@ -404,7 +432,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Emit machine-readable JSON.",
     )
-    parser.add_argument("terms", nargs="+", help="Search keywords or phrases.")
+    parser.add_argument(
+        "terms",
+        nargs="+",
+        help="Search keywords or phrases; a quoted phrase (a term with a space) is matched exactly.",
+    )
 
     args = parser.parse_args(argv)
     try:
@@ -417,20 +449,33 @@ def main(argv: list[str] | None = None) -> int:
         print("pm-search: at least one non-empty search term is required", file=sys.stderr)
         return 2
 
-    try:
-        source, results = search_board(
+    def search(terms: list[str], require_all: bool) -> tuple[str, list[dict[str, object]]]:
+        return search_board(
             args.root,
-            args.terms,
+            terms,
             rev=args.rev,
             statuses=statuses,
             workstream=args.workstream,
-            require_all=args.require_all,
+            require_all=require_all,
         )
+
+    hints: list[str] = []
+    try:
+        source, results = search(args.terms, args.require_all)
+        if not results and not args.as_json:
+            for phrases, words in phrase_word_groups(args.terms, args.require_all):
+                _, matches = search(words, True)
+                quoted = ", ".join(f'"{p}"' for p in phrases)
+                verb = "is matched as an exact phrase" if len(phrases) == 1 else "are matched as exact phrases"
+                hints.append(
+                    f"{quoted} {verb}; --all {shlex.join(words)} matches "
+                    f"{len(matches)} ({format_counts(count_statuses(matches))})"
+                )
     except RuntimeError as err:
         print(f"pm-search: {err}", file=sys.stderr)
         return 2
 
-    counts = {s: sum(1 for r in results if r["status"] == s) for s in STATUS_ORDER}
+    counts = count_statuses(results)
 
     if args.as_json:
         payload = {
@@ -444,8 +489,10 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"pm-search ({source}): {len(results)} matching item(s) "
-        f"(open: {counts['open']}, blocked: {counts['blocked']}, done: {counts['done']})"
+        f"({format_counts(counts)})"
     )
+    for hint in hints:
+        print(hint)
     for status in STATUS_ORDER:
         group = [r for r in results if r["status"] == status]
         if not group:
