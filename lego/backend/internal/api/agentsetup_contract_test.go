@@ -519,7 +519,7 @@ func TestAgentSetupContractCheckCatchesDrift(t *testing.T) {
 		{"Render's API key", "/agents/codex.md", "--bearer-token-env-var BEX_API_KEY", "--bearer-token-env-var RENDER_API_KEY", "names Render's RENDER_API_KEY"},
 		{"Render's MCP server", "/agents.md", "The server name is `bex`", "The server name is `render`", "names Render's `render`"},
 		{"the monorepo's OpenCode installer, which needs git", "/agents/opencode.md", "/bex-co/bex-opencode-plugin/main/install.sh | bash -s", "/bex-co/bex/main/plugins/opencode/bex/install.sh | bash -s", "runs installer https://raw.githubusercontent.com/bex-co/bex/main/plugins/opencode/bex/install.sh, not"},
-		{"a file the repository lacks", "/agents/opencode.md", "/main/docs/ADR025-connect-an-agent.md", "/main/docs/ADR025-agents.md", "docs/ADR025-agents.md, which bex-co/bex does not have"},
+		{"a file the repository lacks", "/agents/opencode.md", "/main/docs/ADR025-connect-an-agent.md", "/main/docs/connect-an-agent.md", "docs/connect-an-agent.md, which bex-co/bex does not have"},
 		{"a fallback config the installer does not write", "/agents/opencode.md", `"oauth":false`, `"oauth":true`, "differs from the installer's mcp.bex"},
 		{"an installer run without the MCP server", "/agents/opencode.md", "bash -s -- --enable-mcp`\n- MCP provided by", "bash`\n- MCP provided by", "does not pass --enable-mcp"},
 	}
