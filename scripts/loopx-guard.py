@@ -226,10 +226,12 @@ INFLIGHT_SHIP_GRACE = 30 * 60.0
 ROUTINE_FAILURES_BEFORE_PAUSE = 3
 ROUTINE_PAUSED_INTERVAL = 24 * 3600.0
 # CI: how long a pushed commit is watched, and how many runs one `gh` call reads.
-# The listing is unfiltered, so it must reach back past the window on a busy
-# day: 400 runs covered 5 to 8 hours of this repository on 2026-11-15.
+# The listing is unfiltered, so what it covers shrinks as the repository gets
+# busier: 400 runs were 5 to 8 hours on 2026-11-15 and 1.8 to 2.9 on 2026-12-23.
+# When it does not reach the oldest watched commit, `board` reads CI_RUNS_DEEP.
 CI_WINDOW = 4 * 3600.0
 CI_RUNS = 400
+CI_RUNS_DEEP = 1600
 # A workflow that runs rarely can show a red streak with nothing before it in
 # that listing; its own history (this many runs, one page of GitHub's API) says
 # where the streak began.
@@ -1145,7 +1147,7 @@ def gh_json(*args: str):
         return None
 
 
-def gh_runs(workflow: str | None = None) -> list | None:
+def gh_runs(workflow: str | None = None, limit: int = CI_RUNS) -> list | None:
     """Recent push-triggered workflow runs on main, oldest first; None when `gh` cannot say.
 
     With WORKFLOW, only that workflow's runs, read from its own history. The
@@ -1153,13 +1155,31 @@ def gh_runs(workflow: str | None = None) -> list | None:
     GitHub's listing into a search that can answer with a page of only old
     runs (scripts/ship-gates.sh records the incident).
     """
-    scope = ["--workflow", workflow, "--limit", str(CI_WORKFLOW_RUNS)] if workflow else ["--limit", str(CI_RUNS)]
+    scope = ["--workflow", workflow, "--limit", str(CI_WORKFLOW_RUNS)] if workflow else ["--limit", str(limit)]
     fields = "databaseId,workflowName,headSha,headBranch,event,status,conclusion,createdAt,url"
     runs = gh_json("run", "list", *scope, "--json", fields)
     if not isinstance(runs, list):
         return None
     pushed = (r for r in runs if isinstance(r, dict) and r.get("headBranch") == "main" and r.get("event") == "push")
     return sorted(pushed, key=lambda r: str(r.get("createdAt", "")))
+
+
+def reaches(runs: list[dict], since: str) -> bool:
+    """Whether RUNS, oldest first, go back to SINCE (`createdAt`'s format)."""
+    return bool(runs) and str(runs[0].get("createdAt", "")) <= since
+
+
+def oldest_push(pushes: list[dict]) -> str:
+    """When the oldest of PUSHES was committed, in `createdAt`'s format: no run of theirs is older.
+
+    `at` is when the loop recorded the push, which can be hours after a long
+    worker made it, so it only stands in for a commit git cannot read.
+    """
+    times = []
+    for push in pushes:
+        shown = git("show", "-s", "--format=%ct", str(push.get("sha")))
+        times.append(int(shown.stdout) if shown.returncode == 0 and shown.stdout.strip().isdigit() else push["at"])
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(times)))
 
 
 def has_verdict(run: dict) -> bool:
@@ -1228,7 +1248,10 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
     listing still shows that pass. Once it has scrolled out, the new streak
     looks like the old one and the entry is kept: a busy workflow's own
     CI_WORKFLOW_RUNS reach back little further than the listing does.
-    With MARK the reported runs are remembered, so the next call is quiet.
+    With MARK the reported runs are remembered, so the next call is quiet, and
+    a listing that stops short of our oldest push is read again further back:
+    a worker can outlast it. The listener does without, as it polls every few
+    minutes and `gh`'s hourly limit is shared by every loop.
     """
     path = ci_state_path(workstream)
     state = read_json(path)
@@ -1246,6 +1269,11 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
     runs = gh_runs()
     if runs is None:
         return {"checked": False, "reason": "gh is missing or not signed in: CI was not checked", **quiet}
+    short = False
+    if mark and pushes and not reaches(runs, since_push := oldest_push(pushes)):
+        deeper = gh_runs(limit=CI_RUNS_DEEP)
+        runs = deeper or runs
+        short = deeper is None or not reaches(runs, since_push)
 
     ours = {p.get("sha") for p in pushes}
     by_workflow: dict[str, list[dict]] = {}
@@ -1318,13 +1346,16 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
     state["owned"] = owned
     write_json(path, state)
     recent = any(now - p.get("at", 0) < 1200 for p in pushes)
+    reasons = [f"gh could not read where {', '.join(unread)} went red; the next call asks again"] if unread else []
+    if short:
+        reasons.append("the run listing does not reach our oldest push: a failure on it may be missing here")
     return {
         "checked": True,
         "own_failures": failures,
         "still_red": sorted(owned),
         "pending": pending,
         "watch": bool(pending or recent),
-        **({"reason": f"gh could not read where {', '.join(unread)} went red; the next call asks again"} if unread else {}),
+        **({"reason": "; ".join(reasons)} if reasons else {}),
     }
 
 

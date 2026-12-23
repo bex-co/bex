@@ -1947,6 +1947,44 @@ class CITest(RemoteFixture):
         self.assertNotIn("--branch", call)
         self.assertNotIn("--event", call)
 
+    def crowded_out(self, others: int) -> None:
+        """Our red run, then OTHERS newer runs of another workflow; every one is newer than our commit."""
+        self.pushed(self.ours)
+        runs = [self.run_on("test (backend)", self.theirs, "success"), self.run_on("test (backend)", self.ours, "failure")]
+        runs += [self.run_on("docs", self.theirs, "success") for _ in range(others)]
+        for n, run in enumerate(runs):
+            run["createdAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60 + n))
+        runs[0]["createdAt"] = "2026-11-14T10:00:00Z"
+        self.gh_says(*runs)
+
+    def test_our_red_run_is_found_after_the_first_listing_has_lost_it(self) -> None:
+        # A worker outlasts the listing: 400 runs covered under 2 hours on 2026-12-23.
+        self.crowded_out(450)
+        ci = self.ci()
+        self.assertEqual([f["workflow"] for f in ci["own_failures"]], ["test (backend)"])
+        self.assertEqual(ci["own_failures"][0]["ours"], [self.ours[:9]])
+        self.assertNotIn("reason", ci)
+        self.assertEqual(self.gh_calls("run list"), 2)
+
+    def test_a_listing_that_reaches_our_oldest_push_is_read_once(self) -> None:
+        self.crowded_out(10)
+        ci = self.ci()
+        self.assertEqual([f["workflow"] for f in ci["own_failures"]], ["test (backend)"])
+        self.assertEqual(self.gh_calls("run list"), 1)
+
+    def test_a_push_out_of_even_the_deeper_listing_is_said(self) -> None:
+        self.crowded_out(1650)
+        ci = self.ci()
+        self.assertEqual(ci["own_failures"], [])
+        self.assertIn("does not reach our oldest push", ci["reason"])
+
+    def test_the_listener_reads_only_the_short_listing(self) -> None:
+        self.crowded_out(450)
+        with self.assertRaises(subprocess.TimeoutExpired):  # it sees no red run, so it goes on listening
+            self.run_guard("wait", "w2", *FAST, timeout=5)
+        self.assertGreaterEqual(self.gh_calls("run list"), 1)
+        self.assertEqual(self.gh_calls("--limit 1600"), 0)
+
     def test_a_run_that_timed_out_is_red_too(self) -> None:
         self.pushed(self.ours)
         self.gh_says(self.run_on("test (backend)", self.theirs, "success"), self.run_on("test (backend)", self.ours, "timed_out"))
