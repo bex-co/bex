@@ -30,6 +30,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
@@ -106,9 +108,11 @@ type openBaoStore struct {
 	jwtPath string
 	client  *http.Client
 
-	mu       sync.Mutex
+	mu       sync.Mutex // guards token and tokenExp; never held across a request
 	token    string
 	tokenExp time.Time
+
+	loginFlight singleflight.Group
 }
 
 // versionedStoreError keeps the implementation detail carried by OpenBao and
@@ -417,7 +421,7 @@ func (s *openBaoStore) kv(ctx context.Context, method, url string, body []byte, 
 	err = s.do(ctx, method, url, token, body, out)
 	var se *core.HTTPStatusError
 	if errors.As(err, &se) && se.Code == http.StatusForbidden {
-		s.invalidateToken()
+		s.invalidateToken(token)
 		if token, err = s.authToken(ctx); err != nil {
 			return err
 		}
@@ -426,14 +430,36 @@ func (s *openBaoStore) kv(ctx context.Context, method, url string, body []byte, 
 	return err
 }
 
-// authToken returns a valid OpenBao client token, logging in via the Kubernetes
-// auth method when the cache is empty or near expiry.
+// authToken returns a valid OpenBao client token, logging in when the cache is
+// empty or near expiry. Callers that need a login at the same moment share one
+// attempt and its result, so a login that hangs costs them one client timeout
+// in all, and one caller's cancelled context does not fail the others.
 func (s *openBaoStore) authToken(ctx context.Context) (string, error) {
+	if token := s.cachedToken(); token != "" {
+		return token, nil
+	}
+	return core.SingleFlight(ctx, &s.loginFlight, "", func(ctx context.Context) (string, error) {
+		// A login that finished since the check above has stored its token.
+		if token := s.cachedToken(); token != "" {
+			return token, nil
+		}
+		return s.login(ctx)
+	})
+}
+
+// cachedToken returns the cached client token, or "" when there is none or it
+// is near expiry.
+func (s *openBaoStore) cachedToken() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.token != "" && time.Now().Before(s.tokenExp) {
-		return s.token, nil
+	if !time.Now().Before(s.tokenExp) {
+		return ""
 	}
+	return s.token
+}
+
+// login gets a client token via the Kubernetes auth method and caches it.
+func (s *openBaoStore) login(ctx context.Context) (string, error) {
 	jwt, err := os.ReadFile(s.jwtPath)
 	if err != nil {
 		return "", fmt.Errorf("reading service account token: %w", err)
@@ -455,15 +481,21 @@ func (s *openBaoStore) authToken(ctx context.Context) (string, error) {
 	if ttl <= 0 {
 		ttl = time.Hour
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.token = out.Auth.ClientToken
 	s.tokenExp = time.Now().Add(ttl - baoRenewSkew)
 	return s.token, nil
 }
 
-func (s *openBaoStore) invalidateToken() {
+// invalidateToken drops the cached token if it is still the rejected one: a
+// login another caller has made since stays.
+func (s *openBaoStore) invalidateToken(rejected string) {
 	s.mu.Lock()
-	s.token = ""
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.token == rejected {
+		s.token = ""
+	}
 }
 
 // do runs one OpenBao HTTP call with the X-Vault-Token header (OpenBao's scheme,
