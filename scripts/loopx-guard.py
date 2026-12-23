@@ -1280,7 +1280,7 @@ def cmd_start(workstream: str, listen: bool) -> None:
         )
         return
     now = time.time()
-    others = []
+    others, clears = [], []
     for other in sorted(state_dir().glob("*.json")):
         if other == path or read_json(other).get("workstream") != workstream:
             continue
@@ -1290,12 +1290,15 @@ def cmd_start(workstream: str, listen: bool) -> None:
             continue  # its session removed it meanwhile
         ago = f"{idle / 60:.0f} min" if idle < 3600 else f"{idle / 3600:.1f} h"
         others.append(f"{other.stem}, last active {ago} ago")
+        clears.append(f"`python3 scripts/loopx-guard.py --session {other.stem} end`")
     if others:
         print(
             f"loopx guard warning: another session ({'; '.join(others)}) has a "
             f"loop armed on {workstream}; two loops on one queue will race for the "
             "same items. A listening loop refreshes its mark on every poll, and a "
-            f"mark idle for {STALE_SECONDS / 3600:.0f} h is dropped as stale."
+            f"mark idle for {STALE_SECONDS / 3600:.0f} h is dropped as stale. A session "
+            "without a SessionEnd hook (Codex, Antigravity) leaves its mark behind when "
+            f"it ends; once you know one has ended, clear its mark with {' or '.join(clears)}."
         )
     write_json(
         path,

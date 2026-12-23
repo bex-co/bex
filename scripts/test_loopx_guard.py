@@ -304,6 +304,24 @@ class GuardTest(GuardFixture):
         self.assertNotIn(B, result.stdout)
         self.assertIn("session-c, last active 25.0 h ago", result.stdout)
 
+    def test_non_hook_marks_are_warned_with_age_and_recovery_until_swept(self) -> None:
+        # Codex and Antigravity have no SessionEnd hook, so a mark outlives its session.
+        directory = self.repo / ".git" / "loopx"
+        for session, hours in (("codex-live", 0.0), ("codex-ended", 5.0), ("codex-dead", 72.0)):
+            self.run_guard("--session", session, "start", "w2", session=None)
+            then = time.time() - hours * 3600
+            os.utime(directory / f"{session}.json", (then, then))
+        result = self.run_guard("start", "w2", session=A)
+        self.assertEqual(self.marks(), sorted([A, "codex-ended", "codex-live"]))  # three days dead: swept
+        self.assertNotIn("codex-dead", result.stdout)
+        self.assertIn("codex-live, last active 0 min ago", result.stdout)  # a live peer is still warned
+        self.assertIn("codex-ended, last active 5.0 h ago", result.stdout)
+        clear = "python3 scripts/loopx-guard.py --session codex-ended end"
+        self.assertIn(f"`{clear}`", result.stdout)
+        # The printed command clears that mark and no other.
+        self.assertIn("cleared", self.run_guard(*clear.split()[2:], session=None).stdout)
+        self.assertEqual(self.marks(), sorted([A, "codex-live"]))
+
     def test_named_workstream_suffix_is_accepted_and_invalid_rejected(self) -> None:
         self.board("w34-routine", notes=["015.md"])
         self.task("w34-routine/m10/t001.md", depends_on=["w34-routine/015"])
