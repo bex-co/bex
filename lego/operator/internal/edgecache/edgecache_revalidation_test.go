@@ -295,10 +295,12 @@ func TestConditionalOriginRevalidation200ReplacesEntryAsExpired(t *testing.T) {
 			t.Fatalf("expired 200 refill = %d %s %q", w.Code, w.Header().Get(StatusHeader), w.Body.String())
 		}
 		if disk {
-			got := files(t, dir)
-			if len(got) != 1 || got[0] == filepath.Base(oldFile) {
-				t.Fatalf("disk dir = %v, want only new file (old %s unlinked)", got, filepath.Base(oldFile))
-			}
+			// The live fill lets go of the replaced entry's file after the
+			// client has the last bytes.
+			eventually(t, "only the new file on disk (old "+filepath.Base(oldFile)+" unlinked)", func() bool {
+				got := files(t, dir)
+				return len(got) == 1 && got[0] != filepath.Base(oldFile)
+			})
 		}
 		w = get(h, "GET", "http://app.test/doc", nil)
 		if w.Header().Get(StatusHeader) != statusHit || w.Body.String() != "body-v2" {
