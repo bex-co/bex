@@ -1,12 +1,12 @@
 # w22 · m1218 — A logs or metrics read resolves its scope, authorizes, judges its arguments and reads in one place for REST, GraphQL and MCP
 
-**Worker:** worker22 **Goal:** changing which refusal a logs or metrics read answers first is one edit, not one per surface. **Status:** todo
+**Worker:** worker22 **Goal:** changing which refusal a logs or metrics read answers first is one edit, not one per surface. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Pin what each surface refuses today, and in which order | 60m | w22/125, w6/342, w6/346, w6/348, w6/350 |
+| [t001](done/t001.md) | Pin what each surface refuses today, and in which order — **DONE** | 60m | w22/125, w6/342, w6/346, w6/348, w6/350 |
 | [t002](t002.md) | One read flow in `metrics`, used by REST | 90m | t001 |
 | [t003](t003.md) | `metrics` GraphQL and MCP use the flow | 75m | t002 |
 | [t004](t004.md) | One read flow in `logs`, used by REST | 90m | t001 |
