@@ -398,7 +398,7 @@ func classifyBlueprintFetchErrorAt(err error, repo, revision string) (BlueprintP
 			"The Blueprint file is larger than the 1 MiB Blueprint size limit. Shrink it below the limit and try again."
 	}
 	// A repository on a host bex reads no Blueprint from (w8/344): its
-	// message names the host from the caller's own URL.
+	// message states the rule and names no host the caller chose (w22/121).
 	var coded *core.CodedError
 	if errors.As(err, &coded) && coded.Code == github.CodeBlueprintHostUnsupported {
 		return BlueprintFetchRepoNotFound, coded.Error()

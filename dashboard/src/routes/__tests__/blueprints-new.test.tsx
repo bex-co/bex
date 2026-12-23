@@ -414,7 +414,7 @@ describe("NewBlueprintPage", () => {
       reason: "repo_not_found_or_no_access" as const,
       retryable: false,
       error:
-        "bex reads a Blueprint from a public repository on github.com, gitlab.com or bitbucket.org, as Render does; codeberg.org is not one of them",
+        "repo must be a public repository on github.com, gitlab.com or bitbucket.org, as on Render",
       title: "Git host not supported",
       body: "bex reads a Blueprint from a public repository on github.com, gitlab.com or bitbucket.org, as Render does. codeberg.org is not one of them.",
     },

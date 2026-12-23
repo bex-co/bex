@@ -38,13 +38,19 @@ import (
 //
 // A gitlab.com or bitbucket.org Blueprint now resolves its branch from that
 // repository's own public advertisement and reads its file from that host's
-// raw endpoint at the pinned commit. Any other host is refused by name. None
-// of it reaches the GitHub client or mints a token.
+// raw endpoint at the pinned commit. Any other host is refused. None of it
+// reaches the GitHub client or mints a token.
 
 // CodeBlueprintHostUnsupported refuses a Blueprint repository that bex does
 // not read: one on a host Render reads no Blueprint from, or a URL form its
-// host is not read in. Its message names the host from the caller's own URL.
+// host is not read in.
 const CodeBlueprintHostUnsupported = "BLUEPRINT_HOST_UNSUPPORTED"
+
+// blueprintHostRule refuses a repository on a host Render reads no Blueprint
+// from. It names the field and the hosts it accepts, never the caller's host,
+// which may be a secret pasted as the repository (ADR006 § A refusal names
+// the field, w22/121).
+const blueprintHostRule = "repo must be a public repository on github.com, gitlab.com or bitbucket.org, as on Render"
 
 // publicBlueprintRawInfix is, per host, what follows the repository path in
 // its raw-file URL: <repo><infix><commit>/<file>.
@@ -81,7 +87,7 @@ func BlueprintHost(repoURL string) string {
 // RefuseBlueprintHost is the refusal a Blueprint read of repoURL gives
 // before any request (CodeBlueprintHostUnsupported), or nil for a repository
 // bex reads. A default-branch lookup asks it first, so a host bex reads no
-// Blueprint from is refused by name with no branch too, never probed (w8/346).
+// Blueprint from is refused with no branch too, never probed (w8/346).
 func RefuseBlueprintHost(repoURL string) error {
 	if onGitHub(repoURL) {
 		return nil
@@ -105,16 +111,15 @@ func blueprintURLHost(repoURL string) string {
 }
 
 // parsePublicBlueprintSource accepts a plain https URL of a gitlab.com or
-// bitbucket.org repository and refuses anything else with the host named.
+// bitbucket.org repository. It refuses another host by blueprintHostRule, and
+// another URL form of those two hosts by the host, which is then one of them.
 func parsePublicBlueprintSource(repoURL string) (publicBlueprintSource, error) {
 	repoURL = strings.TrimSpace(repoURL)
 	host := blueprintURLHost(repoURL)
 	u, parseErr := url.Parse(repoURL)
 	infix, supported := publicBlueprintRawInfix[host]
 	if !supported {
-		return publicBlueprintSource{}, core.NewBadRequestError(CodeBlueprintHostUnsupported, fmt.Sprintf(
-			"bex reads a Blueprint from a public repository on github.com, gitlab.com or bitbucket.org, as Render does; %s is not one of them", host),
-			map[string]any{"host": host})
+		return publicBlueprintSource{}, core.NewBadRequestError(CodeBlueprintHostUnsupported, blueprintHostRule, nil)
 	}
 	advertisement, ok := publicGitAdvertisementURL(repoURL)
 	if !ok || parseErr != nil || !strings.EqualFold(u.Host, host) {

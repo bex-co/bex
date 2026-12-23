@@ -54,8 +54,9 @@ func TestCreateBlueprintAnswersItsFetchFailureReason(t *testing.T) {
 		{"rate limited", "", fmt.Errorf("github: limited: %w", &github.APIError{Status: 429}), core.ErrUnavailable, BlueprintFetchRateLimited, "rate-limiting"},
 		{"rate limited 403", "", fmt.Errorf("github: limited: %w", &github.APIError{Status: 403, RateLimited: true, RetryAfter: 90}), core.ErrUnavailable, BlueprintFetchRateLimited, "rate-limiting"},
 		{"github unreachable", "", fmt.Errorf("github: boom: %w", &github.APIError{Status: 500}), core.ErrUnavailable, BlueprintFetchUnavailable, "Could not reach GitHub"},
-		// w8/344: a host bex reads no Blueprint from is named, not called a path.
-		{"unsupported host", "", core.NewBadRequestError(github.CodeBlueprintHostUnsupported, "bex reads a Blueprint from a public repository on github.com, gitlab.com or bitbucket.org, as Render does; codeberg.org is not one of them", nil), core.ErrBadRequest, BlueprintFetchRepoNotFound, "codeberg.org is not one"},
+		// w8/344: a host bex reads no Blueprint from is refused by the rule
+		// (w22/121), not called a path.
+		{"unsupported host", "", github.RefuseBlueprintHost("https://codeberg.org/forgejo/forgejo"), core.ErrBadRequest, BlueprintFetchRepoNotFound, unsupportedBlueprintHostRule},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := newBlueprintService(newFakeBlueprintStore(), fakeWorkspace{"user-a": "tea-a"})

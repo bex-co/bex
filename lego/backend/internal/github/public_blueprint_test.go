@@ -19,6 +19,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -188,21 +189,22 @@ func TestBlueprintOnAnotherHostClassifiesItsAnswers(t *testing.T) {
 	}
 }
 
-// A Blueprint on any other host, or in a form its host is not read in, is
-// refused with the host named, and nothing is read from anywhere: never
-// github.com under the same owner/repo.
-func TestBlueprintOnAnUnsupportedHostIsRefusedByName(t *testing.T) {
+// A Blueprint on any other host is refused by the rule, and one in a form its
+// host is not read in with that host, gitlab.com or bitbucket.org, named.
+// Nothing is read from anywhere: never github.com under the same owner/repo.
+func TestBlueprintOnAnUnsupportedHostIsRefused(t *testing.T) {
 	ctx := context.Background()
-	for repo, host := range map[string]string{
-		"https://codeberg.org/forgejo/forgejo":   "codeberg.org",
-		"https://example.com/a/b":                "example.com",
-		"https://gitlab.example.com/a/b":         "gitlab.example.com",
-		"https://evil.example/gitlab.com/a/b":    "evil.example",
-		"git@gitlab.com:render-examples/app.git": "gitlab.com",
-		"ssh://git@bitbucket.org/a/b.git":        "bitbucket.org",
-		"http://gitlab.com/a/b":                  "gitlab.com",
-		"https://gitlab.com:8443/a/b":            "gitlab.com",
-		"https://user@gitlab.com/a/b":            "gitlab.com",
+	const overHTTPS = "a Blueprint repository on %[1]s is read over HTTPS: use its https://%[1]s/<owner>/<repo> URL"
+	for repo, want := range map[string]string{
+		"https://codeberg.org/forgejo/forgejo":   blueprintHostRule,
+		"https://example.com/a/b":                blueprintHostRule,
+		"https://gitlab.example.com/a/b":         blueprintHostRule,
+		"https://evil.example/gitlab.com/a/b":    blueprintHostRule,
+		"git@gitlab.com:render-examples/app.git": fmt.Sprintf(overHTTPS, "gitlab.com"),
+		"ssh://git@bitbucket.org/a/b.git":        fmt.Sprintf(overHTTPS, "bitbucket.org"),
+		"http://gitlab.com/a/b":                  fmt.Sprintf(overHTTPS, "gitlab.com"),
+		"https://gitlab.com:8443/a/b":            fmt.Sprintf(overHTTPS, "gitlab.com"),
+		"https://user@gitlab.com/a/b":            fmt.Sprintf(overHTTPS, "gitlab.com"),
 	} {
 		t.Run(repo, func(t *testing.T) {
 			fc := &fakeClient{commitSHA: testCommitB, fileContents: "services: [github]\n"}
@@ -217,8 +219,8 @@ func TestBlueprintOnAnUnsupportedHostIsRefusedByName(t *testing.T) {
 			_, fetchErr := f.FetchBlueprintFileAtCommit(ctx, "ws-1", repo, testCommitA, "render.yaml")
 			for _, err := range []error{resolveErr, fetchErr} {
 				var coded *core.CodedError
-				if !errors.As(err, &coded) || coded.Code != CodeBlueprintHostUnsupported || !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), host) {
-					t.Fatalf("got %v, want a %s refusal naming %s", err, CodeBlueprintHostUnsupported, host)
+				if !errors.As(err, &coded) || coded.Code != CodeBlueprintHostUnsupported || !errors.Is(err, core.ErrBadRequest) || err.Error() != want {
+					t.Fatalf("got %v, want a %s refusal %q", err, CodeBlueprintHostUnsupported, want)
 				}
 			}
 			if asked != 0 || fc.resolveCalls != 0 || fc.gotFileRef != nil {
@@ -260,8 +262,8 @@ func TestBlueprintOnGitHubKeepsTheGitHubPath(t *testing.T) {
 }
 
 // A Blueprint's host refusal is answerable before any read (w8/346), so a
-// preview or create with no branch refuses a host by name instead of probing
-// it for a default branch, and a failed read names the host it went to.
+// preview or create with no branch refuses a host instead of probing it for a
+// default branch, and a failed read names the host it went to.
 func TestRefuseBlueprintHostNeedsNoRead(t *testing.T) {
 	for repo, host := range map[string]string{
 		"https://codeberg.org/forgejo/forgejo":   "codeberg.org",
@@ -271,8 +273,8 @@ func TestRefuseBlueprintHostNeedsNoRead(t *testing.T) {
 	} {
 		err := RefuseBlueprintHost(repo)
 		var coded *core.CodedError
-		if !errors.As(err, &coded) || coded.Code != CodeBlueprintHostUnsupported || !strings.Contains(err.Error(), host) {
-			t.Errorf("RefuseBlueprintHost(%s) = %v, want a %s refusal naming %s", repo, err, CodeBlueprintHostUnsupported, host)
+		if !errors.As(err, &coded) || coded.Code != CodeBlueprintHostUnsupported {
+			t.Errorf("RefuseBlueprintHost(%s) = %v, want a %s refusal", repo, err, CodeBlueprintHostUnsupported)
 		}
 		if got := BlueprintHost(repo); got != host {
 			t.Errorf("BlueprintHost(%s) = %q, want %q", repo, got, host)

@@ -1,7 +1,7 @@
 /**
  * The Git hosts other than github.com that bex reads a Blueprint from: a
  * public repository, anonymously, as Render does (w8/344). bex-api refuses
- * every other host by name.
+ * every other host by its rule, without naming it (w22/121).
  */
 const PUBLIC_BLUEPRINT_HOSTS = new Set(["gitlab.com", "bitbucket.org"]);
 

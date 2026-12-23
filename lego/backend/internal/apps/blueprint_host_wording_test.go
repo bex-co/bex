@@ -119,7 +119,7 @@ func TestBlueprintSyncFailureNamesTheRepositoryHost(t *testing.T) {
 // With no branch, a preview or create looked the default branch up before the
 // host refusal (w8/344's known gap): https://example.com/a/b was probed, and a
 // refusal there read "bex's GitHub app cannot access it". A host bex reads no
-// Blueprint from is now refused by name with no lookup, as a read with a
+// Blueprint from is now refused by the rule with no lookup, as a read with a
 // branch refuses it, and a failed lookup on GitLab names gitlab.com.
 func TestBlueprintWithoutBranchNamesTheRepositoryHost(t *testing.T) {
 	ctx := ownershipCtx()
@@ -129,15 +129,14 @@ func TestBlueprintWithoutBranchNamesTheRepositoryHost(t *testing.T) {
 
 	const example = "https://example.com/a/b"
 	p, err := svc.PreviewBlueprint(ctx, connOwner, example, "", "", "")
-	if err != nil || p.Found || p.Reason != BlueprintFetchRepoNotFound ||
-		!strings.Contains(p.Error, "example.com is not one of them") || strings.Contains(p.Error, "GitHub app") {
-		t.Fatalf("preview = %q %q, %v; want the host refusal naming example.com", p.Reason, p.Error, err)
+	if err != nil || p.Found || p.Reason != BlueprintFetchRepoNotFound || p.Error != unsupportedBlueprintHostRule {
+		t.Fatalf("preview = %q %q, %v; want the host rule %q", p.Reason, p.Error, err, unsupportedBlueprintHostRule)
 	}
 	_, err = svc.CreateBlueprint(ctx, connOwner, CreateBlueprintRequest{Repo: example, Name: "bpExample"})
 	var coded *core.CodedError
 	if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != string(BlueprintFetchRepoNotFound) ||
-		!strings.Contains(err.Error(), "example.com is not one of them") {
-		t.Fatalf("create = %v, want 400 %s naming example.com, as with a branch", err, BlueprintFetchRepoNotFound)
+		err.Error() != unsupportedBlueprintHostRule {
+		t.Fatalf("create = %v, want 400 %s %q, as with a branch", err, BlueprintFetchRepoNotFound, unsupportedBlueprintHostRule)
 	}
 	if gh.validateCalls != 0 {
 		t.Fatalf("looked up example.com's default branch %d times, want none", gh.validateCalls)
