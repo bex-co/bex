@@ -1479,7 +1479,7 @@ func (b *Base) AuthorizeMintClass(ctx context.Context) error {
 		return nil
 	case "oauth2":
 		if !id.Human {
-			return ErrForbidden
+			return ErrAPIKeyRefused
 		}
 		if !HasGranularCapability(id.CanonicalScopes) {
 			return NewInsufficientScopeError("")

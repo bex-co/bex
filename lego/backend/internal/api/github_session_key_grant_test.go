@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -37,9 +36,9 @@ import (
 //   - All 9 browser-only GitHub connect/claim/selection/callback operations map
 //     to {core.KeyNoGrant} while the 3 disconnect operations stay on
 //     {core.KeyGitManage} ("Disconnect Git providers").
-//   - A scoped API key (even one holding git:read_write) receives 403
-//     api_key_permission_denied with required=["-"] (never naming git.manage)
-//     and mints zero transactions and zero allowed audit rows.
+//   - A scoped API key (even one holding git:read_write) reads
+//     core.ErrAPIKeyRefused (never naming git.manage) and mints zero
+//     transactions and zero allowed audit rows.
 //   - An All-permissions Admin API key passes the grant gate and is refused by
 //     github.Service with 403 GIT_SESSION_REQUIRED, minting zero transactions
 //     and leaving zero "allowed" ("status": "success") audit rows.
@@ -140,7 +139,6 @@ func TestGitHubBrowserCeremonyKeyGrantsAndSessionEnforcement(t *testing.T) {
 	grants.set(allKey.Subject, core.AllKeyGrant())
 	human := core.Identity{Subject: humanID, Method: core.MethodSession, Human: true}
 
-	wantNoGrant := []string{string(core.KeyNoGrant)}
 	restBrowserCalls := []struct{ method, path string }{
 		{http.MethodPost, "/v1/git/connect?ownerId=" + ws},
 		{http.MethodPost, "/v1/git/claim?ownerId=" + ws},
@@ -155,28 +153,15 @@ func TestGitHubBrowserCeremonyKeyGrantsAndSessionEnforcement(t *testing.T) {
 		{"selectGitClaim", `mutation { selectGitClaim(ownerId: "` + ws + `", selectionId: "` + selID + `", installationId: 42) { connected } }`},
 	}
 
-	t.Run("scoped git:read_write key gets KeyNoGrant without naming git.manage", func(t *testing.T) {
+	t.Run("scoped git:read_write key is told no API key connects GitHub", func(t *testing.T) {
 		for _, c := range restBrowserCalls {
-			status, body := restHeld(gitRWKey, c.method, c.path)
-			if !grantRefused(status, body) {
-				t.Errorf("REST %s %s = %d %v, want 403 %s", c.method, c.path, status, body, core.KeyPermissionDeniedCode)
-				continue
-			}
-			if got := restRequiredGrants(body); !slices.Equal(got, wantNoGrant) {
-				t.Errorf("REST %s %s required = %v, want %v", c.method, c.path, got, wantNoGrant)
-			}
-			if msg, _ := body["message"].(string); strings.Contains(msg, "Git providers") || strings.Contains(msg, string(core.KeyGitManage)) {
-				t.Errorf("REST %s %s message %q must not tell callers to grant git.manage", c.method, c.path, msg)
+			if status, body := restHeld(gitRWKey, c.method, c.path); !restRefusedEveryKey(status, body) {
+				t.Errorf("REST %s %s = %d %v, want 403 %q", c.method, c.path, status, body, core.ErrAPIKeyRefused)
 			}
 		}
 		for _, d := range gqlBrowserDocs {
-			out := graphqlDo(t, srv, gitRWKey, d.doc)
-			if code := graphqlCode(out); code != core.KeyPermissionDeniedCode {
-				t.Errorf("GraphQL %s code = %q, want %q (%v)", d.name, code, core.KeyPermissionDeniedCode, out)
-				continue
-			}
-			if got := graphqlRequiredGrants(out); !slices.Equal(got, wantNoGrant) {
-				t.Errorf("GraphQL %s required = %v, want %v", d.name, got, wantNoGrant)
+			if out := graphqlDo(t, srv, gitRWKey, d.doc); !graphqlRefusedEveryKey(out) {
+				t.Errorf("GraphQL %s = %v, want %q", d.name, out, core.ErrAPIKeyRefused)
 			}
 		}
 		if len(ghStore.txns) != 0 {

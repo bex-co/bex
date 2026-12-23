@@ -358,8 +358,8 @@ func TestAuthorizeExportClassAdmitsOnlyAttributedKeysBeyondTheMintClass(t *testi
 		}
 		// The mint verbs themselves stay human-only (I4).
 		if tc.name == "attributed key" {
-			if err := b.AuthorizeMintClass(WithIdentity(context.Background(), tc.id)); !errors.Is(err, ErrForbidden) {
-				t.Errorf("AuthorizeMintClass(attributed key) = %v, want ErrForbidden", err)
+			if err := b.AuthorizeMintClass(WithIdentity(context.Background(), tc.id)); !errors.Is(err, ErrAPIKeyRefused) || IsRoleRefusal(err) {
+				t.Errorf("AuthorizeMintClass(attributed key) = %v, want ErrAPIKeyRefused", err)
 			}
 		}
 	}
@@ -378,6 +378,12 @@ func TestAuthorizeExportClassAdmitsOnlyAttributedKeysBeyondTheMintClass(t *testi
 		if !errors.As(err, &coded) || coded.Code != "FORBIDDEN" || !strings.Contains(err.Error(), tc.says) || IsRoleRefusal(err) {
 			t.Errorf("%s = %v, want a FORBIDDEN that says %q", name, err, tc.says)
 		}
+	}
+	// Only an API key is told what API keys cannot do: another credential
+	// that is no person's keeps the bare refusal.
+	ssh := WithIdentity(context.Background(), Identity{Subject: "person-a", Method: MethodSSH})
+	if err := b.AuthorizeMintClass(ssh); !errors.Is(err, ErrForbidden) || errors.Is(err, ErrAPIKeyRefused) {
+		t.Errorf("AuthorizeMintClass(SSH key) = %v, want the bare ErrForbidden", err)
 	}
 	b.KeyCreators = keyCreators{err: errors.New("hydra down")}
 	if err := b.AuthorizeExportClass(keyContext("key-a")); !errors.Is(err, ErrAuthzUnavailable) {

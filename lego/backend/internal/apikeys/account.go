@@ -43,7 +43,10 @@ type accountAPIKey struct {
 // they can manage them. The GraphQL metadata type has no credential fields.
 func (s *Service) ListAccountAPIKeys(ctx context.Context) ([]accountAPIKey, error) {
 	identity, ok := core.IdentityFrom(ctx)
-	if !ok || identity.Subject == "" || identity.IsAPIKey() || (identity.Method != core.MethodSession && !identity.Human) {
+	if ok && identity.IsAPIKey() {
+		return nil, core.ErrAPIKeyRefused
+	}
+	if !ok || identity.Subject == "" || (identity.Method != core.MethodSession && !identity.Human) {
 		return nil, core.ErrForbidden
 	}
 	if s.APIKeys == nil {

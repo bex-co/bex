@@ -31,8 +31,8 @@ import (
 
 // Registering a device or browser for push takes the mint class (ADR012 §7):
 // a person's session and the bex mobile app register one, a connected app does
-// not, though it may still list and unregister. An API key keeps the refusal
-// that says push belongs to a person.
+// not, though it may still list and unregister. An API key registers none, and
+// reads the mint gate's refusal of every key.
 func TestPushRegistrationTakesTheMintClass(t *testing.T) {
 	ua, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
@@ -68,9 +68,13 @@ func TestPushRegistrationTakesTheMintClass(t *testing.T) {
 	}
 
 	_, err = svc.RegisterDeviceSubscription(apiKeyCtx("key-alice"), device)
-	assertForbiddenCode(t, "an API key's device", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
+	if !errors.Is(err, core.ErrAPIKeyRefused) {
+		t.Errorf("an API key's device = %v, want %q", err, core.ErrAPIKeyRefused)
+	}
 	_, err = svc.RegisterWebPushSubscription(apiKeyCtx("key-alice"), browser)
-	assertForbiddenCode(t, "an API key's browser", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
+	if !errors.Is(err, core.ErrAPIKeyRefused) {
+		t.Errorf("an API key's browser = %v, want %q", err, core.ErrAPIKeyRefused)
+	}
 
 	for who, ctx := range map[string]context.Context{"session": humanSessionCtx("alice"), "mobile app": identity("alice")} {
 		if _, err := svc.RegisterDeviceSubscription(ctx, device); err != nil {

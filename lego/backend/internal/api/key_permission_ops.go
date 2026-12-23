@@ -16,7 +16,11 @@ limitations under the License.
 
 package api
 
-import "github.com/bex-co/bex/lego/backend/internal/core"
+import (
+	"slices"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+)
 
 // keyPermissionOps is what a scoped API key must be granted to call each
 // operation (w9/m496, docs/ADR024-members.md § An API key carries a chosen set
@@ -57,7 +61,8 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 //     deploy-hook credentials, workspace invites, the browser-only GitHub
 //     connect/claim and Slack connect flows, the account, organizations, push
 //     devices, the caller's own memberships), so only a key with All reaches
-//     it, and then only past its own gates (I4, I5).
+//     it, and then only past its own gates (I4, I5). Those gates refuse every
+//     key on all but allKeyOps.
 //
 // A field that names a person by email inside an operation whose entry reads
 // something else answers null, not a refusal, for a key without View
@@ -274,6 +279,38 @@ var keyPermissionAlternatives = map[string][][]core.KeyAction{
 	"REST GET /v1/logs/streams/resource":              {{core.KeyMonitoringStreams}},
 	"REST GET /v1/logs/streams/resource/{resourceId}": {{core.KeyMonitoringStreams}},
 	"REST GET /v1/metrics-stream/{ownerId}":           {{core.KeyMonitoringStreams}},
+}
+
+// allKeyOps are the core.KeyNoGrant operations a key with All can use, so a
+// scoped key refused one is told to create such a key (w34-routine/555). Every
+// other KeyNoGrant operation refuses every key or has nothing to give one: the
+// mint gate (core.Base.AuthorizeMintClass), a browser session (Git and Slack
+// connect, account deletion, the router's keys), a signed-in person (the
+// account, SSH keys, push devices and the push inbox), or a membership no key
+// holds (organizations, whose list is always empty for a key, and leaving a
+// workspace). A scoped key refused one of those reads core.ErrAPIKeyRefused.
+// Check what a key with All reads before adding an operation here.
+var allKeyOps = map[string]bool{
+	"GQL Query.apiKeyPermissionCatalog":                       true,
+	"GQL Query.apiKeys":                                       true,
+	"GQL Query.pushEventUrgencies":                            true,
+	"GQL Query.pushNotificationsAvailable":                    true,
+	"GQL Query.routerAvailable":                               true,
+	"GQL Query.webPushAvailable":                              true,
+	"GQL Query.webPushVapidPublicKey":                         true,
+	"MCP list_api_key_permissions":                            true,
+	"MCP list_api_keys":                                       true,
+	"REST GET /v1/api-keys":                                   true,
+	"REST GET /v1/api-keys/permissions":                       true,
+	"REST GET /v1/notification-settings/push/availability":    true,
+	"REST GET /v1/notification-settings/push/event-urgencies": true,
+}
+
+// refusesEveryKey reports whether op is a mapped operation no API key may use,
+// one with All included. An unmapped operation is not: only its missing entry
+// refuses it.
+func refusesEveryKey(op string) bool {
+	return slices.Contains(keyPermissionOps[op], core.KeyNoGrant) && !allKeyOps[op]
 }
 
 // A key whose grant is All skips this table entirely; for any other key an

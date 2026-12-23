@@ -159,7 +159,7 @@ func TestRealToolsAndRootFieldsStayGatedBesideUnknownOnes(t *testing.T) {
 		doc, code  string
 		wantNeeded []string
 	}{
-		{scoped, `{ nonexistentFieldProbe apiKeys { id } }`, core.KeyPermissionDeniedCode, []string{string(core.KeyNoGrant)}},
+		{scoped, `{ nonexistentFieldProbe apiKeys { id } }`, core.KeyPermissionDeniedCode, []string{}},
 		{scoped, `mutation { nonexistentMutationProbe deleteService(id: "web") }`, core.KeyPermissionDeniedCode, []string{string(core.KeyServicesManage)}},
 		{scoped, `{ nonexistentFieldProbe service(id: "web") { envVar(key: "K") { value } } }`, core.KeyPermissionDeniedCode, []string{string(core.KeyServicesEnv)}},
 		{token, `mutation { nonexistentMutationProbe suspendService(id: "web") { id } }`, core.InsufficientScopeCode, nil},

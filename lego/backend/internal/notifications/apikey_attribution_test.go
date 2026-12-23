@@ -362,7 +362,7 @@ func TestAPIKeyRefusedOnPushSettingsSubscriptionsAndInbox(t *testing.T) {
 			_, err = svc.RegisterDeviceSubscription(ctx, RegisterDeviceInput{
 				DeviceID: "phone-key", SessionID: "sess-key", Provider: "expo", Platform: "ios", Token: "ExponentPushToken[key-tok]",
 			})
-			assertForbiddenCode(t, "RegisterDeviceSubscription", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
+			assertForbiddenCode(t, "RegisterDeviceSubscription", err, "FORBIDDEN")
 
 			_, err = svc.ListDeviceSubscriptions(ctx)
 			assertForbiddenCode(t, "ListDeviceSubscriptions", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
@@ -377,7 +377,7 @@ func TestAPIKeyRefusedOnPushSettingsSubscriptionsAndInbox(t *testing.T) {
 			assertForbiddenCode(t, "RevokeDeviceSubscriptions", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
 
 			_, err = svc.RegisterWebPushSubscription(ctx, webPushIn)
-			assertForbiddenCode(t, "RegisterWebPushSubscription", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")
+			assertForbiddenCode(t, "RegisterWebPushSubscription", err, "FORBIDDEN")
 
 			_, err = svc.ListWebPushSubscriptions(ctx)
 			assertForbiddenCode(t, "ListWebPushSubscriptions", err, "PUSH_NOTIFICATIONS_PERSON_REQUIRED")

@@ -184,8 +184,8 @@ func TestAccountLoginStateE2E(t *testing.T) {
 	all := core.Identity{Subject: "key-all-" + e.stamp, ClientID: "key-all-" + e.stamp, Method: core.MethodOAuth2}
 	grants.grants[scoped.ClientID], grants.grants[all.ClientID] = everyCatalogPermission(), core.AllKeyGrant()
 	for _, q := range []string{`query user { user { otpEnabled } }`, `query session { session { hasGoogleLogin } }`} {
-		if out := e.gql(scoped, q); graphqlCode(out) != core.KeyPermissionDeniedCode {
-			t.Errorf("a scoped key's %s = %v, want %s", q, out, core.KeyPermissionDeniedCode)
+		if out := e.gql(scoped, q); !graphqlRefusedEveryKey(out) {
+			t.Errorf("a scoped key's %s = %v, want %q", q, out, core.ErrAPIKeyRefused)
 		}
 		out := e.gql(all, q)
 		data, _ := out["data"].(map[string]any)

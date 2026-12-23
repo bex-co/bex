@@ -89,7 +89,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "preview_workspace_invite",
 		Title:       "Preview workspace invite",
-		Description: "Review an invitation's workspace, role, inviter and your membership without accepting it.",
+		Description: "Review an invitation's workspace, role, inviter and your membership without accepting it. API keys cannot call this tool.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteArgs) (*mcp.CallToolResult, InvitePreview, error) {
 		preview, err := s.PreviewInvite(ctx, in.Token)
 		return nil, preview, err
@@ -107,7 +107,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "invite_workspace_member",
 		Title:       "Invite workspace member",
-		Description: "Invite a teammate to a workspace by email at a role; they join when they accept it signed in with that email. Refused while the workspace needs payment info, as Render refuses it: a paid plan with no payment method (PAYMENT_REQUIRED) or billing enforcement (BILLING_ENFORCED). bex extension over Render's MCP.",
+		Description: "Invite a teammate to a workspace by email at a role; they join when they accept it signed in with that email. Refused while the workspace needs payment info, as Render refuses it: a paid plan with no payment method (PAYMENT_REQUIRED) or billing enforcement (BILLING_ENFORCED). API keys cannot call this tool. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in inviteMemberArgs) (*mcp.CallToolResult, InviteView, error) {
 		inv, err := s.Invite(ctx, core.NamedWorkspace(ctx), in.Email, in.Role)
 		return nil, inv, err
@@ -116,7 +116,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "invite_workspace_members",
 		Title:       "Invite workspace members",
-		Description: "Invite several teammates to a workspace by email at once, at one role. Answers the addresses invited (success, invites) and each one that was not with its code (errors): INVALID_EMAIL, MEMBER_ALREADY_EXISTS, INVITE_ALREADY_PENDING, or an organization's Billing or Guest rule. A request the plan's seats cannot take whole invites nobody (PLAN_LIMIT), and so does one while the workspace needs payment info, as on Render: a paid plan with no payment method (PAYMENT_REQUIRED) or billing enforcement (BILLING_ENFORCED). bex extension over Render's MCP.",
+		Description: "Invite several teammates to a workspace by email at once, at one role. Answers the addresses invited (success, invites) and each one that was not with its code (errors): INVALID_EMAIL, MEMBER_ALREADY_EXISTS, INVITE_ALREADY_PENDING, or an organization's Billing or Guest rule. A request the plan's seats cannot take whole invites nobody (PLAN_LIMIT), and so does one while the workspace needs payment info, as on Render: a paid plan with no payment method (PAYMENT_REQUIRED) or billing enforcement (BILLING_ENFORCED). API keys cannot call this tool. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in inviteMembersArgs) (*mcp.CallToolResult, InviteBatchView, error) {
 		res, err := s.InviteMany(ctx, core.NamedWorkspace(ctx), in.Emails, in.Role)
 		return nil, res, err
@@ -160,7 +160,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title: "Leave workspace",
 		Description: "Leave a workspace yourself, giving up your own membership and access. " +
 			"Acts ONLY on the calling identity — it cannot remove anyone else; use remove_workspace_member for that. " +
-			"Refused for the last remaining admin. bex extension over Render's MCP.",
+			"Refused for the last remaining admin. API keys cannot call this tool. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, okResult, error) {
 		err := s.LeaveWorkspace(ctx, core.NamedWorkspace(ctx))
 		return nil, okResult{OK: err == nil}, err
@@ -196,7 +196,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resend_workspace_invite",
 		Title:       "Resend workspace invite",
-		Description: "Re-send a pending workspace invite's email and refresh its expiry; the invite id is unchanged but the emailed link is freshly minted and supersedes the original. bex extension over Render's MCP.",
+		Description: "Re-send a pending workspace invite's email and refresh its expiry; the invite id is unchanged but the emailed link is freshly minted and supersedes the original. API keys cannot call this tool. bex extension over Render's MCP.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in revokeInviteArgs) (*mcp.CallToolResult, InviteView, error) {
 		inv, err := s.ResendInvite(ctx, core.NamedWorkspace(ctx), in.InviteID)
@@ -215,7 +215,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_viewer_workspace_invites",
 		Title:       "List your workspace invites",
-		Description: "List the pending workspace invites sent to your email: each invite's id, workspace, role, inviter and expiry. Accept one with accept_workspace_invite and its inviteId. bex extension over Render's MCP.",
+		Description: "List the pending workspace invites sent to your email: each invite's id, workspace, role, inviter and expiry. Accept one with accept_workspace_invite and its inviteId. API keys cannot call this tool. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, receivedInvitesResult, error) {
 		invs, err := s.ListReceivedInvites(ctx)
 		return nil, receivedInvitesResult{Invites: invs}, err
@@ -224,7 +224,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "accept_workspace_invite",
 		Title:       "Accept workspace invite",
-		Description: "Join the workspace an invite names, at its role, by the emailed token or by its inviteId. Only the invited email may accept: another account is refused INVITE_EMAIL_MISMATCH. bex extension over Render's MCP.",
+		Description: "Join the workspace an invite names, at its role, by the emailed token or by its inviteId. Only the invited email may accept: another account is refused INVITE_EMAIL_MISMATCH. API keys cannot call this tool. bex extension over Render's MCP.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteRefArgs) (*mcp.CallToolResult, AcceptedInviteView, error) {
 		acc, err := s.AcceptInvite(ctx, InviteRef{Token: in.Token, ID: in.InviteID})

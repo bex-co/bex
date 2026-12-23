@@ -71,23 +71,14 @@ type DeviceSubscriptionView struct {
 	LastRegisteredAt time.Time `json:"lastRegisteredAt"`
 }
 
-// authorizePushRegistration takes the mint class (ADR012 §7): a registration
-// outlives the caller's own access. An API key passes here and is refused by
-// pushSubject, which says why no key registers one.
-func (s *Service) authorizePushRegistration(ctx context.Context) error {
-	if id, ok := core.IdentityFrom(ctx); ok && id.IsAPIKey() {
-		return nil
-	}
-	return s.AuthorizeMintClass(ctx)
-}
-
 // RegisterDeviceSubscription creates, rotates, or reactivates the caller's
 // device atomically. Viewer-and-up matches the existing personal notification
-// settings policy, once authorizePushRegistration admits the caller's
-// credential; the workspace and subject always come from authenticated
-// context, never request fields.
+// settings policy, once the mint class (ADR012 §7) admits the caller's
+// credential, since a registration outlives the caller's own access; the
+// workspace and subject always come from authenticated context, never request
+// fields.
 func (s *Service) RegisterDeviceSubscription(ctx context.Context, in RegisterDeviceInput) (DeviceSubscriptionView, error) {
-	if err := s.authorizePushRegistration(ctx); err != nil {
+	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return DeviceSubscriptionView{}, err
 	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
@@ -317,8 +308,9 @@ type WebPushSubscriptionView struct {
 	LastRegisteredAt time.Time `json:"lastRegisteredAt"`
 }
 
+// RegisterWebPushSubscription is RegisterDeviceSubscription for a browser.
 func (s *Service) RegisterWebPushSubscription(ctx context.Context, in RegisterWebPushInput) (WebPushSubscriptionView, error) {
-	if err := s.authorizePushRegistration(ctx); err != nil {
+	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return WebPushSubscriptionView{}, err
 	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {

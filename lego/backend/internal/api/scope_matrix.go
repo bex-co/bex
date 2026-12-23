@@ -188,6 +188,9 @@ func (s *Server) requireKeyGrantChecks(ctx context.Context, checks []keyGrantChe
 			if grant.Organization != "" {
 				return organizationKeyRefusal(c.required())
 			}
+			if refusesEveryKey(c.op) {
+				return core.ErrAPIKeyRefused
+			}
 			return core.NewKeyPermissionDeniedError(c.required())
 		}
 	}

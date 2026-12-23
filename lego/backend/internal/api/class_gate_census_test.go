@@ -177,8 +177,9 @@ var classGateCensus = map[string]classGate{
 		"REST PUT /v1/metrics-stream/{ownerId}", "GQL Mutation.createOtelIntegration", "GQL Mutation.updateOtelIntegration"}},
 	"metricsstream.Service.Delete": {gate: exportGate, ops: []string{
 		"REST DELETE /v1/metrics-stream/{ownerId}", "GQL Mutation.deleteOtelIntegration"}},
-	"notifications.Service.authorizePushRegistration": {gate: mintGate, ops: []string{
-		"REST POST /v1/notification-device-subscriptions", "GQL Mutation.registerNotificationDeviceSubscription",
+	"notifications.Service.RegisterDeviceSubscription": {gate: mintGate, ops: []string{
+		"REST POST /v1/notification-device-subscriptions", "GQL Mutation.registerNotificationDeviceSubscription"}},
+	"notifications.Service.RegisterWebPushSubscription": {gate: mintGate, ops: []string{
 		"REST POST /v1/notification-webpush-subscriptions", "GQL Mutation.registerNotificationWebPushSubscription"}},
 
 	// Gates on one branch of a write.

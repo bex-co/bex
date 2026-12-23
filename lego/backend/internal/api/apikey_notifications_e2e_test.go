@@ -48,8 +48,9 @@ import (
 //   - An unattributed machine credential without a human creator is refused
 //     with NOTIFICATION_SETTINGS_PERSON_REQUIRED and writes zero orphan rows.
 //   - An All-permissions API key is refused on push settings, device/web-push
-//     subscriptions, and push inbox with PUSH_NOTIFICATIONS_PERSON_REQUIRED
-//     and leaves zero rows under its client UUID.
+//     subscriptions, and push inbox with PUSH_NOTIFICATIONS_PERSON_REQUIRED,
+//     and registering a device with core.ErrAPIKeyRefused, and leaves zero
+//     rows under its client UUID.
 //   - Defense in depth: ListActivePushSubscriptions ignores any machine row
 //     (kind = 'machine') in device_push_subscriptions.
 func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
@@ -261,8 +262,6 @@ func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodGet, "/v1/notification-settings/push", ""},
 		{http.MethodGet, "/v1/notification-device-subscriptions?ownerId=" + acme.ID, ""},
-		{http.MethodPost, "/v1/notification-device-subscriptions?ownerId=" + acme.ID,
-			`{"deviceId":"dev-key","sessionId":"sess-key","provider":"expo","platform":"ios","token":"ExponentPushToken[key-e2e]"}`},
 		{http.MethodDelete, "/v1/notification-device-subscriptions?ownerId=" + acme.ID, ""},
 		{http.MethodGet, "/v1/notification-webpush-subscriptions", ""},
 		{http.MethodGet, "/v1/notifications?ownerId=" + acme.ID, ""},
@@ -272,6 +271,10 @@ func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "PUSH_NOTIFICATIONS_PERSON_REQUIRED") {
 			t.Fatalf("allKey REST %s %s = %d %s, want 403 PUSH_NOTIFICATIONS_PERSON_REQUIRED", tc.method, tc.path, rec.Code, rec.Body)
 		}
+	}
+	if rec := restCall(allKey, http.MethodPost, "/v1/notification-device-subscriptions?ownerId="+acme.ID,
+		`{"deviceId":"dev-key","sessionId":"sess-key","provider":"expo","platform":"ios","token":"ExponentPushToken[key-e2e]"}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), core.ErrAPIKeyRefused.Error()) {
+		t.Fatalf("allKey REST device registration = %d %s, want 403 %q", rec.Code, rec.Body, core.ErrAPIKeyRefused)
 	}
 	for _, q := range []string{
 		`query { pushNotificationSettings { enabled } }`,

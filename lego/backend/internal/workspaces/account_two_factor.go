@@ -45,6 +45,9 @@ var accountTwoFactorRequirementsType = graphql.NewObject(graphql.ObjectConfig{
 // meet it. The query takes no subject or workspace argument.
 func (s *Service) accountTwoFactorRequirements(ctx context.Context) (accountTwoFactorView, error) {
 	id, ok := core.IdentityFrom(ctx)
+	if ok && id.IsAPIKey() {
+		return accountTwoFactorView{}, core.ErrAPIKeyRefused
+	}
 	if !ok || (id.Method != core.MethodSession && !id.Human) {
 		return accountTwoFactorView{}, core.ErrForbidden
 	}

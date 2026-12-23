@@ -954,7 +954,7 @@ func TestAPIKeys_SessionCaller(t *testing.T) {
 		h := newH(&fakeChecker{allow: true})
 		w := do(t, h, http.MethodPost, "/graphql", testToken,
 			`{"query":"mutation { createApiKey(name: \"bearer-key\") { id name secret } }"}`)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), "forbidden") {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), core.ErrAPIKeyRefused.Error()) {
 			t.Fatalf("machine bearer mint: code %d body %s", w.Code, w.Body.String())
 		}
 		if resp := do(t, h, http.MethodGet, "/v1/api-keys", testToken, ""); resp.Code != http.StatusOK {

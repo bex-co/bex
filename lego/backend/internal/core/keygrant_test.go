@@ -637,3 +637,22 @@ func TestKeyGrantCoversRelation(t *testing.T) {
 		})
 	}
 }
+
+// The required list names permissions: KeyNoGrant's marker stays out of it,
+// and the message says what it means.
+func TestKeyPermissionDeniedErrorSendsNoMarker(t *testing.T) {
+	for _, tc := range []struct {
+		needed   []KeyAction
+		required []string
+		says     string
+	}{
+		{[]KeyAction{KeyNoGrant}, []string{}, "create a key with All"},
+		{[]KeyAction{KeyServicesView}, []string{string(KeyServicesView)}, KeyActionName(KeyServicesView)},
+	} {
+		err := NewKeyPermissionDeniedError(tc.needed)
+		required, _ := err.Params["required"].([]string)
+		if required == nil || !slices.Equal(required, tc.required) || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("NewKeyPermissionDeniedError(%v) = %q requiring %v, want %v and %q", tc.needed, err, required, tc.required, tc.says)
+		}
+	}
+}

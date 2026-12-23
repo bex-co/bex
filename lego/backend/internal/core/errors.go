@@ -135,6 +135,12 @@ var (
 		msg: "apps connected with OAuth cannot do this; use the bex dashboard or CLI"}
 	errUnattributedKey error = &CodedError{Code: "FORBIDDEN", sentinel: ErrForbidden,
 		msg: "this API key has no recorded creator, which this action needs; create a new API key"}
+	// ErrAPIKeyRefused refuses an API key where no key may act, whatever its
+	// permissions (ADR024 I4): the mint gate's answer, and the key-grant
+	// gate's to a scoped key there, which must not be told that a key with
+	// All would do (w34-routine/555).
+	ErrAPIKeyRefused error = &CodedError{Code: "FORBIDDEN", sentinel: ErrForbidden,
+		msg: "API keys cannot do this; use the bex dashboard, or the CLI signed in as yourself"}
 	// ErrConflict is returned when a verb refuses because of the resource's
 	// current state (e.g. triggering a deploy on a suspended service); adapters
 	// map it to 409.

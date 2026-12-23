@@ -170,7 +170,7 @@ func TestOrganizationKeyRefusalSaysWhatTheKeyCanDo(t *testing.T) {
 }
 
 // A workspace key's refusal of every live operation is unchanged by the org
-// key's message: it names what the operation needs.
+// key's message: it names what the operation needs, or says no key may.
 func TestWorkspaceKeyRefusalNamesWhatTheOperationNeeds(t *testing.T) {
 	srv, grants := scopedKeyServer(t)
 	clearAll := keyOf("key-clear-all")
@@ -185,7 +185,11 @@ func TestWorkspaceKeyRefusalNamesWhatTheOperationNeeds(t *testing.T) {
 			t.Errorf("%s is not in keyPermissionOps", op)
 			continue
 		}
-		if want := core.NewKeyPermissionDeniedError(newKeyGrantCheck(op, false).required()).Error(); err.Error() != want {
+		want := core.NewKeyPermissionDeniedError(newKeyGrantCheck(op, false).required()).Error()
+		if refusesEveryKey(op) {
+			want = core.ErrAPIKeyRefused.Error()
+		}
+		if err.Error() != want {
 			t.Errorf("%s refused a Clear all workspace key with %q, want %q", op, err.Error(), want)
 		}
 	}

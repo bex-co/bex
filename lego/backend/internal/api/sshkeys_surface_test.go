@@ -247,8 +247,7 @@ func TestSSHAddressIsNotAdvertisedWithoutKeyEnrollmentStore(t *testing.T) {
 //     is refused 403 SSH_KEYS_PERSON_REQUIRED on List (never silently
 //     returning [] / {"sshKeys":[]}) and 403 FORBIDDEN on Create and Delete
 //     (never returning 404 NOT_FOUND for the creator's key or an unknown id).
-//   - A scoped API key is refused 403 api_key_permission_denied (KeyNoGrant)
-//     on all 9 operations.
+//   - A scoped API key reads core.ErrAPIKeyRefused on all 9 operations.
 //   - A third-party human OAuth token (bex.read + bex.write) can list its own
 //     SSH keys across all three surfaces, but is refused 403 FORBIDDEN on
 //     Create and Delete.
@@ -359,14 +358,14 @@ func TestSSHKeysAPIKeyRefusedAcrossSurfaces(t *testing.T) {
 		}
 	})
 
-	t.Run("Scoped API key is refused with KeyNoGrant across all surfaces", func(t *testing.T) {
+	t.Run("Scoped API key is told no API key may across all surfaces", func(t *testing.T) {
 		for _, c := range []struct{ method, path, body string }{
 			{http.MethodGet, "/v1/ssh-keys", ""},
 			{http.MethodPost, "/v1/ssh-keys", string(createBody)},
 			{http.MethodDelete, "/v1/ssh-keys/" + seedID, ""},
 		} {
-			if status, body := restAs(t, srv, scopedKey, c.method, c.path, c.body); !grantRefused(status, body) {
-				t.Fatalf("scoped key REST %s %s = %d %v, want 403 %s", c.method, c.path, status, body, core.KeyPermissionDeniedCode)
+			if status, body := restAs(t, srv, scopedKey, c.method, c.path, c.body); !restRefusedEveryKey(status, body) {
+				t.Fatalf("scoped key REST %s %s = %d %v, want 403 %q", c.method, c.path, status, body, core.ErrAPIKeyRefused)
 			}
 		}
 		for _, doc := range []string{
@@ -374,8 +373,8 @@ func TestSSHKeysAPIKeyRefusedAcrossSurfaces(t *testing.T) {
 			fmt.Sprintf(`mutation { createSSHKey(name: "qa-test", publicKey: %q) { id } }`, newPub),
 			fmt.Sprintf(`mutation { deleteSSHKey(id: %q) }`, seedID),
 		} {
-			if out := graphqlDo(t, srv, scopedKey, doc); graphqlCode(out) != core.KeyPermissionDeniedCode {
-				t.Fatalf("scoped key GQL %s = %v, want %s", doc, out, core.KeyPermissionDeniedCode)
+			if out := graphqlDo(t, srv, scopedKey, doc); !graphqlRefusedEveryKey(out) {
+				t.Fatalf("scoped key GQL %s = %v, want %q", doc, out, core.ErrAPIKeyRefused)
 			}
 		}
 		for _, tc := range []struct {
@@ -386,9 +385,8 @@ func TestSSHKeysAPIKeyRefusedAcrossSurfaces(t *testing.T) {
 			{"add_ssh_key", map[string]any{"name": "qa-test", "publicKey": newPub}},
 			{"delete_ssh_key", map[string]any{"id": seedID}},
 		} {
-			res := mcpCall(t, srv, scopedKey, tc.name, tc.args)
-			if txt := mcpText(res); !res.IsError || !strings.Contains(txt, core.KeyPermissionDeniedCode) {
-				t.Fatalf("scoped key MCP %s = isError=%v %q, want %s", tc.name, res.IsError, txt, core.KeyPermissionDeniedCode)
+			if res := mcpCall(t, srv, scopedKey, tc.name, tc.args); !mcpRefusedEveryKey(res) {
+				t.Fatalf("scoped key MCP %s = isError=%v %q, want %q", tc.name, res.IsError, mcpText(res), core.ErrAPIKeyRefused)
 			}
 		}
 	})

@@ -149,8 +149,9 @@ const (
 	KeyAnyGrant KeyAction = "*"
 	// KeyNoGrant: no permission in the catalog covers the operation, so only
 	// a key whose grant is All may call it, and then only as far as its own
-	// gates allow (an account's own settings, credential mints, member verbs
-	// about the caller: I4, I5).
+	// gates allow. Most of them refuse every key (an account's own settings,
+	// credential mints, member verbs about the caller: I4, I5), so the api
+	// package's allKeyOps lists the ones a key with All passes.
 	KeyNoGrant KeyAction = "-"
 )
 
@@ -954,17 +955,21 @@ func KeyLevelRequiredRole(level KeyPermissionLevel) string {
 
 // NewKeyPermissionDeniedError is the refusal of an operation outside a key's
 // grant: Render's 403 shape, naming the permissions the operation needs and
-// nothing about its target.
+// nothing about its target. The required list holds permissions only: the
+// message says what KeyNoGrant means, and the marker itself is not sent.
 func NewKeyPermissionDeniedError(needed []KeyAction) *CodedError {
-	names := make([]string, 0, len(needed))
+	names, required := make([]string, 0, len(needed)), make([]KeyAction, 0, len(needed))
 	for _, a := range needed {
 		names = append(names, KeyActionName(a))
+		if a != KeyNoGrant {
+			required = append(required, a)
+		}
 	}
 	msg := "this API key is not granted the permission this request needs"
 	if len(names) > 0 {
 		msg += ": " + strings.Join(names, "; ")
 	}
-	return NewForbiddenError(KeyPermissionDeniedCode, msg, map[string]any{"required": KeyActionStrings(needed)})
+	return NewForbiddenError(KeyPermissionDeniedCode, msg, map[string]any{"required": KeyActionStrings(required)})
 }
 
 // KeyPermissionDeniedCode is the machine-readable code of a grant refusal.

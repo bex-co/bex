@@ -276,12 +276,12 @@ func TestSlackConnectIsBrowserOnlyAndCallbacksAreWrites(t *testing.T) {
 	t.Run("a workspaces:read_write key holds no permission that connects", func(t *testing.T) {
 		for _, c := range []struct{ method, path string }{{http.MethodPost, start}, {http.MethodGet, callback}} {
 			status, body := rest(scoped, c.method, c.path)
-			if !grantRefused(status, body) || !slices.Equal(restRequiredGrants(body), []string{string(core.KeyNoGrant)}) {
-				t.Errorf("REST %s %s = %d %v, want 403 %s requiring %s", c.method, c.path, status, body, core.KeyPermissionDeniedCode, core.KeyNoGrant)
+			if !restRefusedEveryKey(status, body) {
+				t.Errorf("REST %s %s = %d %v, want 403 %q", c.method, c.path, status, body, core.ErrAPIKeyRefused)
 			}
 		}
-		if code := graphqlCode(graphqlDo(t, srv, scoped, slackAuth)); code != core.KeyPermissionDeniedCode {
-			t.Errorf("GraphQL slackAuth code = %q, want %q", code, core.KeyPermissionDeniedCode)
+		if out := graphqlDo(t, srv, scoped, slackAuth); !graphqlRefusedEveryKey(out) {
+			t.Errorf("GraphQL slackAuth = %v, want %q", out, core.ErrAPIKeyRefused)
 		}
 		// Disconnecting stays a workspace-settings write any such key may make.
 		if status, body := rest(scoped, http.MethodDelete, start); status != http.StatusOK {
