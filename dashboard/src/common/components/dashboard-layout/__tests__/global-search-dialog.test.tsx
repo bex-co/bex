@@ -5,6 +5,7 @@ import { SERVICE_TYPE_LABEL } from "@/features/services/lib/service-type";
 import { GlobalSearchDialog } from "../global-search-dialog";
 import { NAV_GROUPS, visibleNavGroups } from "../dashboard-nav";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 
 // The dialog resolves resources through six feature hooks + the router; mock
@@ -22,13 +23,41 @@ vi.mock("@/features/api-keys/hooks/use-workspace-admin", () => ({
 // Mutable per test: each list carries its rows and whether its first read is
 // still pending.
 const lists = vi.hoisted(() => ({
-  services: { rows: [] as object[], loading: false },
-  databases: { rows: [] as object[], loading: false },
-  keyValues: { rows: [] as object[], loading: false },
-  projects: { rows: [] as object[], loading: false },
-  envGroups: { rows: [] as object[], loading: false },
-  blueprints: { rows: [] as object[], loading: false },
-  buildSources: { rows: [] as object[], loading: false },
+  services: {
+    rows: [] as object[],
+    loading: false,
+    error: undefined as unknown,
+  },
+  databases: {
+    rows: [] as object[],
+    loading: false,
+    error: undefined as unknown,
+  },
+  keyValues: {
+    rows: [] as object[],
+    loading: false,
+    error: undefined as unknown,
+  },
+  projects: {
+    rows: [] as object[],
+    loading: false,
+    error: undefined as unknown,
+  },
+  envGroups: {
+    rows: [] as object[],
+    loading: false,
+    error: undefined as unknown,
+  },
+  blueprints: {
+    rows: [] as object[],
+    loading: false,
+    error: undefined as unknown,
+  },
+  buildSources: {
+    rows: [] as object[],
+    loading: false,
+    error: undefined as unknown,
+  },
 }));
 // The options each polling list hook was last read with.
 const pollOptions = vi.hoisted(() => new Map<string, unknown>());
@@ -38,6 +67,7 @@ vi.mock("@/features/services/hooks/use-services", () => ({
     return {
       services: lists.services.rows,
       loading: lists.services.loading,
+      error: lists.services.error,
     };
   },
 }));
@@ -47,6 +77,7 @@ vi.mock("@/features/databases/hooks/use-databases", () => ({
     return {
       databases: lists.databases.rows,
       loading: lists.databases.loading,
+      error: lists.databases.error,
     };
   },
 }));
@@ -56,6 +87,7 @@ vi.mock("@/features/keyvalue/hooks/use-key-values", () => ({
     return {
       keyValues: lists.keyValues.rows,
       loading: lists.keyValues.loading,
+      error: lists.keyValues.error,
     };
   },
 }));
@@ -65,6 +97,7 @@ vi.mock("@/features/projects/hooks/use-projects", () => ({
     return {
       projects: lists.projects.rows,
       loading: lists.projects.loading,
+      error: lists.projects.error,
     };
   },
 }));
@@ -74,6 +107,7 @@ vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
     return {
       groups: lists.envGroups.rows,
       loading: lists.envGroups.loading,
+      error: lists.envGroups.error,
     };
   },
 }));
@@ -83,6 +117,7 @@ vi.mock("@/features/blueprints/hooks/use-blueprints", () => ({
     return {
       blueprints: lists.blueprints.rows,
       loading: lists.blueprints.loading,
+      error: lists.blueprints.error,
     };
   },
 }));
@@ -90,6 +125,7 @@ vi.mock("@/features/build-sources/hooks/use-build-sources-list", () => ({
   useBuildSourcesList: () => ({
     buildSources: lists.buildSources.rows,
     loading: lists.buildSources.loading,
+    error: lists.buildSources.error,
   }),
 }));
 
@@ -119,6 +155,7 @@ beforeEach(() => {
   for (const list of Object.values(lists)) {
     list.rows = [];
     list.loading = false;
+    list.error = undefined;
   }
   lists.services.rows = SERVICES;
 });
@@ -362,6 +399,27 @@ describe("GlobalSearchDialog", () => {
     expect(screen.queryByText("Resources")).toBeNull();
     expect(screen.queryByText("Navigation")).toBeNull();
     expect(document.querySelector("[cmdk-separator]")).toBeNull();
+  });
+
+  it("says when a list could not be loaded, beside the matches from the others (w39/m1)", () => {
+    const incomplete = "Some resources couldn't be loaded.";
+    lists.services.error = new Error("Failed to fetch");
+    lists.databases.rows = [{ id: "dpg-1", name: "orders" }];
+    render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+    typeQuery("orders");
+    expect(screen.getByText("orders")).toBeInTheDocument();
+    expect(screen.getByText(incomplete)).toBeInTheDocument();
+
+    typeQuery("zzz-nothing");
+    expect(screen.getByText(incomplete)).toBeInTheDocument();
+    expect(screen.queryByText(EMPTY)).toBeNull();
+  });
+
+  it("does not call a list the caller may not read a failure (w39/m1)", () => {
+    lists.blueprints.error = codedGraphQLError("FORBIDDEN");
+    render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+    typeQuery("zzz-nothing");
+    expect(screen.getByText(EMPTY)).toBeInTheDocument();
   });
 
   // w4/312: cmdk names the results listbox "Suggestions" unless the wrapper

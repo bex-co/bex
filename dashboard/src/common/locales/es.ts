@@ -206,6 +206,11 @@ const esCommon: Record<string, TranslationEntry> = {
     message: "Busca páginas del panel y recursos del espacio de trabajo.",
     description: "Accessible description for the topbar command search",
   },
+  "common.someResourcesUnloaded": {
+    message: "No se pudieron cargar algunos recursos.",
+    description:
+      "Line in the search palette and on the Overview when one or more resource lists failed to load, so rows may be missing",
+  },
   "common.topbarSearchEmpty": {
     message: "No hay páginas ni recursos que coincidan.",
     description: "Empty state in the workspace-wide topbar command search",
@@ -558,6 +563,12 @@ const esCommon: Record<string, TranslationEntry> = {
       "No se pudieron cargar los planes, así que todavía no se puede elegir ninguno. Tus demás datos se conservan.",
     description:
       "A plan picker whose catalog read failed or returned no plans; shown with a Try again button that re-reads only the catalog (w4/m218)",
+  },
+  "common.refreshError": {
+    message:
+      "No se pudo actualizar esta página. Se muestran los últimos detalles cargados.",
+    description:
+      "Inline notice when a page's background refresh fails while the details already loaded stay on screen",
   },
   "common.tryAgain": {
     message: "Intentar de nuevo",

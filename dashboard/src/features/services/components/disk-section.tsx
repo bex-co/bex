@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import {
   Alert,
   AlertDescription,
@@ -130,7 +131,7 @@ export function DiskSection({
     plan,
     runningPlan,
   });
-  const { disk, loading, error, refetch } = useDisk(serviceId, {
+  const { disk, loading, error, stale, refetch } = useDisk(serviceId, {
     skip: upgrade,
   });
   const mutations = useDiskMutations(serviceId, refetch);
@@ -209,7 +210,7 @@ export function DiskSection({
         </ServiceTabDescription>
         <Card>
           <CardContent>
-            {error ? (
+            {error && !stale ? (
               <PanelCenteredState
                 icon={<HardDrive className="size-6" />}
                 title={t("services.diskLoadErrorTitle")}
@@ -235,6 +236,7 @@ export function DiskSection({
 
   return (
     <div className="space-y-6">
+      {stale ? <RefreshErrorNotice onRetry={refetch} /> : null}
       {
         <>
           {/* Render's Disk page Recent Metrics card (w37/018): one Disk Usage
@@ -718,7 +720,7 @@ function SnapshotsCard({
   restoreReason?: string;
 }) {
   const { t } = useTranslations();
-  const { snapshots, loading, error } = useDiskSnapshots(disk.id);
+  const { snapshots, loading, error, stale } = useDiskSnapshots(disk.id);
   // Snapshots that should exist but don't (w6/m152) and active/latest restore
   // lifecycle status (w35/m826).
   const {
@@ -859,7 +861,7 @@ function SnapshotsCard({
             title={t("services.diskSnapshotsNotConfiguredTitle")}
             body={t("services.diskSnapshotsNotConfiguredBody")}
           />
-        ) : error ? (
+        ) : error && !stale ? (
           <PanelCenteredState
             icon={<HardDrive className="size-6" />}
             title={t("services.diskSnapshotsUnavailableTitle")}

@@ -29,6 +29,7 @@ const serverState: UseServerResult = {
   service: null,
   loading: false,
   error: undefined,
+  stale: false,
   refetch: vi.fn(async () => []),
 };
 vi.mock("@/features/services/hooks/use-server", () => ({

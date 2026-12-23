@@ -25,6 +25,7 @@ import {
   DatabaseParameterOverridesDocument,
   DatabaseParameterSpecDocument,
 } from "@/graphql/definitions";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { nonNull } from "@/common/lib/non-null";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -51,18 +52,23 @@ export function useDatabaseInsights(
   const live = {
     variables: { id },
     fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
+    errorPolicy: "none",
     pollInterval: RESOURCE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,
   } as const;
   const answered = { ...live, skip: paused };
-  const processes = useQuery(DatabaseProcessesDocument, answered);
-  const topQueries = useQuery(DatabaseTopQueriesDocument, answered);
-  const sizes = useQuery(DatabaseSizesDocument, answered);
-  const tableScans = useQuery(DatabaseTableScansDocument, answered);
-  const parameterOverrides = useQuery(
-    DatabaseParameterOverridesDocument,
-    answered,
+  const processes = useKeptAnswer(
+    useQuery(DatabaseProcessesDocument, answered),
+  );
+  const topQueries = useKeptAnswer(
+    useQuery(DatabaseTopQueriesDocument, answered),
+  );
+  const sizes = useKeptAnswer(useQuery(DatabaseSizesDocument, answered));
+  const tableScans = useKeptAnswer(
+    useQuery(DatabaseTableScansDocument, answered),
+  );
+  const parameterOverrides = useKeptAnswer(
+    useQuery(DatabaseParameterOverridesDocument, answered),
   );
 
   // A database suspended or restarted elsewhere refuses these reads before the
@@ -81,7 +87,8 @@ export function useDatabaseInsights(
         query: DatabaseDocument,
         variables: { id },
         fetchPolicy: "network-only",
-        errorPolicy: "all",
+        // Writes no null over the page's own read (`useKeptAnswer`).
+        errorPolicy: "none",
       })
       // The page's own read reports an outage.
       .catch(() => {});
@@ -91,7 +98,9 @@ export function useDatabaseInsights(
   // parameterOverrides was retired (w2/066); a database that declared some
   // before then keeps applying them. parameterOverrides above is the observed
   // pg_settings config, most of which the operator owns (w6/m133).
-  const parameterSpec = useQuery(DatabaseParameterSpecDocument, live);
+  const parameterSpec = useKeptAnswer(
+    useQuery(DatabaseParameterSpecDocument, live),
+  );
 
   // The generated result types carry nullable list items; the panel renders
   // concrete rows, so drop the nulls here once. Memoized per query so a poll
@@ -141,25 +150,35 @@ export function useDatabaseInsights(
   return {
     processes: processRows,
     processesLoading: processes.loading,
-    processesError: processes.error,
+    processesError: processes.stale ? undefined : processes.error,
 
     topQueries: topQueryRows,
     topQueriesLoading: topQueries.loading,
-    topQueriesError: topQueries.error,
+    topQueriesError: topQueries.stale ? undefined : topQueries.error,
 
     sizes: sizesView,
     sizesLoading: sizes.loading,
-    sizesError: sizes.error,
+    sizesError: sizes.stale ? undefined : sizes.error,
 
     tableScans: tableScanRows,
     tableScansLoading: tableScans.loading,
-    tableScansError: tableScans.error,
+    tableScansError: tableScans.stale ? undefined : tableScans.error,
 
     parameterOverrides: parameterOverrideRows,
     parameterOverridesLoading: parameterOverrides.loading,
-    parameterOverridesError: parameterOverrides.error,
+    parameterOverridesError: parameterOverrides.stale
+      ? undefined
+      : parameterOverrides.error,
 
     parameterSpec: parameterSpecRows,
+
+    /** Some of the sections show an answer older than a failed refresh. */
+    stale:
+      processes.stale ||
+      topQueries.stale ||
+      sizes.stale ||
+      tableScans.stale ||
+      parameterOverrides.stale,
 
     refetchAll() {
       void processes.refetch();

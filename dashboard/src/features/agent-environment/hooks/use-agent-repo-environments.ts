@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   AgentRepoEnvironmentsDocument,
   DeleteAgentRepoEnvironmentDocument,
@@ -34,15 +35,15 @@ export interface UseAgentRepoEnvironmentsResult {
 export function useAgentRepoEnvironments(
   ownerId: string | null,
 ): UseAgentRepoEnvironmentsResult {
-  const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
-    AgentRepoEnvironmentsDocument,
-    {
-      variables: { ownerId: ownerId ?? "" },
-      skip: ownerId == null,
-      fetchPolicy: "cache-and-network",
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, refetch, startPolling, stopPolling } =
+    useKeptAnswer(
+      useQuery(AgentRepoEnvironmentsDocument, {
+        variables: { ownerId: ownerId ?? "" },
+        skip: ownerId == null,
+        fetchPolicy: "cache-and-network",
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
   const [setMutation, { loading: setting }] = useMutation(
     SetAgentRepoEnvironmentDocument,
   );

@@ -1,5 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { isTransientReadError } from "@/common/lib/resource-read-state";
+import { useKeptAnswer, useLastAnswer } from "@/common/hooks/use-last-answer";
 import {
   WorkspaceMembersDocument,
   WorkspaceInvitesDocument,
@@ -57,6 +59,8 @@ function toInvites(
  *  arrives with the seats. */
 const UNKNOWN_PLAN_ROLES: readonly Role[] = ["DEVELOPER", "ADMIN"];
 
+const NO_MEMBERS: MemberView[] = [];
+
 export interface UseTeamResult {
   members: MemberView[];
   invites: InviteView[];
@@ -96,19 +100,30 @@ export function useTeam(
     pollInterval: RESOURCE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,
   });
-  const invitesQ = useQuery(WorkspaceInvitesDocument, {
-    variables,
-    skip,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const invitesQ = useKeptAnswer(
+    useQuery(WorkspaceInvitesDocument, {
+      variables,
+      skip,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
-  const members = useMemo(
+  const read = useMemo(
     () => toMembers(membersQ.data?.workspaceMembers),
     [membersQ.data],
   );
+  // "all", so a seat count that cannot be read leaves the members: their last
+  // answer is kept here (w39/m1), and a refusal empties it.
+  const refused =
+    membersQ.error !== undefined && !isTransientReadError(membersQ.error);
+  const members =
+    useLastAnswer(
+      workspaceId ?? "",
+      membersQ.data?.workspaceMembers || refused ? read : null,
+    ) ?? NO_MEMBERS;
   const invites = useMemo(
     () => toInvites(invitesQ.data?.workspaceInvites),
     [invitesQ.data],
@@ -127,7 +142,7 @@ export function useTeam(
     [rawSeats],
   );
 
-  const canManage = !invitesQ.error && !skip;
+  const canManage = (!invitesQ.error || invitesQ.stale) && !skip;
 
   async function refetch() {
     await Promise.all([membersQ.refetch(), invitesQ.refetch()]);

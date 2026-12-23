@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { ServicesDocument } from "@/graphql/definitions";
 import {
@@ -29,6 +30,8 @@ export interface UseServicesResult {
   services: ServiceView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-run the query, resolving to the fresh list (used to poll to convergence). */
   refetch: () => Promise<ServiceView[]>;
 }
@@ -48,14 +51,16 @@ export function useServices({
 }: UseServicesOptions = {}): UseServicesResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch } = useQuery(ServicesDocument, {
-    variables: { ownerId: currentWorkspaceId },
-    skip: !resolved || !enabled,
-    fetchPolicy: PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
-    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(ServicesDocument, {
+      variables: { ownerId: currentWorkspaceId },
+      skip: !resolved || !enabled,
+      fetchPolicy: PRIMED_FETCH_POLICY,
+      errorPolicy: "none",
+      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   // Memoized on Apollo's `data` identity (stable between poll ticks / unrelated
   // re-renders), so the mapped list keeps a stable identity and downstream
@@ -71,6 +76,7 @@ export function useServices({
     services,
     loading: !resolved || loading,
     error,
+    stale,
     refetch: refetchViews,
   };
 }

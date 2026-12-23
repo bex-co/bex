@@ -14,6 +14,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
@@ -127,14 +128,16 @@ export function useBillingOnboarding({
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch } = useQuery(BillingReadinessDocument, {
-    variables: { workspaceId: currentWorkspaceId ?? "" },
-    skip: !active || !resolved,
-    fetchPolicy: "cache-and-network",
-    pollInterval: active ? pollInterval : 0,
-    skipPollAttempt: skipPollWhenHidden,
-    errorPolicy: "all",
-  });
+  const { data, loading, error, refetch } = useKeptAnswer(
+    useQuery(BillingReadinessDocument, {
+      variables: { workspaceId: currentWorkspaceId ?? "" },
+      skip: !active || !resolved,
+      fetchPolicy: "cache-and-network",
+      pollInterval: active ? pollInterval : 0,
+      skipPollAttempt: skipPollWhenHidden,
+      errorPolicy: "none",
+    }),
+  );
   const [createCheckout] = useMutation(CreateBillingCheckoutSessionDocument, {
     fetchPolicy: "no-cache",
   });

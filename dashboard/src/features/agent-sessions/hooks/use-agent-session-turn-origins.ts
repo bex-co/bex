@@ -1,4 +1,5 @@
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { AgentSessionDocument } from "@/graphql/definitions";
 import type { AgentSessionTurnOrigin } from "@/graphql/schema-types";
 
@@ -22,12 +23,14 @@ export function useAgentSessionTurnOrigins(
   sessionId: string,
   turn: number | null,
 ): TurnOrigin[] {
-  const { data } = useQuery(AgentSessionDocument, {
-    variables: { id: sessionId },
-    skip: !sessionId || turn == null,
-    fetchPolicy: "cache-first",
-    errorPolicy: "all",
-  });
+  const { data } = useKeptAnswer(
+    useQuery(AgentSessionDocument, {
+      variables: { id: sessionId },
+      skip: !sessionId || turn == null,
+      fetchPolicy: "cache-first",
+      errorPolicy: "none",
+    }),
+  );
   if (turn == null) return NO_ORIGINS;
   const origins = data?.agentSession?.turnOrigins?.filter(
     (origin) => origin.turn === turn,

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, Users } from "lucide-react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import {
   Card,
   CardHeader,
@@ -262,7 +263,8 @@ export function TeamPanel() {
         ) : null}
       </CardHeader>
       <CardContent className="space-y-6">
-        {error ? (
+        {error && members.length > 0 ? <RefreshErrorNotice /> : null}
+        {error && members.length === 0 ? (
           <PanelCenteredState
             icon={<AlertTriangle />}
             title={t("team.errorTitle")}

@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { KeyValueDocument } from "@/graphql/definitions";
 import {
   eagerRefetch,
@@ -13,6 +14,8 @@ export interface UseKeyValueResult {
   keyValue: KeyValueView | null;
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-read the store now (used after a lifecycle verb converges the state). */
   refetch: () => void;
 }
@@ -38,15 +41,15 @@ export function useKeyValue(
     poll?: boolean;
   } = {},
 ): UseKeyValueResult {
-  const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
-    KeyValueDocument,
-    {
-      variables: { id },
-      fetchPolicy: "cache-first",
-      errorPolicy: "all",
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, stale, refetch, startPolling, stopPolling } =
+    useKeptAnswer(
+      useQuery(KeyValueDocument, {
+        variables: { id },
+        fetchPolicy: "cache-first",
+        errorPolicy: "none",
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
 
   const keyValue = useMemo(
     () => (data?.keyValue ? toKeyValueView(data.keyValue) : null),
@@ -73,6 +76,7 @@ export function useKeyValue(
     keyValue,
     loading,
     error,
+    stale,
     refetch: refetchNow,
   };
 }

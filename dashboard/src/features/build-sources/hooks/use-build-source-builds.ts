@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   BuildSourceBuildDocument,
   BuildSourceBuildsDocument,
@@ -47,17 +48,16 @@ export function useBuildSourceBuilds(
   }
 
   const [activePoll, setActivePoll] = useState(false);
-  const { data, loading, error, fetchMore, refetch } = useQuery(
-    BuildSourceBuildsDocument,
-    {
+  const { data, loading, error, fetchMore, refetch } = useKeptAnswer(
+    useQuery(BuildSourceBuildsDocument, {
       variables: { buildSourceId: buildSourceId ?? "", limit },
       skip: !enabled || !buildSourceId,
       fetchPolicy: "cache-and-network",
       nextFetchPolicy: "cache-first",
-      errorPolicy: "all",
+      errorPolicy: "none",
       pollInterval: poll && activePoll ? ACTIVE_BUILD_POLL_MS : 0,
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
 
   const builds = useMemo(
@@ -149,14 +149,16 @@ export function useBuildSourceBuild(
   const poll = options.poll ?? true;
   const [activePoll, setActivePoll] = useState(false);
 
-  const { data, loading, error, refetch } = useQuery(BuildSourceBuildDocument, {
-    variables: { buildSourceId: buildSourceId ?? "", id: buildId ?? "" },
-    skip: !buildSourceId || !buildId,
-    fetchPolicy: PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
-    pollInterval: poll && activePoll ? ACTIVE_BUILD_POLL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, refetch } = useKeptAnswer(
+    useQuery(BuildSourceBuildDocument, {
+      variables: { buildSourceId: buildSourceId ?? "", id: buildId ?? "" },
+      skip: !buildSourceId || !buildId,
+      fetchPolicy: PRIMED_FETCH_POLICY,
+      errorPolicy: "none",
+      pollInterval: poll && activePoll ? ACTIVE_BUILD_POLL_MS : 0,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const build = useMemo(
     () => mapBuildSourceBuild(data?.build, buildSourceId ?? ""),

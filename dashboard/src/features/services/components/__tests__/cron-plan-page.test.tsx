@@ -22,6 +22,7 @@ const serverState: UseServerResult = {
   service: null,
   loading: false,
   error: undefined,
+  stale: false,
   refetch: vi.fn(async () => []),
 };
 vi.mock("@/features/services/hooks/use-server", () => ({
@@ -55,7 +56,9 @@ vi.mock("@/features/services/hooks/use-instance-types", () => ({
 
 const updatePlan =
   vi.fn<
-    () => Promise<{ ok: true; deployId: string | null } | { ok: false; error?: string }>
+    () => Promise<
+      { ok: true; deployId: string | null } | { ok: false; error?: string }
+    >
   >();
 vi.mock("@/features/services/hooks/use-update-plan", () => ({
   useUpdatePlan: () => ({ updatePlan, busy: false }),

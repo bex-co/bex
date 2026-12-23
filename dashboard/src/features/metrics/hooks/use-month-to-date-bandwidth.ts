@@ -1,4 +1,5 @@
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { skipPollWhenHidden } from "@/common/lib/polling";
 import { MonthToDateBandwidthDocument } from "@/graphql/definitions";
 
@@ -31,13 +32,15 @@ export interface UseMonthToDateBandwidthResult {
 export function useMonthToDateBandwidth(
   resource: string,
 ): UseMonthToDateBandwidthResult {
-  const { data, loading, error } = useQuery(MonthToDateBandwidthDocument, {
-    variables: { resourceId: resource },
-    pollInterval: 60_000,
-    skipPollAttempt: skipPollWhenHidden,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-  });
+  const { data, loading, error } = useKeptAnswer(
+    useQuery(MonthToDateBandwidthDocument, {
+      variables: { resourceId: resource },
+      pollInterval: 60_000,
+      skipPollAttempt: skipPollWhenHidden,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+    }),
+  );
   const m = data?.monthToDateBandwidth;
   const figures =
     m?.egressBandwidthMB != null &&

@@ -1,3 +1,4 @@
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { PageScroll } from "@/common/components/page-frame";
 import { useState } from "react";
 import {
@@ -71,7 +72,13 @@ export function EnvGroupDetailPage() {
   const { t } = useTranslations();
   const navigate = useNavigate();
   const router = useRouter();
-  const { group: loaded, loading, error, refetch } = useEnvGroup(groupId);
+  const {
+    group: loaded,
+    loading,
+    error,
+    stale,
+    refetch,
+  } = useEnvGroup(groupId);
   // Judge this page's controls in the group's own workspace (w4/641, as
   // w6/091 for services): until it is the selection, the skeleton stays up so
   // no role-gated control paints for the wrong workspace first.
@@ -307,6 +314,7 @@ export function EnvGroupDetailPage() {
 
       <PageScroll>
         <div className="mx-auto w-full max-w-5xl space-y-6">
+          {stale ? <RefreshErrorNotice onRetry={refetch} /> : null}
           {errorKind === "unavailable" && !group ? (
             <div className="flex flex-col items-center gap-2 py-12 text-center">
               <AlertTriangle className="size-8 text-destructive" />

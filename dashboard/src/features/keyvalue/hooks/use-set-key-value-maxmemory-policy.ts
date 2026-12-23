@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import {
   KeyValueMaxmemoryPolicyDocument,
@@ -37,11 +38,13 @@ export function useSetKeyValueMaxmemoryPolicy(
   const { t } = useTranslations();
   const client = useApolloClient();
 
-  const policyQuery = useQuery(KeyValueMaxmemoryPolicyDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-  });
+  const policyQuery = useKeptAnswer(
+    useQuery(KeyValueMaxmemoryPolicyDocument, {
+      variables: { id },
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+    }),
+  );
   const [setPolicyMut, { loading: saving }] = useMutation(
     SetKeyValueMaxmemoryPolicyDocument,
   );

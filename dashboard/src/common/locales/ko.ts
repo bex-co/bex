@@ -196,6 +196,11 @@ const koCommon: Record<string, TranslationEntry> = {
     message: "대시보드 페이지와 워크스페이스 리소스를 검색합니다.",
     description: "Accessible description for the topbar command search",
   },
+  "common.someResourcesUnloaded": {
+    message: "일부 리소스를 불러오지 못했습니다.",
+    description:
+      "Line in the search palette and on the Overview when one or more resource lists failed to load, so rows may be missing",
+  },
   "common.topbarSearchEmpty": {
     message: "일치하는 페이지나 리소스가 없습니다.",
     description: "Empty state in the workspace-wide topbar command search",
@@ -546,6 +551,12 @@ const koCommon: Record<string, TranslationEntry> = {
       "요금제를 불러오지 못해 아직 선택할 수 없습니다. 다른 입력 내용은 유지됩니다.",
     description:
       "A plan picker whose catalog read failed or returned no plans; shown with a Try again button that re-reads only the catalog (w4/m218)",
+  },
+  "common.refreshError": {
+    message:
+      "이 페이지를 새로 고치지 못했습니다. 마지막으로 불러온 세부 정보를 표시합니다.",
+    description:
+      "Inline notice when a page's background refresh fails while the details already loaded stay on screen",
   },
   "common.tryAgain": {
     message: "다시 시도",

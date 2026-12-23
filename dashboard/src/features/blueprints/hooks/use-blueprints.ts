@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { BlueprintsDocument } from "@/graphql/definitions";
 import type { BlueprintView } from "@/features/blueprints/types";
 import { toBlueprintView } from "@/features/blueprints/lib/views";
@@ -38,16 +39,18 @@ export function useBlueprints({
 }: UseBlueprintsOptions = {}): UseBlueprintsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch } = useQuery(BlueprintsDocument, {
-    variables: { ownerId: currentWorkspaceId },
-    skip: !resolved || !enabled,
-    // Read the route loader's warm cache on mount (w9/m68); freshness comes from
-    // the poll below and the loader's network-only fetch on every entry.
-    fetchPolicy: PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
-    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, refetch } = useKeptAnswer(
+    useQuery(BlueprintsDocument, {
+      variables: { ownerId: currentWorkspaceId },
+      skip: !resolved || !enabled,
+      // Read the route loader's warm cache on mount (w9/m68); freshness comes from
+      // the poll below and the loader's network-only fetch on every entry.
+      fetchPolicy: PRIMED_FETCH_POLICY,
+      errorPolicy: "none",
+      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const blueprints = useMemo(
     () => (data?.blueprints ?? []).filter(nonNull).map(toBlueprintView),

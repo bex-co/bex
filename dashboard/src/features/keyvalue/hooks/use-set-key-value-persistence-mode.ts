@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import {
   KeyValuePersistenceModeDocument,
@@ -28,11 +29,13 @@ export function useSetKeyValuePersistenceMode(
   const { t } = useTranslations();
   const client = useApolloClient();
 
-  const modeQuery = useQuery(KeyValuePersistenceModeDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-  });
+  const modeQuery = useKeptAnswer(
+    useQuery(KeyValuePersistenceModeDocument, {
+      variables: { id },
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+    }),
+  );
   const [setModeMut, { loading: saving }] = useMutation(
     SetKeyValuePersistenceModeDocument,
   );

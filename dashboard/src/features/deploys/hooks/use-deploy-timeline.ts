@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { skipPollWhenHidden } from "@/common/lib/polling";
 import {
   DeployTimelineEventsDocument,
@@ -42,22 +43,24 @@ export function useDeployTimeline(
   endTime: string | null | undefined,
   skip = false,
 ): UseDeployTimelineResult {
-  const { data, loading, error } = useQuery(DeployTimelineEventsDocument, {
-    variables: {
-      serviceId,
-      startTime: startTime || undefined,
-      endTime: endTime || undefined,
-      limit: TIMELINE_LIMIT,
-    },
-    // Skip until the deploy's window is known — the page mounts this in parallel
-    // with the header query (w9/m62 t002); a windowless fire would query the
-    // wrong range.
-    skip,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: endTime ? 0 : POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error } = useKeptAnswer(
+    useQuery(DeployTimelineEventsDocument, {
+      variables: {
+        serviceId,
+        startTime: startTime || undefined,
+        endTime: endTime || undefined,
+        limit: TIMELINE_LIMIT,
+      },
+      // Skip until the deploy's window is known — the page mounts this in parallel
+      // with the header query (w9/m62 t002); a windowless fire would query the
+      // wrong range.
+      skip,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      pollInterval: endTime ? 0 : POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const events = useMemo(
     () =>

@@ -1,4 +1,5 @@
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { DeploysDocument } from "@/graphql/definitions";
 import { skipPollWhenHidden, useConvergingPoll } from "@/common/lib/polling";
 import { latestDeployVariables } from "@/features/deploys/lib/deploy-notices";
@@ -35,15 +36,14 @@ export function useLatestDeploy(
   serviceId: string,
   { skip = false }: { skip?: boolean } = {},
 ): UseLatestDeployResult {
-  const { data, loading, error, startPolling, stopPolling } = useQuery(
-    DeploysDocument,
-    {
+  const { data, loading, error, startPolling, stopPolling } = useKeptAnswer(
+    useQuery(DeploysDocument, {
       variables: latestDeployVariables(serviceId),
       fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
+      errorPolicy: "none",
       skip,
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
   const first = data?.deploys?.find((deploy) => !!deploy?.id);
 

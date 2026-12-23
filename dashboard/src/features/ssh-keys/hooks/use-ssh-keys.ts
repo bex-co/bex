@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import {
   CreateSshKeyDocument,
@@ -19,12 +20,14 @@ import type { SSHKeyView } from "@/features/ssh-keys/types";
 
 export function useSSHKeys() {
   const { t } = useTranslations();
-  const { data, loading, error, refetch } = useQuery(SshKeysDocument, {
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(SshKeysDocument, {
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
   const [createMutation] = useMutation(CreateSshKeyDocument);
   const [deleteMutation] = useMutation(DeleteSshKeyDocument);
   const [busy, setBusy] = useState<string | null>(null);
@@ -85,5 +88,5 @@ export function useSSHKeys() {
     [deleteMutation, refetch, t],
   );
 
-  return { keys, loading, error, busy, create, remove };
+  return { keys, loading, error, stale, busy, create, remove };
 }

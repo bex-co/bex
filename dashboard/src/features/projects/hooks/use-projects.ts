@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import {
   ProjectsDocument,
@@ -42,6 +43,8 @@ export interface UseProjectsResult {
   projects: ProjectView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-run the query (fire-and-forget; callers refresh after a create/rename/move). */
   refetch: () => Promise<unknown>;
 }
@@ -89,16 +92,18 @@ export function useProjects({
 }: UseProjectsOptions = {}): UseProjectsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch } = useQuery(ProjectsDocument, {
-    variables: { ownerId: currentWorkspaceId! },
-    skip: !resolved || !enabled,
-    fetchPolicy: PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
-    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(ProjectsDocument, {
+      variables: { ownerId: currentWorkspaceId! },
+      skip: !resolved || !enabled,
+      fetchPolicy: PRIMED_FETCH_POLICY,
+      errorPolicy: "none",
+      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const projects = useMemo(() => mapProjects(data?.projects), [data]);
 
-  return { projects, loading: !resolved || loading, error, refetch };
+  return { projects, loading: !resolved || loading, error, stale, refetch };
 }

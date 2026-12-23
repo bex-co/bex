@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useQuery, useMutation } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import {
   CustomDomainsDocument,
@@ -96,8 +97,7 @@ export interface DomainHolder {
  *  dialog links as Render's does, or a line to show as is — followed by a
  *  link to the Billing page when billing refused it (w33/m919). */
 export type AddDomainError =
-  | { holder: DomainHolder }
-  | { message: string; billing?: boolean };
+  { holder: DomainHolder } | { message: string; billing?: boolean };
 
 // domainHolder reads the holder bex-api names under a refused add's
 // extensions.domainConflict {serviceId, serviceName, userFacingTypeSlug}
@@ -161,6 +161,8 @@ export interface UseCustomDomainsResult {
   domains: CustomDomainView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-run the query, resolving to the fresh domain list. */
   refetch: () => Promise<CustomDomainView[]>;
 }
@@ -171,13 +173,15 @@ export interface UseCustomDomainsResult {
  * only — the same shared Core the REST/MCP surfaces use.
  */
 export function useCustomDomains(serviceId: string): UseCustomDomainsResult {
-  const { data, loading, error, refetch } = useQuery(CustomDomainsDocument, {
-    variables: { id: serviceId },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(CustomDomainsDocument, {
+      variables: { id: serviceId },
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const refetchDomains = useCallback(async () => {
     const res = await refetch();
@@ -188,6 +192,7 @@ export function useCustomDomains(serviceId: string): UseCustomDomainsResult {
     domains: mapDomains(data?.customDomains),
     loading,
     error,
+    stale,
     refetch: refetchDomains,
   };
 }

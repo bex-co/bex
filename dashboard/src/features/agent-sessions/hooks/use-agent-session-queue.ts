@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useApolloClient, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   AgentSessionDocument,
   AgentSessionQueueDocument,
@@ -35,18 +36,17 @@ export function useAgentSessionQueue(
   session: AgentSessionView,
 ): QueuedMessageView[] {
   const queueable = canHoldQueue(session);
-  const { data, startPolling, stopPolling } = useQuery(
-    AgentSessionQueueDocument,
-    {
+  const { data, startPolling, stopPolling } = useKeptAnswer(
+    useQuery(AgentSessionQueueDocument, {
       variables: { id: session.id },
       skip: !queueable,
       fetchPolicy:
         !session.isTerminal || session.pendingMessages > 0
           ? "cache-first"
           : "cache-only",
-      errorPolicy: "all",
+      errorPolicy: "none",
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
 
   const wire = data?.agentSession?.queuedMessages;

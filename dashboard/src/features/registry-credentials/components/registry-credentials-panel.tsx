@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, KeyRound, ShieldAlert } from "lucide-react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import {
   Card,
   CardHeader,
@@ -70,10 +71,11 @@ import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-nav
  */
 export function RegistryCredentialsPanel() {
   const { t } = useTranslations();
-  const { credentials, loading, error, refetch } = useRegistryCredentials({
-    withCreators: true,
-    primed: true,
-  });
+  const { credentials, loading, error, stale, refetch } =
+    useRegistryCredentials({
+      withCreators: true,
+      primed: true,
+    });
   const { remove, deleting } = useDeleteRegistryCredential();
   const { personal, loading: rosterLoading } = usePersonalWorkspace();
   const columns = visibleColumns(!personal);
@@ -145,7 +147,8 @@ export function RegistryCredentialsPanel() {
         </CardAction>
       </CardHeader>
       <CardContent>
-        {error ? (
+        {stale ? <RefreshErrorNotice className="mb-4" /> : null}
+        {error && !stale ? (
           <PanelCenteredState
             icon={forbidden ? <ShieldAlert /> : <AlertTriangle />}
             title={t(

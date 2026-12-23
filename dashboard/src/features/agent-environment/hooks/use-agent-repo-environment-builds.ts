@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   AgentRepoEnvironmentBuildDocument,
   AgentRepoEnvironmentBuildsDocument,
@@ -39,14 +40,14 @@ export function useAgentRepoEnvironmentBuilds(
   ownerId: string,
   repo: string,
 ): UseAgentRepoEnvironmentBuildsResult {
-  const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
-    AgentRepoEnvironmentBuildsDocument,
-    {
-      variables: { ownerId, repo },
-      fetchPolicy: "cache-and-network",
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, refetch, startPolling, stopPolling } =
+    useKeptAnswer(
+      useQuery(AgentRepoEnvironmentBuildsDocument, {
+        variables: { ownerId, repo },
+        fetchPolicy: "cache-and-network",
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
   const [mutate, { loading: starting }] = useMutation(
     BuildAgentRepoEnvironmentDocument,
   );
@@ -94,15 +95,15 @@ export function useAgentRepoEnvironmentBuild(
   ownerId: string,
   id: string | null,
 ): UseAgentRepoEnvironmentBuildResult {
-  const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
-    AgentRepoEnvironmentBuildDocument,
-    {
-      variables: { ownerId, id: id ?? "" },
-      skip: id == null,
-      fetchPolicy: "cache-first",
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, refetch, startPolling, stopPolling } =
+    useKeptAnswer(
+      useQuery(AgentRepoEnvironmentBuildDocument, {
+        variables: { ownerId, id: id ?? "" },
+        skip: id == null,
+        fetchPolicy: "cache-first",
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
   const detail = data?.agentRepoEnvironmentBuild ?? null;
   const build = detail != null && detail.id === id ? detail : null;
   useBuildPolling(isActiveBuild(build), startPolling, stopPolling, () => {

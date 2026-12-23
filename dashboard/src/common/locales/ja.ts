@@ -196,6 +196,11 @@ const jaCommon: Record<string, TranslationEntry> = {
     message: "ダッシュボードのページとワークスペースのリソースを検索します。",
     description: "Accessible description for the topbar command search",
   },
+  "common.someResourcesUnloaded": {
+    message: "一部のリソースを読み込めませんでした。",
+    description:
+      "Line in the search palette and on the Overview when one or more resource lists failed to load, so rows may be missing",
+  },
   "common.topbarSearchEmpty": {
     message: "一致するページやリソースはありません。",
     description: "Empty state in the workspace-wide topbar command search",
@@ -546,6 +551,12 @@ const jaCommon: Record<string, TranslationEntry> = {
       "プランを読み込めなかったため、まだ選択できません。入力済みの内容は保持されています。",
     description:
       "A plan picker whose catalog read failed or returned no plans; shown with a Try again button that re-reads only the catalog (w4/m218)",
+  },
+  "common.refreshError": {
+    message:
+      "このページを更新できませんでした。最後に読み込んだ詳細を表示しています。",
+    description:
+      "Inline notice when a page's background refresh fails while the details already loaded stay on screen",
   },
   "common.tryAgain": {
     message: "再試行",

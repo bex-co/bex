@@ -2,6 +2,7 @@ import { useState } from "react";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { KeyRound, Loader2, Plus } from "lucide-react";
 import { safeNext } from "@/common/lib/safe-next";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -161,7 +162,8 @@ export function SSHKeysPanel() {
         </CardAction>
       </CardHeader>
       <CardContent>
-        {state.error ? (
+        {state.stale ? <RefreshErrorNotice className="mb-4" /> : null}
+        {state.error && !state.stale ? (
           <PanelCenteredState
             icon={<KeyRound />}
             title={t("sshKeys.errorTitle")}

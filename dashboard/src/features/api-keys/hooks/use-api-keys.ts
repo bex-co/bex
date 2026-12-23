@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   AccountApiKeysDocument,
   ApiKeysDocument,
@@ -48,6 +49,8 @@ export interface UseApiKeysResult {
   keys: ApiKeyView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-run the list query (callers refresh after mint/revoke). */
   refetch: () => Promise<unknown>;
 }
@@ -56,15 +59,19 @@ export interface UseApiKeysResult {
 export function useApiKeys(allMembers = false): UseApiKeysResult {
   const { currentWorkspaceId, currentWorkspace } = useWorkspace();
   const workspaceName = currentWorkspace?.name ?? "";
-  const personal = useQuery(AccountApiKeysDocument, {
-    ...listOptions,
-    skip: allMembers,
-  });
-  const workspace = useQuery(ApiKeysDocument, {
-    ...listOptions,
-    variables: { ownerId: currentWorkspaceId, allMembers: true },
-    skip: !allMembers || currentWorkspaceId == null,
-  });
+  const personal = useKeptAnswer(
+    useQuery(AccountApiKeysDocument, {
+      ...listOptions,
+      skip: allMembers,
+    }),
+  );
+  const workspace = useKeptAnswer(
+    useQuery(ApiKeysDocument, {
+      ...listOptions,
+      variables: { ownerId: currentWorkspaceId, allMembers: true },
+      skip: !allMembers || currentWorkspaceId == null,
+    }),
+  );
   const personalKeys = personal.data?.accountApiKeys;
   const workspaceKeys = workspace.data?.apiKeys;
   const keys = useMemo(
@@ -85,18 +92,19 @@ export function useApiKeys(allMembers = false): UseApiKeysResult {
       workspaceName,
     ],
   );
-  const { loading, error, refetch } = allMembers ? workspace : personal;
+  const { loading, error, stale, refetch } = allMembers ? workspace : personal;
   return {
     keys,
     loading: (allMembers && currentWorkspaceId == null) || loading,
     error,
+    stale,
     refetch,
   };
 }
 
 const listOptions = {
   fetchPolicy: "cache-and-network",
-  errorPolicy: "all",
+  errorPolicy: "none",
   pollInterval: RESOURCE_POLL_INTERVAL_MS,
   skipPollAttempt: skipPollWhenHidden,
 } as const;

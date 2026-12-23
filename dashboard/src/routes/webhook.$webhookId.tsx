@@ -1,3 +1,4 @@
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { PageScroll } from "@/common/components/page-frame";
 import {
   Link,
@@ -30,6 +31,7 @@ import {
   RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
   titleHead,
+  titleLoaderErrorPolicy,
   titleLoaderFetchPolicy,
   translatedText,
 } from "@/common/lib/document-head";
@@ -59,7 +61,7 @@ export const Route = createFileRoute("/webhook/$webhookId")({
           // By id alone, as useWebhook reads it (w4/443).
           variables: { id: params.webhookId },
           fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
+          errorPolicy: titleLoaderErrorPolicy(cause),
         }),
       (data) => {
         const endpoint = data?.webhookEndpoint;
@@ -177,6 +179,9 @@ function WebhookDetailShell() {
           </nav>
           <PageScroll>
             <div className="mx-auto w-full max-w-5xl space-y-6">
+              {detail.stale ? (
+                <RefreshErrorNotice onRetry={detail.refetch} />
+              ) : null}
               <WebhookDetailContext.Provider value={detail}>
                 <Outlet />
               </WebhookDetailContext.Provider>

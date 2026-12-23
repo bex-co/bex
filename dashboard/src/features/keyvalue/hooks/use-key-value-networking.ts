@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import {
   KeyValueIpAllowListDocument,
@@ -37,13 +38,15 @@ const RESTART_REFUSAL = "KEY_VALUE_RESTART_CONFIRMATION_REQUIRED";
 export function useKeyValueNetworking(id: string) {
   const { t } = useTranslations();
 
-  const allowListQuery = useQuery(KeyValueIpAllowListDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const allowListQuery = useKeptAnswer(
+    useQuery(KeyValueIpAllowListDocument, {
+      variables: { id },
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
   const [setAllowListMut, { loading: savingAllowList }] = useMutation(
     SetKeyValueIpAllowListDocument,
   );

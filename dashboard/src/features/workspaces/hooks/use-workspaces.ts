@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   WorkspacesDocument,
   type WorkspacesQuery,
@@ -69,13 +70,15 @@ export interface UseWorkspacesResult {
  */
 export function useWorkspaces(): UseWorkspacesResult {
   const verified = useHasVerifiedSession();
-  const { data, loading, error, refetch } = useQuery(WorkspacesDocument, {
-    skip: !verified,
-    fetchPolicy: "cache-first",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, refetch } = useKeptAnswer(
+    useQuery(WorkspacesDocument, {
+      skip: !verified,
+      fetchPolicy: "cache-first",
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const workspaces = useMemo(() => toWorkspaceViews(data?.workspaces), [data]);
   const ready = verified && !loading && data !== undefined && error == null;

@@ -1,3 +1,4 @@
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { PageScroll } from "@/common/components/page-frame";
 import type { ApolloClient } from "@apollo/client";
 import { useMemo, useState } from "react";
@@ -10,6 +11,7 @@ import {
   loadRouteResource,
   routeResourceTitle,
   titleHead,
+  titleLoaderErrorPolicy,
   titleLoaderFetchPolicy,
   translatedText,
 } from "@/common/lib/document-head";
@@ -127,7 +129,7 @@ export const Route = createFileRoute("/agents_/$agentSessionId")({
           query: AgentSessionDocument,
           variables: { id: params.agentSessionId },
           fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
+          errorPolicy: titleLoaderErrorPolicy(cause),
         });
         failed = answer.error != null;
         ownerId = answer.data?.agentSession?.ownerId ?? null;
@@ -170,7 +172,8 @@ function AgentSessionDetailPage() {
   const { t } = useTranslations();
   const { agentSessionId } = Route.useParams();
   const { fromArchived, fromPhase } = Route.useSearch();
-  const { session, loading, error, refetch } = useAgentSession(agentSessionId);
+  const { session, loading, error, stale, refetch } =
+    useAgentSession(agentSessionId);
   // A dehydrated title-loader failure (bex-api rolling during SSR) otherwise
   // pins the tab on "Couldn't load" until a manual reload — same self-heal every
   // other loader-bearing detail route mounts.
@@ -203,6 +206,9 @@ function AgentSessionDetailPage() {
                   : t("common.loadErrorRetry")
               }
             />
+          ) : null}
+          {stale ? (
+            <RefreshErrorNotice className="m-3 shrink-0" onRetry={refetch} />
           ) : null}
           {session ? (
             <SessionChatColumn

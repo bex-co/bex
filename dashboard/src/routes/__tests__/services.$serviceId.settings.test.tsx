@@ -31,6 +31,7 @@ const serverState: UseServerResult = {
   service: null,
   loading: false,
   error: undefined,
+  stale: false,
   refetch: vi.fn(async () => []),
 };
 // Render's image check (w1/m673) reads a registry through Apollo, which these

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { skipPollWhenHidden } from "@/common/lib/polling";
 import { WorkspaceLimitsDocument } from "@/graphql/definitions";
 import { USAGE_POLL_INTERVAL_MS } from "@/features/usage/hooks/use-usage";
@@ -67,18 +68,20 @@ export function useResourceLimits(): {
 } {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error } = useQuery(WorkspaceLimitsDocument, {
-    variables: { ownerId: currentWorkspaceId ?? "" },
-    skip: !resolved,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    // Counts change through three independent create/delete feature areas.
-    // Polling keeps this cross-feature summary correct without coupling every
-    // mutation hook to the Usage page's query, at that page's cadence rather
-    // than a faster one of its own (w36/m1148).
-    pollInterval: USAGE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error } = useKeptAnswer(
+    useQuery(WorkspaceLimitsDocument, {
+      variables: { ownerId: currentWorkspaceId ?? "" },
+      skip: !resolved,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      // Counts change through three independent create/delete feature areas.
+      // Polling keeps this cross-feature summary correct without coupling every
+      // mutation hook to the Usage page's query, at that page's cadence rather
+      // than a faster one of its own (w36/m1148).
+      pollInterval: USAGE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const raw = data?.workspaceLimits;
   const limits = raw

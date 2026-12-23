@@ -1,4 +1,5 @@
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { DatabaseStorageDocument } from "@/graphql/definitions";
 import type { DatabaseStorageUsage } from "@/features/databases/lib/storage";
 
@@ -9,10 +10,12 @@ import type { DatabaseStorageUsage } from "@/features/databases/lib/storage";
  * when it opens; null until it answers, and when it fails.
  */
 export function useDatabaseStorage(id: string): DatabaseStorageUsage | null {
-  const { data } = useQuery(DatabaseStorageDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-  });
+  const { data } = useKeptAnswer(
+    useQuery(DatabaseStorageDocument, {
+      variables: { id },
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+    }),
+  );
   return data?.database ?? null;
 }

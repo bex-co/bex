@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   EnvGroupDocument,
   EnvGroupsDocument,
@@ -60,6 +61,8 @@ export interface UseEnvGroupsResult {
   groups: EnvGroupView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   refetch: () => Promise<EnvGroupView[]>;
 }
 
@@ -73,14 +76,16 @@ export function useEnvGroups({
 }: { poll?: boolean } = {}): UseEnvGroupsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch } = useQuery(EnvGroupsDocument, {
-    variables: { ownerId: currentWorkspaceId },
-    skip: !resolved,
-    fetchPolicy: PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
-    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(EnvGroupsDocument, {
+      variables: { ownerId: currentWorkspaceId },
+      skip: !resolved,
+      fetchPolicy: PRIMED_FETCH_POLICY,
+      errorPolicy: "none",
+      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const refetchGroups = useCallback(async () => {
     const result = await refetch();
@@ -98,6 +103,7 @@ export function useEnvGroups({
     // for the true first load.
     loading: !resolved || (loading && data === undefined),
     error,
+    stale,
     refetch: refetchGroups,
   };
 }
@@ -106,6 +112,8 @@ export interface UseEnvGroupResult {
   group: EnvGroupView | null;
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   refetch: () => Promise<EnvGroupView | null>;
 }
 
@@ -114,14 +122,16 @@ export function useEnvGroup(
   id: string,
   { poll = true }: { poll?: boolean } = {},
 ): UseEnvGroupResult {
-  const { data, loading, error, refetch } = useQuery(EnvGroupDocument, {
-    variables: { id },
-    fetchPolicy: "cache-first",
-    errorPolicy: "all",
-    // The topbar reads with poll off: it follows the page's polled cache.
-    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(EnvGroupDocument, {
+      variables: { id },
+      fetchPolicy: "cache-first",
+      errorPolicy: "none",
+      // The topbar reads with poll off: it follows the page's polled cache.
+      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const refetchGroup = useCallback(async () => {
     const result = await refetch();
@@ -134,6 +144,7 @@ export function useEnvGroup(
     // controls and swap rows for a skeleton on this flag.
     loading: loading && data === undefined,
     error,
+    stale,
     refetch: refetchGroup,
   };
 }

@@ -201,6 +201,11 @@ const enCommon: Record<string, TranslationEntry> = {
     message: "Search dashboard pages and workspace resources.",
     description: "Accessible description for the topbar command search",
   },
+  "common.someResourcesUnloaded": {
+    message: "Some resources couldn't be loaded.",
+    description:
+      "Line in the search palette and on the Overview when one or more resource lists failed to load, so rows may be missing",
+  },
   "common.topbarSearchEmpty": {
     message: "No matching pages or resources.",
     description: "Empty state in the workspace-wide topbar command search",
@@ -552,6 +557,11 @@ const enCommon: Record<string, TranslationEntry> = {
       "Plans couldn't load, so none can be chosen yet. Your other entries are kept.",
     description:
       "A plan picker whose catalog read failed or returned no plans; shown with a Try again button that re-reads only the catalog (w4/m218)",
+  },
+  "common.refreshError": {
+    message: "Couldn't refresh this page. Showing the last loaded details.",
+    description:
+      "Inline notice when a page's background refresh fails while the details already loaded stay on screen",
   },
   "common.tryAgain": {
     message: "Try again",

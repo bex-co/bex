@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { DatabaseDocument } from "@/graphql/definitions";
 import {
   eagerRefetch,
@@ -16,6 +17,8 @@ export interface UseDatabaseResult {
   database: DatabaseDetailView | null;
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-read the database now (used after a lifecycle verb converges the state). */
   refetch: () => void;
 }
@@ -41,15 +44,15 @@ export function useDatabase(
     poll?: boolean;
   } = {},
 ): UseDatabaseResult {
-  const { data, loading, error, startPolling, stopPolling, refetch } = useQuery(
-    DatabaseDocument,
-    {
-      variables: { id },
-      fetchPolicy: "cache-first",
-      errorPolicy: "all",
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, stale, startPolling, stopPolling, refetch } =
+    useKeptAnswer(
+      useQuery(DatabaseDocument, {
+        variables: { id },
+        fetchPolicy: "cache-first",
+        errorPolicy: "none",
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
 
   const database = useMemo(
     () => (data?.database ? toDatabaseDetailView(data.database) : null),
@@ -76,6 +79,7 @@ export function useDatabase(
     database,
     loading,
     error,
+    stale,
     refetch: refetchNow,
   };
 }

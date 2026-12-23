@@ -172,5 +172,5 @@ export function WorkspaceResourceCaps() {
   const { limits, error } = useResourceLimits();
   // Cap visibility is supplemental. A transient failure must not block the
   // metered usage page; the create surfaces still enforce and explain caps.
-  return error ? null : <ResourceCaps limits={limits} />;
+  return error && !limits ? null : <ResourceCaps limits={limits} />;
 }

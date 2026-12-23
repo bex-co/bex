@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { DatabasesDocument } from "@/graphql/definitions";
 import {
@@ -14,6 +15,8 @@ export interface UseDatabasesResult {
   databases: DatabaseView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-run the query (fire-and-forget; callers refresh the list after a write). */
   refetch: () => Promise<unknown>;
   /** Begin Apollo polling at the given cadence (while a row is still creating). */
@@ -36,17 +39,17 @@ export function useDatabases({
 } = {}): UseDatabasesResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
-    DatabasesDocument,
-    {
-      variables: { ownerId: currentWorkspaceId },
-      skip: !resolved,
-      fetchPolicy: PRIMED_FETCH_POLICY,
-      errorPolicy: "all",
-      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, stale, refetch, startPolling, stopPolling } =
+    useKeptAnswer(
+      useQuery(DatabasesDocument, {
+        variables: { ownerId: currentWorkspaceId },
+        skip: !resolved,
+        fetchPolicy: PRIMED_FETCH_POLICY,
+        errorPolicy: "none",
+        pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
 
   const databases = useMemo(() => toDatabaseViews(data?.databases), [data]);
 
@@ -54,6 +57,7 @@ export function useDatabases({
     databases,
     loading: !resolved || loading,
     error,
+    stale,
     refetch,
     startPolling,
     stopPolling,

@@ -2,6 +2,7 @@ import { ACCOUNT_API_KEYS_HASH } from "@/common/lib/account-settings-anchors";
 import { useState } from "react";
 import type { ApiKeyView } from "@/features/api-keys/types";
 import { AlertTriangle, KeyRound, ShieldAlert } from "lucide-react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import {
   Card,
   CardHeader,
@@ -49,7 +50,7 @@ export function ApiKeysPanel({
   const admin = useWorkspaceAdmin();
   const [scope, setScope] = useState<ApiKeysScope>("own");
   const allMembers = admin === true && scope === "all";
-  const { keys, loading, error, refetch } = useApiKeys(allMembers);
+  const { keys, loading, error, stale, refetch } = useApiKeys(allMembers);
   const { revoke, revoking } = useRevokeApiKey();
   const { subjects } = useSelfSubjects(allMembers);
 
@@ -98,7 +99,8 @@ export function ApiKeysPanel({
             disabled={admin !== true}
           />
         )}
-        {error ? (
+        {stale ? <RefreshErrorNotice className="mb-4" /> : null}
+        {error && !stale ? (
           <PanelCenteredState
             icon={forbidden ? <ShieldAlert /> : <AlertTriangle />}
             title={t(

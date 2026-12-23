@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentSessionPolling } from "./use-agent-session-polling";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { AgentSessionsDocument } from "@/graphql/definitions";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -119,13 +120,15 @@ export function useAgentSessions(
     startPolling,
     stopPolling,
     fetchMore,
-  } = useQuery(AgentSessionsDocument, {
-    variables,
-    skip: !resolved,
-    fetchPolicy: "cache-first",
-    errorPolicy: "all",
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  } = useKeptAnswer(
+    useQuery(AgentSessionsDocument, {
+      variables,
+      skip: !resolved,
+      fetchPolicy: "cache-first",
+      errorPolicy: "none",
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const sessions = useMemo(
     () => toAgentSessionViews(data?.agentSessions),

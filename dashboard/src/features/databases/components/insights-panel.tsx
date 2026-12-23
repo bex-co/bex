@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import { Activity, RefreshCw } from "lucide-react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import {
   Card,
   CardContent,
@@ -126,6 +127,7 @@ export function InsightsPanel({
 
   return (
     <InsightsCard onRefresh={insights.refetchAll}>
+      {insights.stale ? <RefreshErrorNotice /> : null}
       {/* Database size */}
       <Section title={t("databases.insightsSizeTitle")}>
         {insights.sizesLoading && !insights.sizes ? (

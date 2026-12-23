@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { PageScroll } from "@/common/components/page-frame";
 import {
   Outlet,
@@ -59,6 +60,7 @@ import {
   type RouteResource,
   routeResourceTitle,
   titleHead,
+  titleLoaderErrorPolicy,
   titleLoaderFetchPolicy,
   translatedText,
 } from "@/common/lib/document-head";
@@ -88,7 +90,7 @@ export const Route = createFileRoute("/databases/$databaseId")({
           query: DatabaseDocument,
           variables: { id: params.databaseId },
           fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
+          errorPolicy: titleLoaderErrorPolicy(cause),
         }),
       (data) => (data?.database?.name?.trim() ? data.database : null),
     ),
@@ -150,7 +152,13 @@ function DatabaseDetailLayout({
 }) {
   const { databaseId } = Route.useParams();
   const { t } = useTranslations();
-  const { database: loaded, loading, error, refetch } = useDatabase(databaseId);
+  const {
+    database: loaded,
+    loading,
+    error,
+    stale,
+    refetch,
+  } = useDatabase(databaseId);
   const lifecycle = useDatabaseLifecycle({ refetch });
   // Judge the pages' controls in the database's own workspace (w4/641, as
   // w6/091 for services): until it is the selection, the skeleton stays up so
@@ -243,6 +251,9 @@ function DatabaseDetailLayout({
               // Render draws its almost-full warning first on Info and Plan,
               // above Info's title (w3/m656).
               <DatabaseStorageAlert database={database} />
+            ) : null}
+            {stale && !routePending ? (
+              <RefreshErrorNotice onRetry={refetch} />
             ) : null}
             {pageLabelKey ? (
               // Every page opens with its name, the sidebar's label for it.

@@ -1,3 +1,4 @@
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
@@ -58,6 +59,8 @@ export interface UseRegistryCredentialsResult {
   credentials: RegistryCredentialView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   refetch: () => Promise<unknown>;
 }
 
@@ -79,21 +82,23 @@ export function useRegistryCredentials({
 } & PrimedOption = {}): UseRegistryCredentialsResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch } = useQuery(
-    withCreators
-      ? RegistryCredentialsWithCreatorsDocument
-      : RegistryCredentialsDocument,
-    {
-      variables: { ownerId: currentWorkspaceId },
-      skip: !resolved,
-      ...workspaceReadPolicy(primed),
-      errorPolicy: "all",
-      pollInterval: RESOURCE_POLL_INTERVAL_MS,
-      skipPollAttempt: skipPollWhenHidden,
-    },
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(
+      withCreators
+        ? RegistryCredentialsWithCreatorsDocument
+        : RegistryCredentialsDocument,
+      {
+        variables: { ownerId: currentWorkspaceId },
+        skip: !resolved,
+        ...workspaceReadPolicy(primed),
+        errorPolicy: "none",
+        pollInterval: RESOURCE_POLL_INTERVAL_MS,
+        skipPollAttempt: skipPollWhenHidden,
+      },
+    ),
   );
 
   const credentials = useMemo(() => toViews(data?.registryCredentials), [data]);
 
-  return { credentials, loading: !resolved || loading, error, refetch };
+  return { credentials, loading: !resolved || loading, error, stale, refetch };
 }

@@ -10,6 +10,7 @@ import {
   Loader2,
   TriangleAlert,
 } from "lucide-react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -162,15 +163,14 @@ function useRunResultToast(run: DatabaseUpgradeRunView | null) {
  * its recovery status.
  */
 function usePitrReady(id: string, enabled: boolean) {
-  const { data, loading, startPolling, stopPolling } = useQuery(
-    DatabaseRecoveryInfoDocument,
-    {
+  const { data, loading, startPolling, stopPolling } = useKeptAnswer(
+    useQuery(DatabaseRecoveryInfoDocument, {
       variables: { id },
       fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
+      errorPolicy: "none",
       skip: !enabled,
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
   const info = data?.databaseRecoveryInfo;
   const ready = Boolean(

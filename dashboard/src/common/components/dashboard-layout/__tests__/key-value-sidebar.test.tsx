@@ -27,6 +27,7 @@ const keyValueState: UseKeyValueResult = {
   keyValue: null,
   loading: false,
   error: undefined,
+  stale: false,
   refetch: vi.fn(),
 };
 const keyValueReads = vi.hoisted(() => [] as { id: string; poll?: boolean }[]);
@@ -145,7 +146,9 @@ describe("KeyValueSidebar (w3/m649, Render's Key Value sidebar)", () => {
       '[data-skeleton-region="resource-sidebar-title"]',
     );
     expect(titleSlot).toBeInTheDocument();
-    expect(titleSlot?.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+    expect(
+      titleSlot?.querySelector('[data-slot="skeleton"]'),
+    ).toBeInTheDocument();
   });
 
   it("hides the instance nav (not the back link) and stops showing the skeleton for an instance the caller can't see", async () => {
@@ -157,7 +160,9 @@ describe("KeyValueSidebar (w3/m649, Render's Key Value sidebar)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Info" })).toBeNull();
     expect(
-      container.querySelector('[data-skeleton-region="resource-sidebar-title"]'),
+      container.querySelector(
+        '[data-skeleton-region="resource-sidebar-title"]',
+      ),
     ).toBeNull();
     expect(screen.getByText("red-1")).toBeInTheDocument();
   });

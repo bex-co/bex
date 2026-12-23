@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
 import { Boxes, FolderKanban, Plus } from "lucide-react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { GettingStartedCard } from "@/features/onboarding/components/getting-started-card";
@@ -65,12 +66,15 @@ export function HomePage() {
     services,
     loading: servicesLoading,
     error: servicesError,
+    stale: servicesStale,
     refetch: refetchServices,
   } = useServices();
   const {
     databases,
     loading: databasesLoading,
     error: databasesError,
+    stale: databasesStale,
+    refetch: refetchDatabases,
     startPolling: startDatabasePolling,
     stopPolling: stopDatabasePolling,
   } = useDatabases();
@@ -78,6 +82,8 @@ export function HomePage() {
     keyValues,
     loading: keyValuesLoading,
     error: keyValuesError,
+    stale: keyValuesStale,
+    refetch: refetchKeyValues,
     startPolling: startKeyValuePolling,
     stopPolling: stopKeyValuePolling,
   } = useKeyValues();
@@ -85,6 +91,7 @@ export function HomePage() {
     projects,
     loading: projectsLoading,
     error: projectsError,
+    stale: projectsStale,
     refetch: refetchProjects,
   } = useProjects();
   // Render's home page lists the groups in no environment among its ungrouped
@@ -149,19 +156,34 @@ export function HomePage() {
     projectsLoading ||
     sandboxGroupsLoading;
   const error = servicesError || databasesError || keyValuesError;
+  // A list that failed keeps its last rows (`useKeptAnswer`); one with none to
+  // keep is unread, and the page never calls the workspace empty for it.
+  const resourcesUnread =
+    (servicesError && !servicesStale) ||
+    (databasesError && !databasesStale) ||
+    (keyValuesError && !keyValuesStale);
+  const unread = resourcesUnread || (projectsError && !projectsStale);
+  const retryFailed = () =>
+    Promise.all([
+      servicesError && refetchServices(),
+      databasesError && refetchDatabases(),
+      keyValuesError && refetchKeyValues(),
+      projectsError && refetchProjects(),
+    ]);
   const totalResources = services.length + databases.length + keyValues.length;
 
   // Only treat loading/error as page-level states while there's nothing to show;
-  // a transient poll error or background refetch must not blank an existing list.
+  // a transient poll error or background refetch must not blank an existing
+  // list, which a notice covers instead (w39/m1).
   // The sandbox groups' hook is loading only until its first answer, so they
   // hold the preview until then, and never end it alone: a list of groups drawn
   // before the services answer would grow under the reader (w22/031).
   const showSkeleton =
     sandboxGroupsLoading || (loading && totalResources === 0);
-  const showError = !loading && error && totalResources === 0;
+  const showError = !loading && resourcesUnread && totalResources === 0;
   const showEmpty =
     !loading &&
-    !error &&
+    !unread &&
     totalResources === 0 &&
     sandboxGroups.length === 0 &&
     projects.length === 0;
@@ -224,6 +246,12 @@ export function HomePage() {
           />
         }
       >
+        {(error || projectsError) && !showError && !showSkeleton ? (
+          <RefreshErrorNotice
+            message={unread ? t("common.someResourcesUnloaded") : undefined}
+            onRetry={retryFailed}
+          />
+        ) : null}
         {showError ? (
           <Alert variant="destructive">
             <AlertTitle>{t("projects.errorTitle")}</AlertTitle>

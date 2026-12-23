@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { AgentSessionTreeDocument } from "@/graphql/definitions";
 import { skipPollWhenHidden } from "@/common/lib/polling";
 import { toAgentSessionViews } from "@/features/agent-sessions/lib/mapper";
@@ -23,15 +24,14 @@ export interface UseAgentSessionTreeResult {
  * in the tree is still working, the baseline once all have settled.
  */
 export function useAgentSessionTree(id: string): UseAgentSessionTreeResult {
-  const { data, loading, startPolling, stopPolling } = useQuery(
-    AgentSessionTreeDocument,
-    {
+  const { data, loading, startPolling, stopPolling } = useKeptAnswer(
+    useQuery(AgentSessionTreeDocument, {
       variables: { id },
       skip: !id,
       fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
+      errorPolicy: "none",
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
 
   const sessions = useMemo(

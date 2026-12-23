@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { PageScroll } from "@/common/components/page-frame";
 import {
   Outlet,
@@ -47,6 +48,7 @@ import {
   type RouteResource,
   routeResourceTitle,
   titleHead,
+  titleLoaderErrorPolicy,
   titleLoaderFetchPolicy,
   translatedText,
 } from "@/common/lib/document-head";
@@ -75,7 +77,7 @@ export const Route = createFileRoute("/keyvalue/$keyValueId")({
           query: KeyValueDocument,
           variables: { id: params.keyValueId },
           fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
+          errorPolicy: titleLoaderErrorPolicy(cause),
         }),
       (data) => (data?.keyValue?.name?.trim() ? data.keyValue : null),
     ),
@@ -136,7 +138,13 @@ function KeyValueDetailLayout({
 }) {
   const { keyValueId } = Route.useParams();
   const { t } = useTranslations();
-  const { keyValue: loaded, loading, error, refetch } = useKeyValue(keyValueId);
+  const {
+    keyValue: loaded,
+    loading,
+    error,
+    stale,
+    refetch,
+  } = useKeyValue(keyValueId);
   // Judge the pages' controls in the instance's own workspace (w4/641, as
   // w6/091 for services): until it is the selection, the skeleton stays up so
   // no role-gated control paints for the wrong workspace first.
@@ -206,6 +214,9 @@ function KeyValueDetailLayout({
           data-skeleton-region={!keyValue ? "active-page" : undefined}
         >
           <div className="mx-auto w-full max-w-5xl space-y-6">
+            {stale && !routePending ? (
+              <RefreshErrorNotice onRetry={refetch} />
+            ) : null}
             {pageLabelKey ? (
               // Every page opens with its name, the sidebar's label for it.
               // When the datastore header (which owns the sole h1) is hidden,

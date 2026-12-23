@@ -1,4 +1,5 @@
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { AgentSessionDocument } from "@/graphql/definitions";
 import type { AgentAppliedSecret } from "@/graphql/schema-types";
 
@@ -16,12 +17,14 @@ const NONE: AppliedSecret[] = [];
 export function useAgentSessionAppliedSecrets(
   sessionId: string,
 ): AppliedSecret[] {
-  const { data } = useQuery(AgentSessionDocument, {
-    variables: { id: sessionId },
-    skip: !sessionId,
-    fetchPolicy: "cache-first",
-    errorPolicy: "all",
-  });
+  const { data } = useKeptAnswer(
+    useQuery(AgentSessionDocument, {
+      variables: { id: sessionId },
+      skip: !sessionId,
+      fetchPolicy: "cache-first",
+      errorPolicy: "none",
+    }),
+  );
   const applied = data?.agentSession?.appliedSecrets;
   return applied?.length ? applied : NONE;
 }

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { skipPollWhenHidden } from "@/common/lib/polling";
 import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { useMemo } from "react";
@@ -259,23 +260,25 @@ export function useUsage(
 ): UseUsageResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error } = useQuery(UsageDocument, {
-    // { ownerId } and { period, ownerId } key into separate Apollo cache
-    // entries — intentional so current-month and historical queries never
-    // share a cache slot. Skipped until the switcher's selection resolves, so
-    // this never fires with a null ownerId (which the backend would silently
-    // route to the caller's default workspace, w6/m18) then refetch once it does.
-    variables: period
-      ? { period, ownerId: currentWorkspaceId }
-      : { ownerId: currentWorkspaceId },
-    // `skip`: the caller's role may not view billing details (w9/m620), so
-    // the read would only be refused, and each refusal audited.
-    skip: !resolved || skip,
-    pollInterval: USAGE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-    fetchPolicy: PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
-  });
+  const { data, loading, error } = useKeptAnswer(
+    useQuery(UsageDocument, {
+      // { ownerId } and { period, ownerId } key into separate Apollo cache
+      // entries — intentional so current-month and historical queries never
+      // share a cache slot. Skipped until the switcher's selection resolves, so
+      // this never fires with a null ownerId (which the backend would silently
+      // route to the caller's default workspace, w6/m18) then refetch once it does.
+      variables: period
+        ? { period, ownerId: currentWorkspaceId }
+        : { ownerId: currentWorkspaceId },
+      // `skip`: the caller's role may not view billing details (w9/m620), so
+      // the read would only be refused, and each refusal audited.
+      skip: !resolved || skip,
+      pollInterval: USAGE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+      fetchPolicy: PRIMED_FETCH_POLICY,
+      errorPolicy: "none",
+    }),
+  );
 
   const raw = data?.usage;
   const summary = useMemo<UsageSummary | null>(

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { GitConnectionsDocument } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
@@ -62,14 +63,16 @@ function useGitConnectionsQuery({
   primed = false,
 }: { poll?: boolean } & PrimedOption) {
   const { currentWorkspaceId } = useWorkspace();
-  return useQuery(GitConnectionsDocument, {
-    variables: { ownerId: currentWorkspaceId },
-    skip: currentWorkspaceId == null,
-    ...workspaceReadPolicy(primed),
-    errorPolicy: "all",
-    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : undefined,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  return useKeptAnswer(
+    useQuery(GitConnectionsDocument, {
+      variables: { ownerId: currentWorkspaceId },
+      skip: currentWorkspaceId == null,
+      ...workspaceReadPolicy(primed),
+      errorPolicy: "none",
+      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : undefined,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 }
 
 /**

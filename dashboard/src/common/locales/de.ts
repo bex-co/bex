@@ -201,6 +201,11 @@ const deCommon: Record<string, TranslationEntry> = {
     message: "Durchsuche Dashboard-Seiten und Workspace-Ressourcen.",
     description: "Accessible description for the topbar command search",
   },
+  "common.someResourcesUnloaded": {
+    message: "Einige Ressourcen konnten nicht geladen werden.",
+    description:
+      "Line in the search palette and on the Overview when one or more resource lists failed to load, so rows may be missing",
+  },
   "common.topbarSearchEmpty": {
     message: "Keine passenden Seiten oder Ressourcen.",
     description: "Empty state in the workspace-wide topbar command search",
@@ -554,6 +559,12 @@ const deCommon: Record<string, TranslationEntry> = {
       "Die Tarife konnten nicht geladen werden, daher kann noch keiner ausgewählt werden. Deine übrigen Eingaben bleiben erhalten.",
     description:
       "A plan picker whose catalog read failed or returned no plans; shown with a Try again button that re-reads only the catalog (w4/m218)",
+  },
+  "common.refreshError": {
+    message:
+      "Diese Seite konnte nicht aktualisiert werden. Die zuletzt geladenen Details werden angezeigt.",
+    description:
+      "Inline notice when a page's background refresh fails while the details already loaded stay on screen",
   },
   "common.tryAgain": {
     message: "Erneut versuchen",

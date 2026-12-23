@@ -27,6 +27,7 @@ const databaseState: UseDatabaseResult = {
   database: null,
   loading: false,
   error: undefined,
+  stale: false,
   refetch: vi.fn(),
 };
 const databaseReads = vi.hoisted(() => [] as { id: string; poll?: boolean }[]);

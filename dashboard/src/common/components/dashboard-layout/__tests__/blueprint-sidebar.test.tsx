@@ -29,6 +29,7 @@ const blueprintState: UseBlueprintResult = {
   blueprint: null,
   loading: false,
   error: undefined,
+  stale: false,
   refetch: vi.fn(),
 };
 const blueprintReads = vi.hoisted(() => [] as { id: string; poll?: boolean }[]);
@@ -172,7 +173,9 @@ describe("BlueprintSidebar (w3/m677, Render's Blueprint sidebar)", () => {
       '[data-skeleton-region="resource-sidebar-title"]',
     );
     expect(titleSlot).toBeInTheDocument();
-    expect(titleSlot?.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+    expect(
+      titleSlot?.querySelector('[data-slot="skeleton"]'),
+    ).toBeInTheDocument();
   });
 
   it("draws the skeleton title (never the exs- id) in the mobile drawer while loading (w3/139)", async () => {
@@ -186,13 +189,17 @@ describe("BlueprintSidebar (w3/m677, Render's Blueprint sidebar)", () => {
       await screen.findByRole("button", { name: /toggle sidebar/i }),
     );
     const drawer = await screen.findByRole("dialog");
-    expect(within(drawer).getByRole("link", { name: "Resources" })).toBeInTheDocument();
+    expect(
+      within(drawer).getByRole("link", { name: "Resources" }),
+    ).toBeInTheDocument();
     expect(within(drawer).queryByText("exs-1")).toBeNull();
     const titleSlot = drawer.querySelector(
       '[data-skeleton-region="resource-sidebar-title"]',
     );
     expect(titleSlot).toBeInTheDocument();
-    expect(titleSlot?.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+    expect(
+      titleSlot?.querySelector('[data-slot="skeleton"]'),
+    ).toBeInTheDocument();
   });
 
   it("hides the Blueprint's nav (not the back link) and stops showing the skeleton for a Blueprint the caller can't see", async () => {
@@ -204,7 +211,9 @@ describe("BlueprintSidebar (w3/m677, Render's Blueprint sidebar)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Resources" })).toBeNull();
     expect(
-      container.querySelector('[data-skeleton-region="resource-sidebar-title"]'),
+      container.querySelector(
+        '[data-skeleton-region="resource-sidebar-title"]',
+      ),
     ).toBeNull();
     expect(screen.getByText("exs-1")).toBeInTheDocument();
   });

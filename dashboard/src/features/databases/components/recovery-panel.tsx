@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Loader2, DatabaseBackup, Download } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import {
   Card,
   CardContent,
@@ -114,6 +115,7 @@ export function RecoveryPanel({
     exportInProgress,
     loading,
     error,
+    stale,
     exporting,
     recovering,
     createExport,
@@ -151,7 +153,7 @@ export function RecoveryPanel({
   const recoveryWindowEstablished = Boolean(
     info.earliestRecoveryTime && info.latestRecoveryTime,
   );
-  const canRestore = recoveryWindowEstablished && !error;
+  const canRestore = recoveryWindowEstablished && (!error || stale);
   const retention = retentionHint(info.retention, t);
 
   function handleRestoreOpenChange(next: boolean) {
@@ -193,12 +195,13 @@ export function RecoveryPanel({
         <CardDescription>{t("databases.recoveryDescription")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {stale ? <RefreshErrorNotice /> : null}
         {loading && !info.enabled && !error ? (
           <RecoveryContentSkeleton
             backupsEnabled={backupsEnabled !== false}
             exportScope={databaseName ?? null}
           />
-        ) : error ? (
+        ) : error && !stale ? (
           <p className="text-sm text-destructive" role="alert">
             {t("databases.recoveryUnavailable")}
           </p>

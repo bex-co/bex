@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import {
   DatabaseIpAllowListDocument,
@@ -33,20 +34,24 @@ export function useAccessControl(id: string) {
   const { t } = useTranslations();
   const client = useApolloClient();
 
-  const allowListQuery = useQuery(DatabaseIpAllowListDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
-  const credentialsQuery = useQuery(DatabaseCredentialsDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const allowListQuery = useKeptAnswer(
+    useQuery(DatabaseIpAllowListDocument, {
+      variables: { id },
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
+  const credentialsQuery = useKeptAnswer(
+    useQuery(DatabaseCredentialsDocument, {
+      variables: { id },
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
   const [setAllowListMut, { loading: savingAllowList }] = useMutation(
     SetDatabaseIpAllowListDocument,
   );

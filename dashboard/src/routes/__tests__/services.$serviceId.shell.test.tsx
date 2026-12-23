@@ -24,6 +24,7 @@ const serverState: UseServerResult = {
   service: null,
   loading: false,
   error: undefined,
+  stale: false,
   refetch: vi.fn(async () => []),
 };
 
@@ -758,32 +759,37 @@ describe("an unreleased cron job's Shell header (w38/m1053)", () => {
       "zh",
       "无需设置 SSH，即可在服务内运行命令。重新部署定时任务即可启用 Shell 访问。",
     ],
-  ])("renders cron-shell redeploy copy in %s with no SSH link or SSH-access clause", async (lang, expected) => {
-    await switchLanguage(lang);
-    unreleasedCron();
-    vi.mocked(useShellGate).mockReturnValue({
-      refresh: refreshShellGate,
-      gate: {
-        kind: "blocked",
-        precondition: "no_running_instance",
-        reasonKey: "capabilities.blockedNoRunningInstance",
-      },
-      reason: "The service has no running instance yet.",
-    });
-    renderPage();
-    const heading = await screen.findByRole("heading", {
-      name: i18n.t("services.shellWebTitle"),
-    });
-    const line = heading.nextElementSibling as HTMLElement;
-    const shown = line.querySelector('[data-shell-line="shown"]') as HTMLElement;
-    expect(shown).toHaveTextContent(expected);
-    // Only the introductory "without setting up SSH" clause mentions SSH;
-    // the redeploy clause never links or promises SSH access.
-    const intro = i18n.t("services.shellHeaderWithoutSsh");
-    const suffix = (shown.textContent ?? "").slice(intro.length);
-    expect(suffix).not.toMatch(/SSH/i);
-    expect(within(line).queryByRole("link")).toBeNull();
-  });
+  ])(
+    "renders cron-shell redeploy copy in %s with no SSH link or SSH-access clause",
+    async (lang, expected) => {
+      await switchLanguage(lang);
+      unreleasedCron();
+      vi.mocked(useShellGate).mockReturnValue({
+        refresh: refreshShellGate,
+        gate: {
+          kind: "blocked",
+          precondition: "no_running_instance",
+          reasonKey: "capabilities.blockedNoRunningInstance",
+        },
+        reason: "The service has no running instance yet.",
+      });
+      renderPage();
+      const heading = await screen.findByRole("heading", {
+        name: i18n.t("services.shellWebTitle"),
+      });
+      const line = heading.nextElementSibling as HTMLElement;
+      const shown = line.querySelector(
+        '[data-shell-line="shown"]',
+      ) as HTMLElement;
+      expect(shown).toHaveTextContent(expected);
+      // Only the introductory "without setting up SSH" clause mentions SSH;
+      // the redeploy clause never links or promises SSH access.
+      const intro = i18n.t("services.shellHeaderWithoutSsh");
+      const suffix = (shown.textContent ?? "").slice(intro.length);
+      expect(suffix).not.toMatch(/SSH/i);
+      expect(within(line).queryByRole("link")).toBeNull();
+    },
+  );
 });
 
 // w1/m691: Render's command names the URL's instance, which its Shell writes

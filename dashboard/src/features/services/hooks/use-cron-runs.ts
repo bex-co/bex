@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import {
   CancelCronJobRunDocument,
@@ -81,47 +82,19 @@ export function useCronRuns(serviceId: string): UseCronRunsResult {
     useState<AppendedPages<CronRunView>>(NO_APPENDED);
   const [loadingMore, setLoadingMore] = useState(false);
   const [cancelingId, setCancelingId] = useState<string | null>(null);
-  const { data, loading, error, startPolling, stopPolling } = useQuery(
-    CronJobRunsDocument,
-    {
+  const { data, loading, error, startPolling, stopPolling } = useKeptAnswer(
+    useQuery(CronJobRunsDocument, {
       variables: { serviceId, limit: PAGE_SIZE },
       fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
+      errorPolicy: "none",
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
   const [cancelRun] = useMutation(CancelCronJobRunDocument);
 
-  // Last good first page, kept so a transient poll failure leaves the history
-  // standing instead of blanking it. With errorPolicy "all" a failed refresh
-  // delivers no data at all, and the live report included exactly such a blip
-  // (one ERR_CONNECTION_CLOSED between two successful reads) — a refresh
-  // mechanism that empties the table on those is worse than no refresh.
-  // Tagged with the service so another cron never shows this one's rows.
-  const [retained, setRetained] = useState<{
-    serviceId: string;
-    rows: CronRunView[];
-  }>({ serviceId: "", rows: [] });
-
-  const fetched = useMemo(() => toRuns(data?.cronJobRuns), [data]);
-  const hasFetched = !!data?.cronJobRuns;
-
-  if (
-    hasFetched &&
-    (retained.serviceId !== serviceId || retained.rows !== fetched)
-  ) {
-    setRetained({ serviceId, rows: fetched });
-  }
-
-  const firstPage = useMemo(
-    () =>
-      hasFetched
-        ? fetched
-        : retained.serviceId === serviceId
-          ? retained.rows
-          : [],
-    [hasFetched, fetched, retained, serviceId],
-  );
+  // The last good page stands through a failed refresh (`useKeptAnswer`): the
+  // live report included such a blip (w4/138).
+  const firstPage = useMemo(() => toRuns(data?.cronJobRuns), [data]);
 
   // Tagged with the service and the head boundary (w4/138, w4/230).
   const {

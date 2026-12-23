@@ -252,7 +252,9 @@ describe("service detail delete (w4/340)", () => {
     // Deleted elsewhere later: the next read is a real dead id again.
     gone = true;
     await act(async () => {
-      await client.refetchQueries({ include: [ServerDocument] });
+      await Promise.allSettled(
+        client.refetchQueries({ include: [ServerDocument] }).results,
+      );
     });
     const heading = await screen.findByRole("heading", {
       name: "Service deleted",

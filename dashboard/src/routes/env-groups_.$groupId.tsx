@@ -6,6 +6,7 @@ import {
   RESOURCE_STATE_TITLE_OPTIONS,
   routeResourceTitle,
   titleHead,
+  titleLoaderErrorPolicy,
   titleLoaderFetchPolicy,
   translatedText,
 } from "@/common/lib/document-head";
@@ -39,7 +40,7 @@ export const Route = createFileRoute("/env-groups_/$groupId")({
           query: EnvGroupDocument,
           variables: { id: params.groupId },
           fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
+          errorPolicy: titleLoaderErrorPolicy(cause),
         }),
       (data) => (data?.envGroup?.name?.trim() ? data.envGroup : null),
     ),

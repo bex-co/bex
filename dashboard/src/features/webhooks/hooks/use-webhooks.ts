@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   WebhookEndpointsDocument,
   type WebhookEndpointsQuery,
@@ -53,6 +54,8 @@ export interface UseWebhooksResult {
   endpoints: WebhookEndpointView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-run the list query (callers refresh after create/toggle/delete). */
   refetch: () => Promise<unknown>;
 }
@@ -73,16 +76,18 @@ export function useWebhooks({
 }: UseWebhooksOptions = {}): UseWebhooksResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch } = useQuery(WebhookEndpointsDocument, {
-    variables: { ownerId: currentWorkspaceId },
-    skip: !resolved,
-    fetchPolicy: PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
-    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(WebhookEndpointsDocument, {
+      variables: { ownerId: currentWorkspaceId },
+      skip: !resolved,
+      fetchPolicy: PRIMED_FETCH_POLICY,
+      errorPolicy: "none",
+      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const endpoints = useMemo(() => toViews(data?.webhookEndpoints), [data]);
 
-  return { endpoints, loading: !resolved || loading, error, refetch };
+  return { endpoints, loading: !resolved || loading, error, stale, refetch };
 }

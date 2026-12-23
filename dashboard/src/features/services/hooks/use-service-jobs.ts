@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   ServiceJobsDocument,
   type ServiceJobsQuery,
@@ -42,13 +43,15 @@ function toJobs(raw: ServiceJobsQuery["jobs"] | undefined): ServiceJobView[] {
  * seconds, and never from a stale cache entry (Render's `network-only`).
  */
 export function useServiceJobs(serviceId: string): UseServiceJobsResult {
-  const { data, loading, error } = useQuery(ServiceJobsDocument, {
-    variables: { serviceId, limit: SERVICE_JOBS_PAGE_SIZE },
-    fetchPolicy: "network-only",
-    errorPolicy: "all",
-    pollInterval: SERVICE_JOBS_POLL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error } = useKeptAnswer(
+    useQuery(ServiceJobsDocument, {
+      variables: { serviceId, limit: SERVICE_JOBS_PAGE_SIZE },
+      fetchPolicy: "network-only",
+      errorPolicy: "none",
+      pollInterval: SERVICE_JOBS_POLL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
   const jobs = useMemo(() => toJobs(data?.jobs), [data]);
   return { jobs, loading, failed: !data?.jobs && Boolean(error) };
 }

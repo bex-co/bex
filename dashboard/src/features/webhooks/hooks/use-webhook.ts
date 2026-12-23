@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   WebhookEndpointDocument,
   type WebhookEndpointQuery,
@@ -35,6 +36,8 @@ export interface UseWebhookResult {
   endpoint: WebhookEndpointView | null;
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   refetch: () => Promise<unknown>;
 }
 
@@ -58,25 +61,27 @@ export function useWebhook(
   id: string,
   { poll = true }: UseWebhookOptions = {},
 ): UseWebhookResult {
-  const { data, loading, error, refetch } = useQuery(WebhookEndpointDocument, {
-    // No ownerId: a webhook id resolves its own workspace server-side, so a
-    // link to one in another of the caller's workspaces opens (w4/443, as
-    // w4/m169 did for Blueprints).
-    variables: { id },
-    // The parent route's network-only loader fills this exact query for the
-    // SSR title and shell. Consume that normalized result instead of issuing a
-    // second request solely because both the head and page need the endpoint.
-    fetchPolicy: "cache-first",
-    errorPolicy: "all",
-    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(WebhookEndpointDocument, {
+      // No ownerId: a webhook id resolves its own workspace server-side, so a
+      // link to one in another of the caller's workspaces opens (w4/443, as
+      // w4/m169 did for Blueprints).
+      variables: { id },
+      // The parent route's network-only loader fills this exact query for the
+      // SSR title and shell. Consume that normalized result instead of issuing a
+      // second request solely because both the head and page need the endpoint.
+      fetchPolicy: "cache-first",
+      errorPolicy: "none",
+      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const endpoint = useMemo(() => toView(data?.webhookEndpoint), [data]);
 
   // The webhook layout hands this to every page through its context.
   return useMemo(
-    () => ({ endpoint, loading, error, refetch }),
-    [endpoint, loading, error, refetch],
+    () => ({ endpoint, loading, error, stale, refetch }),
+    [endpoint, loading, error, stale, refetch],
   );
 }

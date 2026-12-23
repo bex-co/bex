@@ -1,5 +1,6 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { SupportLink } from "@/common/components/support-link";
 import { withSupport } from "@/common/lib/with-support";
 import {
@@ -163,7 +164,7 @@ export function CustomDomainsSection({
   };
 }) {
   const { t } = useTranslations();
-  const { domains, error, refetch } = useCustomDomains(serviceId);
+  const { domains, error, stale, refetch } = useCustomDomains(serviceId);
   const owner = useCustomDomainOwner(ownerId);
   const refetchOwner = owner.refetch;
   // A write can change what the workspace counts and so whether the next
@@ -254,7 +255,8 @@ export function CustomDomainsSection({
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        {error ? (
+        {stale ? <RefreshErrorNotice /> : null}
+        {error && !stale ? (
           // Render's warning when the list cannot be read.
           <p role="alert" className="flex items-start gap-2 text-sm">
             <TriangleAlert

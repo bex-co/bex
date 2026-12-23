@@ -107,7 +107,10 @@ export function RebuildAndDeployDialog({
   const afterAttempt = useCallback(
     async ({ results }: DeployAttempt) => {
       if (isStartedOrQueued(results[currentServiceId])) {
-        await client.refetchQueries({ include: DEPLOY_REFETCH_QUERIES });
+        // A failed read is its own query's to report, not the deploy's.
+        await client
+          .refetchQueries({ include: DEPLOY_REFETCH_QUERIES })
+          .catch(() => undefined);
       }
     },
     [client, currentServiceId],

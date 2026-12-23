@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
@@ -41,6 +42,8 @@ export interface UseDiskResult {
   disk: DiskView | null;
   loading: boolean;
   error: Error | undefined;
+  /** The disk is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   refetch: () => Promise<void>;
 }
 
@@ -55,14 +58,16 @@ export function useDisk(
   // no disk to read or poll.
   { skip = false }: { skip?: boolean } = {},
 ): UseDiskResult {
-  const { data, loading, error, refetch } = useQuery(DisksDocument, {
-    variables: { serviceId },
-    skip,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(DisksDocument, {
+      variables: { serviceId },
+      skip,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const refetchDisk = useCallback(async () => {
     await refetch();
@@ -92,6 +97,7 @@ export function useDisk(
     // real answer ("no disk"), not a pending one.
     loading: loading && data === undefined,
     error,
+    stale,
     refetch: refetchDisk,
   };
 }
@@ -100,6 +106,8 @@ export interface UseDiskSnapshotsResult {
   snapshots: DiskSnapshotView[];
   loading: boolean;
   error: Error | undefined;
+  /** The list is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   refetch: () => Promise<void>;
 }
 
@@ -110,12 +118,14 @@ export interface UseDiskSnapshotsResult {
 export function useDiskSnapshots(
   diskId: string | null,
 ): UseDiskSnapshotsResult {
-  const { data, loading, error, refetch } = useQuery(DiskSnapshotsDocument, {
-    variables: { id: diskId ?? "" },
-    skip: !diskId,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(DiskSnapshotsDocument, {
+      variables: { id: diskId ?? "" },
+      skip: !diskId,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+    }),
+  );
 
   const refetchSnapshots = useCallback(async () => {
     await refetch();
@@ -137,6 +147,7 @@ export function useDiskSnapshots(
     // snapshots card flashes a skeleton over the list on every refetch.
     loading: loading && data === undefined,
     error,
+    stale,
     refetch: refetchSnapshots,
   };
 }
@@ -306,15 +317,14 @@ const NOOP = () => {};
 export function useDiskSnapshotHealth(
   diskId: string | null,
 ): UseDiskSnapshotHealthResult {
-  const { data, refetch, startPolling, stopPolling } = useQuery(
-    DiskSnapshotHealthDocument,
-    {
+  const { data, refetch, startPolling, stopPolling } = useKeptAnswer(
+    useQuery(DiskSnapshotHealthDocument, {
       variables: { id: diskId ?? "" },
       skip: !diskId,
       fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
+      errorPolicy: "none",
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
   const health = data?.diskSnapshotHealth;
 

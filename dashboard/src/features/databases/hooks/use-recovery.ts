@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import {
   DatabaseRecoveryInfoDocument,
@@ -112,33 +113,36 @@ export interface RecoverInput {
 
 /**
  * Reads a database's recovery info (PITR window + backup list) and export
- * history, and drives restore-to-new-instance + create-export. Recovery info is
- * `errorPolicy: all` so a no-backup plan (which returns `enabled:false`, not an
- * error) still renders. Restore always creates a NEW database — the source is
- * untouched (docs/ADR009-postgresql-management.md). The Recovery page's
+ * history, and drives restore-to-new-instance + create-export. A no-backup plan
+ * returns `enabled:false`, not an error, so it still renders. Restore always
+ * creates a NEW database — the source is untouched (docs/ADR009-postgresql-management.md). The Recovery page's
  * loader reads the info on every entry, so it mounts from that read.
  */
 export function useRecovery(id: string) {
   const { t } = useTranslations();
-  const infoQuery = useQuery(DatabaseRecoveryInfoDocument, {
-    variables: { id },
-    fetchPolicy: PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const infoQuery = useKeptAnswer(
+    useQuery(DatabaseRecoveryInfoDocument, {
+      variables: { id },
+      fetchPolicy: PRIMED_FETCH_POLICY,
+      errorPolicy: "none",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
   const raw = infoQuery.data?.databaseRecoveryInfo;
   const enabled = raw?.enabled ?? false;
-  const recoveryInfoUnavailable = Boolean(infoQuery.error);
+  const recoveryInfoUnavailable = Boolean(infoQuery.error && !infoQuery.stale);
   // Exports only exist for backed-up databases — skip the round-trip otherwise
   // (the panel hides the exports list when recovery is disabled or unreadable).
-  const exportsQuery = useQuery(DatabaseExportsDocument, {
-    variables: { id },
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-    skip: !enabled || recoveryInfoUnavailable,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const exportsQuery = useKeptAnswer(
+    useQuery(DatabaseExportsDocument, {
+      variables: { id },
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+      skip: !enabled || recoveryInfoUnavailable,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
   const {
     data: exportsData,
     refetch: refetchExports,
@@ -281,6 +285,7 @@ export function useRecovery(id: string) {
     exportInProgress,
     loading: infoQuery.loading,
     error: infoQuery.error,
+    stale: infoQuery.stale,
     exporting,
     recovering,
     createExport,

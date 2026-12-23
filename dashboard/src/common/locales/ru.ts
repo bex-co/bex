@@ -212,6 +212,11 @@ const ruCommon: Record<string, TranslationEntry> = {
     message: "Поиск по страницам панели и ресурсам рабочего пространства.",
     description: "Accessible description for the topbar command search",
   },
+  "common.someResourcesUnloaded": {
+    message: "Не удалось загрузить некоторые ресурсы.",
+    description:
+      "Line in the search palette and on the Overview when one or more resource lists failed to load, so rows may be missing",
+  },
   "common.topbarSearchEmpty": {
     message: "Подходящих страниц или ресурсов нет.",
     description: "Empty state in the workspace-wide topbar command search",
@@ -564,6 +569,12 @@ const ruCommon: Record<string, TranslationEntry> = {
       "Не удалось загрузить тарифы, поэтому пока выбрать их нельзя. Остальные введённые данные сохранены.",
     description:
       "A plan picker whose catalog read failed or returned no plans; shown with a Try again button that re-reads only the catalog (w4/m218)",
+  },
+  "common.refreshError": {
+    message:
+      "Не удалось обновить эту страницу. Показаны последние загруженные сведения.",
+    description:
+      "Inline notice when a page's background refresh fails while the details already loaded stay on screen",
   },
   "common.tryAgain": {
     message: "Повторить",

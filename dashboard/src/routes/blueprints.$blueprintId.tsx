@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { PageScroll } from "@/common/components/page-frame";
 import {
   Outlet,
@@ -53,6 +54,7 @@ import {
   type RouteResource,
   routeResourceTitle,
   titleHead,
+  titleLoaderErrorPolicy,
   titleLoaderFetchPolicy,
   translatedText,
 } from "@/common/lib/document-head";
@@ -83,7 +85,7 @@ export const Route = createFileRoute("/blueprints/$blueprintId")({
             id: canonicalBlueprintLinkId(params.blueprintId),
           },
           fetchPolicy: titleLoaderFetchPolicy(cause),
-          errorPolicy: "all",
+          errorPolicy: titleLoaderErrorPolicy(cause),
         }),
       (data) => (data?.blueprint?.name?.trim() ? data.blueprint : null),
     ),
@@ -149,7 +151,13 @@ function BlueprintDetailLayout({
   // Blueprint by the exs- id the API returns (w2/m269).
   const blueprintId = canonicalBlueprintLinkId(linkId);
   const { t } = useTranslations();
-  const { blueprint: loaded, loading, error } = useBlueprint(blueprintId);
+  const {
+    blueprint: loaded,
+    loading,
+    error,
+    stale,
+    refetch,
+  } = useBlueprint(blueprintId);
   // Judge the pages' controls in the Blueprint's own workspace (w4/641, as
   // w6/091 for services): until it is the selection, the skeleton stays up so
   // no Manual sync or Disconnect paints for the wrong workspace first.
@@ -258,6 +266,9 @@ function BlueprintDetailLayout({
           data-skeleton-region={!blueprint ? "active-page" : undefined}
         >
           <div className="mx-auto w-full max-w-5xl space-y-6">
+            {stale && !routePending ? (
+              <RefreshErrorNotice onRetry={refetch} />
+            ) : null}
             {pageLabelKey && !headsItself ? (
               // Every page opens with its name, the sidebar's label for it.
               <h2 className="text-lg leading-7 font-semibold tracking-tight">

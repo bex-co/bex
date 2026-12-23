@@ -7,6 +7,7 @@ import {
 import type { ServerQuery } from "@/graphql/definitions";
 import {
   routeResourceFailure,
+  titleLoaderErrorPolicy,
   titleLoaderFetchPolicy,
   type RouteResource,
 } from "@/common/lib/document-head";
@@ -82,12 +83,14 @@ export async function loadServiceDetail(
   if (typeof window !== "undefined") {
     void warmServiceBreadcrumbs(client, serviceId, ownerId, cause);
   }
-  const result = await client.query({
-    query: ServerDocument,
-    variables: { id: serviceId },
-    fetchPolicy: titleLoaderFetchPolicy(cause),
-    errorPolicy: "all",
-  });
+  const result = await client
+    .query({
+      query: ServerDocument,
+      variables: { id: serviceId },
+      fetchPolicy: titleLoaderFetchPolicy(cause),
+      errorPolicy: titleLoaderErrorPolicy(cause),
+    })
+    .catch((error: unknown) => ({ data: undefined, error }));
   const server = result.data?.server ?? undefined;
   // Only redirect once the type is known — a null server (not-found/error)
   // keeps the shell's own not-found/error handling.

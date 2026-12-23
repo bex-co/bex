@@ -5,6 +5,7 @@ import {
   JoinWorkspaceAsAdminDocument,
   JoinWorkspaceDocument,
 } from "@/graphql/definitions";
+import { refetchAfterWrite } from "@/common/lib/refetch-after-write";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { WorkspacePrivacy } from "@/features/workspaces/types";
 import {
@@ -18,10 +19,10 @@ import {
  * the switcher's cached entry for the org. Named queries refetch only where
  * mounted.
  */
-const ORGANIZATION_WORKSPACE_QUERIES = {
-  refetchQueries: ["Workspaces", "Organization"],
-  awaitRefetchQueries: true,
-};
+const ORGANIZATION_WORKSPACE_QUERIES = refetchAfterWrite([
+  "Workspaces",
+  "Organization",
+]);
 
 export interface CreateOrganizationWorkspaceResult {
   /** Resolves with the created workspace's id (or null on failure) once the workspace exists and the lists are fresh. */
@@ -47,10 +48,7 @@ export function useCreateOrganizationWorkspace(
   const { run, refusal, clearRefusal } = useOrganizationDialogAction();
 
   const create = useCallback(
-    async (
-      name: string,
-      privacy: WorkspacePrivacy,
-    ): Promise<string | null> => {
+    async (name: string, privacy: WorkspacePrivacy): Promise<string | null> => {
       let createdId: string | null = null;
       const ok = await run(async () => {
         const { data } = await mutate({

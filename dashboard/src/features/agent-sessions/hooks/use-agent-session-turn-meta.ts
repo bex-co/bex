@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { AgentSessionTurnMetaDocument } from "@/graphql/definitions";
 import { useRefetchOnChange } from "@/common/hooks/use-refetch-on-change";
 import { skipPollWhenHidden } from "@/common/lib/polling";
@@ -21,15 +22,14 @@ export function useAgentSessionTurnMeta(
   settleKey: string | undefined,
   live = false,
 ) {
-  const { data, refetch, startPolling, stopPolling } = useQuery(
-    AgentSessionTurnMetaDocument,
-    {
+  const { data, refetch, startPolling, stopPolling } = useKeptAnswer(
+    useQuery(AgentSessionTurnMetaDocument, {
       variables: { id: sessionId },
       skip: !sessionId,
       fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
+      errorPolicy: "none",
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
   useRefetchOnChange(settleKey, refetch, Boolean(sessionId));
 

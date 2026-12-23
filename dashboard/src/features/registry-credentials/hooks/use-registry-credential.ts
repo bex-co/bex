@@ -1,5 +1,6 @@
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { RegistryCredentialDocument } from "@/graphql/definitions";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -24,13 +25,15 @@ export interface UseRegistryCredentialResult {
 export function useRegistryCredential(id: string): UseRegistryCredentialResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error } = useQuery(RegistryCredentialDocument, {
-    variables: { id, ownerId: currentWorkspaceId },
-    skip: !resolved,
-    fetchPolicy: "cache-and-network",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error } = useKeptAnswer(
+    useQuery(RegistryCredentialDocument, {
+      variables: { id, ownerId: currentWorkspaceId },
+      skip: !resolved,
+      fetchPolicy: "cache-and-network",
+      pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
   const raw = data?.registryCredential;
   const credential: RegistryCredentialView | null =
     raw && raw.id ? toCredentialView({ ...raw, id: raw.id }) : null;

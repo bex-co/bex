@@ -309,6 +309,19 @@ export function titleLoaderFetchPolicy(
   return cause === "stay" ? "cache-first" : "network-only";
 }
 
+/**
+ * The errorPolicy beside it, for a read of a detail page's own query. Hovering
+ * a link preloads the route of the page already on screen: under "all" a
+ * GraphQL null from that read would be cached over the page's data, and the
+ * page would read it as a missing resource (w39/m1). Entering keeps "all": its
+ * cached null spares the page a second refused request.
+ */
+export function titleLoaderErrorPolicy(
+  cause: "preload" | "enter" | "stay",
+): "none" | "all" {
+  return cause === "preload" ? "none" : "all";
+}
+
 export function normalizeDashboardOrigin(
   origin: string | null | undefined,
 ): string | null {

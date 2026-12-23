@@ -264,10 +264,12 @@ describe("service environment save/refetch", () => {
       expect(state.writes).toBe(1);
       expect(result.current.editor.saving).toBe(false);
       if (failedRead === "Server") {
-        // The existing detail read exposes its error instead of a fresh view;
-        // neither an error nor the save response writes an invented false.
+        // The existing detail read keeps the view it had and says it is stale
+        // (w39/m1); neither an error nor the save response writes an invented
+        // false.
         expect(result.current.header.error?.message).toBe("Server unavailable");
-        expect(result.current.header.service).toBeNull();
+        expect(result.current.header.stale).toBe(true);
+        expect(result.current.header.service?.undeployedChanges).toBe(true);
         state.failedRead = "";
         await act(async () => {
           await Promise.all([

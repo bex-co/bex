@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   EnvironmentsDocument,
   type EnvironmentsQuery,
@@ -51,6 +52,8 @@ export interface UseEnvironmentsResult {
   environments: EnvironmentView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-run the query (fire-and-forget; callers refresh after a create/rename/delete/assign). */
   refetch: () => Promise<unknown>;
 }
@@ -112,17 +115,19 @@ export function useEnvironments(
   { poll = true }: UseEnvironmentsOptions = {},
 ): UseEnvironmentsResult {
   const resolved = projectId != null && projectId !== "";
-  const { data, loading, error, refetch } = useQuery(EnvironmentsDocument, {
-    variables: { projectId: projectId! },
-    skip: !resolved,
-    // Chrome consumers pass `poll: false` and rely on a warm cache (service
-    // detail loader / prior list visit). Polling list pages keep background
-    // freshness via pollInterval either way.
-    fetchPolicy: poll ? "cache-and-network" : PRIMED_FETCH_POLICY,
-    errorPolicy: "all",
-    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-    skipPollAttempt: skipPollWhenHidden,
-  });
+  const { data, loading, error, stale, refetch } = useKeptAnswer(
+    useQuery(EnvironmentsDocument, {
+      variables: { projectId: projectId! },
+      skip: !resolved,
+      // Chrome consumers pass `poll: false` and rely on a warm cache (service
+      // detail loader / prior list visit). Polling list pages keep background
+      // freshness via pollInterval either way.
+      fetchPolicy: poll ? "cache-and-network" : PRIMED_FETCH_POLICY,
+      errorPolicy: "none",
+      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+      skipPollAttempt: skipPollWhenHidden,
+    }),
+  );
 
   const environments = useMemo(
     () => mapEnvironments(data?.environments),
@@ -135,6 +140,7 @@ export function useEnvironments(
     environments,
     loading: !resolved || (loading && data === undefined),
     error,
+    stale,
     refetch,
   };
 }

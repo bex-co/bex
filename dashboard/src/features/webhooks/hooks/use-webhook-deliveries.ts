@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useApolloClient, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { type WebhookDeliveriesQuery } from "@/graphql/definitions";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -199,9 +200,8 @@ export function useWebhookDeliveries(
     [filterKey, pageState],
   );
 
-  const { data, loading, error, refetch } = useQuery(
-    WebhookDeliveriesDocument,
-    {
+  const { data, loading, error, refetch } = useKeptAnswer(
+    useQuery(WebhookDeliveriesDocument, {
       variables: {
         endpointId,
         limit: PAGE_SIZE,
@@ -210,12 +210,12 @@ export function useWebhookDeliveries(
         sentBefore: filter.sentBefore,
       },
       fetchPolicy: "network-only",
-      errorPolicy: "all",
+      errorPolicy: "none",
       // Only this cursor-less newest page polls. Imperatively loaded older
       // pages remain local and are reconciled by immutable attempt id below.
       pollInterval: RESOURCE_POLL_INTERVAL_MS,
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
 
   const firstPage = useMemo(() => toViews(data?.webhookDeliveries), [data]);

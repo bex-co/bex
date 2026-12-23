@@ -154,7 +154,7 @@ Fixtures, all created and deleted inside the run:
 ## Adjacent classes
 
 - **First load with no cache** still shows the skeleton; that is the only time it should.
-- **An error while data is cached.** `errorPolicy: "all"` keeps the data. `environments-panel.tsx:196` would still replace the card with the error body, so a transient poll error must not unmount stateful UI either. Show the error inline over the cached card.
+- **An error while data is cached.** `errorPolicy: "all"` does not keep the data (corrected 2026-12-22, w39/m1: a failed refresh leaves `data` empty, and a GraphQL null is written to the cache; `"none"` through `useKeptAnswer` keeps it). `environments-panel.tsx:196` would still replace the card with the error body, so a transient poll error must not unmount stateful UI either. Show the error inline over the cached card.
 - **Changed data under an open form.** `environment-settings-dialog.tsx:35-39` keys the form on the ACL, so a poll that returns a teammate's change remounts the form. Decide in t001 whether to keep that remount; either way the dialog must not close.
 - **A deleted or missing resource on poll.** The URL canonicalization effect (`environments-panel.tsx:106-112`) must still run on settled data.
 - **Empty lists.** List-length guards (`loading && list.length === 0`) still flicker the skeleton over a stateless empty state. The convention should prefer "no data yet" (`data === undefined`).

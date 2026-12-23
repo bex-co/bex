@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, ShieldAlert, Webhook } from "lucide-react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { Table, TableBody } from "@/common/components/ui/table";
@@ -31,7 +32,7 @@ import { UpgradePlanLink } from "@/features/workspaces/components/upgrade-plan-l
  */
 export function WebhooksPanel() {
   const { t } = useTranslations();
-  const { endpoints, loading, error } = useWebhooks();
+  const { endpoints, loading, error, stale } = useWebhooks();
   const { setEnabled, toggling } = useSetWebhookEnabled();
   const { canManage } = useCapabilities();
   // Fail-closed: only show create when affirmatively allowed.
@@ -76,7 +77,8 @@ export function WebhooksPanel() {
   return (
     <Card>
       <CardContent>
-        {error ? (
+        {stale ? <RefreshErrorNotice className="mb-4" /> : null}
+        {error && !stale ? (
           <PanelCenteredState
             icon={forbidden ? <ShieldAlert /> : <AlertTriangle />}
             title={t(

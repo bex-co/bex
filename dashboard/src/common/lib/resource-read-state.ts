@@ -1,9 +1,14 @@
+import { CombinedGraphQLErrors, ServerError } from "@apollo/client/errors";
 import {
+  graphQLErrorCode,
   isNotFoundError,
   isForbiddenError,
   joinHintWorkspaceId,
 } from "@/common/lib/graphql-error";
-import { isUnauthenticatedError } from "@/common/apollo/auth-error-link";
+import {
+  isEmailVerificationRequiredError,
+  isUnauthenticatedError,
+} from "@/common/apollo/auth-error-link";
 import { ownDeleteActive } from "@/common/lib/own-delete";
 import type { RouteResource } from "@/common/lib/document-head";
 
@@ -46,10 +51,7 @@ export const MISSING_TITLE_KEYS = {
     "common.buildSourceNotFoundTitle",
     "common.buildSourceNotFoundTitle",
   ],
-  blueprint: [
-    "common.blueprintNotFoundTitle",
-    "common.blueprintNotFoundTitle",
-  ],
+  blueprint: ["common.blueprintNotFoundTitle", "common.blueprintNotFoundTitle"],
   webhook: ["common.webhookNotFoundTitle", "common.webhookNotFoundTitle"],
   deploy: ["common.deployNotFoundTitle", "common.deployNotFoundTitle"],
   build: ["common.buildNotFoundTitle", "common.buildNotFoundTitle"],
@@ -78,6 +80,42 @@ export function resourceNotFound(
   error: Error | undefined,
 ): boolean {
   return !loading && !resource && (!error || isNotFoundError(error));
+}
+
+/** The codes of a read that failed without an answer: a fault, a timeout or
+ *  throttling. */
+const TRANSIENT_CODES: ReadonlySet<string> = new Set([
+  "INTERNAL",
+  "QUERY_TIMEOUT",
+  "rate_limited",
+  "RATE_LIMITED",
+  "AUTH_OVERLOADED",
+]);
+
+/**
+ * Whether a failed refresh says nothing about the resource itself, so the
+ * answer already on screen still stands (w39/m1): a network failure, a 5xx or
+ * proxy status, throttling, a timeout, a backing store that is down, or a
+ * GraphQL error with no code. Every other coded answer replaces the page: not
+ * found, forbidden, a login requirement, and any code this does not know, so
+ * data is never kept past an access refusal.
+ */
+export function isTransientReadError(error: unknown): boolean {
+  if (CombinedGraphQLErrors.is(error)) {
+    return error.errors.every((item) => {
+      const code = graphQLErrorCode(item);
+      return (
+        code === null ||
+        TRANSIENT_CODES.has(code) ||
+        code.endsWith("_UNAVAILABLE")
+      );
+    });
+  }
+  return !(
+    isUnauthenticatedError(error) ||
+    isEmailVerificationRequiredError(error) ||
+    (ServerError.is(error) && error.statusCode === 403)
+  );
 }
 
 /**

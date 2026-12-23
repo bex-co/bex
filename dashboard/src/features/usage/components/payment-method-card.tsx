@@ -70,7 +70,6 @@ function brandLabel(brand: string): string {
 export interface PaymentMethodCardViewProps {
   readiness: BillingReadiness | null;
   loading: boolean;
-  error?: Error;
   checkoutBusy: boolean;
   portalBusy: boolean;
   onCheckout: () => void;
@@ -86,7 +85,6 @@ export interface PaymentMethodCardViewProps {
 export function PaymentMethodCardView({
   readiness,
   loading,
-  error,
   checkoutBusy,
   portalBusy,
   onCheckout,
@@ -116,7 +114,7 @@ export function PaymentMethodCardView({
       <CardContent className="space-y-4">
         {loading && !readiness ? (
           <Skeleton className="h-10 w-64" />
-        ) : error || !readiness ? (
+        ) : !readiness ? (
           <Alert variant="destructive">
             <TriangleAlert aria-hidden="true" />
             <AlertDescription>{t("usage.billingUnavailable")}</AlertDescription>
@@ -206,7 +204,6 @@ export function PaymentMethodCardFor({
     <PaymentMethodCardView
       readiness={state.readiness}
       loading={state.loading}
-      error={state.error}
       checkoutBusy={state.checkoutBusy}
       portalBusy={state.portalBusy}
       onCheckout={() => void state.openCheckout()}

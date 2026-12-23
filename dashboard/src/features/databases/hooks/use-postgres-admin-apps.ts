@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import {
   DeployPostgresAdminAppDocument,
   PostgresAdminAppsDocument,
@@ -57,15 +58,15 @@ export interface UsePostgresAdminAppsResult {
 export function usePostgresAdminApps(
   databaseId: string,
 ): UsePostgresAdminAppsResult {
-  const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
-    PostgresAdminAppsDocument,
-    {
-      variables: { databaseId },
-      fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, refetch, startPolling, stopPolling } =
+    useKeptAnswer(
+      useQuery(PostgresAdminAppsDocument, {
+        variables: { databaseId },
+        fetchPolicy: "cache-and-network",
+        errorPolicy: "none",
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
   const [mutate] = useMutation(DeployPostgresAdminAppDocument);
   const paymentGate = usePaymentRequiredGate();
 

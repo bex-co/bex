@@ -4,6 +4,7 @@ import {
   type DeployReasonTemplate,
 } from "@/features/deploys/lib/deploy-reason";
 import { useApolloClient, useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { toast } from "sonner";
 import { DeploysDocument, type DeploysQuery } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -152,15 +153,15 @@ export function useDeploys(
   const status = statuses.length > 0 ? statuses : undefined;
   const filterKey = `${serviceId}${FILTER_SEP}${statuses.join(",")}`;
 
-  const { data, loading, error, startPolling, stopPolling, refetch } = useQuery(
-    DeploysDocument,
-    {
-      variables: { serviceId, status, limit: DEPLOYS_PAGE_SIZE },
-      fetchPolicy: "cache-and-network",
-      errorPolicy: "all",
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, startPolling, stopPolling, refetch } =
+    useKeptAnswer(
+      useQuery(DeploysDocument, {
+        variables: { serviceId, status, limit: DEPLOYS_PAGE_SIZE },
+        fetchPolicy: "cache-and-network",
+        errorPolicy: "none",
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
   const firstPage = useMemo(() => toRows(data?.deploys), [data]);
 
   const [appended, setAppended] =

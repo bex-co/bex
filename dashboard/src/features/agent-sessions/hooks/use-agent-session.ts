@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { AgentSessionDocument } from "@/graphql/definitions";
 import { skipPollWhenHidden } from "@/common/lib/polling";
 import { toAgentSessionView } from "@/features/agent-sessions/lib/mapper";
@@ -13,6 +14,8 @@ export interface UseAgentSessionResult {
   session: AgentSessionView | null;
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-read the session now (used after a lifecycle mutation converges). */
   refetch: () => Promise<unknown>;
 }
@@ -25,15 +28,14 @@ export interface UseAgentSessionResult {
  * terminal so an out-of-band change (a teammate cancel) still surfaces.
  */
 export function useAgentSession(id: string): UseAgentSessionResult {
-  const { data, loading, error, refetch, startPolling } = useQuery(
-    AgentSessionDocument,
-    {
+  const { data, loading, error, stale, refetch, startPolling } = useKeptAnswer(
+    useQuery(AgentSessionDocument, {
       variables: { id },
       skip: !id,
       fetchPolicy: "cache-first",
-      errorPolicy: "all",
+      errorPolicy: "none",
       skipPollAttempt: skipPollWhenHidden,
-    },
+    }),
   );
 
   const session = useMemo(
@@ -58,5 +60,5 @@ export function useAgentSession(id: string): UseAgentSessionResult {
     );
   }, [active, id, startPolling]);
 
-  return { session, loading, error, refetch };
+  return { session, loading, error, stale, refetch };
 }

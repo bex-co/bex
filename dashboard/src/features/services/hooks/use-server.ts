@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { ServerDocument, type ServerQuery } from "@/graphql/definitions";
 import { skipPollWhenHidden, useConvergingPoll } from "@/common/lib/polling";
 import {
@@ -31,6 +32,8 @@ export interface UseServerResult {
   service: ServiceView | null;
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /**
    * Re-run the query, resolving the fresh view as a one-element list (empty when
    * the App is gone). Shaped as a list so it plugs straight into
@@ -55,15 +58,15 @@ export function useServer(
   id: string,
   { poll = true, trackScaling = false }: UseServerOptions = {},
 ): UseServerResult {
-  const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
-    ServerDocument,
-    {
-      variables: { id },
-      fetchPolicy: "cache-first",
-      errorPolicy: "all",
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, stale, refetch, startPolling, stopPolling } =
+    useKeptAnswer(
+      useQuery(ServerDocument, {
+        variables: { id },
+        fetchPolicy: "cache-first",
+        errorPolicy: "none",
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
 
   const service = useMemo(
     () => (data?.server ? toServiceView(data.server) : null),
@@ -74,16 +77,16 @@ export function useServer(
   // count. It stays on the baseline poll, which also serves the header.
   const manualScalePending = Boolean(
     trackScaling &&
-      service &&
-      supportsScaling(service) &&
-      !service.hasDisk &&
-      deriveStatus(service).key === "running" &&
-      hasServed(service) &&
-      scalingPlanState(service.plan, service.runningPlan).canScale &&
-      !data?.server?.autoscaling?.enabled &&
-      service.runningInstances != null &&
-      service.replicas != null &&
-      service.runningInstances !== service.replicas,
+    service &&
+    supportsScaling(service) &&
+    !service.hasDisk &&
+    deriveStatus(service).key === "running" &&
+    hasServed(service) &&
+    scalingPlanState(service.plan, service.runningPlan).canScale &&
+    !data?.server?.autoscaling?.enabled &&
+    service.runningInstances != null &&
+    service.replicas != null &&
+    service.runningInstances !== service.replicas,
   );
 
   // Not yet loaded counts as converging, matching useDatabase: an App whose
@@ -106,6 +109,7 @@ export function useServer(
     service,
     loading,
     error,
+    stale,
     refetch: refetchViews,
     ownerId: data?.server?.ownerId ?? null,
     autoscaling: data?.server?.autoscaling,

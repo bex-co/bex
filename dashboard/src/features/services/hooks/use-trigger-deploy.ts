@@ -5,6 +5,7 @@ import {
   TriggerDeployDocument,
 } from "@/graphql/definitions";
 import { DEPLOY_REFETCH_QUERIES } from "@/common/lib/fetch-policy";
+import { refetchAfterWrite } from "@/common/lib/refetch-after-write";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { useAskForProtectedConfirmation } from "@/common/providers/protected-retry-context";
@@ -13,10 +14,7 @@ import {
   withProtectedRetry,
 } from "@/features/services/lib/protected-confirmation";
 
-const REFETCH_DEPLOYS = {
-  refetchQueries: DEPLOY_REFETCH_QUERIES,
-  awaitRefetchQueries: true,
-};
+const REFETCH_DEPLOYS = refetchAfterWrite(DEPLOY_REFETCH_QUERIES);
 
 export interface TriggerOptions {
   /** Pin the build to a specific Git ref instead of Branch HEAD. Repo-backed only. */

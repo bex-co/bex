@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Outlet, useRouterState } from "@tanstack/react-router";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import {
   ResourceNotFound,
@@ -97,9 +98,12 @@ export function ServiceDetailLayout({
         cachedType,
       ),
   });
-  const { service, loading, error, refetch, ownerId } = useServer(serviceId, {
-    trackScaling: tabLabelKey === "services.navCompute",
-  });
+  const { service, loading, error, stale, refetch, ownerId } = useServer(
+    serviceId,
+    {
+      trackScaling: tabLabelKey === "services.navCompute",
+    },
+  );
   // Judge this page's permissions in the service's own workspace (w6/091).
   useAdoptResourceWorkspace(serviceId, routePending ? null : ownerId);
   // A Billing member views no deploys (w9/m621): the header's latest-deploy
@@ -212,6 +216,9 @@ export function ServiceDetailLayout({
               data-skeleton-region={!shownService ? "active-tab" : undefined}
               className="mx-auto w-full max-w-7xl space-y-6"
             >
+              {stale && !routePending ? (
+                <RefreshErrorNotice onRetry={refetch} />
+              ) : null}
               {tabLabelKey ? (
                 // Every tab opens with its name — the sidebar's label for it.
                 // When the service header (which owns the sole h1) is hidden,

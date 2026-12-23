@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft } from "lucide-react";
+import { RefreshErrorNotice } from "@/common/components/refresh-error-notice";
 import { EmptyState } from "@/common/components/empty-state";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -224,15 +225,10 @@ function DeployDetail({
   return (
     <div className="space-y-6">
       {error ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground"
-        >
-          <span>{t("deploys.detailRefreshError")}</span>
-          <Button variant="outline" size="sm" onClick={refetch}>
-            {t("common.tryAgain")}
-          </Button>
-        </div>
+        <RefreshErrorNotice
+          message={t("deploys.detailRefreshError")}
+          onRetry={refetch}
+        />
       ) : null}
       <div className={DEPLOY_PAGE_TOP_CLASS}>
         {backLink}

@@ -195,6 +195,11 @@ const zhCommon: Record<string, TranslationEntry> = {
     message: "搜索控制台页面和工作区资源。",
     description: "Accessible description for the topbar command search",
   },
+  "common.someResourcesUnloaded": {
+    message: "部分资源无法加载。",
+    description:
+      "Line in the search palette and on the Overview when one or more resource lists failed to load, so rows may be missing",
+  },
   "common.topbarSearchEmpty": {
     message: "没有匹配的页面或资源。",
     description: "Empty state in the workspace-wide topbar command search",
@@ -544,6 +549,11 @@ const zhCommon: Record<string, TranslationEntry> = {
     message: "套餐列表加载失败，暂时无法选择套餐。你填写的其他内容已保留。",
     description:
       "A plan picker whose catalog read failed or returned no plans; shown with a Try again button that re-reads only the catalog (w4/m218)",
+  },
+  "common.refreshError": {
+    message: "无法刷新此页面。正在显示上次加载的详情。",
+    description:
+      "Inline notice when a page's background refresh fails while the details already loaded stay on screen",
   },
   "common.tryAgain": {
     message: "重试",

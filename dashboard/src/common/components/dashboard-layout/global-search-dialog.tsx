@@ -20,6 +20,7 @@ import {
 } from "@/common/components/ui/command";
 import { DialogDescription, DialogTitle } from "@/common/components/ui/dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { isTransientReadError } from "@/common/lib/resource-read-state";
 import { useAgentsFeatureEnabled } from "@/config/use-growthbook";
 import { NAV_GROUPS, visibleNavGroups } from "./dashboard-nav";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -139,24 +140,52 @@ function SearchResults({
   // The palette reads each list once as it opens and never polls: it is
   // open for seconds, and a timer per list would drift into its own round
   // trips beside the page's own polling readers (w36/m1148).
-  const { services, loading: servicesLoading } = useServices({ poll: false });
-  const { databases, loading: databasesLoading } = useDatabases({
+  const {
+    services,
+    loading: servicesLoading,
+    error: servicesError,
+  } = useServices({ poll: false });
+  const {
+    databases,
+    loading: databasesLoading,
+    error: databasesError,
+  } = useDatabases({
     poll: false,
   });
-  const { keyValues, loading: keyValuesLoading } = useKeyValues({
+  const {
+    keyValues,
+    loading: keyValuesLoading,
+    error: keyValuesError,
+  } = useKeyValues({
     poll: false,
   });
-  const { projects, loading: projectsLoading } = useProjects({ poll: false });
-  const { groups: envGroups, loading: envGroupsLoading } = useEnvGroups({
+  const {
+    projects,
+    loading: projectsLoading,
+    error: projectsError,
+  } = useProjects({ poll: false });
+  const {
+    groups: envGroups,
+    loading: envGroupsLoading,
+    error: envGroupsError,
+  } = useEnvGroups({
     poll: false,
   });
   // Blueprints are a first-class sidebar resource (w4/147). Webhooks stay out
   // on purpose: an endpoint is named by its URL, a workspace has a handful, and
   // the Webhooks page is one Navigation result away.
-  const { blueprints, loading: blueprintsLoading } = useBlueprints({
+  const {
+    blueprints,
+    loading: blueprintsLoading,
+    error: blueprintsError,
+  } = useBlueprints({
     poll: false,
   });
-  const { buildSources, loading: buildSourcesLoading } = useBuildSourcesList();
+  const {
+    buildSources,
+    loading: buildSourcesLoading,
+    error: buildSourcesError,
+  } = useBuildSourcesList();
 
   function select(run: () => void) {
     close();
@@ -221,6 +250,17 @@ function SearchResults({
     envGroupsLoading ||
     blueprintsLoading ||
     buildSourcesLoading;
+  // A list that failed may hold the match (w39/m1). One the caller may not
+  // read is a settled answer, not a missing one.
+  const incomplete = [
+    servicesError,
+    databasesError,
+    keyValuesError,
+    projectsError,
+    envGroupsError,
+    blueprintsError,
+    buildSourcesError,
+  ].some((error) => error && isTransientReadError(error));
 
   const filteredPages = pages.filter(
     (page) =>
@@ -297,7 +337,11 @@ function SearchResults({
   if (!showNavigation && !showResources) {
     return (
       <div role="status" className="py-6 text-center text-sm">
-        {t("common.topbarSearchEmpty")}
+        {t(
+          incomplete
+            ? "common.someResourcesUnloaded"
+            : "common.topbarSearchEmpty",
+        )}
       </div>
     );
   }
@@ -501,6 +545,14 @@ function SearchResults({
             <CommandItem disabled>{t("common.loading")}</CommandItem>
           ) : null}
         </CommandGroup>
+      ) : null}
+      {incomplete ? (
+        <p
+          role="status"
+          className="px-4 py-3 text-center text-xs text-muted-foreground"
+        >
+          {t("common.someResourcesUnloaded")}
+        </p>
       ) : null}
     </>
   );

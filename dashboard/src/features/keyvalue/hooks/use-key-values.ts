@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
+import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { KeyValuesDocument } from "@/graphql/definitions";
 import {
@@ -14,6 +15,8 @@ export interface UseKeyValuesResult {
   keyValues: KeyValueView[];
   loading: boolean;
   error: Error | undefined;
+  /** What is shown is older than a refresh that failed (`useKeptAnswer`). */
+  stale: boolean;
   /** Re-run the query (fire-and-forget; callers refresh the list after a write). */
   refetch: () => Promise<unknown>;
   /** Begin Apollo polling at the given cadence (while a row is still creating). */
@@ -39,17 +42,17 @@ export function useKeyValues({
 } = {}): UseKeyValuesResult {
   const { currentWorkspaceId } = useWorkspace();
   const resolved = currentWorkspaceId != null;
-  const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
-    KeyValuesDocument,
-    {
-      variables: { ownerId: currentWorkspaceId },
-      skip: !resolved,
-      fetchPolicy: PRIMED_FETCH_POLICY,
-      errorPolicy: "all",
-      pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
-      skipPollAttempt: skipPollWhenHidden,
-    },
-  );
+  const { data, loading, error, stale, refetch, startPolling, stopPolling } =
+    useKeptAnswer(
+      useQuery(KeyValuesDocument, {
+        variables: { ownerId: currentWorkspaceId },
+        skip: !resolved,
+        fetchPolicy: PRIMED_FETCH_POLICY,
+        errorPolicy: "none",
+        pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
+        skipPollAttempt: skipPollWhenHidden,
+      }),
+    );
 
   const keyValues = useMemo(() => toKeyValueViews(data?.keyValues), [data]);
 
@@ -57,6 +60,7 @@ export function useKeyValues({
     keyValues,
     loading: !resolved || loading,
     error,
+    stale,
     refetch,
     startPolling,
     stopPolling,

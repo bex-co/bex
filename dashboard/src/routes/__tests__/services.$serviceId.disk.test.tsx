@@ -60,6 +60,7 @@ function serverResult(
     autoscaling,
     loading: false,
     error: undefined,
+    stale: false,
     refetch: vi.fn(async () => []),
   };
 }
