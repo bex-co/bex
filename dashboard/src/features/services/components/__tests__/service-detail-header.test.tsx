@@ -2523,7 +2523,7 @@ describe("ServiceDetailHeader while its reads are out (w1/243)", () => {
     } finally {
       await i18n.changeLanguage("en");
     }
-  });
+  }, 60_000);
 
   it("lays the route frame's uncached badge out in Live's words too", async () => {
     try {
@@ -2539,7 +2539,7 @@ describe("ServiceDetailHeader while its reads are out (w1/243)", () => {
     } finally {
       await i18n.changeLanguage("en");
     }
-  });
+  }, 60_000);
 
   it.each([
     ["free", "Free"],

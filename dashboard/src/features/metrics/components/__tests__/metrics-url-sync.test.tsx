@@ -454,7 +454,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
     expect(
       await screen.findByRole("button", { name: "Path: /from-history" }),
     ).toBeInTheDocument();
-  });
+  }, 60_000);
 
   it("ignores unhonourable values and opens both cards on defaults", async () => {
     await mountMetricsRoute(

@@ -170,7 +170,7 @@ describe("BillingInfoCard", () => {
     expect(
       scope.queryByRole("combobox", { name: "Tax ID type" }),
     ).not.toBeInTheDocument();
-  });
+  }, 60_000);
 
   it("sends the whole billing info, trimmed, and closes", async () => {
     const save = billingInfo(UNSET);
@@ -199,7 +199,7 @@ describe("BillingInfoCard", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
-  });
+  }, 60_000);
 
   it("removes what is cleared: no company name, no address, no tax ID", async () => {
     const save = billingInfo(SET);

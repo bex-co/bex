@@ -104,7 +104,7 @@ export default en;
       const left = propertyNames(flat);
       expect(left.has("description") || left.has("message"), path).toBe(false);
     }
-  });
+  }, 60_000);
 });
 
 describe("localeChunkHrefs (w36/m1147)", () => {

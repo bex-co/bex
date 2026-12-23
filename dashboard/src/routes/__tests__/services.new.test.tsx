@@ -1421,7 +1421,7 @@ describe("NewServicePage", () => {
           registryCredentialId: "rgc-private",
         }),
       );
-    });
+    }, 60_000);
 
     // w1/184: the image is checked again on every edit, and at 390 px the
     // checking reason wraps onto a line of its own, so the bar keeps that

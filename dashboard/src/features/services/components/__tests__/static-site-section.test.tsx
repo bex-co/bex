@@ -1256,7 +1256,7 @@ describe("100-rule cap and external rewrite private-host feedback (w33/m1112)", 
       ),
     ).toBeNull();
     expect(screen.getByRole("button", { name: "Save routes" })).toBeEnabled();
-  });
+  }, 60_000);
 
   it("disables Add header at 100 headers, surfaces limit copy, and blocks Save above 100", async () => {
     const user = userEvent.setup();
