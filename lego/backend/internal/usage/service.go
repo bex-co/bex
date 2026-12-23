@@ -140,10 +140,10 @@ type Service struct {
 	// nil runs every pass, which is right for one replica.
 	Exclusive func(ctx context.Context, name string, fn func(context.Context) error) (bool, error)
 	// billingCache memoizes the Stripe reads BillingFor makes, keyed by
-	// (tenant, period), for a short TTL: /v1/usage is polled (dashboard every 60s)
-	// across three surfaces, but the billing figure only moves ~hourly, so this
-	// keeps that hot path off Stripe. Positive results only — errors are never
-	// cached, preserving the poll-as-retry graceful-degradation contract.
+	// (tenant, period), for billingCacheTTL. It merges reads made close together,
+	// from any of the three surfaces; the dashboard's 60 s poll outlasts an entry
+	// and reads Stripe again. Positive results only: errors are never cached, so
+	// the next poll retries (graceful degradation).
 	billingCache *core.TTLCache[*billing.Billing]
 	promHTTP     *http.Client
 	// BuildNamespace is BEX_BUILD_NAMESPACE — the namespace the operator runs
@@ -152,6 +152,12 @@ type Service struct {
 	// buildNamespace()), so the meter falls back to the App's own namespace.
 	BuildNamespace string
 }
+
+// billingCacheTTL is how long billingCache serves one Stripe read. Keep it below
+// the dashboard's 60 s poll: each bex-api replica has a cache of its own, so a
+// longer one shows a paid invoice as unpaid for longer, and can show it unpaid
+// again after another replica showed it paid.
+const billingCacheTTL = 30 * time.Second
 
 // BillingReader reads a workspace's real Stripe cost + finalized invoices
 // for [periodStart, periodEnd). Returns (nil, nil) when there is nothing real
@@ -485,7 +491,7 @@ func (s *Service) readBilling(ctx context.Context, tenantID string, now time.Tim
 	}
 	if s.billingCache != nil {
 		// Real wall-clock expiry (the cache's own clock), independent of s.Now().
-		s.billingCache.Put(key, b, time.Now().Add(core.PositiveTTL))
+		s.billingCache.Put(key, b, time.Now().Add(billingCacheTTL))
 	}
 	return b
 }

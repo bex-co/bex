@@ -47,4 +47,10 @@ The root `usage` resolver reads its selection (`gqlutil.Selects`) and asks `usag
 - **Service names:** creation and rename retain them, so a phone's read is not needed to capture them.
 - **Parity:** `totals` is GraphQL only, recorded in ADR018 (`bex-ahead-of-render.md`) and ADR023.
 
-Not measured on production: the change reaches it with the next deploy.
+## Production check (2026-12-23, `bex-canary`)
+
+- The running bex-api digest matched a pin that contains `d09f6e4cca`.
+- `totals` equalled the summed rows for 2026-12 (2,173 resources, 17 kinds) and 2026-11 (3,507 resources, 14 kinds).
+- Median of 12 client-side reads: `totals` 455 ms and 1 KB; `services.rows` 555 ms and 186 KB; an empty query 300 ms.
+- 38 usage reads made no `invoice_read`.
+- Nothing was measured before the change, so this shows no speedup, and the Billing page's Stripe figures were not read.

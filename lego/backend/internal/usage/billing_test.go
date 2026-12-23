@@ -111,7 +111,7 @@ func TestBillingCachedWithinTTL(t *testing.T) {
 			t.Fatalf("MonthToDate #%d: %v", i, err)
 		}
 	}
-	// Three usage reads (as the three surfaces / repeated polls would do) hit
+	// Three usage reads made close together (as the three surfaces may do) hit
 	// Stripe once — the rest are served from the TTL cache.
 	if len(reader.calls) != 1 {
 		t.Fatalf("BillingFor called %d times, want 1 (cached within TTL)", len(reader.calls))

@@ -19,7 +19,7 @@ User selection 2026-12-23: "use agent teams to verify all the proposals and then
 
 - [x] **236** — **Done 2026-12-23** — [A mobile release is refused while production's API lacks a field the app asks for](done/236.md) (~1h). `mobile/scripts/check-production-schema.js` checks it, before tagging and in the release workflow.
 - [x] **237** — **Done 2026-12-23** — [The stalled-body test survives a process stall of a few hundred milliseconds](done/237.md) (~30m). It keeps production's 2 s between the two timeouts; test only.
-- [ ] [238](238.md) — The usage billing cache says what it does, and w5/m1155 records its production check (~15m)
+- [x] **238** — **Done 2026-12-23** — [The usage billing cache says what it does, and w5/m1155 records its production check](done/238.md) (~15m). The cache has a lifetime constant of its own, still 30 s.
 - [ ] [239](239.md) — Board search explains a quoted phrase that finds nothing (~20m)
 
 ## Approved queue — 2026-12-21 (mobile performance)
