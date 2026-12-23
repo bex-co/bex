@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 // Package settingsguard is the Kratos settings-flow web hook of a workspace's
-// Google-login requirement (w7/m465, docs/ADR012-auth.md §9b). Render: while
+// Google-login requirement (w7/m465, docs/ADR012-auth.md §9b) and of the
+// verified email that linking a sign-in provider needs. Render: while
 // a member belongs to a workspace that enforces Google login, they "can't
 // change their Render account's associated email address" and "can't
 // disconnect" their Google account; "First, leave any such workspaces."
@@ -38,6 +39,11 @@ limitations under the License.
 // while unlinking Google only disconnects its own Google account, and the
 // workspace gate then refuses that member, because no linked Google account
 // matches their email.
+//
+// The guard also keeps one rule for every account, whatever its workspaces: a
+// provider is linked only to an account whose email is verified
+// (.pm/DO_NOT_DO.md #AUTH-UPSTREAM's one exception, ADR012 §9b). Unlinking
+// needs no verified email.
 //
 // Like the identity-claims verb it is mounted only on bex-api's
 // cluster-internal listener and authenticated by a static bearer
@@ -63,17 +69,22 @@ import (
 // settings method in the query: ?method=profile or ?method=oidc.
 const Path = "/internal/kratos/settings-guard"
 
-// The Kratos message ids of the two refusals, in the range Kratos leaves to
-// web hooks. The dashboard words them in its own language by id.
+// The Kratos message ids of the refusals, in the range Kratos leaves to web
+// hooks. The dashboard words them in its own language by id; 4100003 is its
+// own (dashboard/src/common/lib/ory/submit-throttle.ts).
 const (
 	MessageEmailChangeRefused = 4100001
 	MessageUnlinkRefused      = 4100002
+	MessageLinkUnverified     = 4100004
 )
 
 // oidcCallbackPath is where a Kratos oidc settings flow lands when it links a
 // provider: the hook then runs on the provider's callback. An unlink is the
-// settings flow's own POST, so a hook request from anywhere else is an unlink.
-const oidcCallbackPath = "/self-service/methods/oidc/callback/"
+// settings flow's own POST.
+const (
+	oidcCallbackPath = "/self-service/methods/oidc/callback/"
+	settingsPath     = "/self-service/settings"
+)
 
 // googleProvider is the Kratos oidc provider id of Google
 // (scripts/ops/lib/kratos-oidc-fragment.sh).
@@ -89,9 +100,11 @@ type Workspaces interface {
 }
 
 // Identities reads the stored identity a settings change starts from: its
-// email trait and whether it has a Google account linked. found=false is an
-// identity Kratos does not know; an error means Kratos could not answer.
+// email trait and whether it has a Google account linked, and whether that
+// email is verified. found=false (human=false) is an identity Kratos does not
+// know; an error means Kratos could not answer.
 type Identities interface {
+	EmailVerification(ctx context.Context, subject string) (human, verified bool, err error)
 	SettingsFacts(ctx context.Context, subject string) (email string, googleLinked, found bool, err error)
 }
 
@@ -163,7 +176,19 @@ func fromKratos(r *http.Request, token string) bool {
 
 // decide returns the refusal for this change, or nil to let it through.
 func (h *Handler) decide(ctx context.Context, method string, req request) (*kratosMessages, error) {
-	if method == "oidc" && (isLink(req.RequestURL) || (req.Unlink != "" && req.Unlink != googleProvider)) {
+	isLink := onPath(req.RequestURL, oidcCallbackPath)
+	// Only a request that is plainly an unlink skips the verified-email rule.
+	if method == "oidc" && (isLink || !onPath(req.RequestURL, settingsPath)) {
+		_, verified, err := h.Identities.EmailVerification(ctx, req.IdentityID)
+		if err != nil {
+			return nil, err
+		}
+		if !verified {
+			return refuse("#/", MessageLinkUnverified,
+				"Verify your email address before you connect another way to sign in.", nil), nil
+		}
+	}
+	if method == "oidc" && (isLink || (req.Unlink != "" && req.Unlink != googleProvider)) {
 		// Linking an account, or unlinking one that is not Google, leaves the
 		// Google account the requirement reads.
 		return nil, nil
@@ -189,11 +214,11 @@ func (h *Handler) decide(ctx context.Context, method string, req request) (*krat
 	return nil, nil
 }
 
-// isLink reports whether the hook runs on an oidc provider's callback,
-// wherever Kratos's public base URL mounts it.
-func isLink(requestURL string) bool {
+// onPath reports whether the hook runs on a request to path, wherever Kratos's
+// public base URL mounts it. A URL that does not parse is on no path.
+func onPath(requestURL, path string) bool {
 	u, err := url.Parse(requestURL)
-	return err == nil && strings.Contains(u.Path, oidcCallbackPath)
+	return err == nil && strings.Contains(u.Path, path)
 }
 
 // kratosMessages is the body that interrupts a Kratos flow: messages attached
@@ -215,11 +240,12 @@ type kratosMessage struct {
 }
 
 func refuse(pointer string, id int, text string, workspaces []string) *kratosMessages {
+	msgContext := map[string]any{}
+	if len(workspaces) > 0 {
+		msgContext["workspaces"] = workspaces
+	}
 	return &kratosMessages{Messages: []kratosFieldMessages{{
 		InstancePtr: pointer,
-		Messages: []kratosMessage{{
-			ID: id, Text: text, Type: "error",
-			Context: map[string]any{"workspaces": workspaces},
-		}},
+		Messages:    []kratosMessage{{ID: id, Text: text, Type: "error", Context: msgContext}},
 	}}}
 }

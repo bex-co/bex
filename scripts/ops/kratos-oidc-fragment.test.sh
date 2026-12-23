@@ -171,6 +171,10 @@ for name in guarded guard_only; do
   check "$name: the password method is not guarded" test "$(q "${!name}" '.selfservice.flows.settings.after.password')" = "null"
 done
 
+# Recovery's hooks live in the values file, not the fragment.
+check "recovery signs out the account's other sessions" \
+  test "$(yq -r '[.kratos.config.selfservice.flows.recovery.after.hooks[].hook] | join(",")' deploy/gitops/base/values/kratos.values.yaml)" = "revoke_active_sessions"
+
 # auth-secrets.sh writes the fragment from this library, and its dry run names
 # the providers and the guard without printing a secret. (It also reads a
 # developer's .env when one exists, which may enable github too.)

@@ -77,6 +77,7 @@ USER_PASS=password
 GUARD_PORT=4499
 GUARD_TOKEN=e2e-guard-token
 TMP="$(mktemp -d)"
+chmod 755 "$TMP" # Kratos reads its mounted config as its own user
 GUARD_PID=""
 
 cleanup() {
@@ -468,6 +469,9 @@ assert code == 400 and 4100001 in ids and current_email() == email, f'refused em
 # password first (the password method is not guarded).
 code, _ = settings({'method': 'password', 'password': 'a-long-e2e-only-passphrase-42'}, 'allow')
 assert code == 200, f'setting a password = {code}'
+# A refused link links nothing.
+landed = link('gitlab', 'refuse')
+assert linked() == ['google'], f'a refused link landed on {landed}, linked {linked()}'
 # A member of an enforcing workspace (w7/085): linking another provider and
 # unlinking it again pass, as on Render; Google's unlink is refused. The
 # dashboard names the provider an unlink removes in the flow's
@@ -505,15 +509,15 @@ assert code == 200 and current_email() == email, f'an allowed profile change = {
 calls = changed_calls(2)
 assert len(calls) == 2 and calls[1]['saved_email'] == email, calls
 log = [json.loads(line) for line in open(os.path.join(tmp, 'guard.log'))]
-assert [e['path'].split('method=')[1] for e in log] == ['profile', 'oidc', 'oidc', 'oidc', 'oidc', 'profile', 'profile'], [e['path'] for e in log]
+assert [e['path'].split('method=')[1] for e in log] == ['profile', 'oidc', 'oidc', 'oidc', 'oidc', 'oidc', 'profile', 'profile'], [e['path'] for e in log]
 assert all(e['auth'] == 'Bearer ' + guard_token for e in log), 'the guard was not sent its bearer'
 first = log[0]['body']
 assert first['identity_id'] == ident and first['email'] == 'personal@gmail.example' and '/self-service/settings' in first['request_url'], first
 oidc = [e['body'] for e in log if 'method=oidc' in e['path']]
-assert '/self-service/methods/oidc/callback/gitlab' in oidc[0]['request_url'] and oidc[0]['unlink'] == '', oidc[0]
-assert [b['unlink'] for b in oidc[1:]] == ['gitlab', 'google', ''], 'the hook did not get the unlink the client named: %r' % oidc
-assert all('/self-service/settings' in b['request_url'] for b in oidc[1:]), oidc
-print('  ✓ 4h the settings guard refused an email change, let GitLab link and unlink, refused Google\'s unlink named or not, and let a name change through')
+assert all('/self-service/methods/oidc/callback/gitlab' in b['request_url'] and b['unlink'] == '' for b in oidc[:2]), oidc[:2]
+assert [b['unlink'] for b in oidc[2:]] == ['gitlab', 'google', ''], 'the hook did not get the unlink the client named: %r' % oidc
+assert all('/self-service/settings' in b['request_url'] for b in oidc[2:]), oidc
+print('  ✓ 4h the settings guard refused an email change and a link, let GitLab link and unlink, refused Google\'s unlink named or not, and let a name change through')
 print('  ✓ 4h the after-save hook got the identity once each allowed change was saved, and its 500 failed neither (w7/105)')
 
 os.kill(int(guard_pid), signal.SIGTERM)

@@ -11,7 +11,9 @@
 #
 #   RECOVERY:     admin-create identity → submit recovery → pull the code from
 #                 Mailpit → complete it → change the password in the privileged
-#                 session → the NEW password logs in and the OLD one is rejected.
+#                 session → the NEW password logs in and the OLD one is rejected;
+#                 a session opened before the recovery is signed out, and the
+#                 recovering one is not.
 #   VERIFICATION: register a fresh identity → the verification mail arrives →
 #                 submit its code → the identity's address flips to verified.
 #   NEGATIVE:     a garbage recovery code is rejected (no session); recovery for
@@ -25,7 +27,7 @@
 # forgot-password → reset-password click-through stays a manual browser check (t005).
 #
 # Self-contained: Kratos + Mailpit as throwaway Docker containers. Requires:
-# docker, curl, python3.
+# docker, curl, python3, yq (mikefarah v4).
 #
 # Usage: scripts/auth-mail-e2e.sh
 set -euo pipefail
@@ -37,6 +39,7 @@ KRATOS_PUB=http://localhost:4433
 KRATOS_ADM=http://localhost:4434
 MAILPIT_API=http://localhost:8025
 TMP="$(mktemp -d)"
+chmod 755 "$TMP" # Kratos reads its mounted config as its own user
 
 cleanup() {
   docker rm -f "$MAILPIT" "$KRATOS" >/dev/null 2>&1 || true
@@ -99,6 +102,8 @@ JSON
 # (docs/ADR012-auth.md §11). connection_uri points at Mailpit over the shared netns;
 # disable_starttls is the plaintext-relay switch (Mailpit offers no TLS locally —
 # the prod SendGrid URI is smtps:// instead).
+# recovery.after is read from those values, so the test runs production's hooks.
+RECOVERY_AFTER="$(yq -o=json -I=0 '.kratos.config.selfservice.flows.recovery.after' deploy/gitops/base/values/kratos.values.yaml)"
 cat >"$TMP/kratos.yaml" <<YAML
 dsn: memory
 serve:
@@ -130,6 +135,7 @@ selfservice:
       enabled: true
       use: code
       ui_url: $KRATOS_PUB/recovery-stub
+      after: $RECOVERY_AFTER
     verification:
       enabled: true
       use: code
@@ -275,9 +281,15 @@ rec_email = 'recover-me@bex.co'
 old_pw, new_pw = 'OldPassw0rd!123', 'NewPassw0rd!456'
 admin_create_identity(rec_email, old_pw)
 
+def whoami(token=None):
+    """The session's /sessions/whoami status: the token's, or the jar's cookie's."""
+    if token:
+        return req('GET', f'{kratos_pub}/sessions/whoami', headers={'X-Session-Token': token}, opener=_nocookie)[0]
+    return req('GET', f'{kratos_pub}/sessions/whoami')[0]
+
 # Sanity: the old password logs in before the reset.
-st, _ = password_login(rec_email, old_pw)
-if st != 200:
+st, earlier = password_login(rec_email, old_pw)
+if st != 200 or whoami(earlier) != 200:
     fail(f'precondition: old password should log in, got {st}')
 
 # Init a browser recovery flow, submit the email → Kratos mails a code.
@@ -299,6 +311,12 @@ settings_flow_id = urllib.parse.parse_qs(urllib.parse.urlparse(redirect).query).
 if not settings_flow_id:
     fail(f'no settings flow id in the recovery redirect: {redirect}')
 print('  ✓ valid code accepted → privileged session + settings handoff')
+
+if whoami(earlier) != 401:
+    fail(f'a session opened before the recovery answers {whoami(earlier)}, want 401')
+if whoami() != 200:
+    fail(f'the recovering session answers {whoami()}, want 200')
+print('  ✓ the earlier session is signed out; the recovering one is not')
 
 # Change the password inside that privileged session (cookie carried by the jar).
 _, sflow = req('GET', f'{kratos_pub}/self-service/settings/flows?id={settings_flow_id}')

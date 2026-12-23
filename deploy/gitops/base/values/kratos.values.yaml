@@ -188,6 +188,12 @@ kratos:
           enabled: true
           use: code
           ui_url: https://dashboard.bex.co/auth/forgot-password
+          # Completing recovery ends the account's every other Kratos session;
+          # the recovering browser keeps its own and goes on to set a password.
+          # OAuth tokens are Hydra's and are not touched.
+          after:
+            hooks:
+              - hook: revoke_active_sessions
         settings:
           ui_url: https://dashboard.bex.co/settings
           # A user who has a second factor must present it (aal2) before

@@ -38,6 +38,7 @@ func (f fakeWorkspaces) GoogleLoginWorkspaces(_ context.Context, subject string)
 type fakeIdentity struct {
 	email        string
 	googleLinked bool
+	unverified   bool
 }
 
 type fakeIdentities struct {
@@ -53,7 +54,16 @@ func (f fakeIdentities) SettingsFacts(_ context.Context, subject string) (string
 	return id.email, id.googleLinked, ok, nil
 }
 
+func (f fakeIdentities) EmailVerification(_ context.Context, subject string) (bool, bool, error) {
+	if f.err != nil {
+		return false, false, f.err
+	}
+	id, ok := f.ids[subject]
+	return ok, ok && !id.unverified, nil
+}
+
 const (
+	unverifiedUser = "33333333-3333-4333-8333-333333333333"
 	enforcedMember = "11111111-1111-4111-8111-111111111111"
 	freeMember     = "22222222-2222-4222-8222-222222222222"
 	token          = "guard-token"
@@ -70,6 +80,7 @@ func newHandler() *Handler {
 		Identities: fakeIdentities{ids: map[string]fakeIdentity{
 			enforcedMember: {email: "person@acme.example", googleLinked: true},
 			freeMember:     {email: "free@acme.example", googleLinked: true},
+			unverifiedUser: {email: "new@acme.example", unverified: true},
 		}},
 	}
 }
@@ -138,6 +149,41 @@ func TestTheGuardRefusesOnlyWhatRenderRefuses(t *testing.T) {
 	}
 }
 
+// A provider is linked only to an account whose email is verified. Unlinking
+// one, and a profile change, need no verified email; a request that is not
+// plainly an unlink is held to the rule.
+func TestLinkingAProviderNeedsAVerifiedEmail(t *testing.T) {
+	for name, tc := range map[string]struct {
+		method, identity, requestURL, unlink string
+		refused                              bool
+	}{
+		"an unverified account's link":           {"oidc", unverifiedUser, githubCallback, "", true},
+		"a link that also names an unlink":       {"oidc", unverifiedUser, githubCallback, "github", true},
+		"a request URL that does not parse":      {"oidc", unverifiedUser, "https://h%zz/self-service/settings", "github", true},
+		"a request URL on neither path":          {"oidc", unverifiedUser, "https://auth.bex.co/", "github", true},
+		"the settings path only in the query":    {"oidc", unverifiedUser, githubCallback + "&x=/self-service/settings", "github", true},
+		"a callback path that names both":        {"oidc", unverifiedUser, "https://auth.bex.co/self-service/methods/oidc/callback/github%2Fself-service%2Fsettings", "github", true},
+		"an identity Kratos does not know":       {"oidc", "unknown", githubCallback, "", true},
+		"a verified account's link":              {"oidc", freeMember, githubCallback, "", false},
+		"an unverified account's unlink":         {"oidc", unverifiedUser, settingsPost, "github", false},
+		"an unverified account's profile change": {"profile", unverifiedUser, settingsPost, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, out := hook(t, newHandler(), tc.method, request{IdentityID: tc.identity, Email: "new@acme.example", RequestURL: tc.requestURL, Unlink: tc.unlink}, token)
+			if !tc.refused {
+				if status != http.StatusOK || len(out.Messages) != 0 {
+					t.Fatalf("hook = %d %+v, want 200 with no message", status, out)
+				}
+				return
+			}
+			if status != http.StatusForbidden || len(out.Messages) != 1 || out.Messages[0].InstancePtr != "#/" ||
+				len(out.Messages[0].Messages) != 1 || out.Messages[0].Messages[0].ID != MessageLinkUnverified {
+				t.Fatalf("hook = %d %+v, want 403 with message %d on the form", status, out, MessageLinkUnverified)
+			}
+		})
+	}
+}
+
 // The email refusal sits on the email field; the unlink one on the form.
 func TestTheRefusalPointsAtWhatItRefuses(t *testing.T) {
 	h := newHandler()
@@ -165,6 +211,10 @@ func TestTheGuardFailsClosed(t *testing.T) {
 		if status, _ := hook(t, h, "profile", body, token); status != http.StatusServiceUnavailable {
 			t.Fatalf("%s = %d, want 503", name, status)
 		}
+	}
+	down := &Handler{Token: token, Workspaces: newHandler().Workspaces, Identities: fakeIdentities{err: errors.New("kratos down")}}
+	if status, _ := hook(t, down, "oidc", request{IdentityID: freeMember, RequestURL: githubCallback}, token); status != http.StatusServiceUnavailable {
+		t.Fatalf("a link with kratos down = %d, want 503", status)
 	}
 	for name, tc := range map[string]struct {
 		method string
