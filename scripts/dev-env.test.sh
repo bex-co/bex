@@ -376,11 +376,15 @@ for sub in $subcommands; do
   assert_help 10 "$sub" -h
   assert_refused 10 "$sub" --dry-rnu
   assert_refused 10 "$sub" tea-abc surplus
+  assert_ran "$fn []" 10 "$sub" "#" what the README says about --help
 done
 assert_ran "cmd_down [--dry-run]" 10 down --dry-run
 assert_ran "cmd_agent_netpol [tea-abc]" 10 agent-netpol tea-abc
 assert_ran "cmd_agent_openrouter [tea-abc]" 10 agent-openrouter tea-abc
 assert_refused 10 down --dry-run surplus
+assert_ran "cmd_down [--dry-run]" 10 down --dry-run "#" only print
+assert_refused 10 down --dry-rnu "#" only print
+assert_refused 10 status "#1"
 assert_refused 10 down ""
 assert_help --help
 assert_help 10 --help

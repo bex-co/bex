@@ -2020,6 +2020,14 @@ cmd_agent_down() {
 }
 
 # --- entrypoint -------------------------------------------------------------
+# Interactive zsh passes a pasted line's trailing `# comment` as arguments, so a
+# bare `#` ends them, as it does in bash.
+args=()
+for arg in "$@"; do
+  [ "$arg" != "#" ] || break
+  args+=("$arg")
+done
+set -- ${args[@]+"${args[@]}"}
 for arg in "$@"; do
   case "$arg" in
   -h | --help) print_usage; exit 0 ;;
