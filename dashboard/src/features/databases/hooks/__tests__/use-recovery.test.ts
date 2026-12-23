@@ -1,11 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 import { Kind, type DocumentNode, type SelectionSetNode } from "graphql";
 import { useRecovery } from "@/features/databases/hooks/use-recovery";
 import {
   DatabaseExportLinksDocument,
   DatabaseExportsDocument,
+  DatabaseRecoveryInfoDocument,
 } from "@/graphql/definitions";
 
 const useQuery = vi.fn();
@@ -45,34 +47,39 @@ beforeEach(() => {
     stopPolling,
   });
   useMutation
+    .mockReturnValue([vi.fn(), { loading: false }])
     .mockReturnValueOnce([createExportMutation, { loading: false }])
     .mockReturnValueOnce([recoverMutation, { loading: false }]);
 });
 
 describe("useRecovery post-create identity", () => {
   it("does not poll exports while recovery information is unreadable", () => {
-    const infoError = new Error("forbidden");
+    const infoError = codedGraphQLError("FORBIDDEN");
     const startExportPolling = vi.fn();
     const stopExportPolling = vi.fn();
-    useQuery
-      .mockReturnValueOnce({
-        data: {
-          databaseRecoveryInfo: {
-            enabled: true,
-            earliestRecoveryTime: "2026-07-13T12:00:00Z",
-            latestRecoveryTime: "2026-07-14T12:00:00Z",
-            backups: [],
-          },
+    // By document: a refused answer renders the hook twice.
+    const info = {
+      data: {
+        databaseRecoveryInfo: {
+          enabled: true,
+          earliestRecoveryTime: "2026-07-13T12:00:00Z",
+          latestRecoveryTime: "2026-07-14T12:00:00Z",
+          backups: [],
         },
-        error: infoError,
-        loading: false,
-      })
-      .mockReturnValueOnce({
-        data: undefined,
-        refetch: vi.fn(async () => undefined),
-        startPolling: startExportPolling,
-        stopPolling: stopExportPolling,
-      });
+      },
+      error: infoError,
+      loading: false,
+      client: { cache: { evict: vi.fn() } },
+    };
+    const exports = {
+      data: undefined,
+      refetch: vi.fn(async () => undefined),
+      startPolling: startExportPolling,
+      stopPolling: stopExportPolling,
+    };
+    useQuery.mockImplementation((document) =>
+      document === DatabaseRecoveryInfoDocument ? info : exports,
+    );
 
     const { result } = renderHook(() => useRecovery("dpg-source"));
 

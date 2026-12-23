@@ -40,12 +40,12 @@ const AVAILABLE = { status: "available", suspended: "not_suspended" };
 
 function mount(
   initial: { status: string; suspended: string },
-  { pagePolls = true } = {},
+  { pagePolls = true, broken = false } = {},
 ) {
   const server = {
     database: initial,
     /** A running database whose reads fail anyway. */
-    broken: false,
+    broken,
     asked: [] as string[],
   };
   const client = new ApolloClient({
@@ -156,15 +156,25 @@ describe("InsightsPanel of a database that runs no queries", () => {
   });
 
   it("still shows the error when a running database's reads fail", async () => {
-    const { server, red } = mount(AVAILABLE);
-    await screen.findByText("7798 kB");
-    server.broken = true;
-    act(() => screen.getByRole("button", { name: /refresh/i }).click());
+    const { red } = mount(AVAILABLE, { broken: true });
 
     await waitFor(() => expect(red()).toBe(5));
     expect(
       screen.getAllByText("Unavailable — this data could not be read."),
     ).toHaveLength(5);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("keeps the insights it has when a refresh of them fails (w39/m1)", async () => {
+    const { server, red } = mount(AVAILABLE);
+    await screen.findByText("7798 kB");
+    server.broken = true;
+    act(() => screen.getByRole("button", { name: /refresh/i }).click());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't refresh this page. Showing the last loaded details.",
+    );
+    expect(screen.getByText("7798 kB")).toBeInTheDocument();
+    expect(red()).toBe(0);
   });
 });
