@@ -34,6 +34,10 @@
 # .github/workflows/clusterapi-validate.yml.
 # Requires: yq v4.
 set -euo pipefail
+
+# A check reads its text from a here-string (`grep -q … <<<"$text"`), never
+# through a pipe. grep -q exits at its first match, and under pipefail the
+# writer it leaves behind can die of SIGPIPE, so a match reads as a miss.
 cd "$(dirname "$0")/.."
 
 # Non-interactive shells can miss the local toolchain. Preserve an explicit
@@ -178,16 +182,16 @@ while read -r md infra cfg; do
   fi
   case "$img" in
     bex-worker-k8s-*)
-      if echo "$prek" | grep -qE "$FORBIDDEN"; then
+      if grep -qE "$FORBIDDEN" <<<"$prek"; then
         echo "FAIL: baked pool $md (KubeadmConfigTemplate $cfg) still has a download/pull/trimmed-apt line — the snapshot already carries the runtime:" >&2
         echo "$prek" | grep -nE "$FORBIDDEN" | sed 's/^/    /' >&2; fail=1
       fi
-      if ! echo "$prek" | grep -Fq "/usr/local/bin/containerd --version | grep -q ' v$pk_containerd '"; then
+      if ! grep -Fq "/usr/local/bin/containerd --version | grep -q ' v$pk_containerd '" <<<"$prek"; then
         echo "FAIL: baked pool $md does not fail closed when its snapshot containerd differs from v$pk_containerd" >&2; fail=1
       fi
       ;;
     ubuntu-24.04)
-      if ! echo "$prek" | grep -qE "$BUILDS_RUNTIME"; then
+      if ! grep -qE "$BUILDS_RUNTIME" <<<"$prek"; then
         echo "FAIL: ubuntu pool $md (KubeadmConfigTemplate $cfg) has imageName ubuntu-24.04 but its preKubeadmCommands no longer download the runtime — nodes would boot with no container runtime. Flip imageName to bex-worker or restore the downloads." >&2; fail=1
       fi
       ;;
@@ -214,9 +218,9 @@ fi
 # and both also emit an unrelated transfer config_path. The bootstrap must scope
 # its replacement and verification to the CRI registry section only.
 tenant_prek="$(yq -N 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-tenant-0") | .spec.template.spec.preKubeadmCommands[]' "$OVERLAY")"
-if ! echo "$tenant_prek" | grep -Fq '\[plugins\..*cri.*\.registry\]' \
-  || ! echo "$tenant_prek" | grep -Fq 's#^([[:space:]]*)config_path =.*#\1config_path = "/etc/containerd/certs.d"#' \
-  || ! echo "$tenant_prek" | grep -Fq 'config_path = "/etc/containerd/certs.d"'; then
+if ! grep -Fq '\[plugins\..*cri.*\.registry\]' <<<"$tenant_prek" \
+  || ! grep -Fq 's#^([[:space:]]*)config_path =.*#\1config_path = "/etc/containerd/certs.d"#' <<<"$tenant_prek" \
+  || ! grep -Fq 'config_path = "/etc/containerd/certs.d"' <<<"$tenant_prek"; then
   echo "FAIL: bex-tenant-0 must configure and verify only containerd's CRI registry config_path" >&2
   fail=1
 fi
@@ -229,30 +233,30 @@ echo "==> $OVERLAY kubeadm bootstraps restart containerd after config generation
 while read -r kind name; do
   [ -n "$kind" ] || continue
   prek="$(yq -N "select(.kind==\"$kind\" and .metadata.name==\"$name\") | (.spec.kubeadmConfigSpec.preKubeadmCommands // .spec.template.spec.preKubeadmCommands)[]" "$OVERLAY")"
-  if ! echo "$prek" | grep -q 'systemctl restart containerd'; then
+  if ! grep -q 'systemctl restart containerd' <<<"$prek"; then
     echo "FAIL: $kind/$name must restart containerd after writing config.toml so kubeadm sees the CRI plugin" >&2
     fail=1
   fi
-  if echo "$prek" | grep -q 'systemctl start containerd'; then
+  if grep -q 'systemctl start containerd' <<<"$prek"; then
     echo "FAIL: $kind/$name uses 'systemctl start containerd'; an already-active package service would retain its stale non-CRI config" >&2
     fail=1
   fi
-  if echo "$prek" | grep -q 'enable_unprivileged_ports'; then
+  if grep -q 'enable_unprivileged_ports' <<<"$prek"; then
     echo "FAIL: $kind/$name overrides containerd's enable_unprivileged_ports; tenant services bind ports below 1024 through its default" >&2
     fail=1
   fi
   # w5/171: tenants may pull from any public registry, so containerd itself
   # must never reach the instance-metadata service from the node network.
-  if ! echo "$prek" | grep -q 'socket cgroupv2 level 2 "system.slice/containerd.service" ip daddr 169.254.0.0/16 counter reject' \
-    || ! echo "$prek" | grep -q 'ExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft' \
-    || ! echo "$prek" | grep -q "nft list table inet bex_containerd_egress"; then
+  if ! grep -q 'socket cgroupv2 level 2 "system.slice/containerd.service" ip daddr 169.254.0.0/16 counter reject' <<<"$prek" \
+    || ! grep -q 'ExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft' <<<"$prek" \
+    || ! grep -q "nft list table inet bex_containerd_egress" <<<"$prek"; then
     echo "FAIL: $kind/$name must deny containerd's cgroup link-local egress (w5/171) and verify the table after restarting containerd" >&2
     fail=1
   fi
   # The egress rule loads from a systemd drop-in written during bootstrap;
   # restarting containerd without a daemon-reload never reads it, so the table
   # check after it fails and the node never bootstraps.
-  if ! echo "$prek" | grep -q 'systemctl daemon-reload'; then
+  if ! grep -q 'systemctl daemon-reload' <<<"$prek"; then
     echo "FAIL: $kind/$name must systemctl daemon-reload before restarting containerd, or its egress drop-in is never loaded" >&2
     fail=1
   fi
@@ -356,7 +360,7 @@ while read -r pool infra ceiling; do
   [ -n "$pool" ] || continue
   pg="$(yq -N ea "[select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$infra\") | .spec.template.spec.placementGroupName] | .[0] // \"\"" "$OVERLAY" "$SANDBOX_OVERLAY")"
   [ -n "$pg" ] || continue
-  if ! printf '%s\n' "$declared_pgs" | grep -qx "$pg"; then
+  if ! grep -qx "$pg" <<<"$declared_pgs"; then
     echo "FAIL: $pool ($infra) uses placement group '$pg', which the HetznerCluster does not declare as a spread group" >&2
     fail=1
     continue
@@ -864,7 +868,7 @@ done
 while read -r md; do
   [ -n "$md" ] || continue
   pool="$(md_hint "$md" capacity.cluster-autoscaler.kubernetes.io/taints | sed -n "s#^$SERVING_KEY=\([^:]*\):NoSchedule\$#\1#p")"
-  if [ -z "$pool" ] || ! printf '%s\n' $serving_pools | grep -qx "$pool"; then
+  if [ -z "$pool" ] || ! grep -qx "$pool" <<<"$(printf '%s\n' $serving_pools)"; then
     echo "FAIL: $md carries the $SERVING_KEY taint but no tier in $TIERS_FILE routes to its pool ('$pool')" >&2
     fail=1
   fi
@@ -1029,7 +1033,7 @@ if [ -f "$PACKER" ]; then
     fail=1
   fi
   control_plane_prek="$(yq -N 'select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.preKubeadmCommands[]' "$OVERLAY")"
-  if echo "$control_plane_prek" | grep -Eq 'github\.com/(opencontainers|containerd)|pkgs\.k8s\.io|apt-get (update|install)|kubeadm config images pull'; then
+  if grep -Eq 'github\.com/(opencontainers|containerd)|pkgs\.k8s\.io|apt-get (update|install)|kubeadm config images pull' <<<"$control_plane_prek"; then
     echo "FAIL: control-plane bootstrap must consume the reviewed snapshot, not download privileged node artifacts" >&2
     fail=1
   fi
@@ -1052,16 +1056,16 @@ fi
 # together), so the same-origin .sha256/.sha512 download must never return.
 echo "==> $SANDBOX_OVERLAY verifies gVisor against repository-pinned digests"
 sandbox_prek="$(yq -N 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-sandbox") | .spec.template.spec.preKubeadmCommands[]' "$SANDBOX_OVERLAY")"
-if ! echo "$sandbox_prek" | grep -q 'ExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft' \
-  || ! echo "$sandbox_prek" | grep -q "nft list table inet bex_containerd_egress"; then
+if ! grep -q 'ExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft' <<<"$sandbox_prek" \
+  || ! grep -q "nft list table inet bex_containerd_egress" <<<"$sandbox_prek"; then
   echo "FAIL: bex-sandbox must deny containerd's cgroup link-local egress (w5/171)" >&2
   fail=1
 fi
-if echo "$sandbox_prek" | grep -Eq 'wget.*\.sha(256|512)'; then
+if grep -Eq 'wget.*\.sha(256|512)' <<<"$sandbox_prek"; then
   echo "FAIL: sandbox bootstrap must not co-fetch gVisor checksum files — the repository-pinned digest is the trust anchor" >&2
   fail=1
 fi
-if ! echo "$sandbox_prek" | grep -Fq 'test "$ARCH" = x86_64'; then
+if ! grep -Fq 'test "$ARCH" = x86_64' <<<"$sandbox_prek"; then
   echo "FAIL: sandbox bootstrap must fail closed on a non-x86_64 architecture (the pin only covers the pool's cpx32/cx33 shape)" >&2
   fail=1
 fi
@@ -1115,7 +1119,7 @@ done
 # after it fails, and no CAPD node ever bootstraps (2026-11-03).
 echo "==> $CAPD_OVERLAY reloads systemd before restarting containerd with its egress drop-in"
 while IFS= read -r block; do
-  if echo "$block" | grep -q '20-bex-egress.conf' && ! echo "$block" | grep -q 'systemctl daemon-reload'; then
+  if grep -q '20-bex-egress.conf' <<<"$block" && ! grep -q 'systemctl daemon-reload' <<<"$block"; then
     echo "FAIL: $CAPD_OVERLAY writes the containerd egress drop-in without systemctl daemon-reload before the restart" >&2
     fail=1
   fi
@@ -1126,9 +1130,9 @@ done < <(yq -o=json -I=0 -N '[.. | select(has("preKubeadmCommands")) | .preKubea
 # instead. It may differ from production's rule, but never drop the deny.
 echo "==> $CAPD_OVERLAY still denies the metadata address from the node host"
 while IFS= read -r block; do
-  if echo "$block" | grep -q '20-bex-egress.conf' \
-    && { ! echo "$block" | grep -q 'ip daddr 169.254.169.254 counter reject' \
-      || ! echo "$block" | grep -q "nft list table inet bex_containerd_egress | grep -q '169.254.169.254'"; }; then
+  if grep -q '20-bex-egress.conf' <<<"$block" \
+    && { ! grep -q 'ip daddr 169.254.169.254 counter reject' <<<"$block" \
+      || ! grep -q "nft list table inet bex_containerd_egress | grep -q '169.254.169.254'" <<<"$block"; }; then
     echo "FAIL: $CAPD_OVERLAY writes the containerd egress drop-in without denying 169.254.169.254 and verifying the table" >&2
     fail=1
   fi
@@ -1192,7 +1196,7 @@ done < <(
 for site in "${image_volume_sites[@]}"; do
   read -r kind name path <<<"$site"
   gates="$(overlay_one "$kind" "$name" "$path.\"feature-gates\"")"
-  if ! printf '%s\n' "$gates" | tr ',' '\n' | grep -qx 'ImageVolume=true'; then
+  if ! grep -qx 'ImageVolume=true' <<<"${gates//,/$'\n'}"; then
     echo "FAIL: $kind/$name $path feature-gates is '$gates', want ImageVolume=true among them (w6/m624): the operator's health-probe image volume needs it there" >&2
     fail=1
   fi
@@ -1305,9 +1309,9 @@ if [ -f "$METAL_OVERLAY" ]; then
     fail=1
   fi
   kata_url="$(echo "$metal_prek" | grep -oE 'github\.com/kata-containers/kata-containers/releases/download/[0-9]+\.[0-9]+\.[0-9]+/kata-static-[0-9.]+-amd64\.tar\.zst' | sort -u || true)"
-  if [ "$(printf '%s\n' "$kata_url" | grep -c .)" -ne 1 ] || ! echo "$metal_prek" | grep -qE 'KATA_SHA256=[0-9a-f]{64};' \
-    || ! echo "$metal_prek" | grep -Fq 'echo "$KATA_SHA256  kata-static.tar.zst" | sha256sum -c -' \
-    || echo "$metal_prek" | grep -Eq 'wget.*\.sha(256|512)'; then
+  if [ "$(printf '%s\n' "$kata_url" | grep -c .)" -ne 1 ] || ! grep -qE 'KATA_SHA256=[0-9a-f]{64};' <<<"$metal_prek" \
+    || ! grep -Fq 'echo "$KATA_SHA256  kata-static.tar.zst" | sha256sum -c -' <<<"$metal_prek" \
+    || grep -Eq 'wget.*\.sha(256|512)' <<<"$metal_prek"; then
     echo "FAIL: $METAL_OVERLAY must download Kata from one versioned static release and verify it against a SHA-256 pinned here (never a co-fetched checksum)" >&2
     fail=1
   fi
@@ -1315,8 +1319,8 @@ if [ -f "$METAL_OVERLAY" ]; then
     echo "FAIL: $METAL_OVERLAY kubelet must request a CA-signed serving certificate (w2/m81)" >&2
     fail=1
   fi
-  if ! yq -N 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-sandbox-metal") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.register-with-taints' "$METAL_OVERLAY" \
-    | grep -q 'bex.co/sandbox=true:NoSchedule'; then
+  metal_taints="$(yq -N 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-sandbox-metal") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.register-with-taints' "$METAL_OVERLAY")"
+  if ! grep -q 'bex.co/sandbox=true:NoSchedule' <<<"$metal_taints"; then
     echo "FAIL: $METAL_OVERLAY must register its node with the bex.co/sandbox NoSchedule taint" >&2
     fail=1
   fi

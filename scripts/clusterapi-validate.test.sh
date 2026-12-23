@@ -82,7 +82,7 @@ assert() {
     fails=$((fails + 1))
     return
   fi
-  if [ -n "$needle" ] && ! printf '%s' "$err" | grep -qF "$needle"; then
+  if [ -n "$needle" ] && ! grep -qF "$needle" <<<"$err"; then
     echo "FAIL: $label — stderr did not name '$needle'" >&2
     printf '%s\n' "$err" | sed 's/^/    /' >&2
     fails=$((fails + 1))
@@ -535,6 +535,17 @@ assert "an exemption left behind by a removed template" 1 "$d" "names HCloudMach
 d="$(fixture public-network-control-plane)"
 yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name=="bex-control-plane-k135") | .metadata.name) = "bex-control-plane-k136"' "$d/cluster.yaml"
 assert "a new dual-stack control-plane template" 0 "$d"
+
+# ── No check pipes its text into `grep -q` ───────────────────────────────────
+# The race clusterapi-validate.sh's header describes lost about one match in 600
+# on a busy Linux machine, and failed a case on a check it never touched.
+if piped="$(grep -nE '^[^#]*(echo|printf|yq|jq) .*[|] *grep -[a-zA-Z]*q|^ *[|] *grep -[a-zA-Z]*q' "$SCRIPT")"; then
+  echo "FAIL: clusterapi-validate.sh pipes a check into grep -q; read the text from a here-string:" >&2
+  printf '%s\n' "$piped" >&2
+  fails=$((fails + 1))
+else
+  echo "ok: no check pipes its text into grep -q"
+fi
 
 # ── GREEN: the real tree, with no overrides at all ───────────────────────────
 if "$SCRIPT" >/dev/null 2>&1; then
