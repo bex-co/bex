@@ -13,16 +13,18 @@ Deploy, debug, and monitor applications on [bex](https://bex.co) from Claude Cod
 In Claude Code:
 
 ```text
-/plugin marketplace add bex-co/bex
+/plugin marketplace add bex-co/bex-plugin-claude-code
 /plugin install bex@bex-plugins
 ```
 
-`bex-co/bex` is a large repository. From a shell, a sparse checkout fetches only the plugin:
+Or from a shell:
 
 ```sh
-claude plugin marketplace add bex-co/bex --sparse .claude-plugin plugins
+claude plugin marketplace add bex-co/bex-plugin-claude-code
 claude plugin install bex@bex-plugins
 ```
+
+A Claude Code that already added `bex-plugins` from `bex-co/bex` keeps updating from there; to switch, run `claude plugin marketplace remove bex-plugins` first, which also uninstalls the plugin, then add and install as above.
 
 ## Requirements
 
@@ -32,4 +34,4 @@ The `bex blueprints validate` suggestion needs the bex CLI (https://bex.co/docs/
 
 This directory is generated: edit `lego/cli/internal/skills/packgen/plugin/` and the skills pack in `lego/cli/internal/skills/`, then run `go run ./hack/plugins` from `lego/cli`.
 
-`go run ./hack/plugins -claude-code-marketplace <empty dir> -claude-code-source <owner>/<repo>` from `lego/cli` writes this plugin and its marketplace as a GitHub repository of their own holds them, for `/plugin marketplace add <owner>/<repo>` instead of `bex-co/bex` (w4/787): the plugin at the repository's root, or under `-claude-code-dir`, with this README's install steps naming that repository and without this section.
+On `main`, `.github/workflows/sync-plugins.yml` publishes this directory and its marketplace to [`bex-co/bex-plugin-claude-code`](https://github.com/bex-co/bex-plugin-claude-code) once its tests pass (`go run ./hack/plugins -claude-code-marketplace <empty dir> -claude-code-source <owner>/<repo>`, w4/787), with the last section of this README sending changes back here.

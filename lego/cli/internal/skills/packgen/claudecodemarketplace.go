@@ -33,7 +33,8 @@ import (
 // GenerateClaudeCodeMarketplace writes the tree such a repository holds: the
 // checkout's plugin, and the marketplace that lists it, with the manifest and
 // the README naming that repository. The tests stay in bex-co/bex, where CI
-// runs them.
+// runs them, and .github/workflows/sync-plugins.yml publishes the tree to
+// bex-co/bex-plugin-claude-code.
 
 // gitHubRepository is a GitHub repository as `/plugin marketplace add` takes
 // it, <owner>/<repo>, as Render's `render-oss/render-plugin-claude-code`.
@@ -82,7 +83,9 @@ func GenerateClaudeCodeMarketplace(root, out, source, dir string) error {
 	shell := "claude plugin marketplace add " + source + "\nclaude plugin install bex@" + marketplaceName + "\n"
 	body, err := replaceSections(string(files[readme]), ClaudeCodeDir, map[string]string{
 		"Install": "In Claude Code:\n\n```text\n/plugin marketplace add " + source + "\n/plugin install bex@" + marketplaceName + "\n```\n\n" +
-			"Or from a shell:\n\n```sh\n" + shell + "```\n",
+			"Or from a shell:\n\n```sh\n" + shell + "```\n\n" +
+			"If you already added `" + marketplaceName + "` from `bex-co/bex`, run `claude plugin marketplace remove " + marketplaceName + "` first, " +
+			"which also uninstalls the plugin: Claude Code keeps one source per marketplace name.\n",
 		"Maintainers": "This plugin is generated from [`" + ClaudeCodeDir + "`](" + homepage(ClaudeCodeDir) + ") in bex's repository, " +
 			"where its tests run. Open issues and pull requests there.\n",
 	})

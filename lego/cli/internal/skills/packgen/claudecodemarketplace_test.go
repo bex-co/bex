@@ -148,6 +148,7 @@ func TestClaudeCodeMarketplaceOfItsOwn(t *testing.T) {
 				"/plugin marketplace add " + layout.source + "\n/plugin install bex@bex-plugins\n",
 				"claude plugin marketplace add " + layout.source + "\nclaude plugin install bex@bex-plugins\n",
 				"](" + homepage(ClaudeCodeDir) + ")",
+				"`claude plugin marketplace remove bex-plugins` first",
 			} {
 				if !strings.Contains(text, line) {
 					t.Errorf("README does not contain %q", line)

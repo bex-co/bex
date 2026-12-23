@@ -82,18 +82,20 @@ What each client does today:
 Render's preferred Claude Code setup is its plugin (`render.com/agents/claude.md`), and so is bex's (w4/m631). In Claude Code:
 
 ```text
-/plugin marketplace add bex-co/bex
+/plugin marketplace add bex-co/bex-plugin-claude-code
 /plugin install bex@bex-plugins
 ```
 
-`/plugin marketplace add` clones the whole `bex-co/bex` repository (about 51 MiB compressed and 206 MiB checked out, against Claude Code's 120-second clone timeout), and each marketplace update that finds new commits clones it again, where Render's marketplace is a repository of its own (`render-oss/render-plugin-claude-code`). packgen already writes bex's plugin and marketplace as such a repository holds them (`go run ./hack/plugins -claude-code-marketplace`, a 0.8 MB repository that Claude Code 2.1.322 added and installed from in 1.3 s each when served locally), and the repository itself waits for the user (w4/787). From a shell, a sparse checkout fetches only the marketplace and the plugin:
+Or from a shell:
 
 ```bash
-claude plugin marketplace add bex-co/bex --sparse .claude-plugin plugins
+claude plugin marketplace add bex-co/bex-plugin-claude-code
 claude plugin install bex@bex-plugins
 ```
 
-The plugin configures the MCP server `bex` at `https://api.bex.co/mcp` with `"oauth": {"clientId": "claude"}`, as Render's plugin does (w4/m743), so Claude Code signs in on first use (`/mcp`, or `claude mcp login plugin:bex:bex`, since Claude Code names a plugin's server `plugin:<plugin>:<server>` and `claude mcp login bex` finds none) and you approve Claude on bex's consent page. Walked on production on 2026-12-02 (w4/m631 t005, Claude Code 2.1.322): it signed in as client `claude` on a consent page naming `https://api.bex.co/mcp` as where the token works, `list_workspaces` answered before and after the token refreshed, and Connected Agents' revoke ended it. The plugin also brings the 21 `bex:bex-*` skills, the `bex-assistant` agent, `/deploy-to-bex`, `/check-bex-status`, and a hook that suggests `bex blueprints validate` after Claude edits a `render.yaml` ([bex-cli.md](bex-cli.md#compatibility-and-branding-limits)).
+Claude Code clones a marketplace's repository whole, so bex's plugin has one of its own that lists itself, as Render's does (`render-oss/render-plugin-claude-code`; w4/787). `.github/workflows/sync-plugins.yml` fills [`bex-co/bex-plugin-claude-code`](https://github.com/bex-co/bex-plugin-claude-code) from `plugins/claude-code/bex` once its tests pass on `main`. It has no tags, as Render's has none: the plugin's version is a digest of its contents, so a change reaches users at their next update. A Claude Code that already added `bex-plugins` from `bex-co/bex` keeps updating from there; to switch, run `claude plugin marketplace remove bex-plugins` first, which also uninstalls the plugin, then add and install as above.
+
+The plugin configures the MCP server `bex` at `https://api.bex.co/mcp` with `"oauth": {"clientId": "claude"}`, as Render's plugin does (w4/m743), so Claude Code signs in on first use (`/mcp`, or `claude mcp login plugin:bex:bex`, since Claude Code names a plugin's server `plugin:<plugin>:<server>` and `claude mcp login bex` finds none) and you approve Claude on bex's consent page. Walked on production on 2026-12-02 (w4/m631 t005, Claude Code 2.1.322): it signed in as client `claude` on a consent page naming `https://api.bex.co/mcp` as where the token works, `list_workspaces` answered before and after the token refreshed, and Connected Agents' revoke ended it. From `bex-co/bex-plugin-claude-code`, Claude Code 2.1.354 signed in and called `list_workspaces` the same way (w4/787, walked 2026-12-23). The plugin also brings the 21 `bex:bex-*` skills, the `bex-assistant` agent, `/deploy-to-bex`, `/check-bex-status`, and a hook that suggests `bex blueprints validate` after Claude edits a `render.yaml` ([bex-cli.md](bex-cli.md#compatibility-and-branding-limits)).
 
 ### Without the plugin
 

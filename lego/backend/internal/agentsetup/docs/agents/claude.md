@@ -5,7 +5,7 @@
 ## Setup contract
 
 - Preferred setup method: Claude Code plugin
-- Preferred setup command: `In Claude Code: /plugin marketplace add bex-co/bex; then /plugin install bex@bex-plugins`
+- Preferred setup command: `In Claude Code: /plugin marketplace add bex-co/bex-plugin-claude-code; then /plugin install bex@bex-plugins`
 - MCP provided by: bex plugin
 - Config file: `~/.claude.json (manual fallback)`
 - Manual OAuth command: `claude mcp add --transport http --client-id claude bex https://api.bex.co/mcp`
@@ -33,14 +33,14 @@
 2. _Install the bex plugin_ in Claude Code:
 
    ```text
-   /plugin marketplace add bex-co/bex
+   /plugin marketplace add bex-co/bex-plugin-claude-code
    /plugin install bex@bex-plugins
    ```
 
-   The plugin includes bex skills, commands, an assistant, and the hosted bex MCP server. `bex-co/bex` is a large repository; from a shell, a sparse checkout fetches only the plugin:
+   The plugin includes bex skills, commands, an assistant, and the hosted bex MCP server. From a shell:
 
    ```shell
-   claude plugin marketplace add bex-co/bex --sparse .claude-plugin plugins
+   claude plugin marketplace add bex-co/bex-plugin-claude-code
    claude plugin install bex@bex-plugins
    ```
 
@@ -59,7 +59,7 @@ The plugin configures `https://api.bex.co/mcp` with the public OAuth client ID `
 claude mcp add --transport http bex https://api.bex.co/mcp --header "Authorization: Bearer $BEX_API_KEY"
 ```
 
-See the [MCP setup reference](https://raw.githubusercontent.com/bex-co/bex/main/docs/ADR025-connect-an-agent.md) for the full authentication and troubleshooting reference, and the [bex plugin](https://github.com/bex-co/bex/tree/main/plugins/claude-code/bex) for what it bundles.
+See the [MCP setup reference](https://raw.githubusercontent.com/bex-co/bex/main/docs/ADR025-connect-an-agent.md) for the full authentication and troubleshooting reference, and the [bex plugin](https://github.com/bex-co/bex-plugin-claude-code) for what it bundles.
 
 ## Example prompts
 

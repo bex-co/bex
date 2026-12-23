@@ -39,14 +39,19 @@ import (
 // fails when any of that drifts from what bex ships; it reads each fact from
 // its source of truth rather than from a copy here.
 
-// bexRepository is where every bex plugin, marketplace and the skills CLI's
-// pack route live (w4/m631, w4/m745, w4/729), the Pi package apart.
+// bexRepository is where the skills CLI's pack route and every bex plugin and
+// marketplace live (w4/m631, w4/m745, w4/729), Pi's and Claude Code's apart.
 const bexRepository = "bex-co/bex"
 
 // piRepository holds only bex's Pi package at its root, as Render's
 // render-oss/render-pi-plugin does: .github/workflows/sync-plugins.yml fills
 // it from plugins/pi/bex (w4/785).
 const piRepository = "bex-co/bex-pi-plugin"
+
+// claudeCodeRepository holds only bex's Claude Code plugin and the
+// marketplace that lists it, as Render's render-oss/render-plugin-claude-code
+// does: the same workflow fills it from plugins/claude-code/bex (w4/787).
+const claudeCodeRepository = "bex-co/bex-plugin-claude-code"
 
 // renderContractFields is each Render setup contract's field list, in order,
 // read from render.com/agents/<tool>.md on 2026-12-02. bex's contracts keep
@@ -278,7 +283,7 @@ var (
 	anyURL          = regexp.MustCompile(`https?://[A-Za-z0-9.:-]+[^\s"'\x60)<>,]*`)
 	claudeInstall   = regexp.MustCompile(`plugin install ([\w.-]+)@([\w.-]+)`)
 	codexInstall    = regexp.MustCompile(`codex plugin add ([\w.-]+)@([\w.-]+)`)
-	marketplaceAdd  = regexp.MustCompile(`plugin marketplace add ([\w./-]+)`)
+	marketplaceAdd  = regexp.MustCompile(`(codex |/|claude )plugin marketplace add ([\w./-]+)`)
 	cursorPluginDir = regexp.MustCompile(`plugins/cursor/[\w.-]+`)
 	piInstall       = regexp.MustCompile(`pi install ([\w./:-]+)`)
 	skillsAdd       = regexp.MustCompile(`npx skills add ([\w./:-]+)`)
@@ -335,8 +340,12 @@ func agentSetupProblems(docs map[string]string, f agentSetupFacts) []string {
 			}
 		}
 		for _, m := range marketplaceAdd.FindAllStringSubmatch(doc, -1) {
-			if m[1] != bexRepository {
-				report(p, "adds marketplace %s, not %s", m[1], bexRepository)
+			want := claudeCodeRepository
+			if m[1] == "codex " {
+				want = bexRepository
+			}
+			if m[2] != want {
+				report(p, "adds marketplace %s, not %s", m[2], want)
 			}
 		}
 		for _, dir := range cursorPluginDir.FindAllString(doc, -1) {
@@ -479,6 +488,8 @@ func TestAgentSetupContractCheckCatchesDrift(t *testing.T) {
 		{"unknown skill", "/agents/tasks.md", "`bex-debug`", "`bex-debugger`", "names skill bex-debugger"},
 		{"wrong Claude Code marketplace", "/agents/claude.md", "/plugin install bex@bex-plugins", "/plugin install bex@bex-marketplace", "installs bex@bex-marketplace"},
 		{"wrong Codex plugin", "/agents/codex.md", "codex plugin add bex@bex-plugins", "codex plugin add bexx@bex-plugins", "installs bexx@bex-plugins"},
+		{"the monorepo as Claude Code's marketplace", "/agents/claude.md", "In Claude Code: /plugin marketplace add bex-co/bex-plugin-claude-code", "In Claude Code: /plugin marketplace add bex-co/bex", "adds marketplace bex-co/bex, not"},
+		{"the monorepo in Claude Code's shell form", "/agents/claude.md", "claude plugin marketplace add bex-co/bex-plugin-claude-code", "claude plugin marketplace add bex-co/bex --sparse .claude-plugin plugins", "adds marketplace bex-co/bex, not"},
 		{"wrong marketplace repository", "/agents/codex.md", "codex plugin marketplace add bex-co/bex", "codex plugin marketplace add bex-co/plugins", "adds marketplace bex-co/plugins"},
 		{"wrong Cursor plugin directory", "/agents/cursor.md", "plugins/cursor/bex ", "plugins/cursor/bex-cursor ", "copies plugins/cursor/bex-cursor"},
 		{"wrong Pi source", "/agents/pi.md", "pi install https://github.com/bex-co/bex-pi-plugin", "pi install https://github.com/bex-co/bex", "installs Pi package https://github.com/bex-co/bex, not"},
