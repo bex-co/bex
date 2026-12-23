@@ -38,6 +38,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -328,6 +329,132 @@ func TestRESTBandwidthAnswersNoDatastore(t *testing.T) {
 		if err != nil || !result.IsError || rendertest.MCPText(t, result) != want {
 			t.Errorf("MCP bandwidth_usage on %s = %+v, %v, want the tool error %q", id, result, err, want)
 		}
+	}
+}
+
+// Render's /metrics/bandwidth answers no cron job either (read live
+// 2026-12-22, w6/330): an explicit one is a 404 naming it as an id that exists
+// nowhere is named, whatever id stands beside it, after the window is judged,
+// and a project or environment read leaves cron jobs out. A cron job that kept
+// its srv- id from before w35/m936 is answered the same. MCP's bandwidth_usage
+// fails with that status. bandwidth-sources answers a cron job's egress, all
+// of it nat, as Render's does for its running cron jobs, scoped or named.
+func TestRESTBandwidthAnswersNoCronJob(t *testing.T) {
+	const (
+		webID    = "srv-c185th5c2rvvnhbfilt0"
+		cronID   = "crn-c185th5c2rvvnhbfiltg"
+		legacyID = "srv-c185th5c2rvvnhbfilug"
+		pgID     = "dpg-c185th5c2rvvnhbfiltg"
+		unknown  = "srv-zzzzzzzzzzzzzzzzzzzz"
+	)
+	app := func(name, id, typ string) *appv1alpha1.App {
+		a := sampleApp(name)
+		a.Spec.Type = typ
+		a.Labels = map[string]string{core.LabelTenant: "tea-a", core.LabelAppID: id}
+		return a
+	}
+	svc, queries := egressService(t, app("web", webID, appv1alpha1.TypeWebService), ingressFor("web", "web", "web.onbex.co"),
+		app("cron", cronID, appv1alpha1.TypeCronJob), app("legacy", legacyID, appv1alpha1.TypeCronJob), sampleDatabase(pgID, false))
+	svc.Clock = func() time.Time { return sourcesNow }
+	svc.Projects = fakeProjects{workspace: "tea-a", resources: []savedsearch.Resource{
+		{ID: webID, Name: "web", Type: appv1alpha1.TypeWebService, EnvironmentID: projectEnv},
+		{ID: cronID, Name: "cron", Type: appv1alpha1.TypeCronJob, EnvironmentID: projectEnv},
+		{ID: legacyID, Name: "legacy", Type: appv1alpha1.TypeCronJob, EnvironmentID: projectEnv},
+		{ID: pgID, Name: "pg", Type: savedsearch.KindPostgres, EnvironmentID: projectEnv},
+	}}
+	const window = "&startTime=2026-11-23T00:00:00Z&endTime=2026-11-23T02:11:06Z"
+	message := func(rec *httptest.ResponseRecorder) string {
+		var body struct{ Message string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return body.Message
+	}
+
+	for path, want := range map[string]string{
+		"/v1/metrics/bandwidth?resource=" + cronID:                                           "not found: " + cronID,
+		"/v1/metrics/bandwidth?resource=" + cronID + window:                                  "not found: " + cronID,
+		"/v1/metrics/bandwidth?resource=" + legacyID + window:                                "not found: " + legacyID,
+		"/v1/metrics/bandwidth?resource=web&resource=" + cronID + window:                     "not found: " + cronID,
+		"/v1/metrics/bandwidth?resource=" + cronID + "&resource=" + webID + window:           "not found: " + cronID,
+		"/v1/metrics/bandwidth?resource=" + webID + "&resource=" + legacyID + window:         "not found: " + legacyID,
+		"/v1/metrics/bandwidth?resource=" + cronID + "&resource=" + pgID + window:            "not found: " + cronID,
+		"/v1/metrics/bandwidth?resource=" + pgID + "&resource=" + cronID + window:            "not found: service: " + pgID,
+		"/v1/metrics/bandwidth?project=prj-x&resource=" + cronID + window:                    "not found: " + cronID,
+		"/v1/metrics/bandwidth?environment=" + projectEnv + "&resource=" + legacyID + window: "not found: " + legacyID,
+	} {
+		if rec := serveREST(svc, path); rec.Code != http.StatusNotFound || message(rec) != want {
+			t.Errorf("%s = %d %s, want Render's 404 %q", path, rec.Code, rec.Body, want)
+		}
+	}
+	if read := queries(); len(read) != 0 {
+		t.Errorf("the refused reads queried Prometheus: %q", read)
+	}
+	// An id that exists nowhere keeps its own 404, wherever it sits.
+	for _, path := range []string{
+		"/v1/metrics/bandwidth?resource=" + cronID + "&resource=" + unknown + window,
+		"/v1/metrics/bandwidth?resource=" + unknown + "&resource=" + cronID + window,
+	} {
+		if rec := serveREST(svc, path); rec.Code != http.StatusNotFound || strings.Contains(message(rec), cronID) {
+			t.Errorf("%s = %d %s, want the unknown id's 404", path, rec.Code, rec.Body)
+		}
+	}
+	// Render judges the window first.
+	for _, path := range []string{
+		"/v1/metrics/bandwidth?resource=" + cronID + "&startTime=bogus",
+		"/v1/metrics/bandwidth?resource=" + cronID + window + "&resolutionSeconds=10",
+	} {
+		if rec := serveREST(svc, path); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s, want the window's 400", path, rec.Code, rec.Body)
+		}
+	}
+	// A scoped read answers the scope's web service alone.
+	for _, scope := range []string{"project=prj-x", "environment=" + projectEnv} {
+		rec := serveREST(svc, "/v1/metrics/bandwidth?"+scope+window)
+		got := seriesFrom(t, rec.Body.Bytes())
+		if rec.Code != http.StatusOK || len(got) != 1 || labelValue(got[0].Labels, LabelService) != webID {
+			t.Errorf("%s = %d %s, want the web service's series alone", scope, rec.Code, rec.Body)
+		}
+	}
+
+	for _, path := range []string{
+		"/v1/metrics/bandwidth-sources?resource=" + cronID + window,
+		"/v1/metrics/bandwidth-sources?resource=" + legacyID + window,
+		"/v1/metrics/bandwidth-sources?project=prj-x" + window,
+	} {
+		rec := serveREST(svc, path)
+		sources := map[string][]string{}
+		for _, series := range seriesFrom(t, rec.Body.Bytes()) {
+			res := labelValue(series.Labels, LabelResource)
+			sources[res] = append(sources[res], labelValue(series.Labels, LabelTrafficSource))
+		}
+		for _, id := range []string{cronID, legacyID} {
+			if !strings.Contains(path, "project=") && !strings.Contains(path, id) {
+				continue
+			}
+			if !slices.Equal(sources[id], []string{"total", "nat"}) {
+				t.Errorf("%s = %d %s, want %s's total and nat", path, rec.Code, rec.Body, id)
+			}
+		}
+	}
+
+	cs := mcpSession(t, svc)
+	const want = "failed to get metrics: failed to fetch bandwidth_usage metrics: bandwidth usage metrics API returned status 404"
+	for _, id := range []string{cronID, legacyID} {
+		result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "get_metrics", Arguments: map[string]any{"resourceId": id, "metricTypes": []string{"bandwidth_usage"}},
+		})
+		if err != nil || !result.IsError || rendertest.MCPText(t, result) != want {
+			t.Errorf("MCP bandwidth_usage on %s = %+v, %v, want the tool error %q", id, result, err, want)
+		}
+	}
+	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "get_metrics", Arguments: map[string]any{"project": "prj-x", "metricTypes": []string{"bandwidth_usage"}},
+	})
+	if err != nil || result.IsError {
+		t.Fatalf("MCP bandwidth_usage on a project = %+v, %v", result, err)
+	}
+	var answered []struct{ ResourceID string }
+	if err := json.Unmarshal([]byte(rendertest.MCPText(t, result)), &answered); err != nil || len(answered) != 1 || answered[0].ResourceID != webID {
+		t.Errorf("MCP bandwidth_usage on a project answered %s, %v, want the web service alone", rendertest.MCPText(t, result), err)
 	}
 }
 

@@ -97,6 +97,14 @@ func keepActiveConnectionsResource(r savedsearch.Resource) bool {
 	return r.Type == savedsearch.KindPostgres || r.Type == savedsearch.KindKeyValue
 }
 
+// keepBandwidthService is the scope Render's REST /metrics/bandwidth reads,
+// and so MCP's bandwidth_usage, which forwards it: services but cron jobs, as
+// Render's environment and project reads leave its running cron jobs out
+// (read live 2026-12-22, w6/330). bandwidth-sources and GraphQL keep them.
+func keepBandwidthService(r savedsearch.Resource) bool {
+	return keepMetricResource(MetricBandwidth)(r) && r.Type != appv1alpha1.TypeCronJob
+}
+
 // metricResourcePredicate reports whether a resource in a project or
 // environment scope applies to metricType (Render MCP or internal spelling).
 func metricResourcePredicate(metricType string) func(savedsearch.Resource) bool {
@@ -104,6 +112,15 @@ func metricResourcePredicate(metricType string) func(savedsearch.Resource) bool 
 		return keepActiveConnectionsResource
 	}
 	return keepMetricResource(metricIDFor(metricType))
+}
+
+// mcpMetricResourcePredicate is metricResourcePredicate for get_metrics, whose
+// bandwidth_usage reads REST's /metrics/bandwidth scope.
+func mcpMetricResourcePredicate(metricType string) func(savedsearch.Resource) bool {
+	if metricIDFor(metricType) == MetricBandwidth {
+		return keepBandwidthService
+	}
+	return metricResourcePredicate(metricType)
 }
 
 func isMCPMetricType(metricType string) bool {
@@ -116,7 +133,7 @@ func unionMetricResourcePredicate(metricTypes []string) func(savedsearch.Resourc
 	preds := make([]func(savedsearch.Resource) bool, 0, len(metricTypes))
 	for _, mt := range metricTypes {
 		if isMCPMetricType(mt) {
-			preds = append(preds, metricResourcePredicate(mt))
+			preds = append(preds, mcpMetricResourcePredicate(mt))
 		}
 	}
 	return func(r savedsearch.Resource) bool {

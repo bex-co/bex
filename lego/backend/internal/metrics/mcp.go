@@ -232,19 +232,19 @@ func (sc mcpReadScope) forMetric(q MetricQuery, metric string) MetricQuery {
 	return q
 }
 
-// mcpBandwidth is get_metrics' bandwidth_usage for one resource: the
-// /metrics/bandwidth series Render's MCP server forwards from REST with the
-// window alone (render-mcp-server pkg/metrics/repo.go getBandwidthUsage,
+// mcpBandwidth is get_metrics' bandwidth_usage for resolved's i-th resource:
+// the /metrics/bandwidth series Render's MCP server forwards from REST with
+// the window alone (render-mcp-server pkg/metrics/repo.go getBandwidthUsage,
 // w6/317).
-func (s *Service) mcpBandwidth(ctx context.Context, q MetricQuery, resource string) ([]renderMetricSeries, error) {
+func (s *Service) mcpBandwidth(ctx context.Context, q MetricQuery, resolved savedsearch.ResolvedScope, i int) ([]renderMetricSeries, error) {
 	read, last, err := s.bandwidthHours(q, s.Now())
 	if err != nil {
 		return nil, err
 	}
-	if err := bandwidthOfAService(resource); err != nil {
+	if err := s.bandwidthOfAService(ctx, resolved, i); err != nil {
 		return nil, err
 	}
-	series, err := s.hourlyBandwidth(ctx, read, last, resource)
+	series, err := s.hourlyBandwidth(ctx, read, last, resolved.IDs[i])
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +548,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			}
 			skipped := false
 			for _, metricType := range in.MetricTypes {
-				if skipUnreadable && !metricResourcePredicate(metricType)(resolved.Resources[i]) {
+				if skipUnreadable && !mcpMetricResourcePredicate(metricType)(resolved.Resources[i]) {
 					continue
 				}
 				var series []MetricSeries
@@ -557,7 +557,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				if metricType == renderActiveConnections {
 					series, err = s.activeConnections(ctx, read, id)
 				} else if read.Metric == MetricBandwidth {
-					data, err = s.mcpBandwidth(ctx, read, id)
+					data, err = s.mcpBandwidth(ctx, read, resolved, i)
 				} else if core.IsDatastoreResource(id) {
 					series, err = s.datastoreAppMetric(ctx, read, id)
 				} else {

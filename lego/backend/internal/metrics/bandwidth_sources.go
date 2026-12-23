@@ -26,7 +26,9 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // Render's GET /metrics/bandwidth-sources (w8/190): hourly bandwidth broken down
@@ -52,6 +54,10 @@ import (
 // (bandwidthNotAService), and bandwidth-sources answers it no series, even
 // within the hour after its database sent traffic. Its egress stays on
 // GraphQL, which Render's datastore Network Metrics card reads.
+//
+// A cron job is refused by /metrics/bandwidth too, and left out of its scoped
+// reads (keepBandwidthService), while bandwidth-sources answers its egress,
+// all of it nat (read live 2026-12-22, w6/330).
 
 // bandwidthUnit is the unit Render's live bandwidth-sources and
 // /metrics/bandwidth answer (read 2026-12-21 and 2026-12-22).
@@ -304,7 +310,7 @@ func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
 	// cannot read gives way to the arguments' refusal, as on every /metrics
 	// read (argumentsBeforeResource).
 	scopeReq := metricScopeFromQuery(r.URL.Query())
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepMetricResource(MetricBandwidth))
+	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepBandwidthService)
 	if err == nil {
 		resolved.IDs, err = s.namedResources(r.Context(), resolved)
 	}
@@ -328,8 +334,8 @@ func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	for _, res := range resolved.IDs {
-		if err := bandwidthOfAService(res); err != nil {
+	for i := range resolved.IDs {
+		if err := s.bandwidthOfAService(r.Context(), resolved, i); err != nil {
 			core.WriteErr(w, err)
 			return
 		}
@@ -358,20 +364,50 @@ func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, http.StatusOK, out)
 }
 
-// bandwidthNotAService is Render's /metrics/bandwidth answer to a Postgres or
-// Key Value the caller can read: the read looks every id up as a service, so
-// it is a 404 naming the store, wherever it sits among the ids and after the
-// window is judged (read live 2026-12-22, w6/318). An id that exists nowhere
+// bandwidthNotAService is Render's /metrics/bandwidth answer to a resource the
+// caller can read that its read does not answer, a 404 wherever the id sits
+// among the ids and after the window is judged. The read looks every id up as
+// a service, so a Postgres or Key Value is "not found: service: <id>" (read
+// live 2026-12-22, w6/318), and a cron job, which it does not find at all,
+// "not found: <id>" (read live 2026-12-22, w6/330). An id that exists nowhere
 // keeps its own 404, which authorization answers first.
-type bandwidthNotAService struct{ id string }
+type bandwidthNotAService struct {
+	id        string
+	datastore bool
+}
 
-func (e bandwidthNotAService) Error() string { return "not found: service: " + e.id }
+func (e bandwidthNotAService) Error() string {
+	if e.datastore {
+		return "not found: service: " + e.id
+	}
+	return "not found: " + e.id
+}
 
 func (e bandwidthNotAService) Unwrap() error { return core.ErrNotFound }
 
-// bandwidthOfAService refuses a REST bandwidth read of a datastore id.
-func bandwidthOfAService(res string) error {
-	if core.IsDatastoreResource(res) {
+// bandwidthOfAService refuses a REST bandwidth read of resolved's i-th
+// resource when it is a datastore or a cron job. A scope lists each
+// resource's type; an id named alone is looked up unless its prefix says,
+// because a cron job created before w35/m936 kept its srv- id. The caller has
+// authorized the resource already.
+func (s *Service) bandwidthOfAService(ctx context.Context, resolved savedsearch.ResolvedScope, i int) error {
+	res := resolved.IDs[i]
+	var typ string
+	switch {
+	case core.IsDatastoreResource(res):
+		return bandwidthNotAService{id: res, datastore: true}
+	case ids.Is(ids.CronJob, res):
+		typ = appv1alpha1.TypeCronJob
+	case resolved.Scoped:
+		typ = resolved.Resources[i].Type
+	default:
+		app, err := s.AuthorizeApp(core.WithAuditVerb(ctx, AuditVerbMetrics), core.RelCanViewActivity, res)
+		if err != nil {
+			return err
+		}
+		typ = app.Spec.Type
+	}
+	if typ == appv1alpha1.TypeCronJob {
 		return bandwidthNotAService{id: res}
 	}
 	return nil
