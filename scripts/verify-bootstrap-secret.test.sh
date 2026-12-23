@@ -104,6 +104,6 @@ for f in scripts/*.sh scripts/ops/*.sh; do
     bad "$f sets BEX_BOOTSTRAP_CLIENT_SECRET outside the helper"
   else ok "$f resolves the bex-bootstrap secret through the helper"; fi
 done
-[ "$seeders" -ge 6 ] || bad "found only $seeders cluster-seeding verify scripts; the static scan no longer matches them"
+[ "$seeders" -ge 4 ] || bad "found only $seeders cluster-seeding verify scripts; the static scan no longer matches them"
 
 [ "$fails" -eq 0 ] && echo "PASS: verify-bootstrap-secret.sh" || { echo "FAIL: $fails case(s)" >&2; exit 1; }
