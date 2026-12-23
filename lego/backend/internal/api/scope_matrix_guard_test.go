@@ -127,7 +127,8 @@ func TestScopeMatrixCoversLiveOperations(t *testing.T) {
 		t.Fatalf("classification table drifted from live operations\nmissing (%d): %s\nstale (%d): %s\n"+
 			"For a NEW op: pick its class deliberately in scopeClassOverrides (or accept the default), then regenerate.\n"+
 			"Do not regenerate alone — that bakes defaultScopeClass and can silently downgrade Sensitive/Mint (w4/082).\n"+
-			"GENERATE_SCOPE_MATRIX=1 go test ./internal/api -run TestGenerateScopeMatrix",
+			"GENERATE_SCOPE_MATRIX=1 go test ./internal/api -run TestGenerateScopeMatrix\n"+
+			"TestTokenReach then prints the op's row for "+tokenReachFile+".",
 			len(missing), strings.Join(missing, ", "), len(extra), strings.Join(extra, ", "))
 	}
 	for _, op := range live {

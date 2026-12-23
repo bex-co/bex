@@ -19,7 +19,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -276,8 +275,7 @@ func TestTheAuditedReadAllowlistIsPinned(t *testing.T) {
 var readsThatWrite = map[string]string{
 	// Render's avatarPresignedUpload is a query that mints an upload slot; a
 	// workspace's avatar is decided on can_manage, so its success is recorded
-	// (w1/m648). The sweep draws the avatarType enum's first value, which
-	// graphql-go orders at random, so it sees the row about half the time.
+	// (w1/m648). The sweep asks for that one (gqlSampleLiteral).
 	"graphql avatarPresignedUpload": "avatars.PresignedUpload",
 }
 
@@ -389,7 +387,7 @@ func toolArgVariants(schema map[string]any) []map[string]any {
 		base[name] = sampleSchemaValue(props[name])
 	}
 	out := []map[string]any{base}
-	for name := range props {
+	for _, name := range slices.Sorted(maps.Keys(props)) {
 		if required[name] {
 			continue
 		}
@@ -477,8 +475,14 @@ func gqlSampleLiteral(t graphql.Type) string {
 	case *graphql.List:
 		return "[" + gqlSampleLiteral(x.OfType) + "]"
 	case *graphql.Enum:
-		if values := x.Values(); len(values) > 0 {
-			return fmt.Sprint(values[0].Name)
+		// graphql-go orders the values at random: the last by name, so that two
+		// runs send the same call.
+		var names []string
+		for _, v := range x.Values() {
+			names = append(names, v.Name)
+		}
+		if len(names) > 0 {
+			return slices.Max(names)
 		}
 	case *graphql.InputObject:
 		var parts []string

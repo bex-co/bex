@@ -19,6 +19,8 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -144,13 +146,27 @@ func TestRoleGrantsPinnedToModel(t *testing.T) {
 			n, len(modelRelations))
 	}
 	for _, role := range workspaceRoles {
-		want := roleGrants[role]
-		have := got[role]
-		if !reflect.DeepEqual(sortedKeys(want), sortedKeys(have)) {
-			t.Errorf("role %q grants drifted:\n  model.fga: %v\n  roleGrants: %v\n"+
-				"update roleGrants to match deploy/gitops/authz/model.fga", role, sortedKeys(have), sortedKeys(want))
+		for _, problem := range roleGrantDrift(role, roleGrants[role], got[role]) {
+			t.Error(problem)
 		}
 	}
+}
+
+// roleGrantDrift is what a person has to do about each difference between a
+// role's roleGrants row and what model.fga gives it.
+func roleGrantDrift(role string, recorded, model map[string]bool) []string {
+	lacks := func(in, from map[string]bool) []string {
+		return slices.DeleteFunc(sortedKeys(from), func(relation string) bool { return in[relation] })
+	}
+	var out []string
+	if gained := lacks(recorded, model); len(gained) > 0 {
+		out = append(out, fmt.Sprintf("model.fga gives role %q %v, which roleGrants does not:\n%s", role, gained, askBeforeWidening))
+	}
+	if lost := lacks(model, recorded); len(lost) > 0 {
+		out = append(out, fmt.Sprintf("model.fga no longer gives role %q %v: "+
+			"update roleGrants to match deploy/gitops/authz/model.fga", role, lost))
+	}
+	return out
 }
 
 // TestRoleWithinMatchesTheModel pins members.RoleWithin, the role order an API
@@ -625,19 +641,23 @@ func TestRoleLadderMatrixCatchesTooWeakRelation(t *testing.T) {
 	}
 }
 
-// TestRoleLadderMatrixCatchesModelTableDrift proves the t001 pin bites: mutating
-// the derived table (a role gaining or losing a grant) diverges from the parsed
-// model and would fail TestRoleGrantsPinnedToModel.
+// TestRoleLadderMatrixCatchesModelTableDrift proves the t001 pin bites, both
+// ways: a model that gives a viewer can_operate is told to ask first, and one
+// that takes it away is told to update the table.
 func TestRoleLadderMatrixCatchesModelTableDrift(t *testing.T) {
-	model := parseModelRoleGrants(t)
-	// Simulate a table that wrongly grants a viewer can_operate.
-	tampered := map[string]bool{}
-	for k, v := range roleGrants["viewer"] {
-		tampered[k] = v
+	viewer := parseModelRoleGrants(t)["viewer"]
+	wider := maps.Clone(viewer)
+	wider[core.RelCanOperate] = true
+	if got := roleGrantDrift("viewer", viewer, viewer); len(got) != 0 {
+		t.Errorf("an unchanged role drifted: %q", got)
 	}
-	tampered[core.RelCanOperate] = true
-	if reflect.DeepEqual(sortedKeys(tampered), sortedKeys(model["viewer"])) {
-		t.Fatal("tampered viewer table still matches the model — the pin would not catch privilege drift")
+	got := roleGrantDrift("viewer", viewer, wider)
+	if len(got) != 1 || !strings.Contains(got[0], core.RelCanOperate) || !strings.Contains(got[0], askBeforeWidening) {
+		t.Errorf("a viewer that gains can_operate = %q, want one message naming it and asking first", got)
+	}
+	got = roleGrantDrift("viewer", wider, viewer)
+	if len(got) != 1 || !strings.Contains(got[0], core.RelCanOperate) || strings.Contains(got[0], askBeforeWidening) {
+		t.Errorf("a viewer that loses can_operate = %q, want one message naming it and asking for no decision", got)
 	}
 }
 

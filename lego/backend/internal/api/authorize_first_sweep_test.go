@@ -35,6 +35,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
@@ -183,6 +184,7 @@ func (c sweptAuthzCall) namesWhatARefusalNamed(refused []sweptAuthzCall) bool {
 // authzFirstFixture is the API over a workspace with one service, the object
 // store, projects and sandboxes, as a caller authz decides for.
 type authzFirstFixture struct {
+	caller   core.Identity
 	ws       string
 	sink     *lockedAuditSink
 	authz    *switchChecker
@@ -196,20 +198,24 @@ type authzFirstFixture struct {
 	toolErr error // the error the last tool call's handler returned
 }
 
-func newAuthzFirstFixture(t *testing.T) *authzFirstFixture {
+func newAuthzFirstFixture(t *testing.T, caller core.Identity) *authzFirstFixture {
 	t.Helper()
 	svc, ws := newObjectService(t)
-	f := &authzFirstFixture{ws: ws, sink: &lockedAuditSink{}, authz: &switchChecker{Checker: &fakeChecker{allow: false}}}
-	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", Authz: f.authz, Audit: f.sink}
+	f := &authzFirstFixture{caller: caller, ws: ws, sink: &lockedAuditSink{}, authz: &switchChecker{Checker: &fakeChecker{allow: false}}}
+	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", Authz: f.authz, Audit: f.sink,
+		PlatformClients: coretest.PlatformClients{}}
 	projects := newConformProjectEnvStore()
 	sandboxes := newConformSandboxStore(ws)
 	blueprints, _ := newConformBlueprintStore(ws)
+	// A sandbox runtime that holds nothing: one that is not there is retried.
+	runtime := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(runtime.Close)
 	f.srv = NewServer(base, Deps{
 		ObjectStorage: svc, BaseDomain: objectsTestBaseDomain, WebhookStore: newConformWebhookStore(),
 		BlueprintsStore: censusBlueprintStore{blueprints}, APIKeys: newFakeKeyStore(),
 		RegistryCredsStore: newFakeRCStore(), Secrets: newMemSecretStore(),
 		ProjectsStore: projects, EnvironmentsStore: projects,
-		SandboxClient: sandbox.NewClient("http://127.0.0.1:1"), SandboxGroups: sandboxes, SandboxImages: &sandbox.Images{Store: sandboxes},
+		SandboxClient: sandbox.NewClient(runtime.URL), SandboxGroups: sandboxes, SandboxImages: &sandbox.Images{Store: sandboxes},
 		SandboxSnapshots: &sandbox.Snapshots{Store: sandboxes}, SandboxExecutions: sandboxes, SandboxRecords: sandboxes,
 		SandboxTemplates:       map[string]sandbox.Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}},
 		SandboxDefaultTemplate: "base", SandboxDefaultPlan: sandbox.PlanStarter,
@@ -240,7 +246,7 @@ func newAuthzFirstFixture(t *testing.T) *authzFirstFixture {
 			return res, err
 		}
 	})
-	f.mcp = mcpSessionIdentity(t, f.srv, sweepIdentity)
+	f.mcp = mcpSessionIdentity(t, f.srv, caller)
 	return f
 }
 
@@ -262,7 +268,7 @@ func (f *authzFirstFixture) callREST(op, method, target, body string) sweptAuthz
 				rec.Code = http.StatusInternalServerError
 			}
 		}()
-		req := httptest.NewRequest(method, target, strings.NewReader(body)).WithContext(core.WithIdentity(context.Background(), sweepIdentity))
+		req := httptest.NewRequest(method, target, strings.NewReader(body)).WithContext(core.WithIdentity(context.Background(), f.caller))
 		req.Header.Set("Content-Type", "application/json")
 		f.rest.ServeHTTP(rec, req)
 	}()
@@ -276,7 +282,7 @@ func (f *authzFirstFixture) callGraphQL(op, document string) sweptAuthzCall {
 	call := sweptAuthzCall{op: op, sent: document}
 	func() {
 		defer func() { _ = recover() }()
-		res := graphql.Do(graphql.Params{Schema: f.schema, RequestString: document, Context: core.WithIdentity(context.Background(), sweepIdentity)})
+		res := graphql.Do(graphql.Params{Schema: f.schema, RequestString: document, Context: core.WithIdentity(context.Background(), f.caller)})
 		if len(res.Errors) > 0 {
 			call.text = res.Errors[0].Message
 			call.answer = errorAnswer(resolverError(res.Errors[0].OriginalError()))
@@ -313,15 +319,15 @@ func (f *authzFirstFixture) callMCP(op, tool string, args map[string]any) sweptA
 	return call
 }
 
-// sweep makes every call to the operations of one class, reads or the rest:
-// each GET with its query parameters (restReadCalls), each other route with
-// an empty object (and, when that does not decode, an empty list) for a
-// body, each GraphQL field and MCP tool with its required arguments, then
-// each optional one added, then every one.
-func (f *authzFirstFixture) sweep(reads bool) []sweptAuthzCall {
+// sweep makes every call to the operations of classifiedOps want names: each
+// GET with its query parameters (restReadCalls), each other route with an
+// empty object (and, when that does not decode, an empty list) for a body,
+// each GraphQL field and MCP tool with its required arguments, then each
+// optional one added, then every one.
+func (f *authzFirstFixture) sweep(want func(op string) bool) []sweptAuthzCall {
 	swept := func(op string) bool {
-		class, ok := classifiedOps[op]
-		return ok && (class == core.OpClassRead) == reads
+		_, ok := classifiedOps[op]
+		return ok && want(op)
 	}
 	var out []sweptAuthzCall
 	for _, pattern := range serveMuxPatterns(f.rest) {
@@ -576,15 +582,19 @@ type gqlVariant struct {
 // optional one added, as toolArgVariants calls a tool, then with every one
 // (gqlEveryLiteral).
 func gqlArgVariants(op, name string, field *graphql.FieldDefinition) []gqlVariant {
+	// graphql-go orders a field's arguments at random.
+	fieldArgs := slices.SortedFunc(slices.Values(field.Args), func(a, b *graphql.Argument) int {
+		return strings.Compare(a.PrivateName, b.PrivateName)
+	})
 	var required, requiredNames []string
-	for _, a := range field.Args {
+	for _, a := range fieldArgs {
 		if _, ok := a.Type.(*graphql.NonNull); ok {
 			required = append(required, a.PrivateName+": "+gqlSampleLiteral(a.Type))
 			requiredNames = append(requiredNames, a.PrivateName)
 		}
 	}
 	out := []gqlVariant{{gqlOperation(op, name, field), requiredNames}}
-	for _, a := range field.Args {
+	for _, a := range fieldArgs {
 		if _, ok := a.Type.(*graphql.NonNull); ok {
 			continue
 		}
@@ -592,11 +602,11 @@ func gqlArgVariants(op, name string, field *graphql.FieldDefinition) []gqlVarian
 		out = append(out, gqlVariant{op + " { " + name + "(" + strings.Join(args, ", ") + ")" + gqlSelection(field.Type) + " }",
 			append(slices.Clone(requiredNames), a.PrivateName)})
 	}
-	if len(field.Args) == 0 {
+	if len(fieldArgs) == 0 {
 		return out
 	}
 	var every, names []string
-	for _, a := range field.Args {
+	for _, a := range fieldArgs {
 		every = append(every, a.PrivateName+": "+gqlEveryLiteral(a.Type))
 		names = append(names, a.PrivateName)
 	}
@@ -632,14 +642,16 @@ func gqlEveryLiteral(t graphql.Type) string {
 // non-read operation is refused before its arguments are judged, or listed in
 // notRefusedFirst with the reason.
 func TestEveryWriteRefusesACallerWithNoAccessFirst(t *testing.T) {
-	checkRefusedFirst(t, newAuthzFirstFixture(t).sweep(false), false, authorizeFirstSweptWrites)
+	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return classifiedOps[op] != core.OpClassRead })
+	checkRefusedFirst(t, swept, false, authorizeFirstSweptWrites)
 }
 
 // TestEveryReadRefusesACallerWithNoAccessFirst is the sweep for reads
 // (w22/125): every read that names a resource is refused before its
 // arguments are judged, or listed in notRefusedFirst with the reason.
 func TestEveryReadRefusesACallerWithNoAccessFirst(t *testing.T) {
-	checkRefusedFirst(t, newAuthzFirstFixture(t).sweep(true), true, authorizeFirstSweptReads)
+	swept := newAuthzFirstFixture(t, sweepIdentity).sweep(func(op string) bool { return classifiedOps[op] == core.OpClassRead })
+	checkRefusedFirst(t, swept, true, authorizeFirstSweptReads)
 }
 
 // checkRefusedFirst is the sweep's verdict on the operations of one class,
@@ -800,7 +812,7 @@ var authorizeFirstRows = []authorizeFirstRow{
 // TestABadValueIsJudgedOnlyAfterTheCallerIsAuthorized runs authorizeFirstRows:
 // a caller with no access reads the refusal, and a missing target is 404.
 func TestABadValueIsJudgedOnlyAfterTheCallerIsAuthorized(t *testing.T) {
-	f := newAuthzFirstFixture(t)
+	f := newAuthzFirstFixture(t, sweepIdentity)
 	for _, row := range authorizeFirstRows {
 		f.authz.set(&fakeChecker{allow: row.missing})
 		c := row.call(f, row.op)
