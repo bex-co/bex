@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   type InviteKind,
   type PendingInvite,
+  INVITE_LINK_PATHS,
   takePendingInvite,
 } from "@/common/lib/invite-token";
 import { useSignOut } from "@/common/hooks/use-sign-out";
@@ -157,8 +158,9 @@ function LinkDialogView({
   onDone: LinkDone;
 }) {
   const email = useViewerEmail();
-  // Switch accounts keeps the token and returns to the link once signed in.
-  const { signOut, signingOut } = useSignOut("/invite");
+  // Switch accounts returns to the link's path once signed in. The token waits
+  // in this tab, not in `next`, which Kratos stores with the sign-in flow.
+  const { signOut, signingOut } = useSignOut(INVITE_LINK_PATHS[kind]);
   // Unknown, malformed, revoked or used: the token is spent and nothing
   // opens. A failure that may be passing (offline, a timeout) offers a retry.
   const nothing =

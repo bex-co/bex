@@ -5,8 +5,9 @@ export const INVITE_TOKEN_STORAGE_KEY = "bex.pendingInviteToken";
 
 const INVITE_TOKEN_PATTERN = /^[a-f0-9]{32}$/;
 
-/** A workspace invite's link carries `invite=<token>`; an organization
- * invite's carries `org-invite=<token>` (w7/083). Both redeem the same way. */
+/** The handoff URL of a workspace invite carries `invite=<token>`; an
+ * organization invite's carries `org-invite=<token>` (w7/083). Both redeem
+ * the same way. */
 export type InviteKind = "workspace" | "organization";
 
 export type PendingInvite = { kind: InviteKind; token: string };
@@ -15,6 +16,25 @@ const URL_KEYS: Record<InviteKind, string> = {
   workspace: "invite",
   organization: "org-invite",
 };
+
+/** The emailed links' paths, Render's `/team-invite/<code>` and
+ * `/org-invite/<code>` (w10/079). */
+export const INVITE_LINK_PATHS = {
+  workspace: "/team-invite",
+  organization: "/org-invite",
+} as const satisfies Record<InviteKind, string>;
+
+/** Where an emailed link's path hands off: `/invite` with the token in the
+ * fragment, which no later request, referrer or analytics hit carries. A
+ * malformed code hands off as an empty token, which opens nothing. The bare
+ * path, where Switch accounts returns, reads the token this tab kept. */
+export function inviteHandoffHref(
+  kind: InviteKind,
+  code: string | undefined,
+): string {
+  if (!code) return "/invite";
+  return `/invite#${URL_KEYS[kind]}=${parseInviteToken(code) ?? ""}`;
+}
 
 // A stored organization capability is prefixed so the one storage slot can
 // never be redeemed as the other kind. A bare token is a workspace invite.
@@ -58,10 +78,10 @@ function scrubInviteFromURL(url: URL, scrubAll = false) {
   );
 }
 
-/** Every invite capability the URL carries, of either kind. The dedicated
- * email handoff uses a fragment so the bearer is absent from the initial HTTP
- * request. Keep accepting the historical query shape for already-issued links
- * and auth-flow compatibility, but never write it back into a URL. */
+/** Every invite capability the URL carries, of either kind. The `/invite`
+ * handoff, and the links mailed before w10/079, use a fragment, which no HTTP
+ * request carries. Keep accepting the historical query shape for already-issued
+ * links and auth-flow compatibility, but never write it back into a URL. */
 function invitesFromURL(url: URL): { kind: InviteKind; value: string }[] {
   const fragment = fragmentParams(url);
   return (Object.keys(URL_KEYS) as InviteKind[]).flatMap((kind) =>

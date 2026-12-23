@@ -21,3 +21,39 @@ spec:
                 name: dashboard
                 port:
                   number: 80
+---
+# The emailed invite links, Render's /team-invite/<code> and /org-invite/<code>
+# (w10/079, docs/ADR024-members.md). The code is a redeemable token and the
+# access log keeps RequestPath, so requests to these paths are not logged. The
+# dashboard answers them with a redirect that moves the token into the URL
+# fragment, which no later request carries.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dashboard-invite-links
+  annotations:
+    traefik.ingress.kubernetes.io/router.observability.accesslogs: "false"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - dashboard.bex.co
+      secretName: bex-dashboard-tls
+  rules:
+    - host: dashboard.bex.co
+      http:
+        paths:
+          - path: /team-invite
+            pathType: Prefix
+            backend:
+              service:
+                name: dashboard
+                port:
+                  number: 80
+          - path: /org-invite
+            pathType: Prefix
+            backend:
+              service:
+                name: dashboard
+                port:
+                  number: 80

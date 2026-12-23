@@ -500,7 +500,7 @@ func TestOrganizationsE2E(t *testing.T) {
 type orgInviteMailer struct{ links map[string]string }
 
 func (m *orgInviteMailer) Send(_ context.Context, to, _, text, _ string) error {
-	if _, after, ok := strings.Cut(text, "/invite#org-invite="); ok {
+	if _, after, ok := strings.Cut(text, "/org-invite/"); ok {
 		m.links[to], _, _ = strings.Cut(after, "\n")
 	}
 	return nil

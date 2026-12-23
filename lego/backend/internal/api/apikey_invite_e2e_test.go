@@ -33,17 +33,17 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/workspaces"
 )
 
-// dualInviteMailer captures both workspace (/invite#invite=) and organization
-// (/invite#org-invite=) invite bearer tokens from mailed invite bodies.
+// dualInviteMailer captures both workspace (/team-invite/) and organization
+// (/org-invite/) invite bearer tokens from mailed invite bodies.
 type dualInviteMailer struct {
 	wsLinks  map[string]string
 	orgLinks map[string]string
 }
 
 func (m *dualInviteMailer) Send(_ context.Context, to, _, text, _ string) error {
-	if _, after, ok := strings.Cut(text, "/invite#org-invite="); ok {
+	if _, after, ok := strings.Cut(text, "/org-invite/"); ok {
 		m.orgLinks[to], _, _ = strings.Cut(after, "\n")
-	} else if _, after, ok := strings.Cut(text, "/invite#invite="); ok {
+	} else if _, after, ok := strings.Cut(text, "/team-invite/"); ok {
 		m.wsLinks[to], _, _ = strings.Cut(after, "\n")
 	}
 	return nil

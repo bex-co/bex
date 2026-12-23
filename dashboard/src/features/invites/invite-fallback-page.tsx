@@ -9,9 +9,10 @@ import { Button } from "@/common/components/ui/button";
 import { InviteRouteSkeleton } from "@/common/components/route-skeletons";
 import { InvitationFrame } from "./invitation-frame";
 
-/** The emailed link's browser handoff (`/invite#invite=<token>`, or
- * `#org-invite=` for an organization, w7/083): it stores the bearer in this
- * tab and scrubs it from the URL before anything else. Signed in, it replaces
+/** The emailed link's browser handoff: `/team-invite/<token>` and
+ * `/org-invite/<token>` redirect to `/invite#invite=<token>` (`#org-invite=`
+ * for an organization), the link itself until w10/079. It stores the bearer in
+ * this tab and scrubs it from the URL before anything else. Signed in, it replaces
  * itself with the dashboard home, where Render's invite dialog opens over it
  * (w10/m1115). Signed out, it replaces itself with the sign-up page, which
  * names what the link invites to, as Render sends a signed-out invite link to

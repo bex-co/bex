@@ -278,7 +278,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/observability#log-streams` | `/observability#log-streams` | matched | w6/m1004: the default destination and the overrides list |
 | `/observability#metrics-stream` | `/observability#metrics-stream` | matched | w6/m1004 t004: the Metrics Stream section; walked on production 2026-12-12 |
 | `/observability/*` | `/observability/$workspaceId` | matched | w2/128: `routes/observability_.$workspaceId.tsx` selects the named workspace in the switcher, then lands on `/observability` keeping the query and hash; a workspace the caller is not in draws Access denied as `/w/<id>/…` does (`routes/__tests__/observability-alias.test.tsx`) |
-| `/org-invite/:param` | — | n/a | the link in Render's own organization invitation email; bex's mail bex's own (ADR115) |
+| `/org-invite/:param` | `/org-invite/<token>` → `/invite` → the dialog over `/` | matched | the link in the organization invitation email; `routes/org-invite.$.tsx` moves the token into `/invite`'s fragment (ADR024, w10/079) |
 | `/organization/:param` | `organization.$` → `/org/$orgId/workspaces` | matched | w3-routine/m705: Workspaces is Render's page for the org; `/org/<id>` refuses an org the caller is not in |
 | `/organization/:param/*` | `organization.$` → `/org/$orgId/workspaces` | matched | w3-routine/m705: Render's `/organization/:id/*` route draws Workspaces |
 | `/organization/:param/billing` | `organization.$` → the org's primary workspace's `/billing` | partial | w3-routine/m705: through `/w/<primary>/billing`, which checks the caller is in it; Render's org Billing (a default payment method and billing email for the org's workspaces) is behind `org_default_payment_method`, and bex bills each org workspace on its own payment method, ADR018 § Billing & invoicing: Who sees and manages billing (ADR115 D2) |
@@ -424,7 +424,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/suspended-next` | — | n/a | Render's second variant of its sign-in pages (`auth_variant: next`), an experiment beside the classic path's row |
 | `/t/:param/settings` | `t.$` → `/w/$` → `/workspace/settings` | matched | w3-routine/m705: Render's older team scheme, the same page as `/w/:id/settings` |
 | `/t/:param/settings/*` | `t.$` → `/w/$` → `/workspace/settings` | matched | w3-routine/m705 |
-| `/team-invite/:param` | — | n/a | the link in Render's own invitation email; bex's invitations mail bex's `/invite` link (ADR024) |
+| `/team-invite/:param` | `/team-invite/<token>` → `/invite` → the dialog over `/` | matched | the link in the workspace invitation email; `routes/team-invite.$.tsx` moves the token into `/invite`'s fragment (ADR024, w10/079) |
 | `/test-error` | — | n/a | Render's error-boundary test page |
 | `/u/:param` | `u.$` → `/settings` | matched | w1/m45 |
 | `/u/:param/*` | `u.$` → `/settings` | matched | w1/m45 |

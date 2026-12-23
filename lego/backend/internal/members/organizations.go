@@ -409,7 +409,7 @@ func (s *Service) sendOrganizationInvite(ctx context.Context, inv store.Organiza
 }
 
 // organizationInviteMessage is the org invite mail. Its link carries the token
-// in the fragment, as a workspace invite's does (inviteMessage), so it joins
+// in the path, as a workspace invite's does (inviteMessage), so it joins
 // the org for whoever opens it signed in, under any email (w7/083); signing in
 // with the invited email redeems it without the link.
 func (s *Service) organizationInviteMessage(inv store.OrganizationInvite, o store.Organization) email.Message {
@@ -424,7 +424,7 @@ func (s *Service) organizationInviteMessage(inv store.OrganizationInvite, o stor
 		m.CTA = &email.CTA{
 			Lead:  fmt.Sprintf("Sign up or log in with %s to accept", inv.Email),
 			Label: "Accept invitation",
-			URL:   fmt.Sprintf("%s/invite#org-invite=%s", base, inv.Token),
+			URL:   fmt.Sprintf("%s/org-invite/%s", base, inv.Token),
 		}
 	} else {
 		m.Paragraphs = append(m.Paragraphs, fmt.Sprintf("Sign up or log in with %s to accept the invitation.", inv.Email))

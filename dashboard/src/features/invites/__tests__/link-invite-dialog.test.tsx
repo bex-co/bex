@@ -247,7 +247,7 @@ describe("the emailed link's workspace dialog", () => {
       await screen.findByRole("button", { name: "Switch accounts" }),
     );
     expect(mocks.signOut).toHaveBeenCalledOnce();
-    expect(mocks.signOutNext).toBe("/invite");
+    expect(mocks.signOutNext).toBe("/team-invite");
     expect(stored()).toBe(TOKEN);
   });
 

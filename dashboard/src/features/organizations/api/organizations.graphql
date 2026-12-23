@@ -221,7 +221,7 @@ mutation RemoveOrganizationMember($organizationId: String!, $userId: String!) {
   removeOrganizationMember(organizationId: $organizationId, userId: $userId)
 }
 
-# An org invite's emailed link (/invite#org-invite=<token>, w7/083): review it
+# An org invite's emailed link (/org-invite/<token>, w7/083): review it
 # without accepting, then redeem it for the signed-in invitee (another email is
 # INVITE_EMAIL_MISMATCH, w10/m1104). A used link answers
 # INVITE_ALREADY_ACCEPTED, a lapsed one INVITE_EXPIRED, an unknown one

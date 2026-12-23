@@ -179,6 +179,16 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "invite",
     regions: ["opening"],
   },
+  "/org-invite/$": {
+    kind: "redirect",
+    owner: "routes/org-invite.$.tsx",
+    destination: "/invite#org-invite=<token>",
+  },
+  "/team-invite/$": {
+    kind: "redirect",
+    owner: "routes/team-invite.$.tsx",
+    destination: "/invite#invite=<token>",
+  },
   "/jules": {
     kind: "redirect",
     owner: "routes/jules.tsx",

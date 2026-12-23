@@ -25,7 +25,8 @@ describe("route skeleton manifest (w5/m79)", () => {
     const classified = Object.keys(ROUTE_SKELETON_MANIFEST).sort();
 
     expect(classified).toEqual(generated);
-    // 205: + Render's project-scoped `/project/<id>/build-sources/new` (w22/113).
+    // 207: + Render's invite links, `/team-invite/<code>` and `/org-invite/<code>` (w10/079).
+    // 205 before them: + Render's project-scoped `/project/<id>/build-sources/new` (w22/113).
     // 204 before it: + Render's `/observability/<workspaceId>` alias (w2/128).
     // 203 before it: + Integrations › Observability, Render's `/observability` (w6/m1004).
     // 202 before it: + a static site's Compute, Disk, Scaling, Shell and Shell on an
@@ -80,7 +81,7 @@ describe("route skeleton manifest (w5/m79)", () => {
     // 116 before them: + /build-sources/$buildSourceId detail layout, Builds index,
     // Build Detail, Services, Environment, and Settings routes (w2/m614).
     // 110 before them: + /build-sources and /build-sources/new (w2/m613).
-    expect(classified).toHaveLength(205);
+    expect(classified).toHaveLength(207);
   });
 
   it("points every classification at a real route owner", () => {
