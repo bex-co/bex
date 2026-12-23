@@ -16,7 +16,10 @@ limitations under the License.
 
 package logs
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf16"
+)
 
 // Text search modes (w4/m189) — a labeled Bex extension to Render's `text`
 // filter. Raw (the default, and the only mode Render documents) matches the
@@ -44,6 +47,7 @@ func displayText(s string) string {
 	in := []rune(s)
 	cells := make([]rune, 0, len(in))
 	cursor, lineStart := 0, 0
+	eraseBudget := eraseBudgetFor(in)
 	for i := 0; i < len(in); {
 		switch ch := in[i]; ch {
 		case '\x1b':
@@ -51,7 +55,7 @@ func displayText(s string) string {
 			var params []rune
 			i, final, params = skipEscape(in, i)
 			if final == 'K' {
-				cells, cursor = eraseInLine(cells, cursor, lineStart, params)
+				cells, cursor = eraseInLine(cells, cursor, lineStart, params, &eraseBudget)
 			}
 		case '\r':
 			cursor = lineStart
@@ -115,16 +119,34 @@ func skipEscape(in []rune, i int) (next int, final rune, params []rune) {
 	}
 }
 
+// eraseBudgetFor is how many cells a message's erase-to-start sequences may
+// blank in all. A redrawn line blanks about one cell for each byte it sends;
+// four per input unit keeps the projection linear in the message's length. The
+// unit is JavaScript's string length (UTF-16), so that the budget runs out at
+// the same erase here as in the dashboard and mobile parsers.
+func eraseBudgetFor(in []rune) int {
+	units := 0
+	for _, r := range in {
+		units += utf16.RuneLen(r)
+	}
+	return 4 * units
+}
+
 // eraseInLine applies CSI `K` exactly as the dashboard parser does: 0 clears
 // from the cursor to the end, 1 blanks from the line start through the cursor,
-// 2 clears the whole current line.
-func eraseInLine(cells []rune, cursor, lineStart int, params []rune) ([]rune, int) {
+// 2 clears the whole current line. An erase to the start that is wider than
+// what is left of budget is dropped.
+func eraseInLine(cells []rune, cursor, lineStart int, params []rune, budget *int) ([]rune, int) {
 	switch leadingInt(params) {
 	case 0:
 		cells = cells[:min(cursor, len(cells))]
 	case 1:
-		for k := lineStart; k <= cursor && k < len(cells); k++ {
-			cells[k] = ' '
+		end := min(cursor+1, len(cells))
+		if width := end - lineStart; width > 0 && width <= *budget {
+			*budget -= width
+			for k := lineStart; k < end; k++ {
+				cells[k] = ' '
+			}
 		}
 	case 2:
 		cells = cells[:min(lineStart, len(cells))]

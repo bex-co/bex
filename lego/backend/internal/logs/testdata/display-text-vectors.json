@@ -158,5 +158,35 @@
     "name": "Render instance (w32/m576)",
     "in": "\u001b[32m\u001b[1m==>\u001b(B\u001b[m \u001b[1mRunning 'node main.js'\u001b(B\u001b[m",
     "want": "==> Running 'node main.js'"
+  },
+  {
+    "name": "progress bar redrawn with erase to start",
+    "in": "10%\u001b[1K\r50%\u001b[1K\r100%",
+    "want": "100%"
+  },
+  {
+    "name": "erase budget spent exactly",
+    "in": "aaaaaaaaaaaaaaaaaaaa\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\rbbbbbbbbbbbbbbbbbbbb\u001b[1K",
+    "want": "                    "
+  },
+  {
+    "name": "erase past the budget is dropped",
+    "in": "aaaaaaaaaaaaaaaaaaaa\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\rbbbbbbbbbbbbbbbbbbbb\u001b[1K",
+    "want": "bbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "name": "erase budget counts UTF-16 units, spent exactly",
+    "in": "𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\r𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜\u001b[1K",
+    "want": "                    "
+  },
+  {
+    "name": "erase budget counts UTF-16 units, one erase past",
+    "in": "𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\r𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜\u001b[1K",
+    "want": "𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜"
+  },
+  {
+    "name": "shorter erase still fits after a dropped one",
+    "in": "aaaaaaaaaaaaaaaaaaaa\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\u001b[1K\rbbbbbbbbbbbbbbbbbbbb\u001b[1K\ncc\u001b[1K",
+    "want": "bbbbbbbbbbbbbbbbbbbb\n  "
   }
 ]

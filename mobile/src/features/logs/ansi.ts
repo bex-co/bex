@@ -127,6 +127,11 @@ export function parseAnsi(input: string): AnsiSpan[] {
   let sgr = RESET;
   let cursor = 0;
   let lineStart = 0;
+  // Cells an erase-to-start may still blank. A redrawn line blanks about one
+  // cell for each byte it sends; four per UTF-16 unit keeps the parse linear in
+  // the message's length, and an erase past the budget is dropped. The
+  // dashboard and bex-api keep the same budget.
+  let eraseBudget = 4 * input.length;
 
   for (let i = 0; i < input.length;) {
     const ch = input[i];
@@ -147,8 +152,13 @@ export function parseAnsi(input: string): AnsiSpan[] {
           if (mode === 0) {
             cells.length = Math.min(cursor, cells.length);
           } else if (mode === 1) {
-            for (let k = lineStart; k <= cursor && k < cells.length; k++) {
-              cells[k] = { ch: " ", sgr };
+            const end = Math.min(cursor, cells.length - 1);
+            const width = end - lineStart + 1;
+            if (width > 0 && width <= eraseBudget) {
+              eraseBudget -= width;
+              for (let k = lineStart; k <= end; k++) {
+                cells[k] = { ch: " ", sgr };
+              }
             }
           } else if (mode === 2) {
             cells.length = lineStart;

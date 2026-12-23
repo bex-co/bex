@@ -173,6 +173,31 @@ describe("parseAnsi non-SGR escapes and carriage returns", () => {
   });
 });
 
+describe("parseAnsi stays linear in the message's length", () => {
+  // Erase k of this message is k cells wide, and one that is dropped leaves its
+  // `x` on screen, so the output itself counts the cells the parse blanked.
+  it("blanks at most four cells per input unit, up to the longest message", () => {
+    for (const size of [8 * 1024, 64 * 1024]) {
+      const unit = `x${ESC}[1K`;
+      const count = Math.floor(size / unit.length);
+      const message = unit.repeat(count);
+      const shown = text(parseAnsi(message));
+      const erases = shown.length - shown.trimStart().length;
+      expect(erases > 0).toBe(true);
+      expect((erases * (erases + 1)) / 2 <= 4 * message.length).toBe(true);
+      expect(shown.slice(erases)).toBe("x".repeat(count - erases));
+    }
+  });
+
+  it("renders a long progress bar that erases to the start as before", () => {
+    let message = "";
+    for (let i = 0; i <= 1000; i++) {
+      message += `${ESC}[1K\r[${"#".repeat(i / 20).padEnd(50)}] ${i}`;
+    }
+    expect(text(parseAnsi(message))).toBe(`[${"#".repeat(50)}] 1000`);
+  });
+});
+
 describe("shared display vectors (lego/backend/internal/logs/testdata/display-text-vectors.json)", () => {
   const vectorsPath = path.resolve(
     __dirname,

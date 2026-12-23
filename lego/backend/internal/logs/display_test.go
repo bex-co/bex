@@ -37,10 +37,11 @@ import (
 const ansiSample = "QA_A31_ANSI_\x1b[31mred\x1b[0m_end"
 
 // displayTextVectorsPath is the one table of display projections: this Go
-// projection (textMode=display search) and the dashboard's ANSI renderer
-// (dashboard/src/features/logs/lib/__tests__/ansi.test.ts) both assert every
-// row, so what a reader sees and what display search matches cannot drift
-// apart — w4/327 found them a cell apart on a character outside the BMP.
+// projection (textMode=display search) and the ANSI renderers of the dashboard
+// (dashboard/src/features/logs/lib/__tests__/ansi.test.ts) and the mobile app
+// (mobile/src/features/logs/__tests__/ansi.test.ts) all assert every row,
+// so what a reader sees and what display search matches cannot drift apart —
+// w4/327 found them a cell apart on a character outside the BMP.
 const displayTextVectorsPath = "testdata/display-text-vectors.json"
 
 func TestDisplayTextMatchesTheDashboardRenderer(t *testing.T) {
@@ -61,6 +62,25 @@ func TestDisplayTextMatchesTheDashboardRenderer(t *testing.T) {
 				t.Fatalf("displayText(%q) = %q, want %q", tc.In, got, tc.Want)
 			}
 		})
+	}
+}
+
+// Erase k of this message is k cells wide, and one that is dropped leaves its
+// `x` on screen, so the output itself counts the cells the projection blanked.
+func TestDisplayTextWorkIsLinearInTheMessage(t *testing.T) {
+	const unit = "x\x1b[1K"
+	for _, size := range []int{8 << 10, maxLogMessageBytes} {
+		count := size / len(unit)
+		message := strings.Repeat(unit, count)
+		shown := displayText(message)
+		rest := strings.TrimLeft(shown, " ")
+		erases := len(shown) - len(rest)
+		if blanked := erases * (erases + 1) / 2; erases == 0 || blanked > 4*len(message) {
+			t.Errorf("%d bytes: %d erases blanked %d cells, want at most %d", len(message), erases, blanked, 4*len(message))
+		}
+		if rest != strings.Repeat("x", count-erases) {
+			t.Errorf("%d bytes: %d cells after the blanks, want %d x", len(message), len(rest), count-erases)
+		}
 	}
 }
 
