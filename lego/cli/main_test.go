@@ -200,9 +200,13 @@ func TestBexBinaryNeverSendsARenderIssuedKeyToBex(t *testing.T) {
 		}
 	}))
 	t.Cleanup(api.Close)
+	// Both platforms' openers are stubbed, so no real browser outlives the test
+	// and writes into its temporary HOME.
 	openerDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(openerDir, "open"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, opener := range []string{"open", "xdg-open"} {
+		if err := os.WriteFile(filepath.Join(openerDir, opener), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	home := t.TempDir()
 	environment := append(withoutRenderEnv(os.Environ()),
@@ -384,9 +388,10 @@ func TestBexBinaryDeviceLoginRefreshAndLogoutStayInBexConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	openerDir := t.TempDir()
-	opener := filepath.Join(openerDir, "open")
-	if err := os.WriteFile(opener, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, opener := range []string{"open", "xdg-open"} {
+		if err := os.WriteFile(filepath.Join(openerDir, opener), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	environment := append(withoutRenderEnv(os.Environ()), "HOME="+home, "BEX_HOST="+api.URL+"/v1/", "PATH="+openerDir+":"+os.Getenv("PATH"))
