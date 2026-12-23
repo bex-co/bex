@@ -1,12 +1,16 @@
 // Cloudflare's Email Address Obfuscation rewrites every address in a page's
 // HTML: the text becomes <a class="__cf_email__" data-cfemail="<hex>">[email
 // protected]</a>, a mailto link's href becomes /cdn-cgi/l/email-protection#<hex>,
-// and the edge adds a decoder script. That script carries no nonce, so the
-// script policy refuses it, and React would then hydrate markup it did not
-// render (#418). The router puts each address back before React hydrates,
-// exactly as the decoder would. Without obfuscation there is nothing to do.
+// and the edge adds a decoder script among the body's own scripts. That script
+// carries no nonce, so the script policy refuses it, and React would then
+// hydrate markup it did not render (#418): the obfuscated addresses, and the
+// refused decoder's tag where React expects its next script. The router puts
+// each address back and removes that tag before React hydrates, exactly as the
+// decoder does when it runs. Without obfuscation there is nothing to do.
 
 const PROTECTED_LINK = "/cdn-cgi/l/email-protection#";
+const DECODER =
+  'script[src*="/cdn-cgi/scripts/"][src$="/cloudflare-static/email-decode.min.js"]';
 const HEX = /^(?:[0-9a-f]{2}){2,}$/i;
 
 /** The address `hex` encodes: its first byte is the key the rest is XORed
@@ -43,4 +47,5 @@ export function restoreCloudflareEmails(): void {
     if (email !== undefined)
       element.replaceWith(document.createTextNode(email));
   }
+  for (const decoder of document.querySelectorAll(DECODER)) decoder.remove();
 }

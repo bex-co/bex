@@ -51,6 +51,18 @@ describe("restoreCloudflareEmails", () => {
     expect(link.innerHTML).toBe("billing@bex.co");
   });
 
+  it("removes the decoder's tag, as the decoder does when it runs", () => {
+    const decoder = `<script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script>`;
+    const own = `<script nonce="n">window.ownScript = 1</script>`;
+    const body = render(
+      `<div><span><a class="__cf_email__" data-cfemail="${obfuscate("qa@bex.co")}">[email protected]</a></span></div><!--/$-->${decoder}${own}`,
+    );
+    restoreCloudflareEmails();
+    expect(body.innerHTML).toBe(
+      `<div><span>qa@bex.co</span></div><!--/$-->${own}`,
+    );
+  });
+
   it("inserts markup in an encoded address as text only", () => {
     const body = render(
       `<p><a class="__cf_email__" data-cfemail="${obfuscate("<img src=x onerror=alert(1)>@x.co")}">[email protected]</a></p>`,
@@ -69,6 +81,8 @@ describe("restoreCloudflareEmails", () => {
       `<a href="/cdn-cgi/l/email-protection#nothex">x</a>`,
       `<a href="mailto:qa@bex.co">qa@bex.co</a>`,
       `<span data-cfemail="${obfuscate("a@b.co")}">kept: no __cf_email__ class</span>`,
+      `<script src="/assets/email-decode.min.js"></script>`,
+      `<script src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/rocket-loader.min.js"></script>`,
     ].join("");
     const body = render(html);
     restoreCloudflareEmails();
