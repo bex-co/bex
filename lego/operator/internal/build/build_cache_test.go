@@ -219,6 +219,8 @@ func buildkitScriptWithoutCache(off Options) string {
 	script := buildctlWrapperSetup(off) + revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
 	if off.Builder == BuilderNative {
 		script = nativeLogDisplay + nativeBaseAnnotationsStamp + script + nativeExportReport
+	} else {
+		script = dockerfileLogDisplay + script
 	}
 	return phaseStopTrap + classifyPrelude + buildkitAlive + script
 }
