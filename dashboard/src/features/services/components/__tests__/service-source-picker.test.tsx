@@ -13,7 +13,7 @@ import {
   type SourceTab,
 } from "@/features/services/components/service-source-picker";
 import type { RepoView } from "@/features/services/hooks/use-repos";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 
 // w1/m153 t002: a background poll of the git connections query over cached
 // data must not swap the GitHub tab for its skeleton. Before the fix it did, so

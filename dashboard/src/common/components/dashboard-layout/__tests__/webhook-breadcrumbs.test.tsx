@@ -8,7 +8,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
 
 // w3-routine/213: webhook detail routes fell through DashboardBreadcrumbs to

@@ -70,14 +70,14 @@ describe("useTranslations", () => {
       expect(errorSpy.mock.calls[0][0]).toMatch(/missing a namespace prefix/);
     });
 
-    it("logs a warning for a key not present in the en resources", () => {
+    it("logs a warning for a key no loaded catalog has", () => {
       const { result } = renderHook(() => useTranslations());
 
       result.current.t("common.doesNotExist");
 
       expect(warnSpy).toHaveBeenCalledOnce();
       expect(warnSpy.mock.calls[0][0]).toMatch(
-        /was not found in the en resources/,
+        /was not found in the loaded catalogs/,
       );
     });
 

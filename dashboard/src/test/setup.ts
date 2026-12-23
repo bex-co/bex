@@ -350,13 +350,14 @@ import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import { useMostRecentLog } from "@/features/logs/hooks/use-most-recent-log";
 import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
+import enResources from "@/i18n/resources-en";
 import zhResources from "@/i18n/resources-zh";
 
-// w9/m60 t003 made non-default locales lazy-loaded in the app (an `import()`
-// gated behind `ensureLanguage`), so `i18n.changeLanguage("zh")` alone no
-// longer has the zh catalog registered. Tests switch language synchronously
-// and assert translated strings, so preload the (statically importable in the
-// test runtime) zh bundle once here to restore eager availability.
+// Every catalog is lazy-loaded in the app (an `import()` gated behind
+// `ensureLanguage`), so `i18n.changeLanguage("zh")` alone has no catalog, and
+// neither has a render before `hydrate()`. Tests render in English and switch
+// language synchronously, so register both catalogs once here.
+i18n.addResourceBundle("en", "translation", enResources, true, true);
 i18n.addResourceBundle("zh", "translation", zhResources, true, true);
 
 // Mock DOM-specific globals only in DOM environments

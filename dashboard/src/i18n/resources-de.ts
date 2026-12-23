@@ -37,7 +37,7 @@ import deBuildSources from "@/features/build-sources/locales/de";
 import deLegal from "@/features/legal/locales/de";
 import deOrganizations from "@/features/organizations/locales/de";
 import deOryCopy from "@/features/auth/ory-copy/de";
-import { extractMessages } from "./index";
+import { extractMessages } from "./extract-messages";
 
 /**
  * The flattened `de` `{ key: message }` catalog, in its **own module** so it is

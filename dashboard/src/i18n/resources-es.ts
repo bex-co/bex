@@ -37,7 +37,7 @@ import esBuildSources from "@/features/build-sources/locales/es";
 import esLegal from "@/features/legal/locales/es";
 import esOrganizations from "@/features/organizations/locales/es";
 import esOryCopy from "@/features/auth/ory-copy/es";
-import { extractMessages } from "./index";
+import { extractMessages } from "./extract-messages";
 
 /**
  * The flattened `es` `{ key: message }` catalog, in its **own module** so it is

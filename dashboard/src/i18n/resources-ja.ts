@@ -37,7 +37,7 @@ import jaBuildSources from "@/features/build-sources/locales/ja";
 import jaLegal from "@/features/legal/locales/ja";
 import jaOrganizations from "@/features/organizations/locales/ja";
 import jaOryCopy from "@/features/auth/ory-copy/ja";
-import { extractMessages } from "./index";
+import { extractMessages } from "./extract-messages";
 
 /**
  * The flattened `ja` `{ key: message }` catalog, in its **own module** so it is

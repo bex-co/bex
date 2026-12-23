@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 import {
   awaitsFirstRelease,
   isCronShellEligible,

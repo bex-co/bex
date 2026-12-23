@@ -3,7 +3,11 @@ import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { flattenLocaleCatalog, localeChunkHrefs } from "../locale-catalogs";
+import {
+  flattenLocaleCatalog,
+  localeChunkHrefs,
+  unwrapExtractMessages,
+} from "../locale-catalogs";
 
 const SRC = join(import.meta.dirname, "..", "..", "src");
 
@@ -105,6 +109,16 @@ export default en;
       expect(left.has("description") || left.has("message"), path).toBe(false);
     }
   }, 60_000);
+});
+
+describe("unwrapExtractMessages (w39/m5)", () => {
+  it("spreads the catalogs themselves", () => {
+    expect(
+      unwrapExtractMessages(
+        "const zh = { ...extractMessages(zhCommon), ...zhOryCopy };",
+      ),
+    ).toBe("const zh = { ...zhCommon, ...zhOryCopy };");
+  });
 });
 
 describe("localeChunkHrefs (w36/m1147)", () => {

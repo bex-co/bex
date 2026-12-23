@@ -37,7 +37,7 @@ import koBuildSources from "@/features/build-sources/locales/ko";
 import koLegal from "@/features/legal/locales/ko";
 import koOrganizations from "@/features/organizations/locales/ko";
 import koOryCopy from "@/features/auth/ory-copy/ko";
-import { extractMessages } from "./index";
+import { extractMessages } from "./extract-messages";
 
 /**
  * The flattened `ko` `{ key: message }` catalog, in its **own module** so it is

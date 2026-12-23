@@ -8,7 +8,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
 
 // w3-routine/209: sandbox group detail routes fell through DashboardBreadcrumbs
@@ -214,7 +214,9 @@ describe("sandbox-group breadcrumbs (w3-routine/209)", () => {
     const { unmount } = renderAt("/sandbox-groups/sbg-scoped1");
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(within(nav).queryByRole("button", { name: /Storefront/ })).toBeNull();
+    expect(
+      within(nav).queryByRole("button", { name: /Storefront/ }),
+    ).toBeNull();
     expect(
       within(nav).getByRole("link", { name: en["common.navSandboxGroups"] }),
     ).toHaveAttribute("href", "/sandbox-groups");
@@ -231,7 +233,9 @@ describe("sandbox-group breadcrumbs (w3-routine/209)", () => {
     renderAt("/sandbox-groups/sbg-foreign-env");
 
     const nav2 = await screen.findByRole("navigation", { name: "Breadcrumbs" });
-    expect(within(nav2).queryByRole("button", { name: /Storefront/ })).toBeNull();
+    expect(
+      within(nav2).queryByRole("button", { name: /Storefront/ }),
+    ).toBeNull();
     expect(
       within(nav2).getByRole("link", { name: en["common.navSandboxGroups"] }),
     ).toHaveAttribute("href", "/sandbox-groups");

@@ -90,10 +90,10 @@ export function getRouter() {
       }
       preloadAgentPage(matches);
       await Promise.all([
-        // A non-default language's catalog is a lazy chunk (the server had the
-        // browser preload it): load it into the singleton now, so the first
-        // client render matches the server's translated markup instead of
-        // flashing English over it as a whole-tree React #418 (w36/m1147).
+        // Every language's catalog is a lazy chunk (the server had the browser
+        // preload the document's): load it into the singleton now, so the
+        // first client render matches the server's markup instead of
+        // replacing it as a whole-tree React #418 (w36/m1147).
         hydrateDocumentLanguage(data.language),
         // Resolve the matched contextual rail before React hydrates so the
         // server-rendered sidebar stays mounted instead of flashing its

@@ -7,7 +7,7 @@ import {
   chartEventLabel,
   type ChartEventMarker,
 } from "../chart-events";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
 import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-events";
 

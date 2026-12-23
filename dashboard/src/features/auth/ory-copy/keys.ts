@@ -13,10 +13,9 @@
  *   forms' labels and submit buttons (w7/093).
  *
  * So each language's entries are mirrored here and merged into that language's
- * i18n resources: `en` eagerly, the rest with their lazy catalogs. They sit
- * outside `locales/` because they are Ory's words, not the dashboard's (Ory's
- * zh says 您), and `ory-copy.test.ts` keeps every mirror equal to
- * `OryLocales`, so an `@ory/elements-react` upgrade that rewords a card fails
+ * i18n resources (`i18n/resources-<lang>.ts`). They sit outside
+ * `locales/` because they are Ory's words, not the dashboard's (Ory's zh says
+ * 您), and `ory-copy.test.ts` keeps every mirror equal to `OryLocales`, so an `@ory/elements-react` upgrade that rewords a card fails
  * the suite until the mirrors are regenerated from it.
  *
  * Maps each mirrored key to the Ory catalog key it copies.

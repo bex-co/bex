@@ -8,7 +8,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vitest";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
 import { NAV_GROUPS } from "../dashboard-nav";
 

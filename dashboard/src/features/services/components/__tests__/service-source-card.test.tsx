@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
-import { extractMessages } from "@/i18n";
+import { extractMessages } from "@/i18n/extract-messages";
 import de from "@/features/services/locales/de";
 import es from "@/features/services/locales/es";
 import ja from "@/features/services/locales/ja";
@@ -21,24 +21,18 @@ import type { BranchCheck } from "@/features/git/lib/branch-lookup";
 const navigate = vi.fn();
 let currentBase: "/services" | "/static" = "/services";
 
-const setImage = vi.fn(
-  async (): Promise<SourceMutationResult> => ({
-    ok: true,
-    deployId: "dep-img-1",
-  }),
-);
-const setRepo = vi.fn(
-  async (): Promise<SourceMutationResult> => ({
-    ok: true,
-    deployId: "dep-git-1",
-  }),
-);
-const linkBuildSource = vi.fn(
-  async (): Promise<SourceMutationResult> => ({
-    ok: true,
-    deployId: "dep-bds-1",
-  }),
-);
+const setImage = vi.fn(async (): Promise<SourceMutationResult> => ({
+  ok: true,
+  deployId: "dep-img-1",
+}));
+const setRepo = vi.fn(async (): Promise<SourceMutationResult> => ({
+  ok: true,
+  deployId: "dep-git-1",
+}));
+const linkBuildSource = vi.fn(async (): Promise<SourceMutationResult> => ({
+  ok: true,
+  deployId: "dep-bds-1",
+}));
 let repoLastError: string | null = null;
 let imageLastError: string | null = null;
 let linkLastError: string | null = null;

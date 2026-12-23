@@ -37,7 +37,7 @@ import zhBuildSources from "@/features/build-sources/locales/zh";
 import zhLegal from "@/features/legal/locales/zh";
 import zhOrganizations from "@/features/organizations/locales/zh";
 import zhOryCopy from "@/features/auth/ory-copy/zh";
-import { extractMessages } from "./index";
+import { extractMessages } from "./extract-messages";
 
 /**
  * The flattened `zh` `{ key: message }` catalog, in its **own module** so it is

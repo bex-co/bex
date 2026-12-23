@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 
 // Render renamed instance types to compute plans on 2026-08-26: "'Compute
 // plan' replaces 'instance type' across the dashboard, API, CLI, and docs"

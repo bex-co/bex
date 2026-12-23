@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 
 // Every `t("…")` call site must name a key that actually exists (w1/m86).
 //

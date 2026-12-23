@@ -29,7 +29,7 @@ function entryMessage(
  * its own source text, so a double-quoted, single-quoted or template literal
  * survives exactly as written; a description of any quoting goes with its
  * entry. An object with any other property is left alone. `extractMessages`
- * (src/i18n/index.ts) reads both shapes.
+ * (src/i18n/extract-messages.ts) reads both shapes.
  */
 export function flattenLocaleCatalog(code: string): string {
   const source = ts.createSourceFile(
@@ -65,27 +65,44 @@ export function flattenLocaleCatalog(code: string): string {
   return out;
 }
 
-/** Production builds ship each catalog flattened (`flattenLocaleCatalog`). */
+/** A language's aggregated catalog module (src/i18n/index.ts `LAZY_RESOURCES`). */
+const LANGUAGE_RESOURCES_MODULE = /\/src\/i18n\/resources-([a-z]{2})\.ts$/;
+
+/**
+ * A `resources-<lang>.ts` source with each `extractMessages(catalog)` call
+ * replaced by the catalog, which `flattenLocaleCatalog` already made bare
+ * messages. Left in, the helper would be a chunk the catalogs share, which no
+ * document preloads and hydration would wait for (w39/m5).
+ */
+export function unwrapExtractMessages(code: string): string {
+  return code.replace(/\bextractMessages\((\w+)\)/g, "$1");
+}
+
+/**
+ * Production builds ship each catalog flattened (`flattenLocaleCatalog`), in a
+ * chunk that imports nothing (`unwrapExtractMessages`).
+ */
 export function flattenLocaleCatalogs(): Plugin {
   return {
     name: "bex:flatten-locale-catalogs",
     apply: "build",
     enforce: "pre",
     transform(code, id) {
+      if (LANGUAGE_RESOURCES_MODULE.test(id)) {
+        return { code: unwrapExtractMessages(code), map: null };
+      }
       if (!LOCALE_CATALOG_FILE.test(id)) return null;
       return { code: flattenLocaleCatalog(code), map: null };
     },
   };
 }
 
-/** A lazily loaded language's catalog module (src/i18n/index.ts `LAZY_RESOURCES`). */
-const LANGUAGE_RESOURCES_MODULE = /\/src\/i18n\/resources-([a-z]{2})\.ts$/;
 /** The module the server build fills in (src/i18n/locale-chunk-hrefs.ts). */
 const LOCALE_CHUNK_HREFS_MODULE = "/src/i18n/locale-chunk-hrefs.ts";
 
 /**
- * Hand the server build each lazily loaded language's client chunk URL, so a
- * server render can modulepreload the catalog hydration waits for
+ * Hand the server build each language's client chunk URL, so a server render
+ * can modulepreload the catalog hydration waits for
  * (src/i18n/request-scope/server.ts). The client build runs first (TanStack
  * Start's `buildApp`); its bundle names the chunks, and every later build
  * loads `locale-chunk-hrefs.ts` as that map. A language without a chunk fails

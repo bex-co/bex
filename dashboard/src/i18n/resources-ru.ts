@@ -37,7 +37,7 @@ import ruBuildSources from "@/features/build-sources/locales/ru";
 import ruLegal from "@/features/legal/locales/ru";
 import ruOrganizations from "@/features/organizations/locales/ru";
 import ruOryCopy from "@/features/auth/ory-copy/ru";
-import { extractMessages } from "./index";
+import { extractMessages } from "./extract-messages";
 
 /**
  * The flattened `ru` `{ key: message }` catalog, in its **own module** so it is

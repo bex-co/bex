@@ -3,11 +3,8 @@ import { act } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { I18nextProvider, getI18n, useTranslation } from "react-i18next";
-import i18n, {
-  defaultServerI18n,
-  getServerI18n,
-  switchLanguage,
-} from "@/i18n/init";
+import i18n, { switchLanguage } from "@/i18n/init";
+import { defaultServerI18n, getServerI18n } from "@/i18n/server-instances";
 import {
   activateLanguageOnServer,
   getActiveI18nOnServer,
@@ -194,7 +191,7 @@ describe("w36/m1147 — hydrating a non-default-language document", () => {
 
   /**
    * Hydrate the zh markup a server request rendered into a client whose
-   * singleton starts as the entry bundle leaves it: English, no zh catalog.
+   * singleton is on English with no zh catalog.
    */
   async function hydrateZhDocument(beforeHydrate: () => Promise<void>) {
     const html = await request("zh");

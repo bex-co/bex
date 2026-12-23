@@ -233,9 +233,11 @@ test("the server words a cron schedule in every dashboard language", async () =>
 // imports stay within gzip-6 budgets, Ory's locale catalog stays behind the
 // Ory routes, and lazy-only libraries, stylesheets and most GraphQL documents
 // stay out of the entry chunk. Every page downloads the entry before it can
-// hydrate, so a page's own code belongs in its route's lazy chunk.
-const CLIENT_ENTRY_GZ6_BUDGET_BYTES = 510 * 1024;
-const CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES = 700 * 1024;
+// hydrate, so a page's own code belongs in its route's lazy chunk. An English
+// page also waits for the English catalog, a chunk of its own (w39/m5).
+const CLIENT_ENTRY_GZ6_BUDGET_BYTES = 375 * 1024;
+const CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES = 570 * 1024;
+const CLIENT_EAGER_WITH_ENGLISH_GZ6_BUDGET_BYTES = 700 * 1024;
 const CLIENT_ENTRY_MAX_GRAPHQL_OPS = 60;
 const PUBLIC_DIR = `${OUTPUT}public/`;
 const ASSETS_DIR = `${PUBLIC_DIR}${ASSETS}/`;
@@ -305,6 +307,16 @@ function readClientManifest() {
   return clientManifest;
 }
 
+/** Each language's catalog chunk, `{ zh: "_assets/resources-zh-<hash>.js" }`. */
+function catalogChunks() {
+  return Object.fromEntries(
+    assetsWith(".js").flatMap((file) => {
+      const language = file.match(/\/resources-([a-z]{2})-[^/]+\.js$/)?.[1];
+      return language ? [[language, file]] : [];
+    }),
+  );
+}
+
 const kib = (bytes) => (bytes / 1024).toFixed(1);
 
 test("client entry and eager JS stay within gzip-6 budgets", () => {
@@ -333,6 +345,11 @@ test("client entry and eager JS stay within gzip-6 budgets", () => {
   assert.ok(
     totalGz <= CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES,
     `total eager client JS (${eagerFiles.join(", ")}) is ${kib(totalGz)} KiB gz6, exceeding ${kib(CLIENT_EAGER_TOTAL_GZ6_BUDGET_BYTES)} KiB`,
+  );
+  const englishGz = gzip6Length(catalogChunks().en);
+  assert.ok(
+    totalGz + englishGz <= CLIENT_EAGER_WITH_ENGLISH_GZ6_BUDGET_BYTES,
+    `eager client JS plus the ${kib(englishGz)} KiB English catalog is ${kib(totalGz + englishGz)} KiB gz6, exceeding ${kib(CLIENT_EAGER_WITH_ENGLISH_GZ6_BUDGET_BYTES)} KiB`,
   );
 });
 
@@ -523,12 +540,12 @@ test("SSR HTML links external stylesheets with appCss before oryElementsCss and 
   );
 });
 
-// A non-default language's catalog (w36/m1147): the document names its
-// immutable chunk for the browser to fetch beside the entry, which hydration
+// A language's catalog (w36/m1147, English too since w39/m5): the document
+// names its immutable chunk for the browser to fetch beside the entry, which hydration
 // waits for, instead of inlining the catalog into every uncacheable response;
 // and every built catalog ships bare message strings, without the translator
 // descriptions and `{ message }` wrappers the sources carry.
-test("a non-default-language document preloads its catalog chunk instead of inlining it", async () => {
+test("a zh document preloads its catalog chunk instead of inlining it", async () => {
   const res = await fetch(`${origin}/auth/error?lang=zh`);
   assert.equal(res.status, 200);
   const html = await res.text();
@@ -555,28 +572,47 @@ test("a non-default-language document preloads its catalog chunk instead of inli
   const chunk = await head(preload[1]);
   assert.equal(chunk.status, 200, preload[1]);
   assert.equal(chunk.headers.get("cache-control"), IMMUTABLE, preload[1]);
-
-  const english = await (await fetch(`${origin}/auth/error?lang=en`)).text();
-  assert.match(english, /<html lang="en"/);
-  assert.doesNotMatch(english, /resources-[a-z]{2}-[^"]*\.js/);
 });
 
-test("built catalogs ship bare message strings", () => {
-  const { entry } = readClientManifest();
-  const catalogs = assetsWith(".js").filter((file) =>
-    /\/resources-[a-z]{2}-[^/]+\.js$/.test(file),
+test("every document preloads its own language's catalog once and no other", async () => {
+  for (const [language, file] of Object.entries(catalogChunks())) {
+    const res = await fetch(`${origin}/auth/error?lang=${language}`);
+    const html = await res.text();
+    assert.match(html, new RegExp(`<html lang="${language}"`));
+    assert.deepEqual(
+      html.match(/<link [^>]*\/resources-[a-z]{2}-[^>]*>/g),
+      [`<link rel="modulepreload" href="/${file}"/>`],
+      `${language} HTML`,
+    );
+  }
+});
+
+test("built catalogs ship bare message strings and import nothing", () => {
+  const { manifest, entry } = readClientManifest();
+  const catalogs = catalogChunks();
+  assert.equal(
+    Object.keys(catalogs).length,
+    8,
+    "expected a chunk per language",
   );
-  assert.equal(catalogs.length, 7, "expected a chunk per lazy language");
-  for (const file of catalogs) {
+  for (const [language, file] of Object.entries(catalogs)) {
     const code = readAsset(file);
     assert.doesNotMatch(code, /description:/, `${file} keeps a description`);
     assert.doesNotMatch(code, /\{message:/, `${file} keeps a { message }`);
+    // Hydration would wait for a static import that no document preloads.
+    assert.deepEqual(
+      manifest[`src/i18n/resources-${language}.ts`]?.imports ?? [],
+      [],
+      `${file} has static imports`,
+    );
   }
-  const zh = readAsset(catalogs.find((file) => file.includes("resources-zh-")));
-  assert.ok(zh.includes('"common.notFoundTitle":"页面未找到"'));
-  // The default catalog ships in the entry chunk.
   assert.ok(
-    readAsset(entry.file).includes('"common.notFoundTitle":"Page not found"'),
-    `${entry.file} lacks the bare English catalog`,
+    readAsset(catalogs.zh).includes('"common.notFoundTitle":"页面未找到"'),
+  );
+  const english = '"common.notFoundTitle":"Page not found"';
+  assert.ok(readAsset(catalogs.en).includes(english));
+  assert.ok(
+    !readAsset(entry.file).includes(english),
+    `${entry.file} contains the English catalog`,
   );
 });

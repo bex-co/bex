@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-router";
 import type { ComponentProps, ComponentType } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 import { memoryStorage } from "@/test/mocks/storage";
 import {
   AccountSettingsPageSkeleton,

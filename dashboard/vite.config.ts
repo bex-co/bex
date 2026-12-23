@@ -16,7 +16,7 @@ import {
   buildSecurityHeaders,
 } from "./server/security-headers";
 import { gaMeasurementId } from "./src/common/lib/google-analytics";
-import { DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES } from "./src/i18n/config";
+import { SUPPORTED_LANGUAGES } from "./src/i18n/config";
 import {
   flattenLocaleCatalogs,
   localeChunkHrefs,
@@ -354,12 +354,10 @@ export default defineConfig(({ mode }) => {
       // The production bundle ships every `**/locales/<lang>.ts` catalog as
       // bare message strings, without the translator `description`s and
       // `{ message }` wrappers dev and tests read (w9/m60 t002, w36/m1147),
-      // and the server build learns each lazily loaded catalog's client chunk
+      // and the server build learns each catalog's client chunk
       // to modulepreload it (server/locale-catalogs.ts).
       flattenLocaleCatalogs(),
-      localeChunkHrefs(
-        SUPPORTED_LANGUAGES.filter((language) => language !== DEFAULT_LANGUAGE),
-      ),
+      localeChunkHrefs(SUPPORTED_LANGUAGES),
       kratosDevProxy(kratosProxyTarget, kratosPublicURL),
       apiDevProxy(apiProxyTarget),
       devtools(),

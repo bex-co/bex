@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { en, loadLanguageResources } from "@/i18n";
+import { loadLanguageResources } from "@/i18n";
+import en from "@/i18n/resources-en";
 import i18n from "@/i18n/init";
 import { translator } from "@/test/translator";
 import {
@@ -39,6 +40,20 @@ describe("deployReasonText", () => {
     expect(deployReasonText(translator("zh"), sentence, detected)).toBe(
       "已在端口 80 上检测到 HTTP，将通过该端口提供服务",
     );
+  });
+
+  // A Chinese page never loads English (w39/m5), so the code is looked up in
+  // the page's own catalog.
+  it("words a known code in zh with no English catalog loaded", async () => {
+    await i18n.changeLanguage("zh");
+    i18n.removeResourceBundle("en", "translation");
+    try {
+      expect(deployReasonText(translator("zh"), sentence, detected)).toBe(
+        "已在端口 80 上检测到 HTTP，将通过该端口提供服务",
+      );
+    } finally {
+      i18n.addResourceBundle("en", "translation", en);
+    }
   });
 
   // w4/591: a cancel reason's deploy id reads as-is inside the zh sentence.

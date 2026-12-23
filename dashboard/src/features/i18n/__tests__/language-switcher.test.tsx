@@ -70,7 +70,7 @@ describe("LanguageSwitcher", () => {
   });
 
   it("selecting a lazily loaded language registers its catalog first", async () => {
-    // Only en (entry bundle) and zh (test setup) are preloaded: de's catalog is
+    // Only en and zh are preloaded (test setup): de's catalog is
     // its own async chunk, which switchLanguage must load before the switch or
     // the UI renders the en fallback under i18n.language === "de".
     const user = userEvent.setup();

@@ -37,7 +37,7 @@ import ptBuildSources from "@/features/build-sources/locales/pt";
 import ptLegal from "@/features/legal/locales/pt";
 import ptOrganizations from "@/features/organizations/locales/pt";
 import ptOryCopy from "@/features/auth/ory-copy/pt";
-import { extractMessages } from "./index";
+import { extractMessages } from "./extract-messages";
 
 /**
  * The flattened `pt` `{ key: message }` catalog, in its **own module** so it is

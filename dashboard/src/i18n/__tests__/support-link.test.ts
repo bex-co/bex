@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { en } from "@/i18n";
+import en from "@/i18n/resources-en";
 
 // Every line that tells the reader to contact support draws the words as a link
 // to bex's support (w2/m1124), as Render's dashboard does. A message carries the

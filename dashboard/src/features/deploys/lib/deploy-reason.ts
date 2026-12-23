@@ -1,5 +1,6 @@
 import type { Translate } from "@/common/hooks/use-translations";
-import { en } from "@/i18n";
+import type { en } from "@/i18n";
+import i18n from "@/i18n/init";
 
 type WireParams = ReadonlyArray<{ name: string; value: string }>;
 
@@ -94,12 +95,12 @@ function wordSentence(
   support: string,
 ): string | null {
   const key = `deploys.reason.${code}`;
-  if (!(key in en)) return null;
+  if (!i18n.exists(key)) return null;
   const worded = Object.fromEntries(
     Object.entries(params).map(([name, value]) => {
       if (name === "wait") return [name, durationText(t, value)];
       const word = `deploys.reasonParam.${name}.${value}`;
-      return [name, word in en ? t(word as keyof typeof en) : value];
+      return [name, i18n.exists(word) ? t(word as keyof typeof en) : value];
     }),
   );
   return t(key as keyof typeof en, { ...worded, support });

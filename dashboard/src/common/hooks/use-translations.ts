@@ -1,13 +1,14 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { en } from "@/i18n";
+import type { en } from "@/i18n";
 
 /**
  * Type-safe wrapper around react-i18next's `useTranslation`.
  *
  * In dev, warns on keys that skip the `namespace.` prefix convention and on
- * keys missing from the `en` resources (the source of truth for what keys
- * exist), since a typo'd key otherwise silently renders itself as the value.
+ * keys missing from the loaded catalogs (every language has `en`'s keys,
+ * locale-parity.test.ts), since a typo'd key otherwise silently renders itself
+ * as the value.
  *
  * Pluralization convention (w6/062): a count-bearing string is authored as
  * `"ns.key_one"` + `"ns.key_other"` in `en` (zh gets only `_other` — Chinese
@@ -31,8 +32,8 @@ export function useTranslations() {
               `Use t("namespace.keyName") — e.g. t("common.appName").`,
           );
         }
-        if (!(key in en)) {
-          if (`${key}_other` in en) {
+        if (!i18n.exists(key)) {
+          if (i18n.exists(`${key}_other`)) {
             // A native-plural key: only its `_one`/`_other` variants exist.
             if (typeof params?.count !== "number") {
               console.warn(
@@ -42,7 +43,7 @@ export function useTranslations() {
             }
           } else {
             console.warn(
-              `Translation key "${key}" was not found in the en resources.`,
+              `Translation key "${key}" was not found in the loaded catalogs.`,
             );
           }
         }
@@ -50,7 +51,7 @@ export function useTranslations() {
 
       return i18nT(key, params);
     },
-    [i18nT],
+    [i18nT, i18n],
   );
 
   return { t, i18n };

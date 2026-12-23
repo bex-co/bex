@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
-import { extractMessages } from "@/i18n";
+import { extractMessages } from "@/i18n/extract-messages";
 import de from "@/features/services/locales/de";
 import es from "@/features/services/locales/es";
 import ja from "@/features/services/locales/ja";

@@ -16,10 +16,15 @@ export function getActiveI18nOnClient(): I18nInstance {
 /**
  * Switch the singleton to `lang`, catalog first. Skipped when unchanged (the
  * common case past the first navigation) to avoid paying i18next's
- * resource-swap/subscriber-notify cost on every route change.
+ * resource-swap/subscriber-notify cost on every route change. The singleton
+ * starts on the default language with no catalog, so an unchanged language
+ * still needs its bundle.
  */
 export async function activateLanguageOnClient(
   lang: SupportedLanguage,
 ): Promise<void> {
-  if (i18n.language !== lang) await switchLanguage(lang);
+  if (i18n.language === lang && i18n.hasResourceBundle(lang, "translation")) {
+    return;
+  }
+  await switchLanguage(lang);
 }

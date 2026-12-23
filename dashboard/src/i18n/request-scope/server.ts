@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { i18n as I18nInstance } from "i18next";
 import { preloadModule } from "react-dom";
-import i18n, { defaultServerI18n, getServerI18n } from "@/i18n/init";
+import i18n from "@/i18n/init";
+import { defaultServerI18n, getServerI18n } from "@/i18n/server-instances";
 import type { SupportedLanguage } from "@/i18n/config";
 import LOCALE_CHUNK_HREFS from "@/i18n/locale-chunk-hrefs";
 
