@@ -24,6 +24,17 @@ Rename is **not** a labelled "Rename" button next to a text box. In **General**,
 
 There is no separate confirmation step and no character/DNS-label constraint surfaced in the UI — Render names are freeform (e.g. "Tian Pan's Workspace" contains spaces, capitals, and an apostrophe). The same inline-pencil pattern is reused for the **Email** ("Email address for workspace updates, such as system notifications") and **Avatar** fields in the same section.
 
+### Workspace email
+
+Read on 2026-12-23 from Render's public bundle (`WorkspaceSettings-CmjyiqGv.js`, `TeamPlanCard-zMYN3Crz.js`, `user-_FYWlSsJ.js`) for w39/002:
+
+- **Order and copy.** General lists Name, **Email**, Avatar, then Plan. Email's help reads "Email address for workspace updates, such as system notifications." A failed save says "We're sorry. We weren't able to update the team's email. Refresh and try again?"
+- **Write.** `updateTeamProfile(id: String!, profileInput: TeamProfileInput!)`, sent with `name`, `email` and `billingEmail`: the workspace email and the billing email are separate fields.
+- **Who edits.** The row follows the server's `updateTeamEmail` permission. The client has no plan check on it, so whether Hobby can edit it is not known.
+- **What is sent there** beyond that help text is not stated in the bundle or in Render's notification docs.
+
+bex has no such field yet: [w39/m6](../../.pm/w39/m6/README.md).
+
 ## Delete — Hobby/free workspaces only, `sudo`-phrase confirmation
 
 **Key finding: the "Delete Workspace" control is plan-gated.** It is **absent** from the General section (and from Billing) on the **Professional** workspace — a paid/primary workspace shows no delete affordance anywhere in Settings or Billing. On the **Hobby** workspace, a **Delete Workspace** button appears at the **bottom of the General section** (below the Documents section content, as the last control in `<main>`).

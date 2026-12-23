@@ -42,7 +42,7 @@ Render's root provider asks only about a field that registers itself (`useUnsave
 | Field | Render | bex | Render's evidence, and how bex differs |
 | --- | --- | --- | --- |
 | Webhook Name | asks | asks | entry, `RowInput` |
-| Webhook Endpoint URL | asks | asks | entry, `RowInput`. bex's page and dialog say **Destination URL** |
+| Webhook Endpoint URL | asks | asks | entry, `RowInput` |
 | Webhook Subscribed Events | no | no | entry: a plain row with a picker, which registers nothing |
 | Build source Name, Branch | asks | asks | entry |
 | Build source Build Command, Dockerfile Path, Docker Build Context Directory, Root Directory | asks | asks | entry: `unsavedChanges:{id,label,dirty}` with ids `buildCommand`, `dockerfilePath`, `baseDir`, `artifactSourceRootDir` |
@@ -53,7 +53,7 @@ Render's root provider asks only about a field that registers itself (`useUnsave
 | Service Build Filters | asks | asks since w39/m4 | `FieldWithLabel`, id `build_filters` |
 | Service Name, Branch, Root Directory, commands, Dockerfile Path, Publish Directory | asks | asked already | bex's `EditableFieldRow` registers |
 | Workspace name | asks | asks since w39/m4 | `WorkspaceSettings`, `RowInput` |
-| Workspace email | asks | no such field | `WorkspaceSettings`, `RowInput` |
+| Workspace email | asks | no such field; planned as [w39/m6](../../.pm/w39/m6/README.md) | `WorkspaceSettings`, `RowInput` |
 | Organization name | asks | asks since w39/m4 | `Settings`, `RowInput` |
 | Billing email | asks | asks since w39/m4 | `Billing`, `RowInput`. bex edits it in a dialog, so only leaving with it open (the browser's Back) asks |
 | Autoscaling, manual scaling | no | no | not among the hook's callers |

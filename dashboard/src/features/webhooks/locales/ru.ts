@@ -12,7 +12,7 @@ const ruWebhooks: Record<string, TranslationEntry> = {
   },
   "webhooks.colEndpoint": {
     message: "Эндпоинт",
-    description: "Webhooks table column header — name + destination URL",
+    description: "Webhooks table column header — name + endpoint URL",
   },
   "webhooks.colEvents": {
     message: "События",
@@ -94,7 +94,7 @@ const ruWebhooks: Record<string, TranslationEntry> = {
     description: "Create dialog name field placeholder",
   },
   "webhooks.fieldUrl": {
-    message: "URL назначения",
+    message: "URL эндпоинта",
     description: "Create dialog URL field label",
   },
   "webhooks.fieldEvents": {
@@ -136,7 +136,7 @@ const ruWebhooks: Record<string, TranslationEntry> = {
     description: "Field-local duplicate-name validation",
   },
   "webhooks.validation.urlRequired": {
-    message: "Введите URL назначения.",
+    message: "Введите URL эндпоинта.",
     description: "Field-local required URL validation",
   },
   "webhooks.validation.urlHTTPS": {
@@ -982,7 +982,7 @@ const ruWebhooks: Record<string, TranslationEntry> = {
     message:
       "Этот адрес недоступен из интернета, поэтому все доставки на него будут завершаться сбоем. Используйте публичный HTTPS-адрес.",
     description:
-      "Non-blocking notice under the webhook Destination URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
+      "Non-blocking notice under the webhook Endpoint URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
   },
   "webhooks.transportError": {
     message: "Ошибка транспорта",

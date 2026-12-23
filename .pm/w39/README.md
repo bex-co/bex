@@ -9,8 +9,9 @@
 - [x] **m3** — [A failed session check or stalled API shows a retry page, not the login page or a blank tab](done/m3/README.md) (8 tasks, ~3h55m) ← `/pm-brainstorm quality fix and performance improvement for dashboard` (2026-12-22, item 3; verified at `12ae5d8f19`)
 - [x] **m4** — [Unsaved work survives a hovered link after a deploy, and the rows Render guards warn before leaving](done/m4/README.md) (8 tasks, ~3h15m) ← `/pm-brainstorm quality fix and performance improvement for dashboard` (2026-12-22, item 4; verified at `12ae5d8f19`)
 - [x] **m5** — [The English catalog leaves the client entry chunk](done/m5/README.md) (7 tasks, ~4h10m) ← `/pm-brainstorm quality fix and performance improvement for dashboard` (2026-12-22, item 5; verified at `12ae5d8f19`)
+- [ ] **m6** — [A workspace has an email of its own for its notices, as on Render](m6/README.md) (8 tasks, ~4h05m) ← w39/002 (2026-12-23)
 
 ## Inbox
 
 - [x] [001](done/001.md) — Metrics charts dim while they refresh and stay drawn through a range or filter change, as Render's do ← w39/m2/t004 (2026-12-22)
-- [ ] [002](002.md) — Two settings differ from Render's by name or by absence: a webhook's "Destination URL", and a workspace email ← w39/m4/t005 (2026-12-22)
+- [x] [002](done/002.md) — Two settings differ from Render's by name or by absence: a webhook's "Destination URL", and a workspace email ← w39/m4/t005 (2026-12-22)

@@ -148,7 +148,7 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
   it("notes an unreachable destination without blocking Save", async () => {
     const user = userEvent.setup();
     renderCard();
-    const url = await screen.findByLabelText("Destination URL");
+    const url = await screen.findByLabelText("Endpoint URL");
     const notice = /not reachable from the internet/;
     expect(screen.queryByText(notice)).toBeNull();
 
@@ -187,12 +187,12 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
     const user = userEvent.setup();
     renderCard();
     const save = await screen.findByRole("button", { name: "Save changes" });
-    const url = screen.getByLabelText("Destination URL");
+    const url = screen.getByLabelText("Endpoint URL");
 
     await user.clear(url);
     expect(save).toBeEnabled();
     await user.click(save);
-    expect(screen.getByText("Enter a destination URL.")).toBeInTheDocument();
+    expect(screen.getByText("Enter an endpoint URL.")).toBeInTheDocument();
     expect(url).toHaveFocus();
 
     await user.type(url, "https://example.com/hook2");
@@ -292,7 +292,7 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
       await screen.findByText(/only workspace managers/i),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toBeDisabled();
-    expect(screen.getByLabelText("Destination URL")).toBeDisabled();
+    expect(screen.getByLabelText("Endpoint URL")).toBeDisabled();
     expect(screen.getByRole("switch", { name: "Status" })).toBeDisabled();
     expect(
       screen.queryByRole("button", { name: "Save changes" }),
@@ -393,7 +393,7 @@ describe("WebhookSettingsCard — accepted save (w4/271)", () => {
     renderCard();
     const save = await screen.findByRole("button", { name: "Save changes" });
     const name = screen.getByLabelText("Name");
-    const url = screen.getByLabelText("Destination URL");
+    const url = screen.getByLabelText("Endpoint URL");
 
     await user.clear(name);
     await user.type(name, "  renamed  ");
@@ -418,7 +418,7 @@ describe("WebhookSettingsCard — accepted save (w4/271)", () => {
     renderCard();
     const save = await screen.findByRole("button", { name: "Save changes" });
     const name = screen.getByLabelText("Name");
-    const url = screen.getByLabelText("Destination URL");
+    const url = screen.getByLabelText("Endpoint URL");
 
     await user.type(name, "  ");
     await user.type(url, "  ");
@@ -439,7 +439,7 @@ describe("WebhookSettingsCard — accepted save (w4/271)", () => {
     renderCard();
     const save = await screen.findByRole("button", { name: "Save changes" });
     const name = screen.getByLabelText("Name");
-    const url = screen.getByLabelText("Destination URL");
+    const url = screen.getByLabelText("Endpoint URL");
 
     await user.type(name, "  ");
     await user.type(url, "  ");
@@ -460,7 +460,7 @@ describe("WebhookSettingsCard — accepted save (w4/271)", () => {
 
     expect(update).toHaveBeenCalledWith("whk-1", { eventTypes: [] });
     expect(screen.getByLabelText("Name")).toHaveValue("slack-bot");
-    expect(screen.getByLabelText("Destination URL")).toHaveValue(ENDPOINT.url);
+    expect(screen.getByLabelText("Endpoint URL")).toHaveValue(ENDPOINT.url);
     expect(screen.getByRole("checkbox", { name: "All events" })).toBeChecked();
     expect(save).toBeDisabled();
   });

@@ -341,11 +341,11 @@ const GUARDED: Row[] = [
   },
   {
     // Render calls it Endpoint URL; the dialog says what the page does.
-    row: "webhook Destination URL",
+    row: "webhook Endpoint URL",
     ui: webhook,
-    label: "Destination URL",
-    edit: type("Destination URL", "https://example.com/new"),
-    revert: type("Destination URL", WEBHOOK.url),
+    label: "Endpoint URL",
+    edit: type("Endpoint URL", "https://example.com/new"),
+    revert: type("Endpoint URL", WEBHOOK.url),
     save: press("Save changes"),
   },
   {

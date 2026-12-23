@@ -12,7 +12,7 @@ const jaWebhooks: Record<string, TranslationEntry> = {
   },
   "webhooks.colEndpoint": {
     message: "エンドポイント",
-    description: "Webhooks table column header — name + destination URL",
+    description: "Webhooks table column header — name + endpoint URL",
   },
   "webhooks.colEvents": {
     message: "イベント",
@@ -94,7 +94,7 @@ const jaWebhooks: Record<string, TranslationEntry> = {
     description: "Create dialog name field placeholder",
   },
   "webhooks.fieldUrl": {
-    message: "宛先 URL",
+    message: "エンドポイント URL",
     description: "Create dialog URL field label",
   },
   "webhooks.fieldEvents": {
@@ -136,7 +136,7 @@ const jaWebhooks: Record<string, TranslationEntry> = {
     description: "Field-local duplicate-name validation",
   },
   "webhooks.validation.urlRequired": {
-    message: "宛先 URL を入力してください。",
+    message: "エンドポイント URL を入力してください。",
     description: "Field-local required URL validation",
   },
   "webhooks.validation.urlHTTPS": {
@@ -972,7 +972,7 @@ const jaWebhooks: Record<string, TranslationEntry> = {
     message:
       "このアドレスにはインターネットから到達できないため、このアドレスへの配信はすべて失敗します。公開されている HTTPS アドレスを使用してください。",
     description:
-      "Non-blocking notice under the webhook Destination URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
+      "Non-blocking notice under the webhook Endpoint URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
   },
   "webhooks.transportError": {
     message: "トランスポートエラー",

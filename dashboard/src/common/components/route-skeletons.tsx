@@ -4239,7 +4239,7 @@ function ReservedHelp({
 
 /**
  * Mirrors `WebhookSettingsCard` (w4/295): the plain status row (label + help
- * beside the switch), Name, Destination URL and the masked signing secret as
+ * beside the switch), Name, Endpoint URL and the masked signing secret as
  * label → help → input (w3/m282) — each static string reserved with its own
  * translated copy so it wraps as the ready page does. No endpoint value shows.
  */

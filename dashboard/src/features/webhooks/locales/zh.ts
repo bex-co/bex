@@ -12,7 +12,7 @@ const zhWebhooks: Record<string, TranslationEntry> = {
   },
   "webhooks.colEndpoint": {
     message: "端点",
-    description: "Webhooks table column header — name + destination URL",
+    description: "Webhooks table column header — name + endpoint URL",
   },
   "webhooks.colEvents": {
     message: "事件",
@@ -92,7 +92,7 @@ const zhWebhooks: Record<string, TranslationEntry> = {
     description: "Create dialog name field placeholder",
   },
   "webhooks.fieldUrl": {
-    message: "目标 URL",
+    message: "端点 URL",
     description: "Create dialog URL field label",
   },
   "webhooks.fieldEvents": {
@@ -133,7 +133,7 @@ const zhWebhooks: Record<string, TranslationEntry> = {
     description: "Field-local duplicate-name validation",
   },
   "webhooks.validation.urlRequired": {
-    message: "请输入目标 URL。",
+    message: "请输入端点 URL。",
     description: "Field-local required URL validation",
   },
   "webhooks.validation.urlHTTPS": {
@@ -961,7 +961,7 @@ const zhWebhooks: Record<string, TranslationEntry> = {
     message:
       "该地址无法从互联网访问，发往它的每次投递都会失败。请使用公网 HTTPS 地址。",
     description:
-      "Non-blocking notice under the webhook Destination URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
+      "Non-blocking notice under the webhook Endpoint URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
   },
   "webhooks.transportError": {
     message: "传输错误",

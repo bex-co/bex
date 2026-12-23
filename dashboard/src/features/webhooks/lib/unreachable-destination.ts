@@ -1,5 +1,5 @@
 /**
- * Whether a webhook Destination URL names a host bex can never deliver to:
+ * Whether a webhook Endpoint URL names a host bex can never deliver to:
  * the literal-host rule of the delivery guard (lego/types/netutil/ssrf.go
  * `UnsafeOriginIP`) and of the static-site rewrite check (apps/service.go
  * `validatePublicRewriteHost`) — a loopback, private, link-local, multicast,

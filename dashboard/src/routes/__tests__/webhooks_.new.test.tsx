@@ -123,7 +123,7 @@ beforeEach(() => {
 async function fillAndSubmit(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText("Name"), "slack-bot");
   await user.type(
-    screen.getByLabelText("Destination URL"),
+    screen.getByLabelText("Endpoint URL"),
     "https://example.com/hook",
   );
   await user.click(screen.getByRole("checkbox", { name: "Deploy Started" }));
@@ -140,7 +140,7 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
     expect(submit).toBeEnabled();
     await user.click(submit);
     expect(screen.getByText("Enter a webhook name.")).toBeInTheDocument();
-    expect(screen.getByText("Enter a destination URL.")).toBeInTheDocument();
+    expect(screen.getByText("Enter an endpoint URL.")).toBeInTheDocument();
     expect(screen.getByText("Select at least one event.")).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toHaveFocus();
     expect(create).not.toHaveBeenCalled();
@@ -151,7 +151,7 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
     renderPage();
     await screen.findByRole("button", { name: "Create webhook" });
     await user.type(screen.getByLabelText("Name"), "deploy-hook");
-    await user.type(screen.getByLabelText("Destination URL"), "http://bad");
+    await user.type(screen.getByLabelText("Endpoint URL"), "http://bad");
     await user.click(screen.getByRole("checkbox", { name: "Deploy Ended" }));
     await user.click(screen.getByRole("button", { name: "Create webhook" }));
     expect(
@@ -159,7 +159,7 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
         "Enter an absolute HTTPS URL without embedded credentials.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Destination URL")).toHaveFocus();
+    expect(screen.getByLabelText("Endpoint URL")).toHaveFocus();
   });
 
   // w21/046: Render accepts any URL, so a destination bex can never deliver to
@@ -168,7 +168,7 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("button", { name: "Create webhook" });
-    const url = screen.getByLabelText("Destination URL");
+    const url = screen.getByLabelText("Endpoint URL");
     const notice = /not reachable from the internet/;
 
     await user.type(url, "https://example.com/hook");
@@ -195,7 +195,7 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
     await screen.findByRole("button", { name: "Create webhook" });
     await user.type(screen.getByLabelText("Name"), " existing hook ");
     await user.type(
-      screen.getByLabelText("Destination URL"),
+      screen.getByLabelText("Endpoint URL"),
       "https://example.com/hook",
     );
     await user.click(screen.getByRole("checkbox", { name: "Deploy Ended" }));
@@ -249,7 +249,7 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
 
     await fillAndSubmit(user);
 
-    expect(screen.getByLabelText("Destination URL")).toBeInTheDocument();
+    expect(screen.getByLabelText("Endpoint URL")).toBeInTheDocument();
     expect(screen.queryByTestId("detail-page")).not.toBeInTheDocument();
   });
 
@@ -272,7 +272,7 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
     const submit = screen.getByRole("button", { name: "Create webhook" });
     await user.type(name, "deploy-hook");
     await user.type(
-      screen.getByLabelText("Destination URL"),
+      screen.getByLabelText("Endpoint URL"),
       "https://example.com/hook",
     );
     const event = screen.getByRole("checkbox", { name: "Deploy Started" });
@@ -380,7 +380,7 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
         "Enter a URL that's reachable over the public internet. Private, loopback and link-local addresses can't receive webhooks.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Destination URL")).toHaveFocus();
+    expect(screen.getByLabelText("Endpoint URL")).toHaveFocus();
     expect(
       screen.queryByText(
         "Enter an absolute HTTPS URL without embedded credentials.",

@@ -12,7 +12,7 @@ const esWebhooks: Record<string, TranslationEntry> = {
   },
   "webhooks.colEndpoint": {
     message: "Endpoint",
-    description: "Webhooks table column header — name + destination URL",
+    description: "Webhooks table column header — name + endpoint URL",
   },
   "webhooks.colEvents": {
     message: "Eventos",
@@ -96,7 +96,7 @@ const esWebhooks: Record<string, TranslationEntry> = {
     description: "Create dialog name field placeholder",
   },
   "webhooks.fieldUrl": {
-    message: "URL de destino",
+    message: "URL del endpoint",
     description: "Create dialog URL field label",
   },
   "webhooks.fieldEvents": {
@@ -139,7 +139,7 @@ const esWebhooks: Record<string, TranslationEntry> = {
     description: "Field-local duplicate-name validation",
   },
   "webhooks.validation.urlRequired": {
-    message: "Introduce una URL de destino.",
+    message: "Introduce la URL del endpoint.",
     description: "Field-local required URL validation",
   },
   "webhooks.validation.urlHTTPS": {
@@ -983,7 +983,7 @@ const esWebhooks: Record<string, TranslationEntry> = {
     message:
       "Esta dirección no es accesible desde internet, por lo que todas las entregas a ella fallarán. Usa una dirección HTTPS pública.",
     description:
-      "Non-blocking notice under the webhook Destination URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
+      "Non-blocking notice under the webhook Endpoint URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
   },
   "webhooks.transportError": {
     message: "Error de transporte",

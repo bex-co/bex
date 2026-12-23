@@ -12,7 +12,7 @@ const koWebhooks: Record<string, TranslationEntry> = {
   },
   "webhooks.colEndpoint": {
     message: "엔드포인트",
-    description: "Webhooks table column header — name + destination URL",
+    description: "Webhooks table column header — name + endpoint URL",
   },
   "webhooks.colEvents": {
     message: "이벤트",
@@ -94,7 +94,7 @@ const koWebhooks: Record<string, TranslationEntry> = {
     description: "Create dialog name field placeholder",
   },
   "webhooks.fieldUrl": {
-    message: "대상 URL",
+    message: "엔드포인트 URL",
     description: "Create dialog URL field label",
   },
   "webhooks.fieldEvents": {
@@ -136,7 +136,7 @@ const koWebhooks: Record<string, TranslationEntry> = {
     description: "Field-local duplicate-name validation",
   },
   "webhooks.validation.urlRequired": {
-    message: "대상 URL을 입력하세요.",
+    message: "엔드포인트 URL을 입력하세요.",
     description: "Field-local required URL validation",
   },
   "webhooks.validation.urlHTTPS": {
@@ -969,7 +969,7 @@ const koWebhooks: Record<string, TranslationEntry> = {
     message:
       "이 주소는 인터넷에서 접근할 수 없으므로 이 주소로의 모든 전송이 실패합니다. 공개 HTTPS 주소를 사용하세요.",
     description:
-      "Non-blocking notice under the webhook Destination URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
+      "Non-blocking notice under the webhook Endpoint URL when its host is a loopback, private, link-local or cluster-internal address (w21/046)",
   },
   "webhooks.transportError": {
     message: "전송 오류",
