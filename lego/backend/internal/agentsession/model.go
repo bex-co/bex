@@ -713,7 +713,7 @@ type ModelClient struct {
 
 func (c *ModelClient) Mint(ctx context.Context, req ModelMintRequest) (ModelMintResponse, error) {
 	req.Nonce = newNonce()
-	return postSignedMint(ctx, c.URL, c.Secret, c.now(), c.HTTP, req,
+	return postSignedVerb(ctx, c.URL, c.Secret, modelCredentialKind, c.now(), c.HTTP, req,
 		func(out ModelMintResponse) bool { return out.Credential != "" && out.EndpointHost != "" })
 }
 
@@ -724,7 +724,7 @@ func (c *ModelClient) Mint(ctx context.Context, req ModelMintRequest) (ModelMint
 func (c *ModelClient) ReportAuthFailure(ctx context.Context, req ModelMintRequest) error {
 	req.Nonce = newNonce()
 	url := strings.TrimRight(c.URL, "/") + "/auth-failure"
-	_, err := postSignedMint(ctx, url, c.Secret, c.now(), c.HTTP, req,
+	_, err := postSignedVerb(ctx, url, c.Secret, modelAuthFailureKind, c.now(), c.HTTP, req,
 		func(out ModelAuthFailureResponse) bool { return out.Acknowledged })
 	return err
 }

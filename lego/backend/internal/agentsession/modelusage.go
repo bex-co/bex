@@ -269,7 +269,7 @@ func (h *ModelUsageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (c *ModelClient) ReportUsage(ctx context.Context, rep ModelUsageReport) error {
 	rep.Nonce = newNonce()
 	url := strings.TrimRight(c.URL, "/") + "/usage"
-	_, err := postSignedMint(ctx, url, c.Secret, c.now(), c.HTTP, rep,
+	_, err := postSignedVerb(ctx, url, c.Secret, modelUsageKind, c.now(), c.HTTP, rep,
 		func(out ModelUsageResponse) bool { return out.Acknowledged })
 	return err
 }

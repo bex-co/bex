@@ -634,7 +634,7 @@ func TestPullRequestHandlerAndClientRoundTrip(t *testing.T) {
 func rawSync(t *testing.T, c *PullRequestClient, req PullRequestRequest) string {
 	t.Helper()
 	req.Nonce = newNonce()
-	resp, err := signedPost(context.Background(), c.URL, c.Secret, c.now(), c.HTTP, req)
+	resp, err := signedPost(context.Background(), c.URL, c.Secret, pullRequestKind, time.Now(), c.HTTP, req)
 	if err != nil {
 		t.Fatal(err)
 	}

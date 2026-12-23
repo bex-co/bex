@@ -44,7 +44,7 @@ const (
 	NamespaceHeader = "X-Bex-Sandbox-Namespace"
 
 	// RefusalHeader names WHICH refusal a 403 on the internal mint hop was,
-	// because postSignedMint rebuilds a bare ErrForbidden from the status and a
+	// because postSignedVerb rebuilds a bare ErrForbidden from the status and a
 	// wrapped sentinel cannot survive that (w1/m136).
 	//
 	// A response header rather than a field on the signed request envelope, which

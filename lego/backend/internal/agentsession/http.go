@@ -174,18 +174,13 @@ func claimNonce(ctx context.Context, claimer NonceClaimer, nonce string, now tim
 	return err == nil && claimed
 }
 
-// postSignedMint is the shared client half: sign the request, POST it, and
-// decode a validated response. valid rejects a well-formed-but-empty response so
-// a broker bug can't hand back a credential-less body.
-func postSignedMint[Req, Resp any](ctx context.Context, url string, secret []byte, now time.Time, httpClient *http.Client, req Req, valid func(Resp) bool) (Resp, error) {
-	return postSignedVerb(ctx, url, secret, "", now, httpClient, req, valid)
-}
-
-// postSignedVerb is postSignedMint for a kind-tagged verb: the MAC covers the
-// body behind the verb's domain (kindMACInput). kind "" signs the bare body.
+// postSignedVerb is the shared client half: sign the request in its verb's
+// domain (signedPost), POST it, and decode a validated response. valid rejects a
+// well-formed-but-empty response so a broker bug can't hand back a
+// credential-less body.
 func postSignedVerb[Req, Resp any](ctx context.Context, url string, secret []byte, kind string, now time.Time, httpClient *http.Client, req Req, valid func(Resp) bool) (Resp, error) {
 	var zero Resp
-	resp, err := signedPostDomain(ctx, url, secret, kind, now, httpClient, req)
+	resp, err := signedPost(ctx, url, secret, kind, now, httpClient, req)
 	if err != nil {
 		return zero, err
 	}
@@ -238,8 +233,9 @@ func signHeaders(header http.Header, secret, signed []byte, now time.Time) {
 // this message, which callers relay (w6/153).
 var errBrokerUnavailable = errors.New("agent credential broker unavailable")
 
-// signedPost marshals req, signs it with the shared gateway HMAC, and POSTs it.
-// The caller owns the response body.
+// signedPost marshals req, signs it with the shared gateway HMAC behind its
+// verb's domain (kindMACInput), so the signature verifies for no other verb,
+// and POSTs it. The caller owns the response body.
 //
 // A pooled connection can be dead before the request is written: a node whose
 // conntrack table is full drops the idle connection's service entry, and the
@@ -249,24 +245,13 @@ var errBrokerUnavailable = errors.New("agent credential broker unavailable")
 // connection, with the same signed bytes. The body's nonce keeps that replay
 // single-use: bex-api runs at most one of the two, and a replay it refuses as
 // seen (401) is reported unavailable, as the first attempt was.
-func signedPost(ctx context.Context, url string, secret []byte, now time.Time, httpClient *http.Client, req any) (*http.Response, error) {
-	return signedPostDomain(ctx, url, secret, "", now, httpClient, req)
-}
-
-// signedPostDomain is signedPost for a kind-tagged verb: the MAC covers the
-// body behind the verb's domain (kindMACInput), so its signature verifies
-// nowhere else. kind "" signs the bare body.
-func signedPostDomain(ctx context.Context, url string, secret []byte, kind string, now time.Time, httpClient *http.Client, req any) (*http.Response, error) {
+func signedPost(ctx context.Context, url string, secret []byte, kind string, now time.Time, httpClient *http.Client, req any) (*http.Response, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
 	header := http.Header{"Content-Type": {"application/json"}}
-	signed := body
-	if kind != "" {
-		signed = kindMACInput(kind, body)
-	}
-	signHeaders(header, secret, signed, now)
+	signHeaders(header, secret, kindMACInput(kind, body), now)
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
@@ -459,8 +444,10 @@ func (h *Handler) now() time.Time {
 	return time.Now()
 }
 
-// Client is the gateway's HMAC-authenticated caller for bex-api's internal mint
-// verb. It never logs or persists the returned token.
+// Client is the gateway's HMAC-authenticated caller for one of bex-api's
+// internal token-mint verbs: URL is that verb's, and the method called on it
+// must be too, because each signs for its own verb. It never logs or persists
+// the returned token.
 type Client struct {
 	URL    string
 	Secret []byte
@@ -468,9 +455,25 @@ type Client struct {
 	Now    func() time.Time
 }
 
+// Mint asks InternalMintPath for the session's Git credential.
 func (c *Client) Mint(ctx context.Context, req MintRequest) (MintResponse, error) {
+	return c.mint(ctx, gitCredentialKind, req)
+}
+
+// MintGitHubRead asks InternalGitHubReadMintPath for a read-only credential.
+func (c *Client) MintGitHubRead(ctx context.Context, req MintRequest) (MintResponse, error) {
+	return c.mint(ctx, gitHubReadCredentialKind, req)
+}
+
+// MintGitHubWrite asks InternalGitHubWriteMintPath for the credential of one
+// write.
+func (c *Client) MintGitHubWrite(ctx context.Context, req MintRequest) (MintResponse, error) {
+	return c.mint(ctx, gitHubWriteCredentialKind, req)
+}
+
+func (c *Client) mint(ctx context.Context, kind string, req MintRequest) (MintResponse, error) {
 	req.Nonce = newNonce()
-	return postSignedMint(ctx, c.URL, c.Secret, c.now(), c.HTTP, req, func(out MintResponse) bool { return out.Token != "" })
+	return postSignedVerb(ctx, c.URL, c.Secret, kind, c.now(), c.HTTP, req, func(out MintResponse) bool { return out.Token != "" })
 }
 
 func (c *Client) now() time.Time {

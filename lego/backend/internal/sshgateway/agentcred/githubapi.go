@@ -178,14 +178,15 @@ func (b *Broker) serveGitHubAPI(w http.ResponseWriter, r *http.Request, namespac
 			return
 		}
 	}
-	mint := b.GitHubRead
+	mint := b.GitHubRead.MintGitHubRead
 	if write {
-		if mint = b.GitHubWrite; mint == nil {
+		if b.GitHubWrite == nil {
 			writeGitHubAPIError(w, http.StatusServiceUnavailable, "bex: gh cannot write from this session right now")
 			return
 		}
+		mint = b.GitHubWrite.MintGitHubWrite
 	}
-	credential, err := mint.Mint(r.Context(), verified)
+	credential, err := mint(r.Context(), verified)
 	if err != nil {
 		switch {
 		// ErrGitHubCLIOff wraps ErrForbidden, so it is tested first.

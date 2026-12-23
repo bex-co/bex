@@ -155,7 +155,7 @@ type TwoFactorClient struct {
 // body are all the same "cannot tell".
 func (c *TwoFactorClient) Ask(ctx context.Context, workspaceID, subject, method string, signIn core.SignIn) (required bool, refusal core.LoginRefusal, err error) {
 	req := TwoFactorRequest{WorkspaceID: workspaceID, Subject: subject, Method: method, SignIn: string(signIn), Nonce: newNonce()}
-	out, err := postSignedMint(ctx, c.URL, c.Secret, c.now(), c.HTTP, req, func(out TwoFactorResponse) bool {
+	out, err := postSignedVerb(ctx, c.URL, c.Secret, twoFactorKind, c.now(), c.HTTP, req, func(out TwoFactorResponse) bool {
 		// Not required implies allowed: a body saying otherwise is not an answer.
 		return out.WorkspaceID == workspaceID && out.Subject == subject && (out.Required || out.Allowed)
 	})

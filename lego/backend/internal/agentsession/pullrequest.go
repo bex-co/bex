@@ -572,12 +572,9 @@ type PullRequestClient struct {
 // *PullRequestError safe to relay to the sandbox.
 func (c *PullRequestClient) Sync(ctx context.Context, req PullRequestRequest) (PullRequestResponse, error) {
 	req.Nonce = newNonce()
-	resp, err := signedPost(ctx, c.URL, c.Secret, c.now(), c.HTTP, req)
-	if err != nil {
-		return PullRequestResponse{}, NewPullRequestError(PullRequestUnavailable, "the pull-request service is unreachable")
-	}
 	var out PullRequestResponse
-	if err := readPullRequestReply(resp, NewPullRequestError, &out, func() bool { return out.URL != "" && out.Number > 0 }); err != nil {
+	if err := postKindedVerb(ctx, c.URL, c.Secret, c.Now, c.HTTP, pullRequestKind, req, NewPullRequestError, &out,
+		func() bool { return out.URL != "" && out.Number > 0 }); err != nil {
 		return PullRequestResponse{}, err
 	}
 	return out, nil
@@ -606,11 +603,4 @@ func readPullRequestReply(resp *http.Response, refuse func(code, message string)
 		return refuse(PullRequestForbidden, "the pull request request was not authorized")
 	}
 	return refuse(PullRequestUpstreamError, fmt.Sprintf("the pull-request service returned status %d", resp.StatusCode))
-}
-
-func (c *PullRequestClient) now() time.Time {
-	if c.Now != nil {
-		return c.Now()
-	}
-	return time.Now()
 }

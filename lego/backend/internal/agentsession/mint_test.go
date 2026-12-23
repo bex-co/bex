@@ -226,18 +226,19 @@ func TestGitHubAPIHandlersMintTheirOwnTokens(t *testing.T) {
 	minter := &Minter{GitHub: gh, Connections: fakeConnections{row: store.GitConnection{InstallationID: 42, AccountLogin: "octo"}}, Sessions: fakeSessions{session: activeSession()}, Environments: noEnvironment}
 	for _, verb := range []struct {
 		handler http.Handler
+		mint    func(*Client, context.Context, MintRequest) (MintResponse, error)
 		token   string
 	}{
-		{&GitHubReadHandler{Secret: secret, Minter: minter}, "ghs_api_read"},
-		{&GitHubWriteHandler{Secret: secret, Minter: minter}, "ghs_api_write"},
-		{&Handler{Secret: secret, Minter: minter}, "ghs_scoped"},
+		{&GitHubReadHandler{Secret: secret, Minter: minter}, (*Client).MintGitHubRead, "ghs_api_read"},
+		{&GitHubWriteHandler{Secret: secret, Minter: minter}, (*Client).MintGitHubWrite, "ghs_api_write"},
+		{&Handler{Secret: secret, Minter: minter}, (*Client).Mint, "ghs_scoped"},
 	} {
 		server := httptest.NewServer(verb.handler)
-		got, err := (&Client{URL: server.URL, Secret: secret, HTTP: server.Client()}).Mint(context.Background(), validMintRequest())
+		got, err := verb.mint(&Client{URL: server.URL, Secret: secret, HTTP: server.Client()}, context.Background(), validMintRequest())
 		if err != nil || got.Token != verb.token {
 			t.Fatalf("%T = %+v %v, want %s", verb.handler, got, err, verb.token)
 		}
-		if _, err := (&Client{URL: server.URL, Secret: []byte("other"), HTTP: server.Client()}).Mint(context.Background(), validMintRequest()); err == nil {
+		if _, err := verb.mint(&Client{URL: server.URL, Secret: []byte("other"), HTTP: server.Client()}, context.Background(), validMintRequest()); err == nil {
 			t.Fatalf("%T accepted a request signed with another secret", verb.handler)
 		}
 		server.Close()
@@ -302,12 +303,18 @@ func TestGitHubCLIOffRefusalSurvivesTheInternalHop(t *testing.T) {
 		GitHub: gh, Connections: fakeConnections{row: store.GitConnection{InstallationID: 42, AccountLogin: "octo"}}, Sessions: fakeSessions{session: activeSession()},
 		Environments: fakeEnvironments{row: store.AgentEnvironment{WorkspaceID: "tea-a", GitHubCLIDisabled: true}},
 	}
-	for _, handler := range []http.Handler{&GitHubReadHandler{Secret: secret, Minter: minter}, &GitHubWriteHandler{Secret: secret, Minter: minter}} {
-		server := httptest.NewServer(handler)
-		_, err := (&Client{URL: server.URL, Secret: secret, HTTP: server.Client()}).Mint(context.Background(), validMintRequest())
+	for _, verb := range []struct {
+		handler http.Handler
+		mint    func(*Client, context.Context, MintRequest) (MintResponse, error)
+	}{
+		{&GitHubReadHandler{Secret: secret, Minter: minter}, (*Client).MintGitHubRead},
+		{&GitHubWriteHandler{Secret: secret, Minter: minter}, (*Client).MintGitHubWrite},
+	} {
+		server := httptest.NewServer(verb.handler)
+		_, err := verb.mint(&Client{URL: server.URL, Secret: secret, HTTP: server.Client()}, context.Background(), validMintRequest())
 		server.Close()
 		if !errors.Is(err, ErrGitHubCLIOff) || !errors.Is(err, ErrForbidden) {
-			t.Fatalf("%T with gh off: err=%v, want ErrGitHubCLIOff", handler, err)
+			t.Fatalf("%T with gh off: err=%v, want ErrGitHubCLIOff", verb.handler, err)
 		}
 	}
 	server := httptest.NewServer(&Handler{Secret: secret, Minter: minter})

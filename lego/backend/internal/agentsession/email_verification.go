@@ -99,7 +99,7 @@ var ErrEmailUnverified = fmt.Errorf("%w: email not verified", ErrForbidden)
 // — callers refuse on every non-nil error.
 func (c *EmailVerificationClient) Check(ctx context.Context, subject string) error {
 	req := EmailVerificationRequest{Subject: subject, Nonce: newNonce()}
-	out, err := postSignedMint(ctx, c.URL, c.Secret, c.now(), c.HTTP, req,
+	out, err := postSignedVerb(ctx, c.URL, c.Secret, emailVerificationKind, c.now(), c.HTTP, req,
 		func(out EmailVerificationResponse) bool { return out.Subject == subject })
 	if err != nil {
 		return err

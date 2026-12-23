@@ -107,7 +107,7 @@ func (h *ModelUpstreamFailureHandler) ServeHTTP(w http.ResponseWriter, r *http.R
 // session's exchanges with status.
 func (c *ModelClient) ReportUpstreamFailure(ctx context.Context, req ModelMintRequest, status int) error {
 	url := strings.TrimRight(c.URL, "/") + "/upstream-failure"
-	_, err := postSignedMint(ctx, url, c.Secret, c.now(), c.HTTP, ModelUpstreamFailureReport{
+	_, err := postSignedVerb(ctx, url, c.Secret, modelUpstreamFailureKind, c.now(), c.HTTP, ModelUpstreamFailureReport{
 		SessionID: req.SessionID, Workspace: req.Workspace, PodName: req.PodName, PodUID: req.PodUID,
 		Status: status, Nonce: newNonce(),
 	}, func(out ModelUpstreamFailureResponse) bool { return out.Acknowledged })

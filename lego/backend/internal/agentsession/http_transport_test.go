@@ -137,7 +137,7 @@ func captureBrokerLog(t *testing.T) *bytes.Buffer {
 // must find in the transport's idle pool, and waitPooled(n) blocks until n of
 // them are there. A check returning does not mean its connection is pooled.
 // Go 1.27's decoder stops after the 64 bytes of the verb's JSON answer, so
-// postSignedMint closes the body before the encoder's trailing newline; the
+// postSignedVerb closes the body before the encoder's trailing newline; the
 // transport then drains that byte on its read loop and pools the connection
 // after Check has returned, and a request sent first dials a new connection.
 // That race, lost under load, was w10/045's flake.

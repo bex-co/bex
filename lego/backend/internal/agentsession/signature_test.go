@@ -22,6 +22,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -31,11 +32,13 @@ import (
 	"time"
 )
 
-// signedVerb is one verb of the gateway→bex-api hop. handler is set for the
-// verbs whose body names no kind; the kind-tagged ones have their own tests.
+// signedVerb is one verb of the gateway→bex-api hop. handler and call, the
+// gateway's request to it, are set for the verbs whose body names no kind; the
+// kind-tagged ones have their own tests.
 type signedVerb struct {
 	kind    string
 	handler func(secret []byte, nonce NonceClaimer) http.Handler
+	call    func(url string, secret []byte)
 }
 
 // signedVerbs is every signed verb of this package, by the name of its path
@@ -43,39 +46,63 @@ type signedVerb struct {
 var signedVerbs = map[string]signedVerb{
 	"InternalMintPath": {gitCredentialKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &Handler{Secret: s, Nonce: n, Minter: &Minter{}}
+	}, func(url string, s []byte) {
+		_, _ = (&Client{URL: url, Secret: s}).Mint(context.Background(), MintRequest{})
 	}},
 	"InternalGitHubReadMintPath": {gitHubReadCredentialKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &GitHubReadHandler{Secret: s, Nonce: n, Minter: &Minter{}}
+	}, func(url string, s []byte) {
+		_, _ = (&Client{URL: url, Secret: s}).MintGitHubRead(context.Background(), MintRequest{})
 	}},
 	"InternalGitHubWriteMintPath": {gitHubWriteCredentialKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &GitHubWriteHandler{Secret: s, Nonce: n, Minter: &Minter{}}
+	}, func(url string, s []byte) {
+		_, _ = (&Client{URL: url, Secret: s}).MintGitHubWrite(context.Background(), MintRequest{})
 	}},
 	"InternalPullRequestPath": {pullRequestKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &PullRequestHandler{Secret: s, Nonce: n, PullRequests: &PullRequester{}}
+	}, func(url string, s []byte) {
+		_, _ = (&PullRequestClient{URL: url, Secret: s}).Sync(context.Background(), PullRequestRequest{})
 	}},
 	"InternalModelMintPath": {modelCredentialKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &ModelHandler{Secret: s, Nonce: n, Minter: &ModelMinter{}}
+	}, func(url string, s []byte) {
+		_, _ = (&ModelClient{URL: url, Secret: s}).Mint(context.Background(), ModelMintRequest{})
 	}},
 	"InternalModelAuthFailurePath": {modelAuthFailureKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &ModelAuthFailureHandler{Secret: s, Nonce: n, Failer: &ModelAuthFailer{}}
+	}, func(url string, s []byte) {
+		_ = (&ModelClient{URL: url, Secret: s}).ReportAuthFailure(context.Background(), ModelMintRequest{})
 	}},
 	"InternalModelUpstreamFailurePath": {modelUpstreamFailureKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &ModelUpstreamFailureHandler{Secret: s, Nonce: n, Recorder: &ModelUpstreamFailureRecorder{}}
+	}, func(url string, s []byte) {
+		_ = (&ModelClient{URL: url, Secret: s}).ReportUpstreamFailure(context.Background(), ModelMintRequest{}, http.StatusBadGateway)
 	}},
 	"InternalModelUsagePath": {modelUsageKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &ModelUsageHandler{Secret: s, Nonce: n, Recorder: &ModelUsageRecorder{}}
+	}, func(url string, s []byte) {
+		_ = (&ModelClient{URL: url, Secret: s}).ReportUsage(context.Background(), ModelUsageReport{})
 	}},
 	"InternalEgressGrantPath": {egressGrantKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &EgressGrantHandler{Secret: s, Nonce: n, Granter: &EgressGranter{}}
+	}, func(url string, s []byte) {
+		_, _ = (&EgressGrantClient{URL: url, Secret: s}).Grant(context.Background(), ModelMintRequest{})
 	}},
 	"InternalEmailVerificationPath": {emailVerificationKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &EmailVerificationHandler{Secret: s, Nonce: n, Resolve: func(context.Context, string) (bool, bool, error) { return false, false, nil }}
+	}, func(url string, s []byte) {
+		_ = (&EmailVerificationClient{URL: url, Secret: s}).Check(context.Background(), "subject")
 	}},
 	"InternalTwoFactorPath": {twoFactorKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &TwoFactorHandler{Secret: s, Nonce: n, Policy: &fakeTwoFactorPolicy{}}
+	}, func(url string, s []byte) {
+		_, _, _ = (&TwoFactorClient{URL: url, Secret: s}).Ask(context.Background(), "tea-a", "subject", "", "")
 	}},
 	"InternalKeyGrantPath": {keyGrantKind, func(s []byte, n NonceClaimer) http.Handler {
 		return &KeyGrantHandler{Secret: s, Nonce: n, Grants: &fakeKeyGrants{}}
+	}, func(url string, s []byte) {
+		_, _, _ = (&KeyGrantClient{URL: url, Secret: s}).Ask(context.Background(), "subject", "action")
 	}},
 	"InternalPullRequestCommentPath": {kind: PullRequestCommentKind},
 	"InternalPullRequestReadyPath":   {kind: PullRequestReadyKind},
@@ -163,6 +190,43 @@ func TestVerbVerifiesOnlyItsOwnKind(t *testing.T) {
 			for otherPath, other := range signedVerbs {
 				if got, want := verified(kindMACInput(other.kind, body)), otherPath == path; got != want {
 					t.Errorf("signature made for %s: verified = %v, want %v", otherPath, got, want)
+				}
+			}
+		})
+	}
+}
+
+// The gateway signs each verb's request for that verb alone: the signature
+// covers the body in the verb's kind, and neither the bare body nor the body in
+// another verb's kind.
+func TestGatewaySignsEachVerbInItsOwnKind(t *testing.T) {
+	secret := []byte("exec-secret")
+	for path, verb := range signedVerbs {
+		if verb.handler == nil {
+			continue
+		}
+		t.Run(path, func(t *testing.T) {
+			var body []byte
+			var header http.Header
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ = io.ReadAll(r.Body)
+				header = r.Header.Clone()
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer api.Close()
+			verb.call(api.URL, secret)
+			if len(body) == 0 {
+				t.Fatal("the client sent no request")
+			}
+			signed := func(over []byte) bool {
+				return Verify(secret, over, header.Get(TimestampHeader), header.Get(SignatureHeader), time.Now(), mintClockSkew) == nil
+			}
+			if signed(body) {
+				t.Error("signed the bare body")
+			}
+			for otherPath, other := range signedVerbs {
+				if got, want := signed(kindMACInput(other.kind, body)), otherPath == path; got != want {
+					t.Errorf("signature covers the body for %s = %v, want %v", otherPath, got, want)
 				}
 			}
 		})

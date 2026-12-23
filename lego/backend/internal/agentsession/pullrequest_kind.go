@@ -109,16 +109,16 @@ func readKindedRequest[Req kindedRequest](w http.ResponseWriter, r *http.Request
 	return req, true
 }
 
-// postKindedVerb is the gateway half: sign req (already tagged with kind and
-// a fresh nonce) under the kind's MAC domain, POST it, and decode the answer
-// into out, which valid checks, or the verb's typed refusal. Every failure is
-// a *PullRequestError safe to relay to the sandbox.
+// postKindedVerb is the gateway half, which the open/update verb shares: sign
+// req (already carrying a fresh nonce) under the kind's MAC domain, POST it,
+// and decode the answer into out, which valid checks, or the verb's typed
+// refusal. Every failure is a *PullRequestError safe to relay to the sandbox.
 func postKindedVerb(ctx context.Context, url string, secret []byte, now func() time.Time, client *http.Client, kind string, req any, refuse func(code, message string) *PullRequestError, out any, valid func() bool) *PullRequestError {
 	at := time.Now()
 	if now != nil {
 		at = now()
 	}
-	resp, err := signedPostDomain(ctx, url, secret, kind, at, client, req)
+	resp, err := signedPost(ctx, url, secret, kind, at, client, req)
 	if err != nil {
 		return refuse(PullRequestUnavailable, "the pull-request service is unreachable")
 	}

@@ -245,7 +245,7 @@ func TestMintGitHubAPICredentialsFollowTheBindingChain(t *testing.T) {
 			}
 
 			server := httptest.NewServer(&GitHubReadHandler{Secret: []byte("secret"), Minter: m})
-			_, err = (&Client{URL: server.URL, Secret: []byte("secret"), HTTP: server.Client()}).Mint(context.Background(), validMintRequest())
+			_, err = (&Client{URL: server.URL, Secret: []byte("secret"), HTTP: server.Client()}).MintGitHubRead(context.Background(), validMintRequest())
 			server.Close()
 			if level, ok := GitHubCLIOffLevel(err); !ok || level != tc.level {
 				t.Fatalf("%s across the hop: err=%v level=%q, want %q", tc.name, err, level, tc.level)
@@ -283,7 +283,7 @@ func TestGitHubCLIOffLevelCrossesTheHopAndDegrades(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusForbidden)
 		}))
-		_, err := (&Client{URL: server.URL, Secret: []byte("secret"), HTTP: server.Client()}).Mint(context.Background(), validMintRequest())
+		_, err := (&Client{URL: server.URL, Secret: []byte("secret"), HTTP: server.Client()}).MintGitHubRead(context.Background(), validMintRequest())
 		server.Close()
 		level, ok := GitHubCLIOffLevel(err)
 		if !ok || level != want || !errors.Is(err, ErrForbidden) {

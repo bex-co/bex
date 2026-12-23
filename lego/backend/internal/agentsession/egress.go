@@ -223,6 +223,6 @@ func (c *EgressGrantClient) Grant(ctx context.Context, req ModelMintRequest) (Eg
 	if c.Now != nil {
 		now = c.Now()
 	}
-	return postSignedMint(ctx, c.URL, c.Secret, now, c.HTTP, req,
+	return postSignedVerb(ctx, c.URL, c.Secret, egressGrantKind, now, c.HTTP, req,
 		func(out EgressGrantResponse) bool { return out.Allowed && out.SessionID == req.SessionID })
 }

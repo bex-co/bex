@@ -105,7 +105,7 @@ type KeyGrantClient struct {
 // body), and the caller refuses on it.
 func (c *KeyGrantClient) Ask(ctx context.Context, subject, action string) (key, allowed bool, err error) {
 	req := KeyGrantRequest{Subject: subject, Action: action, Nonce: newNonce()}
-	out, err := postSignedMint(ctx, c.URL, c.Secret, c.now(), c.HTTP, req, func(out KeyGrantResponse) bool {
+	out, err := postSignedVerb(ctx, c.URL, c.Secret, keyGrantKind, c.now(), c.HTTP, req, func(out KeyGrantResponse) bool {
 		// Not a key implies allowed: a body saying otherwise is not an answer.
 		return out.Subject == subject && out.Action == action && (out.Key || out.Allowed)
 	})

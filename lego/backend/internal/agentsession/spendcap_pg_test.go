@@ -116,7 +116,7 @@ func TestPGSpendCapRefusesTheMintAtThePlanCap(t *testing.T) {
 		t.Fatalf("at $20.00: %v, want ErrModelSpendCapReached", err)
 	}
 	// The status and header the gateway maps: 429 + the refusal name.
-	resp, err := signedPost(ctx, client.URL, secret, time.Now(), api.Client(), ModelMintRequest{
+	resp, err := signedPost(ctx, client.URL, secret, modelCredentialKind, time.Now(), api.Client(), ModelMintRequest{
 		SessionID: req.SessionID, Workspace: req.Workspace, PodName: req.PodName, PodUID: req.PodUID, Nonce: newNonce(),
 	})
 	if err != nil {
@@ -205,7 +205,7 @@ func TestPGBillingBalanceDueRefusesTheMintUntilPaid(t *testing.T) {
 	if _, err := client.Mint(ctx, req); !errors.Is(err, ErrBillingBalanceDue) {
 		t.Fatalf("after a failed invoice: %v, want ErrBillingBalanceDue", err)
 	}
-	resp, err := signedPost(ctx, client.URL, secret, time.Now(), api.Client(), ModelMintRequest{
+	resp, err := signedPost(ctx, client.URL, secret, modelCredentialKind, time.Now(), api.Client(), ModelMintRequest{
 		SessionID: req.SessionID, Workspace: req.Workspace, PodName: req.PodName, PodUID: req.PodUID, Nonce: newNonce(),
 	})
 	if err != nil {
