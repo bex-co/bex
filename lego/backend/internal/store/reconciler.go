@@ -584,18 +584,49 @@ func (r *Reconciler) KickFromWatch() {
 	}
 }
 
+// KickSettledFromWatch is KickFromWatch for a status change that settles a
+// release: the App left Building or Deploying (AppStatusWatch). Its pass
+// closes the deploy row, so it runs at once rather than spaced. A static
+// site's first publish writes its handover and its Running a second apart,
+// and on production, where a pass took 0.82 s on average (2026-12-23), the
+// second write's pass waited 2.5 s for the first's spacing: the deploy row
+// read live 3 s after the operator's Running (w37/045). Settled changes come
+// one per release, but a fleet's releases can settle together, so one runs at
+// once per spacing window, and any other within it is spaced like every
+// watch kick.
+func (r *Reconciler) KickSettledFromWatch() {
+	if r.watchKicks.settleNow(time.Now()) {
+		r.kickFrom(kickSourceWatch)
+		return
+	}
+	r.KickFromWatch()
+}
+
 const (
 	minWatchPassGap = time.Second
 	watchKickJitter = 250 * time.Millisecond
 )
 
 // watchKickSpacing holds at most one pending watch kick and the timing of the
-// last pass, which spaces it.
+// last pass, which spaces it, and when a settled change last kicked at once.
 type watchKickSpacing struct {
-	mu       sync.Mutex
-	pending  bool
-	lastEnd  time.Time
-	lastPass time.Duration
+	mu          sync.Mutex
+	pending     bool
+	lastEnd     time.Time
+	lastPass    time.Duration
+	lastSettled time.Time
+}
+
+// settleNow reports whether a settled change may kick at once: none has
+// within max(minWatchPassGap, 3 × the last pass).
+func (s *watchKickSpacing) settleNow(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.lastSettled.IsZero() && now.Sub(s.lastSettled) < max(minWatchPassGap, 3*s.lastPass) {
+		return false
+	}
+	s.lastSettled = now
+	return true
 }
 
 // schedule returns how long to wait before the watch kick, and false when one

@@ -51,6 +51,10 @@ type AppStatusWatch struct {
 	// Kick requests a projector pass (Reconciler.KickFromWatch, which also
 	// spaces watch-driven passes).
 	Kick func()
+	// KickSettled requests the pass for a change that settles a release, the
+	// App leaving Building or Deploying (Reconciler.KickSettledFromWatch,
+	// which runs it at once). Nil means Kick.
+	KickSettled func()
 	// Metrics counts watch failures; nil means not metered.
 	Metrics *ReconcilerMetrics
 	// Backoff is the wait before restarting a failed watch. Zero means 2 s.
@@ -65,6 +69,7 @@ type AppStatusWatch struct {
 	// seen is each watched App's last fingerprint hash; resourceVersion is
 	// where the next watch resumes ("" starts over with a fresh listing).
 	seen            map[types.UID]uint64
+	phases          map[types.UID]appv1alpha1.AppPhase
 	mounts          map[types.UID]string
 	resourceVersion string
 }
@@ -90,6 +95,7 @@ func (w *AppStatusWatch) watchOnce(ctx context.Context) error {
 			w.Kick()
 		}
 		w.seen = map[types.UID]uint64{}
+		w.phases = map[types.UID]appv1alpha1.AppPhase{}
 		w.mounts = map[types.UID]string{}
 	}
 	wi, err := w.Client.Watch(ctx, &appv1alpha1.AppList{},
@@ -119,22 +125,42 @@ func (w *AppStatusWatch) watchOnce(ctx context.Context) error {
 			case watch.Added, watch.Modified:
 				fingerprint := statusFingerprint(&app.Status)
 				before, known := w.seen[app.UID]
+				wasPhase := w.phases[app.UID]
 				w.seen[app.UID] = fingerprint
+				w.phases[app.UID] = app.Status.Phase
+				switch {
+				case known && before != fingerprint && settlesRelease(wasPhase, app.Status.Phase) && w.KickSettled != nil:
+					w.KickSettled()
 				// An App first seen through MODIFIED missed its ADDED (an App
 				// created on this watch arrives as ADDED, and a fresh start
 				// replays every App as ADDED), so what changed is unknown: kick.
-				if (known && before != fingerprint) || (!known && ev.Type == watch.Modified) {
+				case (known && before != fingerprint) || (!known && ev.Type == watch.Modified):
 					w.Kick()
 				}
 				w.kickManagedOIDC(app)
 			case watch.Deleted:
 				delete(w.seen, app.UID)
+				delete(w.phases, app.UID)
 				delete(w.mounts, app.UID)
 			case watch.Bookmark:
 				// Only advances resourceVersion, above.
 			}
 		}
 	}
+}
+
+// settlesRelease reports whether an App whose phase moves from was to now has
+// settled its release: it left a phase a release passes through (Pending,
+// Building, Deploying, or none yet) for one that is its verdict.
+func settlesRelease(was, now appv1alpha1.AppPhase) bool {
+	inProgress := func(p appv1alpha1.AppPhase) bool {
+		switch p {
+		case "", appv1alpha1.PhasePending, appv1alpha1.PhaseBuilding, appv1alpha1.PhaseDeploying:
+			return true
+		}
+		return false
+	}
+	return inProgress(was) && !inProgress(now)
 }
 
 // kickManagedOIDC calls ManagedOIDCKick when app's release mounts tokens

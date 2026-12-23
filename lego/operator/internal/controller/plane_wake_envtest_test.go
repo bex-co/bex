@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"maps"
+	"strconv"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -41,9 +42,11 @@ import (
 // the App at once (plane_wake.go, w37/m1139). Before, the reconciler learned
 // either on its next poll, buildObserveRequeue (5 s) and
 // publish.ObserveInterval (3 s) later, which was most of the time a static
-// site took from the end of its build command to live. The build runs in a
-// namespace of its own, as on production, so no watch on the App's namespace
-// can stand in for these.
+// site took from the end of its build command to live. The publish's last
+// step exiting 0 wakes it too, and is the publish's success: the Job reads
+// Complete only once the kubelet has torn the pod down, 2–3 s later on
+// production (w37/045). The build runs in a namespace of its own, as on
+// production, so no watch on the App's namespace can stand in for these.
 var _ = Describe("A static site's build and publish wake its App when they end (w37/m1139)", func() {
 	const (
 		ns      = "default"
@@ -52,7 +55,7 @@ var _ = Describe("A static site's build and publish wake its App when they end (
 		wake = time.Second
 	)
 
-	It("creates the publish Job within a second of the push, and is live within two of the publish", func() {
+	It("creates the publish Job within a second of the push, and is live within two of the publish's Job and one of a redeploy's upload", func() {
 		for _, name := range []string{buildNS} {
 			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
 			if err := k8sClient.Create(ctx, namespace); err != nil {
@@ -106,6 +109,8 @@ var _ = Describe("A static site's build and publish wake its App when they end (
 			for _, job := range []types.NamespacedName{
 				{Namespace: buildNS, Name: build.JobName(nn.Name, "gen-1")},
 				{Namespace: buildNS, Name: publish.JobName(nn.Name, "rev-1")},
+				{Namespace: buildNS, Name: build.JobName(nn.Name, "gen-2")},
+				{Namespace: buildNS, Name: publish.JobName(nn.Name, "rev-2")},
 			} {
 				_ = k8sClient.Delete(context.Background(), &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: job.Name, Namespace: job.Namespace}},
 					&client.DeleteOptions{PropagationPolicy: &background})
@@ -121,13 +126,7 @@ var _ = Describe("A static site's build and publish wake its App when they end (
 			Should(Equal(appv1alpha1.PhaseBuilding))
 
 		By("the build pod running, short of its push: nothing to publish yet")
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: buildJob.Name + "-pod", Namespace: buildNS, Labels: map[string]string{"job-name": buildJob.Name}},
-			Spec:       *buildJob.Spec.Template.Spec.DeepCopy(),
-		}
-		maps.Copy(pod.Labels, buildJob.Spec.Template.Labels)
-		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
-		DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), pod) })
+		pod := envtestJobPod(buildJob, "")
 		pod.Status.Phase = corev1.PodRunning
 		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
 			Name: "push", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Now()}},
@@ -135,13 +134,7 @@ var _ = Describe("A static site's build and publish wake its App when they end (
 		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
 
 		By("the push exiting 0")
-		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
-			Name: "push", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-				ExitCode: 0, StartedAt: metav1.Now(), FinishedAt: metav1.Now(),
-			}},
-		}}
-		pushed := time.Now()
-		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		pushed := exitStep(pod, "push")
 		publishJob := &batchv1.Job{}
 		Eventually(func() error {
 			return k8sClient.Get(ctx, types.NamespacedName{Namespace: buildNS, Name: publish.JobName(nn.Name, "rev-1")}, publishJob)
@@ -161,5 +154,68 @@ var _ = Describe("A static site's build and publish wake its App when they end (
 		Eventually(func() appv1alpha1.AppPhase { return envtestApp(nn).Status.Phase }, 2*wake, 10*time.Millisecond).
 			Should(Equal(appv1alpha1.PhaseRunning), "a first publish must be live within %s of its end, the handover included", 2*wake)
 		GinkgoWriter.Printf("live %s after the publish\n", time.Since(published).Round(time.Millisecond))
+
+		By("a redeploy, built and pushed")
+		current := envtestApp(nn)
+		current.Spec.RestartedAt = "2026-12-23T07:04:00Z"
+		current.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(current.Generation+1, 10)
+		Expect(k8sClient.Update(ctx, current)).To(Succeed())
+		rebuild := &batchv1.Job{}
+		Eventually(func() error {
+			return k8sClient.Get(ctx, types.NamespacedName{Namespace: buildNS, Name: build.JobName(nn.Name, "gen-2")}, rebuild)
+		}, 10*time.Second, 20*time.Millisecond).Should(Succeed())
+		exitStep(envtestJobPod(rebuild, ""), "push")
+		republish := &batchv1.Job{}
+		Eventually(func() error {
+			return k8sClient.Get(ctx, types.NamespacedName{Namespace: buildNS, Name: publish.JobName(nn.Name, "rev-2")}, republish)
+		}, wake, 10*time.Millisecond).Should(Succeed())
+
+		By("the redeploy's upload exiting 0, its Job not Complete")
+		publishing := envtestJobPod(republish, republish.UID)
+		Eventually(func() appv1alpha1.AppPhase { return envtestApp(nn).Status.Phase }, 5*time.Second, 10*time.Millisecond).
+			Should(Equal(appv1alpha1.PhaseDeploying))
+		uploaded := exitStep(publishing, "upload")
+		Eventually(func(g Gomega) {
+			app := envtestApp(nn)
+			g.Expect(app.Status.ActiveRevision).To(Equal("rev-2"))
+			g.Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
+		}, wake, 10*time.Millisecond).Should(Succeed(),
+			"a redeploy must be live within %s of its upload's exit, not when its Job reads Complete, nor on the %s poll", wake, publish.ObserveInterval)
+		GinkgoWriter.Printf("redeploy live %s after its upload\n", time.Since(uploaded).Round(time.Millisecond))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(republish), republish)).To(Succeed())
+		Expect(republish.Status.Conditions).To(BeEmpty(), "the Job must still be short of Complete")
 	})
 })
+
+// envtestJobPod creates job's pod as the Job controller would, with the Job's labels
+// and, when controller is set, the Job as its controller (Ensure counts only
+// a stored pod of its own Job).
+func envtestJobPod(job *batchv1.Job, controller types.UID) *corev1.Pod {
+	GinkgoHelper()
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-pod", Namespace: job.Namespace, Labels: map[string]string{"job-name": job.Name}},
+		Spec:       *job.Spec.Template.Spec.DeepCopy(),
+	}
+	maps.Copy(pod.Labels, job.Spec.Template.Labels)
+	if controller != "" {
+		pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: controller, Controller: new(true)}}
+	}
+	Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+	DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), pod) })
+	return pod
+}
+
+// exitStep records pod's container step as exited 0, as the kubelet reports
+// it before it has torn the pod down, and returns when.
+func exitStep(pod *corev1.Pod, step string) time.Time {
+	GinkgoHelper()
+	pod.Status.Phase = corev1.PodRunning
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+		Name: step, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			ExitCode: 0, StartedAt: metav1.Now(), FinishedAt: metav1.Now(),
+		}},
+	}}
+	at := time.Now()
+	Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+	return at
+}

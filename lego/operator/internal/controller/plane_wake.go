@@ -38,10 +38,12 @@ import (
 // that either had finished up to a poll late, which was most of the seconds a
 // static site took from the end of its build command to live (w37/m1139).
 // These watches enqueue the App the moment a build pod has pushed its image
-// (build.PushedImage, which is when a build succeeds) and the moment a build
-// or publish Job ends. The polls stay, as the backstop for a missed event.
-// Nothing short of those ends wakes the App: a Job or pod status change on
-// the way there reconciles nothing.
+// (build.PushedImage, which is when a build succeeds), the moment a publish
+// pod has stored the revision (publish.Stored, which is when a publish
+// succeeds: its Job turns Complete only once the kubelet has torn the pod
+// down, w37/045) and the moment a build or publish Job ends. The polls stay,
+// as the backstop for a missed event. Nothing short of those ends wakes the
+// App: a Job or pod status change on the way there reconciles nothing.
 //
 // Both kinds come from the manager's cache, whose Job and Pod informers other
 // watches already keep cluster-wide, so these cost no informer of their own.
@@ -59,10 +61,15 @@ func planeObjectApp(_ context.Context, obj client.Object) []reconcile.Request {
 	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: namespace, Name: name}}}
 }
 
+// isPublishObject reports whether obj is a publish Job or its pod.
+func isPublishObject(obj client.Object) bool {
+	return obj.GetLabels()[execution.LabelComponent] == publish.Component
+}
+
 // wakesOnJobEnd reports whether job is one the App waits on to end: a build
 // Job or a publish Job.
 func wakesOnJobEnd(job client.Object) bool {
-	return build.IsBuildObject(job) || job.GetLabels()[execution.LabelComponent] == publish.Component
+	return build.IsBuildObject(job) || isPublishObject(job)
 }
 
 func jobEnded(job *batchv1.Job) bool {
@@ -81,14 +88,23 @@ var planeJobEnded = predicate.Funcs{
 	},
 }
 
-// buildPodPushed passes a build pod's update that finishes its image phase.
-var buildPodPushed = predicate.Funcs{
+// planePodDone passes a build pod's update that finishes its image phase,
+// and a publish pod's that finishes its last step.
+var planePodDone = predicate.Funcs{
 	CreateFunc:  func(event.CreateEvent) bool { return false },
 	DeleteFunc:  func(event.DeleteEvent) bool { return false },
 	GenericFunc: func(event.GenericEvent) bool { return false },
 	UpdateFunc: func(e event.UpdateEvent) bool {
 		old, okOld := e.ObjectOld.(*corev1.Pod)
 		cur, ok := e.ObjectNew.(*corev1.Pod)
-		return okOld && ok && build.IsBuildObject(cur) && !build.PushedImage(old) && build.PushedImage(cur)
+		switch {
+		case !okOld || !ok:
+			return false
+		case build.IsBuildObject(cur):
+			return !build.PushedImage(old) && build.PushedImage(cur)
+		case isPublishObject(cur):
+			return !publish.Stored(old) && publish.Stored(cur)
+		}
+		return false
 	},
 }

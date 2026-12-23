@@ -2315,7 +2315,7 @@ func wireReconcilers(ctx context.Context, srv *api.Server, rec *store.Reconciler
 		// verdict reaches its row, events and webhooks within seconds instead of
 		// on the next resync. Every replica watches, as every replica projects;
 		// the store's transitions are idempotent across replicas.
-		watch := &store.AppStatusWatch{Client: cl, Kick: rec.KickFromWatch, Metrics: rec.Metrics}
+		watch := &store.AppStatusWatch{Client: cl, Kick: rec.KickFromWatch, KickSettled: rec.KickSettledFromWatch, Metrics: rec.Metrics}
 		if minter != nil {
 			// Managed OIDC (ADR116 D9): Apps of a Pro-or-higher workspace carry
 			// the plan label, and the minter keeps their tokens fresh. A

@@ -95,7 +95,7 @@ func TestBuildPodPushedPassesOnlyThePushsSuccess(t *testing.T) {
 		"the push failing":          {pushingBuildPod(running), pushingBuildPod(exited("push", 1)), false},
 		"cache-save after the push": {pushingBuildPod(exited("push", 0)), pushingBuildPod(exited("push", 0), exited("cache-save", 0)), false},
 	} {
-		if got := buildPodPushed.Update(event.UpdateEvent{ObjectOld: tc.old, ObjectNew: tc.cur}); got != tc.want {
+		if got := planePodDone.Update(event.UpdateEvent{ObjectOld: tc.old, ObjectNew: tc.cur}); got != tc.want {
 			t.Errorf("%s: wakes = %t, want %t", name, got, tc.want)
 		}
 	}
@@ -105,17 +105,58 @@ func TestBuildPodPushedPassesOnlyThePushsSuccess(t *testing.T) {
 		p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Name: "sign"})
 		return p
 	}
-	if buildPodPushed.Update(event.UpdateEvent{ObjectOld: signing(running), ObjectNew: signing(exited("push", 0))}) {
+	if planePodDone.Update(event.UpdateEvent{ObjectOld: signing(running), ObjectNew: signing(exited("push", 0))}) {
 		t.Error("a signing build woke at its push; its image phase is the signature")
 	}
-	if !buildPodPushed.Update(event.UpdateEvent{ObjectOld: signing(exited("push", 0)), ObjectNew: signing(exited("push", 0), exited("sign", 0))}) {
+	if !planePodDone.Update(event.UpdateEvent{ObjectOld: signing(exited("push", 0)), ObjectNew: signing(exited("push", 0), exited("sign", 0))}) {
 		t.Error("a signing build did not wake at its signature")
 	}
 
 	other := pushingBuildPod(exited("push", 0))
-	other.Labels[execution.LabelComponent] = publish.Component
-	if buildPodPushed.Update(event.UpdateEvent{ObjectOld: pushingBuildPod(running), ObjectNew: other}) {
-		t.Error("a pod that is not a build's woke the App")
+	other.Labels[execution.LabelComponent] = "cache-purge"
+	if planePodDone.Update(event.UpdateEvent{ObjectOld: pushingBuildPod(running), ObjectNew: other}) {
+		t.Error("a pod that is neither a build's nor a publish's woke the App")
+	}
+}
+
+func publishPod(statuses ...corev1.ContainerStatus) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "bex-build", Labels: planeLabels(publish.Component)},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "extract"}, {Name: "variants"}},
+			Containers:     []corev1.Container{{Name: "upload"}},
+		},
+		Status: corev1.PodStatus{ContainerStatuses: statuses},
+	}
+}
+
+// A publish succeeds when its last step exits 0, 2-3 s before the kubelet has
+// torn its pod down and the Job reads Complete, so that exit is what wakes the
+// App (w37/045). Its steps on the way there, and a failed upload, do not.
+func TestPlanePodDonePassesAPublishsLastStepExiting0(t *testing.T) {
+	running := corev1.ContainerStatus{Name: "upload", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	for name, tc := range map[string]struct {
+		old, cur *corev1.Pod
+		want     bool
+	}{
+		"the upload exiting 0":            {publishPod(running), publishPod(exited("upload", 0)), true},
+		"the upload starting":             {publishPod(), publishPod(running), false},
+		"the upload failing":              {publishPod(running), publishPod(exited("upload", 1)), false},
+		"the pod's teardown after it":     {publishPod(exited("upload", 0)), publishPod(exited("upload", 0)), false},
+		"a build pod's step named upload": {pushingBuildPod(), pushingBuildPod(exited("upload", 0)), false},
+	} {
+		if got := planePodDone.Update(event.UpdateEvent{ObjectOld: tc.old, ObjectNew: tc.cur}); got != tc.want {
+			t.Errorf("%s: wakes = %t, want %t", name, got, tc.want)
+		}
+	}
+	// A retained copy restored in the store is one step, fetch.
+	restore := func(statuses ...corev1.ContainerStatus) *corev1.Pod {
+		p := publishPod(statuses...)
+		p.Spec.InitContainers, p.Spec.Containers = nil, []corev1.Container{{Name: "fetch"}}
+		return p
+	}
+	if !planePodDone.Update(event.UpdateEvent{ObjectOld: restore(), ObjectNew: restore(exited("fetch", 0))}) {
+		t.Error("a restore's copy exiting 0 did not wake the App")
 	}
 }
 

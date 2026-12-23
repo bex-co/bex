@@ -9710,10 +9710,11 @@ func (r *AppReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&appsv1.Deployment{}, crbuilder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(appPodRequests),
 			crbuilder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
-		// A build's push and a build or publish Job's end wake the App at
-		// once, before its poll would (plane_wake.go, w37/m1139).
+		// A build's push, a publish's last step and a build or publish
+		// Job's end wake the App at once, before its poll would
+		// (plane_wake.go, w37/m1139, w37/045).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(planeObjectApp),
-			crbuilder.WithPredicates(buildPodPushed)).
+			crbuilder.WithPredicates(planePodDone)).
 		Watches(&batchv1.Job{}, handler.EnqueueRequestsFromMapFunc(planeObjectApp),
 			crbuilder.WithPredicates(planeJobEnded)).
 		// A disk grow advances in the claim's status (w6/m557).

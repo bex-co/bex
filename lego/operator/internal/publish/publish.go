@@ -359,22 +359,27 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		}
 		return Observation{Phase: PhasePublishing}, nil
 	}
+	// Best effort: a listing error or a pod already swept leaves the Job's
+	// own conditions to decide, the Job-level reason and no clone window.
+	pods, podsErr := jobPods(ctx, o.Client, cur)
+	if podsErr != nil {
+		pods = nil
+	}
 	switch {
-	case execution.JobHasCondition(cur, batchv1.JobComplete):
+	case execution.JobHasCondition(cur, batchv1.JobComplete) || slices.ContainsFunc(pods, func(pod corev1.Pod) bool {
+		return metav1.IsControlledBy(&pod, cur) && Stored(&pod)
+	}):
+		// A pod of this Job that finished every step has stored the
+		// revision, whatever the Job reads after it: the Job turns Complete
+		// only once the kubelet has torn that pod down, 2–3 s later on
+		// production (w37/045), and a deadline that reaps the teardown
+		// changes nothing in the store.
 		obs := Observation{Phase: PhaseSucceeded}
 		if o.Repo != "" {
-			if pods, err := jobPods(ctx, o.Client, cur); err == nil {
-				obs.StartedAt, obs.CheckedOutAt = cloneRunTimes(pods)
-			}
+			obs.StartedAt, obs.CheckedOutAt = cloneRunTimes(pods)
 		}
 		return obs, nil
 	case execution.JobHasCondition(cur, batchv1.JobFailed):
-		// Best effort: a listing error or a pod already swept leaves the
-		// Job-level reason and no clone window.
-		pods, err := jobPods(ctx, o.Client, cur)
-		if err != nil {
-			pods = nil
-		}
 		// The hand-over is the only rule of a clone Job's pod failure
 		// policy, so the Job's reason says it even once its pod is gone.
 		if started, ok := handedOver(pods); o.Repo != "" && (ok || execution.JobFailedReason(cur) == batchv1.JobReasonPodFailurePolicy) {
@@ -393,21 +398,36 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		return obs, nil
 	}
 	if o.Repo != "" {
-		obs := cloneProgress(ctx, o.Client, cur)
+		obs := cloneProgress(pods, podsErr)
 		obs.Created = created
 		return obs, nil
 	}
 	return Observation{Phase: PhasePublishing, Created: created}, nil
 }
 
-// cloneProgress places an in-flight direct publish: waiting for a node, cloning,
-// or uploading once a pod's clone step has exited 0. Unlike the build plane's
-// queue check, a spent attempt counts as placed, so a retry does not read as
-// queued again. A failed listing reads as cloning: the deploy row refuses to
-// move back from update_in_progress, while reading it as uploading could move
-// a row still cloning past build_in_progress for good.
-func cloneProgress(ctx context.Context, cl client.Client, job *batchv1.Job) Observation {
-	pods, err := jobPods(ctx, cl, job)
+// Stored reports whether pod, a publish Job's pod, has finished every step
+// with exit 0: the revision is in the store. That, not the Job's Complete, is
+// when Ensure reads the publish succeeded, so it is what the App reconciler
+// wakes on (w37/045), as a build pod's push is (build.PushedImage).
+func Stored(pod *corev1.Pod) bool {
+	for _, c := range pod.Spec.Containers {
+		if !slices.ContainsFunc(pod.Status.ContainerStatuses, func(cs corev1.ContainerStatus) bool {
+			return cs.Name == c.Name && cs.State.Terminated != nil && cs.State.Terminated.ExitCode == 0
+		}) {
+			return false
+		}
+	}
+	return len(pod.Spec.Containers) > 0
+}
+
+// cloneProgress places an in-flight direct publish from its Job's pods and
+// their listing's error: waiting for a node, cloning, or uploading once a
+// pod's clone step has exited 0. Unlike the build plane's queue check, a spent
+// attempt counts as placed, so a retry does not read as queued again. A failed
+// listing reads as cloning: the deploy row refuses to move back from
+// update_in_progress, while reading it as uploading could move a row still
+// cloning past build_in_progress for good.
+func cloneProgress(pods []corev1.Pod, err error) Observation {
 	if err != nil {
 		return Observation{Phase: PhaseCloning}
 	}

@@ -590,3 +590,92 @@ func TestStatusWatchWakesTheMinterOnlyWhenAReleaseStartsMountingTokens(t *testin
 		t.Fatalf("minter kicks = %d, want 6: release 2 starts mounting, release 3, GCP added, GCP inputs restored, Atlas added, Atlas audience restored", got)
 	}
 }
+
+// TestStatusWatchKicksAReleasesVerdictApart (w37/045): a change that moves an
+// App out of Pending, Building or Deploying settles its release, and asks for
+// the pass that runs at once; every other change, the handover a static
+// site's first publish writes while it still deploys included, asks for the
+// spaced one.
+func TestStatusWatchKicksAReleasesVerdictApart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fw := watch.NewFakeWithChanSize(16, false)
+	sw := &scriptedWatch{watchers: []*watch.FakeWatcher{fw}, calls: make(chan int, 4)}
+	var kicks, settled atomic.Int32
+	w := &AppStatusWatch{Client: sw, Kick: func() { kicks.Add(1) }, KickSettled: func() { settled.Add(1) }, Backoff: time.Millisecond}
+	go w.Run(ctx)
+	<-sw.calls
+
+	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "site", UID: "u1", ResourceVersion: "1"}}
+	next := func(change func(*appv1alpha1.App)) {
+		change(app)
+		app = app.DeepCopy()
+		rv, _ := strconv.Atoi(app.ResourceVersion)
+		app.ResourceVersion = strconv.Itoa(rv + 1)
+		fw.Modify(app.DeepCopy())
+	}
+	fw.Add(app.DeepCopy())
+	next(func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseBuilding })
+	next(func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseDeploying })
+	next(func(a *appv1alpha1.App) { a.Status.ActiveRevision = "rev-1" }) // the first publish's handover
+	next(func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseRunning })
+	next(func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseFailed }) // a served release's outage
+	next(func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseBuilding })
+	next(func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseFailed }) // the next build's failure
+	waitFor(t, "every kick", func() bool { return kicks.Load()+settled.Load() >= 7 })
+	time.Sleep(50 * time.Millisecond)
+	if got, want := settled.Load(), int32(2); got != want {
+		t.Errorf("settled kicks = %d, want %d: Deploying to Running and Building to Failed", got, want)
+	}
+	if got, want := kicks.Load(), int32(5); got != want {
+		t.Errorf("spaced kicks = %d, want %d: the build, the deploy, the handover, the outage and the next build", got, want)
+	}
+}
+
+// TestASettledReleaseKicksAtOnceOncePerSpacingWindow (w37/045): a static
+// site's first publish writes its handover and then its Running a second
+// later. The handover's pass took 0.82 s on production, so a spaced kick for
+// the Running waited 2.5 s past it. A settled change's pass starts at once, but
+// a second within the window is spaced like any watch kick, so a fleet's
+// releases settling together cannot run passes back to back.
+func TestASettledReleaseKicksAtOnceOncePerSpacingWindow(t *testing.T) {
+	rec := NewReconciler(nil, nil)
+	kicked := func() bool {
+		select {
+		case <-rec.kick:
+			return true
+		case <-time.After(100 * time.Millisecond):
+			return false
+		}
+	}
+	rec.watchKicks.passEnded(time.Now(), 820*time.Millisecond)
+	rec.KickFromWatch()
+	if kicked() {
+		t.Fatal("a spaced watch kick ran within 100 ms of an 0.82 s pass")
+	}
+	rec.KickSettledFromWatch()
+	if !kicked() {
+		t.Fatal("a settled release's kick waited for the spacing")
+	}
+	rec.KickSettledFromWatch()
+	if kicked() {
+		t.Fatal("a second settled kick within the spacing window ran at once")
+	}
+
+	var s watchKickSpacing
+	now := time.Now()
+	s.passEnded(now, 2*time.Second)
+	if !s.settleNow(now) {
+		t.Fatal("the first settled change waited")
+	}
+	if s.settleNow(now.Add(5 * time.Second)) {
+		t.Fatal("a settled change 5 s after another ran at once, inside 3 × a 2 s pass")
+	}
+	if !s.settleNow(now.Add(6 * time.Second)) {
+		t.Fatal("a settled change past the window waited")
+	}
+	s.passEnded(now, 10*time.Millisecond)
+	if s.settleNow(now.Add(6*time.Second + 900*time.Millisecond)) {
+		t.Fatal("a settled change under the 1 s floor after another ran at once")
+	}
+}
