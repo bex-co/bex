@@ -27,6 +27,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -866,5 +867,107 @@ func TestExecuteQueryWriteRequiresPostgresManageKeyGrant(t *testing.T) {
 	}
 	if executed != 3 {
 		t.Fatalf("executed = %d, want 3", executed)
+	}
+}
+
+// TestReplicaQueryDialsTheReplica pins the replica-id agreement for the SQL
+// query verbs, as TestReplicaInsightsDialTheReplica does for the insights: a
+// read replica's id (<primary>-ro-<key>) is its own Postgres row — its
+// connection info and insights answer for it — so a read-only Query (the MCP
+// tool) and a read-only ExecuteQuery (the console) must dial the replica
+// instance itself, never 404 and never the primary's rows under the
+// replica's name. A writable ExecuteQuery is a primary-only mutation and
+// refuses a replica id with POSTGRES_REPLICA_PRIMARY_ONLY, as the other
+// primary-only verbs do. An unknown replica 404s before any dial; a declared
+// but unprovisioned replica answers unavailable.
+func TestReplicaQueryDialsTheReplica(t *testing.T) {
+	svc, primaryID, eastID := newReplicaTestService(t)
+	ctx := ctxAs("user-a")
+	sec := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: primaryID + "-app", Namespace: "default"},
+		Data: map[string][]byte{
+			"username": []byte("orders_user"),
+			"password": []byte("s3cretpw"),
+			"dbname":   []byte("orders_db"),
+			"uri":      []byte("postgresql://orders_user:s3cretpw@" + primaryID + "-rw.default:5432/orders_db"),
+		},
+	}
+	if err := svc.Client.Create(ctx, sec); err != nil {
+		t.Fatalf("seed secret: %v", err)
+	}
+	var dialed []string
+	svc.queryExecutor = func(_ context.Context, uri, _ string, _ queryLimits, _ bool) (QueryResult, error) {
+		dialed = append(dialed, uri)
+		return QueryResult{}, nil
+	}
+	replicaHost := primaryID + "-ro-east.default.svc"
+	reads := []struct {
+		name string
+		run  func() error
+	}{
+		{"Query", func() error { _, err := svc.Query(ctx, eastID, "SELECT 1"); return err }},
+		{"ExecuteQuery read-only", func() error { _, err := svc.ExecuteQuery(ctx, eastID, "SELECT 1", false); return err }},
+	}
+	for _, read := range reads {
+		dialed = nil
+		if err := read.run(); err != nil {
+			t.Errorf("%s on a replica id => %v, want the replica dialed", read.name, err)
+			continue
+		}
+		if len(dialed) != 1 {
+			t.Errorf("%s on a replica id dialed %d URIs, want 1", read.name, len(dialed))
+			continue
+		}
+		u, err := url.Parse(dialed[0])
+		if err != nil || u.Host != replicaHost+":5432" {
+			t.Errorf("%s dialed %q, want host %s", read.name, dialed[0], replicaHost)
+		}
+	}
+	// The primary still dials itself.
+	dialed = nil
+	if _, err := svc.Query(ctx, primaryID, "SELECT 1"); err != nil {
+		t.Fatalf("Query on the primary => %v", err)
+	}
+	if len(dialed) != 1 || strings.Contains(dialed[0], "-ro-") {
+		t.Errorf("Query on the primary dialed %v, want its own URI", dialed)
+	}
+	// A writable console query is primary-only: named refusal, no dial.
+	dialed = nil
+	_, err := svc.ExecuteQuery(ctx, eastID, "DELETE FROM t", true)
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != PostgresReplicaPrimaryOnlyCode {
+		t.Errorf("ExecuteQuery allowWrites on a replica id => %v, want %s", err, PostgresReplicaPrimaryOnlyCode)
+	}
+	if len(dialed) != 0 {
+		t.Errorf("ExecuteQuery allowWrites on a replica id dialed %v, want nothing", dialed)
+	}
+	// An unknown replica 404s before any dial.
+	dialed = nil
+	if _, err := svc.Query(ctx, core.ReadReplicaID(primaryID, "nope"), "SELECT 1"); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("Query on an unknown replica => %v, want ErrNotFound", err)
+	}
+	if len(dialed) != 0 {
+		t.Errorf("Query on an unknown replica dialed %v, want nothing", dialed)
+	}
+	// A declared replica with no InternalHost yet is unavailable, never the
+	// primary dialed under its name.
+	var db appv1alpha1.Database
+	if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: primaryID}, &db); err != nil {
+		t.Fatalf("get primary: %v", err)
+	}
+	for i := range db.Status.ReadReplicaStatuses {
+		if db.Status.ReadReplicaStatuses[i].Name == "east" {
+			db.Status.ReadReplicaStatuses[i].InternalHost = ""
+		}
+	}
+	if err := svc.Client.Update(ctx, &db); err != nil {
+		t.Fatalf("blank east InternalHost: %v", err)
+	}
+	dialed = nil
+	if _, err := svc.Query(ctx, eastID, "SELECT 1"); !errors.Is(err, core.ErrUnavailable) {
+		t.Errorf("Query on an unprovisioned replica => %v, want ErrUnavailable", err)
+	}
+	if len(dialed) != 0 {
+		t.Errorf("Query on an unprovisioned replica dialed %v, want nothing", dialed)
 	}
 }

@@ -148,14 +148,18 @@ func (s *Service) SetQueryExecutorForTest(fn func(ctx context.Context, uri, sql 
 // which queries over the external URL: it is read right after the database,
 // as Render's server reads it before the connection info (w37/m944).
 func (s *Service) Query(ctx context.Context, dbID, sql string) (QueryResult, error) {
-	db, err := s.fetchLiveDatabase(ctx, core.RelCanViewSensitive, dbID)
+	// A read replica id resolves to its primary for authorization, as the
+	// insights do, and the query dials the replica itself (never the
+	// primary's rows under the replica's name).
+	target, err := s.resolveLiveTarget(ctx, core.RelCanViewSensitive, dbID)
 	if err != nil {
 		return QueryResult{}, err // core.ErrNotFound for an unknown/unprovisioned db
 	}
+	db := target.db
 	if err := s.mcpAllowlistError(db); err != nil {
 		return QueryResult{}, err
 	}
-	return s.executeAuthorizedQuery(ctx, db, sql, true, renderQueryLimits)
+	return s.executeAuthorizedQuery(ctx, db, target.replica, sql, true, renderQueryLimits)
 }
 
 // ExecuteQuery powers the dashboard/REST SQL console. Reads use the exact
@@ -185,11 +189,18 @@ func (s *Service) ExecuteQuery(ctx context.Context, dbID, sql string, allowWrite
 		relation = core.RelCanCreate
 		authCtx = core.WithDeferredAllowedWriteAudit(ctx)
 	}
-	db, err := s.fetchLiveDatabase(authCtx, relation, dbID)
+	target, err := s.resolveLiveTarget(authCtx, relation, dbID)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	res, err := s.executeAuthorizedQuery(ctx, db, sql, !allowWrites, consoleQueryLimits)
+	db := target.db
+	if allowWrites && target.isReplica() {
+		// A replica is a standby: a writable transaction can never land on
+		// it, so it refuses as the other primary-only mutations do, after
+		// authorization, instead of dialing a host that rejects every write.
+		return QueryResult{}, replicaPrimaryOnlyError(db.Name, dbID)
+	}
+	res, err := s.executeAuthorizedQuery(ctx, db, target.replica, sql, !allowWrites, consoleQueryLimits)
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -207,7 +218,7 @@ func (s *Service) ExecuteQuery(ctx context.Context, dbID, sql string, allowWrite
 // writable mode re-asserts BOTH can_create and can_view_sensitive uncached
 // (codex round 18): a read-write transaction can return rows, so both halves
 // of the capability union are re-checked at the sink.
-func (s *Service) executeAuthorizedQuery(ctx context.Context, db *appv1alpha1.Database, sql string, readOnly bool, lim queryLimits) (QueryResult, error) {
+func (s *Service) executeAuthorizedQuery(ctx context.Context, db *appv1alpha1.Database, replica *appv1alpha1.DatabaseReadReplica, sql string, readOnly bool, lim queryLimits) (QueryResult, error) {
 	relation := core.RelCanViewSensitive
 	if !readOnly {
 		relation = core.RelCanCreate
@@ -232,15 +243,13 @@ func (s *Service) executeAuthorizedQuery(ctx context.Context, db *appv1alpha1.Da
 	if err := requireQueryable(db); err != nil {
 		return QueryResult{}, err
 	}
-	sec, err := s.databaseSecret(ctx, db)
+	// The URI an insight dials: db's own, or a replica's at its
+	// InternalHost with db's credentials (unavailable until provisioned).
+	uri, err := s.insightURI(ctx, db, replica)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	uri := string(sec.Data["uri"])
-	if uri == "" {
-		return QueryResult{}, core.ErrNotFound
-	}
-	return s.sqlExecutor()(ctx, dialURI(db, uri), sql, lim, readOnly)
+	return s.sqlExecutor()(ctx, uri, sql, lim, readOnly)
 }
 
 // dialURI is a connection Secret's uri as bex-api dials it. The Secret names
