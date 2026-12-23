@@ -36,6 +36,7 @@ limitations under the License.
 // checkout's OpenCode plugin into DIR as that GitHub repository holds it,
 // its installer downloading the repository's tarball with curl or wget
 // (w4/797): at the root, or under -opencode-dir in a shared repository.
+// sync-plugins.yml publishes the first form to bex-co/bex-opencode-plugin.
 package main
 
 import (

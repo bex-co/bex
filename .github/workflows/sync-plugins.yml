@@ -91,3 +91,14 @@ jobs:
           tree="$RUNNER_TEMP/claude-code"
           (unset PUSH_KEY; cd lego/cli && go run ./hack/plugins -claude-code-marketplace "$tree" -claude-code-source bex-co/bex-plugin-claude-code)
           bash scripts/ops/sync-plugin-repo.sh bex-co/bex-plugin-claude-code "$tree"
+
+      # No tags, as Render's repository has none: the installer downloads
+      # main's tarball.
+      - name: OpenCode (bex-co/bex-opencode-plugin)
+        if: ${{ !cancelled() }}
+        env:
+          PUSH_KEY: ${{ secrets.BEX_OPENCODE_PLUGIN_PUSH_KEY }}
+        run: |
+          tree="$RUNNER_TEMP/opencode"
+          (unset PUSH_KEY; cd lego/cli && go run ./hack/plugins -opencode-plugin "$tree" -opencode-source bex-co/bex-opencode-plugin)
+          bash scripts/ops/sync-plugin-repo.sh bex-co/bex-opencode-plugin "$tree"

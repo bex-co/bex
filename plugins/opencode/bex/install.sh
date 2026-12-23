@@ -20,7 +20,7 @@ Requires Node.js 18+ or Bun, and git.
 Usage: install.sh [options]
 
   --config-dir <path>  Target OpenCode config directory; defaults to OpenCode's XDG location.
-  --source <path>      Use a local plugins/opencode/bex checkout instead of downloading from GitHub.
+  --source <path>      Use a local checkout of this plugin instead of downloading from GitHub.
   --enable-mcp        Add bex MCP config, preserving an existing entry unless forced.
   --force             Overwrite user-modified files and existing bex MCP config.
   --dry-run           Preview writes and removals without changing files.
