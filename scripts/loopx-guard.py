@@ -649,20 +649,26 @@ def production_pin(ref: str = REMOTE_REF) -> str | None:
     return None
 
 
+def is_ancestor(sha: str, of: str) -> bool:
+    return git("merge-base", "--is-ancestor", sha, of).returncode == 0
+
+
 def gate_facts(tree: Tree, workstream: str, ref: str = REMOTE_REF) -> dict:
     """Parked items whose checkable gate holds now, in pick order.
 
     `ready`: every commit the gate names is an ancestor of the production pin
     on REF and its date gate (if any) has passed, and no worker was already
     dispatched with this exact line. `next_in`: seconds until the soonest
-    date gate still ahead. `problems`: commits that cannot clear.
+    date gate still ahead. `problems`: commits that are not on REF, such as
+    an id a rebase replaced, so no pin will ever carry them.
     """
     gates = parked_gates(tree, workstream)
     named = any(gate.commits for gate, _ in gates.values())
     pin = production_pin(ref) if named else None
     handed = read_json(handed_path(workstream)).get("handed")
     handed = handed if isinstance(handed, dict) else {}
-    carried: dict[str, int] = {}
+    carried: dict[str, bool] = {}
+    on_ref: dict[str, bool] = {}
     ready, problems, next_in = [], [], None
     now = time.time()
     if named and pin is None:
@@ -674,10 +680,11 @@ def gate_facts(tree: Tree, workstream: str, ref: str = REMOTE_REF) -> dict:
             holds = False
         for sha in gate.commits if pin else ():
             if sha not in carried:
-                carried[sha] = git("merge-base", "--is-ancestor", sha, pin).returncode
-                if carried[sha] not in (0, 1):
-                    problems.append(f"{workstream}/{name}: `{sha}` is not a commit on {ref}")
-        if gate.commits and (pin is None or any(carried[sha] != 0 for sha in gate.commits)):
+                carried[sha] = is_ancestor(sha, pin)
+                on_ref[sha] = carried[sha] or is_ancestor(sha, ref)
+            if not on_ref[sha]:
+                problems.append(f"{workstream}/{name}: `{sha}` is not a commit on {ref}")
+        if gate.commits and (pin is None or not all(carried[sha] for sha in gate.commits)):
             holds = False
         if holds and handed.get(name) != line:
             ready.append(name)

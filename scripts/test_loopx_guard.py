@@ -1766,6 +1766,21 @@ class GateTest(RemoteFixture):
         self.assertEqual(facts["blocked"]["ready"], ["m3"])
         self.assertEqual(facts["blocked"]["problems"], ["w2/116.md: `deadbeef12345` is not a commit on origin/main"])
 
+    def test_a_commit_only_this_clone_holds_never_clears_and_is_reported(self) -> None:
+        # What a rebase before the push leaves behind: the object, on no branch.
+        orphan = self.git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "before the rebase").strip()
+        for name in ("116.md", "121.md"):
+            self.park(name, f"pin must carry `{orphan[:10]}`")
+        self.push("park two items on it")
+        self.pull()
+        self.pin(self.before)  # w2/m3's commit is on main, only not deployed yet: no problem
+        facts = self.board()
+        self.assertEqual(facts["blocked"]["ready"], [])
+        self.assertEqual(
+            facts["blocked"]["problems"],
+            [f"w2/{name}: `{orphan[:10]}` is not a commit on origin/main" for name in ("116.md", "121.md")],
+        )
+
     def test_a_date_gate_is_ready_only_once_its_date_has_passed(self) -> None:
         self.park("117.md", "waits for a week of production, a date and nothing else: date gate: 2000-01-01")
         self.park("118.md", "date gate: 2999-01-01T00:00Z, then read the counters")

@@ -32,8 +32,10 @@ board getting worse.
      same as its path.
   3. A BLOCKED summary on a workstream line (`- [ ] … **BLOCKED (…)**`) that
      waits for a production pin, deploy or roll names its commits as
-     ``pin must carry `<sha>`[, `<sha>`…]``, each a commit in this repository,
-     and one that names a date gate says `date gate: YYYY-MM-DD[THH:MMZ]`
+     ``pin must carry `<sha>`[, `<sha>`…]``, each an ancestor of the head
+     checked (an id a rebase replaced still exists in the clone that made it,
+     but never reaches main; w1/308), and one that names a date gate says
+     `date gate: YYYY-MM-DD[THH:MMZ]`
      (scripts/pm_gates.py; `loopx-guard.py board` reads both forms).
   4. An open milestone's `README.md` (`.pm/wN/mN/README.md`, outside `done/`
      and `blocked/`) has no broken relative Markdown links, catching off-by-one
@@ -239,10 +241,10 @@ def check_task_ids(root: str, tree: list[str], head: str | None = None) -> list[
     return problems
 
 
-def unknown_commits(root: str, shas: set[str]) -> set[str]:
-    """The SHAS that name no commit here, in one cat-file call; none in a shallow clone."""
+def unusable_commits(root: str, shas: set[str], head: str) -> dict[str, str]:
+    """Why each of SHAS that HEAD does not carry cannot be a gate; none in a shallow clone."""
     if not shas or git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
-        return set()
+        return {}
     ordered = sorted(shas)
     done = subprocess.run(
         ["git", "-C", root, "cat-file", "--batch-check"],
@@ -252,8 +254,21 @@ def unknown_commits(root: str, shas: set[str]) -> set[str]:
     )
     if done.returncode != 0:
         raise RuntimeError(f"git cat-file --batch-check: {done.stderr.strip()}")
-    answers = done.stdout.splitlines()
-    return {sha for sha, answer in zip(ordered, answers) if answer.split()[1:2] != ["commit"]}
+    found = {}
+    why = {}
+    for sha, answer in zip(ordered, done.stdout.splitlines()):
+        fields = answer.split()
+        if fields[1:2] == ["commit"]:
+            found[sha] = fields[0]
+        else:
+            why[sha] = "is not a commit in this repository"
+    if found:
+        # A commit HEAD does not carry is in its own history less HEAD's.
+        outside = set(git(root, "rev-list", *sorted(set(found.values())), "--not", head, "--").split())
+        for sha, full in found.items():
+            if full in outside:
+                why[sha] = "is not an ancestor of the pushed head; name the commit's id after the rebase"
+    return why
 
 
 def check_gates(root: str, tree: list[str], head: str | None = None) -> list[str]:
@@ -278,8 +293,8 @@ def check_gates(root: str, tree: list[str], head: str | None = None) -> list[str
             problems += [f"{where}: the BLOCKED summary {problem}" for problem in pm_gates.problems(gate)]
             for sha in pm_gates.parse(gate).commits:
                 named.setdefault(sha, []).append(where)
-    for sha in sorted(unknown_commits(root, set(named))):
-        problems += [f"{where}: `{sha}` in its pin gate is not a commit in this repository" for where in named[sha]]
+    for sha, why in sorted(unusable_commits(root, set(named), head or "HEAD").items()):
+        problems += [f"{where}: `{sha}` in its pin gate {why}" for where in named[sha]]
     return problems
 
 

@@ -253,6 +253,32 @@ class BoardValidateTest(unittest.TestCase):
         self.gate(board, "pin must carry `deadbeef12345`")
         self.assertRed(board, ".pm/w2/README.md:3: `deadbeef12345` in its pin gate is not a commit in this repository")
 
+    def test_a_pin_gate_naming_a_commit_a_rebase_replaced_fails(self):
+        board = self.board()
+        board.git("commit", "-q", "--allow-empty", "-m", "the fix")
+        orphan = board.git("rev-parse", "HEAD").strip()
+        board.git("commit", "-q", "--amend", "--allow-empty", "-m", "the fix, rebased")
+        rebased = board.git("rev-parse", "HEAD").strip()
+        self.gate(board, f"pin must carry `{rebased[:10]}` and `{orphan[:10]}`")
+        needle = f".pm/w2/README.md:3: `{orphan[:10]}` in its pin gate is not an ancestor of the pushed head"
+        self.assertRed(board, needle)
+        board.git("add", "-A")
+        board.git("commit", "-q", "-m", "park m7")
+        code, out = board.run(head="HEAD")
+        self.assertEqual(code, 1, out)
+        self.assertIn(needle, out)
+        self.assertNotIn(rebased[:10], out)
+
+    def test_a_pin_gate_naming_a_commit_of_the_same_push_passes(self):
+        board = self.board()
+        board.git("commit", "-q", "--allow-empty", "-m", "the fix")
+        self.gate(board, f"pin must carry `{board.git('rev-parse', 'HEAD').strip()[:10]}`")
+        self.assertGreen(board)
+        board.git("add", "-A")
+        board.git("commit", "-q", "-m", "park m7")
+        code, out = board.run(head="HEAD")
+        self.assertEqual(code, 0, out)
+
     def test_a_date_gate_needs_its_form_and_a_real_date(self):
         for gate, needle in (
             ("waits for a week, a date and nothing else: read on or after 2026-11-23 13:20 UTC", "names a date gate"),
