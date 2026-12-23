@@ -1,6 +1,6 @@
 # w41 · m6 — Managed OIDC authenticates to MongoDB Atlas, as on Render: `MONGODB_ATLAS_OIDC_AUDIENCE` mounts `mongodb-atlas.jwt` for the audience the service chose
 
-**Worker:** worker41 **Goal:** a service in a Pro-or-higher workspace that sets `MONGODB_ATLAS_OIDC_AUDIENCE` and deploys gets a rotating token at `/var/lib/render/oidc/mongodb-atlas.jwt`, whose `aud` is the trimmed variable, named by `MONGODB_ATLAS_IDENTITY_TOKEN_FILE`, in every container bex runs for it and in its native and Dockerfile builds. An empty, over-255-byte or reserved audience mounts nothing, and the deploy log says why by name. ADR116, ADR018 and the docs ledger say so, and an Atlas cluster accepts the token. **Status:** blocked (t001–t010 done in `eede7d5e51`; t011 needs a production pin carrying `eede7d5e51`, t012 the user's MongoDB Atlas organization with an M10 cluster trusting bex's issuer, then t013)
+**Worker:** worker41 **Goal:** a service in a Pro-or-higher workspace that sets `MONGODB_ATLAS_OIDC_AUDIENCE` and deploys gets a rotating token at `/var/lib/render/oidc/mongodb-atlas.jwt`, whose `aud` is the trimmed variable, named by `MONGODB_ATLAS_IDENTITY_TOKEN_FILE`, in every container bex runs for it and in its native and Dockerfile builds. An empty, over-255-byte or reserved audience mounts nothing, and the deploy log says why by name. ADR116, ADR018 and the docs ledger say so, and an Atlas cluster accepts the token. **Status:** blocked (t001–t010 done in `eede7d5e51`, t011 walked on production pin `93e023a28f2b` on 2026-12-23; t012 needs the user's MongoDB Atlas organization with an M10 cluster trusting bex's issuer, then t013)
 
 ## Tasks (in order)
 
@@ -16,7 +16,7 @@
 | [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
 | [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
-| [t011](t011.md) | Production walk in `bex-canary` | 45m | t009, t010 |
+| [t011](done/t011.md) | Production walk in `bex-canary` — **DONE** | 45m | t009, t010 |
 | [t012](t012.md) | A real MongoDB Atlas cluster accepts the token | 45m | t011 |
 | [t013](t013.md) | Closeout | 10m | t012 |
 
@@ -64,3 +64,12 @@ Total: **13 tasks, about 7h55m**.
   - **Group Membership needs w41/009.** Atlas's `GROUP` authorization reads a `groups` claim, which bex's tokens do not carry until [w41/009](../../done/009.md) ships. t012 walks the `USER` type, which reads `sub` alone, and ADR116 D13 says that `GROUP` waits for w41/009.
 - **Render parity task included (t008):** the variable reaches the operator through every surface that writes env vars (REST, GraphQL, MCP, Blueprint, CLI, the dashboard, env groups), and the dashboard's recommendation is a UI surface.
 - **Production walk (t011) and real Atlas walk (t012):** t011 needs only a production pin that carries the work, so the milestone parks on that pin once t001–t010 ship. t012 needs a MongoDB Atlas organization with an M10 cluster trusting bex's issuer, which only the user has: the milestone parks on it as [w2/m477](../../../w2/blocked/m477/README.md)–[w2/m479](../../../w2/blocked/m479/README.md) park on theirs.
+
+## Unblock (2026-12-23): production carries `eede7d5e51`
+
+- **Affected:** w41/m6/t011 (the production walk). w41/m6/t012 and w41/m6/t013 are unchanged.
+- **Source:** verified evidence, no user decision. The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `593bfa5cea` (pin `93e023a28f2b`, 05:33Z), and `git merge-base --is-ancestor eede7d5e51 93e023a28f2b` holds. At 07:03Z `bex-api` and `bex-controller-manager` in `bex-system` ran that pin's `ghcr.io/bex-co/bex-operator@sha256:b59cd739cd4c…`, and `https://oidc.bex.co/tea-daif693dqjvc73e7as3g/.well-known/openid-configuration` answered 200.
+- **Chosen behavior and scope:** none changes; t011's steps stand as written.
+- **Remaining gate:** t012's, the user's MongoDB Atlas organization (`/unblock w41`). The milestone stays in `blocked/` on it alone once t011's walk is recorded.
+- **Next:** walk t011 in `bex-canary` on pin `93e023a28f2b` and record it in t011.
+- **Outcome (2026-12-23):** t011 passed on pin `93e023a28f2b` ([its record](done/t011.md)), with the fixture `examples/oidc-build-secrets` (`58f94a3f5c`) for its Dockerfile step. Every fixture is deleted. The milestone stays parked on t012's gate alone.
