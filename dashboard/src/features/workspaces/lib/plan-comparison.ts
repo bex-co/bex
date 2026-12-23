@@ -1,20 +1,28 @@
-import {
-  WORKSPACE_PLAN_IDS,
-  environmentsPerProjectLimit,
-  organizationPlan,
-  proFeaturesPlan,
-  type WorkspacePlanId,
-} from "@/features/workspaces/types";
+import { WORKSPACE_PLAN_IDS } from "@/features/workspaces/types";
+
+/**
+ * The plan facts bex-api's `workspacePlans` catalog answers (derived there
+ * from the tables that enforce them: `store.LimitsFor`, `core` plan gates,
+ * the pricing sheet), shaped as the confirmation's comparison card reads
+ * them. A null limit is unlimited. The dashboard keeps no copy of these
+ * numbers: it renders what the API answered, like the downgrade effects.
+ */
+export interface WorkspacePlanFacts {
+  id: string;
+  maxMembers: number | null;
+  includedCustomDomains: number | null;
+  logRetentionDays: number | null;
+  keptBuilds: number | null;
+  environmentsPerProject: number | null;
+  requestLogs: boolean | null;
+  auditLogs: boolean | null;
+  organization: boolean | null;
+  customDomainPriceUsd: string | null;
+}
 
 /**
  * The plan facts the confirmation's comparison card (w3/m708) sets side by
- * side, as Render's PlanComparisonCard does under "New plan summary". Each is
- * bex's own number, kept in step by hand with the backend that enforces it:
- * the seats (`store.LimitsFor`), the custom domains included before they are
- * metered at $0.175 a month (`core.IncludedCustomDomains`, ADR030 §16), the
- * environments per project (`core.MaxEnvironmentsPerProject`), the log and
- * metrics window (`core.LogRetention`), the builds kept for rollback
- * (`core.KeptBuilds`) and the features Pro and Scale add (`core` plan gates).
+ * side, as Render's PlanComparisonCard does under "New plan summary".
  */
 interface PlanFacts {
   /** One seat, or unlimited. */
@@ -33,54 +41,19 @@ interface PlanFacts {
   organization: boolean;
 }
 
-/** The numbers the dashboard has no other copy of, by plan. */
-const PLAN_NUMBERS: Record<
-  WorkspacePlanId,
-  Pick<
-    PlanFacts,
-    "justForMe" | "includedDomains" | "retentionDays" | "keptBuilds"
-  >
-> = {
-  hobby: {
-    justForMe: true,
-    includedDomains: 2,
-    retentionDays: 7,
-    keptBuilds: 5,
-  },
-  pro: {
-    justForMe: false,
-    includedDomains: 15,
-    retentionDays: 14,
-    keptBuilds: 15,
-  },
-  scale: {
-    justForMe: false,
-    includedDomains: 25,
-    retentionDays: 30,
-    keptBuilds: 30,
-  },
-  enterprise: {
-    justForMe: false,
-    includedDomains: null,
-    retentionDays: 30,
-    keptBuilds: 30,
-  },
-};
-
-/** A plan's facts: its numbers, and the plan gates the dashboard already
- *  reads elsewhere (`types.ts`). */
-function planFacts(plan: WorkspacePlanId): PlanFacts {
+/** A plan's facts, read from the API catalog entry for it. */
+function planFacts(facts: WorkspacePlanFacts): PlanFacts {
   return {
-    ...PLAN_NUMBERS[plan],
-    twoEnvironments: environmentsPerProjectLimit(plan) === 2,
-    requestLogs: proFeaturesPlan(plan),
-    auditLogs: proFeaturesPlan(plan),
-    organization: organizationPlan(plan),
+    justForMe: facts.maxMembers === 1,
+    includedDomains: facts.includedCustomDomains,
+    twoEnvironments: facts.environmentsPerProject === 2,
+    retentionDays: facts.logRetentionDays ?? 0,
+    requestLogs: facts.requestLogs ?? false,
+    keptBuilds: facts.keptBuilds ?? 0,
+    auditLogs: facts.auditLogs ?? false,
+    organization: facts.organization ?? false,
   };
 }
-
-/** bex's price for a custom domain above the included count (ADR030 §16). */
-const CUSTOM_DOMAIN_PRICE = "$0.175";
 
 /** One side of a highlight: a translation key, its values, and whether the
  *  plan lacks the feature (drawn crossed out, as Render draws it). */
@@ -96,7 +69,11 @@ export interface PlanComparisonRow {
   next: PlanHighlight;
 }
 
-function highlight(id: keyof PlanFacts, facts: PlanFacts): PlanHighlight {
+function highlight(
+  id: keyof PlanFacts,
+  facts: PlanFacts,
+  price: string,
+): PlanHighlight {
   switch (id) {
     case "justForMe":
       return {
@@ -111,7 +88,7 @@ function highlight(id: keyof PlanFacts, facts: PlanFacts): PlanHighlight {
             key: "workspaces.planHighlightIncludedDomains",
             values: {
               included: facts.includedDomains,
-              price: CUSTOM_DOMAIN_PRICE,
+              price,
             },
           };
     case "twoEnvironments":
@@ -163,19 +140,26 @@ const ROW_ORDER: readonly (keyof PlanFacts)[] = [
 /**
  * The highlights that differ between two plans, current beside new, in the
  * order Render lists them: people, domains, projects, the log window, logs and
- * metrics, then what the higher plan adds. A plan unknown to the catalog has
- * no row to compare.
+ * metrics, then what the higher plan adds. A plan outside the catalog, or
+ * one the catalog has not answered yet, has no row to compare.
  */
 export function planComparisonRows(
   current: string,
-  next: WorkspacePlanId,
+  next: string,
+  catalog: ReadonlyMap<string, WorkspacePlanFacts>,
 ): PlanComparisonRow[] {
   if (!(WORKSPACE_PLAN_IDS as readonly string[]).includes(current)) return [];
-  const from = planFacts(current as WorkspacePlanId);
-  const to = planFacts(next);
+  const fromFacts = catalog.get(current);
+  const toFacts = catalog.get(next);
+  if (!fromFacts || !toFacts) return [];
+  const from = planFacts(fromFacts);
+  const to = planFacts(toFacts);
+  const price = toFacts.customDomainPriceUsd
+    ? `$${toFacts.customDomainPriceUsd}`
+    : "";
   return ROW_ORDER.filter((id) => from[id] !== to[id]).map((id) => ({
     id,
-    current: highlight(id, from),
-    next: highlight(id, to),
+    current: highlight(id, from, price),
+    next: highlight(id, to, price),
   }));
 }

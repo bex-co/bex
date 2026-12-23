@@ -36,12 +36,12 @@ const SCALE_TO_PRO_EFFECTS: PlanChangeEffect[] = [
 
 describe("PlanChangeEffects", () => {
   it("renders nothing when bex-api returns no effects", () => {
-    const { container } = render(<PlanChangeEffects effects={[]} />);
+    const { container } = render(<PlanChangeEffects effects={[]} customDomainPrice="$0.175" />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it("pins the Pro to Hobby downgrade list with bold leads and affected resources", () => {
-    render(<PlanChangeEffects effects={PRO_TO_HOBBY_EFFECTS} />);
+    render(<PlanChangeEffects effects={PRO_TO_HOBBY_EFFECTS} customDomainPrice="$0.175" />);
 
     expect(
       screen.getByText("To initiate the changes to your plan, including:"),
@@ -67,7 +67,7 @@ describe("PlanChangeEffects", () => {
   });
 
   it("pins the Scale to Pro downgrade list for an org primary", () => {
-    render(<PlanChangeEffects effects={SCALE_TO_PRO_EFFECTS} />);
+    render(<PlanChangeEffects effects={SCALE_TO_PRO_EFFECTS} customDomainPrice="$0.175" />);
 
     const items = within(
       screen.getByTestId("plan-change-effects"),
@@ -92,6 +92,7 @@ describe("PlanChangeEffects", () => {
             to: null,
           },
         ]}
+        customDomainPrice="$0.175"
       />,
     );
     expect(
@@ -111,6 +112,7 @@ describe("PlanChangeEffects", () => {
             to: null,
           },
         ]}
+        customDomainPrice="$0.175"
       />,
     );
     expect(
@@ -130,6 +132,7 @@ describe("PlanChangeEffects", () => {
           { kind: "webhooks", items: [], from: 1, to: 0 },
           { kind: "agent_idle_timeout", items: [], from: null, to: null },
         ]}
+        customDomainPrice="$0.175"
       />,
     );
 
@@ -146,6 +149,7 @@ describe("PlanChangeEffects", () => {
     rerender(
       <PlanChangeEffects
         effects={[{ kind: "webhooks", items: [], from: 100, to: 1 }]}
+        customDomainPrice="$0.175"
       />,
     );
     expect(
@@ -167,6 +171,7 @@ describe("PlanChangeEffects", () => {
             to: null,
           },
         ]}
+        customDomainPrice="$0.175"
       />,
     );
     expect(
@@ -184,6 +189,7 @@ describe("PlanChangeEffects", () => {
             to: null,
           },
         ]}
+        customDomainPrice="$0.175"
       />,
     );
     expect(
@@ -201,6 +207,7 @@ describe("PlanChangeEffects", () => {
             to: null,
           },
         ]}
+        customDomainPrice="$0.175"
       />,
     );
     expect(
@@ -220,6 +227,7 @@ describe("PlanChangeEffects", () => {
             to: 25,
           },
         ]}
+        customDomainPrice="$0.175"
       />,
     );
     expect(
@@ -239,6 +247,7 @@ describe("PlanChangeEffects", () => {
             to: 25,
           },
         ]}
+        customDomainPrice="$0.175"
       />,
     );
     expect(
