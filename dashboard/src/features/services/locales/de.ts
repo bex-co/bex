@@ -7174,9 +7174,14 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.outboundIpsLead": {
     message:
-      "Netzwerkanfragen deines Service ins öffentliche Internet kommen von einer der folgenden IP-Adressen oder aus einem dieser Bereiche.",
+      "Netzwerkanfragen deines Service ins öffentliche Internet kommen von einer der folgenden {link}.",
     description:
-      "First line of the Connect menu's Outbound section, Render's words (w4/m711)",
+      "First line of the Connect menu's Outbound section, Render's words (w4/m711). {link} is services.outboundIpsLeadLink",
+  },
+  "services.outboundIpsLeadLink": {
+    message: "IP-Adressen oder aus einem dieser Bereiche",
+    description:
+      "Link text inside services.outboundIpsLead; opens bex.co/docs on outbound IP addresses in a new tab (w4/760)",
   },
   "services.outboundIpsDescription": {
     message:

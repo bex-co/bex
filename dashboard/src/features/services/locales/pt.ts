@@ -7177,9 +7177,14 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.outboundIpsLead": {
     message:
-      "As solicitações de rede do seu serviço para a internet pública sairão de um dos seguintes endereços IP ou intervalos.",
+      "As solicitações de rede do seu serviço para a internet pública sairão de um dos seguintes {link}.",
     description:
-      "First line of the Connect menu's Outbound section, Render's words (w4/m711)",
+      "First line of the Connect menu's Outbound section, Render's words (w4/m711). {link} is services.outboundIpsLeadLink",
+  },
+  "services.outboundIpsLeadLink": {
+    message: "endereços IP ou intervalos",
+    description:
+      "Link text inside services.outboundIpsLead; opens bex.co/docs on outbound IP addresses in a new tab (w4/760)",
   },
   "services.outboundIpsDescription": {
     message:

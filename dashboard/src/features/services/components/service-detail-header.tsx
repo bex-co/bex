@@ -53,6 +53,7 @@ import { useProjects } from "@/features/projects/hooks/use-projects";
 import { useVerifiedDomains } from "@/features/logs/hooks/use-verified-domains";
 import { AddSshKeyCta } from "@/features/ssh-keys/components/add-ssh-key-cta";
 import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import { SLOT } from "@/common/lib/translation-slot";
 import { CronTriggerRunButton } from "@/features/services/components/cron-header-actions";
 import {
@@ -908,6 +909,12 @@ function ConnectSectionTitle({
   );
 }
 
+/** bex's page on what the list holds and when it changes, Render's
+ *  `/outbound-ip-addresses` (w4/760). It describes today's node addresses, so
+ *  w21/m616 rewrites it with `services.outboundIpsDescription`. */
+const OUTBOUND_IPS_DOCS_URL =
+  "https://bex.co/docs/platform/outbound-ip-addresses";
+
 /**
  * Render's Connect → Outbound tab (render.com/docs/outbound-ip-addresses),
  * shown only while the list has an address, as Render's is. Render's title and
@@ -924,7 +931,23 @@ function ConnectOutboundIps({ ips }: { ips: string[] }) {
         {t("services.outboundIpsTitle")}
       </ConnectSectionTitle>
       <div className="text-muted-foreground mb-2 space-y-1 text-xs">
-        <p>{t("services.outboundIpsLead")}</p>
+        <p>
+          {withNodes(
+            {
+              link: (
+                <a
+                  href={OUTBOUND_IPS_DOCS_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-foreground underline underline-offset-2"
+                >
+                  {t("services.outboundIpsLeadLink")}
+                </a>
+              ),
+            },
+            (values) => t("services.outboundIpsLead", values),
+          )}
+        </p>
         <p>{t("services.outboundIpsDescription")}</p>
       </div>
       <div className="bg-muted flex min-w-0 items-start gap-1 rounded-md py-1 pr-1 pl-2">

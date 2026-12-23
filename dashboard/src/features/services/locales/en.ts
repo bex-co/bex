@@ -7070,9 +7070,14 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.outboundIpsLead": {
     message:
-      "Network requests from your service to the public internet will come from one of the following IP addresses or ranges.",
+      "Network requests from your service to the public internet will come from one of the following {link}.",
     description:
-      "First line of the Connect menu's Outbound section, Render's words (w4/m711)",
+      "First line of the Connect menu's Outbound section, Render's words (w4/m711). {link} is services.outboundIpsLeadLink",
+  },
+  "services.outboundIpsLeadLink": {
+    message: "IP addresses or ranges",
+    description:
+      "Link text inside services.outboundIpsLead; opens bex.co/docs on outbound IP addresses in a new tab (w4/760)",
   },
   "services.outboundIpsDescription": {
     message:

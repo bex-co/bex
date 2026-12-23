@@ -6894,9 +6894,14 @@ const zhServices: Record<string, TranslationEntry> = {
       "Title of the Connect menu's Outbound section, Render's Connect → Outbound tab (w4/m711)",
   },
   "services.outboundIpsLead": {
-    message: "你的服务发往公网的网络请求将来自以下 IP 地址或地址段之一。",
+    message: "你的服务发往公网的网络请求将来自以下 {link}之一。",
     description:
-      "First line of the Connect menu's Outbound section, Render's words (w4/m711)",
+      "First line of the Connect menu's Outbound section, Render's words (w4/m711). {link} is services.outboundIpsLeadLink",
+  },
+  "services.outboundIpsLeadLink": {
+    message: "IP 地址或地址段",
+    description:
+      "Link text inside services.outboundIpsLead; opens bex.co/docs on outbound IP addresses in a new tab (w4/760)",
   },
   "services.outboundIpsDescription": {
     message:

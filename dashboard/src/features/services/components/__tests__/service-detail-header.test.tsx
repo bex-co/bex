@@ -973,7 +973,10 @@ describe("ServiceDetailHeader", () => {
             .getAllByRole("listitem")
             .map((item) => item.textContent),
         ).toEqual(ips);
-        expect(within(panel).getByText(lead)).toBeInTheDocument();
+        expect(
+          within(panel).getByRole("link", { name: "IP addresses or ranges" })
+            .parentElement,
+        ).toHaveTextContent(lead);
         // bex's own line on where the addresses come from, under the key
         // w21/m616 rewrites when they become a fixed set.
         expect(
@@ -986,6 +989,48 @@ describe("ServiceDetailHeader", () => {
         ).toBeTruthy();
       },
     );
+
+    // w4/760: Render links these words to its page on outbound IPs.
+    it("links the docs on outbound IPs in a new tab, in every language", async () => {
+      const LINK = {
+        en: "IP addresses or ranges",
+        de: "IP-Adressen oder aus einem dieser Bereiche",
+        es: "direcciones IP o rangos",
+        ja: "IP アドレスまたは範囲",
+        ko: "IP 주소 또는 범위",
+        pt: "endereços IP ou intervalos",
+        ru: "IP-адресов или диапазонов",
+        zh: "IP 地址或地址段",
+      };
+      const user = userEvent.setup();
+      try {
+        for (const [lang, name] of Object.entries(LINK)) {
+          await switchLanguage(lang);
+          const { unmount } = renderHeader(
+            svc({ outboundIps: { type: "shared", ips } }),
+          );
+          await user.click(
+            await screen.findByRole("button", {
+              name: i18n.t("services.connect"),
+            }),
+          );
+          const link = screen.getByRole("link", { name });
+          expect(link).toHaveAttribute(
+            "href",
+            "https://bex.co/docs/platform/outbound-ip-addresses",
+          );
+          expect(link).toHaveAttribute("target", "_blank");
+          expect(link).toHaveAttribute("rel", "noreferrer");
+          // The sentence reads whole around the link.
+          expect(link.parentElement).toHaveTextContent(
+            i18n.t("services.outboundIpsLead", { link: name }),
+          );
+          unmount();
+        }
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    }, 60_000);
 
     it("copies the whole list, one address per line", async () => {
       const user = userEvent.setup();
@@ -1014,7 +1059,9 @@ describe("ServiceDetailHeader", () => {
         within(panel).getByText("ssh srv-example@ssh.bex.co"),
       ).toBeInTheDocument();
       expect(within(panel).queryByText("Outbound IP Addresses")).toBeNull();
-      expect(within(panel).queryByText(lead)).toBeNull();
+      expect(
+        within(panel).queryByRole("link", { name: "IP addresses or ranges" }),
+      ).toBeNull();
       expect(
         screen.queryByRole("button", { name: "Copy outbound IP addresses" }),
       ).toBeNull();

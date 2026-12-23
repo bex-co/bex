@@ -7188,9 +7188,14 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.outboundIpsLead": {
     message:
-      "Сетевые запросы вашего сервиса в публичный интернет будут исходить с одного из следующих IP-адресов или диапазонов.",
+      "Сетевые запросы вашего сервиса в публичный интернет будут исходить с одного из следующих {link}.",
     description:
-      "First line of the Connect menu's Outbound section, Render's words (w4/m711)",
+      "First line of the Connect menu's Outbound section, Render's words (w4/m711). {link} is services.outboundIpsLeadLink",
+  },
+  "services.outboundIpsLeadLink": {
+    message: "IP-адресов или диапазонов",
+    description:
+      "Link text inside services.outboundIpsLead; opens bex.co/docs on outbound IP addresses in a new tab (w4/760)",
   },
   "services.outboundIpsDescription": {
     message:

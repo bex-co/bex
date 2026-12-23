@@ -7076,9 +7076,14 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.outboundIpsLead": {
     message:
-      "サービスからパブリックインターネットへのネットワークリクエストは、次のいずれかの IP アドレスまたは範囲から送信されます。",
+      "サービスからパブリックインターネットへのネットワークリクエストは、次のいずれかの {link}から送信されます。",
     description:
-      "First line of the Connect menu's Outbound section, Render's words (w4/m711)",
+      "First line of the Connect menu's Outbound section, Render's words (w4/m711). {link} is services.outboundIpsLeadLink",
+  },
+  "services.outboundIpsLeadLink": {
+    message: "IP アドレスまたは範囲",
+    description:
+      "Link text inside services.outboundIpsLead; opens bex.co/docs on outbound IP addresses in a new tab (w4/760)",
   },
   "services.outboundIpsDescription": {
     message:

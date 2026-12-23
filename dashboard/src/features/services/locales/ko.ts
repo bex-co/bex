@@ -7033,9 +7033,14 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.outboundIpsLead": {
     message:
-      "서비스에서 공용 인터넷으로 보내는 네트워크 요청은 다음 IP 주소 또는 범위 중 하나에서 나갑니다.",
+      "서비스에서 공용 인터넷으로 보내는 네트워크 요청은 다음 {link} 중 하나에서 나갑니다.",
     description:
-      "First line of the Connect menu's Outbound section, Render's words (w4/m711)",
+      "First line of the Connect menu's Outbound section, Render's words (w4/m711). {link} is services.outboundIpsLeadLink",
+  },
+  "services.outboundIpsLeadLink": {
+    message: "IP 주소 또는 범위",
+    description:
+      "Link text inside services.outboundIpsLead; opens bex.co/docs on outbound IP addresses in a new tab (w4/760)",
   },
   "services.outboundIpsDescription": {
     message:

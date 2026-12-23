@@ -7183,9 +7183,14 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.outboundIpsLead": {
     message:
-      "Las solicitudes de red de tu servicio a internet pública saldrán de una de las siguientes direcciones IP o rangos.",
+      "Las solicitudes de red de tu servicio a internet pública saldrán de una de las siguientes {link}.",
     description:
-      "First line of the Connect menu's Outbound section, Render's words (w4/m711)",
+      "First line of the Connect menu's Outbound section, Render's words (w4/m711). {link} is services.outboundIpsLeadLink",
+  },
+  "services.outboundIpsLeadLink": {
+    message: "direcciones IP o rangos",
+    description:
+      "Link text inside services.outboundIpsLead; opens bex.co/docs on outbound IP addresses in a new tab (w4/760)",
   },
   "services.outboundIpsDescription": {
     message:
