@@ -246,7 +246,10 @@ const ORY_CSS_SIGNATURE = /@layer ory-elements|--ory-theme-/;
 const ORY_LOCALES_SIGNATURE = /"identities\.messages\.1010001"/;
 
 // The routes that render Ory flow components, the only ones whose chunks may
-// reach `@ory/elements-react` (ory-theme-style-scoping.test.ts lists the same).
+// reach `@ory/elements-react` (ory-theme-style-scoping.test.ts lists the same),
+// and the sign-up's password step, which draws Kratos's messages from Ory's
+// catalog (OryIntl) without Ory's theme. Sign-up's previous step, an Ory
+// route, has already loaded that chunk.
 const ORY_ROUTE_FILES = new Set([
   "src/routes/auth.forgot-password.tsx",
   "src/routes/auth.login.tsx",
@@ -254,6 +257,7 @@ const ORY_ROUTE_FILES = new Set([
   "src/routes/auth.sign-up.tsx",
   "src/routes/auth.verification.tsx",
   "src/routes/settings.tsx",
+  "src/routes/setup.password.tsx",
 ]);
 
 // The route files whose page code once sat in the entry because they exported
