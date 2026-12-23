@@ -250,6 +250,66 @@ func TestWaitingRollbackRecordedWithoutTheSwitchOffTurnsItOffWhenItOpens(t *test
 	}
 }
 
+// w34-routine/370: auto-deploy turned back on while a rollback or a
+// specific-commit deploy waits is turned off when that deploy opens, and the
+// event names the person who asked for the deploy, by the kind of credential
+// they used, not the worker that ran it.
+func TestAWaitingDeploysSwitchOffNamesWhoAskedForIt(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		withKey bool
+		method  string
+		ask     func(svc *Service, target string) (DeployView, error)
+	}{
+		{"rollback", false, core.MethodSession, func(svc *Service, target string) (DeployView, error) {
+			return svc.Rollback(callerAlice(), "web", target)
+		}},
+		{"rollback with an API key", true, core.MethodOAuth2, func(svc *Service, target string) (DeployView, error) {
+			return svc.Rollback(callerAlice(), "web", target)
+		}},
+		{"specific commit", false, core.MethodSession, func(svc *Service, _ string) (DeployView, error) {
+			return svc.TriggerManual(callerAlice(), "web", TriggerParams{CommitID: "deadbeef", DisableAutoDeploy: true})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds, svc, target := imageServiceRollingOut(t)
+			if tc.name == "specific commit" {
+				app := getApp(t, svc.Client, "web")
+				app.Spec.Repo, app.Spec.Branch, app.Spec.Image = "https://github.com/acme/web", "main", ""
+				app.Status.ReleaseGeneration = 1 // dep-flight is not adopted, so the deploy waits
+				if err := svc.Client.Update(context.Background(), app); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d, err := tc.ask(svc, target)
+			if err != nil || !rowOf(t, ds, d.ID).Deferred {
+				t.Fatalf("deploy = %+v, %v, want it waiting", d, err)
+			}
+			ds.set(d.ID, func(d *store.Deploy) { d.TriggeredWithAPIKey = tc.withKey })
+			app := getApp(t, svc.Client, "web")
+			app.Spec.AutoDeploy = true
+			if err := svc.Client.Update(context.Background(), app); err != nil {
+				t.Fatal(err)
+			}
+			sink := &deployHookAuditSink{}
+			svc.Audit = sink
+
+			settle(t, ds, svc, "dep-flight")
+			if getApp(t, svc.Client, "web").Spec.AutoDeploy {
+				t.Fatalf("auto-deploy still on after the deploy opened: row %+v", rowOf(t, ds, d.ID))
+			}
+			evs := autoDeployEvents(sink)
+			if len(evs) != 1 || evs[0].Caller != "kratos-alice" || evs[0].CallerMethod != tc.method {
+				t.Fatalf("auto-deploy events = %+v, want one by kratos-alice (%s)", evs, tc.method)
+			}
+		})
+	}
+}
+
+func callerAlice() context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{Subject: "kratos-alice", Method: core.MethodSession})
+}
+
 // Canceling the waiting rollback does not turn auto-deploy back on: that is the
 // person's Settings step, as on Render (w4/m992).
 func TestCanceledWaitingRollbackLeavesAutoDeployOff(t *testing.T) {

@@ -325,7 +325,7 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 		return store.Deploy{}, err
 	}
 	if disabledTrigger != "" {
-		s.RecordAutoDeployDisabled(ctx, a, disabledTrigger, core.AutoDeployReasonRollback)
+		s.recordAutoDeployDisabled(ctx, a, disabledTrigger, core.AutoDeployReasonRollback)
 	}
 	if lift {
 		// The billing suspender the deploy lifted (w5/m776).

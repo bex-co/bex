@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -384,4 +386,83 @@ type unanswerableBilling struct{}
 
 func (unanswerableBilling) CheckBillingMutationAllowed(context.Context, string) error {
 	return errors.New("billing store unreachable")
+}
+
+// w34-routine/370: a stray copy of the service outside its workspace's
+// namespace (ADR043) neither ends a waiting deploy as "service gone" nor
+// receives it, whichever copy lists first.
+func TestAWaitingDeployRunsOnTheCopyInItsWorkspacesNamespace(t *testing.T) {
+	for _, strayNamespace := range []string{"bex-system", "zz-stray"} {
+		t.Run(strayNamespace, func(t *testing.T) {
+			ds, svc, own, _ := waitingRestart(t)
+			stray := repoApp("web", "srv-1", "main")
+			stray.Namespace = strayNamespace
+			if err := svc.Client.Create(context.Background(), stray); err != nil {
+				t.Fatal(err)
+			}
+			settle(t, ds, svc, "dep-flight")
+			if row := ds.byApp["srv-1"][0]; row.Status != store.DeployCreated || row.Deferred {
+				t.Fatalf("restart row = %s %q, want it running", row.Status, row.CancelReason)
+			}
+			for key, restarted := range map[client.ObjectKey]bool{client.ObjectKeyFromObject(own): true, client.ObjectKeyFromObject(stray): false} {
+				var a appv1alpha1.App
+				if err := svc.Client.Get(context.Background(), key, &a); err != nil {
+					t.Fatal(err)
+				}
+				if (a.Spec.RestartedAt != "") != restarted {
+					t.Errorf("%s restartedAt = %q, want restarted %v", key, a.Spec.RestartedAt, restarted)
+				}
+			}
+		})
+	}
+}
+
+// w34-routine/370: a service whose deletion was accepted is gone to a waiting
+// deploy, even while a stray copy outside its workspace's namespace remains.
+func TestAWaitingDeployOfAServiceBeingDeletedIsCanceled(t *testing.T) {
+	for _, withStray := range []bool{false, true} {
+		ds, svc, own, id := waitingRestart(t)
+		own.Finalizers = []string{"app.bex.co/finalizer"}
+		if err := svc.Client.Update(context.Background(), own); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Client.Delete(context.Background(), own); err != nil {
+			t.Fatal(err)
+		}
+		if withStray {
+			stray := repoApp("web", "srv-1", "main")
+			stray.Namespace = "bex-system"
+			if err := svc.Client.Create(context.Background(), stray); err != nil {
+				t.Fatal(err)
+			}
+		}
+		settle(t, ds, svc, "dep-flight")
+		row := rowOf(t, ds, id)
+		if row.Status != store.DeployCanceled {
+			t.Fatalf("stray %v: restart row = %+v, want canceled", withStray, row)
+		}
+		assertCancelReason(t, row.CancelReason, "The service no longer exists", appv1alpha1.DeployReasonRestartServiceGone)
+	}
+}
+
+// waitingRestart is a restart waiting behind dep-flight on a service in its
+// workspace's own namespace, with the service and the restart's id.
+func waitingRestart(t *testing.T) (deferringStore, *Service, *appv1alpha1.App, string) {
+	t.Helper()
+	ds := newDeferringStore()
+	seedDeploys(ds.fakeStore,
+		store.Deploy{ID: "dep-flight", Status: store.DeployBuildInProgress, Generation: 3},
+		store.Deploy{ID: "dep-live", Status: store.DeployLive, Commit: runningCommit, Generation: 2},
+	)
+	own := repoApp("web", "srv-1", "main")
+	own.Namespace = own.Labels[core.LabelTenant]
+	svc, _ := newService(ds, own)
+	d, err := svc.Restart(context.Background(), "srv-1")
+	if err != nil || d.Status != store.DeployQueued {
+		t.Fatalf("Restart = %+v, %v, want a queued restart", d, err)
+	}
+	if err := svc.Client.Get(context.Background(), client.ObjectKeyFromObject(own), own); err != nil {
+		t.Fatal(err)
+	}
+	return ds, svc, own, d.ID
 }

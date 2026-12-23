@@ -1453,7 +1453,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		return DeployView{}, err
 	}
 	if disabledTrigger != "" {
-		s.RecordAutoDeployDisabled(ctx, a, disabledTrigger, core.AutoDeployReasonManualDeploy)
+		s.recordAutoDeployDisabled(ctx, a, disabledTrigger, core.AutoDeployReasonManualDeploy)
 	}
 	if lift {
 		// The billing suspender the deploy lifted (w5/m776).

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -198,8 +199,35 @@ func (s *Service) patchAutoDeployOff(ctx context.Context, a *appv1alpha1.App, re
 	if err := s.Client.Patch(ctx, a, base); err != nil {
 		return err
 	}
-	s.RecordAutoDeployDisabled(ctx, a, fromTrigger, reason)
+	s.recordAutoDeployDisabled(ctx, a, fromTrigger, reason)
 	return nil
+}
+
+type deferredRequesterKey struct{}
+
+// withDeferredRequester carries who asked for the waiting deploy r to its run,
+// which has no caller of its own. It is not the run's identity: only
+// recordAutoDeployDisabled reads it, so nothing the run reaches authorizes or
+// attributes as that person. A deploy nobody asked for (a git push) has none.
+func withDeferredRequester(ctx context.Context, r store.DeferredDeploy) context.Context {
+	if r.TriggeredBy == "" {
+		return ctx
+	}
+	method := core.MethodSession
+	if r.TriggeredWithAPIKey {
+		method = core.MethodOAuth2
+	}
+	return context.WithValue(ctx, deferredRequesterKey{}, core.Identity{Subject: r.TriggeredBy, Method: method})
+}
+
+// recordAutoDeployDisabled is RecordAutoDeployDisabled naming the person who
+// asked for a waiting deploy when it is that deploy's run that turns
+// auto-deploy off: someone turned it back on while the deploy waited.
+func (s *Service) recordAutoDeployDisabled(ctx context.Context, a *appv1alpha1.App, fromTrigger, reason string) {
+	if requester, ok := ctx.Value(deferredRequesterKey{}).(core.Identity); ok {
+		ctx = core.WithIdentity(ctx, requester)
+	}
+	s.RecordAutoDeployDisabled(ctx, a, fromTrigger, reason)
 }
 
 // alwaysWaits is deferDeploy's rule for a deploy that selects its own release
@@ -320,12 +348,12 @@ func (s *Service) runDeferredDeploy(ctx context.Context, queue DeferredDeployQue
 		log.Printf("deferred deploy %s: find service: %v", r.ID, err)
 		return
 	}
-	if len(list.Items) != 1 {
+	a := deferredDeployApp(list.Items)
+	if a == nil || core.NotFoundIfDeleting(a) != nil {
 		closeDeferredDeploy(ctx, queue, r.ID, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonRestartServiceGone))
 		return
 	}
-	a := &list.Items[0]
-	ctx = store.WithDeferredDeploy(ctx, r.ID)
+	ctx = withDeferredRequester(store.WithDeferredDeploy(ctx, r.ID), r)
 	if scope := cmp.Or(r.BuildDeployScope, r.Request.BuildDeployScope); scope != "" {
 		ctx = store.WithBuildDeployScope(ctx, scope)
 	}
@@ -355,6 +383,19 @@ func (s *Service) runDeferredDeploy(ctx context.Context, queue DeferredDeployQue
 		// Transient (the cluster or the database); the next tick retries.
 		log.Printf("deferred deploy %s: %v", r.ID, err)
 	}
+}
+
+// deferredDeployApp is the service among the Apps that carry its id: the only
+// one, or the only one in its workspace's own namespace when a stray copy sits
+// elsewhere (core.AppInOwnWorkspaceNamespace). nil when neither names one.
+func deferredDeployApp(items []appv1alpha1.App) *appv1alpha1.App {
+	if len(items) > 1 {
+		items = slices.DeleteFunc(items, func(a appv1alpha1.App) bool { return !core.AppInOwnWorkspaceNamespace(&a) })
+	}
+	if len(items) != 1 {
+		return nil
+	}
+	return &items[0]
 }
 
 // deployServedBuild runs a waiting environment "Save and deploy" (w4/667)
