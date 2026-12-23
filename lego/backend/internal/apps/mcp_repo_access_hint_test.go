@@ -40,6 +40,12 @@ func assertRepoAccessHint(t *testing.T, label, got string) {
 			t.Errorf("%s => %q, want it to contain %q", label, got, want)
 		}
 	}
+	// The refusal ends in one period before the hint, whether or not its own
+	// text ends in one (w34-routine/557).
+	refusal, _, found := strings.Cut(got, " "+mcpRepoAccessHint)
+	if !found || !strings.HasSuffix(refusal, ".") || strings.HasSuffix(refusal, "..") {
+		t.Errorf("%s => %q, want the refusal to end in one period before the hint", label, got)
+	}
 	if strings.Contains(got, "Git Deployment Credentials") {
 		t.Errorf("%s names Git Deployment Credentials: %q", label, got)
 	}
@@ -85,6 +91,7 @@ func TestMCPCreateBlueprintNamesTheFixForARepositoryBranchOrFileItCannotRead(t *
 		"repository": fmt.Errorf("%w: %w", github.ErrRepoNotFoundOrNoAccess, &github.APIError{Status: 404}),
 		"branch":     fmt.Errorf("%w: %w", github.ErrBranchNotFound, &github.APIError{Status: 404}),
 		"file":       &github.APIError{Status: 404},
+		"URL":        github.ErrNotOwnerRepoURL,
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, _, ctx := newOnboardingService(t, onboardingManifest)

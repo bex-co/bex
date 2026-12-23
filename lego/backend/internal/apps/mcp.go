@@ -473,11 +473,14 @@ func withRepoAccessHint(err error) error {
 	return &repoAccessHintError{err}
 }
 
-// repoAccessHintError is err with the hint after its message; errors.Is and
-// errors.As still see err, so its code and status are unchanged.
+// repoAccessHintError is err with the hint after its message, as a sentence of
+// its own whether or not the message ends in a period; errors.Is and errors.As
+// still see err, so its code and status are unchanged.
 type repoAccessHintError struct{ error }
 
-func (e *repoAccessHintError) Error() string { return e.error.Error() + " " + mcpRepoAccessHint }
+func (e *repoAccessHintError) Error() string {
+	return strings.TrimSuffix(e.error.Error(), ".") + ". " + mcpRepoAccessHint
+}
 func (e *repoAccessHintError) Unwrap() error { return e.error }
 
 // checkHealthCheckPath is Render's create_web_service refusal of a
