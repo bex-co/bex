@@ -134,8 +134,16 @@
 #      scripts/manual-scripts.txt does not list (scripts/script_callers.py).
 #      Blocks: a one-off is not committed, and a script nobody runs rots unseen
 #      (user decision 2026-12-23). scripts.yml checks the whole list.
+#  26. The push changes Go code, a go.mod, go.sum or go.work, or a golangci
+#      config, and golangci-lint finds an issue new since the merge base in a
+#      package it changes, or deadcode finds unreachable code in a module it
+#      touches (scripts/go_lint_gate.py selects both), one heavy analysis at a
+#      time on the machine (scripts/heavy_lock.py). Blocks: workers ran the
+#      full `make lint` by hand instead, and four deadcode runs at once ran the
+#      machine out of memory (w22/m1221). go-lint.yml runs all of it after the
+#      push.
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24 and 25 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24, 25 and 26 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -502,6 +510,8 @@ cli_changed=$(grep -vxF -f <(printf '%s\n' "$backend_changed") <<<"$cli_triggere
 # the selector; scripts/operator_gate.py picks the tests they reach.
 operator_changed=$(python3 -B scripts/ci_test_inputs.py --triggered .github/workflows/operator-test.yml <<<"$all_changed")
 grep -qxF scripts/operator_gate.py <<<"$all_changed" && operator_changed+=$'\n'scripts/operator_gate.py
+# Gate 26: the packages golangci-lint checks and the modules deadcode analyses.
+go_lint_plan=$(python3 -B scripts/go_lint_gate.py "$base" HEAD)
 # Gate 15: what the cli-analytics job's two test files read. gitops.yml's own
 # paths are all of lego/, scripts/ and deploy/ and would start Postgres on
 # nearly every push. The tests apply a fixed list of migrations, so only an
@@ -551,6 +561,7 @@ analytics_pid=""
 cli_pid=""
 native_pid=""
 operator_pid=""
+go_lint_pid=""
 interrupted=0
 on_signal() {
   local sig=$1 code=$2 pid
@@ -559,15 +570,17 @@ on_signal() {
   for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid"; do
     [ -z "$pid" ] || kill "-$sig" "$pid" 2>/dev/null || true
   done
-  # A background subshell ignores SIGINT, and the operator tests stop on TERM.
-  [ -z "$operator_pid" ] || kill -TERM "$operator_pid" 2>/dev/null || true
+  # A background subshell ignores SIGINT, and the operator tests and Go lint stop on TERM.
+  for pid in "$operator_pid" "$go_lint_pid"; do
+    [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true
+  done
   exit "$code"
 }
 release_tree() {
   # Keep the detached candidate and its lock until any still-running suite
   # has finished using them, including on an interrupted check.
   local pid deps_state=""
-  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$operator_pid"; do
+  for pid in "$backend_pid" "$dashboard_pid" "$analytics_pid" "$cli_pid" "$native_pid" "$operator_pid" "$go_lint_pid"; do
     [ -z "$pid" ] || wait "$pid" || true
   done
   # Backstop teardown for backend-test-deps (e.g. if run_backend_checks was
@@ -631,6 +644,7 @@ prepare_tree() {
   common=$(common_dir .)
   tree=${BEX_SHIP_GATES_TREE:-"${XDG_CACHE_HOME:-$HOME/.cache}/bex-ship-gates/$(printf '%s' "$common" | shasum | cut -c1-8)"}
   suite_cache_dir=${BEX_SHIP_GATES_CACHE_DIR:-"${tree}.suites"}
+  go_tools_dir="$(dirname "$tree")/go-lint-tools"
   suite_cache_ttl=${BEX_SHIP_GATES_CACHE_TTL:-3600}
   mkdir -p "$(dirname "$tree")" "$suite_cache_dir"
   suite_cache_prune
@@ -842,6 +856,7 @@ own_reused=0
 if own_change_passed; then
   own_reused=1
   analytics_changed="" cli_changed="" native_changed="" backend_changed="" dashboard_changed="" operator_changed=""
+  go_lint_plan=""
 fi
 
 # The Go files this push changes must be gofmt-clean: only the operator's
@@ -1051,6 +1066,55 @@ run_dashboard_checks() (
   suite_cache_write dashboard "$1"
 )
 
+# Gate 26: golangci-lint on the packages this push changes, for issues new
+# since the merge base, then deadcode on the modules it touches. The pinned
+# tools are built as `make golangci-lint deadcode` builds them, once per
+# version, into a directory every checkout's gate shares.
+run_go_lint_checks() (
+  child_pid=""
+  trap '[ -z "$child_pid" ] || kill -TERM "$child_pid" 2>/dev/null; exit 143' TERM
+  tools="$go_tools_dir/$({
+    grep -E '^(GOLANGCI_LINT|DEADCODE)_VERSION' lego/operator/Makefile
+    sed -n 's/^go //p' lego/cli/go.mod
+    cat lego/operator/.custom-gcl.yml
+  } | shasum | cut -c1-12)"
+  if [ ! -x "$tools/golangci-lint" ] || [ ! -x "$tools/deadcode" ]; then
+    echo "ship-gates: building the pinned golangci-lint and deadcode into $tools" >&2
+    build=$(mktemp -d)
+    run_in_dir lego/operator make -s LOCALBIN="$build" golangci-lint deadcode >&2
+    mkdir -p "$tools"
+    for tool in golangci-lint deadcode; do
+      cp "$(realpath "$build/$tool")" "$tools/.$tool.$$" && mv -f "$tools/.$tool.$$" "$tools/$tool"
+    done
+    rm -rf "$build"
+  fi
+  failed=0
+  while read -r kind module args; do
+    if [ "$kind" = lint ]; then
+      # A package whose every file a build tag excludes (test/e2e) has nothing
+      # to lint, and golangci-lint refuses one named outright. It takes
+      # directories, not import paths.
+      # shellcheck disable=SC2086 # one package pattern per word
+      listed=$(cd "lego/$module" && go list -e -f '{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' $args)
+      dirs=()
+      while IFS= read -r dir; do [ -z "$dir" ] || dirs+=("$dir"); done <<<"$listed"
+      [ "${#dirs[@]}" -gt 0 ] || continue
+      run_in_dir "lego/$module" python3 -B ../../scripts/heavy_lock.py "$tools/golangci-lint" run \
+        --new-from-merge-base="$base" "${dirs[@]}" >&2 || {
+        echo "ship-gates: golangci-lint found issues this push adds to lego/$module (above): fix them and amend" >&2
+        failed=1
+      }
+    elif [ "$kind" = deadcode ]; then
+      # shellcheck disable=SC2086 # one module per word
+      run_in_dir . bash lego/operator/hack/deadcode.sh "$tools/deadcode" $module $args >&2 || {
+        echo "ship-gates: deadcode found unreachable code (above), maybe in a file this push did not change but whose last caller it removed: delete it, or call it, and amend" >&2
+        failed=1
+      }
+    fi
+  done <<<"$go_lint_plan"
+  exit "$failed"
+)
+
 # Started only in the background (run_operator_checks KEY &), so its body is
 # the background job itself and the TERM the gate sends on a signal reaches the
 # traps below; a ( ) body would run one process further down, out of reach.
@@ -1098,6 +1162,10 @@ run_operator_checks() {
     exit 1
   }
   export KUBEBUILDER_ASSETS
+  # One heavy analysis at a time on the machine (scripts/heavy_lock.py): this
+  # job holds the lock on fd 9 until it and the tests it starts have ended.
+  exec 9>>"$(python3 -B scripts/heavy_lock.py --path)"
+  python3 -B scripts/heavy_lock.py --fd 9 "the operator tests ship-gates runs in $PWD"
   started=$SECONDS
   if [ -n "$packages" ]; then
     # shellcheck disable=SC2086 # one package per word
@@ -1194,8 +1262,12 @@ if [ -n "$operator_changed" ]; then
     operator_pid=$!
   fi
 fi
+if [ -n "$go_lint_plan" ]; then
+  run_go_lint_checks &
+  go_lint_pid=$!
+fi
 suite_status=0
-for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$operator_pid"; do
+for pid in "$analytics_pid" "$cli_pid" "$native_pid" "$backend_pid" "$dashboard_pid" "$operator_pid" "$go_lint_pid"; do
   [ -z "$pid" ] || wait "$pid" || suite_status=$?
 done
 analytics_pid=""
@@ -1204,6 +1276,7 @@ native_pid=""
 backend_pid=""
 dashboard_pid=""
 operator_pid=""
+go_lint_pid=""
 [ "$suite_status" -eq 0 ] || exit "$suite_status"
 security_rc=0
 wait "$security_pid" || security_rc=$?

@@ -73,7 +73,7 @@ vet: ## Run go vet against code.
 # grew from ~350s to past go test's default 10m package deadline (red main
 # 2026-10-20), so the deadline is explicit and leaves room for runner load.
 test: test-tool-download manifests generate fmt vet setup-envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(ENVTEST_ASSETS_DIR)" -p path)" go test -timeout 30m $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(ENVTEST_ASSETS_DIR)" -p path)" $(HEAVY_LOCK) go test -timeout 30m $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
 .PHONY: test-tool-download
 test-tool-download: ## Test pinned tool download retries without network access.
@@ -117,14 +117,19 @@ cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 verify-tenant-isolation:
 	bash $(CURDIR)/../../scripts/ops/verify-tenant-isolation.sh
 
+# golangci-lint over a module, deadcode and the envtest suite each take GBs: on
+# one machine they run one at a time, and the next waits and says for what
+# (scripts/heavy_lock.py, w22/m1221). hack/deadcode.sh takes the lock itself.
+HEAVY_LOCK = python3 -B "$(CURDIR)/../../scripts/heavy_lock.py"
+
 .PHONY: lint
 lint: golangci-lint deadcode ## Run lint, formatting and reachability checks over all Go modules; fails if any does
 	@rc=0; \
 	$(MAKE) --no-print-directory fmt-check || rc=1; \
-	"$(GOLANGCI_LINT)" run || rc=1; \
-	( cd ../backend && "$(GOLANGCI_LINT)" run ) || rc=1; \
-	( cd ../types && "$(GOLANGCI_LINT)" run ) || rc=1; \
-	( cd ../cli && "$(GOLANGCI_LINT)" run ) || rc=1; \
+	$(HEAVY_LOCK) "$(GOLANGCI_LINT)" run || rc=1; \
+	( cd ../backend && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run ) || rc=1; \
+	( cd ../types && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run ) || rc=1; \
+	( cd ../cli && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run ) || rc=1; \
 	bash hack/deadcode.sh "$(DEADCODE)" || rc=1; \
 	exit $$rc
 
@@ -141,14 +146,14 @@ fmt-check: ## Fail if gofmt would change any file in the four Go modules
 
 .PHONY: lint-backend
 lint-backend: golangci-lint ## Run golangci-lint over the backend module only (enforces the id convention, docs/ADR020-identifiers.md)
-	cd ../backend && "$(GOLANGCI_LINT)" run
+	cd ../backend && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint --fix over all modules (operator + backend + types + cli)
-	"$(GOLANGCI_LINT)" run --fix
-	cd ../backend && "$(GOLANGCI_LINT)" run --fix
-	cd ../types && "$(GOLANGCI_LINT)" run --fix
-	cd ../cli && "$(GOLANGCI_LINT)" run --fix
+	$(HEAVY_LOCK) "$(GOLANGCI_LINT)" run --fix
+	cd ../backend && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run --fix
+	cd ../types && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run --fix
+	cd ../cli && $(HEAVY_LOCK) "$(GOLANGCI_LINT)" run --fix
 
 .PHONY: lint-config
 lint-config: golangci-lint ## Verify all module configs allow concurrent lint runs

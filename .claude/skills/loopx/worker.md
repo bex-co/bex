@@ -78,12 +78,11 @@ The last tasks of every milestone are the standing closing tasks defined in the 
 
 Do the actual engineering, task by task, in `depends_on` order:
 
-- Follow the root `AGENTS.md`. Conventions (id minting, license headers, `.env.example` sync, prettier, skill layout, import DAG) are checks: `make lint`, the suites and `scripts/ship-gates.sh` name each violation.
+- Follow the root `AGENTS.md`. Conventions (id minting, license headers, `.env.example` sync, prettier, skill layout, import DAG) are checks: `scripts/ship-gates.sh` and CI name each violation.
 - Keep a running list of the user-visible choices you make ([Decisions the user will meet](#decisions-the-user-will-meet)) as you make them, not from memory at the end. Each goes in the result block's `decisions:`. Recording it in an ADR, a ledger or the item does not replace that.
 - Milestones ship features **end to end**: include the frontend tasks alongside the backend ones; do not stop at the API.
-- Test what the change touches while you work; never mark a task complete on unverified code. Do not run a whole suite by hand: the ship gate runs every test the push can reach, once, before it ships, and CI and the deploy run the suites in full.
+- Test what the change touches while you work; never mark a task complete on unverified code. Do not run a whole suite by hand: the ship gate runs every test the push can reach, golangci-lint on the Go packages it changes and deadcode on the modules it touches, once, before it ships, one heavy analysis at a time on the machine, and CI and the deploy run the suites in full. Whole-module `make lint`, `make test` and `go test ./...` are for debugging a gate failure: four whole-program analyses at once ran this machine out of memory (w22/m1221).
   - `lego/` modules → `go test` on the packages you changed and the ones that use what you changed; in `lego/operator/`, after a type or marker change, `make manifests generate`
-  - any Go module → `make lint` (from `lego/operator/`), once, before you commit
   - `dashboard/` → `yarn vitest related --run <changed src files>`; the gate runs `yarn lint`
   - `scripts/` → the script's own `*.test.sh` or `test_*.py`
   - skills → `bash scripts/skill-layout-validate.sh`
@@ -99,7 +98,7 @@ Do the actual engineering, task by task, in `depends_on` order:
 
   Record in the item the walk closes each fixture's id marked `(disposable)`, its plan, the minutes it lived and the list-price total. A walk that would break any limit still stops for the user: park it with the fixture and its cost as the gate.
 
-- You may delegate independent sub-tasks to subagents to parallelize, but you own correctness, and they work in this checkout too.
+- You may delegate independent sub-tasks to subagents to parallelize, but you own correctness, and they work in this checkout too. A review subagent (`/simplify`'s lenses, a code review) reads code and runs no build, lint or test.
 - Keep `.pm` status in sync as you finish tasks (task frontmatter, milestone README `**Status:**` + the `— DONE` row, workstream checkbox). These are `/pm`-governed writes: follow `.claude/skills/pm/SKILL.md` exactly, `/pm done <wN/mN/tNNN>` for each finished task.
 
 ## 3. Land the outcome

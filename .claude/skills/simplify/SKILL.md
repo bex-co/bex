@@ -19,7 +19,7 @@ Run `git diff` (or `git diff HEAD` if there are staged changes) to see what chan
 
 ## Phase 2: Review Through Three Lenses
 
-Review the diff through the three lenses below. For a small diff (a few files in one module), do the three reviews yourself. For a large diff, or one that spans modules, use the Agent tool to launch one agent per lens concurrently in a single message, and pass each agent the full diff so it has the complete context.
+Review the diff through the three lenses below. For a small diff (a few files in one module), do the three reviews yourself. For a large diff, or one that spans modules, use the Agent tool to launch one agent per lens concurrently in a single message, and pass each agent the full diff so it has the complete context. Tell each agent to read only: it runs no build, lint or test (`go`, `make`, `yarn`, `scripts/ship-gates.sh`). Agents that each start a whole-module analysis at once can run a shared machine out of memory (w22/m1221); you run the checks once, after the fixes.
 
 ### Agent 1: Code Reuse Review
 

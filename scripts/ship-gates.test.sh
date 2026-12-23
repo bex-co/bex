@@ -18,6 +18,10 @@ trap 'rm -rf "$tmp"' EXIT
 # Foreground runs record their verdict (w2/134): keep every run here out of the
 # real status file, which the pre-push hook reads.
 export BEX_SHIP_GATES_STATUS_FILE="$tmp/detach/gates.status"
+# A lock of its own, so no heavy analysis this machine runs holds up the gates
+# here (scripts/heavy_lock.py).
+export BEX_HEAVY_LOCK_FILE="$tmp/heavy.lock"
+unset BEX_HEAVY_LOCK_HELD
 
 fail() {
   echo "FAIL: $*" >&2
@@ -136,6 +140,7 @@ repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
 cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$root/scripts/script-budget.py" "$repo/scripts/"
 cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$repo/scripts/"
+cp "$root/scripts/go_lint_gate.py" "$root/scripts/heavy_lock.py" "$repo/scripts/"
 # The gate sources its ~/.local/toolchains lookup from scripts/lib/.
 mkdir -p "$repo/scripts/lib"
 cp "$root/scripts/lib/toolchains-path.sh" "$root/scripts/lib/parity_ledger_owners.py" "$repo/scripts/lib/"
@@ -213,12 +218,17 @@ done
 # PATH. Each logs what it ran and fails, or blocks until TERM, on demand.
 op="$repo/lego/operator"
 mkdir -p "$op/internal/controller" "$op/internal/leaf" "$op/internal/other" "$op/hack" "$tmp/opstub" "$tmp/envtest-assets"
-cp "$root/lego/operator/hack/controller_shard.py" "$op/hack/"
+cp "$root/lego/operator/hack/controller_shard.py" "$root/lego/operator/hack/deadcode.sh" "$op/hack/"
+# What gate 26 keys its tool cache on.
+printf 'GOLANGCI_LINT_VERSION ?= v2.0.0\nDEADCODE_VERSION ?= v0.1.0\n' >"$op/Makefile"
+echo 'version: v2.0.0' >"$op/.custom-gcl.yml"
 echo '{}' >"$op/hack/controller-spec-seconds.json"
 for f in leaf/leaf.go other/other.go controller/controller.go; do echo "package ${f%%/*}" >"$op/internal/$f"; done
 for f in apps_test.go jobs_test.go broken_test.go suite_test.go; do echo 'package controller' >"$op/internal/controller/$f"; done
 cat >"$tmp/opstub/go" <<STUB
 #!/bin/sh
+# Gate 26's package filter: every pattern is a package with files.
+if [ "\$1 \$2 \$3" = "list -e -f" ]; then shift 4; printf '%s\n' "\$@"; exit 0; fi
 case "\$PWD" in
   */lego/operator)
     case "\$1 \$2" in
@@ -253,6 +263,15 @@ exit 127
 STUB
 cat >"$tmp/opstub/make" <<STUB
 #!/bin/sh
+case "\$*" in
+  *" golangci-lint deadcode")
+    # Gate 26's tool build: the stand-ins below, deadcode as a link, as the Makefile leaves it.
+    echo "tools \${PWD##*/} \$*" >>"$tmp/golint.log"
+    bin=\${2#LOCALBIN=}
+    cp "$tmp/stub-golangci-lint" "\$bin/golangci-lint"
+    ln -sf "$tmp/stub-deadcode" "\$bin/deadcode"
+    exit 0 ;;
+esac
 echo "make \${PWD##*/} ENVTEST_ASSETS_DIR=\$ENVTEST_ASSETS_DIR \$*" >>"$tmp/operator.log"
 [ ! -e "$tmp/envtest-fails" ] || exit 2
 echo "Setting up envtest binaries for Kubernetes version 1.37..."
@@ -273,7 +292,20 @@ case "\$*" in
     fi ;;
 esac
 STUB
-chmod +x "$tmp/opstub/go" "$tmp/opstub/make" "$tmp/fake-controller-test"
+# Gate 26's analyzers: each logs where it ran and on what; golangci-lint finds
+# an issue on demand, and deadcode a dead function in a cli file no push here
+# changes.
+cat >"$tmp/stub-golangci-lint" <<STUB
+#!/bin/sh
+echo "lint \${PWD#*/tree/} \$*" >>"$tmp/golint.log"
+[ ! -e "$tmp/lint-finds" ] || { echo "s3.go:1:1: an issue on purpose (stub)"; exit 1; }
+STUB
+cat >"$tmp/stub-deadcode" <<STUB
+#!/bin/sh
+echo "deadcode \${PWD#*/tree/} \$4" >>"$tmp/golint.log"
+[ ! -e "$tmp/dead-finds" ] || [ "\$4" != ./cli/... ] || echo "cli/internal/kept/kept.go:3:6: unreachable func: Kept"
+STUB
+chmod +x "$tmp/opstub/go" "$tmp/opstub/make" "$tmp/fake-controller-test" "$tmp/stub-golangci-lint" "$tmp/stub-deadcode"
 commit base
 stub "[$(r success completed 10)]"
 cat >"$tmp/yarn" <<YARN
@@ -862,6 +894,61 @@ rm "$tmp/operator-blocks"
 [ "$(op_ran "shard stopped")$(op_ran "packages stopped")" = 41 ] || fail "an interrupted gate left operator tests running: $(cat "$tmp/operator.log")"
 [ -z "$(find "$tmp/op-tmp" -name controller.test)" ] || fail "an interrupted gate left its controller binary behind"
 [ ! -e "$tmp/tree.lock" ] || fail "an interrupted operator gate left the worktree locked"
+
+# The Go lint gate (gate 26, w22/m1221): a push that changes Go code runs the
+# pinned golangci-lint on the packages it changes, for issues new since the
+# merge base, from that module's directory, and deadcode on the modules it
+# touches; a finding of either blocks, a dead function in a file the push did
+# not change included. The tools are built once and reused, a push with no Go
+# change runs neither, and a clean rebase of a passing push reruns neither.
+mkdir -p "$repo/lego/cli/internal/s3" "$repo/lego/cli/internal/kept"
+for f in s3/s3.go kept/kept.go; do
+  printf '// Licensed under the Apache License, Version 2.0.\n\npackage %s\n' "${f%%/*}" >"$repo/lego/cli/internal/$f"
+done
+commit "two cli packages"
+rm -rf "$tmp/go-lint-tools" # built by the operator pushes above
+golint_push() { # <line> — appended to the cli s3 package
+  echo "$1" >>"$repo/lego/cli/internal/s3/s3.go"
+  commit "s3: $1"
+  rm -f "$tmp/golint.log"
+}
+golint_ran() { grep -c "^$1" "$tmp/golint.log" 2>/dev/null || true; }
+golint_push "// a cli change"
+cli_gate HEAD~1 || fail "a clean cli push failed the Go lint gate: $(cat "$tmp/err")"
+[ "$(golint_ran tools)" = 1 ] || fail "the pinned tools were not built once: $(cat "$tmp/golint.log")"
+grep -qxF "lint lego/cli run --new-from-merge-base=HEAD~1 ./internal/s3" "$tmp/golint.log" \
+  || fail "golangci-lint did not run on the changed cli package alone, from lego/cli: $(cat "$tmp/golint.log")"
+grep -qxF "deadcode lego ./cli/..." "$tmp/golint.log" || fail "deadcode did not analyse cli: $(cat "$tmp/golint.log")"
+[ "$(golint_ran lint)$(golint_ran deadcode)" = 11 ] || fail "a cli push analysed another module: $(cat "$tmp/golint.log")"
+golint_push "// a second cli change"
+cli_gate HEAD~1 || fail "a second cli push failed the Go lint gate: $(cat "$tmp/err")"
+[ "$(golint_ran tools)$(golint_ran lint)" = 01 ] || fail "the second push rebuilt the tools or skipped lint: $(cat "$tmp/golint.log")"
+touch "$tmp/dead-finds"
+golint_push "// removes the last call of Kept"
+if cli_gate HEAD~1; then fail "a function the push left dead in a file it did not change passed the gate"; fi
+grep -q "cli/internal/kept/kept.go:3:6: unreachable func: Kept" "$tmp/err" || fail "the dead function was not named: $(cat "$tmp/err")"
+grep -q "deadcode found unreachable code" "$tmp/err" || fail "the deadcode refusal was not explained: $(cat "$tmp/err")"
+rm "$tmp/dead-finds"
+touch "$tmp/lint-finds"
+if cli_gate HEAD~1; then fail "a new golangci-lint finding passed the gate"; fi
+grep -q "golangci-lint found issues this push adds to lego/cli" "$tmp/err" || fail "the lint refusal was not explained: $(cat "$tmp/err")"
+grep -q "an issue on purpose" "$tmp/err" || fail "the lint finding was not shown: $(cat "$tmp/err")"
+rm "$tmp/lint-finds"
+cli_gate HEAD~1 || fail "the cli push failed after its findings were gone: $(cat "$tmp/err")"
+git -C "$repo" branch -f golint-base HEAD~1
+git -C "$repo" checkout -q golint-base
+echo "a base note" >>"$repo/docs/golint.md"
+commit "a base note"
+git -C "$repo" checkout -q main
+git -C "$repo" rebase -q golint-base
+rm -f "$tmp/golint.log"
+cli_gate golint-base || fail "a rebased cli push failed the gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/golint.log" ] || fail "a clean rebase re-ran the Go lint: $(cat "$tmp/golint.log")"
+echo "another note" >>"$repo/docs/golint.md"
+commit "a docs push"
+rm -f "$tmp/golint.log"
+cli_gate HEAD~1 || fail "a docs push failed the gate: $(cat "$tmp/err")"
+[ ! -e "$tmp/golint.log" ] || fail "a push with no Go change ran the Go lint: $(cat "$tmp/golint.log")"
 
 # Heavy-suite caches. After a passing run, a rebase that leaves the push's own
 # change as it was reruns no suite, whatever the newer base commits touch,
