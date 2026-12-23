@@ -51,7 +51,7 @@ type markerLog struct {
 	err   error
 }
 
-func (m *markerLog) BumpOAuthRevocation(_ context.Context, subject, clientID string) error {
+func (m *markerLog) RevokeOAuthClient(_ context.Context, subject, clientID string) error {
 	m.bumps = append(m.bumps, subject+" "+clientID)
 	return m.err
 }

@@ -233,8 +233,10 @@ type cachedIdentity struct {
 }
 
 // RevocationStore is the durable subject+client invalidation marker shared by
-// every bex-api replica.
+// every bex-api replica. RevokeOAuthClient serves the member's own revocation
+// of a whole client (cliauth); one grant's logout only bumps the marker.
 type RevocationStore interface {
+	RevokeOAuthClient(context.Context, string, string) error
 	BumpOAuthRevocation(context.Context, string, string) error
 	OAuthRevokedAt(context.Context, string, string) (time.Time, bool, error)
 }

@@ -41,7 +41,7 @@ const (
 
 	// MobileClientID is the permanent, secretless first-party native client
 	// provisioned by scripts/ops/auth-bootstrap-client.sh (ADR012 §8b).
-	MobileClientID   = "bex-mobile"
+	MobileClientID   = core.MobileClientID
 	deviceGrantType  = "urn:ietf:params:oauth:grant-type:device_code"
 	refreshGrantType = "refresh_token"
 	maxUpstreamBody  = 1 << 20
@@ -84,7 +84,7 @@ type RefreshIdempotencyStore interface {
 }
 
 type OAuthRevocationStore interface {
-	BumpOAuthRevocation(context.Context, string, string) error
+	RevokeOAuthClient(context.Context, string, string) error
 }
 
 // OAuthAccessRecorder records a member's own decisions about an OAuth client's
@@ -119,8 +119,9 @@ type Service struct {
 	// Refreshes is the control-plane Postgres idempotency boundary for rotating
 	// CLI refresh tokens. nil retains direct proxying for DB-free local mode.
 	Refreshes RefreshIdempotencyStore
-	// Revocations receives the dashboard's post-Hydra consent-revoke marker so
-	// every bex-api replica invalidates its warm positive token cache.
+	// Revocations receives the dashboard's post-Hydra consent revoke: every
+	// bex-api replica then drops its warm positive token cache, and a revoked
+	// mobile app's phones get no more alerts.
 	Revocations OAuthRevocationStore
 	// Access audits the dashboard's consent approvals and Connected agents
 	// revocations (w4/m454). nil records neither: the grant report answers
@@ -247,7 +248,7 @@ func (s *Service) recordRevocation(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, core.ErrLogoutUnavailable)
 		return
 	}
-	if err := s.Revocations.BumpOAuthRevocation(r.Context(), subject, clientID); err != nil {
+	if err := s.Revocations.RevokeOAuthClient(r.Context(), subject, clientID); err != nil {
 		core.WriteErr(w, core.ErrLogoutUnavailable)
 		return
 	}

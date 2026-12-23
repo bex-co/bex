@@ -62,9 +62,10 @@ const defaultAuditWorkspace = "default"
 const maxIDLen = 255
 
 // Markers advances the shared invalidation marker for one (subject, client)
-// consent chain. *store.PGStore is the production implementation.
+// consent chain, and for the mobile app ends the member's phone alerts with
+// it. *store.PGStore is the production implementation.
 type Markers interface {
-	BumpOAuthRevocation(ctx context.Context, subject, clientID string) error
+	RevokeOAuthClient(ctx context.Context, subject, clientID string) error
 }
 
 // Revoker revokes human OAuth grants at Hydra and on the shared marker.
@@ -204,7 +205,7 @@ func (r *Revoker) revoke(ctx context.Context, subject, client string) (Revocatio
 	if r.Markers == nil {
 		return rev, errors.New("no revocation marker store is configured")
 	}
-	if err := r.Markers.BumpOAuthRevocation(ctx, subject, client); err != nil {
+	if err := r.Markers.RevokeOAuthClient(ctx, subject, client); err != nil {
 		return rev, fmt.Errorf("the grant is revoked at Hydra but the shared marker was not written (replicas refuse the token within the 5 s cache window; run the command again): %w", err)
 	}
 	rev.Marker = true

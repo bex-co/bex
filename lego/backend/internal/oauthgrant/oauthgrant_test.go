@@ -50,7 +50,7 @@ func (j *journal) log() []string {
 	return append([]string(nil), j.events...)
 }
 
-func (j *journal) BumpOAuthRevocation(_ context.Context, subject, client string) error {
+func (j *journal) RevokeOAuthClient(_ context.Context, subject, client string) error {
 	j.add("marker " + subject + " " + client)
 	return nil
 }
@@ -221,7 +221,7 @@ func TestHydraFailureWritesNoMarkerAndNoAuditRow(t *testing.T) {
 
 type failingMarkers struct{}
 
-func (failingMarkers) BumpOAuthRevocation(context.Context, string, string) error {
+func (failingMarkers) RevokeOAuthClient(context.Context, string, string) error {
 	return errors.New("connection refused")
 }
 

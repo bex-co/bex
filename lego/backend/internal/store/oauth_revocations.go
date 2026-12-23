@@ -22,19 +22,43 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
+// bumpOAuthRevocationSQL uses clock_timestamp() so that two bumps in one
+// transaction are ordered by wall time rather than the transaction start time.
+const bumpOAuthRevocationSQL = `
+	INSERT INTO oauth_revocations (subject, client_id, revoked_at)
+	VALUES ($1, $2, clock_timestamp())
+	ON CONFLICT (subject, client_id) DO UPDATE
+	SET revoked_at = GREATEST(oauth_revocations.revoked_at + interval '1 microsecond', clock_timestamp())`
+
 // BumpOAuthRevocation advances the durable invalidation marker shared by every
-// bex-api replica. clock_timestamp() ensures two bumps in one transaction are
-// ordered by wall time rather than the transaction start time.
+// bex-api replica.
 func (s *PGStore) BumpOAuthRevocation(ctx context.Context, subject, clientID string) error {
-	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO oauth_revocations (subject, client_id, revoked_at)
-		VALUES ($1, $2, clock_timestamp())
-		ON CONFLICT (subject, client_id) DO UPDATE
-		SET revoked_at = GREATEST(oauth_revocations.revoked_at + interval '1 microsecond', clock_timestamp())`,
-		subject, clientID)
+	_, err := s.Pool.Exec(ctx, bumpOAuthRevocationSQL, subject, clientID)
 	return err
+}
+
+// RevokeOAuthClient ends everything subject let clientID do: it advances the
+// marker and, for the mobile app, revokes the push registrations of all the
+// member's phones in every workspace, which outlive the app's tokens. One
+// transaction, so a revocation that reports success did both.
+func (s *PGStore) RevokeOAuthClient(ctx context.Context, subject, clientID string) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, bumpOAuthRevocationSQL, subject, clientID); err != nil {
+			return err
+		}
+		if clientID != core.MobileClientID {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE device_push_subscriptions
+			SET revoked_at = now(), updated_at = now()
+			WHERE subject = $1 AND revoked_at IS NULL`, subject)
+		return err
+	})
 }
 
 // OAuthRevokedAt returns the latest shared invalidation marker for one OAuth

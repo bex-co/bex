@@ -38,6 +38,9 @@ const (
 	ScopeAPICompatibility = "bex.api"
 )
 
+// MobileClientID is the mobile app's Hydra client (ADR012 §8b).
+const MobileClientID = "bex-mobile"
+
 // Bounds on Hydra introspection values retained on Identity. Larger or
 // malformed grants fail closed (the token introspects inactive) rather than
 // being truncated into a different authorization decision.

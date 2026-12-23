@@ -622,6 +622,10 @@ func (m *memoryRevocations) BumpOAuthRevocation(_ context.Context, subject, clie
 	return nil
 }
 
+func (m *memoryRevocations) RevokeOAuthClient(ctx context.Context, subject, clientID string) error {
+	return m.BumpOAuthRevocation(ctx, subject, clientID)
+}
+
 func (m *memoryRevocations) OAuthRevokedAt(_ context.Context, subject, clientID string) (time.Time, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
