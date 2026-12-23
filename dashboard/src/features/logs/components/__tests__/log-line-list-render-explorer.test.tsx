@@ -234,7 +234,44 @@ describe("held lines while scrolled away from a live tail (w3/m528 t003)", () =>
 });
 
 describe("a live tail's pin through a growth the reader did not scroll (w3/102)", () => {
-  setupVirtualGeometry();
+  // A browser reports a row that measures taller through ResizeObserver;
+  // setup.ts's stub reports nothing, so this one lets a test report the rows.
+  let rowHeight = 24;
+  setupVirtualGeometry({ rowHeight: () => rowHeight });
+  const observers: ResizeObserverCallback[] = [];
+  beforeEach(() => {
+    rowHeight = 24;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          observers.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => {
+    observers.length = 0;
+    vi.unstubAllGlobals();
+  });
+  /** The mounted rows measure `to` px tall; returns how much the list grew. */
+  const measureRowsAt = (container: HTMLElement, to: number) => {
+    const rows = Array.from(container.querySelectorAll("[data-index]"));
+    const grown = rows.length * (to - rowHeight);
+    rowHeight = to;
+    const entries = rows.map(
+      (target) => ({ target }) as unknown as ResizeObserverEntry,
+    );
+    act(() => {
+      for (const callback of observers) {
+        callback(entries, {} as ResizeObserver);
+      }
+    });
+    return grown;
+  };
 
   const height = 60 * 24 + 24;
   const newest = height - VIRTUAL_VIEWPORT_HEIGHT;
@@ -265,17 +302,19 @@ describe("a live tail's pin through a growth the reader did not scroll (w3/102)"
     scrollTo(viewport, newest);
     // On a phone the opening replay's rows measure up to three times their
     // estimate: before the write's own scroll event arrives, the list has
-    // grown 900 px under the reader. That event, and the virtualizer's
+    // grown under the reader. That event, and the virtualizer's
     // compensation for a row above the panel, read far from the newest
     // line, yet the reader scrolled nowhere.
-    scrollTo(viewport, newest, 900);
-    scrollTo(viewport, newest + 300, 900);
+    const grown = measureRowsAt(container, 72);
+    expect(grown).toBeGreaterThan(900);
+    scrollTo(viewport, newest, grown);
+    scrollTo(viewport, newest + 300, grown);
     expect(
       screen.queryByRole("button", { name: "Return to Bottom" }),
     ).toBeNull();
     // The list follows its newest line down.
     expect(follow).toHaveBeenCalledWith(
-      expect.objectContaining({ top: newest + 900 }),
+      expect.objectContaining({ top: newest + grown }),
     );
     // So the tail's lines keep joining the list instead of being held.
     rerender(list(75));

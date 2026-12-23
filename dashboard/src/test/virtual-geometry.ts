@@ -3,20 +3,22 @@ import { afterEach, beforeEach } from "vitest";
 // Scoped jsdom layout-geometry harness for @tanstack/react-virtual tests.
 //
 // jsdom performs no layout: every element reports `offsetWidth`/`offsetHeight`
-// of 0. @tanstack/react-virtual measures both the scroll viewport and each row
-// through `offsetHeight` (virtual-core's `getRect` and default `measureElement`),
-// so a virtualizer under jsdom sees a 0-height viewport, computes an empty
-// visible range, and renders nothing — which is exactly why the w9/m63
-// virtualization attempt was reverted as unverifiable.
+// and `clientWidth`/`clientHeight` of 0. @tanstack/react-virtual measures the
+// scroll viewport through `clientHeight` (virtual-core's `getRect`; it read
+// `offsetHeight` before 3.22) and each row through `offsetHeight` (its default
+// `measureElement`), so a virtualizer under jsdom sees a 0-height viewport,
+// computes an empty visible range, and renders nothing — which is exactly why
+// the w9/m63 virtualization attempt was reverted as unverifiable.
 //
 // This helper synthesizes just enough geometry for the virtualizer to compute a
 // real visible window: the scroll viewport (marked `data-log-viewport`) gets a
-// fixed `offsetHeight`, and each measured row (marked `data-index`) gets a fixed
-// row `offsetHeight`. It is deliberately SCOPED — it redefines the
-// `HTMLElement.prototype` offset getters only between the `beforeEach`/
-// `afterEach` of the file that calls `setupVirtualGeometry()`, and restores the
-// original descriptors afterward — so it can never perturb the other ~2,100
-// dashboard tests the way a global stub in `src/test/setup.ts` would.
+// fixed offset and client size, and each measured row (marked `data-index`)
+// gets a fixed row `offsetHeight`. It is deliberately SCOPED — it redefines the
+// `HTMLElement.prototype` offset getters and the `Element.prototype` client
+// getters only between the `beforeEach`/`afterEach` of the file that calls
+// `setupVirtualGeometry()`, and restores the original descriptors afterward —
+// so it can never perturb the other ~2,100 dashboard tests the way a global
+// stub in `src/test/setup.ts` would.
 
 const VIEWPORT_HEIGHT = 520;
 const VIEWPORT_WIDTH = 800;
@@ -41,6 +43,11 @@ function syntheticWidth(el: HTMLElement): number {
   return 0;
 }
 
+// A borderless, scrollbar-free viewport: its client box is its offset box.
+function syntheticClientSize(el: Element, size: number): number {
+  return el.hasAttribute("data-log-viewport") ? size : 0;
+}
+
 /**
  * Install the synthetic geometry for the current test file. Call once at the top
  * of a `describe` block; it wires its own `beforeEach`/`afterEach`.
@@ -51,43 +58,61 @@ export function setupVirtualGeometry({
   /** A row's height, for tests whose rows reflow (wrapped vs one line). */
   rowHeight?: (row: HTMLElement) => number;
 } = {}): void {
-  let originalHeight: PropertyDescriptor | undefined;
-  let originalWidth: PropertyDescriptor | undefined;
-
-  beforeEach(() => {
-    originalHeight = Object.getOwnPropertyDescriptor(
+  const getters: [object, string, (this: HTMLElement) => number][] = [
+    [
       HTMLElement.prototype,
       "offsetHeight",
-    );
-    originalWidth = Object.getOwnPropertyDescriptor(
-      HTMLElement.prototype,
-      "offsetWidth",
-    );
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get(this: HTMLElement) {
+      function () {
         return syntheticHeight(this, rowHeight);
       },
-    });
-    Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
-      configurable: true,
-      get(this: HTMLElement) {
+    ],
+    [
+      HTMLElement.prototype,
+      "offsetWidth",
+      function () {
         return syntheticWidth(this);
       },
-    });
+    ],
+    [
+      Element.prototype,
+      "clientHeight",
+      function () {
+        return syntheticClientSize(this, VIEWPORT_HEIGHT);
+      },
+    ],
+    [
+      Element.prototype,
+      "clientWidth",
+      function () {
+        return syntheticClientSize(this, VIEWPORT_WIDTH);
+      },
+    ],
+  ];
+  let originals: (PropertyDescriptor | undefined)[] = [];
+
+  beforeEach(() => {
+    originals = getters.map(([proto, prop]) =>
+      Object.getOwnPropertyDescriptor(proto, prop),
+    );
+    for (const [proto, prop, get] of getters) {
+      Object.defineProperty(proto, prop, { configurable: true, get });
+    }
   });
 
   afterEach(() => {
-    restore("offsetHeight", originalHeight);
-    restore("offsetWidth", originalWidth);
+    getters.forEach(([proto, prop], i) => restore(proto, prop, originals[i]));
   });
 }
 
-function restore(prop: string, descriptor: PropertyDescriptor | undefined) {
+function restore(
+  proto: object,
+  prop: string,
+  descriptor: PropertyDescriptor | undefined,
+) {
   if (descriptor) {
-    Object.defineProperty(HTMLElement.prototype, prop, descriptor);
+    Object.defineProperty(proto, prop, descriptor);
   } else {
-    delete (HTMLElement.prototype as unknown as Record<string, unknown>)[prop];
+    delete (proto as Record<string, unknown>)[prop];
   }
 }
 

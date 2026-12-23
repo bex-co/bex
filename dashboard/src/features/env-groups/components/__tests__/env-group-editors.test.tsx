@@ -958,8 +958,9 @@ describe("EnvGroupEditors — a protected group's values", () => {
     adminOnlyAs("developer");
     const user = userEvent.setup();
     renderEditors({ ...GROUP, environmentId: "evm-prod" });
-    expect(useAdminOnlyActions).toHaveBeenCalledWith("envGroup", "eg-1");
+    // The router renders the editors after a tick: ask once they are drawn.
     const edit = await screen.findByRole("button", { name: "Edit" });
+    expect(useAdminOnlyActions).toHaveBeenCalledWith("envGroup", "eg-1");
     expect(edit).toBeDisabled();
     await user.hover(edit.parentElement!);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(

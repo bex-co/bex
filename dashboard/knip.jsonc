@@ -5,8 +5,6 @@
   // fail-closed while still loading vite.config.ts as a real config root.
   "vite": false,
   "entry": [
-    "src/router.tsx",
-    "src/start.ts",
     "src/routes/**/*.{ts,tsx}",
     "src/**/*.{test,spec}.{ts,tsx}",
     "server/**/*.{ts,tsx}",

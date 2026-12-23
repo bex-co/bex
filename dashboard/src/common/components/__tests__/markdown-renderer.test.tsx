@@ -155,9 +155,11 @@ describe("MarkdownRenderer", () => {
 });
 
 // remark-parse's attacher runs once per processor it configures, and its
-// parser once per document parsed.
-const { configure, parse } = vi.hoisted(() => ({
-  configure: vi.fn(),
+// parser once per document parsed. The attacher runs when the module freezes
+// its processor, before any test, so it is counted where Vitest's per-test
+// mock clearing does not reach.
+const { configured, parse } = vi.hoisted(() => ({
+  configured: { count: 0 },
   parse: vi.fn(),
 }));
 vi.mock("remark-parse", async (importOriginal) => {
@@ -165,7 +167,7 @@ vi.mock("remark-parse", async (importOriginal) => {
     await importOriginal<typeof import("remark-parse")>();
   return {
     default: function (this: { parser: (doc: string) => unknown }) {
-      configure();
+      configured.count++;
       remarkParse.call(this as never);
       const parser = this.parser;
       this.parser = (doc) => {
@@ -178,14 +180,13 @@ vi.mock("remark-parse", async (importOriginal) => {
 
 describe("the Markdown processor", () => {
   it("is configured once, not on every render", () => {
-    const built = configure.mock.calls.length;
-    expect(built).toBeLessThanOrEqual(1);
+    expect(configured.count).toBeLessThanOrEqual(1);
     const { rerender } = render(<MarkdownRenderer content="one" />);
     rerender(<MarkdownRenderer content="two **bold**" />);
     expect(screen.getByText("bold").tagName).toBe("STRONG");
     rerender(<MarkdownRenderer content="| a |\n| - |\n| 1 |" />);
     render(<MarkdownRenderer streaming content={"a\n\nb\n\nc"} />);
-    expect(configure).toHaveBeenCalledTimes(1);
+    expect(configured.count).toBe(1);
   });
 
   it("puts no hast node on the rendered elements", () => {

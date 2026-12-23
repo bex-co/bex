@@ -205,9 +205,17 @@ test("the server words a cron schedule in every dashboard language", async () =>
     /^cronstrue\b.*\.mjs$/.test(file),
   );
   assert.ok(lib, "the server build has no cronstrue chunk");
-  const cronstrue = Object.values(
-    await import(`${OUTPUT}server/_libs/${lib}`),
-  ).find((value) => value?.locales && typeof value.initialize === "function");
+  // Rolldown exports a CommonJS module as its lazy `require_*` wrapper, which
+  // takes no argument and returns the module; Rollup exported the module.
+  const exported = Object.values(await import(`${OUTPUT}server/_libs/${lib}`));
+  const cronstrue = exported
+    .flatMap((value) =>
+      typeof value === "function" && value.length === 0 && !value.locales
+        ? [value, value()]
+        : [value],
+    )
+    .flatMap((value) => [value, value?.default])
+    .find((value) => value?.locales && typeof value.initialize === "function");
   assert.ok(cronstrue, `${lib} exports no cronstrue`);
   // Each language's cronstrue locale, as CRONSTRUE_LOCALE names it.
   const table = readFileSync(SCHEDULE_WORDS, "utf8").match(
@@ -611,13 +619,18 @@ test("built catalogs ship bare message strings and import nothing", () => {
       `${file} has static imports`,
     );
   }
-  assert.ok(
-    readAsset(catalogs.zh).includes('"common.notFoundTitle":"页面未找到"'),
+  // The minifier writes a message as a string or a template literal.
+  const message = (key, text) =>
+    new RegExp(`"${key.replaceAll(".", "\\.")}":(["\`])${text}\\1`);
+  assert.match(
+    readAsset(catalogs.zh),
+    message("common.notFoundTitle", "页面未找到"),
   );
-  const english = '"common.notFoundTitle":"Page not found"';
-  assert.ok(readAsset(catalogs.en).includes(english));
-  assert.ok(
-    !readAsset(entry.file).includes(english),
+  const english = message("common.notFoundTitle", "Page not found");
+  assert.match(readAsset(catalogs.en), english);
+  assert.doesNotMatch(
+    readAsset(entry.file),
+    english,
     `${entry.file} contains the English catalog`,
   );
 });

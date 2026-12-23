@@ -56,6 +56,7 @@ const valid: Record<Kind, (chunk: Chunk) => boolean> = {
   "reasoning-start": boundary,
   "reasoning-delta": delta,
   "reasoning-end": boundary,
+  custom: (c) => strings(c, "kind") && metadata(c),
   error: (c) => strings(c, "errorText"),
   "tool-input-start": input,
   "tool-input-delta": (c) => strings(c, "toolCallId", "inputTextDelta"),
@@ -63,7 +64,16 @@ const valid: Record<Kind, (chunk: Chunk) => boolean> = {
   "tool-input-error": (c) =>
     input(c) && "input" in c && strings(c, "errorText"),
   "tool-approval-request": (c) =>
-    strings(c, "toolCallId", "approvalId") && optional(c.signature, "string"),
+    strings(c, "toolCallId", "approvalId") &&
+    optional(c.reason, "string") &&
+    optional(c.isAutomatic, "boolean") &&
+    optional(c.signature, "string"),
+  "tool-approval-response": (c) =>
+    strings(c, "approvalId") &&
+    typeof c.approved === "boolean" &&
+    optional(c.reason, "string") &&
+    optional(c.providerExecuted, "boolean") &&
+    metadata(c),
   "tool-output-available": (c) =>
     tool(c) && "output" in c && optional(c.preliminary, "boolean"),
   "tool-output-error": (c) => tool(c) && strings(c, "errorText"),
@@ -75,8 +85,10 @@ const valid: Record<Kind, (chunk: Chunk) => boolean> = {
     optional(c.filename, "string") &&
     metadata(c),
   file: (c) => strings(c, "url", "mediaType") && metadata(c),
+  "reasoning-file": (c) => strings(c, "url", "mediaType") && metadata(c),
   "start-step": () => true,
   "finish-step": () => true,
+  "reset-step": () => true,
   start: (c) => optional(c.messageId, "string"),
   finish: (c) =>
     c.finishReason === undefined ||

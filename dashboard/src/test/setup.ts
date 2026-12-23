@@ -374,7 +374,16 @@ if (typeof window !== "undefined") {
     length: 0,
   };
 
-  global.localStorage = localStorageMock;
+  // Defined rather than assigned: assigning goes through Vitest's global
+  // setter to jsdom's window, whose `localStorage` is getter-only from jsdom
+  // 30 on. This is the descriptor `vi.stubGlobal` installs, so a test's own
+  // stub restores to this mock.
+  Object.defineProperty(globalThis, "localStorage", {
+    value: localStorageMock,
+    writable: true,
+    configurable: true,
+    enumerable: true,
+  });
 
   // Mock ResizeObserver
   global.ResizeObserver = class ResizeObserver {

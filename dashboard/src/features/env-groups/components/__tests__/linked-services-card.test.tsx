@@ -242,8 +242,9 @@ describe("LinkedServicesCard — a protected group's links", () => {
         ["api", "env-prod"],
       ]),
     });
-    expect(useAdminOnlyActions).toHaveBeenCalledWith("envGroup", "eg-1");
+    // The router renders the card after a tick: ask once it is drawn.
     const unlink = await screen.findByRole("button", { name: /unlink web/i });
+    expect(useAdminOnlyActions).toHaveBeenCalledWith("envGroup", "eg-1");
     expect(unlink).toBeDisabled();
     await user.hover(unlink.parentElement!);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
