@@ -27,6 +27,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
@@ -61,6 +62,21 @@ func TestOIDCTestTokenCarriesRendersClaims(t *testing.T) {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
 	}
 	const ws, srv = "tea-c0000000000000000000", "srv-c0000000000000000000"
+	// A key that signs already. The one the command would bootstrap starts
+	// signing at Postgres's now(), which a database in a Docker VM can put a
+	// few milliseconds ahead of this host's clock: the command then found no
+	// key signing yet.
+	pool := openControlPlaneDB(context.Background(), uri)
+	kid, der, err := oidcissuer.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO oidc_signing_keys (kid, private_key, created_at, activates_at)
+		 VALUES ($1, $2, now() - interval '1 hour', now() - interval '1 hour')`, kid, der); err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
 	var out, errOut bytes.Buffer
 	cfg := Config{OIDCIssuerURL: "https://oidc.bex.test", CPDBURI: uri}
 	if code := runOIDCTestToken(context.Background(), &cfg, []string{ws, srv}, &out, &errOut); code != 0 {
