@@ -681,7 +681,7 @@ done
 sc_tmp=$(mktemp -d)
 # A fake Docker host publishes the control plane's 6443 on SC_CP_PORT (none
 # when empty) and bex-lb's on SC_LB_PORT. The fake apiserver answers only on
-# SC_LIVE, and lists SC_NODES.
+# SC_LIVE, and lists SC_NODES; with SC_TLS_ERROR it refuses every call with that.
 docker() {
   case "$1 $2" in
   "ps --filter") echo bex-cp-a ;;
@@ -690,6 +690,7 @@ docker() {
   esac
 }
 kubectl() {
+  [ -z "${SC_TLS_ERROR:-}" ] || { echo "$SC_TLS_ERROR" >&2; return 1; }
   case "$*" in
   *"get --raw /readyz") [ "$(kubeconfig_api_port "$KUBECONFIG")" = "$SC_LIVE" ] ;;
   *"get nodes") printf 'NAME STATUS ROLES AGE VERSION\n%s\n' "$SC_NODES" ;;
@@ -728,6 +729,12 @@ assert "without a control-plane port the copy follows bex-lb's" "[ \"\$(sc_serve
 sc_run 127.0.0.1:55067 0 55067 55003 "$sc_ready"
 assert "an API that answers nowhere names mock-cluster.sh, then up" \
   "grep -q '^problem=cluster API not answering on :55067 .*Next: bash scripts/mock-cluster.sh to recover the cluster, then bash scripts/dev-env.sh 10 up' '$sc_tmp/out'"
+# The cluster was rebuilt: the port is right, the copy's certificate is not.
+SC_TLS_ERROR='Unable to connect to the server: tls: failed to verify certificate: x509: certificate signed by unknown authority' \
+  sc_run 127.0.0.1:55000 55067 55067 55003 "$sc_ready"
+assert "an earlier cluster's certificate names up, not a cluster recovery" \
+  "grep -q '^problem=the cluster API answers on :55067, but .* holds the certificate of an earlier cluster. Next: bash scripts/dev-env.sh 10 up' '$sc_tmp/out' && ! grep -q 'mock-cluster.sh' '$sc_tmp/out'"
+sc_run 127.0.0.1:55067 0 55067 55003 "$sc_ready"
 assert "a copy already on the published port is not rewritten" "[ \"\$(sc_server)\" = https://127.0.0.1:55067 ]"
 
 sc_run 127.0.0.1:55067 55067 55067 55003 'bex-cp-a Ready control-plane 3d v1.36.1
@@ -746,6 +753,8 @@ assert "status never touches the shared kubeconfig" \
 status_block="$(sed -n '/^cmd_status()/,/^}/p' scripts/dev-env.sh)"
 assert "status checks the cluster before anything else" \
   "printf '%s\n' \"\$status_block\" | awk '/^    status_cluster\$/{s=NR} /== local processes ==/{p=NR} END{exit !(s && p && s<p)}'"
+assert "a StorageClass read that fails is not a missing class" \
+  "printf '%s\n' \"\$status_block\" | grep -A1 'if ! classes=' | grep -q 'could not be read'"
 assert "the cluster verdict is the inventory's first check" \
   "printf '%s\n' \"\$status_block\" | awk '/no \"\\\$CLUSTER_PROBLEM\"/{c=NR} /default StorageClass present/{d=NR} END{exit !(c && d && c<d)}'"
 

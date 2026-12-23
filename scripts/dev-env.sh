@@ -429,7 +429,9 @@ set_kubeconfig_port() {
 #    recovery or any Docker restart leaves the copy on a dead port, and every
 #    later check then reads as if dev-N were down. When the cluster publishes
 #    another port, the copy is re-derived onto it. Only this dev-N's copy is
-#    changed: `up` refreshes it from the shared file.
+#    changed: `up` refreshes it from the shared file. A rebuilt cluster also has
+#    a new certificate, which no port can fix: that is named as such, because
+#    the cluster itself needs no recovery.
 #  - Is every node Ready? A node whose kubelet stopped posting (seen after a
 #    Docker restart) otherwise shows up only as CNPG, Loki and Prometheus
 #    failures, which never name the cause.
@@ -438,7 +440,7 @@ set_kubeconfig_port() {
 # [FAIL] line, or leaves it empty.
 CLUSTER_PROBLEM=
 status_cluster() {
-  local recorded current nodes notready
+  local recorded current answer nodes notready
   CLUSTER_PROBLEM=
   if ! kubectl --request-timeout=5s get --raw /readyz >/dev/null 2>&1; then
     recorded="$(kubeconfig_api_port "$KUBECONFIG_FILE")"
@@ -448,7 +450,12 @@ status_cluster() {
       set_kubeconfig_port "$KUBECONFIG_FILE" "$current"
       echo "  re-derived $KUBECONFIG_FILE onto 127.0.0.1:$current"
     fi
-    if ! kubectl --request-timeout=5s get --raw /readyz >/dev/null 2>&1; then
+    if ! answer="$(kubectl --request-timeout=5s get --raw /readyz 2>&1)"; then
+      if [[ $answer == *"certificate signed by unknown authority"* ]]; then
+        CLUSTER_PROBLEM="the cluster API answers on :$(kubeconfig_api_port "$KUBECONFIG_FILE"), but $KUBECONFIG_FILE holds the certificate of an earlier cluster. Next: bash scripts/dev-env.sh $N up, which copies the current one"
+        echo "  $CLUSTER_PROBLEM"
+        return 0
+      fi
       CLUSTER_PROBLEM="cluster API not answering on :$(kubeconfig_api_port "$KUBECONFIG_FILE") ($KUBECONFIG_FILE). Next: bash scripts/mock-cluster.sh to recover the cluster, then bash scripts/dev-env.sh $N up"
       echo "  $CLUSTER_PROBLEM"
       return 0
@@ -1147,7 +1154,10 @@ cmd_status() {
     else
       no "$CLUSTER_PROBLEM"
     fi
-    if kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null | grep -qx true; then
+    local classes
+    if ! classes="$(kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null)"; then
+      no "StorageClasses could not be read: the call to the cluster API failed"
+    elif grep -qx true <<<"$classes"; then
       ok "default StorageClass present"
     else
       no "no default StorageClass — CNPG DBs + Loki PVCs cannot bind (reprovision the cluster)"
