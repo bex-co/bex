@@ -19,3 +19,4 @@
 - [x] [008](done/008.md) — Mobile: a Key Value store that is restarting shows its connection health as "Unknown"
 - [x] [009](done/009.md) — Mobile QA tooling: say when the Mac is locked, and fix two driver limits
 - [ ] [010](010.md) — Mobile QA tooling: `drag` while the Mac is locked
+- [ ] [011](011.md) — Mobile QA tooling: the "Save Password?" sheet and two very slow taps
