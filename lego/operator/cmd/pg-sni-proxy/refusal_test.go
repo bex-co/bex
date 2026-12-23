@@ -207,7 +207,7 @@ func startRefusalEdge(t *testing.T, limiter *sniproxy.Limiter, trusted []netip.P
 			IPAllowList: []sniproxy.IPAllowEntry{{CIDR: "127.0.0.1/32"}, {CIDR: "203.0.113.0/24"}},
 		},
 	}
-	if err := router.set(db); err != nil {
+	if err := router.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	router.mu.Lock()

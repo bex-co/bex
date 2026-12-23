@@ -319,7 +319,7 @@ func newRegionalFixture(t *testing.T) *regionalFixture {
 		kv.Spec.Public, kv.Spec.Plan = true, "free"
 		kv.Spec.IPAllowList = []sniproxy.IPAllowEntry{{CIDR: "203.0.113.0/24"}}
 		kv.Status.ExternalHost = name + ".kv.bex.co"
-		if err := router.set(kv); err != nil {
+		if err := router.Set(kv); err != nil {
 			t.Fatal(err)
 		}
 		r := router.table[name]
@@ -333,7 +333,7 @@ func newRegionalFixture(t *testing.T) *regionalFixture {
 	privKV := &sniproxy.KeyValue{}
 	privKV.Name, privKV.Namespace = "red-priv", "tea-one"
 	privKV.Spec.Public = false
-	if err := router.set(privKV); err != nil {
+	if err := router.Set(privKV); err != nil {
 		t.Fatal(err)
 	}
 

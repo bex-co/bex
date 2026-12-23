@@ -20,8 +20,6 @@ limitations under the License.
 package main
 
 import (
-	"bufio"
-	"context"
 	"fmt"
 	"io"
 	"net"
@@ -33,26 +31,17 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime"
-	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/sniproxy"
-	"github.com/bex-co/bex/lego/types/env"
 	"github.com/bex-co/bex/lego/types/tiers/connlimit"
 )
 
 const (
-	defaultAddr        = ":6379"
-	defaultMetricsAddr = ":9093"
-	dialTimeout        = 10 * time.Second
-	handshakeTimeout   = 10 * time.Second
+	dialTimeout      = 10 * time.Second
+	handshakeTimeout = 10 * time.Second
 
 	// Admission bounds (finding 6); 0 disables a dimension. The pg-sni-proxy
 	// mirror: each store's route admits twice its plan's limit, and these
@@ -64,16 +53,6 @@ const (
 	// networks cannot hold the global cap for the whole handshake deadline. One
 	// network is an IPv4 /24 or an IPv6 /64, and 32 of them fill the process.
 	defaultMaxHandshakesPerNetwork = 128 // BEX_KV_PROXY_MAX_HANDSHAKES_PER_NETWORK
-
-	// drainSecondsEnv bounds the drain a release's SIGTERM starts, in whole
-	// seconds; unset or 0 closes every stream at once (w6/m515).
-	drainSecondsEnv = "BEX_KV_PROXY_DRAIN_SECONDS"
-	// idleTimeoutEnv and maxLifetimeEnv are the copy loop's idle and lifetime
-	// bounds (Go durations), both unset: a routed stream stays open however
-	// long it is silent and however old, as on Valkey (w6/149). Each is an
-	// incident lever, and the drain bound never exceeds a set idle timeout.
-	idleTimeoutEnv = "BEX_KV_PROXY_IDLE_TIMEOUT"
-	maxLifetimeEnv = "BEX_KV_PROXY_MAX_LIFETIME"
 
 	// allowListRefusalPort is the port of a public store's stable Service
 	// where its kv-internal-proxy answers the sources the store's allow list
@@ -91,13 +70,19 @@ const (
 	upstreamCAFileEnv = "BEX_KV_PROXY_UPSTREAM_CA_FILE"
 )
 
-var scheme = runtime.NewScheme()
-
-// The scheme holds sniproxy's routing views, never lego/types/v1alpha1, so a
-// CRD edit leaves this binary byte-identical and rolls no pod (w6/150). Routes
-// are sized from tiers/connlimit, never tiers, so a catalog edit does neither
-// (w6/154).
-func init() { utilruntime.Must(sniproxy.AddToScheme(scheme)) }
+// environment is what main reads, under the names the DaemonSet sets. Of the
+// rest, BEX_KV_PROXY_DRAIN_SECONDS bounds the drain a release's SIGTERM
+// starts, in whole seconds, and unset or 0 closes every stream at once
+// (w6/m515). BEX_KV_PROXY_IDLE_TIMEOUT and BEX_KV_PROXY_MAX_LIFETIME are the
+// copy loop's idle and lifetime bounds (Go durations), both unset: a routed
+// stream stays open however long it is silent and however old, as on Valkey
+// (w6/149). Each is an incident lever, and the drain bound never exceeds a set
+// idle timeout.
+var environment = sniproxy.Environment{
+	Prefix: "BEX_KV_PROXY_", Addr: ":6379", MetricsAddr: ":9093",
+	MaxConns: defaultMaxConns, MaxConnsPerSource: defaultMaxConnsPerSource,
+	MaxHandshakesPerNetwork: defaultMaxHandshakesPerNetwork,
+}
 
 type kvRoute struct {
 	ResourceID string
@@ -113,30 +98,38 @@ type kvRoute struct {
 	Capacity int
 }
 
+// kvRouter maps each public store's name to its route, kept up to date by
+// sniproxy.Watcher. Routes are sized from tiers/connlimit, never tiers, so a
+// catalog edit leaves this binary byte-identical and rolls no pod (w6/154).
 type kvRouter struct {
+	sniproxy.RouteHealth
 	mu       sync.RWMutex
 	domain   string
 	table    map[string]kvRoute
 	private  map[string]string // store name -> effective Render region (for allowlist refusal on regional edge)
-	invalid  map[string]bool
 	regional *regionalTLSConfig
 }
 
 func newRouter(domain string) *kvRouter {
-	// DNS names match case-insensitively: the configured domain is lowercased
-	// once, like pg-sni-proxy, so set's EqualFold install and resolve's
-	// lowercased-SNI match agree on every casing of BEX_KV_DOMAIN.
+	// DNS names match case-insensitively, so Set's EqualFold install and
+	// resolve's match agree on every casing of BEX_KV_DOMAIN.
 	return &kvRouter{
-		domain:  strings.ToLower(strings.TrimSuffix(domain, ".")),
+		domain:  sniproxy.Hostname(domain),
 		table:   map[string]kvRoute{},
 		private: map[string]string{},
-		invalid: map[string]bool{},
 	}
 }
 
-func (r *kvRouter) set(kv *sniproxy.KeyValue) error {
+// Set routes a public store whose external host is under the domain, and
+// drops the route of one that is not, or whose allow list is malformed, which
+// it records as such.
+func (r *kvRouter) Set(kv *sniproxy.KeyValue) error {
+	return r.Record(kv.Name, r.apply(kv))
+}
+
+func (r *kvRouter) apply(kv *sniproxy.KeyValue) error {
 	if r.domain == "" {
-		r.delete(kv.Name)
+		r.drop(kv.Name)
 		return nil
 	}
 	region := effectiveRenderRegion(kv.Annotations)
@@ -144,7 +137,6 @@ func (r *kvRouter) set(kv *sniproxy.KeyValue) error {
 	if !kv.Spec.Public || !strings.EqualFold(kv.Status.ExternalHost, expectedHost) {
 		r.mu.Lock()
 		delete(r.table, kv.Name)
-		delete(r.invalid, kv.Name)
 		if !kv.Spec.Public {
 			r.private[kv.Name] = region
 		} else {
@@ -169,34 +161,29 @@ func (r *kvRouter) set(kv *sniproxy.KeyValue) error {
 	allow, err := sniproxy.ParseAllowList(
 		kv.Spec.IPAllowList, kv.Spec.EnvironmentIPAllowList, kv.Spec.WorkspaceIPAllowList)
 	if err != nil {
-		r.mu.Lock()
-		delete(r.table, kv.Name)
-		delete(r.private, kv.Name)
-		r.invalid[kv.Name] = true
-		r.mu.Unlock()
+		r.drop(kv.Name)
 		return err
 	}
 	route.Allow = allow
 	r.mu.Lock()
 	r.table[kv.Name] = route
 	delete(r.private, kv.Name)
-	delete(r.invalid, kv.Name)
 	r.mu.Unlock()
 	return nil
 }
 
-func (r *kvRouter) delete(name string) {
+// Delete drops a store that is gone.
+func (r *kvRouter) Delete(name string) {
+	r.drop(name)
+	r.Forget(name)
+}
+
+// drop removes one store's route, public or private.
+func (r *kvRouter) drop(name string) {
 	r.mu.Lock()
 	delete(r.table, name)
 	delete(r.private, name)
-	delete(r.invalid, name)
 	r.mu.Unlock()
-}
-
-func (r *kvRouter) healthy() bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return len(r.invalid) == 0
 }
 
 // admission is what a ClientHello's name and the client's source resolve to.
@@ -215,7 +202,7 @@ const (
 )
 
 func (r *kvRouter) resolve(sni string, source netip.Addr) (kvRoute, admission) {
-	base, ok := strings.CutSuffix(strings.ToLower(strings.TrimSuffix(sni, ".")), "."+r.domain)
+	base, ok := strings.CutSuffix(sniproxy.Hostname(sni), "."+r.domain)
 	if !ok || base == "" || strings.Contains(base, ".") {
 		return kvRoute{}, unrouted
 	}
@@ -257,46 +244,11 @@ func (r *kvRouter) resolveRegional(username, requestedRegion string, source neti
 	return kvRoute{}, unrouted
 }
 
-type kvWatcher struct {
-	client.Client
-	router *kvRouter
-	meter  *sniproxy.ByteMeter
-	loaded *sniproxy.Loaded
-}
-
-func (w *kvWatcher) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	var kv sniproxy.KeyValue
-	err := w.Get(ctx, req.NamespacedName, &kv)
-	switch {
-	case apierrors.IsNotFound(err):
-		w.router.delete(req.Name)
-		err = nil
-	case err != nil:
-		return reconcile.Result{}, err
-	case !kv.DeletionTimestamp.IsZero():
-		w.router.delete(kv.Name)
-	default:
-		err = w.router.set(&kv)
-	}
-	// Deletion clears the invalid mark too, so health is re-published on
-	// every path (w1/m76 t006): an early return on deletion left
-	// bex_kv_proxy_healthy stuck at 0 after the last malformed KeyValue was
-	// deleted, until an unrelated reconcile happened to fire.
-	w.meter.SetHealthy(w.router.healthy())
-	// A malformed allowlist leaves the store unrouted, and that counts as
-	// applied: one tenant's CR must not hold every node's new pod unready.
-	w.loaded.Applied(req.NamespacedName)
-	return reconcile.Result{}, err
-}
-
-// proxy is the configuration main reads from the environment.
+// proxy is what main read from the environment and built from it.
 type proxy struct {
-	addr, metricsAddr string
-	router            *kvRouter
-	trustedProxyCIDRs []netip.Prefix
-	limiter           *sniproxy.Limiter
-	idle, maxLifetime time.Duration
-	drainTimeout      time.Duration
+	sniproxy.Config
+	router  *kvRouter
+	limiter *sniproxy.Limiter
 }
 
 // process sets up the KeyValue watcher on mgr and returns the process main
@@ -304,18 +256,17 @@ type proxy struct {
 func (p *proxy) process(mgr manager.Manager, logger logr.Logger) (*sniproxy.Process, error) {
 	registry := prometheus.NewRegistry()
 	meter := sniproxy.NewByteMeter(registry, "kv_proxy", "key_value")
-	loaded := &sniproxy.Loaded{}
-	if err := ctrl.NewControllerManagedBy(mgr).For(&sniproxy.KeyValue{}).
-		Complete(&kvWatcher{Client: mgr.GetClient(), router: p.router, meter: meter, loaded: loaded}); err != nil {
+	loaded, err := sniproxy.Watch[sniproxy.KeyValue](mgr, p.router, meter)
+	if err != nil {
 		return nil, fmt.Errorf("set up the KeyValue watcher: %w", err)
 	}
 	return &sniproxy.Process{
 		Manager: mgr, Routes: &sniproxy.KeyValueList{}, Loaded: loaded,
-		Addr: p.addr, MetricsAddr: p.metricsAddr,
+		Addr: p.Addr, MetricsAddr: p.MetricsAddr,
 		Limiter: p.limiter, Meter: meter, Gatherer: registry,
-		DrainTimeout: p.drainTimeout, Log: logger,
+		DrainTimeout: p.DrainTimeout, Log: logger,
 		Handle: func(conn net.Conn) {
-			handleConn(conn, p.router, meter, p.trustedProxyCIDRs, p.limiter, p.idle, p.maxLifetime, logger)
+			handleConn(conn, p.router, meter, p.TrustedProxyCIDRs, p.limiter, p.Idle, p.MaxLifetime, logger)
 		},
 	}, nil
 }
@@ -327,22 +278,8 @@ func main() {
 	if domain == "" {
 		logger.Info("BEX_KV_DOMAIN is unset; proxy has no public routes")
 	}
-	trustedProxyCIDRs, err := sniproxy.ParseTrustedProxyCIDRs(os.Getenv("BEX_PROXY_PROTOCOL_TRUSTED_CIDRS"))
-	if err != nil {
-		logger.Error(err, "invalid BEX_PROXY_PROTOCOL_TRUSTED_CIDRS")
-		os.Exit(1)
-	}
-	limiter := sniproxy.NewLimiter(
-		sniproxy.EnvInt(logger, "BEX_KV_PROXY_MAX_CONNS", defaultMaxConns),
-		sniproxy.EnvInt(logger, "BEX_KV_PROXY_MAX_CONNS_PER_SOURCE", defaultMaxConnsPerSource),
-	)
-	limiter.SetHandshakeLimit(
-		sniproxy.EnvInt(logger, "BEX_KV_PROXY_MAX_HANDSHAKES_PER_NETWORK", defaultMaxHandshakesPerNetwork),
-	)
-	idleTimeout, maxLifetime := sniproxy.StreamBounds(logger, idleTimeoutEnv, maxLifetimeEnv)
-	drainTimeout, err := sniproxy.DrainSeconds(drainSecondsEnv)
-	if err != nil {
-		logger.Error(err, "invalid drain bound")
+	cfg, ok := environment.Load(logger)
+	if !ok {
 		os.Exit(1)
 	}
 	upstreamRootCAs, err := loadUpstreamRootCAs(os.Getenv(upstreamCAFileEnv))
@@ -354,23 +291,12 @@ func main() {
 	if certs := newCertReloader(os.Getenv(tlsCertFileEnv), os.Getenv(tlsKeyFileEnv)); certs != nil {
 		router.regional = &regionalTLSConfig{certs: certs, upstreamRootCAs: upstreamRootCAs}
 	}
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-		Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, LeaderElection: false,
-	})
+	mgr, err := sniproxy.NewManager(ctrl.GetConfigOrDie())
 	if err != nil {
 		logger.Error(err, "create manager")
 		os.Exit(1)
 	}
-	process, err := (&proxy{
-		addr:              env.Or("BEX_KV_PROXY_ADDR", defaultAddr),
-		metricsAddr:       env.Or("BEX_KV_PROXY_METRICS_ADDR", defaultMetricsAddr),
-		router:            router,
-		trustedProxyCIDRs: trustedProxyCIDRs,
-		limiter:           limiter,
-		idle:              idleTimeout,
-		maxLifetime:       maxLifetime,
-		drainTimeout:      drainTimeout,
-	}).process(mgr, logger)
+	process, err := (&proxy{Config: cfg, router: router, limiter: cfg.NewLimiter()}).process(mgr, logger)
 	if err != nil {
 		logger.Error(err, "set up the proxy")
 		os.Exit(1)
@@ -389,47 +315,22 @@ func handleConn(
 	trustedProxyCIDRs []netip.Prefix,
 	limiter *sniproxy.Limiter,
 	idle, maxLifetime time.Duration,
-	logger interface {
-		Info(msg string, keysAndValues ...any)
-		Error(err error, msg string, keysAndValues ...any)
-	},
+	logger sniproxy.Logger,
 ) {
 	defer func() { _ = conn.Close() }()
 	// The first bytes get the short PreHeaderTimeout; once they arrive the
 	// handshake has handshakeTimeout from accept.
-	start := time.Now()
-	_ = conn.SetReadDeadline(start.Add(sniproxy.PreHeaderTimeout()))
-	reader := bufio.NewReader(conn)
-	source, err := sniproxy.ReadProxySource(reader, conn.RemoteAddr(), trustedProxyCIDRs)
-	if err != nil {
-		logger.Info("invalid PROXY protocol header", "err", err)
-		return
-	}
-
-	// Per-source admission (finding 6): applied after the real source is resolved
-	// and BEFORE dialing the backend, so a shed connection opens no backend dial.
-	releaseSource, ok := limiter.AcquireSource(source)
+	admitted, ok := sniproxy.Admit(conn, trustedProxyCIDRs, limiter, meter, logger)
 	if !ok {
-		meter.Reject("source")
-		logger.Info("connection rejected: per-source limit reached", "source", source.String())
 		return
 	}
-	defer releaseSource()
-
-	// Handshake admission: a connection that has not said what it wants counts
-	// against its network's share of unfinished handshakes.
-	releaseHandshake, ok := limiter.AcquireHandshake(source)
-	if !ok {
-		meter.Reject(sniproxy.ScopeHandshake)
-		logger.Info("connection rejected: handshake limit reached", "source", source.String())
-		return
-	}
-	defer releaseHandshake()
+	defer admitted.Release()
+	reader, source := admitted.Reader, admitted.Source
 
 	if _, err := reader.Peek(1); err != nil {
 		return
 	}
-	deadline := start.Add(handshakeTimeout)
+	deadline := admitted.Start.Add(handshakeTimeout)
 	_ = conn.SetReadDeadline(deadline)
 	record, err := sniproxy.ReadTLSRecord(reader, nil)
 	if err != nil {
@@ -445,7 +346,7 @@ func handleConn(
 	switch mode {
 	case sniRegional:
 		handleRegionalConn(conn, reader, record, requestedRegion, source, deadline,
-			router, meter, limiter, releaseHandshake, idle, maxLifetime, router.regional, logger)
+			router, meter, limiter, admitted.ReleaseHandshake, idle, maxLifetime, router.regional, logger)
 		return
 	case sniInvalid:
 		if sni == "" {
@@ -468,7 +369,7 @@ func handleConn(
 		refuseAllowList(conn, reader, record, route, deadline, logger)
 		return
 	}
-	releaseHandshake()
+	admitted.ReleaseHandshake()
 	_ = conn.SetReadDeadline(time.Time{})
 	// The store's route admits twice its plan's limit, so the client past the
 	// limit reaches kv-internal-proxy and reads Valkey's refusal (w6/m457).

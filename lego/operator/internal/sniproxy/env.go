@@ -19,16 +19,79 @@ package sniproxy
 import (
 	"fmt"
 	"math"
+	"net/netip"
 	"os"
 	"strconv"
 	"time"
 
 	"github.com/go-logr/logr"
+
+	"github.com/bex-co/bex/lego/types/env"
 )
 
-// EnvInt reads an integer env var, falling back to def when unset or malformed
+// Environment is where a proxy reads its configuration at startup
+// (w22/m1217). Each variable is Prefix and its suffix, ADDR, METRICS_ADDR,
+// MAX_CONNS, MAX_CONNS_PER_SOURCE, MAX_HANDSHAKES_PER_NETWORK, IDLE_TIMEOUT,
+// MAX_LIFETIME or DRAIN_SECONDS, except the trusted PROXY peers, which both
+// proxies read from BEX_PROXY_PROTOCOL_TRUSTED_CIDRS. The other fields are
+// the defaults.
+type Environment struct {
+	// Prefix is BEX_PROXY_ for pg-sni-proxy and BEX_KV_PROXY_ for
+	// kv-sni-proxy, the names their DaemonSets set.
+	Prefix string
+	// Addr and MetricsAddr are the client and Prometheus listeners' addresses.
+	Addr, MetricsAddr string
+	// MaxConns, MaxConnsPerSource and MaxHandshakesPerNetwork are the
+	// Limiter's caps; 0 disables one.
+	MaxConns, MaxConnsPerSource, MaxHandshakesPerNetwork int
+}
+
+// Config is what a proxy read from its Environment.
+type Config struct {
+	Addr, MetricsAddr                                    string
+	TrustedProxyCIDRs                                    []netip.Prefix
+	MaxConns, MaxConnsPerSource, MaxHandshakesPerNetwork int
+	// Idle and MaxLifetime bound each stream (StreamBounds), and DrainTimeout
+	// the drain a release's SIGTERM starts (DrainSeconds).
+	Idle, MaxLifetime, DrainTimeout time.Duration
+}
+
+// Load reads e. A malformed cap or stream bound is a tuning knob: it is logged
+// and its default used. A malformed trusted CIDR list or drain bound is not:
+// Load logs it and returns false, and the proxy exits rather than start with a
+// value nobody chose.
+func (e Environment) Load(log logr.Logger) (Config, bool) {
+	trusted, err := ParseTrustedProxyCIDRs(os.Getenv("BEX_PROXY_PROTOCOL_TRUSTED_CIDRS"))
+	if err != nil {
+		log.Error(err, "invalid BEX_PROXY_PROTOCOL_TRUSTED_CIDRS")
+		return Config{}, false
+	}
+	cfg := Config{
+		Addr:                    env.Or(e.Prefix+"ADDR", e.Addr),
+		MetricsAddr:             env.Or(e.Prefix+"METRICS_ADDR", e.MetricsAddr),
+		TrustedProxyCIDRs:       trusted,
+		MaxConns:                envInt(log, e.Prefix+"MAX_CONNS", e.MaxConns),
+		MaxConnsPerSource:       envInt(log, e.Prefix+"MAX_CONNS_PER_SOURCE", e.MaxConnsPerSource),
+		MaxHandshakesPerNetwork: envInt(log, e.Prefix+"MAX_HANDSHAKES_PER_NETWORK", e.MaxHandshakesPerNetwork),
+	}
+	cfg.Idle, cfg.MaxLifetime = StreamBounds(log, e.Prefix+"IDLE_TIMEOUT", e.Prefix+"MAX_LIFETIME")
+	if cfg.DrainTimeout, err = DrainSeconds(e.Prefix + "DRAIN_SECONDS"); err != nil {
+		log.Error(err, "invalid drain bound")
+		return Config{}, false
+	}
+	return cfg, true
+}
+
+// NewLimiter builds a Limiter with c's caps.
+func (c Config) NewLimiter() *Limiter {
+	limiter := NewLimiter(c.MaxConns, c.MaxConnsPerSource)
+	limiter.SetHandshakeLimit(c.MaxHandshakesPerNetwork)
+	return limiter
+}
+
+// envInt reads an integer env var, falling back to def when unset or malformed
 // (a malformed value is logged, never fatal — these are tuning knobs).
-func EnvInt(log logr.Logger, name string, def int) int {
+func envInt(log logr.Logger, name string, def int) int {
 	raw := os.Getenv(name)
 	if raw == "" {
 		return def
@@ -41,9 +104,9 @@ func EnvInt(log logr.Logger, name string, def int) int {
 	return n
 }
 
-// EnvDuration reads a Go duration env var, falling back to def when unset or
+// envDuration reads a Go duration env var, falling back to def when unset or
 // malformed (a malformed value is logged, never fatal).
-func EnvDuration(log logr.Logger, name string, def time.Duration) time.Duration {
+func envDuration(log logr.Logger, name string, def time.Duration) time.Duration {
 	raw := os.Getenv(name)
 	if raw == "" {
 		return def
@@ -63,7 +126,7 @@ func EnvDuration(log logr.Logger, name string, def time.Duration) time.Duration 
 // balancer or the backend ends it. Both are incident levers, and the admission
 // caps, not these bounds, are what keep idle streams from filling a process.
 func StreamBounds(log logr.Logger, idleEnv, lifetimeEnv string) (idle, lifetime time.Duration) {
-	return EnvDuration(log, idleEnv, 0), EnvDuration(log, lifetimeEnv, 0)
+	return envDuration(log, idleEnv, 0), envDuration(log, lifetimeEnv, 0)
 }
 
 // DrainSeconds reads a proxy's drain bound from the env var name (w6/m515): a

@@ -1,16 +1,16 @@
 # w22 · m1217 — The Postgres and Key Value SNI proxies share their admission, startup and watcher code
 
-**Worker:** worker22 **Goal:** a fix to how a connection is admitted, or to how a proxy starts and tracks its routes, is made once and covers both public database front doors. **Status:** todo
+**Worker:** worker22 **Goal:** a fix to how a connection is admitted, or to how a proxy starts and tracks its routes, is made once and covers both public database front doors. **Status:** todo (t001–t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | One shared connection admission | 60m | — |
-| [t002](t002.md) | One shared startup | 50m | t001 |
-| [t003](t003.md) | One shared watcher and route health, with the domain normalized once | 50m | t001 |
-| [t004](t004.md) | Simplify | 15m | t002, t003 |
-| [t005](t005.md) | Test coverage | 30m | t002, t003 |
+| [t001](done/t001.md) | One shared connection admission — **DONE** | 60m | — |
+| [t002](done/t002.md) | One shared startup — **DONE** | 50m | t001 |
+| [t003](done/t003.md) | One shared watcher and route health, with the domain normalized once — **DONE** | 50m | t001 |
+| [t004](done/t004.md) | Simplify — **DONE** | 15m | t002, t003 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 30m | t002, t003 |
 | [t006](t006.md) | Closeout | 10m | t004, t005 |
 
 Total: **6 tasks, ~3h35m**.

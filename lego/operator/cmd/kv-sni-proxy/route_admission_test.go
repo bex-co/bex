@@ -129,7 +129,7 @@ func TestAStoreAtItsLimitAnswersTheNextExternalClientWithValkeysRefusal(t *testi
 	kv.Name, kv.Namespace = "red-one", "tea-one"
 	kv.Spec.Public, kv.Spec.Plan = true, "starter"
 	kv.Status.ExternalHost = host
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	route := router.table["red-one"]

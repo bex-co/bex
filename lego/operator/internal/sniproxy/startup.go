@@ -32,8 +32,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
 
 // routesPoll is how often a starting proxy lists its cache to see whether every
@@ -44,6 +46,23 @@ var (
 	errManagerExited = errors.New("the controller manager exited, so the routing table no longer follows the API server")
 	errNotApplied    = errors.New("not applied yet")
 )
+
+// NewManager builds a proxy's controller manager on cfg. Its scheme holds the
+// routing views alone, never lego/types/v1alpha1, so a CRD edit leaves the
+// proxy's binary byte-identical and rolls no pod (w6/150). Process runs the
+// Prometheus listener, so controller-runtime's own is off, and every replica
+// routes, so none is elected.
+func NewManager(cfg *rest.Config) (manager.Manager, error) {
+	scheme := runtime.NewScheme()
+	if err := AddToScheme(scheme); err != nil {
+		return nil, err
+	}
+	return manager.New(cfg, manager.Options{
+		Scheme:         scheme,
+		Metrics:        metricsserver.Options{BindAddress: "0"},
+		LeaderElection: false,
+	})
+}
 
 // Loaded is the first load of a proxy's routing table (w1/196). The reconciler
 // reports each resource it has applied, and a starting proxy opens no listener

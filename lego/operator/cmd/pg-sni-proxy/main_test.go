@@ -145,7 +145,7 @@ func TestRouterResolveWorkspaceLayer(t *testing.T) {
 	source := netip.MustParseAddr("203.0.113.9")
 	set := func() {
 		t.Helper()
-		if err := r.set(db); err != nil {
+		if err := r.Set(db); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -171,7 +171,7 @@ func TestRouterResolveWorkspaceLayer(t *testing.T) {
 		t.Error("clearing the workspace layer did not restore the route")
 	}
 	db.Spec.WorkspaceIPAllowList = []string{"broken"}
-	if err := r.set(db); err == nil || r.healthy() {
+	if err := r.Set(db); err == nil || r.Healthy() {
 		t.Error("an invalid workspace allowlist must fail source health")
 	}
 	if _, ok := r.resolve("mydb.db.bex.co", source); ok {
@@ -192,7 +192,7 @@ func TestRouterResolve(t *testing.T) {
 			EnvironmentIPAllowList: []string{"203.0.113.0/28"},
 		},
 	}
-	if err := r.set(db); err != nil {
+	if err := r.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	// A name admitted before 2026-10-19 that forms no DNS label routes under
@@ -242,11 +242,11 @@ func TestRouterResolve(t *testing.T) {
 	}
 
 	// Deletion removes the entry.
-	r.delete("mydb")
+	r.Delete("mydb")
 	if _, ok := r.resolve("mydb.db.bex.co", netip.MustParseAddr("203.0.113.9")); ok {
 		t.Error("expected resolve to fail after delete")
 	}
-	if err := r.set(db); err != nil {
+	if err := r.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.resolve("mydb.db.bex.co", netip.MustParseAddr("198.51.100.9")); ok {
@@ -257,7 +257,7 @@ func TestRouterResolve(t *testing.T) {
 	}
 	db.Spec.IPAllowList = append(db.Spec.IPAllowList, sniproxy.IPAllowEntry{CIDR: "2001:db8::/32"})
 	db.Spec.EnvironmentIPAllowList = append(db.Spec.EnvironmentIPAllowList, "2001:db8:1::/48")
-	if err := r.set(db); err != nil {
+	if err := r.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range tests {
@@ -280,46 +280,46 @@ func TestRouterResolve(t *testing.T) {
 	// Explicit clears disable publication. Preserve the empty-layer meaning
 	// for legacy public CRs, including their inherited environment restriction.
 	db.Spec.IPAllowList = nil
-	if err := r.set(db); err != nil {
+	if err := r.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.resolve("mydb.db.bex.co", netip.MustParseAddr("203.0.113.20")); ok {
 		t.Error("empty resource layer bypassed the environment allowlist")
 	}
 	db.Spec.EnvironmentIPAllowList = nil
-	if err := r.set(db); err != nil {
+	if err := r.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.resolve("mydb.db.bex.co", netip.MustParseAddr("198.51.100.9")); !ok {
 		t.Error("legacy public/empty resource lost its unrestricted route")
 	}
-	if err := r.set(db); err != nil {
+	if err := r.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.resolve("mydb.db.bex.co", netip.MustParseAddr("203.0.113.9")); !ok {
 		t.Error("clearing the workspace layer did not restore the route")
 	}
 	db.Spec.WorkspaceIPAllowList = []string{"broken"}
-	if err := r.set(db); err == nil {
+	if err := r.Set(db); err == nil {
 		t.Error("an invalid workspace allowlist must fail source health")
 	}
 	db.Spec.WorkspaceIPAllowList = nil
 	db.Spec.IPAllowList = []sniproxy.IPAllowEntry{{CIDR: "broken"}}
-	if err := r.set(db); err == nil {
+	if err := r.Set(db); err == nil {
 		t.Error("invalid allowlist must fail source health")
 	}
 	valid := &sniproxy.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "valid", Namespace: "ns"},
 		Spec:       sniproxy.DatabaseSpec{Public: true},
 	}
-	if err := r.set(valid); err != nil {
+	if err := r.Set(valid); err != nil {
 		t.Fatal(err)
 	}
-	if r.healthy() {
+	if r.Healthy() {
 		t.Error("a later valid reconcile masked another Database's invalid route")
 	}
-	r.delete(db.Name)
-	if !r.healthy() {
+	r.Delete(db.Name)
+	if !r.Healthy() {
 		t.Error("deleting the invalid Database did not restore source health")
 	}
 }
@@ -379,7 +379,7 @@ func TestPublicAccessWithdrawalClosesDatabaseTLSRoutes(t *testing.T) {
 	}
 	apply := func() {
 		t.Helper()
-		if err := router.set(db); err != nil {
+		if err := router.Set(db); err != nil {
 			t.Fatal(err)
 		}
 		// Substitute the hermetic backend for cluster DNS without changing
@@ -560,12 +560,12 @@ func TestRouterHostnameIndexIsExact(t *testing.T) {
 	}
 	src := netip.MustParseAddr("10.0.0.1")
 
-	if err := r.set(route("mydb", true, "east")); err != nil {
+	if err := r.Set(route("mydb", true, "east")); err != nil {
 		t.Fatal(err)
 	}
 	// Re-set WITHOUT pooler or replicas: the -pool and -ro- labels must be gone,
 	// not linger from the previous reconcile.
-	if err := r.set(route("mydb", false)); err != nil {
+	if err := r.Set(route("mydb", false)); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.resolve("mydb-pool.db.bex.co", src); ok {
@@ -578,10 +578,10 @@ func TestRouterHostnameIndexIsExact(t *testing.T) {
 		t.Error("-rp-<replica> label survived a re-set that disabled the pooler")
 	}
 	// Removing one replica leaves the other's labels: each is its own route.
-	if err := r.set(route("mydb", true, "east", "west")); err != nil {
+	if err := r.Set(route("mydb", true, "east", "west")); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.set(route("mydb", true, "west")); err != nil {
+	if err := r.Set(route("mydb", true, "west")); err != nil {
 		t.Fatal(err)
 	}
 	for _, gone := range []string{"mydb-ro-east", "mydb-rp-east"} {
@@ -595,7 +595,7 @@ func TestRouterHostnameIndexIsExact(t *testing.T) {
 		}
 	}
 	// Pooled without replicas: there is no replica PgBouncer to route to.
-	if err := r.set(route("mydb", true)); err != nil {
+	if err := r.Set(route("mydb", true)); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.resolve("mydb-rp-west.db.bex.co", src); ok {
@@ -604,7 +604,7 @@ func TestRouterHostnameIndexIsExact(t *testing.T) {
 	if _, ok := r.resolve("mydb-pool.db.bex.co", src); !ok {
 		t.Error("-pool label missing for a pooled database")
 	}
-	if err := r.set(route("mydb", false)); err != nil {
+	if err := r.Set(route("mydb", false)); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.resolve("mydb.db.bex.co", src); !ok {
@@ -613,17 +613,17 @@ func TestRouterHostnameIndexIsExact(t *testing.T) {
 
 	// Deleting one database leaves a DIFFERENT database's claim to the same
 	// degenerate label intact (db "x" with pooler vs a database named "x-pool").
-	if err := r.set(route("x", true)); err != nil {
+	if err := r.Set(route("x", true)); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.set(route("x-pool", false)); err != nil {
+	if err := r.Set(route("x-pool", false)); err != nil {
 		t.Fatal(err)
 	}
 	got, ok := r.resolve("x-pool.db.bex.co", src)
 	if !ok || got.Backend != "x-pooler.ns-x.svc.cluster.local:5432" {
 		t.Fatalf("degenerate label = %v ok=%v, want x's pooler route first", got.Backend, ok)
 	}
-	r.delete("x")
+	r.Delete("x")
 	got, ok = r.resolve("x-pool.db.bex.co", src)
 	if !ok || got.Backend != "x-pool-rw.ns-x-pool.svc.cluster.local:5432" {
 		t.Fatalf("degenerate label after delete = %v ok=%v, want x-pool's own rw route", got.Backend, ok)
@@ -633,7 +633,7 @@ func TestRouterHostnameIndexIsExact(t *testing.T) {
 	}
 
 	// A deleted database leaves no label residue at all.
-	r.delete("mydb")
+	r.Delete("mydb")
 	if len(r.hosts) != 1 { // only "x-pool" remains
 		t.Fatalf("host index after deletes = %v, want only [x-pool]", r.hosts)
 	}
@@ -651,7 +651,7 @@ func TestTrustedProxySourceRoutesDatabaseAllowlist(t *testing.T) {
 			EnvironmentIPAllowList: []string{"203.0.113.0/24"},
 		},
 	}
-	if err := router.set(db); err != nil {
+	if err := router.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	reader := bufio.NewReader(strings.NewReader("PROXY TCP4 203.0.113.9 49.12.20.236 49152 5432\r\n"))
@@ -692,7 +692,7 @@ func TestRouterCarriesEachRoutesCapacityFromThePlan(t *testing.T) {
 				ReadReplicas: []sniproxy.DatabaseReadReplica{{Name: "r1"}, {Name: "r2"}},
 			},
 		}
-		if err := router.set(db); err != nil {
+		if err := router.Set(db); err != nil {
 			t.Fatal(err)
 		}
 		server := sniproxy.RouteCapacity(tiers.Postgres.Resolve(plan).MaxConnections)
@@ -733,7 +733,7 @@ func TestARenamedReplicaKeepsItsHostsAndMeter(t *testing.T) {
 			ReadReplicas: []sniproxy.DatabaseReadReplica{{Name: "b", Key: "a"}},
 		},
 	}
-	if err := router.set(db); err != nil {
+	if err := router.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	for _, label := range []string{"mydb-ro-a", "mydb-rp-a"} {
@@ -795,7 +795,7 @@ func TestRouterResolve_EmptyDomain(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "mydb", Namespace: "ns"},
 		Spec:       sniproxy.DatabaseSpec{Public: true},
 	}
-	if err := r.set(db); err != nil {
+	if err := r.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.resolve("mydb.db.bex.co", netip.MustParseAddr("1.1.1.1")); ok {
@@ -845,7 +845,7 @@ func TestStalledBackendSSLReplyReleasesTheSlots(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "mydb", Namespace: "default"},
 		Spec:       sniproxy.DatabaseSpec{Public: true, IPAllowList: []sniproxy.IPAllowEntry{{CIDR: "127.0.0.1/32"}}},
 	}
-	if err := router.set(db); err != nil {
+	if err := router.Set(db); err != nil {
 		t.Fatal(err)
 	}
 	router.mu.Lock()

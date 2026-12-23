@@ -48,7 +48,7 @@ func TestRouterRoutesPublicKeyValueAndPreservesAllowlist(t *testing.T) {
 	kv.Status.ExternalHost = "kv-one.kv.bex.co"
 	kv.Spec.IPAllowList = []sniproxy.IPAllowEntry{{CIDR: "203.0.113.0/24"}, {CIDR: "2001:db8::/32"}}
 	kv.Spec.EnvironmentIPAllowList = []string{"203.0.113.0/28", "2001:db8:1::/48"}
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	route, verdict := router.resolve("kv-one.kv.bex.co", netip.MustParseAddr("203.0.113.9"))
@@ -65,7 +65,7 @@ func TestRouterRoutesPublicKeyValueAndPreservesAllowlist(t *testing.T) {
 		t.Fatalf("admission = %q (%d), want default/kv-one at twice free's 50", route.Route, route.Capacity)
 	}
 	kv.Spec.Plan = "starter"
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	if route, _ := router.resolve("kv-one.kv.bex.co", netip.MustParseAddr("203.0.113.9")); route.Capacity != 500 {
@@ -102,7 +102,7 @@ func TestRouterRoutesPublicKeyValueAndPreservesAllowlist(t *testing.T) {
 	allowed := kv.Spec.IPAllowList
 	kv.Spec.IPAllowList = nil
 	kv.Spec.Public = false
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	for _, source := range []string{"203.0.113.9", "2001:db8:1::9"} {
@@ -112,7 +112,7 @@ func TestRouterRoutesPublicKeyValueAndPreservesAllowlist(t *testing.T) {
 	}
 	kv.Spec.Public = true
 	kv.Spec.IPAllowList = allowed
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	for _, source := range []string{"203.0.113.9", "2001:db8:1::9"} {
@@ -123,14 +123,14 @@ func TestRouterRoutesPublicKeyValueAndPreservesAllowlist(t *testing.T) {
 	// Existing public/empty CRs retain their meaning. An absent resource
 	// layer must also continue to compose with an inherited environment rule.
 	kv.Spec.IPAllowList = nil
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	if _, verdict := router.resolve(kv.Status.ExternalHost, netip.MustParseAddr("203.0.113.20")); verdict == admitted {
 		t.Fatal("legacy empty resource layer bypassed the environment rule")
 	}
 	kv.Spec.EnvironmentIPAllowList = nil
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	if _, verdict := router.resolve(kv.Status.ExternalHost, netip.MustParseAddr("198.51.100.9")); verdict != admitted {
@@ -152,7 +152,7 @@ func TestRouterDomainMatchingIsCaseInsensitive(t *testing.T) {
 	kv.Spec.Public = true
 	kv.Status.ExternalHost = "kv-one.kv.bex.co"
 	kv.Spec.IPAllowList = []sniproxy.IPAllowEntry{{CIDR: "203.0.113.0/24"}}
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	for _, sni := range []string{
@@ -179,7 +179,7 @@ func TestRouterDomainMatchingIsCaseInsensitive(t *testing.T) {
 	// The install seam stays case-insensitive the other way: an uppercase
 	// ExternalHost on status still installs the route.
 	kv.Status.ExternalHost = "KV-ONE.KV.BEX.CO"
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	if _, verdict := router.resolve("kv-one.kv.bex.co", netip.MustParseAddr("203.0.113.9")); verdict != admitted {
@@ -203,7 +203,7 @@ func TestRouterCarriesEachStoresCapacityFromThePlan(t *testing.T) {
 		kv.Name, kv.Namespace = "kv-one", "default"
 		kv.Spec.Public, kv.Spec.Plan = true, plan
 		kv.Status.ExternalHost = "kv-one.kv.bex.co"
-		if err := router.set(kv); err != nil {
+		if err := router.Set(kv); err != nil {
 			t.Fatal(err)
 		}
 		route, verdict := router.resolve("kv-one.kv.bex.co", source)
@@ -238,7 +238,7 @@ func TestRouterWorkspaceLayerRefusesWhatServiceAndEnvironmentAllow(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			kv.Spec.WorkspaceIPAllowList = tc.ws
-			if err := router.set(kv); err != nil {
+			if err := router.Set(kv); err != nil {
 				t.Fatal(err)
 			}
 			if _, verdict := router.resolve(kv.Status.ExternalHost, source); (verdict == admitted) != tc.want {
@@ -247,8 +247,8 @@ func TestRouterWorkspaceLayerRefusesWhatServiceAndEnvironmentAllow(t *testing.T)
 		})
 	}
 	kv.Spec.WorkspaceIPAllowList = []string{"10.0.0.0/99"}
-	if err := router.set(kv); err == nil || router.healthy() {
-		t.Fatalf("an invalid workspace CIDR must fail closed: err=%v healthy=%v", err, router.healthy())
+	if err := router.Set(kv); err == nil || router.Healthy() {
+		t.Fatalf("an invalid workspace CIDR must fail closed: err=%v healthy=%v", err, router.Healthy())
 	}
 	if _, verdict := router.resolve(kv.Status.ExternalHost, source); verdict != unrouted {
 		t.Fatalf("a store with an invalid workspace layer still routes: %v", verdict)
@@ -260,7 +260,7 @@ func TestRouterPrivateAndInvalidCIDRFailClosed(t *testing.T) {
 	pending := &sniproxy.KeyValue{}
 	pending.Name = "pending"
 	pending.Spec.Public = true
-	if err := router.set(pending); err != nil {
+	if err := router.Set(pending); err != nil {
 		t.Fatal(err)
 	}
 	if _, verdict := router.resolve("pending.kv.bex.co", netip.MustParseAddr("1.1.1.1")); verdict != unrouted {
@@ -268,7 +268,7 @@ func TestRouterPrivateAndInvalidCIDRFailClosed(t *testing.T) {
 	}
 	private := &sniproxy.KeyValue{}
 	private.Name = "private"
-	if err := router.set(private); err != nil {
+	if err := router.Set(private); err != nil {
 		t.Fatal(err)
 	}
 	if _, verdict := router.resolve("private.kv.bex.co", netip.MustParseAddr("1.1.1.1")); verdict != unrouted {
@@ -279,7 +279,7 @@ func TestRouterPrivateAndInvalidCIDRFailClosed(t *testing.T) {
 	// status names the host, as in the pass before the operator clears
 	// externalHost after access is turned off.
 	private.Status.ExternalHost = "private.kv.bex.co"
-	if err := router.set(private); err != nil {
+	if err := router.Set(private); err != nil {
 		t.Fatal(err)
 	}
 	if _, verdict := router.resolve("private.kv.bex.co", netip.MustParseAddr("1.1.1.1")); verdict != unrouted {
@@ -288,7 +288,7 @@ func TestRouterPrivateAndInvalidCIDRFailClosed(t *testing.T) {
 	private.Spec.Public = true
 	private.Status.ExternalHost = "private.kv.bex.co"
 	private.Spec.IPAllowList = []sniproxy.IPAllowEntry{{CIDR: "broken"}}
-	if err := router.set(private); err == nil {
+	if err := router.Set(private); err == nil {
 		t.Fatal("invalid allowlist must make the source unhealthy")
 	}
 	valid := &sniproxy.KeyValue{}
@@ -296,14 +296,14 @@ func TestRouterPrivateAndInvalidCIDRFailClosed(t *testing.T) {
 	valid.Namespace = "default"
 	valid.Spec.Public = true
 	valid.Status.ExternalHost = "valid.kv.bex.co"
-	if err := router.set(valid); err != nil {
+	if err := router.Set(valid); err != nil {
 		t.Fatal(err)
 	}
-	if router.healthy() {
+	if router.Healthy() {
 		t.Fatal("a valid reconcile masked another KeyValue's invalid route")
 	}
-	router.delete(private.Name)
-	if !router.healthy() {
+	router.Delete(private.Name)
+	if !router.Healthy() {
 		t.Fatal("deleting the invalid KeyValue did not restore source health")
 	}
 }
@@ -419,7 +419,7 @@ func TestPublicProxyPreservesEndToEndTLSAndMetersOnlyBackendWrites(t *testing.T)
 		kv := &sniproxy.KeyValue{}
 		kv.Name = "kv-one"
 		kv.Status.ExternalHost = host
-		if err := router.set(kv); err != nil {
+		if err := router.Set(kv); err != nil {
 			t.Fatal(err)
 		}
 		deniedDone := serveTestProxyConnection(proxyListener, router, meter)

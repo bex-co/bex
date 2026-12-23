@@ -80,7 +80,7 @@ func TestADrainingProxyRelaysTheResultOfARunningQuery(t *testing.T) {
 	}()
 
 	router := newRouter("db.bex.co")
-	if err := router.set(&sniproxy.Database{
+	if err := router.Set(&sniproxy.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "mydb", Namespace: "tea-one"},
 		Spec:       sniproxy.DatabaseSpec{Public: true, Plan: "free"},
 	}); err != nil {
@@ -168,6 +168,7 @@ func TestADrainingProxyRelaysTheResultOfARunningQuery(t *testing.T) {
 // An idle timeout set as an incident lever caps it too.
 func TestTheDaemonSetGivesTheDrainItsBound(t *testing.T) {
 	const maxDrain = time.Hour
+	drainSecondsEnv, idleTimeoutEnv := environment.Prefix+"DRAIN_SECONDS", environment.Prefix+"IDLE_TIMEOUT"
 	raw, err := os.ReadFile("../../config/pg-sni-proxy/daemonset.yaml")
 	if err != nil {
 		t.Fatal(err)

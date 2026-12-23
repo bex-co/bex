@@ -26,8 +26,6 @@ limitations under the License.
 package main
 
 import (
-	"bufio"
-	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -41,18 +39,11 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime"
-	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/sniproxy"
-	"github.com/bex-co/bex/lego/types/env"
 	"github.com/bex-co/bex/lego/types/tiers/connlimit"
 )
 
@@ -61,9 +52,7 @@ const (
 	sslRequestLen   = int32(8)
 	sslByte         = byte('S') // server replies 'S' to accept SSL
 
-	defaultAddr        = ":5432"
-	defaultMetricsAddr = ":9092"
-	dialTimeout        = 10 * time.Second
+	dialTimeout = 10 * time.Second
 
 	// Admission bounds (finding 6); 0 disables a dimension. Each
 	// route admits twice its server's own limit (sniproxy.RouteCapacity), so
@@ -80,17 +69,20 @@ const (
 	// networks cannot hold the global cap for the whole handshake deadline. One
 	// network is an IPv4 /24 or an IPv6 /64, and 32 of them fill the process.
 	defaultMaxHandshakesPerNetwork = 128 // BEX_PROXY_MAX_HANDSHAKES_PER_NETWORK
-
-	// drainSecondsEnv bounds the drain a release's SIGTERM starts, in whole
-	// seconds; unset or 0 closes every stream at once (w6/m515).
-	drainSecondsEnv = "BEX_PROXY_DRAIN_SECONDS"
-	// idleTimeoutEnv and maxLifetimeEnv are the copy loop's idle and lifetime
-	// bounds (Go durations), both unset: a routed stream stays open however
-	// long it is silent and however old, as on PostgreSQL (w6/149). Each is an
-	// incident lever, and the drain bound never exceeds a set idle timeout.
-	idleTimeoutEnv = "BEX_PROXY_IDLE_TIMEOUT"
-	maxLifetimeEnv = "BEX_PROXY_MAX_LIFETIME"
 )
+
+// environment is what main reads, under the names the DaemonSet sets. Of the
+// rest, BEX_PROXY_DRAIN_SECONDS bounds the drain a release's SIGTERM starts,
+// in whole seconds, and unset or 0 closes every stream at once (w6/m515).
+// BEX_PROXY_IDLE_TIMEOUT and BEX_PROXY_MAX_LIFETIME are the copy loop's idle
+// and lifetime bounds (Go durations), both unset: a routed stream stays open
+// however long it is silent and however old, as on PostgreSQL (w6/149). Each
+// is an incident lever, and the drain bound never exceeds a set idle timeout.
+var environment = sniproxy.Environment{
+	Prefix: "BEX_PROXY_", Addr: ":5432", MetricsAddr: ":9092",
+	MaxConns: defaultMaxConns, MaxConnsPerSource: defaultMaxConnsPerSource,
+	MaxHandshakesPerNetwork: defaultMaxHandshakesPerNetwork,
+}
 
 // handshakeTimeoutNanos bounds the PROXY/TLS preamble and protocol refusals so
 // a slow- or no-byte connection cannot pin a goroutine + file descriptor
@@ -110,20 +102,14 @@ func currentHandshakeTimeout() time.Duration {
 // the proxy's SSLRequest. A variable so a test can shorten it.
 var backendSSLReplyTimeout = dialTimeout
 
-var scheme = runtime.NewScheme()
-
-// The scheme holds sniproxy's routing views, never lego/types/v1alpha1, so a
-// CRD edit leaves this binary byte-identical and rolls no pod (w6/150). Routes
-// are sized from tiers/connlimit, never tiers, so a catalog edit does neither
-// (w6/154).
-func init() {
-	utilruntime.Must(sniproxy.AddToScheme(scheme))
-}
-
 // dbRouter maps `<dbname>` → `<namespace>` for all Database CRs in the cluster.
 // SNI hostname `<dbname>.<domain>` is resolved at connection time. The router is
-// kept up-to-date by a controller-runtime reconciler watching Database events.
+// kept up-to-date by sniproxy.Watcher. Routes are sized from tiers/connlimit,
+// never tiers, so a catalog edit leaves this binary byte-identical and rolls no
+// pod (w6/154).
 type dbRouter struct {
+	// RouteHealth holds the malformed CRs, which keep global source health false.
+	sniproxy.RouteHealth
 	mu     sync.RWMutex
 	domain string                    // BEX_DB_DOMAIN, e.g. "db.bex.co"
 	table  map[string]dbRoutingEntry // dbname → exact public routing intent
@@ -137,8 +123,7 @@ type dbRouter struct {
 	// (rare, degenerate) case
 	// where two databases claim the same host label — e.g. "x" with pooler and
 	// a database literally named "x-pool" — falling through like the scan did.
-	hosts   map[string][]hostRoute
-	invalid map[string]bool // malformed CRs keep global source health false
+	hosts map[string][]hostRoute
 }
 
 type dbRoutingEntry struct {
@@ -174,16 +159,21 @@ type dbRoute struct {
 
 func newRouter(domain string) *dbRouter {
 	return &dbRouter{
-		domain:  strings.ToLower(strings.TrimSuffix(domain, ".")),
-		table:   make(map[string]dbRoutingEntry),
-		hosts:   make(map[string][]hostRoute),
-		invalid: make(map[string]bool),
+		domain: sniproxy.Hostname(domain),
+		table:  make(map[string]dbRoutingEntry),
+		hosts:  make(map[string][]hostRoute),
 	}
 }
 
-func (r *dbRouter) set(db *sniproxy.Database) error {
+// Set routes a public Database's hostnames, and drops those of one that is
+// private or whose allow list is malformed, which it records as such.
+func (r *dbRouter) Set(db *sniproxy.Database) error {
+	return r.Record(db.Name, r.apply(db))
+}
+
+func (r *dbRouter) apply(db *sniproxy.Database) error {
 	if !db.Spec.Public || r.domain == "" {
-		r.delete(db.Name)
+		r.drop(db.Name)
 		return nil
 	}
 	entry := dbRoutingEntry{
@@ -196,17 +186,13 @@ func (r *dbRouter) set(db *sniproxy.Database) error {
 	allow, err := sniproxy.ParseAllowList(
 		db.Spec.IPAllowList, db.Spec.EnvironmentIPAllowList, db.Spec.WorkspaceIPAllowList)
 	if err != nil {
-		r.mu.Lock()
-		r.deleteLocked(db.Name)
-		r.invalid[db.Name] = true
-		r.mu.Unlock()
+		r.drop(db.Name)
 		return err
 	}
 	entry.allow = allow
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.table[db.Name] = entry
-	delete(r.invalid, db.Name)
 	r.indexLocked(db.Name, entry)
 	return nil
 }
@@ -265,24 +251,18 @@ func (r *dbRouter) dropIndexLocked(name string) {
 	}
 }
 
-func (r *dbRouter) delete(name string) {
+// Delete drops a Database that is gone.
+func (r *dbRouter) Delete(name string) {
+	r.drop(name)
+	r.Forget(name)
+}
+
+// drop removes one database's route and hostname variants.
+func (r *dbRouter) drop(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.deleteLocked(name)
-}
-
-// deleteLocked drops one database's route and hostname variants. The caller
-// holds the write lock.
-func (r *dbRouter) deleteLocked(name string) {
 	delete(r.table, name)
-	delete(r.invalid, name)
 	r.dropIndexLocked(name)
-}
-
-func (r *dbRouter) healthy() bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return len(r.invalid) == 0
 }
 
 // resolve maps an SNI hostname to a backend TCP address.
@@ -296,7 +276,7 @@ func (r *dbRouter) resolve(sni string, source netip.Addr) (dbRoute, bool) {
 	if r.domain == "" {
 		return dbRoute{}, false
 	}
-	base, ok := strings.CutSuffix(strings.ToLower(strings.TrimSuffix(sni, ".")), "."+r.domain)
+	base, ok := strings.CutSuffix(sniproxy.Hostname(sni), "."+r.domain)
 	if !ok {
 		return dbRoute{}, false
 	}
@@ -319,45 +299,12 @@ func (r *dbRouter) resolve(sni string, source netip.Addr) (dbRoute, bool) {
 	return dbRoute{}, false
 }
 
-// dbWatcher is a controller-runtime reconciler that keeps dbRouter in sync with
-// Database CRs. It does no patching — read only. Runs in every namespace.
-type dbWatcher struct {
-	client.Client
-	router *dbRouter
-	meter  *sniproxy.ByteMeter
-	loaded *sniproxy.Loaded
-}
-
-func (w *dbWatcher) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	var db sniproxy.Database
-	err := w.Get(ctx, req.NamespacedName, &db)
-	switch {
-	case apierrors.IsNotFound(err):
-		w.router.delete(req.Name)
-		err = nil
-	case err != nil:
-		return reconcile.Result{}, err
-	case !db.DeletionTimestamp.IsZero():
-		w.router.delete(db.Name)
-	default:
-		err = w.router.set(&db)
-	}
-	w.meter.SetHealthy(w.router.healthy())
-	// A malformed allowlist leaves the database unrouted, and that counts as
-	// applied: one tenant's CR must not hold every node's new pod unready.
-	w.loaded.Applied(req.NamespacedName)
-	return reconcile.Result{}, err
-}
-
-// proxy is the configuration main reads from the environment.
+// proxy is what main read from the environment and built from it.
 type proxy struct {
-	addr, metricsAddr string
-	router            *dbRouter
-	trustedProxyCIDRs []netip.Prefix
-	limiter           *sniproxy.Limiter
-	noSNITLS          *tls.Config
-	idle, maxLifetime time.Duration
-	drainTimeout      time.Duration
+	sniproxy.Config
+	router   *dbRouter
+	limiter  *sniproxy.Limiter
+	noSNITLS *tls.Config
 }
 
 // process sets up the Database watcher on mgr and returns the process main
@@ -365,19 +312,17 @@ type proxy struct {
 func (p *proxy) process(mgr manager.Manager, log logr.Logger) (*sniproxy.Process, error) {
 	registry := prometheus.NewRegistry()
 	meter := sniproxy.NewByteMeter(registry, "pg_proxy", "postgres")
-	loaded := &sniproxy.Loaded{}
-	if err := ctrl.NewControllerManagedBy(mgr).
-		For(&sniproxy.Database{}).
-		Complete(&dbWatcher{Client: mgr.GetClient(), router: p.router, meter: meter, loaded: loaded}); err != nil {
+	loaded, err := sniproxy.Watch[sniproxy.Database](mgr, p.router, meter)
+	if err != nil {
 		return nil, fmt.Errorf("set up the Database watcher: %w", err)
 	}
 	return &sniproxy.Process{
 		Manager: mgr, Routes: &sniproxy.DatabaseList{}, Loaded: loaded,
-		Addr: p.addr, MetricsAddr: p.metricsAddr,
+		Addr: p.Addr, MetricsAddr: p.MetricsAddr,
 		Limiter: p.limiter, Meter: meter, Gatherer: registry,
-		DrainTimeout: p.drainTimeout, Log: log,
+		DrainTimeout: p.DrainTimeout, Log: log,
 		Handle: func(conn net.Conn) {
-			handleConn(conn, p.router, meter, p.trustedProxyCIDRs, p.limiter, p.noSNITLS, p.idle, p.maxLifetime, log)
+			handleConn(conn, p.router, meter, p.TrustedProxyCIDRs, p.limiter, p.noSNITLS, p.Idle, p.MaxLifetime, log)
 		},
 	}, nil
 }
@@ -390,22 +335,8 @@ func main() {
 	if domain == "" {
 		log.Info("BEX_DB_DOMAIN is unset — proxy will refuse all connections (no routing table)")
 	}
-	trustedProxyCIDRs, err := sniproxy.ParseTrustedProxyCIDRs(os.Getenv("BEX_PROXY_PROTOCOL_TRUSTED_CIDRS"))
-	if err != nil {
-		log.Error(err, "invalid BEX_PROXY_PROTOCOL_TRUSTED_CIDRS")
-		os.Exit(1)
-	}
-	limiter := sniproxy.NewLimiter(
-		sniproxy.EnvInt(log, "BEX_PROXY_MAX_CONNS", defaultMaxConns),
-		sniproxy.EnvInt(log, "BEX_PROXY_MAX_CONNS_PER_SOURCE", defaultMaxConnsPerSource),
-	)
-	limiter.SetHandshakeLimit(
-		sniproxy.EnvInt(log, "BEX_PROXY_MAX_HANDSHAKES_PER_NETWORK", defaultMaxHandshakesPerNetwork),
-	)
-	idleTimeout, maxLifetime := sniproxy.StreamBounds(log, idleTimeoutEnv, maxLifetimeEnv)
-	drainTimeout, err := sniproxy.DrainSeconds(drainSecondsEnv)
-	if err != nil {
-		log.Error(err, "invalid drain bound")
+	cfg, ok := environment.Load(log)
+	if !ok {
 		os.Exit(1)
 	}
 	noSNITLS, err := newNoSNITLSConfig()
@@ -414,26 +345,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-		Scheme: scheme,
-		// sniproxy.Process runs the plaintext Prometheus listener; disable controller-runtime's.
-		Metrics:        metricsserver.Options{BindAddress: "0"},
-		LeaderElection: false,
-	})
+	mgr, err := sniproxy.NewManager(ctrl.GetConfigOrDie())
 	if err != nil {
 		log.Error(err, "unable to create manager")
 		os.Exit(1)
 	}
 	process, err := (&proxy{
-		addr:              env.Or("BEX_PROXY_ADDR", defaultAddr),
-		metricsAddr:       env.Or("BEX_PROXY_METRICS_ADDR", defaultMetricsAddr),
-		router:            newRouter(domain),
-		trustedProxyCIDRs: trustedProxyCIDRs,
-		limiter:           limiter,
-		noSNITLS:          noSNITLS,
-		idle:              idleTimeout,
-		maxLifetime:       maxLifetime,
-		drainTimeout:      drainTimeout,
+		Config:   cfg,
+		router:   newRouter(domain),
+		limiter:  cfg.NewLimiter(),
+		noSNITLS: noSNITLS,
 	}).process(mgr, log)
 	if err != nil {
 		log.Error(err, "unable to set up the proxy")
@@ -460,47 +381,18 @@ func handleConn(
 	limiter *sniproxy.Limiter,
 	noSNITLS *tls.Config,
 	idle, maxLifetime time.Duration,
-	log interface {
-		Info(msg string, keysAndValues ...any)
-		Error(err error, msg string, keysAndValues ...any)
-	},
+	log sniproxy.Logger,
 ) {
 	defer func() { _ = conn.Close() }()
-	// Bound the handshake reads (PROXY preamble + SSLRequest peek + TLS
-	// ClientHello) so a slowloris connection can't hold this goroutine and fd
-	// open (codex-security #2). The first bytes get the short PreHeaderTimeout;
-	// once they arrive the handshake has handshakeTimeout from accept. Cleared
-	// once SNI is resolved, before relay.
-	start := time.Now()
-	_ = conn.SetReadDeadline(start.Add(sniproxy.PreHeaderTimeout()))
-	reader := bufio.NewReader(conn)
-	source, err := sniproxy.ReadProxySource(reader, conn.RemoteAddr(), trustedProxyCIDRs)
-	if err != nil {
-		log.Info("invalid PROXY protocol header", "err", err)
-		return
-	}
-
-	// Per-source admission (finding 6): one client IP can't monopolize the proxy.
-	// Applied here — after the real source is resolved from any PROXY header —
-	// and BEFORE dialing the backend, so a shed connection opens no backend dial.
-	releaseSource, ok := limiter.AcquireSource(source)
+	// The first bytes get the short PreHeaderTimeout; once they arrive the
+	// handshake (SSLRequest peek, TLS ClientHello) has handshakeTimeout from
+	// accept. Cleared once SNI is resolved, before relay.
+	admitted, ok := sniproxy.Admit(conn, trustedProxyCIDRs, limiter, meter, log)
 	if !ok {
-		meter.Reject("source")
-		log.Info("connection rejected: per-source limit reached", "source", source.String())
 		return
 	}
-	defer releaseSource()
-
-	// Handshake admission: a connection that has not said what it wants counts
-	// against its network's share of unfinished handshakes, so stalled ones
-	// cannot fill the global cap for the whole handshake deadline.
-	releaseHandshake, ok := limiter.AcquireHandshake(source)
-	if !ok {
-		meter.Reject(sniproxy.ScopeHandshake)
-		log.Info("connection rejected: handshake limit reached", "source", source.String())
-		return
-	}
-	defer releaseHandshake()
+	defer admitted.Release()
+	reader, source := admitted.Reader, admitted.Source
 
 	// Peek at the first 8 bytes to dispatch GSSENCRequest, SSLRequest,
 	// direct TLS, or a plaintext StartupMessage.
@@ -508,7 +400,7 @@ func handleConn(
 	if _, err := io.ReadFull(reader, peek[:]); err != nil {
 		return
 	}
-	_ = conn.SetDeadline(start.Add(currentHandshakeTimeout()))
+	_ = conn.SetDeadline(admitted.Start.Add(currentHandshakeTimeout()))
 
 	// Accept at most one GSSENCRequest per connection, answer 'N', and
 	// dispatch the client's follow-up opening on the same connection.
@@ -564,7 +456,7 @@ func handleConn(
 	// Handshake consumed — free its slot and clear the deadline so backend
 	// reads/relaying are governed only by the upstream proxy's own timeouts,
 	// not this bound.
-	releaseHandshake()
+	admitted.ReleaseHandshake()
 	_ = conn.SetDeadline(time.Time{})
 
 	route, ok := router.resolve(sni, source)

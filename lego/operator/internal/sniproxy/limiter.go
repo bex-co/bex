@@ -52,6 +52,10 @@ type Limiter struct {
 	maxHandshakeNetwork int
 }
 
+// ScopeSource is the reason a connection is shed when its client already holds
+// its per-source cap.
+const ScopeSource = "source"
+
 // ScopeResource is the reason a connection is shed when its route already
 // holds its capacity.
 const ScopeResource = "resource"

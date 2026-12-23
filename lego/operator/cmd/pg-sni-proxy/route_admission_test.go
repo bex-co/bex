@@ -149,7 +149,7 @@ func TestARouteAdmitsTwiceItsPlansLimitAndShedsOnlyBeyond(t *testing.T) {
 			Spec:       sniproxy.DatabaseSpec{Public: true, Plan: "basic-256mb"},
 		},
 	} {
-		if err := router.set(db); err != nil {
+		if err := router.Set(db); err != nil {
 			t.Fatal(err)
 		}
 	}

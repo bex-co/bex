@@ -73,7 +73,7 @@ func TestADrainingProxyRelaysTheReplyToABlockedCommand(t *testing.T) {
 	kv.Name, kv.Namespace = "red-one", "tea-one"
 	kv.Spec.Public, kv.Spec.Plan = true, "starter"
 	kv.Status.ExternalHost = host
-	if err := router.set(kv); err != nil {
+	if err := router.Set(kv); err != nil {
 		t.Fatal(err)
 	}
 	route := router.table["red-one"]
@@ -162,6 +162,7 @@ func waitRefused(t *testing.T, addr string) {
 // An idle timeout set as an incident lever caps it too.
 func TestTheDaemonSetGivesTheDrainItsBound(t *testing.T) {
 	const maxDrain = time.Hour
+	drainSecondsEnv, idleTimeoutEnv := environment.Prefix+"DRAIN_SECONDS", environment.Prefix+"IDLE_TIMEOUT"
 	raw, err := os.ReadFile("../../config/kv-sni-proxy/daemonset.yaml")
 	if err != nil {
 		t.Fatal(err)

@@ -40,7 +40,8 @@ func startupProcess(router *dbRouter) sniproxytest.Build {
 	return func(mgr manager.Manager, addr, metricsAddr string) (*sniproxy.Process, error) {
 		limiter := sniproxy.NewLimiter(defaultMaxConns, defaultMaxConnsPerSource)
 		limiter.SetHandshakeLimit(defaultMaxHandshakesPerNetwork)
-		return (&proxy{addr: addr, metricsAddr: metricsAddr, router: router, limiter: limiter}).process(mgr, logr.Discard())
+		p := &proxy{Config: sniproxy.Config{Addr: addr, MetricsAddr: metricsAddr}, router: router, limiter: limiter}
+		return p.process(mgr, logr.Discard())
 	}
 }
 
@@ -88,7 +89,7 @@ func TestANewPodAcceptsItsFirstClientOnlyOnceEveryDatabaseHasItsRoute(t *testing
 			t.Errorf("%s had no route when the proxy first accepted a connection", host)
 		}
 	}
-	if router.healthy() {
+	if router.Healthy() {
 		t.Error("the malformed database was not applied before the proxy opened")
 	}
 }

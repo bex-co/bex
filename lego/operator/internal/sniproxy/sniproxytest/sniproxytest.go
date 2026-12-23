@@ -16,7 +16,9 @@ limitations under the License.
 
 // Package sniproxytest starts an SNI proxy's process against a fake Kubernetes
 // API server on loopback, so a test can watch when its listeners open
-// (w1/196). Only tests import it, so neither proxy links it.
+// (w1/196), and holds the cases both proxies run against their own code:
+// admission, the environment they read and the watcher that keeps their routes
+// (w22/m1217). Only tests import it, so neither proxy links it.
 package sniproxytest
 
 import (

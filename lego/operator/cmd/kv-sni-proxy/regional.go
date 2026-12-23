@@ -110,7 +110,7 @@ const (
 )
 
 func (r *kvRouter) classifySNI(sni string, regionalAvailable bool) (sniMode, string) {
-	lower := strings.ToLower(strings.TrimSuffix(sni, "."))
+	lower := sniproxy.Hostname(sni)
 	if lower == "" {
 		if regionalAvailable {
 			return sniRegional, ""
@@ -150,10 +150,7 @@ func handleRegionalConn(
 	releaseHandshake func(),
 	idle, maxLifetime time.Duration,
 	regional *regionalTLSConfig,
-	logger interface {
-		Info(msg string, keysAndValues ...any)
-		Error(err error, msg string, keysAndValues ...any)
-	},
+	logger sniproxy.Logger,
 ) {
 	tlsServer := tls.Server(&replayConn{
 		Conn: conn,
