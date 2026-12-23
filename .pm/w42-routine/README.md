@@ -6,6 +6,7 @@
 
 - [x] **m1** — [Mobile actions work in every workspace and say what happened](done/m1/README.md) (8 tasks, ~7.5h) ← from the 2026-12-21 `mobile-qa` run
 - [x] **m2** — [What the mobile app shows is complete, readable and stays put](done/m2/README.md) (8 tasks, ~9h) ← from the 2026-12-21 `mobile-qa` run
+- [ ] **m3** — [Live logs show the newest line, and a text-size change leaves the app readable](m3/README.md) (7 tasks, ~8h) ← from the 2026-12-23 `mobile-qa` run
 
 ## Inbox
 
@@ -20,3 +21,7 @@
 - [x] [009](done/009.md) — Mobile QA tooling: say when the Mac is locked, and fix two driver limits
 - [ ] [010](blocked/010.md) — **BLOCKED (the user locks the Mac's screen, or a run finds it locked; then a worker runs the two-minute check at the end of the note)** — Mobile QA tooling: `drag` while the Mac is locked. The code is done and works on an unlocked Mac.
 - [x] [011](done/011.md) — Mobile QA tooling: the "Save Password?" sheet, two very slow taps, and taps in landscape
+- [ ] [012](012.md) — Mobile: a failed deploy gives no reason, and the rollback dialog leaves out what the reader needs
+- [ ] [013](013.md) — Mobile: names, labels and dialogs that do not fit the screen
+- [ ] [014](014.md) — Mobile: a link opened while Settings is open lands underneath it
+- [ ] [015](015.md) — Mobile: metric numbers ignore the chosen language, and two small wordings
