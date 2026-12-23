@@ -32,7 +32,8 @@ import (
 // own, render-oss/render-pi-plugin (w4/785). GeneratePiPackage writes the
 // tree such a source holds at its root, a repository's or an npm package's:
 // what Pi loads (the manifest, src, skills, LICENSE) and a README that names
-// the source. The tests and the tooling they need stay in PiDir, where CI
+// the source; .github/workflows/sync-plugins.yml publishes that tree to
+// bex-co/bex-pi-plugin. The tests and the tooling they need stay in PiDir, where CI
 // runs them.
 
 // piRuntime are PiDir's paths Pi loads, copied as they are.

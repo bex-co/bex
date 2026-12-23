@@ -2,12 +2,12 @@ const BEX_MCP_URL = "https://api.bex.co/mcp";
 const BEX_API_KEY_ENV = "BEX_API_KEY";
 
 /**
- * bex's production authorization server publishes no `registration_endpoint` (w31/001), as
+ * bex's production authorization server publishes no `registration_endpoint`, as
  * Render's does not, so dynamic client registration cannot work. The adapter only falls back to
  * registration when `oauth.clientId` is omitted, which is why this MUST stay set.
  *
- * The value is Render's public, pre-registered client ID for Pi, which bex seeds too (w4/m743,
- * scripts/ops/auth-bootstrap-client.sh), matching the sibling plugins' `claude`, `cursor` and
+ * The value is Render's public, pre-registered client ID for Pi, which bex seeds too
+ * (scripts/ops/auth-bootstrap-client.sh), matching the sibling plugins' `claude`, `cursor` and
  * `codex`. It is not a secret and there is no client secret: both register it as a public PKCE
  * client.
  */

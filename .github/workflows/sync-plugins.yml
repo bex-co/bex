@@ -1,0 +1,80 @@
+name: sync plugin repositories
+
+# Each coding agent's plugin has a public repository of its own, as Render's
+# do (w4/785): this job fills them from the tree packgen writes. bex-co/bex
+# stays the source, and a change made in a plugin repository is overwritten by
+# the next sync.
+#
+# To add a repository (public, empty, default branch main):
+#   1. give it a write deploy key; put the private half in production-release
+#      as BEX_<NAME>_PUSH_KEY, and that name in scripts/production-secrets.txt
+#      and .env.example;
+#   2. add one step below that writes its tree and runs
+#      scripts/ops/sync-plugin-repo.sh.
+
+on:
+  # Only a commit whose plugin tests passed on main is published. workflow_run
+  # runs main's copy of this file, and the job's `if` admits push runs only: a
+  # fork's pull request from a branch named main would match `branches`.
+  workflow_run:
+    workflows: ["test (bex CLI)"]
+    types: [completed]
+    branches: [main]
+  # Publishes the newest commit that passed, e.g. after a failed sync.
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: sync-plugins
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    # Main-only deployment rule over environment-scoped credentials; no manual
+    # gate (#ENV-REVIEWERS).
+    environment: production-release
+    permissions:
+      contents: read
+      actions: read # the newest passing run, for workflow_dispatch
+    steps:
+      - name: find the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -z "$TESTED_SHA" ]; then
+            TESTED_SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cli-test.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')"
+          fi
+          [[ "$TESTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "no commit on main has passed cli-test.yml" >&2; exit 1; }
+          echo "SOURCE_SHA=$TESTED_SHA" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+          ref: ${{ env.SOURCE_SHA }}
+          # The sync compares this commit with the one published last.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: lego/cli/go.mod
+          cache: false
+
+      - name: Pi (bex-co/bex-pi-plugin)
+        env:
+          PUSH_KEY: ${{ secrets.BEX_PI_PLUGIN_PUSH_KEY }}
+        run: |
+          tree="$RUNNER_TEMP/pi"
+          (unset PUSH_KEY; cd lego/cli && go run ./hack/plugins -pi-package "$tree" -pi-source https://github.com/bex-co/bex-pi-plugin)
+          VERSION="$(jq -er .version "$tree/package.json")" bash scripts/ops/sync-plugin-repo.sh bex-co/bex-pi-plugin "$tree"

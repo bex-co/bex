@@ -27,7 +27,7 @@ import (
 	"testing"
 )
 
-// examplePiSource stands for the source of its own w4/785 asks the user for.
+// examplePiSource is the repository sync-plugins.yml publishes the package to.
 const examplePiSource = "https://github.com/bex-co/bex-pi-plugin"
 
 // piPackageOfItsOwn writes the checkout's Pi package for source into a new

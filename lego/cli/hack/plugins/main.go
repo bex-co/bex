@@ -23,6 +23,7 @@ limitations under the License.
 // With -pi-package DIR -pi-source SOURCE it regenerates nothing and writes
 // the checkout's Pi package into DIR as a source of its own holds it, a
 // repository or an npm package that `pi install SOURCE` fetches (w4/785).
+// .github/workflows/sync-plugins.yml publishes it to bex-co/bex-pi-plugin.
 //
 // With -claude-code-marketplace DIR -claude-code-source OWNER/REPO it writes
 // the checkout's Claude Code plugin and marketplace into DIR as that GitHub
