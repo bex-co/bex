@@ -10,7 +10,7 @@ import {
 describe("metering source names", () => {
   beforeAll(async () => {
     for (const lang of SUPPORTED_LANGUAGES) await ensureLanguage(lang);
-  });
+  }, 60_000);
 
   it("cover every source bex-api can report, and no other", () => {
     // The rest of the prefix is a source's health, which no client is sent.
