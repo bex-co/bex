@@ -512,3 +512,4 @@
 - [ ] **555** — [An API key that calls a tool no API key may use is told only "forbidden", and a scoped key is told to create a key with All, which is refused too](555.md) (~50m; major) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-23
 - [ ] **556** — [`get_selected_workspace` with no workspace selected is a tool error; Render answers it as a normal result since 2026-12-16](556.md) (~35m; minor, parity) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-23
 - [ ] **557** — [The create tools' repository-access refusal runs two sentences together: "or use a public repository If the repository is private, …"](557.md) (~15m; minor) ← from `/qa-find-bugs-mcp w34-routine` 2026-12-23
+- [ ] **558** — [The MCP QA skill still expects an authenticated `GET /mcp` to answer `405`; it holds an open stream now](558.md) (~15m; minor) ← follow-up from routine `mcp-qa`, 2026-12-23
