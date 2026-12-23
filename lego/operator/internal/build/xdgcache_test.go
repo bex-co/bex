@@ -526,7 +526,8 @@ func TestXDGCachePurgeDeletesTheArchiveBesideTheLayout(t *testing.T) {
 
 // --- the buildkit phase's wrapper, against a fake buildctl ---
 
-// fakeBuildctl logs each call and answers the wrapper's four solves:
+// fakeBuildctl logs each call and answers the wrapper's four solves, and a
+// Dockerfile build's one that carries both --output and --export-cache:
 // FAKE_SEED=unusable makes the seed report an archive it could not unpack,
 // FAKE_SEED_SLEEP holds the seed for that many seconds (its own RUN still
 // reports 4), FAKE_BUILD_RC fails the image's own solve, FAKE_TRANSCRIPT is
@@ -555,6 +556,12 @@ case " $* " in
   ;;
 *" prune "*) ;;
 *" --export-cache "*)
+  case " $* " in
+  *" --output "*)
+    if [ -n "$FAKE_TRANSCRIPT" ]; then cat "$FAKE_TRANSCRIPT"; else echo "#9 the image's solve"; fi
+    [ "${FAKE_BUILD_RC:-0}" = 0 ] || exit "$FAKE_BUILD_RC"
+    ;;
+  esac
   [ -z "$FAKE_CACHE_SLEEP" ] || sleep "$FAKE_CACHE_SLEEP"
   [ -z "$FAKE_OUTPUT" ] || ls "$FAKE_OUTPUT" > "$FAKE_OUTPUT.at-cache"
   [ -z "$FAKE_CACHE_OUT" ] || echo partial > "$FAKE_CACHE_OUT/index.json"
@@ -660,7 +667,10 @@ func callTarget(call string) string {
 	if strings.Contains(call, " prune ") {
 		return "prune"
 	}
-	if strings.Contains(call, " --export-cache ") {
+	switch {
+	case strings.Contains(call, " --export-cache ") && strings.Contains(call, " --output "):
+		return "image and cache"
+	case strings.Contains(call, " --export-cache "):
 		return "cache"
 	}
 	return "image"

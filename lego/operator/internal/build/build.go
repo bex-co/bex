@@ -620,10 +620,11 @@ bex_summary=$(LC_ALL=C awk -v start="$bex_started" -v end="$(bex_now)" -v comp="
 // (w8-routine/453): `Pushing image to registry...` before the copy and
 // `Upload succeeded` once it is done, plain with no `==>`, as Render's public
 // Docker build logs show them right after BuildKit's last step. It starts
-// once the image is whole (awaitImage), and BuildKit exports the layer cache,
-// out of the log, once it has ended. skopeo's per-blob transcript stays out,
-// as a native push's does, and a failed upload says so in product words
-// (bex_skopeo) instead of claiming success.
+// once BuildKit's solve has ended (awaitImage), the layer cache's export
+// included, so they follow the cache's export step as on Render (w22/117).
+// skopeo's per-blob transcript stays out, as a native push's does, and a
+// failed upload says so in product words (bex_skopeo) instead of claiming
+// success.
 var dockerfilePush = skopeoQuiet + awaitImage + `echo 'Pushing image to registry...'
 bex_skopeo "$@" >/dev/null || { bex_failed=$?; echo '==> Uploading build failed' >&2; exit $bex_failed; }
 ` + reportWaited + `echo 'Upload succeeded'`
@@ -1989,8 +1990,9 @@ func BuildJob(o Options, image string) *batchv1.Job {
 	// (w5/m148). It is a git object id, passed positionally.
 	buildkitScript := revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
 	cache := o.cacheBackend()
-	// The layer cache's export is a solve of its own after the image's
-	// (buildctlWrapper), so the push need not wait for it (w22/m1174). Its
+	// The layer cache's export is the wrapper's to add (buildctlWrapper): a
+	// solve of its own after a native build's push (w22/m1174), the image's
+	// own ahead of a Dockerfile build's, as Render's log shows (w22/117). Its
 	// import is added here: clear-cache rebuilds still export a fresh cache but
 	// must not import prior layers (w7/m88), so the import stanza is omitted
 	// entirely, and an empty volume cannot become a spurious --import-cache

@@ -36,12 +36,20 @@ import (
 // the image being whole and its upload starting.
 //
 // BuildKit now runs as a regular container beside push and cache-save, and
-// its wrapper (buildctlWrapper) runs the image's solve on its own. Once the
-// archive is whole it writes imageReadyFile, and the push, which waited for
-// that, uploads it. The build succeeds at its push as before (w33/m569), now
-// seconds to a minute sooner. Once the push has ended, the same daemon exports
-// the layer cache (and a native build's $XDG_CACHE_HOME archive) in solves of
-// their own, then writes cacheReadyFile, and cache-save stores what they left.
+// its wrapper (buildctlWrapper) runs a native build's image solve on its own.
+// Once the archive is whole it writes imageReadyFile, and the push, which
+// waited for that, uploads it. The build succeeds at its push as before
+// (w33/m569), now seconds to a minute sooner. Once the push has ended, the
+// same daemon exports the layer cache and the $XDG_CACHE_HOME archive in
+// solves of their own, then writes cacheReadyFile, and cache-save stores what
+// they left.
+//
+// A Dockerfile build still exports the layer cache in the image's own solve,
+// ahead of the push (w22/117). Its log is BuildKit's transcript, and Render's
+// ends that transcript with the cache's export step and only then reads
+// `Pushing image to registry...` (docs/ADR018/logs.md, Build logs). A native
+// build's log hides BuildKit's steps, on Render as on bex, so its push can go
+// first unseen.
 //
 // No transfer that carries a credential overlaps a solve, as none did while
 // the phases ran one after another (docs/ADR034): a solve can run the
@@ -60,9 +68,10 @@ import (
 // exit fails the build as it always did (decidesAttempt). A cache-save that saw
 // it end without the cache stores nothing and exits 0.
 //
-// BuildKit's container itself stays up, idle, while the push runs. A RUN step
-// that escaped BuildKit's process sandbox into it could then read the push's
-// traffic, whose credential reaches this App's own repositories alone (per-App
+// A native build's BuildKit container itself stays up, idle, while the push
+// runs (a Dockerfile build's has ended by then). A RUN step that escaped
+// BuildKit's process sandbox into it could then read the push's traffic,
+// whose credential reaches this App's own repositories alone (per-App
 // registry users, docs/ADR022). A build whose credential reaches more, or
 // that signs its image, keeps BuildKit ahead of the push, as before
 // (buildkitBesidePush): BuildKit exports the cache without waiting, and the
@@ -71,8 +80,8 @@ const (
 	// imageReadyFile says the image's archive is whole: written once the
 	// image's solve has written imageOutput, before any other solve.
 	imageReadyFile = outputMount + "/bex-image-ready"
-	// cacheReadyFile says the solves after the image are done, so the layer
-	// cache in /cache-out and a native build's archive in /xdg-out are whole.
+	// cacheReadyFile says the layer cache's export is done, so the cache in
+	// /cache-out and a native build's archive in /xdg-out are whole.
 	cacheReadyFile = outputMount + "/bex-cache-ready"
 	// buildkitAliveFile is the FIFO the buildkit phase holds open while it
 	// runs (buildkitAlive).
@@ -101,8 +110,9 @@ const (
 	// intermediate layers worth keeping. image-manifest=true stores the cache
 	// as an OCI image manifest rather than an index, which is what lets
 	// skopeo carry it and what OCI-strict registries accept. ignore-error=true
-	// keeps a failed export (a full volume) from failing the cache's solve:
-	// the image is already pushed by then, and the cache changes only speed.
+	// keeps a failed export (a full volume) from failing its solve: the
+	// cache's own after the push on a native build, the image's on a
+	// Dockerfile build, and the cache changes only speed.
 	cacheExport = "type=local,dest=" + cacheOutMount + ",mode=max,image-manifest=true,compression=zstd,ignore-error=true"
 	// noBuildkitGC keeps the daemon's garbage collector off: between the
 	// image's solve and the next, the image's steps (and a native build's
@@ -221,8 +231,12 @@ const cacheExportSeconds = `awk '
 
 // buildctlWrapper is the buildctl buildctl-daemonless.sh runs ($BUILDCTL,
 // which the script reads for exactly this): `$BUILDCTL --addr=<socket>
-// <command> ...`. Anything but a build is buildctl's. A build runs, against
-// the one daemon:
+// <command> ...`. Anything but a build is buildctl's. A Dockerfile build with
+// the layer cache on runs the image's solve with --export-cache added, as
+// Render's does (w22/117): its transcript shows the image's export, then the
+// cache's, and only then does the push begin. imageReadyFile and
+// cacheReadyFile follow it, and nothing else runs. Any other build runs,
+// against the one daemon:
 //
 //   - on a native build, the snapshotter for its report (snapshotterReport);
 //   - on a native build that keeps $XDG_CACHE_HOME, the seed (xdgSeed);
@@ -233,10 +247,8 @@ const cacheExportSeconds = `awk '
 //     (awaitPush), so no solve runs while it uploads;
 //   - with the layer cache on, the cache's solve (cacheSolve). Every step is
 //     the daemon's own by then (noBuildkitGC), so it costs the export alone.
-//     Its transcript stays out of the build log: on a native build only its
-//     seconds reach the display, and on a Dockerfile build nothing does, so
-//     the log reads BuildKit's image steps, then the push's two lines. One
-//     that fails leaves nothing to store (dropCacheExport);
+//     Only its seconds reach the native build's display. One that fails
+//     leaves nothing to store (dropCacheExport);
 //   - on a native build that keeps $XDG_CACHE_HOME, the archive (xdgExport);
 //   - with the layer cache on, cacheReadyFile.
 //
@@ -247,6 +259,15 @@ func buildctlWrapper(o Options) string {
 shift
 [ "${1:-}" = build ] || exec buildctl "$bex_addr" "$@"
 `)
+	cache := o.cacheBackend() != cacheOff
+	if cache && o.Builder != BuilderNative {
+		b.WriteString(`buildctl "$bex_addr" "$@" --export-cache '` + cacheExport + `' || exit
+: > ` + imageReadyFile + `
+: > ` + cacheReadyFile + `
+exit 0
+`)
+		return b.String()
+	}
 	if o.Builder == BuilderNative {
 		b.WriteString(snapshotterReport)
 	}
@@ -255,21 +276,16 @@ shift
 	}
 	b.WriteString(`buildctl "$bex_addr" "$@" || exit
 : > ` + imageReadyFile + "\n")
-	if o.cacheBackend() != cacheOff && o.buildkitBesidePush() {
+	if cache && o.buildkitBesidePush() {
 		b.WriteString(awaitPush)
 	}
-	if o.cacheBackend() != cacheOff {
-		b.WriteString(cacheSolve)
-		if o.Builder == BuilderNative {
-			b.WriteString(`{ bex_cache "$@" || ` + dropCacheExport + `; } | ` + cacheExportSeconds + "\n")
-		} else {
-			b.WriteString(`bex_cache "$@" >/dev/null || ` + dropCacheExport + "\n")
-		}
+	if cache {
+		b.WriteString(cacheSolve + `{ bex_cache "$@" || ` + dropCacheExport + `; } | ` + cacheExportSeconds + "\n")
 	}
 	if o.xdgCache() {
 		b.WriteString(xdgExport)
 	}
-	if o.cacheBackend() != cacheOff {
+	if cache {
 		b.WriteString(`: > ` + cacheReadyFile + "\n")
 	}
 	b.WriteString("exit 0\n")

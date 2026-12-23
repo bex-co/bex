@@ -40,10 +40,19 @@ import (
 
 func dockerfileCacheOpts() Options { return s3CacheOpts() }
 
-// The image's solve is exactly the build asked for, with no --export-cache;
-// the cache's is the same build with --export-cache in place of --output.
+// nativeRegistryCacheOpts is a native build on the registry's layer cache,
+// which keeps no $XDG_CACHE_HOME (xdgCache).
+func nativeRegistryCacheOpts() Options {
+	o := cacheOpts()
+	o.Builder, o.Runtime, o.BuildCommand, o.StartCommand = BuilderNative, "node", "npm ci && npm run build", "npm start"
+	return o
+}
+
+// A native build's image solve is exactly the build asked for, with no
+// --export-cache; the cache's is the same build with --export-cache in place
+// of --output.
 func TestTheImagesSolveCarriesNoCacheExport(t *testing.T) {
-	for name, o := range map[string]Options{"dockerfile on S3": dockerfileCacheOpts(), "dockerfile on the registry": cacheOpts(), "native": xdgOpts()} {
+	for name, o := range map[string]Options{"native on S3": xdgOpts(), "native on the registry": nativeRegistryCacheOpts()} {
 		t.Run(name, func(t *testing.T) {
 			spec := s3Spec(o)
 			bk := cachePhaseIn(&spec, buildkitPhase)
@@ -78,6 +87,34 @@ func TestTheImagesSolveCarriesNoCacheExport(t *testing.T) {
 	}
 }
 
+// A Dockerfile build exports the layer cache in the image's own solve, the
+// build asked for with --export-cache added, and runs no other (w22/117):
+// Render's log shows the cache's export between the image's and the push.
+func TestADockerfileBuildExportsItsCacheInTheImagesSolve(t *testing.T) {
+	for name, o := range map[string]Options{"on S3": dockerfileCacheOpts(), "on the registry": cacheOpts()} {
+		t.Run(name, func(t *testing.T) {
+			spec := s3Spec(o)
+			if bk := cachePhaseIn(&spec, buildkitPhase); slices.Contains(bk.Args, "--export-cache") {
+				t.Fatalf("the cache's export is in the phase's arguments, not the wrapper's: %q", bk.Args)
+			}
+			r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
+			r.opts = o
+			args := append(slices.Clone(wrapperBuildArgs), "--opt", "label:x=y", "--import-cache", "type=local,src=/cache-in")
+			if out, err := r.run(args); err != nil {
+				t.Fatalf("wrapper: %v\n%s", err, out)
+			}
+			export := strings.Replace(cacheExport, cacheOutMount, r.cacheOut, 1)
+			want := "--addr=unix:///run/buildkit/buildkitd.sock " + strings.Join(args, " ") + " --export-cache " + export
+			if calls := r.calls(); len(calls) != 1 || calls[0] != want {
+				t.Errorf("solves = %q, want exactly %q", calls, want)
+			}
+			if !strings.Contains(export, ",ignore-error=true") {
+				t.Errorf("a failed export would fail the image's solve: %s", export)
+			}
+		})
+	}
+}
+
 // With the cache off there is no cache solve and nothing for cache-save.
 func TestABuildWithoutTheCacheRunsTheImagesSolveAlone(t *testing.T) {
 	o := opts()
@@ -94,8 +131,10 @@ func TestABuildWithoutTheCacheRunsTheImagesSolveAlone(t *testing.T) {
 	}
 }
 
-// The push can start the moment the image is whole: its file is there when
-// the cache's solve begins, and the cache's only once every solve is done.
+// A native build's push can start the moment the image is whole: its file is
+// there when the cache's solve begins, and the cache's only once every solve
+// is done. A Dockerfile build's push waits for the cache's export, as
+// Render's does (w22/117): neither file is there while it runs.
 func TestTheImageIsReadyBeforeTheCacheIsExported(t *testing.T) {
 	for name, o := range map[string]Options{"dockerfile": dockerfileCacheOpts(), "native": xdgOpts()} {
 		t.Run(name, func(t *testing.T) {
@@ -108,24 +147,31 @@ func TestTheImageIsReadyBeforeTheCacheIsExported(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if listed := strings.Fields(string(atCache)); !slices.Contains(listed, filepath.Base(imageReadyFile)) || slices.Contains(listed, filepath.Base(cacheReadyFile)) {
-				t.Errorf("when the cache's solve began, the output volume held %v: want the image's file alone", listed)
+			listed := strings.Fields(string(atCache))
+			imageFirst := o.Builder == BuilderNative
+			if slices.Contains(listed, filepath.Base(imageReadyFile)) != imageFirst || slices.Contains(listed, filepath.Base(cacheReadyFile)) {
+				t.Errorf("when the cache's export began, the output volume held %v; want the image's file there: %v, the cache's: false", listed, imageFirst)
 			}
-			if _, err := os.Stat(filepath.Join(r.output, filepath.Base(cacheReadyFile))); err != nil {
-				t.Errorf("the cache's file is missing after the cache's solve: %v", err)
+			for _, file := range []string{imageReadyFile, cacheReadyFile} {
+				if _, err := os.Stat(filepath.Join(r.output, filepath.Base(file))); err != nil {
+					t.Errorf("%s is missing after the cache's export: %v", file, err)
+				}
 			}
 		})
 	}
 }
 
-// The cache's solve stays out of the log: a Dockerfile build shows nothing of
-// it, and a native build hands its display the seconds alone.
-func TestTheCachesSolveStaysOutOfTheLog(t *testing.T) {
+// A Dockerfile build's log is BuildKit's transcript, and it shows the cache's
+// export right after the image's, as Render's does (w22/117). A native
+// build's cache solve stays out of its log, which hands its display the
+// seconds alone.
+func TestTheCachesExportShowsInADockerfileBuildsLogOnly(t *testing.T) {
 	r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
 	r.opts = dockerfileCacheOpts()
 	out, err := r.run(wrapperBuildArgs)
-	if err != nil || strings.Contains(out, "#26") || strings.Contains(out, exportLine) || !strings.Contains(out, "#9 the image's solve") {
-		t.Errorf("dockerfile: err=%v\n%s", err, out)
+	want := "#9 the image's solve\n#26 exporting cache to client directory\n#26 preparing build cache for export\n#26 writing layer sha256:77aa01 3.1s done\n#26 DONE 12.3s\n"
+	if err != nil || out != want {
+		t.Errorf("dockerfile: err=%v\n%s\nwant\n%s", err, out, want)
 	}
 	r = newWrapperRig(t, "FROM "+wrapperBase+"\n")
 	out, err = r.run(wrapperBuildArgs)
@@ -134,42 +180,46 @@ func TestTheCachesSolveStaysOutOfTheLog(t *testing.T) {
 	}
 }
 
-// A cache's solve that fails leaves the build what it was, a success, and
-// cache-save nothing to store; an image's solve that fails says no image.
+// A native build's cache solve that fails leaves the build what it was, a
+// success, and cache-save nothing to store (a Dockerfile build's export is
+// BuildKit's to ignore, TestADockerfileBuildExportsItsCacheInTheImagesSolve);
+// an image's solve that fails says no image, and no cache either.
 func TestAFailedCacheExportLeavesTheBuildSuccessful(t *testing.T) {
-	for name, o := range map[string]Options{"dockerfile": dockerfileCacheOpts(), "native": xdgOpts()} {
-		t.Run(name, func(t *testing.T) {
-			r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
-			r.opts = o
-			if out, err := r.run(wrapperBuildArgs, "FAKE_CACHE_FAIL=1"); err != nil {
-				t.Fatalf("a failed cache export failed the build: %v\n%s", err, out)
-			}
-			for _, file := range []string{imageReadyFile, cacheReadyFile} {
-				if _, err := os.Stat(filepath.Join(r.output, filepath.Base(file))); err != nil {
-					t.Errorf("%s: %v", file, err)
-				}
-			}
-			if entries, _ := os.ReadDir(r.cacheOut); len(entries) != 0 {
-				t.Errorf("the failed export's remains were left for cache-save: %v", entries)
-			}
-		})
-	}
 	r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
-	if _, err := r.run(wrapperBuildArgs, "FAKE_BUILD_RC=7"); err == nil {
-		t.Fatal("a failed image's solve succeeded")
+	if out, err := r.run(wrapperBuildArgs, "FAKE_CACHE_FAIL=1"); err != nil {
+		t.Fatalf("a failed cache export failed the build: %v\n%s", err, out)
 	}
-	if entries, _ := os.ReadDir(r.output); len(entries) != 0 {
-		t.Errorf("a failed image's solve left %v", entries)
+	for _, file := range []string{imageReadyFile, cacheReadyFile} {
+		if _, err := os.Stat(filepath.Join(r.output, filepath.Base(file))); err != nil {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+	if entries, _ := os.ReadDir(r.cacheOut); len(entries) != 0 {
+		t.Errorf("the failed export's remains were left for cache-save: %v", entries)
+	}
+	for name, o := range map[string]Options{"dockerfile": dockerfileCacheOpts(), "native": xdgOpts()} {
+		r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
+		r.opts = o
+		if _, err := r.run(wrapperBuildArgs, "FAKE_BUILD_RC=7"); err == nil {
+			t.Fatalf("%s: a failed image's solve succeeded", name)
+		}
+		if entries, _ := os.ReadDir(r.output); len(entries) != 0 {
+			t.Errorf("%s: a failed image's solve left %v", name, entries)
+		}
+		if calls := r.calls(); len(calls) != 1 {
+			t.Errorf("%s: solves after a failed image's = %q", name, calls)
+		}
 	}
 }
 
 // No solve runs while the push uploads: a solve can run the tenant's code
 // again, in the pod's network, which the push's registry credential crosses.
-// BuildKit exports the cache once the push has ended, its holder gone as
-// busybox's timeout says it. A signed build's push runs after BuildKit, which
-// does not wait for it.
+// A native build's BuildKit exports the cache once the push has ended, its
+// holder gone as busybox's timeout says it. A Dockerfile build's, whose one
+// solve exported it, and a signed build's, whose push runs after BuildKit, do
+// not wait for it.
 func TestNoSolveRunsWhileThePushUploads(t *testing.T) {
-	for name, o := range map[string]Options{"dockerfile": dockerfileCacheOpts(), "native": xdgOpts()} {
+	for name, o := range map[string]Options{"native": xdgOpts(), "native on the registry": nativeRegistryCacheOpts()} {
 		t.Run(name, func(t *testing.T) {
 			r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
 			r.opts = o
@@ -223,9 +273,9 @@ func TestNoSolveRunsWhileThePushUploads(t *testing.T) {
 	signed.SignKeySecret = "cosign"
 	shared := xdgOpts()
 	shared.SharedPushCredential = true
-	for name, o := range map[string]Options{"signed": signed, "shared credential": shared} {
+	for name, o := range map[string]Options{"signed": signed, "shared credential": shared, "dockerfile": dockerfileCacheOpts()} {
 		if strings.Contains(buildctlWrapper(o), pushAliveFile) {
-			t.Errorf("%s: BuildKit waits for a push that runs after it", name)
+			t.Errorf("%s: BuildKit waits for a push that runs after its last solve", name)
 		}
 	}
 }
