@@ -123,7 +123,7 @@ VS Code signs in with bex's public client ID `vscode`. Add this to `.vscode/mcp.
 }
 ```
 
-Start the server from **MCP: List Servers** and choose **Allow** when VS Code asks to authenticate; the bex dashboard login opens in a browser, and no API key is needed. Verify with `list_services()`.
+Run **MCP: List Servers** (choose **Show locally configured servers…** if the list offers it), start **bex**, and choose **Allow** when VS Code asks to authenticate; the bex dashboard login opens in a browser, and no API key is needed. Verify with `list_services()`.
 
 ### Zed
 

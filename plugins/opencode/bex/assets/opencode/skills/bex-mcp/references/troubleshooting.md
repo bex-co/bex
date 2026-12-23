@@ -58,6 +58,7 @@ Use the current client-specific setup instructions fetched through [bex-access.m
 
 ### VS Code
 
+- If starting bex fails with "Cannot start an MCP server before the session runtime has been created", choose **Show locally configured servers…** in **MCP: List Servers** and start it there.
 - If VS Code reports "Dynamic Client Registration not supported", the server has no client ID; add `"oauth": {"clientId": "vscode"}` as in `SKILL.md`.
 
 ### Zed
