@@ -1,12 +1,12 @@
 import { ReactNode } from "react";
 import {
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
   ViewStyle,
   useWindowDimensions,
 } from "react-native";
+import { Text } from "@/components/text";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { ColorTheme } from "@/types/theme-props";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";

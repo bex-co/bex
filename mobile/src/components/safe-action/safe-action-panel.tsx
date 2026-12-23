@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { Text } from "@/components/text";
 import { Button } from "@/components/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { space, useTheme } from "@/common/theme";

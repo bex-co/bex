@@ -73,7 +73,8 @@ const adapters = {
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale }),
     Modal: ({ visible = true, ...props }) =>
       visible ? React.createElement("Modal", props) : null,
-    FlatList: ({ data, renderItem, ...props }) =>
+    // Without its ref: the plain element has none of the list's methods.
+    FlatList: ({ data, renderItem, ref: _ref, ...props }) =>
       React.createElement(
         "FlatList",
         props,

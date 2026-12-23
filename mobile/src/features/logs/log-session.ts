@@ -23,6 +23,7 @@ export type LogSessionSnapshot = {
   paused: boolean;
   unseen: number;
   skipped: boolean;
+  results: number;
   /** The lines are still those of the search before this one. */
   updating: boolean;
   reconnectAttempt: number;
@@ -86,6 +87,7 @@ export class LogSession {
       paused: buffer.paused,
       unseen: buffer.unseen,
       skipped: buffer.skipped,
+      results: buffer.results,
       updating: this.updating,
       reconnectAttempt: this.reconnectAttempt,
       tailBlockedByStoreOnlyFilters: this.tailBlockedByStoreOnlyFilters,

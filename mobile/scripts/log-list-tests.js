@@ -1,6 +1,7 @@
 // Mounts the log viewer on React Native's own FlatList, compiled from its
-// source, and counts the rows it draws. access-recovery-tests.js replaces the
-// list with a mock that draws every row each time.
+// source, over a scroll view that lays the rows out as the phone would. Counts
+// the rows drawn and reads which are in view. access-recovery-tests.js replaces
+// the list with a mock that draws every row each time.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const Module = require("node:module");
@@ -12,14 +13,114 @@ const { loadAppWith } = require("./load-app");
 const h = React.createElement;
 globalThis.__DEV__ = false;
 
-let scrollView;
+const LIST_HEIGHT = 600;
+/** The log list's scroll view. The chips above it scroll sideways. */
+let logs;
 class ScrollView extends React.Component {
-  scrollTo() {}
+  offset = 0;
+  height = 0;
+  rows = [];
+  laidOut = new Map();
+  componentDidMount() {
+    if (this.props.horizontal) return;
+    logs = this;
+    this.props.onLayout(layoutEvent(0, LIST_HEIGHT));
+    this.scheduleLayout();
+  }
+  componentDidUpdate() {
+    this.scheduleLayout();
+  }
+  componentWillUnmount() {
+    this.closed = true;
+  }
+  scheduleLayout() {
+    if (this.props.horizontal) return;
+    this.settled = false;
+    clearImmediate(this.pending);
+    this.pending = setImmediate(() => !this.closed && this.layOut());
+  }
+  /** Reports what moved in the phone's order: the content, then each row. */
+  layOut() {
+    this.settled = true;
+    this.rows = [];
+    const moved = [];
+    let y = 0;
+    for (const node of this.content.children) {
+      const number = Number(/request (\d+)/.exec(text(node))?.[1]);
+      const height = Math.max(
+        0, // The list asks for a spacer below zero at times.
+        StyleSheet.flatten(node.props.style).height ?? rowHeight(number),
+      );
+      if (!Number.isNaN(number)) this.rows.push({ number, y, height });
+      const place = `${y} ${height}`;
+      if (node.props.onLayout && this.laidOut.get(node) !== place) {
+        this.laidOut.set(node, place);
+        moved.push([node, layoutEvent(y, height)]);
+      }
+      y += height;
+    }
+    if (y !== this.height) {
+      this.height = y;
+      if (this.offset > this.end()) this.move(this.end());
+      this.props.onContentSizeChange(390, y);
+    }
+    for (const [node, event] of moved) node.props.onLayout(event);
+  }
+  end = () => Math.max(0, this.height - LIST_HEIGHT);
+  within = (y) => Math.min(Math.max(0, y), this.end());
+  scrollTo = ({ y }) => this.move(this.within(y));
+  scrollToEnd = () => this.move(this.end());
+  move(y) {
+    this.offset = y;
+    this.props.onScroll(this.event());
+  }
+  event = (velocity = 0) => ({
+    timeStamp: Date.now(),
+    nativeEvent: {
+      contentOffset: { x: 0, y: this.offset },
+      contentSize: { width: 390, height: this.height },
+      layoutMeasurement: { width: 390, height: LIST_HEIGHT },
+      velocity: { x: 0, y: velocity },
+    },
+  });
+  /**
+   * A finger moves the list by `distance`, past its edges too. A flick goes on
+   * for `momentum`, and a list past its edge returns to it.
+   */
+  drag(distance, momentum = 0) {
+    this.props.onScrollBeginDrag(this.event());
+    for (let step = 0; step < 10; step += 1)
+      this.move(this.offset + distance / 10);
+    this.props.onScrollEndDrag(this.event(momentum && 1));
+    if (!momentum && this.offset === this.within(this.offset)) return;
+    this.props.onMomentumScrollBegin(this.event());
+    for (let step = 0; step < 10; step += 1)
+      this.move(this.offset + momentum / 10);
+    this.move(this.within(this.offset));
+    this.props.onMomentumScrollEnd(this.event());
+  }
+  /** The lines in view from edge to edge, oldest first. */
+  inView = () =>
+    this.rows
+      .filter(
+        ({ y, height }) =>
+          y >= this.offset && y + height <= this.offset + LIST_HEIGHT,
+      )
+      .map(({ number }) => number);
   render() {
-    scrollView = this.props;
-    return h("ScrollView", {}, this.props.children);
+    return h(
+      "ScrollView",
+      { ref: (node) => (this.content = node) },
+      this.props.children,
+    );
   }
 }
+const layoutEvent = (y, height) => ({
+  nativeEvent: { layout: { x: 0, y, width: 390, height } },
+});
+/** How tall a line is, and the text of an empty log. Set before the viewer opens. */
+let rowHeight = () => 20;
+let fontScale = 1;
 const View = (props) => h("View", props, props.children);
 const StyleSheet = {
   create: (styles) => styles,
@@ -44,7 +145,7 @@ const reactNative = {
     addEventListener: () => ({ remove() {} }),
   },
   I18nManager: { isRTL: false },
-  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+  useWindowDimensions: () => ({ width: 390, height: 844, fontScale }),
 };
 loadAppWith({
   "react-native": reactNative,
@@ -108,6 +209,7 @@ requestLine.requestLead = (line) => {
 const { LogSession } = require("../src/features/logs/log-session");
 const { LogViewer } = require("../src/features/logs/log-viewer");
 const { ThemeProvider, themes } = require("../src/common/theme");
+const { FontScaleProvider } = require("../src/components/text");
 
 const line = (number) => ({
   id: `line-${number}`,
@@ -125,13 +227,16 @@ async function until(condition, what) {
   }
 }
 
-/** The viewer after its 100 lines of history, all of them mounted. */
-async function openViewer(capacity) {
+const range = (from, to) =>
+  Array.from({ length: to - from }, (_, index) => from + index);
+
+/** The viewer after its history: 100 lines, or what `find` has for a filter. */
+async function openViewer(capacity, find = () => range(0, 100)) {
   let callbacks;
   const session = new LogSession(
     {
-      history: async () => ({
-        logs: Array.from({ length: 100 }, (_, index) => line(99 - index)),
+      history: async (filters) => ({
+        logs: find(filters).map(line).reverse(),
         hasMore: false,
       }),
       subscribe: async (_, given) => {
@@ -144,52 +249,55 @@ async function openViewer(capacity) {
   const root = createRoot();
   const render = (theme) =>
     root.render(
-      h(ThemeProvider, { theme }, h(LogViewer, { resource: "srv-a", session })),
+      h(
+        FontScaleProvider,
+        null,
+        h(
+          ThemeProvider,
+          { theme },
+          h(LogViewer, { resource: "srv-a", session }),
+        ),
+      ),
     );
   const all = (type) => root.container.queryAll((node) => node.type === type);
   const messages = () => all("Text").filter((node) => node.props.selectable);
   const shown = () =>
     messages().map((node) => Number(/request (\d+)/.exec(text(node))[1]));
+  const press = (label) =>
+    all("Pressable")
+      .find((node) => node.props.accessibilityLabel === label)
+      .props.onPress();
+  /** Until nothing is drawn or laid out any more. */
+  const settle = async () => {
+    for (let quiet = 0; quiet < 15; quiet += 1) {
+      const { offset, height } = logs;
+      await sleep(10);
+      if (!logs.settled || offset !== logs.offset || height !== logs.height)
+        quiet = 0;
+    }
+  };
   render(themes.light);
   await until(() => session.snapshot().phase === "live", "live");
-  await until(() => shown().length > 0, "first rows");
-  // Give the list sizes, so it mounts what is around the end.
-  const rowHeight = 20;
-  const height = 100 * rowHeight;
-  const layout = (y, rowsHeight) => ({
-    nativeEvent: { layout: { x: 0, y, width: 390, height: rowsHeight } },
-  });
-  await until(() => {
-    scrollView.onLayout(layout(0, 600));
-    for (const cell of all("View").filter((node) => node.props.onLayout)) {
-      const number = /request (\d+)/.exec(text(cell))?.[1];
-      if (number) cell.props.onLayout(layout(number * rowHeight, rowHeight));
-    }
-    scrollView.onContentSizeChange(390, height);
-    scrollView.onScroll({
-      timeStamp: Date.now(),
-      nativeEvent: {
-        contentOffset: { x: 0, y: height - 600 },
-        contentSize: { width: 390, height },
-        layoutMeasurement: { width: 390, height: 600 },
-      },
-    });
-    return shown().length === 100;
-  }, "all rows mounted");
-  await sleep(200);
+  await settle();
   rowsDrawn = 0;
   return {
     root,
     session,
     render,
+    settle,
     messages,
     shown,
-    send: (number) => callbacks.onLine(line(number)),
+    send: (...numbers) =>
+      numbers.forEach((number) => callbacks.onLine(line(number))),
     screen: () => text(root.container),
-    toggle: (label) =>
-      all("Pressable")
-        .find((node) => node.props.accessibilityLabel === label)
-        .props.onPress(),
+    input: () => all("TextInput")[0],
+    press,
+    search: async (words) => {
+      const before = session.snapshot().results;
+      all("TextInput")[0].props.onChangeText(words);
+      await until(() => session.snapshot().results > before, "the results");
+      await settle();
+    },
   };
 }
 
@@ -225,17 +333,223 @@ test("a theme change restyles the mounted rows", async () => {
 test("a paused list keeps its rows, and following again shows the newest", async () => {
   const viewer = await openViewer(100);
   const before = viewer.shown();
-  viewer.toggle("logs.pause");
+  viewer.press("logs.pause");
   await until(() => viewer.screen().includes("logs.follow"), "paused");
-  for (let number = 100; number < 250; number += 1) viewer.send(number);
+  viewer.send(...range(100, 250));
   await until(() => viewer.screen().includes("logs.follow (150)"), "count");
   await sleep(200);
   assert.deepEqual(viewer.shown(), before);
   assert.equal(rowsDrawn, 0);
   assert.ok(!viewer.screen().includes("logs.skipped"));
-  viewer.toggle("logs.follow");
+  viewer.press("logs.follow");
   await until(() => viewer.shown().includes(249), "the newest line");
   assert.ok(!viewer.shown().includes(149), "older than the newest 100");
   assert.ok(viewer.screen().includes("logs.skipped"));
+  viewer.root.unmount();
+});
+
+const FOLLOWING = "logs.pause";
+const PAUSED = "logs.follow";
+/** The newest line is in view, whole, and the log follows. */
+function assertFollows(viewer, newest) {
+  assert.equal(logs.inView().at(-1), newest);
+  assert.ok(viewer.screen().includes(FOLLOWING), "follows");
+}
+
+// Lines that wrap: 30 of them, the first draw, are more than the list keeps
+// drawn around the top.
+const tall = () => 120;
+const uneven = (number) => (number % 3 === 0 ? 200 : 28);
+
+for (const [name, height] of [
+  ["that all wrap", tall],
+  ["of any height", uneven],
+])
+  test(`lines ${name} open at the newest, which stays in view`, async (t) => {
+    rowHeight = height;
+    t.after(() => (rowHeight = () => 20));
+    const viewer = await openViewer(120);
+    assertFollows(viewer, 99);
+    // Past the 120 lines it holds, where the oldest leave.
+    for (const next of [100, 101, 110, 125, 160]) {
+      viewer.send(...range(logs.inView().at(-1) + 1, next + 1));
+      await until(() => viewer.shown().includes(next), "the new line");
+      await viewer.settle();
+      assertFollows(viewer, next);
+    }
+    viewer.root.unmount();
+  });
+
+test("a search, a type and a cleared search end at the newest match", async (t) => {
+  rowHeight = uneven;
+  t.after(() => (rowHeight = () => 20));
+  const viewer = await openViewer(500, ({ text: words, types }) =>
+    words ? range(0, 40) : types ? range(0, 70) : range(0, 100),
+  );
+  assertFollows(viewer, 99);
+  await viewer.search("marker");
+  assertFollows(viewer, 39);
+  viewer.send(40);
+  await until(() => viewer.shown().includes(40), "the new match");
+  await viewer.settle();
+  assertFollows(viewer, 40);
+  await viewer.search("");
+  assertFollows(viewer, 99);
+  viewer.press("logs.type.build");
+  await until(() => viewer.shown().includes(69), "the build lines");
+  await viewer.settle();
+  assertFollows(viewer, 69);
+
+  // A pause outlives a search, which still opens at its newest match.
+  viewer.press("logs.pause");
+  await until(() => viewer.screen().includes(PAUSED), "paused");
+  logs.drag(-400);
+  await viewer.settle();
+  await viewer.search("marker");
+  assert.equal(logs.inView().at(-1), 39);
+  assert.ok(viewer.screen().includes(PAUSED));
+  // One that only a scroll up made does not.
+  viewer.press("logs.follow");
+  await viewer.settle();
+  logs.drag(-400);
+  await until(() => viewer.screen().includes(PAUSED), "paused");
+  await viewer.search("other");
+  assertFollows(viewer, 39);
+  viewer.root.unmount();
+});
+
+for (const [name, up, down] of [
+  ["drag", [-400], [600]],
+  ["flick", [-15, -900], [30, 1200]],
+])
+  test(`a ${name} up keeps the reader's place, and one to the end follows`, async (t) => {
+    rowHeight = tall;
+    t.after(() => (rowHeight = () => 20));
+    const viewer = await openViewer(100);
+    logs.drag(...up);
+    await until(() => viewer.screen().includes(PAUSED), "paused");
+    await viewer.settle();
+    const place = [logs.offset, ...logs.inView()];
+    viewer.send(...range(100, 110));
+    await until(() => viewer.screen().includes(`${PAUSED} (10)`), "count");
+    await viewer.settle();
+    assert.deepEqual([logs.offset, ...logs.inView()], place);
+    // Closer, but not there.
+    logs.drag(60);
+    await viewer.settle();
+    assert.ok(viewer.screen().includes(PAUSED));
+    logs.drag(...down);
+    await until(() => viewer.shown().includes(109), "the newest line");
+    await viewer.settle();
+    assertFollows(viewer, 109);
+
+    logs.drag(...up);
+    await until(() => viewer.screen().includes(PAUSED), "paused again");
+    viewer.send(110);
+    viewer.press("logs.follow");
+    await until(() => viewer.shown().includes(110), "the newest line");
+    await viewer.settle();
+    assertFollows(viewer, 110);
+    viewer.root.unmount();
+  });
+
+test("lines that arrive under a resting finger neither pause nor pull", async (t) => {
+  rowHeight = tall;
+  t.after(() => (rowHeight = () => 20));
+  const viewer = await openViewer(500);
+  const { offset } = logs;
+  logs.props.onScrollBeginDrag(logs.event());
+  logs.move(offset + 60); // Past the end, as it was then.
+  viewer.send(100, 101, 102);
+  await until(() => viewer.shown().includes(102), "the new lines");
+  await viewer.settle();
+  logs.move(offset - 5);
+  logs.move(offset + 5);
+  assert.equal(logs.offset, offset + 5);
+  assert.ok(viewer.screen().includes(FOLLOWING));
+  logs.props.onScrollEndDrag(logs.event());
+  await viewer.settle();
+  assertFollows(viewer, 102);
+  viewer.root.unmount();
+});
+
+test("the text of an empty log is read from its start", async (t) => {
+  rowHeight = () => 2 * LIST_HEIGHT;
+  t.after(() => (rowHeight = () => 20));
+  const viewer = await openViewer(500, () => []);
+  assert.ok(viewer.screen().includes("logs.empty"));
+  assert.equal(logs.offset, 0);
+  viewer.send(1);
+  await until(() => viewer.shown().includes(1), "the first line");
+  await viewer.settle();
+  assert.equal(logs.offset, logs.end());
+  viewer.root.unmount();
+});
+
+test("a bounce at the end, or of a log too short to scroll, does not pause", async (t) => {
+  rowHeight = tall;
+  t.after(() => (rowHeight = () => 20));
+  const viewer = await openViewer(500, ({ text: words }) =>
+    range(0, words ? 4 : 100),
+  );
+  logs.drag(200);
+  await viewer.settle();
+  assertFollows(viewer, 99);
+  await viewer.search("rare");
+  viewer.session.subscribe(({ paused }) =>
+    assert.ok(!paused, "not even briefly"),
+  );
+  logs.drag(-200);
+  await viewer.settle();
+  assertFollows(viewer, 3);
+  viewer.root.unmount();
+});
+
+test("a scroll that no finger made neither pauses nor follows", async (t) => {
+  rowHeight = tall;
+  t.after(() => (rowHeight = () => 20));
+  const viewer = await openViewer(500);
+  // As when the phone is turned: the rows and the content get shorter.
+  const turn = async (height) => {
+    rowHeight = () => height;
+    logs.scheduleLayout();
+    await viewer.settle();
+  };
+  await turn(60);
+  assertFollows(viewer, 99);
+  await turn(120);
+  assertFollows(viewer, 99);
+  logs.drag(-400);
+  await until(() => viewer.screen().includes(PAUSED), "paused");
+  await turn(60);
+  assert.equal(logs.offset, logs.end(), "moved to the new end");
+  assert.ok(viewer.screen().includes(PAUSED));
+  viewer.root.unmount();
+});
+
+// React Native keeps the old size of a text node it is not given anew, which
+// only a phone shows. What the app adds: every text is a new node, and nothing
+// else is.
+test("another text size replaces the texts and keeps the screen", async (t) => {
+  t.after(() => (fontScale = 1));
+  const viewer = await openViewer(500);
+  await viewer.search("half-typed");
+  logs.drag(-400);
+  await until(() => viewer.screen().includes(PAUSED), "paused");
+  await viewer.settle();
+  const list = logs;
+  const input = viewer.input();
+  const place = logs.inView();
+  const texts = new Set(viewer.messages());
+  fontScale = 2;
+  viewer.render(themes.light);
+  await viewer.settle();
+  assert.equal(viewer.messages().length, texts.size);
+  assert.ok(viewer.messages().every((node) => !texts.has(node)));
+  assert.equal(viewer.input(), input);
+  assert.equal(viewer.input().props.value, "half-typed");
+  assert.equal(logs, list);
+  assert.deepEqual(logs.inView(), place);
+  assert.ok(viewer.screen().includes(PAUSED));
   viewer.root.unmount();
 });

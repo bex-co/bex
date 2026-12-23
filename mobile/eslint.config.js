@@ -38,6 +38,12 @@ module.exports = defineConfig([
               message:
                 'Import the one icon set you use, as in `import Ionicons from "@expo/vector-icons/Ionicons"`: the package root ships every icon font in the app.',
             },
+            {
+              name: "react-native",
+              importNames: ["Text"],
+              message:
+                "Import Text from \"@/components/text\": React Native's own is cut off when the phone's text size changes while the app is open.",
+            },
           ],
         },
       ],

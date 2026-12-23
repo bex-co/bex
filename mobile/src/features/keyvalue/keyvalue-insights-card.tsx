@@ -1,7 +1,8 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef } from "react";
 import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { Text } from "@/components/text";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
 import { useFreshness } from "@/common/hooks/freshness";

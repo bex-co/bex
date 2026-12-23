@@ -3,7 +3,6 @@ import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   Animated,
   View,
-  Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
@@ -11,6 +10,7 @@ import {
   Modal,
   useWindowDimensions,
 } from "react-native";
+import { Text } from "@/components/text";
 import { headerActionStyle, useTheme } from "@/common/theme";
 import { ColorTheme } from "@/types/theme-props";
 

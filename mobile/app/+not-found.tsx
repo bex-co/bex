@@ -1,5 +1,6 @@
 import { Link, Stack } from "expo-router";
-import { StyleSheet, Text } from "react-native";
+import { StyleSheet } from "react-native";
+import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";

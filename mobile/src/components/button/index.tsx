@@ -1,13 +1,13 @@
 import React, { useCallback, useMemo } from "react";
 import {
   Pressable,
-  Text,
   StyleSheet,
   PressableStateCallbackType,
   StyleProp,
   ViewStyle,
   ActivityIndicator,
 } from "react-native";
+import { Text } from "@/components/text";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";
 import { ColorTheme } from "@/types/theme-props";
 import { useTheme } from "@/common/theme";

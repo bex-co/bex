@@ -1,13 +1,13 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useState } from "react";
 import {
   FlatList,
   Pressable,
   StyleSheet,
-  Text,
   TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
+import { Text } from "@/components/text";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   fonts,
@@ -19,6 +19,7 @@ import {
 } from "@/common/theme";
 import type { ColorTheme } from "@/types/theme-props";
 import { ansiSpanStyle, needsAnsiParse, parseAnsi } from "./ansi";
+import { LogList } from "./log-list";
 import { LogSession } from "./log-session";
 import { requestLead } from "./request-line";
 import type { LogFilters, LogLine, LogType } from "./types";
@@ -47,7 +48,6 @@ export function LogViewer({
   const theme = useTheme().colorTheme;
   // Beside a large-text time the message would have no room left.
   const stacked = useWindowDimensions().fontScale > 1.3;
-  const list = useRef<FlatList<LogLine>>(null);
   const [selectedType, setSelectedType] = useState<LogType | "all">(
     initialType,
   );
@@ -131,8 +131,19 @@ export function LogViewer({
         />
       </View>
 
-      <View style={[styles.status, { borderColor: theme.border }]}>
-        <Text style={{ color: theme.mutedForeground }}>
+      <View
+        style={[
+          styles.status,
+          stacked && styles.statusWrapped,
+          { borderColor: theme.border },
+        ]}
+      >
+        <Text
+          style={[
+            !stacked && styles.statusBeside,
+            { color: theme.mutedForeground },
+          ]}
+        >
           {state.tailBlockedByStoreOnlyFilters
             ? t("logs.historyOnly")
             : state.updating
@@ -142,10 +153,7 @@ export function LogViewer({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={state.paused ? t("logs.follow") : t("logs.pause")}
-          onPress={() => {
-            session.setPaused(!state.paused);
-            if (state.paused) list.current?.scrollToEnd({ animated: true });
-          }}
+          onPress={() => session.setPaused(!state.paused)}
           style={[styles.followButton, { borderColor: theme.border }]}
         >
           <Text style={{ color: theme.primary }}>
@@ -176,28 +184,22 @@ export function LogViewer({
         </Text>
       ) : null}
 
-      <FlatList
-        ref={list}
-        data={state.lines as LogLine[]}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <LogRow line={item} theme={theme} stacked={stacked} />
+      <LogList
+        key={state.results}
+        session={session}
+        lines={state.lines}
+        paused={state.paused}
+        renderLine={(line) => (
+          <LogRow line={line} theme={theme} stacked={stacked} />
         )}
-        style={state.updating && styles.updating}
-        initialNumToRender={30}
-        maxToRenderPerBatch={30}
-        windowSize={9}
-        removeClippedSubviews
-        onContentSizeChange={() => {
-          if (!state.paused) list.current?.scrollToEnd({ animated: false });
-        }}
-        ListEmptyComponent={
+        empty={
           !state.error && state.phase !== "catching_up" ? (
             <Text style={[styles.empty, { color: theme.mutedForeground }]}>
               {t("logs.empty")}
             </Text>
           ) : null
         }
+        style={state.updating && styles.updating}
       />
     </View>
   );
@@ -296,8 +298,17 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    columnGap: space.md,
   },
+  // A long message goes under the button, which it could push off the screen.
+  statusWrapped: {
+    flexWrap: "wrap-reverse",
+    rowGap: space.xs,
+    paddingVertical: space.xs,
+  },
+  statusBeside: { flex: 1 },
   followButton: {
+    flexShrink: 1,
     minHeight: 36,
     justifyContent: "center",
     borderRadius: 18,

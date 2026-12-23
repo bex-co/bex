@@ -7,7 +7,8 @@ import {
   useState,
 } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { Text } from "@/components/text";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
 import {

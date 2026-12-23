@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useApolloClient, useQuery } from "@apollo/client/react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Text } from "@/components/text";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
 import {

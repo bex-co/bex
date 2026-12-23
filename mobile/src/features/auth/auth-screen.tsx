@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { ActivityIndicator, StyleSheet, Text } from "react-native";
+import { ActivityIndicator, StyleSheet } from "react-native";
+import { Text } from "@/components/text";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/components/button";

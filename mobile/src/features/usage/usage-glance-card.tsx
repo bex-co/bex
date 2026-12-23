@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {

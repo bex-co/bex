@@ -9,7 +9,8 @@ import {
 } from "react";
 import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { useFreshness } from "@/common/hooks/freshness";

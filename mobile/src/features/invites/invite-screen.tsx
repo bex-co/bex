@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useLinkingURL } from "expo-linking";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { ActivityIndicator, StyleSheet, Text } from "react-native";
+import { ActivityIndicator, StyleSheet } from "react-native";
+import { Text } from "@/components/text";
 import { Button } from "@/components/button";
 import { MessageScreen } from "@/components/message-screen";
 import { useTranslations } from "@/common/hooks/use-translations";

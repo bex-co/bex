@@ -7,6 +7,8 @@ export type LogBufferSnapshot = {
   unseen: number;
   /** The last pause outlasted the buffer, so lines nobody saw are gone. */
   skipped: boolean;
+  /** Counts the results shown: another number, other lines from the start. */
+  results: number;
 };
 
 type Instant = { milliseconds: number; fraction: string };
@@ -35,6 +37,7 @@ export class LogBuffer {
   private unseen = 0;
   private gap = false;
   private skipped = false;
+  private results = 0;
 
   constructor(readonly capacity = 500) {
     if (!Number.isInteger(capacity) || capacity < 1) {
@@ -50,6 +53,7 @@ export class LogBuffer {
   /** Other results: they are shown at once, also while paused. */
   replace(lines: readonly LogLine[]): void {
     this.load(lines);
+    this.results += 1;
     this.unseen = 0;
     this.gap = false;
     this.skipped = false;
@@ -107,6 +111,7 @@ export class LogBuffer {
       paused: this.held !== undefined,
       unseen: this.unseen,
       skipped: this.skipped,
+      results: this.results,
     };
   }
 }

@@ -3,9 +3,9 @@ import {
   Modal,
   Pressable,
   StyleSheet,
-  Text,
   View,
 } from "react-native";
+import { Text } from "@/components/text";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import type { ColorTheme } from "@/types/theme-props";
 import type { SafeActionIntent } from "./model";

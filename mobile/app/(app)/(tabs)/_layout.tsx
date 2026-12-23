@@ -1,12 +1,7 @@
 import { Tabs } from "expo-router";
 import { NativeTabs } from "expo-router/unstable-native-tabs";
-import {
-  Platform,
-  StyleSheet,
-  Text,
-  View,
-  type ColorValue,
-} from "react-native";
+import { Platform, StyleSheet, View, type ColorValue } from "react-native";
+import { Text } from "@/components/text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fontSizes, fontWeights, useTheme, withAlpha } from "@/common/theme";
 import { useTranslations } from "@/common/hooks/use-translations";

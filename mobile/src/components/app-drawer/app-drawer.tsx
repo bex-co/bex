@@ -15,10 +15,10 @@ import {
   PanResponder,
   Pressable,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
 } from "react-native";
+import { Text } from "@/components/text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fontSizes, gutter, space } from "@/common/theme";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";
