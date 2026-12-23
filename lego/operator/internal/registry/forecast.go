@@ -276,8 +276,9 @@ func (f *Forecaster) appRepositories(ctx context.Context) (map[string]int, error
 
 // keptBuilds is how many of app's builds Zot retention keeps
 // (keptBuildsPolicies, zotStorageFor): its plan's count, or the catch-all's
-// live count. A Build Source's builds are never promoted, so the catch-all's
-// pushed window keeps them instead.
+// live count. A Build Source's builds are never promoted, so the pushed
+// window, which its workspace's policy and the catch-all share, keeps them
+// instead.
 func (f *Forecaster) keptBuilds(app *appv1alpha1.App) int {
 	if app.Spec.Type == appv1alpha1.TypeBuildSource {
 		return cmp.Or(f.RetentionCount, defaultRetentionCount)

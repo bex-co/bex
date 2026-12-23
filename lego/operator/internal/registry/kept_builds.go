@@ -44,12 +44,21 @@ import (
 // Zot picks ONE retention policy per repository, the first whose globs match
 // it (pkg/retention policyManager.getRepoPolicy, v2.1.22), and inside it gives
 // each tag to the first keepTags entry whose pattern matches
-// (getTagPolicy). So each count is a policy of its own, listing the exact
-// repositories of the Apps that carry it, ahead of the "**" catch-all every
-// other repository keeps falling to: an App with no label, a build cache
-// (<repo>_cache), sandbox snapshots, the platform builder, and a Build Source
-// carrier, whose builds are what linked services copy rather than rollback
-// targets.
+// (getTagPolicy). So each count is a policy of its own, listing the
+// workspaces whose Apps carry it as "<workspace>/*", ahead of the "**"
+// catch-all every other repository keeps falling to: sandbox snapshots
+// (snapshots/<ns>/...), the platform's own repositories, an unscoped legacy
+// repository and a workspace none of whose Apps has a label.
+//
+// A workspace's glob, not its Apps' repositories, so that a new App in a
+// workspace that already has Apps leaves the storage block as it is: its
+// credential pass then writes only its ACL, and a reload that changes no
+// storage setting restarts none of Zot's background tasks (deploy/zot).
+// Doublestar's "*" does not cross a "/", so the glob covers
+// exactly the workspace's App repositories and their build caches
+// (<repo>_cache). A cache holds only its "cache" tag and a Build Source
+// carrier's builds are never promoted, so neither has a live- tag, and the
+// second keepTags entry keeps each of them exactly as the catch-all's does.
 //
 // Whatever the count, the serving build is the newest live- tag (the operator
 // pushes it on promotion, protectServingImage) and a rolling release's build
@@ -107,28 +116,29 @@ func keptBuildsOf(app *appv1alpha1.App) (int, bool) {
 
 // keptBuildsPolicies is one retention policy per kept-builds count among apps,
 // each keeping that many live- builds besides the serving one, fewest first,
-// each listing its repositories sorted, so the same Apps always render the
-// same block and a converged Secret is never rewritten. An App
-// being deleted has no policy: its repository is going, and a deleted
-// workspace's policies leave with its Apps. Two Apps naming one repository
-// (never expected) keep the larger count.
+// each listing its workspaces' globs sorted (keptBuildsGlob), so the same
+// Apps always render the same block and a converged Secret is never
+// rewritten. An App being deleted counts for nothing: its repository is
+// going, and a deleted workspace's glob leaves with its last App. A
+// workspace's Apps share its plan's count; while a plan change relabels them
+// one by one, the workspace keeps the larger count until the last has moved.
 func keptBuildsPolicies(apps []appv1alpha1.App, retentionCount int) []zotRetentionPolicy {
-	byRepo := map[string]int{}
+	byGlob := map[string]int{}
 	for i := range apps {
 		app := &apps[i]
-		if app.DeletionTimestamp != nil || app.Spec.Type == appv1alpha1.TypeBuildSource {
+		if app.DeletionTimestamp != nil {
 			continue
 		}
 		n, ok := keptBuildsOf(app)
 		if !ok {
 			continue
 		}
-		repo := identity.ForApp(app.Name, app.Labels[appv1alpha1.LabelWorkspace]).Repo()
-		byRepo[repo] = max(byRepo[repo], n)
+		glob := keptBuildsGlob(app)
+		byGlob[glob] = max(byGlob[glob], n)
 	}
 	byCount := map[int][]string{}
-	for _, repo := range slices.Sorted(maps.Keys(byRepo)) {
-		byCount[byRepo[repo]] = append(byCount[byRepo[repo]], repo)
+	for _, glob := range slices.Sorted(maps.Keys(byGlob)) {
+		byCount[byGlob[glob]] = append(byCount[byGlob[glob]], glob)
 	}
 	policies := make([]zotRetentionPolicy, 0, len(byCount))
 	for _, n := range slices.Sorted(maps.Keys(byCount)) {
@@ -139,6 +149,16 @@ func keptBuildsPolicies(apps []appv1alpha1.App, retentionCount int) []zotRetenti
 		})
 	}
 	return policies
+}
+
+// keptBuildsGlob is the repository pattern app's count applies to: its
+// workspace's "<workspace>/*", or for an App with no workspace label its own
+// repository by name.
+func keptBuildsGlob(app *appv1alpha1.App) string {
+	if workspace := app.Labels[appv1alpha1.LabelWorkspace]; workspace != "" {
+		return workspace + "/*"
+	}
+	return identity.ForApp(app.Name, "").Repo()
 }
 
 // desiredStorage is the storage block every config write converges to: the

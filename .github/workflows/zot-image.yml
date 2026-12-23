@@ -1,0 +1,221 @@
+name: Zot image (build + verify)
+
+# Publishes bex's Zot (w37/m1146, docs/ADR060-build-worker-reliability-and-performance.md
+# D4): the release deploy/zot/UPSTREAM names plus every
+# deploy/zot/patches/*.patch, with the UI from the zui release the tag's
+# Makefile pins. The Dockerfile fails the build when the release tag no longer
+# names UPSTREAM's commit, when a patch no longer applies, when the zui
+# download's digest differs, or when the patched package's reloader tests fail.
+#
+# The binary itself cross-compiles (CGO off), but the reloader tests run on the
+# build's own architecture, so each platform builds on a runner of its own:
+# linux/amd64 (production) on ubuntu-latest, linux/arm64 (local CAPD clusters
+# on Apple silicon, and the operator's BEX_TEST_ZOT tests on ubuntu-24.04-arm)
+# on ubuntu-24.04-arm. The merge job joins the two into one index, then signs
+# it and attests its SBOM.
+#
+# This workflow publishes; it never pins. Adopting a digest is a reviewed
+# commit to deploy/gitops/base/zot.yaml (image.repository and image.tag), which
+# production, the local overlay and every dev-N stack layer over, and to the
+# other Zot pins (lego/operator/internal/build/nativerebase_integration_test.go's
+# testZotImage among them). The tags live in the public bex-operator package
+# beside the CloudNativePG, operand, CSI and Ory images.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/zot/**"
+      - ".github/workflows/zot-image.yml"
+      - "scripts/ops/install-syft.py"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zot-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/bex-co/bex-operator
+
+jobs:
+  build-amd64:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Upstream's module download, the patched package's reloader tests (about
+    # 40 s), one build, the push: 5 minutes on an arm64 workstation.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            deploy/zot
+          persist-credentials: false
+      - id: recipe
+        run: |
+          . deploy/zot/UPSTREAM
+          # The runtime image is the same release UPSTREAM patches.
+          grep -Eq "^FROM ghcr.io/project-zot/zot:v${ZOT_VERSION//./\\.}@sha256:[0-9a-f]{64}$" deploy/zot/Dockerfile \
+            || { echo "Dockerfile's runtime image is not Zot v$ZOT_VERSION by digest" >&2; exit 1; }
+          {
+            echo "tag=zot-$ZOT_VERSION-bex.$BEX_REVISION-$GITHUB_SHA"
+            echo "commit=v$ZOT_VERSION-$ZOT_COMMIT-bex.$BEX_REVISION"
+            echo "flavor=-${ZOT_EXTENSIONS//,/-}"
+            echo "version=v$ZOT_VERSION"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/zot
+          file: deploy/zot/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.recipe.outputs.version }}
+          tags: ${{ env.IMAGE }}:${{ steps.recipe.outputs.tag }}-amd64
+      # What was pushed runs on this runner's own architecture, through the
+      # release image's own entrypoint, and reports the bex commit suffix and
+      # the release's flavor.
+      - name: verify the pushed image
+        env:
+          REF: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          COMMIT: ${{ steps.recipe.outputs.commit }}
+          FLAVOR: ${{ steps.recipe.outputs.flavor }}
+        run: |
+          out=$(docker run --rm "$REF" --version 2>&1)
+          echo "$out"
+          grep -Fq "\"commit\":\"$COMMIT\"" <<<"$out" || { echo "zot --version does not report $COMMIT" >&2; exit 1; }
+          grep -Fq "\"binary-type\":\"$FLAVOR\"" <<<"$out" || { echo "zot --version does not report $FLAVOR" >&2; exit 1; }
+
+  build-arm64:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    # As build-amd64, on this runner's own architecture.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            deploy/zot
+          persist-credentials: false
+      - id: recipe
+        run: |
+          . deploy/zot/UPSTREAM
+          # The runtime image is the same release UPSTREAM patches.
+          grep -Eq "^FROM ghcr.io/project-zot/zot:v${ZOT_VERSION//./\\.}@sha256:[0-9a-f]{64}$" deploy/zot/Dockerfile \
+            || { echo "Dockerfile's runtime image is not Zot v$ZOT_VERSION by digest" >&2; exit 1; }
+          {
+            echo "tag=zot-$ZOT_VERSION-bex.$BEX_REVISION-$GITHUB_SHA"
+            echo "commit=v$ZOT_VERSION-$ZOT_COMMIT-bex.$BEX_REVISION"
+            echo "flavor=-${ZOT_EXTENSIONS//,/-}"
+            echo "version=v$ZOT_VERSION"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/zot
+          file: deploy/zot/Dockerfile
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.recipe.outputs.version }}
+          tags: ${{ env.IMAGE }}:${{ steps.recipe.outputs.tag }}-arm64
+      # What was pushed runs on this runner's own architecture, through the
+      # release image's own entrypoint, and reports the bex commit suffix and
+      # the release's flavor.
+      - name: verify the pushed image
+        env:
+          REF: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          COMMIT: ${{ steps.recipe.outputs.commit }}
+          FLAVOR: ${{ steps.recipe.outputs.flavor }}
+        run: |
+          out=$(docker run --rm "$REF" --version 2>&1)
+          echo "$out"
+          grep -Fq "\"commit\":\"$COMMIT\"" <<<"$out" || { echo "zot --version does not report $COMMIT" >&2; exit 1; }
+          grep -Fq "\"binary-type\":\"$FLAVOR\"" <<<"$out" || { echo "zot --version does not report $FLAVOR" >&2; exit 1; }
+
+  merge:
+    needs: [build-amd64, build-arm64]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            deploy/zot
+            scripts
+          persist-credentials: false
+      - id: recipe
+        run: |
+          . deploy/zot/UPSTREAM
+          echo "tag=zot-$ZOT_VERSION-bex.$BEX_REVISION-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # One index over both platforms, each still a single-platform manifest.
+      - id: index
+        env:
+          TAG: ${{ env.IMAGE }}:${{ steps.recipe.outputs.tag }}
+        run: |
+          docker buildx imagetools create --tag "$TAG" "$TAG-amd64" "$TAG-arm64"
+          index=$(docker buildx imagetools inspect --raw "$TAG")
+          platforms=$(jq -r '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort | join(",")' <<<"$index")
+          [ "$platforms" = "amd64,arm64" ] || { echo "published platforms: $platforms" >&2; exit 1; }
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$TAG")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no index digest for $TAG (got '$digest')" >&2; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.4
+      - name: Install reviewed Syft with bounded transport retries
+        timeout-minutes: 15
+        run: python3 scripts/ops/install-syft.py 1.55.0
+      - name: sign image and attest SBOM
+        env:
+          REF: ${{ env.IMAGE }}@${{ steps.index.outputs.digest }}
+          TAG: ${{ env.IMAGE }}:${{ steps.recipe.outputs.tag }}
+        run: |
+          cosign sign --yes --oidc-provider=github-actions "$REF"
+          syft "$REF" -o spdx-json > "$RUNNER_TEMP/sbom.spdx.json"
+          cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
+          echo "Published \`${TAG}@${REF#*@}\` — pin it in deploy/gitops/base/zot.yaml (image.repository, image.tag) and the other Zot pins (testZotImage)." >> "$GITHUB_STEP_SUMMARY"

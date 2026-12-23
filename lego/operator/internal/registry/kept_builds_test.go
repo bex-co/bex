@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -133,14 +134,16 @@ func TestEachPlanCountIsAPolicyAheadOfTheCatchAll(t *testing.T) {
 			t.Errorf("policy %s keeps untagged manifests", policyShape(policy))
 		}
 	}
-	// Fewest first, repositories sorted, the live rule before the pushed
-	// window in each, and the catch-all last with today's ten live builds.
-	// Each plan keeps its count of replaced builds plus the serving one:
-	// Render's "5 + current live build" (w41/m5).
+	// Fewest first, one glob per workspace sorted, the live rule before the
+	// pushed window in each, and the catch-all last with today's ten live
+	// builds. Each plan keeps its count of replaced builds plus the serving
+	// one: Render's "5 + current live build" (w41/m5). The Build Source
+	// carrier shares its workspace's glob, and a workspace whose only App is
+	// being deleted has none.
 	want := []string{
-		"tea-hobby/api,tea-hobby/web ^live-.*=6 .*=5",
-		"tea-pro/web ^live-.*=16 .*=5",
-		"tea-ent/web,tea-scale/web ^live-.*=31 .*=5",
+		"tea-hobby/* ^live-.*=6 .*=5",
+		"tea-pro/* ^live-.*=16 .*=5",
+		"tea-ent/*,tea-scale/* ^live-.*=31 .*=5",
 		"** ^live-.*=10 .*=5",
 	}
 	if !slices.Equal(got, want) {
@@ -190,7 +193,7 @@ func TestTheRegistryKeepsWhatEachPlanKeepsAndADeletedWorkspaceLeaves(t *testing.
 	if err := c.EnsureCredsFor(ctx, identity.ForApp("web", "tea-a"), "tea-a"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"tea-a/web ^live-.*=6 .*=5", "tea-b/web ^live-.*=31 .*=5", "** ^live-.*=10 .*=5"}
+	want := []string{"tea-a/* ^live-.*=6 .*=5", "tea-b/* ^live-.*=31 .*=5", "** ^live-.*=10 .*=5"}
 	if got := shapes(); !slices.Equal(got, want) {
 		t.Fatalf("stored policies = %v, want %v", got, want)
 	}
@@ -210,7 +213,7 @@ func TestTheRegistryKeepsWhatEachPlanKeepsAndADeletedWorkspaceLeaves(t *testing.
 	if err := c.EnsureCredsFor(ctx, identity.ForApp("web", "tea-a"), "tea-a"); err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"tea-a/web ^live-.*=6 .*=5", "** ^live-.*=10 .*=5"}
+	want = []string{"tea-a/* ^live-.*=6 .*=5", "** ^live-.*=10 .*=5"}
 	if got := shapes(); !slices.Equal(got, want) {
 		t.Fatalf("after the Scale workspace's deletion: stored policies = %v, want %v", got, want)
 	}
@@ -225,6 +228,92 @@ func TestTheRegistryKeepsWhatEachPlanKeepsAndADeletedWorkspaceLeaves(t *testing.
 	}
 	if got := shapes(); !slices.Equal(got, []string{"** ^live-.*=10 .*=5"}) {
 		t.Fatalf("after the last App's revoke: stored policies = %v, want the catch-all alone", got)
+	}
+}
+
+// A new App in a workspace that already has Apps changes only the ACL. bex-api
+// creates its App without the kept-builds label (apps.stampAppIdentity) and
+// its projector stamps the plan's count a moment later; neither pass moves the
+// storage block, so the App's one config write reloads Zot without restarting
+// GC, dedupe or scrub (deploy/zot, w37/m1146). Listing each App's repository
+// by name made the label's arrival a second write, and that one moved
+// storage.retention: Zot logged `config file changed` twice for one new
+// static site on production.
+func TestANewAppInAWorkspaceWithAppsWritesOnlyItsACLOnce(t *testing.T) {
+	ctx := context.Background()
+	c := keptBuildsCreds(t, keptApp("tea-a", "web", "5"))
+	if err := c.EnsureCredsFor(ctx, identity.ForApp("web", "tea-a"), "tea-a"); err != nil {
+		t.Fatal(err)
+	}
+	storage := storedConfig(t, c)["storage"]
+	version, writes := readSecret(t, c, testZotNS, "zot-config").ResourceVersion, 0
+	pass := func() {
+		t.Helper()
+		if err := c.EnsureCredsFor(ctx, identity.ForApp("api", "tea-a"), "tea-a"); err != nil {
+			t.Fatal(err)
+		}
+		if now := readSecret(t, c, testZotNS, "zot-config").ResourceVersion; now != version {
+			version, writes = now, writes+1
+		}
+	}
+
+	api := keptApp("tea-a", "api", "")
+	if err := c.Client.Create(ctx, api); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	api.Labels[appv1alpha1.LabelKeptBuilds] = "5"
+	if err := c.Client.Update(ctx, api); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+
+	if writes != 1 {
+		t.Fatalf("the new App's passes wrote zot-config %d times, want once", writes)
+	}
+	cfg := storedConfig(t, c)
+	if !reflect.DeepEqual(cfg["storage"], storage) {
+		t.Fatalf("the new App moved the storage block:\n%v\nwas\n%v", cfg["storage"], storage)
+	}
+	if !zotRepoGrants(cfg, "tea-a/api", identity.ForApp("api", "tea-a").ZotUsername(), zotReadWriteActions) {
+		t.Fatal("the new App's grant was not written")
+	}
+}
+
+// A workspace's first App does move the storage block once its count
+// arrives: its workspace's glob joins the plan's policy. That is the one new
+// App whose config write still restarts Zot's background tasks
+// (docs/ADR060 D4), and a later App of the workspace no longer does.
+func TestAWorkspacesFirstAppAddsItsGlobWhenItsCountArrives(t *testing.T) {
+	ctx := context.Background()
+	c := keptBuildsCreds(t, keptApp("tea-a", "web", "5"))
+	first := keptApp("tea-new", "web", "")
+	if err := c.Client.Create(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	shapes := func() []string {
+		t.Helper()
+		if err := c.EnsureCredsFor(ctx, identity.ForApp("web", "tea-new"), "tea-new"); err != nil {
+			t.Fatal(err)
+		}
+		storage, _ := storedConfig(t, c)["storage"].(map[string]any)
+		policies := retentionPolicies(t, storage)
+		out := make([]string, 0, len(policies))
+		for _, policy := range policies {
+			out = append(out, policyShape(policy))
+		}
+		return out
+	}
+	if got, want := shapes(), []string{"tea-a/* ^live-.*=6 .*=5", "** ^live-.*=10 .*=5"}; !slices.Equal(got, want) {
+		t.Fatalf("before the first App's count: policies = %v, want %v", got, want)
+	}
+	first.Labels[appv1alpha1.LabelKeptBuilds] = "15"
+	if err := c.Client.Update(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tea-a/* ^live-.*=6 .*=5", "tea-new/* ^live-.*=16 .*=5", "** ^live-.*=10 .*=5"}
+	if got := shapes(); !slices.Equal(got, want) {
+		t.Fatalf("after the first App's count: policies = %v, want %v", got, want)
 	}
 }
 
@@ -264,19 +353,21 @@ type pushed struct{ tag, digest string }
 // goes to the first keepTags entry whose pattern matches (getTagPolicy), and
 // an entry keeps its mostRecentlyPushedCount newest tags (NewLatestPush). A
 // manifest stays while any kept tag names it. The rendered block names
-// repositories only exactly or as "**", which is all this models;
-// scripts/verify-zot-retention.py --kept-builds runs a block of this shape on
-// the real registry.
+// repositories as "**", as "<workspace>/*", whose "*" doublestar matches
+// within one path segment as path.Match does, or exactly, which is all this
+// models; scripts/verify-zot-retention.py --kept-builds runs a block of this
+// shape on the real registry.
 func zotRetains(t *testing.T, storage map[string]any, repo string, pushes []pushed) map[string]bool {
 	t.Helper()
 	var policy map[string]any
 	for _, p := range retentionPolicies(t, storage) {
 		for _, r := range p["repositories"].([]any) {
 			pattern := r.(string)
-			if pattern != "**" && strings.ContainsAny(pattern, "*?[{\\") {
+			if pattern != "**" && strings.ContainsAny(strings.TrimSuffix(pattern, "/*"), "*?[{\\") {
 				t.Fatalf("repository pattern %q is a glob this model does not read", pattern)
 			}
-			if policy == nil && (pattern == "**" || pattern == repo) {
+			matched, _ := path.Match(pattern, repo)
+			if policy == nil && (pattern == "**" || matched) {
 				policy = p
 			}
 		}

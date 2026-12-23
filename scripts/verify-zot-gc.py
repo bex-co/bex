@@ -8,6 +8,7 @@ The old release must fail; the production-pinned image must pass.
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -58,7 +59,8 @@ def main():
         try:
             def start(version):
                 docker(
-                    "run", "-d", "--name", name, "-p", "127.0.0.1::5000",
+                    # As the caller, so the store can be read and removed.
+                    "run", "-d", "--name", name, "--user", f"{os.getuid()}:{os.getgid()}", "-p", "127.0.0.1::5000",
                     "-v", f"{root / 'config.json'}:/etc/zot/config.json:ro",
                     "-v", f"{data_directory}:/var/lib/registry", version,
                 )

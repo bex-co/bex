@@ -22,14 +22,15 @@ With --legacy it passes when the old order loses every build that went live,
 which is the defect; any other outcome fails.
 
 With --kept-builds (w7/m429) the repository carries its workspace plan's count
-as bex renders it (lego/operator/internal/registry/kept_builds.go): a policy of
-its own naming the repository exactly, listed ahead of the "**" catch-all.
-Zot applies the FIRST policy whose repositories match (pkg/retention
-getRepoPolicy), so that repository keeps only its plan's newest live- builds,
-while a second repository the same builds are pushed to stays on the
-catch-all's ten. The plan is Hobby: Render keeps "5 + current live build"
-(render.com/docs/rollbacks, w41/m5), so the policy keeps six live- builds, the
-serving one and the five it replaced.
+as bex renders it (lego/operator/internal/registry/kept_builds.go): a policy
+naming its workspace as "<workspace>/*" (w37/m1146), listed ahead of the "**"
+catch-all. Zot applies the FIRST policy whose repositories match (pkg/retention
+getRepoPolicy), so that repository and a second App's of the same workspace
+keep only their plan's newest live- builds, while a repository of another
+workspace the same builds are pushed to stays on the catch-all's ten. The plan
+is Hobby: Render keeps "5 + current live build" (render.com/docs/rollbacks,
+w41/m5), so the policy keeps six live- builds, the serving one and the five it
+replaced.
 
 With --rollback (w41/015) two repositories under that Hobby policy take twelve
 builds that each went live, then a rollback to build ROLLBACK_TO: live-13 is
@@ -57,7 +58,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-IMAGE = (
+IMAGE = os.environ.get("BEX_ZOT_IMAGE") or (
     "ghcr.io/project-zot/zot:v2.1.22@"
     "sha256:96cda11459ce6f8c60da3b03f03e9f67fd11b3ae2d82c4c04c92b3c608996080"
 )
@@ -67,13 +68,13 @@ LIVE = {"patterns": ["^live-.*"], "mostRecentlyPushedCount": 10}
 PUSHED = {"patterns": [".*"], "mostRecentlyPushedCount": 5}
 LIVE_BUILDS, LATER_BUILDS = 12, 6
 REPO = "tea-fixture/web"
-# --kept-builds: REPO is a Hobby service, whose policy keeps its 5 replaced
-# live- builds plus the serving one (kept_builds.go's servingBuild): fewer than
-# the catch-all, so the run tells which policy Zot applied. OTHER stays on the
-# catch-all.
+# --kept-builds: REPO and SIBLING are Hobby services of one workspace, whose
+# policy keeps their 5 replaced live- builds plus the serving one
+# (kept_builds.go's servingBuild): fewer than the catch-all, so the run tells
+# which policy Zot applied. OTHER, of another workspace, stays on the catch-all.
 HOBBY_KEPT_BUILDS = 5
 KEPT = {"patterns": ["^live-.*"], "mostRecentlyPushedCount": HOBBY_KEPT_BUILDS + 1}
-OTHER = "tea-other/web"
+SIBLING, OTHER = "tea-fixture/api", "tea-other/web"
 # --rollback: the build the service rolls back to, in the middle of the six
 # live builds the Hobby policy keeps.
 ROLLBACK_TO = 10
@@ -100,9 +101,10 @@ def main():
         live_kept = {REPO: KEPT["mostRecentlyPushedCount"], OTHER: KEPT["mostRecentlyPushedCount"]}
     if kept_builds:
         policies.insert(0, {
-            "repositories": [REPO], "deleteUntagged": True, "keepTags": [KEPT, PUSHED],
+            "repositories": [REPO.split("/")[0] + "/*"], "deleteUntagged": True, "keepTags": [KEPT, PUSHED],
         })
-        live_kept = {REPO: KEPT["mostRecentlyPushedCount"], OTHER: LIVE["mostRecentlyPushedCount"]}
+        live_kept = {**dict.fromkeys([REPO, SIBLING], KEPT["mostRecentlyPushedCount"]),
+                     OTHER: LIVE["mostRecentlyPushedCount"]}
     repos = list(live_kept)
     name = "bex-w8-retention-" + uuid.uuid4().hex[:10]
     with tempfile.TemporaryDirectory(prefix="bex-zot-retention-") as directory:
@@ -288,8 +290,8 @@ def main():
                     )
                     return
                 print(
-                    f"PASS: {REPO}'s own policy, listed first, kept its {live_kept[REPO]} newest live- builds; "
-                    f"{OTHER} stayed on the catch-all's {live_kept[OTHER]}"
+                    f"PASS: the policy of {REPO}'s workspace, listed first, kept the {live_kept[REPO]} newest "
+                    f"live- builds of {REPO} and {SIBLING}; {OTHER} stayed on the catch-all's {live_kept[OTHER]}"
                 )
                 return
             print(f"{order}: builds stored after retention: {sorted(kept)}")

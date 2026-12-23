@@ -1,14 +1,14 @@
 # w37 · m1146 — A new App's first push stops waiting on the Zot background pass its own ACL write starts
 
-**Worker:** worker37 **Goal:** creating an App stops restarting Zot's garbage collection, dedupe and scrub, so the App's first push is answered as an idle Zot answers it: `Uploaded in` within 3 s for the 30-byte static site, where it read `34.8s` on production pin `93e023a28f2b`, and no request of that push longer than 0.5 s in Zot's handler. **Status:** todo
+**Worker:** worker37 **Goal:** creating an App stops restarting Zot's garbage collection, dedupe and scrub, so the App's first push is answered as an idle Zot answers it: `Uploaded in` within 3 s for the 30-byte static site, where it read `34.8s` on production pin `93e023a28f2b`, and no request of that push longer than 0.5 s in Zot's handler. **Status:** todo (t002, t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](t001.md) | Pin down, against the pinned Zot, which background task a first push waits on after a `config.json` write, and what makes the second reload | 1h | — |
-| [t002](t002.md) | A new App in a workspace that already has Apps makes one `config.json` write, and it leaves the storage block as it is | 1h45m | t001 |
-| [t003](t003.md) | Carry a Zot patch: a reload that changes no storage or extension setting restarts no background task | 2h30m | t001 |
+| [t002](done/t002.md) | A new App in a workspace that already has Apps makes one `config.json` write, and it leaves the storage block as it is — **DONE** | 1h45m | t001 |
+| [t003](done/t003.md) | Carry a Zot patch: a reload that changes no storage or extension setting restarts no background task — **DONE** | 2h30m | t001 |
 | [t004](t004.md) | Pin the patched Zot on production and in the harness | 1h | t002, t003 |
 | [t005](t005.md) | Live check in `bex-canary`, then re-gate w37/m1139 | 45m | t004 |
 | [t006](t006.md) | Simplify | 20m | t002, t003, t004 |
@@ -39,3 +39,10 @@ Total: **8 tasks, ~8h15m**.
 - **Expected outcome:** every new App's first push stops landing in a pass that its own creation started. Native services gain too, since their first push also mounts the common base inside that pass. Zot stops running a scrub and a dedupe walk after each of the dozen config writes an hour that production saw on pin `ef22e67e8d9f`.
 - **Why now:** w37/m1139 is parked on this item and w37/045. With authentication cut (w37/m1139/t001), the pass is nearly all of the cold interval that is left: 48.3 s against the 8 s bar.
 - **Render parity task omitted:** no REST, GraphQL, MCP or dashboard field, error or shape changes. The parity is the timing, which t005 measures, as w37/m1139/t005 does.
+
+## Findings (2026-12-23, t001)
+
+- **The dedupe pass holds the push.** `TestAFirstPushAfterAnACLWriteWaitsOnNoBackgroundTask` (`lego/operator/internal/build/zotreload_zot_test.go`, `BEX_TEST_ZOT=1`) seeds a hundred Apps' builds on eight shared base layers, starts the pinned Zot under the operator's config with its config and htpasswd mounted as the kubelet mounts Secrets, waits out the start-up pass, grants one more App by a `..data` swap and pushes a static carrier as it. Handler time is from the request's authentication to its answer, both logged on the request's goroutine; Zot's own `latency` field is in whole seconds. On upstream v2.1.22 (this arm64 workstation), four runs read `Uploaded in 2.4s`–`4.9s`, with one to three requests held 0.6–1.7 s, each behind dedupe steps, GC, retention and scrub. One task disabled at a time: `dedupe: false` read `0.6s` with the longest request 17 ms; GC off read `4.3s` (longest 1.78 s) and scrub off `4.4s` (1.37 s). In v2.1.22 dedupe groups every blob path by digest once per pass and then takes the store's write lock for each digest while it goes through every copy, and with dedupe on every blob check and upload takes the same lock, so a layer many repositories share (the common base, `busybox`) holds the push. Scrub hashes layers without the lock (`storage.CheckLayers`). GC holds it for a whole repository: here 0.2–0.5 s per small one, on production 6 s for `bex_native-base`.
+- **What made the second reload.** bex-api writes a new App without `app.bex.co/kept-builds` (`apps.stampAppIdentity`, `lego/backend/internal/apps/service.go`), and the projector's next pass stamps it (`stampLabels`). The App controller reconciles on the label (`keptBuildsChanged`), and `desiredStorage` then listed the App's repository in its plan's policy: a second `zot-config` write, which moved the storage block. `TestANewAppInAWorkspaceWithAppsWritesOnlyItsACLOnce` counts the writes.
+- **On bex's Zot** (`deploy/zot/`, built on this workstation): the same test read `Uploaded in 0.5s`–`0.8s` in four runs, the longest request 9–13 ms, and Zot logged `background task settings unchanged, background tasks keep their schedule` for the grant.
+- **Harness knobs.** The test cuts GC's random wait before each repository (`gcMaxSchedulerDelay`, 30 s by default, read at start only) to 10 ms, so a hundred repositories' start-up GC ends in seconds rather than about 25 minutes. `BEX_TEST_ZOT_IMAGE` runs it on another image. It lands with t004's pin: on the upstream pin it fails, as intended, and `test (operator)`'s `checks` job runs it.

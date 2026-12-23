@@ -1,0 +1,14 @@
+# The Zot release the bex build patches (w37/m1146, docs/ADR060 D4). The
+# Dockerfile fetches the tag, checks that it names this commit, applies every
+# patches/*.patch to it and embeds the UI from the zui release the tag's
+# Makefile pins, checked against ZUI_SHA256. A Zot bump changes these lines
+# and the Dockerfile's runtime image together, and carries each patch forward
+# or drops it once an upstream release holds the change. BEX_REVISION counts
+# bex builds of one upstream version. ZOT_EXTENSIONS is the release image's
+# flavor, the binary-type `zot --version` reports.
+ZOT_VERSION=2.1.22
+ZOT_COMMIT=6bbc7e56db2b7a64eee589324efe5813245e3a28
+ZOT_EXTENSIONS=events,imagetrust,lint,metrics,mgmt,profile,scrub,search,sync,ui,userprefs
+ZUI_VERSION=commit-8e8457d
+ZUI_SHA256=5221a4fa7749fb1ac925c840b2e68865b5e15967fdc9c58f0a7b65433c98a0dc
+BEX_REVISION=1

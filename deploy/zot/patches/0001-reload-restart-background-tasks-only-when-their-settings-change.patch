@@ -1,0 +1,417 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 23 Dec 2026 01:00:00 -0800
+Subject: [PATCH] fix(reload): restart background tasks only when their
+ settings change
+
+HotReloader.reloadConfig stopped and started every background task on
+each config change it saw. Starting them runs GC and retention, a dedupe
+pass over every digest and scrub at once instead of on their intervals,
+and each of them holds the image store's lock while it works; with
+dedupe on, every blob HEAD, mount and upload check waits for that lock.
+A registry whose access control changes often (a new repository grant
+for each new tenant) therefore served pushes behind a full pass after
+every edit, and scrub ran after every reload rather than on its
+interval.
+
+Keep the settings the tasks are built from (the storage block, the
+extensions and the scheduler, GCMaxSchedulerDelay aside as
+StorageFingerprint leaves it aside), and restart the tasks only when a
+reload moves them. A reload that changes access control or auth alone
+loads the new config and leaves the tasks running on their schedule; the
+htpasswd watcher keeps running and follows the file as before. A storage
+or extension change still restarts them, so a retention change still
+applies at once, and a config that fails to load still changes nothing.
+---
+ pkg/cli/server/config_reloader.go            |  64 ++++-
+ pkg/cli/server/config_reloader_tasks_test.go | 265 +++++++++++++++++++
+ 2 files changed, 325 insertions(+), 4 deletions(-)
+ create mode 100644 pkg/cli/server/config_reloader_tasks_test.go
+
+diff --git a/pkg/cli/server/config_reloader.go b/pkg/cli/server/config_reloader.go
+index f31dbe1..04deaac 100644
+--- a/pkg/cli/server/config_reloader.go
++++ b/pkg/cli/server/config_reloader.go
+@@ -1,6 +1,7 @@
+ package server
+ 
+ import (
++	"bytes"
+ 	"encoding/json"
+ 	"errors"
+ 	"maps"
+@@ -17,6 +18,7 @@ import (
+ 
+ 	"zotregistry.dev/zot/v2/pkg/api"
+ 	"zotregistry.dev/zot/v2/pkg/api/config"
++	extconf "zotregistry.dev/zot/v2/pkg/extensions/config"
+ )
+ 
+ const (
+@@ -50,6 +52,10 @@ type HotReloader struct {
+ 	// running config still authenticates against.
+ 	pendingLdapPath string
+ 	pendingLdapInfo os.FileInfo
++	// the settings the background tasks were started from, at the last
++	// successful load (backgroundTaskSettings); a reload that leaves them as
++	// they are restarts no task.
++	taskSettings []byte
+ 
+ 	done chan struct{}
+ 	// mu guards stopped, which Start writes and Stop reads
+@@ -83,6 +89,9 @@ func NewHotReloader(ctlr *api.Controller, filePath, ldapCredentialsPath string)
+ 	// would otherwise be baselined as already applied and never reload
+ 	hotReloader.configInfo = statOrNil(filePath)
+ 	hotReloader.ldapInfo = statOrNil(ldapCredentialsPath)
++	// taken before the controller initialises, from the config as the file
++	// gave it, so later reloads compare a file's settings with a file's
++	hotReloader.taskSettings = backgroundTaskSettings(ctlr.Config)
+ 
+ 	return hotReloader
+ }
+@@ -272,23 +281,70 @@ func (hr *HotReloader) reloadConfig(reason string) {
+ 
+ 	ldapInfo = hr.followLdapCredentials(ldapCredentialsPath(newConfig), ldapInfo)
+ 
+-	// stop background tasks gracefully
+-	hr.ctlr.StopBackgroundTasks()
++	// Starting the background tasks runs GC and retention, a dedupe pass over
++	// every digest and scrub at once rather than on their intervals, and each
++	// of them holds the store's lock while it works. So restart them only when
++	// a setting they are built from moved: a reload that changes access
++	// control or auth alone loads the new config and leaves them running on
++	// their own schedule.
++	taskSettings := backgroundTaskSettings(newConfig)
++	restart := taskSettings == nil || !bytes.Equal(taskSettings, hr.taskSettings)
++
++	if restart {
++		hr.ctlr.Log.Info().Str("config", hr.configPath).
++			Msg("background task settings changed, restarting background tasks")
++
++		// stop background tasks gracefully
++		hr.ctlr.StopBackgroundTasks()
++	}
+ 
+ 	// load new config
+ 	hr.ctlr.LoadNewConfig(newConfig)
+ 
+-	// start background tasks based on new loaded config
+-	hr.ctlr.StartBackgroundTasks()
++	if restart {
++		// start background tasks based on new loaded config
++		hr.ctlr.StartBackgroundTasks()
++	} else {
++		hr.ctlr.Log.Info().Str("config", hr.configPath).
++			Msg("background task settings unchanged, background tasks keep their schedule")
++	}
+ 
+ 	hr.warnNonReloadableChanges(newConfig)
+ 
++	hr.taskSettings = taskSettings
+ 	hr.configInfo = configInfo
+ 	hr.ldapInfo = ldapInfo
+ 	hr.pendingLdapPath = ""
+ 	hr.pendingLdapInfo = nil
+ }
+ 
++// backgroundTaskSettings is what StartBackgroundTasks builds the scheduler and
++// its tasks from: the storage settings (GC, retention, dedupe, subpaths), the
++// extensions (scrub, search, sync, metrics, image trust, events) and the
++// scheduler's own. GCMaxSchedulerDelay is left out, as StorageFingerprint
++// leaves it out: it is set at runtime, never from the file, and a reload does
++// not change it. nil when they cannot be serialized, which always restarts.
++func backgroundTaskSettings(conf *config.Config) []byte {
++	storage := conf.CopyStorageConfig()
++	storage.GCMaxSchedulerDelay = 0
++
++	for name, subPath := range storage.SubPaths {
++		subPath.GCMaxSchedulerDelay = 0
++		storage.SubPaths[name] = subPath
++	}
++
++	settings, err := json.Marshal(struct {
++		Storage    config.GlobalStorageConfig
++		Extensions *extconf.ExtensionConfig
++		Scheduler  *config.SchedulerConfig
++	}{storage, conf.CopyExtensionsConfig(), conf.CopySchedulerConfig()})
++	if err != nil {
++		return nil
++	}
++
++	return settings
++}
++
+ // ldapCredentialsPath returns the credentials file a config refers to, which is
+ // decoded even by a load that then failed to read it.
+ func ldapCredentialsPath(conf *config.Config) string {
+diff --git a/pkg/cli/server/config_reloader_tasks_test.go b/pkg/cli/server/config_reloader_tasks_test.go
+new file mode 100644
+index 0000000..43094ee
+--- /dev/null
++++ b/pkg/cli/server/config_reloader_tasks_test.go
+@@ -0,0 +1,265 @@
++//go:build scrub
++
++package server_test
++
++import (
++	"crypto/rand"
++	"fmt"
++	"io"
++	"net/http"
++	"os"
++	"path"
++	"path/filepath"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	. "github.com/smartystreets/goconvey/convey"
++
++	"zotregistry.dev/zot/v2/pkg/api/config"
++	cli "zotregistry.dev/zot/v2/pkg/cli/server"
++	"zotregistry.dev/zot/v2/pkg/log"
++	test "zotregistry.dev/zot/v2/pkg/test/common"
++	. "zotregistry.dev/zot/v2/pkg/test/image-utils"
++	ociutils "zotregistry.dev/zot/v2/pkg/test/oci-utils"
++)
++
++// A reload restarts the background tasks (GC and retention, the dedupe pass,
++// scrub) only when a setting they are built from moved. Starting them runs
++// each at once, holding the store's lock, so restarting them for an
++// access-control edit kept a registry whose ACL changes often busy with a
++// full pass after every edit.
++func TestConfigReloaderRestartsBackgroundTasksOnlyForTheirSettings(t *testing.T) {
++	Convey("an access-control reload keeps the tasks; a storage or extension reload restarts them", t, func() {
++		logPath := test.MakeTempFilePath(t, "zot-log.txt")
++		rootDir := t.TempDir()
++		repoPath := path.Join(rootDir, "repo")
++
++		credentials := test.GetBcryptCredString("alice", "alice") + test.GetBcryptCredString("bob", "bob")
++		htpasswdPath := test.MakeHtpasswdFileFromString(t, credentials)
++
++		storeController := ociutils.GetDefaultStoreController(rootDir, log.NewLogger("debug", ""))
++		corrupted := CreateRandomImage()
++		So(WriteImageToFileSystem(corrupted, "repo", "tag1", storeController), ShouldBeNil)
++		So(WriteImageToFileSystem(CreateRandomImage(), "repo", "tag2", storeController), ShouldBeNil)
++
++		type settings struct {
++			bobReads      bool
++			scrubInterval string
++			keepOnlyTag2  bool
++		}
++
++		mkConfig := func(s settings) string {
++			bobPolicy := ""
++			if s.bobReads {
++				// the longest match wins, so the repository's own entry names alice too
++				bobPolicy = `"repo": {"policies": [{"users": ["bob"], "actions": ["read"]},
++					{"users": ["alice"], "actions": ["read", "create", "update", "delete"]}]},`
++			}
++
++			// A reload changes retention only when a count rule had it on from
++			// the start, as bex's per-plan counts do.
++			keepAll := `{"repositories": ["**"], "keepTags": [{"patterns": [".*"], "mostRecentlyPushedCount": 10}]}`
++			retention := `"retention": {"policies": [` + keepAll + `]}`
++			if s.keepOnlyTag2 {
++				retention = `"retention": {"policies": [{"repositories": ["repo"],
++					"keepTags": [{"patterns": ["^tag2$"], "mostRecentlyPushedCount": 10}]}, ` + keepAll + `]}`
++			}
++
++			return fmt.Sprintf(`{
++				"distSpecVersion": "1.1.1",
++				"storage": {
++					"rootDirectory": "%s", "dedupe": true, "gc": true,
++					"gcDelay": "1h", "gcInterval": "24h", %s
++				},
++				"http": {
++					"address": "127.0.0.1", "port": "0",
++					"auth": {"htpasswd": {"path": "%s"}},
++					"accessControl": {
++						"repositories": {
++							%s
++							"**": {"policies": [{"users": ["alice"], "actions": ["read", "create", "update", "delete"]}],
++								"defaultPolicy": []}
++						}
++					}
++				},
++				"log": {"level": "info", "output": "%s"},
++				"extensions": {"scrub": {"enable": true, "interval": "%s"}}
++			}`, rootDir, retention, htpasswdPath, bobPolicy, logPath, s.scrubInterval)
++		}
++
++		// config.json -> ..data/config.json -> ..<payload>/config.json, as the
++		// kubelet projects a Secret; each write swaps ..data.
++		mountDir := t.TempDir()
++		payloads := 0
++		project := func(content string) {
++			payloads++
++			payload := fmt.Sprintf("..payload_%d", payloads)
++			So(os.MkdirAll(filepath.Join(mountDir, payload), 0o755), ShouldBeNil)
++			So(os.WriteFile(filepath.Join(mountDir, payload, "config.json"), []byte(content), 0o600), ShouldBeNil)
++			So(os.Symlink(payload, filepath.Join(mountDir, "..data_tmp")), ShouldBeNil)
++			So(os.Rename(filepath.Join(mountDir, "..data_tmp"), filepath.Join(mountDir, "..data")), ShouldBeNil)
++
++			if payloads > 1 {
++				So(os.RemoveAll(filepath.Join(mountDir, fmt.Sprintf("..payload_%d", payloads-1))), ShouldBeNil)
++			}
++		}
++		project(mkConfig(settings{scrubInterval: "24h"}))
++		So(os.Symlink(filepath.Join("..data", "config.json"), filepath.Join(mountDir, "config.json")), ShouldBeNil)
++
++		baseURL := startServerForTaskTests(t, filepath.Join(mountDir, "config.json"))
++
++		count := func(substr string) int {
++			data, err := os.ReadFile(logPath)
++			So(err, ShouldBeNil)
++
++			return strings.Count(string(data), substr)
++		}
++		eventually := func(cond func() bool) bool {
++			for range 300 {
++				if cond() {
++					return true
++				}
++
++				time.Sleep(100 * time.Millisecond)
++			}
++
++			return false
++		}
++		status := func(user, url string) int {
++			req, err := http.NewRequest(http.MethodGet, baseURL+url, nil)
++			So(err, ShouldBeNil)
++			req.SetBasicAuth(user, user)
++
++			resp, err := http.DefaultClient.Do(req)
++			So(err, ShouldBeNil)
++			_, _ = io.Copy(io.Discard, resp.Body)
++			_ = resp.Body.Close()
++
++			return resp.StatusCode
++		}
++		tags := func() string {
++			req, err := http.NewRequest(http.MethodGet, baseURL+"/v2/repo/tags/list", nil)
++			So(err, ShouldBeNil)
++			req.SetBasicAuth("alice", "alice")
++
++			resp, err := http.DefaultClient.Do(req)
++			So(err, ShouldBeNil)
++
++			body, err := io.ReadAll(resp.Body)
++			So(err, ShouldBeNil)
++			_ = resp.Body.Close()
++
++			return string(body)
++		}
++
++		gcRun := "executing gc of orphaned blobs for " + repoPath
++		scrubRun := "scrub successfully completed for " + repoPath
++		dedupeStep := "deduping blobs for digest"
++		reloaded := "loaded new configuration settings"
++		kept := "background task settings unchanged, background tasks keep their schedule"
++		restarted := "background task settings changed, restarting background tasks"
++
++		// The start runs every task once.
++		So(eventually(func() bool { return count(gcRun) == 1 && count(scrubRun) == 1 && count(dedupeStep) > 0 }), ShouldBeTrue)
++		So(status("bob", "/v2/repo/tags/list"), ShouldEqual, http.StatusForbidden)
++
++		gcRuns, scrubRuns, dedupeSteps := count(gcRun), count(scrubRun), count(dedupeStep)
++
++		Convey("an access-control change restarts no task and is enforced at once", func() {
++			project(mkConfig(settings{bobReads: true, scrubInterval: "24h"}))
++			So(eventually(func() bool { return count(reloaded) == 1 }), ShouldBeTrue)
++			So(status("bob", "/v2/repo/tags/list"), ShouldEqual, http.StatusOK)
++
++			// A restart would run scrub and the dedupe pass at once, and GC
++			// within GCMaxSchedulerDelay.
++			time.Sleep(3 * time.Second)
++			So(count(scrubRun), ShouldEqual, scrubRuns)
++			So(count(dedupeStep), ShouldEqual, dedupeSteps)
++			So(count(gcRun), ShouldEqual, gcRuns)
++			So(count(kept), ShouldEqual, 1)
++			So(count(restarted), ShouldEqual, 0)
++
++			// The htpasswd watcher was neither closed nor restarted: a user
++			// added to the file now authenticates.
++			So(status("carol", "/v2/"), ShouldEqual, http.StatusUnauthorized)
++			htpasswd, err := os.OpenFile(htpasswdPath, os.O_APPEND|os.O_WRONLY, 0o600)
++			So(err, ShouldBeNil)
++			_, err = htpasswd.WriteString(test.GetBcryptCredString("carol", "carol"))
++			So(err, ShouldBeNil)
++			So(htpasswd.Close(), ShouldBeNil)
++			So(eventually(func() bool { return status("carol", "/v2/") == http.StatusOK }), ShouldBeTrue)
++
++			// A blob corrupted now goes unreported, as no scrub ran again...
++			layer := filepath.Join(repoPath, "blobs", "sha256", corrupted.Manifest.Layers[0].Digest.Encoded())
++			garbage := make([]byte, corrupted.Manifest.Layers[0].Size)
++			_, _ = rand.Read(garbage)
++			So(os.WriteFile(layer, garbage, 0o600), ShouldBeNil)
++			time.Sleep(3 * time.Second)
++			So(count(gcRun), ShouldEqual, gcRuns)
++			So(count(scrubRun), ShouldEqual, scrubRuns)
++			So(count(dedupeStep), ShouldEqual, dedupeSteps)
++			So(count("blobs/manifest affected"), ShouldEqual, 0)
++
++			Convey("an extension change restarts them, and scrub reports the corrupted blob", func() {
++				project(mkConfig(settings{bobReads: true, scrubInterval: "25h"}))
++				So(eventually(func() bool { return count(restarted) == 1 }), ShouldBeTrue)
++				So(eventually(func() bool { return count("blobs/manifest affected") == 1 }), ShouldBeTrue)
++				So(eventually(func() bool { return count(scrubRun) == scrubRuns+1 }), ShouldBeTrue)
++				So(count(dedupeStep), ShouldBeGreaterThan, dedupeSteps)
++
++				data, err := os.ReadFile(logPath)
++				So(err, ShouldBeNil)
++				So(string(data), ShouldContainSubstring, corrupted.Manifest.Layers[0].Digest.String())
++
++				Convey("a retention change restarts them and applies at once", func() {
++					So(tags(), ShouldContainSubstring, "tag1")
++					project(mkConfig(settings{bobReads: true, scrubInterval: "25h", keepOnlyTag2: true}))
++					So(eventually(func() bool { return count(restarted) == 2 }), ShouldBeTrue)
++					So(eventually(func() bool { return !strings.Contains(tags(), "tag1") }), ShouldBeTrue)
++					So(tags(), ShouldContainSubstring, "tag2")
++					So(count(gcRun), ShouldBeGreaterThan, gcRuns)
++				})
++			})
++
++			Convey("a config that fails to load keeps the running one and restarts nothing", func() {
++				project(`{not json`)
++				So(eventually(func() bool { return count("failed to reload config") > 0 }), ShouldBeTrue)
++				time.Sleep(2 * time.Second)
++				So(count(restarted), ShouldEqual, 0)
++				So(count(scrubRun), ShouldEqual, scrubRuns)
++				So(count(dedupeStep), ShouldEqual, dedupeSteps)
++				So(status("bob", "/v2/repo/tags/list"), ShouldEqual, http.StatusOK)
++			})
++		})
++	})
++}
++
++// startServerForTaskTests is startServerFromConfigFileURL with GC's random
++// start delay (30s by default, runtime-only) cut to milliseconds, so a GC the
++// tasks' start queues runs within the test's patience.
++func startServerForTaskTests(t *testing.T, cfgPath string) string {
++	t.Helper()
++
++	conf := config.New()
++	So(cli.LoadConfiguration(conf, cfgPath), ShouldBeNil)
++	conf.Storage.GCMaxSchedulerDelay = 10 * time.Millisecond
++
++	ctlr, hotReloader, err := cli.InitController(conf, cfgPath)
++	So(err, ShouldBeNil)
++
++	ctrlManager := test.NewControllerManager(ctlr)
++	go ctrlManager.RunServer()
++
++	stop := sync.OnceFunc(func() {
++		hotReloader.Stop()
++		ctlr.Shutdown()
++	})
++	t.Cleanup(stop)
++	Reset(stop)
++
++	ctrlManager.WaitServerReady()
++
++	return ctrlManager.BaseURL()
++}
