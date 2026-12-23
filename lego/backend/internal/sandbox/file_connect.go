@@ -155,7 +155,7 @@ func (s *Service) authorizeFileTarget(ctx context.Context, verb string, req File
 	}
 	// A file transfer is activity and wakes a suspended sandbox, as on Render.
 	if endedLive(raw) {
-		return "", osSandbox{}, sandboxEndedError(s.sandboxView(raw, ws))
+		return "", osSandbox{}, sandboxEndedError(s.sandboxView(raw))
 	}
 	raw, err = s.ensureRunning(ctx, key, ws, raw)
 	if err != nil {

@@ -932,8 +932,8 @@ func (s *Service) ownedSandbox(ctx context.Context, key, workspace, id string) (
 
 // sandboxView is a sandbox's public read shape. Render requires `region` on
 // every sandbox, and the Render SDK refuses a response without it.
-func (s *Service) sandboxView(raw osSandbox, workspace string) Sandbox {
-	box := sandboxFromOpenSandbox(raw, workspace)
+func (s *Service) sandboxView(raw osSandbox) Sandbox {
+	box := sandboxFromOpenSandbox(raw)
 	if box.Image == "" && isInternalImageURI(raw.Image.URI) {
 		box.Image = s.templateImage(raw)
 	}
@@ -967,7 +967,7 @@ func (s *Service) region() string {
 	return store.SandboxGroupRegion
 }
 
-func sandboxFromOpenSandbox(raw osSandbox, workspace string) Sandbox {
+func sandboxFromOpenSandbox(raw osSandbox) Sandbox {
 	policy := &NetworkPolicy{Default: NetworkPolicyDefault(raw.Metadata[metadataNetworkPolicy])}
 	if policy.Default == "" {
 		policy = nil
@@ -1234,7 +1234,7 @@ func (s *Service) createResolved(ctx context.Context, workspace, template string
 	}
 	s.Meter.Observe(ctx, raw)
 	s.Meter.Label(ctx, raw)
-	return s.sandboxView(raw, workspace), nil
+	return s.sandboxView(raw), nil
 }
 
 // createSpec is a create every check has passed: what OpenSandbox is asked
@@ -1987,7 +1987,7 @@ func (s *Service) list(ctx context.Context, rules bool, gate agentSessionGate) (
 			return nil, err
 		} else if ok {
 			kept = append(kept, r)
-			out = append(out, s.sandboxView(r, ws))
+			out = append(out, s.sandboxView(r))
 		}
 	}
 	if err := s.withOriginImages(ctx, ws, kept, out); err != nil {
@@ -2240,7 +2240,7 @@ func (s *Service) getLiveAs(ctx context.Context, id, verb string) (Sandbox, *osS
 	if err := s.agentSessionGate(ctx)(raw.Metadata[metadataAgentSession], id, core.KeyAgentsView); err != nil {
 		return Sandbox{}, nil, err
 	}
-	boxes := []Sandbox{s.sandboxView(raw, ws)}
+	boxes := []Sandbox{s.sandboxView(raw)}
 	if err := s.withOriginImages(ctx, ws, []osSandbox{raw}, boxes); err != nil {
 		return Sandbox{}, nil, err
 	}

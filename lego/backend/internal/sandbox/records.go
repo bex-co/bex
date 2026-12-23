@@ -142,7 +142,7 @@ func (s *Service) recordExpiry(ctx context.Context, raw osSandbox, expiresAt *ti
 // An ended sandbox serves no port: Render deletes its ports with it.
 func (s *Service) recordEnded(ctx context.Context, ws string, raw osSandbox) {
 	at := s.Now().UTC()
-	box := s.sandboxView(raw, ws)
+	box := s.sandboxView(raw)
 	if box.ID != "" {
 		s.dropExposedPorts(ctx, ws, box.ID)
 	}

@@ -58,7 +58,7 @@ type trustAdmission struct {
 }
 
 func (s *Service) trustAdmissionFor(ctx context.Context, workspaceID, agent string, byoKey bool) (trustAdmission, error) {
-	if !s.platformCounted(workspaceID, agent, byoKey) {
+	if !s.platformCounted(agent, byoKey) {
 		return trustAdmission{}, nil
 	}
 	status, err := agentsession.ReadSpendStatus(ctx, s.Spend, s.sheet(), workspaceID, s.Now().UTC())
@@ -252,10 +252,9 @@ func withSpend(view Environment, status agentsession.SpendStatus) Environment {
 	return view
 }
 
-// platformCounted reports whether agent's sessions in workspaceID count
-// toward the trust tier: a bex-owned route serves them (byoKey: the
-// workspace set its own key, which takes the claude profile off its route)
-// and the spend store is wired.
-func (s *Service) platformCounted(workspaceID, agent string, byoKey bool) bool {
+// platformCounted reports whether agent's sessions count toward the trust
+// tier: a bex-owned route serves them (byoKey: the workspace set its own key,
+// which takes the claude profile off its route) and the spend store is wired.
+func (s *Service) platformCounted(agent string, byoKey bool) bool {
 	return s.Spend != nil && agentsession.PlatformRouteMeters(agent, byoKey)
 }

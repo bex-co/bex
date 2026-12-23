@@ -5052,12 +5052,14 @@ func parseNotifyOnFail(v string) (string, error) {
 	return normalizeNotifyOnFail(v)
 }
 
-// parseSubdomainPolicy is normalizeSubdomainPolicy for a value the caller sent.
-func parseSubdomainPolicy(v string) (string, error) {
+// parseSubdomainPolicy refuses a value the caller sent that
+// normalizeSubdomainPolicy would refuse, and "" as well.
+func parseSubdomainPolicy(v string) error {
 	if v == "" {
-		return "", errEmptyEnum("renderSubdomainPolicy", "enabled|disabled")
+		return errEmptyEnum("renderSubdomainPolicy", "enabled|disabled")
 	}
-	return normalizeSubdomainPolicy(v)
+	_, err := normalizeSubdomainPolicy(v)
+	return err
 }
 
 // normalizeType resolves the requested service type, tracking Render's
@@ -7366,7 +7368,7 @@ func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (
 	if err != nil {
 		return AppView{}, err
 	}
-	if _, err := parseSubdomainPolicy(policy); err != nil {
+	if err := parseSubdomainPolicy(policy); err != nil {
 		return AppView{}, err
 	}
 	var view AppView

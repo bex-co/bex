@@ -400,7 +400,7 @@ func fullyWiredServer() *Server {
 	v := reflect.ValueOf(srv).Elem()
 	for i := 0; i < v.NumField(); i++ {
 		f := v.Field(i)
-		if f.Kind() != reflect.Ptr || f.Type().Elem().Kind() != reflect.Struct || !f.CanSet() {
+		if f.Kind() != reflect.Pointer || f.Type().Elem().Kind() != reflect.Struct || !f.CanSet() {
 			continue
 		}
 		if embedsBase(f.Type().Elem()) {

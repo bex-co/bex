@@ -28,6 +28,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // Invalid source selectors and image references must fail before allocating a
@@ -220,7 +221,7 @@ func TestTriggerRefusesDeployOnlyMixesAcrossAdapters(t *testing.T) {
 				var (
 					ds        *fakeStore
 					svc       *Service
-					cl        = fakeClient()
+					cl        client.Client
 					wantCount int
 				)
 				switch tc.kind {

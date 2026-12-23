@@ -997,24 +997,16 @@ func (ds datastoreEntry) expectedFrom(kind string, window time.Time) time.Time {
 // processDatastoreWindow measures every applicable meter for one datastore.
 // The live loop gives each meter an independent cursor; this seam runs them
 // together for tests and explicit one-window processing.
-func (s *Service) processDatastoreWindow(ctx context.Context, ds datastoreEntry, window time.Time) bool {
-	kinds := ds.meterKinds()
+func (s *Service) processDatastoreWindow(ctx context.Context, ds datastoreEntry, window time.Time) {
 	var wg sync.WaitGroup
-	results := make(chan bool, len(kinds))
-	for _, kind := range kinds {
+	for _, kind := range ds.meterKinds() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results <- s.processDatastoreMeterWindow(ctx, ds, kind, window)
+			s.processDatastoreMeterWindow(ctx, ds, kind, window)
 		}()
 	}
 	wg.Wait()
-	close(results)
-	ok := true
-	for result := range results {
-		ok = ok && result
-	}
-	return ok
 }
 
 func (s *Service) processDatastoreMeterWindow(ctx context.Context, ds datastoreEntry, kind string, window time.Time) bool {

@@ -158,12 +158,13 @@ func (s *Service) loadProjectLogResources(ctx context.Context, project string) (
 	return s.Projects.ProjectLogResources(ctx, project)
 }
 
-func (s *Service) resolveProjectView(ctx context.Context, v projectView, followed map[string]bool) (string, []savedsearch.Resource, error) {
+func (s *Service) resolveProjectView(ctx context.Context, v projectView, followed map[string]bool) ([]savedsearch.Resource, error) {
 	workspace, all, err := s.loadProjectLogResources(ctx, v.project)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	return s.scopeProjectView(ctx, workspace, all, v, followed)
+	_, resources, err := s.scopeProjectView(ctx, workspace, all, v, followed)
+	return resources, err
 }
 
 func (s *Service) scopeProjectView(ctx context.Context, workspace string, all []savedsearch.Resource, v projectView, followed map[string]bool) (string, []savedsearch.Resource, error) {
@@ -600,8 +601,7 @@ type projectFollowEnd struct {
 // revoked, the scope past the cap), ends the whole tail with that error.
 func (s *Service) followProject(ctx context.Context, v projectView, q LogQuery, initial []savedsearch.Resource, emit func(LogEntry) error, heartbeat func() error) error {
 	return s.followDynamicScope(ctx, q, initial, func(ctx context.Context, followed map[string]bool) ([]savedsearch.Resource, error) {
-		_, next, err := s.resolveProjectView(ctx, v, followed)
-		return next, err
+		return s.resolveProjectView(ctx, v, followed)
 	}, emit, heartbeat)
 }
 

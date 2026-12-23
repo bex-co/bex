@@ -463,7 +463,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 	if err := s.checkStorageCap(ctx, raw, "snapshot"); err != nil {
 		return Snapshot{}, err
 	}
-	box, err := s.withRules(ctx, ws, s.sandboxView(raw, ws))
+	box, err := s.withRules(ctx, ws, s.sandboxView(raw))
 	if err != nil {
 		return Snapshot{}, err
 	}

@@ -121,7 +121,7 @@ func buildMessage(from, to, subject, text, html string) []byte {
 	if tp, err := mw.CreatePart(textproto.MIMEHeader{
 		"Content-Type": {`text/plain; charset="utf-8"`},
 	}); err == nil {
-		tp.Write([]byte(crlf(text)))
+		_, _ = tp.Write([]byte(crlf(text))) // into body, a bytes.Buffer: it cannot fail
 	}
 	if hp, err := mw.CreatePart(textproto.MIMEHeader{
 		"Content-Type":              {`text/html; charset="utf-8"`},
@@ -130,7 +130,7 @@ func buildMessage(from, to, subject, text, html string) []byte {
 		// HTML lines routinely exceed SMTP's 998-byte limit; quoted-printable
 		// soft-wraps them while keeping the source human-readable.
 		qw := quotedprintable.NewWriter(hp)
-		qw.Write([]byte(html))
+		_, _ = qw.Write([]byte(html))
 		qw.Close()
 	}
 	mw.Close()

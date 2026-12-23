@@ -221,7 +221,7 @@ func TestCronRunReadsNameTheirActorsOnRESTGraphQLAndMCP(t *testing.T) {
 }
 
 func TestCronRunCancelNamesTheCanceler(t *testing.T) {
-	svc, actors := cronWithActors(t)
+	svc, _ := cronWithActors(t)
 	live := ids.Derive(ids.CronRun, "nightly-run-live")
 	run, err := svc.CancelCronRun(asUser(context.Background(), "id-bob"), "nightly", live)
 	if err != nil || run.Status != cronRunCanceled || run.CanceledBy != "bob@example.com" {
@@ -229,7 +229,7 @@ func TestCronRunCancelNamesTheCanceler(t *testing.T) {
 	}
 
 	// Render's DELETE …/runs records the same.
-	svc, actors = cronWithActors(t)
+	svc, actors := cronWithActors(t)
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()

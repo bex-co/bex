@@ -419,7 +419,7 @@ func TestSetSubdomainPolicyRefusesNonRoutableTypes(t *testing.T) {
 func TestSetSubdomainPolicyRoutableTypesStillWork(t *testing.T) {
 	for _, svcType := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypeStaticSite} {
 		// enabled always succeeds.
-		svc, cl := newService(nil, typedApp("svc", svcType))
+		svc, _ := newService(nil, typedApp("svc", svcType))
 		if _, err := svc.SetSubdomainPolicy(context.Background(), "svc", appv1alpha1.SubdomainPolicyEnabled); err != nil {
 			t.Fatalf("SetSubdomainPolicy(%s, enabled): %v", svcType, err)
 		}
@@ -433,7 +433,7 @@ func TestSetSubdomainPolicyRoutableTypesStillWork(t *testing.T) {
 		// disabled WITH a custom host is permitted and lands in the spec.
 		withHost := typedApp("host", svcType)
 		withHost.Spec.Hosts = []string{"ex.example.com"}
-		svc, cl = newService(nil, withHost)
+		svc, cl := newService(nil, withHost)
 		if _, err := svc.SetSubdomainPolicy(context.Background(), "host", appv1alpha1.SubdomainPolicyDisabled); err != nil {
 			t.Fatalf("SetSubdomainPolicy(%s, disabled) with host: %v", svcType, err)
 		}

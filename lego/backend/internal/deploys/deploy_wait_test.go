@@ -105,7 +105,6 @@ func TestRollbackWaitsForTheDeployInFlight(t *testing.T) {
 // the first in the pending slot.
 func TestImageOverrideDeployWaitsForTheDeployInFlight(t *testing.T) {
 	ds, svc, _ := imageServiceRollingOut(t)
-	before := getApp(t, svc.Client, "web")
 
 	first, err := svc.Trigger(context.Background(), "web", TriggerParams{ImageURL: "web:v3"})
 	if err != nil || first.Status != store.DeployQueued || first.Image != "web:v3" {
@@ -116,7 +115,7 @@ func TestImageOverrideDeployWaitsForTheDeployInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before = getApp(t, svc.Client, "web") // the hook token lives on the App
+	before := getApp(t, svc.Client, "web") // the hook token lives on the App
 	w := httptest.NewRecorder()
 	svc.DeployHookHandler().ServeHTTP(w, httptest.NewRequest(http.MethodPost,
 		"/v1/deploy-hooks?key="+url.QueryEscape(deployHookTokenFromURL(t, hook.URL))+"&imgURL="+url.QueryEscape("web:v4"), nil))

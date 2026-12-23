@@ -508,7 +508,7 @@ func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID st
 		}
 	}
 	if endedLive(raw) {
-		return "", osSandbox{}, sandboxEndedError(s.sandboxView(raw, ws))
+		return "", osSandbox{}, sandboxEndedError(s.sandboxView(raw))
 	}
 	raw, err = s.ensureRunning(ctx, key, ws, raw)
 	if err != nil {

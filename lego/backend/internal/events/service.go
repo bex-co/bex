@@ -1392,7 +1392,7 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 	if err != nil {
 		return nil, err
 	}
-	return s.listFetched(ctx, a, service, filter)
+	return s.listFetched(ctx, a, filter)
 }
 
 // listWith is List for an adapter whose arguments FilterOf may refuse: it
@@ -1407,14 +1407,14 @@ func (s *Service) listWith(ctx context.Context, service string, filter func() (F
 	if err != nil {
 		return nil, err
 	}
-	return s.listFetched(ctx, a, service, f)
+	return s.listFetched(ctx, a, f)
 }
 
 // listFetched is List for a service the caller already authorized, which
 // AuthorizeApp returns only while no delete was accepted. Adapters authorize
 // first (AuthorizeAppAs with the List verb) so an unauthorized caller reads
 // the authz refusal before any filter argument is judged.
-func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, service string, filter Filter) ([]Event, error) {
+func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, filter Filter) ([]Event, error) {
 	if s.Store == nil {
 		return nil, core.ErrEventsUnavailable
 	}

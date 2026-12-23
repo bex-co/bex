@@ -80,29 +80,29 @@ func (p *WorkspacePurger) PurgeWorkspace(ctx context.Context, workspaceID string
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if _, err := purgeWorkspace(ctx, p.Service, p.Repo, workspaceID, time.Now()); err != nil {
+	if err := purgeWorkspace(ctx, p.Service, p.Repo, workspaceID, time.Now()); err != nil {
 		log.Printf("object storage: the purge of deleted workspace %s is left to the hourly sweep: %v", workspaceID, err)
 	}
 	return nil
 }
 
 // purgeWorkspace removes every object under <tea-id>/ in every region, then
-// drops the workspace's rows retired more than PurgeHold before now, and reports
-// how many objects it removed. It retires any live row first (a no-op after
-// DeleteTenant), so no pub- host answers while the objects go, and stamps the
-// attempt so a purge that keeps failing waits behind the others. It tries every
-// region and returns every failure, leaving the rows in place unless all of them
-// succeeded. now must be read before the prefix is listed, so a purge that drops
-// the rows has listed everything that arrived within the hold.
-func purgeWorkspace(ctx context.Context, svc *Service, repo PurgeRepository, workspaceID string, now time.Time) (removed int, err error) {
+// drops the workspace's rows retired more than PurgeHold before now. It retires
+// any live row first (a no-op after DeleteTenant), so no pub- host answers while
+// the objects go, and stamps the attempt so a purge that keeps failing waits
+// behind the others. It tries every region and returns every failure, leaving
+// the rows in place unless all of them succeeded. now must be read before the
+// prefix is listed, so a purge that drops the rows has listed everything that
+// arrived within the hold.
+func purgeWorkspace(ctx context.Context, svc *Service, repo PurgeRepository, workspaceID string, now time.Time) error {
 	if !svc.Enabled() {
-		return 0, ErrNotConfigured
+		return ErrNotConfigured
 	}
 	if _, err := repo.RetireObjectBuckets(ctx, workspaceID); err != nil {
-		return 0, fmt.Errorf("retire buckets: %w", err)
+		return fmt.Errorf("retire buckets: %w", err)
 	}
 	if err := repo.MarkObjectStoragePurgeAttempt(ctx, workspaceID, now); err != nil {
-		return 0, fmt.Errorf("stamp purge attempt: %w", err)
+		return fmt.Errorf("stamp purge attempt: %w", err)
 	}
 	// The parts of an unfinished upload are in no listing of the prefix: abort them first,
 	// so none can complete into it after it is emptied.
@@ -110,14 +110,14 @@ func purgeWorkspace(ctx context.Context, svc *Service, repo PurgeRepository, wor
 	if abortErr != nil {
 		abortErr = fmt.Errorf("abort multipart uploads: %w", abortErr)
 	}
-	removed, err = svc.deleteWorkspacePrefix(ctx, workspaceID)
+	_, err := svc.deleteWorkspacePrefix(ctx, workspaceID)
 	if err := errors.Join(abortErr, err); err != nil {
-		return removed, err
+		return err
 	}
 	if err := repo.FinishObjectStoragePurge(ctx, workspaceID, now.Add(-PurgeHold)); err != nil {
-		return removed, fmt.Errorf("drop rows: %w", err)
+		return fmt.Errorf("drop rows: %w", err)
 	}
-	return removed, nil
+	return nil
 }
 
 // deleteWorkspacePrefix removes every object under <tea-id>/ in every region and

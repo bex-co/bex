@@ -130,7 +130,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		member, err := pickMember(in.UserID)
 		if err != nil {
 			// Authorize before judging userId's presence, as GraphQL does.
-			if _, authErr := s.authorizeChangeRole(ctx, core.NamedWorkspace(ctx), ""); authErr != nil {
+			if authErr := s.authorizeChangeRole(ctx, core.NamedWorkspace(ctx), ""); authErr != nil {
 				return nil, MemberView{}, authErr
 			}
 			return nil, MemberView{}, err
@@ -146,7 +146,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in removeMemberArgs) (*mcp.CallToolResult, okResult, error) {
 		member, err := pickMember(in.UserID)
 		if err != nil {
-			if _, authErr := s.authorizeRemove(ctx, core.NamedWorkspace(ctx), ""); authErr != nil {
+			if authErr := s.authorizeRemove(ctx, core.NamedWorkspace(ctx), ""); authErr != nil {
 				return nil, okResult{}, authErr
 			}
 			return nil, okResult{}, err

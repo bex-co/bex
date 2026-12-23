@@ -951,8 +951,7 @@ func TestWebhookPushCROnlyAppSkipsDeployRow(t *testing.T) {
 // hash+message and just drops authorAt. Offsets normalize to UTC.
 func TestPushEventCommitInfo(t *testing.T) {
 	var ev pushEvent
-	payload := `{"ref":"refs/heads/main","head_commit":{"id":"abc123","message":"automated blog post","timestamp":"2026-07-19T08:58:44+02:00"}}`
-	payload = `{"ref":"refs/heads/main","after":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head_commit":{"id":"abc123","message":"automated blog post","timestamp":"2026-07-19T08:58:44+02:00"}}`
+	payload := `{"ref":"refs/heads/main","after":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head_commit":{"id":"abc123","message":"automated blog post","timestamp":"2026-07-19T08:58:44+02:00"}}`
 	if err := json.Unmarshal([]byte(payload), &ev); err != nil {
 		t.Fatal(err)
 	}

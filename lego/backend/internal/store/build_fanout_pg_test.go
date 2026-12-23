@@ -314,7 +314,6 @@ func TestPGStoreDeferredBuildDeployScopeRoundTripAndSupersededReap(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gen++
 	def1, deferred, err := s.CreateDeferredDeploy(WithBuildDeployScope(ctx, BuildDeployScopeCustom), Deploy{AppID: carrier.ID, Trigger: TriggerAPI}, DeferredRequest{})
 	if err != nil || !deferred {
 		t.Fatalf("def1 = (%+v, %v, %v)", def1, deferred, err)

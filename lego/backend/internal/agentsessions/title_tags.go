@@ -85,7 +85,7 @@ type replaceTagsRequest struct {
 // them: a caller with no access reads that refusal and its denied audit row,
 // never how to shape the call (w34-routine/294).
 func (s *Service) refuseMissingTags(ctx context.Context, sessionID string) error {
-	if _, _, err := s.authorizeSessionAs(ctx, "agentsessions.ReplaceTags", core.RelCanOperate, sessionID); err != nil {
+	if err := s.authorizeSessionAs(ctx, "agentsessions.ReplaceTags", core.RelCanOperate, sessionID); err != nil {
 		return err
 	}
 	return errTagsRequired()

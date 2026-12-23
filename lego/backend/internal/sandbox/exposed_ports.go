@@ -307,7 +307,7 @@ func (s *Service) readPortSandbox(ctx context.Context, relation, id string, port
 	if !idleTracked(raw) {
 		return "", Sandbox{}, sandboxNotFound(id)
 	}
-	return ws, s.sandboxView(raw, ws), nil
+	return ws, s.sandboxView(raw), nil
 }
 
 // exposedSet is the box's exposed ports, lowest first. An ended sandbox

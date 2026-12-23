@@ -445,8 +445,7 @@ func (sw *Sweeper) sweepOne(ctx context.Context, w store.ObjectStorageWorkspace)
 // every region, then its bucket and usage rows. A region that cannot be reached
 // fails the purge and leaves the rows, stamped, for the next pass.
 func (sw *Sweeper) PurgeWorkspace(ctx context.Context, workspaceID string) error {
-	_, err := purgeWorkspace(ctx, sw.svc, sw.repo, workspaceID, sw.Now())
-	return err
+	return purgeWorkspace(ctx, sw.svc, sw.repo, workspaceID, sw.Now())
 }
 
 // SweepWorkspace sweeps one live workspace, region by region, and reports

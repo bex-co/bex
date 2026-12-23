@@ -628,7 +628,7 @@ var servicePatchTable = []servicePatchOp{
 		fields:  []string{"RenderSubdomainPolicy"},
 		present: func(p ServicePatch) bool { return p.RenderSubdomainPolicy != nil },
 		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			if _, err := parseSubdomainPolicy(*p.RenderSubdomainPolicy); err != nil {
+			if err := parseSubdomainPolicy(*p.RenderSubdomainPolicy); err != nil {
 				return err
 			}
 			normalized, err := s.checkSubdomainPolicy(ctx, probe, *p.RenderSubdomainPolicy)

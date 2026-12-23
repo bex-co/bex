@@ -251,7 +251,7 @@ func nonBooleanIn(schema graphql.Schema, t ast.Type, value any) (any, bool) {
 	case *ast.Named:
 		if t.Name != nil {
 			if typ := schema.Type(t.Name.Value); typ != nil {
-				return nonBooleanInType(schema, typ, value)
+				return nonBooleanInType(typ, value)
 			}
 		}
 	}
@@ -259,20 +259,20 @@ func nonBooleanIn(schema graphql.Schema, t ast.Type, value any) (any, bool) {
 }
 
 // nonBooleanInType is nonBooleanIn for a type already resolved.
-func nonBooleanInType(schema graphql.Schema, t graphql.Type, value any) (any, bool) {
+func nonBooleanInType(t graphql.Type, value any) (any, bool) {
 	switch t := t.(type) {
 	case *graphql.NonNull:
-		return nonBooleanInType(schema, t.OfType, value)
+		return nonBooleanInType(t.OfType, value)
 	case *graphql.List:
 		if items, ok := value.([]any); ok {
 			for _, item := range items {
-				if bad, found := nonBooleanInType(schema, t.OfType, item); found {
+				if bad, found := nonBooleanInType(t.OfType, item); found {
 					return bad, true
 				}
 			}
 			return nil, false
 		}
-		return nonBooleanInType(schema, t.OfType, value)
+		return nonBooleanInType(t.OfType, value)
 	case *graphql.Scalar:
 		if _, ok := value.(bool); ok || value == nil || t != graphql.Boolean {
 			return nil, false
@@ -285,7 +285,7 @@ func nonBooleanInType(schema graphql.Schema, t graphql.Type, value any) (any, bo
 		}
 		for fieldName, field := range t.Fields() {
 			if fv, given := fields[fieldName]; given {
-				if bad, found := nonBooleanInType(schema, field.Type, fv); found {
+				if bad, found := nonBooleanInType(field.Type, fv); found {
 					return bad, true
 				}
 			}

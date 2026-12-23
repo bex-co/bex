@@ -645,24 +645,22 @@ func (s *Service) RevokeOrganizationInvite(ctx context.Context, orgID, inviteID 
 // presence) before calling it; see authorizeChangeRole. The checks run in
 // the verb's own order after its member resolution, which an empty member
 // passes through unchanged.
-func (s *Service) authorizeChangeOrganizationRole(ctx context.Context, orgID, member string) (context.Context, error) {
+func (s *Service) authorizeChangeOrganizationRole(ctx context.Context, orgID, member string) error {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeMintClass(ctx); err != nil {
-		return ctx, err
+		return err
 	}
-	err := s.AuthorizeOnTargetAs(ctx, core.AuditVerbOrgRoleChanged, core.RelCanManage, core.OrganizationObject(orgID), core.MemberTarget(member))
-	return ctx, err
+	return s.AuthorizeOnTargetAs(ctx, core.AuditVerbOrgRoleChanged, core.RelCanManage, core.OrganizationObject(orgID), core.MemberTarget(member))
 }
 
 // authorizeRemoveFromOrganization is RemoveFromOrganization's head, for the
 // same adapters and reason; see authorizeChangeRole.
-func (s *Service) authorizeRemoveFromOrganization(ctx context.Context, orgID, member string) (context.Context, error) {
+func (s *Service) authorizeRemoveFromOrganization(ctx context.Context, orgID, member string) error {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeMintClass(ctx); err != nil {
-		return ctx, err
+		return err
 	}
-	err := s.AuthorizeOnTargetAs(ctx, core.AuditVerbOrgMemberRemoved, core.RelCanManage, core.OrganizationObject(orgID), core.MemberTarget(member))
-	return ctx, err
+	return s.AuthorizeOnTargetAs(ctx, core.AuditVerbOrgMemberRemoved, core.RelCanManage, core.OrganizationObject(orgID), core.MemberTarget(member))
 }
 
 // ErrorCannotChangeOwnOrgRole refuses an Owner's change of their own org

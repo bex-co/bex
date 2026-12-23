@@ -1273,21 +1273,21 @@ func (s *Service) recordAccepted(ctx context.Context, inv store.Invite, id core.
 // row) while a denial is written at once under ChangeRole's verb. The
 // checks run in ChangeRole's own order after its member resolution, which
 // an empty member passes through unchanged.
-func (s *Service) authorizeChangeRole(ctx context.Context, workspaceID, member string) (context.Context, error) {
+func (s *Service) authorizeChangeRole(ctx context.Context, workspaceID, member string) error {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeExportClass(ctx); err != nil {
-		return ctx, err
+		return err
 	}
 	_, err := s.AuthorizeWorkspaceTargetAs(ctx, core.AuditVerbMemberRoleChanged, core.RelCanManage, workspaceID, core.MemberTarget(member))
-	return ctx, err
+	return err
 }
 
 // authorizeRemove is Remove's head, for the same adapters and reason; see
 // authorizeChangeRole.
-func (s *Service) authorizeRemove(ctx context.Context, workspaceID, member string) (context.Context, error) {
+func (s *Service) authorizeRemove(ctx context.Context, workspaceID, member string) error {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	_, err := s.AuthorizeWorkspaceTargetAs(ctx, core.AuditVerbMemberRemoved, core.RelCanManage, workspaceID, core.MemberTarget(member))
-	return ctx, err
+	return err
 }
 
 // ChangeRole changes an existing member's role. Admin-only. Refuses demoting the
@@ -1419,11 +1419,11 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 	// (under-privileged, repaired by the outbox), and a revoke failure leaves
 	// exactly the pre-request state (never a new union of old+new).
 	if err := s.revokeRoleErr(ctx, workspaceID, "user:"+subject, m.Role); err != nil {
-		s.failQueuedRole(ctx, workspaceID, subject, role, err)
+		s.logQueuedRoleFailure(ctx, workspaceID, subject, role, err)
 		return MemberView{}, fmt.Errorf("workspace %s: revoking prior role %q: %w", workspaceID, m.Role, err)
 	}
 	if err := s.grantRole(ctx, workspaceID, "user:"+subject, role); err != nil {
-		s.failQueuedRole(ctx, workspaceID, subject, role, err)
+		s.logQueuedRoleFailure(ctx, workspaceID, subject, role, err)
 		return MemberView{}, fmt.Errorf("workspace %s: granting role %q: %w", workspaceID, role, err)
 	}
 	if err := s.completeQueuedRole(ctx, workspaceID, subject, role); err != nil {
@@ -1488,6 +1488,15 @@ func (s *Service) failQueuedRole(ctx context.Context, tenantID, subject, role st
 		return queue.FailRoleReconciliation(ctx, tenantID, subject, role, reconcileErr.Error())
 	}
 	return nil
+}
+
+// logQueuedRoleFailure is failQueuedRole for a caller already returning
+// reconcileErr: a failure to record it is logged, not returned, because the
+// durable row stays queued either way and the role reconciler retries it.
+func (s *Service) logQueuedRoleFailure(ctx context.Context, tenantID, subject, role string, reconcileErr error) {
+	if err := s.failQueuedRole(ctx, tenantID, subject, role, reconcileErr); err != nil {
+		log.Printf("members: record role reconciliation failure %s/%s=%s: %v (left to the role reconciler)", tenantID, subject, role, err)
+	}
 }
 
 // ReconcilePendingRoles claims and repairs one bounded batch of durable role

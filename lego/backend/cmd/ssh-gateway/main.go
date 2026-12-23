@@ -180,7 +180,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("ssh gateway: parse host key: %v", err)
 	}
-	keyPEM = nil
+	clear(keyPEM) // the signer holds its own copy; zero the raw key bytes
 
 	scheme := clientgoscheme.Scheme
 	if err := appv1alpha1.AddToScheme(scheme); err != nil {

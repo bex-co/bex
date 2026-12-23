@@ -319,9 +319,9 @@ func TestAResolverBlockedOnADependencyIsCancelledAndAnsweredInTime(t *testing.T)
 					return ctx.Err()
 				},
 			}).Build()
-			h, srv := serverWith(t, &core.Base{Client: cl, Namespace: "default"}, Deps{})
+			_, srv := serverWith(t, &core.Base{Client: cl, Namespace: "default"}, Deps{})
 			srv.requestBudget, srv.gqlBudget = c.requestBudget, c.execBudget
-			h = buildHandler(t, srv)
+			h := buildHandler(t, srv)
 
 			w, took := answeredWithin(t, 5*time.Second, func() *httptest.ResponseRecorder {
 				return request(h, http.MethodPost, "/graphql", `{"query":"query StalledServices { services { name } }","operationName":"StalledServices"}`,
@@ -381,9 +381,9 @@ func TestACancelledGraphQLClientDoesNotLogOutOfTime(t *testing.T) {
 			return ctx.Err()
 		},
 	}).Build()
-	h, srv := serverWith(t, &core.Base{Client: cl, Namespace: "default"}, Deps{})
+	_, srv := serverWith(t, &core.Base{Client: cl, Namespace: "default"}, Deps{})
 	srv.requestBudget, srv.gqlBudget = time.Minute, time.Minute
-	h = buildHandler(t, srv)
+	h := buildHandler(t, srv)
 
 	reqCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()

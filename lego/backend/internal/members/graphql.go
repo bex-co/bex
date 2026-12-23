@@ -382,7 +382,7 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 					// Authorize before judging userId's presence: a caller
 					// who may not manage reads the authz refusal, never
 					// the required 400.
-					if _, authErr := s.authorizeChangeRole(p.Context, p.Args["workspaceId"].(string), ""); authErr != nil {
+					if authErr := s.authorizeChangeRole(p.Context, p.Args["workspaceId"].(string), ""); authErr != nil {
 						return nil, authErr
 					}
 					return nil, err
@@ -401,7 +401,7 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				member, err := memberArg(p.Args)
 				if err != nil {
-					if _, authErr := s.authorizeRemove(p.Context, p.Args["workspaceId"].(string), ""); authErr != nil {
+					if authErr := s.authorizeRemove(p.Context, p.Args["workspaceId"].(string), ""); authErr != nil {
 						return nil, authErr
 					}
 					return nil, err

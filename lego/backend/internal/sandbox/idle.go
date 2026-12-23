@@ -312,7 +312,7 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 				return raw, sandboxResumeFailedError(canonicalID(raw))
 			}
 			if creating {
-				return raw, sandboxEndedError(s.sandboxView(raw, ws))
+				return raw, sandboxEndedError(s.sandboxView(raw))
 			}
 			return raw, nil
 		default:

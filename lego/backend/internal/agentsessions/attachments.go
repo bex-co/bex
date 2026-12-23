@@ -431,8 +431,7 @@ func (s *Service) ListAttachments(ctx context.Context, sessionID string, q Attac
 // caller reads the authz refusal, never a 400 naming which argument was
 // wrong. The As seam keeps the agentsessions.ListAttachments audit verb.
 func (s *Service) authorizeListAttachments(ctx context.Context, sessionID string) error {
-	_, _, err := s.authorizeSessionAs(ctx, "agentsessions.ListAttachments", core.RelCanOperate, sessionID)
-	return err
+	return s.authorizeSessionAs(ctx, "agentsessions.ListAttachments", core.RelCanOperate, sessionID)
 }
 
 // listAttachmentsFetched is ListAttachments for a session the caller already

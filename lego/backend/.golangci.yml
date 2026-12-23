@@ -1,8 +1,18 @@
 # golangci-lint config for the backend module (bex-api). The operator module has
-# its own richer config; this one is deliberately narrow — it rejects dead code
-# and enforces the resource-id convention (docs/ADR020-identifiers.md), rather
-# than attempting a repo-wide style sweep. Keep it green so `make lint` stays
-# trusted.
+# its own richer config; this one runs correctness checks, not style: a dropped
+# error (errcheck, with the std-error-handling preset for the Close/Print family),
+# go vet, a dead assignment (ineffassign) and staticcheck's SA bug checks, plus
+# dead code (unused), the import DAG (depguard), the environment and MCP
+# registration rules (forbidigo) and the resource-id convention
+# (docs/ADR020-identifiers.md). It started narrower (9f28291ce5) and grew once the
+# findings were fixed (w22/114); add a linter the same way, with the module at
+# zero findings. Keep it green so `make lint` stays trusted.
+#
+# Left out on purpose: SA1019 (deprecations), whose findings are almost all the
+# Stripe client's and wait on an SDK move rather than a code fix; and in tests,
+# errcheck (a test drops an error it does not assert on), SA4000 (a test repeats
+# a call on both sides of an operator to pin what two calls do) and SA1012 (a
+# test passes a nil context to prove a guard).
 version: "2"
 run:
   allow-parallel-runners: true
@@ -10,9 +20,15 @@ linters:
   default: none
   enable:
     - depguard
+    - errcheck
     - forbidigo
+    - govet
+    - ineffassign
+    - staticcheck
     - unused
   settings:
+    staticcheck:
+      checks: ["SA*", "-SA1019"]
     depguard:
       rules:
         # The workspace import DAG is operator → types ← backend:
@@ -108,7 +124,14 @@ linters:
         - pattern: ^os\.(Getenv|LookupEnv|Environ|ExpandEnv)$
           msg: "only cmd/<binary> reads the environment (bex-api: cmd/api/config.go); take the value as a parameter or Config field"
   exclusions:
+    presets:
+      - std-error-handling
     rules:
       - path: '(^|/)cmd/|(^|/)internal/(testenv|rendertest)/|_test\.go$'
         linters: [forbidigo]
         text: "only cmd/<binary> reads the environment"
+      - path: _test\.go$
+        linters: [errcheck]
+      - path: _test\.go$
+        linters: [staticcheck]
+        text: "SA4000|SA1012"

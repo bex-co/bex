@@ -259,7 +259,7 @@ func TestProjectRequestLogsFollowThePlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, resources, err := svc.resolveProjectView(context.Background(), v, nil)
+	resources, err := svc.resolveProjectView(context.Background(), v, nil)
 	if err != nil || len(resources) != 1 || resources[0].ID != projectWeb {
 		t.Fatalf("Request Logs scope = %+v, %v; want the web service alone", resources, err)
 	}

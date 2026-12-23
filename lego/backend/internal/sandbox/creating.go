@@ -130,7 +130,7 @@ func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publ
 // create holds outside OpenSandbox: its group, its name, its shared
 // filesystems and an allow-list's rules.
 func (s *Service) createdView(p *pendingCreate, raw osSandbox) Sandbox {
-	box := s.sandboxView(raw, p.ws)
+	box := s.sandboxView(raw)
 	box.SandboxGroupID, box.Name = p.groupID, p.name
 	box.sharedFilesystems = mountViews(p.mounts)
 	if p.policy.Default == NetworkPolicyAllowList {
@@ -240,7 +240,7 @@ func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbo
 		// The record was cascaded away (workspace delete) or expired while the
 		// create was in flight; remove whatever OpenSandbox created so it is
 		// never stranded as an unbilled or orphaned pod (w33/m1059).
-		s.endCreate(ctx, ws, key, s.sandboxView(raw, ws))
+		s.endCreate(ctx, ws, key, s.sandboxView(raw))
 		return
 	}
 	if err != nil {

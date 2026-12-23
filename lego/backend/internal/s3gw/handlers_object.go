@@ -244,17 +244,18 @@ func (rq *request) headObject() *Error {
 // valid HTTP date is ignored, as S3 does.
 func conditionsFrom(h http.Header, prefix string) objectstorage.GetOptions {
 	o := objectstorage.GetOptions{IfMatch: h.Get(prefix + "If-Match"), IfNoneMatch: h.Get(prefix + "If-None-Match")}
-	o.IfModifiedSince, _ = httpTime(h.Get(prefix + "If-Modified-Since"))
-	o.IfUnmodifiedSince, _ = httpTime(h.Get(prefix + "If-Unmodified-Since"))
+	o.IfModifiedSince = httpTime(h.Get(prefix + "If-Modified-Since"))
+	o.IfUnmodifiedSince = httpTime(h.Get(prefix + "If-Unmodified-Since"))
 	return o
 }
 
-func httpTime(v string) (time.Time, bool) {
-	if v == "" {
-		return time.Time{}, false
-	}
+// httpTime is v as an HTTP date, or the zero time when v is empty or not one.
+func httpTime(v string) time.Time {
 	t, err := http.ParseTime(v)
-	return t, err == nil
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 func (rq *request) deleteObject() *Error {

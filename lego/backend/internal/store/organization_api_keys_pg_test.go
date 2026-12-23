@@ -70,6 +70,9 @@ func TestOrganizationAPIKeysPG(t *testing.T) {
 	}
 	wg.Wait()
 	live, err := st.ListOrganizationAPIKeys(ctx, org.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if landed != limit || refused != 8-limit || len(live) != limit {
 		t.Fatalf("landed %d refused %d live %d, want %d live", landed, refused, len(live), limit)
 	}

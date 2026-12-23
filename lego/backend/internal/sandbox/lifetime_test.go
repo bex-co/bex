@@ -205,7 +205,7 @@ func TestSandboxFromOpenSandboxTimeouts(t *testing.T) {
 		box := sandboxFromOpenSandbox(osSandbox{
 			ID:       "os-legacy",
 			Metadata: map[string]string{metadataTimeout: raw, metadataWorkspace: "tea-a", metadataPlan: "starter"},
-		}, "tea-a")
+		})
 		if box.TimeoutSeconds != want {
 			t.Errorf("metadata %q → %d, want %d", raw, box.TimeoutSeconds, want)
 		}

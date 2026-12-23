@@ -46,7 +46,7 @@ func TestPublicGatewayPTYResize(t *testing.T) {
 		t.Fatal("read disposable client key")
 	}
 	signer, err := ssh.ParsePrivateKey(keyPEM)
-	keyPEM = nil
+	clear(keyPEM)
 	if err != nil {
 		t.Fatal("parse disposable client key")
 	}

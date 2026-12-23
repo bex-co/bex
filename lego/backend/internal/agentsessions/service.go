@@ -1616,8 +1616,7 @@ func (s *Service) Transcript(ctx context.Context, sessionID string, afterSeq int
 // As seam keeps the agentsessions.Transcript audit verb the s.Transcript
 // call recorded instead of the closure's frame.
 func (s *Service) authorizeTranscript(ctx context.Context, sessionID string) error {
-	_, _, err := s.authorizeSessionAs(ctx, "agentsessions.Transcript", core.RelCanOperate, sessionID)
-	return err
+	return s.authorizeSessionAs(ctx, "agentsessions.Transcript", core.RelCanOperate, sessionID)
 }
 
 // transcriptFetched is Transcript for a session the caller already
@@ -1716,8 +1715,7 @@ func (s *Service) ToolOutput(ctx context.Context, sessionID string, turn int, to
 // reads the authz refusal, never the turn's 400. The As seam keeps the
 // agentsessions.ToolOutput audit verb the s.ToolOutput call recorded.
 func (s *Service) authorizeToolOutput(ctx context.Context, sessionID string) error {
-	_, _, err := s.authorizeSessionAs(ctx, "agentsessions.ToolOutput", core.RelCanOperate, sessionID)
-	return err
+	return s.authorizeSessionAs(ctx, "agentsessions.ToolOutput", core.RelCanOperate, sessionID)
 }
 
 // toolOutputFetched is ToolOutput for a session the caller already
@@ -1791,10 +1789,9 @@ func (s *Service) authorizeSession(ctx context.Context, relation, sessionID stri
 
 // authorizeSessionAs is authorizeSession with an explicit audit verb for
 // authorize-first adapter heads.
-func (s *Service) authorizeSessionAs(ctx context.Context, verb, relation, sessionID string) (store.AgentSession, bool, error) {
-	owner, record, loaded := s.sessionOwnerLookup(sessionID)
-	err := s.AuthorizeOnScopedAs(ctx, verb, relation, sessionObject(sessionID), owner, sessionNotInNamedWorkspace(sessionID))
-	return *record, *loaded, err
+func (s *Service) authorizeSessionAs(ctx context.Context, verb, relation, sessionID string) error {
+	owner, _, _ := s.sessionOwnerLookup(sessionID)
+	return s.AuthorizeOnScopedAs(ctx, verb, relation, sessionObject(sessionID), owner, sessionNotInNamedWorkspace(sessionID))
 }
 
 // operableRecord authorizes relation on the session and loads it: the prefix

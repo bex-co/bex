@@ -294,7 +294,6 @@ func TestRESTNonDefaultWorkspaceCredentialIsFullyReachable(t *testing.T) {
 // accepted and ignored.
 func TestRESTListHonorsRenderFilters(t *testing.T) {
 	_, mux := testMux()
-	var ids []string
 	for _, body := range []string{
 		`{"host":"ghcr.io","username":"alice","authToken":"t1","name":"ghcr"}`,
 		`{"host":"docker.io","username":"bob","authToken":"t2","name":"hub"}`,
@@ -306,10 +305,9 @@ func TestRESTListHonorsRenderFilters(t *testing.T) {
 			t.Fatalf("create: %d %s", rec.Code, rec.Body)
 		}
 		var c credentialWire
-		if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil {
-			t.Fatal(err)
+		if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.ID == "" {
+			t.Fatalf("create = %s (err %v), want a credential with an id", rec.Body, err)
 		}
-		ids = append(ids, c.ID)
 	}
 	list := func(query string) (int, []string) {
 		t.Helper()
