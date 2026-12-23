@@ -1,6 +1,6 @@
 # w22 · m1222 — A service's CPU and memory charts draw within 0.5 s of their Metrics sections, on a hard load and on an in-app navigation
 
-**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** doing (t001, t003, t004 and t005 done)
+**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** blocked (t001, t003, t004 and t005 done in `df10545dc0` and `4dd61dfe6e`; t002 half built and waiting on the user's decision about CPU and memory values; t006 waits for a pin carrying `4dd61dfe6e`)
 
 ## Tasks (in order)
 
@@ -22,7 +22,7 @@ Total: **10 tasks, ~8h05m**.
 ## Definition of done
 
 1. On production, the busiest request-log service's Metrics page at the default 12-hour range: the CPU and Memory charts draw within 0.5 s of their sections appearing, on 5 hard loads and on 5 in-app navigations from Events.
-   - The method is [w22/118's](../done/118.md#reading-on-production-2026-12-23-loopx-w22-every-chart-read-goes-alone-and-nothing-is-shed-but-cpu-and-memory-draw-055-to-106-s-after-their-sections): the QA user, from a host about 0.26 s from bex-api through Cloudflare, with a script in the page.
+   - The method is [w22/118's](../../done/118.md#reading-on-production-2026-12-23-loopx-w22-every-chart-read-goes-alone-and-nothing-is-shed-but-cpu-and-memory-draw-055-to-106-s-after-their-sections): the QA user, from a host about 0.26 s from bex-api through Cloudflare, with a script in the page.
    - A section appears when its title first draws, the pending skeleton's title included, as w22/118 counted it.
 2. The page's session is not shed: `bex_api_auth_admission_sheds_total` is unchanged for every cause on every bex-api pod, and no answer during the runs is a 429 or carries `RATE_LIMITED` or `AUTH_OVERLOADED`.
 3. A 12-hour CPU, memory, CPU percentage or memory percentage read at 30 s answers within t001's bound once gzipped, for the busiest request-log service. REST, GraphQL and MCP still agree on every point of it.
@@ -31,7 +31,7 @@ Total: **10 tasks, ~8h05m**.
    - a percentage read's two Prometheus queries in flight together (t003);
    - no cluster-wide List of Apps per read, with authorization still judged on every read (t004);
    - an in-app navigation's chart reads sent before the real Metrics card mounts (t005).
-5. Then [w22/m1176](../blocked/m1176/README.md)'s definition of done point 3 holds for the CPU and memory charts.
+5. Then [w22/m1176](../m1176/README.md)'s definition of done point 3 holds for the CPU and memory charts.
 
 ## Where the time goes (2026-12-23, `/loopx w22`, pin `e3d8daead8cf`)
 
@@ -79,11 +79,11 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
   - **A percentage read waits for its usage query, then sends its limit query** (`resourceMetricRange` and `percentageDenominators`, `lego/backend/internal/metrics/service.go`).
   - **The 12 reads at once from the Node client** (5 bursts): CPU percentage 0.47 to 0.67 s, memory percentage 0.54 to 0.67 s, `CPU_TARGET` 0.23 to 0.60 s.
 - **Not tasked here.** The rate-limit row lock, the graphql-go CPU and the whoami are left out. If the target still misses after t002 to t005, t006 files the one that remains as its own item, with these figures.
-- **Render.** No Render account is available ([w10/002](../../w10/blocked/002.md)), so Render's own charts were not timed. t007 records what can be read without one.
+- **Render.** No Render account is available ([w10/002](../../../w10/blocked/002.md)), so Render's own charts were not timed. t007 records what can be read without one.
 
 ## What was built (2026-12-23, `/loopx w22`)
 
-- **t001, the bound.** An answer up to about 9.7 KB gzipped took one round trip from the measuring host, and every answer from 11.7 KB on took one more, 0.17 to 0.2 s. Inside the cluster no size cost more. The bound is 9.5 KB gzipped at bex-api's level. The levers and their sizes are in [ADR010](../../../docs/ADR010-observability.md#a-chart-answers-size-and-a-percentages-precision-w22m1222-2026-12-23) and [t001](done/t001.md).
+- **t001, the bound.** An answer up to about 9.7 KB gzipped took one round trip from the measuring host, and every answer from 11.7 KB on took one more, 0.17 to 0.2 s. Inside the cluster no size cost more. The bound is 9.5 KB gzipped at bex-api's level. The levers and their sizes are in [ADR010](../../../../docs/ADR010-observability.md#a-chart-answers-size-and-a-percentages-precision-w22m1222-2026-12-23) and [t001](done/t001.md).
 - **t002, half of it.** A CPU or memory percentage carries 3 significant digits on REST, GraphQL and MCP, and its 12-hour answer at 30 s is about 8 KB. CPU and memory themselves fit only below the precision Render's own clients decode, so they keep every digit until the user decides (t002).
 - **t003.** A percentage read sends its usage and limit queries to Prometheus at once.
 - **t004.** The chart reads of one service in flight together find it with one List of Apps.
@@ -91,9 +91,9 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/126](../done/126.md) on 2026-12-23. w22/126 was found by [w22/118](../done/118.md), which left the charts 0.55 to 1.06 s after their sections.
-- **Goal linkage:** pillar 1, [ADR008](../../../docs/ADR008-vision.md), and [ADR010](../../../docs/ADR010-observability.md). The Metrics page is where a customer sees an instance's CPU and memory, and these two charts draw last.
+- **Source:** promoted from [w22/126](../../done/126.md) on 2026-12-23. w22/126 was found by [w22/118](../../done/118.md), which left the charts 0.55 to 1.06 s after their sections.
+- **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md), and [ADR010](../../../../docs/ADR010-observability.md). The Metrics page is where a customer sees an instance's CPU and memory, and these two charts draw last.
 - **Expected outcome:** the CPU and memory charts draw with the rest of the page, about 0.3 s sooner on a hard load and 0.4 s sooner on an in-app navigation. Every reader of those series also gets a smaller answer: REST and MCP as well as the dashboard.
-- **Why now:** [w22/m1176](../blocked/m1176/README.md)'s definition of done point 3 waits on it. The work touches both bex-api and the dashboard, which is why the note was promoted.
-  - t004 changes how a metrics read finds its service. [w22/m1218](../m1218/README.md) moves every metrics read onto one flow, so t004 makes its change in whichever flow is on `main`.
+- **Why now:** [w22/m1176](../m1176/README.md)'s definition of done point 3 waits on it. The work touches both bex-api and the dashboard, which is why the note was promoted.
+  - t004 changes how a metrics read finds its service. [w22/m1218](../../m1218/README.md) moves every metrics read onto one flow, so t004 makes its change in whichever flow is on `main`.
 - **Render parity included:** t002 may change the values REST, GraphQL and MCP answer, and t005 changes when the dashboard reads. t007 checks the three surfaces against each other and against what Render publishes.
