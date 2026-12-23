@@ -27,14 +27,14 @@ mkdir -p "$tree/src"
 echo MIT > "$tree/LICENSE"
 echo readme > "$tree/README.md"
 echo one > "$tree/src/a"
-echo hidden > "$tree/.mcp.json"
+echo hidden > "$tree/.dotfile"
 sync() { SOURCE_SHA="$1" VERSION="${2:-}" bash "$script" bex-co/example "$tree"; }
 
 # The first sync fills an empty repository and tags the version.
 sync "$old" 1.0.0 >/dev/null
 [ "$(remote log -1 --format='%s|%an|%ae|%cn|%ce' main)" = "Sync from bex-co/bex@$old|bex-release-bot|noreply@bex.co|bex-release-bot|noreply@bex.co" ] \
   || fail "first sync's commit: $(remote log -1 --format='%s|%an|%ae|%cn|%ce' main)"
-[ "$(remote ls-tree -r --name-only main | tr '\n' ' ')" = ".mcp.json LICENSE README.md src/a " ] \
+[ "$(remote ls-tree -r --name-only main | tr '\n' ' ')" = ".dotfile LICENSE README.md src/a " ] \
   || fail "first sync's files: $(remote ls-tree -r --name-only main)"
 first="$(remote rev-parse main)"
 [ "$(remote rev-parse v1.0.0)" = "$first" ] || fail "v1.0.0 does not tag the first sync"
@@ -50,7 +50,7 @@ echo two > "$tree/src/b"
 sync "$new" 1.0.0 >/dev/null
 second="$(remote rev-parse main)"
 [ "$(remote rev-parse main^)" = "$first" ] || fail "the second sync is not on top of the first"
-[ "$(remote ls-tree -r --name-only main | tr '\n' ' ')" = ".mcp.json LICENSE README.md src/b " ] \
+[ "$(remote ls-tree -r --name-only main | tr '\n' ' ')" = ".dotfile LICENSE README.md src/b " ] \
   || fail "a removed file stayed: $(remote ls-tree -r --name-only main)"
 [ "$(remote rev-parse v1.0.0)" = "$first" ] || fail "v1.0.0 moved"
 sync "$new" 1.1.0 >/dev/null
