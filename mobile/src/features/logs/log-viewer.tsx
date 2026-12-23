@@ -1,13 +1,7 @@
 import { Fragment, memo, useEffect, useMemo, useState } from "react";
-import {
-  FlatList,
-  Pressable,
-  StyleSheet,
-  TextInput,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import { FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { Text } from "@/components/text";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   fonts,
@@ -47,7 +41,7 @@ export function LogViewer({
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   // Beside a large-text time the message would have no room left.
-  const stacked = useWindowDimensions().fontScale > 1.3;
+  const stacked = useLargeText();
   const [selectedType, setSelectedType] = useState<LogType | "all">(
     initialType,
   );

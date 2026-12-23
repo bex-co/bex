@@ -8,6 +8,7 @@ import {
 } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
@@ -21,6 +22,7 @@ import { formatTimestamp } from "@/common/format-util";
 import { dataBoundary } from "@/common/apollo/data-boundary";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
@@ -525,11 +527,18 @@ function CronRunRow({
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  const largeText = useLargeText();
   const duration = cronRunDuration(run);
   const active = isActiveCronRun(run.status);
   return (
-    <View style={[styles.row, { borderTopColor: theme.border }]}>
-      <View style={styles.rowCopy}>
+    <View
+      style={[
+        styles.row,
+        largeText && styles.rowStacked,
+        { borderTopColor: theme.border },
+      ]}
+    >
+      <View style={!largeText && styles.rowCopy}>
         <Text
           style={[styles.runId, { color: theme.foreground }]}
           numberOfLines={1}
@@ -556,14 +565,14 @@ function CronRunRow({
           </Text>
         ) : null}
       </View>
-      <Text
+      <Label
         style={[
           styles.status,
           { color: active ? theme.warning : theme.mutedForeground },
         ]}
       >
         {t(`cron.status.${cronStatusKey(run.status)}`)}
-      </Text>
+      </Label>
     </View>
   );
 }
@@ -622,6 +631,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingVertical: space.md,
   },
+  rowStacked: { flexDirection: "column", gap: space.xs },
   rowCopy: { flex: 1, minWidth: 0 },
   runId: {
     fontFamily: fonts.mono,

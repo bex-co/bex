@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { NAME_LINES } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -18,6 +19,7 @@ import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { TopBar } from "@/components/top-bar";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useFreshness } from "@/common/hooks/freshness";
 import {
@@ -533,6 +535,8 @@ function ResourceGroupCard({
 function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  const largeText = useLargeText();
+  const badge = <StatusBadge status={resource.status} compact />;
   const type = tokenLabel(t, "serviceType", resource.type);
   const href =
     resource.kind === "service"
@@ -569,7 +573,7 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
       </View>
       <View style={styles.resourceCopy}>
         <Text
-          numberOfLines={1}
+          {...NAME_LINES}
           style={[styles.resourceName, { color: theme.foreground }]}
         >
           {resource.name}
@@ -580,9 +584,10 @@ function ResourceRow({ resource }: { resource: ResourceStatusItem }) {
         >
           {type}
         </Text>
+        {largeText ? badge : null}
       </View>
       <View style={styles.statusColumn}>
-        <StatusBadge status={resource.status} compact />
+        {largeText ? null : badge}
         <Ionicons
           name="chevron-forward"
           size={18}
@@ -688,7 +693,7 @@ const styles = StyleSheet.create({
   meta: { fontSize: fontSizes.sm, marginTop: 2 },
   statusColumn: {
     flexShrink: 1,
-    maxWidth: 128,
+    maxWidth: 140,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-end",

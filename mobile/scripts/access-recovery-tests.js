@@ -114,6 +114,7 @@ const adapters = {
   "react-native-safe-area-context": {
     SafeAreaView: "SafeAreaView",
     SafeAreaProvider: "SafeAreaProvider",
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   },
   // Draws with Animated, which has no part in what these tests check.
   "@/components/picker": { Picker: () => null },
@@ -3537,6 +3538,40 @@ const healthyAnswers = () => ({
   MobileCronRuns: () => ({ cronJobRuns: [] }),
   MobileNotificationInbox: () => inboxData(),
 });
+/** What a healthy server says about a database and a Key Value store. */
+const datastoreAnswers = (series = []) => {
+  const store = (typename, id) => ({
+    __typename: typename,
+    id,
+    ownerId: "tea-a",
+    name: "orders",
+    status: "available",
+    suspended: "not_suspended",
+    version: "17",
+    plan: "starter",
+    region: "fsn1",
+    updatedAt: "2026-12-21T00:00:00Z",
+  });
+  return {
+    MobilePostgresLifecycle: () => ({ database: store("Database", "dpg-a") }),
+    MobileDatabaseActions: () => ({ databaseActions: lifecycleRows(false) }),
+    MobilePostgresCapacity: () => ({
+      disk: series,
+      capacity: series,
+      connections: series,
+    }),
+    MobilePostgresSizes: () => ({ databaseSizes: null }),
+    MobilePostgresTableScans: () => ({ databaseTableScans: [] }),
+    MobileKeyValueLifecycle: () => ({ keyValue: store("KeyValue", "red-a") }),
+    MobileKeyValueActions: () => ({ keyValueActions: lifecycleRows(false) }),
+    MobileKeyValueInsights: () => ({
+      disk: series,
+      diskCapacity: series,
+      memory: series,
+      connections: series,
+    }),
+  };
+};
 /** Answers what was asked until nothing is; returns what it was. */
 async function answerAll(requests, answers) {
   const sent = [];
@@ -3789,37 +3824,7 @@ test("a screen in view again keeps its content, reads once when it is older than
 
 test("a database and a Key Value store stop under another screen and catch up on return", async (t) => {
   const app = await openApp(t);
-  const store = (typename, id) => ({
-    __typename: typename,
-    id,
-    ownerId: "tea-a",
-    name: "orders",
-    status: "available",
-    suspended: "not_suspended",
-    version: "17",
-    plan: "starter",
-    region: "fsn1",
-    updatedAt: "2026-12-21T00:00:00Z",
-  });
-  Object.assign(app.answers, {
-    MobilePostgresLifecycle: () => ({ database: store("Database", "dpg-a") }),
-    MobileDatabaseActions: () => ({ databaseActions: lifecycleRows(false) }),
-    MobilePostgresCapacity: () => ({
-      disk: [],
-      capacity: [],
-      connections: [],
-    }),
-    MobilePostgresSizes: () => ({ databaseSizes: null }),
-    MobilePostgresTableScans: () => ({ databaseTableScans: [] }),
-    MobileKeyValueLifecycle: () => ({ keyValue: store("KeyValue", "red-a") }),
-    MobileKeyValueActions: () => ({ keyValueActions: lifecycleRows(false) }),
-    MobileKeyValueInsights: () => ({
-      disk: [],
-      diskCapacity: [],
-      memory: [],
-      connections: [],
-    }),
-  });
+  Object.assign(app.answers, datastoreAnswers());
   try {
     for (const name of ["database", "keyValue"]) {
       await app.push(name);
@@ -4809,5 +4814,188 @@ test("the sign-in callback hands on the address that arrived", async () => {
     auth = {};
     router.useLocalSearchParams = useLocalSearchParams;
     linking.useLinkingURL = () => null;
+  }
+});
+
+// --- Large text, long names and a turned phone (w42-routine/013) ---
+const { StyleSheet } = adapters["react-native"];
+const styleOf = (node) => StyleSheet.flatten([node.props.style]);
+const textsIn = (node) =>
+  node.type === "Text"
+    ? [node]
+    : node.queryAll((child) => child.type === "Text");
+/** Each row of `page` that is not free to wrap, as the texts it puts beside each other. */
+const textsBeside = (page) =>
+  page
+    .queryAll(
+      (node) =>
+        styleOf(node).flexDirection === "row" &&
+        styleOf(node).flexWrap !== "wrap",
+    )
+    .map((row) =>
+      row.children
+        .filter((child) => typeof child !== "string")
+        .filter(
+          (child) =>
+            textsIn(child).length ||
+            child.type === "Svg" ||
+            child.queryAll((node) => node.type === "Svg").length,
+        )
+        .map((child) => treeText({ container: child })),
+    )
+    .filter((beside) => beside.length > 1);
+
+test("at the largest text size a label has its own line, and its longest word fits it", async (t) => {
+  t.after(() => (fontScale = 1));
+  const series = [
+    {
+      __typename: "MetricSeries",
+      unit: "bytes",
+      labels: [],
+      values: [
+        { __typename: "MetricValue", time: "2026-12-21T00:00:00Z", value: 1 },
+        { __typename: "MetricValue", time: "2026-12-21T00:01:00Z", value: 2 },
+      ],
+    },
+  ];
+  // The longest names these pages show, in the two languages checked on a phone.
+  const pages = {
+    service: [
+      "service.latestDeploy",
+      "service.replicas",
+      "metrics.memory",
+      "metrics.network",
+      "cron.title",
+      "activity.timelineTitle",
+      "events.types.env_vars_changed",
+      "vocabulary.status.build_failed",
+      "safeActions.actions.rollbackDeploy",
+      "safeActions.actions.restartService",
+    ],
+    database: [
+      "datastores.id",
+      "postgresInsights.connection",
+      "postgresInsights.logicalSize",
+      "postgresInsights.diskCapacity",
+      "safeActions.actions.restartDatabase",
+    ],
+    keyValue: [
+      "keyValueInsights.connectionHealth",
+      "keyValueInsights.storage",
+      "keyValueInsights.memory",
+      "safeActions.actions.suspendKeyValue",
+    ],
+  };
+  for (const language of ["en", "de"]) {
+    for (const [name, keys] of Object.entries(pages)) {
+      fontScale = 3.571;
+      const app = await openApp(t);
+      try {
+        locale = language;
+        Object.assign(app.answers, datastoreAnswers(series), {
+          MobileMetricSnapshot: () => ({
+            metrics: { __typename: "Metrics", series, degradedSources: [] },
+          }),
+          MobileDeployHistory: () => ({
+            deploys: [
+              { ...deployRow(30), status: "build_failed" },
+              deployRow(20),
+              { ...deployRow(10), status: "deactivated" },
+            ],
+          }),
+          MobileDeployActions: () => ({
+            deployActions: deployRows(false, true),
+          }),
+          MobileServiceEvents: () => ({
+            serviceEvents: [eventRow(20, "env_vars_changed")],
+          }),
+          MobileCronRuns: () => ({ cronJobRuns: [cronRun(1)] }),
+        });
+        await app.push(name);
+        await app.run(1);
+        const page = app.f.root.container
+          .queryAll((node) => node.type === "ScrollView")
+          .at(-1);
+        assert.deepEqual(textsBeside(page), [], `${language} ${name}`);
+        for (const key of keys) {
+          const label = translate(key);
+          const [text] = page.queryAll(
+            (node) => node.type === "Text" && node.children.join("") === label,
+          );
+          assert.ok(text, `${label} is on the ${name} page`);
+          const longest = Math.max(
+            ...label.split(/[\s-]+/).map((word) => word.length),
+          );
+          // A letter of a long word is at most 0.6 of the font size wide, and
+          // a card leaves 326 of the 390 points.
+          const width = longest * 0.6 * styleOf(text).fontSize * fontScale;
+          assert.ok(width <= 326, `${label}: ${width}`);
+        }
+      } finally {
+        await app.close();
+      }
+    }
+  }
+});
+
+test("a label and its value share a row at the normal text size", async (t) => {
+  const app = await openApp(t);
+  try {
+    await app.push("service");
+    await app.run(1);
+    const page = app.f.root.container
+      .queryAll((node) => node.type === "ScrollView")
+      .at(-1);
+    const rows = textsBeside(page).map((beside) => beside.join(": "));
+    assert.ok(
+      rows.includes(`${translate("service.region")}: fsn1`),
+      rows.join("\n"),
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("a long name keeps its end in the lists and above its page", async (t) => {
+  const app = await openApp(t);
+  const name = "qa-20261223-w013-abc";
+  try {
+    app.answers.MobileResourceStatus = () => statusAnswer(name);
+    app.answers.MobileServiceSupervision = () =>
+      serviceRow({ displayName: name });
+    const cut = () => {
+      const shown = app.f.root.container.queryAll(
+        (node) => node.type === "Text" && node.children.join("") === name,
+      );
+      return shown.map(({ props }) => [
+        props.numberOfLines,
+        props.ellipsizeMode,
+      ]);
+    };
+    await app.tab("activity");
+    await app.run(31);
+    assert.deepEqual(cut(), [
+      [2, "middle"],
+      [2, "middle"],
+    ]);
+    await app.push("service");
+    await app.run(1);
+    assert.deepEqual(cut().at(-1), [2, "middle"]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a dialog turns with the phone, and its safe area is its own", async () => {
+  const f = await openService();
+  try {
+    await decisions(f);
+    await press(f, label("restartService"));
+    const [modal] = f.root.container.queryAll((node) => node.type === "Modal");
+    const turns = modal.props.supportedOrientations;
+    assert.ok(turns.includes("portrait") && turns.includes("landscape"));
+    assert.equal(modal.children[0].type, "SafeAreaProvider");
+  } finally {
+    await f.close();
   }
 });

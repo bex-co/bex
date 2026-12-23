@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -15,10 +14,12 @@ import {
   View,
 } from "react-native";
 import { Text } from "@/components/text";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Button } from "@/components/button";
 import { DashboardCard } from "@/components/dashboard-card";
+import { Label } from "@/components/label";
+import { Modal } from "@/components/modal";
 import { Picker } from "@/components/picker";
 import { SearchableListModal } from "@/components/searchable-list";
 import {
@@ -35,6 +36,7 @@ import {
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useShortWindow } from "@/common/hooks/window-fit";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
@@ -86,11 +88,15 @@ function shortRepo(full: string): string {
   return parts[parts.length - 1] || full;
 }
 
+// The most that fits the fixed height of a pill.
+const PILL_MAX_SCALE = 1.6;
+
 type OpenPicker = "repo" | "agent" | "model" | "sandbox" | null;
 
 export function SessionComposer({ onClose }: { onClose: () => void }) {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
+  const shortWindow = useShortWindow();
   const { selected } = useWorkspace();
   const ownerId = selected?.id ?? "";
 
@@ -264,226 +270,226 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal animationType="slide" onRequestClose={onClose}>
-      <SafeAreaProvider>
-        <SafeAreaView
-          style={[styles.safe, { backgroundColor: theme.background }]}
-        >
-          <ScreenToolbar
-            title={t("agentSessions.composer.title")}
-            left={
+      <SafeAreaView
+        style={[styles.safe, { backgroundColor: theme.background }]}
+      >
+        <ScreenToolbar
+          title={t("agentSessions.composer.title")}
+          left={
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("agentSessions.composer.close")}
+              onPress={onClose}
+              hitSlop={8}
+              style={styles.headerSide}
+            >
+              <Ionicons name="close" size={24} color={theme.foreground} />
+            </Pressable>
+          }
+          right={
+            composing ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={t("agentSessions.composer.close")}
-                onPress={onClose}
+                accessibilityLabel={t("agentSessions.composer.submit")}
+                accessibilityState={{ disabled: !canGo }}
+                disabled={!canGo}
+                onPress={onSubmit}
                 hitSlop={8}
-                style={styles.headerSide}
+                style={[
+                  styles.sendButton,
+                  {
+                    backgroundColor: canGo ? theme.primary : theme.border,
+                  },
+                ]}
               >
-                <Ionicons name="close" size={24} color={theme.foreground} />
+                <Ionicons
+                  name="arrow-up"
+                  size={22}
+                  color={canGo ? theme.onPrimary : theme.mutedForeground}
+                />
               </Pressable>
-            }
-            right={
-              composing ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={t("agentSessions.composer.submit")}
-                  accessibilityState={{ disabled: !canGo }}
-                  disabled={!canGo}
-                  onPress={onSubmit}
-                  hitSlop={8}
-                  style={[
-                    styles.sendButton,
-                    {
-                      backgroundColor: canGo ? theme.primary : theme.border,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="arrow-up"
-                    size={22}
-                    color={canGo ? theme.onPrimary : theme.mutedForeground}
-                  />
-                </Pressable>
-              ) : null
-            }
-          />
+            ) : null
+          }
+        />
 
-          {composing ? (
-            <KeyboardAvoidingView
-              style={styles.flex}
-              behavior={Platform.OS === "ios" ? "padding" : undefined}
-            >
-              <TextInput
-                value={fields.prompt}
-                onChangeText={(prompt) => set({ prompt })}
-                placeholder={t("agentSessions.composer.promptPlaceholder")}
-                placeholderTextColor={theme.mutedForeground}
-                multiline
-                autoFocus
-                style={[styles.prompt, { color: theme.foreground }]}
-                textAlignVertical="top"
-              />
-              {quickRepos.length > 1 ? (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                  style={styles.quickRow}
-                  contentContainerStyle={styles.quickRowContent}
-                >
-                  {quickRepos.map((name) => {
-                    const active = fields.repo === name;
-                    return (
-                      <Pressable
-                        key={name}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: active }}
-                        accessibilityLabel={name}
-                        onPress={() => selectRepo(name)}
+        {composing ? (
+          <KeyboardAvoidingView
+            style={styles.flex}
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+          >
+            <TextInput
+              value={fields.prompt}
+              onChangeText={(prompt) => set({ prompt })}
+              placeholder={t("agentSessions.composer.promptPlaceholder")}
+              placeholderTextColor={theme.mutedForeground}
+              multiline
+              autoFocus
+              style={[styles.prompt, { color: theme.foreground }]}
+              textAlignVertical="top"
+            />
+            {/* The repository control below offers these too. */}
+            {quickRepos.length > 1 && !shortWindow ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                style={styles.quickRow}
+                contentContainerStyle={styles.quickRowContent}
+              >
+                {quickRepos.map((name) => {
+                  const active = fields.repo === name;
+                  return (
+                    <Pressable
+                      key={name}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={name}
+                      onPress={() => selectRepo(name)}
+                      style={[
+                        styles.quickChip,
+                        {
+                          borderColor: active ? theme.primary : theme.border,
+                          backgroundColor: active
+                            ? theme.primary
+                            : "transparent",
+                        },
+                      ]}
+                    >
+                      <Label
+                        maxScale={PILL_MAX_SCALE}
+                        numberOfLines={1}
                         style={[
-                          styles.quickChip,
-                          {
-                            borderColor: active ? theme.primary : theme.border,
-                            backgroundColor: active
-                              ? theme.primary
-                              : "transparent",
-                          },
+                          styles.quickChipText,
+                          { color: active ? theme.white : theme.foreground },
                         ]}
                       >
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.quickChipText,
-                            { color: active ? theme.white : theme.foreground },
-                          ]}
-                        >
-                          {shortRepo(name)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              ) : null}
-              <View style={styles.pillRow}>
+                        {shortRepo(name)}
+                      </Label>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+            <View style={styles.pillRow}>
+              <Pill
+                theme={theme}
+                icon={
+                  <View
+                    style={[
+                      styles.repoIcon,
+                      { backgroundColor: theme.primary },
+                    ]}
+                  >
+                    <Ionicons name="cube" size={12} color={theme.white} />
+                  </View>
+                }
+                label={
+                  fields.repo
+                    ? shortRepo(fields.repo)
+                    : t("agentSessions.composer.repo")
+                }
+                accessibilityLabel={t("agentSessions.composer.repo")}
+                onPress={() => setOpenPicker("repo")}
+                shrink
+              />
+              <Pill
+                theme={theme}
+                label={agentLabel}
+                accessibilityLabel={t("agentSessions.composer.agent")}
+                onPress={() => setOpenPicker("agent")}
+              />
+              {modelChoice.kind !== "none" ? (
                 <Pill
                   theme={theme}
                   icon={
-                    <View
-                      style={[
-                        styles.repoIcon,
-                        { backgroundColor: theme.primary },
-                      ]}
-                    >
-                      <Ionicons name="cube" size={12} color={theme.white} />
-                    </View>
+                    <Ionicons
+                      name="hardware-chip-outline"
+                      size={14}
+                      color={theme.mutedForeground}
+                    />
                   }
-                  label={
-                    fields.repo
-                      ? shortRepo(fields.repo)
-                      : t("agentSessions.composer.repo")
+                  label={shortModel(modelChoice.value)}
+                  accessibilityLabel={t("agentSessions.composer.model")}
+                  accessibilityValue={modelChoice.value}
+                  onPress={
+                    modelChoice.kind === "pick"
+                      ? () => setOpenPicker("model")
+                      : undefined
                   }
-                  accessibilityLabel={t("agentSessions.composer.repo")}
-                  onPress={() => setOpenPicker("repo")}
                   shrink
                 />
+              ) : null}
+              {sandboxChoice.kind !== "none" ? (
                 <Pill
                   theme={theme}
-                  label={agentLabel}
-                  accessibilityLabel={t("agentSessions.composer.agent")}
-                  onPress={() => setOpenPicker("agent")}
+                  icon={
+                    <Ionicons
+                      name="server-outline"
+                      size={14}
+                      color={theme.mutedForeground}
+                    />
+                  }
+                  label={sandboxLabel(sandboxChoice.value)}
+                  accessibilityLabel={t("agentSessions.composer.sandbox")}
+                  onPress={
+                    sandboxChoice.kind === "pick"
+                      ? () => setOpenPicker("sandbox")
+                      : undefined
+                  }
+                  shrink
                 />
-                {modelChoice.kind !== "none" ? (
-                  <Pill
-                    theme={theme}
-                    icon={
-                      <Ionicons
-                        name="hardware-chip-outline"
-                        size={14}
-                        color={theme.mutedForeground}
-                      />
-                    }
-                    label={shortModel(modelChoice.value)}
-                    accessibilityLabel={t("agentSessions.composer.model")}
-                    accessibilityValue={modelChoice.value}
-                    onPress={
-                      modelChoice.kind === "pick"
-                        ? () => setOpenPicker("model")
-                        : undefined
-                    }
-                    shrink
-                  />
-                ) : null}
-                {sandboxChoice.kind !== "none" ? (
-                  <Pill
-                    theme={theme}
-                    icon={
-                      <Ionicons
-                        name="server-outline"
-                        size={14}
-                        color={theme.mutedForeground}
-                      />
-                    }
-                    label={sandboxLabel(sandboxChoice.value)}
-                    accessibilityLabel={t("agentSessions.composer.sandbox")}
-                    onPress={
-                      sandboxChoice.kind === "pick"
-                        ? () => setOpenPicker("sandbox")
-                        : undefined
-                    }
-                    shrink
-                  />
-                ) : null}
-              </View>
-            </KeyboardAvoidingView>
-          ) : (
-            <ScrollView contentContainerStyle={styles.content}>
-              {loadingCaps ? (
-                <DashboardCard>
-                  <ActivityIndicator color={theme.primary} />
-                </DashboardCard>
-              ) : createdId ? (
-                <DashboardCard>
-                  <Text style={[styles.title, { color: theme.foreground }]}>
-                    {t("agentSessions.composer.submitted")}
-                  </Text>
+              ) : null}
+            </View>
+          </KeyboardAvoidingView>
+        ) : (
+          <ScrollView contentContainerStyle={styles.content}>
+            {loadingCaps ? (
+              <DashboardCard>
+                <ActivityIndicator color={theme.primary} />
+              </DashboardCard>
+            ) : createdId ? (
+              <DashboardCard>
+                <Text style={[styles.title, { color: theme.foreground }]}>
+                  {t("agentSessions.composer.submitted")}
+                </Text>
+                <Button
+                  onPress={() => {
+                    onClose();
+                    router.push(`/sessions/${createdId}`);
+                  }}
+                  accessibilityLabel={t("agentSessions.composer.openSession")}
+                >
+                  {t("agentSessions.composer.openSession")}
+                </Button>
+              </DashboardCard>
+            ) : (
+              <DashboardCard>
+                <Text style={[styles.title, { color: theme.foreground }]}>
+                  {t("agentSessions.composer.setupTitle")}
+                </Text>
+                <Text style={[styles.body, { color: theme.mutedForeground }]}>
+                  {!caps?.github.connected
+                    ? t("agentSessions.composer.needGithub")
+                    : !caps?.modelKeyReady
+                      ? t("agentSessions.composer.needModelKey")
+                      : t("agentSessions.composer.needDesktop")}
+                </Text>
+                {!caps?.github.connected && caps?.github.installUrl ? (
                   <Button
-                    onPress={() => {
-                      onClose();
-                      router.push(`/sessions/${createdId}`);
-                    }}
-                    accessibilityLabel={t("agentSessions.composer.openSession")}
+                    type="outline"
+                    onPress={() => openGitHub(caps?.github.installUrl)}
+                    accessibilityLabel={t(
+                      "agentSessions.composer.connectGithub",
+                    )}
                   >
-                    {t("agentSessions.composer.openSession")}
+                    {t("agentSessions.composer.connectGithub")}
                   </Button>
-                </DashboardCard>
-              ) : (
-                <DashboardCard>
-                  <Text style={[styles.title, { color: theme.foreground }]}>
-                    {t("agentSessions.composer.setupTitle")}
-                  </Text>
-                  <Text style={[styles.body, { color: theme.mutedForeground }]}>
-                    {!caps?.github.connected
-                      ? t("agentSessions.composer.needGithub")
-                      : !caps?.modelKeyReady
-                        ? t("agentSessions.composer.needModelKey")
-                        : t("agentSessions.composer.needDesktop")}
-                  </Text>
-                  {!caps?.github.connected && caps?.github.installUrl ? (
-                    <Button
-                      type="outline"
-                      onPress={() => openGitHub(caps?.github.installUrl)}
-                      accessibilityLabel={t(
-                        "agentSessions.composer.connectGithub",
-                      )}
-                    >
-                      {t("agentSessions.composer.connectGithub")}
-                    </Button>
-                  ) : null}
-                </DashboardCard>
-              )}
-            </ScrollView>
-          )}
-        </SafeAreaView>
-      </SafeAreaProvider>
+                ) : null}
+              </DashboardCard>
+            )}
+          </ScrollView>
+        )}
+      </SafeAreaView>
 
       <SearchableListModal
         visible={openPicker === "repo"}
@@ -623,12 +629,13 @@ function Pill({
   const content = (
     <>
       {icon}
-      <Text
+      <Label
+        maxScale={PILL_MAX_SCALE}
         numberOfLines={1}
         style={[styles.pillText, { color: theme.foreground }]}
       >
         {label}
-      </Text>
+      </Label>
       {onPress ? (
         <Ionicons name="chevron-down" size={14} color={theme.mutedForeground} />
       ) : null}

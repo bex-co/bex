@@ -44,6 +44,12 @@ module.exports = defineConfig([
               message:
                 "Import Text from \"@/components/text\": React Native's own is cut off when the phone's text size changes while the app is open.",
             },
+            {
+              name: "react-native",
+              importNames: ["Modal"],
+              message:
+                'Import Modal from "@/components/modal": React Native\'s own turns the app to portrait on an iPhone.',
+            },
           ],
         },
       ],

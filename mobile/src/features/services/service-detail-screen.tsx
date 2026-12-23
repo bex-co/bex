@@ -3,6 +3,7 @@ import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
 import { router } from "expo-router";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { CARD_INSET, Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -10,6 +11,7 @@ import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { DetailHeader } from "@/components/detail-header";
 import { Button } from "@/components/button";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
@@ -42,7 +44,7 @@ import {
   useWorkspaceItem,
   type OnMissing,
 } from "@/features/resources/missing-resource";
-import { StatusBadge } from "@/features/resources/status-badge";
+import { OverviewCard } from "@/features/resources/overview-card";
 import {
   ServiceActionsCard,
   type ServiceActionsCardHandle,
@@ -284,56 +286,34 @@ function ServiceIdentityCard({
   latestDeployId: string | null | undefined;
 }) {
   const { t } = useTranslations();
-  const status = serviceStatus(service, t("resources.unknownStatus"));
   return (
-    <DashboardCard title={t("service.overview")}>
-      <View style={styles.identityStatus}>
-        <StatusBadge status={status} />
-      </View>
-      <Detail label={t("service.region")} value={service.region} />
-      <Detail
-        label={t("service.replicas")}
-        value={service.replicas == null ? null : String(service.replicas)}
-      />
-      <Detail label={t("service.revision")} value={service.revision} mono />
-      {latestDeployId !== undefined ? (
-        <Detail label={t("service.latestDeploy")} value={latestDeployId} mono />
-      ) : null}
-    </DashboardCard>
+    <OverviewCard
+      title={t("service.overview")}
+      status={serviceStatus(service, t("resources.unknownStatus"))}
+      details={[
+        { label: t("service.region"), value: service.region },
+        { label: t("service.replicas"), value: service.replicas?.toString() },
+        { label: t("service.revision"), value: service.revision, mono: true },
+        ...(latestDeployId === undefined
+          ? []
+          : [
+              {
+                label: t("service.latestDeploy"),
+                value: latestDeployId,
+                mono: true,
+              },
+            ]),
+      ]}
+    />
   );
 }
 
-function Detail({
-  label,
-  value,
-  mono = false,
-}: {
-  label: string;
-  value: string | null | undefined;
-  mono?: boolean;
-}) {
-  const theme = useTheme().colorTheme;
-  return (
-    <View style={[styles.detail, { borderTopColor: theme.border }]}>
-      <Text style={[styles.detailLabel, { color: theme.mutedForeground }]}>
-        {label}
-      </Text>
-      <Text
-        numberOfLines={2}
-        style={[
-          styles.detailValue,
-          { color: theme.foreground },
-          mono ? { fontFamily: fonts.mono } : null,
-        ]}
-      >
-        {value || "—"}
-      </Text>
-    </View>
-  );
-}
+const TIMELINE_ICON = 34;
+const TIMELINE_INSET = CARD_INSET + TIMELINE_ICON + space.md;
 
 function TimelineRow({ item }: { item: TimelineItem }) {
   const { t, language } = useTranslations();
+  const largeText = useLargeText();
   const theme = useTheme().colorTheme;
   const isDeploy = item.kind === "deploy";
   const status = isDeploy
@@ -368,19 +348,32 @@ function TimelineRow({ item }: { item: TimelineItem }) {
         />
       </View>
       <View style={styles.timelineCopy}>
-        <View style={styles.timelineTitleRow}>
-          <Text style={[styles.timelineTitle, { color: theme.foreground }]}>
+        <View
+          style={[
+            styles.timelineTitleRow,
+            largeText && styles.timelineTitleStacked,
+          ]}
+        >
+          <Label
+            inset={TIMELINE_INSET}
+            style={[
+              styles.timelineTitle,
+              !largeText && styles.timelineTitleBeside,
+              { color: theme.foreground },
+            ]}
+          >
             {title}
-          </Text>
+          </Label>
           {status ? (
-            <Text
+            <Label
+              inset={TIMELINE_INSET}
               style={[
                 styles.timelineStatus,
                 { color: statusToneColor(status, theme) },
               ]}
             >
               {tokenLabel(t, "status", status)}
-            </Text>
+            </Label>
           ) : null}
         </View>
         <Text style={[styles.timelineTime, { color: theme.mutedForeground }]}>
@@ -445,15 +438,6 @@ const styles = StyleSheet.create({
   content: { gap: space.md },
   notice: { borderWidth: 1, borderRadius: space.sm, padding: space.md },
   initialLoader: { minHeight: 120 },
-  identityStatus: { paddingBottom: space.md },
-  detail: {
-    flexDirection: "row",
-    gap: space.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingVertical: space.sm,
-  },
-  detailLabel: { width: 100, fontSize: fontSizes.sm },
-  detailValue: { flex: 1, textAlign: "right", fontSize: fontSizes.sm },
   empty: {
     paddingHorizontal: space.lg,
     paddingVertical: space.xl,
@@ -467,9 +451,9 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
   },
   timelineIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: TIMELINE_ICON,
+    height: TIMELINE_ICON,
+    borderRadius: TIMELINE_ICON / 2,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -479,8 +463,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: space.sm,
   },
+  timelineTitleStacked: {
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: space.xxs,
+  },
+  timelineTitleBeside: { flex: 1 },
   timelineTitle: {
-    flex: 1,
     fontSize: fontSizes.md,
     fontWeight: fontWeights.medium,
   },

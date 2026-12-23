@@ -2,14 +2,18 @@ import { ScreenToolbar } from "@/components/screen-toolbar";
 import { useEffect, useMemo, useState } from "react";
 import {
   FlatList,
-  Modal,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   StyleSheet,
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Modal } from "@/components/modal";
 import { Text } from "@/components/text";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useShortWindow } from "@/common/hooks/window-fit";
 import { useTheme } from "@/common/theme";
 import { ColorTheme } from "@/types/theme-props";
 import { filterItems, type SearchableItem } from "./filter";
@@ -46,6 +50,8 @@ export function SearchableListModal({
 }: Props) {
   const theme = useTheme().colorTheme;
   const styles = getStyles(theme);
+  const insets = useSafeAreaInsets();
+  const shortWindow = useShortWindow();
   const [query, setQuery] = useState("");
 
   useEffect(() => {
@@ -61,14 +67,22 @@ export function SearchableListModal({
       animationType="slide"
       onRequestClose={onCancel}
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        style={styles.overlay}
+      >
         <Pressable
           style={styles.backdrop}
           onPress={onCancel}
           accessibilityRole="button"
           accessibilityLabel={cancelLabel}
         />
-        <View style={styles.sheet}>
+        <View
+          style={[
+            styles.sheet,
+            { paddingLeft: insets.left, paddingRight: insets.right },
+          ]}
+        >
           <ScreenToolbar
             title={title}
             left={
@@ -92,7 +106,8 @@ export function SearchableListModal({
               placeholderTextColor={theme.mutedForeground}
               autoCapitalize="none"
               autoCorrect={false}
-              autoFocus
+              // The keyboard would cover the whole list.
+              autoFocus={!shortWindow}
               style={styles.searchInput}
             />
             {query !== "" ? (
@@ -148,7 +163,7 @@ export function SearchableListModal({
             }}
           />
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -163,6 +178,7 @@ const getStyles = (theme: ColorTheme) =>
     backdrop: { flex: 1 },
     sheet: {
       maxHeight: "85%",
+      flexShrink: 1,
       backgroundColor: theme.white,
       borderTopLeftRadius: 16,
       borderTopRightRadius: 16,

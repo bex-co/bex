@@ -2,12 +2,14 @@ import { forwardRef, useImperativeHandle, useMemo, useRef } from "react";
 import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { CARD_INSET, Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
 import { useFreshness } from "@/common/hooks/freshness";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import type { Translate } from "@/common/vocabulary";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { DashboardCard } from "@/components/dashboard-card";
@@ -115,14 +117,17 @@ export const KeyValueInsightsCard = forwardRef<
         </Text>
       ) : null}
       <View style={[styles.health, { borderTopColor: theme.border }]}>
-        <Text style={[styles.name, { color: theme.mutedForeground }]}>
+        <Label style={[styles.name, { color: theme.mutedForeground }]}>
           {t("keyValueInsights.connectionHealth")}
-        </Text>
+        </Label>
         <View style={styles.healthValue}>
           <View style={[styles.dot, { backgroundColor: healthColor }]} />
-          <Text style={[styles.value, { color: healthColor }]}>
+          <Label
+            inset={CARD_INSET + 10 + space.sm}
+            style={[styles.value, styles.healthText, { color: healthColor }]}
+          >
             {t(`keyValueInsights.health.${health}`)}
-          </Text>
+          </Label>
         </View>
       </View>
       {showMetrics ? (
@@ -180,6 +185,7 @@ function InsightRow({
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  const largeText = useLargeText();
   const freshness = useFreshness(freshnessAt ? Date.parse(freshnessAt) : null, {
     staleAfterMs: STALE_AFTER_MS,
   });
@@ -197,11 +203,17 @@ function InsightRow({
               ? t("metrics.noData")
               : null;
   return (
-    <View style={[styles.row, { borderTopColor: theme.border }]}>
-      <View style={styles.copy}>
-        <Text style={[styles.name, { color: theme.mutedForeground }]}>
+    <View
+      style={[
+        styles.row,
+        largeText && styles.stacked,
+        { borderTopColor: theme.border },
+      ]}
+    >
+      <View style={!largeText && styles.copy}>
+        <Label style={[styles.name, { color: theme.mutedForeground }]}>
           {title}
-        </Text>
+        </Label>
         <Text style={[styles.value, { color: theme.foreground }]}>{value}</Text>
         {note ? (
           <Text
@@ -274,6 +286,7 @@ const styles = StyleSheet.create({
     gap: space.sm,
     marginTop: space.xs,
   },
+  healthText: { flexShrink: 1 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   row: {
     minHeight: 94,
@@ -284,6 +297,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingVertical: space.md,
   },
+  stacked: { flexDirection: "column", alignItems: "flex-start" },
   copy: { flex: 1, minWidth: 110 },
   name: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium },
   value: { fontSize: fontSizes.lg, fontWeight: "600", marginTop: space.xs },

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { Text } from "@/components/text";
+import { Label, NAME_LINES } from "@/components/label";
 import {
   fontSizes,
   fontWeights,
@@ -8,6 +8,12 @@ import {
   space,
   useTheme,
 } from "@/common/theme";
+
+const SIDE = 44;
+export const TEXT_SIDE = 96;
+
+// It stays on screen above what it names, and must leave it room.
+const MAX_SCALE = 2;
 
 /** Equal action slots keep detail and sheet titles centered, even with one action. */
 export function ScreenToolbar({
@@ -24,25 +30,32 @@ export function ScreenToolbar({
   textActions?: boolean;
 }) {
   const theme = useTheme().colorTheme;
+  const line = {
+    inset: 2 * (gutter + space.sm + (textActions ? TEXT_SIDE : SIDE)),
+    maxScale: MAX_SCALE,
+  };
   return (
     <View style={[styles.bar, { borderBottomColor: theme.border }]}>
       <View style={[styles.side, textActions && styles.textSide]}>{left}</View>
       <View style={styles.copy}>
         {title ? (
-          <Text
+          <Label
             accessibilityRole="header"
+            {...NAME_LINES}
+            {...line}
             style={[styles.title, { color: theme.foreground }]}
           >
             {title}
-          </Text>
+          </Label>
         ) : null}
         {subtitle ? (
-          <Text
+          <Label
             numberOfLines={1}
+            {...line}
             style={[styles.subtitle, { color: theme.mutedForeground }]}
           >
             {subtitle}
-          </Text>
+          </Label>
         ) : null}
       </View>
       <View style={[styles.side, styles.right, textActions && styles.textSide]}>
@@ -63,12 +76,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   side: {
-    width: 44,
+    width: SIDE,
     minHeight: 44,
     justifyContent: "center",
     alignItems: "flex-start",
   },
-  textSide: { width: 64 },
+  textSide: { width: TEXT_SIDE },
   right: { alignItems: "flex-end" },
   copy: { flex: 1, minWidth: 0, gap: space.xxs },
   title: {

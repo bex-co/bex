@@ -6,6 +6,7 @@ import {
   ViewStyle,
   useWindowDimensions,
 } from "react-native";
+import { Label } from "@/components/label";
 import { Text } from "@/components/text";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { ColorTheme } from "@/types/theme-props";
@@ -17,6 +18,7 @@ import {
   space,
   useTheme,
 } from "@/common/theme";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 
 const getStyles = (theme: ColorTheme) =>
@@ -91,9 +93,9 @@ export function DashboardCard({
   const styles = useThemeStyle(getStyles);
   const theme = useTheme().colorTheme;
   const { t } = useTranslations();
-  const { width, fontScale } = useWindowDimensions();
-  const stackHeader =
-    (width < 360 || fontScale > 1.3) && Boolean(right || onSeeAll);
+  const { width } = useWindowDimensions();
+  const largeText = useLargeText();
+  const stackHeader = (width < 360 || largeText) && Boolean(right || onSeeAll);
   const hasHeader = Boolean(title || onSeeAll || right);
 
   return (
@@ -106,7 +108,7 @@ export function DashboardCard({
           ]}
         >
           {title ? (
-            <Text style={styles.title}>{title}</Text>
+            <Label style={styles.title}>{title}</Label>
           ) : (
             <View style={{ flex: 1 }} />
           )}

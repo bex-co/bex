@@ -1,9 +1,11 @@
 import { StyleSheet, View } from "react-native";
-import { Text } from "@/components/text";
+import { CARD_INSET, Label } from "@/components/label";
 import { tokenLabel } from "@/common/vocabulary";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { statusToneColor } from "./resource-groups";
+
+const DOT = 10;
 
 /**
  * Dot + label for a resource status: one place owns the tone color and the
@@ -28,12 +30,13 @@ export function StatusBadge({
           { backgroundColor: color },
         ]}
       />
-      <Text
-        numberOfLines={1}
+      <Label
+        numberOfLines={compact ? 1 : undefined}
+        inset={CARD_INSET + DOT + space.sm}
         style={[compact ? styles.textCompact : styles.text, { color }]}
       >
         {tokenLabel(t, "status", status)}
-      </Text>
+      </Label>
     </View>
   );
 }
@@ -41,8 +44,12 @@ export function StatusBadge({
 const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: space.sm },
   rowCompact: { gap: space.xs, flexShrink: 1 },
-  dot: { width: 10, height: 10, borderRadius: 5 },
+  dot: { width: DOT, height: DOT, borderRadius: DOT / 2 },
   dotCompact: { width: 8, height: 8, borderRadius: 4 },
-  text: { fontSize: fontSizes.lg, fontWeight: fontWeights.medium },
+  text: {
+    flexShrink: 1,
+    fontSize: fontSizes.lg,
+    fontWeight: fontWeights.medium,
+  },
   textCompact: { fontSize: fontSizes.sm, flexShrink: 1 },
 });

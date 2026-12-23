@@ -1,4 +1,4 @@
-import { ScreenToolbar } from "@/components/screen-toolbar";
+import { ScreenToolbar, TEXT_SIDE } from "@/components/screen-toolbar";
 import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   Animated,
@@ -7,9 +7,11 @@ import {
   TouchableOpacity,
   ScrollView,
   Pressable,
-  Modal,
   useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Label } from "@/components/label";
+import { Modal } from "@/components/modal";
 import { Text } from "@/components/text";
 import { headerActionStyle, useTheme } from "@/common/theme";
 import { ColorTheme } from "@/types/theme-props";
@@ -46,7 +48,6 @@ const getStyles = (theme: ColorTheme) =>
       backgroundColor: theme.white,
       borderTopLeftRadius: 16,
       borderTopRightRadius: 16,
-      paddingBottom: 34, // Safe area for home indicator
     },
     headerAction: { minHeight: 44, justifyContent: "center" },
     cancelButton: {
@@ -129,7 +130,8 @@ export const Picker: React.FC<PickerProps> = ({
 }) => {
   const theme = useTheme().colorTheme;
   const styles = getStyles(theme);
-  const { height: screenHeight } = useWindowDimensions();
+  const { height: screenHeight, width: screenWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
 
   const translateY = useRef(new Animated.Value(screenHeight)).current;
   const scrollY = useRef(0);
@@ -260,7 +262,15 @@ export const Picker: React.FC<PickerProps> = ({
           accessibilityLabel={cancelButtonText}
         />
         <Animated.View
-          style={[styles.modalContainer, { transform: [{ translateY }] }]}
+          style={[
+            styles.modalContainer,
+            {
+              paddingBottom: insets.bottom,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+              transform: [{ translateY }],
+            },
+          ]}
         >
           <ScreenToolbar
             title={title}
@@ -273,7 +283,12 @@ export const Picker: React.FC<PickerProps> = ({
                 accessibilityRole="button"
                 accessibilityLabel={cancelButtonText}
               >
-                <Text style={styles.cancelButton}>{cancelButtonText}</Text>
+                <Label
+                  inset={screenWidth - TEXT_SIDE}
+                  style={styles.cancelButton}
+                >
+                  {cancelButtonText}
+                </Label>
               </TouchableOpacity>
             }
             right={
@@ -286,7 +301,12 @@ export const Picker: React.FC<PickerProps> = ({
                 accessibilityLabel={confirmButtonText}
                 accessibilityState={{ disabled: items.length === 0 }}
               >
-                <Text style={styles.doneButton}>{confirmButtonText}</Text>
+                <Label
+                  inset={screenWidth - TEXT_SIDE}
+                  style={styles.doneButton}
+                >
+                  {confirmButtonText}
+                </Label>
               </TouchableOpacity>
             }
           />

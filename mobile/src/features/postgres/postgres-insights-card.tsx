@@ -10,11 +10,13 @@ import {
 import { NetworkStatus } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
 import { StyleSheet, View } from "react-native";
+import { Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
 import { useFreshness } from "@/common/hooks/freshness";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
@@ -163,9 +165,9 @@ export const PostgresInsightsCard = forwardRef<
         title={t("postgresInsights.connection")}
         state={sizesState}
       >
-        <Text style={[styles.primaryValue, { color: theme.foreground }]}>
+        <Label style={[styles.primaryValue, { color: theme.foreground }]}>
           {t(`postgresInsights.connectionState.${sizesState}`)}
-        </Text>
+        </Label>
       </InsightSection>
 
       <InsightSection
@@ -232,9 +234,9 @@ export const PostgresInsightsCard = forwardRef<
             </View>
           ))
         ) : isPostgresInsightFailure(tablesState) ? null : (
-          <Text style={[styles.note, { color: theme.mutedForeground }]}>
+          <Label style={[styles.note, { color: theme.mutedForeground }]}>
             {t("postgresInsights.noTableData")}
-          </Text>
+          </Label>
         )}
       </InsightSection>
     </DashboardCard>
@@ -252,6 +254,7 @@ function InsightSection({
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  const largeText = useLargeText();
   const stateColor = isPostgresInsightFailure(state)
     ? theme.error
     : state === "degraded" || state === "stale"
@@ -259,13 +262,19 @@ function InsightSection({
       : theme.mutedForeground;
   return (
     <View style={[styles.section, { borderTopColor: theme.border }]}>
-      <View style={styles.sectionHeader}>
-        <Text style={[styles.sectionTitle, { color: theme.foreground }]}>
+      <View style={[styles.sectionHeader, largeText && styles.stacked]}>
+        <Label
+          style={[
+            styles.sectionTitle,
+            !largeText && styles.shrink,
+            { color: theme.foreground },
+          ]}
+        >
           {title}
-        </Text>
-        <Text style={[styles.state, { color: stateColor }]}>
+        </Label>
+        <Label style={[styles.state, { color: stateColor }]}>
           {t(`postgresInsights.state.${state}`)}
-        </Text>
+        </Label>
       </View>
       {isPostgresInsightFailure(state) ? (
         <Text
@@ -287,11 +296,18 @@ function InsightSection({
 
 function InsightRow({ label, value }: { label: string; value: string }) {
   const theme = useTheme().colorTheme;
+  const largeText = useLargeText();
   return (
-    <View style={styles.metricRow}>
-      <Text style={[styles.metricLabel, { color: theme.mutedForeground }]}>
+    <View style={[styles.metricRow, largeText && styles.stacked]}>
+      <Label
+        style={[
+          styles.metricLabel,
+          !largeText && styles.metricLabelBeside,
+          { color: theme.mutedForeground },
+        ]}
+      >
         {label}
-      </Text>
+      </Label>
       <Text style={[styles.metricValue, { color: theme.foreground }]}>
         {value}
       </Text>
@@ -363,6 +379,12 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: space.md,
   },
+  stacked: {
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: space.xxs,
+  },
+  shrink: { flexShrink: 1 },
   sectionTitle: { fontSize: fontSizes.md, fontWeight: fontWeights.medium },
   state: { fontSize: fontSizes.xs },
   primaryValue: { fontSize: fontSizes.lg, fontWeight: "600" },
@@ -371,7 +393,8 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: space.md,
   },
-  metricLabel: { flex: 1, fontSize: fontSizes.sm },
+  metricLabel: { fontSize: fontSizes.sm },
+  metricLabelBeside: { flex: 1 },
   metricValue: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium },
   tableRow: {
     borderTopWidth: StyleSheet.hairlineWidth,

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -7,17 +7,20 @@ import {
   ViewStyle,
   ActivityIndicator,
 } from "react-native";
-import { Text } from "@/components/text";
+import { CARD_INSET, Label } from "@/components/label";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";
 import { ColorTheme } from "@/types/theme-props";
-import { useTheme } from "@/common/theme";
+import { space, useTheme } from "@/common/theme";
+
+// In a card, beside its own padding and that of a list of actions.
+const TEXT_INSET = CARD_INSET + 2 * (space.lg + space.sm) + 2;
 
 type ButtonType = "primary" | "outline";
 
 type ButtonProps = {
   type?: ButtonType;
   style?: StyleProp<ViewStyle>;
-  children: React.ReactNode;
+  children: string;
   loading?: boolean;
   onPress?: () => void;
   disabled?: boolean;
@@ -124,7 +127,9 @@ export const Button = (props: ButtonProps) => {
           style={styles.buttonLoading}
         />
       ) : null}
-      <Text style={buttonTextStyle}>{props.children}</Text>
+      <Label inset={TEXT_INSET} style={buttonTextStyle}>
+        {props.children}
+      </Label>
     </Pressable>
   );
 };

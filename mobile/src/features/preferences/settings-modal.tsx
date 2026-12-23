@@ -3,14 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
 } from "react-native";
+import { Modal } from "@/components/modal";
 import { Text } from "@/components/text";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import Constants from "expo-constants";
 import {
@@ -242,132 +242,126 @@ export function SettingsModal({
       onRequestClose={onClose}
       presentationStyle="fullScreen"
     >
-      {/* A fullScreen Modal renders in its own native hierarchy that the app's
-          SafeAreaProvider does not reach, so its insets would resolve to 0 and
-          the header would sit under the status bar / Dynamic Island. A provider
-          scoped to the modal measures the real insets. */}
-      <SafeAreaProvider>
-        <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
-          <ScreenToolbar
-            title={t("settings.title")}
-            left={
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t("settings.close")}
-                onPress={onClose}
-                style={styles.close}
-              >
-                <Ionicons name="close" size={24} color={theme.foreground} />
-              </Pressable>
-            }
-          />
-
-          <ScrollView contentContainerStyle={styles.content}>
-            <View style={styles.account}>
-              <View style={styles.avatar}>
-                {display.initials ? (
-                  <Text style={styles.avatarText}>{display.initials}</Text>
-                ) : (
-                  <Ionicons name="person" size={26} color={theme.primary} />
-                )}
-              </View>
-              <View style={styles.accountCopy}>
-                <Text style={styles.accountPrimary} numberOfLines={1}>
-                  {display.primary}
-                </Text>
-                {display.secondary ? (
-                  <Text style={styles.accountSecondary} numberOfLines={1}>
-                    {display.secondary}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-
-            <Text style={styles.sectionLabel}>{t("settings.colorScheme")}</Text>
-            <View style={styles.group}>
-              {THEME_OPTIONS.map((option) => {
-                const selected = option.value === mode;
-                return (
-                  <Pressable
-                    key={option.value}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    accessibilityLabel={t(option.labelKey)}
-                    onPress={() => setMode(option.value)}
-                    style={({ pressed }) => [
-                      styles.optionRow,
-                      pressed && styles.optionPressed,
-                    ]}
-                  >
-                    <Ionicons
-                      name={option.icon}
-                      size={22}
-                      color={theme.mutedForeground}
-                    />
-                    <Text style={styles.optionLabel}>{t(option.labelKey)}</Text>
-                    {selected ? (
-                      <Ionicons
-                        name="checkmark"
-                        size={22}
-                        color={theme.primary}
-                      />
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Text style={styles.sectionLabel}>{t("settings.language")}</Text>
-            <View style={styles.group}>
-              {LANGUAGE_OPTIONS.map((option) => {
-                const selected = option.value === language;
-                return (
-                  <Pressable
-                    key={option.value}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    accessibilityLabel={option.label}
-                    onPress={() => setLanguage(option.value)}
-                    style={({ pressed }) => [
-                      styles.optionRow,
-                      pressed && styles.optionPressed,
-                    ]}
-                  >
-                    <Text style={styles.optionLabel}>{option.label}</Text>
-                    {selected ? (
-                      <Ionicons
-                        name="checkmark"
-                        size={22}
-                        color={theme.primary}
-                      />
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-
+      <SafeAreaView style={styles.safe}>
+        <ScreenToolbar
+          title={t("settings.title")}
+          left={
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={t("drawer.logout")}
-              accessibilityState={{ disabled: pending, busy: pending }}
-              disabled={pending}
-              onPress={onLogout}
-              style={({ pressed }) => [
-                styles.logout,
-                pressed && styles.logoutPressed,
-              ]}
+              accessibilityLabel={t("settings.close")}
+              onPress={onClose}
+              style={styles.close}
             >
-              <Ionicons name="log-out-outline" size={22} color={theme.error} />
-              <Text style={styles.logoutText}>{t("drawer.logout")}</Text>
-              {pending ? <ActivityIndicator color={theme.error} /> : null}
+              <Ionicons name="close" size={24} color={theme.foreground} />
             </Pressable>
+          }
+        />
 
-            <Text style={styles.version}>
-              {t("settings.version", { version })}
-            </Text>
-          </ScrollView>
-        </SafeAreaView>
-      </SafeAreaProvider>
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={styles.account}>
+            <View style={styles.avatar}>
+              {display.initials ? (
+                <Text style={styles.avatarText}>{display.initials}</Text>
+              ) : (
+                <Ionicons name="person" size={26} color={theme.primary} />
+              )}
+            </View>
+            <View style={styles.accountCopy}>
+              <Text style={styles.accountPrimary} numberOfLines={1}>
+                {display.primary}
+              </Text>
+              {display.secondary ? (
+                <Text style={styles.accountSecondary} numberOfLines={1}>
+                  {display.secondary}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          <Text style={styles.sectionLabel}>{t("settings.colorScheme")}</Text>
+          <View style={styles.group}>
+            {THEME_OPTIONS.map((option) => {
+              const selected = option.value === mode;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={t(option.labelKey)}
+                  onPress={() => setMode(option.value)}
+                  style={({ pressed }) => [
+                    styles.optionRow,
+                    pressed && styles.optionPressed,
+                  ]}
+                >
+                  <Ionicons
+                    name={option.icon}
+                    size={22}
+                    color={theme.mutedForeground}
+                  />
+                  <Text style={styles.optionLabel}>{t(option.labelKey)}</Text>
+                  {selected ? (
+                    <Ionicons
+                      name="checkmark"
+                      size={22}
+                      color={theme.primary}
+                    />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Text style={styles.sectionLabel}>{t("settings.language")}</Text>
+          <View style={styles.group}>
+            {LANGUAGE_OPTIONS.map((option) => {
+              const selected = option.value === language;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={option.label}
+                  onPress={() => setLanguage(option.value)}
+                  style={({ pressed }) => [
+                    styles.optionRow,
+                    pressed && styles.optionPressed,
+                  ]}
+                >
+                  <Text style={styles.optionLabel}>{option.label}</Text>
+                  {selected ? (
+                    <Ionicons
+                      name="checkmark"
+                      size={22}
+                      color={theme.primary}
+                    />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("drawer.logout")}
+            accessibilityState={{ disabled: pending, busy: pending }}
+            disabled={pending}
+            onPress={onLogout}
+            style={({ pressed }) => [
+              styles.logout,
+              pressed && styles.logoutPressed,
+            ]}
+          >
+            <Ionicons name="log-out-outline" size={22} color={theme.error} />
+            <Text style={styles.logoutText}>{t("drawer.logout")}</Text>
+            {pending ? <ActivityIndicator color={theme.error} /> : null}
+          </Pressable>
+
+          <Text style={styles.version}>
+            {t("settings.version", { version })}
+          </Text>
+        </ScrollView>
+      </SafeAreaView>
     </Modal>
   );
 }

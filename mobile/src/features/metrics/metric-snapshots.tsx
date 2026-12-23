@@ -1,9 +1,11 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { Label } from "@/components/label";
 import { Text } from "@/components/text";
 import { DashboardCard } from "@/components/dashboard-card";
 import { CompactSparkline } from "@/common/d3/compact-sparkline";
+import { useLargeText } from "@/common/hooks/window-fit";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   useForegroundPollInterval,
@@ -61,6 +63,7 @@ function MetricSnapshotRow({
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  const largeText = useLargeText();
   const access = useHeldAccess("can_view_activity");
   const pollInterval = useForegroundPollInterval();
   const query = useQuery(MobileMetricSnapshotDocument, {
@@ -94,11 +97,17 @@ function MetricSnapshotRow({
   });
 
   return (
-    <View style={[styles.row, { borderTopColor: theme.border }]}>
-      <View style={styles.copy}>
-        <Text style={[styles.name, { color: theme.mutedForeground }]}>
+    <View
+      style={[
+        styles.row,
+        largeText && styles.stacked,
+        { borderTopColor: theme.border },
+      ]}
+    >
+      <View style={!largeText && styles.copy}>
+        <Label style={[styles.name, { color: theme.mutedForeground }]}>
           {title}
-        </Text>
+        </Label>
         {loading && !data ? (
           <ActivityIndicator
             accessibilityLabel={t("metrics.loading", { metric: title })}
@@ -157,6 +166,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingVertical: space.md,
   },
+  stacked: { flexDirection: "column", alignItems: "flex-start" },
   copy: { flex: 1, minWidth: 110 },
   name: { fontSize: fontSizes.sm, fontWeight: fontWeights.medium },
   value: { fontSize: fontSizes.xl, fontWeight: "600", marginTop: space.xs },

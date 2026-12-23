@@ -12,8 +12,8 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { blockedReasonKey } from "@/features/capabilities/resource-actions";
-import { fontSizes, fonts, space, useTheme } from "@/common/theme";
-import { StatusBadge } from "./status-badge";
+import { space, useTheme } from "@/common/theme";
+import { OverviewCard, type OverviewDetail } from "./overview-card";
 
 export function DatastoreDetailLayout({
   title,
@@ -31,11 +31,7 @@ export function DatastoreDetailLayout({
   title: string;
   subtitle: string;
   status: string;
-  details: Array<{
-    label: string;
-    value: string | null | undefined;
-    mono?: boolean;
-  }>;
+  details: OverviewDetail[];
   loading: boolean;
   error: boolean;
   refreshing: boolean;
@@ -75,28 +71,11 @@ export function DatastoreDetailLayout({
           </DashboardCard>
         ) : (
           <>
-            <DashboardCard title={t("datastores.overview")}>
-              <StatusBadge status={status} />
-              {details.map((detail) => (
-                <View
-                  key={detail.label}
-                  style={[styles.detail, { borderTopColor: theme.border }]}
-                >
-                  <Text style={{ color: theme.mutedForeground }}>
-                    {detail.label}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.detailValue,
-                      { color: theme.foreground },
-                      detail.mono ? { fontFamily: fonts.mono } : null,
-                    ]}
-                  >
-                    {detail.value || "—"}
-                  </Text>
-                </View>
-              ))}
-            </DashboardCard>
+            <OverviewCard
+              title={t("datastores.overview")}
+              status={status}
+              details={details}
+            />
             {children}
             {operate.open ? (
               <DashboardCard title={t("safeActions.cardTitle")}>
@@ -122,18 +101,4 @@ const styles = StyleSheet.create({
   content: { gap: space.md },
   notice: { borderWidth: 1, borderRadius: space.sm, padding: space.md },
   loading: { minHeight: 120 },
-  detail: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: space.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingVertical: space.sm,
-  },
-  detailValue: {
-    flex: 1,
-    textAlign: "right",
-    fontSize: fontSizes.sm,
-    flexShrink: 1,
-  },
 });
