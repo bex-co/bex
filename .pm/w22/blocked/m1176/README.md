@@ -1,6 +1,6 @@
 # w22 · m1176 — The Metrics page's request and latency charts answer from Loki in under 1.5 s, and a 7-day range never times out
 
-**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** blocked (t001, t002, t003, t006, t007 done in `e65ee82b85`; t004 and t005 done on production 2026-12-22; t008 waits for definition of done point 2's 7-day half, carried by w22/m1206, and point 3's CPU and memory charts, carried by w22/118)
+**Worker:** worker22 **Goal:** the service Metrics page's charts no longer wait on Loki's slowest reads, and its request and latency charts answer quickly at every range, 7 days included, for the busiest services. **Status:** blocked (t001, t002, t003, t006, t007 done in `e65ee82b85`; t004 and t005 done on production 2026-12-22; t008 waits for definition of done point 2's 7-day half, carried by w22/m1206, and point 3's CPU and memory charts, carried by w22/126 since w22/118 closed on 2026-12-23)
 
 ## Tasks (in order)
 
@@ -112,7 +112,7 @@ Total: **8 tasks, ~5h50m**.
   - **Why.** t001 took the Loki reads out of the batch, and they now answer alone in 0.26 to 0.52 s. The CPU and memory reads still travel in one batch with Deploys, MetricsRetention, MetricsFilters, ServiceInstances, MonthToDateBandwidth and ServiceEvents: 15 members, 9 of them `Metrics` reads.
     - bex-api runs a batch's members one after another. That adds up to about 0.8 s of server time, and the batch took 1.0 to 1.7 s.
     - Render's dashboard sends each operation in its own request.
-    - [w22/118](../118.md) carries it.
+    - [w22/118](../../done/118.md) carries it. It closed on 2026-12-23 with the batch gone and the charts drawing 0.55 to 1.06 s after their sections; [w22/126](../../126.md) carries the rest.
 - **Point 2.** The 12-hour half holds for a read alone, from 2026-12-16 above. The 7-day half for the busiest service is carried by [w22/m1206](../m1206/README.md), whose recorded series cover 7 days from about 2026-12-28T13:47Z. It was not timed again here: until then a 7-day read still scans most of its days in Loki.
 
 ### t005: Render parity
@@ -135,8 +135,8 @@ Total: **8 tasks, ~5h50m**.
 - **The values match Loki's own count.** Read straight from production Loki with `count_over_time` on the same request stream, the busiest service's 10:04Z to 10:08Z bucket has 927 lines and its 21:56Z to 22:00Z bucket 888, as all three surfaces answered. The clipped edges of the off-grid window match too: 208 lines from 10:03:17Z and 621 lines to 21:58:41Z.
 - **Next (t008), from date gate 2026-12-28T14:00Z:**
   - Time the busiest service's 7-day pair with t004's method, or cite w22/m1206's t004 reading if it is on the board.
-  - Time the CPU and memory charts as above, once w22/118 runs on production.
-  - Close the milestone if both hold. Otherwise park it behind what is left, with ``pin must carry `<sha>` `` naming w22/118's commit once that commit exists.
+  - Time the CPU and memory charts as above, once w22/126 closes (w22/118 ran on production on 2026-12-23 and left 0.55 to 1.06 s).
+  - Close the milestone if both hold. Otherwise park it behind what is left, with ``pin must carry `<sha>` `` naming w22/126's commit once that commit exists.
 
 ## Source + Goal linkage
 
