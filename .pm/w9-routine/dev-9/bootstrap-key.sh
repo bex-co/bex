@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-shot: mint a real tenant-bound bex API key for the CLI-compat harness
-# (t001) via Kratos native registration -> first authenticated call
+# (t001) via a verified Kratos identity (admin API: a sign-up starts from an
+# emailed code, docs/ADR012-auth.md §9e) -> native login -> first authenticated call
 # (EnsureTenant) -> POST /v1/api-keys, then save id+secret + the tenant id to
 # <dev-env>/.cli-key.env. Defaults to .pm/w9-routine/dev-9; set BEX_DEV_ENV_DIR to
 # another sibling such as .pm/w6/dev-6. Idempotent-ish: registers a throwaway user
@@ -12,16 +13,20 @@ ENVDIR="${BEX_DEV_ENV_DIR:-.pm/w9-routine/dev-9}"
 # shellcheck disable=SC1091
 source "$ENVDIR/ports.env"
 KRATOS="http://localhost:$KRATOS_PUBLIC_PORT"
+KRATOS_ADMIN="http://localhost:$KRATOS_ADMIN_PORT"
 BEXAPI="http://localhost:$BEX_API_PORT"
 
 # jget FIELD-EXPR — pull one field from a JSON blob on stdin, e.g. jget '["id"]'.
 jget() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 
 EMAIL="cli-compat-$(date +%s)-$$@example.com"
-FLOW=$(curl -s "$KRATOS/self-service/registration/api" | jget '["id"]')
-RESP=$(curl -s -X POST "$KRATOS/self-service/registration?flow=$FLOW" \
+PASSWORD='Sup3rSecret!9x'
+curl -sf -o /dev/null -X POST "$KRATOS_ADMIN/admin/identities" -H 'Content-Type: application/json' \
+  -d "{\"schema_id\":\"default\",\"traits\":{\"email\":\"$EMAIL\"},\"credentials\":{\"password\":{\"config\":{\"password\":\"$PASSWORD\"}}},\"verifiable_addresses\":[{\"value\":\"$EMAIL\",\"verified\":true,\"via\":\"email\",\"status\":\"completed\"}]}"
+FLOW=$(curl -s "$KRATOS/self-service/login/api" | jget '["id"]')
+RESP=$(curl -s -X POST "$KRATOS/self-service/login?flow=$FLOW" \
   -H 'Content-Type: application/json' \
-  -d "{\"method\":\"password\",\"traits\":{\"email\":\"$EMAIL\"},\"password\":\"Sup3rSecret!9x\"}")
+  -d "{\"method\":\"password\",\"identifier\":\"$EMAIL\",\"password\":\"$PASSWORD\"}")
 TOK=$(echo "$RESP" | jget '["session_token"]')
 
 curl -s -o /dev/null -H "X-Session-Token: $TOK" "$BEXAPI/v1/services"
