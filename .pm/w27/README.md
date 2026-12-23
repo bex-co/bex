@@ -14,6 +14,7 @@
 - [ ] **005** — [One OpenBao login that hangs no longer queues every other secret read behind it](005.md) (~45m) ← found by w27/001, 2026-12-21
 - [ ] **006** — [An ECR credential entered as Render instructs can pull](006.md) (~60m) ← same brainstorm, item 1; w27/m1136's pull work builds on it
 - [ ] **007** — [A deploy names the registry credential that pulled its image](007.md) (~1h30m, minor) ← same brainstorm, item 5
+- [ ] **008** — [A bex-api restart no longer makes the first bandwidth read of a service re-read the whole month](008.md) (~1h) ← found by w27/m1134 on production, 2026-12-23: 0.71 s at five days of history, growing about 0.15 s a day
 
 ## Closed
 
