@@ -900,6 +900,11 @@ func main() {
 	// The git webhook's inbox worker (w3/m248) runs the deliveries the endpoint
 	// acknowledged. No-op without the control-plane store.
 	go srv.GitWebhook().RunInbox(ctx)
+	// GitHub never sends a failed delivery again by itself: the redelivery pass
+	// asks it to, every five minutes on one replica (w37/m1141, ADR026 §7c).
+	if st != nil && ghClient != nil && cfg.GitHubWebhookSecret != "" {
+		go (&apps.Redeliverer{GitHub: ghClient, Store: st, Metrics: apps.NewRedeliveryMetrics(metricRegistry)}).Run(ctx)
+	}
 
 	root := publicRoot(ready, handler)
 

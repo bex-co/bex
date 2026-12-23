@@ -1,0 +1,111 @@
+# w37/m1141: the GitHub App delivery redelivery pass (docs/ADR026-github-integration.md
+# §7c). GitWebhookDeliveryNotRecovered reads the pass's outcome counter, which every
+# replica exports at 0 from its start; GitWebhookRedeliveryListingStale reads each
+# replica's last listing, a Unix time (here a second of the test's own clock, which
+# starts at 0), set to the replica's start before its first listing. Series are
+# sampled every minute.
+rule_files:
+- alerting_rules.yml
+evaluation_interval: 1m
+tests:
+# A delivery is exhausted at 1:00. The alert fires at once and clears an hour later;
+# redeliveries that were asked for or superseded never fire it.
+- name: an exhausted delivery fires for the hour after it, requested and superseded never do
+  interval: 1m
+  input_series:
+  - series: bex_api_git_webhook_redeliveries_total{job="bex-api",instance="api-1",outcome="exhausted"}
+    values: 0x59 1x119
+  - series: bex_api_git_webhook_redeliveries_total{job="bex-api",instance="api-1",outcome="requested"}
+    values: 0+1x179
+  - series: bex_api_git_webhook_redeliveries_total{job="bex-api",instance="api-1",outcome="superseded"}
+    values: 0x29 2x149
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: GitWebhookDeliveryNotRecovered
+    exp_alerts: []
+  - eval_time: 1h5m
+    alertname: GitWebhookDeliveryNotRecovered
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "GitHub App deliveries failed and redelivery did not recover them"
+        description: "bex answered these GitHub App deliveries with a server error or not at all, and the redelivery pass gave up on them after three failed redeliveries (exhausted) or GitHub would not redeliver them (refused, older than its three days). A push among them never deployed its services. bex-api's log names each: 'git webhook redelivery: gave up on <event> delivery <guid>' or 'GitHub refused to redeliver'. Look the guid up in the App's Recent Deliveries (GitHub App settings, Advanced) for its repository and bex's answer, fix what refused it (the 'webhook:' lines of the same minutes), then redeliver it there or deploy the service's latest commit by hand. Runbook: docs/ADR026-github-integration.md#7c-a-failed-delivery-is-redelivered-w37m1141"
+  - eval_time: 2h10m
+    alertname: GitWebhookDeliveryNotRecovered
+    exp_alerts: []
+# GitHub refuses one on the second replica after the lock moved to it.
+- name: a refused delivery on the replica that took the lock over fires
+  interval: 1m
+  input_series:
+  - series: bex_api_git_webhook_redeliveries_total{job="bex-api",instance="api-1",outcome="refused"}
+    values: 0x29
+  - series: bex_api_git_webhook_redeliveries_total{job="bex-api",instance="api-2",outcome="refused"}
+    values: 0x39 1x59
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: GitWebhookDeliveryNotRecovered
+    exp_alerts: []
+  - eval_time: 45m
+    alertname: GitWebhookDeliveryNotRecovered
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "GitHub App deliveries failed and redelivery did not recover them"
+        description: "bex answered these GitHub App deliveries with a server error or not at all, and the redelivery pass gave up on them after three failed redeliveries (exhausted) or GitHub would not redeliver them (refused, older than its three days). A push among them never deployed its services. bex-api's log names each: 'git webhook redelivery: gave up on <event> delivery <guid>' or 'GitHub refused to redeliver'. Look the guid up in the App's Recent Deliveries (GitHub App settings, Advanced) for its repository and bex's answer, fix what refused it (the 'webhook:' lines of the same minutes), then redeliver it there or deploy the service's latest commit by hand. Runbook: docs/ADR026-github-integration.md#7c-a-failed-delivery-is-redelivered-w37m1141"
+# The pass lists every five minutes on alternate replicas: quiet. Then neither lists
+# after 1:00 (the JWT refused, say): stale from 1:30, firing five minutes later.
+- name: a pass that stops listing fires 35 minutes after its last listing
+  interval: 1m
+  input_series:
+  - series: bex_api_git_webhook_redelivery_last_listed_timestamp_seconds{job="bex-api",instance="api-1"}
+    values: 0x4 300x9 900x9 1500x9 2100x9 2700x9 3300x149
+  - series: bex_api_git_webhook_redelivery_last_listed_timestamp_seconds{job="bex-api",instance="api-2"}
+    values: 0x9 600x9 1200x9 1800x9 2400x9 3000x9 3600x139
+  alert_rule_test:
+  - eval_time: 55m
+    alertname: GitWebhookRedeliveryListingStale
+    exp_alerts: []
+  - eval_time: 1h33m
+    alertname: GitWebhookRedeliveryListingStale
+    exp_alerts: []
+  - eval_time: 1h37m
+    alertname: GitWebhookRedeliveryListingStale
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "The GitHub delivery redelivery pass has not listed deliveries in 37m 0s"
+        description: "No bex-api replica has read the GitHub App's delivery list (GET /app/hook/deliveries) for over 30 minutes, so a push GitHub could not deliver is not redelivered and does not deploy until the pass lists again. Read bex-api's 'git webhook redelivery: list deliveries since' errors: a refused JWT is the App id or private key (BEX_GITHUB_APP_ID, BEX_GITHUB_APP_PRIVATE_KEY) or the clock, a 403 with rate-limit headers is GitHub's budget, a 5xx is GitHub's status page; no such line on any replica means none holds the pass's advisory lock or the store is down. The pass catches up on its own once it lists: it reads back to where it stopped, up to GitHub's three days. Runbook: docs/ADR026-github-integration.md#7c-a-failed-delivery-is-redelivered-w37m1141"
+# A fleet whose replicas started at 0 and never list fires 35 minutes in; a fleet
+# without the GitHub App exports no series and stays quiet.
+- name: a fleet that never lists fires after thirty-five minutes, one with no pass stays quiet
+  interval: 1m
+  input_series:
+  - series: bex_api_git_webhook_redelivery_last_listed_timestamp_seconds{job="bex-api",instance="api-1"}
+    values: 0x59
+  alert_rule_test:
+  - eval_time: 33m
+    alertname: GitWebhookRedeliveryListingStale
+    exp_alerts: []
+  - eval_time: 36m
+    alertname: GitWebhookRedeliveryListingStale
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "The GitHub delivery redelivery pass has not listed deliveries in 36m 0s"
+        description: "No bex-api replica has read the GitHub App's delivery list (GET /app/hook/deliveries) for over 30 minutes, so a push GitHub could not deliver is not redelivered and does not deploy until the pass lists again. Read bex-api's 'git webhook redelivery: list deliveries since' errors: a refused JWT is the App id or private key (BEX_GITHUB_APP_ID, BEX_GITHUB_APP_PRIVATE_KEY) or the clock, a 403 with rate-limit headers is GitHub's budget, a 5xx is GitHub's status page; no such line on any replica means none holds the pass's advisory lock or the store is down. The pass catches up on its own once it lists: it reads back to where it stopped, up to GitHub's three days. Runbook: docs/ADR026-github-integration.md#7c-a-failed-delivery-is-redelivered-w37m1141"
+- name: a fleet with no redelivery pass stays quiet
+  interval: 1m
+  input_series:
+  - series: up{job="bex-api",instance="api-1"}
+    values: 1x59
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: GitWebhookRedeliveryListingStale
+    exp_alerts: []
+  - eval_time: 50m
+    alertname: GitWebhookDeliveryNotRecovered
+    exp_alerts: []

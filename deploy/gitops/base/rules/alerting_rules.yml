@@ -2118,6 +2118,42 @@ groups:
           summary: "{{ $value | humanizePercentage }} of outbound webhook attempts are failing fleet-wide"
           description: "Nearly every webhook delivery attempt bex made in the last 30m failed, across all endpoints and both automatic and manual origins. Suspect bex's own egress before any tenant's endpoint: cluster DNS resolution, the bex-api NetworkPolicy egress rules, outbound TLS trust, and the worker's own health. Confirm the failures are actually spread (bex_webhooks_delivery_attempts_total has no endpoint label, so check the deliveries surface for whether one busy endpoint dominates) before treating this as platform-wide. Runbook: docs/ADR010-observability.md#outbound-webhook-and-push-delivery"
 
+      # w37/m1141: inbound GitHub App deliveries. GitHub never sends again a
+      # delivery bex answered with a 5xx or not within its 10 s, so bex-api's
+      # redelivery pass asks it to, three times at most (ADR026 §7c). One it gave
+      # up on (exhausted), or that GitHub would not redeliver (refused: past
+      # GitHub's three days), is a push that never deployed, or a PR comment or
+      # check suite that never reached bex. Only the replica holding the pass's
+      # lock counts, the lock moves between replicas, and every replica exports
+      # the counter at 0 from its start, so the sum's increase() sees the first
+      # count. It fires for the hour after the count, not for the three days
+      # GitHub keeps listing the failure.
+      - alert: GitWebhookDeliveryNotRecovered
+        expr: |
+          sum(increase(bex_api_git_webhook_redeliveries_total{outcome=~"exhausted|refused"}[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "GitHub App deliveries failed and redelivery did not recover them"
+          description: "bex answered these GitHub App deliveries with a server error or not at all, and the redelivery pass gave up on them after three failed redeliveries (exhausted) or GitHub would not redeliver them (refused, older than its three days). A push among them never deployed its services. bex-api's log names each: 'git webhook redelivery: gave up on <event> delivery <guid>' or 'GitHub refused to redeliver'. Look the guid up in the App's Recent Deliveries (GitHub App settings, Advanced) for its repository and bex's answer, fix what refused it (the 'webhook:' lines of the same minutes), then redeliver it there or deploy the service's latest commit by hand. Runbook: docs/ADR026-github-integration.md#7c-a-failed-delivery-is-redelivered-w37m1141"
+
+      # The pass reads the App's delivery list every five minutes, and nothing
+      # failed is redelivered while it cannot (a refused App JWT, GitHub down, a
+      # pass that errors). The gauge is each replica's last listing, set to the
+      # process's start until its first, so a fleet that never lists reads stale
+      # 30 minutes after it started and a rollout restarts no clock; max() takes
+      # the replica that listed last. No series (the GitHub App not configured)
+      # is quiet.
+      - alert: GitWebhookRedeliveryListingStale
+        expr: |
+          time() - max(bex_api_git_webhook_redelivery_last_listed_timestamp_seconds) > 1800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The GitHub delivery redelivery pass has not listed deliveries in {{ $value | humanizeDuration }}"
+          description: "No bex-api replica has read the GitHub App's delivery list (GET /app/hook/deliveries) for over 30 minutes, so a push GitHub could not deliver is not redelivered and does not deploy until the pass lists again. Read bex-api's 'git webhook redelivery: list deliveries since' errors: a refused JWT is the App id or private key (BEX_GITHUB_APP_ID, BEX_GITHUB_APP_PRIVATE_KEY) or the clock, a 403 with rate-limit headers is GitHub's budget, a 5xx is GitHub's status page; no such line on any replica means none holds the pass's advisory lock or the store is down. The pass catches up on its own once it lists: it reads back to where it stopped, up to GitHub's three days. Runbook: docs/ADR026-github-integration.md#7c-a-failed-delivery-is-redelivered-w37m1141"
+
       # w3/m83 t006. Push is the ADR048 supervision channel: a
       # phone that stops buzzing looks exactly like a quiet day.
       # Both halves are required — staleness alone would fire on

@@ -6424,6 +6424,56 @@ dashboards:
                  "legendFormat": "encode p95 {{coding}}"
                 }
               ]
+            },
+            {
+             "id": 57,
+             "type": "timeseries",
+             "title": "GitHub App deliveries: redeliveries by outcome + deliveries still failed",
+             "description": "The redelivery pass (w37/m1141, ADR026 §7c) asks GitHub to send again each App delivery bex answered with a server error or not at all, three times at most. Left: what it did in the last hour, by outcome; exhausted and refused are deliveries it could not recover and fire GitWebhookDeliveryNotRecovered. Right: the deliveries of the last three days still failed, by whether the pass still retries them. bex-api's 'git webhook redelivery:' log lines name each delivery.",
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 259 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": [
+                  {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "custom.axisPlacement", "value": "right"}]}
+                ]
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (outcome) (increase(bex_api_git_webhook_redeliveries_total[1h]))",
+                 "legendFormat": "{{outcome}} (1h)"
+                },
+                {
+                 "refId": "B",
+                 "expr": "max by (state) (bex_api_git_webhook_failed_deliveries)",
+                 "legendFormat": "still failed: {{state}}"
+                }
+              ]
+            },
+            {
+             "id": 58,
+             "type": "timeseries",
+             "title": "GitHub App delivery list: age of the redelivery pass's last listing",
+             "description": "How long ago a bex-api replica last read the App's delivery list (GET /app/hook/deliveries), counting a replica's start as a listing until its first. The pass lists every five minutes; nothing failed is redelivered while it cannot, and GitWebhookRedeliveryListingStale fires at the red line (30 minutes) after five more.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 259 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "s",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1800 } ] }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "time() - max(bex_api_git_webhook_redelivery_last_listed_timestamp_seconds)",
+                 "legendFormat": "since the last listing"
+                }
+              ]
             }
           ]
         }
