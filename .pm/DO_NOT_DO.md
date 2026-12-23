@@ -87,9 +87,10 @@ Use this file as a hard constraint when running `/pm-brainstorm` and `/pm`. If a
   - Do not add bex-side credential stores, token schemes, confirmation or verification flows, step-up checks, password checks or revocation logic beside or in front of an upstream's own.
   - When Render does something these upstreams cannot be configured to do, ship the closest upstream behavior. Record the difference in its [ADR018](../docs/ADR018-render-parity.md) row as a divergence awaiting the user's sign-off, and do not build it. For auth and security, this rule narrows [ADR008 § Render parity first](../docs/ADR008-vision.md#render-parity-first).
   - Where an upstream lacks something bex needs, prefer a newer upstream release or an upstream contribution over a local mechanism.
-  - **Two exceptions, both in the Kratos settings guard.** Do not remove either, and do not read them as leave for other bex-side checks.
+  - **Three exceptions, all answers to Kratos web hooks** (`lego/backend/internal/settingsguard`). Do not remove any, and do not read them as leave for other bex-side checks.
+    - (User decision 2026-12-23) An account starts from a verified email: the email, the emailed code, then the password. Kratos cannot switch a method per flow, so bex-api refuses a sign-up that starts from a password, a sign-in by emailed code, and a provider's sign-up whose email the provider has not verified ([ADR012 § 9e](../docs/ADR012-auth.md)).
     - (User decision 2026-12-23) An account's email does not change: the guard refuses a changed email and lets the rest of the profile save. It ends with [w7/111](w7/blocked/111.md), when Kratos can confirm the new address before the switch.
-    - (User decision 2026-12-22) The guard (`lego/backend/internal/settingsguard`) links GitHub, Google or another sign-in provider only to an account whose email is verified, and refuses when Kratos cannot say. Sign-up is unchanged: a session first, then the emailed code.
+    - (User decision 2026-12-22) The guard (`lego/backend/internal/settingsguard`) links GitHub, Google or another sign-in provider only to an account whose email is verified, and refuses when Kratos cannot say.
   - This entry covers new work. Reviewing existing bex-side auth code against it is separate work, filed only on the user's request.
   - Re-open only on an explicit user decision.
 
