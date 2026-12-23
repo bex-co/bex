@@ -441,6 +441,8 @@ gate HEAD~1 || fail "a passing dashboard push failed the gate: $(cat "$tmp/err")
 if ! { grep -qx "dashboard install --immutable" "$tmp/yarn.log" && grep -qx "dashboard lint" "$tmp/yarn.log" && grep -qx "dashboard test" "$tmp/yarn.log"; }; then
   fail "the dashboard gate did not install, lint and test in dashboard/: $(cat "$tmp/yarn.log")"
 fi
+[ "$(tail -n 2 "$tmp/yarn.log")" = "dashboard build
+dashboard test:built-server" ] || fail "the dashboard gate did not build and check the built server last: $(cat "$tmp/yarn.log")"
 rm -f "$tmp/yarn.log"
 if YARN_FAIL="test" gate HEAD~1; then fail "a failing dashboard test did not block the push"; fi
 grep -qx "dashboard test" "$tmp/yarn.log" || fail "the push was blocked before the dashboard tests ran: $(cat "$tmp/err")"
@@ -476,7 +478,33 @@ grep -qx "dashboard test" "$tmp/yarn.log" && fail "a dashboard source change ran
 rm -f "$tmp/yarn.log"
 if YARN_FAIL="vitest" gate HEAD~1; then fail "a failing related dashboard test did not block the push"; fi
 grep -q "ship-gates: ok" "$tmp/err" && fail "a failing related dashboard test still reported ok"
+
+# A push that can change the built server builds it and runs its check, and
+# either failing blocks (w36/014): the image build fails on the same check.
+rm -f "$tmp/yarn.log"
+if YARN_FAIL="test:built-server" gate HEAD~1; then fail "a failing built-server check did not block the push"; fi
+grep -qx "dashboard build" "$tmp/yarn.log" || fail "the built-server check ran without a build: $(cat "$tmp/yarn.log")"
+grep -qx "dashboard test:built-server" "$tmp/yarn.log" || fail "the push was blocked before the built-server check: $(cat "$tmp/err")"
+grep -q "ship-gates: ok" "$tmp/err" && fail "a failing built-server check still reported ok"
+rm -f "$tmp/yarn.log"
+if YARN_FAIL="build" gate HEAD~1; then fail "a failing dashboard build did not block the push"; fi
+grep -qx "dashboard test:built-server" "$tmp/yarn.log" && fail "the built-server check ran after a failed build"
 git -C "$repo" reset -q --hard HEAD~1
+
+# Tests, their fixtures, the shared test setup and markdown never reach the
+# built server, so a push of only those is linted and tested but not built. This
+# repo has too few files for gate 6's own check of a changed test, so it checks
+# no suite here.
+sed 's/default=sorted(SUITES)/default=[]/' "$root/scripts/ci_test_inputs.py" >"$repo/scripts/ci_test_inputs.py"
+commit "gate 6 checks no suite"
+mkdir -p "$repo/dashboard/src/test" "$repo/dashboard/server/__tests__"
+for f in src/near.test.tsx src/test/setup.ts server/__tests__/fixtures.ts notes.md; do echo '# x' >"$repo/dashboard/$f"; done
+commit "dashboard tests and markdown"
+rm -f "$tmp/yarn.log"
+gate HEAD~1 || fail "a dashboard test push failed the gate: $(cat "$tmp/err")"
+grep -qx "dashboard test" "$tmp/yarn.log" || fail "a dashboard test change ran no tests: $(cat "$tmp/yarn.log")"
+grep -qE "dashboard (build|test:built-server)" "$tmp/yarn.log" && fail "a push of only dashboard tests and markdown built the server: $(cat "$tmp/yarn.log")"
+git -C "$repo" reset -q --hard HEAD~2
 
 # The secret scan (gate 7): the pushed commits are scanned, a finding blocks,
 # and a scanner that cannot run fails closed.

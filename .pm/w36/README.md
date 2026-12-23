@@ -43,7 +43,7 @@
 
 ## Inbox
 
-- [ ] **014** — [The dashboard's built-server check lists `/setup/password` as an Ory page, and the ship gate runs that check](014.md) (~45m; no deploy finishes until its first step lands) ← from `/recap-fix-by-the-way` of `/loopx w34-routine` 2026-12-23 (item 1), independently verified at `85c6279153`
+- [x] **014** — **DONE 2026-12-23** — [The dashboard's built-server check lists `/setup/password` as an Ory page, and the ship gate runs that check](done/014.md) (~45m) ← from `/recap-fix-by-the-way` of `/loopx w34-routine` 2026-12-23 (item 1), independently verified at `85c6279153`
 - [x] **012** — **DONE 2026-12-21** — [Deflake `TestAppTailDropsAnInstancesExcessAsHistoryDoes` by reusing `sinceStream` and requiring non-nil `read` in `settledTail`](done/012.md) (~20m) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-14 (item 6), independently verified & reproduced 3/5 under `-race` at `c6e56ff350`
 - [x] **013** — **DONE 2026-12-21** — [Deflake debounced commit-lookup tests in `manual-deploy-button.test.tsx` with frozen fake timers](done/013.md) (~25m) ← from `/recap-fix-by-the-way` of `/loopx w36` 2026-12-14 (item 7), independently verified at `c6e56ff350`
 - [ ] **015** — [A bex-api start no longer waits on its own Postgres pool: exclusive passes take their lock on a connection outside it](015.md) (~1h) ← from `/recap-fix-by-the-way` of `/loopx w34-routine` 2026-12-23 (item 3), independently verified

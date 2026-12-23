@@ -1,7 +1,8 @@
 // The serving contract of the production build (w4/m348), checked against the
 // built server itself rather than a header map: run `yarn build`, then
-// `yarn test:built-server`. CI runs it after its production build step, and
-// the image build after its own (Dockerfile), since that context differs.
+// `yarn test:built-server`. The ship gate runs both for a push that changes
+// more than tests, CI runs it after its production build step, and the image
+// build after its own (Dockerfile), since that context differs.
 //
 // A miss under an asset directory must answer 404 `no-store` and never the
 // HTML shell, or Cloudflare and the browser keep HTML under a script URL for a

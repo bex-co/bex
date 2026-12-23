@@ -24,9 +24,13 @@
 #      CI checks fail: `yarn lint` (typecheck, eslint, knip) whole, and the
 #      tests the push can reach (`vitest related` on its changed src/ files plus
 #      every test that reads a file from disk, scripts/dashboard_test_selection.py;
-#      the full `yarn test` when it changes config, dependencies or src/test/).
+#      the full `yarn test` when it changes config, dependencies or src/test/),
+#      then, unless it changes only tests, `yarn build` and the built server's
+#      check (`yarn test:built-server`), which the dashboard image runs too.
 #      dashboard-test.yml runs the full suite on main. Blocks: four red
-#      mains in two days were dashboard pushes nothing checked before CI (w6/m159).
+#      mains in two days were dashboard pushes nothing checked before CI (w6/m159),
+#      and d7d5a8029f failed the built server's check, which stopped every
+#      deploy (w36/014).
 #   4. A commit in the push adds a build artifact or evidence dump: a blob over
 #      1 MiB or a binary/archive under .pm/ (scripts/repo-artifact-guard.sh,
 #      w6/100 D10), or leaves a markdown file it changes at 768 KiB or more
@@ -490,6 +494,9 @@ python3 -B scripts/agent-context-budget.py --rev HEAD
 go_changed=$(git diff --name-only --diff-filter=ACMR "$base"...HEAD -- 'lego/*.go')
 backend_changed=$(git diff --name-only "$base"...HEAD -- lego/backend lego/types deploy/gitops/authz scripts/backend_gate.py ':(exclude)*.md')
 dashboard_changed=$(git diff --name-only "$base"...HEAD -- dashboard ':(exclude)*.md')
+# What of it can change the built server: everything but the tests, their
+# fixtures and the shared test setup.
+dashboard_built=$(grep -vE '\.(test|spec)\.[cm]?[jt]sx?$|/__tests__/|^dashboard/src/test/' <<<"$dashboard_changed" || true)
 all_changed=$(git diff --name-only "$base"...HEAD)
 # The suite definitions and the native source list come from their modules (no
 # copy to drift), captured first so a broken module fails the gate closed.
@@ -1043,7 +1050,7 @@ run_backend_checks() (
 )
 
 run_dashboard_checks() (
-  echo "ship-gates: dashboard changed — running its lint (typecheck, eslint, knip) and tests" >&2
+  echo "ship-gates: dashboard changed — running its lint (typecheck, eslint, knip) and tests${dashboard_built:+, then the built server}" >&2
   install_log=$(mktemp)
   (cd dashboard && yarn install --immutable >"$install_log" 2>&1) || {
     cat "$install_log" >&2
@@ -1061,6 +1068,10 @@ run_dashboard_checks() (
     while IFS= read -r path; do related+=("$path"); done <<<"$selected"
     echo "ship-gates: dashboard — running the ${#related[@]} test inputs this push can reach (vitest related)" >&2
     (cd dashboard && yarn vitest related --run --passWithNoTests "${related[@]}")
+  fi
+  # Last: the build rewrites src/routeTree.gen.ts, which lint and the tests read.
+  if [ -n "$dashboard_built" ]; then
+    (cd dashboard && yarn build && yarn test:built-server)
   fi
   suite_cache_write dashboard "$1"
 )
@@ -1248,7 +1259,7 @@ if [ -n "$backend_changed" ]; then
   backend_pid=$!
 fi
 if [ -n "$dashboard_changed" ]; then
-  dashboard_key=$(suite_cache_key dashboard)
+  dashboard_key=$(suite_cache_key dashboard "${dashboard_built:+built}")
   if ! suite_cache_hit dashboard "$dashboard_key"; then
     run_dashboard_checks "$dashboard_key" &
     dashboard_pid=$!
