@@ -11,13 +11,24 @@ export const SPEND_LIMIT_MAX_USD = 100000;
 export type SpendLimitParse =
   { ok: true; value: number | null } | { ok: false };
 
-/** Blank means no ceiling; otherwise a finite number in (0, 100000]. */
+/**
+ * Blank means no ceiling; otherwise a finite number in (0, 100000] that
+ * survives bex-api's micro-USD conversion: the server rounds to whole
+ * micro-dollars and refuses a ceiling that rounds to zero
+ * (`AGENT_SESSION_SPEND_LIMIT_INVALID`), so a sub-half-micro amount the
+ * server would refuse is refused here too.
+ */
 export function parseSpendLimit(text: string): SpendLimitParse {
   const trimmed = text.trim();
   if (trimmed === "") return { ok: true, value: null };
   if (!/^\d*\.?\d+$|^\d+\.$/.test(trimmed)) return { ok: false };
   const value = Number(trimmed);
-  if (!Number.isFinite(value) || value <= 0 || value > SPEND_LIMIT_MAX_USD) {
+  if (
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    value > SPEND_LIMIT_MAX_USD ||
+    Math.round(value * 1_000_000) < 1
+  ) {
     return { ok: false };
   }
   return { ok: true, value };
