@@ -608,7 +608,7 @@ grep -rnE '"[^"]*\brender [a-z]' "$MOD" --include='*.go' \
   | grep -v '_test.go' | grep -vE 'Example|Short:|Long:|Use:|Deprecated:'
 ```
 
-At the current pin (**v2.46.0**, `b9cd95553564`), the inventory includes the following messages.
+At the current pin (**v2.46.1**, `71ea91a5ad94`), the inventory includes the following messages.
 
 **Resource-not-found, one per resource type** (returned errors, rewritten). Each ends "run `bex workspace set <name|ID>`":
 

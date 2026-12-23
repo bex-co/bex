@@ -53,8 +53,9 @@ type Open =
  * Edit or its version history, with a menu of Version history, Edit
  * credential and Delete credential, Manage secrets, and Add rule up to the
  * group's 25. Who may do what is ADR122's split: anyone who can read the
- * group reads the rules, a Developer edits a rule's configuration, and an
- * Admin adds, deletes and restores rules and sets their domain and secret.
+ * group reads the rules, a Developer adds rules and edits a rule's
+ * configuration (Render's create needs no Admin since 2026-12-22, w6/332), and
+ * an Admin deletes and restores rules and changes a rule's domain and secret.
  */
 export function SandboxGroupCredentialsPage() {
   const { t } = useTranslations();
@@ -186,7 +187,7 @@ export function SandboxGroupCredentialsPage() {
             >
               {t("sandboxGroups.credManageSecrets")}
             </Button>
-            {canManageSecrets ? (
+            {canEdit ? (
               <Button size="sm" disabled={atLimit} onClick={create}>
                 <Plus aria-hidden="true" />
                 {t("sandboxGroups.credAddRule")}
@@ -221,7 +222,7 @@ export function SandboxGroupCredentialsPage() {
               {t("sandboxGroups.credEmptyTitle")}
             </p>
             <p className="text-muted-foreground mt-1 text-xs">
-              {canManageSecrets
+              {canEdit
                 ? t("sandboxGroups.credEmptyAdmin")
                 : t("sandboxGroups.credEmptyReadOnly")}
             </p>
@@ -340,7 +341,7 @@ export function SandboxGroupCredentialsPage() {
                 </p>
               ) : null}
             </div>
-            {canManageSecrets ? (
+            {canEdit ? (
               <DialogFooter className="shrink-0">
                 <Button disabled={atLimit} onClick={create}>
                   {t("sandboxGroups.credAddCredential")}
@@ -351,8 +352,7 @@ export function SandboxGroupCredentialsPage() {
         </Dialog>
       ) : null}
 
-      {(open?.kind === "create" && canManageSecrets) ||
-      (open?.kind === "edit" && canEdit) ? (
+      {(open?.kind === "create" || open?.kind === "edit") && canEdit ? (
         <TrafficRuleDialog
           credential={open.kind === "edit" ? open.credential : undefined}
           canManageSecrets={canManageSecrets}

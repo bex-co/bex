@@ -313,7 +313,7 @@ func (s *Service) registerCredentialMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{
 		Name:        "create_sandbox_group_credential",
 		Title:       "Create sandbox group credential",
-		Description: "Create a write-only outbound credential on a sandbox group (workspace Admin required). id is case-sensitive ([A-Za-z0-9._~-]+, never ., .., or rnd-*). domain must be a public DNS hostname. value is write-only (up to 5 KiB UTF-8) and never returned. injection.type is header, basic, cookie, or query (name is required for header/cookie/query and forbidden for basic; template defaults to ${SECRET}). methods and paths default to matching all requests.",
+		Description: "Create a write-only outbound credential on a sandbox group (workspace Developer or Admin; an existing id answers 409 and is never replaced). id is case-sensitive ([A-Za-z0-9._~-]+, never ., .., or rnd-*). domain must be a public DNS hostname. value is write-only (up to 5 KiB UTF-8) and never returned. injection.type is header, basic, cookie, or query (name is required for header/cookie/query and forbidden for basic; template defaults to ${SECRET}). methods and paths default to matching all requests.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createGroupCredentialArgs) (*mcp.CallToolResult, GroupCredential, error) {
 		cred, err := s.CreateGroupCredential(ctx, in.SandboxGroupID, in.CreateGroupCredentialRequest)

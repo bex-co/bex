@@ -286,6 +286,31 @@ func TestPinnedSandboxCredentialsAllSevenCommands(t *testing.T) {
 	}
 }
 
+// Render CLI v2.46.1 (w6/332) stopped saying that creating a credential
+// requires an admin, as Render's OpenAPI did the same day: a Developer
+// creates one, and deleting, restoring or changing a secret or domain stays
+// an Admin's. bex-api answers the same since w6/332.
+func TestPinnedSandboxCredentialsHelpLetsADeveloperCreate(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	for _, tc := range []struct {
+		args          []string
+		want, without string
+	}{
+		{[]string{"sandbox-groups", "credentials", "--help"}, "Deleting, restoring, or changing a secret value or domain requires an admin.", "Creating"},
+		{[]string{"sandbox-groups", "credentials", "create", "--help"}, "Create a brokered credential in a sandbox group. Uses", "Requires an admin"},
+	} {
+		stdout, stderr, err := runBexAgainst(t, srv.URL, tc.args...)
+		if err != nil {
+			t.Fatalf("%v failed: %v\n%s", tc.args, err, stderr)
+		}
+		// The DETAILS are wrapped to the terminal's width.
+		if got := strings.Join(strings.Fields(stdout), " "); !strings.Contains(got, tc.want) || strings.Contains(got, tc.without) {
+			t.Errorf("%v help = %q, want %q and no %q", tc.args, stdout, tc.want, tc.without)
+		}
+	}
+}
+
 func TestPinnedSandboxCredentialsHelpUsesBexBranding(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(srv.Close)

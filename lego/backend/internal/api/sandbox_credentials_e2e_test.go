@@ -196,12 +196,12 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 	}
 	assertConform(t, "list-sandbox-group-credentials", rec.Code, rec.Body.Bytes())
 
-	// 2. Developer cannot create (403); foreign workspace group answers 404.
+	// 2. Viewer cannot create (403); foreign workspace group answers 404.
 	secret1 := "sk-live-secret-v1-" + run
 	createBody := fmt.Sprintf(`{"id":"openai-key","domain":"API.OpenAI.com","value":%q,"methods":["post"],"paths":["/v1/**"],"injection":{"type":"header","name":"Authorization","template":"Bearer ${SECRET}"}}`, secret1)
-	rec = call(session(dev), http.MethodPost, basePath, createBody)
+	rec = call(session(viewer), http.MethodPost, basePath, createBody)
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("developer create = %d %s, want 403", rec.Code, rec.Body.String())
+		t.Fatalf("viewer create = %d %s, want 403", rec.Code, rec.Body.String())
 	}
 	assertConform(t, "create-sandbox-group-credential", rec.Code, rec.Body.Bytes())
 
@@ -241,6 +241,33 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 		WHERE workspace_id = $1 AND (config_json::text LIKE $2 OR fingerprint LIKE $2 OR secret_ref LIKE $2)`,
 		ws.ID, "%"+secret1+"%").Scan(&pgLeaks); err != nil || pgLeaks != 0 {
 		t.Fatalf("Postgres leaked secret (%d rows, err=%v)", pgLeaks, err)
+	}
+
+	// 3b. A Developer creates a credential, as on Render since 2026-12-22
+	// (w6/332), and a create on an id that exists answers 409 to them: a
+	// create never replaces a stored secret.
+	rec = call(session(dev), http.MethodPost, basePath, `{"id":"dev-key","domain":"api.github.com","value":"sk-dev-created","injection":{"type":"header","name":"Authorization"}}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("developer create = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	assertConform(t, "create-sandbox-group-credential", rec.Code, rec.Body.Bytes())
+	var devCreated sandbox.GroupCredential
+	if err := json.Unmarshal(rec.Body.Bytes(), &devCreated); err != nil {
+		t.Fatal(err)
+	}
+	if devCreated.Version.ID != 1 || devCreated.Version.UpdatedBy != devPubID {
+		t.Fatalf("developer create version = %+v, want v1 updatedBy=%q", devCreated.Version, devPubID)
+	}
+	rec = call(session(dev), http.MethodPost, basePath, fmt.Sprintf(`{"id":"openai-key","domain":"api.github.com","value":%q,"injection":{"type":"header","name":"Authorization"}}`, "sk-dev-replace-"+run))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("developer create on an existing id = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	assertConform(t, "create-sandbox-group-credential", rec.Code, rec.Body.Bytes())
+	if after, err := st.GetSandboxGroupCredential(ctx, ws.ID, group.ID, "openai-key"); err != nil || after.CurrentSecretRef != storedV1.CurrentSecretRef {
+		t.Fatalf("refused create changed openai-key: ref %q -> %q (err=%v)", storedV1.CurrentSecretRef, after.CurrentSecretRef, err)
+	}
+	if rec = call(session(admin), http.MethodDelete, basePath+"/dev-key", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("cleanup dev-key = %d %s, want 202", rec.Code, rec.Body.String())
 	}
 
 	// 4. List & Retrieve conform to Render schema.
@@ -357,7 +384,13 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 	if rec := call(historyKey, http.MethodPatch, credPath, `{"enabled":false}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), core.KeyPermissionDeniedCode) {
 		t.Fatalf("historyKey PATCH = %d %s, want 403 %s", rec.Code, rec.Body.String(), core.KeyPermissionDeniedCode)
 	}
-	// Developer key with KeySandboxesCredentials can PATCH enabled, but creator ceiling still blocks domain/value/delete (403).
+	// Developer key with KeySandboxesCredentials can create and PATCH enabled, but creator ceiling still blocks domain/value/delete (403).
+	if rec := call(devCredKey, http.MethodPost, basePath, `{"id":"devkey-cred","domain":"api.github.com","value":"sk-devkey","injection":{"type":"header","name":"Authorization"}}`); rec.Code != http.StatusCreated {
+		t.Fatalf("devCredKey create = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if rec := call(adminCredKey, http.MethodDelete, basePath+"/devkey-cred", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("cleanup devkey-cred = %d %s, want 202", rec.Code, rec.Body.String())
+	}
 	if rec := call(devCredKey, http.MethodPatch, credPath, `{"enabled":false}`); rec.Code != http.StatusOK {
 		t.Fatalf("devCredKey allowed PATCH = %d %s, want 200", rec.Code, rec.Body.String())
 	}
@@ -600,15 +633,19 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 		t.Fatalf("revoke admin2 admin role: %v", err)
 	}
 	seat(ws.ID, admin2, "developer")
-	// Creator ceiling immediately blocks Admin-only verbs (create, delete, restore, domain/value PATCH)
-	// while still permitting Developer PATCH (enabled).
+	// Creator ceiling immediately blocks Admin-only verbs (delete, restore, domain/value PATCH)
+	// while still permitting a Developer's create and PATCH (enabled).
 	if rec := call(admin2Key, http.MethodPatch, demoteCredPath, `{"enabled":false}`); rec.Code != http.StatusOK {
 		t.Fatalf("demoted admin2Key enabled PATCH = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if rec := call(admin2Key, http.MethodPost, basePath, `{"id":"demote-created","domain":"api.openai.com","value":"sk-x","injection":{"type":"header","name":"Authorization"}}`); rec.Code != http.StatusCreated {
+		t.Errorf("demoted admin2Key create = %d %s, want 201", rec.Code, rec.Body.String())
+	} else if rec := call(session(admin), http.MethodDelete, basePath+"/demote-created", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("cleanup demote-created = %d %s, want 202", rec.Code, rec.Body.String())
 	}
 	for _, tc := range []struct {
 		name, method, path, body string
 	}{
-		{"create", http.MethodPost, basePath, `{"id":"demote-blocked","domain":"api.openai.com","value":"sk-x","injection":{"type":"header","name":"Authorization"}}`},
 		{"patch-domain", http.MethodPatch, demoteCredPath, `{"domain":"api.github.com"}`},
 		{"patch-value", http.MethodPatch, demoteCredPath, `{"value":"sk-demote-v2"}`},
 		{"restore", http.MethodPost, demoteCredPath + "/restore", `{"versionId":1}`},

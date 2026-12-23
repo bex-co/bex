@@ -13,7 +13,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/creack/pty v1.1.24
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
-	github.com/render-oss/cli v1.1.3-0.20261222004255-b9cd95553564
+	github.com/render-oss/cli v1.1.3-0.20261222214852-71ea91a5ad94
 	github.com/sigstore/protobuf-specs v0.5.2
 	github.com/sigstore/sigstore-go v1.4.0
 	github.com/spf13/cobra v1.10.2

@@ -192,11 +192,12 @@ describe("SandboxGroupCredentialsPage: the page (t003)", () => {
     ).toBeInTheDocument();
   });
 
-  it("gives a Developer Edit but no Add rule or Delete, and a Viewer history only", async () => {
+  it("gives a Developer Add rule and Edit but no Delete, and a Viewer history only", async () => {
     const user = userEvent.setup();
     caps.value = mockCapabilities(DEVELOPER);
     const { unmount } = renderPage();
-    expect(screen.queryByRole("button", { name: "Add rule" })).toBeNull();
+    // Render's create needs no Admin since 2026-12-22 (w6/332).
+    expect(screen.getByRole("button", { name: "Add rule" })).toBeEnabled();
     expect(await openMenu(user, "anthropic")).toEqual([
       "Version history",
       "Edit credential",
@@ -232,6 +233,14 @@ describe("SandboxGroupCredentialsPage: the page (t003)", () => {
     ).toBeInTheDocument();
     unmount();
     caps.value = mockCapabilities(DEVELOPER);
+    const developer = renderPage();
+    expect(
+      screen.getByText(
+        "Add a rule to choose which outbound requests receive a credential.",
+      ),
+    ).toBeInTheDocument();
+    developer.unmount();
+    caps.value = mockCapabilities(VIEWER);
     renderPage();
     expect(
       screen.getByText(
@@ -644,6 +653,47 @@ describe("SandboxGroupCredentialsPage: Edit credential (t004)", () => {
       methods: ["GET", "POST"],
       paths: ["/v1/messages"],
       injection: { type: "header", name: "x-api-key", template: "${SECRET}" },
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Credential saved.",
+    );
+  });
+
+  it("lets a Developer create a rule with its own host and secret", async () => {
+    const user = userEvent.setup();
+    caps.value = mockCapabilities(DEVELOPER);
+    list.credentials = [];
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    const dialog = screen.getByRole("dialog", { name: "New Traffic Rule" });
+    await user.click(within(dialog).getByRole("button", { name: "Custom" }));
+    await user.type(within(dialog).getByLabelText("Credential ID"), "stripe");
+    await user.type(within(dialog).getByLabelText("Secret value"), "sk-dev");
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    const host = within(dialog).getByLabelText("Host Name");
+    expect(host).not.toHaveAttribute("readonly");
+    expect(dialog).toHaveTextContent(
+      "Exact public hostname, without a scheme, port, or wildcard.",
+    );
+    await user.type(host, "api.stripe.com");
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Create Rule" }),
+    );
+
+    expect(writes.createCredential).toHaveBeenCalledWith({
+      id: "stripe",
+      domain: "api.stripe.com",
+      value: "sk-dev",
+      enabled: true,
+      methods: [],
+      paths: [],
+      injection: {
+        type: "header",
+        name: "Authorization",
+        template: "${SECRET}",
+      },
     });
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Credential saved.",

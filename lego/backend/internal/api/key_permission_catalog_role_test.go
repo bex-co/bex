@@ -53,8 +53,8 @@ var catalogRoleExceptions = map[catalogRoleExceptionKey]string{
 	// Render's API-keys table offers one Manage sandbox credentials: Write
 	// level (Developer, can_create), while Render's cli-reference and
 	// sandboxes-sdk-python split routing updates (Developer) from secret
-	// custody (Admin, can_manage; w36/m1044, ADR122 D4).
-	{"sandbox_credentials:write", "*sandbox.Service.CreateGroupCredential"}:  "Render's single Manage sandbox credentials Write level splits Admin secret custody from Developer routing updates",
+	// custody (Admin, can_manage; w36/m1044, ADR122 D4). A create is a
+	// Developer's since Render's 2026-12-22 OpenAPI and CLI v2.46.1 (w6/332).
 	{"sandbox_credentials:write", "*sandbox.Service.DeleteGroupCredential"}:  "Render's single Manage sandbox credentials Write level splits Admin secret custody from Developer routing updates",
 	{"sandbox_credentials:write", "*sandbox.Service.RestoreGroupCredential"}: "Render's single Manage sandbox credentials Write level splits Admin secret custody from Developer routing updates",
 

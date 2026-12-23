@@ -46,12 +46,14 @@ import (
 )
 
 const (
-	renderOpenAPISHA256 = "a5782bb1d3b0136e375725e7eeb96f3051e9b1e4cf615c261f38fa478a00ca3c"
+	renderOpenAPISHA256 = "d32aa9a19a04490a39ffb9976e2d6bfc8caf7c486b58300dc684970afcc26c36"
 	renderAPIPrefix     = "/v1"
 )
 
 // renderOpenAPISource is Render's complete, unversioned public contract,
-// fetched on 2026-12-21 (round-15 drift, w41/m1: still 279 operations;
+// fetched on 2026-12-22 (round-16 drift, w6/332: still 279 operations; the
+// credential create no longer says "Requires an admin", so a Developer
+// creates one; round-15 drift on 2026-12-21, w41/m1: still 279 operations;
 // trigger-build-source-build's commitId, served since w41/m2, the environment
 // plan check, three sandbox plans, five errorCode values and Workflows'
 // scheduleWithCursor; round-14 drift on 2026-12-14, w2/m1156: 275 -> 279

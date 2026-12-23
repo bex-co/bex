@@ -305,11 +305,15 @@ func (s *Service) GetGroupCredential(ctx context.Context, groupID, credID string
 	return s.credentialView(ctx, row)
 }
 
-// CreateGroupCredential creates a credential in a sandbox group. Requires Admin
-// (`can_manage`). Secret values are written to OpenBao before Postgres commits;
-// a failed commit cleans up the newly written OpenBao entry.
+// CreateGroupCredential creates a credential in a sandbox group. Requires
+// Developer (`can_create`), as Render's create has since 2026-12-22 (its
+// OpenAPI and CLI v2.46.1 dropped "Requires an admin", w6/332): a create never
+// replaces a stored credential (an existing id answers 409), so replacing a
+// secret or a domain stays Admin's through update and restore. Secret values
+// are written to OpenBao before Postgres commits; a failed commit cleans up the
+// newly written OpenBao entry.
 func (s *Service) CreateGroupCredential(ctx context.Context, groupID string, req CreateGroupCredentialRequest) (GroupCredential, error) {
-	ctx, group, err := s.credentialGroup(ctx, groupID, core.RelCanManage)
+	ctx, group, err := s.credentialGroup(ctx, groupID, core.RelCanCreate)
 	if err != nil {
 		return GroupCredential{}, err
 	}

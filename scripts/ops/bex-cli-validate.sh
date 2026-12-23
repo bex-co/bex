@@ -6,9 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 readonly UPSTREAM_MODULE=github.com/render-oss/cli
-readonly EXPECTED_RELEASE=v2.46.0
-readonly EXPECTED_COMMIT=b9cd95553564a95d968a503ba6092bbc547c00dd
-readonly EXPECTED_VERSION=v1.1.3-0.20261222004255-b9cd95553564
+readonly EXPECTED_RELEASE=v2.46.1
+readonly EXPECTED_COMMIT=71ea91a5ad94eba1f87fa0631f2ebc47d217ab04
+readonly EXPECTED_VERSION=v1.1.3-0.20261222214852-71ea91a5ad94
 readonly PIN_RECORD=lego/cli/UPSTREAM_RENDER_CLI.md
 
 fail() {

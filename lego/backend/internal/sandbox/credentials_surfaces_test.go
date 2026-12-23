@@ -541,7 +541,7 @@ func TestSandboxGroupCredentialsCrossSurfaceParity(t *testing.T) {
 		t.Fatalf("empty list = %#v, want empty array", outs[0].Fields)
 	}
 
-	// 2. Developer cannot create (403 FORBIDDEN); Viewer cannot create (403 FORBIDDEN).
+	// 2. Viewer cannot create (403 FORBIDDEN); a Developer creates (step 5).
 	createV1 := CreateGroupCredentialRequest{
 		ID:      "z-openai",
 		Domain:  "API.OpenAI.com",
@@ -554,13 +554,11 @@ func TestSandboxGroupCredentialsCrossSurfaceParity(t *testing.T) {
 			Template: "Bearer ${SECRET}",
 		},
 	}
-	for _, actor := range []string{"dev-1", "viewer-1"} {
-		outs = assertAllAgree(t, "create-denied-"+actor, runs, func(r surfaceRun) credSurfaceOutcome {
-			return r.drv.create(actor, r.f.groupID, createV1)
-		})
-		if outs[0].Code != "FORBIDDEN" {
-			t.Fatalf("create by %s code = %q, want FORBIDDEN", actor, outs[0].Code)
-		}
+	outs = assertAllAgree(t, "create-denied-viewer-1", runs, func(r surfaceRun) credSurfaceOutcome {
+		return r.drv.create("viewer-1", r.f.groupID, createV1)
+	})
+	if outs[0].Code != "FORBIDDEN" {
+		t.Fatalf("create by viewer-1 code = %q, want FORBIDDEN", outs[0].Code)
 	}
 
 	// 3. Foreign workspace group answers 404 SANDBOX_GROUP_NOT_FOUND across all surfaces.
@@ -585,9 +583,11 @@ func TestSandboxGroupCredentialsCrossSurfaceParity(t *testing.T) {
 		t.Fatalf("invalid basic code = %q, want %q", outs[0].Code, CodeSandboxCredentialInvalid)
 	}
 
-	// 5. Admin creates two credentials in reverse lexicographical order to verify sorted list.
+	// 5. A Developer and an Admin create two credentials in reverse
+	// lexicographical order to verify sorted list. Render's create needs no
+	// Admin since 2026-12-22 (w6/332).
 	outs = assertAllAgree(t, "create-z-openai", runs, func(r surfaceRun) credSurfaceOutcome {
-		return r.drv.create("admin-1", r.f.groupID, createV1)
+		return r.drv.create("dev-1", r.f.groupID, createV1)
 	})
 	if outs[0].Code != "" {
 		t.Fatalf("create z-openai failed: %s %s", outs[0].Code, outs[0].RawBody)
@@ -605,12 +605,15 @@ func TestSandboxGroupCredentialsCrossSurfaceParity(t *testing.T) {
 		t.Fatalf("create a-basic failed: %s %s", outs[0].Code, outs[0].RawBody)
 	}
 
-	// 6. Duplicate ID answers 409 SANDBOX_CREDENTIAL_ALREADY_EXISTS across all surfaces.
-	outs = assertAllAgree(t, "duplicate-create", runs, func(r surfaceRun) credSurfaceOutcome {
-		return r.drv.create("admin-1", r.f.groupID, createV1)
-	})
-	if outs[0].Code != CodeSandboxCredentialExists {
-		t.Fatalf("duplicate code = %q, want %q", outs[0].Code, CodeSandboxCredentialExists)
+	// 6. Duplicate ID answers 409 SANDBOX_CREDENTIAL_ALREADY_EXISTS across all
+	// surfaces, to a Developer as to an Admin: a create never replaces one.
+	for _, actor := range []string{"dev-1", "admin-1"} {
+		outs = assertAllAgree(t, "duplicate-create-"+actor, runs, func(r surfaceRun) credSurfaceOutcome {
+			return r.drv.create(actor, r.f.groupID, createV1)
+		})
+		if outs[0].Code != CodeSandboxCredentialExists {
+			t.Fatalf("duplicate by %s code = %q, want %q", actor, outs[0].Code, CodeSandboxCredentialExists)
+		}
 	}
 
 	// 7. Viewer lists credentials — sorted lexicographically [a-basic, z-openai].

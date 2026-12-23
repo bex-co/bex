@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -642,12 +643,9 @@ func TestGroupCredentialsSplitRBACAndLifecycle(t *testing.T) {
 		Injection: &GroupCredentialInjection{Type: "header", Name: "Authorization", Template: "Bearer ${SECRET}"},
 	}
 
-	// Viewer & Developer cannot create (403).
+	// Viewer cannot create (403). A Developer can (TestDeveloperCreatesCredentialButCannotReplaceOne).
 	if _, err := svc.CreateGroupCredential(viewerCtx, groupID, createReq); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("viewer create = %v, want ErrForbidden", err)
-	}
-	if _, err := svc.CreateGroupCredential(devCtx, groupID, createReq); !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("developer create = %v, want ErrForbidden", err)
 	}
 
 	// Foreign group answers 404.
@@ -771,6 +769,84 @@ func TestGroupCredentialsSplitRBACAndLifecycle(t *testing.T) {
 	for _, want := range []string{"sandbox.CreateGroupCredential", "sandbox.UpdateGroupCredential", "sandbox.RestoreGroupCredential", "sandbox.DeleteGroupCredential"} {
 		if !slices.Contains(allowedVerbs, want) {
 			t.Errorf("missing audit verb %q in %v", want, allowedVerbs)
+		}
+	}
+}
+
+// TestDeveloperCreatesCredentialButCannotReplaceOne holds Render's create as
+// its OpenAPI and CLI v2.46.1 have it since 2026-12-22 (w6/332): a Developer
+// creates a credential, its secret included, and the version records them; a
+// create on an id that exists answers 409 and leaves the stored secret alone,
+// so replacing a secret or a domain, deleting and restoring stay Admin's.
+func TestDeveloperCreatesCredentialButCannotReplaceOne(t *testing.T) {
+	ws := ids.New(ids.Workspace)
+	groupID := ids.New(ids.SandboxGroup)
+	st := newMemCredStore(ws, groupID)
+	kv := newMemCredentialKV()
+	svc := &Service{
+		Base: &core.Base{
+			Authz:     roleAuthzChecker{roles: map[string]string{"viewer-1": "viewer", "dev-1": "developer", "admin-1": "admin"}},
+			Workspace: credWorkspaceResolver{members: map[string][]string{"viewer-1": {ws}, "dev-1": {ws}, "admin-1": {ws}}},
+			Audit:     &credAuditSpy{},
+		},
+		Groups:          st,
+		Credentials:     st,
+		CredentialVault: NewCredentialVault(kv),
+	}
+	as := func(sub string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: sub, Method: core.MethodSession, Human: true})
+	}
+	req := CreateGroupCredentialRequest{
+		ID:        "openai",
+		Domain:    "api.openai.com",
+		Value:     "sk-developer-1",
+		Injection: &GroupCredentialInjection{Type: "header", Name: "Authorization", Template: "Bearer ${SECRET}"},
+	}
+
+	if _, err := svc.CreateGroupCredential(as("viewer-1"), groupID, req); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("viewer create = %v, want ErrForbidden", err)
+	}
+	created, err := svc.CreateGroupCredential(as("dev-1"), groupID, req)
+	if err != nil {
+		t.Fatalf("developer create: %v", err)
+	}
+	if created.Domain != "api.openai.com" || created.Version.ID != 1 || created.Version.UpdatedBy != "dev-1" {
+		t.Fatalf("developer create = %+v, want version 1 by dev-1 on api.openai.com", created)
+	}
+	refs := slices.Collect(maps.Keys(kv.data))
+
+	replace := req
+	replace.Domain = "attacker.example.com"
+	replace.Value = "sk-developer-2"
+	for _, actor := range []string{"dev-1", "admin-1"} {
+		var coded *core.CodedError
+		if _, err := svc.CreateGroupCredential(as(actor), groupID, replace); !errors.As(err, &coded) || coded.Code != CodeSandboxCredentialExists {
+			t.Fatalf("%s create on an existing id = %v, want %s", actor, err, CodeSandboxCredentialExists)
+		}
+	}
+	got, err := svc.GetGroupCredential(as("viewer-1"), groupID, "openai")
+	if err != nil || got.Domain != "api.openai.com" || got.Version.ID != 1 {
+		t.Fatalf("credential after refused creates = (%+v, %v), want version 1 on api.openai.com", got, err)
+	}
+	if after := slices.Collect(maps.Keys(kv.data)); !slices.Equal(slices.Sorted(slices.Values(after)), slices.Sorted(slices.Values(refs))) {
+		t.Fatalf("refused creates changed the stored secrets: %v -> %v", refs, after)
+	}
+
+	newValue, newDomain := "sk-developer-3", "api.example.com"
+	for name, call := range map[string]func() error{
+		"update value": func() error {
+			_, err := svc.UpdateGroupCredential(as("dev-1"), groupID, "openai", UpdateGroupCredentialRequest{Value: &newValue})
+			return err
+		},
+		"update domain": func() error {
+			_, err := svc.UpdateGroupCredential(as("dev-1"), groupID, "openai", UpdateGroupCredentialRequest{Domain: &newDomain})
+			return err
+		},
+		"delete":  func() error { return svc.DeleteGroupCredential(as("dev-1"), groupID, "openai") },
+		"restore": func() error { _, err := svc.RestoreGroupCredential(as("dev-1"), groupID, "openai", 1); return err },
+	} {
+		if err := call(); !errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("developer %s = %v, want ErrForbidden", name, err)
 		}
 	}
 }

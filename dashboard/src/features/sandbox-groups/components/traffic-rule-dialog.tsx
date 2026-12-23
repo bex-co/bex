@@ -132,7 +132,11 @@ const NAME_LABEL: Record<CredentialInjectionType, string> = {
 export interface TrafficRuleDialogProps {
   /** The rule being edited; none for a new one. */
   credential?: SandboxGroupCredential;
-  /** Admin (`can_manage`): the domain, the secret and new rules. */
+  /**
+   * Admin (`can_manage`): an existing rule's domain and secret. A new rule
+   * takes both from whoever may create it (Developer and up), as on Render
+   * since 2026-12-22 (w6/332).
+   */
   canManageSecrets: boolean;
   onClose: () => void;
   /** Saved: the page reads the list again and says so. */
@@ -237,7 +241,8 @@ export function TrafficRuleDialog({
     firstInput,
   );
 
-  const showSecret = canManageSecrets && (!editing || replaceSecret);
+  const showSecret = !editing || (canManageSecrets && replaceSecret);
+  const domainEditable = !editing || canManageSecrets;
 
   const setField = (field: Field, value: string) => {
     setValues((prev) => ({ ...prev, [field]: value }));
@@ -566,13 +571,13 @@ export function TrafficRuleDialog({
                       <Input
                         id="rule-domain"
                         value={values.domain}
-                        readOnly={!canManageSecrets}
+                        readOnly={!domainEditable}
                         aria-invalid={!!errors.domain}
                         onChange={(e) => setField("domain", e.target.value)}
                       />
                       {help(
                         "domain",
-                        canManageSecrets
+                        domainEditable
                           ? t("sandboxGroups.credHostHelp")
                           : t("sandboxGroups.credHostReadOnlyHelp"),
                       )}
