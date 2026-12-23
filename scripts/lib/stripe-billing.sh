@@ -27,7 +27,3 @@ bex_stripe_require_key_for() {
   esac
   return 2
 }
-
-bex_stripe_require_test_key() {
-  bex_stripe_require_key_for mutating "${1:-}"
-}

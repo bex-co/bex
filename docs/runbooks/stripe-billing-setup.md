@@ -303,35 +303,6 @@ The reject queue is larger than 6 hours ago, so bex is still sending meter event
 
 Prometheus scrapes each Ready bex-api pod's cluster-internal `:8091/metrics` (one target per replica, with a `pod` label; [ADR010](../ADR010-observability.md#bex-api-replicas-w21084)); the public product listener does not expose process metrics. The tested alerts are `BillingExportBacklog`, `BillingPermanentReject`, `BillingPermanentRejectGrowing` (a queue larger than 6 hours ago — pages), `BillingExportAmbiguity`, `BillingLocalStampFailure`, `BillingProviderDuplicate`, `BillingInvoiceReadDegraded`, `BillingWebhookRejected` (a livemode mismatch or a handler failure — pages), `BillingWebhookDrift` (a signed event from another API release than stripe-go's — pages), `BillingWebhookVersionSkew` (24 hours of events at another date in stripe-go's release — a warning, the reminder to [rotate](#rotate-the-live-webhook-endpoints-api-version) when convenient), `BillingWebhookSignatureRejects` (a burst of >5 signature failures in 15 minutes — a warning; a trickle is unsigned scanner/replay POSTs to the public endpoint and is ignored), and `BillingProvisioningFailure`. Each webhook fault pages through one alert only. Disabled billing (`bex_billing_enabled=0`) suppresses all twelve.
 
-For the recurring production-hosted test, provision isolated paid/excluded/comp workspaces with explicit owner/24-hour expiry metadata, seed four bounded dimensions, and clean exactly those ids:
-
-```bash
-scripts/stripe-billing-prod-test-fixtures.sh plan
-
-# Staffed test window only: make the fixture's now-2h rows seal without moving
-# the account-wide billing epoch. This value is non-secret.
-kubectl -n bex-system patch secret bex-stripe --type merge \
-  -p '{"stringData":{"BEX_STRIPE_SEAL_HOURS":"1"}}'
-kubectl -n bex-system rollout restart deployment/bex-api
-kubectl -n bex-system rollout status deployment/bex-api --timeout=300s
-
-scripts/stripe-billing-prod-test-fixtures.sh apply
-scripts/stripe-billing-prod-test-fixtures.sh verify
-scripts/stripe-billing-reconcile.sh report tea-PAID WINDOW_START WINDOW_END
-scripts/stripe-billing-reconcile.sh report tea-COMP WINDOW_START WINDOW_END
-
-# Restore the production rewrite horizon before cleanup/handoff.
-kubectl -n bex-system patch secret bex-stripe --type merge \
-  -p '{"stringData":{"BEX_STRIPE_SEAL_HOURS":"48"}}'
-kubectl -n bex-system rollout restart deployment/bex-api
-kubectl -n bex-system rollout status deployment/bex-api --timeout=300s
-scripts/stripe-billing-prod-test-fixtures.sh cleanup
-```
-
-Use the exact paid/comp ids and one-hour window recorded in the state file; do not paste the file itself into evidence. Wait up to the documented emitter interval plus Stripe's eventual-consistency delay before declaring a reconciliation mismatch. Always restore `48` even if acceptance fails.
-
-The state file is created before the first workspace and atomically updated after each successful create, is mode `0600`, and is gitignored. A failed partial apply is therefore recoverable with `cleanup`. Exclusion is applied before provisioning or seeding can export, so it must have no Customer, Subscription, or events. Paid and comp objects are tagged `bex_fixture=m53` with owner/expiry metadata; comp retains rated lines but uses the perpetual 100%-off coupon. Cleanup validates `livemode=false`, deletes only the two fixture Customers and three exact tenant ids, proves absence, and retains catalog/invoice/audit evidence.
-
 ### Customer names: the invoices' Bill-to (w6/m628)
 
 Stripe prints a Customer's name as its invoices' Bill-to. Before w6/m628 bex named every Customer by its workspace id; bex-api now names a new one after the workspace (its display name, else its slug) and renames it when the workspace is renamed, unless the name is a member's own (a company name set in Billing info, or a name typed into the portal). `scripts/stripe-customer-names.py` renames the Customers still named by their `tea-` id. It reads the workspaces' names from the control-plane database (`BEX_CP_DB_URI`, else `kubectl exec` into the CNPG primary of the cluster `KUBECONFIG` points at) and uses the `stripe` CLI's own key, test mode unless `--live`. It only ever considers a Customer tagged `bex_workspace`, since the account is shared, and prints Customer and workspace ids, never names, unless `--show-names`:
