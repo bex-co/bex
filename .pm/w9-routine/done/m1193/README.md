@@ -1,6 +1,6 @@
 # w9-routine · m1193 — Stripe webhooks page only for real faults: a newer date in the same API release is a warning, and other products' Checkout Sessions are acknowledged
 
-**Worker:** worker9 **Goal:** the two critical billing-webhook alerts fire only when bex would mishandle an event. An event whose API version shares the SDK's release name (both `dahlia`) is counted as skew and dispatched without a page; a different release still pages. A `checkout.session.completed` for a session bex did not create (another product on the shared Stripe account) is acknowledged with a 2xx instead of failing through three days of Stripe retries. A Stripe SDK bump that changes the release fails CI until the endpoint is rotated, and the runbook says how to rotate a live endpoint. **Status:** blocked (t001–t003, t005 and t006 done; t004 waits for the pin and production access, then t007)
+**Worker:** worker9 **Goal:** the two critical billing-webhook alerts fire only when bex would mishandle an event. An event whose API version shares the SDK's release name (both `dahlia`) is counted as skew and dispatched without a page; a different release still pages. A `checkout.session.completed` for a session bex did not create (another product on the shared Stripe account) is acknowledged with a 2xx instead of failing through three days of Stripe retries. A Stripe SDK bump that changes the release fails CI until the endpoint is rotated, and the runbook says how to rotate a live endpoint. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,10 +9,10 @@
 | t001 | [Compare API release names, not dates, and page once per fault](done/t001.md) — **DONE** | 1h | — |
 | t002 | [Acknowledge Checkout Sessions bex did not create](done/t002.md) — **DONE** | 45m | — |
 | t003 | [CI ties the SDK's API release to the endpoint's, and the runbook gains the live rotation](done/t003.md) — **DONE** | 45m | — |
-| t004 | [Production: 24 hours of live webhooks with no Drift and no Rejected page](t004.md) | 30m | t001, t002 |
+| t004 | [Production: 24 hours of live webhooks with no Drift and no Rejected page](done/t004.md) — **DONE** | 30m | t001, t002 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 15m | t004 |
 | t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
-| t007 | [Closeout](t007.md) | 10m | t006 |
+| t007 | [Closeout](done/t007.md) — **DONE** | 10m | t006 |
 
 Total: **7 tasks, about 3h55m**.
 
@@ -59,3 +59,4 @@ Total: **7 tasks, about 3h55m**.
   - runbook §5 has the live rotation, with `stripe-billing-setup.py --rotate-webhook`.
 - **What happens next.** Once production's pin carries `8ffe996713` and 24 hours have passed since that pin, t004 reads the window on production. Production cannot be read today: `bash scripts/ops/fetch-app-kubeconfig.sh` exits 56, because the Hetzner API has answered `.env`'s `HCLOUD_TOKEN` with 401 since the 2026-12-18 rebuild, the same gate as w9-routine/m1170 and w10/m1179. t004 then checks the definition of done's figures, and t007 closes the milestone.
 - **Expect `BillingWebhookVersionSkew` in the digest from about 24 hours after the pin.** The live endpoint sends `2026-06-24.dahlia` and stripe-go v86.4.2 is `2026-08-26.dahlia`. That warning is the skew counter t004 expects to rise; it clears 72 hours after a rotation (runbook §5), which stays optional.
+- **2026-12-23 (`/loopx w9-routine`): unblocked and closed.** Production's pin `ef22e67e8d9f` carries `8ffe996713` and the date gate passed. Over 2026-12-22T05:00Z to 2026-12-23T05:00Z, the first full 24 hours with only the new code serving, six live webhooks arrived: skew +6, `webhook_version` and `webhook_handler` errors +0, neither Drift nor Rejected pending or firing, and two Checkout Sessions from another product acknowledged. Figures in [t004](done/t004.md).
