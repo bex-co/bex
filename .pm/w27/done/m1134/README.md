@@ -1,6 +1,6 @@
 # w27 · m1134 — Month-to-date bandwidth and the Outbound Bandwidth chart read each completed hour from Prometheus once
 
-**Worker:** worker27 **Goal:** a service's month-to-date bandwidth and its Outbound Bandwidth chart answer in about a second instead of 2–9 s, because each completed hour's bytes and health verdict are read from Prometheus once and cached, and a read's sources run concurrently. The figures do not change. **Status:** blocked (t001–t003, t005, t006 done in `0d34442c68`, live since 2026-12-21T07:17Z; t004's figures match and its reads are timed; its 48-hour p95 is left, then t007 closes)
+**Worker:** worker27 **Goal:** a service's month-to-date bandwidth and its Outbound Bandwidth chart answer in about a second instead of 2–9 s, because each completed hour's bytes and health verdict are read from Prometheus once and cached, and a read's sources run concurrently. The figures do not change. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,10 +9,10 @@
 | [t001](done/t001.md) | Completed hours' billed bytes are read from Prometheus once per hour — **DONE** | 1h | — |
 | [t002](done/t002.md) | The health check reads each completed hour once, with a one-scrape overlap at hour boundaries — **DONE** | 1h15m | t001 |
 | [t003](done/t003.md) | A bandwidth read queries its sources concurrently — **DONE** | 30m | — |
-| [t004](t004.md) | Production: identical figures and timing before and after | 45m | t001, t002, t003, w27/002 |
+| [t004](done/t004.md) | Production: identical figures and timing before and after — **DONE** | 45m | t001, t002, t003, w27/002 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
-| [t007](t007.md) | Closeout | 10m | t005, t006 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t005, t006 |
 
 Total: **7 tasks, ~4h35m**.
 
@@ -72,7 +72,7 @@ Both are inside their targets on the longest window there is.
 | 30-day chart, later | 0.062 s | 0.101 s | 0.174 s |
 
 - A later month-to-date read does not grow, which is what the milestone set out to do.
-- The chart does: its health is kept, but its range query still reads every sample in the window. At the third day's rate, 30 days come to about 2.2 s here and twice that on Skylake, past the 2 s target. [w27/004](../004.md) keeps its ended hours too.
+- The chart does: its health is kept, but its range query still reads every sample in the window. At the third day's rate, 30 days come to about 2.2 s here and twice that on Skylake, past the 2 s target. [w27/004](../../blocked/004.md) keeps its ended hours too.
 - A replica's first read of a service grows as well, once after each bex-api restart.
 
 **GraphQL p95 so far.** Before the rollout, on this short history: 17 calls, p50 0.24 s, p95 1.2 s, 16 of them within 0.5 s. Since it, the only calls are this session's 19 (07:57Z to 07:59Z, none over 0.5 s).
@@ -82,6 +82,33 @@ Both are inside their targets on the longest window there is.
 1. Take the `monthToDateBandwidth` p95 of 2026-12-21T08:02Z to 2026-12-23T08:02Z: for each series (`pod`, `outcome`, `le`), its highest value in the window less its value at the start, summed over the pods. The two replicas stood at 11 and 8 calls at 08:02Z.
 2. Record the number of calls beside it. This operation had 17 calls in the three days before the rollout, and under 20 the p95 is close to the slowest call. If it is 0.5 s or more, check whether the slow calls are first reads after a restart before calling the target missed.
 3. t007.
+
+## Closed on production (2026-12-23)
+
+**Source:** verified evidence. The date gate has passed, and production has carried `0d34442c68` for the whole window (its pin is now `93e023a28f2b`). Nothing is left to decide or wait for, so t004 and t007 close.
+
+**GraphQL p95 (definition of done 5): 0.42 s, against a target of 0.5 s.** `bex_api_graphql_operation_duration_seconds{operation="monthToDateBandwidth"}`, 2026-12-21T08:02Z to 2026-12-23T08:02Z, each series' highest value less its value at the start, summed over the 13 pods that answered:
+
+| Up to | 0.025 s | 0.05 s | 0.1 s | 0.25 s | 0.5 s |
+| --- | --- | --- | --- | --- | --- |
+| Calls, of 82 | 26 | 35 | 40 | 69 | 82 |
+
+- The p50 is 0.11 s, and no call took over 0.5 s.
+- Three of the 82 are `unavailable`, at 2026-12-22T22:14Z and 22:15Z, and took under 0.2 ms each. bex-api logged `context canceled` for GraphQL calls in the same minutes, so these are most likely a page left while it loaded. Without them the p95 is still 0.42 s.
+- The two replicas were replaced six times in the window, so it holds far more first reads than two days without a deploy would.
+
+**Every other line, checked again on `HEAD` and production:**
+
+| Line | Evidence |
+| --- | --- |
+| 1, same figures | `TestReaderOnRecordedHours` on `beancount-forum`, `beancount-cms-v2` and `agentmarketcap-1`, at 2026-12-23T11:29Z and 2026-12-22T03:49Z: all 90 source reads gave the old queries' bytes and verdict, 13 of them healthy (Traefik rolled twice on 2026-12-22, which marks a window degraded both ways). `TestChartOnRecordedHours`: every point of nine charts the same |
+| 2, each hour once | `TestReaderAsksForEachEndedHourOnce` and `TestReaderKeepsAnHourOnlyOnceItSettled` pass |
+| 3, per-hour health | `TestReaderMatchesTheWholeWindowOnPrometheus` passes in Prometheus 3.13.5's own engine; ADR023 records the one difference, and `TestReaderMissesAResetAcrossALongGapAtAnHourBoundary` pins it |
+| 4, sources at once | `TestMonthToDateReadsItsSourcesAtOnce` and `TestABandwidthReadFailsAsItsFirstFailedSource` pass |
+| 5, busiest service | Month to date: 0.71 s of Prometheus time on a replica's first read and 0.009 s later (under 1 s). 30-day chart: 0.64 s and 0.005 s (under 2 s), with w27/004's change live |
+| 6, billing | `queryEgressSourcesEvidence` last changed on 2026-11-17, before this milestone |
+
+**What this does not show.** Prometheus holds 5.2 days since its rebuild, not 30, so no read here covers a full window. A later read does not grow with the history, but a replica's first one does, by about 0.15 s a day for the busiest service. At that rate it passes 1 s within days and nears 4.5 s for a 31-day month, and the p95 may pass 0.5 s with it. [w27/008](../../008.md) owns that.
 
 ## Source + Goal linkage
 
