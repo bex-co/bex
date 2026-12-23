@@ -116,16 +116,18 @@ func errCode(r wireResult) string {
 // first leaves most of the budget unspent, and the second, which cannot start
 // before the first ends, runs far past the deadline. Per-member budgets would
 // answer no sooner than the first plus two full budgets, after the write
-// deadline at two budgets.
+// deadline at two budgets. The budget is a full second so that a busy host's
+// scheduling and the server's own setup fit inside it with room to spare: at
+// 300ms the test failed a ship gate under load on code it does not cover.
 func TestGraphQLBatchSharesOneBudgetInsideTheWriteDeadline(t *testing.T) {
-	const budget = 300 * time.Millisecond
+	const budget = time.Second
 	srv, probe := budgetServer(t, budget)
 	ts := httptest.NewUnstartedServer(srv.graphqlHandler())
 	ts.Config.WriteTimeout = 2 * budget
 	ts.Start()
 	defer ts.Close()
 
-	body := "[" + stepOp("first", 10) + "," + stepOp("second", 3000) + "," + stepOp("third", 3000) + "]"
+	body := "[" + stepOp("first", 10) + "," + stepOp("second", 5000) + "," + stepOp("third", 5000) + "]"
 	start := time.Now()
 	resp, err := ts.Client().Post(ts.URL, "application/json", strings.NewReader(body))
 	if err != nil {
