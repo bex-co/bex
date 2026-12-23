@@ -15,7 +15,7 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 ## Approved queue — 2026-12-23 (recap fix-by-the-way)
 
-User selection 2026-12-23: "use agent teams to verify all the proposals and then /pmx them to w5 if they are valid". Four agents checked six items. The owner checks in the ship gate were left out because [w1/307](../w1/307.md) already asks for them, and the production check of w5/m1155 was made during the review (its results are in 238).
+User selection 2026-12-23: "use agent teams to verify all the proposals and then /pmx them to w5 if they are valid". Four agents checked six items. The owner checks in the ship gate were left out because [w1/307](../w1/done/307.md) already asks for them, and the production check of w5/m1155 was made during the review (its results are in 238).
 
 - [x] **236** — **Done 2026-12-23** — [A mobile release is refused while production's API lacks a field the app asks for](done/236.md) (~1h). `mobile/scripts/check-production-schema.js` checks it, before tagging and in the release workflow.
 - [ ] [237](237.md) — The stalled-body test survives a process stall of a few hundred milliseconds (~30m)

@@ -135,10 +135,17 @@ if bash "$root/scripts/ship-gates.sh" 2>/dev/null; then fail "a missing base ref
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/dashboard" "$repo/docs" "$repo/.github/scripts" "$repo/.github/workflows" "$repo/lego/operator"
 cp "$root/scripts/ship-gates.sh" "$root/scripts/backend_gate.py" "$root/scripts/operator_gate.py" "$root/scripts/dashboard_test_selection.py" "$root/scripts/repo-artifact-guard.sh" "$root/scripts/ci_test_inputs.py" "$root/scripts/gitleaks.sh" "$root/scripts/manifest_flag_guard.py" "$root/scripts/migration_order_guard.py" "$root/scripts/pm-board-validate.py" "$root/scripts/pm_gates.py" "$root/scripts/pm_numbers.py" "$root/scripts/secret-argv-validate.sh" "$root/scripts/production-secrets.txt" "$root/scripts/workspace_id_guard.py" "$root/scripts/board_ref_guard.py" "$root/scripts/env-example-validate.sh" "$root/scripts/agent-context-budget.py" "$root/scripts/script-budget.py" "$repo/scripts/"
-cp "$root/scripts/docs-links-validate.sh" "$repo/scripts/"
+cp "$root/scripts/docs-links-validate.sh" "$root/scripts/adr018-owners.py" "$root/scripts/render-ledger-owners.py" "$repo/scripts/"
 # The gate sources its ~/.local/toolchains lookup from scripts/lib/.
 mkdir -p "$repo/scripts/lib"
-cp "$root/scripts/lib/toolchains-path.sh" "$repo/scripts/lib/"
+cp "$root/scripts/lib/toolchains-path.sh" "$root/scripts/lib/parity_ledger_owners.py" "$repo/scripts/lib/"
+# Gate 24 reads the board, the ADR018 sections and the three Render ledgers.
+mkdir -p "$repo/.pm/w9/done" "$repo/docs/ADR018" "$repo/docs/render-artifacts"
+echo '# Owner' | tee "$repo/.pm/w9/001.md" >"$repo/.pm/w9/002.md"
+printf '# Section\n\n**Unsigned divergence:** owned by w9/001.\n' >"$repo/docs/ADR018/section.md"
+for ledger in docs-pages render-changelog dashboard-operations; do
+  printf '| Page | Disposition | Pointer |\n| --- | --- | --- |\n| %s | gap | w9/002 |\n' "$ledger" >"$repo/docs/render-artifacts/$ledger.md"
+done
 # manifest_flag_guard.py imports deploy_latency.py from scripts/ops/; gate 20
 # reads every workflow through ops_boundary_guard.py.
 mkdir -p "$repo/scripts/ops"
@@ -318,6 +325,29 @@ echo '[Note](001.md)' >"$repo/.pm/w8/README.md"
 gate HEAD~1 || fail "sparse checkout or local broken link blocked a clean HEAD: $(cat "$tmp/err")"
 git -C "$repo" restore .pm/w8/README.md
 [ ! -e "$tmp/yarn.log" ] || fail "a board-only push ran yarn"
+# Gate 24: a push may not add a row without a live owner or close a row's last
+# one, and is refused with the check's own message. An error the merge base has
+# too only warns, even when the push moves it to another line, and does not
+# hide a new one beside it.
+if grep -q "live owner" "$tmp/err"; then fail "owned rows were reported: $(cat "$tmp/err")"; fi
+printf '\n**Unsigned divergence:** nobody builds this.\n' >>"$repo/docs/ADR018/section.md"
+commit unowned-divergence
+if gate HEAD~1; then fail "an unowned divergence row passed"; fi
+grep -q "section.md:5: \*\*Unsigned divergence:\*\* names no open or blocked owner" "$tmp/err" || fail "the check's own message is missing: $(cat "$tmp/err")"
+sed -i.bak '1a\
+\
+Intro.
+' "$repo/docs/ADR018/section.md" && rm "$repo/docs/ADR018/section.md.bak"
+commit move-inherited-error
+gate HEAD~1 || fail "an inherited unowned row blocked the push: $(cat "$tmp/err")"
+grep -q "warning: rows without a live owner" "$tmp/err" || fail "an inherited unowned row gave no warning: $(cat "$tmp/err")"
+grep -q "section.md:7: .*nobody builds this" "$tmp/err" || fail "the warning does not name the row: $(cat "$tmp/err")"
+git -C "$repo" mv .pm/w9/002.md .pm/w9/done/002.md
+commit close-last-owner
+if gate HEAD~1; then fail "closing a ledger row's last owner passed on top of an inherited error"; fi
+grep -q "docs-pages.md:3: docs-pages (gap): owners: w9/002 done" "$tmp/err" || fail "the row whose owner closed is not named: $(cat "$tmp/err")"
+if grep -q "nobody builds this" "$tmp/err"; then fail "an inherited error was reported as this push's: $(cat "$tmp/err")"; fi
+git -C "$repo" reset -q --hard HEAD~3
 # Gates 16-18 each block before any suite runs: markdown prettier would
 # change, a new Go file without the license header, agent prose over budget.
 printf '#  Title\n\n* item\n' >"$repo/docs/b.md"

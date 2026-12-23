@@ -125,8 +125,13 @@
 #  23. The push adds code under scripts/ while scripts/ is over its line budget,
 #      or raises the budget (scripts/script-budget.py). Blocks: every incident
 #      added a check and nothing removed one (user decision 2026-12-22).
+#  24. At HEAD, an ADR018 divergence or a Render ledger row names no live owner
+#      (scripts/adr018-owners.py, scripts/render-ledger-owners.py) and it did at
+#      the merge base. Blocks: 24 of references.yml's last 25 red runs failed
+#      here, often on a .pm-only push that closed a row's last owner (w1/307).
+#      An error the merge base has too only warns: a red main never blocks.
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20 and 22 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22 and 24 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -659,6 +664,37 @@ prepare_tree
 DOCS_LINKS_ROOT="$PWD" bash scripts/docs-links-validate.sh >&2
 # Gate 20: credential-holding jobs run scripts only from scripts/ops/.
 python3 -B scripts/ops_boundary_guard.py >&2
+
+# Gate 24: every divergence and ledger row that had a live owner at the merge
+# base still has one. Each side is judged by its own copy of the checks, as
+# references.yml judged it, so a push that tightens a check answers for the
+# rows it newly fails.
+owner_errors() { # each check's errors in the current directory; a crash gives its last line
+  local check out
+  for check in adr018-owners.py render-ledger-owners.py; do
+    out=$(python3 -B "scripts/$check" 2>&1) || grep '^::error' <<<"$out" || tail -n 1 <<<"$out"
+  done
+}
+(
+  owners=$(mktemp -d)
+  trap 'rm -rf "$owners"' EXIT
+  owner_errors >"$owners/head"
+  [ -s "$owners/head" ] || exit 0
+  mkdir "$owners/tree"
+  git archive "$(git merge-base "$base" HEAD)" .pm docs scripts | tar -x -C "$owners/tree"
+  (cd "$owners/tree" && owner_errors) >"$owners/base"
+  # Line numbers do not count: an edit above an inherited error moves it.
+  LC_ALL=C awk '{ key = $0; gsub(/,line=[0-9]+|\.md:[0-9]+/, "", key) }
+    FILENAME == ARGV[1] { inherited[key]++; next }
+    inherited[key]-- <= 0' "$owners/base" "$owners/head" >"$owners/new"
+  if [ -s "$owners/new" ]; then
+    echo "ship-gates: this push leaves a divergence or ledger row with no live owner; point it at the open or blocked item that owns the rest, or settle the row:" >&2
+    cat "$owners/new" >&2
+    exit 1
+  fi
+  echo "ship-gates: warning: rows without a live owner, already so at the merge base (references.yml is red on them):" >&2
+  cat "$owners/head" >&2
+)
 
 # Compute a deterministic SHA-256 fingerprint of a heavy suite's complete
 # tracked input set at HEAD (every blob inside the suite's roots, its workflow's
