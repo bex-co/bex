@@ -18,7 +18,8 @@ import {
  * Render's PlanComparisonCard (w3/m708), the confirmation's New plan summary:
  * the current plan beside the new one, each with its price and pitch, and the
  * highlights that differ, a trend arrow on the new side and a crossed-out line
- * for what the new plan does not have. The numbers are bex-api's
+ * for what a plan does not have, which a screen reader hears as "Not
+ * included:" (w3-routine/273). The numbers are bex-api's
  * (`workspacePlans`, via `lib/plan-comparison.ts`), never a local copy.
  */
 export function PlanComparisonCard({
@@ -81,7 +82,7 @@ function PlanSide({
 }) {
   const { t } = useTranslations();
   // Pending, each line keeps its words' footprint under a bar.
-  const words = (text: string) =>
+  const words = (text: React.ReactNode) =>
     pending ? (
       <span className="relative">
         <ReservedText>{text}</ReservedText>
@@ -132,7 +133,18 @@ function PlanSide({
                     icon
                   )}
                 </span>
-                <span>{words(t(highlight.key, highlight.values))}</span>
+                <span>
+                  {words(
+                    <>
+                      {highlight.missing ? (
+                        <span className="sr-only">
+                          {t("workspaces.planComparisonMissing")}{" "}
+                        </span>
+                      ) : null}
+                      {t(highlight.key, highlight.values)}
+                    </>,
+                  )}
+                </span>
               </li>
             ))}
           </ul>

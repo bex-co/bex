@@ -1532,6 +1532,11 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Render's plan confirmation, /billing/update-plan-confirm (w3/m708): label above each side's highlights (shown in capitals)",
   },
+  "workspaces.planComparisonMissing": {
+    message: "含まれません：",
+    description:
+      "Render's plan confirmation, /billing/update-plan-confirm (w3-routine/273): read by a screen reader before a crossed-out highlight, a feature that plan does not have; never shown",
+  },
   "workspaces.planHighlightJustForMe": {
     message: "自分専用",
     description:

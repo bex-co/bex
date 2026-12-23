@@ -625,6 +625,39 @@ describe("/billing/update-plan-confirm", () => {
     expect(screen.getByText("Just for me")).toBeInTheDocument();
   });
 
+  // A line through the words says nothing to a screen reader (w3-routine/273).
+  it.each([
+    {
+      from: "scale",
+      to: "professional",
+      feature:
+        "An organization, with more workspaces, extra roles and inbound IP rules",
+    },
+    { from: "pro", to: "hobby", feature: "Workspace audit logs" },
+  ])(
+    "says in words what a move from $from to $to loses",
+    async ({ from, to, feature }) => {
+      workspaceState.current = { ...workspace, plan: from };
+      workspaceState.list = [workspaceState.current];
+      await renderAt(`/billing/update-plan-confirm?plan=${to}`);
+
+      const summary = await screen.findByRole("region", {
+        name: "New plan summary",
+      });
+      const [current, next] = within(summary)
+        .getAllByRole("list")
+        .map((side) =>
+          within(side)
+            .getAllByRole("listitem")
+            .map((row) => row.textContent),
+        );
+      expect(current).toContain(feature);
+      expect(next).toContain(`Not included: ${feature}`);
+      // Only the feature the new plan lacks, and only for a screen reader.
+      expect(within(summary).getByText("Not included:")).toHaveClass("sr-only");
+    },
+  );
+
   it("keeps the page with Render's error when the change fails", async () => {
     mutate.mockRejectedValue(new Error("Failed to fetch"));
     const user = userEvent.setup();
