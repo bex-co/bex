@@ -35,22 +35,24 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 )
 
-// TestRESTMetricsAuthorizesBeforeArgValidation pins the metrics authz
-// invariant for the REST app-metrics surface: project/environment/region
-// scopes and explicit resources resolve (and authorize) before semantic
-// argument and window validation, like MCP get_metrics and every per-resource
-// verb. An unauthorized caller naming a bad aggregateBy, aggregationMethod,
-// quantile, or aggregateAllMethod reads 403/404, never the argument's 400.
-func TestRESTMetricsAuthorizesBeforeArgValidation(t *testing.T) {
-	svc, _ := projectFixture(t)
-	svc.Authz = ownWorkspaceOnly("workspace:tea-nobody")
-	serveDenied := func(path string) *httptest.ResponseRecorder {
+// TestRESTMetricsRefuseAnUnparsedParameterBeforeTheScope pins the REST
+// app-metrics order on a project scope: the scope resolves and authorizes
+// first, so a denied caller leaves its denied row, and a parameter that does
+// not parse is then refused before the scope's 403 or 404, as Render refuses
+// it before it resolves a project (read live 2026-12-22, w6/329). A denied
+// caller with valid arguments reads the refusal.
+func TestRESTMetricsRefuseAnUnparsedParameterBeforeTheScope(t *testing.T) {
+	serveDenied := func(path string) (*httptest.ResponseRecorder, int) {
+		svc, _ := projectFixture(t)
+		svc.Authz = ownWorkspaceOnly("workspace:tea-nobody")
+		rows := &metricsAuditRows{}
+		svc.Audit = rows
 		mux := http.NewServeMux()
 		svc.RegisterREST(mux)
 		rec := httptest.NewRecorder()
 		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession})
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
-		return rec
+		return rec, rows.count()
 	}
 
 	open, _ := projectFixture(t)
@@ -71,25 +73,22 @@ func TestRESTMetricsAuthorizesBeforeArgValidation(t *testing.T) {
 		"/v1/metrics/bandwidth-sources?project=prj-x&quantile=abc",
 	}
 
-	// A denied caller is refused before any argument is judged, whatever it
-	// holds — on metricQuery and on bandwidth-sources, which share
-	// parseMetricParams.
+	// On metricQuery and on bandwidth-sources, which share
+	// parseMetricParams, the denied caller and the authorized one read the
+	// same 400.
 	for _, path := range badArgPaths {
-		if rec := serveDenied(path); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
-			t.Errorf("denied %s = %d %s, want 403 or 404", path, rec.Code, rec.Body)
+		denied, rows := serveDenied(path)
+		authorized := serveOpen(path)
+		if denied.Code != http.StatusBadRequest || denied.Body.String() != authorized.Body.String() {
+			t.Errorf("denied %s = %d %s, want the authorized caller's %d %s", path, denied.Code, denied.Body, authorized.Code, authorized.Body)
+		}
+		if rows == 0 {
+			t.Errorf("denied %s recorded no denied row", path)
 		}
 	}
-	// Control: the same caller with valid arguments is still refused.
-	if rec := serveDenied("/v1/metrics/cpu?project=prj-x"); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+	// Control: the same caller with valid arguments is refused.
+	if rec, _ := serveDenied("/v1/metrics/cpu?project=prj-x"); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
 		t.Errorf("denied valid cpu read = %d %s, want 403 or 404", rec.Code, rec.Body)
-	}
-
-	// Control: an authorized caller still reads each argument's 400 — the
-	// reorder changes nothing past authorization.
-	for _, path := range badArgPaths {
-		if rec := serveOpen(path); rec.Code != http.StatusBadRequest {
-			t.Errorf("authorized %s = %d %s, want 400", path, rec.Code, rec.Body)
-		}
 	}
 	if body := serveOpen("/v1/metrics/cpu?project=prj-x&quantile=abc").Body.String(); !strings.Contains(body, "quantile must be a number between 0 and 1") {
 		t.Errorf("authorized bad quantile body = %q, want the quantile refusal", body)
@@ -114,12 +113,15 @@ func (a *metricsAuditRows) count() int {
 	return len(a.events)
 }
 
-// TestMetricsAuthzBeforeValidationAcrossAllSurfaces pins w34-routine/188 across
-// REST, GraphQL, MCP, and core verbs: unauthorized callers and nonexistent
-// explicit resources paired with malformed timestamps, inverted windows, bad
-// resolutions, aggregations, groupBy, quantiles, or unknown metric names
-// receive 403/404 (with denied audit rows on denials), never 400, while
-// authorized callers on real resources keep receiving 400.
+// TestMetricsAuthzBeforeValidationAcrossAllSurfaces pins w34-routine/188 on
+// GraphQL, MCP get_datastore_metrics and the core verbs: unauthorized callers
+// and nonexistent explicit resources paired with malformed timestamps,
+// inverted windows, bad resolutions, aggregations, groupBy, quantiles, or
+// unknown metric names receive 403/404 (with denied audit rows on denials),
+// never 400, while authorized callers on real resources keep receiving 400.
+// REST /v1/metrics/* and MCP get_metrics judge the arguments first, as
+// Render's do (w6/329, TestMetricsReadsJudgeTheirArgumentsBeforeTheResource);
+// here they keep only the refusals Render ties to the resource.
 func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 	const (
 		ownSrv     = "srv-c185th5c2rvvnhbfilt0" // projectIDs["web"]
@@ -154,23 +156,14 @@ func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 		return rec
 	}
 
-	// 1. REST: explicit nonexistent resource -> 404; denied caller -> 403 + audit row;
-	// unauthorized project + invalid region -> 403.
+	// 1. REST, the refusals Render ties to the resource: explicit nonexistent
+	// resource -> 404; denied caller -> 403 + audit row; unauthorized project
+	// + invalid region -> 403.
 	openSvc, _ := makeSvc(false)
 	nonexistentREST := []string{
-		"/v1/metrics/cpu?resource=" + missingSrv + "&startTime=bogus",
-		"/v1/metrics/cpu?resource=" + missingSrv + "&aggregationMethod=bogus",
-		"/v1/metrics/http-requests?resource=" + missingSrv + "&aggregateBy=bogus",
-		"/v1/metrics/http-latency?resource=" + missingSrv + "&quantile=abc",
-		"/v1/metrics/disk?resource=" + missingPG + "&startTime=bogus",
-		"/v1/metrics/disk-usage?resource=" + missingPG + "&resolutionSeconds=1",
-		"/v1/metrics/active-connections?resource=" + missingPG + "&startTime=bogus",
-		"/v1/metrics/active-connections?resource=" + missingKV + "&startTime=bogus",
-		"/v1/metrics/filters/application?resource=" + missingSrv + "&startTime=bogus",
-		"/v1/metrics/filters/http?resource=" + missingSrv + "&resolutionSeconds=1",
 		"/v1/metrics/filters/path?resource=" + missingSrv + "&statusCode=bogus",
-		"/v1/metrics/bandwidth-sources?resource=" + missingSrv + "&startTime=bogus",
-		"/v1/metrics/bandwidth-sources?resource=" + missingSrv + "&startTime=2020-01-01T00:00:00Z",
+		// A window before the 2025-03-09 floor, valid on the fixture's 1970 clock.
+		"/v1/metrics/bandwidth-sources?resource=" + missingSrv + "&startTime=1970-01-01T00:00:00Z",
 	}
 	for _, path := range nonexistentREST {
 		if rec := serveRESTAs(openSvc, path); rec.Code != http.StatusNotFound {
@@ -179,17 +172,9 @@ func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 	}
 
 	deniedREST := []string{
-		"/v1/metrics/cpu?resource=" + ownSrv + "&startTime=bogus",
-		"/v1/metrics/http-requests?resource=" + ownSrv + "&aggregateBy=bogus",
-		"/v1/metrics/disk?resource=" + ownPG + "&startTime=bogus",
-		"/v1/metrics/active-connections?resource=" + ownPG + "&startTime=bogus",
-		"/v1/metrics/active-connections?resource=" + ownSrv + "&startTime=bogus",
-		"/v1/metrics/disk?resource=" + ownPG + "&kind=bogus&startTime=bogus",
-		"/v1/metrics/filters/application?resource=" + ownSrv + "&startTime=bogus",
-		"/v1/metrics/filters/http?resource=" + ownSrv + "&startTime=bogus",
 		"/v1/metrics/filters/path?resource=" + ownSrv + "&statusCode=bogus",
-		"/v1/metrics/bandwidth-sources?resource=" + ownSrv + "&startTime=bogus",
-		"/v1/metrics/cpu?project=prj-x&region=mars&startTime=bogus",
+		"/v1/metrics/bandwidth-sources?resource=" + ownSrv + "&startTime=1970-01-01T00:00:00Z",
+		"/v1/metrics/cpu?project=prj-x&region=mars",
 	}
 	for _, path := range deniedREST {
 		deniedSvc, rows := makeSvc(true)
@@ -254,7 +239,7 @@ func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 		}
 	}
 
-	// 3. MCP: get_metrics and get_datastore_metrics.
+	// 3. MCP: get_datastore_metrics, a bex extension.
 	callMCP := func(svc *Service, tool string, args map[string]any) string {
 		t.Helper()
 		srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
@@ -282,11 +267,6 @@ func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"get_metrics", map[string]any{"resourceId": missingSrv, "metricTypes": []string{"cpu_usage"}, "startTime": "bogus"}},
-		{"get_metrics", map[string]any{"resourceId": missingSrv, "metricTypes": []string{"cpu_usage"}, "endTime": "bogus"}},
-		{"get_metrics", map[string]any{"resourceId": missingSrv, "metricTypes": []string{"cpu_usage"}, "resolution": 1}},
-		{"get_metrics", map[string]any{"resourceId": missingSrv, "metricTypes": []string{"http_latency"}, "httpLatencyQuantile": 2}},
-		{"get_metrics", map[string]any{"resourceId": missingSrv, "metricTypes": []string{"cpu_usage"}, "aggregateAllMethod": "BOGUS"}},
 		{"get_datastore_metrics", map[string]any{"resourceId": missingPG, "metricTypes": []string{"cpu"}, "startTime": "bogus"}},
 		{"get_datastore_metrics", map[string]any{"resourceId": missingPG, "metricTypes": []string{"disk"}, "resolution": 1}},
 		{"get_datastore_metrics", map[string]any{"resourceId": missingKV, "metricTypes": []string{"kv_memory"}, "startTime": "bogus"}},
@@ -299,8 +279,6 @@ func TestMetricsAuthzBeforeValidationAcrossAllSurfaces(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"get_metrics", map[string]any{"resourceId": ownSrv, "metricTypes": []string{"cpu_usage"}, "startTime": "bogus"}},
-		{"get_metrics", map[string]any{"project": "prj-x", "metricTypes": []string{"cpu_usage"}, "startTime": "bogus"}},
 		{"get_datastore_metrics", map[string]any{"resourceId": ownPG, "metricTypes": []string{"disk"}, "startTime": "bogus"}},
 	} {
 		deniedSvc, rows := makeSvc(true)

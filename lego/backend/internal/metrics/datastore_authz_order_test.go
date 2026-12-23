@@ -28,23 +28,26 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// TestDatastoreAndFilterMetricsAuthorizeBeforeArgValidation pins the
-// metrics authz invariant for the datastore-metrics and filter-values REST
-// surfaces: a project/environment/region scope resolves (and authorizes)
-// before the time window is judged, like metricQuery and
-// bandwidthSources (authz_order_test.go). An unauthorized caller naming a
-// bad startTime, endTime or resolutionSeconds reads 403/404, never the
-// argument's 400. An authorized caller's 400s are unchanged.
-func TestDatastoreAndFilterMetricsAuthorizeBeforeArgValidation(t *testing.T) {
-	svc, _ := projectFixture(t)
-	svc.Authz = ownWorkspaceOnly("workspace:tea-nobody")
-	serveDenied := func(path string) *httptest.ResponseRecorder {
+// TestDatastoreAndFilterMetricsRefuseAnUnparsedParameterBeforeTheScope pins
+// the datastore-metrics and filter-values REST order on a project scope, as
+// metricQuery's (TestRESTMetricsRefuseAnUnparsedParameterBeforeTheScope): the
+// scope resolves and authorizes first, so a denied caller leaves its denied
+// row, and a bad startTime, endTime or resolutionSeconds is then refused before
+// the scope's 403 or 404, as Render refuses it (w6/329). filters/path judges
+// its filters after the resource, as Render's does, so a denied caller reads
+// 403 or 404 there.
+func TestDatastoreAndFilterMetricsRefuseAnUnparsedParameterBeforeTheScope(t *testing.T) {
+	serveDenied := func(path string) (*httptest.ResponseRecorder, int) {
+		svc, _ := projectFixture(t)
+		svc.Authz = ownWorkspaceOnly("workspace:tea-nobody")
+		rows := &metricsAuditRows{}
+		svc.Audit = rows
 		mux := http.NewServeMux()
 		svc.RegisterREST(mux)
 		rec := httptest.NewRecorder()
 		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession})
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
-		return rec
+		return rec, rows.count()
 	}
 
 	open, _ := projectFixture(t)
@@ -56,26 +59,30 @@ func TestDatastoreAndFilterMetricsAuthorizeBeforeArgValidation(t *testing.T) {
 		return rec
 	}
 
-	badArgPaths := []string{
+	for _, path := range []string{
 		"/v1/metrics/disk-usage?project=prj-x&startTime=bogus",
 		"/v1/metrics/disk-usage?project=prj-x&endTime=bogus",
 		"/v1/metrics/disk?project=prj-x&resolutionSeconds=1",
 		"/v1/metrics/active-connections?project=prj-x&resolutionSeconds=",
 		"/v1/metrics/filters/application?project=prj-x&startTime=bogus",
 		"/v1/metrics/filters/http?project=prj-x&resolutionSeconds=1",
-		"/v1/metrics/filters/path?project=prj-x&statusCode=bogus",
+	} {
+		denied, rows := serveDenied(path)
+		authorized := serveOpen(path)
+		if denied.Code != http.StatusBadRequest || denied.Body.String() != authorized.Body.String() {
+			t.Errorf("denied %s = %d %s, want the authorized caller's %d %s", path, denied.Code, denied.Body, authorized.Code, authorized.Body)
+		}
+		if rows == 0 {
+			t.Errorf("denied %s recorded no denied row", path)
+		}
 	}
 
-	for _, path := range badArgPaths {
-		if rec := serveDenied(path); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
-			t.Errorf("denied %s = %d %s, want 403 or 404", path, rec.Code, rec.Body)
-		}
+	const pathFilter = "/v1/metrics/filters/path?project=prj-x&statusCode=bogus"
+	if rec, _ := serveDenied(pathFilter); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+		t.Errorf("denied %s = %d %s, want 403 or 404", pathFilter, rec.Code, rec.Body)
 	}
-	// Control: an authorized caller still reads each argument's 400.
-	for _, path := range badArgPaths {
-		if rec := serveOpen(path); rec.Code != http.StatusBadRequest {
-			t.Errorf("authorized %s = %d %s, want 400", path, rec.Code, rec.Body)
-		}
+	if rec := serveOpen(pathFilter); rec.Code != http.StatusBadRequest {
+		t.Errorf("authorized %s = %d %s, want 400", pathFilter, rec.Code, rec.Body)
 	}
 }
 

@@ -378,6 +378,46 @@ func (a getMetricsArgs) checkBeforeWorkspace() error {
 	return nil
 }
 
+// read is the query and filters get_metrics reads each metric with, or the
+// first argument that does not parse.
+func (a getMetricsArgs) read() (mcpReadScope, MetricQuery, error) {
+	cpuAgg, err := parseCPUAggregation("cpuUsageAggregationMethod", a.CPUUsageAggregationMethod)
+	if err != nil {
+		return mcpReadScope{}, MetricQuery{}, err
+	}
+	groupBy, err := requestGroupBy("aggregateHttpRequestCountsBy", a.AggregateHTTPRequestCountsBy)
+	if err != nil {
+		return mcpReadScope{}, MetricQuery{}, err
+	}
+	scope := mcpReadScope{
+		cpuAggregation: cpuAgg,
+		groupBy:        groupBy,
+		hosts:          singleValue(a.host()),
+		paths:          singleValue(a.path()),
+	}
+	resolution, err := a.resolution()
+	if err != nil {
+		return mcpReadScope{}, MetricQuery{}, err
+	}
+	q := MetricQuery{
+		Quantile:    a.quantile(),
+		QuantileSet: a.quantileSet(),
+		Quantiles:   a.Quantiles,
+		Percentage:  a.Percentage,
+		Resolution:  resolution,
+		Instances:   a.Instance,
+	}
+	if a.AggregateAllMethod != "" {
+		if q.ReplicaAggregate, q.AggregateMax, err = parseReplicaAggregate(a.AggregateAllMethod); err != nil {
+			return mcpReadScope{}, MetricQuery{}, err
+		}
+	}
+	if q.Start, q.End, err = a.window(); err != nil {
+		return mcpReadScope{}, MetricQuery{}, err
+	}
+	return scope, q, nil
+}
+
 // window reads startTime and endTime as Render's get_metrics handler does:
 // omitted is an open bound and a present value, "" included, must be RFC3339
 // (pkg/metrics/tools.go at render-oss/render-mcp-server@cec23e4).
@@ -423,15 +463,37 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if byScope && len(explicit) == 0 {
 			keep = unionMetricResourcePredicate(in.MetricTypes)
 		}
+		// The scope resolves (and authorizes) first, and a resource the caller
+		// cannot read gives way to the arguments' refusal: Render's handler
+		// judges its own arguments before any read, and the REST read it
+		// makes judges the window before the resource (argumentsBeforeResource).
 		resolved, err := s.resolveMetricScope(ctx, scopeReq, maxMetricResources, keep)
-		if err != nil {
-			return nil, nil, err
-		}
-		if resolved.IDs, err = s.namedResources(ctx, resolved); err != nil {
-			if namedMetricsResourceNotFound(ctx, in, byScope, err) {
+		if err == nil {
+			if resolved.IDs, err = s.namedResources(ctx, resolved); err != nil && namedMetricsResourceNotFound(ctx, in, byScope, err) {
 				return nil, nil, mcputil.ResourceNotFound(in.ResourceID)
 			}
-			return nil, nil, err
+		}
+		scope, q, argErr := in.read()
+		if err != nil {
+			parseErr := in.checkBeforeWorkspace()
+			if parseErr == nil {
+				parseErr = argErr
+			}
+			return nil, nil, argumentsBeforeResource(err, scopeReq, parseErr, func() error {
+				for _, metricType := range in.MetricTypes {
+					read := scope.forMetric(q, metricIDFor(metricType))
+					if read.Metric == MetricBandwidth {
+						var err error
+						if read, _, err = s.bandwidthHours(read, s.Now()); err != nil {
+							return err
+						}
+					}
+					if err := s.checkMetricNonPlanArgs(read); err != nil {
+						return mcpMetricsError(err, metricType)
+					}
+				}
+				return nil
+			})
 		}
 		resources := resolved.IDs
 		scoped := resolved.Scoped
@@ -442,41 +504,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				}
 			}
 		}
-		cpuAgg, err := parseCPUAggregation("cpuUsageAggregationMethod", in.CPUUsageAggregationMethod)
-		if err != nil {
-			return nil, nil, err
-		}
-		groupBy, err := requestGroupBy("aggregateHttpRequestCountsBy", in.AggregateHTTPRequestCountsBy)
-		if err != nil {
-			return nil, nil, err
-		}
-		scope := mcpReadScope{
-			cpuAggregation: cpuAgg,
-			groupBy:        groupBy,
-			hosts:          singleValue(in.host()),
-			paths:          singleValue(in.path()),
-		}
-		resolution, err := in.resolution()
-		if err != nil {
-			return nil, nil, err
-		}
-		q := MetricQuery{
-			Quantile:    in.quantile(),
-			QuantileSet: in.quantileSet(),
-			Quantiles:   in.Quantiles,
-			Percentage:  in.Percentage,
-			Resolution:  resolution,
-			Instances:   in.Instance,
-		}
-		if in.AggregateAllMethod != "" {
-			replica, aggMax, parseErr := parseReplicaAggregate(in.AggregateAllMethod)
-			if parseErr != nil {
-				return nil, nil, parseErr
-			}
-			q.ReplicaAggregate, q.AggregateMax = replica, aggMax
-		}
-		if q.Start, q.End, err = in.window(); err != nil {
-			return nil, nil, err
+		if argErr != nil {
+			return nil, nil, argErr
 		}
 		if scoped && len(explicit) == 0 {
 			// A scope is authorized as a whole, so each metric's window, plan

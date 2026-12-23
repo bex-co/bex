@@ -172,9 +172,9 @@ func activeConnectionsMetric(kind, _ string) (string, error) {
 // selectors narrowing to empty rather than broadening.
 func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	kind := datastoreKindFor(resource)
-	// Authorization before window and kind/percentage validation — an
-	// unauthorized caller reads 403/404, never a 400 for the window, kind, or
-	// percentage.
+	// Authorization before window and kind/percentage validation, so a
+	// denied caller leaves its row. get_metrics has already answered a
+	// refusal that holds for every resource (argumentsBeforeResource).
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
 		return nil, err
 	}
@@ -226,8 +226,9 @@ func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery,
 func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, resource string, capWindow bool) ([]MetricSeries, error) {
 	kind := datastoreKindFor(resource)
 	// Authorization before window and filter validation, like Metrics
-	// authorizes the App before judging its window or filters: an unauthorized
-	// caller reads 403/404, never a 400 for a window or filter.
+	// authorizes the App before judging its window or filters, so a denied
+	// caller leaves its row. The REST and MCP reads have already answered a
+	// refusal that holds for every resource (argumentsBeforeResource).
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
 		return nil, err
 	}
@@ -296,24 +297,21 @@ type renderFilterValues struct {
 // metricsFilters uses, so the surfaces cannot disagree about what is queryable.
 func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly bool, hosts, statusCodes []string, fields ...string) ([]MetricsFilterValues, bool) {
 	v := r.URL.Query()
-	// The scope resolves (and authorizes) before the time window is
-	// judged, like metricQuery: an unauthorized caller reads 403/404,
-	// never a 400 naming which argument was wrong.
+	// The scope resolves (and authorizes) first, and a resource the caller
+	// cannot read gives way to the arguments' refusal, like metricQuery.
 	scopeReq := metricScopeFromQuery(v)
 	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepFilterResource(httpOnly))
-	if err != nil {
-		core.WriteErr(w, err)
-		return nil, false
+	if err == nil && !resolved.Scoped {
+		_, err = s.authorizeFilterTargets(core.WithAuditVerb(r.Context(), AuditVerbMetricsFilters), resolved.IDs)
 	}
-	if !resolved.Scoped {
-		if _, err := s.authorizeFilterTargets(core.WithAuditVerb(r.Context(), AuditVerbMetricsFilters), resolved.IDs); err != nil {
-			core.WriteErr(w, err)
-			return nil, false
-		}
+	start, end, _, parseErr := parseTimeWindow(v)
+	if parseErr != nil {
+		parseErr = core.BadRequestSentence(parseErr.Error())
 	}
-	start, end, _, err := parseTimeWindow(v)
-	if err != nil {
-		core.WriteErrStatus(w, http.StatusBadRequest, err.Error())
+	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
+		return s.checkEmptyMetricsFilters(MetricsFiltersQuery{Start: start, End: end, Hosts: hosts, StatusCodes: statusCodes, OutputFilters: fields})
+	}); refusal != nil {
+		core.WriteErr(w, refusal)
 		return nil, false
 	}
 	resources := resolved.IDs
@@ -386,9 +384,9 @@ func (s *Service) httpFilters(w http.ResponseWriter, r *http.Request) {
 // gate (w6/327), so the read covers the default hour before now.
 func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
-	// The scope resolves (and authorizes) before the filters are judged,
-	// like metricQuery: an unauthorized caller reads 403/404, never a 400
-	// naming which argument was wrong.
+	// The scope resolves (and authorizes) before the filters are judged: an
+	// unauthorized caller reads 403/404, as Render's filters/path answers a
+	// missing resource before a bad filter (read live 2026-12-22, w6/329).
 	scopeReq := metricScopeFromQuery(v)
 	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepFilterResource(true))
 	if err != nil {
@@ -436,24 +434,18 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 // `resource` (or `project`/`environment`/`region`) resolves to a bounded set
 // of resources; bex merges each resource's series into one response.
 func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric string) {
-	// The scope resolves (and authorizes) before the arguments are judged,
-	// like MCP get_metrics and every per-resource read: metricScopeFromQuery
-	// is pure, so this refuses nothing new — an unauthorized caller reads
-	// 403/404, never a 400 naming which argument was wrong, while an
-	// authorized caller's 400s come from the same parse below, unchanged.
+	// The scope resolves (and authorizes) first, so a denied caller leaves
+	// its denied row, and a resource it cannot read then gives way to the
+	// arguments' refusal, as Render's does (argumentsBeforeResource).
 	scopeReq := metricScopeFromQuery(r.URL.Query())
 	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepMetricResource(metric))
-	if err != nil {
-		core.WriteErr(w, err)
-		return
+	if err == nil {
+		resolved.IDs, err = s.namedResources(r.Context(), resolved)
 	}
-	if resolved.IDs, err = s.namedResources(r.Context(), resolved); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	_, q, err := parseMetricParams(r)
-	if err != nil {
-		core.WriteErr(w, err)
+	_, q, parseErr := parseMetricParams(r)
+	q.Metric = metric
+	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error { return s.checkMetricNonPlanArgs(q) }); refusal != nil {
+		core.WriteErr(w, refusal)
 		return
 	}
 	// The window cap lives in the shared service (Metrics); only the
@@ -462,7 +454,6 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 		core.WriteErr(w, err)
 		return
 	}
-	q.Metric = metric
 	if len(resolved.IDs) == 0 {
 		if err := s.checkEmptyMetricRead(r.Context(), resolved.WorkspaceID, q); err != nil {
 			core.WriteErr(w, err)
@@ -511,11 +502,17 @@ func (s *Service) datastoreMetricQuery(w http.ResponseWriter, r *http.Request, m
 	s.serveDatastoreResources(w, r, metric, keepMetricResource(metric), func(_, _ string) (string, error) { return metric, nil })
 }
 
+// emptyDatastoreRead is base as a read of no resource judges it. metricFor
+// names the route's metric; active connections' depends on a kind the request
+// may leave to each resource, and reads as "".
+func emptyDatastoreRead(base DatastoreMetricQuery, metricFor func(kind, resource string) (string, error)) DatastoreMetricQuery {
+	base.Metric, _ = metricFor(base.Kind, "")
+	return base
+}
+
 func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request, metric string, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error)) {
-	// The scope resolves (and authorizes) before the time window is
-	// judged, like metricQuery: an unauthorized caller reads 403/404,
-	// never a 400 naming which argument was wrong. metricScopeFromQuery
-	// is pure, so the parse below re-derives the same scope unchanged.
+	// The scope resolves (and authorizes) first, and a resource the caller
+	// cannot read gives way to the arguments' refusal, like metricQuery.
 	maxResources := maxMetricResources
 	singlePostgresName := singlePostgresMetricName(metric)
 	if singlePostgresName != "" {
@@ -529,16 +526,14 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 		if singlePostgresName != "" && errors.As(err, &coded) && coded.Code == TooManyResourcesCode {
 			err = fmt.Errorf("%w: query one Postgres ID at a time for %s metrics", core.ErrBadRequest, singlePostgresName)
 		}
-		core.WriteErr(w, err)
-		return
+	} else {
+		resolved.IDs, err = s.namedDatastoreResources(r.Context(), resolved, v.Get("kind"))
 	}
-	if resolved.IDs, err = s.namedDatastoreResources(r.Context(), resolved, v.Get("kind")); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	_, base, err := parseDatastoreMetricParams(r)
-	if err != nil {
-		core.WriteErr(w, err)
+	_, base, parseErr := parseDatastoreMetricParams(r)
+	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
+		return s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor))
+	}); refusal != nil {
+		core.WriteErr(w, refusal)
 		return
 	}
 	if err := checkFanOut(len(resolved.IDs), 1, 1); err != nil {
@@ -546,11 +541,7 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if len(resolved.IDs) == 0 {
-		q := base
-		// metricFor names the route's metric; active connections' depends on
-		// a kind the request may leave to each resource, and reads as "".
-		q.Metric, _ = metricFor(base.Kind, "")
-		if err := s.checkEmptyDatastoreRead(q); err != nil {
+		if err := s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor)); err != nil {
 			core.WriteErr(w, err)
 			return
 		}

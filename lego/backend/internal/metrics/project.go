@@ -601,7 +601,9 @@ func namesAService(resource string) bool {
 // cmp.Or(baseKind, datastoreKindFor(id)) before any adapter parses time
 // windows or filter arguments, and multi-resource reads deduplicate by
 // canonical id (w37/m923). Kind/metric compatibility checks run afterwards in
-// serveDatastoreResources so unauthorized callers never see 400 refusals.
+// serveDatastoreResources, so a caller who may not read a resource never
+// reads a refusal tied to it (argumentsBeforeResource answers only those that
+// hold for every resource).
 func (s *Service) namedDatastoreResources(ctx context.Context, resolved savedsearch.ResolvedScope, baseKind string) ([]string, error) {
 	if resolved.Scoped || len(resolved.IDs) == 0 {
 		return resolved.IDs, nil

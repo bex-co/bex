@@ -257,25 +257,34 @@ func TestMCPEmptyScopeValidation(t *testing.T) {
 		})
 	}
 
-	// Foreign resource with out-of-range quantiles still fails authorization first.
-	t.Run("foreign resource quantiles array fails authz first", func(t *testing.T) {
+	// A resource the caller may not read answers its out-of-range quantiles,
+	// which Render judges before the resource (w6/329).
+	t.Run("foreign resource quantiles array answers the quantile refusal", func(t *testing.T) {
 		got := callErr(t, proCS, map[string]any{
 			"resourceId": "srv-foreign", "metricTypes": []string{"http_latency"},
 			"quantiles": []float64{5.0},
 		})
-		if strings.Contains(got, "invalid httpLatencyQuantile") {
-			t.Errorf("foreign resource bypassed authz: %q", got)
+		if !strings.Contains(got, "invalid httpLatencyQuantile") {
+			t.Errorf("foreign resource = %q, want the quantile refusal", got)
 		}
 	})
 
-	// Missing project fails on project lookup before quantile/window validation.
-	t.Run("missing project fails lookup before quantile validation", func(t *testing.T) {
+	// A quantile that is out of range is refused before a missing project,
+	// and a window after it (w6/329).
+	t.Run("missing project answers a bad quantile before the lookup", func(t *testing.T) {
 		got := callErr(t, proCS, map[string]any{
 			"project": "prj-missing", "metricTypes": []string{"http_latency"},
 			"httpLatencyQuantile": 5.0,
 		})
-		if strings.Contains(got, "invalid httpLatencyQuantile") {
-			t.Errorf("missing project leaked quantile validation: %q", got)
+		if !strings.Contains(got, "invalid httpLatencyQuantile") {
+			t.Errorf("missing project = %q, want the quantile refusal", got)
+		}
+		got = callErr(t, proCS, map[string]any{
+			"project": "prj-missing", "metricTypes": []string{"http_latency"},
+			"endTime": "2020-01-01T00:00:00Z",
+		})
+		if strings.Contains(got, "end time must be after start time") {
+			t.Errorf("missing project leaked window validation: %q", got)
 		}
 	})
 

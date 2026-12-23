@@ -221,6 +221,12 @@ func TestEveryRenderMetricsPathAndParameterHasAVerdict(t *testing.T) {
 				q = url.Values{"environment": {renderMetricsParamSamples["environment"]}}
 			case "region":
 				q = url.Values{"project": {renderMetricsParamSamples["project"]}, "region": {renderMetricsParamSamples["region"]}}
+			case "startTime", "endTime":
+				// One bound alone opens or closes the window at now, which the
+				// read judges before the resource (w6/329); the pair is a
+				// window the read takes.
+				q.Set("startTime", renderMetricsParamSamples["startTime"])
+				q.Set("endTime", renderMetricsParamSamples["endTime"])
 			default:
 				q.Set(name, renderMetricsParamSamples[name])
 			}

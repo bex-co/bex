@@ -18,9 +18,11 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 )
 
 // A project, environment or region scope with nothing to read answers empty,
@@ -184,4 +186,39 @@ func (s *Service) checkEmptyPathFilterSuggestions(q PathFilterSuggestionsQuery) 
 	}
 	_, _, err = s.normalizeFilterWindow(start, q.End)
 	return err
+}
+
+// argumentsBeforeResource is the refusal a REST or MCP /metrics read answers
+// before it reads, given scopeErr from resolving and authorizing its scope and
+// parseErr from parsing its parameters (nil when the read may go on). Render
+// judges a read's arguments
+// before it looks up the resources the read names, and after the project or
+// environment it names (read live 2026-12-22, w6/329): a resource that does
+// not exist, or that the caller may not read, gives way to a refusal of the
+// arguments. Such a refusal is the same for every resource, so it tells the
+// caller nothing about the one named, and the scope has already been
+// authorized, so a denied caller has left its denied row.
+//
+// parseErr, a parameter that did not parse, answers first on any scope, as
+// Render's does. judge refuses what a read of no resource refuses (the window,
+// the step, the percentiles, the filters), on a read that names its resources
+// alone. A refusal that is not a 404 or 403 (a scope missing or too large, a
+// store that is down) stands.
+func argumentsBeforeResource(scopeErr error, scope savedsearch.ScopeRequest, parseErr error, judge func() error) error {
+	if scopeErr == nil {
+		return parseErr
+	}
+	if !errors.Is(scopeErr, core.ErrNotFound) && !errors.Is(scopeErr, core.ErrForbidden) {
+		return scopeErr
+	}
+	if parseErr != nil {
+		return parseErr
+	}
+	if scope.Project != "" || scope.Environment != "" {
+		return scopeErr
+	}
+	if err := judge(); err != nil {
+		return err
+	}
+	return scopeErr
 }

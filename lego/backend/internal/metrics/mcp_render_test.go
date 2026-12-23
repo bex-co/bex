@@ -349,10 +349,11 @@ func TestMCPGetMetricsRejectsEmptyMetricTypes(t *testing.T) {
 		})
 	}
 
-	t.Run("unknown metric on foreign resource still fails authorization", func(t *testing.T) {
+	// Render's handler judges the metric types before it reads anything (w6/329).
+	t.Run("unknown metric on foreign resource answers the metric refusal", func(t *testing.T) {
 		got := callErrText(t, "get_metrics", map[string]any{"resourceId": "srv-foreign", "metricTypes": []string{"not_a_metric"}})
-		if strings.Contains(got, "unknown metric") || strings.Contains(got, "invalid metric type") {
-			t.Errorf("unknown metric on foreign resource bypassed authz: %q", got)
+		if !strings.Contains(got, "invalid metric type") {
+			t.Errorf("unknown metric on foreign resource = %q, want the metric refusal", got)
 		}
 	})
 
@@ -458,20 +459,20 @@ func TestMCPGetMetricsRenderRefusalSentences(t *testing.T) {
 		})
 	}
 
-	// Foreign resources fail authorization first without leaking metric/quantile validation.
+	// A resource the caller may not read answers the same sentences: Render's
+	// handler judges these arguments before it reads anything (w6/329).
 	for _, tc := range []struct {
-		name string
-		args map[string]any
+		name, want string
+		args       map[string]any
 	}{
-		{"foreign service unknown metric", map[string]any{"resourceId": "srv-foreign", "metricTypes": []string{"bogus_metric"}}},
-		{"foreign service bad quantile", map[string]any{"resourceId": "srv-foreign", "metricTypes": []string{"cpu_usage"}, "httpLatencyQuantile": 1.5}},
-		{"foreign datastore unknown metric", map[string]any{"resourceId": foreignDBID, "metricTypes": []string{"bogus_metric"}}},
-		{"foreign datastore bad quantile", map[string]any{"resourceId": foreignDBID, "metricTypes": []string{"cpu_usage"}, "httpLatencyQuantile": 1.5}},
+		{"foreign service unknown metric", "invalid metric type: bogus_metric", map[string]any{"resourceId": "srv-foreign", "metricTypes": []string{"bogus_metric"}}},
+		{"foreign service bad quantile", "invalid httpLatencyQuantile: 1.500000", map[string]any{"resourceId": "srv-foreign", "metricTypes": []string{"cpu_usage"}, "httpLatencyQuantile": 1.5}},
+		{"foreign datastore unknown metric", "invalid metric type: bogus_metric", map[string]any{"resourceId": foreignDBID, "metricTypes": []string{"bogus_metric"}}},
+		{"foreign datastore bad quantile", "invalid httpLatencyQuantile: 1.500000", map[string]any{"resourceId": foreignDBID, "metricTypes": []string{"cpu_usage"}, "httpLatencyQuantile": 1.5}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := callErr(t, tc.args)
-			if strings.Contains(got, "invalid metric type") || strings.Contains(got, "invalid httpLatencyQuantile") {
-				t.Errorf("%s bypassed authz: %q", tc.name, got)
+			if got := callErr(t, tc.args); !strings.HasPrefix(got, tc.want) {
+				t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
 			}
 		})
 	}
@@ -486,9 +487,8 @@ func TestMCPGetMetricsRenderRefusalSentences(t *testing.T) {
 		}
 	}
 
-	// REST control keeps its existing 400 text for an authorized caller, while
-	// an unauthenticated or foreign-resource REST request fails authorization
-	// before quantile validation.
+	// REST answers a foreign resource's bad quantile with the authorized
+	// caller's 400 text, as Render's REST read judges it first (w6/329).
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
@@ -498,8 +498,8 @@ func TestMCPGetMetricsRenderRefusalSentences(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/metrics/http-latency?resource=srv-foreign&quantile=1.5", nil).WithContext(ctx))
-	if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
-		t.Errorf("foreign REST quantile=1.5 = %d %s, want 403 or 404", rec.Code, rec.Body)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "quantile must be a number between 0 and 1") {
+		t.Errorf("foreign REST quantile=1.5 = %d %s, want REST 400 text", rec.Code, rec.Body)
 	}
 }
 
@@ -654,7 +654,8 @@ func TestMCPGetMetricsMultiMetricMixedProject(t *testing.T) {
 			t.Errorf("got %q, want %q", got, want)
 		}
 
-		// Unknown project fails on scope authorization/lookup before metricType validation.
+		// An unknown metricType is refused before an unknown project, as
+		// Render's handler judges the types before it reads anything (w6/329).
 		res, err = cs.CallTool(context.Background(), &mcp.CallToolParams{
 			Name: "get_metrics",
 			Arguments: map[string]any{
@@ -662,8 +663,8 @@ func TestMCPGetMetricsMultiMetricMixedProject(t *testing.T) {
 				"metricTypes": []string{"cpu_usage", "bogus"},
 			},
 		})
-		if err != nil || !res.IsError || strings.Contains(rendertest.MCPText(t, res), "invalid metric type") {
-			t.Errorf("missing project leaked metric validation: %v %q", err, rendertest.MCPText(t, res))
+		if err != nil || !res.IsError || rendertest.MCPText(t, res) != want {
+			t.Errorf("missing project with an unknown metricType = %v %q, want %q", err, rendertest.MCPText(t, res), want)
 		}
 	})
 

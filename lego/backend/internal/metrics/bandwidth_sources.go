@@ -174,29 +174,25 @@ func (s *Service) graphQLBandwidth(ctx context.Context, q MetricQuery, res strin
 
 // bandwidthSources answers GET /v1/metrics/bandwidth-sources.
 func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
-	// The scope resolves (and authorizes) before the arguments are judged,
-	// like metricQuery and MCP get_metrics: an unauthorized caller reads
-	// 403/404, never a 400 naming which argument was wrong.
+	// The scope resolves (and authorizes) first, and a resource the caller
+	// cannot read gives way to the window's refusal, like metricQuery. The
+	// floor below is judged after the resource, as Render judges it (read
+	// live 2026-12-22, w6/329).
 	scopeReq := metricScopeFromQuery(r.URL.Query())
 	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxBandwidthSourceResources, keepMetricResource(MetricBandwidth))
-	if err != nil {
-		core.WriteErr(w, err)
-		return
+	if err == nil {
+		resolved.IDs, err = s.namedResources(r.Context(), resolved)
 	}
-	if resolved.IDs, err = s.namedResources(r.Context(), resolved); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	_, q, err := parseMetricParams(r)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
+	_, q, parseErr := parseMetricParams(r)
 	// An omitted startTime opens the window an hour before now, whatever
 	// endTime says, so an endTime alone before 2025-03-09 is an empty window,
 	// refused as one before the floor is judged (read live 2026-12-22, w6/316).
 	now := s.Now()
 	q = q.normalized(now)
+	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error { return core.ValidateQueryRange(q.Start, q.End) }); refusal != nil {
+		core.WriteErr(w, refusal)
+		return
+	}
 	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 		core.WriteErr(w, err)
 		return
@@ -304,21 +300,23 @@ func (s *Service) bandwidthHours(q MetricQuery, now time.Time) (read MetricQuery
 // (bandwidthHours) in MiB, bandwidth-sources' total, labelled service and
 // resource. Render validates resolutionSeconds and then answers hours anyway.
 func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
-	// The scope resolves (and authorizes) before the arguments are judged,
-	// as on every /metrics read.
+	// The scope resolves (and authorizes) first, and a resource the caller
+	// cannot read gives way to the arguments' refusal, as on every /metrics
+	// read (argumentsBeforeResource).
 	scopeReq := metricScopeFromQuery(r.URL.Query())
 	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepMetricResource(MetricBandwidth))
-	if err != nil {
-		core.WriteErr(w, err)
-		return
+	if err == nil {
+		resolved.IDs, err = s.namedResources(r.Context(), resolved)
 	}
-	if resolved.IDs, err = s.namedResources(r.Context(), resolved); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	_, q, err := parseMetricParams(r)
-	if err != nil {
-		core.WriteErr(w, err)
+	_, q, parseErr := parseMetricParams(r)
+	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
+		read, _, err := s.bandwidthHours(q, s.Now())
+		if err != nil {
+			return err
+		}
+		return s.checkMetricNonPlanArgs(read)
+	}); refusal != nil {
+		core.WriteErr(w, refusal)
 		return
 	}
 	if err := checkFanOut(max(len(scopeReq.Resources), len(resolved.IDs)), 1, 1); err != nil {

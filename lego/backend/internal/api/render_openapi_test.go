@@ -620,19 +620,22 @@ func TestMetricsPercentageQueryThroughComposedServer(t *testing.T) {
 	}
 	h, _ := serverWith(t, base, Deps{APIKeys: newFakeKeyStore()})
 
-	for _, path := range []string{
-		"/v1/metrics/cpu",
-		"/v1/metrics/memory",
-		"/v1/metrics/cpu-target",
-		"/v1/metrics/memory-target",
-		"/v1/metrics/instance-count",
-		"/v1/metrics/http-requests",
-		"/v1/metrics/http-latency",
-		"/v1/metrics/bandwidth",
+	// The gate passes both on every path. cpu and memory reach the unknown
+	// app's 404; on the others the handler refuses percentage, which it
+	// judges before the resource as Render's reads do (w6/329).
+	for path, want := range map[string]int{
+		"/v1/metrics/cpu":            http.StatusNotFound,
+		"/v1/metrics/memory":         http.StatusNotFound,
+		"/v1/metrics/cpu-target":     http.StatusBadRequest,
+		"/v1/metrics/memory-target":  http.StatusBadRequest,
+		"/v1/metrics/instance-count": http.StatusBadRequest,
+		"/v1/metrics/http-requests":  http.StatusBadRequest,
+		"/v1/metrics/http-latency":   http.StatusBadRequest,
+		"/v1/metrics/bandwidth":      http.StatusBadRequest,
 	} {
 		w := do(t, h, http.MethodGet, path+"?resource=srv-x&percentage=true&aggregateAllMethod=AVG", testToken, "")
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("%s percentage+aggregate = %d, want 404 (gate passed, unknown app): %s", path, w.Code, w.Body.String())
+		if w.Code != want || (want == http.StatusBadRequest && !strings.Contains(w.Body.String(), "percentage applies only to cpu and memory metrics")) {
+			t.Fatalf("%s percentage+aggregate = %d, want %d (gate passed): %s", path, w.Code, want, w.Body.String())
 		}
 	}
 	w := do(t, h, http.MethodGet, "/v1/metrics/cpu?resource=srv-x&bogusParam=1", testToken, "")
