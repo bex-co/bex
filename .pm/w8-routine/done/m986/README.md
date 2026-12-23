@@ -1,6 +1,6 @@
 # w8-routine · m986 — A shared filesystem can be deleted and mounted read-only, as on Render since CLI v2.46.0 and SDK 1.17.0/1.18.0
 
-**Worker:** worker8 **Goal:** bex serves the two shared-filesystem behaviors Render shipped on 2026-12-22: `DELETE /v1/shared-filesystems/{sharedFilesystemId}` with Render's answers (204, a 404 for a filesystem the workspace does not have, a 409 `shared_filesystem_in_use` while a sandbox that has not ended mounts it), and a sandbox mount's `readOnly: true`. The unmodified Render CLI v2.46.0 (`render sfs delete`) and Render's SDKs (`sharedFilesystems.delete`, `readOnly` mounts) then work against bex. **Status:** blocked (t001–t006 done; t007, the production walk, waits for a production pin carrying `836a743400`)
+**Worker:** worker8 **Goal:** bex serves the two shared-filesystem behaviors Render shipped on 2026-12-22: `DELETE /v1/shared-filesystems/{sharedFilesystemId}` with Render's answers (204, a 404 for a filesystem the workspace does not have, a 409 `shared_filesystem_in_use` while a sandbox that has not ended mounts it), and a sandbox mount's `readOnly: true`. The unmodified Render CLI v2.46.0 (`render sfs delete`) and Render's SDKs (`sharedFilesystems.delete`, `readOnly` mounts) then work against bex. **Status:** done (t001–t007 done; production walk passed 2026-12-23)
 
 ## Tasks (in order)
 
@@ -12,7 +12,7 @@
 | [t004](done/t004.md) | Render parity: REST, GraphQL, MCP and the dashboard — **DONE** | 30m | t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
-| [t007](t007.md) | Closeout: production walk with the unmodified Render CLI v2.46.0 and a Render SDK | 30m | t006 |
+| [t007](done/t007.md) | Closeout: production walk with the unmodified Render CLI v2.46.0 and a Render SDK — **DONE** | 30m | t006 |
 
 Total: **7 tasks, about 5h**.
 
@@ -90,3 +90,54 @@ Shipped in `b89da5de25` and `836a743400` (the events guard's excuse for the dele
 | bex CLI | `bex sfs delete` arrives with [w6/m1159](../../../w6/m1159/README.md)'s bump to v2.46.0 | `render sfs delete` |
 
 Not verified against Render's live API: no Render API key on this host, so its shapes come from its CLI's fake API and its SDKs' code. Render's key dialog may yet show a delete permission at another level.
+
+## Unblock (2026-12-23, `/loopx w8-routine`)
+
+The gate cleared by itself: production's pin `c021b2d71208` (`f367d6a6a3 chore(deploy): pin platform images to c021b2d71208`, the newest on `origin/main` at `0eb3fd7c45`) carries `836a743400` and `b89da5de25` (`git merge-base --is-ancestor`). Source: verified evidence. Next: t007's production walk in `bex-canary` as the QA user with the unmodified Render CLI v2.46.0 and Render's Python SDK 1.17.0, including t002's `EROFS` check, then the closeout. The walk also deletes `qa-20261222-3c46-sfs` (`sfs-dckv6r3ru4pc738249ug`, disposable), which w6/m1159's walk left for this milestone ([docs/cli-compatibility-checklist.md](../../../../docs/cli-compatibility-checklist.md)).
+
+## Production walk (t007, 2026-12-23 23:19:53–23:22:51 UTC, pin `c021b2d71208`)
+
+**Verified: every line of the definition of done holds on production.**
+
+**Setup.** `bex-canary`, as the QA user by a headless device login (`scripts/qa-login.sh`) into an isolated config. Render CLI v2.46.0 is the `cli_2.46.0_linux_arm64.zip` release binary, checked against the release's `cli_2.46.0_SHA256SUMS` and run unmodified with `RENDER_HOST=https://api.bex.co/v1/`. Render's Python SDK is `render-sdk==1.17.0` from PyPI in a fresh virtualenv, used as `Render(base_url="https://api.bex.co")` with the CLI's token as `RENDER_API_KEY`. The REST probes sent the same token.
+
+1. **Create, delete, list, delete again.**
+   - `render sfs create --name qa-20261223-5ada-sfs -o json` exited 0 (`sfs-dcm5e6est30c739qn490`).
+   - `render sfs delete qa-20261223-5ada-sfs -o json` previewed it (`meta.deleted: false`, "re-run with --confirm to delete").
+   - `render sfs delete qa-20261223-5ada-sfs --confirm -o json` exited 0 with `meta.deleted: true`, and `render sfs list -o json` no longer listed it.
+   - A REST `DELETE /v1/shared-filesystems/sfs-dcm5e6est30c739qn490` then answered `404` "shared filesystem not found" (code `SHARED_FILESYSTEM_NOT_FOUND`, `params.id` the id). A third CLI delete exited 1 with "shared filesystem not found in the active workspace: qa-20261223-5ada-sfs".
+   - The name was free at once: `sfs create` with the same name 6 s later made `sfs-dcm5e9est30c739qn4ag`. `render sfs delete sfs-dcm5e9est30c739qn4ag --confirm -o text` deleted it by id and printed "Deleted shared filesystem qa-20261223-5ada-sfs (sfs-dcm5e9est30c739qn4ag)". The next REST `DELETE` answered `404`.
+2. **In use while running and while suspended, then deleted.**
+   - `render sandboxes create --name qa-20261223-5ada-sbx1 --plan 1c-2g --network-policy deny-all --timeout 1800 --idle-timeout 900 --shared-filesystem qa-20261223-5ada-m2-sfs:/data --wait --confirm -o json` was running in 10 s. The mount created the filesystem (`sfs-dcm5ed99qj3c73bdpekg`), and `sandboxes exec` wrote `/data/probe.txt` to it.
+   - While the sandbox ran, `render sfs delete qa-20261223-5ada-m2-sfs --confirm -o json` exited 1 with `Error: received response code 409 (shared_filesystem_in_use): shared filesystem is mounted by a sandbox that has not ended; terminate those sandboxes before deleting it`. A REST `DELETE` answered `409` with `"code": "shared_filesystem_in_use"` and the same message.
+   - `render sandboxes suspend` returned, and the sandbox read `suspended` 5 s later. The CLI and REST deletes both answered the same `409` again.
+   - `render sandboxes stop` ended it, and the sandbox read `terminated` 2 s later. `render sfs delete … --confirm -o json` then exited 0 with `meta.deleted: true`, and a REST `DELETE` answered `404`.
+3. **A read-only mount (SDK).**
+   - Sandbox `qa-20261223-5ada-rw` mounted `qa-20261223-5ada-m3-sfs` at `/data` with no `read_only`, which created the filesystem, and wrote `/data/probe.txt`.
+   - Sandbox `qa-20261223-5ada-ro` mounted the same filesystem with `SharedFilesystemMount(…, read_only=True)` at `/data`, and `qa-20261223-5ada-m4-sfs` read-write at `/scratch`, so one sandbox held both modes, through the carried OpenSandbox patch. Its `/proc/mounts` read `/data ro` and `/scratch rw`.
+   - It read the other sandbox's file. `echo … > /data/ro.txt` exited 1 with `bash: line 1: /data/ro.txt: Read-only file system`, and `touch /data/ro2.txt` failed with "Read-only file system" (`EROFS`). A write to `/scratch` passed.
+   - The read-write sandbox then wrote `/data/second.txt`, and the read-only sandbox read it.
+   - `sandboxes.from_id` and `sandboxes.list` answered the read-only sandbox's mounts as `read_only=True` for `/data` and `read_only=False` for `/scratch`. REST `GET /v1/sandboxes/{id}` answered `"readOnly": true` on `/data` and no `readOnly` on `/scratch`.
+   - While both sandboxes ran, `shared_filesystems.delete` raised `SharedFilesystemInUseError` ("delete shared filesystem failed: shared filesystem is mounted by a sandbox that has not ended; terminate those sandboxes before deleting it"). Once both were terminated, `delete` returned for each filesystem, and a second `delete` raised `SharedFilesystemNotFoundError` ("shared filesystem sfs-… not found").
+4. **A mount without `readOnly`.** The read-write sandbox wrote twice, its mount read back `read_only=False` through `from_id` and `list`, and REST answered it with no `readOnly` key, which Render's clients read as false.
+5. **Nothing left.**
+   - The store's directory for `bex-canary` (`/srv/sfs/data/tea-daif693dqjvc73e7as3g-sandbox/` in `sfs-store-0`, read with a production kubeconfig from `scripts/ops/fetch-app-kubeconfig.sh`) held `sfs-dcm5ed99qj3c73bdpekg/probe.txt` before that filesystem's delete. 14 s after the delete, the directory was gone.
+   - After the SDK leg, only `sfs-dcdfl9hu7klc73ar1i30` was left there. That is `sdk-compat-sfs`, the SDK compatibility harness's fixture, which this walk did not touch. The filesystems only `sfs create` made were never mounted, so they never had a directory: the store makes one on a sandbox's first mount.
+   - Last, `qa-20261222-3c46-sfs` (`sfs-dckv6r3ru4pc738249ug`, disposable), which w6/m1159's walk left for this milestone, was deleted with a REST `DELETE`: `204` with an empty body, then `404`.
+   - Afterwards, `render sfs list` listed only `sdk-compat-sfs`, `render sandboxes list` listed none of the walk's sandboxes, and each of them read `terminated`. The two QA sessions were logged out, and their cookie jars and the kubeconfig were removed.
+
+**Fixtures** (all disposable, `bex-canary`). Shared filesystems are not billed. The sandboxes ran 66 s of `1c-2g` in all, at most $0.002 at list price ($0.084 per CPU-hour, $0.0133 per GiB-hour).
+
+| Fixture | Plan | Lived | After |
+| --- | --- | --- | --- |
+| Shared filesystem `sfs-dcm5e6est30c739qn490` (disposable) | not billed | 6 s | `404` |
+| Shared filesystem `sfs-dcm5e9est30c739qn4ag` (disposable) | not billed | 4 s | `404` |
+| Sandbox `sbx-dcm5ed99qj3c73bdpek0` (disposable) | 1c-2g | 40 s | `terminated` |
+| Shared filesystem `sfs-dcm5ed99qj3c73bdpekg` (disposable) | not billed | 48 s | `404`, directory gone |
+| Sandbox `sbx-dcm5fcmst30c739qn4ig` (disposable), read-write | 1c-2g | 15 s | `terminated` |
+| Sandbox `sbx-dcm5fdh9qj3c73bdpf10` (disposable), read-only | 1c-2g | 11 s | `terminated` |
+| Shared filesystem `sfs-dcm5fcmst30c739qn4j0` (disposable) | not billed | 16 s | `404`, directory gone |
+| Shared filesystem `sfs-dcm5fdh9qj3c73bdpf20` (disposable) | not billed | 12 s | `404`, directory gone |
+| Shared filesystem `sfs-dckv6r3ru4pc738249ug` (disposable), w6/m1159's | not billed | since 2026-12-22 | `404` |
+
+**Still not verified:** Render's live answers. There is no Render API key on this host, so the reference is still Render's CLI fake API and its SDKs' code.
