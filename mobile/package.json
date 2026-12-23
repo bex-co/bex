@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint app src --quiet && yarn lint:unused",
     "lint:unused": "knip --include files,dependencies --no-progress",
-    "test:unit": "node ./scripts/jest-lite-runner.js && node ./scripts/access-recovery-tests.js && node ./scripts/log-list-tests.js && node ./scripts/startup-requests-tests.js",
+    "test:unit": "node ./scripts/jest-lite-runner.js && node ./scripts/access-recovery-tests.js && node ./scripts/log-list-tests.js && node ./scripts/startup-requests-tests.js && node ./scripts/check-production-schema-tests.js",
     "test": "yarn format:check && yarn typecheck && yarn lint && yarn test:unit && yarn expo:check",
     "format": "prettier . --cache --write",
     "format:check": "prettier . --cache --check",

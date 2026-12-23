@@ -63,23 +63,24 @@ uses the remote version source, so EAS owns `ios.buildNumber` and
 `android.versionCode` and increments them on every production build. The values
 left in `app.json` are ignored.
 
-**Before the next release: production must carry `d09f6e4cca`.** The Status tab
-selects `usage.totals` (w5/m1154), and an older bex-api rejects the whole usage
-query over the unknown field, so the usage card would show no totals. The newest
-`chore(deploy): pin platform images to <sha>` commit on `origin/main` names what
-production runs; check it before tagging:
+**Production must accept what the app asks for.** bex-api rejects a whole query
+over one unknown field. This checks a commit's `.graphql` documents against the
+schema production runs, and that the deploy which put it there has finished
+(it needs a signed-in `gh`); run it before tagging:
 
 ```bash
-git fetch origin main
-pin=$(git log origin/main -1 -E --grep='^chore\(deploy\): pin platform images to ' --format=%s | grep -oE 'to [0-9a-f]{7,40}' | cut -c4-)
-git merge-base --is-ancestor d09f6e4cca "$pin" && echo "ok to release" || echo "wait for the deploy"
+node scripts/check-production-schema.js <commit>
 ```
+
+The release workflow runs it too and builds nothing while it fails. Once the
+deploy lands, re-run the failed job on the same tag. It does not cover the app's
+REST calls, variable values or what the resolvers do.
 
 A release is the tag `bex-mobile/vX.Y.Z` on a main commit whose `app.json`
 already carries that version ([ADR058](../docs/ADR058-release-engineering.md)
 mechanics; mobile versions independently of the platform).
-`.github/workflows/mobile-release.yml` then runs `yarn test`, builds both
-platforms on EAS with `--auto-submit` (iOS to TestFlight, Android to the Play
+`.github/workflows/mobile-release.yml` then runs that check and `yarn test`,
+builds both platforms on EAS with `--auto-submit` (iOS to TestFlight, Android to the Play
 `internal` track), waits for every build and submission, and only then
 publishes the GitHub release. It needs `EXPO_TOKEN` plus the App Store Connect
 API key (`EXPO_ASC_API_KEY_P8`, `EXPO_ASC_KEY_ID`, `EXPO_ASC_ISSUER_ID`) on the

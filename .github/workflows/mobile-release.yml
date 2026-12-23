@@ -63,8 +63,48 @@ jobs:
             exit 1
           fi
 
-  release:
+  # bex-api rejects a whole query over one unknown field, so a release cut
+  # before production carries what the app asks for breaks a screen for
+  # everyone who updates. No secret, environment or write scope here. Once the
+  # deploy lands, re-run this job on the same tag; there is no bypass.
+  production-schema:
     needs: authorize
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # the deploy run of production's pin
+      actions: read
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+          ref: ${{ github.sha }}
+          # The pin names an older commit, whose schema the script reads.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: enable corepack
+        run: corepack enable
+      - name: install dependencies
+        run: yarn install --frozen-lockfile
+      - name: require production to accept the app's GraphQL documents
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-production-schema.js
+
+  release:
+    needs: [authorize, production-schema]
     runs-on: ubuntu-24.04-arm
     # Main-only deployment rule over environment-scoped credentials; no manual
     # gate (#ENV-REVIEWERS).

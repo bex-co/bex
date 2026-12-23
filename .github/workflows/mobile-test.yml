@@ -21,6 +21,8 @@ on:
       - "lego/backend/internal/postgres/insights.go"
       # src/features/keyvalue/__tests__/insights.test.ts reads this.
       - "lego/backend/internal/keyvalue/service.go"
+      # scripts/check-production-schema-tests.js reads this.
+      - "lego/backend/internal/api/testdata/schema.graphql"
       - ".github/workflows/mobile-test.yml"
   pull_request:
     paths:
@@ -41,6 +43,8 @@ on:
       - "lego/backend/internal/postgres/insights.go"
       # src/features/keyvalue/__tests__/insights.test.ts reads this.
       - "lego/backend/internal/keyvalue/service.go"
+      # scripts/check-production-schema-tests.js reads this.
+      - "lego/backend/internal/api/testdata/schema.graphql"
       - ".github/workflows/mobile-test.yml"
 
 permissions:
