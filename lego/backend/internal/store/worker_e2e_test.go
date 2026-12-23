@@ -22,6 +22,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -154,7 +157,11 @@ func TestTwoWorkersDeliverEachEventExactlyOnce(t *testing.T) {
 		if received.count != 1 {
 			t.Errorf("event %s delivered %d times, want exactly 1 (two replicas must not double-deliver)", ev, received.count)
 		}
-		if !webhooks.Verify(ep.Secret, ev, received.timestamp, received.body, received.signature) {
+		// What a receiver checks: a fresh timestamp, and among the signatures
+		// the one Sign makes with the endpoint's create-only secret.
+		ts, err := strconv.ParseInt(received.timestamp, 10, 64)
+		if err != nil || time.Since(time.Unix(ts, 0)).Abs() > webhooks.VerifyTolerance ||
+			!slices.Contains(strings.Fields(received.signature), webhooks.Sign(ep.Secret, ev, time.Unix(ts, 0), received.body)) {
 			t.Errorf("event %s signature does not verify against its create-only secret", ev)
 		}
 	}

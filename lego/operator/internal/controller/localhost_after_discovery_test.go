@@ -91,7 +91,7 @@ func TestStallKeepsTheLocalhostFindingAfterHTTPDiscovery(t *testing.T) {
 		t.Fatalf("reader reads = %d, want 1: the passes between replay its verdict", calls)
 	}
 	stall := want
-	if scan := appv1alpha1.PortScanOf(stall); scan != appv1alpha1.PortScanLocalhostOnly {
+	if scan, _ := appv1alpha1.ReadPortScan(stall); scan != appv1alpha1.PortScanLocalhostOnly {
 		t.Fatalf("the stall reads as port scan %d, want localhost only", scan)
 	}
 	if codes := stallHintCodes(t, stall); !slices.Equal(codes, []string{appv1alpha1.DeployReasonHintNoOpenPortLocalhost, appv1alpha1.DeployReasonHintNoHTTPDiscovered}) {

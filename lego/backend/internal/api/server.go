@@ -2025,13 +2025,6 @@ func (s *Server) withBareOIDCIssuerHost(root *http.ServeMux, api http.Handler) h
 	})
 }
 
-// rootMux exposes the raw top-level mux to completeness guards. The assembly
-// lives in composedMuxes; Handler only adds the CORS/security/gzip wrappers.
-func (s *Server) rootMux() (*http.ServeMux, error) {
-	muxes, err := s.composedMuxes()
-	return muxes.root, err
-}
-
 // composedMuxes returns both routing layers needed by Handler: the root mux it
 // serves and the method-qualified REST mux mounted behind root's /v1/ wildcard.
 // CORS consults both so its answer comes from the actual registered routes.

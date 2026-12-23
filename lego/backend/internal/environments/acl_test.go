@@ -430,7 +430,7 @@ func TestACLBearingMembershipTeardownRequiresCanManage(t *testing.T) {
 	t.Run("project cascade", func(t *testing.T) {
 		st, _, e := newFixture(t)
 		dev := &Service{Base: &core.Base{Authz: developerChecker{}}, Store: st}
-		if err := dev.clearMembersForProject(ctx, e.ProjectID); !errors.Is(err, core.ErrForbidden) {
+		if err := (&ProjectMemberClearer{dev}).ClearMembersForProject(ctx, e.ProjectID); !errors.Is(err, core.ErrForbidden) {
 			t.Fatalf("developer project cascade on ACL-bearing environment = %v, want ErrForbidden", err)
 		}
 		if _, err := st.GetEnvironment(ctx, e.ID); err != nil {
@@ -617,7 +617,7 @@ func TestClearMembersForProject_ClearsEveryChildEnvironmentsMembers(t *testing.T
 		t.Fatalf("precondition: web should carry the environment layer, got %v", got)
 	}
 
-	if err := svc.clearMembersForProject(ctxAs("user-a"), "prj-1"); err != nil {
+	if err := (&ProjectMemberClearer{svc}).ClearMembersForProject(ctxAs("user-a"), "prj-1"); err != nil {
 		t.Fatalf("ClearMembersForProject: %v", err)
 	}
 	if got := getApp(t, cl, "web"); got.Spec.EnvironmentIPAllowList != nil {
@@ -648,8 +648,8 @@ func TestClearMembersForProject_ClearsEveryChildEnvironmentsMembers(t *testing.T
 // exactly as it already does for direct environment deletion.
 func TestClearMembersForProjectClearsEnvGroupMembership(t *testing.T) {
 	svc, idx, e := envGroupFixture(t)
-	if err := svc.clearMembersForProject(ctxAs("user-a"), e.ProjectID); err != nil {
-		t.Fatalf("clearMembersForProject: %v", err)
+	if err := (&ProjectMemberClearer{svc}).ClearMembersForProject(ctxAs("user-a"), e.ProjectID); err != nil {
+		t.Fatalf("ClearMembersForProject: %v", err)
 	}
 	if idx.groups[1].EnvironmentID != "" {
 		t.Fatalf("clearMembersForProject left dangling membership %q", idx.groups[1].EnvironmentID)

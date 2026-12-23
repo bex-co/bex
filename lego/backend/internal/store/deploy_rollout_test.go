@@ -253,3 +253,8 @@ func TestReconcilerCopiesEachRestartWithItsPublicInstanceID(t *testing.T) {
 		t.Fatalf("a closed row grew: %+v", got)
 	}
 }
+
+// equal compares two recorded restarts field by field, their times as instants.
+func (x AppRestart) equal(y AppRestart) bool {
+	return x.Instance == y.Instance && x.At.Equal(y.At) && x.ObservedAt.Equal(y.ObservedAt)
+}

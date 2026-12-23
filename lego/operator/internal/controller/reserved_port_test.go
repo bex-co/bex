@@ -89,7 +89,7 @@ func TestDetectBoundPortNamesAReservedHTTPListener(t *testing.T) {
 	}
 
 	stall := appv1alpha1.OpenPortProbeStallReason("startup", 0) + reservedHint(reserved)
-	if scan := appv1alpha1.PortScanOf(stall); scan != appv1alpha1.PortScanNoOpenPort {
+	if scan, _ := appv1alpha1.ReadPortScan(stall); scan != appv1alpha1.PortScanNoOpenPort {
 		t.Fatalf("the stall reads as port scan %d, want no open port", scan)
 	}
 	if got := appv1alpha1.ReservedPortListener(stall); got != int32(reserved) {

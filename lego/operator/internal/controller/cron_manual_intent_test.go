@@ -660,7 +660,8 @@ func TestACanceledRunNeverStartsAfterItFinished(t *testing.T) {
 			if err := r.Create(t.Context(), job); err != nil {
 				t.Fatal(err)
 			}
-			runs, err := r.cronRuns(t.Context(), app, &batchv1.CronJob{})
+			obs, err := r.observeCronRuns(t.Context(), app, &batchv1.CronJob{}, r.nowCron())
+			runs := obs.runs
 			if err != nil {
 				t.Fatal(err)
 			}

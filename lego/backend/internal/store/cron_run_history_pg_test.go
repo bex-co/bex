@@ -209,7 +209,7 @@ func recordedRun(appID, name string, at time.Time, status string, started bool) 
 		run.StartedAt = at.Format(time.RFC3339)
 		run.FinishedAt = at.Add(30 * time.Second).Format(time.RFC3339)
 	}
-	return cronRunFacts(appID, run)
+	return cronRunFactsWithImage(appID, run, "")
 }
 
 // w35/m934: cron run history and usage overlap project ContainerStartedAt when

@@ -1533,3 +1533,16 @@ func (m *memStore) LatestDiskUsageWindow(_ context.Context) (time.Time, bool, er
 	}
 	return latest, found, nil
 }
+
+// preDeployEndedFact is the pre_deploy_ended fact stepLifecycleFacts writes for
+// open's pre-deploy step.
+func preDeployEndedFact(open Deploy, at time.Time, status string) ServiceEventFact {
+	return ServiceEventFact{
+		SourceKey: "deploy:" + open.ID + ":pre_deploy_ended",
+		AppID:     open.AppID,
+		Type:      EventFactPreDeployEnded,
+		At:        at,
+		DeployID:  open.ID,
+		Status:    status,
+	}
+}

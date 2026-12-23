@@ -16,7 +16,10 @@ limitations under the License.
 
 package objectstorage
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // SetStreamDeadline shortens how long one streamed put or get may run, so a
 // test can stall Wasabi without waiting 30 minutes.
@@ -24,3 +27,7 @@ func (s *Service) SetStreamDeadline(d time.Duration) { s.streamDeadline = d }
 
 // SetNow fixes the clock the egress budget reads.
 func (s *Service) SetNow(now func() time.Time) { s.nowFunc = now }
+
+// IsOrphanBucketID reports whether a usage row's bucket_id is an orphan marker
+// rather than a bucket.
+func IsOrphanBucketID(bucketID string) bool { return strings.HasPrefix(bucketID, orphanPrefix) }

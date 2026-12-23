@@ -789,3 +789,18 @@ func TestOriginMetricsAreOptional(t *testing.T) {
 		t.Fatalf("unmetered handler = %d", w.Code)
 	}
 }
+
+// graphqlOperationDims derives the two BOUNDED telemetry dimensions of a
+// GraphQL document (w3/m84): the operation label and its type. Operation names
+// are client-chosen, so the label is not the document's name but its first
+// top-level field, and only when classifiedOps — the CI-generated table of every
+// operation the schema actually has — knows it. An anonymous, unparseable, or
+// introspection-only document is "other", which is what keeps a hostile client
+// from minting a series per request.
+func graphqlOperationDims(query, operationName string) (operation, opType string) {
+	fragments, ops, ok := parseGraphQLDocument(query)
+	if !ok {
+		return gqlOperationOther, gqlTypeQuery
+	}
+	return graphqlOperationDimsFrom(fragments, ops, operationName)
+}

@@ -44,20 +44,16 @@ func HasCredentialForHost(creds []sandbox.BrokerCredential, host string) bool {
 	return false
 }
 
-// MatchCredential selects the single winning credential for an outbound HTTPS
-// (port 443) request using Render's matching semantics (domain, methods, paths)
-// and ADR122 D5's single-match non-combination rule: the earliest-created
+// matchCredentialPaths selects the single winning credential for an outbound
+// HTTPS (port 443) request using Render's matching semantics (domain, methods,
+// paths) and ADR122 D5's single-match non-combination rule: the earliest-created
 // match wins, the id breaking ties (sandbox.CompareBrokerCredentials). overlap
-// is true when at least two credentials matched the request.
-func MatchCredential(creds []sandbox.BrokerCredential, host, method, reqPath string) (*sandbox.BrokerCredential, bool) {
-	return matchCredentialPaths(creds, host, method, reqPath, "")
-}
-
-// matchCredentialPaths is MatchCredential with an optional raw/escaped path
-// cross-check: when rawPath is non-empty and differs from reqPath (for example
-// due to percent-encoded slashes %2f), any credential with non-empty Paths must
-// match BOTH the decoded and escaped path forms so parser differentials between
-// the broker and upstream cannot bypass path restrictions (ADR123 F3).
+// is true when at least two credentials matched the request. It cross-checks
+// an optional raw/escaped path: when rawPath is non-empty and differs from
+// reqPath (for example due to percent-encoded slashes %2f), any credential with
+// non-empty Paths must match BOTH the decoded and escaped path forms so parser
+// differentials between the broker and upstream cannot bypass path
+// restrictions (ADR123 F3).
 func matchCredentialPaths(creds []sandbox.BrokerCredential, host, method, reqPath, rawPath string) (*sandbox.BrokerCredential, bool) {
 	target := NormalizeHost(host)
 	if target == "" || len(creds) == 0 {
@@ -124,19 +120,6 @@ func matchAnyPath(patterns []string, cleanPath string) bool {
 	return false
 }
 
-// MatchPath evaluates one Render credential path pattern against a request
-// path (ignoring query strings and normalizing dot segments against traversal).
-//
-// Semantics (Render Public OpenAPI):
-//   - Pattern matches the entire absolute path.
-//   - `*` matches exactly one nonempty path segment.
-//   - `**` matches one or more nonempty path segments.
-//   - Example: `/a/*` matches `/a/b`; `/a/**` matches `/a/b` and `/a/b/c`;
-//     neither matches `/a`.
-func MatchPath(pattern, reqPath string) bool {
-	return matchCleanPath(pattern, normalizeRequestPath(reqPath))
-}
-
 func normalizeRequestPath(raw string) string {
 	// Strip query or fragment defensively; query strings never affect path match.
 	if idx := strings.IndexAny(raw, "?#"); idx >= 0 {
@@ -167,6 +150,16 @@ func splitPathSegments(p string) []string {
 	return strings.Split(p[1:], "/")
 }
 
+// matchCleanPath evaluates one Render credential path pattern against a request
+// path that normalizeRequestPath cleaned (no query string, dot segments
+// resolved against traversal).
+//
+// Semantics (Render Public OpenAPI):
+//   - Pattern matches the entire absolute path.
+//   - `*` matches exactly one nonempty path segment.
+//   - `**` matches one or more nonempty path segments.
+//   - Example: `/a/*` matches `/a/b`; `/a/**` matches `/a/b` and `/a/b/c`;
+//     neither matches `/a`.
 func matchCleanPath(pattern, cleanPath string) bool {
 	if pattern == "" || pattern[0] != '/' {
 		return false

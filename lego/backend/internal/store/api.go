@@ -831,15 +831,12 @@ func RedactRepoURL(v string) string {
 // for both create paths (w6/m6 t003).
 func ValidGitRef(v string) bool { return refRE.MatchString(v) }
 
-// ValidRootDir reports whether v is a safe build root directory: a relative path
-// with no traversal ("..") or absolute components and no control characters, ≤512
-// bytes. Empty (the default — build the repo root) is valid. Exported so bex-api's
-// SetRootDir and create enforce one rule (w6/m6 t003).
-func ValidRootDir(v string) bool { return RootDirProblem(v) == "" }
-
-// RootDirProblem names why v is not a valid root directory (ValidRootDir's one
-// rule), or returns "" when it is, so a refusal can say which rule failed rather
-// than blame ".." for a path that is merely long (w21/045). The dashboard's
+// RootDirProblem names why v is not a safe build root directory, or returns ""
+// when it is: a relative path with no traversal ("..") or absolute components
+// and no control characters, ≤512 bytes. Empty (the default — build the repo
+// root) is valid. Exported so bex-api's SetRootDir and create enforce one rule
+// (w6/m6 t003), and named so a refusal can say which rule failed rather than
+// blame ".." for a path that is merely long (w21/045). The dashboard's
 // build-settings-validation mirrors it; both pin the same vectors.
 func RootDirProblem(v string) string {
 	switch {
@@ -870,8 +867,8 @@ func RootDirProblem(v string) string {
 // or `a//b`; all mean a directory under the repository root, so leading "./",
 // repeated and trailing slashes and "." segments go and the repository root
 // itself becomes "". An absolute path, or one with a ".." component, a
-// backslash or a control character, is returned unchanged for ValidRootDir to
-// refuse (the Blueprint compiler maps Render's "/server" spelling first).
+// backslash or a control character, is returned unchanged for RootDirProblem
+// to refuse (the Blueprint compiler maps Render's "/server" spelling first).
 func NormalizeRootDir(v string) string {
 	if strings.HasPrefix(v, "/") || strings.ContainsAny(v, "\x00\r\n\t\\") {
 		return v

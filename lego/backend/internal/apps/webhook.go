@@ -973,22 +973,6 @@ func isPushShapedBody(ev *pushEvent) bool {
 	return ev.RefType == "" && strings.HasPrefix(ev.Ref, "refs/")
 }
 
-// recordBranchDeleted records a branch_deleted event for every App tracking the
-// deleted branch on the pushed repository, and disables its auto-deploy — the
-// branch it built from is gone, so Render (and bex) stop auto-deploying it. It
-// reads/writes through the raw client like redeployMatching: the HMAC signature
-// already authorized this call. Returns the affected service names.
-func (h *GitWebhook) recordBranchDeleted(ctx context.Context, repo gitRepository, branch, deliveryKey, scope string) ([]string, error) {
-	if branch == "" {
-		return []string{}, nil
-	}
-	candidates, err := h.repoCandidates(ctx, repo, false, scope)
-	if err != nil {
-		return nil, err
-	}
-	return h.recordBranchDeletedCandidates(ctx, branchCandidates(candidates, branch), branch, deliveryKey), nil
-}
-
 // blueprintAutoSyncTargets discovers connected Blueprints independently of
 // App candidates (w8/m38): auto_sync + branch + installation scope, then the
 // repository match (gitRepository.tracks), then path gate against changedPaths.
@@ -1105,6 +1089,12 @@ func branchCandidates(candidates []appv1alpha1.App, branch string) []appv1alpha1
 	return matched
 }
 
+// recordBranchDeletedCandidates records a branch_deleted event for every App
+// among candidates, those tracking the deleted branch on the pushed repository,
+// and disables its auto-deploy — the branch it built from is gone, so Render
+// (and bex) stop auto-deploying it. It reads/writes through the raw client: the
+// HMAC signature already authorized this call. Returns the affected service
+// names.
 func (h *GitWebhook) recordBranchDeletedCandidates(ctx context.Context, candidates []appv1alpha1.App, branch, deliveryKey string) []string {
 	affected := []string{}
 	for i := range candidates {
@@ -1155,23 +1145,6 @@ func (h *GitWebhook) disableAutoDeploy(ctx context.Context, app *appv1alpha1.App
 	return h.Svc.Client.Patch(ctx, app, patch)
 }
 
-// redeployMatching lists every App and redeploys those whose spec.repo matches
-// the pushed repository and whose tracked branch matches the pushed ref. It
-// reads/writes through the raw client (not the authorized List/verbs): the HMAC
-// signature already authorized this call. It also returns a set of tenant IDs
-// whose Apps share this repo (used for blueprint auto-sync post-response).
-func (h *GitWebhook) redeployMatching(ctx context.Context, ev pushEvent, branch, scope string) (redeployed []string, tenants map[string]struct{}, err error) {
-	candidates, err := h.repoCandidates(ctx, ev.Repository, false, scope)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := h.prepareCheckedPush(ctx, ev, branch, candidates); err != nil {
-		return nil, nil, err
-	}
-	redeployed, tenants, err = h.redeployCandidates(ctx, ev, branch, candidates)
-	return redeployed, tenants, err
-}
-
 // prepareCheckedPush persists every eligible checked acceptance before this
 // workspace's ordinary deployment mutations. Failed intake is not acknowledged.
 func (h *GitWebhook) prepareCheckedPush(ctx context.Context, ev pushEvent, branch string, candidates []appv1alpha1.App) error {
@@ -1191,6 +1164,11 @@ func (h *GitWebhook) prepareCheckedPush(ctx context.Context, ev pushEvent, branc
 	return nil
 }
 
+// redeployCandidates redeploys those of candidates, the Apps whose spec.repo
+// matches the pushed repository, whose tracked branch matches the pushed ref.
+// It reads/writes through the raw client (not the authorized List/verbs): the
+// HMAC signature already authorized this call. It also returns a set of tenant
+// IDs whose Apps share this repo (used for blueprint auto-sync post-response).
 func (h *GitWebhook) redeployCandidates(ctx context.Context, ev pushEvent, branch string, candidates []appv1alpha1.App) (redeployed []string, tenants map[string]struct{}, err error) {
 	paths := ev.changedPaths()
 	redeployed = []string{}
@@ -1327,16 +1305,10 @@ func (h *GitWebhook) recordCommitIgnored(ctx context.Context, app *appv1alpha1.A
 	}
 }
 
-// repoMatches reports whether an App's spec.repo names the pushed repository,
-// comparing against every URL form the payload carries (clone/ssh/html/api),
-// each canonicalized so an https clone URL matches a ".git"-suffixed spec.
-func repoMatches(specRepo string, ev pushEvent) bool {
-	return repoURLsMatch(specRepo, ev.Repository.urls()...)
-}
-
 // repoURLsMatch reports whether specRepo names any of the given repository URL
 // forms, each canonicalized so an https clone URL matches a ".git"-suffixed spec.
-// Shared by the push (repoMatches) and delete (recordBranchDeleted) paths.
+// Shared by the push and delete paths (gitRepository.tracks) and the
+// repository-identity reads.
 func repoURLsMatch(specRepo string, urls ...string) bool {
 	want := core.CanonicalRepo(specRepo)
 	if want == "" {

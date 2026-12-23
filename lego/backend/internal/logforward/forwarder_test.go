@@ -242,7 +242,7 @@ var t0 = time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 // --- tests -----------------------------------------------------------------------
 
 func TestFormatMatchesRendersExample(t *testing.T) {
-	got := string(Format(Line{
+	got := string(FormatTo("", Line{
 		Time: time.Date(2021, 4, 1, 0, 0, 0, 0, time.UTC), Level: "info", Slug: "test-service", Type: "cron", Instance: "12345",
 		ResourceID: "cron-12345", Message: "hello this is a test",
 	}, ""))
@@ -257,12 +257,12 @@ func TestFormatMatchesRendersExample(t *testing.T) {
 
 func TestFormatMapsRendersLevelsAndKeepsTheMessageWhole(t *testing.T) {
 	for level, pri := range map[string]int{"emergency": 0, "alert": 1, "critical": 2, "error": 3, "warning": 4, "notice": 5, "info": 6, "debug": 7, "": 6, "mystery": 6, "ERROR": 3} {
-		if got := string(Format(Line{Time: t0, Level: level, Slug: "s", Type: "web", Instance: "1", ResourceID: "srv-1", Message: "m"}, "")); !strings.HasPrefix(got, fmt.Sprintf("<%d>1 ", pri)) {
+		if got := string(FormatTo("", Line{Time: t0, Level: level, Slug: "s", Type: "web", Instance: "1", ResourceID: "srv-1", Message: "m"}, "")); !strings.HasPrefix(got, fmt.Sprintf("<%d>1 ", pri)) {
 			t.Errorf("level %q = %s, want severity %d", level, got, pri)
 		}
 	}
 	line := Line{Time: t0, Slug: "my service\n", Type: "web", Instance: "1", ResourceID: "srv-1", Message: "a\nb\r\n"}
-	got := string(Format(line, "tok]en"))
+	got := string(FormatTo("", line, "tok]en"))
 	if !strings.Contains(got, " my-service ") && !strings.Contains(got, " myservice ") {
 		t.Errorf("a slug with whitespace must stay one header field: %s", got)
 	}

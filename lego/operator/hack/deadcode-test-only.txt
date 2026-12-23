@@ -1,0 +1,44 @@
+# Production functions only tests call, kept in production files on purpose
+# (w22/m1219). hack/deadcode.sh reads one per line: the package path under
+# lego/, a dot, the function as deadcode names it, then why it stays. It fails
+# on an entry without a reason and on one the analysis no longer reports.
+# Before adding one, move the function into a _test.go file, or point its
+# tests at what production calls: an entry is for a seam another package's
+# tests need, or a caller the analysis cannot see.
+
+# Seams other packages' tests need, on state their package keeps unexported.
+backend/internal/agentsession.SetProfileRequiresDataUseForTest agentsessions' tests flip a profile flag no shipped profile sets
+backend/internal/core.LocalRateLimitBucket core's and sandbox's tests build buckets on an unexported field
+backend/internal/core.LongestPITRRetention postgres' retention test checks WAL retention covers it; it reads core's unexported plan table
+backend/internal/core.WorkspacePlanFunc.WorkspacePlan the plan-reader adapter tests in sixteen packages build fakes from, core's own among them
+backend/internal/secrets.NewOpenBaoTestStore envgroups' and api's tests build a token-authenticated store on secrets' unexported OpenBao client
+backend/internal/secrets.newTokenOpenBaoStore the body of NewOpenBaoTestStore, which secrets' own tests call with a client of their own
+backend/internal/secrets.TenantFromContext fakes in five packages' tests key their stores by the context's unexported OpenBao tenant
+backend/internal/sshgateway/sandboxfiles.ValidateArchive agentsessions' attachment tests prove their tars pass the gateway's extraction rules, the unexported copyArchive
+backend/internal/store.AdoptedRelease fakes in apps, rollout and secrets read the release a writer named, under an unexported context key
+operator/internal/sniproxy.SetPreHeaderTimeout the proxies' handshake tests in other packages set the unexported pre-header deadline
+
+# Ledgers tests range over, so a new entry cannot ship without what pairs with it.
+backend/internal/core.AuditedViewVerbs api's audit-verbs test holds it against the verbs the routes audit
+backend/internal/core.ClosedOAuthScopes core's and store's tests: a scope cannot ship without its CHECK constraint
+backend/internal/core.RelCanRelations core's and store's tests: a relation cannot ship unmapped
+backend/internal/id.Kinds api's by-id guard test ranges every kind in id's unexported registry
+backend/internal/sandbox.RateClasses api's guard test holds it against the operations the server mounts
+backend/internal/store.BlueprintClaimKinds store's and apps' tests: a kind cannot ship without its CHECK migration and manifest kind
+types/v1alpha1.DeployReasonPartTemplates backend tests check the dashboard's words against it, and tests cannot be shared across modules
+types/v1alpha1.DeployReasonTemplates backend tests check the dashboard's words against it, and tests cannot be shared across modules
+
+# Callers the analysis cannot see.
+backend/internal/core.EnvVarPatch.UnmarshalJSON encoding/json calls it decoding MCP patch_service_environment's envVars, by reflection
+backend/internal/core.SecretFilePatch.UnmarshalJSON encoding/json calls it decoding MCP patch_service_environment's secretFiles, by reflection
+
+# Waiting on w22/m1218, which reshapes these packages first: w22/m1219/t003
+# then moves or converts each and removes its line.
+backend/internal/logs.lokiQueryFor w22/m1219/t003, after w22/m1218
+backend/internal/logs.rolloutLines w22/m1219/t003, after w22/m1218
+backend/internal/logs.Service.acquireSubscription w22/m1219/t003, after w22/m1218
+backend/internal/logs.Service.acquireSubscriptionWorkspace w22/m1219/t003, after w22/m1218
+backend/internal/logs.Service.queryProjectLabelValues w22/m1219/t003, after w22/m1218
+backend/internal/logs.Service.queryProjectLogPage w22/m1219/t003, after w22/m1218
+backend/internal/metrics.NewLokiRequestMetricsSource w22/m1219/t003, after w22/m1218
+backend/internal/metrics.Service.projectMetrics w22/m1219/t003, after w22/m1218

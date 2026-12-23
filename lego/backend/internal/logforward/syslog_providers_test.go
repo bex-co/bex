@@ -38,7 +38,7 @@ func TestDefaultDialectKeepsItsBytes(t *testing.T) {
 			t.Errorf("%q token = %q, want %q", endpoint, got, want)
 		}
 	}
-	if got, want := string(Format(providerLine, strings.Repeat("a", 32))), "<6>1 2026-12-13T08:00:00Z my-svc web-abc12 - srv-1 ["+strings.Repeat("a", 32)+"] hello"; got != want {
+	if got, want := string(FormatTo("", providerLine, strings.Repeat("a", 32))), "<6>1 2026-12-13T08:00:00Z my-svc web-abc12 - srv-1 ["+strings.Repeat("a", 32)+"] hello"; got != want {
 		t.Errorf("32-byte token = %q", got)
 	}
 }

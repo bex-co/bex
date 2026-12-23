@@ -26,7 +26,7 @@ func TestNormalizeRootDir(t *testing.T) {
 	for in, want := range map[string]string{
 		"": "", ".": "", "./": "", "server": "server", "server/": "server", "./server": "server",
 		"./server/": "server", "a//b": "a/b", "a/./b/": "a/b", "a/b/c": "a/b/c",
-		// Left for ValidRootDir to refuse.
+		// Left for RootDirProblem to refuse.
 		"/server": "/server", "../x": "../x", "a/../b": "a/../b", `a\b`: `a\b`, "a\nb": "a\nb",
 	} {
 		if got := NormalizeRootDir(in); got != want {
@@ -34,7 +34,7 @@ func TestNormalizeRootDir(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"/server", "../x", "a/../b", `a\b`} {
-		if ValidRootDir(NormalizeRootDir(bad)) {
+		if RootDirProblem(NormalizeRootDir(bad)) == "" {
 			t.Errorf("%q accepted after normalization", bad)
 		}
 	}
@@ -87,9 +87,5 @@ func TestRootDirProblemVectors(t *testing.T) {
 		if got := RootDirProblem(in); !strings.Contains(got, want) {
 			t.Errorf("path %q => %q, want it to name %q", in, got, want)
 		}
-	}
-	// ValidRootDir is the same rule.
-	if ValidRootDir("a//b") || !ValidRootDir("./a") {
-		t.Error("ValidRootDir disagrees with RootDirProblem")
 	}
 }

@@ -413,20 +413,6 @@ type piResources struct {
 	Skills     []string `json:"skills"`
 }
 
-// Generated lists every path under the repository root that GeneratePlugins
-// writes, so a test can compare them with what it generates.
-func Generated() []string {
-	paths := []string{PiPackage}
-	for _, t := range targets {
-		if t.write == nil {
-			paths = append(paths, t.dir+"/"+t.skills, t.dir+"/LICENSE")
-		} else {
-			paths = append(paths, t.dir, t.index)
-		}
-	}
-	return paths
-}
-
 // GeneratePlugins writes every client's plugin and the files that list them
 // under the repository root, from the pack at pack (the directory Generate
 // writes). It replaces each generated plugin whole, and Pi's and OpenCode's

@@ -20,10 +20,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
-	"strings"
 
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -220,29 +218,6 @@ func TraefikRouterNamesForIngress(ingress *networkingv1.Ingress) ([]string, erro
 	}
 	sort.Strings(names)
 	return names, nil
-}
-
-// TraefikRouterMatcher returns an explicitly anchored Prometheus label regex
-// that matches only names returned by TraefikRouterNames. Empty means there is
-// no public router and callers should return a successful zero without querying.
-func TraefikRouterMatcher(names []string) string {
-	if len(names) == 0 {
-		return ""
-	}
-	quoted := make([]string, 0, len(names))
-	seen := map[string]struct{}{}
-	for _, name := range names {
-		if _, exists := seen[name]; exists {
-			continue
-		}
-		seen[name] = struct{}{}
-		quoted = append(quoted, regexp.QuoteMeta(name))
-	}
-	sort.Strings(quoted)
-	if len(quoted) == 1 {
-		return "^" + quoted[0] + "$"
-	}
-	return "^(" + strings.Join(quoted, "|") + ")$"
 }
 
 // appIngress reports whether ingress is one of app's own: the serving Ingress

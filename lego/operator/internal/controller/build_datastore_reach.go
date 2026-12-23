@@ -220,13 +220,6 @@ func (r *AppReconciler) datastorePending(ctx context.Context, namespace string, 
 	return pendingDatastore{}, nil
 }
 
-// buildDatabasePending names a linked Postgres or KeyValue that is still being
-// created (kept as a narrow entry point for existing unit tests).
-func (r *AppReconciler) buildDatabasePending(ctx context.Context, app *appv1alpha1.App, refs []buildEnvRef) (string, error) {
-	pending, err := r.datastorePending(ctx, app.Namespace, refs)
-	return pending.name, err
-}
-
 // waitForServiceNames returns the unique, non-empty App CR names listed on
 // app's AnnotationWaitForServices, excluding app itself.
 func waitForServiceNames(app *appv1alpha1.App) []string {

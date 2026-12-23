@@ -212,7 +212,7 @@ func TestValidGitRef(t *testing.T) {
 	}
 }
 
-func TestValidRootDir(t *testing.T) {
+func TestRootDirProblemAcceptsOnlyARelativePathInside(t *testing.T) {
 	cases := []struct {
 		name    string
 		rootDir string
@@ -233,8 +233,8 @@ func TestValidRootDir(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ValidRootDir(tc.rootDir); got != tc.want {
-				t.Errorf("ValidRootDir(%q) = %v, want %v", tc.rootDir, got, tc.want)
+			if problem := RootDirProblem(tc.rootDir); (problem == "") != tc.want {
+				t.Errorf("RootDirProblem(%q) = %q, want valid %v", tc.rootDir, problem, tc.want)
 			}
 		})
 	}

@@ -402,7 +402,7 @@ func TestCreateReturnsTheSecretAndAuthzOffReadsDoNot(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	at := time.Now()
-	if created.Secret == "" || !Verify(created.Secret, "m", strconv.FormatInt(at.Unix(), 10), []byte("b"), Sign(created.Secret, "m", at, []byte("b"))) {
+	if created.Secret == "" || !verifyAt(time.Now(), created.Secret, "m", strconv.FormatInt(at.Unix(), 10), []byte("b"), Sign(created.Secret, "m", at, []byte("b"))) {
 		t.Errorf("Create must return a usable signing secret, got %q", created.Secret)
 	}
 	if created.Name != "primary" {

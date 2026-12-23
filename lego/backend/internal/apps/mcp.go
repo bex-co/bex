@@ -128,7 +128,7 @@ type scaleArgs struct {
 // any of these fields, and REMOVED its placeholder update_web_service /
 // update_static_site / update_cron_job in #89 (2026-07-23) rather than making
 // them work. The parity pin classifies update_service as Extension — see
-// internal/api/mcp_parity.go.
+// internal/api/mcp_parity_ledger_test.go.
 type updateServiceArgs struct {
 	ServiceID   string  `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
 	DisplayName *string `json:"displayName,omitempty" jsonschema:"the human-facing service label; empty clears it and falls back to the immutable service name"`

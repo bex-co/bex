@@ -839,12 +839,6 @@ func (h *Handler) purgeLocked() {
 	h.generation.Add(1)
 }
 
-// waitBackground waits for any in-flight asynchronous stale-while-revalidate
-// refreshes to finish.
-func (h *Handler) waitBackground() {
-	h.bgWG.Wait()
-}
-
 // unlock releases h.mu, then removes the body files whose refcount reached zero
 // while it was held: no request waits on the disk behind the lock, and a file
 // out of the index with zero remaining owners is never opened again (one a
@@ -928,12 +922,6 @@ func (h *Handler) requestEligible(r *http.Request) bool {
 // owner.
 func resourceKey(r *http.Request) string {
 	return r.Host + "\x00" + r.URL.RequestURI()
-}
-
-// cacheKey is the key r's page is stored under: its resource and the canonical
-// subset of {zstd, br, gzip} its client accepts (bounded to 8 buckets).
-func cacheKey(r *http.Request) string {
-	return variantKey(resourceKey(r), parseAcceptEncoding(r.Header.Values("Accept-Encoding")...).bucket)
 }
 
 func variantKey(resource string, bucket encodingMask) string {
@@ -1731,16 +1719,6 @@ func (t *teeWriter) Flush() {
 }
 
 func (t *teeWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
-
-// store keeps e, fetched under generation, unless it is larger than the
-// cache's bounds; a newly created body file it does not keep it removes
-// (reusedFile=true means the caller's fill holds a fileRefs count on e.file).
-// It reports whether e answers the requests waiting on its fill: not when a
-// purge came after the fetch began (nothing is kept then), and not when its
-// body file is gone.
-func (h *Handler) store(e *entry, generation uint64, reusedFile bool) bool {
-	return h.storeForFlight(e, generation, reusedFile, nil)
-}
 
 func (h *Handler) storeForFlight(e *entry, generation uint64, reusedFile bool, f *flight) bool {
 	e.stored = h.cfg.Now()

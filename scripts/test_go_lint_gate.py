@@ -63,6 +63,11 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(plan("lego/backend/.golangci.yml"), ({"backend": ["./..."]}, set()))
         self.assertEqual(plan("lego/operator/.custom-gcl.yml"), ({m: ["./..."] for m in gate.MODULES}, set()))
 
+    def test_the_reachability_check_or_its_exceptions_select_every_module_for_deadcode_alone(self):
+        self.assertEqual(plan("lego/operator/hack/deadcode-test-only.txt"), ({}, {"backend", "operator", "cli"}))
+        self.assertEqual(plan("lego/operator/hack/deadcode.sh", "lego/cli/main.go"),
+                         ({"cli": ["."]}, {"backend", "operator", "cli"}))
+
     def test_markdown_testdata_and_non_module_files_select_nothing(self):
         self.assertEqual(plan("lego/cli/README.md", "docs/a.md", "lego/backend/internal/api/testdata/x.go",
                               "lego/operator/internal/build/testdata/native-common-gorust/main.go",
@@ -111,57 +116,124 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.run_gate(("docs/a.md", "more\n")), "")
 
 
-DEADCODE_SH = ROOT / "lego/operator/hack/deadcode.sh"
-# What the stub analyzer reports for each module's roots: backend and operator
-# both reach types/shared.go's function, only backend reports types/one.go's.
+# What the stub analyzer reports for each module's roots, counting tests as
+# callers: backend and operator both reach types/shared.go's function, only
+# backend reports types/one.go's.
 FINDINGS = {
     "./backend/...": "backend/a.go:1:1: unreachable func: A\ntypes/shared.go:1:1: unreachable func: S\n"
                      "types/one.go:1:1: unreachable func: O\n",
     "./operator/...": "operator/o.go:1:1: unreachable func: O\ntypes/shared.go:1:1: unreachable func: S\n",
     "./cli/...": "cli/c.go:1:1: unreachable func: C\n",
 }
+# What it adds analysing the production build alone: functions only tests
+# call, one in a test-support package, and the listed exceptions.
+PRODUCTION = {
+    "./backend/...": "backend/internal/x/x.go:2:6: unreachable func: Service.only\n"
+                     "backend/internal/x/xtest/fake.go:1:6: unreachable func: Fake\n"
+                     "backend/internal/kept/kept.go:3:6: unreachable func: Kept\n"
+                     "types/v1/t.go:4:6: unreachable func: Both\ntypes/v1/t.go:5:6: unreachable func: BackendOnly\n",
+    "./operator/...": "operator/internal/testenv/env.go:1:6: unreachable func: Env\n"
+                      "types/v1/t.go:4:6: unreachable func: Both\n",
+    "./cli/...": "cli/internal/fakes3/s3.go:1:6: unreachable func: Fake\n",
+}
+EXCEPTIONS = """# kept on purpose
+backend/internal/kept.Kept   another package's tests need it
+"""
 
 
 class DeadcodeScriptTests(unittest.TestCase):
+    """Runs a copy of hack/deadcode.sh, beside its own exception list, on a stub
+    analyzer."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        hack = self.tmp / "repo/lego/operator/hack"
+        hack.mkdir(parents=True)
+        self.script = hack / "deadcode.sh"
+        self.script.write_text((ROOT / "lego/operator/hack/deadcode.sh").read_text())
+        self.exceptions = hack / "deadcode-test-only.txt"
+        self.exceptions.write_text(EXCEPTIONS)
+        (self.tmp / "repo/scripts").mkdir()
+        (self.tmp / "repo/scripts/heavy_lock.py").write_text((ROOT / "scripts/heavy_lock.py").read_text())
         self.stub = self.tmp / "deadcode"
-        script = ["#!/bin/sh", f'echo "$*" >>"{self.tmp}/ran"', f'[ ! -e "{self.tmp}/broken" ] || exit 3',
-                  f'[ ! -e "{self.tmp}/clean" ] || exit 0', 'case "$4" in']
-        script += [f"  {pkg}) printf '{out}' ;;".replace("\n", "\\n") for pkg, out in FINDINGS.items()]
+        script = ["#!/bin/sh", "for last; do :; done",
+                  'case " $* " in *" -test "*) pass=test ;; *) pass=production ;; esac',
+                  f'echo "$pass ${{GOOS:-}} $last" >>"{self.tmp}/ran"', f'[ ! -e "{self.tmp}/broken" ] || exit 3',
+                  f'[ ! -e "{self.tmp}/broken-$pass" ] || exit 4', f'[ ! -e "{self.tmp}/clean" ] || exit 0',
+                  'case "$pass $last" in']
+        script += [f"  'test {pkg}') printf '{out}' ;;".replace("\n", "\\n") for pkg, out in FINDINGS.items()]
+        script += [f"  'production {pkg}') printf '{FINDINGS[pkg] + out}' ;;".replace("\n", "\\n")
+                   for pkg, out in PRODUCTION.items()]
         self.stub.write_text("\n".join([*script, "esac", ""]))
         self.stub.chmod(0o755)
 
     def deadcode(self, *modules):
         env = {**os.environ, "BEX_HEAVY_LOCK_FILE": str(self.tmp / "heavy.lock")}
         env.pop("BEX_HEAVY_LOCK_HELD", None)
-        return subprocess.run(["bash", str(DEADCODE_SH), str(self.stub), *modules], env=env,
+        env.pop("GOOS", None)
+        return subprocess.run(["bash", str(self.script), str(self.stub), *modules], env=env,
                               capture_output=True, text=True)
 
     def ran(self):
         path = self.tmp / "ran"
-        return [line.split()[-1] for line in path.read_text().splitlines()] if path.exists() else []
+        return path.read_text().splitlines() if path.exists() else []
+
+    def unreachable(self, done):
+        return [line for line in done.stdout.splitlines() if "unreachable func" in line]
 
     def test_no_module_analyses_all_three_and_keeps_types_findings_both_report(self):
         done = self.deadcode()
         self.assertEqual(done.returncode, 1)
-        self.assertEqual(done.stdout, "backend/a.go:1:1: unreachable func: A\noperator/o.go:1:1: unreachable func: O\n"
-                                      "cli/c.go:1:1: unreachable func: C\ntypes/shared.go:1:1: unreachable func: S\n")
-        self.assertEqual(self.ran(), ["./backend/...", "./operator/...", "./cli/..."])
+        self.assertEqual(self.unreachable(done),
+                         ["backend/a.go:1:1: unreachable func: A", "operator/o.go:1:1: unreachable func: O",
+                          "cli/c.go:1:1: unreachable func: C", "types/shared.go:1:1: unreachable func: S"])
+        self.assertEqual(self.ran(), ["test  ./backend/...", "production linux ./backend/...",
+                                      "test  ./operator/...", "production linux ./operator/...",
+                                      "test  ./cli/...", "production linux ./cli/..."])
 
     def test_a_named_module_is_the_only_analysis(self):
         done = self.deadcode("cli")
         self.assertEqual((done.returncode, done.stdout), (1, "cli/c.go:1:1: unreachable func: C\n"))
-        self.assertEqual(self.ran(), ["./cli/..."])
+        self.assertEqual(self.ran(), ["test  ./cli/...", "production linux ./cli/..."])
 
     def test_one_of_backend_and_operator_drops_its_half_checked_types_findings(self):
         done = self.deadcode("backend")
-        self.assertEqual(done.stdout, "backend/a.go:1:1: unreachable func: A\n")
+        self.assertEqual(self.unreachable(done), ["backend/a.go:1:1: unreachable func: A"])
         done = self.deadcode("operator", "backend")
-        self.assertEqual(done.stdout, "backend/a.go:1:1: unreachable func: A\noperator/o.go:1:1: unreachable func: O\n"
-                                      "types/shared.go:1:1: unreachable func: S\n")
+        self.assertEqual(self.unreachable(done), ["backend/a.go:1:1: unreachable func: A",
+                                                  "operator/o.go:1:1: unreachable func: O",
+                                                  "types/shared.go:1:1: unreachable func: S"])
+
+    def test_a_function_only_tests_call_fails_outside_test_support_and_the_list(self):
+        done = self.deadcode("operator", "backend")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual([line for line in done.stdout.splitlines() if "only tests call" in line],
+                         ["backend/internal/x/x.go:2:6: only tests call func: Service.only",
+                          "types/v1/t.go:4:6: only tests call func: Both"])
+        self.assertIn("list it with its reason in operator/hack/deadcode-test-only.txt", done.stderr)
+
+    def test_an_exception_with_no_reason_or_listed_twice_or_in_no_module_fails(self):
+        self.exceptions.write_text("backend/internal/kept.Kept\nbackend/internal/kept.Kept twice\n"
+                                   "lego/backend/internal/kept.Kept prefixed\n")
+        done = self.deadcode("cli")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("deadcode-test-only.txt:1: backend/internal/kept.Kept: give the reason it stays", done.stdout)
+        self.assertIn("deadcode-test-only.txt:2: backend/internal/kept.Kept is listed twice", done.stdout)
+        self.assertIn("deadcode-test-only.txt:3: lego/backend/internal/kept.Kept is in no module this checks",
+                      done.stdout)
+
+    def test_a_stale_exception_fails_only_where_its_module_was_analysed(self):
+        self.exceptions.write_text(EXCEPTIONS + "backend/internal/gone.Gone its caller was removed\n"
+                                   "types/v1.BackendOnly operator reaches it\n")
+        self.assertNotIn("stale", self.deadcode("cli").stdout)
+        self.assertNotIn("types/v1.BackendOnly", self.deadcode("backend").stdout)
+        done = self.deadcode("backend", "operator")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("deadcode-test-only.txt:3: backend/internal/gone.Gone: stale", done.stdout)
+        self.assertIn("deadcode-test-only.txt:4: types/v1.BackendOnly: stale", done.stdout)
+        self.assertNotIn("backend/internal/kept.Kept", done.stdout)
 
     def test_a_clean_run_passes_and_a_failed_analysis_fails(self):
         (self.tmp / "clean").touch()
@@ -170,6 +242,12 @@ class DeadcodeScriptTests(unittest.TestCase):
         done = self.deadcode("cli")
         self.assertEqual(done.returncode, 1)
         self.assertIn("the cli analysis failed (exit 3)", done.stderr)
+        (self.tmp / "broken").unlink()
+        (self.tmp / "broken-production").touch()
+        done = self.deadcode("backend")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the backend production analysis failed (exit 4)", done.stderr)
+        self.assertNotIn("stale", done.stdout)
 
     def test_an_unknown_module_is_refused_before_any_analysis(self):
         done = self.deadcode("cli", "types")

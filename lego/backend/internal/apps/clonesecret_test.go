@@ -209,7 +209,7 @@ func TestRedeployRefreshesCloneSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := svc.redeploy(context.Background(), "web", store.CommitInfo{}); err != nil {
+	if _, err := svc.redeployFetched(context.Background(), getApp(t, cl, "web"), store.CommitInfo{}); err != nil {
 		t.Fatal(err)
 	}
 	if gh.calls != 1 {
@@ -265,7 +265,7 @@ func TestRedeployRecordsALostGrantInTheCloneSecret(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if _, err := svc.redeploy(context.Background(), "web", store.CommitInfo{}); err != nil {
+			if _, err := svc.redeployFetched(context.Background(), getApp(t, cl, "web"), store.CommitInfo{}); err != nil {
 				t.Fatal(err)
 			}
 			if v, _ := cloneSecretValue(t, cl, "web-clone"); v != tc.token {
@@ -403,9 +403,9 @@ func TestRedeployResolvesWorkspaceFromAppTenantLabel(t *testing.T) {
 		Spec:       appv1alpha1.AppSpec{Repo: "https://github.com/octo/app", AutoDeploy: true, CloneSecret: "web-clone"},
 	}
 	gh := &fakeCloneTokens{token: "ghs_fresh", ok: true}
-	svc, _ := ghService(gh, app)
+	svc, cl := ghService(gh, app)
 
-	if _, err := svc.redeploy(context.Background(), "web", store.CommitInfo{}); err != nil {
+	if _, err := svc.redeployFetched(context.Background(), getApp(t, cl, "web"), store.CommitInfo{}); err != nil {
 		t.Fatal(err)
 	}
 	if gh.lastWorkspace != "tea-xyz" {
@@ -448,7 +448,7 @@ func TestSourceSwapDefersCloneSecretUntilNextDeploy(t *testing.T) {
 		t.Fatal("source edit retained the old repository's clone secret")
 	}
 
-	if _, err := svc.redeploy(context.Background(), "web", store.CommitInfo{}); err != nil {
+	if _, err := svc.redeployFetched(context.Background(), getApp(t, cl, "web"), store.CommitInfo{}); err != nil {
 		t.Fatal(err)
 	}
 	if gh.calls != 1 || gh.lastWorkspace != "tea-acme" || gh.lastRepo != repo {

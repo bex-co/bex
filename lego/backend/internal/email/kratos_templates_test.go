@@ -59,10 +59,10 @@ func TestKratosCourierTemplatesInSync(t *testing.T) {
 	}
 	got, err := os.ReadFile(committedKratosTemplatesPath)
 	if err != nil {
-		t.Fatalf("committed templates missing (%v) — regenerate with KRATOS_TEMPLATES_PATH, see kratos_templates.go", err)
+		t.Fatalf("committed templates missing (%v) — regenerate with KRATOS_TEMPLATES_PATH, see kratos_templates_gen_test.go", err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Fatalf("deploy/gitops/base/values/kratos-email-templates.values.yaml is stale — regenerate with KRATOS_TEMPLATES_PATH, see kratos_templates.go (%d vs %d bytes)", len(got), len(want))
+		t.Fatalf("deploy/gitops/base/values/kratos-email-templates.values.yaml is stale — regenerate with KRATOS_TEMPLATES_PATH, see kratos_templates_gen_test.go (%d vs %d bytes)", len(got), len(want))
 	}
 }
 
@@ -95,7 +95,7 @@ func TestKratosCourierTemplatesShape(t *testing.T) {
 			t.Fatalf("rendered templates missing Kratos action %s", action)
 		}
 	}
-	// The codes ship as the Code panel (kratos_templates.go uses Code, not
+	// The codes ship as the Code panel (kratos_templates_gen_test.go uses Code, not
 	// Reference, for them): each action is the sole content of its monospace
 	// span, so what a reader copies is exactly the code.
 	for _, action := range []string{"{{ .VerificationCode }}", "{{ .RecoveryCode }}"} {

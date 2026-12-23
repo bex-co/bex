@@ -149,7 +149,7 @@ func dialectOf(endpoint string) dialect {
 	return dialectDefault
 }
 
-// Format renders l as one RFC 5424 message,
+// FormatTo renders l as one RFC 5424 message,
 //
 //	<PRI>1 TIMESTAMP HOSTNAME APP-NAME PROCID MSGID STRUCTURED-DATA MSG
 //
@@ -159,13 +159,9 @@ func dialectOf(endpoint string) dialect {
 // the app name; the resource id is the message id. A token of 32 or fewer
 // SD-safe bytes goes in the structured data as an element named by the token
 // (ADR129 D4); any other goes whole in front of the message, as Sumo Logic's
-// documented fallback does, never cut.
-func Format(l Line, token string) []byte {
-	return FormatTo("", l, token)
-}
-
-// FormatTo is Format for a destination: the endpoint's host picks where the
-// token goes, as the provider's published syslog format reads it (ADR129 D8e).
+// documented fallback does, never cut. The endpoint's host can move the token,
+// as the provider's published syslog format reads it (ADR129 D8e); an empty
+// endpoint is the default placement.
 func FormatTo(endpoint string, l Line, token string) []byte {
 	token = strings.TrimSpace(token)
 	app := header(l.Type+"-"+l.Instance, 48)

@@ -359,7 +359,7 @@ var planDispositions = map[string]planDisposition{
 	"pricing: 2FA & Google login":         same("ADR012"),
 	"pricing: Enforce 2FA & Google login": gateBoth(core.FeatureTwoFactorEnforcement, core.FeatureGoogleLoginEnforcement),
 	"pricing: Workspace user roles":       {kind: "limit", ref: "store.LimitsFor AllowedRoles", check: checkWorkspaceRoles},
-	"pricing: Organization user roles":    {kind: "limit", ref: "core.OrganizationRoles, store.OrgRoles (ADR115 D4)", check: checkOrganizationRoles},
+	"pricing: Organization user roles":    {kind: "limit", ref: "core.OrganizationPlan, store.OrgRoles (ADR115 D4)", check: checkOrganizationRoles},
 	"pricing: SAML SSO":                   nonGoal("DO_NOT_DO: SSO/SAML · SCIM; ADR018 SSO / SAML · SCIM"),
 	"pricing: SCIM":                       nonGoal("DO_NOT_DO: SSO/SAML · SCIM; ADR018 SSO / SAML · SCIM"),
 	"pricing: OIDC authentication":        gap("ADR018 Managed OIDC for AI providers, w2/m476–m480"),
@@ -560,7 +560,10 @@ func checkOrganizationRoles(t reporter, row planRow) {
 				want = append(want, strings.ToLower(strings.TrimSpace(role)))
 			}
 		}
-		got := core.OrganizationRoles(renderPlans[i])
+		var got []string // a plan with an org offers the store's whole role set
+		if core.OrganizationPlan(renderPlans[i]) {
+			got = store.OrgRoles
+		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s on %s: Render %q, bex %v", row.key, renderPlans[i], cell, got)
 		}

@@ -279,7 +279,7 @@ func TestRegistryCleanupFailurePreservesPerAppCredentialAndFinalizer(t *testing.
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _, ok := r.BasicAuth()
-		if !ok || user != registry.ZotUsername("web") {
+		if !ok || user != identity.ForApp("web", "").ZotUsername() {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -320,7 +320,7 @@ func TestRegistryCleanupFailurePreservesPerAppCredentialAndFinalizer(t *testing.
 		t.Fatal("registry failure released the App finalizer")
 	}
 	var pull corev1.Secret
-	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: registry.PullSecretName(app.Name)}, &pull); err != nil {
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: identity.ForApp(app.Name, "").PullSecretName()}, &pull); err != nil {
 		t.Fatalf("registry failure revoked the retry credential: %v", err)
 	}
 }
@@ -329,7 +329,7 @@ func TestRegistryCleanupRestoresRevokedCredentialThenConverges(t *testing.T) {
 	var deleted atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _, ok := r.BasicAuth()
-		if !ok || user != registry.ZotUsername("web") {
+		if !ok || user != identity.ForApp("web", "").ZotUsername() {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -371,7 +371,7 @@ func TestRegistryCleanupRestoresRevokedCredentialThenConverges(t *testing.T) {
 		t.Fatal(err)
 	}
 	var oldPull corev1.Secret
-	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: registry.PullSecretName(app.Name)}, &oldPull); err != nil {
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: identity.ForApp(app.Name, "").PullSecretName()}, &oldPull); err != nil {
 		t.Fatal(err)
 	}
 	if err := cl.Delete(context.Background(), &oldPull); err != nil {
@@ -388,7 +388,7 @@ func TestRegistryCleanupRestoresRevokedCredentialThenConverges(t *testing.T) {
 		t.Fatal("authenticated finalizer did not delete the registry manifest")
 	}
 	var restored corev1.Secret
-	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: registry.PullSecretName(app.Name)}, &restored); err != nil {
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: identity.ForApp(app.Name, "").PullSecretName()}, &restored); err != nil {
 		t.Fatalf("credential was not restored or was revoked while registry cleanup remained pending: %v", err)
 	}
 	// Lose all reconciler/credential-manager memory before the absence pass.
@@ -413,7 +413,7 @@ func TestRegistryCleanupRestoresRevokedCredentialThenConverges(t *testing.T) {
 	if err := cl.Get(context.Background(), nn, &appv1alpha1.App{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("App finalizer did not converge after registry absence proof: %v", err)
 	}
-	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: registry.PullSecretName(app.Name)}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: app.Namespace, Name: identity.ForApp(app.Name, "").PullSecretName()}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("restored credential survived finalization: %v", err)
 	}
 }

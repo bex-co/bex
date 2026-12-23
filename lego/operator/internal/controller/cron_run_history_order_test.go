@@ -56,7 +56,8 @@ func settledCronJob(t *testing.T, r *AppReconciler, app *appv1alpha1.App, name s
 // observeHistory runs one history pass and stores it, as a reconcile does.
 func observeHistory(t *testing.T, r *AppReconciler, app *appv1alpha1.App) []string {
 	t.Helper()
-	runs, err := r.cronRuns(t.Context(), app, &batchv1.CronJob{})
+	obs, err := r.observeCronRuns(t.Context(), app, &batchv1.CronJob{}, r.nowCron())
+	runs := obs.runs
 	if err != nil {
 		t.Fatal(err)
 	}

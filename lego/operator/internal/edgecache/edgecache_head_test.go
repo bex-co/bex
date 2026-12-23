@@ -381,8 +381,8 @@ func TestAcceptsIdentity(t *testing.T) {
 		"*":                      true,
 		"gzip;q=0, identity;q=1": true,
 	} {
-		if got := acceptsIdentity(header); got != want {
-			t.Errorf("acceptsIdentity(%q) = %v, want %v", header, got, want)
+		if got := parseAcceptEncoding(header).identity; got != want {
+			t.Errorf("parseAcceptEncoding(%q).identity = %v, want %v", header, got, want)
 		}
 	}
 }

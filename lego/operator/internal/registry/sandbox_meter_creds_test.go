@@ -201,7 +201,7 @@ func TestSandboxMeterCredsReachEveryNamespacePattern(t *testing.T) {
 			t.Errorf("%s = %v, want the namespace's read user plus the meter's reader, reaper and importer", repo, zotRepos(data)[repo])
 		}
 	}
-	if !zotRepoGrants(data, "tea-a/web", "app-tea-a-web", zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, "tea-a/web", "app-tea-a-web", zotReadWriteActions, nil) {
 		t.Error("an App repository must be left exactly as it was")
 	}
 
@@ -254,7 +254,7 @@ func TestSnapshotCredsCarryNoMeterUsersByDefault(t *testing.T) {
 	if err := c.EnsureSnapshotCreds(context.Background(), ns); err != nil {
 		t.Fatal(err)
 	}
-	if !zotRepoGrants(storedConfig(t, c), SnapshotRepoGlob(ns), SnapshotZotUsername(ns), zotReadOnlyActions) {
+	if !zotRepoGrantsWith(storedConfig(t, c), SnapshotRepoGlob(ns), SnapshotZotUsername(ns), zotReadOnlyActions, nil) {
 		t.Errorf("%s = %v, want exactly the namespace's read user", SnapshotRepoGlob(ns), zotRepos(storedConfig(t, c))[SnapshotRepoGlob(ns)])
 	}
 }

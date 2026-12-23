@@ -188,16 +188,11 @@ type zotGrant struct {
 	actions []string
 }
 
-// zotRepoGrants reports whether repo's ACL grants user exactly actions and
+// zotRepoGrantsWith reports whether repo's ACL grants user exactly actions,
+// plus each of extra (the platform's own grants on that repository), and
 // nothing else. Exactness is the tenant-isolation property: an extra user on a
 // repository is a cross-tenant grant and an extra action is an unintended
 // privilege, so either must be repaired rather than accepted as converged.
-func zotRepoGrants(data map[string]any, repo, user string, actions []string) bool {
-	return zotRepoGrantsWith(data, repo, user, actions, nil)
-}
-
-// zotRepoGrantsWith is zotRepoGrants for a repository that also carries the
-// platform's own grants: its ACL is exactly user's policy plus each of extra.
 func zotRepoGrantsWith(data map[string]any, repo, user string, actions []string, extra []zotGrant) bool {
 	entry, _ := zotRepos(data)[repo].(map[string]any)
 	policies, _ := entry["policies"].([]any)

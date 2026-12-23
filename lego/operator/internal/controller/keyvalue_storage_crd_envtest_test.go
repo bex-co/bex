@@ -28,8 +28,8 @@ import (
 )
 
 var _ = Describe("KeyValue CRD storageGB validation", func() {
-	It("enforces minimum 0 and maximum tiers.Valkey.MaxStorageCapGB at Kubernetes CRD admission", func() {
-		maxGB := tiers.Valkey.MaxStorageCapGB()
+	It("enforces minimum 0 and maximum tiers.Valkey.MaxStorageGB of a paid plan at Kubernetes CRD admission", func() {
+		maxGB := tiers.Valkey.MaxStorageGB("starter")
 		Expect(maxGB).To(BeNumerically(">", 0))
 
 		dryRunCreate := func(name, plan string, storageGB int32) error {

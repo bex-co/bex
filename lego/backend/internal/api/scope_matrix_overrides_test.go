@@ -16,7 +16,11 @@ limitations under the License.
 
 package api
 
-import "github.com/bex-co/bex/lego/backend/internal/core"
+import (
+	"strings"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+)
 
 // scopeClassOverrides is the hand-maintained non-default classification.
 // defaultScopeClass treats GET/Query/list_/get_ as read and everything else as
@@ -314,4 +318,33 @@ var scopeClassOverrides = map[string]string{
 	"GQL Mutation.cloneEnvGroup":                                    core.OpClassSensitive,
 	"MCP clone_env_group":                                           core.OpClassSensitive,
 	"REST POST /v1/env-groups/{id}/clone":                           core.OpClassSensitive,
+}
+
+// defaultScopeClass is the mechanical default: REST GET/HEAD, GraphQL Query,
+// and MCP list_/get_ tools are read; everything else is write. Mint and
+// sensitive reveals are listed in scopeClassOverrides.
+func defaultScopeClass(op string) string {
+	switch {
+	case strings.HasPrefix(op, "REST GET "), strings.HasPrefix(op, "REST HEAD "):
+		return core.OpClassRead
+	case strings.HasPrefix(op, "GQL Query."):
+		return core.OpClassRead
+	case strings.HasPrefix(op, "MCP "):
+		name := strings.TrimPrefix(op, "MCP ")
+		if strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "get_") {
+			return core.OpClassRead
+		}
+		return core.OpClassWrite
+	default:
+		return core.OpClassWrite
+	}
+}
+
+// classifiedClass is the class the guard generates into classifiedOps for op:
+// its override, else the mechanical default.
+func classifiedClass(op string) string {
+	if class, ok := scopeClassOverrides[op]; ok {
+		return class
+	}
+	return defaultScopeClass(op)
 }

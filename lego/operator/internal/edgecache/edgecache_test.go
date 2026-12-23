@@ -362,3 +362,15 @@ func TestAnEventStreamIsNeverCachedAndReleasesWaiters(t *testing.T) {
 		t.Fatal("an event stream must never be served from cache")
 	}
 }
+
+// waitBackground waits for any in-flight asynchronous stale-while-revalidate
+// refreshes to finish.
+func (h *Handler) waitBackground() {
+	h.bgWG.Wait()
+}
+
+// cacheKey is the key r's page is stored under: its resource and the canonical
+// subset of {zstd, br, gzip} its client accepts (bounded to 8 buckets).
+func cacheKey(r *http.Request) string {
+	return variantKey(resourceKey(r), parseAcceptEncoding(r.Header.Values("Accept-Encoding")...).bucket)
+}

@@ -105,10 +105,6 @@ func (l inspectLimits) withDefaults(unpacked int64) inspectLimits {
 	}
 }
 
-func defaultInspectLimits(unpacked int64) inspectLimits {
-	return (inspectLimits{}).withDefaults(unpacked)
-}
-
 func (im *Images) inspectLimits() inspectLimits {
 	return im.inspectCaps.withDefaults(im.importStorage())
 }

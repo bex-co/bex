@@ -204,7 +204,8 @@ func TestBuildDatabasePendingHoldsOnlyWhileProvisioning(t *testing.T) {
 		db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-one", Namespace: wsA}}
 		db.Status.Phase = phase
 		r, _ := reachReconciler(t, db)
-		got, err := r.buildDatabasePending(ctx, app, buildEnvRefs(app))
+		pending, err := r.datastorePending(ctx, app.Namespace, buildEnvRefs(app))
+		got := pending.name
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -216,12 +217,12 @@ func TestBuildDatabasePendingHoldsOnlyWhileProvisioning(t *testing.T) {
 	app.Spec.Env[0].ValueFrom.SecretKeyRef.Name = "dpg-one-pooler-app"
 	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-one", Namespace: wsA}}
 	r, _ := reachReconciler(t, db)
-	if got, _ := r.buildDatabasePending(ctx, app, buildEnvRefs(app)); got != "dpg-one" {
-		t.Errorf("pooler Secret: pending = %q, want dpg-one", got)
+	if pending, _ := r.datastorePending(ctx, app.Namespace, buildEnvRefs(app)); pending.name != "dpg-one" {
+		t.Errorf("pooler Secret: pending = %q, want dpg-one", pending.name)
 	}
 	r, _ = reachReconciler(t)
-	if got, _ := r.buildDatabasePending(ctx, app, buildEnvRefs(app)); got != "" {
-		t.Errorf("no Database: pending = %q, want none", got)
+	if pending, _ := r.datastorePending(ctx, app.Namespace, buildEnvRefs(app)); pending.name != "" {
+		t.Errorf("no Database: pending = %q, want none", pending.name)
 	}
 }
 

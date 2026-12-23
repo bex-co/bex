@@ -951,3 +951,9 @@ func TestImportInspectionBoundsFailCleanlyAndFreeWorker(t *testing.T) {
 		}
 	})
 }
+
+// defaultInspectLimits is what an Importer with no caps of its own inspects
+// under (withDefaults).
+func defaultInspectLimits(unpacked int64) inspectLimits {
+	return (inspectLimits{}).withDefaults(unpacked)
+}

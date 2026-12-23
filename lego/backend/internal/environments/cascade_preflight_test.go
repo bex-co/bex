@@ -107,7 +107,7 @@ func TestProjectCascadePreflightRefusalLeavesEveryChildAndMemberUnchanged(t *tes
 	svc.Authz = developerChecker{}
 	before := cascadeObjects(t, cl, "member", "other")
 	beforeEnvs, beforeGroups := maps.Clone(st.envs), slices.Clone(groups.groups)
-	if err := svc.clearMembersForProject(ctxAs("user-a"), "prj-1"); !errors.Is(err, core.ErrForbidden) {
+	if err := (&ProjectMemberClearer{svc}).ClearMembersForProject(ctxAs("user-a"), "prj-1"); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("cascade error = %v, want forbidden", err)
 	}
 	if got := cascadeObjects(t, cl, "member", "other"); !reflect.DeepEqual(got, before) {
@@ -123,7 +123,7 @@ func TestProjectCascadePreflightRefusalLeavesEveryChildAndMemberUnchanged(t *tes
 
 func TestProjectCascadeAuthorizedClearsEveryChild(t *testing.T) {
 	svc, cl, _, groups := cascadePreflightFixture(t)
-	if err := svc.clearMembersForProject(ctxAs("user-a"), "prj-1"); err != nil {
+	if err := (&ProjectMemberClearer{svc}).ClearMembersForProject(ctxAs("user-a"), "prj-1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"member", "other"} {
@@ -165,7 +165,7 @@ func TestProjectCascadeRechecksAuthorizationAfterPreflight(t *testing.T) {
 	// cleanup check. A cached allow decision must not permit that cleanup.
 	svc.Authz = &cascadeRevocationChecker{allowChecks: 2}
 	before, beforeGroups := cascadeObjects(t, cl, "member", "other"), slices.Clone(groups.groups)
-	if err := svc.clearMembersForProject(ctxAs("user-a"), "prj-1"); !errors.Is(err, core.ErrForbidden) {
+	if err := (&ProjectMemberClearer{svc}).ClearMembersForProject(ctxAs("user-a"), "prj-1"); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("revoked cascade error = %v, want forbidden", err)
 	}
 	if !reflect.DeepEqual(cascadeObjects(t, cl, "member", "other"), before) || !reflect.DeepEqual(groups.groups, beforeGroups) {
@@ -179,7 +179,7 @@ func TestProjectCascadeRevocationDuringCleanupStopsLaterChildren(t *testing.T) {
 	// second cleanup stops there; it cannot roll back the earlier CR writes.
 	svc.Authz = &cascadeRevocationChecker{allowChecks: 3}
 	laterBefore := cascadeObjects(t, cl, "other")
-	if err := svc.clearMembersForProject(ctxAs("user-a"), "prj-1"); !errors.Is(err, core.ErrForbidden) {
+	if err := (&ProjectMemberClearer{svc}).ClearMembersForProject(ctxAs("user-a"), "prj-1"); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("revoked cascade error = %v, want forbidden", err)
 	}
 	for _, obj := range []client.Object{&appv1alpha1.Database{}, &appv1alpha1.KeyValue{}} {

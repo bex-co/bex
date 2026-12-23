@@ -46,17 +46,12 @@ var clippedMarker = regexp.MustCompile(`\n\n\[bex: \d+ chars clipped\]\n\n`)
 
 const maxMarkerChars = 48
 
-// ClipText returns s unchanged when it has at most MaxToolOutputChars
+// clipText returns s unchanged when it has at most MaxToolOutputChars
 // characters; otherwise its head and tail around
 // "\n\n[bex: N chars clipped]\n\n", N being the removed character count. The
-// dashboard matches the marker with /\[bex: (\d+) chars clipped\]/.
-func ClipText(s string) (string, bool) {
-	out, clipped, _ := clipText(s)
-	return out, clipped
-}
-
-// clipText is ClipText that also reports text a previous clip already
-// shortened (already: the marker is there and nothing is removed now).
+// dashboard matches the marker with /\[bex: (\d+) chars clipped\]/. already
+// reports text a previous clip already shortened: the marker is there and
+// nothing is removed now.
 func clipText(s string) (out string, clipped, already bool) {
 	if len(s) <= MaxToolOutputChars {
 		return s, false, false

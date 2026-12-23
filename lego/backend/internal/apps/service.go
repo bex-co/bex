@@ -1373,10 +1373,6 @@ func resolvedFromSavedImage(a *appv1alpha1.App, image string) bool {
 	return false
 }
 
-func view(a *appv1alpha1.App) AppView {
-	return viewAt(a, time.Now())
-}
-
 func viewAt(a *appv1alpha1.App, now time.Time) AppView {
 	name := core.AppPublicName(a)
 	appID := publicID(a)
@@ -5431,11 +5427,16 @@ func errUnknownPlanForType(svcType, plan string) error {
 	return fmt.Errorf("%w: plan is not a %s plan; plan must be one of %s", core.ErrBadRequest, svcType, strings.Join(paidRenderPlans(), "|"))
 }
 
-// redeploy bumps spec.restartedAt to force the operator to roll a new revision
-// — for a repo-backed App this changes artifact/release identity and re-runs the
-// build-from-git. Unauthorized on purpose: its only
-// caller is the HMAC-verified git webhook, whose signature check is the
-// authorization (there is no OpenFGA identity on a git-host callback).
+// redeployFetched bumps spec.restartedAt to force the operator to roll a new
+// revision — for a repo-backed App this changes artifact/release identity and
+// re-runs the build-from-git. Unauthorized on purpose: its only caller is the
+// HMAC-verified git webhook, whose signature check is the authorization (there
+// is no OpenFGA identity on a git-host callback).
+//
+// The caller has already resolved the App. Besides avoiding a redundant API
+// lookup, this preserves the App's tenant namespace: webhook matching lists
+// cluster-wide when ADR043 is on, while an identity-less name lookup would
+// otherwise fall back to the shared BEX_API_NAMESPACE and miss the matched App.
 //
 // A store-managed App also gets a deploy row (trigger "new_commit"), stamped
 // with the release generation this bump requests — the same discipline as
@@ -5443,22 +5444,9 @@ func errUnknownPlanForType(svcType, plan string) error {
 // CreateDeploy's latest-pending slot replace any older queued trigger without
 // preempting the release already executing. Without the row, the pending
 // release would have no history record to adopt after the active release
-// settles. commit is the pushed head
-// commit from the webhook payload; empty falls back to the GitHub resolver.
-// A CR-only App (no store id) keeps the plain bump.
-func (s *Service) redeploy(ctx context.Context, name string, commit store.CommitInfo) (AppView, error) {
-	a, err := s.GetApp(ctx, core.RelCanOperate, name)
-	if err != nil {
-		return AppView{}, err
-	}
-	return s.redeployFetched(ctx, a, commit)
-}
-
-// redeployFetched applies a signed-webhook redeploy to an App the caller has
-// already resolved. Besides avoiding a redundant API lookup, this preserves the
-// App's tenant namespace: webhook matching lists cluster-wide when ADR043 is on,
-// while an identity-less name lookup would otherwise fall back to the shared
-// BEX_API_NAMESPACE and miss the matched App.
+// settles. commit is the pushed head commit from the webhook payload; empty
+// falls back to the GitHub resolver. A CR-only App (no store id) keeps the
+// plain bump.
 func (s *Service) redeployFetched(ctx context.Context, a *appv1alpha1.App, commit store.CommitInfo) (AppView, error) {
 	appID := managedAppID(a)
 	// Written to the App before the operator adopted the deploy ahead, the

@@ -207,22 +207,6 @@ func (r *AppReconciler) reconcileDiskOwnerBeforeDispatch(
 	return ctrl.Result{}, false, nil
 }
 
-// resolveDiskOwner resolves and caches the runtime UID/GID of image for an
-// eligible new-disk service (web, private, or background worker). When
-// hasConfigUser is true, configUser came from the image config already read by
-// resolveImageNetwork, avoiding a second config GET for root and numeric
-// uid:gid images.
-func (r *AppReconciler) resolveDiskOwner(ctx context.Context, app *appv1alpha1.App, image, configUser string, hasConfigUser bool) error {
-	if app.Spec.Disk == nil || r.BackupHelperImage == "" || image == "" || parkedBySuspend(app) || !app.RollsDeployment() {
-		return nil
-	}
-	needs, err := r.diskNeedsOwnershipInit(ctx, app)
-	if err != nil || !needs {
-		return err
-	}
-	return r.resolveDiskOwnerForNewDisk(ctx, app, image, configUser, hasConfigUser)
-}
-
 func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *appv1alpha1.App, image, configUser string, hasConfigUser bool) error {
 	if app.Status.Disk != nil && reusableDiskOwner(app, app.Status.Disk.Owner, image) {
 		return nil

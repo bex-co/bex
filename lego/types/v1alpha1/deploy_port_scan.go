@@ -88,9 +88,20 @@ func (f PortScanFinding) EnvPort() int {
 	return 0
 }
 
-// ReadPortScan is PortScanOf(stall) with its finding as the deploy row records
-// it: a listener only on localhost, open ports answering no HTTP, or the
-// closed port PORT names; "" for none. One parse of the stall reads both.
+// ReadPortScan reads stall, a deploy's in-flight stall reason, for the port
+// scan. Render's default check, a TCP connect to any open port, stalls only
+// while no port is open, so its stall counts as no open port whatever its
+// hints. Any other check counts only with the operator's no-open-port hint
+// (port_detect.go), which a pass between two scans replays. The operator's
+// localhost and no-HTTP findings name their case whatever the check. HTTP
+// discovery waiting on a port that accepted without answering ends the scan,
+// as any found port does: it writes that only beside a port that answers, or
+// with no listener read to tell (selectWebImageHTTP). A web service's closed
+// PORT is a scan of that port alone (w8/416).
+//
+// The finding is the scan's as the deploy row records it: a listener only on
+// localhost, open ports answering no HTTP, or the closed port PORT names; ""
+// for none. One parse of the stall reads both.
 func ReadPortScan(stall string) (PortScan, PortScanFinding) {
 	scan, port := readPortScan(stall)
 	switch scan {
@@ -122,21 +133,6 @@ var listeningHints = []string{
 var closedPortHints = []string{
 	DeployReasonHintImageDefaultPort, DeployReasonHintImageDeclaredPorts, DeployReasonHintWebImageDeclaredPorts, DeployReasonHintEnvPortOnly,
 	DeployReasonHintConfiguredPortOnly, DeployReasonHintEnvPortDeclared, DeployReasonHintConfiguredPortDeclared,
-}
-
-// PortScanOf reads stall, a deploy's in-flight stall reason, for the port
-// scan. Render's default check, a TCP connect to any open port, stalls only
-// while no port is open, so its stall counts as no open port whatever its
-// hints. Any other check counts only with the operator's no-open-port hint
-// (port_detect.go), which a pass between two scans replays. The operator's
-// localhost and no-HTTP findings name their case whatever the check. HTTP
-// discovery waiting on a port that accepted without answering ends the scan,
-// as any found port does: it writes that only beside a port that answers, or
-// with no listener read to tell (selectWebImageHTTP). A web service's closed
-// PORT is a scan of that port alone (w8/416).
-func PortScanOf(stall string) PortScan {
-	scan, _ := readPortScan(stall)
-	return scan
 }
 
 // readPortScan is PortScanOf's reading of stall, with the port a scan for

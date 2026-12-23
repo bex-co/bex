@@ -530,9 +530,9 @@ func TestCronRunFactsAreObservedAndStable(t *testing.T) {
 	started := "2026-08-16T10:00:00.123Z"
 	finished := "2026-08-16T10:02:00.456Z"
 
-	running := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+	running := cronRunFactsWithImage("srv-cron", appv1alpha1.CronRun{
 		Name: "nightly-100", StartedAt: started, Status: appv1alpha1.CronRunRunning,
-	})
+	}, "")
 	if len(running) != 1 || running[0].Type != EventFactCronRunStarted ||
 		running[0].SourceKey != "cron:srv-cron:nightly-100:started" || running[0].Status != "" {
 		t.Fatalf("running facts = %+v, want one stable started fact", running)
@@ -555,9 +555,9 @@ func TestCronRunFactsAreObservedAndStable(t *testing.T) {
 		{appv1alpha1.CronRunFailed, EventStatusFailed},
 		{appv1alpha1.CronRunCanceled, EventStatusCanceled},
 	} {
-		facts := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+		facts := cronRunFactsWithImage("srv-cron", appv1alpha1.CronRun{
 			Name: "nightly-100", StartedAt: started, FinishedAt: finished, Status: tc.mechanism,
-		})
+		}, "")
 		if len(facts) != 2 || facts[1].Type != EventFactCronRunEnded ||
 			facts[1].SourceKey != "cron:srv-cron:nightly-100:ended" || facts[1].Status != tc.want ||
 			facts[0].RunID != runID || facts[1].RunID != runID {
@@ -567,9 +567,9 @@ func TestCronRunFactsAreObservedAndStable(t *testing.T) {
 
 	// A cancellation request is not an observation. Until status converges to a
 	// terminal value with FinishedAt, there is no ended fact.
-	intentOnly := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+	intentOnly := cronRunFactsWithImage("srv-cron", appv1alpha1.CronRun{
 		Name: "manual-200", StartedAt: started, FinishedAt: finished, Status: appv1alpha1.CronRunRunning,
-	})
+	}, "")
 	if len(intentOnly) != 1 || intentOnly[0].Type != EventFactCronRunStarted {
 		t.Fatalf("cancel intent facts = %+v, want started only", intentOnly)
 	}
@@ -582,7 +582,7 @@ func TestCronRunEndedFactCarriesWhyTheRunFailed(t *testing.T) {
 	ended := func(run appv1alpha1.CronRun) ServiceEventFact {
 		t.Helper()
 		run.Name, run.StartedAt, run.FinishedAt = "nightly-100", "2026-10-05T05:51:00Z", "2026-10-05T05:51:27Z"
-		facts := cronRunFacts("srv-cron", run)
+		facts := cronRunFactsWithImage("srv-cron", run, "")
 		if len(facts) != 2 {
 			t.Fatalf("facts = %+v, want started + ended", facts)
 		}
@@ -631,13 +631,13 @@ func TestRecordCronRunFactsIsIdempotentAcrossResyncAndRestart(t *testing.T) {
 		Status:     appv1alpha1.CronRunSucceeded,
 	}
 	first := &Reconciler{Store: st}
-	first.recordCronRunFacts(context.Background(), "srv-cron", []appv1alpha1.CronRun{run})
-	first.recordCronRunFacts(context.Background(), "srv-cron", []appv1alpha1.CronRun{run})
+	first.recordCronRunFactsWithImage(context.Background(), "srv-cron", []appv1alpha1.CronRun{run}, "")
+	first.recordCronRunFactsWithImage(context.Background(), "srv-cron", []appv1alpha1.CronRun{run}, "")
 
 	// A new reconciler instance represents a process restart replaying the same
 	// level-triggered App status against the durable store.
 	second := &Reconciler{Store: st}
-	second.recordCronRunFacts(context.Background(), "srv-cron", []appv1alpha1.CronRun{run})
+	second.recordCronRunFactsWithImage(context.Background(), "srv-cron", []appv1alpha1.CronRun{run}, "")
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -715,10 +715,10 @@ func TestCronRunEndedFactPersistsContainerStartAndTracking(t *testing.T) {
 	containerStart := "2026-12-13T10:03:00Z"
 	finished := "2026-12-13T10:04:00Z"
 
-	waited := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+	waited := cronRunFactsWithImage("srv-cron", appv1alpha1.CronRun{
 		Name: "nightly-waited", StartedAt: jobStart, ContainerStartedAt: containerStart,
 		ContainerStartTracked: true, FinishedAt: finished, Status: appv1alpha1.CronRunSucceeded,
-	})
+	}, "")
 	if len(waited) != 2 || waited[1].Type != EventFactCronRunEnded ||
 		!waited[1].ContainerStartTracked || waited[1].ContainerStartedAt == nil ||
 		waited[1].ContainerStartedAt.UTC().Format(time.RFC3339) != containerStart {
@@ -728,25 +728,25 @@ func TestCronRunEndedFactPersistsContainerStartAndTracking(t *testing.T) {
 		t.Fatalf("started fact At = %s, want Job start %s", waited[0].At, jobStart)
 	}
 
-	pullFailed := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+	pullFailed := cronRunFactsWithImage("srv-cron", appv1alpha1.CronRun{
 		Name: "nightly-pull", StartedAt: jobStart, FinishedAt: "2026-12-13T10:01:30Z",
 		Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonImagePullFailed,
-	})
+	}, "")
 	if len(pullFailed) != 3 || pullFailed[1].ContainerStartedAt != nil || !pullFailed[1].ContainerStartTracked {
 		t.Fatalf("pull-failed ended fact = %+v, want nil ContainerStartedAt with tracked=true", pullFailed)
 	}
 
-	canceledWaiting := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+	canceledWaiting := cronRunFactsWithImage("srv-cron", appv1alpha1.CronRun{
 		Name: "nightly-cancel-wait", StartedAt: jobStart, ContainerStartTracked: true,
 		FinishedAt: "2026-12-13T10:02:00Z", Status: appv1alpha1.CronRunCanceled,
-	})
+	}, "")
 	if len(canceledWaiting) != 2 || canceledWaiting[1].ContainerStartedAt != nil || !canceledWaiting[1].ContainerStartTracked {
 		t.Fatalf("canceled-waiting ended fact = %+v, want nil ContainerStartedAt with tracked=true", canceledWaiting)
 	}
 
-	historical := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+	historical := cronRunFactsWithImage("srv-cron", appv1alpha1.CronRun{
 		Name: "nightly-legacy", StartedAt: jobStart, FinishedAt: finished, Status: appv1alpha1.CronRunSucceeded,
-	})
+	}, "")
 	if len(historical) != 2 || historical[1].ContainerStartedAt != nil || historical[1].ContainerStartTracked {
 		t.Fatalf("historical ended fact = %+v, want nil ContainerStartedAt and tracked=false", historical)
 	}

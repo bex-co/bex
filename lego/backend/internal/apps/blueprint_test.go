@@ -1101,6 +1101,13 @@ func applyServiceForTest(ctx context.Context, t *testing.T, svc *Service, req Cr
 	return v, err
 }
 
+// parseStack is compileStack without the Blueprint IR, which these tests do
+// not read.
+func parseStack(req DeployRequest) (parsedStack, error) {
+	st, _, err := compileStack(req)
+	return st, err
+}
+
 func parseBlueprintStackForTest(t *testing.T, manifest string) parsedStack {
 	t.Helper()
 	source, ir, problems := CompileBlueprintIR(manifest)

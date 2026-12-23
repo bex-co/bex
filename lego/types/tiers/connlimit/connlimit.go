@@ -31,11 +31,6 @@ limitations under the License.
 // leaves both byte-identical. Keep it to what the routes read.
 package connlimit
 
-import (
-	"maps"
-	"slices"
-)
-
 // Ladder is one datastore family's connection limits, by its CRD's spec.plan
 // id.
 type Ladder struct {
@@ -98,6 +93,3 @@ func (l Ladder) Resolve(plan string) int32 {
 // DefaultPlan is the plan an empty or unknown spec.plan runs on. tiers refuses
 // a catalog whose default for the family differs.
 func (l Ladder) DefaultPlan() string { return l.defaultPlan }
-
-// Plans is every plan the ladder names, sorted.
-func (l Ladder) Plans() []string { return slices.Sorted(maps.Keys(l.limits)) }

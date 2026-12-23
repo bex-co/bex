@@ -21,6 +21,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strconv"
@@ -136,12 +137,17 @@ func TestAStreamRunningAtSIGTERMCompletesAndANewRequestAfterTheWindowIsRefused(t
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	term() // SIGTERM
+	term()                    // SIGTERM
+	draining := func() bool { // what the readiness probe reads
+		rec := httptest.NewRecorder()
+		ready.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		return rec.Code == http.StatusServiceUnavailable
+	}
 	deadline := time.Now().Add(2 * time.Second)
-	for !ready.Draining() && time.Now().Before(deadline) {
+	for !draining() && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !ready.Draining() {
+	if !draining() {
 		t.Fatal("readiness did not flip to draining on SIGTERM")
 	}
 	// Inside the drain window a new request is still served, so late-routed

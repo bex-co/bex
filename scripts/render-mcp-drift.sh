@@ -81,7 +81,7 @@ Upstream's MCP tool surface moved away from the reviewed pin
   added=[...]    a tool bex neither implements nor declines. Decide it:
                  implement it with upstream's argument names, or record why bex
                  declines it in mcpKnownUpstreamOnly
-                 (lego/backend/internal/api/mcp_parity.go).
+                 (lego/backend/internal/api/mcp_parity_ledger_test.go).
   removed=[...]  upstream dropped a tool. Delete any mcpKnownUpstreamOnly entry
                  for it; a bex tool of that name becomes an Extension.
   changed=[...]  an argument or required set moved on a shared tool, or the

@@ -172,12 +172,6 @@ func lifetimeDeadline(raw osSandbox) (time.Time, bool) {
 	return start.Add(time.Duration(timeout) * time.Second), true
 }
 
-// lifetimeExpired reports whether now is at or past raw's lifetime deadline.
-func lifetimeExpired(raw osSandbox, now time.Time) bool {
-	deadline, ok := lifetimeDeadline(raw)
-	return ok && !now.Before(deadline)
-}
-
 // beforeSuspend runs ahead of every pause of an ordinary running sandbox
 // (idle sweeper or explicit verb). It stamps the suspension, then moves the
 // OpenSandbox expiry to the end of the 30-day suspended window: the

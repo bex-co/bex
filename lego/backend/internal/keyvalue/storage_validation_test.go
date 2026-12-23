@@ -47,7 +47,7 @@ func requireCodedStorageErr(t *testing.T, err error, wantCode string) {
 }
 
 func TestCheckStorage(t *testing.T) {
-	maxGB := tiers.Valkey.MaxStorageCapGB()
+	maxGB := tiers.Valkey.MaxStorageGB("starter")
 	for _, tc := range []struct {
 		name      string
 		plan      string
@@ -91,7 +91,7 @@ func TestCheckStorage(t *testing.T) {
 // paid storageGB above tiers.Valkey.MaxStorageGB across Service, MCP, REST
 // (/v1/key-value and /v1/redis), and GraphQL, for both live and dryRun calls.
 func TestCreateKeyValueStorageValidationAcrossSurfaces(t *testing.T) {
-	maxGB := tiers.Valkey.MaxStorageCapGB()
+	maxGB := tiers.Valkey.MaxStorageGB("starter")
 
 	t.Run("service live and dryRun", func(t *testing.T) {
 		svc, cl := newService()

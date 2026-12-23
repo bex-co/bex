@@ -216,9 +216,9 @@ func TestRedeployReResolvesExternalRegistryPullSecret(t *testing.T) {
 		Spec:       appv1alpha1.AppSpec{Image: "ghcr.io/acme/private:1.0", AutoDeploy: true, ExternalRegistryPullSecret: "stale-secret"},
 	}
 	rc := &fakePullSecrets{ok: false} // credential since deleted
-	svc, _ := rcService(rc, existing)
+	svc, cl := rcService(rc, existing)
 
-	if _, err := svc.redeploy(context.Background(), "web", store.CommitInfo{}); err != nil {
+	if _, err := svc.redeployFetched(context.Background(), getApp(t, cl, "web"), store.CommitInfo{}); err != nil {
 		t.Fatal(err)
 	}
 	if rc.calls != 1 {

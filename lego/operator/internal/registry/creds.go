@@ -134,18 +134,6 @@ const (
 	platformBuilderRepository = "bex-cnb-builder"
 )
 
-// PullSecretName returns the unlabeled/legacy pull-credential Secret name
-// ("reg-pull-<appName>"). Prefer identity.ForApp(name, workspace).PullSecretName
-// when the App may carry a workspace label (docs/ADR074).
-func PullSecretName(appName string) string {
-	return identity.ForApp(appName, "").PullSecretName()
-}
-
-// ZotUsername returns the unlabeled/legacy Zot htpasswd username ("app-<appName>").
-func ZotUsername(appName string) string {
-	return identity.ForApp(appName, "").ZotUsername()
-}
-
 // EnsureCreds idempotently creates the unlabeled/legacy per-App repository
 // credential. Prefer EnsureCredsFor when the App may carry a workspace label.
 func (c *Creds) EnsureCreds(ctx context.Context, appName, appNS string) error {

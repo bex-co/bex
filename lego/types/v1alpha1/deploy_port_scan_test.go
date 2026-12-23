@@ -83,8 +83,8 @@ func TestPortScanOfTheOperatorsStalls(t *testing.T) {
 		{"any-open-port check restarted", OpenPortProbeStallReason("readiness", 3), PortScanNoOpenPort},
 		{"failed half is not in flight", TerminalStallText(openPort), PortScanOver},
 	} {
-		if got := PortScanOf(c.stall); got != c.want {
-			t.Errorf("%s: PortScanOf(%q) = %d, want %d", c.name, c.stall, got, c.want)
+		if got, _ := ReadPortScan(c.stall); got != c.want {
+			t.Errorf("%s: ReadPortScan(%q) = %d, want %d", c.name, c.stall, got, c.want)
 		}
 	}
 }
@@ -109,7 +109,7 @@ func TestPortScanFindings(t *testing.T) {
 		{"no stall", "", false, ""},
 	} {
 		scan, found := ReadPortScan(c.stall)
-		if scan != PortScanOf(c.stall) || scan.Scanning() != c.scanning || found != c.found {
+		if scan.Scanning() != c.scanning || found != c.found {
 			t.Errorf("%s: ReadPortScan(%q) = (%d, %q), want a scan %v finding %q", c.name, c.stall, scan, found, c.scanning, c.found)
 		}
 	}
@@ -152,7 +152,7 @@ func TestReservedPortListenerReadsTheReasonsHint(t *testing.T) {
 			t.Errorf("%s: ReservedPortListener(%q) = %d, want %d", c.name, c.reason, got, c.want)
 		}
 	}
-	if scan := PortScanOf(http + hint("18012")); scan != PortScanNoOpenPort {
+	if scan, _ := ReadPortScan(http + hint("18012")); scan != PortScanNoOpenPort {
 		t.Fatalf("a health-check stall naming a reserved listener reads as port scan %d, want no open port", scan)
 	}
 }

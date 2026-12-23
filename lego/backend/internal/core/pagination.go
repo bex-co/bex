@@ -216,8 +216,11 @@ func ParseTimeArg(field string, value *string) (time.Time, error) {
 	return ParseTime(field, *value)
 }
 
-// ParseTimeWindowArg is ParseTimeWindow over ParseTimeArg: a window whose
-// bounds are each omitted (nil) or present and valid.
+// ParseTimeWindowArg parses the optional startTime/endTime RFC3339 bounds the
+// log-query surfaces share (REST `?startTime=&endTime=`, GraphQL, and MCP) —
+// one parser so the surfaces cannot drift on the accepted format or the
+// non-echoing bad-request error naming the offending field. Each bound is
+// omitted (nil, an open bound) or present and valid (ParseTimeArg).
 func ParseTimeWindowArg(startTime, endTime *string) (since, end time.Time, err error) {
 	if since, err = ParseTimeArg("startTime", startTime); err != nil {
 		return time.Time{}, time.Time{}, err

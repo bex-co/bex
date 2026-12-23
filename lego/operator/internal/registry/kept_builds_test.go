@@ -275,7 +275,7 @@ func TestANewAppInAWorkspaceWithAppsWritesOnlyItsACLOnce(t *testing.T) {
 	if !reflect.DeepEqual(cfg["storage"], storage) {
 		t.Fatalf("the new App moved the storage block:\n%v\nwas\n%v", cfg["storage"], storage)
 	}
-	if !zotRepoGrants(cfg, "tea-a/api", identity.ForApp("api", "tea-a").ZotUsername(), zotReadWriteActions) {
+	if !zotRepoGrantsWith(cfg, "tea-a/api", identity.ForApp("api", "tea-a").ZotUsername(), zotReadWriteActions, nil) {
 		t.Fatal("the new App's grant was not written")
 	}
 }
@@ -339,7 +339,7 @@ func TestAnUnreadableAppListLeavesTheStoredRetention(t *testing.T) {
 	if !reflect.DeepEqual(cfg["storage"], stored) {
 		t.Fatalf("storage = %v, want it left as %v", cfg["storage"], stored)
 	}
-	if !zotRepoGrants(cfg, "tea-c/other", identity.ForApp("other", "tea-c").ZotUsername(), zotReadWriteActions) {
+	if !zotRepoGrantsWith(cfg, "tea-c/other", identity.ForApp("other", "tea-c").ZotUsername(), zotReadWriteActions, nil) {
 		t.Fatal("the credential's grant was not written")
 	}
 }

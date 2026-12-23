@@ -2716,3 +2716,8 @@ func TestSuspendAndResumeLogEachActionAndKickTheProjector(t *testing.T) {
 		t.Fatalf("after Resume: log %v, kicks %d; want %v and 2", st.changes, kicks, want)
 	}
 }
+
+// view is viewAt at the wall clock; Service passes its own (s.Now).
+func view(a *appv1alpha1.App) AppView {
+	return viewAt(a, time.Now())
+}

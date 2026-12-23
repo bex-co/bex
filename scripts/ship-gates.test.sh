@@ -219,6 +219,7 @@ done
 op="$repo/lego/operator"
 mkdir -p "$op/internal/controller" "$op/internal/leaf" "$op/internal/other" "$op/hack" "$tmp/opstub" "$tmp/envtest-assets"
 cp "$root/lego/operator/hack/controller_shard.py" "$root/lego/operator/hack/deadcode.sh" "$op/hack/"
+echo '# no function only tests call is kept here' >"$op/hack/deadcode-test-only.txt"
 # What gate 26 keys its tool cache on.
 printf 'GOLANGCI_LINT_VERSION ?= v2.0.0\nDEADCODE_VERSION ?= v0.1.0\n' >"$op/Makefile"
 echo 'version: v2.0.0' >"$op/.custom-gcl.yml"
@@ -292,9 +293,10 @@ case "\$*" in
     fi ;;
 esac
 STUB
-# Gate 26's analyzers: each logs where it ran and on what; golangci-lint finds
-# an issue on demand, and deadcode a dead function in a cli file no push here
-# changes.
+# Gate 26's analyzers: each logs where it ran and on what (deadcode also which
+# analysis: counting tests as callers, or the production build alone);
+# golangci-lint finds an issue on demand, and deadcode a dead function in a cli
+# file no push here changes.
 cat >"$tmp/stub-golangci-lint" <<STUB
 #!/bin/sh
 echo "lint \${PWD#*/tree/} \$*" >>"$tmp/golint.log"
@@ -302,8 +304,10 @@ echo "lint \${PWD#*/tree/} \$*" >>"$tmp/golint.log"
 STUB
 cat >"$tmp/stub-deadcode" <<STUB
 #!/bin/sh
-echo "deadcode \${PWD#*/tree/} \$4" >>"$tmp/golint.log"
-[ ! -e "$tmp/dead-finds" ] || [ "\$4" != ./cli/... ] || echo "cli/internal/kept/kept.go:3:6: unreachable func: Kept"
+for last; do :; done
+case " \$* " in *" -test "*) pass=test ;; *) pass=production ;; esac
+echo "deadcode \${PWD#*/tree/} \$pass \$last" >>"$tmp/golint.log"
+[ ! -e "$tmp/dead-finds" ] || [ "\$last" != ./cli/... ] || echo "cli/internal/kept/kept.go:3:6: unreachable func: Kept"
 STUB
 chmod +x "$tmp/opstub/go" "$tmp/opstub/make" "$tmp/fake-controller-test" "$tmp/stub-golangci-lint" "$tmp/stub-deadcode"
 commit base
@@ -912,8 +916,10 @@ cli_gate HEAD~1 || fail "a clean cli push failed the Go lint gate: $(cat "$tmp/e
 [ "$(golint_ran tools)" = 1 ] || fail "the pinned tools were not built once: $(cat "$tmp/golint.log")"
 grep -qxF "lint lego/cli run --new-from-merge-base=HEAD~1 ./internal/s3" "$tmp/golint.log" \
   || fail "golangci-lint did not run on the changed cli package alone, from lego/cli: $(cat "$tmp/golint.log")"
-grep -qxF "deadcode lego ./cli/..." "$tmp/golint.log" || fail "deadcode did not analyse cli: $(cat "$tmp/golint.log")"
-[ "$(golint_ran lint)$(golint_ran deadcode)" = 11 ] || fail "a cli push analysed another module: $(cat "$tmp/golint.log")"
+grep -qxF "deadcode lego test ./cli/..." "$tmp/golint.log" || fail "deadcode did not analyse cli: $(cat "$tmp/golint.log")"
+grep -qxF "deadcode lego production ./cli/..." "$tmp/golint.log" \
+  || fail "deadcode did not analyse cli's production build: $(cat "$tmp/golint.log")"
+[ "$(golint_ran lint)$(golint_ran deadcode)" = 12 ] || fail "a cli push analysed another module: $(cat "$tmp/golint.log")"
 golint_push "// a second cli change"
 cli_gate HEAD~1 || fail "a second cli push failed the Go lint gate: $(cat "$tmp/err")"
 [ "$(golint_ran tools)$(golint_ran lint)" = 01 ] || fail "the second push rebuilt the tools or skipped lint: $(cat "$tmp/golint.log")"

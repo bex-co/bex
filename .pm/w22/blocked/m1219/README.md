@@ -1,19 +1,19 @@
 # w22 · m1219 — Tests exercise the functions production runs, and lint refuses a production function only tests call
 
-**Worker:** worker22 **Goal:** a passing test says something about the code that runs, because no production file holds a function only tests reach. **Status:** todo
+**Worker:** worker22 **Goal:** a passing test says something about the code that runs, because no production file holds a function only tests reach. **Status:** blocked (t001, t002, t004, t005, t006, t007 and t008 done 2026-12-23; t003 waits for w22/m1218, and t006 shipped ahead of it with t003's eight functions listed as exceptions until t003 removes them)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Decide what happens to each test-only function | 45m | — |
-| [t002](t002.md) | `apps`, `usage` and `store` | 75m | t001 |
+| [t001](done/t001.md) | Decide what happens to each test-only function — **DONE** | 45m | — |
+| [t002](done/t002.md) | `apps`, `usage` and `store` — **DONE** | 75m | t001 |
 | [t003](t003.md) | `logs` and `metrics` | 45m | t001, w22/m1218 |
-| [t004](t004.md) | The remaining backend packages and `types` | 60m | t001 |
-| [t005](t005.md) | The operator | 40m | t001 |
-| [t006](t006.md) | `make lint` refuses a new one | 45m | t002, t003, t004, t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t004](done/t004.md) | The remaining backend packages and `types` — **DONE** | 60m | t001 |
+| [t005](done/t005.md) | The operator — **DONE** | 40m | t001 |
+| [t006](done/t006.md) | `make lint` refuses a new one — **DONE** | 45m | t002, t003, t004, t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, ~6h05m**.

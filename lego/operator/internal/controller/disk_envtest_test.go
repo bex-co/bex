@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/bex-co/bex/lego/operator/internal/disksnapshot"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -754,10 +755,10 @@ var _ = Describe("Persistent disk snapshots", func() {
 			Name: "one", Namespace: "default", Labels: map[string]string{"app.bex.co/workspace": "tea-a"}}}
 		b := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{
 			Name: "two", Namespace: "default", Labels: map[string]string{"app.bex.co/workspace": "tea-a"}}}
-		Expect(snapshotPrefixFor(a)).NotTo(Equal(snapshotPrefixFor(b)))
+		Expect(disksnapshot.DiskPrefix(diskSnapshotWorkspace(a), a.Name)).NotTo(Equal(disksnapshot.DiskPrefix(diskSnapshotWorkspace(b), b.Name)))
 		// Falls back to the namespace, which is still a per-tenant scope.
 		c := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "one", Namespace: "tea-b"}}
-		Expect(snapshotPrefixFor(c)).To(HavePrefix("tea-b/"))
+		Expect(disksnapshot.DiskPrefix(diskSnapshotWorkspace(c), c.Name)).To(HavePrefix("tea-b/"))
 	})
 })
 

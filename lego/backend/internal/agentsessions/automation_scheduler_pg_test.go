@@ -789,7 +789,7 @@ func TestAutomationCreateFailureClassification(t *testing.T) {
 		"forbidden":        core.NewForbiddenError("X", "x", nil),
 		"conflict":         core.NewConflictError("X", "x", nil),
 		"not found":        core.NewNotFoundError("X", "x", nil),
-		"gone":             core.NewGoneError("X", "x", nil),
+		"gone":             fmt.Errorf("create: %w", core.ErrGone),
 		"too large":        core.NewTooLargeError("X", "x", nil),
 		"payment required": core.NewPaymentRequiredError(),
 		"billing enforced": core.NewBillingEnforcedError(),

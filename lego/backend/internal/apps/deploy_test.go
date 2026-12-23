@@ -474,11 +474,11 @@ func TestCanonicalRepoMatchesURLForms(t *testing.T) {
 		"git@github.com:bex/hello.git",
 		"ssh://git@github.com/bex/hello",
 	} {
-		if !repoMatches(spec, ev) {
+		if !ev.Repository.tracks(spec, 0, false) {
 			t.Errorf("spec.repo %q should match the pushed repo", spec)
 		}
 	}
-	if repoMatches("https://github.com/bex/nope", ev) {
+	if ev.Repository.tracks("https://github.com/bex/nope", 0, false) {
 		t.Error("a different repo must not match")
 	}
 }

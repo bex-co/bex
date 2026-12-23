@@ -303,3 +303,8 @@ func isError[T error](err error) bool {
 	var target T
 	return errors.As(err, &target)
 }
+
+// WithHTTPClient supplies a fake or instrumented client for tests.
+func WithHTTPClient(client httpDoer) Option {
+	return func(o *expoOptions) { o.doer = client }
+}

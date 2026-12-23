@@ -80,7 +80,7 @@ func TestPreview(t *testing.T) {
 				URL:   "https://dashboard.bex.co/settings#security",
 			},
 		},
-		// The Kratos verification courier shape (kratos_templates.go) with a
+		// The Kratos verification courier shape (kratos_templates_gen_test.go) with a
 		// concrete code in place of the sentinel, so the Code panel can be
 		// eyeballed next to the other shapes.
 		"verify": {

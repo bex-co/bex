@@ -518,3 +518,17 @@ func TestIPAllowListMiddlewareMatchesTCPPeerOnly(t *testing.T) {
 		})
 	}
 }
+
+// reconcileIPAllowListMiddleware runs the two halves the reconcile runs around
+// its routes: it upserts the active inbound-IP Middlewares, then deletes the
+// stale ones.
+func (r *AppReconciler) reconcileIPAllowListMiddleware(ctx context.Context, app *appv1alpha1.App) ([]string, error) {
+	active, stale, err := r.ensureIPAllowListMiddlewares(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.deleteOwnedMiddlewares(ctx, app, stale); err != nil {
+		return nil, err
+	}
+	return active, nil
+}

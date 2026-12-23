@@ -417,3 +417,10 @@ func TestConfiguredPortServiceTargetsEachPodsOwnListener(t *testing.T) {
 		})
 	}
 }
+
+// resolveImageNetwork is resolveImageNetworkWithUser without the image
+// config's user, which these tests do not read.
+func (r *AppReconciler) resolveImageNetwork(ctx context.Context, app *appv1alpha1.App, image string) (string, int, error) {
+	resolved, port, _, _, err := r.resolveImageNetworkWithUser(ctx, app, image)
+	return resolved, port, err
+}

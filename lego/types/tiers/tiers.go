@@ -514,10 +514,6 @@ func (c ValkeyCatalog) SelectableIDs() []string {
 	return ids
 }
 
-// MaxStorageCapGB is the catalog's maximum admitted logical storage (GB) for
-// paid Key Value plans, kept in lockstep with KeyValueSpec.StorageGB's CRD max.
-func (c ValkeyCatalog) MaxStorageCapGB() int32 { return c.maxStorageGB }
-
 // MaxStorageGB is the admitted logical storage ceiling for the plan. In-memory
 // plans (free) have no disk (0 GB); paid plans share the catalog's maxStorageGB
 // ceiling.

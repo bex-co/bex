@@ -78,17 +78,6 @@ type WebPush struct {
 	http       httpDoer
 }
 
-// GenerateVAPIDKeys mints an uncompressed P-256 point and 32-byte scalar as
-// unpadded base64url, the encoding browsers and RFC 8292 expect.
-func GenerateVAPIDKeys() (publicKey, privateKey string, err error) {
-	key, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		return "", "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
-		base64.RawURLEncoding.EncodeToString(key.Bytes()), nil
-}
-
 // NewWebPush constructs the VAPID sender. Empty config returns (nil, nil).
 func NewWebPush(config WebPushConfig, options ...Option) (*WebPush, error) {
 	pub := strings.TrimSpace(config.PublicKey)

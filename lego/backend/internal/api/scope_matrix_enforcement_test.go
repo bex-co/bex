@@ -911,3 +911,15 @@ func TestSandboxSensitiveScopeMatrixAndScopedAPIKeys(t *testing.T) {
 		}
 	})
 }
+
+// graphqlTopLevelOps returns GQL Query.x / GQL Mutation.x for each top-level
+// field of the selected operation. Parse failures return nil so graphql.Do
+// reports the canonical parse error. Introspection meta-fields (__schema) are
+// omitted — they are always read-class and not in the table.
+func graphqlTopLevelOps(query, operationName string) []string {
+	fragments, ops, ok := parseGraphQLDocument(query)
+	if !ok {
+		return nil
+	}
+	return graphqlTopLevelOpsFrom(fragments, ops, operationName)
+}

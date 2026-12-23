@@ -99,10 +99,6 @@ type NativeChoice struct {
 	requested string
 }
 
-// Narration is NarrationIn for a service whose source sits at NativeWorkdir,
-// one with no root directory, at no date: it has no end-of-life lines.
-func (c NativeChoice) Narration() string { return c.NarrationIn(NativeWorkdir, time.Time{}) }
-
 // NarrationIn is the build-log lines that name the choice and its source, in
 // Render's order: the Node request, the version line, Node's end-of-life
 // lines, the runtime's docs line, then bex's note. dir is the service's source
@@ -323,30 +319,6 @@ func (c NativeChoice) bexNarration(version string) string {
 // on the default line.
 type UnsupportedVersionError = toolchains.UnsupportedVersionError
 
-// ResolveNativeVersion picks a runtime's toolchain line from the service's own
-// version signals, with Render's precedence per runtime (docs/ADR060 D7
-// addendum, w8/m51):
-//
-//	python  PYTHON_VERSION → .python-version → default (toolchains.ResolvePython, which agent sessions share)
-//	node    NODE_VERSION → .node-version → .nvmrc → package.json engines.node (nodePackageJSON's, w8/399) → default
-//	ruby    Gemfile.lock / gems.locked RUBY VERSION → .ruby-version → .tool-versions → Gemfile `ruby` → default
-//	elixir  ELIXIR_VERSION (→ line, or any release from 1.12.0 on no line, w8/373), ERLANG_VERSION (any Erlang/OTP from 24.3.4 Elixir's table pairs with it; one the line's image does not carry is installed exactly, w8/197, w8/373); with neither, Render's dated default Elixir on its default OTP (w8/333)
-//	go      default (Render offers no Go selection)
-//	rust    the one line; RUSTUP_TOOLCHAIN → rust-toolchain → rust-toolchain.toml name the toolchain rustup applies (w8/327)
-//
-// A plain version maps onto its line by major.minor (major for Node), and a
-// fully qualified one is then installed exactly (exactRequest, w8/175). A
-// range (Node engines, Ruby requirements) resolves to the highest line whose
-// pinned toolchain satisfies it. A Node request no reviewed line serves (an
-// odd line's, a line's before 14, or a release no line carries) resolves to
-// the release Render's node-version-alias picks, which the resolve phase
-// installs or refuses by name (w8/398, w8/401). env is the build's effective environment;
-// readFile reads a file relative to the service's root directory, whose
-// package.json, if any, is Node's.
-func ResolveNativeVersion(runtime string, env map[string]string, readFile func(string) ([]byte, bool)) (NativeChoice, error) {
-	return ResolveNativeVersionAt(time.Time{}, runtime, env, readFile, packageJSON)
-}
-
 // The dates on which Render's runtime defaults moved for services created
 // from then on, besides the ones it moved together with Python
 // (toolchains.RenderDefaults20261103 and its neighbours). Each starts a step of
@@ -371,9 +343,28 @@ var (
 	renderNodeDefault20261221 = time.Date(2026, time.December, 21, 0, 0, 0, 0, time.UTC)
 )
 
-// ResolveNativeVersionAt is ResolveNativeVersion for a service created at
-// created, whose creation date picks the default line where Render's does, and
-// whose Node reads engines.node from nodePackage (nodePackageJSON).
+// ResolveNativeVersionAt picks a runtime's toolchain line from the service's own
+// version signals, with Render's precedence per runtime (docs/ADR060 D7
+// addendum, w8/m51):
+//
+//	python  PYTHON_VERSION → .python-version → default (toolchains.ResolvePython, which agent sessions share)
+//	node    NODE_VERSION → .node-version → .nvmrc → package.json engines.node (nodePackageJSON's, w8/399) → default
+//	ruby    Gemfile.lock / gems.locked RUBY VERSION → .ruby-version → .tool-versions → Gemfile `ruby` → default
+//	elixir  ELIXIR_VERSION (→ line, or any release from 1.12.0 on no line, w8/373), ERLANG_VERSION (any Erlang/OTP from 24.3.4 Elixir's table pairs with it; one the line's image does not carry is installed exactly, w8/197, w8/373); with neither, Render's dated default Elixir on its default OTP (w8/333)
+//	go      default (Render offers no Go selection)
+//	rust    the one line; RUSTUP_TOOLCHAIN → rust-toolchain → rust-toolchain.toml name the toolchain rustup applies (w8/327)
+//
+// A plain version maps onto its line by major.minor (major for Node), and a
+// fully qualified one is then installed exactly (exactRequest, w8/175). A
+// range (Node engines, Ruby requirements) resolves to the highest line whose
+// pinned toolchain satisfies it. A Node request no reviewed line serves (an
+// odd line's, a line's before 14, or a release no line carries) resolves to
+// the release Render's node-version-alias picks, which the resolve phase
+// installs or refuses by name (w8/398, w8/401). created is when the service
+// was created, whose date picks the default line where Render's does. env is
+// the build's effective environment; readFile reads a file relative to the
+// service's root directory, and Node reads engines.node from the file named
+// nodePackage (nodePackageJSON).
 func ResolveNativeVersionAt(created time.Time, runtime string, env map[string]string, readFile func(string) ([]byte, bool), nodePackage string) (NativeChoice, error) {
 	choice, err := resolveNativeLine(created, runtime, env, readFile, nodePackage)
 	if err != nil {

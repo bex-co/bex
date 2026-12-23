@@ -103,7 +103,7 @@ func TestWebHTTPServesAListenerThatStartsAfterTheWindow(t *testing.T) {
 			t.Fatalf("pass %d, nothing listening: halt=%v network=%+v, want discovery to keep looking", pass, halt, app.Status.ImageNetwork)
 		}
 		// The deploy log's scan goes on, and nothing says it is over (t001 step 4).
-		if scan := appv1alpha1.PortScanOf(stall); scan != appv1alpha1.PortScanNoOpenPort || strings.Contains(stall, "No port answered HTTP") {
+		if scan, _ := appv1alpha1.ReadPortScan(stall); scan != appv1alpha1.PortScanNoOpenPort || strings.Contains(stall, "No port answered HTTP") {
 			t.Fatalf("pass %d stall = %q (scan %d), want the scan still running", pass, stall, scan)
 		}
 	}

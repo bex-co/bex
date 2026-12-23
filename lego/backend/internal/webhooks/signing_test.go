@@ -17,6 +17,7 @@ limitations under the License.
 package webhooks
 
 import (
+	"crypto/subtle"
 	"strconv"
 	"strings"
 	"testing"
@@ -135,11 +136,11 @@ func TestVerifyUsesTheRealClock(t *testing.T) {
 	body := []byte(`{}`)
 
 	fresh := time.Now()
-	if !Verify(secret, "evt-x", strconv.FormatInt(fresh.Unix(), 10), body, Sign(secret, "evt-x", fresh, body)) {
+	if !verifyAt(time.Now(), secret, "evt-x", strconv.FormatInt(fresh.Unix(), 10), body, Sign(secret, "evt-x", fresh, body)) {
 		t.Error("Verify rejected a fresh delivery")
 	}
 	stale := time.Now().Add(-VerifyTolerance - time.Minute)
-	if Verify(secret, "evt-x", strconv.FormatInt(stale.Unix(), 10), body, Sign(secret, "evt-x", stale, body)) {
+	if verifyAt(time.Now(), secret, "evt-x", strconv.FormatInt(stale.Unix(), 10), body, Sign(secret, "evt-x", stale, body)) {
 		t.Error("Verify accepted a correctly signed but stale delivery")
 	}
 }
@@ -161,4 +162,26 @@ func TestNewSecretShape(t *testing.T) {
 	if len(signingKey(a)) != secretBytes {
 		t.Errorf("signing key length = %d, want %d", len(signingKey(a)), secretBytes)
 	}
+}
+
+// verifyAt reports whether signatureHeader (a space-delimited list of
+// "v1,<base64>" entries, per Standard Webhooks) contains a valid signature for
+// the message AND that its timestamp is within VerifyTolerance of now: what a
+// receiver does, so bex's tests check deliveries with the code a real consumer
+// would write, the receiver's clock injected.
+func verifyAt(now time.Time, secret, msgID, timestamp string, body []byte, signatureHeader string) bool {
+	ts, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil {
+		return false
+	}
+	if skew := now.Sub(time.Unix(ts, 0)); skew > VerifyTolerance || skew < -VerifyTolerance {
+		return false
+	}
+	want := Sign(secret, msgID, time.Unix(ts, 0), body)
+	for _, sig := range strings.Fields(signatureHeader) {
+		if subtle.ConstantTimeCompare([]byte(sig), []byte(want)) == 1 {
+			return true
+		}
+	}
+	return false
 }

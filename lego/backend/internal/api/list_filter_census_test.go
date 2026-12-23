@@ -1340,7 +1340,7 @@ var censusUndeclared = censusRecords(
 		[]string{"type"}},
 	censusRecord{"list-logs", "GraphQL logs", "Render Workflows task runs are a recorded non-goal (.pm/DO_NOT_DO.md); REST refuses task and taskRun by name",
 		[]string{"task", "taskRun"}},
-	censusRecord{"list-logs", "MCP list_logs", "Render Workflows task runs are a recorded non-goal (.pm/DO_NOT_DO.md); mcp_parity.go records it",
+	censusRecord{"list-logs", "MCP list_logs", "Render Workflows task runs are a recorded non-goal (.pm/DO_NOT_DO.md); mcp_parity_ledger_test.go records it",
 		[]string{"task", "taskRun"}},
 	censusRecord{"list-logs-values", "GraphQL logLabelValues", "Render Workflows task runs are a recorded non-goal (.pm/DO_NOT_DO.md); REST refuses task and taskRun by name",
 		[]string{"task", "taskRun"}},

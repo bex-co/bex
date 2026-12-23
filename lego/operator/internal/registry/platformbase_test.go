@@ -344,7 +344,7 @@ func TestNoAppOwnsThePlatformBaseRepository(t *testing.T) {
 	if zotHasRepo(data, PlatformBaseRepository) {
 		t.Fatalf("the zot config names %s: %v", PlatformBaseRepository, zotRepos(data)[PlatformBaseRepository])
 	}
-	if !zotRepoGrants(data, "**", zotBuilderUser, zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, "**", zotBuilderUser, zotReadWriteActions, nil) {
 		t.Fatal("the catch-all no longer leaves unclaimed repositories to the builder alone")
 	}
 }

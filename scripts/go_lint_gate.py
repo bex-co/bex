@@ -28,7 +28,8 @@
 #   .golangci.yml, all of it for golangci-lint.
 # - lego/go.work or lego/go.work.sum selects every module for both, and the
 #   operator's .custom-gcl.yml (the plugins built into the one binary every
-#   module is linted with) every module for golangci-lint.
+#   module is linted with) every module for golangci-lint; hack/deadcode.sh
+#   and the exception list beside it (w22/m1219), every module for deadcode.
 # - types has no deadcode run of its own: a types function is dead only when
 #   neither backend nor operator reaches it, so types selects both.
 # deadcode is whole-program, so a whole module is the narrowest correct scope:
@@ -42,6 +43,7 @@ MODULES = ("operator", "backend", "types", "cli")
 DEADCODE = {"operator": {"operator"}, "backend": {"backend"}, "types": {"backend", "operator"}, "cli": {"cli"}}
 # path -> whether deadcode runs too
 EVERY_MODULE = {"lego/go.work": True, "lego/go.work.sum": True, "lego/operator/.custom-gcl.yml": False}
+EVERY_DEADCODE = {"lego/operator/hack/deadcode.sh", "lego/operator/hack/deadcode-test-only.txt"}
 WHOLE_MODULE = {"go.mod": True, "go.sum": True, ".golangci.yml": False}  # in lego/MODULE/
 
 
@@ -65,6 +67,9 @@ def select(changed, head_files):
         if path in EVERY_MODULE:
             for module in MODULES:
                 whole(module, EVERY_MODULE[path])
+        elif path in EVERY_DEADCODE:
+            for module in MODULES:
+                dead.update(DEADCODE[module])
         elif len(parts) < 3 or parts[0] != "lego" or parts[1] not in MODULES:
             continue
         elif len(parts) == 3 and parts[2] in WHOLE_MODULE:

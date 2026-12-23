@@ -211,3 +211,10 @@ func TestSandboxFromOpenSandboxTimeouts(t *testing.T) {
 		}
 	}
 }
+
+// lifetimeExpired reports whether now is at or past raw's lifetime deadline,
+// where the inventory stops a sandbox.
+func lifetimeExpired(raw osSandbox, now time.Time) bool {
+	deadline, ok := lifetimeDeadline(raw)
+	return ok && !now.Before(deadline)
+}

@@ -173,7 +173,8 @@ func TestCronRunContainerStartFastRunReadsTerminated(t *testing.T) {
 		},
 	}
 	completedCronJob(t, r, app, "nightly-fast", pod)
-	runs, err := r.cronRuns(t.Context(), app, &batchv1.CronJob{})
+	obs, err := r.observeCronRuns(t.Context(), app, &batchv1.CronJob{}, r.nowCron())
+	runs := obs.runs
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +336,9 @@ func TestCronRunContainerStartLegacyTerminalAndDeadlineRuns(t *testing.T) {
 	}}
 	failedCronJob(t, r, app, "nightly-deadline-ran", batchv1.JobReasonDeadlineExceeded, ranPod)
 
-	runs, err := r.cronRuns(t.Context(), app, &batchv1.CronJob{})
+	obs, err := r.observeCronRuns(t.Context(), app, &batchv1.CronJob{}, r.nowCron())
+
+	runs := obs.runs
 	if err != nil {
 		t.Fatal(err)
 	}

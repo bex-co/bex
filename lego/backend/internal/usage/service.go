@@ -1000,21 +1000,6 @@ func (ds datastoreEntry) expectedFrom(kind string, window time.Time) time.Time {
 	return usageExpectedFrom(ds.CreatedAt)
 }
 
-// processDatastoreWindow measures every applicable meter for one datastore.
-// The live loop gives each meter an independent cursor; this seam runs them
-// together for tests and explicit one-window processing.
-func (s *Service) processDatastoreWindow(ctx context.Context, ds datastoreEntry, window time.Time) {
-	var wg sync.WaitGroup
-	for _, kind := range ds.meterKinds() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.processDatastoreMeterWindow(ctx, ds, kind, window)
-		}()
-	}
-	wg.Wait()
-}
-
 func (s *Service) processDatastoreMeterWindow(ctx context.Context, ds datastoreEntry, kind string, window time.Time) bool {
 	end := window.Add(time.Hour)
 	var quantity int64
@@ -1325,22 +1310,6 @@ func (s *Service) reconcileSourceInventory(ctx context.Context, apps []store.App
 	}
 }
 
-// processWindow measures one (app, window) triplet and upserts all three kinds.
-// It is kept as the direct one-window seam used by acceptance tests. The live
-// loop calls catchUpAppThrough so each meter owns an independent contiguous
-// cursor. A failure in one source never holds the other two meters back.
-func (s *Service) processWindow(ctx context.Context, app store.App, window time.Time) {
-	var wg sync.WaitGroup
-	for _, kind := range store.AppMeterKinds {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.processAppMeterWindow(ctx, app, kind, window)
-		}()
-	}
-	wg.Wait()
-}
-
 // catchUpAppThrough advances each App meter independently through last. Each
 // meter processes oldest-first and stops at its first unavailable source or
 // failed store write, preserving a contiguous cursor without blocking healthy
@@ -1430,13 +1399,9 @@ const (
 	appMeterWindowStoreFailure
 )
 
-// processAppMeterWindow persists a successful measurement even when it is
-// zero. Zero is real coverage evidence; source unavailability is represented
+// processAppMeterWindowResult persists a successful measurement even when it
+// is zero. Zero is real coverage evidence; source unavailability is represented
 // by no row so the per-meter cursor retries the window later.
-func (s *Service) processAppMeterWindow(ctx context.Context, app store.App, kind string, window time.Time) bool {
-	return s.processAppMeterWindowResult(ctx, app, kind, window) == appMeterWindowSuccess
-}
-
 func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App, kind string, window time.Time) appMeterWindowResult {
 	end := window.Add(time.Hour)
 	var quantity int64
@@ -1780,15 +1745,6 @@ func (s *Service) queryInstanceSecondsByMatcher(ctx context.Context, matchers st
 	return int64(math.Round(steps * instanceSampleStepSeconds)), true
 }
 
-// queryEgressBytes composes the applicable App sources atomically: exact-router
-// HTTP responses, downstream WebSocket frames, and App-pod direct public L3
-// bytes. Static sites have no tenant pod, so direct is explicit N/A. A failed
-// required source or health signal rejects the whole sum.
-func (s *Service) queryEgressBytes(ctx context.Context, app store.App, start, end time.Time) (int64, bool) {
-	quantity, _, ok, err := s.queryEgressBytesEvidence(ctx, app, start, end)
-	return quantity, ok && err == nil
-}
-
 // resolveAppCR returns the projected App CR for a control-plane row, resolved
 // by its unique app-id label across every workspace: per-tenant namespaces
 // (ADR043) scatter the CRs across `<ws>` namespaces, so this must list
@@ -1994,6 +1950,11 @@ func degradeSourceHealth(health []store.UsageSourceObservation) []store.UsageSou
 	return out
 }
 
+// queryEgressBytesEvidence composes the applicable App sources atomically:
+// exact-router HTTP responses, downstream WebSocket frames, and App-pod direct
+// public L3 bytes, with each source's observation. Static sites have no tenant
+// pod, so direct is explicit N/A. A failed required source or health signal
+// rejects the whole sum.
 func (s *Service) queryEgressBytesEvidence(ctx context.Context, app store.App, start, end time.Time) (int64, []store.UsageSourceObservation, bool, error) {
 	identity, ok := s.appEgressIdentity(ctx, app)
 	if !ok {
@@ -2049,11 +2010,6 @@ func unavailableAppEgressSources(direct bool) []store.UsageSourceObservation {
 			store.UsageSourceObservation{Source: store.UsageSourceDirect, State: store.UsageSourceUnavailable})
 	}
 	return out
-}
-
-func (s *Service) queryDatastoreEgressBytes(ctx context.Context, ds datastoreEntry, start, end time.Time) (int64, bool) {
-	quantity, _, ok := s.queryDatastoreEgressBytesEvidence(ctx, ds, start, end)
-	return quantity, ok
 }
 
 func (s *Service) queryDatastoreEgressBytesEvidence(ctx context.Context, ds datastoreEntry, start, end time.Time) (int64, []store.UsageSourceObservation, bool) {

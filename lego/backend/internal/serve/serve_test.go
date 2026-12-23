@@ -241,14 +241,8 @@ func TestReadinessHandler(t *testing.T) {
 	if code, body := get(t, client, url); code != http.StatusOK || body != "ok" {
 		t.Fatalf("before draining = %d %q, want 200 ok", code, body)
 	}
-	if ready.Draining() {
-		t.Fatal("Draining() true before StartDraining")
-	}
 	ready.StartDraining()
 	ready.StartDraining() // idempotent
-	if !ready.Draining() {
-		t.Fatal("Draining() false after StartDraining")
-	}
 	if code, body := get(t, client, url); code != http.StatusServiceUnavailable || body != "draining" {
 		t.Fatalf("after draining = %d %q, want 503 draining", code, body)
 	}

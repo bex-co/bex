@@ -27,9 +27,9 @@ import (
 
 // mcp.go is the MCP fragment: list_jobs, create_job, get_job, cancel_job.
 // Upstream ships no job tools, so the parity pin classifies all four as
-// Extension (internal/api/mcp_parity.go asserts this rather than this comment
-// claiming it). They mirror Render's REST shape, and run one-off jobs since
-// w6/m998.
+// Extension (internal/api/mcp_parity_ledger_test.go asserts this rather than
+// this comment claiming it). They mirror Render's REST shape, and run one-off
+// jobs since w6/m998.
 
 type listJobsArgs struct {
 	ServiceID      string   `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`

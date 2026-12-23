@@ -31,10 +31,11 @@ import (
 // answer one.
 func TestNoRouteServesTheRemovedCloudflareSurface(t *testing.T) {
 	srv := matrixServer(t)
-	root, err := srv.rootMux()
+	muxes, err := srv.composedMuxes()
 	if err != nil {
-		t.Fatalf("rootMux: %v", err)
+		t.Fatalf("composedMuxes: %v", err)
 	}
+	root := muxes.root
 	for _, pattern := range serveMuxPatterns(root) {
 		if strings.Contains(strings.ToLower(pattern), "cloudflare") {
 			t.Errorf("the root mux registers %q: the Cloudflare-shaped surface was removed (ADR112 D3)", pattern)

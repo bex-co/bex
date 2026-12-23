@@ -53,7 +53,7 @@ func TestServedReleasePullFailureIsRecordedOncePerIncident(t *testing.T) {
 	app := servedPullFailureApp(8, 8, "ImagePullBackOff", at)
 
 	before := time.Now()
-	fact, ok := servedReleasePullFailure("srv-1", app)
+	fact, ok := (&Reconciler{}).servedReleasePullFailureFor(context.Background(), "srv-1", app)
 	if !ok {
 		t.Fatal("the served release's pull failure produced no fact")
 	}
@@ -66,7 +66,7 @@ func TestServedReleasePullFailureIsRecordedOncePerIncident(t *testing.T) {
 	}
 	// Every later pass sees the same condition and writes the same key, which
 	// the store's unique source key turns into a no-op.
-	again, _ := servedReleasePullFailure("srv-1", app)
+	again, _ := (&Reconciler{}).servedReleasePullFailureFor(context.Background(), "srv-1", app)
 	if again.SourceKey != fact.SourceKey {
 		t.Errorf("source key moved between passes: %q then %q", fact.SourceKey, again.SourceKey)
 	}
@@ -74,7 +74,7 @@ func TestServedReleasePullFailureIsRecordedOncePerIncident(t *testing.T) {
 	// failure is written with a transition time of its own: a new incident
 	// (w32/042; the whole sequence through the reconciler is below).
 	later := servedPullFailureApp(8, 8, "ImagePullBackOff", at.Add(3*time.Hour))
-	if next, ok := servedReleasePullFailure("srv-1", later); !ok || next.SourceKey == fact.SourceKey {
+	if next, ok := (&Reconciler{}).servedReleasePullFailureFor(context.Background(), "srv-1", later); !ok || next.SourceKey == fact.SourceKey {
 		t.Errorf("a later incident reused the key %q (ok %v)", next.SourceKey, ok)
 	}
 }
@@ -212,7 +212,7 @@ func TestServedReleasePullFailureIgnoresWhatADeployRowRecords(t *testing.T) {
 			return a
 		}(),
 	} {
-		if fact, ok := servedReleasePullFailure("srv-1", app); ok {
+		if fact, ok := (&Reconciler{}).servedReleasePullFailureFor(context.Background(), "srv-1", app); ok {
 			t.Errorf("%s: recorded %+v", name, fact)
 		}
 	}

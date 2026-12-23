@@ -105,10 +105,21 @@ func TestImagePullFailedFactKeepsItsCause(t *testing.T) {
 				}},
 			},
 		}
-		if fact, ok := servedReleasePullFailure("srv-1", served); !ok || fact.Message != tc.want {
+		if fact, ok := (&Reconciler{}).servedReleasePullFailureFor(context.Background(), "srv-1", served); !ok || fact.Message != tc.want {
 			t.Errorf("%s: served release fact = %+v (%v), want message %q", tc.name, fact, ok, tc.want)
 		}
 	}
+}
+
+// liveBuildStore answers the one read a served build-source release's pull
+// failure makes: the build its live deploy ran.
+type liveBuildStore struct {
+	Store
+	buildID string
+}
+
+func (s liveBuildStore) LiveDeployBuildID(context.Context, string, int64) (string, error) {
+	return s.buildID, nil
 }
 
 func TestServedReleasePullFailureSplitsBuildSource(t *testing.T) {
@@ -129,12 +140,15 @@ func TestServedReleasePullFailureSplitsBuildSource(t *testing.T) {
 		},
 	}
 
-	fact, ok := servedReleasePullFailureWithBuild("srv-1", app, "bld-served")
+	built := app.DeepCopy()
+	built.Spec.BuildSource = &appv1alpha1.BuildSourceLink{Name: "bs"}
+	r := &Reconciler{Store: liveBuildStore{buildID: "bld-served"}}
+	fact, ok := r.servedReleasePullFailureFor(context.Background(), "srv-1", built)
 	if !ok || fact.Type != EventFactArtifactFetchFailed || fact.BuildID != "bld-served" ||
 		fact.Message != "manifest unknown" || fact.SourceKey != "release:srv-1:3:artifact_fetch_failed:1795053600" {
 		t.Fatalf("served build-source pull failure = %+v (%v)", fact, ok)
 	}
-	imgFact, ok := servedReleasePullFailure("srv-1", app)
+	imgFact, ok := (&Reconciler{}).servedReleasePullFailureFor(context.Background(), "srv-1", app)
 	if !ok || imgFact.Type != EventFactImagePullFailed || imgFact.BuildID != "" {
 		t.Fatalf("served image pull failure = %+v (%v)", imgFact, ok)
 	}

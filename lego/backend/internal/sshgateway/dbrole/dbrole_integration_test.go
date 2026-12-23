@@ -329,3 +329,11 @@ func swapUserInfo(dbURI, user, password string) (string, error) {
 	u.User = url.UserPassword(user, password)
 	return u.String(), nil
 }
+
+// RoleGrantsSQL returns the grant DDL with the __ROLE__ placeholder bound to the
+// concrete role name — the single-sourced privilege surface, so a change to the
+// gateway's database needs must be made in dbrole.sql (which both the script and
+// the CI test consume) and nowhere else.
+func RoleGrantsSQL(role string) string {
+	return strings.ReplaceAll(roleGrantsSQL, "__ROLE__", role)
+}

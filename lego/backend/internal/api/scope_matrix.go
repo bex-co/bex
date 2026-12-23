@@ -50,26 +50,6 @@ func lookupScopeClass(op string) (string, bool) {
 	return class, ok
 }
 
-// defaultScopeClass is the mechanical default: REST GET/HEAD, GraphQL Query,
-// and MCP list_/get_ tools are read; everything else is write. Mint and
-// sensitive reveals are listed in scopeClassOverrides.
-func defaultScopeClass(op string) string {
-	switch {
-	case strings.HasPrefix(op, "REST GET "), strings.HasPrefix(op, "REST HEAD "):
-		return core.OpClassRead
-	case strings.HasPrefix(op, "GQL Query."):
-		return core.OpClassRead
-	case strings.HasPrefix(op, "MCP "):
-		name := strings.TrimPrefix(op, "MCP ")
-		if strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "get_") {
-			return core.OpClassRead
-		}
-		return core.OpClassWrite
-	default:
-		return core.OpClassWrite
-	}
-}
-
 // gateScopeClass is the class the dispatch gate enforces for op: its
 // classified entry, or write when op is missing from the table (fail closed).
 func gateScopeClass(op string) string {
@@ -77,13 +57,6 @@ func gateScopeClass(op string) string {
 		return class
 	}
 	return core.OpClassWrite
-}
-
-func classifiedClass(op string) string {
-	if class, ok := scopeClassOverrides[op]; ok {
-		return class
-	}
-	return defaultScopeClass(op)
 }
 
 // requireScopeClass is the one shared checker the three surfaces call. An API
@@ -305,18 +278,6 @@ func (s *Server) withScopeClassREST(mux *http.ServeMux, next http.Handler) http.
 	})
 }
 
-// graphqlTopLevelOps returns GQL Query.x / GQL Mutation.x for each top-level
-// field of the selected operation. Parse failures return nil so graphql.Do
-// reports the canonical parse error. Introspection meta-fields (__schema) are
-// omitted — they are always read-class and not in the table.
-func graphqlTopLevelOps(query, operationName string) []string {
-	fragments, ops, ok := parseGraphQLDocument(query)
-	if !ok {
-		return nil
-	}
-	return graphqlTopLevelOpsFrom(fragments, ops, operationName)
-}
-
 // graphqlTopLevelOpsFrom is the AST form used when the document was already
 // parsed for telemetry / cost (one parse per request). With no operationName,
 // every operation in the document is walked so a multi-op document cannot
@@ -362,21 +323,6 @@ func collectGraphQLTopLevel(sel *ast.SelectionSet, fragments map[string]*ast.Fra
 	for _, f := range fields {
 		*out = append(*out, "GQL "+kind+"."+f.Name.Value)
 	}
-}
-
-// graphqlOperationDims derives the two BOUNDED telemetry dimensions of a
-// GraphQL document (w3/m84): the operation label and its type. Operation names
-// are client-chosen, so the label is not the document's name but its first
-// top-level field, and only when classifiedOps — the CI-generated table of every
-// operation the schema actually has — knows it. An anonymous, unparseable, or
-// introspection-only document is "other", which is what keeps a hostile client
-// from minting a series per request.
-func graphqlOperationDims(query, operationName string) (operation, opType string) {
-	fragments, ops, ok := parseGraphQLDocument(query)
-	if !ok {
-		return gqlOperationOther, gqlTypeQuery
-	}
-	return graphqlOperationDimsFrom(fragments, ops, operationName)
 }
 
 // graphqlOperationDimsFrom is the AST form used when the document was already

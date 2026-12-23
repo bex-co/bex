@@ -1301,10 +1301,6 @@ func (c *ProjectMemberClearer) EnvironmentsOccupied(ctx context.Context, project
 	return hasDefault || len(nonDefault) > 0, nil
 }
 
-func (s *Service) clearMembersForProject(ctx context.Context, projectID string) error {
-	return s.clearProjectMembers(ctx, projectID, false)
-}
-
 func (s *Service) clearProjectMembers(ctx context.Context, projectID string, deleteSandboxGroups bool) error {
 	if s.Store == nil {
 		return nil

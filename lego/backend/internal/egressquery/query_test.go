@@ -17,6 +17,7 @@ limitations under the License.
 package egressquery
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -107,5 +108,28 @@ func TestEverySourceRejectsUnknowableProcessCounterLoss(t *testing.T) {
 	direct := Health(specs[2], 3600)
 	if !strings.Contains(direct, "last_counter_loss_time_seconds") {
 		t.Fatalf("direct health must reject a durable map-loss event: %s", direct)
+	}
+}
+
+// A router name is matched whole: a name that shares a prefix, a suffix or a
+// middle with another never selects the other's series.
+func TestRouterMatcherDoesNotOverlapSimilarNames(t *testing.T) {
+	matcher := RouterMatcher([]string{
+		"default-web-web-onbex-co@kubernetes",
+		"default-web-web-example-com@kubernetes",
+	})
+	re := regexp.MustCompile(matcher)
+	if !re.MatchString("default-web-web-onbex-co@kubernetes") {
+		t.Fatalf("matcher %q did not match its exact router", matcher)
+	}
+	for _, other := range []string{
+		"default-web-api-web-onbex-co@kubernetes",
+		"default-web-web-onbex-co-extra@kubernetes",
+		"default-web-web-onbex-co@kubernetes-extra",
+		"prefix-default-web-web-onbex-co@kubernetes",
+	} {
+		if re.MatchString(other) {
+			t.Errorf("matcher %q crossed into %q", matcher, other)
+		}
 	}
 }

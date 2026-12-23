@@ -225,8 +225,8 @@ func TestEncodingAccepted(t *testing.T) {
 		{"*;q=0, identity", nil, true},
 	}
 	for _, tc := range tests {
-		if got := encodingAccepted(tc.accept, tc.ce); got != tc.want {
-			t.Errorf("encodingAccepted(%q, %q) = %v, want %v", tc.accept, tc.ce, got, tc.want)
+		if got := encodingAcceptedPrefs(parseAcceptEncoding(tc.accept), []string{tc.accept}, tc.ce); got != tc.want {
+			t.Errorf("encodingAcceptedPrefs(%q, %q) = %v, want %v", tc.accept, tc.ce, got, tc.want)
 		}
 	}
 }
@@ -391,7 +391,7 @@ func TestLookupGuardNeverServesUnacceptedCachedEntry(t *testing.T) {
 		h.cfg.Now(),
 		cachepolicy.Policy{TTL: 10 * time.Minute},
 	)
-	if !h.store(poisoned, h.generation.Load(), false) {
+	if !h.storeForFlight(poisoned, h.generation.Load(), false, nil) {
 		t.Fatal("failed to inject test entry")
 	}
 
@@ -409,7 +409,7 @@ func TestIdentityQZeroNeverReceivesUnencodedCachedEntry(t *testing.T) {
 		mu.Lock()
 		seenAccept = append(seenAccept, r.Header.Get("Accept-Encoding"))
 		mu.Unlock()
-		if !acceptsIdentity(r.Header.Get("Accept-Encoding")) {
+		if !parseAcceptEncoding(r.Header.Get("Accept-Encoding")).identity {
 			w.WriteHeader(http.StatusNotAcceptable)
 			return
 		}
@@ -455,7 +455,7 @@ func TestIdentityQZeroWaiterNeverReceivesUnencodedFlightResult(t *testing.T) {
 			close(started)
 			<-release
 		}
-		if !acceptsIdentity(r.Header.Get("Accept-Encoding")) {
+		if !parseAcceptEncoding(r.Header.Get("Accept-Encoding")).identity {
 			w.WriteHeader(http.StatusNotAcceptable)
 			return
 		}

@@ -113,10 +113,6 @@ func OrphanBucketID(workspaceID string, region Region) string {
 
 const orphanPrefix = "orphan:"
 
-// IsOrphanBucketID reports whether a usage row's bucket_id is an orphan marker
-// rather than a bucket.
-func IsOrphanBucketID(bucketID string) bool { return strings.HasPrefix(bucketID, orphanPrefix) }
-
 // PurgeRepository is the part of the store a purge reads and writes.
 // *store.PGStore implements it.
 type PurgeRepository interface {

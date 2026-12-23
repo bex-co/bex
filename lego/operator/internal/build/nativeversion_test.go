@@ -1559,3 +1559,13 @@ func TestNativeResolverQuietDefaultNodeOnlyOnNoBuildNodeStaticSite(t *testing.T)
 		t.Errorf("fallback note was dropped under quietDefaultNode: %q", got)
 	}
 }
+
+// ResolveNativeVersion is ResolveNativeVersionAt for a service created at no
+// date, whose Node reads engines.node from package.json.
+func ResolveNativeVersion(runtime string, env map[string]string, readFile func(string) ([]byte, bool)) (NativeChoice, error) {
+	return ResolveNativeVersionAt(time.Time{}, runtime, env, readFile, packageJSON)
+}
+
+// Narration is NarrationIn for a service whose source sits at NativeWorkdir,
+// one with no root directory, at no date: it has no end-of-life lines.
+func (c NativeChoice) Narration() string { return c.NarrationIn(NativeWorkdir, time.Time{}) }

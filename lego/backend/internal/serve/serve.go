@@ -54,9 +54,6 @@ type Readiness struct {
 // StartDraining makes the handler answer 503 from now on. Idempotent.
 func (r *Readiness) StartDraining() { r.draining.Store(true) }
 
-// Draining reports whether StartDraining has been called.
-func (r *Readiness) Draining() bool { return r.draining.Load() }
-
 // Handler serves GET /readyz: 200 "ok" while ready, 503 "draining" after
 // StartDraining. Regular request handling is unaffected either way — the whole
 // point of the drain window is that real requests keep succeeding while the

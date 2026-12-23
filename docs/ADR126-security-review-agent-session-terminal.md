@@ -6,7 +6,7 @@
 
 ## Scope
 
-`lego/backend/internal/shellticket/shellticket.go` (the `SessionID` claim and `Verify`); `agentsessions.Service.CreateShellSession` and `terminalSandbox` (`agentsessions/terminal.go`), its REST route (`rest.go`), GraphQL mutation (`graphql.go`) and the `terminalEnabled` capability; the route tables (`api/scope_matrix_ops.go`, `scope_matrix_overrides.go`, `key_permission_ops.go`); the gateway's Web Shell (`sshgateway/webshell/websocket.go`, `wake.go`) and its wiring (`cmd/ssh-gateway/main.go`); the idle close's activity query (`store/sshsessions.go` `AgentSessionSSHActivity`); the dashboard's Terminal (`dashboard/src/features/agent-sessions/components/session-terminal-sheet.tsx`, `common/components/shell-terminal.tsx`).
+`lego/backend/internal/shellticket/shellticket.go` (the `SessionID` claim and `Verify`); `agentsessions.Service.CreateShellSession` and `terminalSandbox` (`agentsessions/terminal.go`), its REST route (`rest.go`), GraphQL mutation (`graphql.go`) and the `terminalEnabled` capability; the route tables (`api/scope_matrix_ops.go`, `scope_matrix_overrides_test.go`, `key_permission_ops.go`); the gateway's Web Shell (`sshgateway/webshell/websocket.go`, `wake.go`) and its wiring (`cmd/ssh-gateway/main.go`); the idle close's activity query (`store/sshsessions.go` `AgentSessionSSHActivity`); the dashboard's Terminal (`dashboard/src/features/agent-sessions/components/session-terminal-sheet.tsx`, `common/components/shell-terminal.tsx`).
 
 ## What changed in the trust model
 

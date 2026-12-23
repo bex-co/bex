@@ -51,6 +51,20 @@ func generate(t *testing.T, pack string) string {
 	return root
 }
 
+// Generated lists every path under the repository root that GeneratePlugins
+// writes, so a test can compare them with what it generates.
+func Generated() []string {
+	paths := []string{PiPackage}
+	for _, t := range targets {
+		if t.write == nil {
+			paths = append(paths, t.dir+"/"+t.skills, t.dir+"/LICENSE")
+		} else {
+			paths = append(paths, t.dir, t.index)
+		}
+	}
+	return paths
+}
+
 // The plugins in the repository are exactly what the pack and packgen's
 // trees generate (w4/m631, w4/m745): a skill changed in the pack but not in a
 // plugin, a hand edit to a generated file, or a stale version fails here.

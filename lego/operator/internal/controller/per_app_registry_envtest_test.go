@@ -136,7 +136,7 @@ var _ = Describe("Per-App registry pull credentials (w7/m36)", func() {
 		// Per-App pull Secret must exist.
 		pullSec := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
-			Name: registry.PullSecretName(name), Namespace: namespace,
+			Name: identity.ForApp(name, "").PullSecretName(), Namespace: namespace,
 		}, pullSec)).To(Succeed())
 		Expect(pullSec.Type).To(Equal(corev1.SecretTypeDockerConfigJson))
 		// Docker config must reference the per-App Zot user.
@@ -146,19 +146,19 @@ var _ = Describe("Per-App registry pull credentials (w7/m36)", func() {
 			} `json:"auths"`
 		}
 		Expect(json.Unmarshal(pullSec.Data[corev1.DockerConfigJsonKey], &cfg)).To(Succeed())
-		Expect(cfg.Auths[registry_].Username).To(Equal(registry.ZotUsername(name)))
+		Expect(cfg.Auths[registry_].Username).To(Equal(identity.ForApp(name, "").ZotUsername()))
 
 		// Deployment must reference the per-App pull Secret, not the shared one.
 		dep := &appsv1.Deployment{}
 		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
 		Expect(dep.Spec.Template.Spec.ImagePullSecrets).To(HaveLen(1))
-		Expect(dep.Spec.Template.Spec.ImagePullSecrets[0].Name).To(Equal(registry.PullSecretName(name)))
+		Expect(dep.Spec.Template.Spec.ImagePullSecrets[0].Name).To(Equal(identity.ForApp(name, "").PullSecretName()))
 
 		// zot-htpasswd must contain app-<name>.
 		htSec := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "zot-htpasswd", Namespace: zotNamespace}, htSec)).To(Succeed())
 		htpasswd := string(htSec.Data["htpasswd"])
-		Expect(htpasswd).To(ContainSubstring(registry.ZotUsername(name) + ":"))
+		Expect(htpasswd).To(ContainSubstring(identity.ForApp(name, "").ZotUsername() + ":"))
 		// bex-builder original entry must be preserved.
 		Expect(htpasswd).To(ContainSubstring("bex-builder:"))
 
@@ -228,7 +228,7 @@ var _ = Describe("Per-App registry pull credentials (w7/m36)", func() {
 			_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
 		}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
-			Name: registry.PullSecretName(name), Namespace: namespace,
+			Name: identity.ForApp(name, "").PullSecretName(), Namespace: namespace,
 		}, &corev1.Secret{})).To(Succeed())
 		cleanupApp(r, name)
 	})
@@ -247,11 +247,11 @@ var _ = Describe("Per-App registry pull credentials (w7/m36)", func() {
 		// Verify credential exists.
 		pullSec := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
-			Name: registry.PullSecretName(name), Namespace: namespace,
+			Name: identity.ForApp(name, "").PullSecretName(), Namespace: namespace,
 		}, pullSec)).To(Succeed())
 		htSec := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "zot-htpasswd", Namespace: zotNamespace}, htSec)).To(Succeed())
-		Expect(string(htSec.Data["htpasswd"])).To(ContainSubstring(registry.ZotUsername(name) + ":"))
+		Expect(string(htSec.Data["htpasswd"])).To(ContainSubstring(identity.ForApp(name, "").ZotUsername() + ":"))
 
 		// Delete the App and reconcile the finalizer.
 		app := &appv1alpha1.App{}
@@ -264,12 +264,12 @@ var _ = Describe("Per-App registry pull credentials (w7/m36)", func() {
 
 		// per-App pull Secret must be deleted.
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
-			Name: registry.PullSecretName(name), Namespace: namespace,
+			Name: identity.ForApp(name, "").PullSecretName(), Namespace: namespace,
 		}, &corev1.Secret{})).NotTo(Succeed())
 
 		// htpasswd entry must be revoked.
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "zot-htpasswd", Namespace: zotNamespace}, htSec)).To(Succeed())
-		Expect(string(htSec.Data["htpasswd"])).NotTo(ContainSubstring(registry.ZotUsername(name) + ":"))
+		Expect(string(htSec.Data["htpasswd"])).NotTo(ContainSubstring(identity.ForApp(name, "").ZotUsername() + ":"))
 		// bex-builder must remain after revocation.
 		Expect(string(htSec.Data["htpasswd"])).To(ContainSubstring("bex-builder:"))
 
@@ -298,7 +298,7 @@ var _ = Describe("Per-App registry pull credentials (w7/m36)", func() {
 		htSec := &corev1.Secret{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "zot-htpasswd", Namespace: zotNamespace}, htSec)).To(Succeed())
 		htpasswd := string(htSec.Data["htpasswd"])
-		user := registry.ZotUsername(name)
+		user := identity.ForApp(name, "").ZotUsername()
 		prefix := user + ":"
 		var count int
 		for _, line := range splitLines(htpasswd) {
@@ -437,7 +437,7 @@ var _ = Describe("Per-App registry pull credentials (w7/m36)", func() {
 
 		// No per-App pull Secret should be created.
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
-			Name: registry.PullSecretName(name), Namespace: namespace,
+			Name: identity.ForApp(name, "").PullSecretName(), Namespace: namespace,
 		}, &corev1.Secret{})).NotTo(Succeed())
 
 		cleanupApp(r, name)

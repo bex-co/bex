@@ -362,47 +362,6 @@ func definitionName(def ast.Node) string {
 	return `"` + name.Value + `"`
 }
 
-// parseGraphQLDocument splits a query into operations and named fragments.
-// Parse failures (and a fragment name defined twice) return ok=false so
-// callers can defer to the canonical error.
-func parseGraphQLDocument(query string) (fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition, ok bool) {
-	doc, err := parseGraphQL(query)
-	if err != nil {
-		return nil, nil, false
-	}
-	fragments, ops, err = graphqlDefinitions(doc)
-	return fragments, ops, err == nil
-}
-
-// validateGraphQLComplexity parses query and rejects it when it exceeds any
-// cost budget, as the request path does. A parse failure is NOT rejected here
-// — it returns nil so the execution step reports the canonical parse error
-// the client expects. Fragment spreads are resolved (with cycle detection) so
-// cost can't be hidden behind fragments.
-func validateGraphQLComplexity(query string) error {
-	return validateGraphQLDocument(query, &gqlBudget{})
-}
-
-// validateGraphQLDocument is validateGraphQLComplexity drawing on budget,
-// one document of a request whose documents share it.
-func validateGraphQLDocument(query string, budget *gqlBudget) error {
-	if err := checkGraphQLText(query); err != nil {
-		return err
-	}
-	if err := budget.spendDocument(query); err != nil {
-		return err
-	}
-	doc, err := parseGraphQL(query)
-	if err != nil {
-		return nil // let the execution step report the parse error
-	}
-	fragments, ops, err := graphqlDefinitions(doc)
-	if err != nil {
-		return err
-	}
-	return validateGraphQLComplexityParsed(fragments, ops, budget)
-}
-
 // validateGraphQLComplexityParsed is the AST form used when the document was
 // already parsed for telemetry / scope (one parse per request). It charges
 // the document's values and overlap check to budget.

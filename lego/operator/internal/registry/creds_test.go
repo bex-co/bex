@@ -204,7 +204,7 @@ func TestZotConfigACLRoundTrip(t *testing.T) {
 	if !zotHasBuilderAdminPolicy(data) {
 		t.Fatal("bex-builder admin policy must survive after adding myapp")
 	}
-	if !zotRepoGrants(data, "myapp", "app-myapp", zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, "myapp", "app-myapp", zotReadWriteActions, nil) {
 		t.Fatal("myapp must grant its own user read/create/update/delete")
 	}
 
@@ -239,7 +239,7 @@ func TestZotRepoGrantsIsExact(t *testing.T) {
 			"actions": anySlice(zotReadWriteActions),
 		}},
 	}
-	if zotRepoGrants(widenedUsers, "myapp", "app-myapp", zotReadWriteActions) {
+	if zotRepoGrantsWith(widenedUsers, "myapp", "app-myapp", zotReadWriteActions, nil) {
 		t.Error("a policy naming a second user must not count as converged")
 	}
 
@@ -250,7 +250,7 @@ func TestZotRepoGrantsIsExact(t *testing.T) {
 			"actions": anySlice(zotReadWriteActions),
 		}},
 	}
-	if zotRepoGrants(widenedActions, "snapshots/tea-a-sandbox/**", "snap-tea-a-sandbox", zotReadOnlyActions) {
+	if zotRepoGrantsWith(widenedActions, "snapshots/tea-a-sandbox/**", "snap-tea-a-sandbox", zotReadOnlyActions, nil) {
 		t.Error("a read-only grant must not be satisfied by a read/write policy")
 	}
 
@@ -262,7 +262,7 @@ func TestZotRepoGrantsIsExact(t *testing.T) {
 			"actions": []any{"delete", "read", "update", "create"},
 		}},
 	}
-	if !zotRepoGrants(shuffled, "myapp", "app-myapp", zotReadWriteActions) {
+	if !zotRepoGrantsWith(shuffled, "myapp", "app-myapp", zotReadWriteActions, nil) {
 		t.Error("action order must not trigger a needless rewrite")
 	}
 }
@@ -302,7 +302,7 @@ func TestZotConfigStorageMigration(t *testing.T) {
 	if !setZotStorage(data, c.canonicalStorage()) {
 		t.Fatal("historical storage policy was not migrated")
 	}
-	if !zotRepoGrants(data, "myapp", "app-myapp", zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, "myapp", "app-myapp", zotReadWriteActions, nil) {
 		t.Fatal("storage migration removed the existing per-App ACL")
 	}
 	if !zotHasBuilderAdminPolicy(data) {
@@ -348,7 +348,7 @@ func TestZotConfigIsolation(t *testing.T) {
 		if app == "beta" {
 			other = "alpha"
 		}
-		if zotRepoGrants(data, app, ZotUsername(other), zotReadWriteActions) {
+		if zotRepoGrantsWith(data, app, ZotUsername(other), zotReadWriteActions, nil) {
 			t.Errorf("%s's user must not be granted %s's repository — cross-tenant leak", other, app)
 		}
 	}
@@ -560,7 +560,7 @@ func TestPlatformBuilderRepositoryIsReadOnlyForAuthenticatedApps(t *testing.T) {
 	if !zotHasPlatformBuilderPolicy(data) {
 		t.Fatal("legacy config did not gain the shared builder read policy")
 	}
-	if zotRepoGrants(data, platformBuilderRepository, ZotUsername(platformBuilderRepository), zotReadWriteActions) {
+	if zotRepoGrantsWith(data, platformBuilderRepository, ZotUsername(platformBuilderRepository), zotReadWriteActions, nil) {
 		t.Fatal("colliding App replaced the platform builder read-only policy")
 	}
 
@@ -730,7 +730,7 @@ func TestEnsureCredsEndToEnd(t *testing.T) {
 
 	// zot-config is bootstrapped from the canonical base, ACL included.
 	data := storedConfig(t, c)
-	if !zotRepoGrants(data, testAppName, ZotUsername(testAppName), zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, testAppName, ZotUsername(testAppName), zotReadWriteActions, nil) {
 		t.Fatal("per-App ACL missing after bootstrap")
 	}
 	if !zotHasBuilderAdminPolicy(data) || !zotHasPlatformBuilderPolicy(data) {
@@ -802,7 +802,7 @@ func TestEnsureCredsRepairsWidenedACL(t *testing.T) {
 		t.Fatalf("EnsureCreds: %v", err)
 	}
 	data := storedConfig(t, c)
-	if !zotRepoGrants(data, testAppName, ZotUsername(testAppName), zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, testAppName, ZotUsername(testAppName), zotReadWriteActions, nil) {
 		t.Fatal("the App's own grant must survive the repair")
 	}
 	entry, _ := zotRepos(data)[testAppName].(map[string]any)
@@ -1104,10 +1104,10 @@ func TestEnsureCredsForDisjointWorkspaces(t *testing.T) {
 		t.Fatal("workspace B user missing")
 	}
 	data := storedConfig(t, c)
-	if !zotRepoGrants(data, a.Repo(), a.ZotUsername(), zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, a.Repo(), a.ZotUsername(), zotReadWriteActions, nil) {
 		t.Fatal("workspace A repo ACL missing")
 	}
-	if !zotRepoGrants(data, b.Repo(), b.ZotUsername(), zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, b.Repo(), b.ZotUsername(), zotReadWriteActions, nil) {
 		t.Fatal("workspace B repo ACL missing")
 	}
 	if !zotRepoUserGrants(data, a.LegacyRepo(), a.ZotUsername(), zotReadOnlyActions) {
@@ -1134,7 +1134,7 @@ func TestEnsureCredsForDualReadDisabledByDefault(t *testing.T) {
 	if zotRepoHasUser(data, scoped.LegacyRepo(), scoped.ZotUsername()) {
 		t.Fatal("dual-read grant on the legacy repo was issued with dual-read disabled")
 	}
-	if !zotRepoGrants(data, scoped.Repo(), scoped.ZotUsername(), zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, scoped.Repo(), scoped.ZotUsername(), zotReadWriteActions, nil) {
 		t.Fatal("scoped exclusive RW on its own repo missing")
 	}
 }
@@ -1157,7 +1157,7 @@ func TestEnsureCredsForPreservesUnlabeledSiblingACL(t *testing.T) {
 	if !zotRepoUserGrants(data, "web", scoped.ZotUsername(), zotReadOnlyActions) {
 		t.Fatal("dual-read READ grant missing")
 	}
-	if !zotRepoGrants(data, scoped.Repo(), scoped.ZotUsername(), zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, scoped.Repo(), scoped.ZotUsername(), zotReadWriteActions, nil) {
 		t.Fatal("scoped exclusive RW missing")
 	}
 }
@@ -1187,7 +1187,7 @@ func TestRevokeCredsForScopedLeavesLegacySibling(t *testing.T) {
 	if zotHasRepo(data, scoped.Repo()) {
 		t.Fatal("scoped repo ACL should be gone")
 	}
-	if !zotRepoGrants(data, "web", ZotUsername("web"), zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, "web", ZotUsername("web"), zotReadWriteActions, nil) {
 		t.Fatal("unlabeled sibling ACL was removed")
 	}
 	if zotRepoHasUser(data, "web", scoped.ZotUsername()) {
@@ -1313,4 +1313,15 @@ func TestEnsureCredsHashesAtTheCredentialCostAndMovesOlderEntries(t *testing.T) 
 	if after := readSecret(t, c, testZotNS, "zot-htpasswd").ResourceVersion; after != before {
 		t.Error("an entry at the credential cost was rewritten")
 	}
+}
+
+// ZotUsername returns the unlabeled/legacy Zot htpasswd username ("app-<appName>").
+func ZotUsername(appName string) string {
+	return identity.ForApp(appName, "").ZotUsername()
+}
+
+// PullSecretName returns the unlabeled/legacy pull-credential Secret name
+// ("reg-pull-<appName>").
+func PullSecretName(appName string) string {
+	return identity.ForApp(appName, "").PullSecretName()
 }

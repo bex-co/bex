@@ -5312,17 +5312,6 @@ func (r *AppReconciler) deleteOwnedMiddlewares(ctx context.Context, app *appv1al
 	return nil
 }
 
-func (r *AppReconciler) reconcileIPAllowListMiddleware(ctx context.Context, app *appv1alpha1.App) ([]string, error) {
-	active, stale, err := r.ensureIPAllowListMiddlewares(ctx, app)
-	if err != nil {
-		return nil, err
-	}
-	if err := r.deleteOwnedMiddlewares(ctx, app, stale); err != nil {
-		return nil, err
-	}
-	return active, nil
-}
-
 // appIDOrName is the Render-shaped service id stamped on the App CR, falling
 // back to the CR name for legacy/hand-applied Apps that carry no id label.
 func appIDOrName(app *appv1alpha1.App) string {
@@ -6978,13 +6967,6 @@ type cronRunObservation struct {
 	runs           []appv1alpha1.CronRun
 	pullRequeue    time.Duration
 	deletingFailed bool
-}
-
-// cronRuns lists the Jobs backing an App's cron (by labelApp — both the CronJob's
-// scheduled Jobs and one-off RunAt Jobs), newest first, capped at maxCronRuns.
-func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron *batchv1.CronJob) ([]appv1alpha1.CronRun, error) {
-	obs, err := r.observeCronRuns(ctx, app, cron, r.nowCron())
-	return obs.runs, err
 }
 
 // observeCronRuns projects the App's cron run history and bounds active runs

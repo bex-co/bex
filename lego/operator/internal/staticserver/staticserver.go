@@ -1558,10 +1558,6 @@ func splatCapture(stars []string, captures map[string]string) string {
 	return captures["splat"]
 }
 
-func expandDest(dest, splat string, allowAbsolute bool) (*url.URL, error) {
-	return expandDestCaptures(dest, []string{splat}, nil, allowAbsolute)
-}
-
 func expandDestCaptures(dest string, stars []string, captures map[string]string, allowAbsolute bool) (*url.URL, error) {
 	if len(dest) > maxRouteDestinationBytes {
 		return nil, errors.New("destination exceeds size limit")

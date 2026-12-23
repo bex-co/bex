@@ -40,7 +40,7 @@ func TestCacheRepositoryGetsTheSameExclusiveGrantAsTheImageRepository(t *testing
 	}
 	data := storedConfig(t, c)
 	for _, repo := range []string{id.Repo(), id.CacheRepo()} {
-		if !zotRepoGrants(data, repo, id.ZotUsername(), zotReadWriteActions) {
+		if !zotRepoGrantsWith(data, repo, id.ZotUsername(), zotReadWriteActions, nil) {
 			t.Errorf("repository %q is not granted exactly to %q; the cache push would be denied",
 				repo, id.ZotUsername())
 		}
@@ -72,7 +72,7 @@ func TestCrossWorkspaceCacheAccessIsDenied(t *testing.T) {
 	// other's cache repository.
 	for _, tc := range []struct{ owner, intruder identity.Identity }{{a, b}, {b, a}} {
 		for _, actions := range [][]string{zotReadWriteActions, zotReadOnlyActions} {
-			if zotRepoGrants(data, tc.owner.CacheRepo(), tc.intruder.ZotUsername(), actions) {
+			if zotRepoGrantsWith(data, tc.owner.CacheRepo(), tc.intruder.ZotUsername(), actions, nil) {
 				t.Errorf("%s may reach %s's cache %q", tc.intruder.ZotUsername(), tc.owner.ZotUsername(), tc.owner.CacheRepo())
 			}
 		}
@@ -97,7 +97,7 @@ func TestUnlabeledAppsGetACacheRepositoryToo(t *testing.T) {
 	if got, want := id.CacheRepo(), "legacyapp_cache"; got != want {
 		t.Errorf("legacy CacheRepo = %q, want %q", got, want)
 	}
-	if !zotRepoGrants(data, id.CacheRepo(), id.ZotUsername(), zotReadWriteActions) {
+	if !zotRepoGrantsWith(data, id.CacheRepo(), id.ZotUsername(), zotReadWriteActions, nil) {
 		t.Errorf("legacy App's cache repository %q is not granted to %q", id.CacheRepo(), id.ZotUsername())
 	}
 }
@@ -205,7 +205,7 @@ func TestASiblingNamedLikeThePriorCacheKeepsItsGrant(t *testing.T) {
 	}
 	ensureBoth()
 	first := storedConfig(t, c)
-	if !zotRepoGrants(first, sibling.Repo(), sibling.ZotUsername(), zotReadWriteActions) || zotRepoHasUser(first, sibling.Repo(), web.ZotUsername()) {
+	if !zotRepoGrantsWith(first, sibling.Repo(), sibling.ZotUsername(), zotReadWriteActions, nil) || zotRepoHasUser(first, sibling.Repo(), web.ZotUsername()) {
 		t.Fatalf("policies on web-cache's image repository = %v, want web-cache's grant alone", zotRepos(first)[sibling.Repo()])
 	}
 	converged := readSecret(t, c, testZotNS, "zot-config").ResourceVersion
@@ -218,7 +218,7 @@ func TestASiblingNamedLikeThePriorCacheKeepsItsGrant(t *testing.T) {
 		t.Fatalf("RevokeCredsFor(web): %v", err)
 	}
 	after := storedConfig(t, c)
-	if !zotRepoGrants(after, sibling.Repo(), sibling.ZotUsername(), zotReadWriteActions) {
+	if !zotRepoGrantsWith(after, sibling.Repo(), sibling.ZotUsername(), zotReadWriteActions, nil) {
 		t.Error("revoking web took web-cache's grant on its own image repository")
 	}
 	for _, repo := range []string{web.Repo(), web.CacheRepo()} {
@@ -255,7 +255,7 @@ func TestAnAppGivesBackItsPriorCacheGrant(t *testing.T) {
 			if zotRepoHasUser(data, id.PriorCacheRepo(), id.ZotUsername()) {
 				t.Errorf("web still holds %q, its cache's prior name", id.PriorCacheRepo())
 			}
-			if !zotRepoGrants(data, id.PriorCacheRepo(), "app-reader", zotReadOnlyActions) {
+			if !zotRepoGrantsWith(data, id.PriorCacheRepo(), "app-reader", zotReadOnlyActions, nil) {
 				t.Errorf("giving back web's claim on %q took another user's grant too", id.PriorCacheRepo())
 			}
 		})
@@ -278,7 +278,7 @@ func TestATombstonedRevocationLeavesALegacySiblingsGrant(t *testing.T) {
 	if err := c.RevokeCredsFor(ctx, scoped); err != nil {
 		t.Fatalf("RevokeCredsFor: %v", err)
 	}
-	if !zotRepoGrants(storedConfig(t, c), sibling.Repo(), sibling.ZotUsername(), zotReadWriteActions) {
+	if !zotRepoGrantsWith(storedConfig(t, c), sibling.Repo(), sibling.ZotUsername(), zotReadWriteActions, nil) {
 		t.Errorf("tombstoning hello took %s's grant on its own image repository", sibling.Repo())
 	}
 }

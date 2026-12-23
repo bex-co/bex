@@ -688,9 +688,9 @@ func TestQueryEgressBytesUsesExactRoutersForSharedBackend(t *testing.T) {
 	cl := publicAppMeterClient(t, app, "tea-one-static", "shared-static-server", "site.onbex.co", "www.example.com")
 	svc := NewService(&core.Base{Client: cl, Namespace: "default"}, nil, prom.URL, prom.Client())
 
-	quantity, ok := svc.queryEgressBytes(context.Background(), app, time.Now().Add(-time.Hour), time.Now())
-	if !ok || quantity != 50 {
-		t.Fatalf("queryEgressBytes: got quantity=%d ok=%v, want 50/true", quantity, ok)
+	quantity, _, ok, err := svc.queryEgressBytesEvidence(context.Background(), app, time.Now().Add(-time.Hour), time.Now())
+	if err != nil || !ok || quantity != 50 {
+		t.Fatalf("queryEgressBytesEvidence: got quantity=%d ok=%v err=%v, want 50/true", quantity, ok, err)
 	}
 	mu.Lock()
 	gotQuery := strings.Join(gotQueries, "\n")
@@ -783,7 +783,7 @@ func TestRemovedRouterTrafficMatchesMetricsAndMetersOnce(t *testing.T) {
 			base := &core.Base{Client: client, Namespace: "default", Clock: func() time.Time { return end.Add(time.Hour) }}
 			meter := NewService(base, st, prom.URL, prom.Client())
 			meter.catchUpAppMeterThrough(ctx, app, store.UsageKindEgressBytes, window)
-			if !meter.processAppMeterWindow(ctx, app, store.UsageKindEgressBytes, window) {
+			if meter.processAppMeterWindowResult(ctx, app, store.UsageKindEgressBytes, window) != appMeterWindowSuccess {
 				t.Fatal("reprocessed hour did not succeed")
 			}
 			key := usageKey{store.ResourceKindService, app.ID, store.UsageKindEgressBytes, "", window}
@@ -867,9 +867,9 @@ func TestQueryEgressBytesEmptyVectorIsSuccessfulZero(t *testing.T) {
 	cl := publicAppMeterClient(t, app, "tea-one-quiet", "tea-one-quiet", "quiet.onbex.co")
 	svc := NewService(&core.Base{Client: cl, Namespace: "default"}, nil, prom.URL, prom.Client())
 
-	quantity, ok := svc.queryEgressBytes(context.Background(), app, time.Now().Add(-time.Hour), time.Now())
-	if !ok || quantity != 0 {
-		t.Fatalf("empty Prometheus vector: got quantity=%d ok=%v, want successful zero", quantity, ok)
+	quantity, _, ok, err := svc.queryEgressBytesEvidence(context.Background(), app, time.Now().Add(-time.Hour), time.Now())
+	if err != nil || !ok || quantity != 0 {
+		t.Fatalf("empty Prometheus vector: got quantity=%d ok=%v err=%v, want successful zero", quantity, ok, err)
 	}
 }
 
@@ -899,9 +899,9 @@ func TestQueryEgressBytesRecordsHealthySourcesAndSkipsUnhealthyOnes(t *testing.T
 	cl := publicAppMeterClient(t, app, "tea-one-partial", "tea-one-partial", "partial.onbex.co")
 	svc := NewService(&core.Base{Client: cl, Namespace: "default"}, nil, prom.URL, prom.Client())
 
-	quantity, ok := svc.queryEgressBytes(context.Background(), app, time.Now().Add(-time.Hour), time.Now())
-	if !ok {
-		t.Fatalf("partial source health must record the healthy remainder, not defer the hour")
+	quantity, _, ok, err := svc.queryEgressBytesEvidence(context.Background(), app, time.Now().Add(-time.Hour), time.Now())
+	if err != nil || !ok {
+		t.Fatalf("partial source health must record the healthy remainder, not defer the hour: ok=%v err=%v", ok, err)
 	}
 	if quantity != 1500 {
 		t.Fatalf("healthy-source sum: got %d, want 1500 (http 1000 + direct 500, websocket skipped)", quantity)
@@ -918,8 +918,8 @@ func TestQueryEgressBytesDefersTheHourOnTransportErrors(t *testing.T) {
 	cl := publicAppMeterClient(t, app, "tea-one-transport", "tea-one-transport", "transport.onbex.co")
 	svc := NewService(&core.Base{Client: cl, Namespace: "default"}, nil, prom.URL, prom.Client())
 
-	if quantity, ok := svc.queryEgressBytes(context.Background(), app, time.Now().Add(-time.Hour), time.Now()); ok || quantity != 0 {
-		t.Fatalf("transport failure must defer the hour: quantity=%d ok=%v", quantity, ok)
+	if quantity, _, ok, err := svc.queryEgressBytesEvidence(context.Background(), app, time.Now().Add(-time.Hour), time.Now()); (ok && err == nil) || quantity != 0 {
+		t.Fatalf("transport failure must defer the hour: quantity=%d ok=%v err=%v", quantity, ok, err)
 	}
 }
 
@@ -944,9 +944,9 @@ func TestQueryEgressBytesAllSourcesUnhealthyRecordsSuccessfulZero(t *testing.T) 
 	cl := publicAppMeterClient(t, app, "tea-one-dark", "tea-one-dark", "dark.onbex.co")
 	svc := NewService(&core.Base{Client: cl, Namespace: "default"}, nil, prom.URL, prom.Client())
 
-	quantity, ok := svc.queryEgressBytes(context.Background(), app, time.Now().Add(-time.Hour), time.Now())
-	if !ok || quantity != 0 {
-		t.Fatalf("all-unhealthy hour must record a successful zero: quantity=%d ok=%v", quantity, ok)
+	quantity, _, ok, err := svc.queryEgressBytesEvidence(context.Background(), app, time.Now().Add(-time.Hour), time.Now())
+	if err != nil || !ok || quantity != 0 {
+		t.Fatalf("all-unhealthy hour must record a successful zero: quantity=%d ok=%v err=%v", quantity, ok, err)
 	}
 }
 
@@ -1728,7 +1728,7 @@ func TestPublicDatastoreEgressUsesExactProxyResource(t *testing.T) {
 	defer prom.Close()
 	svc := NewService(&core.Base{}, nil, prom.URL, prom.Client())
 	window := time.Date(2026, 7, 10, 10, 0, 0, 0, time.UTC)
-	got, ok := svc.queryDatastoreEgressBytes(context.Background(), datastoreEntry{
+	got, _, ok := svc.queryDatastoreEgressBytesEvidence(context.Background(), datastoreEntry{
 		ID: "db-one", Kind: store.ResourceKindPostgres, Public: true,
 	}, window, window.Add(time.Hour))
 	if !ok || got != 17 {
@@ -2676,4 +2676,35 @@ func TestBuildSourceBuildsMeterBuildSecondsOnly(t *testing.T) {
 			t.Errorf("a carrier recorded %s usage; it runs builds only", k.kind)
 		}
 	}
+}
+
+// processWindow measures one (app, window) triplet and upserts all three kinds,
+// the one-window seam these and the acceptance tests drive. The live loop calls
+// catchUpAppThrough so each meter owns an independent contiguous cursor. A
+// failure in one source never holds the other two meters back.
+func (s *Service) processWindow(ctx context.Context, app store.App, window time.Time) {
+	var wg sync.WaitGroup
+	for _, kind := range store.AppMeterKinds {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.processAppMeterWindowResult(ctx, app, kind, window)
+		}()
+	}
+	wg.Wait()
+}
+
+// processDatastoreWindow measures every applicable meter for one datastore.
+// The live loop gives each meter an independent cursor; this seam runs them
+// together for one window.
+func (s *Service) processDatastoreWindow(ctx context.Context, ds datastoreEntry, window time.Time) {
+	var wg sync.WaitGroup
+	for _, kind := range ds.meterKinds() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.processDatastoreMeterWindow(ctx, ds, kind, window)
+		}()
+	}
+	wg.Wait()
 }

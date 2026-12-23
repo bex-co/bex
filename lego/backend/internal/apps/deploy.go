@@ -3293,19 +3293,14 @@ func (s *Service) preflightBlueprintEnv(ctx context.Context, st parsedStack) err
 	return nil
 }
 
-// parseStack parses + fully validates + env-resolves a render.yaml into the ordered
-// resource set, with no writes and no cluster access — the all-or-nothing gate.
-// Every per-entry problem is reported with the offending name so the caller can
-// list it; the whole parse fails on the first error (w1/m24 DoD: nothing
-// half-created).
-func parseStack(req DeployRequest) (parsedStack, error) {
-	st, _, err := compileStack(req)
-	return st, err
-}
-
-// compileStack is the single strict source-to-apply preparation boundary. It
-// returns both views so callers needing resource inventory never recompile a
-// manifest that has already passed the canonical compiler.
+// compileStack parses + fully validates + env-resolves a render.yaml into the
+// ordered resource set, with no writes and no cluster access — the
+// all-or-nothing gate and the single strict source-to-apply preparation
+// boundary. Every per-entry problem is reported with the offending name so the
+// caller can list it; the whole parse fails on the first error (w1/m24 DoD:
+// nothing half-created). It returns both views so callers needing resource
+// inventory never recompile a manifest that has already passed the canonical
+// compiler.
 func compileStack(req DeployRequest) (parsedStack, BlueprintIR, error) {
 	source, ir, problems := compileBlueprintIRFor(req.Manifest, req.resourceSuffix)
 	if len(problems) > 0 {

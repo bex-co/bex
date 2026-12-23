@@ -18,7 +18,6 @@ package core
 
 import (
 	"context"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -141,12 +140,11 @@ func TestTraefikRouterNamesIncludeTheWebEntrypointRouter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TraefikRouterNamesForIngress: %v", err)
 	}
-	re := regexp.MustCompile(TraefikRouterMatcher(names))
-	if !re.MatchString("web-default-ws-egress-fixture-ws-test@kubernetes") {
-		t.Fatalf("matcher for %v misses the web entrypoint router", names)
+	if !slices.Contains(names, "web-default-ws-egress-fixture-ws-test@kubernetes") {
+		t.Fatalf("router names %v miss the web entrypoint router", names)
 	}
-	if !re.MatchString("default-ws-egress-fixture-ws-test@kubernetes") {
-		t.Fatalf("matcher for %v dropped the pre-split router name", names)
+	if !slices.Contains(names, "default-ws-egress-fixture-ws-test@kubernetes") {
+		t.Fatalf("router names %v dropped the pre-split router name", names)
 	}
 }
 
@@ -190,26 +188,6 @@ func TestTraefikRouterNamesPinNormalizedCollisionHashes(t *testing.T) {
 	}
 	if !slices.Equal(names, want) {
 		t.Fatalf("collision names: got %v, want pinned Traefik names %v", names, want)
-	}
-}
-
-func TestTraefikRouterMatcherDoesNotOverlapSimilarNames(t *testing.T) {
-	matcher := TraefikRouterMatcher([]string{
-		"default-web-web-onbex-co@kubernetes",
-		"default-web-web-example-com@kubernetes",
-	})
-	re := regexp.MustCompile(matcher)
-	if !re.MatchString("default-web-web-onbex-co@kubernetes") {
-		t.Fatalf("matcher %q did not match its exact router", matcher)
-	}
-	for _, other := range []string{
-		"default-web-api-web-onbex-co@kubernetes",
-		"default-web-web-onbex-co-extra@kubernetes",
-		"prefix-default-web-web-onbex-co@kubernetes",
-	} {
-		if re.MatchString(other) {
-			t.Errorf("matcher %q crossed into %q", matcher, other)
-		}
 	}
 }
 

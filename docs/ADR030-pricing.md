@@ -189,7 +189,7 @@ Besides the gates in the table above, two limits follow the plan since w7/m429: 
 | Limit | Team seats (pricing), Unlimited workspace members (features by plan) | store.LimitsFor MaxMembers |
 | Limit | Workspace user roles (pricing), Additional member roles (features by plan) | store.LimitsFor AllowedRoles |
 | Limit | Workspaces (pricing) | core.OrganizationPlan: a Scale or Enterprise workspace is an organization's primary, whose Owners add any number of workspaces under its one plan fee; Hobby and Pro have no org (ADR115); per user, store.LimitsFor MaxWorkspacesPerUser |
-| Limit | Organization user roles (pricing) | core.OrganizationRoles, store.OrgRoles: Owner, Member and Guest on Scale and Enterprise, none below (ADR115 D4) |
+| Limit | Organization user roles (pricing) | core.OrganizationPlan, store.OrgRoles: Owner, Member and Guest on Scale and Enterprise, none below (ADR115 D4) |
 | Limit | Increased number of included custom domains (features by plan) | core.IncludedCustomDomains |
 | Limit | Increased retention of past builds for rollbacks (features by plan) | core.KeptBuilds |
 | Limit | Default concurrent sandboxes per group (pricing) | core.ConcurrentSandboxes (w7/069, w22/039, w41/002): 100 on Hobby, 5,000 on Pro, 10,000 on Scale and Enterprise, in each of a workspace's sandbox groups; Render's "Some new workspaces start at 1,000" is its discretion, not applied |

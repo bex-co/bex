@@ -710,12 +710,6 @@ func (r *AppReconciler) collectDiskWriterPods(ctx context.Context, app *appv1alp
 	return objects, hasBackupWriter, nil
 }
 
-// snapshotPrefixFor is the object-store prefix a disk's snapshots live under —
-// shared with the backend so a listing and a Job agree on where to look.
-func snapshotPrefixFor(app *appv1alpha1.App) string {
-	return disksnapshot.DiskPrefix(diskSnapshotWorkspace(app), app.Name)
-}
-
 // --- Restore (ADR082 D5) ---
 
 const (

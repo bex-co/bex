@@ -171,13 +171,6 @@ func parseQValue(params string) float64 {
 	return q
 }
 
-// acceptsIdentity reports a client that takes a page with no content coding:
-// every client but one that refused it, by identity;q=0 or, with no identity
-// member of its own, by *;q=0 (RFC 9110 §12.5.3).
-func acceptsIdentity(header string) bool {
-	return parseAcceptEncoding(header).identity
-}
-
 // acceptsCoding reports whether acceptValues accepts the specific lower-cased
 // non-identity coding per RFC 9110 §12.5.3.
 func acceptsCoding(acceptValues []string, target string) bool {
@@ -194,14 +187,6 @@ func acceptsCoding(acceptValues []string, target string) bool {
 		}
 	}
 	return effectiveAccepted(targetQ, starQ > 0)
-}
-
-// encodingAccepted reports whether every non-empty, non-identity coding in
-// contentEncoding is accepted by acceptHeader (nonzero q), or contentEncoding
-// is unencoded and acceptsIdentity(acceptHeader) holds.
-func encodingAccepted(acceptHeader string, contentEncoding []string) bool {
-	values := []string{acceptHeader}
-	return encodingAcceptedPrefs(parseAcceptEncoding(values...), values, contentEncoding)
 }
 
 // encodingAcceptedPrefs checks contentEncoding against pre-parsed prefs (and

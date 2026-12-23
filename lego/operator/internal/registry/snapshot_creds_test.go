@@ -53,12 +53,12 @@ func TestSnapshotACLIsReadOnly(t *testing.T) {
 	data := mustDecode(t, (&Creds{}).baseZotConfig())
 	setZotRepoPolicy(data, glob, user, zotReadOnlyActions)
 
-	if !zotRepoGrants(data, glob, user, zotReadOnlyActions) {
+	if !zotRepoGrantsWith(data, glob, user, zotReadOnlyActions, nil) {
 		t.Fatal("read-only policy not detected after add")
 	}
 	// The read/write grant used for per-App repos must NOT be satisfied by the
 	// read-only entry (guards accidental privilege widening).
-	if zotRepoGrants(data, glob, user, zotReadWriteActions) {
+	if zotRepoGrantsWith(data, glob, user, zotReadWriteActions, nil) {
 		t.Fatal("snapshot ACL must not satisfy the read/write policy check")
 	}
 
@@ -82,7 +82,7 @@ func TestSnapshotACLRemoveRoundTrip(t *testing.T) {
 	if zotHasRepo(data, "snapshots/tea-a-sandbox/**") {
 		t.Fatal("a's entry should be gone")
 	}
-	if !zotRepoGrants(data, "snapshots/tea-b-sandbox/**", "snap-tea-b-sandbox", zotReadOnlyActions) {
+	if !zotRepoGrantsWith(data, "snapshots/tea-b-sandbox/**", "snap-tea-b-sandbox", zotReadOnlyActions, nil) {
 		t.Fatal("b's entry must survive a's removal")
 	}
 }
@@ -133,7 +133,7 @@ func TestEnsureSnapshotCredsEndToEnd(t *testing.T) {
 	if err := c.Client.Get(ctx, client.ObjectKey{Namespace: "bex-registry", Name: "zot-config"}, &cfg); err != nil {
 		t.Fatalf("zot-config should be bootstrapped: %v", err)
 	}
-	if !zotRepoGrants(mustDecode(t, cfg.Data[zotConfigKey]), SnapshotRepoGlob(ns), SnapshotZotUsername(ns), zotReadOnlyActions) {
+	if !zotRepoGrantsWith(mustDecode(t, cfg.Data[zotConfigKey]), SnapshotRepoGlob(ns), SnapshotZotUsername(ns), zotReadOnlyActions, nil) {
 		t.Fatal("read-only ACL missing")
 	}
 
@@ -262,10 +262,10 @@ func TestSnapshotCredsCrossNamespaceIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// a's user must not appear in b's ACL entry and vice versa.
-	if zotRepoGrants(mustDecode(t, cfg.Data[zotConfigKey]), SnapshotRepoGlob("tea-a-sandbox"), "snap-tea-b-sandbox", zotReadOnlyActions) {
+	if zotRepoGrantsWith(mustDecode(t, cfg.Data[zotConfigKey]), SnapshotRepoGlob("tea-a-sandbox"), "snap-tea-b-sandbox", zotReadOnlyActions, nil) {
 		t.Fatal("b's user must not read a's snapshots")
 	}
-	if zotRepoGrants(mustDecode(t, cfg.Data[zotConfigKey]), SnapshotRepoGlob("tea-b-sandbox"), "snap-tea-a-sandbox", zotReadOnlyActions) {
+	if zotRepoGrantsWith(mustDecode(t, cfg.Data[zotConfigKey]), SnapshotRepoGlob("tea-b-sandbox"), "snap-tea-a-sandbox", zotReadOnlyActions, nil) {
 		t.Fatal("a's user must not read b's snapshots")
 	}
 }

@@ -714,7 +714,7 @@ func TestPGCronRunOOMMemoryLimitRoundTrip(t *testing.T) {
 	// Reconciler projects an OOM-killed CronRun with its captured memory limit
 	// and a non-OOM failed run without one.
 	rec := &Reconciler{Store: st}
-	rec.recordCronRunFacts(ctx, app.ID, []appv1alpha1.CronRun{
+	rec.recordCronRunFactsWithImage(ctx, app.ID, []appv1alpha1.CronRun{
 		{
 			Name:          "nightly-oom",
 			StartedAt:     base.Add(-2 * time.Minute).Format(time.RFC3339),
@@ -732,7 +732,7 @@ func TestPGCronRunOOMMemoryLimitRoundTrip(t *testing.T) {
 			FailureReason: appv1alpha1.CronRunReasonNonZeroExit,
 			ExitCode:      new(int32(1)),
 		},
-	})
+	}, "")
 
 	// Simulate a pre-migration OOM row written without memory_limit (column default '').
 	legacySourceKey := cronRunSourceKey(app.ID, "nightly-legacy", cronRunEnded)

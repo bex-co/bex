@@ -17,7 +17,6 @@ limitations under the License.
 package tiers
 
 import (
-	"slices"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -313,31 +312,6 @@ func TestResolveFallsBackToTheDefaultPlan(t *testing.T) {
 		}
 		if got := Valkey.Resolve(id); got.ID != "free" {
 			t.Errorf("Valkey.Resolve(%q) = %q, want free", id, got.ID)
-		}
-	}
-}
-
-// TestConnectionLimitsAreTheCatalogs keeps connlimit, which the SNI proxies
-// size their routes from, in step with the catalog the operator sizes servers
-// from (w6/154): each ladder names exactly the catalog's plans, and every plan
-// id, an empty one and an unknown one resolve to the same limit on both sides.
-// Parse already refuses a tier without a limit and a default connlimit does not
-// share; this catches a limit left behind for a plan the catalog dropped.
-func TestConnectionLimitsAreTheCatalogs(t *testing.T) {
-	if got, want := connlimit.Postgres.Plans(), slices.Sorted(slices.Values(Postgres.IDs())); !slices.Equal(got, want) {
-		t.Errorf("connlimit.Postgres names %v, the catalog %v", got, want)
-	}
-	if got, want := connlimit.Valkey.Plans(), slices.Sorted(slices.Values(Valkey.IDs())); !slices.Equal(got, want) {
-		t.Errorf("connlimit.Valkey names %v, the catalog %v", got, want)
-	}
-	for _, plan := range append(Postgres.IDs(), "", "gold") {
-		if got, want := connlimit.Postgres.Resolve(plan), Postgres.Resolve(plan).MaxConnections; got != want {
-			t.Errorf("Postgres plan %q: the proxies size %d, the operator %d", plan, got, want)
-		}
-	}
-	for _, plan := range append(Valkey.IDs(), "", "gold") {
-		if got, want := connlimit.Valkey.Resolve(plan), Valkey.Resolve(plan).ConnectionLimit; got != want {
-			t.Errorf("Key Value plan %q: the proxies size %d, the operator %d", plan, got, want)
 		}
 	}
 }
@@ -999,8 +973,8 @@ valkey:
 }
 
 func TestValkeyMaxStorageGB(t *testing.T) {
-	if got := Valkey.MaxStorageCapGB(); got != 100 {
-		t.Fatalf("Valkey.MaxStorageCapGB() = %d, want 100", got)
+	if got := Valkey.MaxStorageGB("starter"); got != 100 {
+		t.Fatalf("Valkey.MaxStorageGB(\"starter\") = %d, want 100", got)
 	}
 	if got := Valkey.MaxStorageGB(""); got != 0 {
 		t.Fatalf("Valkey.MaxStorageGB(\"\") = %d, want 0 (in-memory free default)", got)

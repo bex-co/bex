@@ -103,12 +103,9 @@ const (
 // caller serves identity and does not cache the outcome.
 var errEncodeBusy = errors.New("staticserver: brotli encode capacity reached")
 
-// brotliVariantKey names the cached br variant of an object key. The leading
-// NUL can never begin a key built by Site.keyFor, so no request path can name
-// (and be served) a variant's bytes as if they were an identity object.
-func brotliVariantKey(key string) string { return variantKey(codingBrotli, key) }
-
-// variantKey names the cached variant of key in coding (same NUL-prefix rule).
+// variantKey names the cached variant of key in coding. The leading NUL can
+// never begin a key built by Site.keyFor, so no request path can name (and be
+// served) a variant's bytes as if they were an identity object.
 func variantKey(coding, key string) string { return "\x00" + coding + "\x00" + key }
 
 // compression is where Render compresses a media type, which decides its tag

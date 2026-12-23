@@ -183,10 +183,11 @@ func fullyMountedRootMux(t *testing.T) *http.ServeMux {
 	// Enables the RFC 9728 discovery mount (resourceMetadataURL != "").
 	srv.OAuthIssuer = "https://oauth.example"
 	srv.OAuthResource = "https://api.example/mcp"
-	mux, err := srv.rootMux()
+	muxes, err := srv.composedMuxes()
 	if err != nil {
-		t.Fatalf("rootMux: %v", err)
+		t.Fatalf("composedMuxes: %v", err)
 	}
+	mux := muxes.root
 	return mux
 }
 

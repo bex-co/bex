@@ -50,11 +50,6 @@ type expoOptions struct {
 	doer httpDoer
 }
 
-// WithHTTPClient supplies a fake or instrumented client for tests.
-func WithHTTPClient(client httpDoer) Option {
-	return func(o *expoOptions) { o.doer = client }
-}
-
 type expoTransport struct {
 	accessToken string
 	sendURL     string

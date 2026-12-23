@@ -264,15 +264,11 @@ func imageNetworkProcessPort(app *appv1alpha1.App, configured bool) int32 {
 	return 0
 }
 
-// resolveImageNetwork is deliberately scoped to the App's own built repository.
-// An arbitrary image host can never receive platform registry credentials; a
-// prebuilt image (web, w4/m243; private, w6/095) is read anonymously, or with
-// the workspace registry credential bound to this App for that image's host.
-func (r *AppReconciler) resolveImageNetwork(ctx context.Context, app *appv1alpha1.App, image string) (string, int, error) {
-	resolved, port, _, _, err := r.resolveImageNetworkWithUser(ctx, app, image)
-	return resolved, port, err
-}
-
+// resolveImageNetworkWithUser is deliberately scoped to the App's own built
+// repository. An arbitrary image host can never receive platform registry
+// credentials; a prebuilt image (web, w4/m243; private, w6/095) is read
+// anonymously, or with the workspace registry credential bound to this App for
+// that image's host.
 func (r *AppReconciler) resolveImageNetworkWithUser(ctx context.Context, app *appv1alpha1.App, image string) (string, int, string, bool, error) {
 	if !app.Spec.HasImagePorts() {
 		return image, int(releaseRuntimeSpec(app).EffectivePort()), "", false, nil

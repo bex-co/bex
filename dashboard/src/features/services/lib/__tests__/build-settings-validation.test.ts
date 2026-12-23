@@ -7,7 +7,7 @@ import {
 } from "../build-settings-validation";
 
 // w21/045: the vectors below are the server's. lego/backend/internal/store's
-// TestRootDirProblemVectors pins the same table against ValidRootDir and
+// TestRootDirProblemVectors pins the same table against RootDirProblem and
 // NormalizeRootDir; change one and change the other.
 const TOO_LONG = "services.buildPathTooLong";
 const CONTROL = "services.buildPathControlChar";

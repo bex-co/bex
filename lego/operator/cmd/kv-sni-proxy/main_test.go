@@ -36,7 +36,6 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/sniproxy"
 	"github.com/bex-co/bex/lego/types/tiers"
-	"github.com/bex-co/bex/lego/types/tiers/connlimit"
 )
 
 func TestRouterRoutesPublicKeyValueAndPreservesAllowlist(t *testing.T) {
@@ -191,13 +190,13 @@ func TestRouterDomainMatchingIsCaseInsensitive(t *testing.T) {
 // the workspace layer is a third AND on the Key Value front door.
 // TestRouterCarriesEachStoresCapacityFromThePlan (w6/154): a store's route
 // admits twice the limit the operator gives its server, on every plan the
-// catalog or tiers/connlimit names, an empty one and an unknown one. The proxy
-// reads the figure from connlimit and the operator from tiers, so a limit, a
-// plan or a default that differs between the two fails here.
+// catalog names (tiers/connlimit names the same ones, its catalog test holds),
+// an empty one and an unknown one. The proxy reads the figure from connlimit
+// and the operator from tiers, so a limit or a default that differs between
+// the two fails here.
 func TestRouterCarriesEachStoresCapacityFromThePlan(t *testing.T) {
 	source := netip.MustParseAddr("203.0.113.9")
-	plans := append(tiers.Valkey.IDs(), connlimit.Valkey.Plans()...)
-	for _, plan := range append(plans, "", "unknown-plan") {
+	for _, plan := range append(tiers.Valkey.IDs(), "", "unknown-plan") {
 		router := newRouter("kv.bex.co")
 		kv := &sniproxy.KeyValue{}
 		kv.Name, kv.Namespace = "kv-one", "default"

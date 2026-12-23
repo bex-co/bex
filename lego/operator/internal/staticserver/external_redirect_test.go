@@ -59,11 +59,11 @@ func TestRedirectDestinationRefusals(t *testing.T) {
 		"http://127.1/health", "http://0177.0.0.1/", "http://0x7f.0.0.1/", "http://127.0x1/", "http://2130706433/",
 		"https://[fe80::1%25eth0]/x", "https://[example.com]/x", "https://example.com:0/x", "https://example.com:99999/x",
 	} {
-		if _, err := expandDest(dest, "a", true); err == nil {
+		if _, err := expandDestCaptures(dest, []string{"a"}, nil, true); err == nil {
 			t.Errorf("redirect destination %q accepted", dest)
 		}
 	}
-	if _, err := expandDest("https://host.example/x", "", false); err == nil {
+	if _, err := expandDestCaptures("https://host.example/x", []string{""}, nil, false); err == nil {
 		t.Error("absolute rewrite destination accepted")
 	}
 }

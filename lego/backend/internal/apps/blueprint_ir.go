@@ -74,22 +74,6 @@ type BlueprintIR struct {
 	Resources []BlueprintResourceIR
 }
 
-// BlueprintExtensionBuilder reads the reviewed local extension after schema
-// validation. It intentionally has no legacy builder fallback: accepting the
-// unnamespaced spelling would make a filename-based dialect ambiguous.
-func BlueprintExtensionBuilder(resource BlueprintResourceIR) (string, bool) {
-	extension, ok := resource.Fields["x-bex"]
-	if !ok || extension.Null {
-		return "", false
-	}
-	object, ok := extension.Value.(map[string]any)
-	if !ok {
-		return "", false
-	}
-	builder, ok := object["builder"].(string)
-	return builder, ok
-}
-
 // BlueprintPlanOperation is intentionally small at this stage. Field-specific
 // policies add conflict/unsupported actions without forcing adapters to invent
 // their own action vocabulary.

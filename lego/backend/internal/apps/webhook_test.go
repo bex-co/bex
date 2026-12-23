@@ -974,3 +974,30 @@ func TestPushEventCommitInfo(t *testing.T) {
 		t.Errorf("bad timestamp must keep hash and drop authorAt, got %+v", info)
 	}
 }
+
+// recordBranchDeleted is ServeHTTP's pass over one scope for a URL-matched
+// branch delete, without the delivery's replay claim.
+func (h *GitWebhook) recordBranchDeleted(ctx context.Context, repo gitRepository, branch, deliveryKey, scope string) ([]string, error) {
+	if branch == "" {
+		return []string{}, nil
+	}
+	candidates, err := h.repoCandidates(ctx, repo, false, scope)
+	if err != nil {
+		return nil, err
+	}
+	return h.recordBranchDeletedCandidates(ctx, branchCandidates(candidates, branch), branch, deliveryKey), nil
+}
+
+// redeployMatching is ServeHTTP's pass over one scope for a URL-matched push,
+// without the delivery's replay claim and Blueprint auto-sync.
+func (h *GitWebhook) redeployMatching(ctx context.Context, ev pushEvent, branch, scope string) (redeployed []string, tenants map[string]struct{}, err error) {
+	candidates, err := h.repoCandidates(ctx, ev.Repository, false, scope)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := h.prepareCheckedPush(ctx, ev, branch, candidates); err != nil {
+		return nil, nil, err
+	}
+	redeployed, tenants, err = h.redeployCandidates(ctx, ev, branch, candidates)
+	return redeployed, tenants, err
+}

@@ -343,7 +343,7 @@ func TestBlueprintSourceSwitchLeavesTheFormerRepositoryBehind(t *testing.T) {
 			if tc.repo == "" || tc.suspended {
 				return
 			}
-			if _, err := svc.redeploy(ctx, existing.Name, store.CommitInfo{}); err != nil {
+			if _, err := svc.redeployFetched(ctx, getApp(t, cl, existing.Name), store.CommitInfo{}); err != nil {
 				t.Fatal(err)
 			}
 			check("after the next deploy", tc.secret)

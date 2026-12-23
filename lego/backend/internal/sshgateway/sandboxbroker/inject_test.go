@@ -72,9 +72,9 @@ func TestMatchPath(t *testing.T) {
 		{"/a/*", "/a//b", true},
 	}
 	for _, tc := range cases {
-		got := MatchPath(tc.pattern, tc.path)
+		got := matchCleanPath(tc.pattern, normalizeRequestPath(tc.path))
 		if got != tc.want {
-			t.Errorf("MatchPath(%q, %q) = %v, want %v", tc.pattern, tc.path, got, tc.want)
+			t.Errorf("matchCleanPath(%q, normalizeRequestPath(%q)) = %v, want %v", tc.pattern, tc.path, got, tc.want)
 		}
 	}
 }
@@ -105,31 +105,31 @@ func TestMatchCredentialAndNonCombination(t *testing.T) {
 	}
 
 	// Overlapping POST /v1/users matches both cred-a and cred-z; cred-a wins deterministically.
-	winner, overlap := MatchCredential(creds, "API.Example.COM.", "post", "/v1/users?limit=10")
+	winner, overlap := matchCredentialPaths(creds, "API.Example.COM.", "post", "/v1/users?limit=10", "")
 	if winner == nil || winner.ID != "cred-a" || !overlap {
 		t.Fatalf("overlap match = (%v, %v), want (cred-a, true)", winner, overlap)
 	}
 
 	// Single match: POST /v1/users/42 matches only cred-z.
-	winner, overlap = MatchCredential(creds, "api.example.com", "POST", "/v1/users/42")
+	winner, overlap = matchCredentialPaths(creds, "api.example.com", "POST", "/v1/users/42", "")
 	if winner == nil || winner.ID != "cred-z" || overlap {
 		t.Fatalf("single match = (%v, %v), want (cred-z, false)", winner, overlap)
 	}
 
 	// Non-matching method: DELETE /v1/users matches none.
-	winner, overlap = MatchCredential(creds, "api.example.com", "DELETE", "/v1/users")
+	winner, overlap = matchCredentialPaths(creds, "api.example.com", "DELETE", "/v1/users", "")
 	if winner != nil || overlap {
 		t.Fatalf("method mismatch = (%v, %v), want (nil, false)", winner, overlap)
 	}
 
 	// Non-matching path: GET /v1 matches neither /v1/* nor /v1/**.
-	winner, overlap = MatchCredential(creds, "api.example.com", "GET", "/v1")
+	winner, overlap = matchCredentialPaths(creds, "api.example.com", "GET", "/v1", "")
 	if winner != nil || overlap {
 		t.Fatalf("path mismatch = (%v, %v), want (nil, false)", winner, overlap)
 	}
 
 	// Empty methods and empty paths match any method/path on matching domain.
-	winner, overlap = MatchCredential(creds, "other.example.com", "PATCH", "/anything/at/all")
+	winner, overlap = matchCredentialPaths(creds, "other.example.com", "PATCH", "/anything/at/all", "")
 	if winner == nil || winner.ID != "cred-any" || overlap {
 		t.Fatalf("wildcard method/path = (%v, %v), want (cred-any, false)", winner, overlap)
 	}
@@ -148,17 +148,17 @@ func TestMatchCredentialEarliestCreatedWins(t *testing.T) {
 		{ID: "cred-y", Domain: "httpbin.org", Methods: []string{"POST"}, Value: "tie", CreatedAt: first},
 	}
 
-	winner, overlap := MatchCredential(creds, "httpbin.org", "GET", "/headers")
+	winner, overlap := matchCredentialPaths(creds, "httpbin.org", "GET", "/headers", "")
 	if winner == nil || winner.ID != "cred-z" || !overlap {
 		t.Fatalf("GET = (%v, %v), want (cred-z, true): the earliest-created match", winner, overlap)
 	}
-	winner, overlap = MatchCredential(creds, "httpbin.org", "POST", "/post")
+	winner, overlap = matchCredentialPaths(creds, "httpbin.org", "POST", "/post", "")
 	if winner == nil || winner.ID != "cred-y" || !overlap {
 		t.Fatalf("POST = (%v, %v), want (cred-y, true): equal creation times fall back to the id", winner, overlap)
 	}
 	// The caller's slice keeps its order.
 	if creds[0].ID != "cred-a" || creds[1].ID != "cred-z" || creds[2].ID != "cred-y" {
-		t.Fatalf("MatchCredential reordered its input: %v", creds)
+		t.Fatalf("matchCredentialPaths reordered its input: %v", creds)
 	}
 }
 

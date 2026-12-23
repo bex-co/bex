@@ -23,7 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// mcp_parity.go classifies bex's MCP tools against the pinned upstream surface
+// mcp_parity_ledger_test.go classifies bex's MCP tools against the pinned upstream surface
 // (render_mcp.go). It is the MCP counterpart of internal/rendertest's allowlist,
 // which does the same job for REST.
 //

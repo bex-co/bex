@@ -253,19 +253,15 @@ services:
 	if _, problems := CompileBlueprintSource(manifest); len(problems) != 0 {
 		t.Fatalf("x-bex problems = %+v", problems)
 	}
-	source, problems := CompileBlueprintSource(manifest)
-	if len(problems) != 0 {
-		t.Fatalf("x-bex source problems = %+v", problems)
+	st := parseBlueprintStackForTest(t, manifest)
+	if len(st.services) != 1 {
+		t.Fatalf("services = %d, want 1", len(st.services))
 	}
-	ir, irProblems := NormalizeBlueprintIR(source)
-	if len(irProblems) != 0 || len(ir.Resources) != 1 {
-		t.Fatalf("x-bex normalization = resources %#v problems %+v", ir.Resources, irProblems)
-	}
-	if builder, ok := BlueprintExtensionBuilder(ir.Resources[0]); !ok || builder != "dockerfile" {
-		t.Fatalf("x-bex builder = %q, %v", builder, ok)
+	if builder := st.services[0].req.Builder; builder != "dockerfile" {
+		t.Fatalf("x-bex builder = %q, want dockerfile", builder)
 	}
 
-	_, problems = CompileBlueprintSource(strings.Replace(manifest, "builder: auto", "unknown: true", 1))
+	_, problems := CompileBlueprintSource(strings.Replace(manifest, "builder: auto", "unknown: true", 1))
 	if findBlueprintProblem(problems, "BLUEPRINT_SCHEMA_INVALID") == nil {
 		t.Fatalf("unknown x-bex problems = %+v", problems)
 	}

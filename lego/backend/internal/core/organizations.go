@@ -209,16 +209,6 @@ func NewWorkspaceInOrganizationError(workspaceID string) *CodedError {
 // and a downgrade out of it dissolves the org.
 func OrganizationPlan(plan string) bool { return PlanAllows(plan, FeatureOrganizations) }
 
-// OrganizationRoles are the org roles a plan offers: Render's pricing table
-// reads "Organization user roles: — | — | Owner, Member, Guest | Owner,
-// Member, Guest". None below Scale, where there is no org.
-func OrganizationRoles(plan string) []string {
-	if !OrganizationPlan(plan) {
-		return nil
-	}
-	return []string{OrgRoleOwner, OrgRoleMember, OrgRoleGuest}
-}
-
 // OrganizationBillingLimit is Render's cap: "Each org supports up to two total
 // members with the Billing role" (render.com/docs/organizations).
 const OrganizationBillingLimit = 2

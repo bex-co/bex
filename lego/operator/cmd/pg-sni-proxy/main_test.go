@@ -40,7 +40,6 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/sniproxy"
 	"github.com/bex-co/bex/lego/types/tiers"
-	"github.com/bex-co/bex/lego/types/tiers/connlimit"
 )
 
 // buildClientHello constructs a minimal TLS 1.3-shaped ClientHello record
@@ -679,11 +678,11 @@ func TestTrustedProxySourceRoutesDatabaseAllowlist(t *testing.T) {
 // figure); every pooler, the primary's and each replica's own (w6/m467), takes
 // PgBouncer's client limit. A plan change reaches the route on the next watch
 // event. The proxy reads the figure from tiers/connlimit and the operator from
-// tiers (w6/154), so every plan either names is checked against the operator's.
+// tiers (w6/154), so every catalog plan is checked against the operator's; the
+// two name the same plans (tiers/connlimit's catalog test).
 func TestRouterCarriesEachRoutesCapacityFromThePlan(t *testing.T) {
 	source := netip.MustParseAddr("203.0.113.9")
-	plans := append(tiers.Postgres.IDs(), connlimit.Postgres.Plans()...)
-	for _, plan := range append(plans, "", "unknown-plan") {
+	for _, plan := range append(tiers.Postgres.IDs(), "", "unknown-plan") {
 		router := newRouter("db.bex.co")
 		db := &sniproxy.Database{
 			ObjectMeta: metav1.ObjectMeta{Name: "mydb", Namespace: "tenant-ns"},

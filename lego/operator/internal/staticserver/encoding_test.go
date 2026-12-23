@@ -485,7 +485,7 @@ func TestIncompressibleBodiesAreStillEncoded(t *testing.T) {
 		t.Fatalf("random bytes shrank to %d br bytes from %d", first.Body.Len(), len(noise))
 	}
 	assertEncoded(t, "incompressible gzip", doWith(h, http.MethodGet, "/noise.txt", brHeader("gzip")), codingGzip, noise)
-	if v, ok := h.cache.get(brotliVariantKey(cachedKey("noise.txt"))); !ok || v.negative {
+	if v, ok := h.cache.get(variantKey(codingBrotli, cachedKey("noise.txt"))); !ok || v.negative {
 		t.Fatalf("incompressible br variant cache = %v %v, want the cached variant", ok, v.negative)
 	}
 	defer holdSiteEncode(t, h)() // a further encode attempt would have no slot
@@ -501,7 +501,7 @@ func TestBrotliVariantCachedOncePerKey(t *testing.T) {
 	first := doWith(h, http.MethodGet, "/app.js", brHeader("br"))
 	assertBrotli(t, "first", first, body)
 
-	vkey := brotliVariantKey(cachedKey("app.js"))
+	vkey := variantKey(codingBrotli, cachedKey("app.js"))
 	v, ok := h.cache.get(vkey)
 	if !ok || !bytes.Equal(v.Body, first.Body.Bytes()) {
 		t.Fatal("encoded variant was not cached")
@@ -540,7 +540,7 @@ func TestBrotliDegradesToIdentityUnderBudget(t *testing.T) {
 
 	h.liveBodies = semaphore.NewWeighted(int64(len(body)) + 1) // identity fits, encode working set does not
 	assertIdentity(t, "no encode memory", doWith(h, http.MethodGet, "/app.css", brHeader("br")), body)
-	if _, cached := h.cache.get(brotliVariantKey(cachedKey("app.css"))); cached {
+	if _, cached := h.cache.get(variantKey(codingBrotli, cachedKey("app.css"))); cached {
 		t.Fatal("a capacity fallback was cached as the variant outcome")
 	}
 
@@ -680,7 +680,7 @@ func TestBrotliConcurrentRequestsStayCorrect(t *testing.T) {
 	if n := origin.total.Load(); n != 1 {
 		t.Fatalf("origin fetches = %d, want 1", n)
 	}
-	if _, ok := h.cache.get(brotliVariantKey(cachedKey("burst.html"))); !ok {
+	if _, ok := h.cache.get(variantKey(codingBrotli, cachedKey("burst.html"))); !ok {
 		t.Fatal("burst left no cached variant")
 	}
 }
@@ -712,7 +712,7 @@ func TestBrotliVariantIsRevisionScoped(t *testing.T) {
 func TestBrotliVariantKeyIsNotAddressable(t *testing.T) {
 	for _, site := range []Site{{}, {AppID: appID, Revision: rev}, {Prefix: "ws/site/rev-1/"}} {
 		for _, p := range []string{"/", "/\x00br\x00app.js", normalizePath("/%00br%00x")} {
-			if k := site.keyFor(p); strings.HasPrefix(k, brotliVariantKey("")) {
+			if k := site.keyFor(p); strings.HasPrefix(k, variantKey(codingBrotli, "")) {
 				t.Fatalf("keyFor(%+v, %q) = %q collides with the variant namespace", site, p, k)
 			}
 		}

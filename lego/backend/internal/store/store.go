@@ -4738,8 +4738,9 @@ func (s *PGStore) CancelDeploy(ctx context.Context, id string, by DeployCanceler
 
 // LiveDeployBuildID returns the build-source build id (bld-...) shipped by
 // appID's release at generation (falling back to the live deploy), or "" when
-// that release did not come from a build source. Used by servedReleasePullFailure
-// to record artifact_fetch_failed instead of image_pull_failed (w4/m510).
+// that release did not come from a build source. Used by
+// servedReleasePullFailureFor to record artifact_fetch_failed instead of
+// image_pull_failed (w4/m510).
 func (s *PGStore) LiveDeployBuildID(ctx context.Context, appID string, generation int64) (string, error) {
 	var buildID string
 	err := s.Pool.QueryRow(ctx,

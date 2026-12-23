@@ -601,21 +601,6 @@ func DryRunRequested(r *http.Request, body bool) bool {
 	return body || r.URL.Query().Get("dryRun") == "true"
 }
 
-// ParseTimeWindow parses the optional startTime/endTime RFC3339 bounds the
-// log-query surfaces share (REST `?startTime=&endTime=`, GraphQL, and MCP) —
-// one parser so the surfaces cannot drift on the accepted format or the
-// non-echoing bad-request error naming the offending field. Empty stays the
-// zero time (bound unset).
-func ParseTimeWindow(startTime, endTime string) (since, end time.Time, err error) {
-	if since, err = ParseTime("startTime", startTime); err != nil {
-		return time.Time{}, time.Time{}, err
-	}
-	if end, err = ParseTime("endTime", endTime); err != nil {
-		return time.Time{}, time.Time{}, err
-	}
-	return since, end, nil
-}
-
 // statusErrID maps an HTTP status onto the stable error id WriteErr/
 // WriteErrStatus report in the "id" field, so both writers of the one dialect
 // label a status identically.

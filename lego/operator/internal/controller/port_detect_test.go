@@ -225,7 +225,7 @@ func TestDetectBoundPortNeverAdoptsAListenerThatDoesNotAnswerHTTP(t *testing.T) 
 				if hint != want {
 					t.Fatalf("scan %d: hint = %q, want %q", scan+1, hint, want)
 				}
-				if got := appv1alpha1.PortScanOf(appv1alpha1.ProbeStallReason("startup", true, "", "10000", 0) + hint); got != appv1alpha1.PortScanNoHTTPPort {
+				if got, _ := appv1alpha1.ReadPortScan(appv1alpha1.ProbeStallReason("startup", true, "", "10000", 0) + hint); got != appv1alpha1.PortScanNoHTTPPort {
 					t.Fatalf("scan %d: the stall reads as port scan %d, want no HTTP port", scan+1, got)
 				}
 				time.Sleep(time.Millisecond)
@@ -322,7 +322,7 @@ func TestDetectBoundPortNamesALocalhostOnlyListener(t *testing.T) {
 	if got != want {
 		t.Fatalf("stall text = %q, want %q", got, want)
 	}
-	if scan := appv1alpha1.PortScanOf(appv1alpha1.OpenPortProbeStallReason("startup", 0) + got); scan != appv1alpha1.PortScanLocalhostOnly {
+	if scan, _ := appv1alpha1.ReadPortScan(appv1alpha1.OpenPortProbeStallReason("startup", 0) + got); scan != appv1alpha1.PortScanLocalhostOnly {
 		t.Fatalf("the stall reads as port scan %d, want localhost only", scan)
 	}
 	if app.Status.DetectedPort != 0 {

@@ -325,15 +325,15 @@ func TestResolveDiskOwnerBuiltAndPrebuilt(t *testing.T) {
 		r := &AppReconciler{Client: cl, Scheme: scheme, BackupHelperImage: helper, HTTPClient: http.DefaultClient}
 		pinned := host + "/chainguard/minio@" + digest
 
-		if err := r.resolveDiskOwner(context.Background(), app, pinned, "65532", true); err != nil {
-			t.Fatalf("resolveDiskOwner err = %v", err)
+		if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, pinned, "65532", true); err != nil || held {
+			t.Fatalf("reconcileDiskOwnerBeforeDispatch held = %v, err = %v", held, err)
 		}
 		assertResolvedDiskOwner(t, app, 65532, 65532)
 		if got := layerHits.Load(); got != 1 {
 			t.Errorf("layer hits = %d, want 1", got)
 		}
-		if err := r.resolveDiskOwner(context.Background(), app, pinned, "", false); err != nil {
-			t.Fatalf("cached resolveDiskOwner err = %v", err)
+		if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, pinned, "", false); err != nil || held {
+			t.Fatalf("cached reconcileDiskOwnerBeforeDispatch held = %v, err = %v", held, err)
 		}
 		if got := layerHits.Load(); got != 1 {
 			t.Errorf("layer hits after cache = %d, want 1", got)
@@ -366,8 +366,8 @@ func TestResolveDiskOwnerBuiltAndPrebuilt(t *testing.T) {
 		}
 		builtImage := host + "/" + repo + "@" + digest
 
-		if err := r.resolveDiskOwner(context.Background(), app, builtImage, "www-data:www-data", true); err != nil {
-			t.Fatalf("resolveDiskOwner err = %v", err)
+		if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, builtImage, "www-data:www-data", true); err != nil || held {
+			t.Fatalf("reconcileDiskOwnerBeforeDispatch held = %v, err = %v", held, err)
 		}
 		assertResolvedDiskOwner(t, app, 33, 33)
 		if got := layerHits.Load(); got != 1 {
@@ -391,8 +391,8 @@ func TestResolveDiskOwnerBuiltAndPrebuilt(t *testing.T) {
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
 		r := &AppReconciler{Client: cl, Scheme: scheme, BackupHelperImage: helper, HTTPClient: http.DefaultClient}
 
-		if err := r.resolveDiskOwner(context.Background(), app, host+"/acme/worker@"+digest, "", false); err != nil {
-			t.Fatalf("resolveDiskOwner err = %v", err)
+		if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, host+"/acme/worker@"+digest, "", false); err != nil || held {
+			t.Fatalf("reconcileDiskOwnerBeforeDispatch held = %v, err = %v", held, err)
 		}
 		assertResolvedDiskOwner(t, app, 1000, 0)
 		if got := layerHits.Load(); got != 0 {
@@ -720,8 +720,8 @@ func TestResolveDiskOwnerNilHTTPClientStaysOffline(t *testing.T) {
 				Registry:          tc.registry,
 				BackupHelperImage: helper,
 			}
-			if err := r.resolveDiskOwner(context.Background(), app, tc.image, "", false); err != nil {
-				t.Fatalf("resolveDiskOwner with nil HTTPClient returned error: %v", err)
+			if _, held, err := r.reconcileDiskOwnerBeforeDispatch(context.Background(), app, tc.image, "", false); err != nil || held {
+				t.Fatalf("reconcileDiskOwnerBeforeDispatch with nil HTTPClient held = %v, err = %v", held, err)
 			}
 			if app.Status.Disk != nil && app.Status.Disk.Owner != nil {
 				t.Fatalf("expected nil disk owner when HTTPClient is nil, got %+v", app.Status.Disk.Owner)

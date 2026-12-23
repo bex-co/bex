@@ -915,14 +915,12 @@ func (r *Reconciler) recordCanceledPreDeploy(ctx context.Context, appID string, 
 	}
 }
 
-// recordCronRunFacts projects the operator's level-triggered run history into
-// append-only facts. Both scheduled CronJob Jobs and manual RunAt Jobs appear in
-// status.runs, so this path does not special-case how a run was requested.
-// Stable source keys make every resync and process restart an idempotent replay.
-func (r *Reconciler) recordCronRunFacts(ctx context.Context, appID string, runs []appv1alpha1.CronRun) {
-	r.recordCronRunFactsWithImage(ctx, appID, runs, "")
-}
-
+// recordCronRunFactsWithImage projects the operator's level-triggered run
+// history into append-only facts. Both scheduled CronJob Jobs and manual RunAt
+// Jobs appear in status.runs, so this path does not special-case how a run was
+// requested. Stable source keys make every resync and process restart an
+// idempotent replay. defaultImage is the image a failed pull names when its run
+// records none.
 func (r *Reconciler) recordCronRunFactsWithImage(ctx context.Context, appID string, runs []appv1alpha1.CronRun, defaultImage string) {
 	var facts []ServiceEventFact
 	for _, run := range runs {
@@ -933,18 +931,14 @@ func (r *Reconciler) recordCronRunFactsWithImage(ctx context.Context, appID stri
 	}
 }
 
-// cronRunFacts returns only transitions the status proves happened. A start is
-// emitted only with an observed StartedAt; terminal intent alone is insufficient
-// and an ended fact waits for the operator's FinishedAt + terminal status.
-func cronRunFacts(appID string, run appv1alpha1.CronRun) []ServiceEventFact {
-	return cronRunFactsWithImage(appID, run, "")
-}
-
 // cronRunFactsWithImage projects one observed cron run into append-only facts:
 // cron_job_run_started, cron_job_run_ended, and — when the run failed its image
 // pull (w35/m932) — one image_pull_failed fact carrying the pulled image and
 // w4/m669 cause/remedy sentence. Stable per-run source keys make re-reconciles
-// and restarts idempotent.
+// and restarts idempotent. It returns only transitions the status proves
+// happened: a start is emitted only with an observed StartedAt; terminal intent
+// alone is insufficient and an ended fact waits for the operator's FinishedAt +
+// terminal status.
 func cronRunFactsWithImage(appID string, run appv1alpha1.CronRun, defaultImage string) []ServiceEventFact {
 	if appID == "" || run.Name == "" {
 		return nil
@@ -1788,10 +1782,6 @@ func (r DeployRollout) holds(rec DeployRollout) bool {
 	return true
 }
 
-func (x AppRestart) equal(y AppRestart) bool {
-	return x.Instance == y.Instance && x.At.Equal(y.At) && x.ObservedAt.Equal(y.ObservedAt)
-}
-
 func (x AppRestart) holds(y AppRestart) bool {
 	if x.Instance != y.Instance || !x.At.Equal(y.At) {
 		return false
@@ -2216,17 +2206,6 @@ func preDeployEndedStatus(step string) (string, bool) {
 	return "", false
 }
 
-func preDeployEndedFact(open Deploy, at time.Time, status string) ServiceEventFact {
-	return ServiceEventFact{
-		SourceKey: "deploy:" + open.ID + ":pre_deploy_ended",
-		AppID:     open.AppID,
-		Type:      EventFactPreDeployEnded,
-		At:        at,
-		DeployID:  open.ID,
-		Status:    status,
-	}
-}
-
 // preDeployTimes lifts the CR's status.preDeploy RFC3339 start/finish stamps for
 // the pre-deploy facts, falling back to now for an absent/unparseable value so a
 // fact always carries a sortable timestamp.
@@ -2460,7 +2439,20 @@ func lowResourceWords(resource string) string {
 	return resource
 }
 
-// servedReleasePullFailure is the image_pull_failed fact for a release that
+// servedReleasePullCondition is the served release's False Rollout condition
+// for a failed pull, with the generation whose image is recorded as serving
+// (servedReleasePullFailureFor).
+func servedReleasePullCondition(app *appv1alpha1.App) (int64, *metav1.Condition, bool) {
+	serving := app.Status.ImageDigest
+	c := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)
+	if serving == nil || serving.Generation <= 0 || c == nil || c.Status != metav1.ConditionFalse ||
+		!imagePullFailure(c.Reason) || c.ObservedGeneration != serving.Generation || c.LastTransitionTime.IsZero() {
+		return 0, nil, false
+	}
+	return serving.Generation, c, true
+}
+
+// servedReleasePullFailureFor is the image_pull_failed fact for a release that
 // served and can no longer pull its image, with no deploy open (w8/m156 t005).
 // A wake, a restart or a reschedule of the live release opens no deploy row,
 // so observedImagePullFailure, which reads through one, never saw it: the
@@ -2481,16 +2473,9 @@ func lowResourceWords(resource string) string {
 // is (w32/036): a False Rollout condition already on the App keeps its
 // transition time when the operator rewrites it False, so the first failure
 // can carry the time of an earlier release's failed rollout, weeks before.
-func servedReleasePullCondition(app *appv1alpha1.App) (int64, *metav1.Condition, bool) {
-	serving := app.Status.ImageDigest
-	c := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)
-	if serving == nil || serving.Generation <= 0 || c == nil || c.Status != metav1.ConditionFalse ||
-		!imagePullFailure(c.Reason) || c.ObservedGeneration != serving.Generation || c.LastTransitionTime.IsZero() {
-		return 0, nil, false
-	}
-	return serving.Generation, c, true
-}
-
+//
+// A build-source service's release is the build its live deploy ran: its fact
+// is artifact_fetch_failed, naming that build (LiveDeployBuildID).
 func (r *Reconciler) servedReleasePullFailureFor(ctx context.Context, appID string, app *appv1alpha1.App) (ServiceEventFact, bool) {
 	gen, c, ok := servedReleasePullCondition(app)
 	if !ok {
@@ -2507,18 +2492,6 @@ func (r *Reconciler) servedReleasePullFailureFor(ctx context.Context, appID stri
 				log.Printf("controlplane: resolve live build id for %s: %v", appID, err)
 			}
 		}
-	}
-	return buildServedReleasePullFact(appID, app.Status.Image, gen, c, buildID), true
-}
-
-func servedReleasePullFailure(appID string, app *appv1alpha1.App) (ServiceEventFact, bool) {
-	return servedReleasePullFailureWithBuild(appID, app, "")
-}
-
-func servedReleasePullFailureWithBuild(appID string, app *appv1alpha1.App, buildID string) (ServiceEventFact, bool) {
-	gen, c, ok := servedReleasePullCondition(app)
-	if !ok {
-		return ServiceEventFact{}, false
 	}
 	return buildServedReleasePullFact(appID, app.Status.Image, gen, c, buildID), true
 }

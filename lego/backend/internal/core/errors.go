@@ -167,7 +167,7 @@ var (
 	// ErrGone is returned by a verb bex deliberately does not serve: the route
 	// stays registered so a Render client gets a named refusal instead of a bare
 	// 404, but the operation itself is off-roadmap and retrying cannot succeed
-	// (adapters map it to 410). Use NewGoneError so the refusal carries a code.
+	// (adapters map it to 410).
 	ErrGone = errors.New("gone")
 	// ErrTooLarge is the class of a request whose payload exceeds a verb's own
 	// byte limit, such as an agent attachment over its cap (ADR095 D8);
@@ -640,15 +640,6 @@ func NewOpsWorkspaceProtectedError() *CodedError {
 // card did on production, 2026-08-24).
 func NewUnavailableError(code, msg string, params map[string]any) *CodedError {
 	return &CodedError{Code: code, Params: params, sentinel: ErrUnavailable, msg: msg}
-}
-
-// NewGoneError returns a machine-readable 410 for a Render verb bex has
-// deliberately retired or never serves (e.g. one-off job creation, w4/m116):
-// the request is well-formed and authorized, but no deployment of bex will
-// ever perform it, so neither 503 (retry later) nor 400 (fix your input) is
-// honest.
-func NewGoneError(code, msg string, params map[string]any) *CodedError {
-	return &CodedError{Code: code, Params: params, sentinel: ErrGone, msg: msg}
 }
 
 // NewTooLargeError returns a machine-readable 413 for a payload over a verb's

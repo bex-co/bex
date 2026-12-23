@@ -246,8 +246,8 @@ func TestWebImageHTTPDiscoveryNamesWhatItFound(t *testing.T) {
 			if !waiting || got != tc.want {
 				t.Fatalf("selectWebImageHTTP = (%v, %q), want (true, %q)", waiting, got, tc.want)
 			}
-			if scan := appv1alpha1.PortScanOf(got); scan != tc.wantScan {
-				t.Fatalf("PortScanOf(%q) = %d, want %d", got, scan, tc.wantScan)
+			if scan, _ := appv1alpha1.ReadPortScan(got); scan != tc.wantScan {
+				t.Fatalf("ReadPortScan(%q) = %d, want %d", got, scan, tc.wantScan)
 			}
 		})
 	}

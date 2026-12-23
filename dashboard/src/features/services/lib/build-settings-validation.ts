@@ -2,7 +2,7 @@ import type { en } from "@/i18n";
 
 /**
  * The rules bex-api enforces on the build settings a service's Settings page
- * edits (lego/backend/internal/store/api.go ValidRootDir, NormalizeRootDir and
+ * edits (lego/backend/internal/store/api.go RootDirProblem, NormalizeRootDir and
  * ValidGlob; apps/settings_check.go normalizeHealthCheckPath), checked in the
  * row so an invalid value is marked where it is, before Save and before the
  * "the service rebuilds and redeploys" confirmation, instead of a toast naming
@@ -19,7 +19,7 @@ const MAX_PATH_BYTES = 512;
 const CONTROL = /[\0\r\n\t]/;
 
 /**
- * A relative path inside the repository, exactly as ValidRootDir judges it:
+ * A relative path inside the repository, exactly as RootDirProblem judges it:
  * empty is fine, and `./x` is (only `..` and an empty segment are not), so
  * `a//b` and a trailing `/` are refused here. The Dockerfile Path is judged
  * as typed (after a trim): it names a file, so a trailing `/` is an error.
