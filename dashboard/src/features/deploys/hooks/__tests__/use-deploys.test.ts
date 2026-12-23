@@ -21,6 +21,7 @@ function row(partial: Partial<DeployRow> & { id: string }): DeployRow {
     imageSha: "",
     rollbackOf: "",
     buildAvailable: null,
+    runtimeChanged: null,
     commitId: "",
     commitMessage: "",
     commitCreatedAt: null,

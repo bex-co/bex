@@ -54,7 +54,8 @@ const (
 	// service needs to reschedule (2026-10-24 beancount.io outage), and recent
 	// rollback targets survive with it. An App whose workspace plan sets how
 	// many builds it keeps (appv1alpha1.LabelKeptBuilds, w7/m429) has that
-	// count in place of liveRetentionCount (keptBuildsPolicies).
+	// count plus the serving build in place of liveRetentionCount
+	// (keptBuildsPolicies, w41/m5).
 	//
 	// Its keepTags entry must come BEFORE the catch-all (zotKeepTags). Zot
 	// gives a tag to the first entry whose pattern matches and counts inside

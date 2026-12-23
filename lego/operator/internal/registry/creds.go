@@ -75,8 +75,9 @@ type Creds struct {
 	RetentionCount int    // mostRecentlyPushedCount in baseZotConfig; 0 defaults to 5
 
 	// Apps, when set, lists every App (the manager's cache) so that each one's
-	// workspace plan sets how many of its builds its repository keeps
-	// (appv1alpha1.LabelKeptBuilds, w7/m429; kept_builds.go). Nil keeps every
+	// workspace plan sets how many of its builds its repository keeps besides
+	// the serving one (appv1alpha1.LabelKeptBuilds, w7/m429, w41/m5;
+	// kept_builds.go). Nil keeps every
 	// repository on the catch-all retention policy.
 	Apps client.Reader
 

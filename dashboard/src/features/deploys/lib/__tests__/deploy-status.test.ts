@@ -14,6 +14,7 @@ import {
   isRollbackableDeployStatus,
   isTerminalDeployStatus,
   offersDashboardCancel,
+  rollbackBuildAvailable,
 } from "../deploy-status";
 
 describe("deployEndedStatus (w1/m138)", () => {
@@ -79,6 +80,38 @@ describe("deployStatusKey", () => {
     expect(isRollbackableDeployStatus("deactivated")).toBe(true);
     expect(isRollbackableDeployStatus("build_failed")).toBe(false);
     expect(isRollbackableDeployStatus("update_in_progress")).toBe(false);
+  });
+});
+
+// w41/m5: a build no longer kept and one built for another runtime are both
+// no rollback target; an older server's answer, null, leaves the deploy to
+// its status.
+describe("rollbackBuildAvailable", () => {
+  it("is false for a build gone or built for another runtime", () => {
+    expect(rollbackBuildAvailable({ buildAvailable: false })).toBe(false);
+    expect(
+      rollbackBuildAvailable({ buildAvailable: true, runtimeChanged: true }),
+    ).toBe(false);
+    expect(
+      rollbackBuildAvailable({ buildAvailable: null, runtimeChanged: true }),
+    ).toBe(false);
+    expect(
+      rollbackBuildAvailable({ buildAvailable: true, runtimeChanged: false }),
+    ).toBe(true);
+    expect(
+      rollbackBuildAvailable({ buildAvailable: null, runtimeChanged: null }),
+    ).toBeNull();
+    expect(rollbackBuildAvailable({})).toBeNull();
+  });
+
+  it("decides the Rollback control as a gone build does", () => {
+    expect(
+      deployStatusActions(
+        "deactivated",
+        rollbackBuildAvailable({ buildAvailable: true, runtimeChanged: true }),
+        true,
+      ).rollback,
+    ).toBe(false);
   });
 });
 

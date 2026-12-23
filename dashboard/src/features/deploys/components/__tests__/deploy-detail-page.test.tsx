@@ -36,6 +36,7 @@ const deployState: {
     imageSha: "",
     rollbackOf: "",
     buildAvailable: null,
+    runtimeChanged: null,
     commitId: "",
     commitMessage: "",
     commitCreatedAt: null,
@@ -156,10 +157,17 @@ vi.mock("../deploy-notices", () => ({
   ),
 }));
 vi.mock("../deploy-actions", () => ({
-  DeployActions: ({ offerRollback }: { offerRollback?: boolean }) => (
+  DeployActions: ({
+    offerRollback,
+    buildAvailable,
+  }: {
+    offerRollback?: boolean;
+    buildAvailable?: boolean | null;
+  }) => (
     <div
       data-testid="deploy-actions"
       data-offer-rollback={String(offerRollback)}
+      data-build-available={String(buildAvailable)}
     />
   ),
 }));
@@ -167,14 +175,17 @@ vi.mock("../deploy-rollback", () => ({
   DeployRollback: ({
     status,
     autoDeployOn,
+    buildAvailable,
   }: {
     status?: string;
     autoDeployOn?: boolean;
+    buildAvailable?: boolean | null;
   }) => (
     <div
       data-testid="deploy-rollback"
       data-status={status ?? ""}
       data-auto-deploy={String(autoDeployOn)}
+      data-build-available={String(buildAvailable)}
     />
   ),
 }));
@@ -241,6 +252,8 @@ beforeEach(() => {
     finishedAt: "2026-07-14T00:01:00Z",
     initialDeployHookStatus: "",
     initialDeployHookFinishedAt: null,
+    buildAvailable: null,
+    runtimeChanged: null,
   };
   deployState.loading = false;
   deployState.error = undefined;
@@ -332,6 +345,38 @@ describe("DeployDetailPage", () => {
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       unmount();
+    }
+  });
+
+  // w41/m5: a deploy built for another runtime is no rollback target, so the
+  // page's Rollback control and its Confirm Rollback route read it as one
+  // whose build cannot be rolled back to; Render draws the disabled Rollback
+  // and sends its /rollback route back to the deploy.
+  it("offers no Rollback for a deploy built for another runtime", () => {
+    for (const [fields, want] of [
+      [{ buildAvailable: true, runtimeChanged: true }, "false"],
+      [{ buildAvailable: false, runtimeChanged: false }, "false"],
+      [{ buildAvailable: true, runtimeChanged: false }, "true"],
+      [{ buildAvailable: null, runtimeChanged: null }, "null"],
+    ] as const) {
+      deployState.deploy = {
+        ...deployState.deploy,
+        status: "deactivated",
+        ...fields,
+      };
+      for (const rollback of [false, true]) {
+        const { unmount } = render(
+          <DeployDetailPage
+            serviceId="web"
+            deployId="dep-1"
+            rollback={rollback}
+          />,
+        );
+        expect(
+          screen.getByTestId(rollback ? "deploy-rollback" : "deploy-actions"),
+        ).toHaveAttribute("data-build-available", want);
+        unmount();
+      }
     }
   });
 

@@ -178,6 +178,7 @@ describe("resource action projection freshness", () => {
       imageSha: "",
       rollbackOf: "",
       buildAvailable: null,
+      runtimeChanged: null,
       commitId: "",
       commitMessage: "",
       commitCreatedAt: null,

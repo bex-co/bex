@@ -54,15 +54,24 @@ var deployGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"canceledBy":         gqlutil.UserRefField(func(d DeployView) *core.UserRef { return d.CancelUser }),
 		"canceledWithApiKey": gqlutil.ReqBoolField(func(d DeployView) any { return d.CanceledWithAPIKey }),
 		// buildAvailable is false when the build this deploy ran on is no
-		// longer kept — the registry does not hold it (w8/m156; Render: "You
+		// longer kept: the registry no longer holds it (w8/m156; Render: "You
 		// can only roll back to a particular deploy if its build artifact is
-		// still available"), or a static site's publication was never
-		// retained (w4/m197). The
-		// dashboard offers Rollback only where it is not false. A bex
-		// extension: Render's deploy object has no such field.
+		// still available"), it is a Free web service's build 7 days old
+		// (w41/m5), or a static site's publication was never retained
+		// (w4/m197). The dashboard offers Rollback only where it is not false.
+		// A bex extension: Render's deploy object has no such field.
 		"buildAvailable": &graphql.Field{
 			Type:    graphql.Boolean,
 			Resolve: gqlutil.Field(func(d DeployView) any { return !d.BuildGone }),
+		},
+		// runtimeChanged is true when this deploy was built for a runtime other
+		// than the service's current one, which no rollback runs (w41/m5): the
+		// case Render's dashboard reads as rollbackSupportStatus
+		// ROLLBACK_UNSUPPORTED_RUNTIME_CHANGE. The dashboard offers no
+		// Rollback where it is true. A bex extension like buildAvailable.
+		"runtimeChanged": &graphql.Field{
+			Type:    graphql.Boolean,
+			Resolve: gqlutil.Field(func(d DeployView) any { return d.RuntimeChanged }),
 		},
 		// The resolved commit this deploy ran (w9/001 + w2/m42) — flat fields,
 		// the fragment's existing style (REST nests them as Render's commit

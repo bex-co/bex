@@ -59,6 +59,7 @@ export type MobileDeployActionTarget = {
   status: string;
   rollbackOf?: string | null;
   buildAvailable?: boolean | null;
+  runtimeChanged?: boolean | null;
 };
 
 export type ServiceActionsCardHandle = { refresh: () => Promise<void> };

@@ -26,7 +26,9 @@ its own naming the repository exactly, listed ahead of the "**" catch-all.
 Zot applies the FIRST policy whose repositories match (pkg/retention
 getRepoPolicy), so that repository keeps only its plan's newest live- builds,
 while a second repository the same builds are pushed to stays on the
-catch-all's ten.
+catch-all's ten. The plan is Hobby: Render keeps "5 + current live build"
+(render.com/docs/rollbacks, w41/m5), so the policy keeps six live- builds, the
+serving one and the five it replaced.
 """
 
 import hashlib
@@ -52,9 +54,12 @@ LIVE = {"patterns": ["^live-.*"], "mostRecentlyPushedCount": 10}
 PUSHED = {"patterns": [".*"], "mostRecentlyPushedCount": 5}
 LIVE_BUILDS, LATER_BUILDS = 12, 6
 REPO = "tea-fixture/web"
-# --kept-builds: REPO's own policy keeps fewer live- builds than the catch-all,
-# so the run tells which policy Zot applied. OTHER stays on the catch-all.
-KEPT = {"patterns": ["^live-.*"], "mostRecentlyPushedCount": 3}
+# --kept-builds: REPO is a Hobby service, whose policy keeps its 5 replaced
+# live- builds plus the serving one (kept_builds.go's servingBuild): fewer than
+# the catch-all, so the run tells which policy Zot applied. OTHER stays on the
+# catch-all.
+HOBBY_KEPT_BUILDS = 5
+KEPT = {"patterns": ["^live-.*"], "mostRecentlyPushedCount": HOBBY_KEPT_BUILDS + 1}
 OTHER = "tea-other/web"
 
 

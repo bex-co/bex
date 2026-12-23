@@ -49,9 +49,10 @@ export interface DeployActionsProps {
    */
   trigger?: string | null;
   /**
-   * False when the registry no longer holds the build this deploy ran on
-   * (w8/m156): it cannot be rolled back to, so Rollback is not offered.
-   * Absent or true leaves the row to its status.
+   * False when this deploy's build cannot be rolled back to
+   * (rollbackBuildAvailable): no longer kept (w8/m156, w41/m5) or built for
+   * another runtime (w41/m5), so Rollback is not offered. Absent or true
+   * leaves the row to its status.
    */
   buildAvailable?: boolean | null;
   /**
@@ -215,7 +216,6 @@ export function DeployActions({
     if (cancelReason) return;
     openConfirm("cancel_deploy");
   }
-
 
   // Each row's controls name their deploy, so two rows are not two identical
   // "Rollback" buttons to a screen reader (w4/m141, as w4/084 did for revoke).

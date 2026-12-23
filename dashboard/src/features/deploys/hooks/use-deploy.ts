@@ -36,10 +36,17 @@ export interface DeployView {
   imageSha: string;
   rollbackOf: string;
   /**
-   * False when the registry no longer holds the build this deploy ran on, so
-   * it cannot be rolled back to (w8/m156). Null from an older server.
+   * False when the build this deploy ran on is no longer kept, so it cannot
+   * be rolled back to: the registry no longer holds it (w8/m156), or it is a
+   * Free web service's build 7 days old (w41/m5). Null from an older server.
    */
   buildAvailable: boolean | null;
+  /**
+   * True when the deploy was built for a runtime other than the service's
+   * current one, so it cannot be rolled back to (w41/m5). Null from an older
+   * server.
+   */
+  runtimeChanged: boolean | null;
   /** The Build Source build (`bld-…`) this deploy ran, or "" when not from a Build Source. */
   buildId?: string;
   /** The resolved commit this deploy ran (w9/001 + w2/m42); "" when unresolved. */
@@ -218,6 +225,7 @@ function toDeployView(
     imageSha: d.imageSha ?? "",
     rollbackOf: d.rollbackOf ?? "",
     buildAvailable: d.buildAvailable ?? null,
+    runtimeChanged: d.runtimeChanged ?? null,
     buildId: d.buildId ?? "",
     commitId: d.commitId ?? "",
     commitMessage: d.commitMessage ?? "",

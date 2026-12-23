@@ -1894,6 +1894,7 @@ export type Deploy = {
   preDeployStatus: Maybe<Scalars['String']['output']>;
   reservedPort: Maybe<Scalars['Int']['output']>;
   rollbackOf: Maybe<Scalars['String']['output']>;
+  runtimeChanged: Maybe<Scalars['Boolean']['output']>;
   serviceId: Maybe<Scalars['String']['output']>;
   stallReason: Maybe<Scalars['String']['output']>;
   stallReasonTemplate: Maybe<DeployReason>;

@@ -57,6 +57,7 @@ import {
   offersDashboardCancel,
   offersDashboardRollback,
   preDeployStatusKey,
+  rollbackBuildAvailable,
 } from "../lib/deploy-status";
 import {
   deployDurationValue,
@@ -300,14 +301,16 @@ export function DeploysListPage({
             const commitUrl =
               repo && d.commitId ? repoCommitUrl(repo, d.commitId) : null;
             const triggerLabel = deployTriggerLabel(d, t);
-            // A previous deploy whose build the registry no longer holds
-            // cannot be rolled back to, so it gets no action (w8/m156), nor
-            // does a cron job's (w1/157).
+            // A previous deploy whose build is no longer kept (w8/m156,
+            // w41/m5) or was built for another runtime (w41/m5) cannot be
+            // rolled back to, so it gets no action, nor does a cron job's
+            // (w1/157).
+            const buildAvailable = rollbackBuildAvailable(d);
             const hasRowAction =
               (cancelOffered && isCancelableDeployStatus(d.status)) ||
               (rollbackOffered &&
                 d.status === "deactivated" &&
-                d.buildAvailable !== false);
+                buildAvailable !== false);
             // Render's row ends in a disabled Rollback for an older deploy
             // that can be neither canceled nor rolled back to (w4/m994).
             const rollbackPlaceholder =
@@ -586,7 +589,7 @@ export function DeploysListPage({
                       status={d.status}
                       commitId={d.commitId}
                       trigger={d.trigger}
-                      buildAvailable={d.buildAvailable}
+                      buildAvailable={buildAvailable}
                       offerRollback={rollbackOffered}
                       offerCancel={cancelOffered}
                       rollbackPlaceholder={rollbackPlaceholder}

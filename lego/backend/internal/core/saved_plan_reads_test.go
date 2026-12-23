@@ -69,7 +69,7 @@ var savedPlanReads = map[string]savedPlanRead{
 	// Both plans: a live feature limited while either one is Free (w6/m795).
 	"apps.checkAppInstanceCap":               {3, "an instance count must fit the saved and the running plan (w6/m795)"},
 	"apps.Service.checkAutoscaling":          {3, "autoscaling needs a paid saved and a paid running plan (w6/m795)"},
-	"deploys.freeRollbackLimited":            {1, "Free's rollback depth holds while the saved or the running plan is Free (w5/m930)"},
+	"deploys.freeRollbackLimited":            {1, "a Free web service's builds expire while the saved or the running plan is Free (w5/m930, w41/m5)"},
 	"apps.startsFreeWebService":              {1, "a write starts Free hours only on a service that ran and saved a paid plan (w5/m931)"},
 	"apps.PaidPlanDeployLive":                {1, "a paid plan saved on a Free-running service waits for its deploy (w5/m929)"},
 	"core.DeployLiftsFreePlanSuspension":     {1, "the deploy that applies a saved paid plan lifts a Free plan's hold (w6/m609, w5/m929)"},
@@ -81,11 +81,10 @@ var savedPlanReads = map[string]savedPlanRead{
 	"apps.Service.validateMaintenanceMode":   {1, "the saved half of Maintenance Mode's check: checkMaintenanceMode judges the running plan first (maintenancePendingPlanError), and a new service or a Blueprint sync that deploys runs the plan it declares (w5/m928)"},
 
 	// The plan a deploy, a resume or a rollback will run.
-	"apps.Service.resume":                    {1, "a service with a paid plan saved resumes through the deploy that applies it (w5/m773, w5/m929)"},
-	"apps.paidPlanNext":                      {1, "names the saved plan the deploy lifting a Free plan's hold applies"},
-	"deploys.Service.validateTrigger":        {1, "names the saved plan the deploy lifting a Free plan's hold applies (w5/m929)"},
-	"deploys.Service.requireWithinFreeDepth": {1, "a rollback runs the saved plan, so its refusal names that plan (w5/m930)"},
-	"deploys.Service.RollbackComparison":     {1, "a rollback runs the saved plan, compared with the plan the target deploy ran (w5/m930)"},
+	"apps.Service.resume":                {1, "a service with a paid plan saved resumes through the deploy that applies it (w5/m773, w5/m929)"},
+	"apps.paidPlanNext":                  {1, "names the saved plan the deploy lifting a Free plan's hold applies"},
+	"deploys.Service.validateTrigger":    {1, "names the saved plan the deploy lifting a Free plan's hold applies (w5/m929)"},
+	"deploys.Service.RollbackComparison": {1, "a rollback runs the saved plan, compared with the plan the target deploy ran (w5/m930)"},
 
 	// Blueprints: the export, and an entry that leaves out plan.
 	"apps.Service.generateServiceEntry":      {5, "a Blueprint export declares the saved plan, as Render's does"},

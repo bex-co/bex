@@ -166,6 +166,7 @@ function actionTargets(
             status: deploy.status ?? "unknown",
             rollbackOf: deploy.rollbackOf,
             buildAvailable: deploy.buildAvailable,
+            runtimeChanged: deploy.runtimeChanged,
           },
         ]
       : [],

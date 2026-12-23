@@ -69,6 +69,7 @@ function deployRow(canceled: boolean): NonNullable<DeployQuery["deploy"]> {
     imageSha: "",
     rollbackOf: "",
     buildAvailable: null,
+    runtimeChanged: null,
     buildId: "",
     commitId: "",
     commitMessage: "",

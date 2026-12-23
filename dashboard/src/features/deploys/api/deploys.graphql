@@ -37,6 +37,7 @@ query Deploys(
     imageSha
     rollbackOf
     buildAvailable
+    runtimeChanged
     commitId
     commitMessage
     commitCreatedAt
@@ -130,9 +131,10 @@ query Deploys(
 }
 
 # Which of a service's recent deploys ran on a build the registry no longer
-# holds (w8/m156). The Events feed has no per-deploy build state of its own,
-# so its rows read it from here and offer Rollback only where the build is
-# still stored. Newest 100; an older row is not in the map and is decided by
+# holds (w8/m156), or a Free web service's build 7 days old or one built for
+# another runtime (w41/m5). The Events feed has no per-deploy build state of
+# its own, so its rows read it from here and offer Rollback only where the
+# build can still be rolled back to. Newest 100; an older row is not in the map and is decided by
 # the server when the rollback is requested. It also caches what the deploy
 # page's frame reads (w1/238): a deploy opened from the Events feed, where a
 # static site lists its deploys, frames its title and the control beside it
@@ -142,6 +144,7 @@ query DeployBuildAvailability($serviceId: String!) {
     id
     ...CachedDeploy
     buildAvailable
+    runtimeChanged
   }
 }
 

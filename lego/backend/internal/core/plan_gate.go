@@ -246,10 +246,12 @@ func WebhookDestinationLimit(plan string) int {
 }
 
 // keptBuilds is how many of a service's most recent builds each plan keeps
-// for rollback (w7/m429; render.com/pricing's "Instant rollbacks" row, read
-// 2026-11-16: 5, 15, 30 and 30 builds retained). bex-api projects the count
-// onto every App of the workspace (appv1alpha1.LabelKeptBuilds) and the
-// operator's registry retention keeps that many live builds per repository.
+// for rollback besides the live one (w7/m429; render.com/pricing's "Instant
+// rollbacks" row, read 2026-11-16: 5, 15, 30 and 30 builds retained, which
+// render.com/docs/rollbacks words as "5 + current live build", w41/m5).
+// bex-api projects the count onto every App of the workspace
+// (appv1alpha1.LabelKeptBuilds) and the operator's registry retention keeps
+// that many live builds per repository plus the serving one.
 var keptBuilds = map[string]int{
 	planHobby:      5,
 	planPro:        15,
@@ -258,8 +260,8 @@ var keptBuilds = map[string]int{
 }
 
 // KeptBuilds is how many of a service's most recent builds plan keeps for
-// rollback. ok is false for an unknown plan, which leaves the registry's
-// default retention in place.
+// rollback besides the live one. ok is false for an unknown plan, which leaves
+// the registry's default retention in place.
 func KeptBuilds(plan string) (n int, ok bool) {
 	n, ok = keptBuilds[plan]
 	return n, ok

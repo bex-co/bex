@@ -120,9 +120,8 @@ vi.mock("@apollo/client/react", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } = await import(
-    "@/test/mocks/resource-actions"
-  );
+  const { mockAllowedResourceActions } =
+    await import("@/test/mocks/resource-actions");
   return mockAllowedResourceActions("app");
 });
 
@@ -677,21 +676,31 @@ describe("ServiceEventsPage — deploy rows link to the deploy page (w9/m1/t004)
       loading: false,
       refetch: vi.fn(),
     };
-    const availability = (buildAvailable: boolean) => (doc: unknown) =>
-      doc === DeployBuildAvailabilityDocument
-        ? {
-            data: { deploys: [{ id: "dep-live-001", buildAvailable }] },
-            loading: false,
-          }
-        : events;
+    const availability =
+      (buildAvailable: boolean, runtimeChanged = false) =>
+      (doc: unknown) =>
+        doc === DeployBuildAvailabilityDocument
+          ? {
+              data: {
+                deploys: [
+                  { id: "dep-live-001", buildAvailable, runtimeChanged },
+                ],
+              },
+              loading: false,
+            }
+          : events;
 
-    mockUseQuery.mockImplementation(availability(false));
-    const gone = renderEvents("app");
-    expect(await screen.findByText(/dep-live-001/)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: /^Rollback to / }),
-    ).not.toBeInTheDocument();
-    gone.unmount();
+    // Gone from the registry, or a Free web service's build 7 days old; or
+    // built for another runtime (w41/m5).
+    for (const answer of [availability(false), availability(true, true)]) {
+      mockUseQuery.mockImplementation(answer);
+      const gone = renderEvents("app");
+      expect(await screen.findByText(/dep-live-001/)).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: /^Rollback to / }),
+      ).not.toBeInTheDocument();
+      gone.unmount();
+    }
 
     mockUseQuery.mockImplementation(availability(true));
     renderEvents("app");

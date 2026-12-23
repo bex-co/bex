@@ -34,8 +34,10 @@ export interface DeployRow {
   /** Render's image.sha (w8/m122); "" while unknown and for a Git-backed deploy. */
   imageSha: string;
   rollbackOf: string;
-  /** False when the registry no longer holds this deploy's build (w8/m156). */
+  /** False when this deploy's build is no longer kept (w8/m156, w41/m5). */
   buildAvailable: boolean | null;
+  /** True when it was built for another runtime than the service's (w41/m5). */
+  runtimeChanged: boolean | null;
   commitId: string;
   commitMessage: string;
   commitCreatedAt: string | null;
@@ -89,6 +91,7 @@ function toRows(raw: DeploysQuery["deploys"] | undefined): DeployRow[] {
       imageSha: d.imageSha ?? "",
       rollbackOf: d.rollbackOf ?? "",
       buildAvailable: d.buildAvailable ?? null,
+      runtimeChanged: d.runtimeChanged ?? null,
       commitId: d.commitId ?? "",
       commitMessage: d.commitMessage ?? "",
       commitCreatedAt: d.commitCreatedAt || null,

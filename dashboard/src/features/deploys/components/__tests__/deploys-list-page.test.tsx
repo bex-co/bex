@@ -182,6 +182,7 @@ function row(overrides: Partial<DeployRow> = {}): DeployRow {
     imageSha: "",
     rollbackOf: "",
     buildAvailable: null,
+    runtimeChanged: null,
     commitId: "abc1234def5678",
     commitMessage: "Ship searchable deploy history",
     commitCreatedAt: "2026-07-15T23:59:00Z",
@@ -1726,6 +1727,45 @@ describe("DeploysListPage deploy history as Render's (w4/m994)", () => {
     ).toBeDisabled();
     expect(screen.queryByText(/Disabled Rollback dep-newer-failed/)).toBeNull();
     expect(screen.queryByText(/Disabled Rollback dep-current/)).toBeNull();
+  });
+
+  // w41/m5: a deploy built for a runtime other than the service's current one
+  // cannot be rolled back to, as Render's ROLLBACK_UNSUPPORTED_RUNTIME_CHANGE
+  // row draws it: the disabled Rollback. One with the current runtime keeps
+  // its Rollback.
+  it("shows a disabled Rollback on a deploy built for another runtime", async () => {
+    state.deploys = [
+      row({
+        id: "dep-current",
+        status: "live",
+        createdAt: "2026-07-16T00:00:00Z",
+      }),
+      row({
+        id: "dep-docker",
+        status: "deactivated",
+        buildAvailable: true,
+        runtimeChanged: false,
+        createdAt: "2026-07-15T00:00:00Z",
+      }),
+      row({
+        id: "dep-node",
+        status: "deactivated",
+        buildAvailable: true,
+        runtimeChanged: true,
+        createdAt: "2026-07-14T00:00:00Z",
+      }),
+    ];
+    renderPage();
+
+    expect(
+      await screen.findByRole("button", { name: "Disabled Rollback dep-node" }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Rollback dep-node" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Rollback dep-docker" }),
+    ).toBeEnabled();
   });
 
   it("offers a cron job's rows neither Cancel nor a disabled Rollback", async () => {

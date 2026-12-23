@@ -21,6 +21,7 @@ function deploy(over: Partial<DeployView> = {}): DeployView {
     imageSha: "",
     rollbackOf: "",
     buildAvailable: null,
+    runtimeChanged: null,
     commitId: "",
     commitMessage: "",
     commitCreatedAt: null,
@@ -176,6 +177,17 @@ describe("deployNotices", () => {
     expect(kinds(deploy({ status: "live", buildAvailable: false }))).toEqual(
       [],
     );
+    // A build of another runtime is still stored: Render's
+    // ROLLBACK_UNSUPPORTED_RUNTIME_CHANGE has no notice (w41/m5).
+    expect(
+      kinds(
+        deploy({
+          status: "deactivated",
+          buildAvailable: true,
+          runtimeChanged: true,
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it("names a sync only on a sync's deploy that recorded its Blueprint", () => {

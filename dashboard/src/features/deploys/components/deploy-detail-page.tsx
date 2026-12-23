@@ -31,6 +31,7 @@ import { deployTitle } from "../lib/deploy-presentation";
 import {
   offersDashboardCancel,
   offersDashboardRollback,
+  rollbackBuildAvailable,
 } from "../lib/deploy-status";
 import {
   rangeStart,
@@ -259,7 +260,7 @@ function DeployDetail({
                 status={deploy.status}
                 commitId={deploy.commitId}
                 trigger={deploy.trigger}
-                buildAvailable={deploy.buildAvailable}
+                buildAvailable={rollbackBuildAvailable(deploy)}
                 offerRollback={offersDashboardRollback(service?.type)}
                 offerCancel={offersDashboardCancel(service?.type)}
               />
@@ -279,7 +280,7 @@ function DeployDetail({
           serviceId={serviceId}
           deployId={deployId}
           status={deploy?.status}
-          buildAvailable={deploy?.buildAvailable}
+          buildAvailable={deploy && rollbackBuildAvailable(deploy)}
           autoDeployOn={service?.autoDeploy === true}
         />
       ) : (

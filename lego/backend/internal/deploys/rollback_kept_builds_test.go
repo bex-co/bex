@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -30,20 +31,23 @@ import (
 )
 
 // rollback_kept_builds_test.go is w7/m429 t003. The registry keeps a paid
-// service's 5, 15 or 30 newest builds by workspace plan, and the operator
+// service's 5, 15 or 30 newest replaced builds by workspace plan, besides the
+// serving one (Render's "5 + current live build", w41/m5), and the operator
 // publishes what it holds in status.storedImages. After more than 30
 // releases, every surface offers exactly the builds held: the deploy list
 // and GraphQL's buildAvailable mark the rest, and a rollback to one of them
-// answers 409 while the oldest build held still rolls back.
+// answers 409 while the oldest build held still rolls back. On Hobby that is
+// the fifth replaced deploy, and the sixth is gone.
 func TestRollbackOffersExactlyTheBuildsThePlanKeeps(t *testing.T) {
 	const releases = 35
 	digest := func(n int) string { return fmt.Sprintf("sha256:%064d", n) }
-	for _, kept := range []int{5, 15, 30} {
-		t.Run(fmt.Sprintf("%d builds kept", kept), func(t *testing.T) {
+	for _, replaced := range []int{5, 15, 30} {
+		kept := replaced + 1 // the registry's live- tags: the serving build too
+		t.Run(fmt.Sprintf("%d replaced builds kept", replaced), func(t *testing.T) {
 			ctx := context.Background()
 			ds := newFakeStore()
 			app := sampleApp("web", "srv-1")
-			// A paid service: the Free two-deploy rule is not in play.
+			// A paid service: the Free expiry is not in play.
 			app.Spec.Image, app.Spec.Repo, app.Spec.Tier = "", "https://github.com/a/app", "starter"
 			deploys := map[int]store.Deploy{}
 			for n := 1; n <= releases; n++ {
@@ -80,18 +84,24 @@ func TestRollbackOffersExactlyTheBuildsThePlanKeeps(t *testing.T) {
 				}
 			}
 			if offered != kept {
-				t.Errorf("%d deploys read as having their build, want %d", offered, kept)
+				t.Errorf("%d deploys read as having their build, want the live one and %d replaced", offered, replaced)
 			}
 
-			gone, oldestHeld := deploys[releases-kept], deploys[releases-kept+1]
-			if _, err := svc.Rollback(ctx, "web", gone.ID); !errors.Is(err, core.ErrConflict) {
-				t.Fatalf("rollback to the build just past the %d kept = %v, want a conflict", kept, err)
+			// The (replaced+1)-th replaced deploy is gone, the replaced-th
+			// is the oldest still held.
+			gone, oldestHeld := deploys[releases-replaced-1], deploys[releases-replaced]
+			_, err = svc.Rollback(ctx, "web", gone.ID)
+			if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), "no longer stored") {
+				t.Fatalf("rollback to replaced deploy %d = %v, want the no-longer-stored conflict", replaced+1, err)
+			}
+			if one, err := svc.Get(ctx, "web", gone.ID); err != nil || !one.BuildGone {
+				t.Fatalf("Get(replaced deploy %d) BuildGone = %v (err %v), want true", replaced+1, one.BuildGone, err)
 			}
 			if pre := rollbackPrecondition(t, svc, "web"); pre != "" {
 				t.Fatalf("deployActions rollback precondition = %q, want none", pre)
 			}
 			if _, err := svc.Rollback(ctx, "web", oldestHeld.ID); err != nil {
-				t.Fatalf("rollback to the oldest of the %d kept builds: %v", kept, err)
+				t.Fatalf("rollback to replaced deploy %d, the oldest held: %v", replaced, err)
 			}
 		})
 	}

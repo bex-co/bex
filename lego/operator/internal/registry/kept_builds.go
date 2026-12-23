@@ -32,10 +32,13 @@ import (
 )
 
 // Builds kept for rollback by workspace plan (w7/m429, docs/ADR060 D4, "The
-// builds kept follow the workspace plan"). Render keeps 5 builds on Hobby, 15
-// on Pro and 30 on Scale and Enterprise; bex-api writes the workspace's count
-// on each of its Apps as appv1alpha1.LabelKeptBuilds, and the registry keeps
-// that many of the App's newest live- builds.
+// builds kept follow the workspace plan"). Render keeps "5 + current live
+// build" on Hobby, 15 + live on Pro and 30 + live on Scale
+// (render.com/docs/rollbacks § Build retention, read 2026-12-21; w41/m5).
+// bex-api writes the plan's count, 5, 15 or 30, on each of the workspace's
+// Apps as appv1alpha1.LabelKeptBuilds, as render.com/pricing states it, and
+// the registry keeps that many of the App's newest live- builds plus the
+// serving one (servingBuild).
 //
 // Zot picks ONE retention policy per repository, the first whose globs match
 // it (pkg/retention policyManager.getRepoPolicy, v2.1.22), and inside it gives
@@ -50,6 +53,14 @@ import (
 // Whatever the count, the serving build is the newest live- tag (the operator
 // pushes it on promotion, protectServingImage) and a rolling release's build
 // is among the newest pushes, which the second entry keeps.
+
+// servingBuild is the live build Render keeps on top of the plan's count. The
+// serving build is the newest live- tag, so a policy that kept only the plan's
+// count left a Hobby service four builds to roll back to where Render leaves
+// five (w7/m429's production check: "a rollback to its sixth answered 409").
+// The +1 lives here, in the registry's rule, so the label, the plan-change
+// effect and the plan comparison keep the count render.com/pricing prints.
+const servingBuild = 1
 
 // keptBuildsOf is the count app's LabelKeptBuilds carries. ok is false when
 // the label is absent or not a positive integer: Zot reads a zero count as no
@@ -67,8 +78,9 @@ func keptBuildsOf(app *appv1alpha1.App) (int, bool) {
 }
 
 // keptBuildsPolicies is one retention policy per kept-builds count among apps,
-// fewest first, each listing its repositories sorted, so the same Apps always
-// render the same block and a converged Secret is never rewritten. An App
+// each keeping that many live- builds besides the serving one, fewest first,
+// each listing its repositories sorted, so the same Apps always render the
+// same block and a converged Secret is never rewritten. An App
 // being deleted has no policy: its repository is going, and a deleted
 // workspace's policies leave with its Apps. Two Apps naming one repository
 // (never expected) keep the larger count.
@@ -95,7 +107,7 @@ func keptBuildsPolicies(apps []appv1alpha1.App, retentionCount int) []zotRetenti
 		policies = append(policies, zotRetentionPolicy{
 			Repositories:   byCount[n],
 			DeleteUntagged: true,
-			KeepTags:       zotKeepTags(n, retentionCount),
+			KeepTags:       zotKeepTags(n+servingBuild, retentionCount),
 		})
 	}
 	return policies

@@ -22,10 +22,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
-	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -166,7 +166,7 @@ func BuildStored(a *appv1alpha1.App, d store.Deploy) bool {
 	if d.Generation <= 0 || d.Generation > stored.Generation {
 		return true
 	}
-	if serving := a.Status.ImageDigest; serving != nil && strings.HasSuffix(d.ResolvedImage, "@"+serving.Digest) {
+	if servesBuild(a, d) {
 		return true
 	}
 	theirs, err := store.ImageRepository(d.ResolvedImage)
@@ -179,89 +179,159 @@ func BuildStored(a *appv1alpha1.App, d store.Deploy) bool {
 	return stored.HoldsImage(d.ResolvedImage)
 }
 
-// freeRollbackDepth is how far back a Free web service may roll. Render, Free
-// instances: "Rollbacks (only to the two most recent previous deploys)", and
-// "Upgrading your workspace plan does not remove limitations on Free
-// instances" (render.com/docs/free, w8/262).
-const freeRollbackDepth = 2
+// freeBuildLifetime is how long a Free web service keeps a build it replaced.
+// Render (render.com/docs/rollbacks § Build retention, read 2026-12-21): "a
+// build artifact for a free web service expires 7 days after it's created,
+// _unless_ it's the service's current live build artifact. This behavior is
+// independent of the build retention limit." It replaced w8/262's limit of
+// the two most recent previous deploys, which render.com/docs/free no longer
+// states (w41/m5).
+const freeBuildLifetime = 7 * 24 * time.Hour
 
-// freeRollbackLimited reports whether a's rollbacks keep to Free's depth: a
-// web service whose instances run Free (App.RunningTier) or whose saved plan
-// is Free. A rollback stamps a release, which runs the saved plan, so a saved
-// Free plan is the one a deep target would run on; and while a paid plan saved
-// on a Free service waits for its deploy, the service is still a Free one
-// (w6/m609). Either plan being Free limits it, w6/m795's convention for a plan
-// change waiting for its deploy (w5/m930).
+// freeRollbackLimited reports whether a's builds expire as a Free web
+// service's do: a web service whose instances run Free (App.RunningTier) or
+// whose saved plan is Free. A rollback stamps a release, which runs the saved
+// plan, so a saved Free plan is the one an expired target would run on; and
+// while a paid plan saved on a Free service waits for its deploy, the service
+// is still a Free one (w6/m609). Either plan being Free limits it, w6/m795's
+// convention for a plan change waiting for its deploy (w5/m930).
 func freeRollbackLimited(a *appv1alpha1.App) bool {
 	return core.FreeWebService(a.Spec.Type, a.Spec.Tier) || core.FreeWebService(a.Spec.Type, a.RunningTier())
 }
 
-// freeRollbackTargets is the set of deploy ids a Free web service may roll
-// back to: its freeRollbackDepth most recent deploys that went live and were
-// since replaced. limited is false for every other service, which has no
-// depth rule (freeRollbackLimited). The deploy that is still live is not a
-// step back and is never judged by depth (RollbackActionable decides whether
-// it is a recovery).
-func (s *Service) freeRollbackTargets(ctx context.Context, a *appv1alpha1.App) (ids []string, limited bool, err error) {
-	if !freeRollbackLimited(a) {
-		return nil, false, nil
-	}
-	previous, err := s.Store.ListDeploys(ctx, appStoreID(a), store.DeployFilter{
-		Statuses: []string{store.DeployDeactivated}, Limit: freeRollbackDepth,
-	})
-	if err != nil {
-		return nil, true, err
-	}
-	ids = make([]string, len(previous))
-	for i, p := range previous {
-		ids[i] = p.ID
-	}
-	return ids, true, nil
+// servesBuild reports whether d ran the build a serves right now.
+func servesBuild(a *appv1alpha1.App, d store.Deploy) bool {
+	serving := a.Status.ImageDigest
+	return serving != nil && serving.Digest != "" &&
+		(d.ImageSHA == serving.Digest || strings.HasSuffix(d.ResolvedImage, "@"+serving.Digest))
 }
 
-// requireWithinFreeDepth refuses a rollback to target, a previous deploy, past
-// Free's depth (freeRollbackTargets), with the way to roll back further: the
-// deploy that applies a saved paid plan, or an upgrade.
-func (s *Service) requireWithinFreeDepth(ctx context.Context, a *appv1alpha1.App, target store.Deploy) error {
-	if target.Status != store.DeployDeactivated {
-		return nil
-	}
-	ids, limited, err := s.freeRollbackTargets(ctx, a)
-	if err != nil || !limited || slices.Contains(ids, target.ID) {
-		return err
-	}
-	further := "Upgrade the compute plan to roll back further"
-	switch saved := a.Spec.Tier; {
-	case core.PaidPlan(saved):
-		plan, _ := tiers.Compute.ByID(saved)
-		further = "Deploy the saved " + plan.RenderPlan + " plan to roll back further"
-	case core.PaidPlan(a.RunningTier()):
-		further = "A rollback runs the saved free plan. Upgrade the compute plan to roll back further"
-	}
-	return fmt.Errorf("%w: a Free web service can roll back only to its two most recent previous deploys, and deploy %q is older. %s, or %s",
-		core.ErrConflict, target.ID, further, redeployHint(a, target, false))
+// buildOriginReader is the store's read of where each of a service's builds
+// came from (store.PGStore.BuildOrigins, w41/m5). A store without it leaves
+// each deploy to its own record: its creation for its build's age, and its
+// own runtime.
+type buildOriginReader interface {
+	BuildOrigins(ctx context.Context, appID string, digests []string) (map[string]store.BuildOrigin, error)
 }
 
-// beyondFreeDepth reports whether d is a previous deploy a Free web service
-// can no longer roll back to. An unreadable history is not a refusal here:
-// the verb surfaces that error itself.
-func (s *Service) beyondFreeDepth(ctx context.Context, a *appv1alpha1.App, d store.Deploy) bool {
-	if d.Status != store.DeployDeactivated {
+var _ buildOriginReader = (*store.PGStore)(nil)
+
+// buildOrigins reads the origin of each build rows ran, which the rollback
+// rules read where a row cannot answer for itself: a build's age counts from
+// the first deploy that ran it (freeBuildExpired), and a deploy that recorded
+// no runtime takes its build's (builtRuntime). It is read whatever the App's
+// plan, so the verb's second judgment, on the App under the trigger lock, has
+// it too. nil when no row ran a recorded digest.
+func (s *Service) buildOrigins(ctx context.Context, a *appv1alpha1.App, rows ...store.Deploy) (map[string]store.BuildOrigin, error) {
+	reader, ok := s.Store.(buildOriginReader)
+	if !ok || appStoreID(a) == "" {
+		return nil, nil
+	}
+	var digests []string
+	for _, d := range rows {
+		if digest := recordedDigest(d); digest != "" && !slices.Contains(digests, digest) {
+			digests = append(digests, digest)
+		}
+	}
+	if len(digests) == 0 {
+		return nil, nil
+	}
+	return reader.BuildOrigins(ctx, appStoreID(a), digests)
+}
+
+// freeBuildExpired reports whether d is a deploy a Free web service replaced
+// whose build is freeBuildLifetime old or more: no rollback target, however
+// few deploys sit between, while one built since is, however deep it sits
+// (w41/m5). The age counts from the build's creation, the first deploy that
+// ran its digest (origins), so a configuration-only deploy, a restart or a
+// rollback that reused an older build carries that build's age; a deploy
+// whose build has no recorded origin counts from its own creation, which no
+// earlier origin can postdate. The build serving now never expires.
+func freeBuildExpired(a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin, now time.Time) bool {
+	if d.Status != store.DeployDeactivated || !freeRollbackLimited(a) || servesBuild(a, d) {
 		return false
 	}
-	ids, limited, err := s.freeRollbackTargets(ctx, a)
-	return err == nil && limited && !slices.Contains(ids, d.ID)
+	built := d.CreatedAt
+	if origin, ok := origins[recordedDigest(d)]; ok && origin.FirstDeployedAt.Before(built) {
+		built = origin.FirstDeployedAt
+	}
+	return !now.Before(built.Add(freeBuildLifetime))
+}
+
+// builtRuntime is the runtime d's build was made with: the deploy's own
+// record, else the one its build's first deploy recorded (origins); "" when
+// neither recorded one. A deploy that reuses a build (a configuration-only
+// deploy, a restart, a rollback) records none of its own.
+func builtRuntime(d store.Deploy, origins map[string]store.BuildOrigin) string {
+	if d.Runtime != "" {
+		return d.Runtime
+	}
+	return origins[recordedDigest(d)].Runtime
+}
+
+// otherRuntime is the runtime d was built for when it is not a's current one,
+// "" when they match or either is unknown. Render's rollback eligibility:
+// "The service's current runtime (Node.js, Docker, etc.) matches the runtime
+// used by the target deploy" (render.com/docs/rollbacks, read 2026-12-21;
+// w41/m5). Nothing is refused on a guess: a deploy whose build recorded no
+// runtime is a target, as BuildStored keeps what its listing does not cover.
+func otherRuntime(a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin) string {
+	built, current := builtRuntime(d, origins), core.EffectiveRuntime(a.Spec, a.Spec.Type)
+	if current == "" || strings.EqualFold(built, current) {
+		return ""
+	}
+	return built // "" when the build recorded none
+}
+
+// runtimeNames are the runtimes as Render's dashboard names them (its runtime
+// picker, and bex's: dashboard/src/features/services/lib/runtime.ts).
+var runtimeNames = map[string]string{
+	"docker": "Docker", "elixir": "Elixir", "go": "Go", "image": "Image",
+	"node": "Node", "python": "Python 3", "ruby": "Ruby", "rust": "Rust",
+}
+
+// runtimeName is runtime as Render names it, else as recorded.
+func runtimeName(runtime string) string {
+	if name, ok := runtimeNames[strings.ToLower(runtime)]; ok {
+		return name
+	}
+	return runtime
+}
+
+// restoreRefusal is why target's build cannot be restored on a, nil when it
+// can: the registry no longer holds it (BuildStored, w8/m156), it is a Free
+// web service's expired build (freeBuildExpired), or it was built for another
+// runtime (otherRuntime). The verb refuses with it before dispatch and again
+// under the trigger lock, and the projection counts no target it refuses, so
+// the two cannot drift (w4/110). Every refusal is a 409, as the verb's other
+// target refusals are.
+func restoreRefusal(a *appv1alpha1.App, target store.Deploy, origins map[string]store.BuildOrigin, now time.Time) error {
+	gone := func(kept string) error {
+		return fmt.Errorf("%w: the build of deploy %q (%s) is no longer stored — %s. %s instead",
+			core.ErrConflict, target.ID, store.PublicImageRef(target.ResolvedImage), kept, redeployHint(a, target, true))
+	}
+	if !BuildStored(a, target) {
+		return gone("only a service's recent builds are kept")
+	}
+	if freeBuildExpired(a, target, origins, now) {
+		return gone("a Free web service's builds are kept for 7 days")
+	}
+	if built := otherRuntime(a, target, origins); built != "" {
+		return fmt.Errorf("%w: deploy %q was built for %s, and the service's runtime is now %s — a rollback needs a deploy built for the current runtime. %s instead",
+			core.ErrConflict, target.ID, runtimeName(built), runtimeName(core.EffectiveRuntime(a.Spec, a.Spec.Type)), redeployHint(a, target, true))
+	}
+	return nil
 }
 
 // restorableRollbackTarget is rollbackChangesRelease plus the refusals the verb
-// makes before dispatch: a build the registry no longer holds (BuildStored),
-// a Free web service's deploy older than its two most recent previous ones
-// (beyondFreeDepth), and a static-site target whose publication was never
-// recorded, which has nothing retained to restore (w4/m197). Unreadable
-// evidence is not a target either; the verb surfaces that error itself.
-func (s *Service) restorableRollbackTarget(ctx context.Context, a *appv1alpha1.App, d store.Deploy) bool {
+// makes before dispatch: a build it can no longer restore (restoreRefusal),
+// and a static-site target whose publication was never recorded, which has
+// nothing retained to restore (w4/m197). Unreadable evidence is not a target
+// either; the verb surfaces that error itself. origins is buildOrigins over
+// the rows the caller judges.
+func (s *Service) restorableRollbackTarget(ctx context.Context, a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin) bool {
 	changes, err := s.rollbackChangesRelease(ctx, a, d)
-	if err != nil || !changes || !BuildStored(a, d) || s.beyondFreeDepth(ctx, a, d) {
+	if err != nil || !changes || restoreRefusal(a, d, origins, s.Now()) != nil {
 		return false
 	}
 	if a.Spec.Type != appv1alpha1.TypeStaticSite {
@@ -278,8 +348,8 @@ func (s *Service) restorableRollbackTarget(ctx context.Context, a *appv1alpha1.A
 // dashboard and mobile offer Rollback from cannot disagree with the verb:
 // a row with no publication reads gone, like a registry build no longer
 // stored. Only a definite absence counts: an unreadable record keeps the
-// row available and the verb decides, as List treats an unreadable Free
-// depth. A store without a client cannot read the record at all.
+// row available and the verb decides, as List treats unreadable build
+// origins. A store without a client cannot read the record at all.
 func (s *Service) staticPublicationGone(ctx context.Context, a *appv1alpha1.App, d store.Deploy) bool {
 	if a.Spec.Type != appv1alpha1.TypeStaticSite || s.Client == nil {
 		return false
@@ -382,9 +452,12 @@ func (s *Service) deployPreconditions(ctx context.Context, a *appv1alpha1.App) (
 	}
 	if rollbackPre == "" {
 		rollbackPre = core.PrecondNoEligibleRollbackTarget
+		// Unreadable origins leave each row to its own record, as the reads
+		// do; the verb surfaces the error itself.
+		origins, _ := s.buildOrigins(ctx, a, rows...)
 		for _, d := range rows {
 			// The projection shares the verb's live-target refusal (w4/110).
-			if s.restorableRollbackTarget(ctx, a, d) {
+			if s.restorableRollbackTarget(ctx, a, d, origins) {
 				rollbackPre = ""
 				break
 			}

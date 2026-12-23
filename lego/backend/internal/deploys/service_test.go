@@ -460,6 +460,35 @@ func (f *fakeStore) ListDeploys(_ context.Context, appID string, filter store.De
 	return out, nil
 }
 
+// BuildOrigins follows PGStore: in creation order, the first row running each
+// digest gives its FirstDeployedAt and the first that recorded a runtime its
+// Runtime.
+func (f *fakeStore) BuildOrigins(_ context.Context, appID string, digests []string) (map[string]store.BuildOrigin, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rows := slices.Clone(f.byApp[appID])
+	slices.Reverse(rows) // newest first as stored; ties stay in creation order
+	slices.SortStableFunc(rows, func(a, b store.Deploy) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	out := map[string]store.BuildOrigin{}
+	for _, d := range rows {
+		_, pinned, _ := strings.Cut(d.ResolvedImage, "@")
+		for _, digest := range []string{d.ImageSHA, pinned} {
+			if digest == "" || !slices.Contains(digests, digest) {
+				continue
+			}
+			origin, seen := out[digest]
+			if !seen {
+				origin.FirstDeployedAt = d.CreatedAt
+			}
+			if origin.Runtime == "" {
+				origin.Runtime = d.Runtime
+			}
+			out[digest] = origin
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeStore) GetDeploy(_ context.Context, appID, deployID string) (store.Deploy, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

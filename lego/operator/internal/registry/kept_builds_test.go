@@ -37,8 +37,9 @@ import (
 )
 
 // kept_builds_test.go is w7/m429 t003: Render keeps 5 builds for rollback on
-// Hobby, 15 on Pro and 30 on Scale and Enterprise, and the registry's
-// retention follows the count bex-api labels each App with.
+// Hobby, 15 on Pro and 30 on Scale and Enterprise, each besides the live one
+// (w41/m5), and the registry's retention follows the count bex-api labels
+// each App with.
 
 // keptApp is an App of workspace ws carrying kept as its kept-builds label
 // ("" for none).
@@ -134,10 +135,12 @@ func TestEachPlanCountIsAPolicyAheadOfTheCatchAll(t *testing.T) {
 	}
 	// Fewest first, repositories sorted, the live rule before the pushed
 	// window in each, and the catch-all last with today's ten live builds.
+	// Each plan keeps its count of replaced builds plus the serving one:
+	// Render's "5 + current live build" (w41/m5).
 	want := []string{
-		"tea-hobby/api,tea-hobby/web ^live-.*=5 .*=5",
-		"tea-pro/web ^live-.*=15 .*=5",
-		"tea-ent/web,tea-scale/web ^live-.*=30 .*=5",
+		"tea-hobby/api,tea-hobby/web ^live-.*=6 .*=5",
+		"tea-pro/web ^live-.*=16 .*=5",
+		"tea-ent/web,tea-scale/web ^live-.*=31 .*=5",
 		"** ^live-.*=10 .*=5",
 	}
 	if !slices.Equal(got, want) {
@@ -187,7 +190,7 @@ func TestTheRegistryKeepsWhatEachPlanKeepsAndADeletedWorkspaceLeaves(t *testing.
 	if err := c.EnsureCredsFor(ctx, identity.ForApp("web", "tea-a"), "tea-a"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"tea-a/web ^live-.*=5 .*=5", "tea-b/web ^live-.*=30 .*=5", "** ^live-.*=10 .*=5"}
+	want := []string{"tea-a/web ^live-.*=6 .*=5", "tea-b/web ^live-.*=31 .*=5", "** ^live-.*=10 .*=5"}
 	if got := shapes(); !slices.Equal(got, want) {
 		t.Fatalf("stored policies = %v, want %v", got, want)
 	}
@@ -207,7 +210,7 @@ func TestTheRegistryKeepsWhatEachPlanKeepsAndADeletedWorkspaceLeaves(t *testing.
 	if err := c.EnsureCredsFor(ctx, identity.ForApp("web", "tea-a"), "tea-a"); err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"tea-a/web ^live-.*=5 .*=5", "** ^live-.*=10 .*=5"}
+	want = []string{"tea-a/web ^live-.*=6 .*=5", "** ^live-.*=10 .*=5"}
 	if got := shapes(); !slices.Equal(got, want) {
 		t.Fatalf("after the Scale workspace's deletion: stored policies = %v, want %v", got, want)
 	}
@@ -300,9 +303,10 @@ func zotRetains(t *testing.T, storage map[string]any, repo string, pushes []push
 }
 
 // After 35 releases and a 36th build still rolling out, each plan keeps
-// exactly its count of builds that went live, plus the rolling one; the
-// serving build and the rolling build are kept whatever the count, and so is
-// the build a rollback brings back.
+// exactly its count of replaced builds that went live besides the serving
+// one, as Render's "5 + current live build" reads (w41/m5), plus the rolling
+// one; the serving build and the rolling build are kept whatever the count,
+// and so is the build a rollback brings back.
 func TestEachPlanKeepsItsBuildsAndNeverTheServingOrRollingOne(t *testing.T) {
 	ctx := context.Background()
 	c := keptBuildsCreds(t,
@@ -321,17 +325,18 @@ func TestEachPlanKeepsItsBuildsAndNeverTheServingOrRollingOne(t *testing.T) {
 	rolling := releases + 1
 	pushes = append(pushes, pushed{fmt.Sprintf("gen-%d", rolling), digest(rolling)})
 
-	for repo, kept := range map[string]int{
+	for repo, replaced := range map[string]int{
 		"tea-hobby/web": 5, "tea-pro/web": 15, "tea-scale/web": 30, "tea-ent/web": 30,
-		"tea-old/web": liveRetentionCount, // no label: today's ten
+		"tea-old/web": liveRetentionCount - 1, // no label: today's ten live builds
 	} {
+		kept := replaced + 1 // the serving build besides the replaced ones
 		got := zotRetains(t, storage, repo, pushes)
 		want := map[string]bool{digest(rolling): true}
 		for n := releases - kept + 1; n <= releases; n++ {
 			want[digest(n)] = true
 		}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s keeps %d builds, want the %d newest live builds and the rolling one", repo, len(got), kept)
+			t.Errorf("%s keeps %d builds, want the serving build, the %d replaced ones before it and the rolling one", repo, len(got), replaced)
 		}
 		if !got[digest(releases)] || !got[digest(rolling)] {
 			t.Errorf("%s lost the serving or the rolling build", repo)

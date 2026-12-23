@@ -61,6 +61,22 @@ export function isRollbackableDeployStatus(status: string): boolean {
 }
 
 /**
+ * Whether a deploy's build can still be rolled back to, as bex-api judges
+ * it: false when the build is no longer kept (`buildAvailable` false: gone
+ * from the registry, w8/m156, or a Free web service's build 7 days old,
+ * w41/m5) or was built for a runtime other than the service's current one
+ * (`runtimeChanged`, Render's ROLLBACK_UNSUPPORTED_RUNTIME_CHANGE, w41/m5);
+ * null while unknown, which leaves the deploy to its status.
+ */
+export function rollbackBuildAvailable(deploy: {
+  buildAvailable?: boolean | null;
+  runtimeChanged?: boolean | null;
+}): boolean | null {
+  if (deploy.runtimeChanged === true) return false;
+  return deploy.buildAvailable ?? null;
+}
+
+/**
  * Whether the dashboard offers Rollback on a service of this wire type: every
  * type but a cron job. Render's cron job has none: its Deploys rows carry no
  * action, its deploy page has no Rollback, and it has no `/rollback` route

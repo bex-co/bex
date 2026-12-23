@@ -49,7 +49,8 @@ export interface DeployRollbackProps {
   deployId: string;
   /** The deploy's status; undefined while it loads. */
   status?: string;
-  /** False when the registry no longer holds its build (w8/m156). */
+  /** False when its build cannot be rolled back to (rollbackBuildAvailable):
+   *  no longer kept (w8/m156, w41/m5) or built for another runtime (w41/m5). */
   buildAvailable?: boolean | null;
   /** The service's auto-deploy is on, so the rollback turns it off. */
   autoDeployOn?: boolean;

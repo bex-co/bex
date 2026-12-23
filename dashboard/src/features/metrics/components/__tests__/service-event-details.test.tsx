@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, renderHook, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -110,6 +117,7 @@ function makeDeploy(
     imageSha: null,
     rollbackOf: null,
     buildAvailable: true,
+    runtimeChanged: false,
     buildId: null,
     commitId: "abcdef1234567890",
     commitMessage: "Fix health check timeout",
@@ -210,7 +218,10 @@ describe("serviceEventDetails", () => {
       render(
         <SelectedEventHost
           event={event}
-          deployState={{ state: "loaded", deploy: makeDeploy({ status: "live" }) }}
+          deployState={{
+            state: "loaded",
+            deploy: makeDeploy({ status: "live" }),
+          }}
         />,
       );
 
@@ -278,6 +289,25 @@ describe("serviceEventDetails", () => {
         />,
       );
       expect(screen.getByRole("button", { name: "Rollback" })).toBeDisabled();
+
+      // A deploy built for another runtime, as Render's events page disables
+      // Rollback for ROLLBACK_UNSUPPORTED_RUNTIME_CHANGE (w41/m5).
+      rerender(
+        <SelectedEventHost
+          event={event}
+          deployState={{
+            state: "loaded",
+            deploy: makeDeploy({
+              id: "dep-2",
+              status: "deactivated",
+              buildAvailable: true,
+              runtimeChanged: true,
+            }),
+          }}
+        />,
+      );
+      expect(screen.getByRole("button", { name: "Rollback" })).toBeDisabled();
+      expect(screen.queryByRole("link", { name: "Rollback" })).toBeNull();
 
       // Cron jobs never offer Rollback.
       rerender(
@@ -355,10 +385,7 @@ describe("serviceEventDetails", () => {
         },
       });
       render(
-        <SelectedEventHost
-          event={event}
-          deployState={{ state: "idle" }}
-        />,
+        <SelectedEventHost event={event} deployState={{ state: "idle" }} />,
       );
       expect(screen.getByText("Timed out after 600 seconds.")).toBeVisible();
     });
@@ -414,9 +441,10 @@ describe("serviceEventDetails", () => {
           }}
         />,
       );
-      expect(
-        screen.getByRole("link", { name: "dep-new" }),
-      ).toHaveAttribute("href", "/services/srv-1/deploys/dep-new");
+      expect(screen.getByRole("link", { name: "dep-new" })).toHaveAttribute(
+        "href",
+        "/services/srv-1/deploys/dep-new",
+      );
 
       // Superseded by a new build.
       const supersededBuild = makeEvent("deploy_ended", {
@@ -506,14 +534,12 @@ describe("serviceEventDetails", () => {
         },
       });
       rerender(
-        <SelectedEventHost
-          event={rollback}
-          deployState={{ state: "error" }}
-        />,
+        <SelectedEventHost event={rollback} deployState={{ state: "error" }} />,
       );
-      expect(
-        screen.getByRole("link", { name: "dep-prev" }),
-      ).toHaveAttribute("href", "/services/srv-1/deploys/dep-prev");
+      expect(screen.getByRole("link", { name: "dep-prev" })).toHaveAttribute(
+        "href",
+        "/services/srv-1/deploys/dep-prev",
+      );
       expect(
         screen.getByText(
           "Couldn't load the commit, trigger, and reason for this deploy.",
@@ -540,7 +566,9 @@ describe("serviceEventDetails", () => {
           user: null,
         },
       });
-      rerender(<SelectedEventHost event={first} deployState={{ state: "idle" }} />);
+      rerender(
+        <SelectedEventHost event={first} deployState={{ state: "idle" }} />,
+      );
       expect(screen.getByText("Deploy started")).toBeVisible();
     });
   });
@@ -550,7 +578,9 @@ describe("serviceEventDetails", () => {
       render(<SelectedEventHost event={makeEvent("server_available")} />);
       expect(screen.getByText("About")).toBeVisible();
       expect(
-        screen.getByText("Recently failed instances are now reporting healthy."),
+        screen.getByText(
+          "Recently failed instances are now reporting healthy.",
+        ),
       ).toBeVisible();
     });
 
@@ -575,16 +605,16 @@ describe("serviceEventDetails", () => {
 
       const metrics = screen.getByRole("link", { name: "Filter metrics" });
       expect(metrics).toHaveAttribute("target", "_blank");
-      expect(metrics.getAttribute("href")).toContain("/services/srv-1/metrics?");
+      expect(metrics.getAttribute("href")).toContain(
+        "/services/srv-1/metrics?",
+      );
       expect(metrics.getAttribute("href")).toContain("i=my-web-abcde");
       expect(metrics.getAttribute("href")).toContain(
         "rangeEnd=2026-12-12T10%3A45%3A00.000Z",
       );
 
       expect(
-        screen.getByText(
-          /Our charts sample data every 15 seconds\./,
-        ),
+        screen.getByText(/Our charts sample data every 15 seconds\./),
       ).toBeVisible();
       // Unlabelled: no <dt> element in the details area.
       expect(document.querySelector("dt")).toBeNull();
@@ -593,7 +623,8 @@ describe("serviceEventDetails", () => {
       const evicted = makeEvent("server_failed", {
         instanceId: "srv-1",
         reasonCode: "evicted",
-        evictionReason: "Size of ephemeral filesystem exceeded the limit of 1GB.",
+        evictionReason:
+          "Size of ephemeral filesystem exceeded the limit of 1GB.",
       });
       rerender(<SelectedEventHost event={evicted} />);
       expect(screen.queryByRole("link", { name: "View app logs" })).toBeNull();
@@ -608,18 +639,18 @@ describe("serviceEventDetails", () => {
       ).toBeNull();
     });
 
-    it.each([
-      "zero_downtime_redeploy_started",
-      "zero_downtime_redeploy_ended",
-    ])("renders %s About text with bex branding", (type) => {
-      render(<SelectedEventHost event={makeEvent(type)} />);
-      expect(screen.getByText("About")).toBeVisible();
-      expect(
-        screen.getByText(
-          "bex periodically runs zero-downtime maintenance to ensure platform reliability.",
-        ),
-      ).toBeVisible();
-    });
+    it.each(["zero_downtime_redeploy_started", "zero_downtime_redeploy_ended"])(
+      "renders %s About text with bex branding",
+      (type) => {
+        render(<SelectedEventHost event={makeEvent(type)} />);
+        expect(screen.getByText("About")).toBeVisible();
+        expect(
+          screen.getByText(
+            "bex periodically runs zero-downtime maintenance to ensure platform reliability.",
+          ),
+        ).toBeVisible();
+      },
+    );
 
     it("renders plan_changed From/To names and shows Update compute plan only when matching current plan", () => {
       const matched = makeEvent("plan_changed", {
@@ -651,9 +682,7 @@ describe("serviceEventDetails", () => {
       });
       render(<SelectedEventHost event={event} />);
       expect(screen.getByText("Skipped Commit")).toBeVisible();
-      expect(
-        screen.getByRole("link", { name: "deadbee" }),
-      ).toHaveAttribute(
+      expect(screen.getByRole("link", { name: "deadbee" })).toHaveAttribute(
         "href",
         "https://github.com/acme/web/commit/deadbeef123456",
       );

@@ -43,6 +43,7 @@ import {
   deployStatusActions,
   offersDashboardCancel,
   offersDashboardRollback,
+  rollbackBuildAvailable,
   type DeployStatusActions,
 } from "@/features/deploys/lib/deploy-status";
 import { CommitSource } from "./commit-sha";
@@ -242,7 +243,7 @@ export function DeployHeaderFrame({
     deploy && !rollback
       ? deployStatusActions(
           deploy.status,
-          deploy.buildAvailable,
+          rollbackBuildAvailable(deploy),
           offersDashboardRollback(serviceType),
           offersDashboardCancel(serviceType),
         )

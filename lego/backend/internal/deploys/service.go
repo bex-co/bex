@@ -138,11 +138,14 @@ type DeployView struct {
 	// BuildGone reports that the build this deploy ran on is no longer kept,
 	// so it cannot be rolled back to: the registry does not hold it
 	// (BuildStored, w8/m156), the service is a Free web service and the
-	// deploy is older than its two most recent previous ones (w8/262), or a
-	// static site's deploy has no retained publication to restore
-	// (staticPublicationGone, w4/m197). Set by List and Get, which have the
+	// build is 7 days old (freeBuildExpired, w41/m5), or a static site's
+	// deploy has no retained publication to restore (staticPublicationGone,
+	// w4/m197). RuntimeChanged reports that the deploy was built for a runtime
+	// other than the service's current one, which no rollback runs
+	// (otherRuntime, w41/m5). Both are set by List and Get, which have the
 	// service at hand; false wherever that is unknown.
 	BuildGone      bool
+	RuntimeChanged bool
 	CommitAuthorAt *time.Time
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
@@ -635,18 +638,24 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, filter Li
 	if err != nil {
 		return nil, err
 	}
-	// A read that cannot learn the Free depth still answers: the rows keep
-	// their action and the verb decides.
-	freeIDs, limited, depthErr := s.freeRollbackTargets(ctx, a)
-	limited = limited && depthErr == nil
+	// A read that cannot learn where the builds came from still answers: each
+	// row is judged on its own record, and the verb decides.
+	origins, _ := s.buildOrigins(ctx, a, deploys...)
 	out := make([]DeployView, len(deploys))
 	for i, d := range deploys {
-		out[i] = view(a, d)
-		out[i].BuildGone = !BuildStored(a, d) ||
-			(limited && d.Status == store.DeployDeactivated && !slices.Contains(freeIDs, d.ID)) ||
-			s.staticPublicationGone(ctx, a, d)
+		out[i] = s.restoreView(ctx, a, d, origins)
 	}
 	return out, nil
+}
+
+// restoreView is view with whether d's build can still be rolled back to, as
+// the verb judges it (restoreRefusal, and a static site's retained
+// publication).
+func (s *Service) restoreView(ctx context.Context, a *appv1alpha1.App, d store.Deploy, origins map[string]store.BuildOrigin) DeployView {
+	v := view(a, d)
+	v.BuildGone = !BuildStored(a, d) || freeBuildExpired(a, d, origins, s.Now()) || s.staticPublicationGone(ctx, a, d)
+	v.RuntimeChanged = otherRuntime(a, d, origins) != ""
+	return v
 }
 
 // Get fetches one deploy by dep-… id, scoped to service (Render's
@@ -678,9 +687,8 @@ func (s *Service) getFetched(ctx context.Context, a *appv1alpha1.App, deployID s
 		}
 		return DeployView{}, err
 	}
-	v := view(a, d)
-	v.BuildGone = !BuildStored(a, d) || s.beyondFreeDepth(ctx, a, d) || s.staticPublicationGone(ctx, a, d)
-	return v, nil
+	origins, _ := s.buildOrigins(ctx, a, d)
+	return s.restoreView(ctx, a, d, origins), nil
 }
 
 // TriggerParams carries the optional body fields of Render's CreateDeploy
@@ -1826,12 +1834,15 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	if !changes {
 		return DeployView{}, fmt.Errorf("%w: deploy %q is already live — nothing to roll back to", core.ErrConflict, deployID)
 	}
-	// Refused here, before any row or patch: the pull would fail minutes
-	// later with the service already mid-rollout (w8/m156).
-	if !BuildStored(a, target) {
-		return DeployView{}, fmt.Errorf("%w: the build of deploy %q (%s) is no longer stored — only a service's recent builds are kept. %s instead", core.ErrConflict, deployID, store.PublicImageRef(target.ResolvedImage), redeployHint(a, target, true))
+	// Refused here, before any row or patch, a build it cannot restore: the
+	// pull of an evicted build would fail minutes later with the service
+	// already mid-rollout (w8/m156), and a Free web service's expired build
+	// or one built for another runtime is no target on Render (w41/m5).
+	origins, err := s.buildOrigins(ctx, a, target)
+	if err != nil {
+		return DeployView{}, err
 	}
-	if err := s.requireWithinFreeDepth(ctx, a, target); err != nil {
+	if err := restoreRefusal(a, target, origins, s.Now()); err != nil {
 		return DeployView{}, err
 	}
 	// A static site restores the target's retained publication, built or
@@ -1859,13 +1870,14 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	if err := s.refreshRegistryBinding(ctx, a, selected, refreshedCredentials{}); err != nil {
 		return DeployView{}, err
 	}
-	// The release runs the plan saved on the App its write changes, so the
-	// depth is judged again on that App, read under the trigger lock: a plan
-	// saved since the check above cannot take a deep target onto Free. A save
-	// that lands after the write is held for the next deploy, and the operator
-	// runs this release on the spec it was requested with (w22/m787, w5/m930).
+	// The release runs the plan and runtime saved on the App its write
+	// changes, so the target is judged again on that App, read under the
+	// trigger lock: a Free plan or another runtime saved since the check above
+	// cannot take an expired or mismatched build onto the service. A save that
+	// lands after the write is held for the next deploy, and the operator runs
+	// this release on the spec it was requested with (w22/m787, w5/m930).
 	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
-		return target, selected, s.requireWithinFreeDepth(ctx, a, target)
+		return target, selected, restoreRefusal(a, target, origins, s.Now())
 	}, selectedOpening{rowTrigger: store.TriggerRollback})
 	if err != nil {
 		return DeployView{}, err

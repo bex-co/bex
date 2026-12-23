@@ -13,10 +13,12 @@ export interface CachedDeploy {
   /** Titled by its commit's subject; an image-backed deploy is titled by its
    *  id, in monospace. */
   subject: boolean;
-  /** Its status and whether its build is still held, which decide the
-   *  controls beside the title. */
+  /** Its status, whether its build is still kept and whether it was built
+   *  for another runtime (w41/m5), which decide the controls beside the
+   *  title. */
   status: string;
   buildAvailable: boolean | null;
+  runtimeChanged: boolean | null;
   /** The image reference the ready header's Image fact prints, and the
    *  digest beside it (w1/179); "" when the deploy shows no image. */
   image: string;
@@ -50,6 +52,7 @@ export function useCachedDeploy(deployId: string): CachedDeploy | null {
     subject: subject !== "",
     status: data.status ?? "",
     buildAvailable: data.buildAvailable ?? null,
+    runtimeChanged: data.runtimeChanged ?? null,
     image: data.image ?? "",
     imageSha: data.imageSha ?? "",
     commitId: data.commitId ?? "",

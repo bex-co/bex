@@ -28,15 +28,19 @@ describe("deploy action eligibility", () => {
     ]) {
       expect(isCancelableDeployStatus(status)).toBe(false);
     }
-    // The server refuses the live deploy ("already live") and a purged build.
-    for (const [status, buildAvailable, expected] of [
-      ["deactivated", true, true],
-      ["deactivated", null, true],
-      ["deactivated", false, false],
-      ["live", true, false],
-      ["update_failed", true, false],
+    // The server refuses the live deploy ("already live"), a purged or
+    // expired build, and one built for another runtime (w41/m5).
+    for (const [status, buildAvailable, runtimeChanged, expected] of [
+      ["deactivated", true, false, true],
+      ["deactivated", null, null, true],
+      ["deactivated", false, false, false],
+      ["deactivated", true, true, false],
+      ["live", true, false, false],
+      ["update_failed", true, false, false],
     ] as const) {
-      expect(isRollbackTarget({ status, buildAvailable })).toBe(expected);
+      expect(isRollbackTarget({ status, buildAvailable, runtimeChanged })).toBe(
+        expected,
+      );
     }
   });
 

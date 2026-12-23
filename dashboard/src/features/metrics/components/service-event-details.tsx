@@ -37,6 +37,7 @@ import {
   isRollbackableDeployStatus,
   isTerminalDeployStatus,
   offersDashboardRollback,
+  rollbackBuildAvailable,
 } from "@/features/deploys/lib/deploy-status";
 import { EventDeployTrigger } from "@/features/events/components/event-deploy-trigger";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
@@ -676,7 +677,7 @@ function deployEventDetails(
   const canRollback = Boolean(
     deploy &&
       isRollbackableDeployStatus(deploy.status ?? "") &&
-      deploy.buildAvailable !== false,
+      rollbackBuildAvailable(deploy) !== false,
   );
 
   const actions = deployId ? (

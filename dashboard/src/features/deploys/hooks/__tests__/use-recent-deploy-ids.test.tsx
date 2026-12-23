@@ -25,6 +25,7 @@ function deploy(n: number) {
     imageSha: "",
     rollbackOf: "",
     buildAvailable: true,
+    runtimeChanged: false,
     commitId: "",
     commitMessage: "",
     commitCreatedAt: null,

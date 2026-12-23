@@ -8,6 +8,7 @@ fragment CachedDeploy on Deploy {
   id
   status
   buildAvailable
+  runtimeChanged
   commitMessage
   commitId
   commitCreatedAt

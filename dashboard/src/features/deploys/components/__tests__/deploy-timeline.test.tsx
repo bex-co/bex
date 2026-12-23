@@ -31,6 +31,7 @@ function deploy(over: Partial<DeployView> = {}): DeployView {
     imageSha: "",
     rollbackOf: "",
     buildAvailable: true,
+    runtimeChanged: null,
     commitId: "abc1234",
     commitMessage: "fix: deploy",
     commitCreatedAt: null,

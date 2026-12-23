@@ -1,11 +1,14 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
 import { DeployBuildAvailabilityDocument } from "@/graphql/definitions";
+import { rollbackBuildAvailable } from "../lib/deploy-status";
 
 /**
- * The ids of a service's recent deploys whose build the registry no longer
- * holds (w8/m156). The Events feed carries no per-deploy build state, so its
- * rows hide Rollback for these. A deploy that is not in the set, because it
+ * The ids of a service's recent deploys whose build cannot be rolled back
+ * to: the registry no longer holds it (w8/m156), or it is a Free web
+ * service's build 7 days old or one built for another runtime (w41/m5,
+ * rollbackBuildAvailable). The Events feed carries no per-deploy build state,
+ * so its rows hide Rollback for these. A deploy that is not in the set, because it
  * is older than the newest 100 or the read has not answered, keeps its
  * action: the server refuses a missing build when the rollback is requested.
  * The read also caches each deploy as the deploy page's frame reads it
@@ -20,7 +23,9 @@ export function useGoneBuilds(serviceId: string | null): ReadonlySet<string> {
   return useMemo(() => {
     const gone = new Set<string>();
     for (const deploy of data?.deploys ?? []) {
-      if (deploy?.id && deploy.buildAvailable === false) gone.add(deploy.id);
+      if (deploy?.id && rollbackBuildAvailable(deploy) === false) {
+        gone.add(deploy.id);
+      }
     }
     return gone;
   }, [data]);

@@ -103,7 +103,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileDeployActions:
     "query|ownerId,serviceId|action,deployActions,outcome,precondition,reason",
   MobileDeployHistory:
-    "query|cursor,limit,serviceId|buildAvailable,commitCreatedAt,commitId,commitMessage,createdAt,deploys,failureReason,finishedAt,id,image,preDeployStatus,rollbackOf,serviceId,startedAt,status,trigger,updatedAt",
+    "query|cursor,limit,serviceId|buildAvailable,commitCreatedAt,commitId,commitMessage,createdAt,deploys,failureReason,finishedAt,id,image,preDeployStatus,rollbackOf,runtimeChanged,serviceId,startedAt,status,trigger,updatedAt",
   MobileKeyValueActions:
     "query|id,ownerId|action,keyValueActions,outcome,precondition,reason",
   MobileKeyValueInsights:

@@ -1711,6 +1711,7 @@ type Deploy {
   preDeployStatus: String
   reservedPort: Int
   rollbackOf: String
+  runtimeChanged: Boolean
   serviceId: String
   stallReason: String
   stallReasonTemplate: DeployReason
