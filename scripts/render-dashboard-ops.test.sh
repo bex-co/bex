@@ -128,6 +128,21 @@ check "a removed frontend flag gate fails and names the item to reopen" 1 \
   "flag gate sandbox_shell is gone from Render's dashboard bundle: Render made the feature GA or dropped it; reopen A frontend flag on a route loader: compare \`w1/152\`" \
   run "$(bundle_with removed-frontend-flag assets/index-Ent1y-_A.js 's#Co(`sandbox_shell`)#null#')" "$ledger"
 
+# A hook called with no argument answers every flag at once: the map of loaded
+# flags or the list of those on. Render reads dashboard_repaint that way
+# (w22/113). A literal read from the answer is a gate, chained or through the
+# local bound to it in that local's block, and never outside the block.
+map_hook='s#import{o as So}from#import{o as So,l as Lm,i as Ls}from#'
+check "a flag read from the map of loaded flags is found" 0 "every operation, flag and URL has a row" \
+  run "$(bundle_with map-read assets/Settings-SeTT1ngs.js "$map_hook"'; s#So(`oauth_proxy`)#(()=>{let e=Lm();return e===void 0?!1:e.get(`oauth_proxy`)===!0})()#')" "$ledger"
+check "a flag read chained to the map hook's call is found" 0 "every operation, flag and URL has a row" \
+  run "$(bundle_with map-chained assets/Settings-SeTT1ngs.js "$map_hook"'; s#So(`oauth_proxy`)#Lm()?.get(`oauth_proxy`)#')" "$ledger"
+check "a flag read from the list of flags on is found" 0 "every operation, flag and URL has a row" \
+  run "$(bundle_with list-read assets/Settings-SeTT1ngs.js "$map_hook"'; s#So(`oauth_proxy`)#(()=>{let a=Ls(),o=a.includes(`oauth_proxy`);return o})()#')" "$ledger"
+check "a read through the map hook's local outside its block is no gate" 1 \
+  "flag gate oauth_proxy is gone from Render's dashboard bundle" \
+  run "$(bundle_with map-out-of-scope assets/Settings-SeTT1ngs.js "$map_hook"'; s#So(`oauth_proxy`)#(()=>{let e=Lm();return e})()\&\&(e=>e.get(`oauth_proxy`))(new Map)#')" "$ledger"
+
 # Flag calls are found under whatever local name the caller imports a hook as.
 check "a flag call under another local import name is found" 0 "every operation, flag and URL has a row" \
   run "$(bundle_with renamed-local assets/Settings-SeTT1ngs.js 's#Zq9#$q_0#g')" "$ledger"

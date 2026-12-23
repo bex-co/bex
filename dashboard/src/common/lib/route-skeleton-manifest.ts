@@ -1412,6 +1412,11 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/project.$projectId_.$serviceTypeSlug.new.tsx",
     destination: "type's create page with ?projectId, or the slug's page",
   },
+  "/project/$projectId/build-sources/new": {
+    kind: "redirect",
+    owner: "routes/project.$projectId_.build-sources.new.tsx",
+    destination: "/build-sources/new?projectId=$projectId",
+  },
   "/project/$projectId/new/database": {
     kind: "redirect",
     owner: "routes/project.$projectId_.new.database.tsx",

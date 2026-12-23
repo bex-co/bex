@@ -152,6 +152,11 @@ describe("Render's dashboard URLs bex serves (dashboard-routes.md)", () => {
       "/project/prj-x/sandbox-group/new",
       "/project/$projectId_/sandbox-group/new",
     ],
+    // w22/113: before its own route, `$serviceTypeSlug/new` took it to `/new`.
+    [
+      "/project/prj-x/build-sources/new",
+      "/project/$projectId_/build-sources/new",
+    ],
     ["/d/dpg-x/recovery/new/database", "/d/$"],
     // w3/149: Render's invoice, usage and upcoming-invoice view URLs (and bare /usage shim).
     ["/usage", "/usage"],

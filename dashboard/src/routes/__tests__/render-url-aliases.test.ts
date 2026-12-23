@@ -29,6 +29,7 @@ import { Route as ProjectSlugNew } from "../project.$projectId_.$serviceTypeSlug
 import { Route as ProjectNewDatabase } from "../project.$projectId_.new.database";
 import { Route as ProjectNewRedis } from "../project.$projectId_.new.redis";
 import { Route as ProjectSandboxGroupNew } from "../project.$projectId_.sandbox-group.new";
+import { Route as ProjectBuildSourcesNew } from "../project.$projectId_.build-sources.new";
 
 // w3/m705: Render's resource and create URLs open bex's pages. The real alias
 // routes' beforeLoad runs in a router of their own; every landing is one
@@ -73,6 +74,10 @@ const ALIASES: Array<[string, AnyRoute]> = [
     "/project/$projectId/sandbox-group/new",
     ProjectSandboxGroupNew as unknown as AnyRoute,
   ],
+  [
+    "/project/$projectId/build-sources/new",
+    ProjectBuildSourcesNew as unknown as AnyRoute,
+  ],
 ];
 
 const LITERALS = [
@@ -90,6 +95,7 @@ const LITERALS = [
   "/static/new",
   "/blueprint/new",
   "/sandbox-group/new",
+  "/build-sources/new",
   "/webhooks/new",
   "/env-groups",
   "/env-groups/$groupId",
@@ -296,6 +302,11 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     [
       "/project/prj-1/sandbox-group/new?new=project&ref=docs#h",
       "/sandbox-group/new?projectId=prj-1&new=project&ref=docs#h",
+    ],
+    // Render's New menu links a project's Build Source here (w22/113).
+    [
+      "/project/prj-1/build-sources/new?ref=docs#h",
+      "/build-sources/new?projectId=prj-1&ref=docs#h",
     ],
   ])("opens %s at %s", async (from, to) => {
     expect(await landing(from)).toBe(to);

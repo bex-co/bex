@@ -33,7 +33,10 @@ and fetched as is when the map lacks it.
 A flag gate is a call to one of the hooks a flag chunk exports, under
 whatever local name the caller imports it, with a string literal first
 argument: `import{r as jx}from"./featureflags-….js"` then
-jx(`postgres-parameter-overrides`). Render gates features two ways, so there
+jx(`postgres-parameter-overrides`). A hook called with no argument answers
+every flag at once (the map of loaded flags, the list of those on), so a
+literal read from that answer is a gate too: let e=Kt();…e.get(`dashboard_repaint`)
+(w22/113). Render gates features two ways, so there
 are two flag chunks (FLAG_CHUNKS): `featureflags-*.js` reads the workspace's
 or user's `featureFlags`, and `frontendFlag-*.js` reads `allFrontendFlags`,
 which Render's server evaluates for the signed-in user, workspace and
@@ -111,6 +114,11 @@ FLAG = re.compile(r"[a-z0-9][a-z0-9_-]*[a-z0-9]")
 # Each flag chunk's family and a string its text must hold, so a chunk that
 # keeps the name but no longer evaluates flags fails instead of passing empty.
 FLAG_CHUNKS = (("featureflags", "featureFlags"), ("frontendFlag", "allFrontendFlags"))
+# A flag name as a call's first argument, (`name` or ("name".
+FLAG_ARG = r"\s*\(\s*([`'\"])([^`'\"]*)\1"
+# One flag read from a hook's whole answer: the map of loaded flags (.get,
+# .has) or the list of those on (.includes).
+FLAG_READ_MEMBER = r"\s*\??\.\s*(?:get|has|includes)"
 LEDGER_DISPOSITIONS = ("matched", "partial", "gap", "non-goal", "n/a", "flagged")
 PLACEHOLDER = re.compile(r"[\W_]*(?:unknown|todo|tbd|unowned|n/?a)?[\W_]*", re.I)
 
@@ -388,9 +396,23 @@ def hook_calls(chunks: dict[str, str], flags_chunk: str, exported: list[str]) ->
                 if match and match.group(1) in exported:
                     callees.append(re.escape(match.group(2) or match.group(1)))
         for callee in callees:
-            for call in re.finditer(r"(?<![\w$.])" + callee + r"\s*\(\s*([`'\"])([^`'\"]*)\1", text):
-                if FLAG.fullmatch(call.group(2)):
-                    flags.setdefault(call.group(2), set()).add(family(name))
+            found = [call.group(2) for call in re.finditer(r"(?<![\w$.])" + callee + FLAG_ARG, text)]
+            # A no-argument call answers every flag (the module docstring): read
+            # from it chained, or through the local bound to it, only within
+            # that local's block, where the name cannot mean something else.
+            chained = r"(?<![\w$.])" + callee + r"\s*\(\s*\)" + FLAG_READ_MEMBER + FLAG_ARG
+            found += [read.group(2) for read in re.finditer(chained, text)]
+            for bound in re.finditer(r"(?<![\w$.])([\w$]+)\s*=\s*" + callee + r"\s*\(\s*\)", text):
+                try:
+                    end = _closing(text, bound.end())
+                except ValueError:  # bound outside any block
+                    end = len(text)
+                scope = text[bound.end() : end]
+                local = r"(?<![\w$.])" + re.escape(bound.group(1))
+                found += [read.group(2) for read in re.finditer(local + r"(?:" + FLAG_READ_MEMBER + r")?" + FLAG_ARG, scope)]
+            for flag in found:
+                if FLAG.fullmatch(flag):
+                    flags.setdefault(flag, set()).add(family(name))
     if not flags:
         raise BundleError(
             "Render feature-flag calls not found",

@@ -198,6 +198,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "organization.$.tsx",
     "project.$projectId.environment.$environmentId.$page.tsx",
     "project.$projectId_.$serviceTypeSlug.new.tsx",
+    "project.$projectId_.build-sources.new.tsx",
     "project.$projectId_.environment.$environmentId.select-repo.tsx",
     "project.$projectId_.new.database.tsx",
     "project.$projectId_.new.redis.tsx",
