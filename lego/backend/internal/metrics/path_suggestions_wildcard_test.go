@@ -558,7 +558,7 @@ func TestPathFilterSuggestionsRESTAndGraphQLParity(t *testing.T) {
 		})
 	}
 
-	// REST unauthorized -> 403, missing resource -> 400, unknown -> 404.
+	// REST unauthorized -> 403, missing resource -> 400, unknown or blank -> 404.
 	for _, tc := range []struct {
 		target string
 		want   int
@@ -567,7 +567,8 @@ func TestPathFilterSuggestionsRESTAndGraphQLParity(t *testing.T) {
 		{"/v1/metrics/filters/path?resource=srv-web&resource=srv-secret", http.StatusForbidden},
 		{"/v1/metrics/filters/path?resource=srv-nope", http.StatusNotFound},
 		{"/v1/metrics/filters/path", http.StatusBadRequest},
-		{"/v1/metrics/filters/path?resource=", http.StatusBadRequest},
+		// A blank resource is one that exists nowhere, as on Render (w6/348).
+		{"/v1/metrics/filters/path?resource=", http.StatusNotFound},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.target, nil).WithContext(ctx)
 		rec := httptest.NewRecorder()

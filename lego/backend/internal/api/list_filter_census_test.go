@@ -692,7 +692,11 @@ var renderHandlerRange = map[string]string{
 // censusDrift is every disagreement the census found that is not fixed, keyed
 // "<operation> | <case>", with the inbox note that owns it. A key whose
 // disagreement is gone fails the test, so the list only shrinks.
-var censusDrift = map[string]string{}
+var censusDrift = map[string]string{
+	// REST answers Render's live `invalid label` (w6/348); GraphQL keeps
+	// bex's sentence until the labels Render's read takes are settled.
+	"list-logs-values | label unknown value": "w6/355",
+}
 
 // censusSpecMisdeclared is the REST list paths whose populated response cannot
 // pass the Render response check in this server, each for a reason of its own

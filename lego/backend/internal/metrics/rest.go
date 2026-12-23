@@ -119,18 +119,21 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 
 // metricScopeFromQuery is Render's resource/project/environment/region scope,
 // with `service` an alias of `resource`, each value trimmed
-// (ScopeRequest.Trimmed, w37/m923). A blank resource is dropped: a
-// present-but-empty `resource=` names no resource, so the callers' count
-// checks must answer it like a missing parameter (the "resource is required"
-// 400) instead of letting an empty id flow into lookup and surface as a 500
-// (w4/370).
+// (ScopeRequest.Trimmed, w37/m923). A blank resource stays, as "": Render
+// reads a present-but-empty `resource=` as a resource that exists nowhere
+// and answers 404 `not found: ` (read live 2026-12-23, w6/348), which
+// resolveMetricScope answers before any lookup could take the empty id to a
+// 500 (w4/370).
 func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
-	return savedsearch.ScopeRequest{
+	scope := savedsearch.ScopeRequest{
 		Project:     v.Get("project"),
 		Environment: v.Get("environment"),
 		Region:      v.Get("region"),
-		Resources:   slices.Concat(v["resource"], v["service"]),
 	}.Trimmed()
+	for _, resource := range slices.Concat(v["resource"], v["service"]) {
+		scope.Resources = append(scope.Resources, strings.TrimSpace(resource))
+	}
+	return scope
 }
 
 // datastoreKindFor infers a datastore metric's kind from the resource id's
@@ -569,20 +572,13 @@ func emptyDatastoreRead(base DatastoreMetricQuery, metricFor func(kind, resource
 func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request, metric string, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error)) {
 	// The scope resolves (and authorizes) first, and a resource the caller
 	// cannot read gives way to the arguments' refusal, like metricQuery.
-	maxResources := maxMetricResources
-	singlePostgresName := singlePostgresMetricName(metric)
-	if singlePostgresName != "" {
-		maxResources = 1
-	}
+	// Render's document asks for one Postgres at a time on the gauges whose
+	// series name no resource (unlabeledPostgresGauge), but its live reads
+	// take several and answer each one's series (read 2026-12-23, w6/348).
 	v := r.URL.Query()
 	scopeReq := metricScopeFromQuery(v)
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxResources, keep)
-	if err != nil {
-		var coded *core.CodedError
-		if singlePostgresName != "" && errors.As(err, &coded) && coded.Code == TooManyResourcesCode {
-			err = fmt.Errorf("%w: query one Postgres ID at a time for %s metrics", core.ErrBadRequest, singlePostgresName)
-		}
-	} else {
+	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keep)
+	if err == nil {
 		resolved.IDs, err = s.namedDatastoreResources(r.Context(), resolved, v.Get("kind"))
 	}
 	_, base, parseErr := parseDatastoreMetricParams(r)
@@ -764,10 +760,10 @@ var errQuantileRequired = core.BadRequestSentence("required parameter [quantile]
 
 // UnparsedInput is Render's REST refusal of a /metrics parameter whose value
 // does not parse (read live 2026-12-22, w6/342). It repeats the value only
-// when it is made of an id's characters (idCharacters, ADR006).
+// when it is made of an id's characters (core.IDCharacters, ADR006).
 func UnparsedInput(field, value string) error {
 	input := "input"
-	if idCharacters.MatchString(value) {
+	if core.IDCharacters.MatchString(value) {
 		input += " " + value
 	}
 	return core.BadRequestSentence("invalid filter parameter: could not parse " + input + " for field " + field)
@@ -839,10 +835,10 @@ func namedNotFound(name string, err error) error {
 // a named resource answers reads alike, one in no workspace and one a
 // workspace the request names does not hold, so the sentence tells a caller
 // nothing the status did not. It repeats the name only when it is made of an
-// id's characters (idCharacters, ADR006).
+// id's characters (core.IDCharacters, ADR006).
 func restNotFound(err error) error {
 	var named *notFoundNamed
-	if errors.As(err, &named) && idCharacters.MatchString(named.name) {
+	if errors.As(err, &named) && core.IDCharacters.MatchString(named.name) {
 		return core.NotFoundSentence("not found: " + named.name)
 	}
 	return err

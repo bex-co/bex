@@ -54,6 +54,13 @@ func StrictJSONDecoding(ctx context.Context) bool {
 
 var safeJSONField = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,80}$`)
 
+// IDCharacters are the characters Render's and bex's resource and instance
+// ids are made of. A refusal in Render's words that repeats the value sent
+// (an id, a status code, a quantile, a log label) repeats it only when it is
+// made of these, since anything else may be a secret pasted into the wrong
+// field (ADR006 § A refusal names the field, w22/m1214).
+var IDCharacters = regexp.MustCompile(`^[0-9a-z-]{0,64}$`)
+
 // DecodeJSON preserves encoding/json's historical one-value behavior for
 // ordinary requests. A request marked by WithStrictJSONDecoding additionally
 // rejects unknown struct fields and any second JSON value.

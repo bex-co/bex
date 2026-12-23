@@ -897,11 +897,11 @@ func TestRESTMetricsShapeAndErrors(t *testing.T) {
 	}
 }
 
-func TestRESTMetricsEmptyResourceIsRequiredNot500(t *testing.T) {
-	// w4/370: a present-but-empty resource= (or service=) names no resource, so
-	// it must answer the same 400 as a missing parameter, in Render's sentence
-	// (w6/337) — never a 500 from an empty id reaching lookup. A mixed list
-	// resolves to the one real resource.
+func TestRESTMetricsBlankResourceExistsNowhereNot500(t *testing.T) {
+	// w4/370, w6/348: a present-but-empty resource= (or service=) is a
+	// resource that exists nowhere, as Render reads it: 404 `not found: `,
+	// alone or beside a real resource, never a 500 from an empty id reaching
+	// lookup.
 	svc := newService(staticResourceMetrics(map[string]PodResourceUsage{
 		webInst: {CPUCores: 0.5, MemoryBytes: 512 << 20},
 	}), nil, sampleApp("web"), podWithLimits(webInst))
@@ -913,14 +913,13 @@ func TestRESTMetricsEmptyResourceIsRequiredNot500(t *testing.T) {
 		"/v1/metrics/disk-usage?resource=",
 		"/v1/metrics/active-connections?resource=",
 		"/v1/metrics/filters/application?resource=",
+		"/v1/metrics/cpu?resource=&resource=web",
+		"/v1/metrics/cpu?resource=web&service=",
 	} {
 		rec := serveREST(svc, path)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"must specify at least one required filter"`) {
-			t.Errorf("GET %s => %d %s, want the 400 of a read that names nothing", path, rec.Code, rec.Body)
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"not found: "`) {
+			t.Errorf("GET %s => %d %s, want the 404 of a resource that exists nowhere", path, rec.Code, rec.Body)
 		}
-	}
-	if rec := serveREST(svc, "/v1/metrics/cpu?resource=&resource=web"); rec.Code != http.StatusOK {
-		t.Errorf("mixed empty+valid resource => %d %s, want 200 for the real resource", rec.Code, rec.Body)
 	}
 	// Controls stay put: unknown id still 404s, a bad time still names itself.
 	if rec := serveREST(svc, "/v1/metrics/cpu?resource=nope"); rec.Code != http.StatusNotFound {

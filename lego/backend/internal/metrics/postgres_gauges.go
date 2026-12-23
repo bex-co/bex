@@ -57,23 +57,19 @@ type PostgresGaugeRequest struct {
 type PostgresGaugeSource func(context.Context, PostgresGaugeRequest) ([]MetricSeries, error)
 
 func isPostgresGaugeMetric(metric string) bool {
-	return metric == MetricDatabaseSize || metric == MetricDatabaseIndexesSize || requiresSinglePostgresID(metric)
+	return metric == MetricDatabaseSize || metric == MetricDatabaseIndexesSize || unlabeledPostgresGauge(metric)
 }
 
-func requiresSinglePostgresID(metric string) bool {
-	return singlePostgresMetricName(metric) != ""
-}
-
-func singlePostgresMetricName(metric string) string {
-	switch {
-	case metric == MetricDatabaseTransactionExhaustion || metric == MetricDatabaseTransactionExhaustionLimit:
-		return "transaction ID exhaustion"
-	case isPostgresSlotMetric(metric):
-		return "logical replication slot"
-	case metric == MetricDatabaseLoad:
-		return "database load"
+// unlabeledPostgresGauge reports whether metric's series name no resource, as
+// Render's document gives them: one series for transaction ID exhaustion and
+// its limit, one per slot or wait event. Render's document asks for one
+// Postgres at a time on these, since several give series nothing tells apart.
+func unlabeledPostgresGauge(metric string) bool {
+	switch metric {
+	case MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit, MetricDatabaseLoad:
+		return true
 	default:
-		return ""
+		return isPostgresSlotMetric(metric)
 	}
 }
 

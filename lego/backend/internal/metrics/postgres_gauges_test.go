@@ -169,7 +169,9 @@ func TestPostgresGaugesAgreeAcrossSurfaces(t *testing.T) {
 func TestPostgresGaugeRefusalsAndRetention(t *testing.T) {
 	db := sampleDatabase("dpg-fixture", false)
 	db.Labels = map[string]string{core.LabelTenant: retentionTea}
-	svc, _, _ := retentionService("hobby", db, samplePaidKeyValue("red-fixture"), diskService("srv-fixture"))
+	other := sampleDatabase("dpg-other", false)
+	other.Labels = map[string]string{core.LabelTenant: retentionTea}
+	svc, _, _ := retentionService("hobby", db, other, samplePaidKeyValue("red-fixture"), diskService("srv-fixture"))
 	var calls []PostgresGaugeRequest
 	svc.PostgresGauges = func(_ context.Context, req PostgresGaugeRequest) ([]MetricSeries, error) {
 		calls = append(calls, req)
@@ -183,24 +185,26 @@ func TestPostgresGaugeRefusalsAndRetention(t *testing.T) {
 			t.Errorf("invalid %s returned %v", kind.name, err)
 		}
 	}
+	// Render's document asks for one Postgres at a time on these, and its
+	// live reads take several, each read (w6/348).
+	svc.Projects = fakeProjects{workspace: retentionTea, resources: []savedsearch.Resource{
+		{ID: db.Name, Type: savedsearch.KindPostgres},
+		{ID: other.Name, Type: savedsearch.KindPostgres},
+	}}
 	for _, path := range []string{
 		"postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit",
 		"postgres-replication-slot-active", "postgres-replication-slot-lag", "postgres-replication-slot-retained-wal",
 		"postgres-load",
 	} {
-		rec := serveREST(svc, "/v1/metrics/"+path+"?resource=dpg-fixture&resource=dpg-other")
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "one Postgres ID") {
-			t.Errorf("%s multi-resource request = %d %s", path, rec.Code, rec.Body.String())
-		}
-		svc.Projects = fakeProjects{workspace: retentionTea, resources: []savedsearch.Resource{
-			{ID: db.Name, Type: savedsearch.KindPostgres},
-			{ID: "dpg-other", Type: savedsearch.KindPostgres},
-		}}
-		rec = serveREST(svc, "/v1/metrics/"+path+"?project=prj-fixture")
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "one Postgres ID") {
-			t.Errorf("%s multi-Postgres project request = %d %s", path, rec.Code, rec.Body.String())
+		for _, query := range []string{"resource=dpg-fixture&resource=dpg-other", "project=prj-fixture"} {
+			calls = nil
+			rec := serveREST(svc, "/v1/metrics/"+path+"?"+query)
+			if rec.Code != http.StatusOK || len(calls) != 2 || calls[0].Cluster == calls[1].Cluster {
+				t.Errorf("%s?%s = %d %s with reads %+v, want both Postgres read", path, query, rec.Code, rec.Body.String(), calls)
+			}
 		}
 	}
+	calls = nil
 	floor := retentionNow.Add(-7 * retentionDay)
 	q := DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: db.Name, Metric: MetricDatabaseSize,
 		Start: floor.Add(-time.Hour - time.Second), End: floor.Add(-time.Second), Resolution: time.Minute}

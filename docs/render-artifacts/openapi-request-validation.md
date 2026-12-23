@@ -73,7 +73,8 @@ All fields remain type- and constraint-checked when supplied. Only these officia
 | `create-webhook` | `ownerId`, `enabled`, `eventFilter` | the handler refuses each by name (`WEBHOOK_OWNER_REQUIRED`, …) |
 | `create-registry-credential` | `registry` | bex names a registry by `host` (w8-routine/135) |
 | `update-registry-credential` | `name`, `registry`, `username`, `authToken` | per-field partial PATCH (w8-routine/135) |
-| `list-logs`, `list-logs-values`, `subscribe-logs` | query `ownerId` | selected/default workspace |
+| `list-logs`, `list-logs-values`, `subscribe-logs` | query `ownerId` | selected/default workspace; Render answers `ownerId is required`, with no recorded sign-off ([w6/354](../../.pm/w6/354.md)) |
+| `list-logs-values` | query `label` | judged before the gate in Render's words and order (`judgeLogLabel`, [w6/348](../../.pm/w6/done/348.md)) |
 
 No other create relaxes `ownerId` (w8-routine/355). Every body that requires it also refuses a blank one (`minLength: 1`), because a generated Render client serializes the field even when the caller never set it. Either way the gate answers 400 `OWNER_REQUIRED` (`ownerId is required`, `params.field: ownerId`) before the handler runs. Until 2026-11-20 these creates landed in the caller's default workspace.
 

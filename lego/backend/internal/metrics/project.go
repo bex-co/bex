@@ -187,14 +187,29 @@ func (s *Service) resolveMetricScope(ctx context.Context, req savedsearch.ScopeR
 		Unavailable:                  ErrProjectMetricsUnavailable,
 	}
 	if req.Project == "" && req.Environment == "" {
-		return savedsearch.ResolveScope(ctx, s.Projects, req, policy)
+		resolved, err := savedsearch.ResolveScope(ctx, s.Projects, req, policy)
+		if err == nil && slices.Contains(resolved.IDs, "") {
+			return savedsearch.ResolvedScope{}, errBlankResource
+		}
+		return resolved, err
 	}
 	workspace, all, err := s.loadMetricScopeResources(ctx, req.Project, req.Environment)
 	if err != nil {
 		return savedsearch.ResolvedScope{}, err
 	}
+	if slices.Contains(req.Resources, "") {
+		return savedsearch.ResolvedScope{}, errBlankResource
+	}
 	return savedsearch.FilterScope(workspace, all, req, policy)
 }
+
+// errBlankResource answers a REST read naming a blank `resource` or
+// `service` (metricScopeFromQuery) as Render answers it, a resource that
+// exists nowhere (read live 2026-12-23, w6/348): 404 `not found: ` from
+// restNotFound, and `not found` on filters/path, which names no resource in
+// its 404. Every scope check before the lookup holds first, a region alone
+// included.
+var errBlankResource = namedNotFound("", core.NotFoundSentence("not found"))
 
 // authorizeScopeActivity refuses a project-wide metrics read to a caller
 // without can_view_activity on the project's workspace (w9/m621), before any

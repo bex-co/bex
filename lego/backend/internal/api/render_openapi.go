@@ -25,8 +25,10 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -38,6 +40,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
 	"github.com/bex-co/bex/lego/backend/internal/events"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
+	"github.com/bex-co/bex/lego/backend/internal/logs"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -265,8 +268,9 @@ func declaresQuery(item *openapi3.PathItem, operation *openapi3.Operation) bool 
 var renderOptionalParameterCompatibility = map[string][]string{
 	// bex resolves an omitted ownerId from the authenticated caller's selected
 	// or default workspace on all three log reads.
-	"list-logs":        {"ownerId"},
-	"list-logs-values": {"ownerId"},
+	"list-logs": {"ownerId"},
+	// list-logs-values' label is judged before the gate (judgeLogLabel).
+	"list-logs-values": {"ownerId", "label"},
 	"subscribe-logs":   {"ownerId"},
 	// The sandbox list resolves an omitted ownerId from the caller's selected
 	// or default workspace, as it did before the operation entered the pin.
@@ -462,6 +466,17 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// does not declare, and lists only the instances it names (read
 	// 2026-12-22, w6/336).
 	"list-application-filter-values": {"instance": {}},
+	// Render's seven live Postgres gauge reads take the scope every other
+	// /metrics read declares, which their document does not (read 2026-12-23,
+	// w6/348): a project's or environment's Postgres, `service` as an alias of
+	// `resource`, and a region beside a project or environment.
+	"get-postgres-load":                            postgresGaugeScope,
+	"get-postgres-database-size":                   postgresGaugeScope,
+	"get-postgres-replication-slot-active":         postgresGaugeScope,
+	"get-postgres-replication-slot-lag":            postgresGaugeScope,
+	"get-postgres-replication-slot-retained-wal":   postgresGaugeScope,
+	"get-postgres-transaction-id-exhaustion":       postgresGaugeScope,
+	"get-postgres-transaction-id-exhaustion-limit": postgresGaugeScope,
 
 	// The audit-log lists answer only Render's events, the closed enum its
 	// SDKs read, unless includeBexEvents=true asks for bex's own rows beside
@@ -473,6 +488,10 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// (admitBexEventTypes).
 	"list-events": {"includeBexEvents": {}},
 }
+
+// postgresGaugeScope is the scope Render's live Postgres gauge reads take
+// beyond `resource` (renderQueryExtensions).
+var postgresGaugeScope = map[string]struct{}{"project": {}, "environment": {}, "service": {}, "region": {}}
 
 // admitBexEventTypes lets list-events' `type` name bex's own event types when
 // includeBexEvents=true opts into them (w22/m984): it drops `type` from the
@@ -495,6 +514,47 @@ func admitBexEventTypes(operationID string, validationRequest *http.Request) {
 	}
 	query.Del("type")
 	validationRequest.URL.RawQuery = query.Encode()
+}
+
+// judgeLogLabel refuses list-logs-values' label as Render's live read does
+// (read 2026-12-23, w6/348; logs.CheckRESTLabel): after a startTime, endTime
+// or limit that does not convert, which the gate refuses, and before every
+// other parameter. The gate itself does not judge it, since Render reads the
+// last of several labels and takes some its document's enum does not list:
+// the label is optional there (renderOptionalParameterCompatibility) and left
+// out of the validation clone. The handler reads the original request.
+func judgeLogLabel(operationID string, validationRequest *http.Request) error {
+	if operationID != "list-logs-values" {
+		return nil
+	}
+	query := validationRequest.URL.Query()
+	refusal := logs.CheckRESTLabel(query)
+	query.Del("label")
+	validationRequest.URL.RawQuery = query.Encode()
+	if refusal == nil || !logQueryConverts(query) {
+		return nil
+	}
+	return refusal
+}
+
+// logQueryConverts reports whether a log read's typed parameters convert as
+// Render decodes them before it judges anything else: startTime and endTime
+// as RFC 3339, a blank one included, and limit as an integer (read live
+// 2026-12-23, w6/348).
+func logQueryConverts(query url.Values) bool {
+	for _, name := range []string{"startTime", "endTime"} {
+		if query.Has(name) {
+			if _, err := time.Parse(time.RFC3339, query.Get(name)); err != nil {
+				return false
+			}
+		}
+	}
+	if query.Has("limit") {
+		if _, err := strconv.Atoi(query.Get("limit")); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // These are deliberate bex body extensions on Render-shaped operations. The
@@ -1228,6 +1288,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	operationID := compatOperationID(route.Operation.OperationID)
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
 	admitBexEventTypes(operationID, validationRequest)
+	if err := judgeLogLabel(operationID, validationRequest); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 
 	if check := sandboxListQueryChecks[operationID]; check != nil {
 		if err := check(r.URL.Query()); err != nil {

@@ -93,7 +93,7 @@ var listTwins = map[string]listTwin{
 	"get-env-vars-for-build-source":      {noGraphQL: noBSEnv, noMCP: noBSEnv, rest: "build-sources/bds-1/env-vars"},
 	"list-secret-files-for-build-source": {noGraphQL: noBSEnv, noMCP: noBSEnv, rest: "build-sources/bds-1/secret-files"},
 	"list-logs":                          {graphql: "logs", mcp: []string{"list_logs"}, rest: "logs", restFixed: map[string]string{"resource": "web"}},
-	"list-logs-values": {graphql: "logLabelValues", mcp: []string{"list_log_label_values"}, rest: "logs/values", restFixed: map[string]string{"resource": "web"},
+	"list-logs-values": {graphql: "logLabelValues", mcp: []string{"list_log_label_values"}, rest: "logs/values", restFixed: map[string]string{"resource": "web", "label": "level"},
 		gqlFixed: map[string]any{"label": "level"}, mcpFixed: map[string]any{"label": "level"}},
 	"list-webhooks": {graphql: "webhookEndpoints", mcp: []string{"list_webhook_endpoints"}, rest: "webhooks"},
 	"list-webhook-events": {graphql: "webhookDeliveries", mcp: []string{"list_webhook_deliveries"}, rest: "webhooks/whk-1/events",

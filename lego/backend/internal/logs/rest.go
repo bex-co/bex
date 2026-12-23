@@ -186,6 +186,49 @@ func checkWindowShape(start, end, now time.Time) error {
 	return nil
 }
 
+// renderValueLabels are the labels Render's live `/logs/values` takes (read
+// 2026-12-23, w6/348): its document's six and the other filters the read
+// takes, resource, task, taskRun, sandbox, build, text and path. Which of
+// them bex lists values for is the read's own (checkLabel).
+var renderValueLabels = []string{
+	LabelInstance, LabelHost, LabelStatusCode, LabelMethod, LabelLevel, LabelType,
+	"resource", "task", "taskRun", LabelSandbox, LabelBuild, "text", LabelPath,
+}
+
+// errLabelRequired is Render's REST `/logs/values` refusal of a read naming
+// no label, or a blank one (read live 2026-12-23, w6/348).
+var errLabelRequired = core.BadRequestSentence("label is required")
+
+// restLabel is the label a REST `/logs/values` read names: the last of
+// several, as Render's live read takes it (`label=bogus&label=level` reads
+// level, read 2026-12-23, w6/348).
+func restLabel(v url.Values) string {
+	labels := v["label"]
+	if len(labels) == 0 {
+		return ""
+	}
+	return labels[len(labels)-1]
+}
+
+// CheckRESTLabel refuses what Render's live `/logs/values` refuses of its
+// label, before ownerId, the filters and the scope (read 2026-12-23,
+// w6/348): none, or a blank one, `label is required`, and one it does not
+// take `invalid label: <label>`, which repeats the label only when it is
+// made of an id's characters (core.IDCharacters, ADR006).
+func CheckRESTLabel(v url.Values) error {
+	label := restLabel(v)
+	switch {
+	case label == "":
+		return errLabelRequired
+	case slices.Contains(renderValueLabels, label):
+		return nil
+	case core.IDCharacters.MatchString(label):
+		return core.BadRequestSentence("invalid label: " + label)
+	default:
+		return core.BadRequestSentence("invalid label")
+	}
+}
+
 // logsValues serves GET /v1/logs/values — Render's filter-value discovery: the
 // values one label takes among the logs the same filter set selects. Render
 // returns a bare JSON string array, and so does bex.
@@ -214,11 +257,14 @@ func (s *Service) logsValues(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	label := v.Get("label")
-	if label == "" {
-		core.WriteErr(w, fmt.Errorf("%w: label is required", core.ErrBadRequest))
+	// The REST gate has judged the label before every other parameter, as
+	// Render does (api.judgeLogLabel); a caller the gate does not front
+	// reads the same refusal once the scope is authorized.
+	if err := CheckRESTLabel(v); err != nil {
+		core.WriteErr(w, err)
 		return
 	}
+	label := restLabel(v)
 
 	all, err := s.queryLogLabelValues(ctx, resolved, label, q)
 	if err != nil {

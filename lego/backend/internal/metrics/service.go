@@ -2098,7 +2098,7 @@ func (s *Service) checkInstanceResources(ctx context.Context, instances, named [
 		}
 		checked[resource] = true
 		// A name of other characters is no resource's, so it is not looked up.
-		if !idCharacters.MatchString(resource) {
+		if !core.IDCharacters.MatchString(resource) {
 			return core.ErrNotFound
 		}
 		if _, err := s.authorizeFilterTarget(ctx, resource); err != nil {

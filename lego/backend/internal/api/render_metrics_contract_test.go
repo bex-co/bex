@@ -31,6 +31,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -304,15 +305,14 @@ func TestRenderMetricsScopeRefusalsAnswerRendersSentences(t *testing.T) {
 			resource = "dpg-c185th5c2rvvnhbfiltg"
 		}
 		named := renderMetricsScope(item) + "=" + resource
-		cases := []struct{ query, want string }{{"", missing}}
-		// The Postgres reads whose document declares no region refuse it as
-		// undeclared, where Render's live reads take it.
-		if item.Get.Parameters.GetByInAndName("query", "region") != nil || item.Parameters.GetByInAndName("query", "region") != nil {
-			cases = append(cases,
-				struct{ query, want string }{"?region=oregon", regionAlone},
-				struct{ query, want string }{"?region=mars", regionAlone},
-				struct{ query, want string }{"?" + named + "&region=oregon", regionAlone},
-			)
+		// The Postgres reads, whose document declares no region, take it as
+		// Render's live reads do (w6/348).
+		cases := []struct{ query, want string }{
+			{"", missing},
+			{"?region=oregon", regionAlone},
+			{"?region=mars", regionAlone},
+			{"?" + named + "&region=oregon", regionAlone},
+			{"?" + renderMetricsScope(item) + "=&region=oregon", regionAlone},
 		}
 		if path == "/metrics/filters/path" {
 			cases[0].want, cases[1].want, cases[2].want = pathMissing, pathMissing, pathMissing
@@ -368,6 +368,199 @@ func TestRenderLogsScopeRefusalsAnswerRendersSentences(t *testing.T) {
 			if rec.Code != http.StatusBadRequest || body.Message != want {
 				t.Errorf("GET %s%s = %d %s, want 400 %q", path, query, rec.Code, rec.Body, want)
 			}
+		}
+	}
+}
+
+// w6/348: Render's seven live Postgres gauge reads take project, environment,
+// service and region, which their document does not declare, and read every
+// Postgres a read names or its scope holds, though the document asks for one
+// at a time (read 2026-12-23 on the reference account's Postgres and the
+// project and environment holding it).
+func TestRenderPostgresGaugesTakeAScope(t *testing.T) {
+	const (
+		ws  = "tea-cli"
+		pgA = "dpg-c185th5c2rvvnhbfiltg"
+		pgB = "dpg-c185th5c2rvvnhbfilth"
+		prj = "prj-c185th5c2rvvnhbfiltg"
+		env = "evm-c185th5c2rvvnhbfiltg"
+	)
+	database := func(name string) *appv1alpha1.Database {
+		return &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ws, Labels: map[string]string{core.LabelTenant: ws}},
+			Spec:       appv1alpha1.DatabaseSpec{Plan: "basic-256mb"},
+			Status:     appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady},
+		}
+	}
+	webID := ids.New(ids.Service)
+	web := conformApp("web", webID)
+	web.Labels[core.LabelTenant] = ws
+	var clusters []string
+	h, srv := serverWith(t, &core.Base{
+		Client: fakeClient(database(pgA), database(pgB), web), Namespace: "default",
+		Workspace: fakeWorkspace{"client-1": ws},
+	}, Deps{
+		APIKeys: newFakeKeyStore(),
+		PostgresGauges: func(_ context.Context, req metrics.PostgresGaugeRequest) ([]metrics.MetricSeries, error) {
+			clusters = append(clusters, req.Cluster)
+			labels := map[string]string{}
+			if req.Metric == metrics.MetricDatabaseSize {
+				labels[metrics.LabelDatabaseName] = "app"
+			}
+			return []metrics.MetricSeries{{Labels: labels, Unit: "unitless", Points: []metrics.MetricPoint{{Timestamp: "2026-12-23T11:00:00Z", Value: 1}}}}, nil
+		},
+	})
+	srv.Metrics.Projects = &round9Projects{
+		workspace: ws,
+		byProject: map[string][]savedsearch.Resource{prj: {
+			{ID: pgA, Type: savedsearch.KindPostgres, EnvironmentID: env, Region: "oregon"},
+			{ID: pgB, Type: savedsearch.KindPostgres, EnvironmentID: env, Region: "oregon"},
+			{ID: webID, Type: appv1alpha1.TypeWebService, EnvironmentID: env, Region: "oregon"},
+		}},
+		envProj: map[string]string{env: prj},
+	}
+
+	for _, path := range []string{
+		"postgres-load", "postgres-database-size", "postgres-replication-slot-active",
+		"postgres-replication-slot-lag", "postgres-replication-slot-retained-wal",
+		"postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit",
+	} {
+		for query, want := range map[string][]string{
+			"project=" + prj:                       {pgA, pgB},
+			"environment=" + env:                   {pgA, pgB},
+			"project=" + prj + "&region=oregon":    {pgA, pgB},
+			"project=" + prj + "&region=ohio":      nil,
+			"service=" + pgA:                       {pgA},
+			"resource=" + pgA + "&resource=" + pgB: {pgA, pgB},
+		} {
+			clusters = nil
+			target := "/v1/metrics/" + path + "?" + query
+			rec := do(t, h, http.MethodGet, target, testToken, "")
+			var series []json.RawMessage
+			_ = json.Unmarshal(rec.Body.Bytes(), &series)
+			sort.Strings(clusters)
+			if rec.Code != http.StatusOK || len(series) != len(want) || strings.Join(clusters, ",") != strings.Join(want, ",") {
+				t.Errorf("GET %s = %d %s, read %v; want 200 with a series of each of %v", target, rec.Code, rec.Body, clusters, want)
+			}
+		}
+		if rec := do(t, h, http.MethodGet, "/v1/metrics/"+path+"?project=prj-c185th5c2rvvnhbfiltj", testToken, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s of a project that exists nowhere = %d %s, want 404", path, rec.Code, rec.Body)
+		}
+	}
+}
+
+// w6/348: Render reads a blank `resource` or `service` as a resource that
+// exists nowhere, 404 `not found: `, named alone, beside a resource that
+// exists or beside a project, and `not found` on filters/path, after a
+// region alone and a parameter that does not parse (read 2026-12-23).
+func TestRenderMetricsBlankResourceExistsNowhere(t *testing.T) {
+	const ws = "tea-cli"
+	webID := ids.New(ids.Service)
+	web := conformApp("web", webID)
+	web.Labels[core.LabelTenant] = ws
+	h, srv := serverWith(t, &core.Base{
+		Client: fakeClient(web), Namespace: "default", Workspace: fakeWorkspace{"client-1": ws},
+	}, Deps{APIKeys: newFakeKeyStore()})
+	srv.Metrics.Projects = &round9Projects{workspace: ws, byProject: map[string][]savedsearch.Resource{
+		"prj-c185th5c2rvvnhbfiltg": {{ID: webID, Type: appv1alpha1.TypeWebService}},
+	}}
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := 0
+	for path := range contract.document.Paths.Map() {
+		item := contract.document.Paths.Find(path)
+		if !strings.HasPrefix(path, "/metrics/") {
+			continue
+		}
+		if _, omitted := renderOperationOmissions[item.Get.OperationID]; omitted {
+			continue
+		}
+		read++
+		scope := renderMetricsScope(item)
+		want := "not found: "
+		if path == "/metrics/filters/path" {
+			want = "not found"
+		}
+		for _, query := range []string{
+			scope + "=",
+			scope + "=%20",
+			scope + "=&" + scope + "=" + webID,
+			scope + "=" + webID + "&" + scope + "=",
+			scope + "=&project=prj-c185th5c2rvvnhbfiltg",
+		} {
+			if path == "/metrics/http-latency" {
+				query += "&quantile=0.95"
+			}
+			rec := do(t, h, http.MethodGet, "/v1"+path+"?"+query, testToken, "")
+			var body struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != http.StatusNotFound || body.Message != want {
+				t.Errorf("GET %s?%s = %d %s, want 404 %q", path, query, rec.Code, rec.Body, want)
+			}
+		}
+	}
+	if read < 20 {
+		t.Fatalf("read %d /metrics paths, want every one the pinned document lists", read)
+	}
+	// A parameter that does not parse answers first.
+	if rec := do(t, h, http.MethodGet, "/v1/metrics/cpu?resource=&startTime=garbage", testToken, ""); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "startTime") {
+		t.Errorf("GET cpu?resource=&startTime=garbage = %d %s, want startTime's 400", rec.Code, rec.Body)
+	}
+}
+
+// w6/348: Render's live /logs/values judges `label` before ownerId, the
+// filters and the scope, and after a startTime, endTime or limit that does
+// not convert and an undeclared parameter: none, or a blank one, answers
+// `label is required`, and one it does not take `invalid label: <label>`. It
+// reads the last of several, and takes labels its document's enum does not
+// list (read 2026-12-23 on the reference account).
+func TestRenderLogValuesJudgeTheLabelFirst(t *testing.T) {
+	h, _ := serverWith(t, &core.Base{
+		Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
+	}, Deps{APIKeys: newFakeKeyStore()})
+	const (
+		required = "label is required"
+		bogus    = "invalid label: bogus"
+		noScope  = "must specify at least one resource in filters"
+	)
+	for query, want := range map[string]string{
+		"ownerId=tea-cli":              required,
+		"":                             required,
+		"ownerId=tea-cli&label=":       required,
+		"ownerId=tea-cli&label=bogus":  bogus,
+		"label=bogus":                  bogus,
+		"ownerId=tea-cli&label=region": "invalid label: region",
+		"ownerId=tea-cli&label=bogus&direction=sideways":  bogus,
+		"ownerId=tea-cli&label=bogus&limit=0":             bogus,
+		"ownerId=tea-cli&label=bogus&region=oregon":       bogus,
+		"ownerId=tea-cli&label=level&label=bogus":         bogus,
+		"ownerId=tea-cli&label=bogus&label=level":         noScope,
+		"ownerId=tea-cli&label=path":                      noScope,
+		"ownerId=tea-cli&label=build":                     noScope,
+		"ownerId=tea-cli&label=resource":                  noScope,
+		"ownerId=tea-cli&label=taskRun":                   noScope,
+		"ownerId=tea-cli&label=bogus&foo=1":               `could not parse filter parameters: schema: invalid path "foo"`,
+		"ownerId=tea-cli&label=Level":                     "invalid label",
+		"ownerId=tea-cli&label=" + url.QueryEscape("a b"): "invalid label",
+	} {
+		rec := do(t, h, http.MethodGet, "/v1/logs/values?"+query, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusBadRequest || body.Message != want {
+			t.Errorf("GET /logs/values?%s = %d %s, want 400 %q", query, rec.Code, rec.Body, want)
+		}
+	}
+	// A time or limit that does not convert answers before the label.
+	for _, query := range []string{"label=bogus&startTime=garbage", "label=bogus&endTime=", "label=bogus&limit=abc", "startTime=garbage"} {
+		rec := do(t, h, http.MethodGet, "/v1/logs/values?ownerId=tea-cli&"+query, testToken, "")
+		if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "label") {
+			t.Errorf("GET /logs/values?%s = %d %s, want the time's or limit's 400", query, rec.Code, rec.Body)
 		}
 	}
 }

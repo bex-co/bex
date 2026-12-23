@@ -1176,8 +1176,9 @@ func TestSandboxListQueryExtensionsPassTheGate(t *testing.T) {
 
 // w8/m442: Render's 2026-11-16 contract (round 8) adds the `build` filter to
 // list-logs, subscribe-logs and list-logs-values, so the gate admits it on all
-// three. Its values `label` enum did not gain `build`: label=build is still
-// Render's 400.
+// three. Its values `label` enum did not gain `build`, but Render's live read
+// takes label=build and lists a service's builds (read 2026-12-23, w6/348),
+// so the gate admits it too, and refuses a label Render does not take.
 func TestRenderRequestValidatorAdmitsTheLogsBuildFilter(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, pattern := range []string{"GET /v1/logs", "GET /v1/logs/values", "GET /v1/logs/subscribe"} {
@@ -1198,7 +1199,10 @@ func TestRenderRequestValidatorAdmitsTheLogsBuildFilter(t *testing.T) {
 			t.Errorf("%s = %d %s, want admitted", path, w.Code, w.Body)
 		}
 	}
-	if w := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs/values?ownerId=tea-x&resource=srv-x&label=build", "", ""); w.Code != http.StatusBadRequest {
-		t.Errorf("label=build = %d %s, want Render's 400", w.Code, w.Body)
+	if w := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs/values?ownerId=tea-x&resource=srv-x&label=build", "", ""); w.Code != http.StatusNoContent {
+		t.Errorf("label=build = %d %s, want admitted", w.Code, w.Body)
+	}
+	if w := requestOpenAPITest(t, h, http.MethodGet, "/v1/logs/values?ownerId=tea-x&resource=srv-x&label=deploy", "", ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid label: deploy") {
+		t.Errorf("label=deploy = %d %s, want Render's 400", w.Code, w.Body)
 	}
 }

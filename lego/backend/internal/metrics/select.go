@@ -19,7 +19,6 @@ package metrics
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -103,13 +102,6 @@ func instanceIDResource(id string, resources []string) (string, bool) {
 	return "", false
 }
 
-// idCharacters are the characters Render's and bex's resource and instance
-// ids are made of. Render's refusals repeat the value sent, an id, a status
-// code or a quantile; bex repeats only a value made of these, since anything
-// else may be a secret pasted into the wrong field (ADR006 § A refusal names
-// the field, w22/m1214).
-var idCharacters = regexp.MustCompile(`^[0-9a-z-]{0,64}$`)
-
 // checkInstanceIDs refuses what Render's filters/application refuses of its
 // `instance` filter, before the window (w6/336): an id of no instance's shape,
 // in Render's sentence. bex also bounds how many it takes.
@@ -121,7 +113,7 @@ func checkInstanceIDs(instances, resources []string) error {
 		if _, ok := instanceIDResource(id, resources); ok {
 			continue
 		}
-		if idCharacters.MatchString(id) {
+		if core.IDCharacters.MatchString(id) {
 			return core.BadRequestSentence("invalid instance id: " + id)
 		}
 		return core.BadRequestSentence("invalid instance id")

@@ -865,7 +865,7 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 		// timelines' key); projection to public instance ids happens after.
 		series = normalizeUsageToPercentage(series, limitLookup)
 	}
-	if !requiresSinglePostgresID(q.Metric) {
+	if !unlabeledPostgresGauge(q.Metric) {
 		setLabelOnEach(series, LabelResource, resourceID)
 		projectInstanceLabels(resourceID, series)
 	}
