@@ -1,20 +1,22 @@
 # w36 · m1151 — Audit and improve bex's prompts and agent files with `/claude-api prompt-audit` and `harness-audit`
 
-**Worker:** worker36 **Goal:** Every prompt bex owns, both the agent files its own workers load and the text it sends into customers' cloud agent sessions, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** todo
+**Worker:** worker36 **Goal:** Every prompt and agent harness bex owns, both the agent files and loop its own workers run on and the text and session machinery it puts around customers' cloud agents, is audited against the current Claude models with the `claude-api` skill's `prompt-audit` and `harness-audit` guides. Each finding is either applied or recorded with a reason, and every check still passes. **Status:** todo
 
 ## Tasks (in order)
 
-| id   | title                                                                                         | est | depends_on |
-| ---- | --------------------------------------------------------------------------------------------- | --- | ---------- |
-| t001 | Prompt-audit and improve the always-loaded and board-workflow agent files                    | 60m | —          |
-| t002 | Prompt-audit and improve the QA, routine and ops skills                                       | 60m | t001       |
-| t003 | Prompt-audit and improve the cloud coding agent overlay and the driver's tool descriptions    | 50m | —          |
-| t004 | Harness-audit the cloud agent driver's Claude route                                           | 50m | t003       |
-| t005 | Prompt-audit bex-authored MCP tool descriptions and skill-pack overrides; report upstream text | 40m | —          |
-| t006 | Devin and Render parity                                                                       | 30m | t001–t005  |
-| t007 | Simplify                                                                                      | 20m | t006       |
-| t008 | Test coverage                                                                                 | 30m | t006       |
-| t009 | Closeout                                                                                      | 10m | t007, t008 |
+| id   | title                                                                                          | est | depends_on            |
+| ---- | ---------------------------------------------------------------------------------------------- | --- | --------------------- |
+| t001 | Prompt-audit and improve the always-loaded and board-workflow agent files                      | 60m | —                     |
+| t002 | Prompt-audit and improve the QA, routine and ops skills                                        | 60m | t001                  |
+| t003 | Prompt-audit and improve the cloud coding agent overlay and the driver's tool descriptions     | 60m | —                     |
+| t004 | Harness-audit the cloud agent driver's Claude route                                            | 50m | t003                  |
+| t005 | Prompt-audit bex-authored MCP tool descriptions and skill-pack overrides; report upstream text | 40m | —                     |
+| t010 | Harness-audit the backend's cloud agent session harness                                        | 50m | t004                  |
+| t011 | Harness-audit bex's own agent-development harness (`/loopx` and its loops)                     | 50m | t002                  |
+| t006 | Devin and Render parity                                                                        | 30m | t001–t005, t010, t011 |
+| t007 | Simplify                                                                                       | 20m | t006                  |
+| t008 | Test coverage                                                                                  | 30m | t006                  |
+| t009 | Closeout                                                                                       | 10m | t007, t008            |
 
 ## How every audit task runs
 
@@ -26,19 +28,20 @@
 
 ## Definition of done
 
-1. t001 to t005 each carry an `## Audit report` that states its scope, target model and assumptions, as the guide's Step 5 requires, and lists every finding with `file:line`, pattern, confidence and its outcome (`applied` / `rejected: …` / `filed: wN/NNN`). No high- or medium-confidence finding in an editable scope is left without an outcome.
+1. t001 to t005, t010 and t011 each carry an `## Audit report` that states its scope, target model and assumptions, as the guide's Step 5 requires, and lists every finding with `file:line`, pattern, confidence and its outcome (`applied` / `rejected: …` / `filed: wN/NNN`). No high- or medium-confidence finding in an editable scope is left without an outcome.
 2. The applied diffs are on `main`, and these all pass on the resulting commit: `python3 scripts/agent-context-budget.py` (root `AGENTS.md` and loaded descriptions no larger than the baseline above), `bash scripts/skill-layout-validate.sh`, `bash scripts/docs-links-validate.sh`, `npm test` in `lego/agent-image/driver`, `go test ./...` in `lego/backend` and `lego/cli`, and `bash scripts/ship-gates.sh`.
 3. Text bound to an upstream source is unchanged by hand: the vendored skills in `skills-lock.json`, the generated `lego/cli/internal/skills/pack/`, and MCP tool descriptions that mirror Render's MCP server. Every finding there is filed as an inbox note that says whether fixing it would diverge from Render.
-4. Harness settings whose value only a measurement can set (caps, timeouts, budgets, effort) are not changed. Each is filed as an inbox note carrying the guide's confirmation method.
-5. Once the production pin carries t003's and t004's driver commits, one cloud agent session in a first-party fixture workspace (`scripts/lib/first_party_workspaces.txt`) boots with the new overlay text and delivers its pull request (t006).
+4. The three harness audits cover the cloud agent driver (t004), the backend session harness and model proxy (t010), and bex's own `/loopx` harness (t011). Harness settings whose value only a measurement can set (caps, timeouts, budgets, spend limits, effort, routine intervals) are not changed. Each is filed as an inbox note carrying the guide's confirmation method.
+5. Once the production pin carries the driver and backend commits from t003, t004 and t010, one cloud agent session in a first-party fixture workspace (`scripts/lib/first_party_workspaces.txt`) boots with the new overlay text, delivers its pull request, and answers a review comment as a feedback turn (t006).
 
 ## Source + Goal linkage
 
-- **Source:** the user's `/pm use /claude-api to audit and improve prompts and agent files for w36`, 2026-12-22. The inventory was taken at `origin/main` `7e2321fdd9`. The `claude-api` skill's `prompt-audit` (`shared/prompt-audit.md`) and `harness-audit` (`shared/harness-audit.md`) subcommands are the method.
+- **Source:** the user's `/pm use /claude-api to audit and improve prompts and agent files for w36`, 2026-12-22. The same day, the user's `/pm use /claude-api harness-audit to audit and improve prompts and agent files for w36` widened the harness audit beyond the driver: t010 and t011 were added and the model proxy moved from t004 to t010. The `harness-audit` guide leaves prompt text to `prompt-audit`, so the prompt tasks stay. The inventory was taken at `origin/main` `7e2321fdd9`. The `claude-api` skill's `prompt-audit` (`shared/prompt-audit.md`) and `harness-audit` (`shared/harness-audit.md`) subcommands are the method.
 - **Goal linkage:** bex is the AI-native Render alternative ([ADR008](../../../docs/ADR008-vision.md)). Two prompt surfaces carry that:
   - The agent files every `/loopx` worker loads: `AGENTS.md` and about 330 KB of bex's own skills, such as `loopx` at 66 KB, `qa-find-bugs` at 28 KB and `pm` at 24 KB.
   - The platform overlay ([ADR090](../../../docs/ADR090-agent-owned-delivery.md)) that `lego/agent-image/driver/src/overlay.ts` appends to the system prompt of every customer cloud agent session, together with the driver's tool descriptions ([ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md)).
-- **Expected outcome:** stale facts, contradictions between files, and instructions written for older models are fixed or deliberately kept with a reason. Workers and customer agent sessions then stop acting on them. The always-loaded budget does not grow.
+  - The harnesses around those prompts. bex-api's session machinery (`lego/backend/internal/agentsessions/`) times turns out, waits on child sessions, caps spend and injects PR feedback, queued messages and carried history into running sessions. The `/loopx` harness dispatches a fresh worker per board item, retries lost ones and runs routines on budgets (`scripts/loopx-guard.py`).
+- **Expected outcome:** stale facts, contradictions between files, and instructions written for older models are fixed or deliberately kept with a reason. Harness mechanisms written for older models are fixed where the guide allows, or filed with a measurement plan where a value must be measured. Workers and customer agent sessions then stop acting on stale text or settings. The always-loaded budget does not grow.
 - **Why now:**
   - The 2026-12-04 ablation behind `scripts/agent-context-budget.py` capped only the root `AGENTS.md`, nested guides and skill descriptions. Skill bodies and the overlay were never audited, and they grow by accretion, as that script's docstring says.
   - Shouting emphasis is already nearly absent: 2 hits of `MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT` across bex's own skills, and 0 in the overlay. So the expected findings are the guide's Group 2 (stale facts and cross-file conflicts, for instance among `pm`, `pm-brainstorm`, `loopx/worker.md` and `AGENTS.md`) and over-prescriptive scripts. That is work for an audit, not a length cut.
