@@ -723,6 +723,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.repoBranchesNamed":                                            {core.KeyGitView},
 	"GQL Query.repoRuntimeDetection":                                         {core.KeyGitView},
 	"GQL Query.repos":                                                        {core.KeyGitView},
+	"GQL Query.routerAccessKey":                                              {core.KeyNoGrant},
 	"GQL Query.routerAvailable":                                              {core.KeyNoGrant},
 	"GQL Query.routerOverview":                                               {core.KeyNoGrant},
 	"GQL Query.sandbox":                                                      {core.KeySandboxesView},

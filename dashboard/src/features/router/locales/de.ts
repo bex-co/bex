@@ -72,6 +72,19 @@ export default {
     message: "Schlüssel konnte nicht kopiert werden",
     description: "Router copyFailed",
   },
+  "router.reveal": {
+    message: "Schlüssel anzeigen",
+    description: "Router reveal: shows one masked key in full",
+  },
+  "router.hide": {
+    message: "Schlüssel ausblenden",
+    description: "Router hide: masks a shown key again",
+  },
+  "router.revealFailed": {
+    message:
+      "Schlüssel konnte nicht geladen werden. Bitte versuchen Sie es erneut.",
+    description: "Router revealFailed: toast when one key could not be read",
+  },
   "router.settings": {
     message: "Schlüsseleinstellungen",
     description: "Router settings",

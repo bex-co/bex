@@ -115,6 +115,9 @@ func TestBridgeAssertsWorkspaceWithFreshSignedTokens(t *testing.T) {
 	if calls != 3 || result.Keys[0].ID != "key-one" || result.Quota.Windows[0].UtilizationBps != 481 {
 		t.Fatalf("unexpected overview: %#v", result)
 	}
+	if result.Keys[0].AccessKey != "" || result.Keys[0].MaskedAccessKey != "••••••••" {
+		t.Fatalf("the overview carries a whole key or no masked one: %#v", result.Keys[0])
+	}
 }
 
 func TestDeniedRequestsNeverReachUpstream(t *testing.T) {
@@ -306,6 +309,7 @@ func TestUnavailableWorkspaceGetsANamedRefusal(t *testing.T) {
 		{"update", func() error { _, err := s.Update(ctx, "key-one", "qa-key", Options{}); return err }},
 		{"delete", func() error { _, err := s.Delete(ctx, "key-one"); return err }},
 		{"overview", func() error { _, err := s.Overview(ctx); return err }},
+		{"access key", func() error { _, err := s.AccessKey(ctx, "key-one"); return err }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.run()
@@ -368,5 +372,75 @@ func TestCreatingARouterKeyTakesTheMintClass(t *testing.T) {
 	}
 	if _, err := s.Create(ctx, "my key"); !errors.Is(err, ErrNotEnabled) {
 		t.Fatalf("the session's create with no router = %v, want ErrNotEnabled", err)
+	}
+}
+
+// The key list carries each key masked, and the whole key is one key's own
+// read: the list's response holds no key in full, and the read answers only
+// for a key of the mapped workspace.
+func TestTheKeyListIsMaskedAndOneKeyReadsWhole(t *testing.T) {
+	const long, short = "test-only-0123456789", "test-only-key"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Query string }
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		switch {
+		case strings.Contains(request.Query, "RouterWorkspace"):
+			_, _ = w.Write([]byte(`{"data":{"myWorkspaces":[{"id":"ws-mapped"}]}}`))
+		case strings.Contains(request.Query, "RouterKeys"):
+			_, _ = w.Write([]byte(`{"data":{"accessKeys":{"edges":[` +
+				`{"node":{"id":"key-long","name":"Long","accessKey":"` + long + `","createdAt":"2026-01-01T00:00:00Z"}},` +
+				`{"node":{"id":"key-short","name":"Short","accessKey":"` + short + `","createdAt":"2026-01-01T00:00:00Z"}}]}}}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":{"workspaceQuotaStatus":null}}`))
+		}
+	}))
+	defer server.Close()
+	s, ctx, _ := testService(server.URL)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: s.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(query string) *graphql.Result {
+		return graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
+	}
+
+	list := do(`query { routerOverview(ownerId:"` + BetaWorkspace + `") { keys { id maskedAccessKey } } }`)
+	if len(list.Errors) > 0 {
+		t.Fatal(list.Errors)
+	}
+	raw, _ := json.Marshal(list.Data)
+	if strings.Contains(string(raw), long) || strings.Contains(string(raw), short) {
+		t.Fatalf("the key list carries a key in full: %s", raw)
+	}
+	keys := list.Data.(map[string]any)["routerOverview"].(map[string]any)["keys"].([]any)
+	if got := keys[0].(map[string]any)["maskedAccessKey"]; got != "test••••••••" {
+		t.Errorf("long key masked as %q, want its first 4 characters and the fill", got)
+	}
+	if got := keys[1].(map[string]any)["maskedAccessKey"]; got != "••••••••" {
+		t.Errorf("short key masked as %q, want the fill alone", got)
+	}
+	if whole := do(`query { routerOverview(ownerId:"` + BetaWorkspace + `") { keys { accessKey } } }`); len(whole.Errors) == 0 {
+		t.Error("the key list still offers the whole key")
+	}
+
+	one := do(`query { routerAccessKey(ownerId:"` + BetaWorkspace + `", id:"key-long") }`)
+	if len(one.Errors) > 0 || one.Data.(map[string]any)["routerAccessKey"] != long {
+		t.Fatalf("routerAccessKey = %v (%v), want the whole key", one.Data, one.Errors)
+	}
+	if _, err := s.AccessKey(ctx, "foreign-key"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("a key outside the mapped workspace = %v, want ErrForbidden", err)
+	}
+}
+
+func TestMaskingKeepsAPrefixOnlyOfALongKey(t *testing.T) {
+	for key, want := range map[string]string{
+		"":                    "••••••••",
+		"012345678901234":     "••••••••",
+		"0123456789012345":    "0123••••••••",
+		"ключ-ключ-ключ-ключ": "ключ••••••••",
+	} {
+		if got := maskAccessKey(key); got != want {
+			t.Errorf("maskAccessKey(%q) = %q, want %q", key, got, want)
+		}
 	}
 }

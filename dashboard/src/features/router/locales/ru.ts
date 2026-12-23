@@ -72,6 +72,18 @@ export default {
     message: "Не удалось скопировать ключ",
     description: "Router copyFailed",
   },
+  "router.reveal": {
+    message: "Показать ключ",
+    description: "Router reveal: shows one masked key in full",
+  },
+  "router.hide": {
+    message: "Скрыть ключ",
+    description: "Router hide: masks a shown key again",
+  },
+  "router.revealFailed": {
+    message: "Не удалось загрузить ключ. Попробуйте ещё раз.",
+    description: "Router revealFailed: toast when one key could not be read",
+  },
   "router.settings": {
     message: "Настройки ключа",
     description: "Router settings",

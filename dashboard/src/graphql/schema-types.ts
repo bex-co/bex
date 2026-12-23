@@ -5582,6 +5582,7 @@ export type Query = {
   repoRuntimeDetection: Maybe<RepoRuntimeDetection>;
   repos: Maybe<Array<Maybe<Repo>>>;
   rollbackComparison: Maybe<RollbackComparison>;
+  routerAccessKey: Maybe<Scalars['String']['output']>;
   routerAvailable: Maybe<Scalars['Boolean']['output']>;
   routerOverview: Maybe<RouterOverview>;
   sandbox: Maybe<Sandbox>;
@@ -6571,6 +6572,12 @@ export type QueryRollbackComparisonArgs = {
 };
 
 
+export type QueryRouterAccessKeyArgs = {
+  id: Scalars['String']['input'];
+  ownerId: Scalars['String']['input'];
+};
+
+
 export type QueryRouterAvailableArgs = {
   ownerId: Scalars['String']['input'];
 };
@@ -7109,9 +7116,9 @@ export type RollbackComparisonDeploy = {
 
 export type RouterKey = {
   __typename: 'RouterKey';
-  accessKey: Scalars['String']['output'];
   createdAt: Scalars['String']['output'];
   id: Scalars['String']['output'];
+  maskedAccessKey: Scalars['String']['output'];
   name: Scalars['String']['output'];
   options: Maybe<RouterOptions>;
 };

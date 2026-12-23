@@ -15,7 +15,7 @@ query RouterOverview($ownerId: String!) {
     keys {
       id
       name
-      accessKey
+      maskedAccessKey
       createdAt
       options {
         allowOrigin
@@ -25,6 +25,11 @@ query RouterOverview($ownerId: String!) {
       }
     }
   }
+}
+
+# One key in full, read only when the member reveals or copies it.
+query RouterAccessKey($ownerId: String!, $id: String!) {
+  routerAccessKey(ownerId: $ownerId, id: $id)
 }
 
 mutation CreateRouterKey($ownerId: String!, $name: String!) {

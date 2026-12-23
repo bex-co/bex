@@ -32,12 +32,14 @@ var optionsType = graphql.NewObject(graphql.ObjectConfig{Name: "RouterOptions", 
 	"allowHeaders":     gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v *Options) any { return v.AllowHeaders }),
 	"allowCredentials": gqlutil.Typed(graphql.NewNonNull(graphql.Boolean), func(v *Options) any { return v.AllowCredentials }),
 }})
+
+// keyType carries each key masked; routerAccessKey reads one in full.
 var keyType = graphql.NewObject(graphql.ObjectConfig{Name: "RouterKey", Fields: graphql.Fields{
-	"id":        gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v Key) any { return v.ID }),
-	"name":      gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v Key) any { return v.Name }),
-	"accessKey": gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v Key) any { return v.AccessKey }),
-	"createdAt": gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v Key) any { return v.CreatedAt }),
-	"options":   gqlutil.Typed(optionsType, func(v Key) any { return v.Options }),
+	"id":              gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v Key) any { return v.ID }),
+	"name":            gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v Key) any { return v.Name }),
+	"maskedAccessKey": gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v Key) any { return v.MaskedAccessKey }),
+	"createdAt":       gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v Key) any { return v.CreatedAt }),
+	"options":         gqlutil.Typed(optionsType, func(v Key) any { return v.Options }),
 }})
 var quotaType = graphql.NewObject(graphql.ObjectConfig{Name: "RouterQuota", Fields: graphql.Fields{
 	"observedAt": gqlutil.Typed(graphql.NewNonNull(graphql.String), func(v *Quota) any { return v.ObservedAt }),
@@ -54,6 +56,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	return workspaceFields(graphql.Fields{
 		"routerAvailable": &graphql.Field{Type: graphql.Boolean, Resolve: func(p graphql.ResolveParams) (any, error) { return s.Available(p.Context) }},
 		"routerOverview":  &graphql.Field{Type: overviewType, Resolve: func(p graphql.ResolveParams) (any, error) { return s.Overview(p.Context) }},
+		"routerAccessKey": &graphql.Field{Type: graphql.String, Args: gqlutil.IDArg(), Resolve: func(p graphql.ResolveParams) (any, error) {
+			return s.AccessKey(p.Context, p.Args["id"].(string))
+		}},
 	})
 }
 func (s *Service) GraphQLMutation() graphql.Fields {

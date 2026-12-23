@@ -79,6 +79,7 @@ var scopeClassOverrides = map[string]string{
 	"GQL Mutation.provisionOrganizationAuditLogToken":           core.OpClassMint, // w1/m657
 	"GQL Mutation.createRouterKey":                              core.OpClassMint,
 	"GQL Query.routerOverview":                                  core.OpClassSensitive,
+	"GQL Query.routerAccessKey":                                 core.OpClassSensitive,
 	"GQL Mutation.createSSHKey":                                 core.OpClassMint,
 	"GQL Mutation.deleteSSHKey":                                 core.OpClassMint,
 	"GQL Mutation.createDatabaseUser":                           core.OpClassMint,

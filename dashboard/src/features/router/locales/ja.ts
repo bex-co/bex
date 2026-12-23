@@ -72,6 +72,18 @@ export default {
     message: "キーをコピーできませんでした",
     description: "Router copyFailed",
   },
+  "router.reveal": {
+    message: "キーを表示",
+    description: "Router reveal: shows one masked key in full",
+  },
+  "router.hide": {
+    message: "キーを隠す",
+    description: "Router hide: masks a shown key again",
+  },
+  "router.revealFailed": {
+    message: "キーを読み込めませんでした。もう一度お試しください。",
+    description: "Router revealFailed: toast when one key could not be read",
+  },
   "router.settings": {
     message: "キーの設定",
     description: "Router settings",

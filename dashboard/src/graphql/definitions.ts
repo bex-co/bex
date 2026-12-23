@@ -319,6 +319,7 @@ export { RevokeWorkspaceInviteDocument, type RevokeWorkspaceInviteMutationVariab
 export { RollbackComparisonDocument, type RollbackComparisonQueryVariables, type RollbackComparisonQuery } from "./documents/RollbackComparisonDocument";
 export { RollbackServiceDocument, type RollbackServiceMutationVariables, type RollbackServiceMutation } from "./documents/RollbackServiceDocument";
 export { RollbackSnapshotFieldsFragmentDoc, type RollbackSnapshotFieldsFragment } from "./documents/RollbackSnapshotFieldsFragmentDoc";
+export { RouterAccessKeyDocument, type RouterAccessKeyQueryVariables, type RouterAccessKeyQuery } from "./documents/RouterAccessKeyDocument";
 export { RouterAvailableDocument, type RouterAvailableQueryVariables, type RouterAvailableQuery } from "./documents/RouterAvailableDocument";
 export { RouterOverviewDocument, type RouterOverviewQueryVariables, type RouterOverviewQuery } from "./documents/RouterOverviewDocument";
 export { RunAgentAutomationDocument, type RunAgentAutomationMutationVariables, type RunAgentAutomationMutation } from "./documents/RunAgentAutomationDocument";

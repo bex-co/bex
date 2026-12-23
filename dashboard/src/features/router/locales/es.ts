@@ -72,6 +72,18 @@ export default {
     message: "No se pudo copiar la clave",
     description: "Router copyFailed",
   },
+  "router.reveal": {
+    message: "Mostrar clave",
+    description: "Router reveal: shows one masked key in full",
+  },
+  "router.hide": {
+    message: "Ocultar clave",
+    description: "Router hide: masks a shown key again",
+  },
+  "router.revealFailed": {
+    message: "No se pudo cargar la clave. Inténtalo de nuevo.",
+    description: "Router revealFailed: toast when one key could not be read",
+  },
   "router.settings": {
     message: "Configuración de la clave",
     description: "Router settings",

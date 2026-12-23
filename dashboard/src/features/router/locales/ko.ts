@@ -71,6 +71,18 @@ export default {
     message: "키를 복사하지 못했습니다",
     description: "Router copyFailed",
   },
+  "router.reveal": {
+    message: "키 표시",
+    description: "Router reveal: shows one masked key in full",
+  },
+  "router.hide": {
+    message: "키 숨기기",
+    description: "Router hide: masks a shown key again",
+  },
+  "router.revealFailed": {
+    message: "키를 불러오지 못했습니다. 다시 시도해 주세요.",
+    description: "Router revealFailed: toast when one key could not be read",
+  },
   "router.settings": {
     message: "키 설정",
     description: "Router settings",

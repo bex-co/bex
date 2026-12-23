@@ -1,6 +1,6 @@
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { useState } from "react";
-import { Copy, Plus, Settings } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, Plus, Settings } from "lucide-react";
 import { toast } from "sonner";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { Button } from "@/common/components/ui/button";
@@ -21,6 +21,8 @@ import {
   DialogDescription,
 } from "@/common/components/ui/dialog";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
+import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { useNow } from "@/common/hooks/use-now";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -50,6 +52,7 @@ type RouterContentProps = {
   loading?: boolean;
   error?: unknown;
   refetch?: () => unknown;
+  reveal?: (id: string) => Promise<string>;
   create?: (name: string) => Promise<void>;
   update?: (
     id: string,
@@ -64,6 +67,7 @@ export function RouterContent({
   loading,
   error,
   refetch,
+  reveal,
   create,
   update,
   remove,
@@ -238,28 +242,7 @@ export function RouterContent({
                           <td className="max-w-64 break-words px-4 py-3">
                             {key.name}
                           </td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-2">
-                              <code className="rounded bg-muted px-2 py-1">
-                                {key.accessKey}
-                              </code>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={t("router.copy")}
-                                onClick={() => {
-                                  void navigator.clipboard
-                                    .writeText(key.accessKey)
-                                    .then(
-                                      () => toast.success(t("router.copied")),
-                                      () => toast.error(t("router.copyFailed")),
-                                    );
-                                }}
-                              >
-                                <Copy className="size-4" />
-                              </Button>
-                            </div>
-                          </td>
+                          <AccessKeyCell entry={key} reveal={reveal} />
                           <td className="whitespace-nowrap px-4 py-3">
                             <time dateTime={key.createdAt}>
                               {date(key.createdAt)}
@@ -304,6 +287,82 @@ export function RouterContent({
         </div>
       </PageFrame>
     </DashboardLayout>
+  );
+}
+
+/**
+ * A key's cell: masked until the member asks. Show and Copy each read the one
+ * key in full; Hide drops it again, and Copy leaves the cell masked.
+ */
+function AccessKeyCell({
+  entry,
+  reveal,
+}: {
+  entry: RouterKey;
+  reveal?: RouterContentProps["reveal"];
+}) {
+  const { t } = useTranslations();
+  const [shown, setShown] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const { copied, copy } = useCopyToClipboard({
+    successText: t("router.copied"),
+    errorText: t("router.copyFailed"),
+  });
+  async function read(): Promise<string | null> {
+    if (!reveal) return null;
+    setReading(true);
+    try {
+      return await reveal(entry.id);
+    } catch (err) {
+      toast.error(mutationErrorMessage(err, t("router.revealFailed")));
+      return null;
+    } finally {
+      setReading(false);
+    }
+  }
+  async function toggle() {
+    if (shown !== null) setShown(null);
+    else setShown(await read());
+  }
+  async function copyKey() {
+    const value = shown ?? (await read());
+    if (value !== null) await copy(value);
+  }
+  const unavailable = !reveal || reading;
+  return (
+    <td className="px-4 py-3">
+      <div className="flex items-center gap-2">
+        <code className="break-all rounded bg-muted px-2 py-1">
+          {shown ?? entry.maskedAccessKey}
+        </code>
+        <Button
+          variant="ghost"
+          size="icon"
+          disabled={unavailable}
+          aria-label={`${t(shown === null ? "router.reveal" : "router.hide")}: ${entry.name}`}
+          onClick={() => void toggle()}
+        >
+          {shown === null ? (
+            <Eye className="size-4" />
+          ) : (
+            <EyeOff className="size-4" />
+          )}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          disabled={unavailable}
+          aria-label={`${t("router.copy")}: ${entry.name}`}
+          onClick={() => void copyKey()}
+        >
+          {copied ? (
+            <Check className="size-4 text-green-600" />
+          ) : (
+            <Copy className="size-4" />
+          )}
+        </Button>
+      </div>
+    </td>
   );
 }
 

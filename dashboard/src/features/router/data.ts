@@ -1,8 +1,9 @@
-import { useQuery, useMutation } from "@apollo/client/react";
+import { useApolloClient, useQuery, useMutation } from "@apollo/client/react";
 import { useKeptAnswer } from "@/common/hooks/use-last-answer";
 import { useWorkspace } from "@/features/workspaces/context";
 import {
   RouterOverviewDocument,
+  RouterAccessKeyDocument,
   CreateRouterKeyDocument as CreateDocument,
   UpdateRouterKeyDocument as UpdateDocument,
   DeleteRouterKeyDocument as DeleteDocument,
@@ -31,6 +32,7 @@ export function useRouterOverview() {
       skipPollAttempt: skipPollWhenHidden,
     }),
   );
+  const client = useApolloClient();
   const [create] = useMutation(CreateDocument);
   const [update] = useMutation(UpdateDocument);
   const [remove] = useMutation(DeleteDocument);
@@ -38,6 +40,19 @@ export function useRouterOverview() {
     ...query,
     overview: query.data?.routerOverview ?? undefined,
     ownerId,
+    // The list carries each key masked: the whole key is its own read, made
+    // when the member reveals or copies it and never kept in Apollo's cache.
+    reveal: async (id: string) => {
+      const result = await client.query({
+        query: RouterAccessKeyDocument,
+        variables: { ownerId, id },
+        fetchPolicy: "no-cache",
+        errorPolicy: "none",
+      });
+      const accessKey = result.data?.routerAccessKey;
+      if (!accessKey) throw new Error("Router key read failed");
+      return accessKey;
+    },
     create: async (name: string) => {
       const result = await create({ variables: { ownerId, name } });
       if (!result.data?.createRouterKey)

@@ -202,7 +202,8 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 	case strings.Contains(op, "connection-info") || strings.Contains(op, "connection_info") ||
 		strings.Contains(op, "ConnectionInfo"):
 		return core.OpClassSensitive, true
-	case strings.Contains(op, "routerOverview") || strings.Contains(op, "router_overview"):
+	case strings.Contains(op, "routerOverview") || strings.Contains(op, "router_overview") ||
+		strings.Contains(op, "routerAccessKey"):
 		return core.OpClassSensitive, true
 	case (strings.Contains(op, "/env-vars") && strings.HasPrefix(op, "REST GET ")) ||
 		op == "GQL Query.envVars" || op == "MCP list_env_vars" || op == "MCP get_env_var" ||

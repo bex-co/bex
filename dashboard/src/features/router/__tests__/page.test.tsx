@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { RouterContent, RouterPageSkeleton } from "../page";
 import type { RouterOverview } from "../data";
@@ -26,12 +27,14 @@ const overview: RouterOverview = {
       __typename: "RouterKey",
       id: "test-key",
       name: "Example",
-      accessKey: "test-only-key",
+      maskedAccessKey: "test••••••••",
       createdAt: "2026-01-01T00:00:00Z",
       options: null,
     },
   ],
 };
+
+const WHOLE_KEY = "test-only-0123456789";
 
 describe("Router", () => {
   it("guards direct routes for other and absent tenants", () => {
@@ -51,7 +54,45 @@ describe("Router", () => {
     expect(screen.getByText("0.11%")).toBeInTheDocument();
     expect(screen.getByText("4.81%")).toBeInTheDocument();
     expect(screen.getAllByRole("progressbar")).toHaveLength(3);
-    expect(screen.getByText("test-only-key")).toBeInTheDocument();
+    expect(screen.getByText("test••••••••")).toBeInTheDocument();
+  });
+  it("shows each key masked and reads it in full only when the member asks", async () => {
+    const reveal = vi.fn().mockResolvedValue(WHOLE_KEY);
+    const { container } = render(
+      <RouterContent overview={overview} reveal={reveal} />,
+    );
+    expect(container).not.toHaveTextContent(WHOLE_KEY);
+    expect(reveal).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show key: Example" }));
+    expect(await screen.findByText(WHOLE_KEY)).toBeInTheDocument();
+    expect(reveal).toHaveBeenCalledWith("test-key");
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide key: Example" }));
+    expect(container).not.toHaveTextContent(WHOLE_KEY);
+    expect(screen.getByText("test••••••••")).toBeInTheDocument();
+  });
+  it("copies the whole key without showing it", async () => {
+    const user = userEvent.setup();
+    const reveal = vi.fn().mockResolvedValue(WHOLE_KEY);
+    const { container } = render(
+      <RouterContent overview={overview} reveal={reveal} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Copy key: Example" }));
+    await waitFor(async () =>
+      expect(await navigator.clipboard.readText()).toBe(WHOLE_KEY),
+    );
+    expect(reveal).toHaveBeenCalledWith("test-key");
+    expect(container).not.toHaveTextContent(WHOLE_KEY);
+  });
+  it("keeps the key masked when reading it fails", async () => {
+    const reveal = vi.fn().mockRejectedValue(new Error("offline"));
+    render(<RouterContent overview={overview} reveal={reveal} />);
+    const show = screen.getByRole("button", { name: "Show key: Example" });
+    fireEvent.click(show);
+    await waitFor(() => expect(show).toBeEnabled());
+    expect(reveal).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("test••••••••")).toBeInTheDocument();
   });
   it("shows no time until hydration, so a browser in another zone agrees with the server (w21/m337)", async () => {
     const probe = await hydrateAcrossEnvironments(() => (

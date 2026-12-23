@@ -79,11 +79,13 @@ type Options struct {
 	AllowCredentials bool   `json:"allowCredentials"`
 }
 type Key struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	AccessKey string   `json:"accessKey"`
-	CreatedAt string   `json:"createdAt"`
-	Options   *Options `json:"options"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	AccessKey string `json:"accessKey"`
+	// MaskedAccessKey is what Overview carries in AccessKey's place.
+	MaskedAccessKey string   `json:"-"`
+	CreatedAt       string   `json:"createdAt"`
+	Options         *Options `json:"options"`
 }
 type Overview struct {
 	Quota *Quota `json:"quota"`
@@ -126,6 +128,10 @@ func (s *Service) Overview(ctx context.Context) (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
+	for i := range keys {
+		keys[i].MaskedAccessKey = maskAccessKey(keys[i].AccessKey)
+		keys[i].AccessKey = ""
+	}
 	var data struct {
 		Quota *Quota `json:"workspaceQuotaStatus"`
 	}
@@ -160,6 +166,54 @@ func (s *Service) keys(ctx context.Context) (string, []Key, error) {
 		keys = append(keys, edge.Node)
 	}
 	return workspace, keys, nil
+}
+
+// maskedAccessKeyVisible is how many leading characters of a key its masked
+// form keeps, and only for a key of at least maskedAccessKeyMinLength
+// characters, so the prefix never carries a large share of a short key.
+const (
+	maskedAccessKeyVisible   = 4
+	maskedAccessKeyMinLength = 16
+	maskedAccessKeyFill      = "••••••••"
+)
+
+// maskAccessKey is the form the key list carries: a short prefix to tell keys
+// apart, then a fixed fill that says nothing about the key's length. The whole
+// key is read one key at a time, through AccessKey.
+func maskAccessKey(key string) string {
+	runes := []rune(key)
+	if len(runes) < maskedAccessKeyMinLength {
+		return maskedAccessKeyFill
+	}
+	return string(runes[:maskedAccessKeyVisible]) + maskedAccessKeyFill
+}
+
+// AccessKey reads one key in full, the explicit step the dashboard takes when
+// the member reveals or copies it.
+func (s *Service) AccessKey(ctx context.Context, keyID string) (string, error) {
+	if err := s.Authorize(ctx, core.RelCanViewSensitive); err != nil {
+		return "", err
+	}
+	if err := s.requireEnabled(ctx); err != nil {
+		return "", err
+	}
+	key, err := s.ownedKey(ctx, keyID)
+	return key.AccessKey, err
+}
+
+// ownedKey is the key keyID names among the mapped workspace's keys; a key
+// outside it is refused, before any write is sent for it.
+func (s *Service) ownedKey(ctx context.Context, keyID string) (Key, error) {
+	_, keys, err := s.keys(ctx)
+	if err != nil {
+		return Key{}, err
+	}
+	for _, key := range keys {
+		if key.ID == keyID {
+			return key, nil
+		}
+	}
+	return Key{}, core.ErrForbidden
 }
 
 // Create mints a router access key: a durable credential, so it takes the
@@ -198,25 +252,13 @@ func (s *Service) Update(ctx context.Context, keyID, name string, options Option
 	if len(name) == 0 || len(name) > 200 {
 		return false, core.ErrForbidden
 	}
-	// Verify the key belongs to the asserted workspace before sending a write.
-	_, keys, err := s.keys(ctx)
-	if err != nil {
+	if _, err := s.ownedKey(ctx, keyID); err != nil {
 		return false, err
-	}
-	found := false
-	for _, key := range keys {
-		if key.ID == keyID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return false, core.ErrForbidden
 	}
 	var data struct {
 		Value bool `json:"updateAccessKey"`
 	}
-	err = s.call(ctx, `mutation RouterUpdate($accessKeyId: String!, $name: String!, $allowOrigin: String, $allowMethods: String, $allowHeaders: String, $allowCredentials: Boolean) { updateAccessKey(accessKeyId: $accessKeyId, name: $name, allowOrigin: $allowOrigin, allowMethods: $allowMethods, allowHeaders: $allowHeaders, allowCredentials: $allowCredentials) }`, map[string]any{"accessKeyId": keyID, "name": name, "allowOrigin": options.AllowOrigin, "allowMethods": options.AllowMethods, "allowHeaders": options.AllowHeaders, "allowCredentials": options.AllowCredentials}, &data)
+	err := s.call(ctx, `mutation RouterUpdate($accessKeyId: String!, $name: String!, $allowOrigin: String, $allowMethods: String, $allowHeaders: String, $allowCredentials: Boolean) { updateAccessKey(accessKeyId: $accessKeyId, name: $name, allowOrigin: $allowOrigin, allowMethods: $allowMethods, allowHeaders: $allowHeaders, allowCredentials: $allowCredentials) }`, map[string]any{"accessKeyId": keyID, "name": name, "allowOrigin": options.AllowOrigin, "allowMethods": options.AllowMethods, "allowHeaders": options.AllowHeaders, "allowCredentials": options.AllowCredentials}, &data)
 	return data.Value, err
 }
 
@@ -227,21 +269,15 @@ func (s *Service) Delete(ctx context.Context, keyID string) (bool, error) {
 	if err := s.requireEnabled(ctx); err != nil {
 		return false, err
 	}
-	_, keys, err := s.keys(ctx)
+	key, err := s.ownedKey(ctx, keyID)
 	if err != nil {
 		return false, err
 	}
-	for _, key := range keys {
-		if key.ID != keyID {
-			continue
-		}
-		var data struct {
-			Value bool `json:"deleteAccessKey"`
-		}
-		err = s.call(ctx, `mutation RouterDelete($accessKey: String!) { deleteAccessKey(accessKey: $accessKey) }`, map[string]any{"accessKey": key.AccessKey}, &data)
-		return data.Value, err
+	var data struct {
+		Value bool `json:"deleteAccessKey"`
 	}
-	return false, core.ErrForbidden
+	err = s.call(ctx, `mutation RouterDelete($accessKey: String!) { deleteAccessKey(accessKey: $accessKey) }`, map[string]any{"accessKey": key.AccessKey}, &data)
+	return data.Value, err
 }
 
 // myWorkspaces is assertion-scoped by the upstream contract: exactly the

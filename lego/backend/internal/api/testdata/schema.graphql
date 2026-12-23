@@ -3239,6 +3239,7 @@ type Query {
   repoRuntimeDetection(branch: String!, ownerId: String, repo: String!, rootDir: String): RepoRuntimeDetection
   repos(ownerId: String): [Repo]
   rollbackComparison(deployId: String!, serviceId: String!): RollbackComparison
+  routerAccessKey(id: String!, ownerId: String!): String
   routerAvailable(ownerId: String!): Boolean
   routerOverview(ownerId: String!): RouterOverview
   sandbox(id: String!, ownerId: String): Sandbox
@@ -3440,9 +3441,9 @@ type RollbackComparisonDeploy {
 }
 
 type RouterKey {
-  accessKey: String!
   createdAt: String!
   id: String!
+  maskedAccessKey: String!
   name: String!
   options: RouterOptions
 }

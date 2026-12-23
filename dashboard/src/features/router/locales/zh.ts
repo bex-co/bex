@@ -71,6 +71,18 @@ export default {
     message: "无法复制密钥",
     description: "Router copyFailed",
   },
+  "router.reveal": {
+    message: "显示密钥",
+    description: "Router reveal: shows one masked key in full",
+  },
+  "router.hide": {
+    message: "隐藏密钥",
+    description: "Router hide: masks a shown key again",
+  },
+  "router.revealFailed": {
+    message: "无法加载密钥，请重试。",
+    description: "Router revealFailed: toast when one key could not be read",
+  },
   "router.settings": {
     message: "密钥设置",
     description: "Router settings",
