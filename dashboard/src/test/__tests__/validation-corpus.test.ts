@@ -11,7 +11,6 @@ import {
 } from "@/features/services/lib/build-settings-validation";
 import { domainNameError } from "@/features/services/lib/custom-domain-name";
 import { routeErrors } from "@/features/services/lib/static-rule-validation";
-import { registryHostError } from "@/features/registry-credentials/lib/credential-fields";
 import {
   CORPUS_DIR,
   corpusFamilies,
@@ -33,9 +32,6 @@ const CLIENTS: Record<string, Client> = {
   "root-dir": (text) => rootDirError(text) === null,
   "build-path": (text) => relativePathError(text) === null,
   "env-value": (text, c) => envValueRuleError(c.key ?? "", text) === null,
-  // A blank host is the dialog's own required check, not a host error.
-  "registry-host": (text) =>
-    text.trim() !== "" && registryHostError(text) === null,
   "repo-url": isValidGitUrl,
   "docker-image": isValidDockerImageRef,
   "custom-domain": (text) => domainNameError(text) === null,

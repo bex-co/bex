@@ -204,10 +204,6 @@ const ptRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Add Credential dialog description; {link} is createDescriptionLink, linking bex's private-registry docs",
   },
-  "registryCredentials.fieldHost": {
-    message: "Host do registro",
-    description: "Create dialog host field label",
-  },
   "registryCredentials.fieldUsername": {
     message: "Usuário",
     description: "Create dialog username field label",
@@ -215,16 +211,6 @@ const ptRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldAuthToken": {
     message: "Token de acesso pessoal",
     description: "Credential secret field label",
-  },
-  "registryCredentials.hostInvalid": {
-    message:
-      "Informe um host de registro como ghcr.io ou registry.example.com:5000, sem caminho.",
-    description:
-      "Inline error under the Registry host when it is not a bare host[:port] (w21/053)",
-  },
-  "registryCredentials.hostTooLong": {
-    message: "No máximo 253 bytes",
-    description: "Inline error under an over-long Registry host (w21/053)",
   },
   "registryCredentials.usernameControl": {
     message: "Não pode conter caracteres de controle",
@@ -310,16 +296,6 @@ const ptRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldRegistryPlaceholder": {
     message: "Selecione um registro",
     description: "Registry select placeholder before a registry is chosen",
-  },
-  "registryCredentials.fieldHostHint": {
-    message: "O host no início da URL da sua imagem, sem caminho.",
-    description:
-      "Hint under the Registry host field (Google Artifact and AWS ECR only)",
-  },
-  "registryCredentials.hostRegistryMismatch": {
-    message: "Informe um host do {registry}, como {example}.",
-    description:
-      "Inline error under a Registry host that belongs to another registry; {registry} is the chosen registry's name, {example} an example host",
   },
   "registryCredentials.fieldAuthTokenOrPassword": {
     message: "Token de acesso pessoal ou senha",

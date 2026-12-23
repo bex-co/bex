@@ -172,10 +172,6 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Add Credential dialog description; {link} is createDescriptionLink, linking bex's private-registry docs",
   },
-  "registryCredentials.fieldHost": {
-    message: "レジストリホスト",
-    description: "Create dialog host field label",
-  },
   "registryCredentials.fieldUsername": {
     message: "ユーザー名",
     description: "Create dialog username field label",
@@ -183,16 +179,6 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldAuthToken": {
     message: "パーソナルアクセストークン",
     description: "Credential secret field label",
-  },
-  "registryCredentials.hostInvalid": {
-    message:
-      "ghcr.io や registry.example.com:5000 のように、パスを含まないレジストリホストを入力してください。",
-    description:
-      "Inline error under the Registry host when it is not a bare host[:port] (w21/053)",
-  },
-  "registryCredentials.hostTooLong": {
-    message: "253 バイト以内で入力してください",
-    description: "Inline error under an over-long Registry host (w21/053)",
   },
   "registryCredentials.usernameControl": {
     message: "制御文字は使用できません",
@@ -278,16 +264,6 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldRegistryPlaceholder": {
     message: "レジストリを選択",
     description: "Registry select placeholder before a registry is chosen",
-  },
-  "registryCredentials.fieldHostHint": {
-    message: "イメージ URL の先頭にあるホスト（パスは含めません）。",
-    description:
-      "Hint under the Registry host field (Google Artifact and AWS ECR only)",
-  },
-  "registryCredentials.hostRegistryMismatch": {
-    message: "{example} のような {registry} のホストを入力してください。",
-    description:
-      "Inline error under a Registry host that belongs to another registry; {registry} is the chosen registry's name, {example} an example host",
   },
   "registryCredentials.fieldAuthTokenOrPassword": {
     message: "パーソナルアクセストークンまたはパスワード",

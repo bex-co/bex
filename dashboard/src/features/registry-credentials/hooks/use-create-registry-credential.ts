@@ -3,20 +3,18 @@ import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import { CreateRegistryCredentialDocument } from "@/graphql/definitions";
+import {
+  registryHostOrLabel,
+  type RenderRegistry,
+} from "@/features/registry-credentials/lib/registries";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 
 export interface CreateRegistryCredentialInput {
-  /** Render's registry enum (GITHUB, GITLAB, DOCKER, GOOGLE_ARTIFACT, AWS_ECR). */
-  registry?: string;
-  /**
-   * The registry host: needed with Google Artifact and ECR, whose hosts name
-   * a project or account and region, and alone for a self-hosted registry.
-   */
-  host?: string;
+  registry: RenderRegistry;
   username: string;
   authToken: string;
-  /** Display label; blank defaults to host server-side. */
+  /** Display label; blank defaults to the host or registry server-side. */
   name?: string;
   /** RFC3339; blank means the credential never expires. */
   expiresAt?: string;
@@ -51,8 +49,7 @@ export function useCreateRegistryCredential(): UseCreateRegistryCredentialResult
         const { data } = await mutate({
           variables: {
             ownerId: currentWorkspaceId,
-            registry: input.registry || null,
-            host: input.host || null,
+            registry: input.registry,
             username: input.username,
             authToken: input.authToken,
             name: input.name || null,
@@ -63,10 +60,12 @@ export function useCreateRegistryCredential(): UseCreateRegistryCredentialResult
         if (!created?.id) {
           throw new Error("createRegistryCredential returned no credential");
         }
-        // Name the host bex-api stored (it drops a pasted scheme or trailing
-        // slash, folds Docker Hub aliases and fills in a registry's one host),
-        // not the text typed (w4/149).
-        const host = created.host || input.host || "";
+        // The one host bex-api stored for the registry, or, for a registry
+        // with many, its name.
+        const host = registryHostOrLabel({
+          registry: input.registry,
+          host: created.host ?? "",
+        });
         toast.success(t("registryCredentials.createSuccess", { host }));
         return created.id;
       } catch (err) {

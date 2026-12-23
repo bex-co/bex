@@ -101,6 +101,11 @@ func (f *fakePullSecrets) MaterializePullSecret(_ context.Context, workspaceID s
 	return f.name, f.ok, f.err
 }
 
+func (f *fakePullSecrets) RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, a *appv1alpha1.App, image, credentialID string) (string, error) {
+	name, _, err := f.MaterializePullSecret(ctx, workspaceID, a, image, &credentialID)
+	return name, err
+}
+
 func rcService(rc PullSecretSource, apps ...*appv1alpha1.App) (*Service, client.Client) {
 	objs := make([]client.Object, len(apps))
 	for i, a := range apps {
@@ -274,5 +279,29 @@ func TestDeleteWithNoRegistryPullSecretIsANoOp(t *testing.T) {
 
 	if err := svc.Delete(context.Background(), "web"); err != nil {
 		t.Fatalf("delete with no registry-pull secret: %v", err)
+	}
+}
+
+// A Restart or rollback refreshes the credential its release recorded for the
+// image that release runs, which names the host of a credential that has none
+// (w27/m1136). A credential that is gone leaves an anonymous pull; any other
+// failure stops the release.
+func TestEnsureCredentialPullSecretRefreshesForTheReleasesImage(t *testing.T) {
+	const image = "210987654321.dkr.ecr.eu-west-1.amazonaws.com/app:1"
+	for _, tc := range []struct {
+		err     error
+		name    string
+		refused bool
+	}{{name: "web-pull"}, {err: core.NotFound("registry credential")}, {err: errors.New("openbao down"), refused: true}} {
+		app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}, Spec: appv1alpha1.AppSpec{Image: "ghcr.io/acme/next:2"}}
+		rc := &fakePullSecrets{name: tc.name, ok: true, err: tc.err}
+		svc, _ := rcService(rc, app)
+		name, err := svc.DeployPullSecretPreparer().EnsureCredentialPullSecret(t.Context(), app, image, "rgc-a")
+		if name != tc.name || (err != nil) != tc.refused {
+			t.Errorf("refresh failing with %v = %q, %v", tc.err, name, err)
+		}
+		if rc.lastImage != image || rc.lastID == nil || *rc.lastID != "rgc-a" {
+			t.Errorf("refreshed credential %v for %q, want rgc-a for the release's image", rc.lastID, rc.lastImage)
+		}
 	}
 }

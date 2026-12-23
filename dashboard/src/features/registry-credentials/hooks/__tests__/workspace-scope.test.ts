@@ -69,7 +69,7 @@ it("uses the selected workspace for credential reads and writes, including after
     );
     await act(async () => {
       await result.current.create.create({
-        host: "ghcr.io",
+        registry: "GITHUB",
         username: "tester",
         authToken: "write-only",
       });

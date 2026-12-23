@@ -25,7 +25,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/registryread"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -259,16 +258,16 @@ func (s *Service) UpdateRegistryCredentialOnServices(ctx context.Context, oldID,
 			return err
 		}
 
-		host, err := canonicalRegistryHost(row.Host)
-		if err != nil {
-			return err
-		}
 		for i := range current {
 			app := &current[i].app
 			if err := s.AuthorizeAppFresh(ctx, core.RelCanCreate, app); err != nil {
 				return err
 			}
-			marker, err := s.ensurePullSecret(ctx, app, appv1alpha1.ExternalRegistryPullSecretName(app.Name, newID), host, newID, candidate, oldID)
+			hosts, err := s.pullHosts(ctx, app, candidate.scope, app.Spec.Image)
+			if err != nil {
+				return err
+			}
+			marker, err := s.ensurePullSecret(ctx, app, hosts, candidate, oldID)
 			if err != nil {
 				return err
 			}
@@ -277,7 +276,7 @@ func (s *Service) UpdateRegistryCredentialOnServices(ctx context.Context, oldID,
 					return err
 				}
 			}
-			if err := s.finishReplacementPulls(ctx, app, marker, oldID, newID, host, candidate); err != nil {
+			if err := s.finishReplacementPulls(ctx, app, marker, oldID, hosts, candidate); err != nil {
 				return err
 			}
 		}
@@ -285,7 +284,7 @@ func (s *Service) UpdateRegistryCredentialOnServices(ctx context.Context, oldID,
 	})
 }
 
-func (s *Service) checkReplacementImages(ctx context.Context, row store.RegistryCredential, bindings []replacementBinding, candidate registryread.Credential) (replacementValidation, error) {
+func (s *Service) checkReplacementImages(ctx context.Context, row store.RegistryCredential, bindings []replacementBinding, candidate pullCredential) (replacementValidation, error) {
 	result := replacementValidation{Valid: true, InvalidServices: []boundService{}}
 	if len(bindings) == 0 {
 		return result, nil
@@ -297,13 +296,22 @@ func (s *Service) checkReplacementImages(ctx context.Context, row store.Registry
 			"this workspace is already checking as many images as it may at once; try again in a moment", nil)
 	}
 	defer release()
+	old := scopeOf(row)
 	checked := map[string]bool{}
 	for i := range bindings {
 		app := &bindings[i].app
+		// A credential held to one host cannot be shown to serve the private
+		// bases a build reads with one that serves its whole registry: the
+		// Dockerfile names them.
+		if old.host == "" && candidate.scope.host != "" && app.Spec.Image == "" && core.IsDockerfileBuild(app.Spec) {
+			result.Valid = false
+			result.InvalidServices = append(result.InvalidServices, viewBoundService(app))
+			continue
+		}
 		// A Dockerfile build supplies its FROM images at build time; its
 		// platform-built serving image does not use this external credential.
 		serving := app.Status.Image
-		if store.PlatformImage(serving) || (serving != "" && !sameRegistryHost(row.Host, registryHost(serving))) {
+		if store.PlatformImage(serving) || (serving != "" && !old.serves(registryHost(serving))) {
 			serving = ""
 		}
 		for _, image := range []string{app.Spec.Image, serving} {
@@ -312,8 +320,8 @@ func (s *Service) checkReplacementImages(ctx context.Context, row store.Registry
 			}
 			valid, seen := checked[image]
 			if !seen {
-				valid = store.ValidateImage(image) == nil && sameRegistryHost(row.Host, registryHost(image)) &&
-					checker.Check(ctx, image, &candidate).Deployable
+				valid = store.ValidateImage(image) == nil && candidate.scope.serves(registryHost(image)) &&
+					checker.Check(ctx, image, &candidate.login).Deployable
 				checked[image] = valid
 			}
 			if !valid {
@@ -326,41 +334,40 @@ func (s *Service) checkReplacementImages(ctx context.Context, row store.Registry
 	return result, nil
 }
 
-func (s *Service) replacementCandidate(ctx context.Context, current store.RegistryCredential, existingID string, newCredential *CreateRequest) (registryread.Credential, error) {
-	host, err := canonicalRegistryHost(current.Host)
-	if err != nil {
-		return registryread.Credential{}, err
-	}
+// replacementCandidate is the credential that would replace current: a stored
+// one, or one not created yet.
+func (s *Service) replacementCandidate(ctx context.Context, current store.RegistryCredential, existingID string, newCredential *CreateRequest) (pullCredential, error) {
 	if (existingID == "") == (newCredential == nil) {
-		return registryread.Credential{}, fmt.Errorf("%w: choose one replacement credential", core.ErrBadRequest)
+		return pullCredential{}, fmt.Errorf("%w: choose one replacement credential", core.ErrBadRequest)
 	}
 	if existingID != "" {
 		if existingID == current.ID {
-			return registryread.Credential{}, fmt.Errorf("%w: choose a different registry credential", core.ErrBadRequest)
+			return pullCredential{}, fmt.Errorf("%w: choose a different registry credential", core.ErrBadRequest)
 		}
 		row, err := s.Store.GetRegistryCredential(ctx, current.WorkspaceID, existingID)
 		if err != nil {
-			return registryread.Credential{}, mapStoreErr(err)
+			return pullCredential{}, mapStoreErr(err)
 		}
-		if !sameRegistryHost(row.Host, host) {
-			return registryread.Credential{}, fmt.Errorf("%w: replacement must use the same registry host", core.ErrBadRequest)
+		scope := scopeOf(row)
+		if err := scope.checkReplaces(scopeOf(current)); err != nil {
+			return pullCredential{}, err
 		}
 		if row.ExpiresAt != nil && !s.Now().Before(*row.ExpiresAt) {
-			return registryread.Credential{}, fmt.Errorf("%w: replacement credential has expired", core.ErrBadRequest)
+			return pullCredential{}, fmt.Errorf("%w: replacement credential has expired", core.ErrBadRequest)
 		}
-		password, err := s.storedSecret(ctx, current.WorkspaceID, existingID)
-		return registryLogin(host, row.Username, password), err
+		return s.storedCredential(ctx, row)
 	}
 
 	req, err := normalizeCreateCredential(*newCredential)
 	if err != nil {
-		return registryread.Credential{}, err
+		return pullCredential{}, err
 	}
 	if req.OwnerID != "" && req.OwnerID != current.WorkspaceID {
-		return registryread.Credential{}, core.ErrForbidden
+		return pullCredential{}, core.ErrForbidden
 	}
-	if !sameRegistryHost(req.Host, host) {
-		return registryread.Credential{}, fmt.Errorf("%w: replacement must use the same registry host", core.ErrBadRequest)
+	scope := registryScope{registry: req.Registry, host: req.Host}
+	if err := scope.checkReplaces(scopeOf(current)); err != nil {
+		return pullCredential{}, err
 	}
-	return registryLogin(host, req.Username, req.Secret), nil
+	return pullCredential{scope: scope, login: scope.login(req.Username, req.Secret)}, nil
 }

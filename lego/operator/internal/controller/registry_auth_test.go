@@ -37,6 +37,7 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/registry"
+	"github.com/bex-co/bex/lego/types/registrylogin"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -128,12 +129,12 @@ func TestPrepareBuildRegistrySecretSeparatesPullAndPushAuth(t *testing.T) {
 		Spec:       appv1alpha1.AppSpec{ExternalRegistryPullSecret: external},
 	}
 
-	name, err := r.prepareBuildRegistrySecret(context.Background(), app, buildNS, build.BuilderDockerfile)
+	name, pullRegistry, err := r.prepareBuildRegistrySecret(context.Background(), app, buildNS, build.BuilderDockerfile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name != build.JobName(app.Name, "registry-auth") {
-		t.Fatalf("merged Secret name = %q", name)
+	if name != build.JobName(app.Name, "registry-auth") || pullRegistry != "" {
+		t.Fatalf("merged Secret name = %q for registry %q, want no registry for a credential with a host", name, pullRegistry)
 	}
 	var pull corev1.Secret
 	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: buildNS, Name: name}, &pull); err != nil {
@@ -187,6 +188,53 @@ func TestPrepareBuildRegistrySecretSeparatesPullAndPushAuth(t *testing.T) {
 	}
 }
 
+// w27/m1136: a credential that names its registry and no host reaches the
+// build as a login for every host of that registry, not as the image hosts
+// its pull Secret lists.
+func TestPrepareBuildRegistrySecretForACredentialWithoutAHost(t *testing.T) {
+	const appNS, buildNS, external = "apps", "builds", "web-registry-pull"
+	for name, tc := range map[string]struct{ login, registry, answer string }{
+		"ECR": {`{"registry":"AWS_ECR","username":"AWS","password":"fixture-token"}`, "AWS_ECR",
+			`{"ServerURL":"","Username":"AWS","Secret":"fixture-token"}`},
+		"Google": {`{"registry":"GOOGLE_ARTIFACT","username":"_json_key","password":"{\"k\":\"v\"}"}`, "GOOGLE_ARTIFACT",
+			`{"ServerURL":"","Username":"_json_key","Secret":"{\"k\":\"v\"}"}`},
+		"a registry with one host": {`{"registry":"GITHUB","username":"u","password":"fixture-token"}`, "", ""},
+		"unreadable":               {`{"registry":"AWS_ECR","password":fixture-token`, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			_ = clientgoscheme.AddToScheme(scheme)
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: external, Namespace: appNS},
+				Type:       corev1.SecretTypeDockerConfigJson,
+				Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{}}`), registrylogin.SecretKey: []byte(tc.login)},
+			}).Build()
+			r := &AppReconciler{Client: cl, BuildClient: cl, Registry: "zot.example"}
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: appNS},
+				Spec:       appv1alpha1.AppSpec{ExternalRegistryPullSecret: external},
+			}
+			secretName, pullRegistry, err := r.prepareBuildRegistrySecret(t.Context(), app, buildNS, build.BuilderDockerfile)
+			if tc.registry == "" {
+				if err == nil || strings.Contains(err.Error(), "fixture-token") {
+					t.Fatalf("prepared registry %q, %v; want a refusal without the token", pullRegistry, err)
+				}
+				return
+			}
+			if err != nil || pullRegistry != tc.registry {
+				t.Fatalf("registry = %q, %v", pullRegistry, err)
+			}
+			var secret corev1.Secret
+			if err := cl.Get(t.Context(), client.ObjectKey{Namespace: buildNS, Name: secretName}, &secret); err != nil {
+				t.Fatal(err)
+			}
+			if string(secret.Data["config.json"]) != `{"credsStore":"bex"}` || string(secret.Data["login.json"]) != tc.answer || len(secret.Data[buildkitRegistryConfigKey]) == 0 {
+				t.Errorf("build Secret = %q", secret.Data)
+			}
+		})
+	}
+}
+
 func TestPrepareBuildRegistrySecretUnsetIsNoOp(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
@@ -194,9 +242,9 @@ func TestPrepareBuildRegistrySecretUnsetIsNoOp(t *testing.T) {
 	r := &AppReconciler{Client: cl, BuildClient: cl, RegistryPushSecret: "bex-registry-push"}
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "apps"}}
 
-	name, err := r.prepareBuildRegistrySecret(context.Background(), app, "builds", build.BuilderDockerfile)
-	if err != nil || name != "" {
-		t.Fatalf("unset binding = name %q err %v", name, err)
+	name, pullRegistry, err := r.prepareBuildRegistrySecret(context.Background(), app, "builds", build.BuilderDockerfile)
+	if err != nil || name != "" || pullRegistry != "" {
+		t.Fatalf("unset binding = name %q registry %q err %v", name, pullRegistry, err)
 	}
 	var derived corev1.Secret
 	err = cl.Get(context.Background(), client.ObjectKey{Namespace: "builds", Name: build.JobName(app.Name, "registry-auth")}, &derived)
@@ -306,7 +354,7 @@ func TestBuildRegistrySecretsPreserveProtectedMarker(t *testing.T) {
 					ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: appNS},
 					Spec:       appv1alpha1.AppSpec{ExternalRegistryPullSecret: external.Name},
 				}
-				name, err := r.prepareBuildRegistrySecret(context.Background(), app, buildNS, build.BuilderDockerfile)
+				name, _, err := r.prepareBuildRegistrySecret(context.Background(), app, buildNS, build.BuilderDockerfile)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -362,7 +410,7 @@ func TestBuildNamespaceSecretsRefuseForeignOwner(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: appNS, UID: "uid-attacker"},
 			Spec:       appv1alpha1.AppSpec{ExternalRegistryPullSecret: "web-registry-pull"},
 		}
-		if _, err := r.prepareBuildRegistrySecret(context.Background(), app, buildNS, build.BuilderDockerfile); err == nil {
+		if _, _, err := r.prepareBuildRegistrySecret(context.Background(), app, buildNS, build.BuilderDockerfile); err == nil {
 			t.Fatal("prepareBuildRegistrySecret overwrote a foreign-owned registry-auth Secret")
 		}
 		var got corev1.Secret
@@ -389,7 +437,7 @@ func TestBuildNamespaceSecretsRefuseForeignOwner(t *testing.T) {
 			Spec:       appv1alpha1.AppSpec{ExternalRegistryPullSecret: "web-registry-pull"},
 		}
 		for range 2 { // second pass hits the own-owned branch of the guard
-			if _, err := r.prepareBuildRegistrySecret(context.Background(), app, buildNS, build.BuilderDockerfile); err != nil {
+			if _, _, err := r.prepareBuildRegistrySecret(context.Background(), app, buildNS, build.BuilderDockerfile); err != nil {
 				t.Fatalf("own-owned update pass failed: %v", err)
 			}
 		}

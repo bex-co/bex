@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/types/registrylogin"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -39,33 +41,33 @@ const (
 )
 
 // prepareBuildRegistrySecret copies only a Dockerfile build's explicit private-
-// base pull credential into a deterministic Secret in the execution namespace.
+// base pull credential into a deterministic Secret in the execution namespace,
+// and returns its name and, for a credential that names no host, the registry
+// whose hosts it serves (build.Options.PullRegistry).
 // Platform push auth deliberately stays in RegistryPushSecret and is mounted
 // only by the post-build push/sign phases.
-func (r *AppReconciler) prepareBuildRegistrySecret(ctx context.Context, app *appv1alpha1.App, buildNS, builder string) (string, error) {
+func (r *AppReconciler) prepareBuildRegistrySecret(ctx context.Context, app *appv1alpha1.App, buildNS, builder string) (name, registry string, err error) {
 	if !usesBuildRegistryConfig(app, builder) {
-		return "", nil
+		return "", "", nil
 	}
 	cl := r.buildPlaneClient()
 	var external corev1.Secret
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: app.ReleasePullSecret()}, &external); err != nil {
-		return "", fmt.Errorf("get Docker-build registry credential: %w", err)
+		return "", "", fmt.Errorf("get Docker-build registry credential: %w", err)
 	}
-	externalConfig, err := dockerConfigData(&external)
+	data, registry, err := buildPullLogin(&external)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	name := build.JobName(app.Name, "registry-auth")
+	data[buildkitRegistryConfigKey] = []byte(buildkitRegistryConfig(r.Registry))
+	name = build.JobName(app.Name, "registry-auth")
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: buildNS}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, cl, secret, func() error {
 		if err := checkOwnedArtifact(secret, app); err != nil {
 			return err
 		}
 		secret.Type = corev1.SecretTypeOpaque
-		secret.Data = map[string][]byte{
-			buildRegistryConfigKey:    externalConfig,
-			buildkitRegistryConfigKey: []byte(buildkitRegistryConfig(r.Registry)),
-		}
+		secret.Data = data
 		secret.Labels = artifactLabels(app, buildRegistryComponent)
 		// The merged credential is relocatable for the same reason the per-App
 		// pull credential is (copyBuildRegistryCredential below), so the marker
@@ -73,9 +75,28 @@ func (r *AppReconciler) prepareBuildRegistrySecret(ctx context.Context, app *app
 		carryProtectedMarker(secret.Labels, external.Labels)
 		return nil
 	}); err != nil {
-		return "", fmt.Errorf("write merged build registry credential: %w", err)
+		return "", "", fmt.Errorf("write merged build registry credential: %w", err)
 	}
-	return name, nil
+	return name, registry, nil
+}
+
+// buildPullLogin is what a build signs in with from the App's pull Secret: the
+// docker configuration of a credential's one host, or, where bex-api left the
+// login of a credential that names none (registrylogin.SecretKey), that login
+// for every host of its registry.
+func buildPullLogin(external *corev1.Secret) (data map[string][]byte, registry string, err error) {
+	raw, ok := external.Data[registrylogin.SecretKey]
+	if !ok {
+		config, err := dockerConfigData(external)
+		return map[string][]byte{buildRegistryConfigKey: config}, "", err
+	}
+	var login registrylogin.Login
+	if err := json.Unmarshal(raw, &login); err != nil {
+		// The decoder's error can quote the value.
+		return nil, "", fmt.Errorf("registry credential Secret %s/%s has an unreadable %s", external.Namespace, external.Name, registrylogin.SecretKey)
+	}
+	data, err = build.PullLoginData(login)
+	return data, login.Registry, err
 }
 
 func usesBuildRegistryConfig(app *appv1alpha1.App, builder string) bool {

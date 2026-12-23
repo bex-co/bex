@@ -28,8 +28,7 @@ export const REGISTRY_CREDENTIAL_COLUMNS = [
   width?: string;
 }[];
 
-type RegistryCredentialColumn =
-  (typeof REGISTRY_CREDENTIAL_COLUMNS)[number];
+type RegistryCredentialColumn = (typeof REGISTRY_CREDENTIAL_COLUMNS)[number];
 
 export type FieldKey = Exclude<RegistryCredentialSortKey, "name">;
 

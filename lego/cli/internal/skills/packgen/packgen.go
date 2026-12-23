@@ -114,6 +114,12 @@ var filePatches = map[string][]rule{
 		// runs in it, on Render and on bex alike (w6/m558).
 		r(`(?m)^Fetch the current disk documentation`, disksRootDirectory+"\n\nFetch the current disk documentation"),
 	},
+	// Upstream says to enter IAM access keys for ECR, which ECR refuses. What
+	// Render's docs and its Add Credential dialog say is right on both
+	// (render.com/docs/deploying-an-image, w27/m1136).
+	"render-docker/references/registry-setup.md": {
+		r(`(?m)^- \*\*Authentication:\*\* IAM user or role access keys[^\n]*\n- \*\*Important:\*\* each \*\*region\*\*[^\n]*$`, ecrCredential),
+	},
 	// Render Workflows are a bex non-goal (.pm/DO_NOT_DO.md) whose skill the
 	// pack drops, so scheduled parallel work is a cron job feeding background
 	// workers (w4/799).
@@ -296,6 +302,15 @@ const (
 		"warns at its line and changes nothing; beside a setting that turns previews on, bex refuses the Blueprint and names the field.\n\n" +
 		"**Fix:** Remove the field.\n\n---\n"
 )
+
+// ecrCredential is what to enter for a private ECR image. A token's 12 hours
+// are AWS's (docs.aws.amazon.com/AmazonECR/latest/APIReference/API_GetAuthorizationToken.html).
+const ecrCredential = "- **Username:** the AWS account ID that owns the repository.\n" +
+	"- **Personal Access Token:** the output of `aws ecr get-login-password`, run as an IAM user or role with " +
+	"`ecr:GetAuthorizationToken` and pull permissions on the repository. ECR refuses an IAM access key ID and secret here.\n" +
+	"- **Expiry:** ECR's tokens last 12 hours. Save a new one in the credential before a later deploy pulls the image.\n" +
+	"- **Region:** the credential names no host, so one serves every account and region its token can read; " +
+	"the image URL must match the region where the image lives."
 
 // referencePatches correct a reference that upstream copies into several
 // skills, keyed by its path inside the skill: every copy gets the same rules.

@@ -44,10 +44,10 @@ type getCredentialArgs struct {
 }
 
 type createCredentialArgs struct {
-	Name      string `json:"name,omitempty" jsonschema:"a human display label; defaults to host when omitted"`
-	Registry  string `json:"registry,omitempty" jsonschema:"Render's registry enum: GITHUB (ghcr.io), GITLAB (registry.gitlab.com), DOCKER (docker.io), GOOGLE_ARTIFACT or AWS_ECR; GOOGLE_ARTIFACT and AWS_ECR also need host. Give registry, host, or both when they agree"`
-	Host      string `json:"host,omitempty" jsonschema:"the registry hostname the credential authenticates to, e.g. ghcr.io, docker.io, registry.gitlab.com, us-docker.pkg.dev, or a self-hosted registry Render's enum cannot name; optional when registry names a registry with one host"`
-	Username  string `json:"username" jsonschema:"the registry username"`
+	Name      string `json:"name,omitempty" jsonschema:"a human display label; defaults to the host, or the registry's name, when omitted"`
+	Registry  string `json:"registry,omitempty" jsonschema:"Render's registry enum: GITHUB (ghcr.io), GITLAB (registry.gitlab.com), DOCKER (docker.io), GOOGLE_ARTIFACT or AWS_ECR. A GOOGLE_ARTIFACT or AWS_ECR credential without host works for every location, or every account and region the token can read. Give registry, host, or both when they agree"`
+	Host      string `json:"host,omitempty" jsonschema:"the one registry hostname the credential authenticates to, e.g. us-docker.pkg.dev, or a self-hosted registry the registry enum cannot name; omit it when registry is given, unless the credential should work for that host alone"`
+	Username  string `json:"username" jsonschema:"the registry username; for AWS_ECR, the AWS account ID"`
 	AuthToken string `json:"authToken" jsonschema:"the registry password or access token — stored, never returned by any tool after this call"`
 	ExpiresAt string `json:"expiresAt,omitempty" jsonschema:"RFC3339 timestamp the credential expires at, if it does (e.g. a short-lived AWS ECR token); omit for a credential that never expires"`
 }
@@ -76,7 +76,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_registry_credentials",
 		Title:       "List registry credentials",
-		Description: "List the workspace's stored external image-registry credentials (host, username, expiry status — never the secret). Use this before create_registry_credential to check whether a host is already configured.",
+		Description: "List the workspace's stored external image-registry credentials (registry, host, username, expiry status — never the secret). A credential with no host works for every host of its registry. Use this before create_registry_credential to check whether a registry is already configured.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listCredentialsResult, error) {
 		views, err := s.List(ctx, core.NamedWorkspace(ctx))
 		if err != nil {
@@ -88,7 +88,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_registry_credential",
 		Title:       "Get registry credential",
-		Description: "Get one stored registry credential by id (host, username, expiry status — never the secret).",
+		Description: "Get one stored registry credential by id (registry, host, username, expiry status — never the secret).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getCredentialArgs) (*mcp.CallToolResult, credentialWire, error) {
 		v, err := s.Get(ctx, in.ID)
 		if err != nil {
@@ -100,7 +100,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_registry_credential",
 		Title:       "Create registry credential",
-		Description: "Store a credential for a private external image registry (Docker Hub, GHCR, GitLab Container Registry, ECR, etc.), so a create_web_service call whose image references that host can pull successfully. bex extension — Render's own MCP server has no registry-credential tools.",
+		Description: "Store a credential for a private external image registry (Docker Hub, GHCR, GitLab Container Registry, ECR, etc.), so a service whose image is in that registry can pull it once it selects the credential. bex extension — Render's own MCP server has no registry-credential tools.",
 		// The enum refuses a bad registry in the schema, whose refusal the
 		// server redacts, so the value is never repeated (w34-routine/430).
 		InputSchema: mcputil.InputSchema[createCredentialArgs](mcputil.PropEnum("registry", renderRegistries...)),

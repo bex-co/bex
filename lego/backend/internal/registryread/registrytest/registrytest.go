@@ -59,10 +59,13 @@ type Registry struct {
 }
 
 // New starts a registry for the test's lifetime.
-func New(t testing.TB) *Registry {
+func New(t testing.TB) *Registry { return NewAt(t, Host) }
+
+// NewAt is New under another host.
+func NewAt(t testing.TB, host string) *Registry {
 	t.Helper()
 	reg := registry.New()
-	return start(t, Host, reg, func(w http.ResponseWriter, req *http.Request) {
+	return start(t, host, reg, func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/token" {
 			u, p, ok := req.BasicAuth()
 			switch {
@@ -81,7 +84,7 @@ func New(t testing.TB) *Registry {
 		ping := req.URL.Path == "/v2/" && !strings.HasPrefix(auth, "Bearer ")
 		private := strings.HasPrefix(req.URL.Path, "/v2/private/") && auth != "Bearer "+token
 		if ping || private {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="https://%s/token",service=%q`, Host, Host))
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="https://%s/token",service=%q`, host, host))
 			http.Error(w, `{"errors":[{"code":"UNAUTHORIZED","message":"authentication required"}]}`, http.StatusUnauthorized)
 			return
 		}
@@ -113,21 +116,28 @@ func (r *Registry) Logins() []string {
 }
 
 // Transport reaches the registry's host in process and refuses every other.
-func (r *Registry) Transport() http.RoundTripper { return routes{r.host, r.srv} }
+func (r *Registry) Transport() http.RoundTripper { return Route(r) }
 
-type routes struct {
-	host string
-	srv  *httptest.Server
+// Route reaches the hosts of regs in process and refuses every other.
+func Route(regs ...*Registry) http.RoundTripper {
+	rt := routes{}
+	for _, r := range regs {
+		rt[r.host] = r.srv
+	}
+	return rt
 }
 
+type routes map[string]*httptest.Server
+
 func (rt routes) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != rt.host {
+	srv, ok := rt[req.URL.Host]
+	if !ok {
 		return nil, fmt.Errorf("registrytest: no route to %s", req.URL.Host)
 	}
-	target, _ := url.Parse(rt.srv.URL)
+	target, _ := url.Parse(srv.URL)
 	out := req.Clone(req.Context())
+	out.Host = req.URL.Host
 	out.URL.Scheme, out.URL.Host = target.Scheme, target.Host
-	out.Host = rt.host
 	return http.DefaultTransport.RoundTrip(out)
 }
 

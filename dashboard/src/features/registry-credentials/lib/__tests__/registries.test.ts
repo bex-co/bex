@@ -1,46 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   credentialFitsImage,
-  hostForRegistryError,
-  registryForHost,
   registryForImage,
+  registryHostOrLabel,
+  canReplace,
 } from "@/features/registry-credentials/lib/registries";
-
-// bex-api's renderRegistry (lego/backend/internal/registrycreds/registry.go):
-// createHost refuses a registry/host pair this disagrees with (w4/m670).
-describe("registryForHost", () => {
-  it.each([
-    ["docker.io", "DOCKER"],
-    ["index.docker.io", "DOCKER"],
-    ["https://GHCR.IO/", "GITHUB"],
-    ["registry.gitlab.com", "GITLAB"],
-    ["gcr.io", "GOOGLE_ARTIFACT"],
-    ["eu.gcr.io", "GOOGLE_ARTIFACT"],
-    ["us-docker.pkg.dev", "GOOGLE_ARTIFACT"],
-    ["europe-west1-docker.pkg.dev", "GOOGLE_ARTIFACT"],
-    ["123456789012.dkr.ecr.us-east-1.amazonaws.com", "AWS_ECR"],
-    // lego/types/ecr's TestIsHost holds the same hosts.
-    ["123456789012.dkr.ecr-fips.us-gov-west-1.amazonaws.com", "AWS_ECR"],
-    ["123456789012.dkr-ecr.us-east-1.on.aws", "AWS_ECR"],
-    ["123456789012.dkr-ecr-fips.us-east-1.on.aws", "AWS_ECR"],
-    ["123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn", "AWS_ECR"],
-    ["123456789012.dkr-ecr.cn-north-1.on.amazonwebservices.com.cn", "AWS_ECR"],
-    ["123456789012.dkr.ecr.eusc-de-east-1.amazonaws.eu", "AWS_ECR"],
-    ["123456789012.dkr-ecr.eusc-de-east-1.on.amazonwebservices.eu", "AWS_ECR"],
-    ["123456789012.dkr.ecr.us-east-1.amazonaws.com.example.com", null],
-    ["123456789012.dkr-ecr.us-east-1.on.aws.example.com", null],
-    ["123456789012-dkr-ecr.us-east-1.elb.amazonaws.com", null],
-    ["123456789012.dkr.ecr.a.us-east-1.elb.amazonaws.com", null],
-    ["123456789012.dkr-ecr.lambda-url.us-east-1.on.aws", null],
-    ["registry.example.com:5000", null],
-    ["gitlab.example.com", null],
-    ["12345.dkr.ecr.us-east-1.amazonaws.com", null],
-    ["pkg.dev", null],
-    ["us-python.pkg.dev", null],
-  ])("%j belongs to %j", (host, registry) => {
-    expect(registryForHost(host)).toBe(registry);
-  });
-});
 
 // Render's image parser (its `parsedRegistryType`), which narrows the
 // Credential dropdown of Render's service image forms (w4/735). Every
@@ -108,6 +72,19 @@ describe("credentialFitsImage", () => {
     expect(credentialFitsImage(github, "nginx:1.27")).toBe(false);
   });
 
+  it("keeps a credential without a host for every host of its registry", () => {
+    const ecr = { registry: "AWS_ECR" as const, host: "" };
+    const google = { registry: "GOOGLE_ARTIFACT" as const, host: "" };
+    for (const [own, other, image] of [
+      [ecr, google, "123456789012.dkr.ecr.us-east-1.amazonaws.com/web"],
+      [ecr, google, "210987654321.dkr.ecr.eu-west-1.amazonaws.com/web"],
+      [google, ecr, "us-docker.pkg.dev/proj/repo/web"],
+    ] as const) {
+      expect(credentialFitsImage(own, image)).toBe(true);
+      expect(credentialFitsImage(other, image)).toBe(false);
+    }
+  });
+
   it("keeps a self-hosted credential for its own host only", () => {
     // Render's parser calls any host with "gitlab" in it GitLab.
     expect(credentialFitsImage(own, "gitlab.example.com/acme/web")).toBe(true);
@@ -129,29 +106,52 @@ describe("credentialFitsImage", () => {
   });
 });
 
-describe("hostForRegistryError", () => {
-  it("leaves a blank host to the required check", () => {
-    expect(hostForRegistryError("", "GOOGLE_ARTIFACT")).toBeNull();
-  });
+// bex-api's checkReplaces (lego/backend/internal/registrycreds/registry.go,
+// TestReplacementServesWhatTheOldCredentialDid).
+describe("canReplace", () => {
+  const ecr = { registry: "AWS_ECR" as const, host: "" };
+  const east = {
+    registry: "AWS_ECR" as const,
+    host: "123456789012.dkr.ecr.us-east-1.amazonaws.com",
+  };
+  const west = {
+    registry: "AWS_ECR" as const,
+    host: "123456789012.dkr.ecr.eu-west-1.amazonaws.com",
+  };
+  const google = { registry: "GOOGLE_ARTIFACT" as const, host: "" };
+  const own = { registry: null, host: "https://GitLab.example.com/" };
 
-  it("reports the host rules before the registry", () => {
-    expect(
-      hostForRegistryError("us-docker.pkg.dev/p/r", "GOOGLE_ARTIFACT"),
-    ).toBe("registryCredentials.hostInvalid");
+  it.each([
+    ["two with no host", ecr, ecr, true],
+    ["one with a host", ecr, east, true],
+    ["the same host", east, east, true],
+    ["two hosts", east, west, false],
+    ["two registries with no host", ecr, google, false],
+    [
+      "a self-hosted one's own host",
+      own,
+      { registry: null, host: "gitlab.example.com" },
+      true,
+    ],
+    [
+      "two self-hosted hosts",
+      own,
+      { registry: null, host: "registry.example.com" },
+      false,
+    ],
+    ["a self-hosted one and a registry", own, ecr, false],
+  ])("%s", (_, a, b, same) => {
+    expect(canReplace(a, b)).toBe(same);
+    expect(canReplace(b, a)).toBe(same);
   });
+});
 
-  it("refuses a host of another registry and accepts its own", () => {
-    expect(hostForRegistryError("ghcr.io", "GOOGLE_ARTIFACT")).toBe(
-      "registryCredentials.hostRegistryMismatch",
-    );
-    expect(hostForRegistryError("us-docker.pkg.dev", "AWS_ECR")).toBe(
-      "registryCredentials.hostRegistryMismatch",
-    );
-    expect(
-      hostForRegistryError(
-        "123456789012.dkr.ecr.eu-west-1.amazonaws.com",
-        "AWS_ECR",
-      ),
-    ).toBeNull();
+describe("registryHostOrLabel", () => {
+  it.each([
+    ["ghcr.io", { registry: "GITHUB" as const, host: "ghcr.io" }],
+    ["AWS ECR", { registry: "AWS_ECR" as const, host: "" }],
+    ["registry.example.com", { registry: null, host: "registry.example.com" }],
+  ])("is %j", (text, credential) => {
+    expect(registryHostOrLabel(credential)).toBe(text);
   });
 });

@@ -188,10 +188,6 @@ const enRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Add Credential dialog description; {link} is createDescriptionLink, linking bex's private-registry docs",
   },
-  "registryCredentials.fieldHost": {
-    message: "Registry host",
-    description: "Create dialog host field label",
-  },
   "registryCredentials.fieldUsername": {
     message: "Username",
     description: "Create dialog username field label",
@@ -199,16 +195,6 @@ const enRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldAuthToken": {
     message: "Personal Access Token",
     description: "Credential secret field label",
-  },
-  "registryCredentials.hostInvalid": {
-    message:
-      "Enter a registry host such as ghcr.io or registry.example.com:5000, without a path.",
-    description:
-      "Inline error under the Registry host when it is not a bare host[:port] (w21/053)",
-  },
-  "registryCredentials.hostTooLong": {
-    message: "At most 253 bytes",
-    description: "Inline error under an over-long Registry host (w21/053)",
   },
   "registryCredentials.usernameControl": {
     message: "Must not contain control characters",
@@ -294,16 +280,6 @@ const enRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldRegistryPlaceholder": {
     message: "Select a registry",
     description: "Registry select placeholder before a registry is chosen",
-  },
-  "registryCredentials.fieldHostHint": {
-    message: "The host at the start of your image URL, without a path.",
-    description:
-      "Hint under the Registry host field (Google Artifact and AWS ECR only)",
-  },
-  "registryCredentials.hostRegistryMismatch": {
-    message: "Enter a {registry} host, such as {example}.",
-    description:
-      "Inline error under a Registry host that belongs to another registry; {registry} is the chosen registry's name, {example} an example host",
   },
   "registryCredentials.fieldAuthTokenOrPassword": {
     message: "Personal Access Token or Password",

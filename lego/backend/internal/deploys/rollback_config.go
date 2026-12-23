@@ -111,8 +111,12 @@ func recordedRegistryBinding(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordS
 }
 
 // refreshedCredentials remembers, for one Restart or rollback, the pull Secret
-// each credential was refreshed into ("" when it is gone).
-type refreshedCredentials map[string]string
+// each credential was refreshed into for an image ("" when it is gone). The
+// image is part of the key because it names the host of a credential that has
+// none (w27/m1136).
+type refreshedCredentials map[refreshedCredential]string
+
+type refreshedCredential struct{ id, image string }
 
 // refreshRegistryBinding refreshes the credential selected pulls with from its
 // stored token before its release opens, so a rotated token is used, as a new
@@ -125,13 +129,14 @@ func (s *Service) refreshRegistryBinding(ctx context.Context, a *appv1alpha1.App
 	if binding == nil || binding.CredentialID == "" || s.PullSecrets == nil {
 		return nil
 	}
-	name, ok := done[binding.CredentialID]
+	key := refreshedCredential{binding.CredentialID, selected.Image}
+	name, ok := done[key]
 	if !ok {
 		var err error
-		if name, err = s.PullSecrets.EnsureCredentialPullSecret(ctx, a, binding.CredentialID); err != nil {
+		if name, err = s.PullSecrets.EnsureCredentialPullSecret(ctx, a, selected.Image, binding.CredentialID); err != nil {
 			return fmt.Errorf("refresh registry credential %q for the selected release: %w", binding.CredentialID, err)
 		}
-		done[binding.CredentialID] = name
+		done[key] = name
 	}
 	if name == "" {
 		selected.Registry = &appv1alpha1.ReleaseRegistryBinding{}

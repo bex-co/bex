@@ -172,8 +172,8 @@ type App struct {
 	GitHubRepoID int64  `json:"-"`
 	Image        string `json:"image,omitempty"`
 	// RegistryCredentialID preserves Render's tri-state image credential
-	// binding: nil is legacy host auto-resolution, pointer-to-empty explicitly
-	// selects no credential, and a non-empty value pins one workspace credential.
+	// binding: nil selected none, pointer-to-empty explicitly selects no
+	// credential, and a non-empty value pins one workspace credential.
 	RegistryCredentialID *string   `json:"registryCredentialId,omitempty"`
 	Branch               string    `json:"branch"`
 	Port                 int32     `json:"port"`

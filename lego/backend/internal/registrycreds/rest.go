@@ -28,11 +28,11 @@ import (
 // rest.go is the REST fragment, verified against Render's registryCredential
 // endpoints (POST/GET https://api.render.com/v1/registrycredentials). Render
 // names the registry with an enum (GITHUB|GITLAB|DOCKER|GOOGLE_ARTIFACT|
-// AWS_ECR); bex stores a registry host, which the operator's provider-agnostic
-// dockerconfigjson pull secret needs. Both are accepted and both are returned
-// (w4/420, reversing w8/135's host-only dialect on parity grounds): Render's
-// exact body works unchanged, and `host` stays the extension that also
-// reaches self-hosted registries, whose reads omit `registry`. `authToken`
+// AWS_ECR) and has no host. Render's exact body works unchanged for all five
+// (w4/420, w27/m1136). `host` is bex's extension: it reaches a self-hosted
+// registry, whose reads omit `registry`, and holds a Google Artifact Registry
+// or ECR credential to one host. Without it such a credential serves every
+// host of its registry, and its reads omit `host`. `authToken`
 // (the secret) and `name` match Render's field names exactly; `ownerId`
 // matches Render's workspace-scoping convention.
 
@@ -43,10 +43,11 @@ import (
 type credentialWire struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Registry is Render's enum for Host; empty (omitted) for a self-hosted
-	// registry Render has no value for.
-	Registry  string `json:"registry,omitempty"`
-	Host      string `json:"host"`
+	// Registry is Render's enum; empty (omitted) for a self-hosted registry
+	// Render has no value for.
+	Registry string `json:"registry,omitempty"`
+	// Host is omitted when the credential serves every host of its registry.
+	Host      string `json:"host,omitempty"`
 	Username  string `json:"username"`
 	OwnerID   string `json:"ownerId,omitempty"`
 	ExpiresAt string `json:"expiresAt,omitempty"`
@@ -89,7 +90,7 @@ type createCredentialRequest struct {
 // expiry) or an RFC3339 value (set it).
 type patchCredentialRequest struct {
 	// Registry is accepted as Render sends it, and must name the stored
-	// host's registry: a credential's host never changes.
+	// credential's registry, which never changes.
 	Registry  *string `json:"registry"`
 	Name      *string `json:"name"`
 	Username  *string `json:"username"`
@@ -135,7 +136,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return nil, err
 		}
 		views = core.Filter(views, func(v CredentialView) bool {
-			return (len(types) == 0 || slices.Contains(types, renderRegistry(v.Host))) &&
+			return (len(types) == 0 || slices.Contains(types, v.Registry)) &&
 				(len(names) == 0 || slices.Contains(names, v.Name)) &&
 				(len(usernames) == 0 || slices.Contains(usernames, v.Username)) &&
 				created.Contains(v.CreatedAt) && updated.Contains(v.UpdatedAt)

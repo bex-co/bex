@@ -93,6 +93,13 @@ describe("EditRegistryCredentialDialog", () => {
     ).toEqual(["Name", "Registry", "Username", "Personal Access Token"]);
   });
 
+  // w27/m1136: no empty parentheses for a credential without a host.
+  it("shows the registry alone when the credential names no host", async () => {
+    detail.credential = { ...entry, registry: "AWS_ECR", host: "" };
+    await openDialog();
+    expect(screen.getByLabelText("Registry")).toHaveValue("AWS ECR");
+  });
+
   // A credential created through the API for any other host still opens and
   // saves here (w2/m14); the dialog offers Render's five registries only.
   it("opens a self-hosted registry's credential with its host and saves it", async () => {

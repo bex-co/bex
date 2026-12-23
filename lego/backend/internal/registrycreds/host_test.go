@@ -25,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -77,7 +78,7 @@ func TestLegacyUncanonicalHostsStillMatchTheirImages(t *testing.T) {
 	s, st, kv := newTestService()
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}}
 	for _, host := range []string{"https://ghcr.io/", "index.docker.io"} {
-		c, err := st.CreateRegistryCredential(ctx, core.DefaultTenant, "", host, "alice", "", nil)
+		c, err := st.CreateRegistryCredential(ctx, store.RegistryCredential{WorkspaceID: core.DefaultTenant, Host: host, Username: "alice"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,16 +105,18 @@ func TestLegacyUncanonicalHostsStillMatchTheirImages(t *testing.T) {
 	}
 }
 
-// w21/053: the dashboard's Add and Edit dialogs mark these fields with the same
-// table (dashboard/src/features/registry-credentials/lib/__tests__/
-// credential-fields.test.ts). Change one side and change the other.
-func TestCredentialDialogVectors(t *testing.T) {
+// w21/053: the dashboard's Add and Edit dialogs mark the username and token
+// with the same table (dashboard/src/features/registry-credentials/lib/
+// __tests__/credential-fields.test.ts). Change one side and change the other.
+// No dialog asks for a host (w27/m1136): its rules are the API's alone.
+func TestCredentialFieldVectors(t *testing.T) {
 	for raw, want := range map[string]string{
 		"ghcr.io": "ghcr.io", "registry.example.com:5000": "registry.example.com:5000",
 		"localhost:5000": "localhost:5000", "localhost": "localhost",
 		"https://GHCR.IO/": "ghcr.io", "HTTP://ghcr.io///": "ghcr.io", "ghcr.io/": "ghcr.io", "  ghcr.io  ": "ghcr.io",
 		"index.docker.io": "docker.io", "registry-1.docker.io": "docker.io", "Registry.Hub.Docker.Com": "docker.io",
-		"a-b.c-d.example.org:65535": "a-b.c-d.example.org:65535",
+		"a-b.c-d.example.org:65535": "a-b.c-d.example.org:65535", "ghcr.io:1": "ghcr.io:1", "Ghcr.IO:5000": "ghcr.io:5000",
+		"10.0.0.1": "10.0.0.1", "xn--p1ai.example": "xn--p1ai.example",
 	} {
 		if got, err := canonicalRegistryHost(raw); err != nil || got != want {
 			t.Errorf("canonicalRegistryHost(%q) = %q, %v; want %q", raw, got, err, want)
@@ -122,11 +125,12 @@ func TestCredentialDialogVectors(t *testing.T) {
 	for _, raw := range []string{
 		"ghcr.io/qa-owner/qa-image", "my registry.io", "https://ghcr.io/owner", "ghcr.io?x=1", "user@ghcr.io",
 		"ghcr.io:", "ghcr.io:123456", "ghcr.io:abc", "-ghcr.io", "ghcr-.io", "ghcr..io", ".ghcr.io", "bücher.de", "https://",
+		"", "   ", "https:///ghcr.io", "ftp://ghcr.io", "ghcr.io.", "ghcr_io.com", "ghcr.io#frag", "[::1]", "[::1]:5000",
 		// w4/577: a port is 1–65535 with no leading zero.
 		"registry.example.com:99999", "registry.example.com:65536", "registry.example.com:0", "registry.example.com:05000",
 	} {
 		if got, err := canonicalRegistryHost(raw); err == nil {
-			t.Errorf("canonicalRegistryHost(%q) = %q; the dialog's table says refused", raw, got)
+			t.Errorf("canonicalRegistryHost(%q) = %q, want it refused", raw, got)
 		}
 	}
 	// The byte limits count the canonical host and the trimmed username.

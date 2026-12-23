@@ -168,10 +168,6 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Add Credential dialog description; {link} is createDescriptionLink, linking bex's private-registry docs",
   },
-  "registryCredentials.fieldHost": {
-    message: "仓库主机",
-    description: "Create dialog host field label",
-  },
   "registryCredentials.fieldUsername": {
     message: "用户名",
     description: "Create dialog username field label",
@@ -179,16 +175,6 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldAuthToken": {
     message: "个人访问令牌",
     description: "Credential secret field label",
-  },
-  "registryCredentials.hostInvalid": {
-    message:
-      "请输入镜像仓库主机，例如 ghcr.io 或 registry.example.com:5000，不要带路径。",
-    description:
-      "Inline error under the Registry host when it is not a bare host[:port] (w21/053)",
-  },
-  "registryCredentials.hostTooLong": {
-    message: "最多 253 字节",
-    description: "Inline error under an over-long Registry host (w21/053)",
   },
   "registryCredentials.usernameControl": {
     message: "不能包含控制字符",
@@ -272,16 +258,6 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldRegistryPlaceholder": {
     message: "选择镜像仓库",
     description: "Registry select placeholder before a registry is chosen",
-  },
-  "registryCredentials.fieldHostHint": {
-    message: "镜像 URL 开头的主机，不含路径。",
-    description:
-      "Hint under the Registry host field (Google Artifact and AWS ECR only)",
-  },
-  "registryCredentials.hostRegistryMismatch": {
-    message: "请输入 {registry} 的主机，例如 {example}。",
-    description:
-      "Inline error under a Registry host that belongs to another registry; {registry} is the chosen registry's name, {example} an example host",
   },
   "registryCredentials.fieldAuthTokenOrPassword": {
     message: "个人访问令牌或密码",

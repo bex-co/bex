@@ -51,8 +51,10 @@ registryCredential:
 ## AWS Elastic Container Registry (ECR)
 
 - **Registry URL is regional:** `ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/repository:tag`.
-- **Authentication:** IAM user or role access keys with `ecr:GetAuthorizationToken` and pull permissions on the repository, **or** long-lived credentials your org approves. the bex dashboard form expects the values bex documents for ECR (access key id + secret; confirm field names when creating the credential).
-- **Important:** each **region** has its own registry host — the image URL must match the region where the image lives.
+- **Username:** the AWS account ID that owns the repository.
+- **Personal Access Token:** the output of `aws ecr get-login-password`, run as an IAM user or role with `ecr:GetAuthorizationToken` and pull permissions on the repository. ECR refuses an IAM access key ID and secret here.
+- **Expiry:** ECR's tokens last 12 hours. Save a new one in the credential before a later deploy pulls the image.
+- **Region:** the credential names no host, so one serves every account and region its token can read; the image URL must match the region where the image lives.
 
 ---
 

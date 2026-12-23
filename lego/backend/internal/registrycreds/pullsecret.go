@@ -17,6 +17,7 @@ limitations under the License.
 package registrycreds
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -25,6 +26,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,6 +36,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/registrylogin"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -41,9 +44,9 @@ import (
 // per-App, per-credential `kubernetes.io/dockerconfigjson` Secret (w2/m14/t002,
 // w8/m529) — the same "bex-api creates the opaque Secret, the operator only
 // references it" pattern the git clone-secret path already established (apps'
-// copyCloneSecret). The operator stays registry-unaware: it never resolves
-// which credential (if any) matches an image, it only wires the release's
-// pull Secret (App.ReleasePullSecret) into imagePullSecrets when set.
+// copyCloneSecret). The operator never resolves which credential (if any)
+// serves an image: it wires the release's pull Secret (App.ReleasePullSecret)
+// into imagePullSecrets when set, and gives it to a Dockerfile build.
 
 // registryHost resolves the registry hostname a plain image reference pulls
 // against, following Docker's own reference-parsing rule: the first "/"-
@@ -59,13 +62,77 @@ func registryHost(image string) string {
 	return "docker.io"
 }
 
+// pullCredential is a resolved credential: where it signs in, and with what.
+type pullCredential struct {
+	id    string
+	scope registryScope
+	login registryread.Credential
+}
+
+// resolvePullCredential reads the credential a service selected, for image. A
+// blank image (a Dockerfile build, whose FROM is not known here) checks no
+// host. ok=false, nil error means the service selected none and pulls
+// anonymously.
+func (s *Service) resolvePullCredential(ctx context.Context, workspaceID, image string, credentialID *string) (cred pullCredential, ok bool, err error) {
+	// No credential selected: the image is read anonymously, as on Render,
+	// where a credential applies only to the services that choose it. A
+	// workspace credential for the same host is never picked up by host
+	// (w4/m301): it used to capture every public image from that host, so one
+	// bad token broke unrelated deploys and could not be deleted. A blank id is
+	// an explicit clear, which reads the same.
+	if credentialID == nil || strings.TrimSpace(*credentialID) == "" {
+		return pullCredential{}, false, nil
+	}
+	if !s.configured() {
+		return pullCredential{}, false, core.ErrRegistryCredentialsUnavailable
+	}
+	id := strings.TrimSpace(*credentialID)
+	var row store.RegistryCredential
+	if workspaceID != "" {
+		row, err = s.Store.GetRegistryCredential(ctx, workspaceID, id)
+	} else {
+		err = store.ErrNotFound
+	}
+	scope := scopeOf(row)
+	switch {
+	case errors.Is(err, store.ErrNotFound), err == nil && row.WorkspaceID != workspaceID:
+		// Names what is missing, a registry credential: the image is not
+		// (w8/354). Not the id the caller sent, which may be a secret pasted
+		// into the wrong field (ADR006, w22/m1215). Scoping the lookup by
+		// workspaceID also makes nonexistent and foreign-workspace ids answer
+		// identically, closing the cross-tenant existence oracle
+		// (w34-routine/175).
+		return pullCredential{}, false, core.NotFound("registry credential")
+	case err != nil:
+		return pullCredential{}, false, err
+	case strings.TrimSpace(image) != "" && !scope.serves(registryHost(image)):
+		return pullCredential{}, false, fmt.Errorf("%w: %s", core.ErrBadRequest, scope.mismatch())
+	}
+	cred, err = s.storedCredential(ctx, row)
+	return cred, err == nil, err
+}
+
+// storedCredential is row with its password from OpenBao. A metadata row whose
+// secret is gone (deleted out-of-band, or a prior create's secret write rolled
+// back after this read raced it) is refused rather than used with an empty
+// password that would just fail every pull.
+func (s *Service) storedCredential(ctx context.Context, row store.RegistryCredential) (pullCredential, error) {
+	secretMap, err := s.Secret.Get(ctx, secretPath(row.WorkspaceID, row.ID))
+	if err != nil {
+		return pullCredential{}, err
+	}
+	password, ok := secretMap["password"]
+	if !ok {
+		return pullCredential{}, core.Err("registry credential " + row.ID + " has no stored secret")
+	}
+	scope := scopeOf(row)
+	return pullCredential{id: row.ID, scope: scope, login: scope.login(row.Username, password)}, nil
+}
+
 // materializePullSecret ensures app has an up-to-date dockerconfigjson Secret
-// for image's registry host, if the workspace has a matching stored
-// credential — the create/update-time hook apps.Service calls before writing
-// the App CR (mirrors the clone-secret path). ok=false, nil error means the
-// workspace has no credential for that host: a public image, or one from a
-// registry the workspace hasn't stored credentials for — left untouched, not
-// an error. A non-nil error means a credential DID match but materializing it
+// for the credential it selected — the create/update-time hook apps.Service
+// calls before writing the App CR (mirrors the clone-secret path). ok=false,
+// nil error means it selected none. A non-nil error means materializing it
 // failed, which the caller must surface rather than silently deploy without
 // the pull secret it needs.
 //
@@ -74,83 +141,68 @@ func registryHost(image string) string {
 // an Authorize call, so exposing it as a public Service verb would (rightly)
 // trip TestAuthzGuardsEveryVerb — the same reason github.Service's cloneToken
 // is unexported behind tokenSource.
-func (s *Service) resolvePullCredential(ctx context.Context, workspaceID, image string, credentialID *string) (host string, cred store.RegistryCredential, password string, ok bool, err error) {
-	// No credential selected: the image is read anonymously, as on Render,
-	// where a credential applies only to the services that choose it. A
-	// workspace credential for the same host is never picked up by host
-	// (w4/m301): it used to capture every public image from that host, so one
-	// bad token broke unrelated deploys and could not be deleted. A blank id is
-	// an explicit clear, which reads the same.
-	if credentialID == nil || strings.TrimSpace(*credentialID) == "" {
-		return "", store.RegistryCredential{}, "", false, nil
-	}
-	if !s.configured() {
-		return "", store.RegistryCredential{}, "", false, core.ErrRegistryCredentialsUnavailable
-	}
-	if strings.TrimSpace(image) != "" {
-		host = registryHost(image)
-	}
-	id := strings.TrimSpace(*credentialID)
-	if workspaceID != "" {
-		cred, err = s.Store.GetRegistryCredential(ctx, workspaceID, id)
-	} else {
-		err = store.ErrNotFound
-	}
-	switch {
-	case errors.Is(err, store.ErrNotFound), err == nil && cred.WorkspaceID != workspaceID:
-		// Names what is missing, a registry credential: the image is not
-		// (w8/354). Not the id the caller sent, which may be a secret pasted
-		// into the wrong field (ADR006, w22/m1215). Scoping the lookup by
-		// workspaceID also makes nonexistent and foreign-workspace ids answer
-		// identically, closing the cross-tenant existence oracle
-		// (w34-routine/175).
-		return "", store.RegistryCredential{}, "", false, core.NotFound("registry credential")
-	case err != nil:
-		return "", store.RegistryCredential{}, "", false, err
-	case host != "" && !sameRegistryHost(cred.Host, host):
-		// The stored host is the workspace's own; the image's is the caller's.
-		return "", store.RegistryCredential{}, "", false, credentialHostMismatch(cred.Host)
-	case host == "":
-		host = cred.Host // explicit Docker-build binding: FROM host is not known at create time
-	}
-	if password, err = s.storedSecret(ctx, workspaceID, cred.ID); err != nil {
-		return "", store.RegistryCredential{}, "", false, err
-	}
-	return host, cred, password, true, nil
-}
-
-// storedSecret is a credential's password from OpenBao. A metadata row whose
-// secret is gone (deleted out-of-band, or a prior create's secret write rolled
-// back after this read raced it) is refused rather than used with an empty
-// password that would just fail every pull.
-func (s *Service) storedSecret(ctx context.Context, workspaceID, id string) (string, error) {
-	secretMap, err := s.Secret.Get(ctx, secretPath(workspaceID, id))
-	if err != nil {
-		return "", err
-	}
-	password, ok := secretMap["password"]
-	if !ok {
-		return "", core.Err("registry credential " + id + " has no stored secret")
-	}
-	return password, nil
-}
-
 func (s *Service) materializePullSecret(ctx context.Context, workspaceID string, app *appv1alpha1.App, image string, credentialID *string) (secretName string, ok bool, err error) {
-	host, cred, password, ok, err := s.resolvePullCredential(ctx, workspaceID, image, credentialID)
+	cred, ok, err := s.resolvePullCredential(ctx, workspaceID, image, credentialID)
 	if err != nil || !ok {
 		return "", ok, err
 	}
-	// One Secret per credential: materializing B never rewrites the A that a
-	// serving release, its Restart or a rollback to it pulls with (w8/m529).
-	name := appv1alpha1.ExternalRegistryPullSecretName(app.Name, cred.ID)
-	if _, err := s.ensurePullSecret(ctx, app, name, host, cred.ID, registryLogin(host, cred.Username, password), ""); err != nil {
-		return "", false, err
-	}
-	return name, true, nil
+	name, err := s.writePullSecret(ctx, app, image, cred)
+	return name, err == nil, err
 }
 
-func (s *Service) ensurePullSecret(ctx context.Context, app *appv1alpha1.App, name, host, credentialID string, credentials registryread.Credential, rotationFrom string) (*corev1.Secret, error) {
-	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}}
+// writePullSecret writes cred's pull Secret for app and returns its name. One
+// Secret per credential: materializing B never rewrites the A that a serving
+// release, its Restart or a rollback to it pulls with (w8/m529).
+func (s *Service) writePullSecret(ctx context.Context, app *appv1alpha1.App, image string, cred pullCredential) (string, error) {
+	hosts, err := s.pullHosts(ctx, app, cred.scope, image)
+	if err != nil {
+		return "", err
+	}
+	sec, err := s.ensurePullSecret(ctx, app, hosts, cred, "")
+	if err != nil {
+		return "", err
+	}
+	return sec.Name, nil
+}
+
+// pullHosts are the hosts app's pull Secret signs in to. A credential with a
+// host has that one. One without is written per host, as a kubelet reads it,
+// for the images app runs now and next: image, the release about to open; the
+// saved image and the one a Restart or rollback selected, either of which a
+// deploy in flight may still be pulling; and the serving release's, which has
+// to pull again on another node if the new one fails. A build source's image
+// is pulled by the services linked to it too, whose releases may be older. The
+// Secret is written whole, so a host none of them uses is dropped.
+func (s *Service) pullHosts(ctx context.Context, app *appv1alpha1.App, scope registryScope, image string) ([]string, error) {
+	if scope.host != "" {
+		return []string{scope.host}, nil
+	}
+	images := []string{image, app.Spec.Image, app.Status.Image}
+	if selected := app.Spec.ReleaseConfig; selected != nil {
+		images = append(images, selected.Image)
+	}
+	if core.IsBuildSource(app) {
+		var services appv1alpha1.AppList
+		if err := s.Client.List(ctx, &services, client.InNamespace(app.Namespace)); err != nil {
+			return nil, err
+		}
+		for i := range services.Items {
+			if link := services.Items[i].Spec.BuildSource; link != nil && link.Name == app.Name {
+				images = append(images, link.Image, services.Items[i].Status.Image)
+			}
+		}
+	}
+	var hosts []string
+	for _, used := range images {
+		if host := registryHost(used); used != "" && scope.serves(host) && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts, nil
+}
+
+func (s *Service) ensurePullSecret(ctx context.Context, app *appv1alpha1.App, hosts []string, cred pullCredential, rotationFrom string) (*corev1.Secret, error) {
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ExternalRegistryPullSecretName(app.Name, cred.id), Namespace: app.Namespace}}
 	// No owner reference, deliberately: this can run as part of a brand-new
 	// App's own Create call, before the App has a UID an owner reference could
 	// point at (an owner reference with an empty UID is rejected by the API
@@ -159,10 +211,10 @@ func (s *Service) ensurePullSecret(ctx context.Context, app *appv1alpha1.App, na
 	// pull Secrets by LabelRegistryPullApp, and this package's Delete reaps a
 	// credential's by LabelRegistryPullCredential.
 	_, err := controllerutil.CreateOrUpdate(ctx, s.Client, sec, func() error {
-		if current := sec.Labels[appv1alpha1.LabelRegistryPullCredential]; current != "" && current != credentialID {
+		if current := sec.Labels[appv1alpha1.LabelRegistryPullCredential]; current != "" && current != cred.id {
 			return core.NewConflictError("REGISTRY_CREDENTIAL_BINDING_CHANGED", "the pull credential changed; retry the operation", nil)
 		}
-		setPullSecret(sec, app.Name, host, credentialID, credentials)
+		setPullSecret(sec, app.Name, hosts, cred)
 		if rotationFrom != "" {
 			if pending := sec.Labels[rotationFromLabel]; pending != "" && pending != rotationFrom {
 				return core.NewConflictError("REGISTRY_CREDENTIAL_REPLACEMENT_PENDING", "finish the previous registry credential replacement first", nil)
@@ -174,7 +226,7 @@ func (s *Service) ensurePullSecret(ctx context.Context, app *appv1alpha1.App, na
 	return sec, err
 }
 
-func setPullSecret(sec *corev1.Secret, appName, host, credentialID string, credentials registryread.Credential) {
+func setPullSecret(sec *corev1.Secret, appName string, hosts []string, cred pullCredential) {
 	if sec.Labels == nil {
 		sec.Labels = map[string]string{}
 	}
@@ -182,16 +234,22 @@ func setPullSecret(sec *corev1.Secret, appName, host, credentialID string, crede
 	// volume Secret. The label protects that mount without affecting kubelet.
 	sec.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
 	sec.Labels[appv1alpha1.LabelRegistryPullApp] = appName
-	sec.Labels[appv1alpha1.LabelRegistryPullCredential] = credentialID
+	sec.Labels[appv1alpha1.LabelRegistryPullCredential] = cred.id
 	sec.Type = corev1.SecretTypeDockerConfigJson
-	sec.Data = map[string][]byte{corev1.DockerConfigJsonKey: dockerConfigJSON(host, credentials.Username, credentials.Password)}
+	sec.Data = map[string][]byte{corev1.DockerConfigJsonKey: dockerConfigJSON(hosts, cred.login)}
+	if cred.scope.host == "" {
+		// What a Dockerfile build signs in with, whose private bases name their
+		// own hosts (registrylogin.Login).
+		login, _ := json.Marshal(registrylogin.Login{Registry: cred.scope.registry, Username: cred.login.Username, Password: cred.login.Password}) // only strings — cannot fail
+		sec.Data[registrylogin.SecretKey] = login
+	}
 }
 
 // The marker covers the gap between saving a service binding and transferring
 // the pull Secrets used by its already-deployed pod templates.
 const rotationFromLabel = "app.bex.co/registry-rotation-from"
 
-func (s *Service) finishReplacementPulls(ctx context.Context, app *appv1alpha1.App, marker *corev1.Secret, oldID, newID, host string, candidate registryread.Credential) error {
+func (s *Service) finishReplacementPulls(ctx context.Context, app *appv1alpha1.App, marker *corev1.Secret, oldID string, hosts []string, candidate pullCredential) error {
 	var secrets corev1.SecretList
 	if err := s.Client.List(ctx, &secrets, client.InNamespace(app.Namespace), client.MatchingLabels{
 		appv1alpha1.LabelRegistryPullApp:        app.Name,
@@ -201,7 +259,7 @@ func (s *Service) finishReplacementPulls(ctx context.Context, app *appv1alpha1.A
 	}
 	for i := range secrets.Items {
 		alias := &secrets.Items[i]
-		setPullSecret(alias, app.Name, host, newID, candidate)
+		setPullSecret(alias, app.Name, hosts, candidate)
 		if err := s.Client.Update(ctx, alias); err != nil {
 			return err
 		}
@@ -213,19 +271,24 @@ func (s *Service) finishReplacementPulls(ctx context.Context, app *appv1alpha1.A
 // dockerConfigJSON builds the .dockerconfigjson payload kubelet/containerd
 // read for registry auth: {"auths":{"<host>":{"username","password","auth"}}}
 // — "auth" is the base64(username:password) form some pullers still expect
-// alongside the plain fields.
-func dockerConfigJSON(host, username, password string) []byte {
-	auth := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
-	doc := map[string]any{
-		"auths": map[string]any{
-			host: map[string]string{
-				"username": username,
-				"password": password,
-				"auth":     auth,
-			},
-		},
+// alongside the plain fields. No host is a config that signs in nowhere.
+//
+// Docker Hub's login is there twice: kubelet matches docker.io, but a
+// Dockerfile build's BuildKit looks only under the key `docker login` writes.
+func dockerConfigJSON(hosts []string, login registryread.Credential) []byte {
+	entry := map[string]string{
+		"username": login.Username,
+		"password": login.Password,
+		"auth":     base64.StdEncoding.EncodeToString([]byte(login.Username + ":" + login.Password)),
 	}
-	b, _ := json.Marshal(doc) // fixed shape, string values — cannot fail
+	auths := make(map[string]any, len(hosts))
+	for _, host := range hosts {
+		auths[host] = entry
+		if host == "docker.io" {
+			auths[authn.DefaultAuthKey] = entry
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"auths": auths}) // fixed shape, string values — cannot fail
 	return b
 }
 
@@ -238,7 +301,7 @@ type pullSecretSource struct{ s *Service }
 // ValidatePullSecret satisfies apps.PullSecretSource without writing any pull
 // Secret.
 func (p pullSecretSource) ValidatePullSecret(ctx context.Context, workspaceID, image string, credentialID *string) error {
-	_, _, _, _, err := p.s.resolvePullCredential(ctx, workspaceID, image, credentialID)
+	_, _, err := p.s.resolvePullCredential(ctx, workspaceID, image, credentialID)
 	return err
 }
 
@@ -312,29 +375,39 @@ func (p pullSecretSource) FindCredentialIDByName(ctx context.Context, workspaceI
 func (s *Service) DeployPullSecretSource() pullSecretSource { return pullSecretSource{s} }
 
 // RefreshHistoricalPullSecret refreshes the credential behind a historical
-// template. Only an operational Secret already belonging to the App can
-// redirect an old binding to its explicit replacement.
-func (p pullSecretSource) RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, app *appv1alpha1.App, id string) (string, error) {
+// template, for the release that runs image. Only an operational Secret
+// already belonging to the App can redirect an old binding to its explicit
+// replacement. image is never refused here: it may be bex's own copy, which no
+// external credential pulls.
+func (p pullSecretSource) RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, app *appv1alpha1.App, image, id string) (string, error) {
 	name := appv1alpha1.ExternalRegistryPullSecretName(app.Name, id)
 	var secret corev1.Secret
 	err := p.s.Client.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, &secret)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return "", err
 	}
+	replacement := ""
 	if err == nil && secret.Type == corev1.SecretTypeDockerConfigJson &&
 		secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] == appv1alpha1.ProtectedFromTenantMount &&
 		secret.Labels[appv1alpha1.LabelRegistryPullApp] == app.Name {
-		if current := secret.Labels[appv1alpha1.LabelRegistryPullCredential]; current != "" && current != id {
-			host, cred, password, _, err := p.s.resolvePullCredential(ctx, workspaceID, "", &current)
-			if err != nil {
-				return "", err
-			}
-			setPullSecret(&secret, app.Name, host, cred.ID, registryLogin(host, cred.Username, password))
-			return name, p.s.Client.Update(ctx, &secret)
+		if current := secret.Labels[appv1alpha1.LabelRegistryPullCredential]; current != id {
+			replacement = current
 		}
 	}
-	name, _, err = p.s.materializePullSecret(ctx, workspaceID, app, "", &id)
-	return name, err
+	current := cmp.Or(replacement, id)
+	cred, _, err := p.s.resolvePullCredential(ctx, workspaceID, "", &current)
+	if err != nil {
+		return "", err
+	}
+	if replacement == "" {
+		return p.s.writePullSecret(ctx, app, image, cred)
+	}
+	hosts, err := p.s.pullHosts(ctx, app, cred.scope, image)
+	if err != nil {
+		return "", err
+	}
+	setPullSecret(&secret, app.Name, hosts, cred)
+	return name, p.s.Client.Update(ctx, &secret)
 }
 
 // appsBoundToCredential lists Apps in workspaceID's namespace that select
@@ -380,15 +453,9 @@ func (s *Service) reapCredentialPullSecrets(ctx context.Context, workspaceID, id
 		client.MatchingLabels{appv1alpha1.LabelRegistryPullCredential: id})
 }
 
-// credentialHostMismatch refuses a credential bound to an image on another
-// registry. It names the credential's own host, never the image's (ADR006,
-// w22/m1215).
-func credentialHostMismatch(credentialHost string) error {
-	return fmt.Errorf("%w: %s", core.ErrBadRequest, credentialHostRule(credentialHost))
-}
-
-// credentialHostRule is that refusal's sentence, which a registry check
-// reports as its reason too.
-func credentialHostRule(credentialHost string) string {
-	return "the registry credential is for " + credentialHost + "; it cannot pull from another registry"
+// mismatch is why the credential cannot pull an image on another registry: a
+// deploy's refusal, and the reason a registry check reports. It names the
+// credential's own host or registry, never the image's (ADR006, w22/m1215).
+func (r registryScope) mismatch() string {
+	return "the registry credential is for " + r.name() + "; it cannot pull from another registry"
 }

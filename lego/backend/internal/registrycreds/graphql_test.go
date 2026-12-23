@@ -247,6 +247,8 @@ func TestGraphQLCreateTakesRendersRegistryAsRESTDoes(t *testing.T) {
 		{`name: "a", registry: "DOCKER"`, "DOCKER", "docker.io"},
 		{`name: "b", registry: "GITHUB"`, "GITHUB", "ghcr.io"},
 		{`name: "c", registry: "GITLAB"`, "GITLAB", "registry.gitlab.com"},
+		{`name: "d", registry: "GOOGLE_ARTIFACT"`, "GOOGLE_ARTIFACT", ""},
+		{`name: "e", registry: "AWS_ECR"`, "AWS_ECR", ""},
 		{`name: "d", registry: "GOOGLE_ARTIFACT", host: "us-docker.pkg.dev"`, "GOOGLE_ARTIFACT", "us-docker.pkg.dev"},
 		{`name: "e", registry: "AWS_ECR", host: "123456789012.dkr.ecr.us-east-1.amazonaws.com"`, "AWS_ECR", "123456789012.dkr.ecr.us-east-1.amazonaws.com"},
 		{`name: "f", host: "ghcr.io"`, "GITHUB", "ghcr.io"},
@@ -279,10 +281,9 @@ func TestGraphQLCreateTakesRendersRegistryAsRESTDoes(t *testing.T) {
 	}
 	// The refusals are REST's, word for word.
 	for args, want := range map[string]string{
-		`name: "x", registry: "GOOGLE_ARTIFACT"`:           "needs host",
 		`name: "x", registry: "GITHUB", host: "docker.io"`: "registry GITHUB does not match host",
 		`name: "x", registry: "QUAY"`:                      "registry must be one of",
-		`name: "x"`:                                        "host, username, and secret are required",
+		`name: "x"`:                                        "registry or host, username, and secret are required",
 	} {
 		res := create(args)
 		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, want) {

@@ -27,14 +27,15 @@ import (
 )
 
 // credentialGQLType mirrors the REST credentialWire shape — see rest.go's
-// doc comment for the host-vs-Render's-registry-enum divergence note.
+// doc comment for how Render's registry and bex's host relate.
 var credentialGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "RegistryCredential",
 	Fields: graphql.Fields{
 		"id":   gqlutil.StrField(func(v CredentialView) any { return v.ID }),
 		"name": gqlutil.StrField(func(v CredentialView) any { return v.Name }),
-		// registry is Render's enum for the host, as every REST read carries
-		// it (w4/m670); "" for a self-hosted registry, as REST omits it.
+		// registry is Render's enum, as every REST read carries it (w4/m670);
+		// "" for a self-hosted registry, as REST omits it. host is "" where
+		// REST omits it: the credential serves every host of its registry.
 		"registry":  gqlutil.StrField(func(v CredentialView) any { return v.Registry }),
 		"host":      gqlutil.StrField(func(v CredentialView) any { return v.Host }),
 		"username":  gqlutil.StrField(func(v CredentialView) any { return v.Username }),
@@ -193,7 +194,7 @@ func filterCredentialViews(args map[string]any, views []CredentialView) ([]Crede
 	}
 	cursor, cursorSet := args["cursor"].(string)
 	views = core.Filter(views, func(v CredentialView) bool {
-		return (len(types) == 0 || slices.Contains(types, renderRegistry(v.Host))) &&
+		return (len(types) == 0 || slices.Contains(types, v.Registry)) &&
 			(len(usernames) == 0 || slices.Contains(usernames, v.Username)) &&
 			f.KeepRFC3339(v.Name, v.CreatedAt, v.UpdatedAt)
 	})
@@ -287,8 +288,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"ownerId": gqlutil.Arg(graphql.String),
 				"name":    gqlutil.Arg(graphql.String),
 				// registry is Render's enum and host bex's extension, resolved
-				// as REST's create resolves them (w4/m670): either alone, or
-				// both when they agree.
+				// as REST's create resolves them (w4/m670, createScope): either
+				// alone, or both when they agree.
 				"registry":  gqlutil.Arg(graphql.String),
 				"host":      gqlutil.Arg(graphql.String),
 				"username":  gqlutil.ReqArg(graphql.String),

@@ -15,7 +15,10 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CreateRegistryCredentialDialog } from "@/features/registry-credentials/components/create-registry-credential-dialog";
 import { useRegistryCredentials } from "@/features/registry-credentials/hooks/use-registry-credentials";
-import { credentialFitsImage } from "@/features/registry-credentials/lib/registries";
+import {
+  credentialFitsImage,
+  registryHostOrLabel,
+} from "@/features/registry-credentials/lib/registries";
 
 const NONE_VALUE = "__none__";
 const ADD_VALUE = "__add__";
@@ -127,7 +130,7 @@ export function RegistryCredentialSelect({
           </SelectItem>
           {listed.map((credential) => (
             <SelectItem key={credential.id} value={credential.id}>
-              {credential.name} ({credential.host})
+              {credential.name} ({registryHostOrLabel(credential)})
             </SelectItem>
           ))}
         </SelectContent>

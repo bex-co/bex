@@ -53,7 +53,7 @@ func foldRegistryHost(host string) string {
 // and folds Docker Hub aliases. "https://ghcr.io/" was stored verbatim and then
 // never matched ghcr.io, so the credential was saved with a success toast and
 // could never be used (w4/149). A path, query, or anything that still is not a
-// host[:port] is a named 400, since a registry credential is per host.
+// host[:port] is a named 400.
 func canonicalRegistryHost(raw string) (string, error) {
 	host := strings.TrimSpace(raw)
 	lower := strings.ToLower(host)
@@ -71,15 +71,4 @@ func canonicalRegistryHost(raw string) (string, error) {
 		return "", fmt.Errorf("%w: host must be a registry host such as ghcr.io or registry.example.com:5000, without a path", core.ErrBadRequest)
 	}
 	return host, nil
-}
-
-// sameRegistryHost reports whether a stored credential host serves host (a
-// registryHost result). Rows stored before canonicalization may still carry a
-// scheme or an alias, so the stored side is canonicalized too.
-func sameRegistryHost(stored, host string) bool {
-	canonical, err := canonicalRegistryHost(stored)
-	if err != nil {
-		return false
-	}
-	return canonical == foldRegistryHost(host)
 }

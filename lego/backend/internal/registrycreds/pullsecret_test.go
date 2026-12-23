@@ -203,6 +203,10 @@ func TestMaterializePullSecretKeepsEachCredentialsOwnSecret(t *testing.T) {
 	if err := json.Unmarshal(read(nameA).Data[corev1.DockerConfigJsonKey], &doc); err != nil || doc.Auths["docker.io"].Password != rotated {
 		t.Fatalf("A's Secret after rotation = %+v (%v), want the rotated token", doc, err)
 	}
+	// BuildKit finds Docker Hub's login only under `docker login`'s key.
+	if doc.Auths["https://index.docker.io/v1/"] != doc.Auths["docker.io"] || len(doc.Auths) != 2 {
+		t.Errorf("a Docker Hub login is stored for %v, want docker.io and docker login's key", doc.Auths)
+	}
 
 	// No App binds B any more: its delete reaps B's copy and leaves A's.
 	if err := s.Delete(ctx, b.ID); err != nil {
@@ -222,7 +226,7 @@ func TestMaterializePullSecretMissingOpenBaoValueErrors(t *testing.T) {
 
 	// A metadata row with no corresponding OpenBao secret (e.g. deleted
 	// out-of-band) must refuse rather than materialize an empty-password Secret.
-	seeded, err := st.CreateRegistryCredential(ctx, core.DefaultTenant, "", "ghcr.io", "alice", "", nil)
+	seeded, err := st.CreateRegistryCredential(ctx, store.RegistryCredential{WorkspaceID: core.DefaultTenant, Host: "ghcr.io", Username: "alice"})
 	if err != nil {
 		t.Fatalf("seed row: %v", err)
 	}
@@ -267,7 +271,7 @@ func TestMaterializePullSecretExplicitIDClassifiesAndValidates(t *testing.T) {
 	s := &Service{Base: &core.Base{Client: fakeK8sClient(), Namespace: "default"}, Store: st, Secret: kv}
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}}
 
-	valid, err := st.CreateRegistryCredential(ctx, core.DefaultTenant, "", "ghcr.io", "alice", "", nil)
+	valid, err := st.CreateRegistryCredential(ctx, store.RegistryCredential{WorkspaceID: core.DefaultTenant, Host: "ghcr.io", Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +285,7 @@ func TestMaterializePullSecretExplicitIDClassifiesAndValidates(t *testing.T) {
 		t.Fatalf("Docker-build explicit id = name %q ok %v err %v", name, ok, err)
 	}
 
-	foreign, err := st.CreateRegistryCredential(ctx, "tea-other", "", "ghcr.io", "mallory", "", nil)
+	foreign, err := st.CreateRegistryCredential(ctx, store.RegistryCredential{WorkspaceID: "tea-other", Host: "ghcr.io", Username: "mallory"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,21 +345,21 @@ func TestResolvePullCredentialConcealsForeignWorkspaceAsNotFound(t *testing.T) {
 	}
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}}
 
-	own, err := st.CreateRegistryCredential(ctx, "tea-a", "own-ghcr", "ghcr.io", "alice", "", nil)
+	own, err := st.CreateRegistryCredential(ctx, store.RegistryCredential{WorkspaceID: "tea-a", Name: "own-ghcr", Host: "ghcr.io", Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := kv.Put(ctx, secretPath("tea-a", own.ID), map[string]string{"password": "own-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	foreignSameHost, err := st.CreateRegistryCredential(ctx, "tea-b", "foreign-ghcr", "ghcr.io", "bob", "", nil)
+	foreignSameHost, err := st.CreateRegistryCredential(ctx, store.RegistryCredential{WorkspaceID: "tea-b", Name: "foreign-ghcr", Host: "ghcr.io", Username: "bob"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := kv.Put(ctx, secretPath("tea-b", foreignSameHost.ID), map[string]string{"password": "foreign-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	foreignOtherHost, err := st.CreateRegistryCredential(ctx, "tea-b", "foreign-docker", "docker.io", "bob", "", nil)
+	foreignOtherHost, err := st.CreateRegistryCredential(ctx, store.RegistryCredential{WorkspaceID: "tea-b", Name: "foreign-docker", Host: "docker.io", Username: "bob"})
 	if err != nil {
 		t.Fatal(err)
 	}

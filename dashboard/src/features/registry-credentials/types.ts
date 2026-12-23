@@ -6,11 +6,13 @@ import type { RenderRegistry } from "@/features/registry-credentials/lib/registr
 
 export interface RegistryCredentialView {
   id: string;
-  /** Human display label; defaults to host at creation when left blank. */
+  /** Human display label; defaults to the host or registry when left blank. */
   name: string;
-  /** Render's enum for the host; null for a self-hosted registry (w4/m670). */
+  /** Render's enum; null for a self-hosted registry (w4/m670). */
   registry: RenderRegistry | null;
-  /** The registry hostname this credential authenticates to, e.g. "ghcr.io". */
+  /** The one host this credential authenticates to, e.g. "ghcr.io"; "" for a
+   *  Google Artifact or ECR credential that serves every host of its registry
+   *  (w27/m1136). */
   host: string;
   username: string;
   /** RFC3339, or null when the credential never expires. */

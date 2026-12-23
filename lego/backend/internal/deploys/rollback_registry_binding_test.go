@@ -106,6 +106,12 @@ func TestReleaseSelectionCarriesTheRecordedRegistryBinding(t *testing.T) {
 			if !slices.Equal(preparer.refreshed, tc.refreshed) {
 				t.Errorf("refreshed credentials = %v, want %v", preparer.refreshed, tc.refreshed)
 			}
+			// The image names the host of a credential that has none (w27/m1136).
+			for _, image := range preparer.images {
+				if image != selected.Image {
+					t.Errorf("refreshed for image %q, want the selected release's %q", image, selected.Image)
+				}
+			}
 			if got.Spec.RegistryCredentialID == nil || *got.Spec.RegistryCredentialID != credentialB || got.Spec.ExternalRegistryPullSecret != secretB {
 				t.Fatalf("the selection rewrote the saved binding: %v %q", got.Spec.RegistryCredentialID, got.Spec.ExternalRegistryPullSecret)
 			}

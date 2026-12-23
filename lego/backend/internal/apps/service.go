@@ -241,8 +241,8 @@ type Service struct {
 	// checksPass (w1/m181). nil => checksPass is refused and never deploys.
 	Checks ChecksSource
 	// RegistryCreds, when set (registrycreds.Service is wired), materializes a
-	// dockerconfigjson pull Secret for an image-backed App whose image's
-	// registry host matches a workspace-stored credential (w2/m14). nil =>
+	// dockerconfigjson pull Secret for an App that selects a workspace-stored
+	// credential (w2/m14). nil =>
 	// registry credentials are off, unchanged (no external pull secret is
 	// ever set).
 	RegistryCreds PullSecretSource
@@ -698,8 +698,8 @@ type AppView struct {
 	// `docker.io/library/nginx:latest`); spec.image keeps the value as written.
 	SourceImage string `json:"sourceImage,omitempty"`
 	// RegistryCredentialID is the durable explicit private-registry binding.
-	// nil means legacy host auto-resolution; pointer-to-empty means explicitly
-	// unbound. Adapters expose the string value and treat nil as omitted.
+	// nil means none was selected; pointer-to-empty means explicitly unbound.
+	// Adapters expose the string value and treat nil as omitted.
 	RegistryCredentialID *string `json:"registryCredentialId,omitempty"`
 	// Runtime/build/start mirror Render's native source-build contract.
 	Runtime      string `json:"runtime,omitempty"`
@@ -2828,10 +2828,10 @@ type CreateRequest struct {
 	Repo    string
 	Image   string
 	// RegistryCredentialID follows Render's registryCredentialId semantics.
-	// nil means omitted (preserve bex's host auto-resolution); a pointer to an
-	// empty string explicitly selects no credential; any other value binds that
-	// exact credential after workspace validation and, for image-backed sources,
-	// image-host validation. Dockerfile builds use the stored credential host.
+	// nil means omitted, which selects none; a pointer to an empty string
+	// explicitly selects no credential; any other value binds that exact
+	// credential after workspace validation and, for image-backed sources,
+	// image-host validation.
 	RegistryCredentialID *string
 	Branch               string
 	Builder              string

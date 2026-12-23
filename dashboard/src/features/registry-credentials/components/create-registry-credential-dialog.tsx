@@ -37,10 +37,8 @@ import {
   usernameError,
 } from "@/features/registry-credentials/lib/credential-fields";
 import {
-  REGISTRY_HOST_EXAMPLES,
   REGISTRY_LABELS,
   RENDER_REGISTRIES,
-  hostForRegistryError,
   isRenderRegistry,
   type RenderRegistry,
 } from "@/features/registry-credentials/lib/registries";
@@ -65,10 +63,9 @@ export interface CreateRegistryCredentialDialogProps {
  * Render's Add Credential dialog (w4/m670; w2/m14/t006 before it): Name,
  * Registry, Username and Personal Access Token, in Render's order and words
  * (docs/render-artifacts/registry-credential-dialog.md). It sends Render's
- * `registry`; Google Artifact and ECR also ask for the registry host, bex's
- * `host` extension, because the pull secret is keyed by host and theirs name
- * a project or account. The secret is something the caller typed, so there is
- * nothing to reveal back: a single-step form.
+ * `registry` and no host, for every registry (w27/m1136). The secret is
+ * something the caller typed, so there is nothing to reveal back: a
+ * single-step form.
  */
 export function CreateRegistryCredentialDialog({
   onCreated,
@@ -83,21 +80,15 @@ export function CreateRegistryCredentialDialog({
   const open = controlled ? controlledOpen : uncontrolledOpen;
   const [name, setName] = useState("");
   const [registry, setRegistry] = useState<RenderRegistry | "">("");
-  const [host, setHost] = useState("");
   const [username, setUsername] = useState("");
   const [authToken, setAuthToken] = useState("");
 
-  const hostExample = registry ? REGISTRY_HOST_EXAMPLES[registry] : undefined;
-  const needsHost = hostExample !== undefined;
   // The fields the server refuses are marked in place and hold Add (w21/053).
-  const hostReason =
-    registry && needsHost ? hostForRegistryError(host, registry) : null;
   const usernameReason = usernameError(username);
   const tokenReason = authTokenError(authToken);
   const canSubmit =
     isValidLabel(name) &&
     registry !== "" &&
-    (!needsHost || (host.trim() !== "" && !hostReason)) &&
     username.trim() &&
     authToken.trim() &&
     !usernameReason &&
@@ -106,7 +97,6 @@ export function CreateRegistryCredentialDialog({
   function reset() {
     setName("");
     setRegistry("");
-    setHost("");
     setUsername("");
     setAuthToken("");
   }
@@ -121,7 +111,6 @@ export function CreateRegistryCredentialDialog({
     if (!canSubmit || busy) return;
     const id = await create({
       registry,
-      host: needsHost ? host.trim() : undefined,
       username: username.trim(),
       authToken: authToken.trim(),
       name: name.trim(),
@@ -209,39 +198,6 @@ export function CreateRegistryCredentialDialog({
             </Select>
             {registry ? <RegistryHelp registry={registry} name={name} /> : null}
           </div>
-          {registry && needsHost ? (
-            <div className="space-y-2">
-              <Label htmlFor="rc-host">
-                {t("registryCredentials.fieldHost")}
-              </Label>
-              <Input
-                id="rc-host"
-                value={host}
-                onChange={(e) => setHost(e.target.value)}
-                placeholder={hostExample}
-                autoComplete="off"
-                aria-invalid={hostReason !== null}
-                aria-describedby={hostReason ? "rc-host-error" : "rc-host-hint"}
-                className="font-mono text-sm"
-              />
-              {hostReason ? (
-                <p
-                  id="rc-host-error"
-                  role="alert"
-                  className="text-destructive text-xs"
-                >
-                  {t(hostReason, {
-                    registry: REGISTRY_LABELS[registry],
-                    example: hostExample,
-                  })}
-                </p>
-              ) : (
-                <p id="rc-host-hint" className="text-muted-foreground text-xs">
-                  {t("registryCredentials.fieldHostHint")}
-                </p>
-              )}
-            </div>
-          ) : null}
           <div className="space-y-2">
             <Label htmlFor="rc-username">
               {t("registryCredentials.fieldUsername")}

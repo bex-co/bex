@@ -171,10 +171,6 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Add Credential dialog description; {link} is createDescriptionLink, linking bex's private-registry docs",
   },
-  "registryCredentials.fieldHost": {
-    message: "레지스트리 호스트",
-    description: "Create dialog host field label",
-  },
   "registryCredentials.fieldUsername": {
     message: "사용자 이름",
     description: "Create dialog username field label",
@@ -182,16 +178,6 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldAuthToken": {
     message: "개인 액세스 토큰",
     description: "Credential secret field label",
-  },
-  "registryCredentials.hostInvalid": {
-    message:
-      "경로 없이 ghcr.io 또는 registry.example.com:5000과 같은 레지스트리 호스트를 입력하세요.",
-    description:
-      "Inline error under the Registry host when it is not a bare host[:port] (w21/053)",
-  },
-  "registryCredentials.hostTooLong": {
-    message: "최대 253바이트",
-    description: "Inline error under an over-long Registry host (w21/053)",
   },
   "registryCredentials.usernameControl": {
     message: "제어 문자를 포함할 수 없습니다",
@@ -277,16 +263,6 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldRegistryPlaceholder": {
     message: "레지스트리 선택",
     description: "Registry select placeholder before a registry is chosen",
-  },
-  "registryCredentials.fieldHostHint": {
-    message: "이미지 URL 맨 앞의 호스트이며, 경로는 포함하지 않습니다.",
-    description:
-      "Hint under the Registry host field (Google Artifact and AWS ECR only)",
-  },
-  "registryCredentials.hostRegistryMismatch": {
-    message: "{example}처럼 {registry} 호스트를 입력하세요.",
-    description:
-      "Inline error under a Registry host that belongs to another registry; {registry} is the chosen registry's name, {example} an example host",
   },
   "registryCredentials.fieldAuthTokenOrPassword": {
     message: "개인 액세스 토큰 또는 비밀번호",

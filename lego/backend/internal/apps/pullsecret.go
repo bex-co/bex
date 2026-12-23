@@ -41,16 +41,17 @@ type PullSecretSource interface {
 	// alter credentials used by the active release.
 	ValidatePullSecret(ctx context.Context, workspaceID, image string, credentialID *string) error
 	// MaterializePullSecret upserts (and returns the name of) a dockerconfigjson
-	// Secret in a's namespace. Image-backed services resolve the registry host
-	// from image; Dockerfile builds pass an empty image and require an explicit
-	// credentialID whose stored host becomes the config target. ok=false (nil err) means
-	// no credential matched — a public image, or one from a registry the
-	// workspace hasn't stored credentials for — leave alone. A non-nil err
-	// means a credential DID match but materializing it failed, which the
-	// caller must surface.
-	// credentialID carries Render's explicit binding. nil preserves the legacy
-	// host-match behavior; pointer-to-empty explicitly disables credentials.
+	// Secret in a's namespace for the credential credentialID names, Render's
+	// explicit binding. An image on a registry it does not serve is refused; a
+	// Dockerfile build passes an empty image, whose private bases only the build
+	// knows. ok=false (nil err) means a selected none (nil or empty) and pulls
+	// anonymously. A non-nil err means the credential could not be
+	// materialized, which the caller must surface.
 	MaterializePullSecret(ctx context.Context, workspaceID string, a *appv1alpha1.App, image string, credentialID *string) (secretName string, ok bool, err error)
+	// RefreshHistoricalPullSecret rewrites the pull Secret of a release that ran
+	// image and pulled with credentialID, from the stored token of that
+	// credential or of the one that replaced it, and returns the Secret's name.
+	RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, a *appv1alpha1.App, image, credentialID string) (secretName string, err error)
 	// ResolveCredentialNames batch-resolves names for a slice of credential ids
 	// owned by workspaceID (one query for the page). Foreign/unknown ids are
 	// silently omitted — the workspace filter keeps enrichment within the tenant.
@@ -110,12 +111,11 @@ func (s *Service) registryCredentialApplies(a *appv1alpha1.App) (bool, error) {
 // (as part of its own patch/create diff), this only materializes the Secret
 // and resolves the name.
 //
-// Image-backed Apps retain the legacy host-match behavior. A repo-backed
-// Dockerfile build has no image reference from which bex can infer the private
-// FROM registry, so it only materializes an explicitly bound credential; the
-// operator merges that config into BuildKit's daemon-only Docker config. Native
-// and buildpack runtimes reject an explicit binding by name rather than
-// accepting authentication they cannot use.
+// Only an explicitly bound credential is materialized. A repo-backed
+// Dockerfile build has no image reference to name its private FROM registries,
+// so the operator hands the credential to BuildKit alone, which asks for it
+// per host. Native and buildpack runtimes reject an explicit binding by name
+// rather than accepting authentication they cannot use.
 func (s *Service) ensureExternalRegistryPullSecret(ctx context.Context, a *appv1alpha1.App) (string, error) {
 	if resolve, err := s.registryCredentialApplies(a); !resolve || err != nil {
 		return "", err
@@ -139,26 +139,17 @@ func (b deployPullSecretBridge) EnsurePullSecret(ctx context.Context, a *appv1al
 }
 
 // EnsureCredentialPullSecret refreshes credentialID's pull Secret for a from
-// its stored token, for a Restart or rollback whose release recorded it
-// (w8/m529): a rotated token is used, as a new pull on Render would. "" means
-// the credential is gone (deleted, or no longer this workspace's), and the
-// release pulls anonymously.
-func (b deployPullSecretBridge) EnsureCredentialPullSecret(ctx context.Context, a *appv1alpha1.App, credentialID string) (string, error) {
+// its stored token, for a Restart or rollback whose release runs image and
+// recorded that credential (w8/m529): a rotated token is used, as a new pull
+// on Render would. image names the host of a credential that has none; it may
+// be a digest in bex's own registry, which the credential does not serve and
+// the release does not pull with it. "" means the credential is gone (deleted,
+// or no longer this workspace's), and the release pulls anonymously.
+func (b deployPullSecretBridge) EnsureCredentialPullSecret(ctx context.Context, a *appv1alpha1.App, image, credentialID string) (string, error) {
 	if b.svc.RegistryCreds == nil {
 		return "", core.ErrRegistryCredentialsUnavailable
 	}
-	// No image: the release's own reference may be a digest in bex's registry,
-	// and the credential's stored host is the one it pulled from.
-	workspaceID := b.svc.AppWorkspace(ctx, a)
-	var name string
-	var err error
-	if source, ok := b.svc.RegistryCreds.(interface {
-		RefreshHistoricalPullSecret(context.Context, string, *appv1alpha1.App, string) (string, error)
-	}); ok {
-		name, err = source.RefreshHistoricalPullSecret(ctx, workspaceID, a, credentialID)
-	} else {
-		name, _, err = b.svc.RegistryCreds.MaterializePullSecret(ctx, workspaceID, a, "", &credentialID)
-	}
+	name, err := b.svc.RegistryCreds.RefreshHistoricalPullSecret(ctx, b.svc.AppWorkspace(ctx, a), a, image, credentialID)
 	if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) {
 		return "", nil
 	}

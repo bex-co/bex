@@ -261,16 +261,30 @@ describe("RegistryCredentialSelect", () => {
       registry: null,
       host: "registry.example.com",
     };
+    // w27/m1136: a credential for every ECR account and region.
+    const ECR: RegistryCredentialView = {
+      ...PRIVATE_GHCR,
+      id: "rgc-ecr",
+      name: "Production",
+      registry: "AWS_ECR",
+      host: "",
+    };
     const ALL = [
       "Add credential",
       "No credential — public image",
       "Private GHCR (ghcr.io)",
       "Hub (docker.io)",
       "Own registry (registry.example.com)",
+      "Production (AWS ECR)",
     ];
 
     async function listed(image: string | undefined, value = "") {
-      credentialsState.credentials = [PRIVATE_GHCR, DOCKER_HUB, SELF_HOSTED];
+      credentialsState.credentials = [
+        PRIVATE_GHCR,
+        DOCKER_HUB,
+        SELF_HOSTED,
+        ECR,
+      ];
       const user = userEvent.setup();
       renderInRouter(
         <RegistryCredentialSelect
@@ -302,6 +316,16 @@ describe("RegistryCredentialSelect", () => {
         "Add credential",
         "No credential — public image",
         "Hub (docker.io)",
+      ]);
+    });
+
+    it("lists an ECR credential without a host for an ECR image", async () => {
+      expect(
+        await listed("123456789012.dkr.ecr.eu-west-1.amazonaws.com/web:1"),
+      ).toEqual([
+        "Add credential",
+        "No credential — public image",
+        "Production (AWS ECR)",
       ]);
     });
 

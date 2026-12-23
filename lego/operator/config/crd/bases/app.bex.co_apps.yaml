@@ -552,8 +552,8 @@ spec:
                 description: |-
                   ExternalRegistryPullSecret names a `kubernetes.io/dockerconfigjson` Secret
                   in the App's namespace, materialized by bex-api from a workspace's stored
-                  registry credential. For image-backed Apps its host matches Image and the
-                  Secret is added to imagePullSecrets (w2/m14). For repo-backed Docker builds
+                  registry credential. For image-backed Apps the credential serves Image's
+                  host and the Secret is added to imagePullSecrets (w2/m14). For repo-backed Docker builds
                   the operator merges it into BuildKit's daemon-only Docker config (w6/m34).
                   Empty means no external-registry credential applies. The operator never
                   resolves which credential to use; it only wires the materialized Secret.
@@ -849,12 +849,11 @@ spec:
                 description: |-
                   RegistryCredentialID is Render's explicit registryCredentialId binding.
                   A non-nil, non-empty value pins this App to that workspace credential; a
-                  non-nil empty value explicitly disables registry authentication. nil keeps
-                  the legacy bex behavior of resolving the newest workspace credential whose
-                  host matches Image. For a Dockerfile build, a non-empty id explicitly names
-                  the credential BuildKit uses for private FROM resolution (there is no image
-                  reference from which to infer a host). ExternalRegistryPullSecret is the
-                  derived Kubernetes Secret name; this field is the durable user intent.
+                  non-nil empty value explicitly disables registry authentication, and nil
+                  selected none: no credential is ever chosen by Image's host. For a
+                  Dockerfile build, a non-empty id names the credential BuildKit uses for
+                  private FROM resolution. ExternalRegistryPullSecret is the derived
+                  Kubernetes Secret name; this field is the durable user intent.
                 type: string
               releaseConfig:
                 description: |-

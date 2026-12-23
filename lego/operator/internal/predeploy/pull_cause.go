@@ -22,7 +22,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bex-co/bex/lego/types/ecr"
+	"github.com/bex-co/bex/lego/types/registrylogin"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -58,7 +58,7 @@ func RegistryRefusal(image string, status int, credentialed bool) string {
 // of image carried where another registry's would say nothing about it: ECR
 // answers a token it cannot read with 400, and only an expired one with 403.
 func ECRRefusedLogin(image string, status int, credentialed bool) bool {
-	return credentialed && status == http.StatusBadRequest && ecr.IsHost(RegistryHost(image))
+	return credentialed && status == http.StatusBadRequest && registrylogin.Serves(registrylogin.AWSECR, RegistryHost(image))
 }
 
 // UserPullFailure is a node's failed pull of an image the user supplied,

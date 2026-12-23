@@ -21,24 +21,16 @@ limitations under the License.
 // the other, so the rule lives in the module both import.
 package ecr
 
-import (
-	"regexp"
-	"strings"
-)
-
 // LoginName is the username every ECR login takes; the token says which
 // account it is for. ECR answers any other name 401 without reading the token
 // (docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html).
 const LoginName = "AWS"
 
-// hostPattern is a whole ECR private registry host: an account's in one
+// HostPattern is a whole ECR private registry host: an account's in one
 // region, FIPS or not, on the IPv4 names and the dual-stack ones, in the
 // commercial, China and European Sovereign Cloud partitions. It stays
 // anchored: customers control other names under amazonaws.com and on.aws (a
-// load balancer's, a function URL's), and none may receive an ECR token. The
-// dashboard keeps a copy (ECR_HOST,
-// dashboard/src/features/registry-credentials/lib/registries.ts).
-var hostPattern = regexp.MustCompile(`^[0-9]{12}\.(dkr\.ecr(-fips)?\.[a-z0-9-]+\.amazonaws\.(com|com\.cn|eu)|dkr-ecr(-fips)?\.[a-z0-9-]+\.on\.(aws|amazonwebservices\.(com\.cn|eu)))$`)
-
-// IsHost reports whether host is an ECR private registry.
-func IsHost(host string) bool { return hostPattern.MatchString(strings.ToLower(host)) }
+// load balancer's, a function URL's), and none may receive an ECR token. It
+// is lowercase, and a POSIX extended expression too, for the build that
+// matches it with grep (registrylogin.HostPattern).
+const HostPattern = `^[0-9]{12}\.(dkr\.ecr(-fips)?\.[a-z0-9-]+\.amazonaws\.(com|com\.cn|eu)|dkr-ecr(-fips)?\.[a-z0-9-]+\.on\.(aws|amazonwebservices\.(com\.cn|eu)))$`

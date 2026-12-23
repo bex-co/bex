@@ -10,9 +10,12 @@ import { MessageWithNodes } from "@/features/registry-credentials/components/reg
 import { useRegistryCredentialReplacement } from "@/features/registry-credentials/hooks/use-registry-credential-replacement";
 import {
   authTokenError,
-  canonicalRegistryHost,
   usernameError,
 } from "@/features/registry-credentials/lib/credential-fields";
+import {
+  registryHostOrLabel,
+  canReplace,
+} from "@/features/registry-credentials/lib/registries";
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
@@ -54,14 +57,13 @@ export function RemoveRegistryCredentialDialog({
   const compatible = credentials.filter(
     (credential) =>
       credential.id !== entry.id &&
-      canonicalRegistryHost(credential.host) ===
-        canonicalRegistryHost(entry.host) &&
-      credential.status !== "expired",
+      credential.status !== "expired" &&
+      canReplace(credential, entry),
   );
   const selection = selected ?? (compatible.length ? "" : NEW_CREDENTIAL);
   const adding = selection === NEW_CREDENTIAL;
   const replacementName = adding
-    ? name.trim() || entry.host
+    ? name.trim() || registryHostOrLabel(entry)
     : compatible.find((credential) => credential.id === selection)?.name;
   const usernameReason = usernameError(username);
   const tokenReason = authTokenError(token);

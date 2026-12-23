@@ -4067,7 +4067,7 @@ func applyOwnedSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) bool {
 	}
 	// A non-nil binding is explicit, so the projector owns the corresponding
 	// deterministic Secret reference (including explicit-empty => clear). nil
-	// retains legacy host auto-resolution, whose reference is API-managed.
+	// selected none, and a reference it still carries is API-managed.
 	if want.RegistryCredentialID != nil && dst.ExternalRegistryPullSecret != want.ExternalRegistryPullSecret {
 		dst.ExternalRegistryPullSecret = want.ExternalRegistryPullSecret
 		changed = true

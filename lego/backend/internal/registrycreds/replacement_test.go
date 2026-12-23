@@ -28,6 +28,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
 	"github.com/bex-co/bex/lego/backend/internal/registryread/registrytest"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -89,7 +90,7 @@ func TestRegistryCredentialReplacementResumesAndKeepsHistoricalPulls(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := s.Store.CreateRegistryCredential(ctx, "other-workspace", "foreign", candidate.Host, candidate.Username, "", nil)
+	foreign, err := s.Store.CreateRegistryCredential(ctx, store.RegistryCredential{WorkspaceID: "other-workspace", Name: "foreign", Host: candidate.Host, Username: candidate.Username})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +145,7 @@ func TestRegistryCredentialReplacementResumesAndKeepsHistoricalPulls(t *testing.
 		if app.Spec.Image != img || app.Spec.RegistryCredentialID == nil || *app.Spec.RegistryCredentialID != replacement.ID {
 			t.Fatalf("unexpected source or binding for %s", name)
 		}
-		historical, err := pulls.RefreshHistoricalPullSecret(ctx, core.DefaultTenant, app, old.ID)
+		historical, err := pulls.RefreshHistoricalPullSecret(ctx, core.DefaultTenant, app, img, old.ID)
 		if err != nil || historical != appv1alpha1.ExternalRegistryPullSecretName(name, old.ID) {
 			t.Fatalf("refresh historical pull for %s: %q, %v", name, historical, err)
 		}
@@ -152,8 +153,8 @@ func TestRegistryCredentialReplacementResumesAndKeepsHistoricalPulls(t *testing.
 		if err := s.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: historical}, &secret); err != nil {
 			t.Fatal(err)
 		}
-		want := string(dockerConfigJSON(candidate.Host, candidate.Username, candidate.Secret))
-		if string(secret.Data[corev1.DockerConfigJsonKey]) != want ||
+		want := dockerConfigJSON([]string{candidate.Host}, registryread.Credential{Username: candidate.Username, Password: candidate.Secret})
+		if string(secret.Data[corev1.DockerConfigJsonKey]) != string(want) ||
 			secret.Labels[appv1alpha1.LabelRegistryPullCredential] != replacement.ID {
 			t.Fatalf("historical Secret for %s did not switch to the replacement", name)
 		}

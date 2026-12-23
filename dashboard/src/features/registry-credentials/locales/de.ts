@@ -190,10 +190,6 @@ const deRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Add Credential dialog description; {link} is createDescriptionLink, linking bex's private-registry docs",
   },
-  "registryCredentials.fieldHost": {
-    message: "Registry-Host",
-    description: "Create dialog host field label",
-  },
   "registryCredentials.fieldUsername": {
     message: "Benutzername",
     description: "Create dialog username field label",
@@ -201,16 +197,6 @@ const deRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldAuthToken": {
     message: "Persönliches Zugriffstoken",
     description: "Credential secret field label",
-  },
-  "registryCredentials.hostInvalid": {
-    message:
-      "Gib einen Registry-Host wie ghcr.io oder registry.example.com:5000 ein, ohne Pfad.",
-    description:
-      "Inline error under the Registry host when it is not a bare host[:port] (w21/053)",
-  },
-  "registryCredentials.hostTooLong": {
-    message: "Höchstens 253 Bytes",
-    description: "Inline error under an over-long Registry host (w21/053)",
   },
   "registryCredentials.usernameControl": {
     message: "Darf keine Steuerzeichen enthalten",
@@ -296,16 +282,6 @@ const deRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldRegistryPlaceholder": {
     message: "Registry auswählen",
     description: "Registry select placeholder before a registry is chosen",
-  },
-  "registryCredentials.fieldHostHint": {
-    message: "Der Host am Anfang deiner Image-URL, ohne Pfad.",
-    description:
-      "Hint under the Registry host field (Google Artifact and AWS ECR only)",
-  },
-  "registryCredentials.hostRegistryMismatch": {
-    message: "Gib einen {registry}-Host ein, zum Beispiel {example}.",
-    description:
-      "Inline error under a Registry host that belongs to another registry; {registry} is the chosen registry's name, {example} an example host",
   },
   "registryCredentials.fieldAuthTokenOrPassword": {
     message: "Persönliches Zugriffstoken oder Passwort",

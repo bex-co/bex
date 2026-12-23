@@ -1,8 +1,4 @@
-import type { en } from "@/i18n";
-import {
-  canonicalRegistryHost,
-  registryHostError,
-} from "@/features/registry-credentials/lib/credential-fields";
+import { canonicalRegistryHost } from "@/features/registry-credentials/lib/credential-fields";
 
 /**
  * Render's registry enum, in the order its Add Credential dialog lists it
@@ -27,59 +23,27 @@ export const REGISTRY_LABELS: Record<RenderRegistry, string> = {
   AWS_ECR: "AWS ECR",
 };
 
-/**
- * An example host for the registries whose host names a project or account
- * and region, so the dialog asks for it (bex's `host` extension; ADR018).
- * The other three have one host, which bex-api fills in from `registry`.
- */
-export const REGISTRY_HOST_EXAMPLES: Partial<Record<RenderRegistry, string>> = {
-  GOOGLE_ARTIFACT: "us-docker.pkg.dev",
-  AWS_ECR: "123456789012.dkr.ecr.us-east-1.amazonaws.com",
-};
+/** Where a credential signs in: one host, or with host "" every host of its
+ *  registry (w27/m1136); a null registry is a self-hosted one. */
+export interface CredentialRegistry {
+  registry: RenderRegistry | null;
+  host: string;
+}
 
 /** A credential's registry as the list names it (w1/222): Render's label, or
  *  the host of a self-hosted registry Render has no value for. */
-export function registryLabel(entry: {
-  registry: RenderRegistry | null;
-  host: string;
-}): string {
+export function registryLabel(entry: CredentialRegistry): string {
   return entry.registry ? REGISTRY_LABELS[entry.registry] : entry.host;
+}
+
+/** What a credential signs in to, for a name or a sentence: its host, or its
+ *  registry when it names no host. */
+export function registryHostOrLabel(entry: CredentialRegistry): string {
+  return entry.host || registryLabel(entry);
 }
 
 export function isRenderRegistry(value: unknown): value is RenderRegistry {
   return RENDER_REGISTRIES.includes(value as RenderRegistry);
-}
-
-const FIXED_HOSTS: Record<string, RenderRegistry> = {
-  "docker.io": "DOCKER",
-  "ghcr.io": "GITHUB",
-  "registry.gitlab.com": "GITLAB",
-};
-/**
- * A whole ECR private registry host, FIPS, dual-stack, China and European
- * Sovereign Cloud ones included: a copy of lego/types/ecr's pattern. Anchored,
- * since customers control other names under amazonaws.com and on.aws.
- */
-const ECR_HOST =
-  /^[0-9]{12}\.(dkr\.ecr(-fips)?\.[a-z0-9-]+\.amazonaws\.(com|com\.cn|eu)|dkr-ecr(-fips)?\.[a-z0-9-]+\.on\.(aws|amazonwebservices\.(com\.cn|eu)))$/;
-
-/**
- * The registry a host belongs to, or null for a self-hosted registry Render
- * has no value for: bex-api's `renderRegistry`
- * (lego/backend/internal/registrycreds/registry.go), which refuses a
- * `registry`/`host` pair this disagrees with.
- */
-export function registryForHost(raw: string): RenderRegistry | null {
-  const host = canonicalRegistryHost(raw);
-  if (host in FIXED_HOSTS) return FIXED_HOSTS[host];
-  if (
-    host === "gcr.io" ||
-    host.endsWith(".gcr.io") ||
-    host.endsWith("-docker.pkg.dev")
-  ) {
-    return "GOOGLE_ARTIFACT";
-  }
-  return ECR_HOST.test(host) ? "AWS_ECR" : null;
 }
 
 // Render's image parser, from the RegistryIcon chunk of its dashboard bundle
@@ -154,7 +118,7 @@ function imageRegistryHost(image: string): string {
  * credential, which Render's enum cannot name, matches only its own host.
  */
 export function credentialFitsImage(
-  credential: { registry: RenderRegistry | null; host: string },
+  credential: CredentialRegistry,
   image: string,
 ): boolean {
   const registry = registryForImage(image);
@@ -165,17 +129,18 @@ export function credentialFitsImage(
 }
 
 /**
- * The Registry host of a Google Artifact or ECR credential: the host rules,
- * then the registry it must belong to, so the pair bex-api would refuse
- * ("registry … does not match host") is marked in the field before Add.
+ * Whether bex-api lets one credential replace another (`checkReplaces`,
+ * lego/backend/internal/registrycreds/registry.go): the same registry, and the
+ * same host when both name one.
  */
-export function hostForRegistryError(
-  raw: string,
-  registry: RenderRegistry,
-): keyof typeof en | null {
-  const reason = registryHostError(raw);
-  if (reason || raw.trim() === "") return reason;
-  return registryForHost(raw) === registry
-    ? null
-    : "registryCredentials.hostRegistryMismatch";
+export function canReplace(
+  a: CredentialRegistry,
+  b: CredentialRegistry,
+): boolean {
+  return (
+    a.registry === b.registry &&
+    (!a.host ||
+      !b.host ||
+      canonicalRegistryHost(a.host) === canonicalRegistryHost(b.host))
+  );
 }

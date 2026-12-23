@@ -49,7 +49,7 @@ import (
 // metadata rows. *store.PGStore satisfies it; a fake backs the tests. nil =>
 // the control-plane store is off (BEX_CP_DB_URI unset).
 type CredentialStore interface {
-	CreateRegistryCredential(ctx context.Context, workspaceID, name, host, username, createdBy string, expiresAt *time.Time) (store.RegistryCredential, error)
+	CreateRegistryCredential(ctx context.Context, c store.RegistryCredential) (store.RegistryCredential, error)
 	CountRegistryCredentials(ctx context.Context, workspaceID string) (int, error)
 	ListRegistryCredentials(ctx context.Context, workspaceID string) ([]store.RegistryCredential, error)
 	GetRegistryCredential(ctx context.Context, workspaceID, id string) (store.RegistryCredential, error)
@@ -90,9 +90,11 @@ const (
 type CredentialView struct {
 	ID   string
 	Name string
+	// Host is the one host the credential serves, "" when it serves every host
+	// of its Registry (registryScope).
 	Host string
-	// Registry is Render's enum for Host (w4/420, w4/m670), "" for a
-	// self-hosted registry Render has no value for.
+	// Registry is Render's enum (w4/420, w4/m670), "" for a self-hosted
+	// registry Render has no value for.
 	Registry string
 	// OwnerID is the workspace this credential belongs to — Render's
 	// `ownerId` scoping field, mirroring AppView/KeyValueView's OwnerID.
@@ -137,7 +139,7 @@ func toView(c store.RegistryCredential, now time.Time) CredentialView {
 		ID:        c.ID,
 		Name:      c.Name,
 		Host:      c.Host,
-		Registry:  renderRegistry(c.Host),
+		Registry:  scopeOf(c).registry,
 		OwnerID:   c.WorkspaceID,
 		Username:  c.Username,
 		CreatedBy: c.CreatedBy,
@@ -221,9 +223,10 @@ func (s *Service) Get(ctx context.Context, id string) (CredentialView, error) {
 	return toView(c, s.Now()), nil
 }
 
-// CreateRequest is Create's input. Host (or Render's Registry enum, resolved
-// via createHost), Username, and Secret are required; Name is a human display
-// label (Render's registryCredential.name) and defaults to Host when blank.
+// CreateRequest is Create's input. Render's Registry enum or bex's Host
+// (createScope), Username, and Secret are required; Name is a human display
+// label (Render's registryCredential.name) and defaults to the host, or to the
+// registry's label without one, when blank.
 // OwnerID is the workspace to create in — Render's `ownerId` (mirrors
 // keyvalue.CreateKeyValueRequest.OwnerID); empty means the caller's own
 // resolved default workspace. ExpiresAtRaw carries an unparsed wire RFC3339
@@ -242,9 +245,9 @@ type CreateRequest struct {
 
 // Create stores a new credential: the metadata row in Postgres, the secret in
 // OpenBao. Admin-only (RelCanManage) — a registry credential is workspace
-// infrastructure, the same bar github.Service's Connect holds. Host/Username/
-// Secret are required; a blank one is rejected before either store is
-// touched, so a bad request never partially writes.
+// infrastructure, the same bar github.Service's Connect holds. A missing
+// required field is rejected before either store is touched, so a bad request
+// never partially writes.
 func (s *Service) Create(ctx context.Context, req CreateRequest) (CredentialView, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	if err := s.Authorize(ctx, core.RelCanManage); err != nil {
@@ -275,7 +278,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (CredentialView
 			)
 		}
 	}
-	c, err := s.Store.CreateRegistryCredential(ctx, workspaceID, req.Name, req.Host, req.Username, createdBy, req.ExpiresAt)
+	c, err := s.Store.CreateRegistryCredential(ctx, store.RegistryCredential{
+		WorkspaceID: workspaceID, Name: req.Name, Registry: req.Registry, Host: req.Host, Username: req.Username,
+		ExpiresAt: req.ExpiresAt, CreatedBy: createdBy,
+	})
 	if err != nil {
 		return CredentialView{}, err
 	}
@@ -305,11 +311,11 @@ func parseExpiresAt(s string) (*time.Time, error) {
 }
 
 func normalizeCreateCredential(req CreateRequest) (CreateRequest, error) {
-	host, err := createHost(req.Registry, req.Host)
+	scope, err := createScope(req.Registry, req.Host)
 	if err != nil {
 		return CreateRequest{}, err
 	}
-	req.Host = host
+	req.Registry, req.Host = scope.registry, scope.host
 	if req.ExpiresAtRaw != "" {
 		expiresAt, err := parseExpiresAt(req.ExpiresAtRaw)
 		if err != nil {
@@ -317,20 +323,14 @@ func normalizeCreateCredential(req CreateRequest) (CreateRequest, error) {
 		}
 		req.ExpiresAt = expiresAt
 	}
-	req.Host = strings.TrimSpace(req.Host)
 	req.Username = strings.TrimSpace(req.Username)
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Host == "" || req.Username == "" || req.Secret == "" {
-		return CreateRequest{}, fmt.Errorf("%w: host, username, and secret are required", core.ErrBadRequest)
+	if scope == (registryScope{}) || req.Username == "" || req.Secret == "" {
+		return CreateRequest{}, fmt.Errorf("%w: registry or host, username, and secret are required", core.ErrBadRequest)
 	}
-	host, err = canonicalRegistryHost(req.Host)
-	if err != nil {
-		return CreateRequest{}, err
-	}
-	req.Host = host
 	if req.Name == "" {
-		req.Name = host
-	} else if req.Name, err = core.CheckLabel(req.Name); err != nil { // a supplied name only; the host fallback is not capped (w4/483)
+		req.Name = scope.name()
+	} else if req.Name, err = core.CheckLabel(req.Name); err != nil { // a supplied name only; the fallback is not capped (w4/483)
 		return CreateRequest{}, err
 	}
 	if err := validateCredentialFields(req.Host, req.Username, req.Secret); err != nil {
@@ -342,8 +342,8 @@ func normalizeCreateCredential(req CreateRequest) (CreateRequest, error) {
 // UpdateRequest is Update's input. Name/Username/ExpiresAt follow the
 // SetCronJob convention (nil pointer = leave unchanged); Secret nil means
 // "don't rotate" — a non-nil, non-empty Secret writes a new OpenBao value.
-// Registry, when non-nil, must name the stored credential's host (a
-// credential's host never changes). ExpiresAtRaw carries an unparsed wire
+// Registry, when non-nil, must name the stored credential's registry (neither
+// it nor the host ever changes). ExpiresAtRaw carries an unparsed wire
 // three-state expiry (nil = unchanged, "" = clear, RFC3339 = set) so adapters
 // defer parsing until after authorization and credential lookup; direct Go
 // callers may still pass ExpiresAtSet + ExpiresAt.
@@ -380,8 +380,8 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 		if err := checkRenderRegistry("registry", *req.Registry); err != nil {
 			return CredentialView{}, err
 		}
-		if renderRegistry(existing.Host) != *req.Registry {
-			return CredentialView{}, fmt.Errorf("%w: registry %s does not match this credential's host %q; create a new credential for another registry", core.ErrBadRequest, *req.Registry, existing.Host)
+		if scope := scopeOf(existing); scope.registry != *req.Registry {
+			return CredentialView{}, fmt.Errorf("%w: registry %s does not match this credential, which is for %s; create a new credential for another registry", core.ErrBadRequest, *req.Registry, scope.name())
 		}
 	}
 	expiresAt := existing.ExpiresAt

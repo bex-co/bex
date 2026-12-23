@@ -203,10 +203,6 @@ const esRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Add Credential dialog description; {link} is createDescriptionLink, linking bex's private-registry docs",
   },
-  "registryCredentials.fieldHost": {
-    message: "Host del registro",
-    description: "Create dialog host field label",
-  },
   "registryCredentials.fieldUsername": {
     message: "Nombre de usuario",
     description: "Create dialog username field label",
@@ -214,16 +210,6 @@ const esRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldAuthToken": {
     message: "Token de acceso personal",
     description: "Credential secret field label",
-  },
-  "registryCredentials.hostInvalid": {
-    message:
-      "Introduce un host de registro como ghcr.io o registry.example.com:5000, sin ruta.",
-    description:
-      "Inline error under the Registry host when it is not a bare host[:port] (w21/053)",
-  },
-  "registryCredentials.hostTooLong": {
-    message: "Máximo 253 bytes",
-    description: "Inline error under an over-long Registry host (w21/053)",
   },
   "registryCredentials.usernameControl": {
     message: "No debe contener caracteres de control",
@@ -309,16 +295,6 @@ const esRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.fieldRegistryPlaceholder": {
     message: "Selecciona un registro",
     description: "Registry select placeholder before a registry is chosen",
-  },
-  "registryCredentials.fieldHostHint": {
-    message: "El host al inicio de la URL de tu imagen, sin ruta.",
-    description:
-      "Hint under the Registry host field (Google Artifact and AWS ECR only)",
-  },
-  "registryCredentials.hostRegistryMismatch": {
-    message: "Introduce un host de {registry}, como {example}.",
-    description:
-      "Inline error under a Registry host that belongs to another registry; {registry} is the chosen registry's name, {example} an example host",
   },
   "registryCredentials.fieldAuthTokenOrPassword": {
     message: "Token de acceso personal o contraseña",

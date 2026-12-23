@@ -986,6 +986,9 @@ type Options struct {
 	// Dockerfile base images. Unlike PushSecret, it may be mounted only in the
 	// BuildKit phase. It never grants access to the platform output repository.
 	PullSecret string
+	// PullRegistry is the registry PullSecret's login is for when its
+	// credential names no host (PullLoginData), empty when it names one.
+	PullRegistry string
 	// RegistryConfig makes buildkitd consume buildkitd.toml from PullSecret.
 	RegistryConfig bool
 	// BuildCache turns on the per-App registry layer cache (docs/ADR060 D3,
@@ -2026,7 +2029,7 @@ fi
 	}
 	// buildctl-daemonless.sh runs every solve through the wrapper, which says
 	// when the image is whole (solves.go).
-	buildkitScript = buildctlWrapperSetup(o) + buildkitScript
+	buildkitScript = credentialHelperSetup(o.PullRegistry) + buildctlWrapperSetup(o) + buildkitScript
 
 	// A Dockerfile build's env vars and secret files are assembled in the
 	// container itself so no Secret-backed value enters the Job spec (w1/m178).

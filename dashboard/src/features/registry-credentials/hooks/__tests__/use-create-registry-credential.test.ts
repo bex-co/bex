@@ -50,7 +50,6 @@ describe("useCreateRegistryCredential", () => {
       variables: {
         ownerId: null,
         registry: "GITHUB",
-        host: null,
         username: "alice",
         authToken: "hunter2",
         name: "GHCR prod",
@@ -62,54 +61,29 @@ describe("useCreateRegistryCredential", () => {
     expect(toastError).not.toHaveBeenCalled();
   });
 
-  it("sends a registry's host beside it, and a host alone", async () => {
-    const mutate = vi.fn().mockResolvedValue(CREATED);
-    mockUseMutation.mockReturnValue([mutate]);
-
-    const { result } = renderHook(() => useCreateRegistryCredential());
-    await act(async () => {
-      await result.current.create({
-        registry: "GOOGLE_ARTIFACT",
-        host: "us-docker.pkg.dev",
-        username: "_json_key",
-        authToken: "{}",
-      });
-      await result.current.create({
-        host: "registry.example.com:5000",
-        username: "bob",
-        authToken: "s3cr3t",
-      });
+  // w27/m1136: Google Artifact and ECR credentials name no host.
+  it("names the registry of a credential that has no host", async () => {
+    const mutate = vi.fn().mockResolvedValue({
+      data: {
+        createRegistryCredential: {
+          id: "rgc-new",
+          registry: "AWS_ECR",
+          host: "",
+        },
+      },
     });
-
-    expect(mutate.mock.calls.map(([{ variables }]) => variables)).toEqual([
-      expect.objectContaining({
-        registry: "GOOGLE_ARTIFACT",
-        host: "us-docker.pkg.dev",
-        name: null,
-        expiresAt: null,
-      }),
-      expect.objectContaining({
-        registry: null,
-        host: "registry.example.com:5000",
-      }),
-    ]);
-  });
-
-  // w4/149: bex-api stores the canonical host, so the toast names that one.
-  it("names the host the server stored, not the pasted URL", async () => {
-    const mutate = vi.fn().mockResolvedValue(CREATED);
     mockUseMutation.mockReturnValue([mutate]);
 
     const { result } = renderHook(() => useCreateRegistryCredential());
     await act(async () => {
       await result.current.create({
-        host: "https://ghcr.io/",
-        username: "alice",
+        registry: "AWS_ECR",
+        username: "123456789012",
         authToken: "hunter2",
       });
     });
 
-    expect(toastSuccess).toHaveBeenCalledWith("Added a credential for ghcr.io");
+    expect(toastSuccess).toHaveBeenCalledWith("Added a credential for AWS ECR");
   });
 
   it("surfaces a mutation failure as an error toast and resolves null", async () => {

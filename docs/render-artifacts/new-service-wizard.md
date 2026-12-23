@@ -166,7 +166,7 @@ In the Update Image dialog, "linux/amd64." links to `/docs/deploying-an-image#li
 | 404 on the manifest (`MANIFEST_UNKNOWN`, `NAME_UNKNOWN`) | `does_not_exist` | `does_not_exist` |
 | 401 or 403 on the manifest or the `/v2/` ping | `does_not_exist` | `does_not_exist` (the credential signed in, but cannot see this image: "The provided image URL and registry credential are invalid.") |
 | 401 or 403 from the token endpoint | `does_not_exist` | `invalid_registry_credential` |
-| The credential is for another registry host than the image's | — | `invalid_registry_credential` |
+| The credential does not serve the image's registry host | — | `invalid_registry_credential` |
 | An index with no entry for the hosting platform, or a config for another OS or architecture | `unsupported_platform` | `unsupported_platform` |
 | Compressed layers over 10 × 10⁹ bytes | `image_too_large` | `image_too_large` |
 | A 429 or 5xx, a timeout (10 s), a refused or reset connection, a TLS failure, a manifest or config over its cap | no code | no code |

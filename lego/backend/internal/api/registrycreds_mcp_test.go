@@ -42,15 +42,10 @@ type fakeRCStore struct {
 
 func newFakeRCStore() *fakeRCStore { return &fakeRCStore{rows: map[string]store.RegistryCredential{}} }
 
-func (f *fakeRCStore) CreateRegistryCredential(_ context.Context, workspaceID, name, host, username, createdBy string, expiresAt *time.Time) (store.RegistryCredential, error) {
-	if name == "" {
-		name = host
-	}
-	now := time.Now().UTC()
-	c := store.RegistryCredential{
-		ID: "rgc-" + host, WorkspaceID: workspaceID, Name: name, Host: host, Username: username,
-		ExpiresAt: expiresAt, CreatedBy: createdBy, CreatedAt: now, UpdatedAt: now,
-	}
+func (f *fakeRCStore) CreateRegistryCredential(_ context.Context, c store.RegistryCredential) (store.RegistryCredential, error) {
+	c.ID = "rgc-" + c.Host
+	c.CreatedAt = time.Now().UTC()
+	c.UpdatedAt = c.CreatedAt
 	f.rows[c.ID] = c
 	return c, nil
 }
@@ -208,6 +203,10 @@ func TestMCP_CreateRegistryCredentialTakesRendersRegistry(t *testing.T) {
 		registry, host string
 	}{
 		{map[string]any{"registry": "GITHUB"}, "GITHUB", "ghcr.io"},
+		{map[string]any{"registry": "GITLAB"}, "GITLAB", "registry.gitlab.com"},
+		{map[string]any{"registry": "DOCKER"}, "DOCKER", "docker.io"},
+		{map[string]any{"registry": "GOOGLE_ARTIFACT"}, "GOOGLE_ARTIFACT", ""},
+		{map[string]any{"registry": "AWS_ECR"}, "AWS_ECR", ""},
 		{map[string]any{"registry": "AWS_ECR", "host": "123456789012.dkr.ecr.us-east-1.amazonaws.com"}, "AWS_ECR", "123456789012.dkr.ecr.us-east-1.amazonaws.com"},
 		{map[string]any{"host": "registry.example.com:5000"}, "", "registry.example.com:5000"},
 	} {
@@ -218,7 +217,7 @@ func TestMCP_CreateRegistryCredentialTakesRendersRegistry(t *testing.T) {
 		}
 	}
 	for _, args := range []map[string]any{
-		{"registry": "GOOGLE_ARTIFACT", "username": "alice", "authToken": "hunter2"},
+		{"username": "alice", "authToken": "hunter2"},
 		{"registry": "GITHUB", "host": "docker.io", "username": "alice", "authToken": "hunter2"},
 	} {
 		callToolError(t, cs, "create_registry_credential", args)

@@ -224,7 +224,7 @@ func (r *recordingAuthz) reset() []string {
 //     expiresAt or invalid/mismatched registry receive 404/NOT_FOUND across REST,
 //     GraphQL (update + replacement preview), and MCP, never 400;
 //   - foreign-workspace / non-admin callers receive 403/FORBIDDEN on create
-//     (including GOOGLE_ARTIFACT/AWS_ECR missing host and bad expiresAt), update,
+//     (including a missing registry, a mismatched host and a bad expiresAt), update,
 //     and REST list time-window filters before argument validation;
 //   - REST PATCH with `registry` authorizes once under core.RelCanManage inside
 //     Service.Update with zero RelCanView (Service.Get) read-before-write.
@@ -320,8 +320,8 @@ func TestRegistryCredNonexistentIDAndForeignWorkspaceAuthzOrder(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, judge string
 	}{
-		{"GAR missing host", `{"ownerId":"` + foreignWS + `","name":"qa-bad","registry":"GOOGLE_ARTIFACT","username":"u","authToken":"t"}`, "needs host"},
-		{"ECR missing host", `{"ownerId":"` + foreignWS + `","name":"qa-bad","registry":"AWS_ECR","username":"u","authToken":"t"}`, "needs host"},
+		{"no registry or host", `{"ownerId":"` + foreignWS + `","name":"qa-bad","username":"u","authToken":"t"}`, "are required"},
+		{"mismatched host", `{"ownerId":"` + foreignWS + `","name":"qa-bad","registry":"AWS_ECR","host":"ghcr.io","username":"u","authToken":"t"}`, "does not match"},
 		{"bad expiresAt", `{"ownerId":"` + foreignWS + `","name":"qa-bad","registry":"DOCKER","username":"u","authToken":"t","expiresAt":"not-a-timestamp"}`, "expiresAt"},
 	} {
 		rec := rest(admin, http.MethodPost, "/v1/registrycredentials", tc.body)
@@ -329,11 +329,11 @@ func TestRegistryCredNonexistentIDAndForeignWorkspaceAuthzOrder(t *testing.T) {
 			t.Errorf("REST POST foreign (%s) = %d %s, want 403", tc.name, rec.Code, rec.Body.String())
 		}
 	}
-	if body := gql(admin, `mutation { createRegistryCredential(ownerId: "`+foreignWS+`", registry: "GOOGLE_ARTIFACT", username: "u", authToken: "t") { id } }`); !strings.Contains(strings.ToLower(body), "forbidden") || strings.Contains(body, "needs host") {
-		t.Errorf("GQL createRegistryCredential foreign GAR = %s, want forbidden", body)
+	if body := gql(admin, `mutation { createRegistryCredential(ownerId: "`+foreignWS+`", registry: "GOOGLE_ARTIFACT", host: "ghcr.io", username: "u", authToken: "t") { id } }`); !strings.Contains(strings.ToLower(body), "forbidden") || strings.Contains(body, "does not match") {
+		t.Errorf("GQL createRegistryCredential foreign mismatch = %s, want forbidden", body)
 	}
-	if body := mcpCall(reader, "tea-a", "create_registry_credential", map[string]any{"registry": "GOOGLE_ARTIFACT", "username": "u", "authToken": "t"}); !strings.Contains(strings.ToLower(body), "forbidden") || strings.Contains(body, "needs host") {
-		t.Errorf("MCP create_registry_credential reader GAR = %s, want forbidden", body)
+	if body := mcpCall(reader, "tea-a", "create_registry_credential", map[string]any{"registry": "GOOGLE_ARTIFACT", "host": "ghcr.io", "username": "u", "authToken": "t"}); !strings.Contains(strings.ToLower(body), "forbidden") || strings.Contains(body, "does not match") {
+		t.Errorf("MCP create_registry_credential reader mismatch = %s, want forbidden", body)
 	}
 	if body := mcpCall(reader, "tea-a", "create_registry_credential", map[string]any{"registry": "DOCKER", "username": "u", "authToken": "t", "expiresAt": "not-a-timestamp"}); !strings.Contains(strings.ToLower(body), "forbidden") || strings.Contains(body, "expiresAt") {
 		t.Errorf("MCP create_registry_credential reader expiresAt = %s, want forbidden", body)

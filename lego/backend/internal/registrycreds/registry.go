@@ -17,46 +17,50 @@ limitations under the License.
 package registrycreds
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/ecr"
+	"github.com/bex-co/bex/lego/types/registrylogin"
 )
 
-// renderRegistries is Render's registryCredentialRegistry enum (w4/420). bex
-// stores a registry host, a superset of it: the enum maps onto a host, and a
-// host maps back onto the enum when Render has a value for it.
-var renderRegistries = []string{"GITHUB", "GITLAB", "DOCKER", "GOOGLE_ARTIFACT", "AWS_ECR"}
+// renderRegistries is Render's registryCredentialRegistry enum (w4/420). A bex
+// credential stores its registry and may store a host too, bex's extension,
+// which also names a registry the enum has no value for.
+var renderRegistries = []string{"GITHUB", "GITLAB", "DOCKER", registrylogin.GoogleArtifact, registrylogin.AWSECR}
 
 // renderRegistryHosts are the enum values with one fixed host. Google
-// Artifact Registry and ECR hosts carry a project or account and region, so
-// those need an explicit host.
+// Artifact Registry and ECR hosts carry a location or an account and region,
+// so a credential for one names no host, and the image does (registryScope).
 var renderRegistryHosts = map[string]string{
 	"DOCKER": "docker.io",
 	"GITHUB": "ghcr.io",
 	"GITLAB": "registry.gitlab.com",
 }
 
-// renderRegistry is the enum value for a stored host, "" for a self-hosted
-// registry Render has no value for.
+// registryLabels name the registries whose credential may have no host, as
+// the dashboard labels them.
+var registryLabels = map[string]string{
+	registrylogin.GoogleArtifact: "Google Artifact",
+	registrylogin.AWSECR:         "AWS ECR",
+}
+
+// renderRegistry is the enum value for a host, "" for a self-hosted registry
+// Render has no value for.
 func renderRegistry(host string) string {
 	canonical, err := canonicalRegistryHost(host)
 	if err != nil {
 		return ""
 	}
-	for registry, fixed := range renderRegistryHosts {
-		if canonical == fixed {
+	for _, registry := range renderRegistries {
+		if canonical == renderRegistryHosts[registry] || registrylogin.Serves(registry, canonical) {
 			return registry
 		}
-	}
-	switch {
-	case canonical == "gcr.io" || strings.HasSuffix(canonical, ".gcr.io") || strings.HasSuffix(canonical, "-docker.pkg.dev"):
-		return "GOOGLE_ARTIFACT"
-	case ecr.IsHost(canonical):
-		return "AWS_ECR"
 	}
 	return ""
 }
@@ -71,30 +75,53 @@ func checkRenderRegistry(field, registry string) error {
 	return nil
 }
 
-// createHost resolves a create's registry and host: either alone, or both
-// when they agree.
-func createHost(registry, host string) (string, error) {
-	registry = strings.TrimSpace(registry)
-	if registry == "" {
-		return host, nil
+// registryScope is where a credential signs in: its one host, or, when it
+// names none, every host of its registry (w27/m1136). Every check, login and
+// pull Secret asks it, so none can send a token anywhere else.
+type registryScope struct {
+	// registry is Render's enum, "" for a self-hosted registry it cannot name.
+	registry string
+	// host is "" for a Google Artifact Registry or ECR credential created as
+	// Render's are, with a registry alone.
+	host string
+}
+
+// scopeOf is a stored credential's scope. A row a replica from before the
+// registry column wrote has only its host, which says the registry, and a row
+// stored before hosts were canonicalized may carry a scheme or an alias.
+func scopeOf(c store.RegistryCredential) registryScope {
+	scope := registryScope{registry: c.Registry, host: c.Host}
+	if canonical, err := canonicalRegistryHost(c.Host); err == nil {
+		scope.host = canonical
 	}
-	if err := checkRenderRegistry("registry", registry); err != nil {
-		return "", err
+	if scope.registry == "" {
+		scope.registry = renderRegistry(scope.host)
 	}
-	if strings.TrimSpace(host) == "" {
-		if fixed, ok := renderRegistryHosts[registry]; ok {
-			return fixed, nil
+	return scope
+}
+
+// createScope resolves a create's registry and host: either alone, or both
+// when they agree. The zero scope is a create that gave neither.
+func createScope(registry, host string) (registryScope, error) {
+	registry, host = strings.TrimSpace(registry), strings.TrimSpace(host)
+	if registry != "" {
+		if err := checkRenderRegistry("registry", registry); err != nil {
+			return registryScope{}, err
 		}
-		return "", fmt.Errorf("%w: registry %s needs host: its registry host names a project or account and region (e.g. us-docker.pkg.dev or 123456789012.dkr.ecr.us-east-1.amazonaws.com)", core.ErrBadRequest, registry)
 	}
-	if _, err := canonicalRegistryHost(host); err != nil {
-		return "", err
+	if host == "" {
+		return registryScope{registry: registry, host: renderRegistryHosts[registry]}, nil
 	}
-	if got := renderRegistry(host); got != registry {
+	canonical, err := canonicalRegistryHost(host)
+	if err != nil {
+		return registryScope{}, err
+	}
+	got := renderRegistry(canonical)
+	if registry != "" && got != registry {
 		// registry passed the enum check; host is the caller's and stays out.
-		return "", fmt.Errorf("%w: registry %s does not match host; %s takes %s", core.ErrBadRequest, registry, registry, registryHostRule(registry))
+		return registryScope{}, fmt.Errorf("%w: registry %s does not match host; %s takes %s", core.ErrBadRequest, registry, registry, registryHostRule(registry))
 	}
-	return host, nil
+	return registryScope{registry: got, host: canonical}, nil
 }
 
 // registryHostRule names the hosts an enum value covers, as renderRegistry
@@ -102,23 +129,52 @@ func createHost(registry, host string) (string, error) {
 // one the caller sent.
 func registryHostRule(registry string) string {
 	switch registry {
-	case "GOOGLE_ARTIFACT":
+	case registrylogin.GoogleArtifact:
 		return "gcr.io, a *.gcr.io host or a *-docker.pkg.dev host"
-	case "AWS_ECR":
+	case registrylogin.AWSECR:
 		return "an <account>.dkr.ecr.<region>.amazonaws.com host, or the FIPS, dual-stack or China form of one"
 	}
 	return renderRegistryHosts[registry]
 }
 
-// registryLogin is what a stored credential for host signs in with: every read
-// and pull Secret takes it, so none sends a username the registry refuses.
-// Render has an ECR credential name the AWS account ID as its Username
+// serves reports whether the credential signs in to host (a registryHost
+// result).
+func (r registryScope) serves(host string) bool {
+	if r.host != "" {
+		return r.host == foldRegistryHost(host)
+	}
+	return registrylogin.Serves(r.registry, host)
+}
+
+// name is the credential's own host, else its registry's label: what an
+// unnamed credential is called and what a refusal names.
+func (r registryScope) name() string { return cmp.Or(r.host, registryLabels[r.registry]) }
+
+// login is what the credential signs in with: every read and pull Secret takes
+// it, so none sends a username the registry refuses. Render has an ECR
+// credential name the AWS account ID as its Username
 // (render.com/docs/deploying-an-image), and ECR takes only its own login name,
-// so an ECR host gets that one whatever is stored. The stored username stays
-// what the user entered and is what every surface shows.
-func registryLogin(host, username, password string) registryread.Credential {
-	if renderRegistry(host) == "AWS_ECR" {
+// so an ECR credential gets that one whatever is stored. The stored username
+// stays what the user entered and is what every surface shows.
+func (r registryScope) login(username, password string) registryread.Credential {
+	if r.registry == registrylogin.AWSECR {
 		username = ecr.LoginName
 	}
 	return registryread.Credential{Username: username, Password: password}
+}
+
+// checkReplaces refuses r as a replacement for old unless both are for one
+// registry and, where each names a host, one host. When only one names a host,
+// the images decide (checkReplacementImages).
+func (r registryScope) checkReplaces(old registryScope) error {
+	if old.host != "" && r.host != "" {
+		if r.host != old.host {
+			return fmt.Errorf("%w: replacement must use the same registry host", core.ErrBadRequest)
+		}
+		return nil
+	}
+	if r.registry != old.registry {
+		return fmt.Errorf("%w: replacement must use the same registry", core.ErrBadRequest)
+	}
+	return nil
 }

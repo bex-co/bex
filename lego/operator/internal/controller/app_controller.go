@@ -1477,7 +1477,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		r.setBuildingPhase(ctx, app, reasonBuildQueued, wait, holdBuild(app, appv1alpha1.BuildHoldDatastore, time.Now()))
 		return halt(ctrl.Result{RequeueAfter: buildDatastoreWaitRequeue}, nil)
 	}
-	buildRegistryPullSecret, err := r.prepareBuildRegistrySecret(ctx, app, buildNs, builder)
+	buildRegistryPullSecret, buildPullRegistry, err := r.prepareBuildRegistrySecret(ctx, app, buildNs, builder)
 	if err != nil {
 		return halt(r.fail(ctx, app, appv1alpha1.ReasonBuildFailed, fmt.Errorf("preparing Docker-build registry credential: %w", err)))
 	}
@@ -1533,6 +1533,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		PushSecret:           r.buildJobPushSecret(app),
 		SharedPushCredential: r.PerAppRegistry == nil,
 		PullSecret:           buildRegistryPullSecret,
+		PullRegistry:         buildPullRegistry,
 		RegistryConfig:       usesBuildRegistryConfig(app, builder),
 		BuildCache:           r.buildCacheAllowed(),
 		CacheStore:           r.buildCacheStore(ctx, app, buildClient, buildNs),

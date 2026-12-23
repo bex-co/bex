@@ -33,10 +33,13 @@ import (
 type RegistryCredential struct {
 	ID          string
 	WorkspaceID string
-	// Name is a human display label (Render's registryCredential.name) — the
-	// caller may leave it empty at creation, in which case CreateRegistryCredential
-	// defaults it to host.
-	Name      string
+	// Name is a human display label (Render's registryCredential.name).
+	Name string
+	// Registry is Render's registry enum, "" for a self-hosted registry it has
+	// no value for and for a row a replica from before the column wrote.
+	Registry string
+	// Host is the one registry host the credential serves, "" when it serves
+	// every host of Registry.
 	Host      string
 	Username  string
 	ExpiresAt *time.Time
@@ -45,26 +48,23 @@ type RegistryCredential struct {
 	UpdatedAt time.Time
 }
 
-const registryCredentialColumns = `id, workspace_id, name, host, username, expires_at, created_by, created_at, updated_at`
+const registryCredentialColumns = `id, workspace_id, name, registry, host, username, expires_at, created_by, created_at, updated_at`
 
 func scanRegistryCredential(row pgx.Row) (RegistryCredential, error) {
 	var c RegistryCredential
-	err := row.Scan(&c.ID, &c.WorkspaceID, &c.Name, &c.Host, &c.Username, &c.ExpiresAt, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.WorkspaceID, &c.Name, &c.Registry, &c.Host, &c.Username, &c.ExpiresAt, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt)
 	return c, err
 }
 
-// CreateRegistryCredential mints a new credential row (id.New(id.RegistryCredential))
-// and inserts it. The caller writes the secret to OpenBao itself — this method
-// only ever touches metadata. An empty name defaults to host.
-func (s *PGStore) CreateRegistryCredential(ctx context.Context, workspaceID, name, host, username, createdBy string, expiresAt *time.Time) (RegistryCredential, error) {
-	if name == "" {
-		name = host
-	}
-	c := RegistryCredential{ID: ids.New(ids.RegistryCredential), WorkspaceID: workspaceID, Name: name, Host: host, Username: username, ExpiresAt: expiresAt, CreatedBy: createdBy}
+// CreateRegistryCredential inserts c under a new id (id.RegistryCredential).
+// The caller writes the secret to OpenBao itself — this method only ever
+// touches metadata.
+func (s *PGStore) CreateRegistryCredential(ctx context.Context, c RegistryCredential) (RegistryCredential, error) {
+	c.ID = ids.New(ids.RegistryCredential)
 	err := s.Pool.QueryRow(ctx,
-		`INSERT INTO registry_credentials (id, workspace_id, name, host, username, expires_at, created_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at, updated_at`,
-		c.ID, c.WorkspaceID, c.Name, c.Host, c.Username, c.ExpiresAt, c.CreatedBy,
+		`INSERT INTO registry_credentials (id, workspace_id, name, registry, host, username, expires_at, created_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING created_at, updated_at`,
+		c.ID, c.WorkspaceID, c.Name, c.Registry, c.Host, c.Username, c.ExpiresAt, c.CreatedBy,
 	).Scan(&c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return RegistryCredential{}, classify("registry credential", err)

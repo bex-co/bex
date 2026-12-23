@@ -33,9 +33,9 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
-	"github.com/bex-co/bex/lego/types/ecr"
 	"github.com/bex-co/bex/lego/types/imageplatform"
 	"github.com/bex-co/bex/lego/types/netutil"
+	"github.com/bex-co/bex/lego/types/registrylogin"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -307,7 +307,7 @@ func classify(err error, host string, withCredential bool, timeout time.Duration
 	var terr *transport.Error
 	if errors.As(err, &terr) {
 		registryAPI := terr.Request != nil && terr.Request.URL != nil && strings.HasPrefix(terr.Request.URL.Path, "/v2/")
-		if withCredential && registryAPI && ecr.IsHost(host) && ecrRefusedLogin(terr) {
+		if withCredential && registryAPI && registrylogin.Serves(registrylogin.AWSECR, host) && ecrRefusedLogin(terr) {
 			return Refused(FailureInvalidRegistryCredential, "the registry refused the credential")
 		}
 		switch terr.StatusCode {

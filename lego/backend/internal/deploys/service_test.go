@@ -1033,6 +1033,8 @@ type fakePullSecretPreparer struct {
 	// credentials maps each credential that still exists to its pull Secret.
 	credentials map[string]string
 	refreshed   []string
+	// images is the image each refresh was for.
+	images []string
 }
 
 func (f *fakePullSecretPreparer) EnsurePullSecret(_ context.Context, _ *appv1alpha1.App) (string, error) {
@@ -1040,8 +1042,9 @@ func (f *fakePullSecretPreparer) EnsurePullSecret(_ context.Context, _ *appv1alp
 	return f.name, nil
 }
 
-func (f *fakePullSecretPreparer) EnsureCredentialPullSecret(_ context.Context, _ *appv1alpha1.App, credentialID string) (string, error) {
+func (f *fakePullSecretPreparer) EnsureCredentialPullSecret(_ context.Context, _ *appv1alpha1.App, image, credentialID string) (string, error) {
 	f.refreshed = append(f.refreshed, credentialID)
+	f.images = append(f.images, image)
 	return f.credentials[credentialID], nil
 }
 

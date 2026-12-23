@@ -92,8 +92,6 @@ describe("CreateRegistryCredentialDialog (w4/m670: Render's Add Credential)", ()
       "href",
       "https://bex.co/docs/platform/docker-deploys#use-a-private-registry",
     );
-    // No registry host until a registry needs one.
-    expect(within(dialog).queryByLabelText("Registry host")).toBeNull();
   });
 
   it("offers Render's five registries, in its order and with its labels", async () => {
@@ -107,23 +105,29 @@ describe("CreateRegistryCredentialDialog (w4/m670: Render's Add Credential)", ()
   });
 
   it.each([
-    ["GitHub", "GITHUB", "ghcr.io"],
-    ["GitLab", "GITLAB", "registry.gitlab.com"],
-    ["Docker", "DOCKER", "docker.io"],
+    ["GitHub", "GITHUB"],
+    ["GitLab", "GITLAB"],
+    ["Docker", "DOCKER"],
+    ["Google Artifact", "GOOGLE_ARTIFACT"],
+    ["AWS ECR", "AWS_ECR"],
   ])(
-    "sends %s as registry %s with no host, and hands the new id over",
+    // Render's four fields for every registry: no host (w27/m1136).
+    "sends %s as registry %s from Render's four fields, and hands the new id over",
     async (label, registry) => {
       create.mockResolvedValue("rgc-new");
       const { user, dialog, onCreated } = await openDialog();
       await fillRequired(user, dialog, label);
-      expect(within(dialog).queryByLabelText("Registry host")).toBeNull();
+      expect(
+        within(dialog)
+          .getAllByLabelText(/./, { selector: "input, [role=combobox]" })
+          .map((field) => field.id),
+      ).toEqual(["rc-name", "rc-registry", "rc-username", "rc-auth-token"]);
       await user.click(
         within(dialog).getByRole("button", { name: "Add Credential" }),
       );
 
       expect(create).toHaveBeenCalledWith({
         registry,
-        host: undefined,
         username: "alice",
         authToken: "hunter2",
         name: "Private GHCR",
@@ -132,51 +136,6 @@ describe("CreateRegistryCredentialDialog (w4/m670: Render's Add Credential)", ()
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     },
   );
-
-  it.each([
-    ["Google Artifact", "GOOGLE_ARTIFACT", "us-docker.pkg.dev"],
-    ["AWS ECR", "AWS_ECR", "123456789012.dkr.ecr.us-east-1.amazonaws.com"],
-  ])(
-    "asks %s for its registry host and sends both",
-    async (label, registry, host) => {
-      create.mockResolvedValue("rgc-new");
-      const { user, dialog } = await openDialog();
-      await fillRequired(user, dialog, label);
-      const add = within(dialog).getByRole("button", {
-        name: "Add Credential",
-      });
-      const hostField = within(dialog).getByLabelText("Registry host");
-      expect(hostField).toHaveAttribute("placeholder", host);
-      expect(add).toBeDisabled(); // the host is required here
-
-      await fill(user, hostField, host);
-      expect(add).toBeEnabled();
-      await user.click(add);
-      expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({ registry, host }),
-      );
-    },
-  );
-
-  it("marks a host of another registry, the pair bex-api refuses", async () => {
-    const { user, dialog } = await openDialog();
-    await fillRequired(user, dialog, "Google Artifact");
-    const host = await fill(
-      user,
-      within(dialog).getByLabelText("Registry host"),
-      "ghcr.io",
-    );
-    expect(host).toHaveAttribute("aria-invalid", "true");
-    expect(host).toHaveAccessibleDescription(
-      "Enter a Google Artifact host, such as us-docker.pkg.dev.",
-    );
-    expect(
-      within(dialog).getByRole("button", { name: "Add Credential" }),
-    ).toBeDisabled();
-
-    await fill(user, host, "europe-west1-docker.pkg.dev");
-    expect(host).not.toHaveAttribute("aria-invalid", "true");
-  });
 
   it("shows Render's help for the chosen registry, its token page prefilled with the name", async () => {
     const { user, dialog } = await openDialog();
@@ -290,42 +249,6 @@ describe("CreateRegistryCredentialDialog (w4/m670: Render's Add Credential)", ()
 
   // w21/053: what the server refuses is marked in the field and holds Add.
   describe("field rules (w21/053)", () => {
-    it.each(["us-docker.pkg.dev/project/repo", "my registry.io"])(
-      "marks the host %j and holds Add",
-      async (value) => {
-        const { user, dialog } = await openDialog();
-        await fillRequired(user, dialog, "Google Artifact");
-        const host = await fill(
-          user,
-          within(dialog).getByLabelText("Registry host"),
-          value,
-        );
-        expect(host).toHaveAttribute("aria-invalid", "true");
-        expect(host).toHaveAccessibleDescription(/without a path/);
-        expect(
-          within(dialog).getByRole("button", { name: "Add Credential" }),
-        ).toBeDisabled();
-      },
-    );
-
-    it("still accepts a pasted URL the server canonicalizes", async () => {
-      create.mockResolvedValue("rgc-new");
-      const { user, dialog } = await openDialog();
-      await fillRequired(user, dialog, "Google Artifact");
-      const host = await fill(
-        user,
-        within(dialog).getByLabelText("Registry host"),
-        "https://US-DOCKER.PKG.DEV/",
-      );
-      expect(host).not.toHaveAttribute("aria-invalid", "true");
-      await user.click(
-        within(dialog).getByRole("button", { name: "Add Credential" }),
-      );
-      expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({ host: "https://US-DOCKER.PKG.DEV/" }),
-      );
-    });
-
     it("marks a username with a tab and a 300-byte username", async () => {
       const { user, dialog } = await openDialog();
       await fillRequired(user, dialog);

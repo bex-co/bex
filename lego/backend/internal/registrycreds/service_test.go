@@ -43,15 +43,10 @@ type fakeStore struct {
 
 func newFakeStore() *fakeStore { return &fakeStore{rows: map[string]store.RegistryCredential{}} }
 
-func (f *fakeStore) CreateRegistryCredential(_ context.Context, workspaceID, name, host, username, createdBy string, expiresAt *time.Time) (store.RegistryCredential, error) {
-	if name == "" {
-		name = host
-	}
-	now := time.Now().UTC()
-	c := store.RegistryCredential{
-		ID: ids.New(ids.RegistryCredential), WorkspaceID: workspaceID, Name: name, Host: host, Username: username,
-		ExpiresAt: expiresAt, CreatedBy: createdBy, CreatedAt: now, UpdatedAt: now,
-	}
+func (f *fakeStore) CreateRegistryCredential(_ context.Context, c store.RegistryCredential) (store.RegistryCredential, error) {
+	c.ID = ids.New(ids.RegistryCredential)
+	c.CreatedAt = time.Now().UTC()
+	c.UpdatedAt = c.CreatedAt
 	f.rows[c.ID] = c
 	return c, nil
 }

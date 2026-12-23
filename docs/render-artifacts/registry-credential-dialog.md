@@ -40,8 +40,8 @@ Title **Add Credential**. Description "Learn more about storing external [regist
 
 ## What bex takes from it (w4/m670)
 
-- The dialog asks for Name, Registry, Username and Personal Access Token in Render's order, with Render's labels, its per-registry help and links, and its submit and cancel labels. Name is required, as Render requires it, though the API keeps defaulting a missing name to the host.
-- bex stores a registry host for the pull secret. The three registries with one host send `registry` alone. Google Artifact and AWS ECR also ask for the **Registry host**, the `host` extension [ADR018](../ADR018/deployment-sources-iac.md) records for them, and send both. GraphQL `createRegistryCredential(registry:)` resolves them with REST's code.
+- The dialog asks for Name, Registry, Username and Personal Access Token in Render's order, with Render's labels, its per-registry help and links, and its submit and cancel labels. Name is required, as Render requires it, though the API keeps defaulting a missing name to the host, or to the registry's label when there is none.
+- It sends `registry` and no host, for all five registries. Until w27/m1136 (2026-12-23) Google Artifact and AWS ECR also asked for a **Registry host**, because bex kept one host per credential. [ADR018](../ADR018/deployment-sources-iac.md) § Registry credentials (private images) records how a credential without a host serves its registry. GraphQL `createRegistryCredential(registry:)` resolves the registry with REST's code.
 - The help link goes to bex's own page, [bex.co/docs/platform/docker-deploys#use-a-private-registry](https://bex.co/docs/platform/docker-deploys#use-a-private-registry).
 - Every Credential dropdown starts with Add credential and a separator. Choosing it opens the dialog in place, and the new credential is selected. bex keeps its explicit "No credential — public image" item, because its select has no clear button.
 - A self-hosted registry (any other host) can still be added through REST, GraphQL and MCP, and its credentials list, bind, edit and delete as before. The Edit dialog shows its host as the registry.

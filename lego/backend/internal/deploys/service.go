@@ -105,9 +105,9 @@ type CommitResolver interface {
 type PullSecretPreparer interface {
 	EnsurePullSecret(ctx context.Context, app *appv1alpha1.App) (string, error)
 	// EnsureCredentialPullSecret refreshes credentialID's pull Secret for app
-	// from its stored token, for a Restart or rollback whose release recorded
-	// it (w8/m529). "": the credential is gone.
-	EnsureCredentialPullSecret(ctx context.Context, app *appv1alpha1.App, credentialID string) (string, error)
+	// from its stored token, for a Restart or rollback whose release runs image
+	// and recorded that credential (w8/m529). "": the credential is gone.
+	EnsureCredentialPullSecret(ctx context.Context, app *appv1alpha1.App, image, credentialID string) (string, error)
 }
 
 // DeployView is the neutral projection of a store.Deploy the adapters render

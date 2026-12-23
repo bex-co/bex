@@ -148,7 +148,7 @@ func TestRegistryAndHostRefusalsNeverEchoTheValue(t *testing.T) {
 }
 
 func createHostErr(registry, host string) string {
-	_, err := createHost(registry, host)
+	_, err := createScope(registry, host)
 	if err == nil {
 		return ""
 	}

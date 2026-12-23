@@ -70,21 +70,21 @@ func (s *Service) IsDeployableImage(ctx context.Context, imageURL, credentialID 
 	}
 	var cred *registryread.Credential
 	if credentialID != "" {
-		// The deploy's pull secret names one registry host; another host's image
-		// would be pulled anonymously and the credential never used.
-		if host := registryHost(imageURL); !sameRegistryHost(row.Host, host) {
-			return registryread.Refused(registryread.FailureInvalidRegistryCredential, credentialHostRule(row.Host)), nil
+		// The deploy signs in to the credential's own registry alone; another
+		// host's image would be pulled anonymously and the credential never used.
+		scope := scopeOf(row)
+		if !scope.serves(registryHost(imageURL)) {
+			return registryread.Refused(registryread.FailureInvalidRegistryCredential, scope.mismatch()), nil
 		}
 		// The stored secret is used on an uncached decision only.
 		if err := s.AuthorizeFresh(ctx, core.RelCanView); err != nil {
 			return registryread.Verdict{}, err
 		}
-		password, err := s.storedSecret(ctx, workspace, row.ID)
+		stored, err := s.storedCredential(ctx, row)
 		if err != nil {
 			return registryread.Verdict{}, err
 		}
-		login := registryLogin(row.Host, row.Username, password)
-		cred = &login
+		cred = &stored.login
 	}
 
 	checker := s.imageChecker()

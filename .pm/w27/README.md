@@ -5,7 +5,6 @@
 ## Milestones
 
 - [ ] **m1135** — **BLOCKED (your decision, `/unblock w27`: definition of done 3 asks for 35% fewer head series on production, and they fell 25%: this exporter's cut was 32% of them, and more pods were replaced afterwards. A, recommended: accept 25% and close, since kube-state-metrics itself fell 84% and w27/009 holds the rest. B: keep 35%, and the milestone waits for w27/009. Then w27/m1135/t007)** — [kube-state-metrics exports only the series something reads](blocked/m1135/README.md) (7 tasks, ~3h50m; w27/m1135/t001, w27/m1135/t002, w27/m1135/t003, w27/m1135/t005 and w27/m1135/t006 done in `7787455e33`; w27/m1135/t004 measured production on 2026-12-23: 41,077 series are now 6,434, every listed metric kept its samples, and no alert changed state because of it) ← from the same brainstorm, item 4, verified on production; 38,021 of its 43,803 series were read by nothing
-- [ ] **m1136** — [A Google Artifact or ECR credential needs no host, as on Render](m1136/README.md) (11 tasks, ~9h15m) ← from `/pm-brainstorm one aspect of render parity for w27`, 2026-12-23, item 3, verified before filing
 
 ## Inbox
 
@@ -17,6 +16,7 @@
 
 ## Closed
 
+- [x] **m1136** — [A Google Artifact or ECR credential needs no host, as on Render](done/m1136/README.md) (11 tasks) ← from `/pm-brainstorm one aspect of render parity for w27`, 2026-12-23, item 3 — **DONE 2026-12-23**: one credential serves every account, region and location of its registry, in image services and Dockerfile builds, and its token goes to no other host. A real private ECR or Google pull is still unproven (w7/m873)
 - [x] **006** — [An ECR credential entered as Render instructs can pull](done/006.md) (~60m) ← from `/pm-brainstorm one aspect of render parity for w27`, 2026-12-23, item 1 — **DONE 2026-12-23**: bex signs in to an ECR host as `AWS` whatever username is stored, and names the credential when ECR refuses it; a pull of a real private ECR image needs an AWS account and is not verified
 - [x] **m1134** — [Month-to-date bandwidth and the Outbound Bandwidth chart read each completed hour from Prometheus once](done/m1134/README.md) (7 tasks) ← from `/pm-brainstorm analyze performance optimizations for telemetry`, 2026-12-14, item 2 — **DONE 2026-12-23** (`0d34442c68`): the figures are the old queries' on three services, and `monthToDateBandwidth` has a p95 of 0.42 s over 48 hours on production (2.4 s before); a replica's first read still grows with the month (w27/008)
 - [x] **001** — [The metrics-stream exporter reads OpenBao outside its lock, and Prometheus keeps its counters](done/001.md) (~45m) ← from the `/pm-brainstorm` of 2026-12-14, item 5 — **DONE 2026-12-21** (`b5ae16bd00`): each workspace's push reads its token on its own, and production's Prometheus has `bex_metrics_exporter_points_sent_total`

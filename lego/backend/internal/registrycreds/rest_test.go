@@ -364,8 +364,10 @@ func TestRESTListHonorsRenderFilters(t *testing.T) {
 	}
 }
 
-// Render's registry enum maps onto a host on create, back from it on every
-// read, and must agree with a host sent alongside it (w4/420).
+// Render's exact create and PATCH bodies work for its five registries: three
+// have one fixed host, and a Google Artifact Registry or ECR credential names
+// none (w27/m1136). Every read carries the registry back, a host only when the
+// credential has one, and a host sent alongside must agree (w4/420).
 func TestRESTAcceptsRendersRegistryEnum(t *testing.T) {
 	_, mux := testMux()
 	do := func(method, path, body string) (int, map[string]any) {
@@ -380,6 +382,8 @@ func TestRESTAcceptsRendersRegistryEnum(t *testing.T) {
 		{`{"name":"a","registry":"DOCKER","username":"u","authToken":"t"}`, "DOCKER", "docker.io"},
 		{`{"name":"b","registry":"GITHUB","username":"u","authToken":"t"}`, "GITHUB", "ghcr.io"},
 		{`{"name":"c","registry":"GITLAB","username":"u","authToken":"t"}`, "GITLAB", "registry.gitlab.com"},
+		{`{"name":"d","registry":"GOOGLE_ARTIFACT","username":"u","authToken":"t","ownerId":""}`, "GOOGLE_ARTIFACT", ""},
+		{`{"name":"e","registry":"AWS_ECR","username":"u","authToken":"t","ownerId":""}`, "AWS_ECR", ""},
 		{`{"name":"d","registry":"GOOGLE_ARTIFACT","host":"us-docker.pkg.dev","username":"u","authToken":"t"}`, "GOOGLE_ARTIFACT", "us-docker.pkg.dev"},
 		{`{"name":"e","registry":"AWS_ECR","host":"123456789012.dkr.ecr.us-east-1.amazonaws.com","username":"u","authToken":"t"}`, "AWS_ECR", "123456789012.dkr.ecr.us-east-1.amazonaws.com"},
 		{`{"name":"e","registry":"AWS_ECR","host":"123456789012.dkr.ecr-fips.us-east-1.amazonaws.com","username":"u","authToken":"t"}`, "AWS_ECR", "123456789012.dkr.ecr-fips.us-east-1.amazonaws.com"},
@@ -393,7 +397,8 @@ func TestRESTAcceptsRendersRegistryEnum(t *testing.T) {
 		}
 		code, got := do("GET", "/v1/registrycredentials/"+created["id"].(string), "")
 		registry, _ := got["registry"].(string)
-		if code != http.StatusOK || registry != tc.registry || got["host"] != tc.host {
+		host, hasHost := got["host"].(string)
+		if code != http.StatusOK || registry != tc.registry || host != tc.host || hasHost != (tc.host != "") {
 			t.Errorf("read of %s = %d registry=%q host=%v, want %q %q", tc.body, code, registry, got["host"], tc.registry, tc.host)
 		}
 		if tc.registry != "" {
@@ -404,7 +409,7 @@ func TestRESTAcceptsRendersRegistryEnum(t *testing.T) {
 		}
 	}
 	for body, field := range map[string]string{
-		`{"name":"x","registry":"GOOGLE_ARTIFACT","username":"u","authToken":"t"}`:           "needs host",
+		`{"name":"x","username":"u","authToken":"t"}`:                                        "registry or host, username, and secret are required",
 		`{"name":"x","registry":"GITHUB","host":"docker.io","username":"u","authToken":"t"}`: "does not match host",
 		`{"name":"x","registry":"QUAY","username":"u","authToken":"t"}`:                      "registry must be one of",
 	} {
@@ -412,9 +417,31 @@ func TestRESTAcceptsRendersRegistryEnum(t *testing.T) {
 			t.Errorf("create %s = %d %v, want a 400 saying %q", body, code, out, field)
 		}
 	}
-	_, created := do("POST", "/v1/registrycredentials", `{"name":"h","registry":"GITHUB","username":"u","authToken":"t"}`)
-	if code, out := do("PATCH", "/v1/registrycredentials/"+created["id"].(string), `{"registry":"DOCKER"}`); code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(out), "does not match") {
-		t.Errorf("PATCH to another registry = %d %v, want a named 400", code, out)
+	for registry, name := range map[string]string{"GITHUB": "ghcr.io", "AWS_ECR": "AWS ECR"} {
+		_, created := do("POST", "/v1/registrycredentials", `{"registry":"`+registry+`","username":"u","authToken":"t"}`)
+		if created["name"] != name {
+			t.Errorf("an unnamed %s credential is called %v, want %q", registry, created["name"], name)
+		}
+		if code, out := do("PATCH", "/v1/registrycredentials/"+created["id"].(string), `{"registry":"DOCKER"}`); code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(out), "does not match this credential, which is for "+name) {
+			t.Errorf("PATCH of a %s credential to another registry = %d %v, want a 400 naming %q", registry, code, out, name)
+		}
+	}
+	// The type filter reads the credential's registry, with a host or without.
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/registrycredentials?type=AWS_ECR", nil))
+	var listed []map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &listed)
+	hosted := 0
+	for _, row := range listed {
+		if row["registry"] != "AWS_ECR" {
+			t.Errorf("?type=AWS_ECR lists %v", row)
+		}
+		if row["host"] != nil {
+			hosted++
+		}
+	}
+	if len(listed) != 5 || hosted != 3 {
+		t.Errorf("?type=AWS_ECR lists %d credentials, %d of them with a host; want 5 and 3", len(listed), hosted)
 	}
 }
 

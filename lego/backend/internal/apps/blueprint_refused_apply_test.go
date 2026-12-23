@@ -574,6 +574,10 @@ func (c hostBoundCredentials) MaterializePullSecret(_ context.Context, _ string,
 	return a.Name + "-registry-pull", true, nil
 }
 
+func (hostBoundCredentials) RefreshHistoricalPullSecret(_ context.Context, _ string, a *appv1alpha1.App, _, _ string) (string, error) {
+	return a.Name + "-registry-pull", nil
+}
+
 func (hostBoundCredentials) ResolveCredentialNames(context.Context, string, []string) map[string]string {
 	return nil
 }

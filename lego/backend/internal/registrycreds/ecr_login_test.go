@@ -18,14 +18,10 @@ package registrycreds
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"slices"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
@@ -48,8 +44,15 @@ func TestRegistryLogin(t *testing.T) {
 		"docker.io":                                       account,
 		"registry.example.com:5000":                       account,
 	} {
-		if got := registryLogin(host, account, "token"); got != (registryread.Credential{Username: want, Password: "token"}) {
-			t.Errorf("registryLogin(%q) = %+v, want the name %q", host, got, want)
+		scope := registryScope{registry: renderRegistry(host), host: host}
+		if got := scope.login(account, "token"); got != (registryread.Credential{Username: want, Password: "token"}) {
+			t.Errorf("the login for %q = %+v, want the name %q", host, got, want)
+		}
+	}
+	// A credential that names only its registry signs in by the registry.
+	for registry, want := range map[string]string{"AWS_ECR": "AWS", "GOOGLE_ARTIFACT": account} {
+		if got := (registryScope{registry: registry}).login(account, "token"); got.Username != want {
+			t.Errorf("the login of a hostless %s credential is named %q, want %q", registry, got.Username, want)
 		}
 	}
 }
@@ -102,7 +105,7 @@ func TestEveryRegistryLoginUsesTheRegistrysName(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("materialize: ok %v, %v", ok, err)
 			}
-			wantPullLogin(t, s, name, tc.host, tc.login, tc.token)
+			wantPullHosts(t, s, "bound", name, []string{tc.host}, "", tc.login, tc.token)
 
 			// A replacement with a new credential, then with a stored one.
 			if result, err := s.ValidateRegistryCredentialUpdate(ctx, old.ID, "", &request); err != nil || !result.Valid {
@@ -119,7 +122,7 @@ func TestEveryRegistryLoginUsesTheRegistrysName(t *testing.T) {
 			if err := s.UpdateRegistryCredentialOnServices(ctx, old.ID, replacement.ID); err != nil {
 				t.Fatalf("replacement by a stored credential: %v", err)
 			}
-			wantPullLogin(t, s, appv1alpha1.ExternalRegistryPullSecretName("web", replacement.ID), tc.host, tc.login, tc.token)
+			wantPullHosts(t, s, "replaced", appv1alpha1.ExternalRegistryPullSecretName("web", replacement.ID), []string{tc.host}, "", tc.login, tc.token)
 
 			// The refresh a restart or rollback makes, through the replaced
 			// credential's Secret.
@@ -127,11 +130,11 @@ func TestEveryRegistryLoginUsesTheRegistrysName(t *testing.T) {
 			if _, err := s.Update(ctx, replacement.ID, UpdateRequest{Secret: &rotated}); err != nil {
 				t.Fatal(err)
 			}
-			name, err = s.DeployPullSecretSource().RefreshHistoricalPullSecret(ctx, core.DefaultTenant, app, old.ID)
+			name, err = s.DeployPullSecretSource().RefreshHistoricalPullSecret(ctx, core.DefaultTenant, app, image, old.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantPullLogin(t, s, name, tc.host, tc.login, rotated)
+			wantPullHosts(t, s, "refreshed", name, []string{tc.host}, "", tc.login, rotated)
 
 			logins := reg.Logins()
 			if len(logins) == 0 || slices.ContainsFunc(logins, func(login string) bool { return login != tc.login }) {
@@ -143,24 +146,5 @@ func TestEveryRegistryLoginUsesTheRegistrysName(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// wantPullLogin checks the login the pull Secret name holds for host, in both
-// forms pullers read.
-func wantPullLogin(t *testing.T, s *Service, name, host, username, password string) {
-	t.Helper()
-	var secret corev1.Secret
-	if err := s.Client.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: name}, &secret); err != nil {
-		t.Fatal(err)
-	}
-	type login struct{ Username, Password, Auth string }
-	var doc struct{ Auths map[string]login }
-	if err := json.Unmarshal(secret.Data[corev1.DockerConfigJsonKey], &doc); err != nil {
-		t.Fatal(err)
-	}
-	want := login{username, password, base64.StdEncoding.EncodeToString([]byte(username + ":" + password))}
-	if got := doc.Auths[host]; got != want || len(doc.Auths) != 1 {
-		t.Fatalf("pull Secret %s holds %+v, want %+v for %s alone", name, doc.Auths, want, host)
 	}
 }

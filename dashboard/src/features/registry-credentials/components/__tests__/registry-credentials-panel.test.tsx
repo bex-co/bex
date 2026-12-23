@@ -467,6 +467,60 @@ describe("RegistryCredentialsPanel — overflow menu (w1/222)", () => {
     expect(remove).toHaveBeenCalledWith("rgc-1", "GHCR prod", 2);
   });
 
+  // w27/m1136: two credentials without a host are not each other's
+  // replacement unless they are for one registry, as bex-api checks.
+  it("offers a credential without a host only its own registry's others", async () => {
+    const ecr = { registry: "AWS_ECR" as const, host: "" };
+    state.credentials = [
+      cred({ ...ecr, name: "ECR" }),
+      cred({ ...ecr, id: "rgc-2", name: "ECR next" }),
+      cred({
+        ...ecr,
+        id: "rgc-3",
+        name: "ECR east",
+        host: "123456789012.dkr.ecr.us-east-1.amazonaws.com",
+      }),
+      cred({
+        id: "rgc-4",
+        name: "Google",
+        registry: "GOOGLE_ARTIFACT",
+        host: "",
+      }),
+      cred({ id: "rgc-5", name: "GitHub" }),
+    ];
+    boundServices = [{ id: "srv-1", name: "web" }];
+    validate.mockResolvedValue({ valid: true });
+    const user = await openMenu("ECR");
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    const choice = dialog.getByLabelText("Replacement credential");
+    expect(
+      within(choice)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([
+      "Select a credential",
+      "ECR next",
+      "ECR east",
+      "Add a new credential",
+    ]);
+
+    await user.selectOptions(choice, "Add a new credential");
+    await user.type(dialog.getByLabelText("Username"), "123456789012");
+    await user.type(
+      dialog.getByLabelText("Personal Access Token"),
+      "test-token",
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "Validate replacement" }),
+    );
+    expect(validate).toHaveBeenCalledWith(
+      expect.objectContaining({ registryType: "AWS_ECR", host: "" }),
+    );
+    // Unnamed, it is called what bex-api will call it.
+    expect(dialog.getByText("AWS ECR")).toBeInTheDocument();
+  });
+
   it("reuses a newly saved replacement when moving the bindings must be retried", async () => {
     state.credentials = [cred()];
     boundServices = [{ id: "srv-1", name: "web" }];

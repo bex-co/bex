@@ -729,7 +729,7 @@ func assertRegistryCredentials(ctx context.Context, t *testing.T, s *PGStore, te
 		t.Fatalf("create other tenant: %v", err)
 	}
 
-	c, err := s.CreateRegistryCredential(ctx, ten.ID, "", "ghcr.io", "alice", "alice@example.com", nil)
+	c, err := s.CreateRegistryCredential(ctx, RegistryCredential{WorkspaceID: ten.ID, Name: "GHCR", Host: "ghcr.io", Username: "alice", CreatedBy: "alice@example.com"})
 	if err != nil {
 		t.Fatalf("create registry credential: %v", err)
 	}
@@ -739,12 +739,8 @@ func assertRegistryCredentials(ctx context.Context, t *testing.T, s *PGStore, te
 	if c.CreatedAt.IsZero() || c.UpdatedAt.IsZero() {
 		t.Errorf("timestamps not set: %+v", c)
 	}
-	if c.Name != "ghcr.io" {
-		t.Errorf("empty name should default to host: %q", c.Name)
-	}
-
 	expires := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	c2, err := s.CreateRegistryCredential(ctx, ten.ID, "Docker Hub prod", "docker.io", "bob", "bob@example.com", &expires)
+	c2, err := s.CreateRegistryCredential(ctx, RegistryCredential{WorkspaceID: ten.ID, Name: "Docker Hub prod", Host: "docker.io", Username: "bob", CreatedBy: "bob@example.com", ExpiresAt: &expires})
 	if err != nil {
 		t.Fatalf("create second registry credential: %v", err)
 	}
@@ -775,6 +771,18 @@ func assertRegistryCredentials(ctx context.Context, t *testing.T, s *PGStore, te
 	gotBound, err = s.GetApp(ctx, bound.ID)
 	if err != nil || gotBound.RegistryCredentialID == nil || *gotBound.RegistryCredentialID != "" {
 		t.Fatalf("explicit empty registry binding did not persist: %+v (err %v)", gotBound, err)
+	}
+
+	// A credential may name its registry and no host (w27/m1136).
+	hostless, err := s.CreateRegistryCredential(ctx, RegistryCredential{WorkspaceID: ten.ID, Name: "ECR", Registry: "AWS_ECR", Username: "123456789012"})
+	if err != nil {
+		t.Fatalf("create a credential without a host: %v", err)
+	}
+	if got, err := s.GetRegistryCredential(ctx, ten.ID, hostless.ID); err != nil || got.Registry != "AWS_ECR" || got.Host != "" {
+		t.Fatalf("get a credential without a host = %+v (err %v)", got, err)
+	}
+	if err := s.DeleteRegistryCredential(ctx, ten.ID, hostless.ID); err != nil {
+		t.Fatalf("delete a credential without a host: %v", err)
 	}
 
 	list, err := s.ListRegistryCredentials(ctx, ten.ID)

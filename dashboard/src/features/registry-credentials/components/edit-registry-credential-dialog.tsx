@@ -26,7 +26,7 @@ import {
 import { useUpdateRegistryCredential } from "@/features/registry-credentials/hooks/use-update-registry-credential";
 import { useRegistryCredential } from "@/features/registry-credentials/hooks/use-registry-credential";
 import { RegistryHelp } from "@/features/registry-credentials/components/registry-help";
-import { REGISTRY_LABELS } from "@/features/registry-credentials/lib/registries";
+import { registryLabel } from "@/features/registry-credentials/lib/registries";
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
 
 export interface EditRegistryCredentialDialogProps {
@@ -170,14 +170,14 @@ function EditForm({
           <Label htmlFor="rc-edit-registry">
             {t("registryCredentials.fieldRegistry")}
           </Label>
-          {/* Read only, as Render's Update Credential shows it: the registry
-              and its host, or the host alone for a self-hosted registry. */}
+          {/* Read only, as Render's Update Credential shows it: the registry,
+              with its host when it names one, or a self-hosted one's host. */}
           <Input
             id="rc-edit-registry"
             value={
-              seed.registry
-                ? `${REGISTRY_LABELS[seed.registry]} (${seed.host})`
-                : seed.host
+              seed.registry && seed.host
+                ? `${registryLabel(seed)} (${seed.host})`
+                : registryLabel(seed)
             }
             disabled
             aria-describedby="rc-edit-registry-hint"
