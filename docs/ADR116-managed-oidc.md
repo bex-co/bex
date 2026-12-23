@@ -220,7 +220,7 @@ Render, [render.com/docs/oidc](https://render.com/docs/oidc) § MongoDB Atlas (a
 
 **Build time** is D12's: a native build command reads `MONGODB_ATLAS_IDENTITY_TOKEN_FILE`, and a Dockerfile gets the BuildKit secret ID `mongodb-atlas.jwt` ([render.com/docs/docker-secrets](https://render.com/docs/docker-secrets)).
 
-**Group Membership waits for w41/009.** Atlas's `GROUP` authorization reads the token's `groups` claim, which D3's five claims do not include until [w41/009](../.pm/w41/009.md) adds Render's structured claims. Until then only User ID (`USER`, the service's exact `sub`) authorizes a bex service, the type Render's guide selects for a single service.
+**Group Membership waits for w41/m7.** Atlas's `GROUP` authorization reads the token's `groups` claim, which D3's five claims do not include until [w41/m7](../.pm/w41/m7/README.md) adds Render's structured claims. Until then only User ID (`USER`, the service's exact `sub`) authorizes a bex service, the type Render's guide selects for a single service.
 
 **Dashboard.** Render's Environment editor recommends Managed OIDC for no MongoDB credential (its bundle read 2026-12-22, [service-environment-page.md § MongoDB Atlas](render-artifacts/service-environment-page.md#mongodb-atlas-re-read-2026-12-22-w41m6)), so bex's banner has no Atlas rule (D8 amendment).
 
