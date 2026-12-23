@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -335,7 +336,7 @@ func (s *Service) storeTailSince(q LogQuery) time.Time {
 	case !q.Since.IsZero():
 		return core.CapQueryStart(s.MaxQueryHours, now, q.Since, q.End)
 	case q.End.IsZero():
-		return now.Add(-time.Second)
+		return now.Add(-storeTailSkew)
 	default:
 		return defaultWindowStart(q.End, now)
 	}
@@ -420,76 +421,110 @@ const (
 	// storeTailOverlap is how much of what it has read a caught-up tail reads
 	// again at each poll, for lines the shipper had not stored yet.
 	storeTailOverlap = time.Minute
+	// storeTailOverlapLines shortens that for a busy sandbox group to the last
+	// lines sent, so a poll keeps most of its pages for new ones.
+	storeTailOverlapLines = 2 * maxLogLimit
+	// storeTailSkew is how far back "now" is taken where a clock other than
+	// bex-api's stamped what is compared with it (w8/288).
+	storeTailSkew = time.Second
 )
 
 // storeTailState is the position of a store-backed tail (a sandbox group's, a
-// one-off job's) in its window (w36/m1045). The tail reads from start, the
-// latest of the caller's startTime, its Last-Event-ID and the plan's retention
-// floor, through the caller's inclusive end, or on without one.
+// one-off job's) in its window (w36/m1045). The tail reads from the latest of
+// the caller's startTime, its Last-Event-ID and the plan's retention floor,
+// through the caller's inclusive end, or on without one.
 type storeTailState struct {
-	start, end time.Time
-	cursor     requestCursor
+	// query is what each page sends, but for its Since. Its End is the tail's.
+	query LogQuery
+	// cursors is what was sent of each sandbox the tail reads, by id, or of the
+	// job, under "". A source's lines reach the store in the order it wrote
+	// them, but two sandboxes' do not, so no sandbox's line moves another's
+	// cursor (w36/m1046).
+	cursors map[string]*requestCursor
 	// scanFrom is where the store may still hold unread lines whatever the
-	// cursor says: a span read whole and found empty moves it too.
+	// cursors say: a span read whole and found empty moves it too.
 	scanFrom time.Time
-	// membersSince is recheckSince's answer: the poll writes it, and the
-	// watchdog reads it from its own goroutine.
-	membersSince atomic.Pointer[time.Time]
+	// covered is the end of what has been read: every line before it that the
+	// store held then.
+	covered time.Time
+	// recent holds the times of the last storeTailOverlapLines lines sent.
+	recent []time.Time
 }
 
-// newStoreTailState is q's tail at its window's start, and the query each of its
-// polls sends.
-func newStoreTailState(q LogQuery) (LogQuery, *storeTailState) {
-	pq := q.normalized()
-	pq.Direction, pq.Limit = DirectionForward, maxLogLimit
+// newStoreTailState is a tail of sources at the start of q's window.
+func newStoreTailState(q LogQuery, sources ...string) *storeTailState {
 	start := q.readFrom()
-	st := &storeTailState{start: start, end: q.End, scanFrom: start, cursor: requestCursor{at: start, seen: map[string]struct{}{}}}
-	st.setMembersSince(start)
-	return pq, st
+	st := &storeTailState{query: q.normalized(), scanFrom: start, cursors: make(map[string]*requestCursor, len(sources))}
+	st.query.Direction, st.query.Limit = DirectionForward, maxLogLimit
+	for _, id := range sources {
+		st.cursors[id] = newRequestCursor(start)
+	}
+	return st
 }
 
-// next is where the tail's next read starts.
-func (st *storeTailState) next() time.Time { return later(st.cursor.at, st.scanFrom) }
+// next is where the tail's next read starts: at the cursor furthest behind,
+// but never before scanFrom.
+func (st *storeTailState) next() time.Time {
+	var behind time.Time
+	for _, c := range st.cursors {
+		if behind.IsZero() || c.at.Before(behind) {
+			behind = c.at
+		}
+	}
+	return later(st.scanFrom, behind)
+}
 
-// ended reports whether at lies past the caller's inclusive end.
-func (st *storeTailState) ended(at time.Time) bool { return !st.end.IsZero() && at.After(st.end) }
+// ended reports whether at lies past the tail's inclusive end.
+func (st *storeTailState) ended(at time.Time) bool {
+	return !st.query.End.IsZero() && at.After(st.query.End)
+}
+
+// admit reports whether e, stamped ts, is a line to send: one of a source the
+// tail reads, and not sent before.
+func (st *storeTailState) admit(ts time.Time, e LogEntry) bool {
+	c := st.cursors[e.Labels[LabelSandbox]]
+	if c == nil || !c.admitAt(ts, e) {
+		return false
+	}
+	if st.recent = append(st.recent, ts); len(st.recent) > storeTailOverlapLines {
+		st.recent = st.recent[1:]
+	}
+	return true
+}
 
 // settle records a read, begun at readAt, that covered every line before edge.
 // Later reads start there, or storeTailOverlap before readAt when that is
-// earlier, so a caught-up tail's polls stay that short and the first one after
-// a store outage still reads all of it.
+// earlier (storeTailOverlapLines back in a busy group), so a caught-up tail's
+// polls stay that short and the first one after a store outage still reads all
+// of it.
 func (st *storeTailState) settle(edge, readAt time.Time) {
-	st.scanFrom = later(st.scanFrom, earlier(edge, readAt.Add(-storeTailOverlap)))
-	st.setMembersSince(st.scanFrom)
-}
-
-func (st *storeTailState) setMembersSince(at time.Time) {
-	if st.ended(at) {
-		// Never an inverted window, unless the floor left the tail none.
-		at = later(st.start, st.end)
+	st.covered = later(st.covered, edge)
+	overlap := readAt.Add(-storeTailOverlap)
+	if len(st.recent) == storeTailOverlapLines {
+		overlap = later(overlap, st.recent[0])
 	}
-	st.membersSince.Store(&at)
+	st.scanFrom = later(st.scanFrom, earlier(edge, overlap))
 }
-
-// recheckSince is the lower bound of a sandbox group's membership refresh: a
-// sandbox that ended before the tail's position has no line left to read, and
-// one that ended after it stays until its lines are.
-func (st *storeTailState) recheckSince() time.Time { return *st.membersSince.Load() }
 
 // drainStoreTail is one poll of a store-backed tail: up to storeTailMaxPages
 // pages from st's position, each line emitted once and labeled with resource.
 // It reports whether the backlog is longer than that. The next poll continues
 // from there, as it does where a scan ran out of time or the store failed.
-func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string, pq LogQuery, st *storeTailState, emit func(LogEntry) error) (behind bool, err error) {
+//
+// A line that reached the store late is sent after newer ones of other
+// sandboxes. An SSE client that reconnects from it reads those again; it never
+// misses one.
+func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string, st *storeTailState, emit func(LogEntry) error) (behind bool, err error) {
+	pq, at, readAt := st.query, st.next(), time.Now()
+	defer func() { st.settle(at, readAt) }()
 	for range storeTailMaxPages {
 		if ctx.Err() != nil {
 			return false, context.Cause(ctx)
 		}
-		pq.Since = st.next()
-		if st.ended(pq.Since) {
+		if st.ended(at) {
 			return false, nil
 		}
-		readAt := time.Now()
+		pq.Since, readAt = at, time.Now()
 		entries, err := s.History(ctx, namespace, pq)
 		var partial *ScanIncompleteError
 		if errors.As(err, &partial) {
@@ -500,34 +535,38 @@ func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string
 			}
 			return false, nil
 		}
-		fresh := 0
+		newest := at
 		for _, e := range setLogResource(entries, resource) {
 			if ctx.Err() != nil {
 				return false, context.Cause(ctx)
 			}
 			ts, err := time.Parse(time.RFC3339Nano, e.Timestamp)
-			if err != nil || st.ended(ts) || !st.cursor.admitAt(ts, e) {
+			if err != nil || st.ended(ts) {
 				continue
 			}
-			fresh++
+			newest = later(newest, ts)
+			if !st.admit(ts, e) {
+				continue
+			}
 			if err := emit(e); err != nil {
 				return false, err
 			}
 		}
 		switch {
 		case partial != nil:
-			st.settle(partial.ScannedTo, readAt)
+			at = partial.ScannedTo
 			return false, nil
 		case len(entries) < int(pq.Limit):
-			st.settle(readAt, readAt)
+			at = readAt
 			return false, nil
-		case fresh == 0:
-			// A page full of one instant's lines, all sent before: only a read
-			// past that instant can find more.
-			st.scanFrom = st.next().Add(time.Nanosecond)
+		case newest.Equal(at):
+			// A page full of one instant's lines, read before: only a read past
+			// that instant can find more.
+			at = at.Add(time.Nanosecond)
+		default:
+			at = newest
 		}
 	}
-	st.setMembersSince(st.next())
 	return true, nil
 }
 
@@ -563,16 +602,135 @@ func (s *Service) runStoreTail(ctx context.Context, poll func() (behind bool, er
 	}
 }
 
+// sandboxMembers is what one membership refresh of a group answered, and when it
+// was asked.
+type sandboxMembers struct {
+	sandboxes []string
+	asked     time.Time
+}
+
+// sandboxTail is a sandbox group's tail and the membership it follows.
+type sandboxTail struct {
+	*storeTailState
+	start time.Time // the window's
+	// checkedAt is when the membership the tail follows was asked for. A
+	// sandbox the next refresh adds started after it, or was hidden then.
+	checkedAt time.Time
+	// joined reads what the sandboxes a refresh added wrote since the one before
+	// it, up to where the tail's own reads start. Nil when nothing is left to
+	// catch up on. It shares those sandboxes' cursors with the tail.
+	joined *storeTailState
+	// left keeps the cursors of sandboxes a refresh dropped for as long as a
+	// later one could bring them back to lines already sent.
+	left map[string]*requestCursor
+	// membersSince is recheckSince's answer: the poll writes it, and the
+	// watchdog reads it from its own goroutine.
+	membersSince atomic.Pointer[time.Time]
+}
+
+// newSandboxTail is the tail of q, whose sandboxes were asked for at checkedAt.
+func newSandboxTail(q LogQuery, checkedAt time.Time) *sandboxTail {
+	t := &sandboxTail{storeTailState: newStoreTailState(q, q.sandboxes...), start: q.readFrom(), checkedAt: checkedAt, left: map[string]*requestCursor{}}
+	t.setMembersSince()
+	return t
+}
+
+// follow makes latest the sandboxes the tail reads. One it did not read before
+// is read from the refresh before latest on, whatever the others have sent, and
+// one no longer there is not read again.
+func (t *sandboxTail) follow(latest sandboxMembers) {
+	from := later(t.start, earlier(t.checkedAt, t.scanFrom))
+	var joining []string
+	cursors := make(map[string]*requestCursor, len(latest.sandboxes))
+	for _, id := range latest.sandboxes {
+		c, followed := t.cursors[id]
+		if !followed {
+			if c = t.left[id]; c == nil || c.at.Before(from) {
+				c = newRequestCursor(from)
+			}
+		}
+		cursors[id] = c
+		if !followed || (t.joined != nil && t.joined.cursors[id] != nil) {
+			joining = append(joining, id)
+		}
+	}
+	maps.Copy(t.left, t.cursors)
+	maps.DeleteFunc(t.left, func(id string, c *requestCursor) bool {
+		return cursors[id] != nil || c.at.Before(latest.asked)
+	})
+	t.query.sandboxes, t.cursors, t.checkedAt = latest.sandboxes, cursors, latest.asked
+
+	if t.joined != nil {
+		from = earlier(from, t.joined.scanFrom)
+	}
+	t.joined = nil
+	if len(joining) == 0 || !from.Before(t.scanFrom) {
+		return // the tail's own reads start early enough
+	}
+	q := t.query
+	q.sandboxes, q.End = joining, t.scanFrom.Add(-time.Nanosecond)
+	if t.ended(q.End) {
+		q.End = t.query.End
+	}
+	t.joined = &storeTailState{query: q, scanFrom: from, cursors: make(map[string]*requestCursor, len(joining))}
+	for _, id := range joining {
+		t.joined.cursors[id] = cursors[id]
+	}
+}
+
+// setMembersSince moves recheckSince to the tail's position after a poll.
+func (t *sandboxTail) setMembersSince() {
+	at := earlier(t.checkedAt, t.scanFrom)
+	if t.joined != nil {
+		at = earlier(at, t.joined.scanFrom)
+	}
+	if t.ended(at) {
+		// Never an inverted window, unless the floor left the tail none.
+		at = later(t.start, t.query.End)
+	}
+	t.membersSince.Store(&at)
+}
+
+// recheckSince is the lower bound of a sandbox group's membership refresh. It
+// reaches back to the refresh before it, so a sandbox that started and ended
+// between the two is found, and to the tail's position, so one that has ended
+// stays until its lines are read.
+func (t *sandboxTail) recheckSince() time.Time { return *t.membersSince.Load() }
+
+// drainSandboxTail is one poll of a sandbox group's tail: of what its new
+// sandboxes wrote earlier until all of that is sent, and of the whole group
+// otherwise. The two never share a poll, so each stays within one page budget,
+// and an SSE client that reconnects from the last line it got misses none.
+func (s *Service) drainSandboxTail(ctx context.Context, target tailTarget, t *sandboxTail, emit func(LogEntry) error) (behind bool, err error) {
+	defer t.setMembersSince()
+	if len(t.query.sandboxes) == 0 {
+		// No sandbox, so no line: the tail is up to date.
+		now := time.Now()
+		t.settle(now, now)
+		return false, nil
+	}
+	if t.joined != nil {
+		behind, err := s.drainStoreTail(ctx, target.namespace, target.resource, t.joined, emit)
+		if err != nil || !t.joined.ended(t.joined.covered) {
+			return behind, err
+		}
+		t.joined = nil
+		return true, nil
+	}
+	return s.drainStoreTail(ctx, target.namespace, target.resource, t.storeTailState, emit)
+}
+
 // followSandboxLogs is a sandbox group's live tail. Its lines exist only in
 // the store, so it reads its window from there and then polls it, as a one-off
 // job's tail does. A tail with no sandbox named follows the group's sandboxes
-// of its window, refreshed at each authorization tick. The watchdog re-reads
-// the key's grant and re-resolves the group and its sandboxes uncached, so a
-// revoked membership or key, a sandbox the boundary now hides and a deleted
-// group each end the tail within one interval.
+// of its window, refreshed at each authorization tick (sandboxTail.follow). The
+// watchdog re-reads the key's grant and re-resolves the group and its sandboxes
+// uncached, so a revoked membership or key, a sandbox the boundary now hides and
+// a deleted group each end the tail within one interval.
 func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
 	named := q.Sandbox
 	resolved := q.sandboxResolved
+	asked := time.Now().Add(-storeTailSkew)
 	// Keep admission/initial-read memoization strictly local to sandboxTailTarget;
 	// the live stream and its watchdog ticks run unmemoized (w36/008).
 	target, err := s.sandboxTailTarget(core.WithRequestMemo(ctx), &q)
@@ -585,11 +743,12 @@ func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(L
 	if resolved && len(named) == 0 {
 		return nil
 	}
-	pq, st := newStoreTailState(q)
-	sandboxes := make(chan []string, 1)
+	tail := newSandboxTail(q, asked)
+	members := make(chan sandboxMembers, 1)
 	recheck := func(ctx context.Context) error {
+		asked := time.Now().Add(-storeTailSkew)
 		scope, err := s.Sandboxes.SandboxLogScope(ctx, SandboxLogQuery{
-			Group: target.resource, Sandboxes: named, Since: st.recheckSince(), Until: q.End, Fresh: true,
+			Group: target.resource, Sandboxes: named, Since: tail.recheckSince(), Until: q.End, Fresh: true,
 		})
 		if err != nil {
 			return err
@@ -598,11 +757,13 @@ func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(L
 			if err := checkSandboxCountLimit(len(scope.Sandboxes)); err != nil {
 				return err
 			}
+			// The newest answer replaces one the poll has not taken yet: it
+			// reaches back as far, because recheckSince moves with the poll.
 			select {
-			case <-sandboxes:
+			case <-members:
 			default:
 			}
-			sandboxes <- scope.Sandboxes
+			members <- sandboxMembers{sandboxes: scope.Sandboxes, asked: asked}
 		}
 		return nil
 	}
@@ -617,16 +778,10 @@ func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(L
 
 	return s.runStoreTail(ctx, func() (bool, error) {
 		select {
-		case latest := <-sandboxes:
-			pq.sandboxes = latest
+		case latest := <-members:
+			tail.follow(latest)
 		default:
 		}
-		if len(pq.sandboxes) == 0 {
-			// No sandbox, so no line: the tail is up to date.
-			now := time.Now()
-			st.settle(now, now)
-			return false, nil
-		}
-		return s.drainStoreTail(ctx, target.namespace, target.resource, pq, st, emit)
+		return s.drainSandboxTail(ctx, target, tail, emit)
 	}, heartbeat)
 }

@@ -2642,6 +2642,11 @@ type requestCursor struct {
 	seen map[string]struct{}
 }
 
+// newRequestCursor is a cursor that has sent nothing, and admits lines from at.
+func newRequestCursor(at time.Time) *requestCursor {
+	return &requestCursor{at: at, seen: map[string]struct{}{}}
+}
+
 // logEntryKey is one log line's identity for exactly-once bookkeeping —
 // shared with the store scan's boundary dedupe in loki.go.
 func logEntryKey(e LogEntry) string {
@@ -2686,7 +2691,7 @@ func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace str
 	pq.Direction = DirectionForward
 	pq.Limit = maxLogLimit
 	pq.End = time.Time{}
-	cursor := &requestCursor{at: q.Since, seen: map[string]struct{}{}}
+	cursor := newRequestCursor(q.Since)
 	tick := func() {
 		// Drain a burst within the tick: a full page with fresh lines means
 		// the next page is already in the store.

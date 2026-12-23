@@ -185,12 +185,12 @@ func (s *Service) followJobLogs(ctx context.Context, q LogQuery, emit func(LogEn
 		return s.revalidateTailTarget(ctx, namespace, name)
 	}))
 	defer stopWatchdog()
-	pq, st := newStoreTailState(q)
+	st := newStoreTailState(q, "")
 	err = s.runStoreTail(ctx, func() (bool, error) {
 		if !ok {
 			return false, nil
 		}
-		return s.drainStoreTail(ctx, namespace, jobID, pq, st, emit)
+		return s.drainStoreTail(ctx, namespace, jobID, st, emit)
 	}, heartbeat)
 	if ctx.Err() != nil {
 		return ctx.Err()

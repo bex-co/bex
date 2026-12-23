@@ -140,6 +140,39 @@ func TestLogScopeIsTheHistoryBoundary(t *testing.T) {
 	}
 }
 
+// w36/m1046: a group tail's refresh asks for the sandboxes since the one before
+// it. A sandbox that started and ended between the two is among the answers; one
+// that had ended by the first, and another member's, are not.
+func TestLogScopeFindsASandboxThatLivedBetweenTwoRefreshes(t *testing.T) {
+	f := newGroupPagesFixture(t)
+	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "id-c": f.ws}
+	f.svc.Base.Authz = adminChecker{}
+	g := f.createGroup(t, "short-lived")
+	live := f.createNamed(t, g.ID, "live")
+	before := f.createNamed(t, g.ID, "ended before")
+	f.terminate(t, before)
+
+	f.now = f.now.Add(10 * time.Second)
+	first := f.now
+	f.now = f.now.Add(10 * time.Second)
+	between := f.createNamed(t, g.ID, "between")
+	f.terminate(t, between)
+	data, code := f.query(t, dashboardCtx("id-c", "cy@example.com"), `mutation($g: String) { createSandbox(sandboxGroupId: $g) { id } }`, map[string]any{"g": g.ID})
+	if code != "" {
+		t.Fatalf("a second member's create refused: %s", code)
+	}
+	f.settleCreates()
+	theirs := data["createSandbox"].(map[string]any)["id"].(string)
+
+	got, err := f.svc.LogScope(identityCtx("id-a"), LogScopeQuery{GroupID: g.ID, Since: first, Fresh: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sortedIDs(got.Sandboxes...), sortedIDs(live, between)) {
+		t.Errorf("the refresh answers %v, want the live %s and %s, which lived between the two; not %s, which had ended, nor another member's %s", got.Sandboxes, live, between, before, theirs)
+	}
+}
+
 // denyLogsChecker models a Viewer (has can_view, lacks can_view_logs) or
 // Billing member (lacks both) without calling OpenFGA.
 type denyLogsChecker struct {
