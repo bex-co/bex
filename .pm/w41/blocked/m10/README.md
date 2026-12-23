@@ -1,6 +1,6 @@
 # w41 · m10 — A group sandbox's brokered 443 and its other ports share one outbound connection budget, as on Render
 
-**Worker:** worker41 **Goal:** a `/v1/sandboxes` sandbox in a group with brokered credentials holds at most Render's number of open outbound connections across every port. Under `allow-all` that is 4,096, its TCP 443 through the credential broker included, so no mix of 443 and other ports holds 8,192. The next connection on any port fails while the open ones keep working. A burst may pass the number by the lag ADR022 records, as Render's "some attempts might time out" allows in the other direction, and the private network stays uncounted. **Status:** todo (t001–t007 done)
+**Worker:** worker41 **Goal:** a `/v1/sandboxes` sandbox in a group with brokered credentials holds at most Render's number of open outbound connections across every port. Under `allow-all` that is 4,096, its TCP 443 through the credential broker included, so no mix of 443 and other ports holds 8,192. The next connection on any port fails while the open ones keep working. A burst may pass the number by the lag ADR022 records, as Render's "some attempts might time out" allows in the other direction, and the private network stays uncounted. **Status:** blocked (t001 to t007 done in `a5c351f3dc`; t008 waits for production's pin)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Production walk in `bex-canary` | 45m | t006, t007 |
+| [t008](t008.md) | Production walk in `bex-canary` — **BLOCKED** | 45m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
 Total: **9 tasks, about 7h15m**.
@@ -28,19 +28,19 @@ Total: **9 tasks, about 7h15m**.
 
 ## Source + Goal linkage
 
-- **Source:** [w41/018](../done/018.md), filed by [w41/m8/t003](../blocked/m8/done/t003.md) on 2026-12-22 and promoted by `/loopx w41` on 2026-12-23 at `origin/main` `a55a8a10e6`.
+- **Source:** [w41/018](../../done/018.md), filed by [w41/m8/t003](../m8/done/t003.md) on 2026-12-22 and promoted by `/loopx w41` on 2026-12-23 at `origin/main` `a55a8a10e6`.
   - **Render** (render.com/docs/outbound-connections, hash `cdad88933890`, read 2026-12-21): "Render limits how many outbound connections each … sandbox can have open at once": 4,096 under `allow-all` and 1,024 "across all allowed hostnames" under `allow-list`. A sandbox group's egress gateway carries every connection, so one count covers them all. "If a sandbox initiates a burst of new outbound connections, some attempts might time out even before the sandbox reaches its concurrent connection limit."
   - **bex at `a55a8a10e6`:**
     - The egress meter's `inet bex_egress_conn_cap` table (`lego/operator/internal/egressmeter/conncap_linux.go`) counts each new flow conntrack tracks from a sandbox's address in `forward` and `output` (`ct count over 4096`, the kernel's `nf_conncount`).
     - `sandbox-credential-broker-redirect` (`deploy/gitops/base/sandbox-credential-broker.yaml`) sends a group `allow-all` sandbox's TCP 443 to cilium-envoy's `sandbox-https` listener. That listener tunnels it to `bex-ssh-gateway:8087` from the node's `cilium_host` address (`cec.cilium.io/use-original-source-address: "false"`: from the Pod's own address, the gateway's SYN-ACK would reach the Pod, which resets it). Cilium marks traffic to its proxy `NOTRACK` (`CILIUM_PRE_raw`, mark `0x200/0xf00`), so conntrack holds neither leg. w41/m8/t001 held 60 brokered connections under a host cap of 50.
     - The broker's `TransparentPodCaps` (`lego/backend/internal/sshgateway/sandboxbroker/broker.go`, `serveTransparent`) holds that leg to 4,096. Envoy hashes a sandbox's connections to one gateway replica (`hash_policy: source_ip`), so the count is the sandbox's own.
-    - The two caps therefore add up to 8,192 ([ADR022 § Outbound connection caps](../../../docs/ADR022-tenant-isolation.md#outbound-connection-caps-w41m8), Remainders). An `allow-list` group sandbox reaches the internet only through the broker, so its 1,024 is already one budget.
+    - The two caps therefore add up to 8,192 ([ADR022 § Outbound connection caps](../../../../docs/ADR022-tenant-isolation.md#outbound-connection-caps-w41m8), Remainders). An `allow-list` group sandbox reaches the internet only through the broker, so its 1,024 is already one budget.
   - **Where the joint count fits.** The note offers two options:
     - **A, on the node.** The egress meter runs host-network with `NET_ADMIN` on the sandbox node and already maps each local Pod address to its sandbox. It reads cilium-envoy's accepted sockets whose peer is the sandbox (`sock_diag`) and the sandbox's tracked connections (ctnetlink). When their sum reaches the cap, it puts the sandbox in a set that refuses its new connections on every port, its 443 in `prerouting` before Cilium's TPROXY hands it to Envoy.
     - **B, in the broker.** The broker learns the node's count and lowers its cap by it. The node must still learn the broker's count to refuse the other ports, so B needs both directions and a new authenticated channel between every node and the gateway.
     - A needs neither, so this milestone plans A. t001 either confirms A's premises on kind, or records which one fails and re-plans for B with `/pm add-task` before t002.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). A sandbox workload tuned on Render, such as a crawler that stays under 4,096, fails at the same point on bex. One that runs away cannot hold twice Render's number, or twice its share of the sandbox node's conntrack table and the gateway's memory, which ADR122 D6 item 8 sizes for two `allow-all` sandboxes at their 4,096 on one replica.
-- **Expected outcome:** the ADR018 row's caps divergence names only [w41/019](../019.md), and no ADR gives a sandbox 8,192.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). A sandbox workload tuned on Render, such as a crawler that stays under 4,096, fails at the same point on bex. One that runs away cannot hold twice Render's number, or twice its share of the sandbox node's conntrack table and the gateway's memory, which ADR122 D6 item 8 sizes for two `allow-all` sandboxes at their 4,096 on one replica.
+- **Expected outcome:** the ADR018 row's caps divergence names only [w41/019](../../019.md), and no ADR gives a sandbox 8,192.
 - **Why now:** w41/m8 shipped both caps in `1f23d30d2c`. The joint count builds on its table and the meter's Pod attribution while they are fresh, and w41/m8/t010's production walk waits on a pin that can carry this change too.
 - **Render parity task included (t005):** the budget is tenant-facing behavior of every group sandbox. It adds no REST, GraphQL, MCP or dashboard field, because Render's has none.
-- **Out of scope:** the node-wide 1,024 of Cilium's Envoy that `allow-list` sandboxes outside a group share ([w41/019](../019.md)), a sandbox's port `465` (w41/m8/t005) and w41/m8's own production walk (w41/m8/t010).
+- **Out of scope:** the node-wide 1,024 of Cilium's Envoy that `allow-list` sandboxes outside a group share ([w41/019](../../019.md)), a sandbox's port `465` (w41/m8/t005) and w41/m8's own production walk (w41/m8/t010).
