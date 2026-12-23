@@ -24,12 +24,14 @@ package keyvalue
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -313,6 +315,112 @@ func TestMCPDryRunUpdateKeyValuePlan(t *testing.T) {
 	cr := getKeyValueCR(t, cl, "mcp-update")
 	if cr.Spec.Plan != "free" {
 		t.Fatalf("dry-run must not modify CR, got plan=%q", cr.Spec.Plan)
+	}
+}
+
+// generationBumpingPatchClient answers a Patch, dry-run or not, with the next
+// metadata.generation, as the API server does for a spec change and the fake
+// client does not.
+type generationBumpingPatchClient struct {
+	client.Client
+}
+
+func (c *generationBumpingPatchClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	generation := obj.GetGeneration()
+	if err := c.Client.Patch(ctx, obj, patch, opts...); err != nil {
+		return err
+	}
+	obj.SetGeneration(generation + 1)
+	return nil
+}
+
+// TestDryRunUpdateKeepsStatusAndUpdatedAt: a preview of a change that restarts
+// the store shows the new setting on a store that is still available and was
+// last updated when it really was, on every surface; the write itself reads
+// config_restart with a new updatedAt (w34-routine/326).
+func TestDryRunUpdateKeepsStatusAndUpdatedAt(t *testing.T) {
+	const id = "red-dry-upd"
+	updated := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	later := updated.Add(15 * time.Minute)
+
+	rest := func(path, body string) func(*testing.T, *Service, bool) map[string]any {
+		return func(t *testing.T, svc *Service, dryRun bool) map[string]any {
+			t.Helper()
+			target := fmt.Sprintf("%s?dryRun=%t", path, dryRun)
+			rec := serveREST(svc, http.MethodPatch, target, body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("PATCH %s => %d: %s", target, rec.Code, rec.Body)
+			}
+			var out map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+	}
+	mcpTool := func(setting, value string) func(*testing.T, *Service, bool) map[string]any {
+		return func(t *testing.T, svc *Service, dryRun bool) map[string]any {
+			t.Helper()
+			call, cleanup := kvMCPClient(t, svc)
+			defer cleanup()
+			return call("update_key_value", map[string]any{"keyValueId": id, setting: value, "dryRun": dryRun})
+		}
+	}
+	gql := func(mutation, setting, value string) func(*testing.T, *Service, bool) map[string]any {
+		return func(t *testing.T, svc *Service, dryRun bool) map[string]any {
+			t.Helper()
+			schema, err := kvGQLSchema(svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := graphql.Do(graphql.Params{
+				Schema:  schema,
+				Context: context.Background(),
+				RequestString: fmt.Sprintf(`mutation { %s(id:%q, %s:%q, dryRun:%t) { %s status updatedAt } }`,
+					mutation, id, setting, value, dryRun, setting),
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("%s: %v", mutation, res.Errors)
+			}
+			return res.Data.(map[string]any)[mutation].(map[string]any)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, setting, value string
+		update               func(*testing.T, *Service, bool) map[string]any
+	}{
+		{"REST key-value plan", "plan", "standard", rest("/v1/key-value/"+id, `{"plan":"standard"}`)},
+		{"REST redis plan", "plan", "standard", rest("/v1/redis/"+id, `{"plan":"standard"}`)},
+		{"REST persistenceMode", "persistenceMode", "snapshot", rest("/v1/key-value/"+id, `{"persistenceMode":"snapshot"}`)},
+		{"MCP plan", "plan", "standard", mcpTool("plan", "standard")},
+		{"MCP persistenceMode", "persistenceMode", "snapshot", mcpTool("persistenceMode", "snapshot")},
+		{"GraphQL updateKeyValuePlan", "plan", "standard", gql("updateKeyValuePlan", "plan", "standard")},
+		{"GraphQL setKeyValuePersistenceMode", "persistenceMode", "snapshot", gql("setKeyValuePersistenceMode", "persistenceMode", "snapshot")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, cl := newService(availableKeyValue(id, "starter", updated))
+			svc.Client = &generationBumpingPatchClient{Client: cl}
+			svc.Clock = func() time.Time { return later }
+			check := func(call string, got map[string]any, status string, at time.Time) {
+				t.Helper()
+				want := at.Format(time.RFC3339Nano)
+				// REST and MCP nest the settings Render keeps under options.
+				if options, ok := got["options"].(map[string]any); ok && got[tc.setting] == nil {
+					got[tc.setting] = options[tc.setting]
+				}
+				if got[tc.setting] != tc.value || got["status"] != status || got["updatedAt"] != want {
+					t.Fatalf("%s: %s=%v status=%v updatedAt=%v, want %s %s %s", call,
+						tc.setting, got[tc.setting], got["status"], got["updatedAt"], tc.value, status, want)
+				}
+			}
+			before := getKeyValueCR(t, cl, id)
+			check("dry run", tc.update(t, svc, true), core.DatastoreAvailable, updated)
+			if after := getKeyValueCR(t, cl, id); after.ResourceVersion != before.ResourceVersion {
+				t.Fatal("the dry run wrote the store")
+			}
+			check("write", tc.update(t, svc, false), core.DatastoreConfigRestart, later)
+		})
 	}
 }
 

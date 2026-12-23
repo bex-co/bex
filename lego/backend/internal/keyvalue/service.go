@@ -1429,11 +1429,13 @@ func (s *Service) fetchToChange(ctx context.Context, name string, dryRun bool) (
 // patches it — for callers that must validate input BEFORE the write but AFTER
 // authorizing and fetching, reusing the object fetchToChange returned rather
 // than fetching (and authorizing, and auditing) again. A dry-run sends the
-// same patch for admission alone (core.Base.PatchObject).
+// same patch for admission alone (core.Base.PatchObject) and keeps updatedAt.
 func (s *Service) patchKeyValueObj(ctx context.Context, kv *appv1alpha1.KeyValue, mutate func(kv *appv1alpha1.KeyValue), dryRun bool) (KeyValueView, error) {
 	patch := client.MergeFrom(kv.DeepCopy())
 	mutate(kv)
-	resourcemeta.Touch(kv, s.Now())
+	if !dryRun {
+		resourcemeta.Touch(kv, s.Now())
+	}
 	if err := s.PatchObject(ctx, kv, patch, dryRun); err != nil {
 		return KeyValueView{}, err
 	}
