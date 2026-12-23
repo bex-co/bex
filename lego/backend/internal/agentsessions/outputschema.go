@@ -34,9 +34,13 @@ import (
 const (
 	// maxOutputSchemaBytes bounds the schema a caller attaches to a turn.
 	maxOutputSchemaBytes = 64 << 10
-	// OutputSchemaDialect is the one JSON Schema dialect a turn schema may
-	// declare; a schema with no $schema is read as this dialect.
-	outputSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
+	// The JSON Schema dialects a turn schema may declare in $schema. Devin's
+	// structured_output_schema is Draft 7 (its v3 OpenAPI, read 2026-12-23),
+	// so a schema that declares neither is read as Draft 7, unless it uses a
+	// keyword only 2020-12 has: bex read every schema as 2020-12 before, and
+	// such a schema keeps that meaning (ADR094 D5).
+	outputSchemaDraft7    = "http://json-schema.org/draft-07/schema"
+	outputSchemaDraft2020 = "https://json-schema.org/draft/2020-12/schema"
 	// maxResultProblems caps the validation problems reported back to the agent.
 	maxResultProblems = 8
 
@@ -69,7 +73,79 @@ func (r schemaRule) Error() string { return string(r) }
 
 const outputSchemaURL = "bex://agent-session/output-schema.json"
 
-// compileOutputSchema compiles raw as a self-contained JSON Schema 2020-12.
+// only2020Keywords are the keywords 2020-12 (or 2019-09) has and Draft 7 does
+// not. An undeclared schema that uses one is read as 2020-12.
+var only2020Keywords = map[string]bool{
+	"prefixItems": true, "unevaluatedItems": true, "unevaluatedProperties": true,
+	"dependentRequired": true, "dependentSchemas": true, "minContains": true, "maxContains": true,
+	"$anchor": true, "$dynamicRef": true, "$dynamicAnchor": true, "$recursiveRef": true,
+	"$recursiveAnchor": true, "$vocabulary": true, "contentSchema": true,
+}
+
+// uses2020Keyword reports whether any object key in v is a 2020-12-only
+// keyword. A property that happens to carry such a name counts too, which only
+// keeps the 2020-12 reading bex always had.
+func uses2020Keyword(v any) bool {
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if only2020Keywords[key] || uses2020Keyword(value) {
+				return true
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if uses2020Keyword(value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// schemaDialect is the dialect a turn schema is compiled as, and its name in
+// problems.
+type schemaDialect struct {
+	draft *jsonschema.Draft
+	name  string
+}
+
+var (
+	dialectDraft7    = schemaDialect{jsonschema.Draft7, "Draft 7"}
+	dialectDraft2020 = schemaDialect{jsonschema.Draft2020, "2020-12"}
+)
+
+// dialectFor reads a turn schema's dialect from its $schema, or from its
+// keywords when it declares none.
+func dialectFor(object map[string]any) (schemaDialect, error) {
+	declared, present := object["$schema"]
+	if !present {
+		if uses2020Keyword(object) {
+			return dialectDraft2020, nil
+		}
+		return dialectDraft7, nil
+	}
+	name, _ := declared.(string)
+	switch strings.TrimSuffix(name, "#") {
+	case outputSchemaDraft7, "https://json-schema.org/draft-07/schema":
+		return dialectDraft7, nil
+	case outputSchemaDraft2020:
+		return dialectDraft2020, nil
+	}
+	return schemaDialect{}, schemaRule("$schema must be " + outputSchemaDraft7 + "# or " + outputSchemaDraft2020)
+}
+
+// dialectError is a compile failure with the dialect it was compiled as.
+type dialectError struct {
+	dialect string
+	err     error
+}
+
+func (e dialectError) Error() string { return e.err.Error() }
+func (e dialectError) Unwrap() error { return e.err }
+
+// compileOutputSchema compiles raw as a self-contained JSON Schema of the
+// dialect dialectFor reads.
 func compileOutputSchema(raw []byte) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
@@ -79,16 +155,21 @@ func compileOutputSchema(raw []byte) (*jsonschema.Schema, error) {
 	if !ok {
 		return nil, schemaRule("must be a JSON object")
 	}
-	if dialect, present := object["$schema"]; present && strings.TrimSuffix(fmt.Sprint(dialect), "#") != outputSchemaDialect {
-		return nil, schemaRule("$schema must be " + outputSchemaDialect)
-	}
-	compiler := jsonschema.NewCompiler()
-	compiler.DefaultDraft(jsonschema.Draft2020)
-	compiler.UseLoader(externalRefs{})
-	if err := compiler.AddResource(outputSchemaURL, doc); err != nil {
+	dialect, err := dialectFor(object)
+	if err != nil {
 		return nil, err
 	}
-	return compiler.Compile(outputSchemaURL)
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(dialect.draft)
+	compiler.UseLoader(externalRefs{})
+	if err := compiler.AddResource(outputSchemaURL, doc); err != nil {
+		return nil, dialectError{dialect.name, err}
+	}
+	schema, err := compiler.Compile(outputSchemaURL)
+	if err != nil {
+		return nil, dialectError{dialect.name, err}
+	}
+	return schema, nil
 }
 
 // parseTurnOutput validates a request's outputSchema and outputRequired and
@@ -125,6 +206,10 @@ func parseTurnOutput(schema map[string]any, required *bool) (store.AgentTurnOutp
 // metaschema keyword it fails. Never the compiler's text, which quotes a
 // $ref's URL, a pattern or another value of the schema (ADR006, w22/m1215).
 func outputSchemaProblem(err error) string {
+	dialect := dialectDraft2020.name
+	if d := (dialectError{}); errors.As(err, &d) {
+		dialect = d.dialect
+	}
 	var (
 		rule    schemaRule
 		load    *jsonschema.LoadURLError
@@ -155,10 +240,10 @@ func outputSchemaProblem(err error) string {
 			if at == "" {
 				at = "the schema root"
 			}
-			return fmt.Sprintf("the value at %s fails the JSON Schema 2020-12 metaschema's %s rule", at, keyword)
+			return fmt.Sprintf("the value at %s fails the JSON Schema %s metaschema's %s rule", at, dialect, keyword)
 		}
 	}
-	return "it is not a valid JSON Schema 2020-12 schema"
+	return "it is not a valid JSON Schema " + dialect + " schema"
 }
 
 // outputArgs reads a GraphQL mutation's outputSchema (JSON text; empty is no

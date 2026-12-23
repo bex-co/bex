@@ -175,7 +175,7 @@ type steerArgs struct {
 	EgressAllowlist []string `json:"egressAllowlist,omitempty"`
 	AttachmentIDs   []string `json:"attachmentIds,omitempty"`
 	// OutputSchema and OutputRequired: this turn's structured-output contract (ADR094 D5).
-	OutputSchema   map[string]any `json:"outputSchema,omitempty" jsonschema:"a JSON Schema 2020-12 object (at most 64 KiB, no external $ref) the turn's result must satisfy; read it from outcome.result"`
+	OutputSchema   map[string]any `json:"outputSchema,omitempty" jsonschema:"a JSON Schema object (at most 64 KiB, no external $ref) the turn's result must satisfy, read as Draft 7 unless its $schema or a 2020-12-only keyword makes it 2020-12; read the result from outcome.result"`
 	OutputRequired *bool          `json:"outputRequired,omitempty" jsonschema:"default true when outputSchema is set: a turn that ends without a final valid result fails STRUCTURED_OUTPUT_MISSING"`
 	SessionSecretsInput
 	Skills []SkillInvocation `json:"skills,omitempty" jsonschema:"workspace skills (list_agent_skills) this turn must follow, at most 5, each with optional arguments for $ARGUMENTS"`

@@ -222,11 +222,12 @@ type CreateRequest struct {
 	// AttachmentIDs are uploads to attach to the first turn (ADR095 D3).
 	AttachmentIDs []string `json:"attachmentIds,omitempty"`
 	// OutputSchema makes the first turn's result machine-readable (ADR094 D5):
-	// a JSON Schema 2020-12 object of at most 64 KiB with no external $ref. The
+	// a JSON Schema object of at most 64 KiB with no external $ref, Draft 7 as on
+	// Devin unless it declares or needs 2020-12 (compileOutputSchema). The
 	// agent submits a result that validates against it; outcome.result carries
 	// the last valid final one. OutputRequired (default true when a schema is
 	// set) fails the turn STRUCTURED_OUTPUT_MISSING if it ends without one.
-	OutputSchema   map[string]any `json:"outputSchema,omitempty" jsonschema:"a JSON Schema 2020-12 object (at most 64 KiB, no external $ref) the turn's result must satisfy; read it from outcome.result"`
+	OutputSchema   map[string]any `json:"outputSchema,omitempty" jsonschema:"a JSON Schema object (at most 64 KiB, no external $ref) the turn's result must satisfy, read as Draft 7 unless its $schema or a 2020-12-only keyword makes it 2020-12; read the result from outcome.result"`
 	OutputRequired *bool          `json:"outputRequired,omitempty" jsonschema:"default true when outputSchema is set: a turn that ends without a final valid result fails STRUCTURED_OUTPUT_MISSING"`
 	// MaxSpendUSD is a per-session ceiling on the platform model's customer
 	// price in USD (ADR094 D8), under the workspace's monthly cap: once the

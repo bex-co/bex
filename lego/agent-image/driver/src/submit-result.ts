@@ -24,6 +24,7 @@
 // the answer. No secret is involved: the gateway authenticates the source Pod.
 
 import { readFile } from "node:fs/promises";
+import { Ajv } from "ajv/dist/ajv.js";
 import { Ajv2020, type ErrorObject } from "ajv/dist/2020.js";
 import { describeError } from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";
@@ -90,11 +91,62 @@ function describeProblems(errors: ErrorObject[] | null | undefined): string {
   return lines.join("; ") || "the result does not match the output schema";
 }
 
-// compileSchema compiles the turn's schema as JSON Schema 2020-12. Nothing
-// loads a remote schema: a reference that leaves the document fails to compile.
+// The keywords 2020-12 (or 2019-09) has and Draft 7 does not. bex-api reads
+// an undeclared schema that uses one as 2020-12 (compileOutputSchema in
+// lego/backend/internal/agentsessions/outputschema.go), and so must this.
+const only2020Keywords = new Set([
+  "prefixItems",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+  "dependentRequired",
+  "dependentSchemas",
+  "minContains",
+  "maxContains",
+  "$anchor",
+  "$dynamicRef",
+  "$dynamicAnchor",
+  "$recursiveRef",
+  "$recursiveAnchor",
+  "$vocabulary",
+  "contentSchema",
+]);
+
+function uses2020Keyword(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(uses2020Keyword);
+  if (value && typeof value === "object") {
+    return Object.entries(value).some(
+      ([key, inner]) => only2020Keywords.has(key) || uses2020Keyword(inner),
+    );
+  }
+  return false;
+}
+
+const draft7Dialects = new Set([
+  "http://json-schema.org/draft-07/schema",
+  "https://json-schema.org/draft-07/schema",
+]);
+
+// isDraft7 is the dialect bex-api read the schema as when it accepted it:
+// Draft 7, as Devin reads structured_output_schema, unless the schema declares
+// 2020-12 or uses a keyword only 2020-12 has.
+export function isDraft7(schema: unknown): boolean {
+  const declared =
+    schema && typeof schema === "object" && !Array.isArray(schema)
+      ? (schema as Record<string, unknown>).$schema
+      : undefined;
+  if (typeof declared === "string") {
+    return draft7Dialects.has(declared.replace(/#$/, ""));
+  }
+  return !uses2020Keyword(schema);
+}
+
+// compileSchema compiles the turn's schema in that dialect. Nothing loads a
+// remote schema: a reference that leaves the document fails to compile.
 export function compileSchema(schemaJson: string) {
-  const ajv = new Ajv2020({ allErrors: true, strict: false });
-  return ajv.compile(JSON.parse(schemaJson));
+  const schema = JSON.parse(schemaJson);
+  const options = { allErrors: true, strict: false };
+  const ajv = isDraft7(schema) ? new Ajv(options) : new Ajv2020(options);
+  return ajv.compile(schema);
 }
 
 export async function submitResult(

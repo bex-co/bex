@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,7 +55,7 @@ func TestOutputSchemaLimitsAndExternalRefs(t *testing.T) {
 		"http ref":             {"$ref": "https://evil.example/schema.json"},
 		"file ref":             {"properties": map[string]any{"a": map[string]any{"$ref": "other.json"}}},
 		"ref to a remote defs": {"$ref": "https://evil.example/s.json#/$defs/x"},
-		"another dialect":      {"$schema": "http://json-schema.org/draft-07/schema#", "type": "object"},
+		"another dialect":      {"$schema": "http://json-schema.org/draft-04/schema#", "type": "object"},
 		"unknown type":         {"type": "frobnicate"},
 		"minimum not a number": {"minimum": "high"},
 		"NUL in the schema":    {"description": "a\x00b"},
@@ -605,5 +606,47 @@ func TestCheckResultReportsBoundedProblems(t *testing.T) {
 	}
 	if problems := checkResult(raw, []byte(`not json`)); len(problems) != 1 {
 		t.Fatalf("garbage result = %q", problems)
+	}
+}
+
+// A turn schema is read as Devin reads structured_output_schema, Draft 7,
+// unless it declares 2020-12 or uses a keyword only 2020-12 has, which keeps
+// the reading bex always gave it (ADR094 D5).
+func TestOutputSchemaDialectFollowsDevinAndKeeps2020(t *testing.T) {
+	instance := func(t *testing.T, text string) any {
+		t.Helper()
+		v, err := jsonschema.UnmarshalJSON(strings.NewReader(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, tc := range []struct {
+		name, schema, valid, invalid string
+	}{
+		{"undeclared tuple items are Draft 7", `{"type":"array","items":[{"type":"string"},{"type":"integer"}]}`, `["a",1]`, `["a","b"]`},
+		{"declared Draft 7", `{"$schema":"http://json-schema.org/draft-07/schema#","items":[{"type":"string"}],"additionalItems":false}`, `["a"]`, `["a",1]`},
+		{"declared Draft 7 over https, no fragment", `{"$schema":"https://json-schema.org/draft-07/schema","items":[{"type":"string"}]}`, `["a"]`, `[1]`},
+		{"undeclared dependencies are enforced, as in Draft 7", `{"dependencies":{"a":["b"]}}`, `{"a":1,"b":2}`, `{"a":1}`},
+		{"undeclared prefixItems keep 2020-12", `{"prefixItems":[{"type":"string"}],"items":false}`, `["a"]`, `["a",1]`},
+		{"declared 2020-12", `{"$schema":"https://json-schema.org/draft/2020-12/schema#","dependentRequired":{"a":["b"]}}`, `{"a":1,"b":2}`, `{"a":1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema, err := compileOutputSchema([]byte(tc.schema))
+			if err != nil {
+				t.Fatalf("compile: %s", outputSchemaProblem(err))
+			}
+			if err := schema.Validate(instance(t, tc.valid)); err != nil {
+				t.Errorf("%s should satisfy the schema: %v", tc.valid, err)
+			}
+			if err := schema.Validate(instance(t, tc.invalid)); err == nil {
+				t.Errorf("%s should not satisfy the schema", tc.invalid)
+			}
+		})
+	}
+	// A declared 2020-12 schema is held to 2020-12, which has no tuple items.
+	_, err := compileOutputSchema([]byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","items":[{"type":"string"}]}`))
+	if got := outputSchemaProblem(err); !strings.Contains(got, "2020-12 metaschema") {
+		t.Errorf("declared 2020-12 tuple items = %q, want a 2020-12 metaschema problem", got)
 	}
 }

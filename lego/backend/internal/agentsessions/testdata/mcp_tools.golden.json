@@ -2618,7 +2618,7 @@
         },
         "outputSchema": {
           "additionalProperties": true,
-          "description": "a JSON Schema 2020-12 object (at most 64 KiB, no external $ref) the turn's result must satisfy; read it from outcome.result",
+          "description": "a JSON Schema object (at most 64 KiB, no external $ref) the turn's result must satisfy, read as Draft 7 unless its $schema or a 2020-12-only keyword makes it 2020-12; read the result from outcome.result",
           "type": "object"
         },
         "ownerId": {
@@ -10967,7 +10967,7 @@
         },
         "outputSchema": {
           "additionalProperties": true,
-          "description": "a JSON Schema 2020-12 object (at most 64 KiB, no external $ref) the turn's result must satisfy; read it from outcome.result",
+          "description": "a JSON Schema object (at most 64 KiB, no external $ref) the turn's result must satisfy, read as Draft 7 unless its $schema or a 2020-12-only keyword makes it 2020-12; read the result from outcome.result",
           "type": "object"
         },
         "prompt": {
@@ -12691,7 +12691,7 @@
         },
         "outputSchema": {
           "additionalProperties": true,
-          "description": "a JSON Schema 2020-12 object (at most 64 KiB, no external $ref) the turn's result must satisfy; read it from outcome.result",
+          "description": "a JSON Schema object (at most 64 KiB, no external $ref) the turn's result must satisfy, read as Draft 7 unless its $schema or a 2020-12-only keyword makes it 2020-12; read the result from outcome.result",
           "type": "object"
         },
         "ownerId": {
@@ -13438,7 +13438,7 @@
         },
         "outputSchema": {
           "additionalProperties": true,
-          "description": "a JSON Schema 2020-12 object (at most 64 KiB, no external $ref) the turn's result must satisfy; read it from outcome.result",
+          "description": "a JSON Schema object (at most 64 KiB, no external $ref) the turn's result must satisfy, read as Draft 7 unless its $schema or a 2020-12-only keyword makes it 2020-12; read the result from outcome.result",
           "type": "object"
         },
         "prompt": {

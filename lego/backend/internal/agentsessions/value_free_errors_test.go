@@ -485,10 +485,10 @@ func TestOutputSchemaRefusalsNameTheRuleNotTheValue(t *testing.T) {
 		{"a remote $ref", map[string]any{"$ref": "https://" + marker + ".example/s.json"}, "$ref must point inside the schema"},
 		{"a relative $ref", map[string]any{"properties": map[string]any{"a": map[string]any{"$ref": marker + ".json"}}}, "$ref must point inside the schema"},
 		{"a dangling local $ref", map[string]any{"$ref": "#/$defs/" + marker}, "$ref must name a location the schema has"},
-		{"a malformed pattern", map[string]any{"properties": map[string]any{"a": map[string]any{"pattern": "(" + marker}}}, "/properties/a/pattern fails the JSON Schema 2020-12 metaschema's format rule"},
+		{"a malformed pattern", map[string]any{"properties": map[string]any{"a": map[string]any{"pattern": "(" + marker}}}, "/properties/a/pattern fails the JSON Schema Draft 7 metaschema's format rule"},
 		{"an anchor", map[string]any{"$anchor": "1" + marker}, "/$anchor fails the JSON Schema 2020-12 metaschema's pattern rule"},
-		{"an enum that is not a list", map[string]any{"enum": marker}, "/enum fails the JSON Schema 2020-12 metaschema's type rule"},
-		{"another dialect", map[string]any{"$schema": "https://" + marker + ".example/schema"}, "$schema must be " + outputSchemaDialect},
+		{"an enum that is not a list", map[string]any{"enum": marker}, "/enum fails the JSON Schema Draft 7 metaschema's type rule"},
+		{"another dialect", map[string]any{"$schema": "https://" + marker + ".example/schema"}, "$schema must be " + outputSchemaDraft7 + "# or " + outputSchemaDraft2020},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _, _, _ := fixture()

@@ -29,6 +29,7 @@ import { bexMcpServers } from "../src/acp.js";
 import { runHeadlessTurn } from "../src/session.js";
 import { UIMessageStreamHub } from "../src/stream-hub.js";
 import {
+  compileSchema,
   readResultRecord,
   submitResult,
   submitResultToolName,
@@ -320,4 +321,51 @@ test("a free-form turn reports no output and sends no reminder", async () => {
   const result = await runHeadlessTurn(config, childEnv(config), new UIMessageStreamHub());
   assert.equal((await promptsSent(promptsLog)).length, 1);
   assert.equal(result.output, undefined);
+});
+
+test("a schema is checked in the dialect bex-api read it as: Draft 7 as on Devin, 2020-12 when declared or needed", () => {
+  const cases: Array<[string, unknown, unknown, unknown]> = [
+    [
+      "undeclared tuple items are Draft 7",
+      { type: "array", items: [{ type: "string" }, { type: "integer" }] },
+      ["a", 1],
+      ["a", "b"],
+    ],
+    [
+      "declared Draft 7",
+      {
+        $schema: "http://json-schema.org/draft-07/schema#",
+        items: [{ type: "string" }],
+        additionalItems: false,
+      },
+      ["a"],
+      ["a", 1],
+    ],
+    [
+      "undeclared dependencies are enforced, as in Draft 7",
+      { dependencies: { a: ["b"] } },
+      { a: 1, b: 2 },
+      { a: 1 },
+    ],
+    [
+      "undeclared prefixItems keep 2020-12",
+      { prefixItems: [{ type: "string" }], items: false },
+      ["a"],
+      ["a", 1],
+    ],
+    [
+      "declared 2020-12",
+      {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        dependentRequired: { a: ["b"] },
+      },
+      { a: 1, b: 2 },
+      { a: 1 },
+    ],
+  ];
+  for (const [name, schema, valid, invalid] of cases) {
+    const validate = compileSchema(JSON.stringify(schema));
+    assert.equal(validate(valid), true, `${name}: ${JSON.stringify(valid)} should pass`);
+    assert.equal(validate(invalid), false, `${name}: ${JSON.stringify(invalid)} should fail`);
+  }
 });
