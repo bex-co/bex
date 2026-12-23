@@ -1,6 +1,6 @@
 # w41 · m6 — Managed OIDC authenticates to MongoDB Atlas, as on Render: `MONGODB_ATLAS_OIDC_AUDIENCE` mounts `mongodb-atlas.jwt` for the audience the service chose
 
-**Worker:** worker41 **Goal:** a service in a Pro-or-higher workspace that sets `MONGODB_ATLAS_OIDC_AUDIENCE` and deploys gets a rotating token at `/var/lib/render/oidc/mongodb-atlas.jwt`, whose `aud` is the trimmed variable, named by `MONGODB_ATLAS_IDENTITY_TOKEN_FILE`, in every container bex runs for it and in its native and Dockerfile builds. An empty, over-255-byte or reserved audience mounts nothing, and the deploy log says why by name. ADR116, ADR018 and the docs ledger say so, and an Atlas cluster accepts the token. **Status:** todo (t001–t010 done)
+**Worker:** worker41 **Goal:** a service in a Pro-or-higher workspace that sets `MONGODB_ATLAS_OIDC_AUDIENCE` and deploys gets a rotating token at `/var/lib/render/oidc/mongodb-atlas.jwt`, whose `aud` is the trimmed variable, named by `MONGODB_ATLAS_IDENTITY_TOKEN_FILE`, in every container bex runs for it and in its native and Dockerfile builds. An empty, over-255-byte or reserved audience mounts nothing, and the deploy log says why by name. ADR116, ADR018 and the docs ledger say so, and an Atlas cluster accepts the token. **Status:** blocked (t001–t010 done in `eede7d5e51`; t011 needs a production pin carrying `eede7d5e51`, t012 the user's MongoDB Atlas organization with an M10 cluster trusting bex's issuer, then t013)
 
 ## Tasks (in order)
 
@@ -32,7 +32,7 @@ Total: **13 tasks, about 7h55m**.
   - Below Pro, the existing plan line names the variable.
 - **Build time.** A Dockerfile build of a service with the variable can `RUN --mount=type=secret,id=mongodb-atlas.jwt` and read the token. A native build command sees `MONGODB_ATLAS_IDENTITY_TOKEN_FILE`. No token reaches the image or the build log.
 - **Dashboard.** The Environment editor recommends Managed OIDC for a MongoDB credential exactly where Render's current bundle does, or the item records that Render's bundle has no such rule.
-- **Docs.** ADR116 has a D13 and D3's `aud` row names the Atlas audience. The ADR018 § Identity, workspaces & account: Managed OIDC row and the `oidc`, `docker-secrets`, `platform-features-by-plan` and `connect-to-mongodb-atlas` rows of [docs-pages.md](../../../docs/render-artifacts/docs-pages.md) say what bex does. `scripts/oidc-audience-verify.sh` checks the fifth provider.
+- **Docs.** ADR116 has a D13 and D3's `aud` row names the Atlas audience. The ADR018 § Identity, workspaces & account: Managed OIDC row and the `oidc`, `docker-secrets`, `platform-features-by-plan` and `connect-to-mongodb-atlas` rows of [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) say what bex does. `scripts/oidc-audience-verify.sh` checks the fifth provider.
 - **Live.** On production, in `bex-canary`, a service with the variable holds a token for its audience that a MinIO STS trusting the workspace's issuer for that audience exchanges (t011). A MongoDB Atlas cluster trusting `https://oidc.bex.co/<tea>` authenticates the service with `MONGODB-OIDC` (t012).
 - **Suites.** These pass:
   - `go test ./...` in `lego/backend`;
@@ -42,7 +42,7 @@ Total: **13 tasks, about 7h55m**.
 
 ## Source + Goal linkage
 
-- **Source:** [w41/008](../done/008.md), filed by [w41/m4/t003](../done/m4/done/t003.md) on 2026-12-21 and promoted by `/loopx w41` on 2026-12-22 at `origin/main` `a3560eeba6`.
+- **Source:** [w41/008](../../done/008.md), filed by [w41/m4/t003](../../done/m4/done/t003.md) on 2026-12-21 and promoted by `/loopx w41` on 2026-12-22 at `origin/main` `a3560eeba6`.
   - **Render, render.com/docs/oidc** (hash `a7d968e5b817`, read 2026-12-21 and again 2026-12-22), § MongoDB Atlas:
     - Prerequisites: Organization Owner access in Atlas, a dedicated M10 or higher cluster on MongoDB 7.0.11 or later, and a driver with `MONGODB-OIDC` (Node.js driver 6.7+, PyMongo 4.7+).
     - Atlas side: a Workload Identity Provider with Issuer URI `https://oidc.render.com/{WORKSPACE_ID}`, an Audience "of up to 255 bytes, such as `mongodb-atlas-prod`", User Claim `sub`, and Authorization Type User ID (`USER`, one service's exact `sub`) or Group Membership (`GROUP`, Groups Claim `groups`).
@@ -55,12 +55,12 @@ Total: **13 tasks, about 7h55m**.
     - The operator skips a blank trigger (`decideManagedOIDC`, `lego/operator/internal/controller/managed_oidc.go:137`). Render's troubleshooting treats an empty audience as a refusal, so t002 must record it.
     - The minter keeps a token while its keys and configurations are unchanged (`freshAt`, `minter.go:276`). A new Atlas audience changes neither, so without t003 the old audience's token would stay mounted for up to 20 minutes.
     - Build time needs no new transport: Dockerfile builds pass each provider's `File` as its BuildKit secret ID (`managedOIDCSecretArgs`, `lego/operator/internal/build/nativeoidc.go:118`).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). Managed OIDC is customer-facing: a service written for Render's Atlas setup gets no token file on bex and fails to connect. The ADR018 row names [w41/008](../done/008.md) as the gap.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). Managed OIDC is customer-facing: a service written for Render's Atlas setup gets no token file on bex and fails to connect. The ADR018 row names [w41/008](../../done/008.md) as the gap.
 - **Expected outcome:** the same `render.yaml` with `MONGODB_ATLAS_OIDC_AUDIENCE` reaches an Atlas cluster with no stored password on bex as on Render, once the cluster trusts bex's issuer.
 - **Why now:** Render added the provider on 2026-12-21. The four existing providers' delivery is shipped and waits only on the user's cloud accounts (w2/m477–m479), so a fifth provider is mostly the same mechanism and is cheapest to add while the round-15 reads are fresh.
 - **Design (the item's open choices, decided for parity):**
   - **The audience is the variable.** The token's `aud` is the trimmed value, byte for byte, with no prefix, as Render's Atlas side expects the same string in both places.
   - **A refused audience is logged.** Render documents only the missing variable as the symptom. bex adds a deploy-log line naming `MONGODB_ATLAS_OIDC_AUDIENCE` and the reason, as it does for a GCP project id since w2/m479. The w41/008 note asked for it. Record it in t007's D13 and in the result's `decisions:`.
-  - **Group Membership needs w41/009.** Atlas's `GROUP` authorization reads a `groups` claim, which bex's tokens do not carry until [w41/009](../009.md) ships. t012 walks the `USER` type, which reads `sub` alone, and ADR116 D13 says that `GROUP` waits for w41/009.
+  - **Group Membership needs w41/009.** Atlas's `GROUP` authorization reads a `groups` claim, which bex's tokens do not carry until [w41/009](../../009.md) ships. t012 walks the `USER` type, which reads `sub` alone, and ADR116 D13 says that `GROUP` waits for w41/009.
 - **Render parity task included (t008):** the variable reaches the operator through every surface that writes env vars (REST, GraphQL, MCP, Blueprint, CLI, the dashboard, env groups), and the dashboard's recommendation is a UI surface.
-- **Production walk (t011) and real Atlas walk (t012):** t011 needs only a production pin that carries the work, so the milestone parks on that pin once t001–t010 ship. t012 needs a MongoDB Atlas organization with an M10 cluster trusting bex's issuer, which only the user has: the milestone parks on it as [w2/m477](../../w2/blocked/m477/README.md)–[w2/m479](../../w2/blocked/m479/README.md) park on theirs.
+- **Production walk (t011) and real Atlas walk (t012):** t011 needs only a production pin that carries the work, so the milestone parks on that pin once t001–t010 ship. t012 needs a MongoDB Atlas organization with an M10 cluster trusting bex's issuer, which only the user has: the milestone parks on it as [w2/m477](../../../w2/blocked/m477/README.md)–[w2/m479](../../../w2/blocked/m479/README.md) park on theirs.
