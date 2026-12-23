@@ -24,13 +24,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/graphql-go/graphql"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/panics"
 )
 
 // findGraphQLFiles returns the internal/**/graphql.go fragments whose source
@@ -401,5 +404,59 @@ func TestScopeArgScopesOnlyFieldsTakingTheArgument(t *testing.T) {
 	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: `{ scoped(serviceId:"refused") }`})
 	if !res.HasErrors() || !strings.Contains(res.Errors[0].Message, "not a build source") {
 		t.Fatalf("refused scope = %+v", res.Errors)
+	}
+}
+
+// TestNilOnErrorRecoversAPanickingResolver: a resolver that panics, and one
+// whose thunk does, each fail their own field with an error that carries
+// nothing of the panic, and are counted once each, though a type two schemas
+// share is wrapped twice (w36/016). Their siblings still resolve.
+func TestNilOnErrorRecoversAPanickingResolver(t *testing.T) {
+	crash := func() any { panic("panic-value-for-the-log-only") }
+	field := func(resolve func() any) *graphql.Field {
+		return &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (any, error) { return resolve(), nil }}
+	}
+	lazy := func(resolve func() any) *graphql.Field {
+		return field(func() any { return func() (any, error) { return resolve(), nil } })
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"now": field(func() any { return "now" }), "later": lazy(func() any { return "later" }),
+		"crashNow": field(crash), "crashLater": lazy(crash),
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	NilOnError(&schema)
+	NilOnError(&schema)
+	reg := prometheus.NewRegistry()
+	panics.Register(reg)
+	counted := func() (n float64) {
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range families[0].GetMetric() {
+			if m.GetLabel()[0].GetValue() == core.TransportGraphQL {
+				n = m.GetCounter().GetValue()
+			}
+		}
+		return n
+	}
+
+	before := counted()
+	res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ now later crashNow crashLater }`})
+	if got, want := res.Data, map[string]any{"now": "now", "later": "later", "crashNow": nil, "crashLater": nil}; !reflect.DeepEqual(got, want) {
+		t.Errorf("data = %#v, want %#v", got, want)
+	}
+	if len(res.Errors) != 2 {
+		t.Errorf("errors = %v, want one for each crashing field", res.Errors)
+	}
+	for _, e := range res.Errors {
+		if strings.Contains(e.Message, "panic-value") {
+			t.Errorf("the field error carries the panic value: %q", e.Message)
+		}
+	}
+	if got := counted() - before; got != 2 {
+		t.Errorf("counted %v panics, want 2", got)
 	}
 }

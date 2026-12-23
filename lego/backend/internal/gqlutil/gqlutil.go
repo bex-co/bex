@@ -22,6 +22,7 @@ package gqlutil
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/graphql-go/graphql/language/ast"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/panics"
 )
 
 // Selects reports whether the query selects a field called name anywhere
@@ -224,6 +226,10 @@ func PageArgs(args graphql.FieldConfigArgument) graphql.FieldConfigArgument {
 // `&graphql.Field{Resolve: ...}` literals that never go through KeyVerb. The
 // error itself is passed through untouched, so the response still carries why
 // (`not found`) and REST/MCP, which never see the executor, are unaffected.
+//
+// A resolver that panics is recovered here rather than by graphql-go, which
+// turns the panic into the field's error and forgets its stack: it is logged
+// and counted (panics.Record), and the field fails with errPanicked (w36/016).
 func NilOnError(schema *graphql.Schema) {
 	for name, t := range schema.TypeMap() {
 		obj, ok := t.(*graphql.Object)
@@ -234,15 +240,35 @@ func NilOnError(schema *graphql.Schema) {
 			if f.Resolve == nil {
 				continue // DefaultResolveFn: a struct/map read that returns no error
 			}
-			resolve := f.Resolve
-			f.Resolve = func(p graphql.ResolveParams) (any, error) {
-				out, err := resolve(p)
+			resolve, field := f.Resolve, name+"."+f.Name
+			f.Resolve = func(p graphql.ResolveParams) (out any, err error) {
+				defer recoverPanic(field, &out, &err)
+				out, err = resolve(p)
 				if err != nil {
 					return nil, err
+				}
+				if thunk, ok := out.(func() (any, error)); ok {
+					return func() (out any, err error) { // graphql-go runs it after this resolver has returned
+						defer recoverPanic(field, &out, &err)
+						return thunk()
+					}, nil
 				}
 				return out, nil
 			}
 		}
+	}
+}
+
+// errPanicked is what a panicking resolver's field fails with. It is not a
+// public error, so the client reads "internal error".
+var errPanicked = errors.New("the resolver panicked")
+
+// recoverPanic is deferred around one resolver call and settles its results
+// when it panics.
+func recoverPanic(field string, out *any, err *error) {
+	if p := recover(); p != nil {
+		panics.Record(core.TransportGraphQL, field, p)
+		*out, *err = nil, errPanicked
 	}
 }
 

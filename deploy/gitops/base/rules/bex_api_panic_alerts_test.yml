@@ -1,0 +1,54 @@
+# promtool unit tests for BexApiPanic: one recovered bex-api panic alerts, and
+# the next morning's warning digest still lists it (w36/016).
+# Run: promtool test rules bex_api_panic_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: one panic on one replica alerts for its surface alone, and stays a day
+    interval: 1m
+    input_series:
+      # A Blueprint route crashes once, 20 minutes in, on one of two replicas.
+      - series: 'bex_api_panics_total{surface="rest",job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0x19 1x1700"
+      - series: 'bex_api_panics_total{surface="rest",job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "0x1720"
+      - series: 'bex_api_panics_total{surface="graphql",job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0x1720"
+      - series: 'bex_api_panics_total{surface="mcp",job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0x1720"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: BexApiPanic
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BexApiPanic
+        exp_alerts: &rest
+          - exp_labels: { severity: warning, surface: rest }
+            exp_annotations:
+              summary: "bex-api panicked on its rest surface"
+              description: 'A handler crashed on bex-api''s rest surface. The caller got a 500 or an internal error, and the same request will crash again until the code is fixed. Find the panic and its stack in Loki: {namespace="bex-system", service="bex-api"} |= "bex-api: panic: rest", then the lines after it. The line names the route, field or tool. The value and the stack can carry customer data, so keep them out of tickets and the board. Runbook: docs/ADR088-platform-observability-ui.md'
+      - eval_time: 24h
+        alertname: BexApiPanic
+        exp_alerts: *rest
+      - eval_time: 26h
+        alertname: BexApiPanic
+        exp_alerts: []
+
+  - name: a panic on a replica that is replaced a minute later still alerts
+    interval: 1m
+    input_series:
+      - series: 'bex_api_panics_total{surface="mcp",job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0x19 1 stale"
+      - series: 'bex_api_panics_total{surface="mcp",job="bex-api",instance="10.244.3.9:8091",pod="bex-api-c"}'
+        values: "_x20 0x60"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BexApiPanic
+        exp_alerts:
+          - exp_labels: { severity: warning, surface: mcp }
+            exp_annotations:
+              summary: "bex-api panicked on its mcp surface"
+              description: 'A handler crashed on bex-api''s mcp surface. The caller got a 500 or an internal error, and the same request will crash again until the code is fixed. Find the panic and its stack in Loki: {namespace="bex-system", service="bex-api"} |= "bex-api: panic: mcp", then the lines after it. The line names the route, field or tool. The value and the stack can carry customer data, so keep them out of tickets and the board. Runbook: docs/ADR088-platform-observability-ui.md'

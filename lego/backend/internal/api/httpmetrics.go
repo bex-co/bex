@@ -33,6 +33,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/clitelemetry"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/panics"
 )
 
 // OriginMetrics is bex-api's own request telemetry — the ORIGIN half of the
@@ -51,7 +52,8 @@ import (
 //     what a path scanner collapses into.
 //   - method: bounded to the HTTP methods bex registers; anything else folds to
 //     "other" (a client may send any valid token).
-//   - status: the response code as written.
+//   - status: the response code as written, and 500 for a request whose handler
+//     panicked, whatever it had written.
 //   - GraphQL operation: the document's first top-level field, and only when the
 //     scope-matrix table (classifiedOps — CI-generated from the schema) knows it;
 //     everything else, including an anonymous or unparseable document, is
@@ -89,7 +91,7 @@ type OriginMetrics struct {
 }
 
 // Request surfaces — the coarse "which product surface" axis every panel and
-// both origin alert rules group by.
+// the origin alert rules group by.
 const (
 	// Aliases, not copies: core.ProductSurface switches on these same values to
 	// attribute a creation to a surface (w5/m97), so a second set of literals
@@ -219,6 +221,7 @@ func NewOriginMetrics(reg prometheus.Registerer) *OriginMetrics {
 	}
 	reg.MustRegister(m.duration, m.requests, m.inFlight, m.graphql, m.mcpTools, m.telemetry, m.cliRequests, m.keyFailures, m.mcpSessionless)
 	m.auth = newAuthMetrics(reg)
+	panics.Register(reg)
 	// Every series of the two CLI counters exists from the start, at 0
 	// (ADR113 D8): a series that first appears at 1 is invisible to increase()
 	// and rate(), and each replica starts empty after every rollout, which on
@@ -310,24 +313,56 @@ func (m *OriginMetrics) middleware(surfaceOf func(*http.Request) string, next ht
 		sw := &statusWriter{ResponseWriter: w}
 		m.inFlight.WithLabelValues(surface).Inc()
 		start := time.Now()
+		// Deferred, so a request whose handler panics is settled too: net/http
+		// recovers a panic only after every frame here has unwound (w36/016).
+		defer func() {
+			elapsed := time.Since(start)
+			panicked := recover()
+			m.inFlight.WithLabelValues(surface).Dec()
+			if panicked == http.ErrAbortHandler {
+				panic(panicked) // a handler cutting its connection on purpose, not a fault
+			}
+			// Nothing recorded means no inner mux was descended: fall back to this
+			// middleware's OWN request pattern (the listener's top-level mux mutates
+			// the very request we hold) for routes mounted there directly, e.g.
+			// GET /readyz.
+			pattern := cmp.Or(route.pattern, r.Pattern, routeUnmatched)
+			code := sw.statusCode()
+			if panicked != nil {
+				code = http.StatusInternalServerError
+				panics.Record(surface, pattern, panicked)
+			}
+			status := strconv.Itoa(code)
+			method := requestMethod(r.Method)
+			m.requests.WithLabelValues(surface, pattern, method, status).Inc()
+			if cliClient != "" {
+				m.cliRequests.WithLabelValues(cliClient).Inc()
+			}
+			if !sw.streamed {
+				m.duration.WithLabelValues(surface, pattern, method, status).Observe(elapsed.Seconds())
+			}
+			if panicked != nil {
+				answerPanic(sw)
+			}
+		}()
 		next.ServeHTTP(sw, r)
-		elapsed := time.Since(start)
-		m.inFlight.WithLabelValues(surface).Dec()
-		// Nothing recorded means no inner mux was descended: fall back to this
-		// middleware's OWN request pattern (the listener's top-level mux mutates
-		// the very request we hold) for routes mounted there directly, e.g.
-		// GET /readyz.
-		pattern := cmp.Or(route.pattern, r.Pattern, routeUnmatched)
-		status := strconv.Itoa(sw.statusCode())
-		method := requestMethod(r.Method)
-		m.requests.WithLabelValues(surface, pattern, method, status).Inc()
-		if cliClient != "" {
-			m.cliRequests.WithLabelValues(cliClient).Inc()
-		}
-		if !sw.streamed {
-			m.duration.WithLabelValues(surface, pattern, method, status).Observe(elapsed.Seconds())
-		}
 	})
+}
+
+// answerPanic ends a request whose handler panicked: with the JSON 500 of any
+// unclassified failure when nothing has been written yet, and otherwise by
+// cutting the connection, so a client never takes a partial body for a whole
+// one. The panic itself is never in the answer.
+func answerPanic(sw *statusWriter) {
+	if sw.code != 0 || sw.hijacked {
+		panic(http.ErrAbortHandler)
+	}
+	// These describe the answer the handler did not give.
+	for _, name := range []string{"Content-Length", "Content-Encoding", "Content-Disposition", "Etag", "Last-Modified"} {
+		sw.Header().Del(name)
+	}
+	sw.Header().Set("Cache-Control", "no-store")
+	core.WriteErrStatus(sw, http.StatusInternalServerError, "internal error")
 }
 
 // observeGraphQL records one document's handling: a whole single-operation
@@ -508,7 +543,8 @@ type statusWriter struct {
 }
 
 func (s *statusWriter) WriteHeader(code int) {
-	if s.code == 0 {
+	// An informational status (100 Continue, 103 Early Hints) is not the answer.
+	if s.code == 0 && (code >= http.StatusOK || code == http.StatusSwitchingProtocols) {
 		s.code = code
 		// An event stream is a long-lived response whose duration measures the
 		// client's attention span, not the server's work.
@@ -526,6 +562,9 @@ func (s *statusWriter) Write(b []byte) (int, error) {
 
 func (s *statusWriter) Flush() {
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		if s.code == 0 {
+			s.WriteHeader(http.StatusOK) // a flush sends the implicit 200
+		}
 		f.Flush()
 	}
 }

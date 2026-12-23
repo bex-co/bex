@@ -24,10 +24,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"reflect"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +35,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/panics"
 )
 
 // AddTool registers an MCP tool, mapping the handler's error through
@@ -62,18 +61,18 @@ func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, O
 	}
 	mcp.AddTool(s, t, func( //nolint:forbidigo // the seam itself: it wraps the handler, then delegates
 		ctx context.Context, req *mcp.CallToolRequest, in In) (res *mcp.CallToolResult, out Out, err error) {
-		// Transport-boundary panic isolation. REST (net/http's conn.serve) and
-		// GraphQL (graphql-go's per-field resolve) already turn a handler panic
-		// into a single-request 500 / field error; the MCP SDK invokes each tool
+		// Transport-boundary panic isolation. REST (api.OriginMetrics' middleware)
+		// and GraphQL (gqlutil.NilOnError) already turn a handler panic into a
+		// single-request 500 / field error; the MCP SDK invokes each tool
 		// handler in a goroutine with no recover of its own, so without this one a
 		// lone handler panic crashes the whole bex-api process — a crash loop any
 		// authenticated MCP client could trigger. Convert it into the same
 		// generic, text-redacted "internal error" core.MCPError returns for any
 		// unclassified failure (parity with WriteErr); the raw panic value and
-		// stack are logged here for diagnosis and never reach the client.
+		// stack are logged for diagnosis and never reach the client.
 		defer func() {
 			if p := recover(); p != nil {
-				log.Printf("bex-api mcp: tool %q handler panic: %v\n%s", t.Name, p, debug.Stack())
+				panics.Record(core.TransportMCP, t.Name, p)
 				res, err = nil, errors.New("internal error")
 			}
 		}()

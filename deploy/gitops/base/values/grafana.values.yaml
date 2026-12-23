@@ -5383,7 +5383,7 @@ dashboards:
              "description": "bex-api's saturation gauge: concurrency currently held per surface, including the long-lived streams the duration histogram deliberately excludes (SSE log tails, MCP SSE, upgrades). A plateau here with flat throughput is a stuck dependency.",
              "gridPos": {
                "h": 9,
-               "w": 24,
+               "w": 12,
                "x": 0,
                "y": 80
               },
@@ -5402,6 +5402,25 @@ dashboards:
                 {
                  "refId": "A",
                  "expr": "sum by (surface) (bex_api_http_in_flight_requests)",
+                 "legendFormat": "{{surface}}"
+                }
+              ]
+            },
+            {
+             "id": 59,
+             "type": "timeseries",
+             "title": "Panics by surface (15m)",
+             "description": "Panics recovered in a bex-api request: an HTTP handler on any surface, a GraphQL resolver, or an MCP tool (w36/016). Zero in steady state; BexApiPanic fires on any increase and holds for 25h, so the next morning's digest lists it. The stack is in bex-api's log, at 'bex-api: panic:'.",
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 80 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (surface) (increase(bex_api_panics_total[15m]))",
                  "legendFormat": "{{surface}}"
                 }
               ]

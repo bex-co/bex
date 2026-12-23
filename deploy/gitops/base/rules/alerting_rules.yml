@@ -1908,6 +1908,22 @@ groups:
           summary: "bex-api is serving {{ $value | humanizePercentage }} 5xx on its {{ $labels.surface }} surface"
           description: "More than 5% of the requests bex-api itself completed on the {{ $labels.surface }} surface were 5xx for >10m, with meaningful traffic — this is the ORIGIN's own view, so the fault is in bex-api or a dependency it calls, not the edge. Compare with TraefikHigh5xxRate: if only the edge alert fires, the failure is between Traefik and the pod. Find the routes on the bex-api-gateways dashboard (origin 5xx ratio by route), then: kubectl -n bex-system logs deploy/bex-api; check OpenFGA/Hydra/Postgres reachability. Runbook: docs/ADR088-platform-observability-ui.md"
 
+      # w36/016. A panic is a bug at any traffic, so one is enough: a
+      # Blueprint panic was live for a day under the ratio above, which
+      # needs 5% of a surface. Every surface starts at 0 in each replica
+      # (lego/backend/internal/panics), so increase() sees a replica's
+      # first. Internal is included: a crash there is as much a bug. Held
+      # for 25h so the next morning's warning digest lists a panic that
+      # happened once (docs/ADR010-observability.md, Three tiers).
+      - alert: BexApiPanic
+        expr: sum by (surface) (increase(bex_api_panics_total[15m])) > 0
+        keep_firing_for: 25h
+        labels:
+          severity: warning
+        annotations:
+          summary: "bex-api panicked on its {{ $labels.surface }} surface"
+          description: "A handler crashed on bex-api's {{ $labels.surface }} surface. The caller got a 500 or an internal error, and the same request will crash again until the code is fixed. Find the panic and its stack in Loki: {namespace=\"bex-system\", service=\"bex-api\"} |= \"bex-api: panic: {{ $labels.surface }}\", then the lines after it. The line names the route, field or tool. The value and the stack can carry customer data, so keep them out of tickets and the board. Runbook: docs/ADR088-platform-observability-ui.md"
+
       # w3/m84. Latency, not errors: a p95 this far out means callers
       # are timing out even though every response is nominally a 200.
       # 2.5s is the recorded baseline (ADR088 §6) — roughly an order
