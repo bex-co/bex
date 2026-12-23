@@ -1,0 +1,42 @@
+# promtool unit tests for how SandboxRegistryUnownedBytes adds up its gauge
+# (ADR130 D3, w9/m1170/t007): every bex-api replica reports the same bytes, so
+# two replicas do not double them, while two kinds add up. They sit apart
+# from sandbox_registry_alerts_test.yml so each file runs in under a minute in
+# CI (w37/m1140).
+# Run: promtool test rules sandbox_registry_sum_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: two replicas reporting the same bytes do not double them
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="rootfs", owner_state="unowned"}'
+        values: "629145600+0x1600"
+      - series: 'bex_sandbox_registry_bytes{instance="api-b", kind="rootfs", owner_state="unowned"}'
+        values: "629145600+0x1600"
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: SandboxRegistryUnownedBytes
+        exp_alerts: []
+
+  - name: two kinds add up past 1 GiB
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="rootfs", owner_state="unowned"}'
+        values: "629145600+0x1600"
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="image", owner_state="unowned"}'
+        values: "629145600+0x1600"
+      - series: 'bex_sandbox_registry_bytes{instance="api-a", kind="snapshot", owner_state="unowned_grace"}'
+        values: "50000000000+0x1600"
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: SandboxRegistryUnownedBytes
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "1.172GiB of sandbox images in the registry have no owner"
+              description: "The orphan sweep (lego/backend/internal/sandbox/orphan_sweep.go) attributes every repository under snapshots/ of a workspace that exists, and over 1 GiB has had no owner past its 24h grace for a day: a path ends sandboxes, snapshots or images without deleting their images (ADR130 D1). The sweep's log names each one (\"has no owner\"). Find the path that leaves them and close it; BEX_SANDBOX_ORPHAN_SWEEP_SANDBOXES=delete deletes unowned rootfs images, and ZotRegistryFillingUp is the volume's own alert. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md D2-D3"

@@ -60,7 +60,7 @@ check "the closing message names the failing file" \
   grep -qx 'FAIL: alerting rules do not test clean in b_test.yml (deploy/gitops/base/rules/)' "$tmp/out"
 printf '# sleep 2\n' >"$tmp/rules/b_test.yml"
 
-budget_line='a_test.yml took 3.[0-9]s, over the 2s rule-test budget; split it or shorten its series (w37/m1140)'
+budget_line='a_test.yml took 3.[0-9]s, over the 2s rule-test budget; split it, or give its long-window groups a coarser evaluation_interval (ADR010, the rule tests)'
 check "over budget in CI fails the run" fails "$tmp/out" BEX_PROMTOOL_FILE_BUDGET=2 CI=true
 check "over budget in CI names the file and its time" grep -qx "FAIL: $budget_line" "$tmp/out"
 check "only the file over budget is named" [ "$(grep -c 'rule-test budget' "$tmp/out")" -eq 1 ]

@@ -42,7 +42,7 @@ for f in "${files[@]}"; do
   echo "$verdict $f ${seconds}s"
   [ "$verdict" = PASS ] || { sed 's/^/    /' "$out/$f.log"; failed+=("$f"); }
   if awk -v s="$seconds" -v b="$budget" 'BEGIN { exit !(s > b) }'; then
-    echo "$over_level: $f took ${seconds}s, over the ${budget}s rule-test budget; split it or shorten its series (w37/m1140)" >&2
+    echo "$over_level: $f took ${seconds}s, over the ${budget}s rule-test budget; split it, or give its long-window groups a coarser evaluation_interval (ADR010, the rule tests)" >&2
     [ "$over_level" = WARN ] || over+=("$f")
   fi
 done
