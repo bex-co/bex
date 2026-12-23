@@ -1,6 +1,6 @@
 # w37 · m1139 — A static site goes live within seconds of its build command's end, as Render's does
 
-**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** blocked (t001–t004, t006 and t007 shipped in `9f17c9ab37`; t005's live check on pin `93e023a28f2b` read 48.3 s cold and 7.5–8.5 s cached, so it waits for [w37/044](../../044.md) and [w37/045](../../045.md))
+**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** blocked (t001–t004, t006 and t007 shipped in `9f17c9ab37`; t005's live check on pin `93e023a28f2b` read 48.3 s cold and 7.5–8.5 s cached, so it waits for [w37/m1146](../../m1146/README.md), promoted from [w37/044](../../done/044.md), and [w37/045](../../045.md))
 
 ## Tasks (in order)
 
@@ -124,7 +124,7 @@ The cold deploy misses 8 s by 40 s, and the cached one sits on the bar, so defin
 
 **Decision.**
 
-- **Zot's post-reload pass gets its own item, [w37/044](../../044.md).** With the authentication wait gone, it is nearly all of the cold push: 32.0 of its 34.9 s.
+- **Zot's post-reload pass gets its own item, [w37/044](../../done/044.md), promoted to [w37/m1146](../../m1146/README.md).** With the authentication wait gone, it is nearly all of the cold push: 32.0 of its 34.9 s.
 - **The publish Job's tail gets [w37/045](../../045.md).** The cached interval is now 6.8–6.9 s from the push to live, and 3–4 s of that is the kubelet's teardown before the Job reads `Complete` plus a second per step.
 - t005 runs again once both are in production.
 
