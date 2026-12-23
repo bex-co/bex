@@ -94,9 +94,8 @@ Trigger a deploy (or wait for the next natural roll) so each migrated App's Depl
 ### Prove the clean window (read-only)
 
 ```bash
-# Fail-closed readiness over retained Loki evidence:
-KUBECONFIG=… bash scripts/registry-migration-readiness.sh
-# Optional: EVIDENCE_START=2026-09-09T00:00:00Z WINDOW_DAYS=14
+# Phase 4 ran on 2026-10-29. The readiness script was removed after it; to read it:
+#   git show b2becb7748:scripts/registry-migration-readiness.sh
 
 # Manual LogQL (via Grafana / loki query_range) for a tombstoned App name A:
 #   {type="platform",service="zot"} |= `/v2/A/`
@@ -107,7 +106,7 @@ KUBECONFIG=… bash scripts/registry-migration-readiness.sh
 
 **Follow-up note:** `.pm/w2/035.md` (earliest eligible date tracks evidenced coverage, not only the calendar lower bound).
 
-Criteria before this phase: **`registry-migration-readiness.sh` reports `clean`** (zero dual-read hits over 14 evidenced days: no kubelet pull of `<registry>/A:…`, no static-server GET under `A/<rev>/`) and every migrated App is tombstoned with a rolled image ref.
+Criteria before this phase: **the readiness script reports `clean`** (zero dual-read hits over 14 evidenced days: no kubelet pull of `<registry>/A:…`, no static-server GET under `A/<rev>/`) and every migrated App is tombstoned with a rolled image ref.
 
 Then, and only then:
 

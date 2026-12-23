@@ -12,7 +12,6 @@
 2027-01-31 scripts/auth-mfa-e2e.sh After a Kratos bump or an MFA change; its login predates require_verified_address
 2027-01-31 scripts/postgres-create-cli-smoke.sh After a Postgres naming or Render CLI change, on a dev-N; expects the names before 2026-12-21
 2027-01-31 scripts/postgres-export-verify.sh After an export or signed-URL change; its MinIO image can no longer be pulled
-2027-01-31 scripts/registry-migration-readiness.sh Before ADR055 phase 4, which ran on 2026-10-29
 2027-01-31 scripts/up.sh To bring up the first local substrate (Zot and OpenSandbox), older than dev-env.sh
 2027-01-31 scripts/verify-elastic.sh After an autoscaler or scheduler change; looks in the wrong namespace for production
 

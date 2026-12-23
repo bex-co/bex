@@ -184,7 +184,7 @@ if [ -f "$LOGSHIP" ]; then
 
   # Migration clean-window evidence (w2/m93): Zot + static-server must ship as
   # type=platform with closed service=zot|static-server labels so
-  # scripts/registry-migration-readiness.sh can prove zero legacy reads. Path
+  # their platform logs stay queryable. Path
   # and prefix stay line-only (cardinality tripwire below). Unified into the
   # platform_pods keep (namespace;component) rather than separate sources.
   echo "==> $LOGSHIP registry/static migration evidence (w2/m93)"
