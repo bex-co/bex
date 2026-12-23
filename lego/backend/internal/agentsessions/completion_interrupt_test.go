@@ -254,7 +254,7 @@ func TestInterruptRecordsItsRequestBeforeTheSentinelAndForItsTurnOnly(t *testing
 		t.Fatalf("the request was recorded before the sentinel: %v, want [true]", watch.seen)
 	}
 	// The Completer is told, so it settles the turn on its short tick.
-	if got := e.svc.Stops.Pending(time.Now()); len(got) != 1 || got[0] != e.id {
+	if got := e.svc.Stops.Pending(e.svc.Now()); len(got) != 1 || got[0] != e.id {
 		t.Fatalf("the stop was not signalled to the Completer: %v", got)
 	}
 	turns, err := e.pg.AgentSessionTurns(ctx, e.id)
