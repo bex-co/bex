@@ -8087,6 +8087,7 @@ export type WorkspaceBillingReadiness = {
   paymentMethodOnboardingRequired: Maybe<Scalars['Boolean']['output']>;
   paymentMethodReady: Maybe<Scalars['Boolean']['output']>;
   paymentMethodRejection: Maybe<PaymentMethodRejection>;
+  paymentMethodRemoved: Maybe<Scalars['Boolean']['output']>;
   paymentMethodRequired: Maybe<Scalars['Boolean']['output']>;
   subscriptionReady: Maybe<Scalars['Boolean']['output']>;
   tax: Maybe<BillingTaxReadiness>;

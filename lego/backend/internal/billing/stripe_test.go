@@ -138,6 +138,13 @@ type billingStateStoreFake struct {
 	checkoutStartedErr error
 	mappings           []store.BillingProviderMapping
 	settling           map[string]time.Time
+	present            []bool
+	presentErr         error
+}
+
+func (f *billingStateStoreFake) SetPaymentMethodPresent(_ context.Context, _ string, present bool, _ time.Time) error {
+	f.present = append(f.present, present)
+	return f.presentErr
 }
 
 func (f *billingStateStoreFake) MarkBillingSettling(_ context.Context, workspaceID string, until time.Time) error {

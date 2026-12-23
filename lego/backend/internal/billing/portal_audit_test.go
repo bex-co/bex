@@ -32,6 +32,7 @@ import (
 	"github.com/stripe/stripe-go/v86/webhook"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // customerUpdatedEvent is a customer.updated event whose cus_1 snapshot has
@@ -231,6 +232,56 @@ func TestPortalPaymentMethodChangeFailsWhenTheAuditCannotBeWritten(t *testing.T)
 	if err == nil || !strings.Contains(err.Error(), "audit payment-method change") {
 		t.Fatalf("err = %v, want the audit failure", err)
 	}
+}
+
+// A default-card change in the portal records whether a card is left to charge
+// (w10/080): the last one removed is an absence, a replacement and a card added
+// back are a presence, and a card the Subscription still charges is no removal.
+func TestPortalChangeRecordsPaymentMethodPresence(t *testing.T) {
+	const metadata = `{"bex_workspace":"tea-a"}`
+	for _, tc := range []struct {
+		name, prev, customerPM, subscriptionPM string
+		want                                   bool
+	}{
+		{"last card removed", changedDefaultPM, "", "", false},
+		{"replaced", changedDefaultPM, "pm_new", "pm_new", true},
+		{"added back", `{"invoice_settings":{"default_payment_method":null}}`, "pm_new", "", true},
+		{"subscription still charges one", changedDefaultPM, "", "pm_sub", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := newStripeTest(t, func(method, path string) (int, string) {
+				switch {
+				case method == http.MethodGet && path == "/v1/customers/cus_1":
+					return 200, fmt.Sprintf(`{"id":"cus_1","object":"customer","metadata":%s,"invoice_settings":{"default_payment_method":%s}}`, metadata, jsonID(tc.customerPM))
+				case method == http.MethodGet && path == "/v1/subscriptions":
+					return 200, fmt.Sprintf(`{"object":"list","has_more":false,"url":"/v1/subscriptions","data":[{"id":"sub_1","object":"subscription","status":"active","metadata":{"bex_workspace":"tea-a","bex_billing_contract":"true"},"default_payment_method":%s}]}`, jsonID(tc.subscriptionPM))
+				}
+				return 500, `{"error":{"type":"api_error","message":"unexpected route"}}`
+			})
+			state := &billingStateStoreFake{mappings: []store.BillingProviderMapping{{WorkspaceID: "tea-a", CustomerID: "cus_1"}}}
+			c.state = state
+			event := customerUpdatedEvent(t, "evt_1", tc.prev, time.Now(), metadata, tc.customerPM)
+			if err := c.RecordPortalPaymentMethodChange(context.Background(), event); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(state.present, []bool{tc.want}) {
+				t.Fatalf("recorded presence = %v, want [%v]", state.present, tc.want)
+			}
+			// A failed write fails the delivery so Stripe retries it.
+			state.presentErr = errors.New("store down")
+			if err := c.RecordPortalPaymentMethodChange(context.Background(), event); err == nil {
+				t.Fatal("a presence that could not be recorded was acknowledged")
+			}
+		})
+	}
+}
+
+// jsonID is an unexpanded Stripe reference: its id, or null for none.
+func jsonID(id string) string {
+	if id == "" {
+		return "null"
+	}
+	return fmt.Sprintf("%q", id)
 }
 
 // Opening the portal records the opener on the Customer, and a failure to do

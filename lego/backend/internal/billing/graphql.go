@@ -60,6 +60,7 @@ var billingReadinessGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"paymentMethodOnboardingRequired": gqlutil.BoolField(func(r Readiness) any {
 			return r.PaymentMethodOnboardingRequired
 		}),
+		"paymentMethodRemoved": gqlutil.BoolField(func(r Readiness) any { return r.PaymentMethodRemoved }),
 		"paymentMethodRejection": gqlutil.Typed(paymentMethodRejectionGQLEnum, func(r Readiness) any {
 			if r.PaymentMethodRejection == "" {
 				return nil

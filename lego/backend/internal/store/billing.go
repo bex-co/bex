@@ -29,8 +29,11 @@ import (
 // PaymentEligibility is the local paid-intent/export snapshot for one
 // workspace. Excluded and comped are explicit operator exemptions; Bound is
 // stamped only by the verified checkout.session.completed path (ADR046).
+// Removed says a bound workspace has no payment method left to charge
+// (SetPaymentMethodPresent).
 type PaymentEligibility struct {
 	Bound    bool
+	Removed  bool
 	Excluded bool
 	Comped   bool
 	// Rejection is why the last card offered was refused at binding (ADR091
@@ -40,17 +43,26 @@ type PaymentEligibility struct {
 }
 
 func (p PaymentEligibility) AllowsPaidIntent() bool {
-	return p.Bound || p.Excluded || p.Comped
+	return (p.Bound && !p.Removed) || p.Excluded || p.Comped
+}
+
+// RemovalRefusesPaidIntent reports a workspace refused because its payment
+// method was removed, as opposed to one that never added any: Render's
+// PAYMENT_METHOD_REMOVED beside its PAYMENT_METHOD_REQUIRED (w10/080).
+func (p PaymentEligibility) RemovalRefusesPaidIntent() bool {
+	return p.Removed && !p.AllowsPaidIntent()
 }
 
 // SetPaymentMethodBound stamps the marker monotonically. Replayed Stripe
 // webhooks retain the first successful bind timestamp, so the operation is
 // idempotent and never moves the enforcement snapshot backwards or forwards.
+// It also ends a recorded removal and refusal: a card is on file again.
 func (s *PGStore) SetPaymentMethodBound(ctx context.Context, workspaceID string, at time.Time) error {
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE billing_provider_mappings
 		SET payment_method_bound_at = COALESCE(payment_method_bound_at, $2),
 		    payment_method_rejection = NULL,
+		    payment_method_removed_at = NULL,
 		    updated_at = now()
 		WHERE workspace_id = $1`, workspaceID, at.UTC())
 	if err != nil {
@@ -60,6 +72,23 @@ func (s *PGStore) SetPaymentMethodBound(ctx context.Context, workspaceID string,
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetPaymentMethodPresent records whether Stripe still has a payment method to
+// charge for a workspace that bound one: absent stamps
+// payment_method_removed_at (the first observation is kept), present clears it.
+// The bind marker is untouched, so usage already incurred still bills. A
+// workspace that never bound a method is left alone: it has none to remove, and
+// only a verified Checkout binds its first.
+func (s *PGStore) SetPaymentMethodPresent(ctx context.Context, workspaceID string, present bool, at time.Time) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE billing_provider_mappings
+		SET payment_method_removed_at = CASE WHEN $2 THEN NULL ELSE $3::timestamptz END,
+		    updated_at = now()
+		WHERE workspace_id = $1
+		  AND payment_method_bound_at IS NOT NULL
+		  AND (payment_method_removed_at IS NULL) <> $2`, workspaceID, present, at.UTC())
+	return err
 }
 
 // MarkCheckoutStarted records that a hosted Checkout session was created for the
@@ -98,11 +127,11 @@ func (s *PGStore) PaymentEligibility(ctx context.Context, workspaceID string) (P
 	var eligibility PaymentEligibility
 	var rejection *string
 	err := s.Pool.QueryRow(ctx, `
-		SELECT m.payment_method_bound_at IS NOT NULL,
+		SELECT m.payment_method_bound_at IS NOT NULL, m.payment_method_removed_at IS NOT NULL,
 		       t.billing_excluded, t.billing_comped, m.payment_method_rejection
 		FROM tenants t
 		LEFT JOIN billing_provider_mappings m ON m.workspace_id = t.id
-		WHERE t.id = $1`, workspaceID).Scan(&eligibility.Bound, &eligibility.Excluded, &eligibility.Comped, &rejection)
+		WHERE t.id = $1`, workspaceID).Scan(&eligibility.Bound, &eligibility.Removed, &eligibility.Excluded, &eligibility.Comped, &rejection)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PaymentEligibility{}, ErrNotFound
 	}

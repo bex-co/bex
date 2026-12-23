@@ -30,8 +30,9 @@ type PaymentEligibilityStore interface {
 	PaymentEligibility(context.Context, string) (store.PaymentEligibility, error)
 }
 
-// PaymentGate implements core.PaymentGate over the webhook-stamped marker and
-// the two operator-owned billing exemptions.
+// PaymentGate implements core.PaymentGate over the webhook-stamped marker,
+// the recorded removal of the bound method, and the two operator-owned billing
+// exemptions.
 type PaymentGate struct {
 	Store PaymentEligibilityStore
 }

@@ -56,7 +56,15 @@ type Readiness struct {
 	// right now (not bound, not Mode-A excluded, not comped). Derived from the
 	// gate itself rather than from PaymentMethodReady so the dashboard's wall
 	// and the API's 402 cannot disagree; false whenever a create would pass.
+	// Also false while PaymentMethodRemoved: that workspace is past sign-up and
+	// has resources to manage, so only its paid intent is refused.
 	PaymentMethodOnboardingRequired bool `json:"paymentMethodOnboardingRequired"`
+	// PaymentMethodRemoved is true while the workspace is refused paid intent
+	// because its last payment method was removed, in the Billing Portal or by
+	// Stripe, until one binds again: Render's PAYMENT_METHOD_REMOVED (w10/080).
+	// False for a workspace that never added one, and wherever paid intent
+	// passes (the gate off, or an excluded or comped workspace).
+	PaymentMethodRemoved bool `json:"paymentMethodRemoved"`
 	// PaymentMethodRejection is why the last card offered was refused at
 	// binding (ADR091 D10.5–D10.6): "prepaid_card" or "unpaid_balance"; empty
 	// when none is pending. Cleared once a card binds.
@@ -180,6 +188,10 @@ func (s *Service) Status(ctx context.Context, workspaceID string) (Readiness, er
 			return Readiness{}, core.HideCause(core.ErrBillingUnavailable, fmt.Errorf("payment eligibility: %w", err))
 		}
 		status.PaymentMethodRejection = eligibility.Rejection
+		if s.Payment != nil && eligibility.RemovalRefusesPaidIntent() {
+			status.PaymentMethodRemoved = true
+			status.PaymentMethodOnboardingRequired = false
+		}
 	}
 	return status, nil
 }

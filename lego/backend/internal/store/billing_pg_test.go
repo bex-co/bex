@@ -422,6 +422,84 @@ func TestPGStorePaymentMarkerWithholdsThenBackfillsSealedUsage(t *testing.T) {
 	}
 }
 
+// Removing the last payment method refuses paid intent until one binds again,
+// while the usage already incurred stays in the outbox to bill (w10/080).
+func TestPGStorePaymentMethodRemoval(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	now := time.Now().UTC().Truncate(time.Hour)
+	workspace := func(name string) string {
+		t.Helper()
+		ten, err := s.CreateTenant(ctx, name, "hobby")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpsertBillingProviderMapping(ctx, BillingProviderMapping{WorkspaceID: ten.ID, CustomerID: "cus_" + name}); err != nil {
+			t.Fatal(err)
+		}
+		return ten.ID
+	}
+	present := func(id string, present bool, at time.Time) {
+		t.Helper()
+		if err := s.SetPaymentMethodPresent(ctx, id, present, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when, id string, removed, allows bool) {
+		t.Helper()
+		got, err := s.PaymentEligibility(ctx, id)
+		if err != nil || got.Removed != removed || got.AllowsPaidIntent() != allows || got.RemovalRefusesPaidIntent() != (removed && !allows) {
+			t.Fatalf("%s: eligibility = %+v, %v; want removed=%v allows=%v", when, got, err, removed, allows)
+		}
+	}
+
+	never := workspace("never")
+	present(never, false, now)
+	check("never bound", never, false, false)
+	present(never, true, now)
+	check("a card seen in Stripe binds nothing", never, false, false)
+
+	ws := workspace("carded")
+	if err := s.SetPaymentMethodBound(ctx, ws, now); err != nil {
+		t.Fatal(err)
+	}
+	present(ws, true, now)
+	check("replacement card", ws, false, true)
+	present(ws, false, now)
+	present(ws, false, now.Add(time.Hour))
+	check("removed", ws, true, false)
+	var removedAt time.Time
+	if err := s.Pool.QueryRow(ctx, `SELECT payment_method_removed_at FROM billing_provider_mappings WHERE workspace_id=$1`, ws).Scan(&removedAt); err != nil || !removedAt.Equal(now) {
+		t.Fatalf("removed at %v, %v; want the first observation %v", removedAt, err, now)
+	}
+	if err := s.UpsertBillingProviderMapping(ctx, BillingProviderMapping{WorkspaceID: ws, CustomerID: "cus_carded", SubscriptionID: "sub_carded"}); err != nil {
+		t.Fatal(err)
+	}
+	check("a mapping write keeps the removal", ws, true, false)
+
+	if err := s.UpsertUsageHourly(ctx, HourlyRow{WorkspaceID: ws, ServiceID: "srv-carded", Kind: UsageKindInstanceSeconds,
+		Tier: "starter", ResourceKind: ResourceKindService, WindowStart: now.Add(-72 * time.Hour), Quantity: 3600}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.SelectUnemittedUsage(ctx, now.Add(-34*24*time.Hour), UsageSeal{Before: now.Add(-48 * time.Hour)}, 100, true)
+	if err != nil || len(rows) != 1 || rows[0].WorkspaceID != ws {
+		t.Fatalf("usage to bill after a removal = %+v, %v; want the workspace's row", rows, err)
+	}
+
+	present(ws, true, now)
+	check("a card added back in the portal", ws, false, true)
+	present(ws, false, now)
+	if err := s.SetPaymentMethodBound(ctx, ws, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check("a card bound by Checkout", ws, false, true)
+
+	present(ws, false, now)
+	if err := s.UpsertBillingProviderMapping(ctx, BillingProviderMapping{WorkspaceID: ws, CustomerID: "cus_live", Livemode: true}); err != nil {
+		t.Fatal(err)
+	}
+	check("a mode flip forgets the other mode's removal", ws, false, false)
+}
+
 // A livemode flip on the provider mapping (test→live cutover, or a rollback)
 // must clear the payment-method marker and the cached subscription id: both
 // were proven against the other mode's Stripe objects, and the marker alone

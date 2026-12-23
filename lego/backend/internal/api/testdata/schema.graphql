@@ -4314,6 +4314,7 @@ type WorkspaceBillingReadiness {
   paymentMethodOnboardingRequired: Boolean
   paymentMethodReady: Boolean
   paymentMethodRejection: PaymentMethodRejection
+  paymentMethodRemoved: Boolean
   paymentMethodRequired: Boolean
   subscriptionReady: Boolean
   tax: BillingTaxReadiness

@@ -192,6 +192,9 @@ type BillingStateStore interface {
 	UpsertBillingProviderMapping(context.Context, store.BillingProviderMapping) error
 	EnsureBillingLifecycle(context.Context, string) (store.BillingLifecycle, error)
 	SetPaymentMethodBound(context.Context, string, time.Time) error
+	// SetPaymentMethodPresent records whether a workspace that bound a payment
+	// method still has one Stripe can charge.
+	SetPaymentMethodPresent(ctx context.Context, workspaceID string, present bool, at time.Time) error
 	MarkCheckoutStarted(context.Context, string, time.Time) error
 	// BillingCustomerID reads the persisted same-mode mapping. findCustomer
 	// consults it before Customer Search, whose index lags writes — a Customer

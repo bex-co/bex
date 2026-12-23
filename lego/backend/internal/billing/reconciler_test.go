@@ -18,6 +18,9 @@ package billing
 
 import (
 	"context"
+	"fmt"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +32,15 @@ type reconcileCapture struct {
 	events         []store.StripeBillingEvent
 	touched        []string
 	listedLivemode []bool
+	present        map[string]bool
+}
+
+func (s *reconcileCapture) SetPaymentMethodPresent(_ context.Context, workspaceID string, present bool, _ time.Time) error {
+	if s.present == nil {
+		s.present = map[string]bool{}
+	}
+	s.present[workspaceID] = present
+	return nil
 }
 
 func (s *reconcileCapture) TouchBillingProviderMapping(_ context.Context, workspaceID string, _ time.Time) error {
@@ -45,16 +57,19 @@ func (s *reconcileCapture) RecordStripeBillingEvent(_ context.Context, e store.S
 	return store.BillingLifecycle{WorkspaceID: e.WorkspaceID, Status: store.BillingGrace}, true, true, nil
 }
 
-type snapshotCapture struct{ calls int }
+type snapshotCapture struct {
+	calls   int
+	present bool
+}
 
-func (p *snapshotCapture) BillingSnapshot(_ context.Context, m store.BillingProviderMapping, at time.Time) (store.StripeBillingEvent, error) {
+func (p *snapshotCapture) BillingSnapshot(_ context.Context, m store.BillingProviderMapping, at time.Time) (Snapshot, error) {
 	p.calls++
-	return store.StripeBillingEvent{
+	return Snapshot{PaymentMethodPresent: p.present, Event: store.StripeBillingEvent{
 		EventID: "poll:in_1:past_due:open:1", EventType: "billing.subscription.reconciled",
 		WorkspaceID: m.WorkspaceID, CustomerID: m.CustomerID, SubscriptionID: m.SubscriptionID,
 		ObjectID: "in_1", ProviderCreatedAt: at, ReceivedAt: at,
 		Outcome: store.BillingOutcomeFailure, Reason: "subscription_past_due",
-	}, nil
+	}}, nil
 }
 
 func TestReconcilerFeedsMissedProviderStateThroughSharedTransitionStore(t *testing.T) {
@@ -70,6 +85,53 @@ func TestReconcilerFeedsMissedProviderStateThroughSharedTransitionStore(t *testi
 	}
 	if got := s.events[0]; got.EventType != "billing.subscription.reconciled" || got.Outcome != store.BillingOutcomeFailure || !got.ProviderCreatedAt.Equal(now) {
 		t.Fatalf("normalized poll event = %+v", got)
+	}
+}
+
+// The poll records whether each workspace still has a payment method to charge,
+// so a removal or a new card whose webhook was missed still reaches the gate.
+func TestReconcilerRecordsPaymentMethodPresence(t *testing.T) {
+	for _, present := range []bool{false, true} {
+		s := &reconcileCapture{mappings: []store.BillingProviderMapping{{WorkspaceID: "tea-a", CustomerID: "cus_1", SubscriptionID: "sub_1"}}}
+		r := &Reconciler{Store: s, Provider: &snapshotCapture{present: present}, GracePeriod: time.Hour}
+		if err := r.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got, recorded := s.present["tea-a"]; !recorded || got != present {
+			t.Fatalf("recorded presence = %v (recorded %v), want %v", got, recorded, present)
+		}
+	}
+}
+
+// One poll reads the Subscription's default payment method and, expanded in
+// the same request, the Customer's: either is enough to charge.
+func TestBillingSnapshotReadsPaymentMethodPresence(t *testing.T) {
+	for _, tc := range []struct {
+		name, subscriptionPM, customerPM string
+		want                             bool
+	}{
+		{"both", `"pm_1"`, `"pm_1"`, true},
+		{"subscription only", `"pm_1"`, `null`, true},
+		{"customer only", `null`, `"pm_1"`, true},
+		{"removed", `null`, `null`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, stub := newStripeTest(t, func(_, path string) (int, string) {
+				if path != "/v1/subscriptions/sub_1" {
+					return 500, `{"error":{"type":"api_error","message":"unexpected route"}}`
+				}
+				return 200, fmt.Sprintf(`{"id":"sub_1","object":"subscription","status":"active","metadata":{"bex_workspace":"tea-a","bex_billing_contract":"true"},"default_payment_method":%s,"customer":{"id":"cus_1","object":"customer","invoice_settings":{"default_payment_method":%s}}}`, tc.subscriptionPM, tc.customerPM)
+			})
+			got, err := c.BillingSnapshot(context.Background(), store.BillingProviderMapping{WorkspaceID: "tea-a", CustomerID: "cus_1", SubscriptionID: "sub_1"}, time.Now())
+			if err != nil || got.PaymentMethodPresent != tc.want {
+				t.Fatalf("snapshot = %+v, %v; want present %v", got, err, tc.want)
+			}
+			// Unexpanded, the Customer is only an id and every card held there
+			// would read as removed.
+			if q, _ := url.QueryUnescape(strings.Join(stub.queriesFor("/v1/subscriptions/sub_1"), "")); !strings.Contains(q, "]=customer") {
+				t.Fatalf("query = %q, want the Customer expanded", q)
+			}
+		})
 	}
 }
 

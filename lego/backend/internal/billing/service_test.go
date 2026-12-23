@@ -111,7 +111,7 @@ func readinessOnEverySurface(t *testing.T, svc *Service, lifecycleFields string)
 	gql := graphql.Do(graphql.Params{
 		Schema: schema,
 		RequestString: `{ workspaceBillingReadiness(workspaceId:"tea-a") {
-			workspaceId mode customerReady subscriptionReady paymentMethodReady paymentMethodBrand paymentMethodLast4 paymentMethodRequired paymentMethodOnboardingRequired
+			workspaceId mode customerReady subscriptionReady paymentMethodReady paymentMethodBrand paymentMethodLast4 paymentMethodRequired paymentMethodOnboardingRequired paymentMethodRemoved
 			tax { configured enabled reason productTaxCode taxBehavior registrationCount }
 			lifecycle { ` + lifecycleFields + ` }
 		} }`,
@@ -240,6 +240,41 @@ func TestBillingStatusReportsPaymentMethodRequiredWhenGateWired(t *testing.T) {
 	}
 	if !got.PaymentMethodRequired {
 		t.Fatal("expected paymentMethodRequired when core.Payment is set")
+	}
+}
+
+// Readiness tells a payment method that was removed from one never added, the
+// same on every surface, and stops saying so once a card binds again (w10/080).
+// The sign-up wall is only for a workspace that never added one, and nothing is
+// said where paid intent passes: a comped workspace, or the gate off.
+func TestReadinessTellsARemovedPaymentMethodFromOneNeverAdded(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		eligibility store.PaymentEligibility
+		gateOff     bool
+		removed     bool
+		wall        bool
+	}{
+		{name: "never added", wall: true},
+		{name: "removed", eligibility: store.PaymentEligibility{Bound: true, Removed: true}, removed: true},
+		{name: "bound again", eligibility: store.PaymentEligibility{Bound: true}},
+		{name: "removed but comped", eligibility: store.PaymentEligibility{Bound: true, Removed: true, Comped: true}},
+		{name: "removed, gate off", eligibility: store.PaymentEligibility{Bound: true, Removed: true}, gateOff: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := billingTestService(&billingProviderFake{status: Readiness{Mode: "test"}})
+			eligibility := &paymentEligibilityStoreFake{eligibility: tc.eligibility}
+			svc.Eligibility, svc.PaymentAllPlans = eligibility, true
+			if !tc.gateOff {
+				svc.Payment = &PaymentGate{Store: eligibility}
+			}
+			rest, graph, agent := readinessOnEverySurface(t, svc, "status")
+			for name, got := range map[string]Readiness{"REST": rest, "GraphQL": graph, "MCP": agent} {
+				if got.PaymentMethodRemoved != tc.removed || got.PaymentMethodOnboardingRequired != tc.wall {
+					t.Errorf("%s removed=%v wall=%v, want %v and %v", name, got.PaymentMethodRemoved, got.PaymentMethodOnboardingRequired, tc.removed, tc.wall)
+				}
+			}
+		})
 	}
 }
 

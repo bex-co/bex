@@ -35,7 +35,8 @@ import (
 // info, a Pro workspace with no payment method answers PAYMENT_REQUIRED and
 // one billing enforcement holds answers BILLING_ENFORCED, on REST, GraphQL
 // and MCP, and nothing is written. Once it has a card and owes nothing past
-// its grace, it invites.
+// its grace, it invites, until its payment method is removed (Render's
+// PAYMENT_METHOD_REMOVED, w10/080).
 func TestInviteRefusedWhileTheWorkspaceNeedsPaymentInfoE2E(t *testing.T) {
 	e := newOrgE2E(t, func(b *core.Base, d *Deps) {
 		st := d.MembersStore.(*store.PGStore)
@@ -103,4 +104,20 @@ func TestInviteRefusedWhileTheWorkspaceNeedsPaymentInfoE2E(t *testing.T) {
 	got := decodeInviteAnswer(t, e.ok(alice, fmt.Sprintf(`mutation { inviteWorkspaceMembers(workspaceId: %q, emails: [%q], role: "DEVELOPER") { success invites { id email } errors { email error code } } }`,
 		ws.ID, addr("ok")))["inviteWorkspaceMembers"])
 	assertInviteAnswer(t, "GraphQL", got, []string{addr("ok")}, nil)
+
+	// The payment method is removed: refused as if none had been added, until
+	// one is on file again.
+	if err := e.st.SetPaymentMethodPresent(ctx, ws.ID, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.Pool.Exec(ctx, `DELETE FROM tenant_invites WHERE tenant_id = $1`, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	refusedEverywhere(core.PaymentRequiredCode, http.StatusPaymentRequired)
+	if err := e.st.SetPaymentMethodPresent(ctx, ws.ID, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got = decodeInviteAnswer(t, e.ok(alice, fmt.Sprintf(`mutation { inviteWorkspaceMembers(workspaceId: %q, emails: [%q], role: "DEVELOPER") { success invites { id email } errors { email error code } } }`,
+		ws.ID, addr("again")))["inviteWorkspaceMembers"])
+	assertInviteAnswer(t, "GraphQL", got, []string{addr("again")}, nil)
 }

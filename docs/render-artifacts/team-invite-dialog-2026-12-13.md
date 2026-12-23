@@ -70,7 +70,7 @@ From the same entry `index-CyDLP_q0.js`. Its import map sends the `WorkspaceSett
 - **bex's matching states.**
   - `PAYMENT_METHOD_REQUIRED` matches a workspace on a paid plan (anything but Hobby) whose payment gate refuses: no payment method bound, and neither comped nor excluded. It answers `PAYMENT_REQUIRED` (402).
   - `SUSPENDED` matches billing enforcement holding the workspace (`enforcing`, `enforced` or `recovering`). It answers `BILLING_ENFORCED` (409).
-  - `PAYMENT_METHOD_REMOVED` has no bex state. A card removed in the Stripe portal leaves the bound marker set ([ADR046 § 7](../ADR046-payment-onboarding-and-paid-gating.md#7-card-lifecycle-drift-is-dunnings-job)), so bex cannot see it.
+  - `PAYMENT_METHOD_REMOVED` matches a workspace whose last payment method was removed, in the Billing Portal or by Stripe, since w10/080 ([ADR046 § 7](../ADR046-payment-onboarding-and-paid-gating.md#7-card-lifecycle-drift-is-dunnings-job)). It answers `PAYMENT_REQUIRED` (402) until a payment method binds again.
 
 ## Which roles the role menus offer (read 2026-12-14, for w10/073)
 

@@ -33,10 +33,20 @@ type ReconcileStore interface {
 	ListBillingProviderMappings(context.Context, bool, int) ([]store.BillingProviderMapping, error)
 	TouchBillingProviderMapping(context.Context, string, time.Time) error
 	RecordStripeBillingEvent(context.Context, store.StripeBillingEvent, time.Duration) (store.BillingLifecycle, bool, bool, error)
+	SetPaymentMethodPresent(ctx context.Context, workspaceID string, present bool, at time.Time) error
+}
+
+// Snapshot is what one poll of a workspace's Subscription observed.
+type Snapshot struct {
+	Event store.StripeBillingEvent
+	// PaymentMethodPresent is whether Stripe has a payment method to charge
+	// the workspace to. It backs up the customer.updated webhook that records a
+	// removed or replaced card (followPortalPaymentMethod).
+	PaymentMethodPresent bool
 }
 
 type SnapshotProvider interface {
-	BillingSnapshot(context.Context, store.BillingProviderMapping, time.Time) (store.StripeBillingEvent, error)
+	BillingSnapshot(context.Context, store.BillingProviderMapping, time.Time) (Snapshot, error)
 }
 
 type Reconciler struct {
@@ -91,9 +101,12 @@ func (r *Reconciler) RunOnce(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			event, err := r.Provider.BillingSnapshot(ctx, mapping, now)
+			snapshot, err := r.Provider.BillingSnapshot(ctx, mapping, now)
 			if err == nil {
-				_, _, _, err = r.Store.RecordStripeBillingEvent(ctx, event, r.GracePeriod)
+				_, _, _, err = r.Store.RecordStripeBillingEvent(ctx, snapshot.Event, r.GracePeriod)
+				if presentErr := r.Store.SetPaymentMethodPresent(ctx, mapping.WorkspaceID, snapshot.PaymentMethodPresent, now); presentErr != nil {
+					err = errors.Join(err, fmt.Errorf("record payment-method presence: %w", presentErr))
+				}
 			}
 			if touchErr := r.Store.TouchBillingProviderMapping(ctx, mapping.WorkspaceID, now); touchErr != nil {
 				err = errors.Join(err, fmt.Errorf("rotate reconcile queue: %w", touchErr))
@@ -113,17 +126,19 @@ func (r *Reconciler) RunOnce(ctx context.Context) error {
 	return nil
 }
 
-func (c *StripeClient) BillingSnapshot(ctx context.Context, mapping store.BillingProviderMapping, observedAt time.Time) (store.StripeBillingEvent, error) {
+func (c *StripeClient) BillingSnapshot(ctx context.Context, mapping store.BillingProviderMapping, observedAt time.Time) (Snapshot, error) {
 	params := &stripe.SubscriptionParams{}
 	params.Context = ctx
 	params.AddExpand("latest_invoice")
+	// Its default payment method, in the same round trip.
+	params.AddExpand("customer")
 	sub, err := c.sc.Subscriptions.Get(mapping.SubscriptionID, params)
 	if err != nil {
-		return store.StripeBillingEvent{}, fmt.Errorf("retrieve Subscription: %w", err)
+		return Snapshot{}, fmt.Errorf("retrieve Subscription: %w", err)
 	}
 	if sub.Metadata[workspaceMetadataKey] != mapping.WorkspaceID || sub.Metadata[subscriptionMetadataKey] != "true" ||
 		sub.Customer == nil || sub.Customer.ID != mapping.CustomerID || sub.Livemode != mapping.Livemode {
-		return store.StripeBillingEvent{}, fmt.Errorf("authoritative Subscription ownership mismatch")
+		return Snapshot{}, fmt.Errorf("authoritative Subscription ownership mismatch")
 	}
 	outcome, reason := subscriptionOutcome(sub.Status)
 	objectID, invoiceState, attemptCount := sub.ID, "none", int64(0)
@@ -132,11 +147,11 @@ func (c *StripeClient) BillingSnapshot(ctx context.Context, mapping store.Billin
 		invoiceState = string(sub.LatestInvoice.Status)
 		attemptCount = sub.LatestInvoice.AttemptCount
 	}
-	return store.StripeBillingEvent{
+	return Snapshot{PaymentMethodPresent: chargeable(sub.Customer, sub), Event: store.StripeBillingEvent{
 		EventID:   fmt.Sprintf("poll:%s:%s:%s:%d", objectID, sub.Status, invoiceState, attemptCount),
 		EventType: "billing.subscription.reconciled", WorkspaceID: mapping.WorkspaceID,
 		CustomerID: mapping.CustomerID, SubscriptionID: mapping.SubscriptionID, ObjectID: objectID,
 		Livemode: mapping.Livemode, ProviderCreatedAt: observedAt.UTC(), ReceivedAt: observedAt.UTC(),
 		Outcome: outcome, Reason: reason, CollectionFailed: canceledByCollection(sub),
-	}, nil
+	}}, nil
 }

@@ -44,6 +44,9 @@ func TestPaymentGateRequiresBoundMethodUnlessWorkspaceIsExempt(t *testing.T) {
 	}{
 		{name: "cardless", wantError: true},
 		{name: "bound", eligibility: store.PaymentEligibility{Bound: true}},
+		{name: "removed", eligibility: store.PaymentEligibility{Bound: true, Removed: true}, wantError: true},
+		{name: "removed but comped", eligibility: store.PaymentEligibility{Bound: true, Removed: true, Comped: true}},
+		{name: "removed but excluded", eligibility: store.PaymentEligibility{Bound: true, Removed: true, Excluded: true}},
 		{name: "excluded", eligibility: store.PaymentEligibility{Excluded: true}},
 		{name: "comped", eligibility: store.PaymentEligibility{Comped: true}},
 	} {

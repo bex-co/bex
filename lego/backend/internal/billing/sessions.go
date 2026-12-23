@@ -100,12 +100,12 @@ func (c *StripeClient) Readiness(ctx context.Context, workspaceID string) (Readi
 		return out, subscriptionErr
 	}
 	if subscription == nil {
-		out.PaymentMethodReady = customerDefaultPaymentMethod(customer) != ""
+		out.PaymentMethodReady = chargeable(customer, nil)
 		describeCard(&out, customerCard(customer))
 		return out, nil
 	}
 	out.SubscriptionReady = true
-	out.PaymentMethodReady = subscriptionDefaultPaymentMethod(subscription) != "" || customerDefaultPaymentMethod(customer) != ""
+	out.PaymentMethodReady = chargeable(customer, subscription)
 	// The subscription's own default wins where it has one — that is the card
 	// Stripe will actually charge for this workspace.
 	if card := subscriptionCard(subscription); card != nil {
@@ -751,6 +751,13 @@ func subscriptionDefaultPaymentMethod(subscription *stripe.Subscription) string 
 		return subscription.DefaultPaymentMethod.ID
 	}
 	return ""
+}
+
+// chargeable reports whether Stripe has a payment method to charge the
+// workspace's invoices to: the Subscription's own default, else the Customer's.
+// A method that is attached but the default of neither is never charged.
+func chargeable(customer *stripe.Customer, subscription *stripe.Subscription) bool {
+	return subscriptionDefaultPaymentMethod(subscription) != "" || customerDefaultPaymentMethod(customer) != ""
 }
 
 func randomLetters(n int) (string, error) {

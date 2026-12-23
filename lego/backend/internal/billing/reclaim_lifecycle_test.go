@@ -118,10 +118,11 @@ func TestBillingSnapshotMarksOnlyCollectionCancellations(t *testing.T) {
 			}
 			return 500, `{"error":{"type":"api_error","message":"unexpected route"}}`
 		})
-		event, err := c.BillingSnapshot(context.Background(), store.BillingProviderMapping{WorkspaceID: "tea-s", CustomerID: "cus_s", SubscriptionID: "sub_s"}, time.Now())
+		snapshot, err := c.BillingSnapshot(context.Background(), store.BillingProviderMapping{WorkspaceID: "tea-s", CustomerID: "cus_s", SubscriptionID: "sub_s"}, time.Now())
 		if err != nil {
 			t.Fatalf("reason %q: %v", tc.reason, err)
 		}
+		event := snapshot.Event
 		if event.Outcome != store.BillingOutcomeFailure || event.Reason != store.BillingReasonSubscriptionCanceled || event.CollectionFailed != tc.want {
 			t.Fatalf("reason %q: snapshot = %+v, want a subscription_canceled failure with CollectionFailed=%v", tc.reason, event, tc.want)
 		}

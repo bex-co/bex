@@ -73,7 +73,8 @@ func (c *StripeClient) recordPortalOpener(ctx context.Context, customerID string
 // the card changed. The endpoint is account-wide, so a Customer that is not a
 // bex workspace's current Customer is ignored. The row id derives from the
 // event, so Stripe's retries cannot record it twice. The new card then
-// becomes the one bex charges (followPortalPaymentMethod).
+// becomes the one bex charges, and a removal that leaves none is recorded
+// (followPortalPaymentMethod).
 func (c *StripeClient) RecordPortalPaymentMethodChange(ctx context.Context, event *stripe.Event) error {
 	if event == nil || event.Data == nil || !defaultPaymentMethodChanged(event.Data.PreviousAttributes) {
 		return nil
@@ -123,14 +124,22 @@ func (c *StripeClient) RecordPortalPaymentMethodChange(ctx context.Context, even
 // while dunning holds the workspace, the card pays its overdue invoices, as a
 // Checkout-bound card does. The live Customer's default is followed, so a
 // redelivered event cannot move the Subscription back to an older card.
+//
+// Whether any default is left is recorded for the payment gate (w10/080): paid
+// intent is refused from the removal of the last one until another is chosen.
 func (c *StripeClient) followPortalPaymentMethod(ctx context.Context, eventID, workspaceID string, customer *stripe.Customer) error {
-	paymentMethodID := customerDefaultPaymentMethod(customer)
-	if paymentMethodID == "" {
-		return nil
-	}
 	subscription, err := c.liveSubscription(ctx, workspaceID, customer.ID, false)
-	if err != nil || subscription == nil {
+	if err != nil {
 		return err
+	}
+	if c.state != nil {
+		if err := c.state.SetPaymentMethodPresent(ctx, workspaceID, chargeable(customer, subscription), time.Now().UTC()); err != nil {
+			return fmt.Errorf("stripe: record payment-method presence for %s: %w", workspaceID, err)
+		}
+	}
+	paymentMethodID := customerDefaultPaymentMethod(customer)
+	if paymentMethodID == "" || subscription == nil {
+		return nil
 	}
 	if current := subscriptionDefaultPaymentMethod(subscription); current != "" && current != paymentMethodID {
 		params := &stripe.SubscriptionParams{DefaultPaymentMethod: stripe.String(paymentMethodID), ProrationBehavior: stripe.String("none")}

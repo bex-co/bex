@@ -187,6 +187,10 @@ func (s *PGStore) UpsertBillingProviderMapping(ctx context.Context, m BillingPro
 		        WHEN billing_provider_mappings.livemode <> EXCLUDED.livemode THEN NULL
 		        ELSE billing_provider_mappings.payment_method_bound_at
 		    END,
+		    payment_method_removed_at = CASE
+		        WHEN billing_provider_mappings.livemode <> EXCLUDED.livemode THEN NULL
+		        ELSE billing_provider_mappings.payment_method_removed_at
+		    END,
 		    livemode = EXCLUDED.livemode,
 		    updated_at = now()`, m.WorkspaceID, m.CustomerID, m.SubscriptionID, m.Livemode)
 	return err
