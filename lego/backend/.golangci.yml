@@ -51,6 +51,8 @@ linters:
           deny:
             - pkg: github.com/bex-co/bex/lego/operator
               desc: "backend must not import operator; cross through lego/types and the App CR instead (import DAG: operator → types ← backend)"
+            - pkg: github.com/bex-co/bex/lego/cli
+              desc: "backend must not import cli; the launcher ships on its own train against the public API (import DAG: operator → types ← backend; cli imports none)"
         # The sshgateway transports (agentcred, modelproxy, egressproxy,
         # sandboxfiles, sandboxsse, …) share the parent internal/sshgateway
         # kernel (session Pod resolution, exec revalidation) instead of
