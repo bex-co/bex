@@ -531,6 +531,15 @@ func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, r
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Query runs this same prepared statement (pgx keys it by its SQL), so
+	// reading its parameters first costs no extra round trip.
+	stmt, err := tx.Prepare(ctx, sql, sql)
+	if err != nil {
+		return QueryResult{}, mapPGError(err)
+	}
+	if n := len(stmt.ParamOIDs); n > 0 {
+		return QueryResult{}, queryPlaceholderError(n)
+	}
 	rows, err := tx.Query(ctx, sql)
 	if err != nil {
 		return QueryResult{}, mapPGError(err)
@@ -569,6 +578,17 @@ func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, r
 		}
 	}
 	return out, nil
+}
+
+// queryPlaceholderError refuses a statement with n parameters: the query calls
+// carry SQL and no values, so it can never run as written. pgx would refuse it
+// too, but with a plain error that mapPGError can only call bex's own failure
+// (w34-routine/554).
+func queryPlaceholderError(n int) error {
+	if n == 1 {
+		return fmt.Errorf("%w: the SQL has 1 parameter placeholder ($1) and this call sends no values; write the value into the SQL", core.ErrBadRequest)
+	}
+	return fmt.Errorf("%w: the SQL has %d parameter placeholders ($1 to $%d) and this call sends no values; write the values into the SQL", core.ErrBadRequest, n, n)
 }
 
 // mapPGError maps a Postgres/driver error onto a caller-facing sentinel.

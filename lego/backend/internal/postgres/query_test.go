@@ -625,6 +625,94 @@ func TestQueryIntegration(t *testing.T) {
 	}
 }
 
+// TestQueryRefusesParameterPlaceholders is the w34-routine/554 regression: a
+// statement copied out of application code with its $n placeholders is the
+// caller's to fix, so every surface refuses it as a bad request that counts
+// them, instead of answering "internal error". A $1 that is not a parameter
+// still runs, and a syntax error keeps PostgreSQL's own message.
+func TestQueryRefusesParameterPlaceholders(t *testing.T) {
+	uri := testDBURI(t)
+	ctx := context.Background()
+	execAs(t, uri, `DROP TABLE IF EXISTS q_placeholder`, `CREATE TABLE q_placeholder(id int, note text)`)
+	t.Cleanup(func() { execAs(t, uri, `DROP TABLE IF EXISTS q_placeholder`) })
+
+	svc, _ := newService()
+	seedDatabaseAt(t, svc, "placeholder-db", uri)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	schema, err := pgGQLSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		one = "bad request: the SQL has 1 parameter placeholder ($1) and this call sends no values; write the value into the SQL"
+		two = "bad request: the SQL has 2 parameter placeholders ($1 to $2) and this call sends no values; write the values into the SQL"
+	)
+	for _, tc := range []struct {
+		name, sql string
+		writes    bool
+		want      string
+	}{
+		{name: "one", sql: "select $1::int", want: one},
+		{name: "one untyped", sql: "select $1", want: one},
+		{name: "one used twice", sql: "select 1 where 1 = $1 or 2 = $1", want: one},
+		{name: "two", sql: "select 1 where 1 = $1 and 2 = $2", want: two},
+		{name: "confirmed write with one", sql: "insert into q_placeholder(id) values ($1)", writes: true, want: one},
+		{name: "confirmed write with two", sql: "insert into q_placeholder values ($1, $2)", writes: true, want: two},
+		{name: "syntax error", sql: "selec 1", want: `bad request: syntax error at or near "selec" (at character 1)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]any{"sql": tc.sql, "allowWrites": tc.writes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/postgres/placeholder-db/query", bytes.NewReader(body)))
+			var rest struct{ ID, Message string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil {
+				t.Fatalf("decode REST %s: %v", rec.Body, err)
+			}
+			if rec.Code != http.StatusBadRequest || rest.ID != "bad_request" || rest.Message != tc.want {
+				t.Errorf("REST => %d %s\nwant 400 %q", rec.Code, rec.Body, tc.want)
+			}
+
+			gql := graphql.Do(graphql.Params{
+				Schema:         schema,
+				Context:        ctx,
+				RequestString:  `mutation($s: String!, $w: Boolean) { executeDatabaseQuery(id: "placeholder-db", sql: $s, allowWrites: $w) { rowCount } }`,
+				VariableValues: map[string]any{"s": tc.sql, "w": tc.writes},
+			})
+			if len(gql.Errors) != 1 || gql.Errors[0].Message != tc.want {
+				t.Errorf("GraphQL errors = %v, want %q", gql.Errors, tc.want)
+			}
+
+			if tc.writes {
+				return // the MCP tool has no write mode
+			}
+			args, err := json.Marshal(map[string]string{"postgresId": "placeholder-db", "sql": tc.sql})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := mcpQueryWire(t, svc, string(args))
+			if got := mcpQueryText(t, res); string(res["isError"]) != "true" || got != tc.want {
+				t.Errorf("MCP isError=%s text %q, want %q", res["isError"], got, tc.want)
+			}
+		})
+	}
+
+	// Only PostgreSQL knows which $1 is a parameter: one inside a literal runs.
+	written, err := svc.ExecuteQuery(ctx, "placeholder-db", "insert into q_placeholder values (1, 'costs $1')", true)
+	if err != nil || written.RowCount != 1 {
+		t.Fatalf("write of a literal $1 = %+v, %v, want one affected row", written, err)
+	}
+	// The refused writes left nothing behind.
+	rows, err := svc.Query(ctx, "placeholder-db", "select note, '$1' from q_placeholder")
+	if err != nil || rows.RowCount != 1 || rows.Rows[0][0] != "costs $1" || rows.Rows[0][1] != "$1" {
+		t.Fatalf("rows after the writes = %+v, %v, want only the literal", rows, err)
+	}
+}
+
 // w4/177: a suspended database refuses SQL with the lifecycle reason (503
 // unavailable), not a redacted dial failure, on every entry point and in both
 // modes — after authorization, before any credential is read or SQL runs.
