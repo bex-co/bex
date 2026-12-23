@@ -797,6 +797,18 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]EndpointView, err
 // workspaces. ownerIDs are repeated ownerId query values; absent means the
 // caller's resolved default workspace.
 func (s *Service) ListPage(ctx context.Context, ownerIDs []string, cursor string, limit int) ([]EndpointView, error) {
+	tenantIDs, err := s.authorizeListOwners(ctx, ownerIDs)
+	if err != nil {
+		return nil, err
+	}
+	return s.listTenantsPage(ctx, tenantIDs, cursor, limit)
+}
+
+// authorizeListOwners authorizes each workspace a list names, and returns
+// them sorted, the caller's default standing for an absent one. Its audit
+// verb is ListPage's on every surface, GraphQL's included, which judges its
+// limit between the two halves.
+func (s *Service) authorizeListOwners(ctx context.Context, ownerIDs []string) ([]string, error) {
 	if len(ownerIDs) == 0 {
 		ownerIDs = []string{""}
 	}
@@ -813,7 +825,7 @@ func (s *Service) ListPage(ctx context.Context, ownerIDs []string, cursor string
 	tenantSet := make(map[string]bool, len(normalizedOwners))
 	for _, ownerID := range normalizedOwners {
 		scoped := core.WithWorkspace(ctx, ownerID)
-		if err := s.Authorize(scoped, core.RelCanView); err != nil {
+		if err := s.AuthorizeAs(scoped, "webhooks.ListPage", core.RelCanView); err != nil {
 			return nil, err
 		}
 		tenantID := ownerID
@@ -830,6 +842,12 @@ func (s *Service) ListPage(ctx context.Context, ownerIDs []string, cursor string
 			fmt.Sprintf("ownerId accepts at most %d distinct values", core.MaxPageLimit),
 			map[string]any{"limit": core.MaxPageLimit})
 	}
+	return slices.Sorted(maps.Keys(tenantSet)), nil
+}
+
+// listTenantsPage is one page of the endpoints of the workspaces
+// authorizeListOwners returned.
+func (s *Service) listTenantsPage(ctx context.Context, tenantIDs []string, cursor string, limit int) ([]EndpointView, error) {
 	if s.Store == nil {
 		return nil, core.ErrWebhooksUnavailable
 	}
@@ -837,14 +855,14 @@ func (s *Service) ListPage(ctx context.Context, ownerIDs []string, cursor string
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Store.ListWebhookEndpoints(ctx, slices.Sorted(maps.Keys(tenantSet)), after.At, after.Key, limit)
+	rows, err := s.Store.ListWebhookEndpoints(ctx, tenantIDs, after.At, after.Key, limit)
 	if err != nil {
 		return nil, err
 	}
 	// Resolve the exact-URL privilege per tenant once (a page can span several
 	// authorized workspaces): only can_manage callers see the full destination.
-	exact := make(map[string]bool, len(tenantSet))
-	for tenantID := range tenantSet {
+	exact := make(map[string]bool, len(tenantIDs))
+	for _, tenantID := range tenantIDs {
 		exact[tenantID] = s.mayManageWorkspace(ctx, tenantID)
 	}
 	out := make([]EndpointView, 0, len(rows))

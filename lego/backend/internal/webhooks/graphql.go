@@ -87,6 +87,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"ownerId": gqlutil.Arg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// The owner is authorized before the limit is judged, as the
+				// deliveries read does: a caller with no access reads the
+				// refusal, never the limit's 400 (w22/125).
+				tenantIDs, err := s.authorizeListOwners(p.Context, []string{gqlutil.Str(p.Args, "ownerId")})
+				if err != nil {
+					return nil, err
+				}
 				// The page is the service's, which judges the cursor as REST does;
 				// an absent limit keeps every endpoint, as the dashboard reads them.
 				limit, set, err := gqlutil.PageLimitRange(p.Args)
@@ -96,7 +103,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if !set {
 					limit = core.MaxPageLimit
 				}
-				return s.ListPage(p.Context, []string{gqlutil.Str(p.Args, "ownerId")}, gqlutil.Str(p.Args, "cursor"), limit)
+				return s.listTenantsPage(p.Context, tenantIDs, gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"webhookEndpoint": &graphql.Field{

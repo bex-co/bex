@@ -24,11 +24,13 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -37,8 +39,8 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
-// The authorize-first sweep (w22/m1212) calls every operation classifiedOps
-// does not class as a read, on REST, GraphQL and MCP, as a caller every
+// The authorize-first sweep (w22/m1212, reads since w22/125) calls every
+// operation classifiedOps lists, on REST, GraphQL and MCP, as a caller every
 // authorization refuses. Such a caller must read the refusal (a denied audit
 // row, 403, or 404 for a target it cannot see), never an answer about its
 // arguments: a 400 tells it how to shape a request it may not make, and
@@ -46,18 +48,22 @@ import (
 //
 // Each operation is called with placeholder arguments, then with each
 // optional argument added, then with every argument and every field of an
-// input object set and each number out of range. The checks a framework makes before any handler
+// input object set and each number out of range. A REST read is called with
+// its query parameters the same way, each with a value it refuses
+// (restReadCalls). The checks a framework makes before any handler
 // runs are not the handler judging its arguments, and are passed over: a
 // REST body that does not decode, a GraphQL argument of the wrong type, an
 // MCP argument the tool's input schema refuses. So are the arguments an MCP
 // tool reads before the workspace when a caller with several names none
 // (w37/m971, mcputil.AddTool's beforeWorkspace): the sweep's caller has one.
+// A read call that names less than every call refused names no resource,
+// and may answer about its arguments (namesWhatARefusalNamed).
 //
 // authorizeFirstRows below holds the bad values a placeholder does not reach.
 
-// notRefusedFirst is every non-read operation the sweep cannot show refused
-// before its arguments, with the reason. An entry the sweep shows refused
-// first is stale and fails.
+// notRefusedFirst is every operation the sweep cannot show refused before
+// its arguments, with the reason. An entry the sweep shows refused first is
+// stale and fails.
 var notRefusedFirst = map[string]string{
 	"REST POST /v1/oauth/revoke":                                "RFC 7009 token revocation, served by the auth handler beside restHandler: the token it revokes is its credential",
 	"REST GET /v1/git/callback":                                 "GitHub's OAuth callback: its signed state is its credential, and this fixture builds no GitHub app",
@@ -67,6 +73,24 @@ var notRefusedFirst = map[string]string{
 	"GQL Mutation.createObjectAccessKey":                        "this fixture builds no access-key store (no OpenBao)",
 	"GQL Mutation.revokeObjectAccessKey":                        "this fixture builds no access-key store (no OpenBao)",
 	"REST POST /v1/shared-filesystems":                          "Render's request gate refuses a missing or repeated ownerId before there is a workspace to authorize on (sandbox.requireOwnerID); authorizeFirstRows sends one",
+
+	// Reads that name no resource: a fixed vocabulary, or the caller's own.
+	"GQL Query.defaultDataCenter":                             "the region a new resource gets: it names no resource",
+	"GQL Query.managedOidcRecommendedProviders":               "a fixed list: it names no resource",
+	"GQL Query.pushEventUrgencies":                            "a fixed vocabulary: it names no resource",
+	"GQL Query.webhookEventTypes":                             "a fixed vocabulary: it names no resource",
+	"REST GET /v1/notification-settings/push/event-urgencies": "a fixed vocabulary: it names no resource",
+	"REST GET /v1/webhooks/event-types":                       "a fixed vocabulary: it names no resource",
+	"REST GET /v1/workflows":                                  "bex has no workflows: the Render CLI's probe reads an empty list (restHandler)",
+	"GQL Query.accountTwoFactorRequirements":                  "the caller's own account: it names no resource, and this fixture builds no workspaces store",
+	"MCP get_selected_workspace":                              "the session's own selection: it names no resource",
+	"MCP select_workspace":                                    "it looks the named workspace up among the caller's, which this fixture's checker cannot list",
+	"GQL Query.objectAccessKeys":                              "this fixture builds no access-key store (no OpenBao)",
+	"REST GET /v1/object-storage/{ownerId}/access-keys":       "this fixture builds no access-key store (no OpenBao)",
+	"REST POST /v1/blueprints/validate":                       "a body with no manifest does not decode, as a body that is not JSON does not (decodeBlueprintValidationRequest); authorizeFirstRows sends one",
+	// A metrics read names its scope in a way a placeholder does not.
+	"GQL Query.metrics":        "its scope is a filter on RESOURCE, PROJECT or ENVIRONMENT, and a placeholder filter's field is none of them; authorizeFirstRows names a resource",
+	"GQL Query.metricsFilters": "its scope is a filter on RESOURCE, PROJECT or ENVIRONMENT, and a placeholder filter's field is none of them; authorizeFirstRows names a resource",
 }
 
 // judgesArgumentsFirst is every operation the sweep found answering about its
@@ -74,10 +98,14 @@ var notRefusedFirst = map[string]string{
 // fixes it. An entry the sweep no longer finds is stale and fails.
 var judgesArgumentsFirst = map[string]string{}
 
-// authorizeFirstSweptOps is how many non-read operations the sweep showed
-// refused first when it was last counted. Reaching fewer fails: the sweep
-// stopped reaching operations it used to.
-const authorizeFirstSweptOps = 739
+// authorizeFirstSweptWrites and authorizeFirstSweptReads are how many
+// operations of each class the sweep showed refused first when it was last
+// counted. Reaching fewer fails: the sweep stopped reaching operations it
+// used to.
+const (
+	authorizeFirstSweptWrites = 743
+	authorizeFirstSweptReads  = 485
+)
 
 type answerKind int
 
@@ -122,10 +150,12 @@ func restAnswer(code int, body string) answerKind {
 	return answerOther
 }
 
-// sweptAuthzCall is one call the sweep made: the operation, what was sent,
-// whether a denied audit row was written, and what it answered.
+// sweptAuthzCall is one call the sweep made: the operation, what was sent
+// and the names of the arguments or query parameters it set, whether a
+// denied audit row was written, and what it answered.
 type sweptAuthzCall struct {
 	op, sent string
+	args     []string
 	denied   bool
 	answer   answerKind
 	text     string
@@ -139,16 +169,28 @@ func (c sweptAuthzCall) refusedFirst() bool { return c.denied || c.answer == ans
 // and wrote no denied row.
 func (c sweptAuthzCall) judgedArgumentsFirst() bool { return !c.denied && c.answer == answerArgument }
 
+// namesWhatARefusalNamed reports whether c sets every argument one of the
+// refused calls set. A read call that sets less names no resource the caller
+// is refused, so it has nothing to authorize on, and may answer about its
+// arguments: Render answers a logs or metrics read that names no resource
+// with a 400 (argumentsBeforeResource).
+func (c sweptAuthzCall) namesWhatARefusalNamed(refused []sweptAuthzCall) bool {
+	return slices.ContainsFunc(refused, func(r sweptAuthzCall) bool {
+		return !slices.ContainsFunc(r.args, func(arg string) bool { return !slices.Contains(c.args, arg) })
+	})
+}
+
 // authzFirstFixture is the API over a workspace with one service, the object
 // store, projects and sandboxes, as a caller authz decides for.
 type authzFirstFixture struct {
-	ws     string
-	sink   *lockedAuditSink
-	authz  *switchChecker
-	srv    *Server
-	rest   *http.ServeMux
-	schema graphql.Schema
-	mcp    *mcp.ClientSession
+	ws       string
+	sink     *lockedAuditSink
+	authz    *switchChecker
+	srv      *Server
+	rest     *http.ServeMux
+	contract *renderOpenAPIContract
+	schema   graphql.Schema
+	mcp      *mcp.ClientSession
 
 	mu      sync.Mutex
 	toolErr error // the error the last tool call's handler returned
@@ -174,6 +216,11 @@ func newAuthzFirstFixture(t *testing.T) *authzFirstFixture {
 	})
 	f.srv.HydraAdminURL = fakeHydraURL(t)
 	f.rest = f.srv.restHandler()
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.contract = contract
 	schema, err := f.srv.newSchema()
 	if err != nil {
 		t.Fatal(err)
@@ -266,14 +313,20 @@ func (f *authzFirstFixture) callMCP(op, tool string, args map[string]any) sweptA
 	return call
 }
 
-// sweep makes every call: each route with an empty object (and, when that
-// does not decode, an empty list) for a body, each GraphQL field and MCP tool
-// with its required arguments, then each optional one added, then every one.
-func (f *authzFirstFixture) sweep() []sweptAuthzCall {
+// sweep makes every call to the operations of one class, reads or the rest:
+// each GET with its query parameters (restReadCalls), each other route with
+// an empty object (and, when that does not decode, an empty list) for a
+// body, each GraphQL field and MCP tool with its required arguments, then
+// each optional one added, then every one.
+func (f *authzFirstFixture) sweep(reads bool) []sweptAuthzCall {
+	swept := func(op string) bool {
+		class, ok := classifiedOps[op]
+		return ok && (class == core.OpClassRead) == reads
+	}
 	var out []sweptAuthzCall
 	for _, pattern := range serveMuxPatterns(f.rest) {
 		op := "REST " + pattern
-		if class, ok := classifiedOps[op]; !ok || class == core.OpClassRead {
+		if !swept(op) {
 			continue
 		}
 		method, path := splitPattern(pattern)
@@ -283,7 +336,7 @@ func (f *authzFirstFixture) sweep() []sweptAuthzCall {
 			target = fillWildcards(strings.Replace(target, "{ownerId}", f.ws, 1), "k")
 		}
 		if method == http.MethodGet || method == http.MethodHead {
-			out = append(out, f.callREST(op, method, target, ""))
+			out = append(out, f.restReadCalls(op, method, target, f.queryParams(pattern, method, target))...)
 			continue
 		}
 		for _, body := range []string{"{}", "[]"} {
@@ -300,11 +353,13 @@ func (f *authzFirstFixture) sweep() []sweptAuthzCall {
 	}{{"query", "GQL Query.", f.schema.QueryType().Fields()}, {"mutation", "GQL Mutation.", f.schema.MutationType().Fields()}} {
 		for _, name := range slices.Sorted(maps.Keys(root.fields)) {
 			op := root.prefix + name
-			if class, ok := classifiedOps[op]; !ok || class == core.OpClassRead {
+			if !swept(op) {
 				continue
 			}
-			for _, document := range gqlArgVariants(root.op, name, root.fields[name]) {
-				out = append(out, f.callGraphQL(op, document))
+			for _, v := range gqlArgVariants(root.op, name, root.fields[name]) {
+				call := f.callGraphQL(op, v.document)
+				call.args = v.args
+				out = append(out, call)
 			}
 		}
 	}
@@ -312,23 +367,155 @@ func (f *authzFirstFixture) sweep() []sweptAuthzCall {
 	if err == nil {
 		for _, tool := range listed.Tools {
 			op := "MCP " + tool.Name
-			if class, ok := classifiedOps[op]; !ok || class == core.OpClassRead {
+			if !swept(op) {
 				continue
 			}
 			encoded, _ := json.Marshal(tool.InputSchema)
 			var schema map[string]any
 			_ = json.Unmarshal(encoded, &schema)
 			for _, args := range schemaArgVariants(schema) {
-				out = append(out, f.callMCP(op, tool.Name, args))
+				call := f.callMCP(op, tool.Name, args)
+				call.args = slices.Sorted(maps.Keys(args))
+				out = append(out, call)
 			}
 		}
 	}
 	return out
 }
 
+// queryParam is a query parameter a GET is called with: a value it accepts
+// and one it refuses.
+type queryParam struct{ name, good, bad string }
+
+// queryParams is each query parameter a GET takes: those Render's contract
+// declares for it, or, for a bex-native route, nativeQuery.
+func (f *authzFirstFixture) queryParams(pattern, method, target string) []queryParam {
+	route, _, _, ok := f.contract.renderOperation(pattern, httptest.NewRequest(method, target, nil))
+	if !ok {
+		out := slices.Clone(nativeQuery)
+		for i := range out {
+			if namesResource(out[i].name) {
+				out[i].good = f.ws
+			}
+		}
+		return out
+	}
+	var out []queryParam
+	for _, p := range append(slices.Clone(route.PathItem.Parameters), route.Operation.Parameters...) {
+		if p.Value == nil || p.Value.In != openapi3.ParameterInQuery {
+			continue
+		}
+		var schema *openapi3.Schema
+		if p.Value.Schema != nil {
+			schema = p.Value.Schema.Value
+		}
+		out = append(out, schemaQueryParam(p.Value.Name, schema, f.ws))
+	}
+	return out
+}
+
+// namesResource reports whether a query parameter names what a read reads,
+// so the sweep sends the workspace for it.
+func namesResource(name string) bool {
+	switch name {
+	case "resource", "project", "environment", "service", "sandbox", "build", "task", "taskRun":
+		return true
+	}
+	return strings.HasSuffix(name, "Id")
+}
+
+// schemaQueryParam is the values a parameter Render declares takes: the
+// workspace for one that names a resource, and otherwise a value of its
+// schema and one outside it.
+func schemaQueryParam(name string, schema *openapi3.Schema, ws string) queryParam {
+	for schema != nil && schema.Type.Is(openapi3.TypeArray) && schema.Items != nil {
+		schema = schema.Items.Value
+	}
+	p := queryParam{name: name, good: "x", bad: "!"}
+	switch {
+	case namesResource(name):
+		p.good = ws
+	case schema == nil:
+	case len(schema.Enum) > 0:
+		p.good = fmt.Sprint(schema.Enum[0])
+	case schema.Type.Is(openapi3.TypeInteger) || schema.Type.Is(openapi3.TypeNumber):
+		p.good, p.bad = "1", "-1"
+		if schema.Min != nil && *schema.Min > 1 {
+			p.good = fmt.Sprint(*schema.Min)
+		}
+	case schema.Type.Is(openapi3.TypeBoolean):
+		p.good, p.bad = "true", "maybe"
+	case schema.Format == "date-time":
+		p.good = "2026-01-01T00:00:00Z"
+	}
+	return p
+}
+
+// nativeQuery is the query parameters bex's own reads take, which Render's
+// contract does not declare. Each bex-native GET is called with each; a read
+// ignores one it does not take. One that names a resource is sent the
+// fixture's workspace (namesResource).
+var nativeQuery = []queryParam{
+	{"ownerId", "", "!"}, {"project", "", "!"}, {"environment", "", "!"},
+	{"service", "", "!"}, {"resource", "", "!"}, {"parentSessionId", "", "!"},
+	{"automationId", "", "!"}, {"sandboxGroupId", "", "!"},
+	{"limit", "1", "-1"}, {"afterSeq", "1", "-1"}, {"turn", "1", "-1"}, {"resolutionSeconds", "60", "-1"},
+	{"startTime", "2026-01-01T00:00:00Z", "!"}, {"endTime", "2026-01-01T00:00:00Z", "!"},
+	{"start", "2026-01-01T00:00:00Z", "!"}, {"end", "2026-01-01T00:00:00Z", "!"}, {"after", "2026-01-01T00:00:00Z", "!"},
+	{"mine", "true", "maybe"}, {"archived", "true", "maybe"}, {"fresh", "true", "maybe"},
+	{"allMembers", "true", "maybe"}, {"includeReplicas", "true", "maybe"},
+	{"cursor", "x", "!"}, {"direction", "backward", "!"}, {"status", "x", "!"}, {"name", "x", "!"},
+	{"region", "oregon", "!"}, {"kind", "x", "!"}, {"tag", "x", "!"}, {"period", "x", "!"},
+	{"prefix", "x", "!"}, {"delimiter", "/", "!"}, {"marker", "x", "!"}, {"text", "x", "!"},
+	{"textMode", "x", "!"}, {"path", "x", "!"}, {"host", "x", "!"}, {"method", "GET", "!"},
+	{"instance", "x", "!"}, {"subject", "x", "!"},
+}
+
+// restReadCalls calls a GET with no query string, then with each parameter
+// alone, then with those that name what it reads (each refused alone where
+// the bare call was not) and each other parameter set to a value it
+// refuses, then with every one refused at once.
+func (f *authzFirstFixture) restReadCalls(op, method, target string, params []queryParam) []sweptAuthzCall {
+	call := func(q url.Values) sweptAuthzCall {
+		sent := target
+		if len(q) > 0 {
+			sent += "?" + q.Encode()
+		}
+		c := f.callREST(op, method, sent, "")
+		c.args = slices.Sorted(maps.Keys(q))
+		return c
+	}
+	out := []sweptAuthzCall{call(nil)}
+	named := url.Values{}
+	for _, p := range params {
+		c := call(url.Values{p.name: {p.good}})
+		out = append(out, c)
+		if c.refusedFirst() && !out[0].refusedFirst() {
+			named.Set(p.name, p.good)
+		}
+	}
+	every := maps.Clone(named)
+	for _, p := range params {
+		if named.Has(p.name) {
+			continue
+		}
+		q := maps.Clone(named)
+		q.Set(p.name, p.bad)
+		every.Set(p.name, p.bad)
+		out = append(out, call(q))
+	}
+	if len(every) > len(named) {
+		out = append(out, call(every))
+	}
+	return out
+}
+
 // schemaArgVariants is toolArgVariants with values the input schema
 // accepts where it can say which: an enum's first value, an object with its
-// required properties, so the call reaches the handler.
+// required properties, so the call reaches the handler. The call with every
+// argument leaves out an optional workspaceId: the session selects the
+// caller's one workspace, and a placeholder one is refused before the tool
+// runs (canAccessCallWorkspace), so no other value would reach the handler.
 func schemaArgVariants(schema map[string]any) []map[string]any {
 	props, _ := schema["properties"].(map[string]any)
 	variants := toolArgVariants(schema)
@@ -337,7 +524,11 @@ func schemaArgVariants(schema map[string]any) []map[string]any {
 			args[name] = schemaValue(props[name], false)
 		}
 	}
-	return append(variants, schemaValue(schema, true).(map[string]any))
+	every := schemaValue(schema, true).(map[string]any)
+	if required, _ := schema["required"].([]any); !slices.Contains(required, any("workspaceId")) {
+		delete(every, "workspaceId")
+	}
+	return append(variants, every)
 }
 
 // schemaValue is a value the schema property accepts. With every set, an
@@ -375,32 +566,41 @@ func schemaValue(property any, every bool) any {
 	return out
 }
 
+// gqlVariant is one document the sweep sends, and the arguments it sets.
+type gqlVariant struct {
+	document string
+	args     []string
+}
+
 // gqlArgVariants is field called with its required arguments, then with each
 // optional one added, as toolArgVariants calls a tool, then with every one
 // (gqlEveryLiteral).
-func gqlArgVariants(op, name string, field *graphql.FieldDefinition) []string {
-	out := []string{gqlOperation(op, name, field)}
-	var required []string
+func gqlArgVariants(op, name string, field *graphql.FieldDefinition) []gqlVariant {
+	var required, requiredNames []string
 	for _, a := range field.Args {
 		if _, ok := a.Type.(*graphql.NonNull); ok {
 			required = append(required, a.PrivateName+": "+gqlSampleLiteral(a.Type))
+			requiredNames = append(requiredNames, a.PrivateName)
 		}
 	}
+	out := []gqlVariant{{gqlOperation(op, name, field), requiredNames}}
 	for _, a := range field.Args {
 		if _, ok := a.Type.(*graphql.NonNull); ok {
 			continue
 		}
 		args := append(slices.Clone(required), a.PrivateName+": "+gqlSampleLiteral(a.Type))
-		out = append(out, op+" { "+name+"("+strings.Join(args, ", ")+")"+gqlSelection(field.Type)+" }")
+		out = append(out, gqlVariant{op + " { " + name + "(" + strings.Join(args, ", ") + ")" + gqlSelection(field.Type) + " }",
+			append(slices.Clone(requiredNames), a.PrivateName)})
 	}
 	if len(field.Args) == 0 {
 		return out
 	}
-	var every []string
+	var every, names []string
 	for _, a := range field.Args {
 		every = append(every, a.PrivateName+": "+gqlEveryLiteral(a.Type))
+		names = append(names, a.PrivateName)
 	}
-	return append(out, op+" { "+name+"("+strings.Join(every, ", ")+")"+gqlSelection(field.Type)+" }")
+	return append(out, gqlVariant{op + " { " + name + "(" + strings.Join(every, ", ") + ")" + gqlSelection(field.Type) + " }", names})
 }
 
 // gqlEveryLiteral is schemaValue's every for a GraphQL type: an input object
@@ -432,14 +632,29 @@ func gqlEveryLiteral(t graphql.Type) string {
 // non-read operation is refused before its arguments are judged, or listed in
 // notRefusedFirst with the reason.
 func TestEveryWriteRefusesACallerWithNoAccessFirst(t *testing.T) {
-	f := newAuthzFirstFixture(t)
+	checkRefusedFirst(t, newAuthzFirstFixture(t).sweep(false), false, authorizeFirstSweptWrites)
+}
+
+// TestEveryReadRefusesACallerWithNoAccessFirst is the sweep for reads
+// (w22/125): every read that names a resource is refused before its
+// arguments are judged, or listed in notRefusedFirst with the reason.
+func TestEveryReadRefusesACallerWithNoAccessFirst(t *testing.T) {
+	checkRefusedFirst(t, newAuthzFirstFixture(t).sweep(true), true, authorizeFirstSweptReads)
+}
+
+// checkRefusedFirst is the sweep's verdict on the operations of one class,
+// reads or the rest, from the calls the sweep made to them. A read call that
+// names less than every refused call is not held to the order
+// (namesWhatARefusalNamed); any other call is.
+func checkRefusedFirst(t *testing.T, swept []sweptAuthzCall, reads bool, recorded int) {
+	t.Helper()
 	byOp := map[string][]sweptAuthzCall{}
-	for _, c := range f.sweep() {
+	for _, c := range swept {
 		byOp[c.op] = append(byOp[c.op], c)
 	}
 	refused := 0
 	for _, op := range slices.Sorted(maps.Keys(classifiedOps)) {
-		if classifiedOps[op] == core.OpClassRead {
+		if (classifiedOps[op] == core.OpClassRead) != reads {
 			continue
 		}
 		calls := byOp[op]
@@ -448,7 +663,9 @@ func TestEveryWriteRefusesACallerWithNoAccessFirst(t *testing.T) {
 			if c.refusedFirst() {
 				first = append(first, c)
 			}
-			if c.judgedArgumentsFirst() {
+		}
+		for _, c := range calls {
+			if c.judgedArgumentsFirst() && (!reads || c.namesWhatARefusalNamed(first)) {
 				judged = append(judged, c)
 			}
 		}
@@ -474,14 +691,19 @@ func TestEveryWriteRefusesACallerWithNoAccessFirst(t *testing.T) {
 		}
 	}
 	for op := range notRefusedFirst {
-		if class, ok := classifiedOps[op]; !ok || class == core.OpClassRead {
-			t.Errorf("notRefusedFirst lists %s, which is not a non-read operation", op)
+		if _, ok := classifiedOps[op]; !ok {
+			t.Errorf("notRefusedFirst lists %s, which classifiedOps does not", op)
 		}
 	}
-	if refused < authorizeFirstSweptOps {
-		t.Errorf("the sweep showed %d operations refused first, fewer than the %d recorded: it no longer reaches some", refused, authorizeFirstSweptOps)
+	for op := range judgesArgumentsFirst {
+		if _, ok := classifiedOps[op]; !ok {
+			t.Errorf("judgesArgumentsFirst lists %s, which classifiedOps does not", op)
+		}
 	}
-	t.Logf("%d non-read operations refused first; %d listed in notRefusedFirst", refused, len(notRefusedFirst))
+	if refused < recorded {
+		t.Errorf("the sweep showed %d operations refused first, fewer than the %d recorded: it no longer reaches some", refused, recorded)
+	}
+	t.Logf("%d operations refused first (reads: %v); %d listed in notRefusedFirst", refused, reads, len(notRefusedFirst))
 }
 
 // authorizeFirstRow is one call with a value a placeholder does not reach.
@@ -555,6 +777,12 @@ var authorizeFirstRows = []authorizeFirstRow{
 	{op: "MCP preview_blueprint", note: "w34-routine/308", missing: true, call: mcpRow("preview_blueprint", `{"repo": "https://github.com/acme/app", "blueprintId": "`+missingBlueprint+`", "existingResources": "neither"}`)},
 	{op: "GQL Query.blueprintPreview", note: "w34-routine/308", missing: true, call: graphQLRow(`query { blueprintPreview(repo: "https://github.com/acme/app", blueprintId: "` + missingBlueprint + `", existingResources: "neither") { __typename } }`)},
 	{op: "REST POST /v1/webhooks/{id}/events/{attemptId}/resend", note: "w34-routine/233", missing: true, call: restRow(http.MethodPost, "/v1/webhooks/"+missingWebhook+"/events/whd-d0000000000000000000/resend", `{}`)},
+	// Reads (w22/125): GraphQL's webhook list judged its limit first, and the
+	// reads the sweep's placeholders do not reach.
+	{op: "GQL Query.webhookEndpoints", note: "w22/125", call: graphQLRow(`query { webhookEndpoints(limit: -1) { id } }`)},
+	{op: "GQL Query.metrics", note: "w22/125", call: graphQLRow(`query { metrics(query: {name: "cpu", filters: [{field: "RESOURCE", values: ["srv-d0000000000000000000"]}], start: "not a time"}) { __typename } }`)},
+	{op: "GQL Query.metricsFilters", note: "w22/125", call: graphQLRow(`query { metricsFilters(query: {filters: [{field: "RESOURCE", values: ["srv-d0000000000000000000"]}], outputFilters: ["instance"], start: "not a time"}) { __typename } }`)},
+	{op: "REST POST /v1/blueprints/validate", note: "w22/125", call: restRow(http.MethodPost, "/v1/blueprints/validate", `{"ownerId": "{ws}", "bexYaml": "services: ["}`)},
 	// The API-key half of w34-routine/233 needs a deployment that scopes keys:
 	// apikeys' TestPermissionsUpdateFindsTheKeyBeforeJudgingTheGrant.
 

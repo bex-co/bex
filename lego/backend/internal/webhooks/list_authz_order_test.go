@@ -17,10 +17,14 @@ limitations under the License.
 package webhooks
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestListAuthorizesOwnersBeforeTheOwnerFilterLimit pins the webhook list
@@ -58,5 +62,57 @@ func TestListAuthorizesOwnersBeforeTheOwnerFilterLimit(t *testing.T) {
 	}, "&")
 	if rec := webhookREST(t, open, http.MethodGet, repeated, ""); rec.Code != http.StatusOK {
 		t.Errorf("authorized REST list(one owner, 101 mentions) = %d %s, want 200", rec.Code, rec.Body)
+	}
+}
+
+// TestListsRefuseACallerWithNoAccessBeforeTheLimit is w22/125: REST, GraphQL
+// and MCP list webhooks in one order. A caller with no access reads the
+// refusal whatever limit it sends, and a caller who may read still reads
+// GraphQL's limit refusal. REST's handler pages a limit out of range at the
+// nearest bound (Render's request gate refuses it before the handler), and
+// MCP's list takes no limit.
+func TestListsRefuseACallerWithNoAccessBeforeTheLimit(t *testing.T) {
+	ctx := context.Background()
+	endpoints := func(svc *Service, args string) string {
+		t.Helper()
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ webhookEndpoints(` + args + `) { id } }`})
+		if len(res.Errors) == 0 {
+			return ""
+		}
+		return res.Errors[0].Message
+	}
+
+	denied, _ := newTestService()
+	denied.Base.Authz = denyAllWebhooks{}
+	for _, limit := range []string{"-1", "0", "101"} {
+		if rec := webhookREST(t, denied, http.MethodGet, "/v1/webhooks?limit="+limit, ""); rec.Code != http.StatusForbidden {
+			t.Errorf("denied REST list(limit=%s) = %d %s, want 403", limit, rec.Code, rec.Body)
+		}
+		if msg := endpoints(denied, "limit: "+limit); msg != "forbidden" {
+			t.Errorf("denied webhookEndpoints(limit: %s) error = %q, want forbidden, not the limit's", limit, msg)
+		}
+	}
+	res, err := webhookMCPClient(t, ctx, denied).CallTool(ctx, &mcp.CallToolParams{Name: "list_webhook_endpoints", Arguments: map[string]any{}})
+	if msg := mcpCallText(res, err); !strings.Contains(msg, "forbidden") {
+		t.Errorf("denied list_webhook_endpoints = %q, want forbidden", msg)
+	}
+
+	open, _ := newTestService()
+	for _, limit := range []string{"-1", "0", "101"} {
+		if msg := endpoints(open, "limit: "+limit); msg != "bad request: limit must be an integer between 1 and 100" {
+			t.Errorf("authorized webhookEndpoints(limit: %s) error = %q, want the limit's refusal", limit, msg)
+		}
+		if rec := webhookREST(t, open, http.MethodGet, "/v1/webhooks?limit="+limit, ""); rec.Code != http.StatusOK {
+			t.Errorf("authorized REST list(limit=%s) = %d %s, want 200", limit, rec.Code, rec.Body)
+		}
+	}
+	if msg := endpoints(open, "limit: 1"); msg != "" {
+		t.Errorf("authorized webhookEndpoints(limit: 1) error = %q, want none", msg)
 	}
 }
