@@ -26,6 +26,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	stripe "github.com/stripe/stripe-go/v86"
+	"golang.org/x/sync/errgroup"
 )
 
 // Billing is Stripe's real rated cost surfaced beside pricing.yaml's advisory
@@ -142,21 +143,36 @@ func (c *StripeClient) BillingFor(ctx context.Context, tenantID string, periodSt
 	if sub == nil {
 		return nil, nil
 	}
-	subscriptionID := sub.ID
-	current, err := c.currentInvoice(ctx, customerID, subscriptionID, periodStart, periodEnd)
-	if err != nil {
-		return nil, err
-	}
-	invoices, err := c.finalizedInvoices(ctx, customerID, subscriptionID)
-	if err != nil {
-		return nil, err
-	}
-	// Credits degrade independently: a failed credit read (missing key
-	// permission, API error) omits the block but never takes the invoice
-	// preview or readiness down with it.
+	// The preview, the history and the credits need only the Subscription, so
+	// they are read together (w34-routine/553). A failed invoice read fails the
+	// whole read and stops the others.
+	var (
+		current   *Amount
+		invoices  []Invoice
+		read      creditRead
+		creditErr error
+	)
 	readAt := time.Now().UTC()
-	_, subPeriodEnd := subscriptionPeriod(sub)
-	read, creditErr := c.creditsFor(ctx, customerID, subPeriodEnd)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		current, err = c.currentInvoice(gctx, customerID, sub.ID, periodStart, periodEnd)
+		return err
+	})
+	g.Go(func() (err error) {
+		invoices, err = c.finalizedInvoices(gctx, customerID, sub.ID)
+		return err
+	})
+	g.Go(func() error {
+		// Credits degrade independently: a failed credit read (missing key
+		// permission, API error) omits the block but never takes the invoice
+		// preview or readiness down with it.
+		_, subPeriodEnd := subscriptionPeriod(sub)
+		read, creditErr = c.creditsFor(gctx, customerID, subPeriodEnd)
+		return nil
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
 	if creditErr != nil {
 		c.metrics.Operation("credit_read", "error")
 		log.Printf("billing: credit read for customer %s: %v (credits omitted)", customerID, creditErr)
@@ -405,16 +421,21 @@ func (c *StripeClient) PaidInvoices(ctx context.Context, customerID string) ([]s
 }
 
 func (c *StripeClient) finalizedInvoices(ctx context.Context, customerID, subscriptionID string) ([]Invoice, error) {
-	cycle, err := c.listInvoices(ctx, customerID, subscriptionID, false)
-	if err != nil {
-		return nil, err
-	}
+	var cycle, charges []Invoice
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		cycle, err = c.listInvoices(ctx, customerID, subscriptionID, false)
+		return err
+	})
 	// A threshold charge is a standalone invoice on the customer (it never
 	// names the subscription, so it moves neither the billing anchor nor
 	// proration); it belongs in the history beside the cycle invoices that
 	// deduct it.
-	charges, err := c.listInvoices(ctx, customerID, "", true)
-	if err != nil {
+	g.Go(func() (err error) {
+		charges, err = c.listInvoices(ctx, customerID, "", true)
+		return err
+	})
+	if err := g.Wait(); err != nil {
 		return nil, err
 	}
 	out := append(cycle, charges...)

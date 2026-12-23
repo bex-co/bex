@@ -24,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -946,6 +947,134 @@ func TestStripeBillingForCreditReadFailureDegradesToOmitted(t *testing.T) {
 	}
 	if b.Credits != nil {
 		t.Fatalf("credits = %+v, want omitted on read failure", b.Credits)
+	}
+}
+
+// newBillingReadTest is a client for tea-a, which has a Subscription, one paid
+// cycle invoice, one agent-model charge and two active credit grants. override
+// answers a call instead when it returns a status. The state records the
+// agent-model credit the read saw.
+func newBillingReadTest(t *testing.T, override func(path string) (int, string)) (*StripeClient, *creditRecordingState) {
+	t.Helper()
+	c, _ := newStripeTest(t, func(_, path string) (int, string) {
+		if status, body := override(path); status != 0 {
+			return status, body
+		}
+		switch path {
+		case "/v1/subscriptions":
+			return 200, `{"object":"list","data":[{"id":"sub_1","object":"subscription","status":"active","metadata":{"bex_workspace":"tea-a","bex_billing_contract":"true"}}],"has_more":false,"url":"/v1/subscriptions"}`
+		case "/v1/invoices/create_preview":
+			return 200, `{"id":"upcoming_in_1","object":"invoice","currency":"usd","subtotal":1234,"total":1234,"amount_due":1234,"period_start":1782864000,"period_end":1785542400,"status":"draft"}`
+		case "/v1/invoices":
+			return 200, `{"object":"list","data":[` +
+				`{"id":"in_charge","object":"invoice","currency":"usd","subtotal":1000,"total":1000,"amount_due":1000,"period_start":1781000000,"period_end":1781000000,"status":"paid","metadata":{"` + agentModelChargeMetadataKey + `":"true","bex_workspace":"tea-a"}},` +
+				`{"id":"in_cycle","object":"invoice","currency":"usd","subtotal":4000,"total":4000,"amount_due":4000,"period_start":1780272000,"period_end":1782864000,"status":"paid"}` +
+				`],"has_more":false,"url":"/v1/invoices"}`
+		case "/v1/billing/credit_balance_summary":
+			return 200, creditSummaryBody
+		case "/v1/billing/credit_grants":
+			return 200, creditGrantsBody
+		}
+		return 500, `{"error":{"type":"api_error","message":"unexpected route"}}`
+	})
+	state := &creditRecordingState{}
+	if err := state.UpsertBillingProviderMapping(context.Background(), store.BillingProviderMapping{WorkspaceID: "tea-a", CustomerID: "cus_1"}); err != nil {
+		t.Fatal(err)
+	}
+	c.state = state
+	c.metrics = NewMetrics(prometheus.NewRegistry())
+	return c, state
+}
+
+// Once the Subscription is known, the invoice preview, the two invoice lists
+// and the credit balance are read together (w34-routine/553): the fake holds
+// each until all four are in flight, which reads made one after another never
+// are. The answer is the one the serial reads gave, credits or not.
+func TestStripeBillingForReadsInvoicesAndCreditsTogether(t *testing.T) {
+	const together = 4
+	for _, tc := range []struct {
+		name        string
+		creditsFail bool
+		wantCredits *Credits
+	}{
+		{name: "credits read", wantCredits: &Credits{AvailableUSD: "25.00", Currency: "USD", Grants: []CreditGrant{
+			{Name: "welcome", RemainingUSD: "25.00", ExpiresAt: "2100-01-01T00:00:00Z"},
+			{Name: "comp", RemainingUSD: "25.00"},
+		}}},
+		{name: "credit read fails", creditsFail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var arrived atomic.Int32
+			all := make(chan struct{})
+			c, state := newBillingReadTest(t, func(path string) (int, string) {
+				if path == "/v1/subscriptions" {
+					return 0, ""
+				}
+				if arrived.Add(1) == together {
+					close(all)
+				}
+				select {
+				case <-all:
+				case <-time.After(5 * time.Second):
+					t.Errorf("%s waited 5 s with fewer than %d Stripe calls in flight", path, together)
+				}
+				if tc.creditsFail && path == "/v1/billing/credit_balance_summary" {
+					return 403, `{"error":{"type":"invalid_request_error","code":"more_permissions_required","message":"key lacks billing credit read"}}`
+				}
+				return 0, ""
+			})
+			got, err := c.BillingFor(context.Background(), "tea-a", time.Time{}, time.Time{})
+			if err != nil {
+				t.Fatalf("BillingFor: %v", err)
+			}
+			want := &Billing{
+				CurrentCost: &Amount{AmountUSD: "12.34", CreditsAppliedUSD: "0.00", AmountDueUSD: "12.34", Currency: "USD",
+					PeriodStart: "2026-07-01T00:00:00Z", PeriodEnd: "2026-08-01T00:00:00Z"},
+				Invoices: []Invoice{
+					{ID: "in_charge", Status: "PAID", Kind: InvoiceKindAgentModelCharge, AmountUSD: "10.00", CreditsAppliedUSD: "0.00", AmountDueUSD: "10.00", Currency: "USD",
+						PeriodStart: "2026-06-09T10:13:20Z", PeriodEnd: "2026-06-09T10:13:20Z"},
+					{ID: "in_cycle", Status: "PAID", Kind: InvoiceKindCycle, AmountUSD: "40.00", CreditsAppliedUSD: "0.00", AmountDueUSD: "40.00", Currency: "USD",
+						PeriodStart: "2026-06-01T00:00:00Z", PeriodEnd: "2026-07-01T00:00:00Z"},
+				},
+				Credits: tc.wantCredits,
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("billing = %+v\nwant %+v", got, want)
+			}
+			if _, recorded := state.credits["tea-a"]; recorded == tc.creditsFail {
+				t.Errorf("agent-model credit recorded = %v, want %v", recorded, !tc.creditsFail)
+			}
+		})
+	}
+}
+
+// Read together, a failed invoice read still fails the whole read with its own
+// error, and the credits read beside it are neither counted nor recorded.
+func TestStripeBillingForInvoiceFailureFailsTheRead(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{path: "/v1/invoices/create_preview", want: "stripe: preview invoice for customer cus_1"},
+		{path: "/v1/invoices", want: "stripe: list invoices for customer cus_1"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			c, state := newBillingReadTest(t, func(path string) (int, string) {
+				if path == tc.path {
+					return 500, stripeAPIError
+				}
+				return 0, ""
+			})
+			b, err := c.BillingFor(context.Background(), "tea-a", time.Time{}, time.Time{})
+			if b != nil || err == nil || !strings.Contains(err.Error(), tc.want) || errors.Is(err, context.Canceled) {
+				t.Errorf("BillingFor = %+v, %v; want no billing and %q", b, err, tc.want)
+			}
+			if len(state.credits) != 0 {
+				t.Errorf("recorded agent-model credit = %v, want none", state.credits)
+			}
+			for op, want := range map[string]float64{"invoice_read": 1, "credit_read": 0} {
+				if got := testutil.ToFloat64(c.metrics.operations.WithLabelValues(op, "error")); got != want {
+					t.Errorf("%s errors = %v, want %v", op, got, want)
+				}
+			}
+		})
 	}
 }
 
