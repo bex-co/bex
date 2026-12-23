@@ -23,7 +23,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type envGroupSessionKey struct{}
@@ -38,7 +37,7 @@ const (
 
 type envGroupSession struct {
 	store *PGStore
-	conn  *pgxpool.Conn
+	conn  *pgx.Conn
 	held  map[string]envGroupLockMode
 }
 
@@ -58,8 +57,10 @@ func (s *PGStore) envGroupQuery(ctx context.Context) envGroupQuerier {
 // WithEnvGroupContentLock serializes a group's external value/projection effects
 // across API replicas. A lease permits recovery only after the previous live
 // writer releases its session (or crashes); it never licenses overwriting a
-// stalled writer's later effects. The callback's group queries use this same
-// connection, including detached compensation, so a one-connection pool works.
+// stalled writer's later effects. The session's connection is outside the query
+// pool, which the callback's other queries need (w36/027). Its group queries use
+// the session's own, including detached compensation, so a writer that lost the
+// lock with its session cannot write the row.
 // Statements commit individually: a crash must retain the busy claim and op.
 // The callback must not use the supplied context concurrently or retain it.
 func (s *PGStore) WithEnvGroupContentLock(ctx context.Context, id string, fn func(context.Context) error) error {
@@ -76,17 +77,18 @@ func (s *PGStore) WithEnvGroupContentReadLock(ctx context.Context, id string, fn
 	return s.withEnvGroupContentLock(ctx, id, true, fn)
 }
 
-func (s *PGStore) withEnvGroupContentLock(ctx context.Context, id string, shared bool, fn func(context.Context) error) (err error) {
-	session, nested := ctx.Value(envGroupSessionKey{}).(*envGroupSession)
-	if !nested || session.store != s {
-		conn, acquireErr := s.Pool.Acquire(ctx)
-		if acquireErr != nil {
-			return acquireErr
-		}
-		defer conn.Release()
-		session = &envGroupSession{store: s, conn: conn, held: map[string]envGroupLockMode{}}
-		ctx = context.WithValue(ctx, envGroupSessionKey{}, session)
+func (s *PGStore) withEnvGroupContentLock(ctx context.Context, id string, shared bool, fn func(context.Context) error) error {
+	if session, ok := ctx.Value(envGroupSessionKey{}).(*envGroupSession); ok && session.store == s {
+		return session.withLock(ctx, id, shared, fn)
 	}
+	return s.withRequestLockConn(ctx, s.requestLocks.innermost, func(conn *pgx.Conn) error {
+		session := &envGroupSession{store: s, conn: conn, held: map[string]envGroupLockMode{}}
+		return session.withLock(context.WithValue(ctx, envGroupSessionKey{}, session), id, shared, fn)
+	})
+}
+
+// withLock runs fn holding id's content lock on the session.
+func (session *envGroupSession) withLock(ctx context.Context, id string, shared bool, fn func(context.Context) error) (err error) {
 	switch session.held[id] {
 	case envGroupLockExclusive:
 		return fn(ctx)
@@ -107,11 +109,9 @@ func (s *PGStore) withEnvGroupContentLock(ctx context.Context, id string, shared
 	}
 	var locked bool
 	if err := session.conn.QueryRow(ctx, lockSQL, lockKey).Scan(&locked); err != nil {
-		// The server might have acquired it before the connection failed. Never
-		// return a possibly locked session to the pool.
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = session.conn.Conn().Close(cleanupCtx)
+		// The server might have acquired it before the query failed. End the
+		// session, so that a caller holding another lock on it is told too.
+		closeLockConn(session.conn)
 		return err
 	}
 	if !locked {
@@ -128,7 +128,7 @@ func (s *PGStore) withEnvGroupContentLock(ctx context.Context, id string, shared
 			unlockErr = errors.New("environment group content lock was lost")
 		}
 		if unlockErr != nil {
-			_ = session.conn.Conn().Close(cleanupCtx)
+			closeLockConn(session.conn)
 			err = errors.Join(err, unlockErr)
 		}
 	}()

@@ -93,9 +93,11 @@ func refuseDeletingSubject(ctx context.Context, tx pgx.Tx, subject string) error
 // (w36/015). requestLockConns bounds how many a process opens for request-path
 // locks, by kind, so a burst queues here instead of filling bex-db. A caller
 // may hold one kind while it takes a later one, never an earlier or the same:
-// a workspace's, then a service's serving domains, then its deploy trigger.
+// a workspace's, then a service's serving domains, then an innermost one, a
+// service's deploy trigger or an environment group's content (w36/027). Those
+// two share a limit because bex-db has no connections left for another.
 type requestLockConns struct {
-	workspace, servingDomain, deployTrigger *semaphore.Weighted
+	workspace, servingDomain, innermost *semaphore.Weighted
 }
 
 // newRequestLockConns allows 6 connections in all, which the count at
@@ -104,7 +106,7 @@ func newRequestLockConns() requestLockConns {
 	return requestLockConns{
 		workspace:     semaphore.NewWeighted(2),
 		servingDomain: semaphore.NewWeighted(1),
-		deployTrigger: semaphore.NewWeighted(3),
+		innermost:     semaphore.NewWeighted(3),
 	}
 }
 
@@ -124,9 +126,9 @@ func closeLockConn(conn *pgx.Conn) {
 	_ = conn.Close(ctx)
 }
 
-// withRequestLock runs fn holding the advisory lock lockSQL takes for key, on
-// one of the connections conns allows.
-func (s *PGStore) withRequestLock(ctx context.Context, conns *semaphore.Weighted, lockSQL, key string, fn func() error) error {
+// withRequestLockConn runs fn with one of the connections conns allows, and
+// releases the locks fn took on it.
+func (s *PGStore) withRequestLockConn(ctx context.Context, conns *semaphore.Weighted, fn func(*pgx.Conn) error) error {
 	if err := conns.Acquire(ctx, 1); err != nil {
 		return err
 	}
@@ -136,10 +138,18 @@ func (s *PGStore) withRequestLock(ctx context.Context, conns *semaphore.Weighted
 		return err
 	}
 	defer closeLockConn(conn)
-	if _, err := conn.Exec(ctx, lockSQL, key); err != nil {
-		return err
-	}
-	return fn()
+	return fn(conn)
+}
+
+// withRequestLock runs fn holding the advisory lock lockSQL takes for key, on
+// one of the connections conns allows.
+func (s *PGStore) withRequestLock(ctx context.Context, conns *semaphore.Weighted, lockSQL, key string, fn func() error) error {
+	return s.withRequestLockConn(ctx, conns, func(conn *pgx.Conn) error {
+		if _, err := conn.Exec(ctx, lockSQL, key); err != nil {
+			return err
+		}
+		return fn()
+	})
 }
 
 // WithTenantAdvisoryLock runs fn while holding a Postgres advisory lock for
@@ -158,7 +168,7 @@ const appLockSQL = `SELECT pg_advisory_lock(hashtextextended($1, 0))`
 // app's deploy triggers (w8/m46), so two bex-api replicas cannot interleave a
 // trigger's row image, CR patch and deploy-row open.
 func (s *PGStore) WithAppAdvisoryLock(ctx context.Context, appID string, fn func() error) error {
-	return s.withRequestLock(ctx, s.requestLocks.deployTrigger, appLockSQL, "deploy-trigger:"+appID, fn)
+	return s.withRequestLock(ctx, s.requestLocks.innermost, appLockSQL, "deploy-trigger:"+appID, fn)
 }
 
 // WithServingDomainLock runs fn while holding a Postgres advisory lock for the

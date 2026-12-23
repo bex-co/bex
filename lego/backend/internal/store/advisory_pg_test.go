@@ -218,7 +218,9 @@ func TestRunExclusiveRunsOneNameAtATime(t *testing.T) {
 // pool for connections. Callers past the pool's size must finish, one lock
 // held inside another included (a Blueprint apply holds the workspace's, then
 // the service's domain lock, then its deploy trigger's), and leave the pool to
-// everyone else meanwhile.
+// everyone else meanwhile. An environment group's content lock is one of them
+// (w36/027): a second lock under it stays on its connection, so callers that
+// each take one cannot run out of connections and wait on each other.
 func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 	const callers = 8
 	type lock func(st *PGStore, ctx context.Context, id string, fn func() error) error
@@ -229,15 +231,26 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 			})
 		})
 	}
+	group := func(take func(*PGStore, context.Context, string, func(context.Context) error) error) lock {
+		return func(st *PGStore, ctx context.Context, id string, fn func() error) error {
+			return take(st, ctx, id, func(ctx context.Context) error {
+				return take(st, ctx, id+"-second", func(context.Context) error { return fn() })
+			})
+		}
+	}
 	for name, take := range map[string]lock{
-		"workspace":      (*PGStore).WithTenantAdvisoryLock,
-		"serving domain": (*PGStore).WithServingDomainLock,
-		"trigger":        (*PGStore).WithAppAdvisoryLock,
-		"nested":         nested,
+		"workspace":                 (*PGStore).WithTenantAdvisoryLock,
+		"serving domain":            (*PGStore).WithServingDomainLock,
+		"trigger":                   (*PGStore).WithAppAdvisoryLock,
+		"nested":                    nested,
+		"environment group":         group((*PGStore).WithEnvGroupContentLock),
+		"environment group, shared": group((*PGStore).WithEnvGroupContentReadLock),
 	} {
 		for _, key := range []string{"one key", "a key each"} {
 			t.Run(name+", "+key, func(t *testing.T) {
 				st, ctx := newPoolTestStore(t, 4)
+				// A group's second writer is refused at once instead of waiting.
+				refused := name == "environment group" && key == "one key"
 				var wg sync.WaitGroup
 				for i := range callers {
 					id := "w36-015-shared"
@@ -249,7 +262,7 @@ func TestRequestLocksLeaveTheQueryPoolFree(t *testing.T) {
 							// Time for the other callers to reach their locks.
 							time.Sleep(50 * time.Millisecond)
 							return queryPool(ctx, st)
-						}); err != nil {
+						}); err != nil && !(refused && errors.Is(err, ErrEnvGroupChanged)) {
 							t.Errorf("caller %d: %v", i, err)
 						}
 					})
