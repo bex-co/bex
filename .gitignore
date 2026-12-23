@@ -29,6 +29,9 @@ projects-to-deploy
 .playwright-mcp
 # stray screenshots dropped at repo root (should live under .playwright-mcp/)
 /*.png
+# a compiler's or a stray redirect's default output at the root; loopx's
+# outcome check counted an empty one as a worker's leftover
+/a.out
 
 # `lego/cli/` is the checked-in import-based bex launcher. Do not use that
 # path for an untracked Render CLI checkout; use a temporary directory or
