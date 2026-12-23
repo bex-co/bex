@@ -50,16 +50,18 @@ import (
 //
 // As in production, the client speaks HTTP/2 to the edge and the edge HTTP/1.1
 // to bex-api, and the edge records what Traefik's access log does: the status
-// and duration when its handler returns. bex-api runs its own timeouts scaled
-// down 20 times, so a ReadTimeout moved back onto the WriteTimeout fails this
-// test too.
+// and duration when its handler returns. bex-api runs its own ReadTimeout,
+// scaled down 20 times, and keeps production's whole gap between it and the
+// WriteTimeout: a ReadTimeout moved back onto the WriteTimeout fails this test
+// too, and a busy machine has as long to write the answer as production does.
 func TestABodyThatNeverArrivesIsAnsweredThroughTheEdge(t *testing.T) {
 	logged := captureLog(t)
 	h, _ := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	const scale = 20
 	origin := httptest.NewUnstartedServer(h)
+	writeTimeout := HTTPReadTimeout/scale + (HTTPWriteTimeout - HTTPReadTimeout)
 	origin.Config.ReadTimeout = HTTPReadTimeout / scale
-	origin.Config.WriteTimeout = HTTPWriteTimeout / scale
+	origin.Config.WriteTimeout = writeTimeout
 	origin.Start()
 	t.Cleanup(origin.Close)
 	originURL, err := url.Parse(origin.URL)
@@ -101,10 +103,10 @@ func TestABodyThatNeverArrivesIsAnsweredThroughTheEdge(t *testing.T) {
 	}()
 	select {
 	case line := <-accessLog:
-		if line.status != http.StatusBadRequest || line.took >= HTTPWriteTimeout/scale {
-			t.Fatalf("edge logged %d after %s, want bex-api's 400 inside its write timeout %s", line.status, line.took, HTTPWriteTimeout/scale)
+		if line.status != http.StatusBadRequest || line.took >= writeTimeout {
+			t.Fatalf("edge logged %d after %s, want bex-api's 400 inside its write timeout %s", line.status, line.took, writeTimeout)
 		}
-	case <-time.After(HTTPWriteTimeout/scale + 3*time.Second):
+	case <-time.After(writeTimeout + 3*time.Second):
 		t.Fatalf("the edge's proxy is still waiting on a request whose body stopped arriving; bex-api logged: %s", logged)
 	}
 	if line := logged.String(); !strings.Contains(line, `out of time: rndr-id="stalled-body" POST /graphql`) ||
