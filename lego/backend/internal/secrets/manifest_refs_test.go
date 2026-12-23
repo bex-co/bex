@@ -49,6 +49,7 @@ func secretRef(name, secret, key string) appv1alpha1.EnvVar {
 // not exist (a datastore deleted, or still provisioning).
 func referencingApp(name string) *appv1alpha1.App {
 	a := sampleApp(name)
+	a.Labels = map[string]string{core.LabelBlueprint: "bp-1"}
 	a.Spec.Env = []appv1alpha1.EnvVar{
 		secretRef("PGRST_DB_URI", "dpg-x-app", "uri"),
 		secretRef("PGRST_DB_ANON_ROLE", "dpg-x-app", "username"),

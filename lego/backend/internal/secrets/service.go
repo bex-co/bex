@@ -447,7 +447,8 @@ func (s *Service) mergeManifestEnv(ctx context.Context, env map[string]string, a
 // declaredByBlueprint is the set of names the service's Blueprint declares
 // with a value of their own, which its next sync writes back: those its last
 // sync recorded (declaredBlueprintEnv), wherever their value lives now, or,
-// on an App no sync has recorded a declaration for, every spec.Env variable.
+// on a Blueprint's App no sync has recorded a declaration for, every spec.Env
+// variable. A service no Blueprint manages has none.
 // A name no Blueprint (nor any env verb) accepts is debris from a create
 // before w8/027, never declared: listed, but deletable.
 func declaredByBlueprint(a *appv1alpha1.App) map[string]bool {
@@ -873,9 +874,7 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 		return EnvVarView{}, err
 	}
 	// A name the Blueprint declares keeps managedBy: blueprint wherever its
-	// value lives (w4/m741) — the write's own answer included. Read before the
-	// App patch below strips spec.Env: on an App whose last sync recorded no
-	// declaration, the pre-write spec.Env is what still names it declared.
+	// value lives (w4/m741), the write's own answer included.
 	owned := declaredByBlueprint(a)
 	if held, ok := moved[key]; ok && owned[key] && held == value {
 		// Nothing to write; the store is read for the revision alone.

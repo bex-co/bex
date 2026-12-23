@@ -28,8 +28,7 @@ import (
 // declares MESSAGE, the last sync recorded that declaration
 // (core.AnnotationBlueprintEnv, written by stampBlueprintEnv on every
 // create/sync/adopt/takeover), and the literal sits on spec.Env. This is the
-// live-fleet shape; the untracked manifest_env_test.go fixtures predate the
-// record.
+// live-fleet shape; blueprintApp's last sync predates the record.
 func trackedBlueprintApp(name string) *appv1alpha1.App {
 	a := sampleApp(name)
 	a.Labels = map[string]string{core.LabelBlueprint: "bp-1"}
@@ -120,4 +119,105 @@ func TestDeclaredKeyWriteResponsesStayFlagged(t *testing.T) {
 			t.Error("GetEnvVar(MESSAGE) succeeded after the rename, want not found until the next sync")
 		}
 	})
+}
+
+// TestUnrecordedAppWritesAgreeWithReads is w34-routine/404: on an App with no
+// record of what a Blueprint declares, every write's answer and every read
+// after it say the same thing about who manages the variable. A service no
+// Blueprint manages (a bare deploy of a manifest) has none that is the
+// Blueprint's; a service whose Blueprint last synced before the record existed
+// keeps all of them, because the write records what spec.Env declared.
+func TestUnrecordedAppWritesAgreeWithReads(t *testing.T) {
+	ctx := context.Background()
+	const kept = "KEPT" // declared beside MESSAGE, and named by no write but the replace
+	patchValue := EnvVarPatch{Key: "MESSAGE", Value: "edited", ValueSet: true}
+	set := func(svc *Service) ([]EnvVarView, error) {
+		v, err := svc.SetEnvVar(ctx, "web", "MESSAGE", EnvVarWrite{Value: "edited"})
+		return []EnvVarView{v}, err
+	}
+	writes := []struct {
+		name string
+		act  func(svc *Service) ([]EnvVarView, error)
+	}{
+		{"SetEnvVar", set},
+		{"SetEnvVars", func(svc *Service) ([]EnvVarView, error) {
+			return svc.SetEnvVars(ctx, "web", []EnvVarView{{Key: "MESSAGE", Value: "edited"}, {Key: kept, Value: "k"}})
+		}},
+		{"PatchEnvironment", func(svc *Service) ([]EnvVarView, error) {
+			_, err := svc.PatchEnvironment(ctx, "web", EnvironmentPatch{SaveMode: SaveModeOnly, EnvVars: []EnvVarPatch{patchValue}})
+			return nil, err
+		}},
+		{"PatchEnvironment at a revision", func(svc *Service) ([]EnvVarView, error) {
+			one, err := svc.GetEnvVar(ctx, "web", "MESSAGE")
+			if err != nil {
+				return nil, err
+			}
+			_, err = svc.PatchEnvironment(ctx, "web", EnvironmentPatch{SaveMode: SaveModeOnly, ExpectedEnvRevision: &one.Revision, EnvVars: []EnvVarPatch{patchValue}})
+			return nil, err
+		}},
+		{"DeleteEnvVar, then SetEnvVar", func(svc *Service) ([]EnvVarView, error) {
+			if err := svc.DeleteEnvVar(ctx, "web", "MESSAGE"); err != nil {
+				return nil, err
+			}
+			return set(svc)
+		}},
+	}
+	for _, app := range []struct{ name, blueprint, want string }{
+		{"no Blueprint", "", ""},
+		{"a Blueprint synced before the record", "bp-1", core.ManagedByBlueprint},
+	} {
+		for _, w := range writes {
+			t.Run(app.name+"/"+w.name, func(t *testing.T) {
+				a := sampleApp("web")
+				if app.blueprint != "" {
+					a.Labels = map[string]string{core.LabelBlueprint: app.blueprint}
+				}
+				a.Spec.Env = []appv1alpha1.EnvVar{{Name: "MESSAGE", Value: "file-value"}, {Name: kept, Value: "k"}}
+				svc := newService(newVersionedFakeSecretStore(), a)
+
+				reads := func(when, message string) {
+					t.Helper()
+					want := map[string]string{"MESSAGE": message, kept: "k"}
+					list, err := svc.ListEnvVars(ctx, "web")
+					if err != nil || len(list) != len(want) {
+						t.Fatalf("%s the write ListEnvVars = %+v (err %v), want %v", when, list, err, want)
+					}
+					for _, v := range list {
+						if v.Value != want[v.Key] || v.ManagedBy != app.want {
+							t.Errorf("%s the write the list reads %+v, want %q managed by %q", when, v, want[v.Key], app.want)
+						}
+					}
+					keys, err := svc.EnvVarKeys(ctx, "web")
+					if err != nil || len(keys) != len(want) {
+						t.Fatalf("%s the write EnvVarKeys = %+v (err %v), want %v", when, keys, err, want)
+					}
+					for _, k := range keys {
+						if k.ManagedBy != app.want {
+							t.Errorf("%s the write the key list reads %+v, want managed by %q", when, k, app.want)
+						}
+					}
+					one, err := svc.GetEnvVar(ctx, "web", "MESSAGE")
+					if err != nil || one.Value != message || one.ManagedBy != app.want {
+						t.Errorf("%s the write GetEnvVar = %+v (err %v), want %q managed by %q", when, one, err, message, app.want)
+					}
+				}
+
+				reads("before", "file-value")
+				answered, err := w.act(svc)
+				if err != nil {
+					t.Fatalf("%s: %v", w.name, err)
+				}
+				for _, v := range answered {
+					if v.ManagedBy != app.want {
+						t.Errorf("%s answered %+v, want managed by %q", w.name, v, app.want)
+					}
+				}
+				reads("after", "edited")
+				record, recorded := getApp(t, svc.Client, "web").Annotations[core.AnnotationBlueprintEnv]
+				if wantRecord := app.blueprint != ""; recorded != wantRecord || (recorded && record != "KEPT,MESSAGE") {
+					t.Errorf("the App records %q (recorded %v), want KEPT,MESSAGE only for a Blueprint's service", record, recorded)
+				}
+			})
+		}
+	}
 }

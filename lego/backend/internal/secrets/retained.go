@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -65,22 +67,22 @@ import (
 // one App patch.
 
 // declaredBlueprintEnv is the set of names the App's Blueprint declared at its
-// last sync, and whether a sync has recorded one at all.
+// last sync, and whether that set is known. It is not on an App a Blueprint
+// manages whose last sync predates the record.
 //
-// A recorded App no Blueprint manages any longer (no core.LabelBlueprint: a
-// disconnect, or a sync that stopped declaring the service) declares nothing:
-// no sync will converge its variables again, so all of them are retained
-// (w8/381). A release records that itself (apps.releaseBlueprintMarkers);
-// reading the missing label the same way also frees the services disconnected
-// before it did.
+// An App no Blueprint manages (no core.LabelBlueprint: a disconnect, a sync
+// that stopped declaring the service, or a bare deploy of a manifest, which
+// registers no Blueprint) declares nothing, recorded or not: no sync will
+// converge its variables, so all of them are retained (w8/381,
+// w34-routine/404).
 func declaredBlueprintEnv(a *appv1alpha1.App) (map[string]bool, bool) {
-	raw, ok := a.GetAnnotations()[core.AnnotationBlueprintEnv]
-	if !ok {
-		return nil, false
-	}
 	declared := map[string]bool{}
 	if a.GetLabels()[core.LabelBlueprint] == "" {
 		return declared, true
+	}
+	raw, ok := a.GetAnnotations()[core.AnnotationBlueprintEnv]
+	if !ok {
+		return nil, false
 	}
 	for name := range strings.SplitSeq(raw, ",") {
 		if name != "" {
@@ -94,9 +96,9 @@ func declaredBlueprintEnv(a *appv1alpha1.App) (map[string]bool, bool) {
 // declares, by name: the ordinary variables a sync left in place. A literal
 // carries its value; a reference (a fromDatabase or Key Value SecretKeyRef)
 // carries "", and the reads and writes that need its value fill it in
-// (resolveManifestRefs). An App no sync has recorded a declaration for has none
-// (every variable is declared). Names no env verb accepts are the older debris
-// manifestEnv already lists as deletable, not retained variables.
+// (resolveManifestRefs). A Blueprint's App no sync has recorded a declaration
+// for has none (every variable is declared). Names no env verb accepts are the
+// older debris manifestEnv already lists as deletable, not retained variables.
 func retainedEnv(a *appv1alpha1.App) map[string]string {
 	declared, tracked := declaredBlueprintEnv(a)
 	if !tracked {
@@ -126,7 +128,15 @@ func specEnvVariable(item appv1alpha1.EnvVar) bool {
 // variable a Blueprint sync wrote back since the write read the App is removed
 // too, so the write, the later of the two, is what the service runs until the
 // next sync.
+//
+// On a Blueprint's App no sync has recorded a declaration for, spec.Env is the
+// only thing that names the declared variables, so the same patch records them
+// first: a moved one still reads as the Blueprint's (w34-routine/404).
 func dropSpecEnvNames(a *appv1alpha1.App, names map[string]string) {
+	if _, recorded := declaredBlueprintEnv(a); !recorded && len(names) > 0 {
+		declared := strings.Join(slices.Sorted(maps.Keys(declaredByBlueprint(a))), ",")
+		metav1.SetMetaDataAnnotation(&a.ObjectMeta, core.AnnotationBlueprintEnv, declared)
+	}
 	a.Spec.Env = slices.DeleteFunc(a.Spec.Env, func(item appv1alpha1.EnvVar) bool {
 		_, drop := names[item.Name]
 		return drop

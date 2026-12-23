@@ -31,8 +31,12 @@ import (
 // MESSAGE as a plain literal. Blueprint literals deliberately stay on spec.Env
 // rather than moving into the mutable store (the w6/m45 carve-out), and the
 // operator feeds spec.Env straight to the container.
+//
+// Its last sync predates core.AnnotationBlueprintEnv, so spec.Env alone says
+// what the manifest declares; trackedBlueprintApp carries the record.
 func blueprintApp(name string) *appv1alpha1.App {
 	a := sampleApp(name)
+	a.Labels = map[string]string{core.LabelBlueprint: "bp-1"}
 	a.Spec.Env = []appv1alpha1.EnvVar{
 		{Name: "MESSAGE", Value: "hello from bex"},
 	}
