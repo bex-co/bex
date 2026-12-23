@@ -1,20 +1,22 @@
-import { knownEventType, mergeTimeline } from "../timeline";
+import { deployVersion, knownEventType, mergeTimeline } from "../timeline";
+
+const deploy = {
+  id: "dep-one",
+  status: "live",
+  createdAt: "2026-01-01T10:00:00Z",
+  updatedAt: "2026-01-01T10:03:00Z",
+  commitId: null,
+  commitMessage: null,
+  image: null,
+  trigger: null,
+  rollbackOf: null,
+  failureReason: null,
+};
 
 describe("supervision timeline", () => {
   it("orders deploys and events newest-first", () => {
     const items = mergeTimeline(
-      [
-        {
-          id: "dep-one",
-          status: "live",
-          createdAt: "2026-01-01T10:00:00Z",
-          updatedAt: "2026-01-01T10:03:00Z",
-          commitId: null,
-          commitMessage: null,
-          image: null,
-          trigger: null,
-        },
-      ],
+      [deploy],
       [
         {
           id: "evt-one",
@@ -31,22 +33,31 @@ describe("supervision timeline", () => {
     ]);
   });
 
+  it("names a deploy by its commit's subject, then the commit, then the image", () => {
+    const image = "registry.example/web:v1";
+    const commitMessage = "Fix login \n\nIt was blank.";
+    expect(
+      deployVersion({ ...deploy, image, commitId: "abc", commitMessage }),
+    ).toBe("Fix login");
+    expect(
+      deployVersion({ ...deploy, image, commitId: "abc", commitMessage: "" }),
+    ).toBe("abc");
+    expect(deployVersion({ ...deploy, image })).toBe(image);
+    expect(deployVersion(deploy)).toBe(null);
+  });
+
   it("places a deploy at its creation, so the live one is above the one it replaced", () => {
-    const deploy = (id: string, createdAt: string, updatedAt: string) => ({
+    const at = (id: string, createdAt: string, updatedAt: string) => ({
+      ...deploy,
       id,
-      status: "live",
       createdAt,
       updatedAt,
-      commitId: null,
-      commitMessage: null,
-      image: null,
-      trigger: null,
     });
     const items = mergeTimeline(
       [
-        deploy("new", "2026-01-01T10:00:00Z", "2026-01-01T10:01:00Z"),
+        at("new", "2026-01-01T10:00:00Z", "2026-01-01T10:01:00Z"),
         // Deactivated a moment after the new one went live.
-        deploy("old", "2026-01-01T09:00:00Z", "2026-01-01T10:01:01Z"),
+        at("old", "2026-01-01T09:00:00Z", "2026-01-01T10:01:01Z"),
       ],
       [],
     );

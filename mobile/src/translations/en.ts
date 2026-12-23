@@ -132,6 +132,7 @@ export const en = {
     body: "Choose a service to inspect deploys, events, metrics, and read-only live logs.",
     timelineTitle: "Deploys and events",
     deploy: "Deploy",
+    rollbackTo: "Rollback to %{deploy}",
     empty: "No deploys or events yet.",
     loadMore: "Load earlier activity",
   },
@@ -450,6 +451,8 @@ export const en = {
       "Confirm this exact action and target. The app will not retry a mutation automatically.",
     serverConfirmation:
       "This protected resource requires a second confirmation. Server phrase: %{confirmation}",
+    autoDeployOff:
+      "Auto-Deploy will be disabled for this service to prevent accidental deploys.",
     confirm: "Confirm",
     cancel: "Cancel",
     pending: "Sending…",

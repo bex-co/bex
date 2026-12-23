@@ -2,9 +2,11 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
 } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Text } from "@/components/text";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import type { ColorTheme } from "@/types/theme-props";
@@ -18,6 +20,8 @@ export interface SafeActionConfirmationDialogProps {
   title: string;
   message: string;
   actionLabel: string;
+  /** What else the action changes. */
+  warning?: string;
   /** The word for "Workspace", before the name of the intent's own. */
   workspaceLabel: string;
   confirmLabel: string;
@@ -36,11 +40,14 @@ const stylesFor = (theme: ColorTheme) =>
       backgroundColor: theme.overlay,
     },
     card: {
+      flexShrink: 1,
       gap: space.md,
       padding: space.lg,
       borderRadius: space.md,
       backgroundColor: theme.card,
     },
+    body: { flexGrow: 0 },
+    bodyContent: { gap: space.md },
     title: {
       color: theme.foreground,
       fontSize: fontSizes.xl,
@@ -60,6 +67,13 @@ const stylesFor = (theme: ColorTheme) =>
       fontSize: fontSizes.md,
       fontWeight: fontWeights.medium,
     },
+    warning: {
+      padding: space.md,
+      borderWidth: 1,
+      borderColor: theme.warning,
+      borderRadius: space.sm,
+    },
+    warningText: { color: theme.foreground, fontSize: fontSizes.md },
     buttons: { flexDirection: "row", gap: space.sm },
     button: {
       flex: 1,
@@ -79,7 +93,8 @@ const stylesFor = (theme: ColorTheme) =>
 
 /**
  * Confirmation is visibly and structurally bound to action and target, and
- * names the workspace.
+ * names the workspace. The text scrolls when it does not fit, so large text
+ * never puts a button out of reach.
  * All copy is supplied by the feature through translations.
  */
 export function SafeActionConfirmationDialog({
@@ -89,6 +104,7 @@ export function SafeActionConfirmationDialog({
   title,
   message,
   actionLabel,
+  warning,
   workspaceLabel,
   confirmLabel,
   cancelLabel,
@@ -107,55 +123,74 @@ export function SafeActionConfirmationDialog({
       animationType="fade"
       onRequestClose={pending ? undefined : onCancel}
     >
-      <View style={styles.overlay}>
-        <View style={styles.card}>
-          <Text style={styles.title}>{title}</Text>
-          <Text style={styles.message}>{message}</Text>
-          <View style={styles.binding}>
-            <Text style={styles.bindingText}>{actionLabel}</Text>
-            <Text style={styles.bindingText}>{intent.target.label}</Text>
-            <Text style={styles.message}>
-              {`${workspaceLabel}: ${intent.workspace}`}
-            </Text>
-          </View>
-          <View style={styles.buttons}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={cancelLabel}
-              accessibilityState={{ disabled: pending }}
-              disabled={pending}
-              onPress={onCancel}
-              style={[styles.button, pending && styles.disabled]}
+      <SafeAreaProvider>
+        <SafeAreaView style={styles.overlay}>
+          <View style={styles.card}>
+            <ScrollView
+              alwaysBounceVertical={false}
+              style={styles.body}
+              contentContainerStyle={styles.bodyContent}
+              indicatorStyle={theme.isDark ? "white" : "default"}
             >
-              <Text style={styles.cancelText}>{cancelLabel}</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={pending ? pendingLabel : confirmLabel}
-              accessibilityState={{
-                busy: pending || checking,
-                disabled: pending || checking,
-              }}
-              disabled={pending || checking}
-              onPress={onConfirm}
-              style={[
-                styles.button,
-                styles.confirm,
-                (pending || checking) && styles.disabled,
-              ]}
-            >
-              {pending ? (
-                <View style={styles.pending}>
-                  <ActivityIndicator color={theme.white} />
-                  <Text style={styles.confirmText}>{pendingLabel}</Text>
+              <Text style={styles.title}>{title}</Text>
+              <Text style={styles.message}>{message}</Text>
+              <View style={styles.binding}>
+                <Text style={styles.bindingText}>{actionLabel}</Text>
+                <Text style={styles.bindingText}>{intent.target.label}</Text>
+                {intent.target.details?.map((line) => (
+                  <Text key={line} style={styles.message}>
+                    {line}
+                  </Text>
+                ))}
+                <Text style={styles.message}>
+                  {`${workspaceLabel}: ${intent.workspace}`}
+                </Text>
+              </View>
+              {warning ? (
+                <View style={styles.warning}>
+                  <Text style={styles.warningText}>{warning}</Text>
                 </View>
-              ) : (
-                <Text style={styles.confirmText}>{confirmLabel}</Text>
-              )}
-            </Pressable>
+              ) : null}
+            </ScrollView>
+            <View style={styles.buttons}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={cancelLabel}
+                accessibilityState={{ disabled: pending }}
+                disabled={pending}
+                onPress={onCancel}
+                style={[styles.button, pending && styles.disabled]}
+              >
+                <Text style={styles.cancelText}>{cancelLabel}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={pending ? pendingLabel : confirmLabel}
+                accessibilityState={{
+                  busy: pending || checking,
+                  disabled: pending || checking,
+                }}
+                disabled={pending || checking}
+                onPress={onConfirm}
+                style={[
+                  styles.button,
+                  styles.confirm,
+                  (pending || checking) && styles.disabled,
+                ]}
+              >
+                {pending ? (
+                  <View style={styles.pending}>
+                    <ActivityIndicator color={theme.white} />
+                    <Text style={styles.confirmText}>{pendingLabel}</Text>
+                  </View>
+                ) : (
+                  <Text style={styles.confirmText}>{confirmLabel}</Text>
+                )}
+              </Pressable>
+            </View>
           </View>
-        </View>
-      </View>
+        </SafeAreaView>
+      </SafeAreaProvider>
     </Modal>
   );
 }

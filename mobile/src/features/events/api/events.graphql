@@ -24,6 +24,7 @@ query MobileServiceEvents($serviceId: String!, $cursor: String, $limit: Int) {
       startedAt
       finishedAt
       reasonCode
+      failureReason
       instanceId
       fromCount
       toCount

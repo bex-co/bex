@@ -133,6 +133,7 @@ export const pt = {
     body: "Escolha um serviço para inspecionar deploys, eventos, métricas e logs ao vivo somente leitura.",
     timelineTitle: "Deploys e eventos",
     deploy: "Deploy",
+    rollbackTo: "Rollback para %{deploy}",
     empty: "Ainda não há deploys nem eventos.",
     loadMore: "Carregar atividade anterior",
   },
@@ -457,6 +458,8 @@ export const pt = {
       "Confirme esta ação e este alvo exatos. O app não repetirá uma mutação automaticamente.",
     serverConfirmation:
       "Este recurso protegido exige uma segunda confirmação. Frase do servidor: %{confirmation}",
+    autoDeployOff:
+      "O deploy automático será desativado neste serviço para evitar deploys acidentais.",
     confirm: "Confirmar",
     cancel: "Cancelar",
     pending: "Enviando…",

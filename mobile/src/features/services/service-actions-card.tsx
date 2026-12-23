@@ -8,6 +8,7 @@ import {
   type MobileActionOption,
   type MobileActionRunResult,
 } from "@/components/safe-action";
+import { formatTimestamp } from "@/common/format-util";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
@@ -60,6 +61,9 @@ export type MobileDeployActionTarget = {
   rollbackOf?: string | null;
   buildAvailable?: boolean | null;
   runtimeChanged?: boolean | null;
+  /** What tells it from the others: when it was made and what it runs. */
+  time: string | null;
+  version: string | null;
 };
 
 export type ServiceActionsCardHandle = { refresh: () => Promise<void> };
@@ -68,15 +72,16 @@ export const ServiceActionsCard = forwardRef<
   ServiceActionsCardHandle,
   {
     service: ServiceLifecycleResource;
+    autoDeploy: boolean;
     deploys: MobileDeployActionTarget[];
     refreshService: () => Promise<ServiceLifecycleResource | null>;
     refreshDeploys: () => Promise<MobileDeployActionTarget[]>;
   }
 >(function ServiceActionsCard(
-  { service, deploys, refreshService, refreshDeploys },
+  { service, autoDeploy, deploys, refreshService, refreshDeploys },
   ref,
 ) {
-  const { t } = useTranslations();
+  const { t, language } = useTranslations();
   const { selected } = useWorkspace();
   const workspaceId = selected?.id ?? null;
   const canOperate = useHeldAccess("can_operate").open;
@@ -330,6 +335,7 @@ export const ServiceActionsCard = forwardRef<
           refreshDecisions,
         ),
         disabledReason: blockedCopy("rollback"),
+        warning: autoDeploy ? t("safeActions.autoDeployOff") : undefined,
       });
     }
   }
@@ -382,7 +388,18 @@ export const ServiceActionsCard = forwardRef<
     return {
       key: `deploy:${action}:${target.id}`,
       definition,
-      target: { kind: "deploy", id: target.id, label: target.id },
+      target: {
+        kind: "deploy",
+        id: target.id,
+        label: service.name,
+        details: [
+          action === "rollback"
+            ? t("activity.rollbackTo", { deploy: target.id })
+            : target.id,
+          target.version,
+          target.time === null ? null : formatTimestamp(target.time, language),
+        ].filter((line) => line !== null),
+      },
       label,
       checking,
       run: (_serverConfirmation, retryIdentity, accepted) =>

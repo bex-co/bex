@@ -131,6 +131,7 @@ export const ja = {
     body: "サービスを選択して、デプロイ、イベント、メトリクス、読み取り専用のライブログを確認します。",
     timelineTitle: "デプロイとイベント",
     deploy: "デプロイ",
+    rollbackTo: "%{deploy} へのロールバック",
     empty: "デプロイやイベントはまだありません。",
     loadMore: "以前のアクティビティを読み込む",
   },
@@ -449,6 +450,8 @@ export const ja = {
       "この操作と対象を、そのまま確認してください。アプリが変更を自動的に再試行することはありません。",
     serverConfirmation:
       "この保護されたリソースには、2 回目の確認が必要です。サーバーのフレーズ: %{confirmation}",
+    autoDeployOff:
+      "意図しないデプロイを防ぐため、このサービスでは自動デプロイが無効になります。",
     confirm: "確認",
     cancel: "キャンセル",
     pending: "送信中…",

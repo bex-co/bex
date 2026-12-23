@@ -36,6 +36,8 @@ export type MobileActionOption = {
   definition: SafeActionDefinition;
   target: SafeActionTarget;
   label: string;
+  /** Already-localized: what else the action changes, said before confirming. */
+  warning?: string;
   /**
    * Already-localized reason a PERMITTED action cannot run right now (the
    * server projection's blocking precondition). The option renders disabled
@@ -311,6 +313,7 @@ export function SafeActionPanel({
             : t("safeActions.message")
         }
         actionLabel={selected?.label ?? ""}
+        warning={(currentOption() ?? selected)?.warning}
         workspaceLabel={t("workspace.current")}
         confirmLabel={t("safeActions.confirm")}
         cancelLabel={t("safeActions.cancel")}

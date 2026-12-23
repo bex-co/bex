@@ -9,6 +9,8 @@ export type TimelineDeploy = {
   commitMessage: string | null;
   image: string | null;
   trigger: string | null;
+  rollbackOf: string | null;
+  failureReason: string | null;
 };
 
 export type TimelineEvent = {
@@ -28,6 +30,7 @@ export type TimelineEvent = {
     fromCount?: number | null;
     toCount?: number | null;
     reasonCode?: string | null;
+    failureReason?: string | null;
   } | null;
 };
 
@@ -43,6 +46,13 @@ const validTimestamp = (value: string | null): string | null => {
 /** When a deploy was created: `updatedAt` moves when a newer one replaces it. */
 export const deployTime = (deploy: TimelineDeploy): string | null =>
   deploy.createdAt ?? deploy.updatedAt;
+
+/** What a deploy runs, in one line: its commit's subject or id, or its image. */
+export const deployVersion = (deploy: TimelineDeploy): string | null =>
+  deploy.commitMessage?.split("\n")[0].trim() ||
+  deploy.commitId ||
+  deploy.image ||
+  null;
 
 /**
  * One timeline, newest first. `completeFrom` is the oldest time both lists

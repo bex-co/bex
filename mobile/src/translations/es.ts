@@ -135,6 +135,7 @@ export const es = {
     body: "Elige un servicio para inspeccionar despliegues, eventos, métricas y logs en vivo de solo lectura.",
     timelineTitle: "Despliegues y eventos",
     deploy: "Despliegue",
+    rollbackTo: "Reversión a %{deploy}",
     empty: "Aún no hay despliegues ni eventos.",
     loadMore: "Cargar actividad anterior",
   },
@@ -462,6 +463,8 @@ export const es = {
       "Confirma esta acción exacta y su objetivo. La app no reintentará una mutación automáticamente.",
     serverConfirmation:
       "Este recurso protegido requiere una segunda confirmación. Frase del servidor: %{confirmation}",
+    autoDeployOff:
+      "El despliegue automático se desactivará en este servicio para evitar despliegues accidentales.",
     confirm: "Confirmar",
     cancel: "Cancelar",
     pending: "Enviando…",

@@ -23,12 +23,14 @@ let auth = {};
 const readyInvite = { status: "ready", kind: "workspace" };
 let inviteState = readyInvite;
 let translations;
-const translate = (key) =>
-  translations
-    ? (key
-        .split(".")
-        .reduce((value, part) => value?.[part], translations[locale]) ?? key)
-    : key;
+const translate = (key, values = {}) => {
+  const message = key
+    .split(".")
+    .reduce((value, part) => value?.[part], translations?.[locale]);
+  return typeof message === "string"
+    ? message.replace(/%\{(\w+)\}/g, (raw, name) => values[name] ?? raw)
+    : (message ?? key);
+};
 const AppState = {
   currentState: "active",
   addEventListener: (_, listener) => {
@@ -192,7 +194,7 @@ const adapters = {
     },
   },
   "@/common/hooks/use-translations": {
-    useTranslations: () => ({ t: translate }),
+    useTranslations: () => ({ t: translate, language: locale }),
   },
   "@/common/apollo/network-state": {
     useNetworkState: () =>
@@ -1777,11 +1779,11 @@ const lifecycleRows = (suspended) =>
     suspend: suspended ? "suspended" : "",
     resume: suspended ? "" : "not_suspended",
   });
-const deployRows = (active = false) =>
+const deployRows = (active = false, rollback = false) =>
   actionRows({
     deploy: "",
     cancel_deploy: active ? "" : "no_active_deploy",
-    rollback: "no_eligible_rollback_target",
+    rollback: rollback ? "" : "no_eligible_rollback_target",
   });
 const serviceRow = (changes = {}) => ({
   service: {
@@ -1798,6 +1800,7 @@ const serviceRow = (changes = {}) => ({
     revision: "rev-1",
     region: "fsn1",
     updatedAt: "2026-12-21T00:00:00Z",
+    autoDeploy: false,
     ...changes,
   },
 });
@@ -1841,10 +1844,13 @@ function mockPollClock(t) {
     mockedTimeout(callback, delay, ...args);
 }
 /** Answers every outstanding decision read with the state the server is in. */
-async function decisions(f, { suspended = false, deploying = false } = {}) {
+async function decisions(
+  f,
+  { suspended = false, deploying = false, rollback = false } = {},
+) {
   for (const [name, field, rows] of [
     ["MobileServerActions", "serverActions", lifecycleRows(suspended)],
-    ["MobileDeployActions", "deployActions", deployRows(deploying)],
+    ["MobileDeployActions", "deployActions", deployRows(deploying, rollback)],
   ]) {
     while (pendingReads(f, name).length)
       await replyNotification(f, name, { [field]: rows });
@@ -2718,6 +2724,139 @@ test("nothing earlier means no button to load it, and a failed page keeps it", a
     assert.equal(a.hasMore(), false);
   } finally {
     await a.f.close();
+  }
+});
+
+const { formatTimestamp } = require("../src/common/format-util");
+/** Every text under `node`, one line each. */
+const lines = (node) =>
+  node
+    .queryAll((child) => child.type === "Text")
+    .map((text) => text.children.join(""));
+
+test("the rollback and cancel dialogs name the service and the version, and a rollback says that it turns auto-deploy off", async () => {
+  const f = await openService(["tea-a"], ["can_view_activity"], {
+    autoDeploy: true,
+  });
+  const time = (minute) => formatTimestamp(minuteOf(minute), locale);
+  const dialog = () =>
+    f.root.container
+      .queryAll((node) => node.type === "Modal")
+      .flatMap((modal) => modal.queryAll((node) => node.type === "ScrollView"))
+      .flatMap(lines);
+  const asks = (name, ...target) => [
+    translate("safeActions.title"),
+    translate("safeActions.message"),
+    label(name),
+    "Web",
+    ...target,
+    `${translate("workspace.current")}: tea-a`,
+  ];
+  const server = { deploying: true, rollback: true };
+  try {
+    await replyNotification(f, "MobileDeployHistory", {
+      deploys: [
+        {
+          ...deployRow(30),
+          status: "build_in_progress",
+          image: "registry.example/web:v3",
+        },
+        deployRow(20),
+        {
+          ...deployRow(10),
+          status: "deactivated",
+          image: "registry.example/web:v1",
+          commitId: "0123456789abcdef",
+          commitMessage: "Fix the login page\n\nIt was blank.",
+        },
+      ],
+    });
+    await decisions(f, server);
+    for (locale of Object.keys(translations)) {
+      await f.update(() =>
+        React.createElement(ServiceDetailScreen, { serviceId: "srv-a" }),
+      );
+      await press(f, label("rollbackDeploy"));
+      assert.deepEqual(dialog(), [
+        ...asks(
+          "rollbackDeploy",
+          translate("activity.rollbackTo", { deploy: "dep-10" }),
+          "Fix the login page",
+          time(10),
+        ),
+        translate("safeActions.autoDeployOff"),
+      ]);
+      await press(f, translate("safeActions.cancel"));
+      await press(f, label("cancelDeploy"));
+      assert.deepEqual(
+        dialog(),
+        asks("cancelDeploy", "dep-30", "registry.example/web:v3", time(30)),
+      );
+      await press(f, translate("safeActions.cancel"));
+      assert.deepEqual(dialog(), []);
+    }
+
+    // Auto-deploy turned off elsewhere, with the dialog open.
+    await press(f, label("rollbackDeploy"));
+    const warned = dialog();
+    const [page] = f.root.container.queryAll(
+      (node) => node.type === "ScrollView",
+    );
+    await React.act(async () => page.props.refreshControl.props.onRefresh());
+    await replyNotification(f, "MobileServiceSupervision", serviceRow());
+    await decisions(f, server);
+    assert.deepEqual(dialog(), warned.slice(0, -1));
+  } finally {
+    await f.close();
+  }
+});
+
+test("a failed deploy and its event show the server's reason, and a rollback's row says that it is one", async () => {
+  const f = await openService(["tea-a"], ["can_view_activity"]);
+  const reason = "The container exited shortly after start (exit code 3).";
+  const time = (minute) => formatTimestamp(minuteOf(minute), locale);
+  const { deploy, rollbackTo } = translations.en.activity;
+  const { status } = translations.en.vocabulary;
+  try {
+    await replyNotification(f, "MobileDeployHistory", {
+      deploys: [
+        { ...deployRow(30), rollbackOf: "dep-10" },
+        { ...deployRow(20), status: "update_failed", failureReason: reason },
+      ],
+    });
+    await replyNotification(f, "MobileServiceEvents", {
+      serviceEvents: [
+        {
+          ...eventRow(21, "deploy_ended"),
+          details: {
+            __typename: "ServiceEventDetails",
+            deployStatus: "failed",
+            failureReason: reason,
+          },
+        },
+      ],
+    });
+    const page = lines(f.root.container);
+    assert.deepEqual(
+      page.slice(page.indexOf(translate("activity.timelineTitle")) + 1),
+      [
+        [
+          deploy,
+          status.live,
+          time(30),
+          rollbackTo.replace("%{deploy}", "dep-10"),
+        ],
+        [
+          translate("events.types.deploy_ended"),
+          status.failed,
+          time(21),
+          reason,
+        ],
+        [deploy, status.update_failed, time(20), reason],
+      ].flat(),
+    );
+  } finally {
+    await f.close();
   }
 });
 

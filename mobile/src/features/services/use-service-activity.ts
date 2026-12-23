@@ -12,7 +12,11 @@ import {
   pageLimit,
   type FeedShape,
 } from "@/features/events/paged-feed";
-import { deployTime, mergeTimeline } from "@/features/events/timeline";
+import {
+  deployTime,
+  deployVersion,
+  mergeTimeline,
+} from "@/features/events/timeline";
 import { usePagedFeed } from "@/features/events/use-paged-feed";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import type { HeldAccess } from "@/features/capabilities/use-held-access";
@@ -175,6 +179,8 @@ function actionTargets(
             rollbackOf: deploy.rollbackOf,
             buildAvailable: deploy.buildAvailable,
             runtimeChanged: deploy.runtimeChanged,
+            time: deployTime(deploy),
+            version: deployVersion(deploy),
           },
         ]
       : [],

@@ -129,6 +129,7 @@ export const ko = {
     body: "서비스를 선택하여 배포, 이벤트, 메트릭, 읽기 전용 실시간 로그를 확인하세요.",
     timelineTitle: "배포 및 이벤트",
     deploy: "배포",
+    rollbackTo: "%{deploy}(으)로 롤백",
     empty: "아직 배포나 이벤트가 없습니다.",
     loadMore: "이전 활동 불러오기",
   },
@@ -445,6 +446,8 @@ export const ko = {
       "이 작업과 대상을 정확히 확인하세요. 앱은 변경 작업을 자동으로 재시도하지 않습니다.",
     serverConfirmation:
       "이 보호된 리소스에는 두 번째 확인이 필요합니다. 서버 확인 문구: %{confirmation}",
+    autoDeployOff:
+      "의도치 않은 배포를 막기 위해 이 서비스에서 자동 배포가 비활성화됩니다.",
     confirm: "확인",
     cancel: "취소",
     pending: "전송 중…",

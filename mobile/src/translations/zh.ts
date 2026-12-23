@@ -130,6 +130,7 @@ export const zh = {
     body: "选择服务以查看部署、事件、指标和只读实时日志。",
     timelineTitle: "部署和事件",
     deploy: "部署",
+    rollbackTo: "回滚至 %{deploy}",
     empty: "还没有部署或事件。",
     loadMore: "加载更早的动态",
   },
@@ -441,6 +442,7 @@ export const zh = {
     message: "请确认此操作及其目标。应用不会自动重试写入请求。",
     serverConfirmation:
       "此受保护资源需要再次确认。服务器确认短语：%{confirmation}",
+    autoDeployOff: "将对此服务关闭自动部署，以防止意外部署。",
     confirm: "确认",
     cancel: "取消",
     pending: "正在发送…",

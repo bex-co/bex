@@ -9,6 +9,8 @@ export interface SafeActionTarget {
   id: string;
   /** Already-localized display name. It is never used as backend identity. */
   label: string;
+  /** Lines that tell this target from its siblings, localized like the name. */
+  details?: readonly string[];
 }
 
 export interface SafeActionIntent {

@@ -135,6 +135,7 @@ export const de = {
     body: "Wähle einen Service, um Deployments, Ereignisse, Metriken und schreibgeschützte Live-Logs einzusehen.",
     timelineTitle: "Deployments und Ereignisse",
     deploy: "Deployment",
+    rollbackTo: "Rollback auf %{deploy}",
     empty: "Noch keine Deployments oder Ereignisse.",
     loadMore: "Frühere Aktivität laden",
   },
@@ -458,6 +459,8 @@ export const de = {
       "Bestätige genau diese Aktion und dieses Ziel. Die App wiederholt eine Änderung nicht automatisch.",
     serverConfirmation:
       "Diese geschützte Ressource erfordert eine zweite Bestätigung. Server-Phrase: %{confirmation}",
+    autoDeployOff:
+      "Auto-Deploy wird für diesen Service deaktiviert, um versehentliche Deployments zu verhindern.",
     confirm: "Bestätigen",
     cancel: "Abbrechen",
     pending: "Wird gesendet…",

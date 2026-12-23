@@ -173,6 +173,7 @@ function ServiceDetail({
               <ServiceActionsCard
                 ref={actionsRef}
                 service={serviceLifecycleResource(service)}
+                autoDeploy={service.autoDeploy === true}
                 deploys={activity.deployTargets}
                 refreshService={async () => {
                   const result = await serviceQuery.refetch();
@@ -348,7 +349,13 @@ function TimelineRow({ item }: { item: TimelineItem }) {
     ? item.deploy.commitMessage || item.deploy.commitId
     : item.event.details?.commitMessage || item.event.details?.commitId;
   const image = isDeploy ? item.deploy.image : item.event.details?.image;
-  const transition = isDeploy ? null : eventTransition(item.event, t);
+  const transition = isDeploy
+    ? item.deploy.rollbackOf &&
+      t("activity.rollbackTo", { deploy: item.deploy.rollbackOf })
+    : eventTransition(item.event, t);
+  const failure = isDeploy
+    ? item.deploy.failureReason
+    : item.event.details?.failureReason;
   return (
     <View style={[styles.timelineRow, { borderTopColor: theme.border }]}>
       <View
@@ -398,6 +405,11 @@ function TimelineRow({ item }: { item: TimelineItem }) {
             style={[styles.timelineMono, { color: theme.mutedForeground }]}
           >
             {image}
+          </Text>
+        ) : null}
+        {failure ? (
+          <Text style={[styles.timelineMeta, { color: theme.error }]}>
+            {failure}
           </Text>
         ) : null}
       </View>
