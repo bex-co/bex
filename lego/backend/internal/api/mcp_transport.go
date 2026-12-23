@@ -153,22 +153,38 @@ func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
 // five mcp-go v1.4.0 knows too (mcp/version.go ValidProtocolVersions).
 var mcpKnownProtocolVersions = mcp.SupportedProtocolVersions()
 
-// mcpRequestMethods and mcpNotificationMethods are the methods the go-sdk's
-// handler accepts with an id and without one (v1.8.0, mcp/server.go
-// serverMethodInfos). mcp-go v1.4.0's dispatcher knows the same request
-// methods and, besides, mcpTaskMethods, which it refuses because Render's
-// server registers no tasks.
+// mcpRequestMethods and mcpNotificationMethods are the methods bex serves: the
+// ones it hands to the go-sdk, with an id and without one. A request for any
+// other is answered by answerUnservedMethod.
 var (
-	mcpRequestMethods = []string{
-		"initialize", "ping", "server/discover", "subscriptions/listen", "logging/setLevel", "completion/complete",
-		"tools/list", "tools/call", "prompts/list", "prompts/get",
-		"resources/list", "resources/templates/list", "resources/read", "resources/subscribe", "resources/unsubscribe",
-	}
+	mcpRequestMethods      = []string{"initialize", "ping", "tools/list", "tools/call"}
 	mcpNotificationMethods = []string{
 		"notifications/initialized", "notifications/cancelled", "notifications/progress", "notifications/roots/list_changed",
 	}
-	mcpTaskMethods = []string{"tasks/get", "tasks/list", "tasks/result", "tasks/cancel"}
 )
+
+// mcpRefusedMethods are the request methods mcp-go v1.4.0's dispatcher knows
+// and refuses for Render's server, each with its sentence: that server has
+// tools and no other capability, and speaks no protocol from 2026-07-28 on.
+// The go-sdk would answer most of them, with an empty list of prompts or
+// resources or a log level it accepts and never uses (w34-routine/560).
+var mcpRefusedMethods = map[string]string{
+	"logging/setLevel":         "logging not supported",
+	"prompts/list":             "prompts not supported",
+	"prompts/get":              "prompts not supported",
+	"resources/list":           "resources not supported",
+	"resources/templates/list": "resources not supported",
+	"resources/read":           "resources not supported",
+	"resources/subscribe":      "resources not supported",
+	"resources/unsubscribe":    "resources not supported",
+	"completion/complete":      "completions not supported",
+	"tasks/get":                "tasks not supported",
+	"tasks/list":               "tasks not supported",
+	"tasks/result":             "tasks not supported",
+	"tasks/cancel":             "tasks not supported",
+	"server/discover":          `"server/discover" requires protocol version ` + mcpSessionlessProtocol + " or later",
+	"subscriptions/listen":     `"subscriptions/listen" requires protocol version ` + mcpSessionlessProtocol + " or later",
+}
 
 // mcpMessage is what bex reads of a POSTed JSON-RPC message before the go-sdk
 // does.
@@ -181,8 +197,9 @@ type mcpMessage struct {
 // answerUnservedMethod answers a message whose method bex does not serve as
 // mcp-go's dispatcher does for Render's server (server/request_handler.go
 // HandleMessage), and reports whether it did (w34-routine/559). The go-sdk
-// refuses one 400 in plain text before any middleware sees it, which a client
-// reads as a broken transport.
+// refuses a method it does not know, or one without the params it needs, 400
+// in plain text before any middleware sees it, which a client reads as a
+// broken transport.
 //
 // A request gets the JSON-RPC error -32601 with its own id, under HTTP 200:
 // mcp-go maps error codes onto HTTP statuses only in the 2026-07-28 protocol.
@@ -203,16 +220,16 @@ func (m mcpMessage) answerUnservedMethod(w http.ResponseWriter) bool {
 	if strings.ContainsRune("{[tf", rune(m.ID[0])) || slices.Contains(mcpRequestMethods, m.Method) {
 		return false
 	}
-	refusal := jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "Method " + m.Method + " not found"}
-	if slices.Contains(mcpTaskMethods, m.Method) {
-		refusal.Message = "tasks not supported"
+	refusal, known := mcpRefusedMethods[m.Method]
+	if !known {
+		refusal = "Method " + m.Method + " not found"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
 		Error   jsonrpc.Error   `json:"error"`
-	}{"2.0", m.ID, refusal})
+	}{"2.0", m.ID, jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: refusal}})
 	return true
 }
 

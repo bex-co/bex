@@ -2883,6 +2883,9 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	opts := &mcp.ServerOptions{
 		SchemaCache:               mcpSchemaCache,
 		SupportedProtocolVersions: mcpProtocolVersions,
+		// Without this the go-sdk declares logging, which bex does not serve
+		// (mcpRefusedMethods). It adds tools for the ones registered.
+		Capabilities: &mcp.ServerCapabilities{},
 	}
 	if toolset == nil {
 		// A narrow mount serves tools the instructions do not name.

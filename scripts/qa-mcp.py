@@ -31,9 +31,8 @@ The workspace notification setting (w10/m1182), with the bearer
       FILE. A failed restore keeps FILE.
 
 MCP (POST URL, default https://api.bex.co/mcp; the bearer is FILE's key)
-  initialize [--protocol-version V]   tools-list   resources-list
-  prompts-list   call TOOL [JSON-ARGS]   rpc METHOD [JSON-PARAMS]
-  notify METHOD [JSON-PARAMS]
+  initialize [--protocol-version V]   tools-list   call TOOL [JSON-ARGS]
+  rpc METHOD [JSON-PARAMS]   notify METHOD [JSON-PARAMS]
   raw [--method M] [--accept A] [--content-type T] [--body TEXT] [--no-protocol-header]
 
   A request other than initialize carries an Mcp-Session-Id, as a client of
@@ -348,25 +347,25 @@ def cmd_initialize(args):
     mcp_post(args, initialize_payload(args))
 
 
-def list_all(args, method, field):
+def cmd_tools_list(args):
     """Follow nextCursor; print each page and a summary of every name."""
     cursor, names, pages = None, [], 0
     while True:
         params = {"cursor": cursor} if cursor else None
-        messages = mcp_post(args, rpc_payload(method, params))
+        messages = mcp_post(args, rpc_payload("tools/list", params))
         pages += 1
         result = next((m.get("result") for m in messages if isinstance(m, dict) and "result" in m), None)
         if not isinstance(result, dict):
             if pages == 1:
-                out(f"{method}: no result (see the answer above)")
+                out("tools/list: no result (see the answer above)")
                 return
-            out(f"{method}: page {pages} carried no result; the names below are partial")
+            out(f"tools/list: page {pages} carried no result; the names below are partial")
             break
-        names += [item.get("name") or item.get("uri") for item in result.get(field) or []]
+        names += [tool.get("name") for tool in result.get("tools") or []]
         cursor = result.get("nextCursor")
         if not cursor or pages >= 50:
             break
-    out(f"{method}: {len(names)} {field} over {pages} page(s)")
+    out(f"tools/list: {len(names)} tools over {pages} page(s)")
     duplicates = sorted({n for n in names if names.count(n) > 1})
     if duplicates:
         out(f"duplicate names: {', '.join(map(str, duplicates))}")
@@ -565,9 +564,7 @@ def parser():
     sub = top.add_subparsers(dest="command", required=True)
 
     sub.add_parser("initialize").set_defaults(run=cmd_initialize)
-    sub.add_parser("tools-list").set_defaults(run=lambda a: list_all(a, "tools/list", "tools"))
-    sub.add_parser("resources-list").set_defaults(run=lambda a: list_all(a, "resources/list", "resources"))
-    sub.add_parser("prompts-list").set_defaults(run=lambda a: list_all(a, "prompts/list", "prompts"))
+    sub.add_parser("tools-list").set_defaults(run=cmd_tools_list)
 
     call = sub.add_parser("call")
     call.add_argument("tool")

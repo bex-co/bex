@@ -328,18 +328,33 @@ func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 			{`1`, "tasks/list", "tasks not supported"},
 			{`1`, "tasks/result", "tasks not supported"},
 			{`1`, "tasks/cancel", "tasks not supported"},
+			{`1`, "logging/setLevel", "logging not supported"},
+			{`1`, "prompts/list", "prompts not supported"},
+			{`1`, "prompts/get", "prompts not supported"},
+			{`1`, "resources/list", "resources not supported"},
+			{`1`, "resources/templates/list", "resources not supported"},
+			{`1`, "resources/read", "resources not supported"},
+			{`1`, "resources/subscribe", "resources not supported"},
+			{`1`, "resources/unsubscribe", "resources not supported"},
+			{`1`, "completion/complete", "completions not supported"},
+			{`1`, "server/discover", `\"server/discover\" requires protocol version 2026-07-28 or later`},
+			{`1`, "subscriptions/listen", `\"subscriptions/listen\" requires protocol version 2026-07-28 or later`},
 		} {
-			// The progress token would otherwise pick the event stream.
-			body := `{"jsonrpc":"2.0","id":` + c.id + `,"method":"` + c.method + `","params":{"_meta":{"progressToken":"p1"}}}`
 			want := `{"jsonrpc":"2.0","id":` + c.id + `,"error":{"code":-32601,"message":"` + c.message + `"}}` + "\n"
-			for _, version := range []string{"2025-06-18", "2024-11-05", ""} {
-				rec := postMCP(t, h, body, map[string]string{"Mcp-Protocol-Version": version})
-				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
-					t.Errorf("%s %s in %q = %d %s %q, want 200 application/json %q", path, body, version, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
+			// mcp-go refuses the method before it reads the params, so a
+			// request without the ones it needs answers the same. The progress
+			// token would otherwise pick the event stream.
+			for _, params := range []string{``, `,"params":{"_meta":{"progressToken":"p1"}}`} {
+				body := `{"jsonrpc":"2.0","id":` + c.id + `,"method":"` + c.method + `"` + params + `}`
+				for _, version := range []string{"2025-06-18", "2024-11-05", ""} {
+					rec := postMCP(t, h, body, map[string]string{"Mcp-Protocol-Version": version})
+					if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want {
+						t.Errorf("%s %s in %q = %d %s %q, want 200 application/json %q", path, body, version, rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), want)
+					}
 				}
-			}
-			if rec := postMCP(t, h, body, map[string]string{mcpSessionHeader: ""}); rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
-				t.Errorf("%s %s with no session = %d %q, want mcp-go's 404", path, body, rec.Code, rec.Body.String())
+				if rec := postMCP(t, h, body, map[string]string{mcpSessionHeader: ""}); rec.Code != http.StatusNotFound || rec.Body.String() != "Invalid session ID\n" {
+					t.Errorf("%s %s with no session = %d %q, want mcp-go's 404", path, body, rec.Code, rec.Body.String())
+				}
 			}
 		}
 		for _, body := range []string{
@@ -368,9 +383,8 @@ func TestMCPUnservedMethodAnswersMCPGosError(t *testing.T) {
 	}
 }
 
-// mcpRequestMethods and mcpNotificationMethods are the go-sdk's own table: it
-// accepts every method in them and none that mcp-go refuses instead, so a
-// go-sdk upgrade that moves a method fails here.
+// bex hands the go-sdk only methods it accepts, so a go-sdk upgrade that drops
+// one fails here.
 func TestMCPServedMethodsAreTheSDKs(t *testing.T) {
 	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return progressServer() },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -389,11 +403,6 @@ func TestMCPServedMethodsAreTheSDKs(t *testing.T) {
 	for _, method := range mcpNotificationMethods {
 		if refused("", method) {
 			t.Errorf("the go-sdk refuses %s without an id, so mcpNotificationMethods must not name it", method)
-		}
-	}
-	for _, method := range mcpTaskMethods {
-		if !refused(`"id":1,`, method) {
-			t.Errorf("the go-sdk serves %s now: decide what bex answers it", method)
 		}
 	}
 }

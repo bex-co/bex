@@ -22,8 +22,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestMCPToolsNeverCallBexRender is w4/113. The consumer of an MCP tool schema
@@ -153,7 +151,7 @@ func TestMCPInitializeAnswersRendersInstructions(t *testing.T) {
 		served[tool.Name] = true
 	}
 
-	got := initializeInstructions(t, srv.mcpHTTPHandler())
+	got := initializeMCP(t, srv.mcpHTTPHandler()).Instructions
 	if want := renderBaseServerInstructions[strings.Index(renderBaseServerInstructions, "Use `create_web_service`"):]; got != want {
 		t.Errorf("/mcp instructions = %q, want Render's after its Workflows sentence: %q", got, want)
 	}
@@ -179,22 +177,46 @@ func TestMCPInitializeAnswersRendersInstructions(t *testing.T) {
 		}
 	}
 
-	if got := initializeInstructions(t, srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)); got != "" {
+	if got := initializeMCP(t, srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)).Instructions; got != "" {
 		t.Errorf("/mcp/%s instructions = %q, want none", ToolsetCloudAgents, got)
 	}
 }
 
-func initializeInstructions(t *testing.T, h http.Handler) string {
+// Both endpoints declare tools and nothing else, as mcp-go declares for
+// Render's server (w34-routine/560). The go-sdk adds logging by default, and
+// prompts or resources as soon as one is registered: bex answers those methods
+// "not supported" (mcpRefusedMethods), so a feature that registers one fails
+// here until its methods are served.
+func TestMCPInitializeDeclaresOnlyTools(t *testing.T) {
+	srv := fullyWiredServer()
+	for path, h := range map[string]http.Handler{
+		"/mcp":               srv.mcpHTTPHandler(),
+		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
+	} {
+		if got := string(initializeMCP(t, h).Capabilities); got != `{"tools":{"listChanged":true}}` {
+			t.Errorf("%s initialize declares %s, want only tools", path, got)
+		}
+	}
+}
+
+// mcpInitialized is what the tests read of an initialize result; Capabilities
+// is raw so that one the go-sdk's type does not name still shows.
+type mcpInitialized struct {
+	Capabilities json.RawMessage `json:"capabilities"`
+	Instructions string          `json:"instructions"`
+}
+
+func initializeMCP(t *testing.T, h http.Handler) mcpInitialized {
 	t.Helper()
 	rec := postMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("initialize => %d %s", rec.Code, rec.Body.String())
 	}
 	var env struct {
-		Result *mcp.InitializeResult `json:"result"`
+		Result *mcpInitialized `json:"result"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.Result == nil {
 		t.Fatalf("decode initialize %q: %v", rec.Body.String(), err)
 	}
-	return env.Result.Instructions
+	return *env.Result
 }
