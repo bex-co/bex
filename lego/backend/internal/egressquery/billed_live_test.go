@@ -395,12 +395,13 @@ func TestChartOnRecordedHours(t *testing.T) {
 			from time.Time
 			step int64
 		}{
-			{"30 days", at.Add(-30 * 24 * time.Hour), 240},
-			{"all of the history", history, 60},
-			{"last day", at.Add(-24 * time.Hour), 60},
+			// Where a 30-day plan's floor starts it, at a step inside an hour.
+			{"30 days", at.Add(-30*24*time.Hour - time.Second).Truncate(4 * time.Minute).Add(4 * time.Minute), 240},
+			{"all of the history", history.Truncate(time.Hour), 60},
+			{"last day", at.Add(-24 * time.Hour).Truncate(time.Hour), 60},
 		} {
 			t.Run(id+"/"+window.name, func(t *testing.T) {
-				from := window.from.Truncate(time.Hour)
+				from := window.from
 				before := &execTime{}
 				whole, err := fetchMatrix(context.Background(), &http.Client{Transport: before}, base, "query_range", url.Values{
 					"query": {SumIncreases(specs, window.step)}, "step": {strconv.FormatInt(window.step, 10)},

@@ -133,6 +133,55 @@ func TestABandwidthChartReadsEachEndedHourOnce(t *testing.T) {
 	})
 }
 
+// w27/004: a plan's floor starts its longest chart inside an hour, a step later
+// every step. The chart still starts there, and a poll of it asks for no ended
+// hour again.
+func TestAPlansLongestBandwidthChartReadsEachEndedHourOnce(t *testing.T) {
+	for plan, days := range map[string]time.Duration{"hobby": 7, "pro": 14, "scale": 30} {
+		t.Run(plan, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				app := sampleApp("web")
+				app.Labels = map[string]string{core.LabelAppID: "srv-web", core.LabelTenant: retentionTea}
+				app.Spec.Host = "web.onbex.co"
+				prom := &egressProm{}
+				chart, _ := prom.sources()
+				svc := newService(nil, chart, app, ingressFor("web", "web", "web.onbex.co"))
+				svc.Clock, svc.Plans = time.Now, &planReader{plan: plan}
+				time.Sleep(20*time.Minute + 30*time.Second) // past synctest's midnight UTC, 2000-01-01
+				for _, after := range []time.Duration{0, 25 * time.Second, 10 * time.Minute} {
+					time.Sleep(after)
+					before, now := len(prom.asked()), time.Now()
+					floor, ended := now.Add(-days*retentionDay), now.Truncate(time.Hour)
+					step := bandwidthStep(floor.Truncate(time.Hour), ended)
+					want := map[string]float64{} // each hour's bytes from the floor's first step on
+					for at := floor.Truncate(time.Hour); !at.After(ended); at = at.Add(step) {
+						if !at.Before(floor) {
+							want[rfc(at.Add(-step).Truncate(time.Hour))] += float64(egressPromStep(at.Unix()))
+						}
+					}
+					series := gqlMetricSeriesWindow(t, svc, "web", "ENRICHED_BANDWIDTH", floor, now, 3600)
+					if len(series) != 3 {
+						t.Fatalf("%s after the read before: %d series, want one per traffic type", after, len(series))
+					}
+					for _, s := range series {
+						got := map[string]float64{}
+						for _, v := range s.Values {
+							got[v.Time] = v.Value * bytesPerMiB
+						}
+						if !maps.Equal(got, want) {
+							t.Errorf("%s after the read before: %s = %v, want %v", after, s.label("TRAFFIC_SOURCE"), got, want)
+						}
+					}
+					asked := chartQueries(prom.asked()[before:])
+					if first := before == 0; first != (len(asked) > 0) {
+						t.Errorf("%s after the read before, the chart asked for the points of %+v", after, asked)
+					}
+				}
+			})
+		})
+	}
+}
+
 // The error of a read is the one a read of its sources in turn would meet
 // first, whichever source fails first.
 func TestABandwidthReadFailsAsItsFirstFailedSource(t *testing.T) {

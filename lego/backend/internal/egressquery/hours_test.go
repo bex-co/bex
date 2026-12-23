@@ -465,6 +465,10 @@ func TestReaderMatchesTheChartQueryOnPrometheus(t *testing.T) {
 		{"every hour", 0, 4*3600 + 1230, 3600},
 		{"inside an hour", 3 * 3600, 3*3600 + 1230, 60},
 		{"shorter than a step", 3 * 3600, 3*3600 + 30, 60},
+		{"from inside an hour", 3600 + 480, 4*3600 + 1230, 240},
+		{"from an hour's first point", 3600 + 240, 4 * 3600, 240},
+		{"from an hour's last point before its end", 2*3600 - 60, 4*3600 + 1230, 60},
+		{"from inside an hour, within it", 3*3600 + 600, 3*3600 + 1230, 60},
 	} {
 		whole, err := fetchMatrix(context.Background(), prom.Client(), prom.URL, "query_range", url.Values{
 			"query": {SumIncreases(specs, c.step)}, "step": {strconv.FormatInt(c.step, 10)},
@@ -717,6 +721,11 @@ func TestReaderAsksForAChartsEndedHoursOnce(t *testing.T) {
 		{"ten seconds after an hour ended", from, hour.Add(2*time.Hour + 10*time.Second), 60, every(hour.Add(61*time.Minute), hour.Add(2*time.Hour), 60)},
 		{"half a minute after it ended", from, hour.Add(2*time.Hour + 30*time.Second), 60, every(hour.Add(61*time.Minute), hour.Add(2*time.Hour), 60)},
 		{"past half a minute", from, hour.Add(2*time.Hour + 31*time.Second), 60, nil},
+		// A plan's floor starts its longest chart inside an hour, one step later
+		// every step.
+		{"from inside an hour", from.Add(24 * time.Minute), at, 240, every(hour.Add(4*time.Minute), at, 240)},
+		{"from a step later", from.Add(28 * time.Minute), at.Add(4 * time.Minute), 240, every(hour.Add(4*time.Minute), at.Add(4*time.Minute), 240)},
+		{"from inside the hour in progress", hour.Add(8 * time.Minute), at, 240, every(hour.Add(8*time.Minute), at, 240)},
 	} {
 		if asked := read(c.from, c.at, c.step); !slices.Equal(asked, c.want) {
 			t.Errorf("%s asked for %d points, want %d: %v", c.name, len(asked), len(c.want), asked)
@@ -761,7 +770,7 @@ func TestReaderRefusesAChartWithAPointMissing(t *testing.T) {
 	}
 }
 
-func TestWholeHours(t *testing.T) {
+func TestOnHourGrid(t *testing.T) {
 	hour := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		from time.Time
@@ -769,11 +778,12 @@ func TestWholeHours(t *testing.T) {
 		want bool
 	}{
 		{hour, 60, true}, {hour, 240, true}, {hour, hourSeconds, true},
-		{hour.Add(time.Minute), 60, false}, {hour.Add(time.Second), 240, false},
+		{hour.Add(time.Minute), 60, true}, {hour.Add(28 * time.Minute), 240, true},
+		{hour.Add(time.Second), 240, false}, {hour.Add(30 * time.Minute), 240, false},
 		{hour, 420, false}, {hour, 2 * hourSeconds, false}, {hour, 0, false},
 	} {
-		if got := WholeHours(c.from, c.step); got != c.want {
-			t.Errorf("WholeHours(%s, %d) = %t, want %t", c.from, c.step, got, c.want)
+		if got := OnHourGrid(c.from, c.step); got != c.want {
+			t.Errorf("OnHourGrid(%s, %d) = %t, want %t", c.from, c.step, got, c.want)
 		}
 	}
 }

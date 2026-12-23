@@ -205,7 +205,7 @@ func TestBandwidthServesSeriesWithDegradedSourceLabel(t *testing.T) {
 	if got := series[0].Labels[LabelDegradedSources]; got != "direct" {
 		t.Fatalf("degraded_sources label: got %q want %q", got, "direct")
 	}
-	// The window starts inside an hour, so one query reads all of it.
+	// The window starts off the hour's grid, so one query reads all of it.
 	want := egressPromQuery{promQueryFor(bandwidthReq()), 1_000_000, 1_043_200, 300}
 	if charts := chartQueries(prom.asked()); !slices.Equal(charts, []egressPromQuery{want}) {
 		t.Fatalf("the chart asked %+v, want only %+v", charts, want)
@@ -309,7 +309,7 @@ func TestBandwidthWindowEndingAfterNowReadsUpToNow(t *testing.T) {
 	req := bandwidthReq()
 	before := time.Now()
 	req.Start, req.End, req.Resolution = before.Add(-5*time.Minute), before.Add(15*time.Minute), time.Minute
-	if egressquery.WholeHours(req.Start, 60) { // read hour by hour, TestABandwidthChartReadsEachEndedHourOnce's
+	if egressquery.OnHourGrid(req.Start, 60) { // read hour by hour, TestABandwidthChartReadsEachEndedHourOnce's
 		req.Start = req.Start.Add(-time.Second)
 	}
 

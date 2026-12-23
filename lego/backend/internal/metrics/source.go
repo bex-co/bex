@@ -111,7 +111,7 @@ func readSources[S, R any](sources []S, read func(S) (R, error)) ([]R, error) {
 
 // NewPrometheusRequestSource returns the production RequestMetricsSource, backed
 // by a Prometheus range query over Traefik's metrics. egress judges a bandwidth
-// read's sources, and answers one that reads whole hours.
+// read's sources, and answers one on the hour's grid.
 func NewPrometheusRequestSource(base string, hc *http.Client, egress *egressquery.Reader) RequestMetricsSource {
 	if hc == nil {
 		hc = core.UpstreamClient
@@ -138,9 +138,10 @@ func NewPrometheusRequestSource(base string, hc *http.Client, egress *egressquer
 	}
 }
 
-// bandwidthSeries reads a bandwidth chart and judges its sources. A chart of
-// whole hours comes from egress, which keeps the ended ones (w27/004); one that
-// starts inside an hour has a grid of its own and runs its window's query.
+// bandwidthSeries reads a bandwidth chart and judges its sources. A chart on the
+// hour's grid comes from egress, which keeps the ended hours (w27/004), also one
+// a plan's floor starts inside an hour (withinRetention). One off that grid has
+// points of its own and runs its window's query.
 //
 // Interactive reads are best-effort (ADR023 § Observability reads vs billing
 // reads, w1/m50): a source failing its health product (up gap, in-window
@@ -153,7 +154,7 @@ func bandwidthSeries(ctx context.Context, egress *egressquery.Reader, req Reques
 		bytes   []float64 // in each step
 	}
 	specs, step := bandwidthSpecs(req), stepSeconds(req.Resolution)
-	byHour := egressquery.WholeHours(req.Start, step)
+	byHour := egressquery.OnHourGrid(req.Start, step)
 	reads, err := readSources(specs, func(spec egressquery.Spec) (read sourceRead, err error) {
 		read.healthy, err = egress.Healthy(ctx, spec, req.End.Sub(req.Start), req.End)
 		if err == nil && byHour {

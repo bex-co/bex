@@ -214,32 +214,36 @@ func (r *Reader) MonthToDate(ctx context.Context, spec Spec, since, at time.Time
 	return bytes, healthy, nil
 }
 
-// WholeHours reports whether a chart read every step seconds from `from` has the
+// OnHourGrid reports whether a chart read every step seconds from `from` has the
 // same points in every UTC hour, which is what lets a Reader keep them.
-func WholeHours(from time.Time, step int64) bool {
-	return from.Unix()%hourSeconds == 0 && step > 0 && hourSeconds%step == 0
+func OnHourGrid(from time.Time, step int64) bool {
+	return step > 0 && hourSeconds%step == 0 && from.Unix()%step == 0
 }
 
 // Increases returns the bytes a source sent in the step seconds before each
 // point of a chart, from `from` through `at`: what a range query of
-// IncreaseOrZero over them answers. The chart must read WholeHours.
+// IncreaseOrZero over them answers. The chart must be OnHourGrid.
 func (r *Reader) Increases(ctx context.Context, spec Spec, from, at time.Time, step int64) ([]float64, error) {
 	query := IncreaseOrZero(spec, step)
 	start, end := from.Unix(), at.Unix()
-	last := end / hourSeconds * hourSeconds
-	hours, err := r.hours(ctx, query, step, start, last)
+	first, last := hourEnd(start), end/hourSeconds*hourSeconds
+	hours, err := r.hours(ctx, query, step, first, last)
 	if err != nil {
 		return nil, err
 	}
-	if last+step <= end {
-		current, err := r.byHour(ctx, query, step, last+step, end)
+	if len(hours) > 0 {
+		// The hour `from` is in is kept whole. Its points before `from` are not
+		// the chart's: every one but the last when `from` is the hour's end.
+		before := (start-first+hourSeconds)/step - 1
+		hours[0] = hours[0][min(int(before), len(hours[0])):]
+	}
+	if next := max(last+step, start); next <= end {
+		current, err := r.byHour(ctx, query, step, next, end)
 		if err != nil {
 			return nil, err
 		}
 		hours = append(hours, current[last+hourSeconds])
 	}
-	// The first point is the last one of the hour that ends at `from`.
-	hours[0] = hours[0][max(len(hours[0])-1, 0):]
 	out := make([]float64, 0, (end-start)/step+1)
 	for _, hour := range hours {
 		for _, sample := range hour {
