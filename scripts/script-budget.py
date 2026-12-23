@@ -22,7 +22,7 @@ import subprocess
 import sys
 
 # Lower it when scripts/ shrinks. This check refuses a push that raises it.
-LIMIT = 68_000
+LIMIT = 67_600
 
 SELF = "scripts/script-budget.py"
 COUNTED = ["scripts/*.sh", "scripts/*.py", "scripts/*.mjs",

@@ -33,6 +33,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+KRATOS_IMAGE=oryd/kratos:v26.2.0@sha256:2a13bb8d362c7a7ae33bd7c0f5168aee46921f15c916a06346db91c06dc76643 # production's version (chart 0.62.1)
+MAILPIT_IMAGE=axllent/mailpit:v1.21.8@sha256:81370195cd4a0eab9604d17c2617a7525b0486f9365555253b6c5376c6350f1a # the local overlay's
 KRATOS=bexmail-e2e-kratos
 MAILPIT=bexmail-e2e-mailpit
 KRATOS_PUB=http://localhost:4433
@@ -56,6 +58,14 @@ wait_http() { # url [attempts]
   return 1
 }
 
+for image in "$KRATOS_IMAGE" "$MAILPIT_IMAGE"; do
+  for attempt in 1 2 3 4; do
+    docker pull -q "$image" >/dev/null && break
+    [ "$attempt" -lt 4 ] || exit 1
+    sleep $((attempt * 10))
+  done
+done
+
 echo "-> 1/5 mailpit (SMTP :1025 + HTTP API :8025), kratos joins its netns..."
 docker rm -f "$MAILPIT" >/dev/null 2>&1 || true
 # Mailpit owns the shared netns and publishes BOTH its own HTTP API (:8025) and
@@ -66,7 +76,7 @@ docker rm -f "$MAILPIT" >/dev/null 2>&1 || true
 docker run -d --name "$MAILPIT" \
   -p 8025:8025 -p 4433:4433 -p 4434:4434 \
   -e MP_SMTP_AUTH_ACCEPT_ANY=1 -e MP_SMTP_AUTH_ALLOW_INSECURE=1 \
-  axllent/mailpit:v1.21.8 >/dev/null
+  "$MAILPIT_IMAGE" >/dev/null
 wait_http "$MAILPIT_API/readyz"
 echo "  ✓ mailpit up"
 
@@ -102,8 +112,15 @@ JSON
 # (docs/ADR012-auth.md §11). connection_uri points at Mailpit over the shared netns;
 # disable_starttls is the plaintext-relay switch (Mailpit offers no TLS locally —
 # the prod SendGrid URI is smtps:// instead).
-# recovery.after is read from those values, so the test runs production's hooks.
-RECOVERY_AFTER="$(yq -o=json -I=0 '.kratos.config.selfservice.flows.recovery.after' deploy/gitops/base/values/kratos.values.yaml)"
+# Every flow's `after` is read from those values, so the test runs production's
+# hooks: a copy of the registration hooks here lacked show_verification_ui, and
+# Kratos v26 then starts no verification flow.
+hooks_after() {
+  yq -e -o=json -I=0 ".kratos.config.selfservice.flows.$1.after" deploy/gitops/base/values/kratos.values.yaml
+}
+LOGIN_AFTER="$(hooks_after login)"
+REGISTRATION_AFTER="$(hooks_after registration)"
+RECOVERY_AFTER="$(hooks_after recovery)"
 cat >"$TMP/kratos.yaml" <<YAML
 dsn: memory
 serve:
@@ -125,12 +142,11 @@ selfservice:
   flows:
     login:
       ui_url: $KRATOS_PUB/login-stub
+      after: $LOGIN_AFTER
     registration:
       enabled: true
       ui_url: $KRATOS_PUB/registration-stub
-      after:
-        password:
-          hooks: [{ hook: session }]
+      after: $REGISTRATION_AFTER
     recovery:
       enabled: true
       use: code
@@ -157,7 +173,7 @@ docker rm -f "$KRATOS" >/dev/null 2>&1 || true
 # no separate `kratos courier watch` container is needed for the test.
 docker run -d --name "$KRATOS" --network "container:$MAILPIT" \
   -v "$TMP:/etc/config/kratos" \
-  oryd/kratos:v1.3.1 serve --dev --watch-courier \
+  "$KRATOS_IMAGE" serve --dev --watch-courier \
   -c /etc/config/kratos/kratos.yaml >/dev/null
 wait_http "$KRATOS_PUB/health/ready"
 echo "  ✓ kratos up with the courier watching"
@@ -245,6 +261,8 @@ def mp_wait_code(addr, attempts=30):
 
 def admin_create_identity(email, password):
     code, body = req('POST', f'{kratos_adm}/admin/identities', {
+    # An unverified address gets no session at login (require_verified_address).
+    'verifiable_addresses': [{'value': email, 'verified': True, 'via': 'email', 'status': 'completed'}],
         'schema_id': 'default',
         'traits': {'email': email},
         'credentials': {'password': {'config': {'password': password}}},
@@ -411,7 +429,7 @@ print('  ✓ unknown-email recovery: same "sent_email" state, zero mail delivere
 
 print('\n✓ email flows end-to-end: courier delivers; recovery resets a password;')
 print('  verification confirms an address; invalid codes and unknown recipients')
-print('  are handled without leaking. Same wiring prod runs (docs/ADR012-auth.md §11).')
+print('  are handled without leaking. Same wiring prod runs (ADR012 §11).')
 PY
 
 echo

@@ -1,6 +1,6 @@
 # Runbook: workspace-scoped registry and static-prefix identity migration
 
-**Status:** written 2026-08-18 (`w2/m75`). **Applies to:** every App whose Zot repository, htpasswd user, pull Secret, or static-site object prefix is still keyed on bare `metadata.name`. **Does not apply until the operator carrying [ADR074](../ADR074-workspace-scoped-artifact-identity.md) is deployed.**
+**Status:** complete: phase 4 ran on 2026-10-29 ([ADR055](../ADR055-security-review-round4.md) F2/F3). Written 2026-08-18 (`w2/m75`). **Applies to:** every App whose Zot repository, htpasswd user, pull Secret, or static-site object prefix is still keyed on bare `metadata.name`. **Does not apply until the operator carrying [ADR074](../ADR074-workspace-scoped-artifact-identity.md) is deployed.**
 
 This operationalizes ADR055 F2/F3's four-phase rollout. New labeled Apps already mint workspace-scoped identities. This runbook moves **existing** artifacts. It never runs itself.
 
@@ -94,9 +94,6 @@ Trigger a deploy (or wait for the next natural roll) so each migrated App's Depl
 ### Prove the clean window (read-only)
 
 ```bash
-# Inventory (current tombstones / scoped refs — not historical traffic):
-KUBECONFIG=… bash scripts/verify-workspace-scoped-identity.sh
-
 # Fail-closed readiness over retained Loki evidence:
 KUBECONFIG=… bash scripts/registry-migration-readiness.sh
 # Optional: EVIDENCE_START=2026-09-09T00:00:00Z WINDOW_DAYS=14

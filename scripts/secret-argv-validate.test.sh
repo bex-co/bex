@@ -48,7 +48,7 @@ printf '# fixture\n%s production-restore\n%s production-infra # comment\n%s prod
   printf 'boot_bearer="$(%s %s bex-bootstrap "$url" | jq -r .access_token)"\n' "$mint" "$boot"
   printf 'bex_curl_bearer boot_bearer -sf "https://example.invalid"\n'
   # A command substitution in a flag's argument, in the file that mints:
-  # dashboard-env-verify.sh's login body.
+  # secrets-verify.sh's login body.
   printf 'curl -sf -X POST "$url" -d "{\\"jwt\\":\\"$(cat "$jwt_file")\\"}"\n'
   printf '# curl -H "Authorization: Bearer $%s" (the old form)\n' "$hc"
   printf 'curl -H "Authorization: Bearer $DEV_ONLY_TOKEN" http://localhost\n'
