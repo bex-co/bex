@@ -5657,13 +5657,14 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 			return AppView{}, err
 		}
 	}
+	repoLeft := deploySpecChanged && s.leaveFormerRepo(ctx, existing, final)
 	if deploySpecChanged {
 		if req.applyCopiedEnv != nil {
 			if err := req.applyCopiedEnv(final); err != nil {
 				return AppView{}, err
 			}
 		}
-		if err := s.persistBlueprintIntent(ctx, existing, final.Spec); err != nil {
+		if err := s.persistBlueprintIntent(ctx, existing, final); err != nil {
 			return AppView{}, fmt.Errorf("update source of truth: %w", err)
 		}
 	}
@@ -5682,10 +5683,10 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		// final already holds desired applied over existing (the change probe
 		// above), so adopt it instead of running a second apply pass.
 		existing.Spec = final.Spec
-		// Linking a service to a build source clears its own repo, so drop any
-		// stale GitHub repo ID before ensureCloneSecret runs (w36/m834 t005).
-		if existing.Spec.BuildSource != nil {
-			core.SetGitHubRepoID(existing, 0)
+		// Before ensureCloneSecret below, which reads the id as a grant the
+		// service has held to the repository it now builds.
+		if repoLeft {
+			core.SetGitHubRepoID(existing, core.GitHubRepoID(final))
 		}
 		// The annotation tracks the current manifest: a re-sync that drops
 		// every fromService reference clears the wait rather than stalling
@@ -5757,9 +5758,9 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	if req.copiedEnvCommitted != nil && deploySpecChanged {
 		*req.copiedEnvCommitted = true
 	}
-	if deploySpecChanged && existing.Spec.BuildSource != nil && oldCloneSecret != "" && existing.Spec.CloneSecret == "" {
+	if repoLeft && oldCloneSecret != "" && existing.Spec.CloneSecret == "" {
 		if err := s.deleteCloneSecret(ctx, existing.Namespace, existing.Name); err != nil {
-			log.Printf("apps: clear clone secret for %s after Blueprint build-source link: %v", existing.Name, err)
+			log.Printf("apps: clear clone secret for %s after a Blueprint source change: %v", existing.Name, err)
 		}
 	}
 	if deploySpecChanged && !hold {
@@ -5782,6 +5783,34 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	return s.view(existing), nil
 }
 
+// leaveFormerRepo drops from final what belongs to the repository existing
+// builds from, when the apply moves the service to another repository, a
+// prebuilt image or a build source, as a source change does
+// (applySourceChange): its clone credential, and GitHub's id for it, which
+// matches that repository's pushes (repo_identity.go) and tells
+// mintCloneSecret of a past grant (w34-routine/489). It reports whether it
+// did. A new repository the workspace's installation grants brings its own
+// id; a failed lookup leaves none, for a push or the backfill to supply, as
+// recordGitHubRepoID does. The same repository in another spelling keeps both.
+func (s *Service) leaveFormerRepo(ctx context.Context, existing, final *appv1alpha1.App) bool {
+	switched := blueprintRepoSwitch(existing.Spec, final.Spec)
+	if final.Spec.Repo != "" && !switched {
+		return false
+	}
+	final.Spec.CloneSecret = ""
+	var repoID int64
+	if switched && s.GitHub != nil {
+		repo, granted, err := s.GitHub.GrantedRepo(ctx, s.AppWorkspace(ctx, existing), final.Spec.Repo)
+		if err != nil {
+			log.Printf("apps: read GitHub repository id for %s: %v", existing.Name, err)
+		} else if granted {
+			repoID = repo.ID
+		}
+	}
+	core.SetGitHubRepoID(final, repoID)
+	return true
+}
+
 // persistBlueprintIntent writes the projector-owned fields a Blueprint update
 // changes (source, plan, instance count, disk) onto the managed App row before
 // the CR patch — writeThroughStoreFetched's row-first order — because the
@@ -5796,12 +5825,12 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 // disk_created or disk_updated. A write the row already held records nothing,
 // so an apply retried after a failed patch, before a resync copied the rows
 // onto the CR, does not record the change twice.
-func (s *Service) persistBlueprintIntent(ctx context.Context, a *appv1alpha1.App, want appv1alpha1.AppSpec) error {
+func (s *Service) persistBlueprintIntent(ctx context.Context, a, final *appv1alpha1.App) error {
 	id := s.blueprintIntentRow(a)
 	if id == "" {
 		return nil
 	}
-	cur := a.Spec
+	cur, want := a.Spec, final.Spec
 	change := blueprintSourceChangeOf(&cur, &want)
 	switch change {
 	case blueprintSourceLinked:
@@ -5826,6 +5855,11 @@ func (s *Service) persistBlueprintIntent(ctx context.Context, a *appv1alpha1.App
 		changed, err := s.Store.SetAppSource(ctx, id, want.Repo, want.Image, want.Branch, clonePtr(want.RegistryCredentialID))
 		if err != nil {
 			return err
+		}
+		// SetAppSource forgot the id with the row's former repo, a respelled
+		// one included.
+		if cur.Repo != want.Repo {
+			s.recordGitHubRepoID(ctx, id, sourceFields{repo: want.Repo, githubRepoID: core.GitHubRepoID(final)})
 		}
 		if changed {
 			s.recordBlueprintSourceChange(ctx, a, change, &cur, &want)

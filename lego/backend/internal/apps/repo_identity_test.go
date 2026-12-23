@@ -60,6 +60,14 @@ func newRepoIDStore(rows map[string]repoIDRow) *repoIDStore {
 	return &repoIDStore{recordingStore: &recordingStore{}, rows: rows}
 }
 
+func (r *repoIDStore) SetAppSource(ctx context.Context, id, repo, image, branch string, registryCredentialID *string) (bool, error) {
+	changed, err := r.recordingStore.SetAppSource(ctx, id, repo, image, branch, registryCredentialID)
+	if row, ok := r.rows[id]; ok && err == nil && row.repo != repo {
+		r.rows[id] = repoIDRow{repo: repo}
+	}
+	return changed, err
+}
+
 func (r *repoIDStore) SetAppGitHubRepoID(_ context.Context, id, repo string, repoID int64) (bool, error) {
 	row, ok := r.rows[id]
 	if !ok || row.repo != repo || row.id == repoID {

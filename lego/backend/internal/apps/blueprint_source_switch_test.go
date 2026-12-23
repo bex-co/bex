@@ -18,10 +18,16 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/github"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -245,6 +251,103 @@ func TestBlueprintGitToImageKeepsTheConfiguredPortMode(t *testing.T) {
 			t.Errorf("%s native->image: image %q repo %q portMode %q port %d, want the image with the configured-port mode and 10000 kept",
 				tc.svcType, got.Image, got.Repo, got.PortMode, got.Port)
 		}
+	}
+}
+
+// A sync that moves a service off its GitHub repository leaves that
+// repository's clone credential and GitHub id behind, on the App and its row,
+// as Update Source does (w34-routine/489): a new repository the workspace's
+// installation grants brings its own of both, and one it does not is never
+// read as a grant the service lost. The same repository respelled keeps both.
+func TestBlueprintSourceSwitchLeavesTheFormerRepositoryBehind(t *testing.T) {
+	const (
+		formerID, nextID = int64(12345), int64(99999)
+		nextRepo         = "https://github.com/octocat/Hello-World"
+		formerToken      = "former-token"
+	)
+	git := func(repo string) string {
+		return "services:\n- {name: own-source, type: web, runtime: node, repo: " + repo + ", branch: master, plan: free, buildCommand: 'true', startCommand: 'node server.js'}\n"
+	}
+	image := "services:\n- {name: own-source, type: web, runtime: image, image: {url: '" + switchImage + "'}, plan: free}\n"
+	granted := &fakeCloneTokens{token: "next-token", ok: true, granted: github.Repo{ID: nextID}}
+	// secret is what <app>-clone holds after the sync, nil when it is gone.
+	type secret struct{ token, access string }
+	for _, tc := range []struct {
+		name, manifest string
+		gh             *fakeCloneTokens
+		suspended      bool
+		repo           string
+		id             int64
+		secret         *secret
+	}{
+		{name: "a repository no connection covers", manifest: git(nextRepo), gh: &fakeCloneTokens{}, repo: nextRepo},
+		{name: "a repository on another Git host", manifest: git("https://gitlab.com/octocat/hello"), gh: &fakeCloneTokens{}, repo: "https://gitlab.com/octocat/hello"},
+		// Render's notice for a workspace with a GitHub connection (w6/224).
+		{name: "a repository the connection does not grant", manifest: git(nextRepo), gh: &fakeCloneTokens{noAccess: true}, repo: nextRepo, secret: &secret{access: appv1alpha1.CloneAccessLost}},
+		{name: "a granted repository", manifest: git(nextRepo), gh: granted, repo: nextRepo, id: nextID, secret: &secret{token: "next-token"}},
+		{name: "a granted repository while suspended", manifest: git(nextRepo), gh: granted, suspended: true, repo: nextRepo, id: nextID},
+		{name: "a failed lookup while suspended", manifest: git(nextRepo), gh: &fakeCloneTokens{err: errors.New("github down")}, suspended: true, repo: nextRepo},
+		{name: "a prebuilt image", manifest: image, gh: granted},
+		{name: "a prebuilt image while suspended", manifest: image, gh: granted, suspended: true},
+		{name: "the same repository respelled", manifest: git(switchRepo + ".git"), gh: &fakeCloneTokens{}, suspended: true, repo: switchRepo + ".git", id: formerID, secret: &secret{token: formerToken}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st, _, err := compileStack(DeployRequest{Manifest: tc.manifest})
+			if err != nil {
+				t.Fatal(err)
+			}
+			decl := st.services[0]
+			want, err := specFromCreate(decl.req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			existing := blueprintIntentApp(true)
+			appID := existing.Labels[core.LabelAppID]
+			existing.Spec = gitBornSpec()
+			existing.Spec.Suspended = tc.suspended
+			existing.Spec.CloneSecret = appv1alpha1.CloneSecretName(existing.Name)
+			core.SetGitHubRepoID(existing, formerID)
+			cl := fakeClient(existing, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: existing.Namespace, Name: existing.Spec.CloneSecret},
+				Data:       map[string][]byte{"token": []byte(formerToken)},
+			})
+			rows := newRepoIDStore(map[string]repoIDRow{appID: {repo: switchRepo, id: formerID}})
+			svc := &Service{Base: &core.Base{Client: cl, Namespace: "default"}, Store: rows, GitHub: tc.gh}
+
+			if _, err := svc.updateStackService(ctx, decl.req, decl.fields, want, existing); err != nil {
+				t.Fatal(err)
+			}
+			if got := rows.rows[appID]; got != (repoIDRow{repo: tc.repo, id: tc.id}) {
+				t.Errorf("row = %+v, want repo %q with id %d", got, tc.repo, tc.id)
+			}
+			check := func(when string, wantSecret *secret) {
+				t.Helper()
+				app := getApp(t, cl, existing.Name)
+				if got := core.GitHubRepoID(app); got != tc.id || app.Spec.Repo != tc.repo {
+					t.Errorf("%s: App builds %q with id %d, want %q with %d", when, app.Spec.Repo, got, tc.repo, tc.id)
+				}
+				name := appv1alpha1.CloneSecretName(existing.Name)
+				token, exists := cloneSecretValue(t, cl, name)
+				if exists != (wantSecret != nil) || (app.Spec.CloneSecret == name) != exists {
+					t.Fatalf("%s: clone Secret exists %v, spec names %q; want %v and the two to agree", when, exists, app.Spec.CloneSecret, wantSecret != nil)
+				}
+				if !exists {
+					return
+				}
+				if access, _ := cloneSecretKey(t, cl, name, appv1alpha1.CloneSecretAccessKey); token != wantSecret.token || access != wantSecret.access {
+					t.Errorf("%s: clone Secret = token %q access %q, want %+v", when, token, access, *wantSecret)
+				}
+			}
+			check("after the sync", tc.secret)
+			if tc.repo == "" || tc.suspended {
+				return
+			}
+			if _, err := svc.redeploy(ctx, existing.Name, store.CommitInfo{}); err != nil {
+				t.Fatal(err)
+			}
+			check("after the next deploy", tc.secret)
+		})
 	}
 }
 
