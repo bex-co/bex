@@ -492,7 +492,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					}
 				} else {
 					if in.scope.Region != "" {
-						return nil, fmt.Errorf("%w: region requires project or environment", core.ErrBadRequest)
+						return nil, savedsearch.ErrMetricsRegionAlone
 					}
 					if len(in.scope.Resources) == 1 && len(rawScope.Resources) == 1 && in.scope.Resources[0] != rawScope.Resources[0] {
 						// CUSTOM replication selector rewrote primary -> read replica.
@@ -627,7 +627,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 						return nil, err
 					}
 					if scopeReq.Region != "" {
-						return nil, fmt.Errorf("%w: region requires project or environment", core.ErrBadRequest)
+						return nil, savedsearch.ErrMetricsRegionAlone
 					}
 					if err := applyGQLScopeNarrowing(&scopeReq, filters, nil); err != nil {
 						return nil, err

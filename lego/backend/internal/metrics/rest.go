@@ -388,6 +388,12 @@ func (s *Service) httpFilters(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, http.StatusOK, renderFilters(values, "statusCode", "host"))
 }
 
+// errPathFiltersScopeMissing is Render's filters/path refusal of a read that
+// names no resource, project or environment, a region alone included: its own
+// sentence, judged before the region one the other /metrics reads share
+// (read live 2026-12-22, w6/337).
+var errPathFiltersScopeMissing = core.BadRequestSentence("at least one serviceID, project, or environment is required")
+
 // pathFilters is Render's "List queryable paths" (GET /v1/metrics/filters/path):
 // returns deduplicated, bounded path suggestions derived from the most recent
 // 5,000 matching Traefik access-log lines in Loki across one or more
@@ -401,6 +407,10 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 	// unauthorized caller reads 403/404, as Render's filters/path answers a
 	// missing resource before a bad filter (read live 2026-12-22, w6/329).
 	scopeReq := metricScopeFromQuery(v)
+	if len(scopeReq.Resources) == 0 && scopeReq.Project == "" && scopeReq.Environment == "" {
+		core.WriteErr(w, errPathFiltersScopeMissing)
+		return
+	}
 	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepFilterResource(true))
 	if err != nil {
 		core.WriteErr(w, err)

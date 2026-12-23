@@ -160,6 +160,13 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"label values forwarded label", "list_log_label_values", map[string]any{"label": "region"}, "required parameter not present: resource"},
 		{"label values nothing", "list_log_label_values", map[string]any{}, "required parameter not present: label"},
 		{"label values mistyped label", "list_log_label_values", map[string]any{"label": 1}, "parameter label is not of expected type: string"},
+		// bex's project, environment and region stand-ins answer what Render's
+		// REST read answers for them, with no "bad request: " lead (w6/337).
+		{"metrics region alone", "get_metrics", map[string]any{"region": "oregon", "metricTypes": []string{"cpu_usage"}}, "filtering metrics by region requires a project or environment filter"},
+		{"metrics region beside a resource", "get_metrics", map[string]any{"resourceId": "web", "region": "oregon", "metricTypes": []string{"cpu_usage"}}, "filtering metrics by region requires a project or environment filter"},
+		{"logs region alone", "list_logs", map[string]any{"region": "oregon"}, "region requires project"},
+		{"logs environment alone", "list_logs", map[string]any{"environment": "evm-x", "region": "oregon"}, "environment requires project"},
+		{"label values region beside a resource", "list_log_label_values", map[string]any{"label": "level", "resource": []string{"web"}, "region": "oregon"}, "region requires project"},
 		// Render reads runtime first on create_web_service and create_cron_job
 		// (pkg/service/tools.go:276-280,667-671); bex relaxes runtime in the
 		// schema only for its buildSourceId/image/builder stand-ins (w9/m798 / w31/525).
@@ -354,14 +361,14 @@ func TestRenderArgumentRefusalWithNoWorkspace(t *testing.T) {
 }
 
 // TestMCPResourceRefusalsLeaveRESTAlone: Render's MCP sentence for a call
-// naming no resource is MCP's only; REST keeps naming the project scope bex
-// reads in its place (w5/209).
+// naming no resource is MCP's only (w5/209); REST answers its own live API's
+// sentence (w6/337).
 func TestMCPResourceRefusalsLeaveRESTAlone(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
 	id := core.Identity{Subject: "user-1", Method: "session"}
 	for _, tc := range []struct{ path, want string }{
-		{"/v1/logs", "bad request: resource is required unless project is provided"},
-		{"/v1/metrics/cpu", "bad request: resource is required unless project or environment is provided"},
+		{"/v1/logs", "must specify at least one resource in filters"},
+		{"/v1/metrics/cpu", "must specify at least one required filter"},
 	} {
 		status, body := restAs(t, srv, id, http.MethodGet, tc.path, "")
 		if status != http.StatusBadRequest || body["message"] != tc.want {

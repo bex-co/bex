@@ -204,21 +204,20 @@ func (s *Service) checkEmptyPathFilterSuggestions(q PathFilterSuggestionsQuery) 
 // authorized, so a denied caller has left its denied row.
 //
 // parseErr, a parameter that did not parse, answers first on any scope, as
-// Render's does. judge refuses what a read of no resource refuses (the window,
-// the step, the percentiles, the filters), on a read that names its resources
-// alone. A refusal that is not a 404 or 403 (a scope missing or too large, a
-// store that is down) stands.
+// Render's does, a scope that names nothing or a region alone included
+// (savedsearch.IsScopeMissing, read live 2026-12-22, w6/337). judge refuses
+// what a read of no resource refuses (the window, the step, the percentiles,
+// the filters), on a read that names its resources alone. Any other refusal
+// that is not a 404 or 403 (a scope too large, a store that is down) stands.
 func argumentsBeforeResource(scopeErr error, scope savedsearch.ScopeRequest, parseErr error, judge func() error) error {
 	if scopeErr == nil {
 		return parseErr
 	}
-	if !errors.Is(scopeErr, core.ErrNotFound) && !errors.Is(scopeErr, core.ErrForbidden) {
-		return scopeErr
-	}
-	if parseErr != nil {
+	unread := errors.Is(scopeErr, core.ErrNotFound) || errors.Is(scopeErr, core.ErrForbidden)
+	if parseErr != nil && (unread || savedsearch.IsScopeMissing(scopeErr)) {
 		return parseErr
 	}
-	if scope.Project != "" || scope.Environment != "" {
+	if !unread || scope.Project != "" || scope.Environment != "" {
 		return scopeErr
 	}
 	if err := judge(); err != nil {

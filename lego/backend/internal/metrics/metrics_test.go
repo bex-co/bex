@@ -899,8 +899,9 @@ func TestRESTMetricsShapeAndErrors(t *testing.T) {
 
 func TestRESTMetricsEmptyResourceIsRequiredNot500(t *testing.T) {
 	// w4/370: a present-but-empty resource= (or service=) names no resource, so
-	// it must answer the same 400 as a missing parameter — never a 500 from an
-	// empty id reaching lookup. A mixed list resolves to the one real resource.
+	// it must answer the same 400 as a missing parameter, in Render's sentence
+	// (w6/337) — never a 500 from an empty id reaching lookup. A mixed list
+	// resolves to the one real resource.
 	svc := newService(staticResourceMetrics(map[string]PodResourceUsage{
 		webInst: {CPUCores: 0.5, MemoryBytes: 512 << 20},
 	}), nil, sampleApp("web"), podWithLimits(webInst))
@@ -914,8 +915,8 @@ func TestRESTMetricsEmptyResourceIsRequiredNot500(t *testing.T) {
 		"/v1/metrics/filters/application?resource=",
 	} {
 		rec := serveREST(svc, path)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "resource is required") {
-			t.Errorf("GET %s => %d %s, want 400 naming the missing resource", path, rec.Code, rec.Body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"must specify at least one required filter"`) {
+			t.Errorf("GET %s => %d %s, want the 400 of a read that names nothing", path, rec.Code, rec.Body)
 		}
 	}
 	if rec := serveREST(svc, "/v1/metrics/cpu?resource=&resource=web"); rec.Code != http.StatusOK {

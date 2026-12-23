@@ -255,6 +255,118 @@ func TestEveryRenderMetricsPathAndParameterHasAVerdict(t *testing.T) {
 	}
 }
 
+// w6/337: Render's live /metrics reads refuse a read that names nothing, and a
+// region with no project or environment, in sentences of their own, with no
+// "bad request: " lead; filters/path answers both a read that names nothing
+// and a region alone with one of its own, and a region beside a resource with
+// the shared one (read 2026-12-22 on every path of the pinned document).
+// A parameter that does not parse answers first, and an empty window after.
+func TestRenderMetricsScopeRefusalsAnswerRendersSentences(t *testing.T) {
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := serverWith(t, &core.Base{
+		Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
+	}, Deps{APIKeys: newFakeKeyStore()})
+	const (
+		missing     = "must specify at least one required filter"
+		regionAlone = "filtering metrics by region requires a project or environment filter"
+		pathMissing = "at least one serviceID, project, or environment is required"
+	)
+	message := func(query string) (int, string) {
+		t.Helper()
+		rec := do(t, h, http.MethodGet, "/v1"+query, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body.Message
+	}
+
+	read := 0
+	for path := range contract.document.Paths.Map() {
+		item := contract.document.Paths.Find(path)
+		if !strings.HasPrefix(path, "/metrics/") {
+			continue
+		}
+		if _, omitted := renderOperationOmissions[item.Get.OperationID]; omitted {
+			continue
+		}
+		read++
+		resource := renderMetricsParamSamples["resource"]
+		if renderMetricsDatastorePaths[path] {
+			resource = "dpg-c185th5c2rvvnhbfiltg"
+		}
+		named := renderMetricsScope(item) + "=" + resource
+		cases := []struct{ query, want string }{{"", missing}}
+		// The Postgres reads whose document declares no region refuse it as
+		// undeclared, where Render's live reads take it.
+		if item.Get.Parameters.GetByInAndName("query", "region") != nil || item.Parameters.GetByInAndName("query", "region") != nil {
+			cases = append(cases,
+				struct{ query, want string }{"?region=oregon", regionAlone},
+				struct{ query, want string }{"?region=mars", regionAlone},
+				struct{ query, want string }{"?" + named + "&region=oregon", regionAlone},
+			)
+		}
+		if path == "/metrics/filters/path" {
+			cases[0].want, cases[1].want, cases[2].want = pathMissing, pathMissing, pathMissing
+		}
+		for _, tc := range cases {
+			if status, msg := message(path + tc.query); status != http.StatusBadRequest || msg != tc.want {
+				t.Errorf("GET %s%s = %d %q, want 400 %q", path, tc.query, status, msg, tc.want)
+			}
+		}
+	}
+	if read < 20 {
+		t.Fatalf("read %d /metrics paths, want every one the pinned document lists", read)
+	}
+
+	// A parameter that does not parse answers before either refusal, and an
+	// empty window after them, as on Render.
+	for _, query := range []string{"/metrics/http-latency?quantile=7", "/metrics/http-latency?region=oregon&quantile=7"} {
+		if status, msg := message(query); status != http.StatusBadRequest || !strings.Contains(msg, "quantile") {
+			t.Errorf("GET %s = %d %q, want quantile's 400", query, status, msg)
+		}
+	}
+	for query, want := range map[string]string{
+		"/metrics/cpu?startTime=2026-12-22T10:00:00Z&endTime=2026-12-22T09:00:00Z":               missing,
+		"/metrics/cpu?region=oregon&startTime=2026-12-22T10:00:00Z&endTime=2026-12-22T09:00:00Z": regionAlone,
+	} {
+		if status, msg := message(query); status != http.StatusBadRequest || msg != want {
+			t.Errorf("GET %s = %d %q, want 400 %q", query, status, msg, want)
+		}
+	}
+}
+
+// w6/337: Render's live /logs reads refuse a read that names nothing, a
+// region with no project and an environment with no project in sentences of
+// their own (read 2026-12-22), on /logs, /logs/values and /logs/subscribe.
+func TestRenderLogsScopeRefusalsAnswerRendersSentences(t *testing.T) {
+	h, _ := serverWith(t, &core.Base{
+		Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
+	}, Deps{APIKeys: newFakeKeyStore()})
+	const srv = "srv-c185th5c2rvvnhbfiltg"
+	for _, path := range []string{"/logs?", "/logs/values?label=level&", "/logs/subscribe?"} {
+		for query, want := range map[string]string{
+			"":                                     "must specify at least one resource in filters",
+			"region=oregon":                        "region requires project",
+			"resource=" + srv + "&region=oregon":   "region requires project",
+			"environment=evm-c185th5c2rvvnhbfiltg": "environment requires project",
+			"environment=evm-c185th5c2rvvnhbfiltg&region=oregon": "environment requires project",
+		} {
+			rec := do(t, h, http.MethodGet, "/v1"+path+query, testToken, "")
+			var body struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != http.StatusBadRequest || body.Message != want {
+				t.Errorf("GET %s%s = %d %s, want 400 %q", path, query, rec.Code, rec.Body, want)
+			}
+		}
+	}
+}
+
 // w6/327: what Render's live filter reads refuse, read 2026-12-22 on the
 // reference account's running web service. filters/path takes no window,
 // filters/http takes `service` and not `resource`, and every /metrics read

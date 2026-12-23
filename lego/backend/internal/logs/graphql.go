@@ -390,9 +390,9 @@ func logScopeFromGQL(p graphql.ResolveParams, resource string) (savedsearch.Scop
 	}
 	if project == "" && (env != "" || region != "") {
 		if env != "" {
-			return savedsearch.ScopeRequest{}, false, fmt.Errorf("%w: environment requires project", core.ErrBadRequest)
+			return savedsearch.ScopeRequest{}, false, savedsearch.ErrLogsEnvironmentAlone
 		}
-		return savedsearch.ScopeRequest{}, false, fmt.Errorf("%w: region requires project", core.ErrBadRequest)
+		return savedsearch.ScopeRequest{}, false, savedsearch.ErrLogsRegionAlone
 	}
 	if project == "" && resource == "" {
 		return savedsearch.ScopeRequest{}, false, fmt.Errorf("%w: %s requires resource or project", core.ErrBadRequest, p.Info.FieldName)

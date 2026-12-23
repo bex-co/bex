@@ -18,6 +18,7 @@ package savedsearch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,6 +34,26 @@ import (
 // metrics query covers more resources than the endpoint's cap — whether named
 // directly via `resource` or expanded from `project` / `environment`.
 const TooManyResourcesCode = "too_many_resources"
+
+// Render's sentences for a read that names nothing to read, or a region or an
+// environment without the scope it narrows (read live 2026-12-22, w6/337).
+// The /metrics reads and the /logs reads word them differently, each without
+// a "bad request: " lead.
+var (
+	ErrMetricsScopeMissing  = core.BadRequestSentence("must specify at least one required filter")
+	ErrMetricsRegionAlone   = core.BadRequestSentence("filtering metrics by region requires a project or environment filter")
+	ErrLogsScopeMissing     = core.BadRequestSentence("must specify at least one resource in filters")
+	ErrLogsRegionAlone      = core.BadRequestSentence("region requires project")
+	ErrLogsEnvironmentAlone = core.BadRequestSentence("environment requires project")
+)
+
+var scopeMissing = []error{ErrMetricsScopeMissing, ErrMetricsRegionAlone, ErrLogsScopeMissing, ErrLogsRegionAlone, ErrLogsEnvironmentAlone}
+
+// IsScopeMissing reports whether err is one of those refusals. Render judges
+// a parameter that does not parse before them.
+func IsScopeMissing(err error) bool {
+	return slices.ContainsFunc(scopeMissing, func(missing error) bool { return errors.Is(err, missing) })
+}
 
 // ScopeLister resolves the resources of a project or an environment to a caller
 // who may view it; projects.Service satisfies it.
@@ -82,7 +103,9 @@ func NonBlank(values []string) []string {
 type ScopePolicy struct {
 	// RequireProjectForEnvironment is true for Render's logs endpoints
 	// (`environment` requires `project`) and false for metrics endpoints
-	// (`environment` may be given alone).
+	// (`environment` may be given alone). It also picks which of Render's
+	// sentences refuses a scope that names too little (ErrLogsScopeMissing or
+	// ErrMetricsScopeMissing, and their region refusals).
 	RequireProjectForEnvironment bool
 	// MaxResources caps the resolved resource count with 400 `too_many_resources`
 	// (100 for logs, 50 for metrics, 30 for bandwidth-sources).
@@ -127,15 +150,13 @@ type ResolvedScope struct {
 //   - Exceeding policy.MaxResources returns 400 with code `too_many_resources`.
 func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, policy ScopePolicy) (ResolvedScope, error) {
 	if req.Environment != "" && policy.RequireProjectForEnvironment && req.Project == "" {
-		return ResolvedScope{}, fmt.Errorf("%w: environment requires project", core.ErrBadRequest)
+		return ResolvedScope{}, ErrLogsEnvironmentAlone
 	}
-	if req.Region != "" {
-		if req.Project == "" && (policy.RequireProjectForEnvironment || req.Environment == "") {
-			if policy.RequireProjectForEnvironment {
-				return ResolvedScope{}, fmt.Errorf("%w: region requires project", core.ErrBadRequest)
-			}
-			return ResolvedScope{}, fmt.Errorf("%w: region requires project or environment", core.ErrBadRequest)
+	if req.Region != "" && req.Project == "" && (policy.RequireProjectForEnvironment || req.Environment == "") {
+		if policy.RequireProjectForEnvironment {
+			return ResolvedScope{}, ErrLogsRegionAlone
 		}
+		return ResolvedScope{}, ErrMetricsRegionAlone
 	}
 
 	if req.Project == "" && req.Environment == "" {
@@ -144,9 +165,9 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 		}
 		if len(req.Resources) == 0 {
 			if policy.RequireProjectForEnvironment {
-				return ResolvedScope{}, fmt.Errorf("%w: resource is required unless project is provided", core.ErrBadRequest)
+				return ResolvedScope{}, ErrLogsScopeMissing
 			}
-			return ResolvedScope{}, fmt.Errorf("%w: resource is required unless project or environment is provided", core.ErrBadRequest)
+			return ResolvedScope{}, ErrMetricsScopeMissing
 		}
 		if policy.MaxResources > 0 && len(req.Resources) > policy.MaxResources {
 			return ResolvedScope{}, tooManyResourcesError(len(req.Resources), policy.MaxResources)
