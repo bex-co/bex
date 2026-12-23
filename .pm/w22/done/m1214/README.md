@@ -38,7 +38,7 @@ Total: **15 tasks, ~9h05m**.
 3. **A repository URL never appears in an error.** `github.ErrNotOwnerRepoURL` replaces both parsers' `%q`, and `github/blueprint_repo_url_echo_test.go` and `apps/blueprint_repo_url_echo_test.go` send `https://user:token@…` through every path. A malformed URL now classifies as `repo_not_found_or_no_access`, not `invalid_path` (w34-routine/484).
 4. **Render's MCP sentences are unchanged, and a list refusal names its entry.** The tests pinning them pass unchanged, and the census lists each one. `core.BadEntry` answers `field[i] rule`, and `core.CheckEnvKeyAt` and `CheckSecretFileNameAt` name `envVars[i].key` and `secretFiles[i].name`.
 
-[ADR006](../../../../docs/ADR006-bex-api.md) states the rule and its exceptions; [ADR018](../../../../docs/ADR018/api-contract.md) has the parity row. Closed 32 w34-routine notes (t011). What is left is [w22/115](../../115.md).
+[ADR006](../../../../docs/ADR006-bex-api.md) states the rule and its exceptions; [ADR018](../../../../docs/ADR018/api-contract.md) has the parity row. Closed 32 w34-routine notes (t011). What is left is [w22/115](../115.md), promoted to [w22/m1215](../../m1215/README.md).
 
 ## What verification found (2026-12-21)
 
