@@ -1,6 +1,6 @@
 # w37 · m1139 — A static site goes live within seconds of its build command's end, as Render's does
 
-**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** blocked (t001–t004, t006 and t007 shipped in `9f17c9ab37`; t005, the live check, waits for a production pin carrying it)
+**Worker:** worker37 **Goal:** a static site's deploy goes from the end of its build command to `==> Your site is live` in under 8 s, cold and cached, against 34 s and 20.6 s on production pin `ef22e67e8d9f` and Render's 4 s. A cold push sends only the layers its build made, each registry request stops waiting about half a second, and the operator learns that a build or a publish Job has finished when it finishes, not on its next poll. **Status:** blocked (t001–t004, t006 and t007 shipped in `9f17c9ab37`; t005's live check on pin `93e023a28f2b` read 48.3 s cold and 7.5–8.5 s cached, so it waits for [w37/044](../../044.md) and [w37/045](../../045.md))
 
 ## Tasks (in order)
 
@@ -85,3 +85,52 @@ t001–t004, t006 and t007 shipped in `9f17c9ab37`. t005 measures the interval o
 - **Gate:** pin must carry `9f17c9ab37`.
 - **Next, once it does:** t005 as written. As the QA user in `bex-canary`, create the disposable free two-file, 30-byte static site of w37/m1138's before figures (`render-examples/express-hello-world@039c347`, publish directory `out`). Give it a first deploy, a new repository and so a cold push, then a cached redeploy, and read each interval from the build log and the REST deploy rows. Read the operator's log for `native base not linked` and Zot's log for the cold push: the `busybox` layer should be mounted, not uploaded, and an App's requests on one connection should be tens of milliseconds apart. Delete the site and confirm `404`. If either interval misses 8 s, record the remaining breakdown, and decide from it whether Zot's post-reload pass (§ Findings, "Left as it is") needs its own item.
 - **Production access works from this host:** put `/home/tp/.local/toolchains/bin` on `PATH` before `bash scripts/ops/fetch-app-kubeconfig.sh`.
+
+## Unblocked (2026-12-23)
+
+- **Items:** w37/m1139/t005, w37/m1139/t008.
+- **Source:** verified finding, the gate's own form. The newest `chore(deploy): pin platform images to 93e023a28f2b` (`593bfa5cea`, 2026-12-23 05:33 UTC) carries `9f17c9ab37`: `git merge-base --is-ancestor 9f17c9ab37 93e023a28f2b` succeeds. The `bex-controller-manager` pod runs that pin's operator digest (`sha256:b59cd739cd4c…`, rolled 05:36 UTC).
+- **Remaining gates:** none. t005 runs its live check as § Parked says, in `bex-canary` with a free static site marked (disposable), and t008 closes the milestone if both intervals are within 8 s.
+
+## Evidence (2026-12-23, pin `93e023a28f2b`)
+
+Taken in `bex-canary` with one free static site, `qa-20261223-m1139-small` (`srv-dcln0q7ojpmc73diecig`) (disposable), created through the QA user's API key (revoked after the run) at 06:55:36 UTC and deleted at 07:05:51 UTC. It lived 10 minutes on the free plan ($0), and after it `GET /v1/services/srv-dcln0q7ojpmc73diecig` and its host both answer 404. It is the site of w37/m1138's before figures: `render-examples/express-hello-world@039c347`, publish directory `out`, and the build command `mkdir -p out && printf "<h1>hello</h1>" > out/index.html && printf 0123456789abcdef > out/data.txt` (14 and 16 bytes). Times are UTC. The build command's end is its `==> Uploading build...` line, 1 ms after `==> Running build command`, read with `bex logs -r <srv> --type build --direction forward`. Live is the REST deploy row's `finishedAt`, which equals the `==> Your site is live` line to the microsecond. Step times come from the Jobs' own container times (whole seconds) and from Zot's log.
+
+| deploy | build command → live | `Uploaded in` | `Build successful` → live |
+| --- | --- | --- | --- |
+| before (pin `ef22e67e8d9f`), first, cold | 34 s | `18.9s` | 15.0 s |
+| first, cold (`dep-dcln0q7ojpmc73diecj0`) | **48.3 s** | `34.8s` | 13.4 s |
+| before, redeploy, cache hit | 20.6 s | `1.2s` | 19.4 s |
+| redeploy, cache hit, inside Zot's pass (`dep-dcln2ju9gh4s73e1jdsg`) | **8.5 s** | `1.6s` | 6.9 s |
+| redeploy, cache hit, after the pass's dedupe (`dep-dcln4hu9gh4s73e1jghg`) | **7.5 s** | `0.7s` | 6.8 s |
+| Render (public log) | 4 s | | |
+
+The cold deploy misses 8 s by 40 s, and the cached one sits on the bar, so definition of done 4 does not hold.
+
+**What t001–t004 changed, as measured.**
+
+- **t002: `busybox` is linked, not uploaded.** The link's mount (`POST …/blobs/uploads/?from=bex_native-base&mount=sha256:68fe9bff2ad4…`) answered 201 at 06:55:38.7, 0.8 s after the site's ACL reload, and the push's `HEAD` of that digest answered 200. The operator's log for the App from 06:55 to 07:06 has no `native base not linked` line; a link that worked logs only at V(1).
+- **t001: authentication no longer waits.** From Zot's answer to the next request's authentication took 0.07–0.22 s over 15 gaps, 2.2 s in all, against 0.5–1.0 s and 13.0 s over 20 gaps before. That is not the tens of milliseconds an idle Zot gives, because the push ran inside the pass below.
+- **t003: the Jobs wake their App.** In all three deploys the publish Job existed within a second of the push's manifest `PUT` (06:57:18.7 → 06:57:19, 07:00:22.0 → 07:00:22, 07:04:30.6 → 07:04:31), where it took 1–9 s before.
+- **t004.** From the Job's `Complete` to live took 4 s on the first deploy and 0.9 s and 1.4 s on the redeploys, where it took 2–6 s before.
+
+**Where the cold 48.3 s went.**
+
+- **The push, 34.9 s** (06:56:43.8 → the manifest `PUT` at 06:57:18.7). Its 16 requests spent 2.2 s between requests and 32.0 s in Zot's handlers, against 4.3 s before. Two of the three `POST /blobs/uploads/` took 5.9 s each, the blob `PUT`s 8.0 s, 3.4 s and 0.9 s, the manifest `PUT` 2.2 s and the `HEAD`s up to 1.4 s. Each answer came as one of Zot's background tasks let go of the store: the first `POST` the moment the GC of `bex_native-base` ended (06:56:47.3–06:56:53.3), and most others right after a `deduping blobs for digest` step finished, one about every second.
+- **Why Zot was busy.** Creating the site wrote its ACL to Zot's config. Zot logged `config file changed` at 06:55:37.9 and again at 06:55:38.9. The first reload restarted GC, dedupe and scrub at once. The second waited for those tasks to stop, loaded at 06:56:14.7 and restarted them again, 30 s before the push. Dedupe ran until about 07:02 and GC after it. A new App's first push always lands in this pass, because the App's own ACL write starts it (§ Findings, "Left as it is").
+- **The publish Job, 13.4 s.** The push to the Job took 0.3 s. From the Job's creation to extract's start took 4 s, which is the pod's start and the carrier's pull; the pull's requests (06:57:20.8–06:57:23.1) ran inside the same pass. Extract, variants and upload started at 06:57:23, :24 and :25, one second apart. From upload's end to the Job's `Complete` took 3 s, and from there to live 4 s: the 1 s handover, then 3 s from the operator's `static site running` (06:57:29) to the row's `live` (06:57:32.05).
+
+**Where the cached 7.5 s went** (07:04:29.9 → 07:04:37.4). The push took 0.7 s and the push to the Job 0.4 s. From the Job to extract took 1 s, and extract, variants and upload ran 07:04:32–07:04:34. From upload's end to the Job's `Complete` took 2 s. The pod's `PodReadyToStartContainers` turned `False` at 07:04:35, because the kubelet reports a pod's terminal phase only after its sandbox is torn down. From `Complete` to live took 1.4 s. The 8.5 s redeploy took the same steps: push 1.6 s, the three steps 07:00:23–07:00:25, the Job's `Complete` 3 s after upload's end (07:00:28), and live 0.9 s after that.
+
+**Decision.**
+
+- **Zot's post-reload pass gets its own item, [w37/044](../../044.md).** With the authentication wait gone, it is nearly all of the cold push: 32.0 of its 34.9 s.
+- **The publish Job's tail gets [w37/045](../../045.md).** The cached interval is now 6.8–6.9 s from the push to live, and 3–4 s of that is the kubelet's teardown before the Job reads `Complete` plus a second per step.
+- t005 runs again once both are in production.
+
+## Parked (2026-12-23)
+
+t005 ran on pin `93e023a28f2b` and missed the bar (§ Evidence above). t006 and t007 cover code that shipped in `9f17c9ab37`, which is still in force, so neither needs to run again.
+
+- **Gate:** w37/044 and w37/045. When each fix lands, its worker re-gates this milestone's workstream line on its commit in the checkable pin form.
+- **Next, once production carries both:** t005 again, on a new disposable site of the same 30-byte shape, with a first deploy and a cached redeploy. If both are within 8 s, record them here and in ADR029's "Verified live" paragraph for w37/m1139, then run t008.
