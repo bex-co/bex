@@ -68,6 +68,14 @@ const (
 	buildRefreshSlot             = 20 * time.Minute
 	buildImageSettle             = time.Hour
 	buildInternalRetryAfter      = 15 * time.Minute
+	// A clone-only build is re-based onto the agent image a replica runs as
+	// soon as the replica runs it (ADR111 D4): each replica looks every
+	// buildRebaseEvery, at most buildRebaseBatch builds a pass, each bounded
+	// by buildRebaseTimeout; one that failed waits buildRebaseRetryAfter.
+	buildRebaseEvery      = time.Minute
+	buildRebaseBatch      = 20
+	buildRebaseTimeout    = 10 * time.Minute
+	buildRebaseRetryAfter = 15 * time.Minute
 	// Retired images leave the registry buildImageGrace after retirement, so
 	// a session that booted one just before keeps it; one replica deletes
 	// each, a failure backing off from buildPurgeBackoff.
@@ -105,6 +113,14 @@ type RepoEnvironmentBuilder struct {
 	running     int
 	lastRefresh time.Time
 	lastPurge   time.Time
+	lastRebase  time.Time
+	// rebaseIdle is set when the last re-base pass found nothing to re-base:
+	// a replica's agent image is fixed, so new work appears only while
+	// another replica still runs an older one.
+	rebaseIdle bool
+	// rebaseFailed is when each build's last re-base onto this replica's
+	// agent image failed.
+	rebaseFailed map[string]time.Time
 }
 
 // RepoEnvironmentBuildsRunnable reports whether this deployment can run
@@ -116,13 +132,15 @@ func (w *RepoEnvironmentBuilder) Run(ctx context.Context) {
 	core.Poll(ctx, "agent-repo-environment-builds", cmp.Or(w.Interval, buildTick), w.RunOnce)
 }
 
-// RunOnce is one tick: fail builds whose worker stopped, queue due
-// refreshes, start the builds that may start, and delete retired images.
+// RunOnce is one tick: fail builds whose worker stopped, queue due refreshes,
+// start the builds that may start, re-base clone-only builds onto this
+// replica's agent image, and delete retired images.
 func (w *RepoEnvironmentBuilder) RunOnce(ctx context.Context) error {
 	sweepErr := w.sweep(ctx)
 	refreshErr := w.refresh(ctx)
 	claimErr := w.claim(ctx)
-	return errors.Join(sweepErr, refreshErr, claimErr, w.purge(ctx))
+	rebaseErr := w.rebase(ctx)
+	return errors.Join(sweepErr, refreshErr, claimErr, rebaseErr, w.purge(ctx))
 }
 
 // sweep fails the builds whose worker went silent or that ran past the build
@@ -148,15 +166,21 @@ func due(last *time.Time, now time.Time, interval time.Duration) bool {
 	return true
 }
 
-// refresh queues the daily refresh of every repository due one, at most every
-// buildRefreshEvery on this replica.
+// refresh retires the snapshots of repositories no longer in use and queues
+// the daily refresh of every repository due one (ADR111 D3, D12), at most
+// every buildRefreshEvery on this replica.
 func (w *RepoEnvironmentBuilder) refresh(ctx context.Context) error {
 	s := w.Service
 	now := s.Now()
 	if !due(&w.lastRefresh, now, buildRefreshEvery) {
 		return nil
 	}
-	rows, err := s.RepoBuilds.AgentRepoEnvironmentRefreshes(ctx)
+	if retired, err := s.RepoBuilds.RetireUnusedAgentRepoEnvironmentBuilds(ctx, repoSnapshotWindow); err != nil {
+		log.Printf("agent repo environment builds: retire unused snapshots: %v", err)
+	} else if retired > 0 {
+		log.Printf("agent repo environment builds: retired %d snapshots no session or automation uses", retired)
+	}
+	rows, err := s.RepoBuilds.AgentRepoEnvironmentRefreshes(ctx, repoSnapshotWindow)
 	if err != nil {
 		return err
 	}
@@ -170,7 +194,7 @@ func (w *RepoEnvironmentBuilder) refresh(ctx context.Context) error {
 			continue
 		}
 		// Busy, rate-limited or gone since the read: the next pass decides again.
-		if _, err := s.queueBuild(ctx, r.WorkspaceID, r.Repo, buildTriggerRefresh, true); err == nil {
+		if _, err := s.queueBuild(ctx, r.WorkspaceID, r.Repo, buildTriggerRefresh); err == nil {
 			log.Printf("agent repo environment builds: refresh queued (workspace=%s repo=%s)", r.WorkspaceID, r.Repo)
 		}
 	}
@@ -179,8 +203,9 @@ func (w *RepoEnvironmentBuilder) refresh(ctx context.Context) error {
 
 // refreshDue reports whether a repository needs a build: it never built, its
 // newest build is of another version (a save whose build was refused), its
-// newest success ran on an older agent image, bex itself failed its newest
-// build a while ago, or its newest build is about a day old.
+// newest success of setup steps ran on an older agent image (a clone-only
+// one is re-based instead, ADR111 D4), bex itself failed its newest build a
+// while ago, or its newest build is about a day old.
 func refreshDue(r store.AgentRepoEnvironmentRefresh, base string, now time.Time) bool {
 	b := r.Newest
 	switch {
@@ -191,6 +216,7 @@ func refreshDue(r store.AgentRepoEnvironmentRefresh, base string, now time.Time)
 	case b.Version != r.Version:
 		return true
 	case b.Status == store.AgentRepoEnvironmentBuildSuccess && base != "" && b.BaseImage != base &&
+		b.Version != store.AgentRepoEnvironmentCloneOnlyVersion &&
 		now.Sub(b.CreatedAt) >= buildImageSettle && inRefreshSlot(r.WorkspaceID, r.Repo, now):
 		return true
 	}
@@ -210,6 +236,62 @@ func refreshJitter(workspaceID, repo string) time.Duration {
 func inRefreshSlot(workspaceID, repo string, now time.Time) bool {
 	slots := int64(repoEnvironmentRefreshSpread / buildRefreshSlot)
 	return (now.UnixNano()/int64(buildRefreshSlot))%slots == int64(refreshJitter(workspaceID, repo)/buildRefreshSlot)
+}
+
+// rebase re-bases each repository's newest clone-only build onto the agent
+// image this replica runs, once (ADR111 D4), at most every buildRebaseEvery
+// on this replica. A build's own layer, the checkout, goes over the agent
+// image's layers, so a session boots its snapshot with the current driver as
+// soon as the replica that dispatches it runs: no build, no sandbox. A
+// re-base that fails is logged and tried again on the next pass; until one
+// succeeds the repository's sessions clone.
+func (w *RepoEnvironmentBuilder) rebase(ctx context.Context) error {
+	s := w.Service
+	every := buildRebaseEvery
+	if w.rebaseIdle {
+		every = buildRefreshEvery
+	}
+	if !due(&w.lastRebase, s.Now(), every) {
+		return nil
+	}
+	base := s.Builders.AgentTemplateImage("")
+	if base == "" {
+		return nil
+	}
+	rows, err := s.RepoBuilds.AgentRepoEnvironmentBuildsToRebase(ctx, base, 5*buildRebaseBatch)
+	if err != nil {
+		return err
+	}
+	w.rebaseIdle = len(rows) == 0
+	now := s.Now()
+	failed := make(map[string]time.Time, len(w.rebaseFailed))
+	tried := 0
+	for _, b := range rows {
+		if at, ok := w.rebaseFailed[b.ID]; ok && now.Sub(at) < buildRebaseRetryAfter {
+			failed[b.ID] = at
+			continue
+		}
+		if tried == buildRebaseBatch {
+			break
+		}
+		tried++
+		rebaseCtx, cancel := context.WithTimeout(ctx, buildRebaseTimeout)
+		digest, err := s.Builders.RebaseAgentBuildImage(rebaseCtx, b.WorkspaceID, b.ID, b.ImageDigest, b.BaseImage, base)
+		cancel()
+		if err != nil {
+			failed[b.ID] = now
+			log.Printf("agent repo environment builds: rebase failed (build=%s): %v", b.ID, err)
+			continue
+		}
+		if err := s.RepoBuilds.RecordAgentRepoEnvironmentBuildRebase(ctx, b.ID, base, digest); err != nil {
+			log.Printf("agent repo environment builds: record rebase (build=%s): %v", b.ID, err)
+			continue
+		}
+		log.Printf("agent repo environment builds: rebased build=%s repo=%s", b.ID, b.Repo)
+	}
+	// Only builds still waiting keep their failure, so the map stays small.
+	w.rebaseFailed = failed
+	return nil
 }
 
 // purge deletes the retired images past their grace from the registry, at

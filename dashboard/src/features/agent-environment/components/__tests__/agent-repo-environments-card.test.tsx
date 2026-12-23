@@ -7,7 +7,10 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import { AgentRepoEnvironmentsCard } from "@/features/agent-environment/components/agent-repo-environments-card";
 import type { UseAgentRepoEnvironmentsResult } from "@/features/agent-environment/hooks/use-agent-repo-environments";
-import type { RepoEnvironmentView } from "@/features/agent-environment/lib/repo-environments";
+import {
+  MAX_REPO_ENVIRONMENTS,
+  type RepoEnvironmentView,
+} from "@/features/agent-environment/lib/repo-environments";
 import type { RepoEnvironmentBuildView } from "@/features/agent-environment/lib/repo-environment-builds";
 import type {
   UseAgentRepoEnvironmentBuildResult,
@@ -16,6 +19,7 @@ import type {
 
 const hook = vi.hoisted(() => ({
   current: null as unknown as UseAgentRepoEnvironmentsResult,
+  buildNow: null as unknown as () => Promise<unknown>,
 }));
 
 vi.mock(
@@ -34,7 +38,8 @@ vi.mock(
       loading: false,
       error: undefined,
       retry: vi.fn(),
-      buildNow: vi.fn(),
+      buildNow:
+        hook.buildNow as UseAgentRepoEnvironmentBuildsResult["buildNow"],
       starting: false,
     }),
     useAgentRepoEnvironmentBuild: (): UseAgentRepoEnvironmentBuildResult => ({
@@ -69,6 +74,30 @@ const API: RepoEnvironmentView = {
     { name: "test", run: "npm test" },
   ],
   latestBuild: null,
+  updatedAt: "2026-11-14T09:00:00Z",
+};
+
+/** A checks-only environment: it builds a clone alone (ADR111 D12). */
+const WEB: RepoEnvironmentView = {
+  repo: "acme/web",
+  version: "v-clone",
+  setup: [],
+  checks: [{ name: "test", run: "npm test" }],
+  latestBuild: null,
+  updatedAt: "2026-11-14T09:00:00Z",
+};
+
+/**
+ * A repository a session used with no environment saved: listed with no
+ * steps and no updatedAt, booting from a clone of it (ADR111 D12).
+ */
+const WORKER: RepoEnvironmentView = {
+  repo: "acme/worker",
+  version: "v-clone",
+  setup: [],
+  checks: [],
+  latestBuild: null,
+  updatedAt: null,
 };
 
 const hoursAgo = (n: number) =>
@@ -104,6 +133,8 @@ function setup(
 ) {
   const set = vi.fn(async () => undefined);
   const remove = vi.fn(async () => undefined);
+  const buildNow = vi.fn(async () => build("queued"));
+  hook.buildNow = buildNow;
   hook.current = {
     environments,
     loading: false,
@@ -115,7 +146,7 @@ function setup(
     ...over,
   };
   render(<AgentRepoEnvironmentsCard ownerId="tea-1" />);
-  return { set, remove, user: userEvent.setup() };
+  return { set, remove, buildNow, user: userEvent.setup() };
 }
 
 const dialog = () => screen.getByTestId("agent-repo-environment-dialog");
@@ -237,34 +268,129 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
     },
   );
 
-  // A checks-only environment never builds (ADR111 D1): no status, no
-  // "not built", no build log.
-  it("shows nothing build-related for a checks-only environment", () => {
-    setup([
-      {
-        repo: "acme/web",
-        version: "v-web",
-        setup: [],
-        checks: [{ name: "test", run: "npm test" }],
-        latestBuild: null,
-      },
-    ]);
-    expect(screen.getByText("acme/web")).toBeInTheDocument();
-    expect(screen.queryByTestId("repo-environment-latest-build")).toBeNull();
-    expect(screen.queryByTestId("repo-environment-not-built")).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Builds of acme/web" }),
-    ).toBeNull();
-  });
-
-  it("says when a repository with setup steps has not built yet", () => {
-    setup([API]);
+  // Every listed repository builds, a checks-only one or one with no
+  // environment as a clone alone (ADR111 D12).
+  it.each([
+    ["with setup steps", API],
+    ["checks-only", WEB],
+    ["with no environment", WORKER],
+  ])("says when a repository %s has not built yet", (_, environment) => {
+    setup([environment]);
     expect(screen.getByTestId("repo-environment-not-built")).toHaveTextContent(
       "Not built yet",
     );
     expect(
-      screen.getByRole("button", { name: "Builds of acme/api" }),
+      screen.getByRole("button", { name: `Builds of ${environment.repo}` }),
     ).toBeInTheDocument();
+  });
+
+  it("shows a checks-only environment's build, and admins build it now", async () => {
+    const { user, buildNow } = setup([
+      { ...WEB, latestBuild: build("success", { repo: "acme/web" }) },
+    ]);
+    const latest = screen.getByTestId("repo-environment-latest-build");
+    expect(
+      within(latest).getByTestId("repo-environment-build-status"),
+    ).toHaveTextContent("Ready");
+    await user.click(
+      screen.getByRole("button", { name: "Builds of acme/web" }),
+    );
+    const builds = screen.getByTestId("agent-repo-environment-builds-dialog");
+    const buildNowButton = within(builds).getByRole("button", {
+      name: "Build now",
+    });
+    expect(buildNowButton).toBeEnabled();
+    await user.click(buildNowButton);
+    expect(buildNow).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith("Queued a build of acme/web");
+  });
+
+  // A repository a session uses with no environment (ADR111 D12): its
+  // build, that it has none, and no delete; admins add one from the row.
+  it("lists a repository in use with no environment, its build and no delete", async () => {
+    const { user, set, buildNow } = setup([
+      API,
+      { ...WORKER, latestBuild: build("building", { repo: "acme/worker" }) },
+    ]);
+    const rows = within(screen.getByTestId("agent-repo-environments"))
+      .getAllByRole("listitem")
+      .map((row) => within(row));
+    expect(rows[1]!.getByText("acme/worker")).toBeInTheDocument();
+    expect(
+      rows[1]!.getByTestId("repo-environment-build-status"),
+    ).toHaveTextContent("Building");
+    expect(
+      rows[1]!.getByTestId("agent-repo-environment-summary"),
+    ).toHaveTextContent("No environment · sessions start from a clone of it");
+    expect(
+      screen.queryByRole("button", {
+        name: "Delete the environment for acme/worker",
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", {
+        name: "Delete the environment for acme/api",
+      }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Builds of acme/worker" }),
+    );
+    const builds = screen.getByTestId("agent-repo-environment-builds-dialog");
+    await user.click(within(builds).getByRole("button", { name: "Build now" }));
+    expect(buildNow).toHaveBeenCalledTimes(1);
+    await user.click(
+      within(builds).getAllByRole("button", { name: "Close" })[0]!,
+    );
+
+    // Edit opens the editor on that repository, as a new environment.
+    await user.click(screen.getByRole("button", { name: "Edit acme/worker" }));
+    expect(
+      within(dialog()).getByRole("heading", { name: "Edit acme/worker" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog()).queryByRole("combobox", { name: "Repository" }),
+    ).toBeNull();
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+    await user.type(field("Setup step 1 name"), "deps");
+    await user.type(field("Setup step 1 command"), "go mod download");
+    await user.click(saveButton());
+    expect(set).toHaveBeenCalledWith("acme/worker", {
+      setup: [{ name: "deps", run: "go mod download" }],
+      checks: [],
+    });
+    expect(toast.success).toHaveBeenCalledWith(
+      "Saved the environment for acme/worker",
+    );
+  });
+
+  // Saving one adds an environment, so the workspace's limit applies.
+  it("refuses to add an environment to a repository in use past the limit", async () => {
+    const full = Array.from({ length: MAX_REPO_ENVIRONMENTS }, (_, i) => ({
+      ...API,
+      repo: `acme/repo-${i}`,
+    }));
+    const { user, set } = setup([...full, WORKER]);
+    await user.click(screen.getByRole("button", { name: "Edit acme/worker" }));
+    expect(within(dialog()).getByRole("alert")).toHaveTextContent(
+      "reached its limit of 50 repository environments",
+    );
+    await user.type(field("Check 1 name"), "test");
+    await user.type(field("Check 1 command"), "go test ./...");
+    await user.click(saveButton());
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("lets a member read a repository in use with no environment", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "DEVELOPER", canManage: false }),
+    );
+    const { user } = setup([WORKER]);
+    await user.click(screen.getByRole("button", { name: "View acme/worker" }));
+    expect(within(dialog()).getByText("No setup steps")).toBeInTheDocument();
+    expect(within(dialog()).getByText("No checks")).toBeInTheDocument();
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+    expect(within(dialog()).queryByRole("textbox")).toBeNull();
   });
 
   // Members read builds as they read environments (ADR111 D10).
@@ -295,11 +421,9 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
     const { user } = setup([
       API,
       {
-        repo: "acme/web",
-        version: "v-web",
+        ...WEB,
         setup: [{ name: "deps", run: "pnpm i" }],
         checks: [],
-        latestBuild: null,
       },
     ]);
     const summaries = screen
@@ -486,6 +610,24 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
     expect(set).not.toHaveBeenCalled();
   });
 
+  // A repository listed only because sessions use it has no environment yet.
+  it("adds an environment for a repository listed only because it is in use", async () => {
+    const { user, set } = setup([API, WORKER]);
+    await openAdd(user);
+    await user.type(
+      within(dialog()).getByRole("combobox", { name: "Repository" }),
+      "acme/worker",
+    );
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+    await user.type(field("Check 1 name"), "test");
+    await user.type(field("Check 1 command"), "go test ./...");
+    await user.click(saveButton());
+    expect(set).toHaveBeenCalledWith("acme/worker", {
+      setup: [],
+      checks: [{ name: "test", run: "go test ./..." }],
+    });
+  });
+
   it("refuses a repository that is not owner/name or already has one", async () => {
     const { user, set } = setup();
     await openAdd(user);
@@ -507,14 +649,12 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
   it("stops adding rows at a list's limit", async () => {
     const { user } = setup([
       {
-        repo: "acme/api",
-        version: "v-api",
+        ...API,
         setup: Array.from({ length: 10 }, (_, i) => ({
           name: `step${i}`,
           run: "true",
         })),
         checks: [],
-        latestBuild: null,
       },
     ]);
     await user.click(screen.getByRole("button", { name: "Edit acme/api" }));

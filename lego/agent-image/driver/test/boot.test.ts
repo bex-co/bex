@@ -61,10 +61,17 @@ test("setup ends the clone and the checkout, and a checkout already there has no
   const fresh = new BootTimer(steppingClock());
   await ensureRepo(config, fresh);
   assert.deepEqual(Object.keys(fresh.phases), ["clone", "checkout"]);
+  assert.equal(fresh.source, "clone");
 
+  // A checkout already there is a stopped turn's disk, unless the sandbox
+  // booted from a snapshot build's image (ADR111 D12).
   const again = new BootTimer(steppingClock());
   await ensureRepo(config, again);
   assert.deepEqual(again.phases, { checkout: 0.5 });
+  assert.equal(again.source, "disk");
+  const snapshot = new BootTimer(steppingClock());
+  await ensureRepo({ ...config, prebuilt: "arb-1" }, snapshot);
+  assert.equal(snapshot.source, "snapshot");
 });
 
 test("the turn the sandbox was started for reports its whole boot, and a later turn none", async () => {
@@ -84,6 +91,7 @@ test("the turn the sandbox was started for reports its whole boot, and a later t
     checkout: 0.5,
     setup: 0.5,
     first_model_request: 0.5,
+    source: "none",
   });
 
   await runHeadlessTurn(config, childEnv(config), new UIMessageStreamHub(), {
@@ -108,7 +116,7 @@ test("a turn whose agent never gets its prompt reports the phases that ended", a
   );
   const status = await readStatus(config.statusPath);
   assert.equal(status.state, "failed");
-  assert.deepEqual(status.boot, { checkout: 0.5 });
+  assert.deepEqual(status.boot, { checkout: 0.5, source: "none" });
 });
 
 test("a setup that fails before the turn reports the phases that ended", async () => {
@@ -122,5 +130,5 @@ test("a setup that fails before the turn reports the phases that ended", async (
   );
   const status = await readStatus(config.statusPath);
   assert.equal(status.state, "failed");
-  assert.deepEqual(status.boot, { clone: 0.5 });
+  assert.deepEqual(status.boot, { clone: 0.5, source: "none" });
 });

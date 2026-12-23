@@ -203,17 +203,32 @@ func TestPGAgentRepoEnvironmentConcurrentSavesChangeOnce(t *testing.T) {
 	}
 }
 
-// ADR111 D1, D3: only an environment with setup steps builds; a newer trigger
-// replaces a queued build; the refresh queues nothing over a busy repository.
+// ADR111 D3, D12: a repository with no environment, or no setup steps, queues
+// a clone-only build of the empty setup's version; a newer trigger replaces a
+// queued build; the refresh queues nothing over a busy repository, and a
+// first-use queue nothing over a repository that ever built.
 func TestPGAgentRepoEnvironmentBuildQueue(t *testing.T) {
 	f := newBuildFixture(t, "build-queue")
 	ctx := context.Background()
-	if _, err := f.s.QueueAgentRepoEnvironmentBuild(ctx, NewAgentRepoEnvironmentBuild{WorkspaceID: f.ws, Repo: "acme/none", Trigger: "manual"}); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("queue without an environment = %v", err)
+	if sum := sha256.Sum256([]byte("[]")); hex.EncodeToString(sum[:]) != AgentRepoEnvironmentCloneOnlyVersion {
+		t.Fatalf("the clone-only version is not the empty setup's hash")
 	}
-	f.env("acme/checks", `[]`)
-	if _, err := f.s.QueueAgentRepoEnvironmentBuild(ctx, NewAgentRepoEnvironmentBuild{WorkspaceID: f.ws, Repo: "acme/checks", Trigger: "manual"}); !errors.Is(err, ErrAgentRepoEnvironmentNothingToBuild) {
-		t.Fatalf("queue without setup steps = %v", err)
+	if checks, _ := f.env("acme/checks", `[]`); checks.Version != AgentRepoEnvironmentCloneOnlyVersion {
+		t.Fatalf("a checks-only environment's version = %q", checks.Version)
+	}
+	for _, repo := range []string{"acme/none", "acme/checks"} {
+		b, err := f.s.QueueAgentRepoEnvironmentBuild(ctx, NewAgentRepoEnvironmentBuild{WorkspaceID: f.ws, Repo: repo, Trigger: "first_use", IfNeverBuilt: true})
+		if err != nil || b.Version != AgentRepoEnvironmentCloneOnlyVersion || b.Trigger != "first_use" {
+			t.Fatalf("clone-only queue of %s = %+v, %v", repo, b, err)
+		}
+		if _, err := f.s.QueueAgentRepoEnvironmentBuild(ctx, NewAgentRepoEnvironmentBuild{WorkspaceID: f.ws, Repo: repo, Trigger: "first_use", IfNeverBuilt: true}); !errors.Is(err, ErrAgentRepoEnvironmentBuildBusy) {
+			t.Fatalf("a second first-use queue of %s = %v", repo, err)
+		}
+	}
+	// Any build at all, even a cancelled one, keeps a first use from queueing.
+	f.exec(`UPDATE agent_repo_environment_builds SET status = 'cancelled', finished_at = now() WHERE workspace_id = $1`, f.ws)
+	if _, err := f.s.QueueAgentRepoEnvironmentBuild(ctx, NewAgentRepoEnvironmentBuild{WorkspaceID: f.ws, Repo: "acme/none", Trigger: "first_use", IfNeverBuilt: true}); !errors.Is(err, ErrAgentRepoEnvironmentBuildBusy) {
+		t.Fatalf("a first-use queue over a cancelled build = %v", err)
 	}
 	env, _ := f.env("acme/api", buildSetup)
 	first := f.queue("acme/api")
@@ -551,9 +566,11 @@ func TestPGAgentRepoEnvironmentBuildImagesAndRetention(t *testing.T) {
 	}
 }
 
-// ADR111 D8: a save that leaves no setup steps cancels the repository's queued
-// and running builds, releasing what they reserved, and retires its images; a
-// checks-only save and another repository's save leave them alone.
+// ADR111 D8, D12: a save that leaves no setup steps cancels the repository's
+// queued and running builds of setup steps, releasing what they reserved, and
+// retires their images; its clone-only build, whose version the repository
+// now has, stays; a checks-only save and another repository's save leave
+// them alone.
 func TestPGAgentRepoEnvironmentClearedSetupEndsBuilds(t *testing.T) {
 	f := newBuildFixture(t, "build-cleared")
 	ctx := context.Background()
@@ -561,6 +578,8 @@ func TestPGAgentRepoEnvironmentClearedSetupEndsBuilds(t *testing.T) {
 	f.env("acme/api", buildSetup)
 	f.env("acme/web", buildSetup)
 	other := f.succeed("acme/web")
+	cloneOnly := f.succeed("acme/api")
+	f.exec(`UPDATE agent_repo_environment_builds SET version = $2 WHERE id = $1`, cloneOnly.ID, AgentRepoEnvironmentCloneOnlyVersion)
 	built := f.succeed("acme/api")
 	f.queue("acme/api")
 	running, ok := f.claim(AgentRepoEnvironmentBuildLimits{})
@@ -590,8 +609,8 @@ func TestPGAgentRepoEnvironmentClearedSetupEndsBuilds(t *testing.T) {
 	if f.get(running.ID).Status != AgentRepoEnvironmentBuildBuilding || f.get(queued.ID).Status != AgentRepoEnvironmentBuildQueued || !f.get(built.ID).HasImage() {
 		t.Fatal("a checks-only save ended the repository's builds")
 	}
-	if used := storage(); used != 260 {
-		t.Fatalf("storage before the clear = %d, want two images and the reservation", used)
+	if used := storage(); used != 360 {
+		t.Fatalf("storage before the clear = %d, want three images and the reservation", used)
 	}
 
 	save("acme/api", `[]`)
@@ -612,15 +631,24 @@ func TestPGAgentRepoEnvironmentClearedSetupEndsBuilds(t *testing.T) {
 	if !f.get(other.ID).HasImage() {
 		t.Fatal("another repository's image was retired")
 	}
+	if !f.get(cloneOnly.ID).HasImage() {
+		t.Fatal("the repository's clone-only image was retired with its builds of setup steps")
+	}
+	if got, err := f.s.NewestAgentRepoEnvironmentBuildImage(ctx, f.ws, "acme/api", AgentRepoEnvironmentCloneOnlyVersion, "agent:1"); err != nil || got.ID != cloneOnly.ID {
+		t.Fatalf("a session after the clear boots %+v / %v, want the clone-only build", got, err)
+	}
 	// A retired image counts until the registry drops it; the reservation is gone.
-	if used := storage(); used != 200 {
-		t.Fatalf("storage after the clear = %d, want the two images", used)
+	if used := storage(); used != 300 {
+		t.Fatalf("storage after the clear = %d, want the three images", used)
 	}
 }
 
-// The daily refresh considers environments with setup steps and no build
-// queued or running, with their newest build's status, version, agent image
-// and times.
+// ADR111 D3, D12: the daily refresh considers every repository that keeps a
+// snapshot and has no build queued or running: those with an environment,
+// with or without setup steps, those a session was active on within the
+// window and those an enabled automation names, with their environment's
+// version (the clone-only one without an environment) and their newest
+// build's status, version, agent image and times.
 func TestPGAgentRepoEnvironmentRefreshes(t *testing.T) {
 	f := newBuildFixture(t, "build-refresh")
 	ctx := context.Background()
@@ -630,20 +658,148 @@ func TestPGAgentRepoEnvironmentRefreshes(t *testing.T) {
 	done := f.succeed("acme/done")
 	f.env("acme/busy", buildSetup)
 	f.queue("acme/busy")
-	rows, err := f.s.AgentRepoEnvironmentRefreshes(ctx)
+	session := func(repo string, age time.Duration) {
+		t.Helper()
+		row, err := f.s.CreateAgentSession(ctx, AgentSession{WorkspaceID: f.ws, Repo: repo, AgentConfig: []byte(`{}`), InitialPrompt: "go"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`UPDATE agent_sessions SET updated_at = now() - make_interval(secs => $2) WHERE id = $1`, row.ID, age.Seconds())
+	}
+	session("acme/used", time.Hour)
+	session("acme/done", time.Hour)
+	session("acme/stale", 8*24*time.Hour)
+	f.exec(`INSERT INTO agent_automations (id, workspace_id, name, created_by, triggers, template, enabled)
+		VALUES ($1, $2, 'nightly', 'root', '[]', '{"task":"t","repo":"Acme/Nightly"}', true),
+		       ($3, $2, 'paused', 'root', '[]', '{"task":"t","repo":"acme/paused"}', false)`,
+		"aau-"+f.ws, f.ws, "aau-p-"+f.ws)
+	rows, err := f.s.AgentRepoEnvironmentRefreshes(ctx, 7*24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]*AgentRepoEnvironmentBuild{}
+	got := map[string]AgentRepoEnvironmentRefresh{}
 	for _, r := range rows {
 		if r.WorkspaceID == f.ws {
-			got[r.Repo] = r.Newest
+			if _, dup := got[r.Repo]; dup {
+				t.Fatalf("%s listed twice", r.Repo)
+			}
+			got[r.Repo] = r
 		}
 	}
-	newest := got["acme/done"]
-	if len(got) != 2 || got["acme/new"] != nil || newest == nil || newest.Status != AgentRepoEnvironmentBuildSuccess ||
+	if len(got) != 5 {
+		t.Fatalf("refreshes = %+v, want acme/new, acme/checks, acme/done, acme/used and acme/nightly", got)
+	}
+	for _, repo := range []string{"acme/checks", "acme/used", "acme/nightly"} {
+		if r, ok := got[repo]; !ok || r.Version != AgentRepoEnvironmentCloneOnlyVersion || r.Newest != nil {
+			t.Fatalf("%s = %+v, want the clone-only version and no build", repo, r)
+		}
+	}
+	if r := got["acme/new"]; r.Newest != nil || r.Version == AgentRepoEnvironmentCloneOnlyVersion {
+		t.Fatalf("acme/new = %+v", r)
+	}
+	newest := got["acme/done"].Newest
+	if newest == nil || newest.Status != AgentRepoEnvironmentBuildSuccess ||
 		newest.Version != done.Version || newest.BaseImage != "agent:1" || !newest.CreatedAt.Equal(done.CreatedAt) || newest.FinishedAt == nil {
-		t.Fatalf("refreshes = %+v (newest %+v)", got, newest)
+		t.Fatalf("acme/done's newest = %+v", newest)
+	}
+
+	for repo, want := range map[string]bool{"acme/checks": true, "acme/used": true, "acme/nightly": true, "acme/stale": false, "acme/paused": false, "acme/other": false} {
+		if used, err := f.s.AgentRepoSnapshotInUse(ctx, f.ws, repo, 7*24*time.Hour); err != nil || used != want {
+			t.Fatalf("%s in use = %v / %v, want %v", repo, used, err, want)
+		}
+	}
+	if repos, err := f.s.AgentRepoSnapshotRepositories(ctx, f.ws, 7*24*time.Hour); err != nil || len(repos) != 2 || repos[0] != "acme/nightly" || repos[1] != "acme/used" {
+		t.Fatalf("repositories in use without an environment = %v / %v", repos, err)
+	}
+}
+
+// ADR111 D8, D12: a repository that no longer keeps a snapshot has its queued
+// builds cancelled and its images retired; one still in use keeps them.
+func TestPGAgentRepoEnvironmentRetireUnused(t *testing.T) {
+	f := newBuildFixture(t, "build-unused")
+	ctx := context.Background()
+	used, err := f.s.CreateAgentSession(ctx, AgentSession{WorkspaceID: f.ws, Repo: "acme/used", AgentConfig: []byte(`{}`), InitialPrompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := f.succeed("acme/used")
+	left := f.succeed("acme/left")
+	queued := f.queue("acme/left")
+	f.exec(`UPDATE agent_sessions SET updated_at = now() - interval '1 hour' WHERE id = $1`, used.ID)
+	if n, err := f.s.RetireUnusedAgentRepoEnvironmentBuilds(ctx, 7*24*time.Hour); err != nil || n < 1 {
+		t.Fatalf("retired %d / %v", n, err)
+	}
+	if got := f.get(left.ID); got.HasImage() || got.ImageDeletedAt == nil {
+		t.Fatalf("the unused repository's image = %+v, want retired", got)
+	}
+	if got := f.get(queued.ID); got.Status != AgentRepoEnvironmentBuildCancelled || got.FailureReason != buildUnusedReason {
+		t.Fatalf("the unused repository's queued build = %+v", got)
+	}
+	if !f.get(kept.ID).HasImage() {
+		t.Fatal("a repository in use lost its image")
+	}
+}
+
+// ADR111 D4: a clone-only build re-based onto a newer agent image boots that
+// image's sessions; the rebase list names each repository's newest clone-only
+// success until it is re-based, and never a build of setup steps.
+func TestPGAgentRepoEnvironmentBuildRebases(t *testing.T) {
+	f := newBuildFixture(t, "build-rebase")
+	ctx := context.Background()
+	const rebased = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	older := f.succeed("acme/plain")
+	newest := f.succeed("acme/plain")
+	f.env("acme/setup", buildSetup)
+	setup := f.succeed("acme/setup")
+	toRebase := func() []string {
+		t.Helper()
+		rows, err := f.s.AgentRepoEnvironmentBuildsToRebase(ctx, "agent:2", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, r := range rows {
+			if r.WorkspaceID == f.ws {
+				ids = append(ids, r.ID)
+			}
+		}
+		return ids
+	}
+	if ids := toRebase(); len(ids) != 1 || ids[0] != newest.ID {
+		t.Fatalf("to rebase = %v, want only %s (not %s, nor the build of setup steps %s)", ids, newest.ID, older.ID, setup.ID)
+	}
+	if _, err := f.s.NewestAgentRepoEnvironmentBuildImage(ctx, f.ws, "acme/plain", AgentRepoEnvironmentCloneOnlyVersion, "agent:2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a session on agent:2 before the rebase boots %v", err)
+	}
+	if err := f.s.RecordAgentRepoEnvironmentBuildRebase(ctx, newest.ID, "agent:2", rebased); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.RecordAgentRepoEnvironmentBuildRebase(ctx, newest.ID, "agent:2", testImageDigest); err != nil {
+		t.Fatal(err)
+	}
+	if ids := toRebase(); len(ids) != 0 {
+		t.Fatalf("to rebase after the rebase = %v", ids)
+	}
+	got, err := f.s.NewestAgentRepoEnvironmentBuildImage(ctx, f.ws, "acme/plain", AgentRepoEnvironmentCloneOnlyVersion, "agent:2")
+	if err != nil || got.ID != newest.ID || got.ImageDigest != rebased {
+		t.Fatalf("a session on agent:2 boots %+v / %v, want the first re-based image", got, err)
+	}
+	if got, err := f.s.NewestAgentRepoEnvironmentBuildImage(ctx, f.ws, "acme/plain", AgentRepoEnvironmentCloneOnlyVersion, "agent:1"); err != nil || got.ID != newest.ID || got.ImageDigest != testImageDigest {
+		t.Fatalf("a session on agent:1 boots %+v / %v, want the build's own image", got, err)
+	}
+	// A retired build is neither booted nor re-based.
+	f.exec(`UPDATE agent_repo_environment_builds SET image_deleted_at = now() WHERE id = $1`, newest.ID)
+	if _, err := f.s.NewestAgentRepoEnvironmentBuildImage(ctx, f.ws, "acme/plain", AgentRepoEnvironmentCloneOnlyVersion, "agent:2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a retired build's re-based image is still booted: %v", err)
+	}
+	if _, err := f.s.AgentRepoEnvironmentBuildsToRebase(ctx, "agent:3", 100); err != nil {
+		t.Fatal(err)
+	}
+	// Once the repository has setup steps, its clone-only build is stale.
+	f.exec(`UPDATE agent_repo_environment_builds SET image_deleted_at = NULL WHERE id = $1`, newest.ID)
+	f.env("acme/plain", buildSetup)
+	if ids := toRebase(); len(ids) != 0 {
+		t.Fatalf("to rebase with setup steps = %v", ids)
 	}
 }
 

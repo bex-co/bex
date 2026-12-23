@@ -568,6 +568,11 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
     description:
       "Repository row summary (and the read-only dialog) when the environment has no checks",
   },
+  "agentEnvironment.repoEnvs.noEnvironmentSummary": {
+    message: "環境なし · セッションはこのリポジトリのクローンから開始されます",
+    description:
+      "Repository row summary for a repository listed with no environment because a session or automation used it in the last 7 days: its sessions start from a clone-only snapshot (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.editLabel": {
     message: "{repo} を編集",
     description:
@@ -872,6 +877,11 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
     message: "毎日の更新",
     description: "What queued a build: the daily rebuild",
   },
+  "agentEnvironment.repoEnvs.builds.trigger.firstUse": {
+    message: "最初のセッション",
+    description:
+      "What queued a build: a session's first use of a repository that never built (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.builds.failure.setupFailed": {
     message: "セットアップ手順の 1 つが失敗しました。",
     description:
@@ -920,7 +930,7 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.buildNow": {
     message: "今すぐビルド",
     description:
-      "Button that queues a build of the repository's setup steps (admins only)",
+      "Button that queues a build of the repository: its setup steps, or a clone alone with none (admins only)",
   },
   "agentEnvironment.repoEnvs.builds.snapshotNote": {
     message:
@@ -934,12 +944,6 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.forbidden": {
     message: "ビルドを開始できるのはワークスペースの管理者のみです。",
     description: "Build now refused with FORBIDDEN",
-  },
-  "agentEnvironment.repoEnvs.builds.nothingToBuild": {
-    message:
-      "この環境にはセットアップ手順がないため、ビルドするものがありません。チェックにビルドは不要です。",
-    description:
-      "Build now on a checks-only environment (also AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD)",
   },
   "agentEnvironment.repoEnvs.builds.queued": {
     message: "{repo} のビルドをキューに追加しました",
@@ -975,7 +979,7 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noneLog": {
     message:
-      "このリポジトリはまだビルドされていません。「今すぐビルド」はセットアップ手順を 1 回実行し、結果をスナップショットとして保存します。",
+      "このリポジトリはまだビルドされていません。「今すぐビルド」はリポジトリをクローンし、セットアップ手順があれば実行して、結果をスナップショットとして保存します。",
     description: "Build log panel when the repository has no builds",
   },
   "agentEnvironment.repoEnvs.builds.historyLabel": {
@@ -1002,7 +1006,7 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.notBuilt": {
     message: "未ビルド",
-    description: "Repository row: has setup steps but no build yet",
+    description: "Repository row: the repository has no build yet",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.queued": {
     message:
@@ -1013,6 +1017,12 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "セットアップ手順を実行中です。ビルドが完了すると、そのログがここに表示されます。",
     description: "Build log of a running build",
+  },
+  "agentEnvironment.repoEnvs.builds.noSteps.success": {
+    message:
+      "このビルドではセットアップ手順を実行していません。スナップショットはリポジトリのクローンです。",
+    description:
+      "Build log of a successful build with no steps: a clone alone, of a repository with no setup steps (ADR111 D12)",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:

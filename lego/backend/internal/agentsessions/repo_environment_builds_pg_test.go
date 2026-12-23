@@ -63,6 +63,10 @@ type fakeBuilders struct {
 	committed  []string
 	terminated []string
 	deleted    []string
+	// rebaseErr fails every re-base; rebased is each one asked for, as
+	// "<build> <from> -> <to>".
+	rebaseErr error
+	rebased   []string
 }
 
 func (f *fakeBuilders) CreateAgentBuildSandbox(_ context.Context, _, buildID, repo string, egress sessionegress.Egress, env map[string]string) (sandbox.Sandbox, error) {
@@ -109,7 +113,24 @@ func (f *fakeBuilders) DeleteAgentBuildImage(_ context.Context, _, buildID strin
 	return nil
 }
 
-func (f *fakeBuilders) AgentTemplateImage(string) string { return f.base }
+func (f *fakeBuilders) RebaseAgentBuildImage(_ context.Context, _, buildID, _, fromBase, toBase string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rebased = append(f.rebased, buildID+" "+fromBase+" -> "+toBase)
+	if f.rebaseErr != nil {
+		return "", f.rebaseErr
+	}
+	return rebasedImageDigest, nil
+}
+
+// rebasedImageDigest is every re-based image's digest.
+const rebasedImageDigest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+
+func (f *fakeBuilders) AgentTemplateImage(string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.base
+}
 
 func (f *fakeBuilders) last() fakeBuilder {
 	f.mu.Lock()
@@ -304,6 +325,210 @@ func TestRepoEnvironmentBuildToPrebuiltSession(t *testing.T) {
 	}
 }
 
+// ADR111 D12: a session on a repository with no environment clones, and its
+// dispatch queues a clone-only build; the builder runs the driver in build
+// mode with no setup step; the next session boots from that build and starts
+// from the latest code (prebuilt mode), and its environmentBuildId names it.
+// A repository that ever built queues no second first-use build.
+func TestRepoSnapshotFirstUseBootsTheNextSession(t *testing.T) {
+	e := newBuildEnv(t, "snapshot-first-use")
+	first := e.startSession("acme/plain")
+	if e.lc.image != (sandbox.AgentImage{}) || first.EnvironmentBuildID != "" {
+		t.Fatalf("the first session booted %+v (%q), want a clone", e.lc.image, first.EnvironmentBuildID)
+	}
+	if _, ok := e.lc.driverEnv[repoEnvironmentEnv]; ok {
+		t.Fatalf("a repository with no environment got %s", repoEnvironmentEnv)
+	}
+	builds := e.builds("acme/plain")
+	if len(builds) != 1 || builds[0].Trigger != buildTriggerFirstUse || builds[0].Status != store.AgentRepoEnvironmentBuildQueued ||
+		builds[0].Version != store.AgentRepoEnvironmentCloneOnlyVersion {
+		t.Fatalf("builds after the first session = %+v", builds)
+	}
+	// A second session before the build ran queues nothing more.
+	e.startSession("acme/plain")
+	if n := len(e.builds("acme/plain")); n != 1 {
+		t.Fatalf("%d builds after a second session", n)
+	}
+
+	e.builders.status = `{"state":"succeeded","build":{"head":"0123456789abcdef0123456789abcdef01234567","steps":[]}}`
+	e.runOnce()
+	built := e.build(builds[0].ID)
+	if built.Status != store.AgentRepoEnvironmentBuildSuccess || !built.HasImage() || string(built.Steps) != "[]" {
+		t.Fatalf("the clone-only build = %+v", built)
+	}
+	if env := e.builders.last().env; env[buildModeEnv] != "build" || env[repoEnvironmentEnv] != `{"setup":[],"checks":[]}` {
+		t.Fatalf("builder env = %v, want build mode with no setup step", env)
+	}
+
+	next := e.startSession("acme/plain")
+	if e.lc.image != (sandbox.AgentImage{ID: built.ID, Digest: testImageDigest}) || e.lc.driverEnv[prebuiltEnv] != built.ID || next.EnvironmentBuildID != built.ID {
+		t.Fatalf("the next session booted %+v (env %q, view %q), want the clone-only build", e.lc.image, e.lc.driverEnv[prebuiltEnv], next.EnvironmentBuildID)
+	}
+	if n := len(e.builds("acme/plain")); n != 1 {
+		t.Fatalf("a snapshot boot queued another build (%d builds)", n)
+	}
+	// Build now rebuilds a repository a session used, with no environment.
+	manual, err := e.svc.BuildRepoEnvironment(caller("root"), e.ws, "acme/plain")
+	if err != nil || manual.Version != store.AgentRepoEnvironmentCloneOnlyVersion {
+		t.Fatalf("Build now of a repository with no environment = %+v / %v", manual, err)
+	}
+	// A session with no repository builds nothing.
+	if _, err := e.svc.Create(caller("alice"), CreateRequest{OwnerID: e.ws, AgentConfig: AgentConfig{Agent: "codex", Model: "gpt-5", ModelEndpoint: "https://api.openai.com/v1", Task: "explain"}}); err != nil {
+		t.Fatal(err)
+	}
+	var builtSomethingElse int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM agent_repo_environment_builds WHERE workspace_id = $1 AND repo <> 'acme/plain'`, e.ws).Scan(&builtSomethingElse); err != nil || builtSomethingElse != 0 {
+		t.Fatalf("%d other builds / %v", builtSomethingElse, err)
+	}
+}
+
+// ADR111 D12: a clone-only build that fails leaves the repository's sessions
+// cloning, and its next session queues no first-use build again: the daily
+// refresh decides when it is tried again.
+func TestRepoSnapshotFailedCloneOnlyBuildKeepsCloning(t *testing.T) {
+	e := newBuildEnv(t, "snapshot-failed")
+	e.startSession("acme/plain")
+	e.builders.status = `{"state":"failed","code":"checkout_failed","error":"could not clone the repository","build":{"steps":[]}}`
+	e.runOnce()
+	if b := e.builds("acme/plain"); len(b) != 1 || b[0].Status != store.AgentRepoEnvironmentBuildFailed || b[0].FailureCode != buildFailedCheckout {
+		t.Fatalf("builds = %+v", b)
+	}
+	view := e.startSession("acme/plain")
+	if e.lc.image != (sandbox.AgentImage{}) || view.EnvironmentBuildID != "" {
+		t.Fatalf("a session after a failed build booted %+v", e.lc.image)
+	}
+	if n := len(e.builds("acme/plain")); n != 1 {
+		t.Fatalf("a session after a failed build queued another (%d builds)", n)
+	}
+}
+
+// refusingQueue fails every build it is asked to queue.
+type refusingQueue struct{ RepoEnvironmentBuildStore }
+
+func (refusingQueue) QueueAgentRepoEnvironmentBuild(context.Context, store.NewAgentRepoEnvironmentBuild) (store.AgentRepoEnvironmentBuild, error) {
+	return store.AgentRepoEnvironmentBuild{}, errors.New("database restarting")
+}
+
+// ADR111 D12: a first-use build that cannot be queued never fails the
+// dispatch that asked for it: the session runs, and the refresh builds the
+// repository later.
+func TestRepoSnapshotRefusedFirstUseKeepsTheSession(t *testing.T) {
+	e := newBuildEnv(t, "snapshot-refused")
+	e.svc.RepoBuilds = refusingQueue{e.svc.RepoBuilds}
+	view := e.startSession("acme/plain")
+	if view.Phase == PhaseFailed || e.lc.created == 0 {
+		t.Fatalf("the session after a refused first-use build = %+v (creates %d)", view, e.lc.created)
+	}
+	if n := len(e.builds("acme/plain")); n != 0 {
+		t.Fatalf("%d builds queued through a refusing store", n)
+	}
+}
+
+// ADR111 D4: after an agent image change a clone-only build is re-based onto
+// the new agent image, not rebuilt: until the re-base lands the next session
+// clones, then it boots the re-based image as the same build, on the new
+// driver. A failed re-base waits before it is tried again; a build of setup
+// steps is never re-based, and the daily refresh rebuilds it instead.
+func TestRepoSnapshotOutlivesAnAgentImageChange(t *testing.T) {
+	e := newBuildEnv(t, "snapshot-rebase")
+	e.startSession("acme/plain")
+	e.setEnvironment("acme/setup", depsStep, nil)
+	e.runOnce()
+	plain := e.builds("acme/plain")[0]
+	setup := e.builds("acme/setup")[0]
+	if plain.Status != store.AgentRepoEnvironmentBuildSuccess || setup.Status != store.AgentRepoEnvironmentBuildSuccess {
+		t.Fatalf("builds = %+v / %+v", plain, setup)
+	}
+
+	e.builders.base = "agent:2"
+	e.startSession("acme/plain")
+	if e.lc.image != (sandbox.AgentImage{}) {
+		t.Fatalf("a session on agent:2 booted the agent:1 image %+v", e.lc.image)
+	}
+	e.builders.rebaseErr = errors.New("registry down")
+	b := e.builder()
+	if err := b.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.builders.rebased) != 1 || e.builders.rebased[0] != plain.ID+" agent:1 -> agent:2" {
+		t.Fatalf("re-bases asked = %v, want only the clone-only build's", e.builders.rebased)
+	}
+	e.builders.rebaseErr = nil
+	e.clock.Advance(2 * time.Minute)
+	if err := b.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.builders.rebased) != 1 {
+		t.Fatalf("a failed re-base was tried again within its wait: %v", e.builders.rebased)
+	}
+	e.clock.Advance(buildRebaseRetryAfter)
+	if err := b.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.builders.rebased) != 2 {
+		t.Fatalf("re-bases asked = %v, want the failed one tried again", e.builders.rebased)
+	}
+	view := e.startSession("acme/plain")
+	if e.lc.image != (sandbox.AgentImage{ID: plain.ID, Digest: rebasedImageDigest}) || view.EnvironmentBuildID != plain.ID {
+		t.Fatalf("a session on agent:2 booted %+v (%q), want the re-based image of %s", e.lc.image, view.EnvironmentBuildID, plain.ID)
+	}
+	if n := len(e.builds("acme/plain")); n != 1 {
+		t.Fatalf("the agent image change rebuilt the clone-only snapshot (%d builds)", n)
+	}
+	if err := b.RunOnce(context.Background()); err != nil || len(e.builders.rebased) != 2 {
+		t.Fatalf("a re-based build was re-based again: %v / %v", e.builders.rebased, err)
+	}
+	// The build of setup steps is rebuilt by the refresh once its slot comes.
+	if _, err := e.pool.Exec(context.Background(), `UPDATE agent_repo_environment_builds SET created_at = now() - interval '2 hours' WHERE id = $1`, setup.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range int(repoEnvironmentRefreshSpread / buildRefreshSlot) {
+		e.clock.Advance(buildRefreshSlot)
+		e.runOnce()
+	}
+	if rows := e.builds("acme/setup"); len(rows) != 2 || rows[0].BaseImage != "agent:2" {
+		t.Fatalf("the build of setup steps after the change = %+v", rows)
+	}
+}
+
+// ADR111 D3, D12: the daily refresh builds a repository a session used with
+// no environment, and an agent image change alone does not rebuild its
+// clone-only build; once no session uses it within the window, its image is
+// retired and the refresh leaves it.
+func TestRepoSnapshotRefreshAndRetirement(t *testing.T) {
+	e := newBuildEnv(t, "snapshot-refresh")
+	view := e.startSession("acme/plain")
+	// The first-use build is lost: the refresh builds the repository anyway.
+	if _, err := e.pool.Exec(context.Background(), `DELETE FROM agent_repo_environment_builds WHERE workspace_id = $1`, e.ws); err != nil {
+		t.Fatal(err)
+	}
+	e.runOnce()
+	builds := e.builds("acme/plain")
+	if len(builds) != 1 || builds[0].Trigger != buildTriggerRefresh || builds[0].Status != store.AgentRepoEnvironmentBuildSuccess {
+		t.Fatalf("builds after the refresh = %+v", builds)
+	}
+	// Past the settle, through every refresh slot of the spread.
+	e.builders.base = "agent:2"
+	e.clock.Advance(buildImageSettle)
+	for range int(repoEnvironmentRefreshSpread / buildRefreshSlot) {
+		e.clock.Advance(buildRefreshSlot)
+		e.runOnce()
+	}
+	if n := len(e.builds("acme/plain")); n != 1 {
+		t.Fatalf("an agent image change rebuilt the clone-only snapshot (%d builds)", n)
+	}
+	if _, err := e.pool.Exec(context.Background(), `UPDATE agent_sessions SET updated_at = now() - interval '8 days' WHERE id = $1`, view.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.runOnce()
+	if got := e.build(builds[0].ID); got.HasImage() {
+		t.Fatalf("an unused repository's snapshot = %+v, want retired", got)
+	}
+	if _, err := e.svc.BuildRepoEnvironment(caller("root"), e.ws, "acme/plain"); !isCode(err, "AGENT_REPO_ENVIRONMENT_NOT_FOUND") {
+		t.Fatalf("Build now of a repository no longer used = %v", err)
+	}
+}
+
 // ADR111 D2, D5: the driver's failure codes, a code it may not report, a lost
 // builder, a status unreadable past the retry window, the build limit only
 // bex-api enforces, a failed start and both commit failures each fail the
@@ -367,22 +592,34 @@ func TestRepoEnvironmentBuildFailures(t *testing.T) {
 	}
 }
 
-// ADR111 D3: Build now is admins' and rate-limited per repository; a
-// repository secret set or changed rebuilds, a workspace secret does not; an
-// environment without setup steps has nothing to build; the daily refresh
-// queues a day-old repository's build.
+// ADR111 D3, D12: Build now is admins' and rate-limited per repository; it
+// builds a checks-only environment clone-only, and refuses a repository with
+// no environment that nothing uses; a repository secret set or changed
+// rebuilds a repository with setup steps, a workspace secret does not; the
+// daily refresh queues a day-old repository's build.
 func TestRepoEnvironmentBuildTriggers(t *testing.T) {
 	e := newBuildEnv(t, "build-triggers")
 	root := caller("root")
 	if _, err := e.svc.BuildRepoEnvironment(root, e.ws, "acme/none"); !isCode(err, "AGENT_REPO_ENVIRONMENT_NOT_FOUND") {
 		t.Fatalf("build of no environment = %v", err)
 	}
-	e.setEnvironment("acme/checks", nil, []RepoStep{{Name: "test", Run: "go test ./..."}})
-	if _, err := e.svc.BuildRepoEnvironment(root, e.ws, "acme/checks"); !isCode(err, "AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD") {
-		t.Fatalf("build of a checks-only environment = %v", err)
+	if n := len(e.builds("acme/none")); n != 0 {
+		t.Fatalf("an unused repository queued %d builds", n)
 	}
-	if n := len(e.builds("acme/checks")); n != 0 {
-		t.Fatalf("a checks-only environment queued %d builds", n)
+	checks := e.setEnvironment("acme/checks", nil, []RepoStep{{Name: "test", Run: "go test ./..."}})
+	if checks.Version != store.AgentRepoEnvironmentCloneOnlyVersion || checks.LatestBuild == nil || checks.LatestBuild.Trigger != buildTriggerEnvironmentSaved {
+		t.Fatalf("a new checks-only environment = %+v, want its clone-only build queued", checks)
+	}
+	cloneOnly, err := e.svc.BuildRepoEnvironment(root, e.ws, "acme/checks")
+	if err != nil || cloneOnly.Version != store.AgentRepoEnvironmentCloneOnlyVersion || cloneOnly.Trigger != buildTriggerManual {
+		t.Fatalf("Build now of a checks-only environment = %+v / %v", cloneOnly, err)
+	}
+	repoScope := store.AgentSecretScopeRepo
+	if _, err := e.svc.SetAgentSecret(root, e.ws, "CHECKS_TOKEN", AgentSecretInput{Value: "c", Scope: &repoScope, Repo: "acme/checks"}); err != nil {
+		t.Fatal(err)
+	}
+	if latest := e.builds("acme/checks")[0]; latest.ID != cloneOnly.ID {
+		t.Fatalf("a repository secret rebuilt a clone-only snapshot: %+v", latest)
 	}
 	saved := e.setEnvironment("acme/api", depsStep, nil).LatestBuild
 	if _, err := e.svc.BuildRepoEnvironment(caller("alice"), e.ws, "acme/api"); !errors.Is(err, core.ErrForbidden) {
@@ -395,7 +632,7 @@ func TestRepoEnvironmentBuildTriggers(t *testing.T) {
 	if replaced := e.build(saved.ID); replaced.Status != store.AgentRepoEnvironmentBuildCancelled {
 		t.Fatalf("the save's queued build after Build now = %+v", replaced)
 	}
-	workspace, repoScope := store.AgentSecretScopeWorkspace, store.AgentSecretScopeRepo
+	workspace := store.AgentSecretScopeWorkspace
 	if _, err := e.svc.SetAgentSecret(root, e.ws, "WS_TOKEN", AgentSecretInput{Value: "w", Scope: &workspace}); err != nil {
 		t.Fatal(err)
 	}
@@ -650,8 +887,9 @@ func TestRepoEnvironmentBuildCleanup(t *testing.T) {
 	}
 }
 
-// ADR111 D8: clearing an environment's setup steps answers with its build
-// already cancelled and queues none; adding the same steps back builds again.
+// ADR111 D8, D12: clearing an environment's setup steps cancels its build
+// of them and queues a clone-only one; adding the same steps back builds
+// again.
 func TestRepoEnvironmentClearedSetupCancelsItsBuild(t *testing.T) {
 	e := newBuildEnv(t, "build-cleared")
 	checks := []RepoStep{{Name: "test", Run: "npm test"}}
@@ -664,8 +902,12 @@ func TestRepoEnvironmentClearedSetupCancelsItsBuild(t *testing.T) {
 		t.Fatalf("claim = %+v / %v, want %s", claimed.Build, err, saved.ID)
 	}
 	cleared := e.setEnvironment("acme/api", nil, checks).LatestBuild
-	if cleared == nil || cleared.ID != saved.ID || cleared.Status != store.AgentRepoEnvironmentBuildCancelled {
-		t.Fatalf("latestBuild after the clear = %+v, want %s cancelled", cleared, saved.ID)
+	if got := e.build(saved.ID); got.Status != store.AgentRepoEnvironmentBuildCancelled {
+		t.Fatalf("the running build after the clear = %+v, want cancelled", got)
+	}
+	// ADR111 D12: the cleared environment builds clone-only.
+	if cleared == nil || cleared.ID == saved.ID || cleared.Status != store.AgentRepoEnvironmentBuildQueued || cleared.Version != store.AgentRepoEnvironmentCloneOnlyVersion {
+		t.Fatalf("latestBuild after the clear = %+v, want a clone-only build queued", cleared)
 	}
 	if again := e.setEnvironment("acme/api", depsStep, checks).LatestBuild; again == nil || again.ID == saved.ID || again.Status != store.AgentRepoEnvironmentBuildQueued {
 		t.Fatalf("latestBuild after the steps came back = %+v, want a new queued build", again)
@@ -744,6 +986,80 @@ func TestRepoEnvironmentBuildSurfaces(t *testing.T) {
 		if err != nil || res.IsError {
 			t.Fatalf("MCP %s = %+v / %v", name, res, err)
 		}
+	}
+}
+
+// ADR111 D10, D12: a repository a session used with no environment reads
+// alike on REST, GraphQL and MCP: listed by name among the environments, with
+// no steps, the clone-only version, its build and no updatedAt, and Build now
+// queues a clone-only build on each surface.
+func TestRepoSnapshotSurfaces(t *testing.T) {
+	e := newBuildEnv(t, "snapshot-surfaces")
+	e.setEnvironment("acme/zeta", depsStep, nil)
+	e.startSession("acme/plain")
+	e.runOnce()
+	e.runOnce()
+	plain := e.builds("acme/plain")[0]
+	mux := http.NewServeMux()
+	e.svc.RegisterREST(mux)
+	serve := func(method, path, who string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(method, path, nil).WithContext(caller(who)))
+		return rec
+	}
+	rec := serve(http.MethodGet, "/v1/agent-repo-environments?ownerId="+e.ws, "alice")
+	var list struct {
+		Environments []map[string]any `json:"environments"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.Environments) != 2 {
+		t.Fatalf("REST list = %d %s", rec.Code, rec.Body.String())
+	}
+	got, zeta := list.Environments[0], list.Environments[1]
+	if got["repo"] != "acme/plain" || got["version"] != store.AgentRepoEnvironmentCloneOnlyVersion || fmt.Sprint(got["setup"]) != "[]" ||
+		got["latestBuild"].(map[string]any)["id"] != plain.ID {
+		t.Fatalf("REST list's repository with no environment = %v", got)
+	}
+	if _, ok := got["updatedAt"]; ok {
+		t.Fatalf("a repository with no environment has updatedAt: %v", got)
+	}
+	if zeta["repo"] != "acme/zeta" || zeta["updatedAt"] == nil {
+		t.Fatalf("REST list's environment = %v", zeta)
+	}
+	if rec := serve(http.MethodPost, "/v1/agent-repo-environments/acme/plain/builds?ownerId="+e.ws, "root"); rec.Code != http.StatusAccepted ||
+		!strings.Contains(rec.Body.String(), `"version":"`+store.AgentRepoEnvironmentCloneOnlyVersion+`"`) {
+		t.Fatalf("REST Build now = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := serve(http.MethodPost, "/v1/agent-repo-environments/acme/unused/builds?ownerId="+e.ws, "root"); rec.Code != http.StatusNotFound ||
+		!strings.Contains(rec.Body.String(), "AGENT_REPO_ENVIRONMENT_NOT_FOUND") {
+		t.Fatalf("REST Build now of an unused repository = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// The REST Build now's build is the newest now.
+	schema := environmentSchema(t, e.svc)
+	result := graphql.Do(graphql.Params{Schema: schema, Context: caller("alice"), RequestString: fmt.Sprintf(`{
+		agentRepoEnvironments(ownerId: %q) { environments { repo version setup { name } updatedAt latestBuild { id } } }
+	}`, e.ws)})
+	data, _ := json.Marshal(result.Data)
+	if want := fmt.Sprintf(`{"latestBuild":{"id":%q},"repo":"acme/plain","setup":[],"updatedAt":null,"version":%q}`, e.builds("acme/plain")[0].ID, store.AgentRepoEnvironmentCloneOnlyVersion); len(result.Errors) != 0 || !strings.Contains(string(data), want) {
+		t.Fatalf("GraphQL list = %s / %v, want %s", data, result.Errors, want)
+	}
+	result = graphql.Do(graphql.Params{Schema: schema, Context: caller("root"), RequestString: fmt.Sprintf(`mutation { buildAgentRepoEnvironment(ownerId: %q, repo: "acme/plain") { version trigger } }`, e.ws)})
+	if data, _ := json.Marshal(result.Data); len(result.Errors) != 0 || !strings.Contains(string(data), store.AgentRepoEnvironmentCloneOnlyVersion) {
+		t.Fatalf("GraphQL Build now = %s / %v", data, result.Errors)
+	}
+
+	client := newMCPClient(t, caller("root"), e.svc)
+	res, err := client.CallTool(caller("root"), &mcp.CallToolParams{Name: "list_agent_repo_environments", Arguments: map[string]any{"ownerId": e.ws}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP list = %+v / %v", res, err)
+	}
+	listed, _ := json.Marshal(res.StructuredContent)
+	if !strings.Contains(string(listed), `"repo":"acme/plain"`) {
+		t.Fatalf("MCP list = %s", listed)
+	}
+	res, err = client.CallTool(caller("root"), &mcp.CallToolParams{Name: "build_agent_repo_environment", Arguments: map[string]any{"ownerId": e.ws, "repo": "acme/plain"}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP Build now = %+v / %v", res, err)
 	}
 }
 

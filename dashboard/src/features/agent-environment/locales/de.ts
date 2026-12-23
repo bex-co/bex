@@ -576,6 +576,11 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
     description:
       "Repository row summary (and the read-only dialog) when the environment has no checks",
   },
+  "agentEnvironment.repoEnvs.noEnvironmentSummary": {
+    message: "Keine Umgebung · Sitzungen starten von einem Klon davon",
+    description:
+      "Repository row summary for a repository listed with no environment because a session or automation used it in the last 7 days: its sessions start from a clone-only snapshot (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.editLabel": {
     message: "{repo} bearbeiten",
     description:
@@ -882,6 +887,11 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
     message: "Tägliche Aktualisierung",
     description: "What queued a build: the daily rebuild",
   },
+  "agentEnvironment.repoEnvs.builds.trigger.firstUse": {
+    message: "Erste Sitzung",
+    description:
+      "What queued a build: a session's first use of a repository that never built (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.builds.failure.setupFailed": {
     message: "Ein Setup-Schritt ist fehlgeschlagen.",
     description:
@@ -932,7 +942,7 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.buildNow": {
     message: "Jetzt bauen",
     description:
-      "Button that queues a build of the repository's setup steps (admins only)",
+      "Button that queues a build of the repository: its setup steps, or a clone alone with none (admins only)",
   },
   "agentEnvironment.repoEnvs.builds.snapshotNote": {
     message:
@@ -946,12 +956,6 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.forbidden": {
     message: "Nur Workspace-Admins können einen Build starten.",
     description: "Build now refused with FORBIDDEN",
-  },
-  "agentEnvironment.repoEnvs.builds.nothingToBuild": {
-    message:
-      "Diese Umgebung hat keine Setup-Schritte, daher gibt es nichts zu bauen. Checks benötigen keinen Build.",
-    description:
-      "Build now on a checks-only environment (also AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD)",
   },
   "agentEnvironment.repoEnvs.builds.queued": {
     message: "Build von {repo} in die Warteschlange gestellt",
@@ -987,7 +991,7 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noneLog": {
     message:
-      "Dieses Repository wurde noch nicht gebaut. „Jetzt bauen“ führt seine Setup-Schritte einmal aus und behält das Ergebnis als Snapshot.",
+      "Dieses Repository wurde noch nicht gebaut. „Jetzt bauen“ klont es, führt seine Setup-Schritte aus, falls es welche hat, und behält das Ergebnis als Snapshot.",
     description: "Build log panel when the repository has no builds",
   },
   "agentEnvironment.repoEnvs.builds.historyLabel": {
@@ -1014,7 +1018,7 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.notBuilt": {
     message: "Noch nicht gebaut",
-    description: "Repository row: has setup steps but no build yet",
+    description: "Repository row: the repository has no build yet",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.queued": {
     message:
@@ -1025,6 +1029,12 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "Die Setup-Schritte laufen. Ihr Log erscheint hier, sobald der Build abgeschlossen ist.",
     description: "Build log of a running build",
+  },
+  "agentEnvironment.repoEnvs.builds.noSteps.success": {
+    message:
+      "Dieser Build hat keine Setup-Schritte ausgeführt: Sein Snapshot ist ein Klon des Repositorys.",
+    description:
+      "Build log of a successful build with no steps: a clone alone, of a repository with no setup steps (ADR111 D12)",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:

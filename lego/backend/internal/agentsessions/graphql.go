@@ -846,7 +846,7 @@ var repoEnvironmentGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"repo":    gqlutil.ReqStrField(func(v RepoEnvironment) any { return v.Repo }),
 		"setup":   gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(repoStepGQLType))), func(v RepoEnvironment) any { return v.Setup }),
 		"checks":  gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(repoStepGQLType))), func(v RepoEnvironment) any { return v.Checks }),
-		"version": &graphql.Field{Type: graphql.NewNonNull(graphql.String), Description: "The SHA-256 of the setup steps; a build of another version is stale.", Resolve: gqlutil.Field(func(v RepoEnvironment) any { return v.Version })},
+		"version": &graphql.Field{Type: graphql.NewNonNull(graphql.String), Description: "The SHA-256 of the setup steps' JSON (of [] with none); a build of another version is stale.", Resolve: gqlutil.Field(func(v RepoEnvironment) any { return v.Version })},
 		"latestBuild": &graphql.Field{Type: repoEnvironmentBuildGQLType, Description: "The newest build of the repository's environment, if it has one.", Resolve: gqlutil.Field(func(v RepoEnvironment) any {
 			if v.LatestBuild == nil {
 				return nil
@@ -1067,7 +1067,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 		"agentRepoEnvironments": &graphql.Field{
 			Type:        graphql.NewNonNull(repoEnvironmentListGQLType),
-			Description: "The workspace's repository environments (setup steps and checks).",
+			Description: "The workspace's repository environments (setup steps and checks), then each repository a session or automation used in the last 7 days with none, with no steps and no updatedAt, by name.",
 			Args:        graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.RepoEnvironments(p.Context, gqlutil.Str(p.Args, "ownerId"))

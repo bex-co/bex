@@ -52,6 +52,9 @@ const (
 	// session's driver which build its image came from (ADR111 D1, D4).
 	buildModeEnv = "BEX_AGENT_MODE"
 	prebuiltEnv  = "BEX_REPO_PREBUILT"
+	// repoSnapshotWindow is how long a repository keeps its snapshot after a
+	// session of the workspace was last active on it (ADR111 D12).
+	repoSnapshotWindow = 7 * 24 * time.Hour
 
 	// CodeRepoEnvironmentBuildRateLimited refuses a build past the
 	// repository's starts in 24 hours (ADR111 D3).
@@ -64,6 +67,9 @@ const (
 	buildTriggerSecretChanged    = "secret_changed"
 	buildTriggerManual           = "manual"
 	buildTriggerRefresh          = "refresh"
+	// buildTriggerFirstUse is a session's dispatch on a repository that never
+	// built (ADR111 D12).
+	buildTriggerFirstUse = "first_use"
 )
 
 // The failure codes of a failed build (ADR111 D2).
@@ -94,7 +100,8 @@ type RepoEnvironmentBuild struct {
 	Repo    string `json:"repo"`
 	// Version is the environment version the build baked (ADR111 D7).
 	Version string `json:"version"`
-	// Trigger is environment_saved, secret_changed, manual or refresh.
+	// Trigger is environment_saved, secret_changed, manual, refresh or
+	// first_use.
 	Trigger string `json:"trigger"`
 	// Status is queued, building, success, failed or cancelled (ADR111 D2).
 	Status        string `json:"status"`
@@ -137,19 +144,25 @@ type RepoEnvironmentBuildStore interface {
 	RetainAgentRepoEnvironmentBuilds(ctx context.Context, workspaceID, repo string, keepImages, keepRecords int) error
 	ClaimAgentRepoEnvironmentBuildPurges(ctx context.Context, p store.AgentRepoEnvironmentBuildPurge) ([]store.AgentRepoEnvironmentBuild, error)
 	ClearAgentRepoEnvironmentBuildImage(ctx context.Context, id string) error
-	AgentRepoEnvironmentRefreshes(ctx context.Context) ([]store.AgentRepoEnvironmentRefresh, error)
+	AgentRepoEnvironmentRefreshes(ctx context.Context, window time.Duration) ([]store.AgentRepoEnvironmentRefresh, error)
+	AgentRepoSnapshotInUse(ctx context.Context, workspaceID, repo string, window time.Duration) (bool, error)
+	AgentRepoSnapshotRepositories(ctx context.Context, workspaceID string, window time.Duration) ([]string, error)
+	RetireUnusedAgentRepoEnvironmentBuilds(ctx context.Context, window time.Duration) (int64, error)
+	AgentRepoEnvironmentBuildsToRebase(ctx context.Context, baseImage string, limit int) ([]store.AgentRepoEnvironmentBuild, error)
+	RecordAgentRepoEnvironmentBuildRebase(ctx context.Context, buildID, baseImage, digest string) error
 	SetAgentSessionEnvironmentBuild(ctx context.Context, sessionID, buildID string) error
 }
 
 // BuildSandboxes is the sandbox side of a build (*sandbox.AgentSessionLifecycle):
-// the builder, its status, its commit into an image, its teardown, and the
-// image's deletion.
+// the builder, its status, its commit into an image, its teardown, the
+// image's re-base onto a newer agent image, and its deletion.
 type BuildSandboxes interface {
 	CreateAgentBuildSandbox(ctx context.Context, workspaceID, buildID, repository string, egress sessionegress.Egress, driverEnv map[string]string) (sandbox.Sandbox, error)
 	ReadAgentBuildStatus(ctx context.Context, workspaceID, buildID, sandboxID string) (string, error)
 	CommitAgentBuildSandbox(ctx context.Context, workspaceID, buildID, sandboxID string) (sandbox.AgentImageCommit, error)
 	TerminateAgentBuildSandbox(ctx context.Context, workspaceID, buildID, sandboxID string) error
 	DeleteAgentBuildImage(ctx context.Context, workspaceID, buildID string) error
+	RebaseAgentBuildImage(ctx context.Context, workspaceID, buildID, digest, fromBase, toBase string) (string, error)
 	AgentTemplateImage(template string) string
 }
 
@@ -241,8 +254,11 @@ func (s *Service) RepoEnvironmentBuild(ctx context.Context, ownerID, buildID str
 }
 
 // BuildRepoEnvironment queues a build of the repository's environment now
-// (admins only): Devin's "Build snapshot". A build already queued is
-// replaced; a running one finishes first.
+// (admins only): Devin's "Build snapshot". A repository with no setup steps,
+// or no environment, gets a clone-only build (ADR111 D12), as long as it
+// keeps a snapshot: one with no environment that no session or automation
+// uses is not found. A build already queued is replaced; a running one
+// finishes first.
 func (s *Service) BuildRepoEnvironment(ctx context.Context, ownerID, repo string) (RepoEnvironmentBuild, error) {
 	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanManage, ownerID, agentsession.RepoEnvironmentBuildAuditTarget)
 	if err != nil {
@@ -262,14 +278,17 @@ func (s *Service) BuildRepoEnvironment(ctx context.Context, ownerID, repo string
 	if err := s.RequireBillingFor(ctx, workspaceID, true); err != nil {
 		return RepoEnvironmentBuild{}, err
 	}
-	row, err := s.queueBuild(ctx, workspaceID, repo, buildTriggerManual, false)
+	used, err := s.RepoBuilds.AgentRepoSnapshotInUse(ctx, workspaceID, repo, repoSnapshotWindow)
+	if err != nil {
+		return RepoEnvironmentBuild{}, core.HideCause(core.NewAgentSessionDependencyUnavailableError(), err)
+	}
+	if !used {
+		return RepoEnvironmentBuild{}, core.NewNotFoundError("AGENT_REPO_ENVIRONMENT_NOT_FOUND",
+			"this repository has no environment, and no session or automation of this workspace used it in the last 7 days", map[string]any{"repo": repo})
+	}
+	row, err := s.queueBuild(ctx, workspaceID, repo, buildTriggerManual)
 	var rate *store.AgentRepoEnvironmentBuildRateError
 	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return RepoEnvironmentBuild{}, errRepoEnvironmentNotFound()
-	case errors.Is(err, store.ErrAgentRepoEnvironmentNothingToBuild):
-		return RepoEnvironmentBuild{}, core.NewBadRequestError("AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD",
-			"this repository's environment has no setup steps, so there is nothing to build", map[string]any{"repo": repo})
 	case errors.As(err, &rate):
 		return RepoEnvironmentBuild{}, core.NewTooManyRequestsError(CodeRepoEnvironmentBuildRateLimited,
 			fmt.Sprintf("this repository already started %d builds in the last 24 hours; the next may start at %s", rate.Limit, rate.NextAt.UTC().Format(time.RFC3339)),
@@ -281,27 +300,54 @@ func (s *Service) BuildRepoEnvironment(ctx context.Context, ownerID, repo string
 }
 
 // queueBuild queues a build of the repository's current environment under
-// the repository's rate limit; ifIdle leaves a queued or running build alone.
-func (s *Service) queueBuild(ctx context.Context, workspaceID, repo, trigger string, ifIdle bool) (store.AgentRepoEnvironmentBuild, error) {
+// the repository's rate limit. The refresh leaves a queued or running build
+// alone, and a first use leaves a repository that ever built alone.
+func (s *Service) queueBuild(ctx context.Context, workspaceID, repo, trigger string) (store.AgentRepoEnvironmentBuild, error) {
 	return s.RepoBuilds.QueueAgentRepoEnvironmentBuild(ctx, store.NewAgentRepoEnvironmentBuild{
-		WorkspaceID: workspaceID, Repo: repo, Trigger: trigger, IfIdle: ifIdle,
+		WorkspaceID: workspaceID, Repo: repo, Trigger: trigger,
+		IfIdle: trigger == buildTriggerRefresh, IfNeverBuilt: trigger == buildTriggerFirstUse,
 		RateLimit: repoEnvironmentBuildRateLimit, RateWindow: repoEnvironmentBuildRateWindow,
 	})
 }
 
 // triggerBuild queues a build for an event (an environment save, a secret
-// change). It never fails the event: a repository with nothing to build is
-// skipped, and a refused build is logged — the daily refresh rebuilds a
-// version that never built. A workspace the daily refresh would skip (no
-// payment method, or billing enforcement) queues nothing either (w22/m1211).
+// change, a session's first use of a repository). It never fails the event:
+// a refused build is logged, and the daily refresh rebuilds a version that
+// never built. A secret change rebuilds only a repository with setup steps,
+// since a clone-only build runs none that could read it. A workspace the
+// daily refresh would skip (no payment method, or billing enforcement)
+// queues nothing either (w22/m1211).
 func (s *Service) triggerBuild(ctx context.Context, workspaceID, repo, trigger string) {
 	if !s.buildsEnabled() || s.RequireBillingFor(ctx, workspaceID, true) != nil {
 		return
 	}
-	_, err := s.queueBuild(ctx, workspaceID, repo, trigger, false)
-	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrAgentRepoEnvironmentNothingToBuild) {
+	if trigger == buildTriggerSecretChanged {
+		env, err := s.RepoEnvs.GetAgentRepoEnvironment(ctx, workspaceID, repo)
+		if err != nil || env.SetupSteps == 0 {
+			return
+		}
+	}
+	_, err := s.queueBuild(ctx, workspaceID, repo, trigger)
+	if err != nil && !errors.Is(err, store.ErrAgentRepoEnvironmentBuildBusy) {
 		log.Printf("agent repo environment builds: %s build not queued (workspace=%s repo=%s): %v", trigger, workspaceID, repo, err)
 	}
+}
+
+// firstUseBuild queues a clone-only build of a repository a session was just
+// dispatched on when the repository never built (ADR111 D12), so the next
+// session on it boots from a snapshot. The dispatch that triggered it cloned
+// as before and is never failed by it.
+func (s *Service) firstUseBuild(ctx context.Context, record store.AgentSession, image sandbox.AgentImage, retained *store.AgentRetainedImage) {
+	if record.Repo == "" || image.ID != "" || retained != nil || !s.buildsEnabled() {
+		return
+	}
+	// Most dispatches that get here are on a repository that built before
+	// (its build is running, failed or not yet re-based): one indexed read
+	// spares them the billing reads and the queue's transaction.
+	if built, err := s.RepoBuilds.AgentRepoEnvironmentBuilds(ctx, record.WorkspaceID, record.Repo, 1); err != nil || len(built) > 0 {
+		return
+	}
+	s.triggerBuild(ctx, record.WorkspaceID, record.Repo, buildTriggerFirstUse)
 }
 
 // latestBuilds is each repository's newest build in the workspace, for the
@@ -324,12 +370,13 @@ func (s *Service) latestBuilds(ctx context.Context, workspaceID string) map[stri
 }
 
 // prebuiltImage is the image a session's sandbox boots from (ADR111 D4): the
-// newest successful build of the environment's current version, run on the
-// agent image the session's template boots, whose image is not retired.
-// Without one the session runs phase 1; so does a read failure, which is
-// logged.
+// newest successful build of the environment's current version, run on or
+// re-based onto the agent image the session's template boots, whose image is
+// not retired. A repository with no setup steps, or no environment, boots its
+// clone-only build (D12). Without one the session clones and runs phase 1;
+// so does a read failure, which is logged.
 func (s *Service) prebuiltImage(ctx context.Context, env store.AgentRepoEnvironment, template string) sandbox.AgentImage {
-	if s.RepoBuilds == nil || s.Builders == nil || env.SetupSteps == 0 {
+	if s.RepoBuilds == nil || s.Builders == nil || env.Repo == "" || env.Version == "" {
 		return sandbox.AgentImage{}
 	}
 	base := s.Builders.AgentTemplateImage(template)

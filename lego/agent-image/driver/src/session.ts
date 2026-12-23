@@ -50,7 +50,7 @@ import { TurnLogSink } from "./turn-log.js";
 import { TurnBound } from "./turn-bound.js";
 import { activityIntervalMs, watchActivity } from "./activity.js";
 import { SecretRedactor } from "./redact.js";
-import type { BootTimer } from "./boot.js";
+import type { BootReport, BootTimer } from "./boot.js";
 
 interface RunTurnOptions {
   prompt?: string;
@@ -163,16 +163,15 @@ export async function markTurnFailed(
     error: new SecretRedactor(config.secretValues).redactString(
       describeError(error),
     ),
-    ...bootReport(boot),
+    ...statusBoot(boot),
   });
 }
 
-// bootReport is a status's `boot`: the phases of the sandbox's boot that
-// ended (boot.ts), on the turn the sandbox was started for only.
-function bootReport(boot: BootTimer | undefined): {
-  boot?: BootTimer["phases"];
-} {
-  return boot ? { boot: boot.phases } : {};
+// statusBoot is a status's `boot`: the phases of the sandbox's boot that
+// ended and where its checkout came from (boot.ts), on the turn the sandbox
+// was started for only.
+function statusBoot(boot: BootTimer | undefined): { boot?: BootReport } {
+  return boot ? { boot: { ...boot.phases, source: boot.source } } : {};
 }
 
 // markEditorReady records that an editor's sandbox (BEX_AGENT_EDITOR, ADR054
@@ -374,7 +373,7 @@ export async function runHeadlessTurn(
       sessionId: provider?.sessionId ?? null,
       ...(provider ? { resume: provider.resume } : {}),
       ...(git ? { git } : {}),
-      ...bootReport(boot),
+      ...statusBoot(boot),
     };
     await writeStatus(config.statusPath, status);
     return { ...status, usage: promptResponse?.usage ?? {} } as TurnResult;
@@ -552,7 +551,7 @@ export async function runHeadlessTurn(
       ...(resumedFrom ? { resumedFrom } : {}),
       ...(delivery ? { git: delivery } : {}),
       ...(output ? { output } : {}),
-      ...bootReport(boot),
+      ...statusBoot(boot),
     };
     await writeStatus(config.statusPath, status);
     return { ...status, usage: promptResponse?.usage ?? {} } as TurnResult;
@@ -596,7 +595,7 @@ export async function runHeadlessTurn(
         ? { code: providerFailure.code, cause: providerFailure.cause }
         : {}),
       ...(git ? { git } : {}),
-      ...bootReport(boot),
+      ...statusBoot(boot),
     });
     throw terminalError;
   } finally {

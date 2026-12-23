@@ -36,7 +36,13 @@ import {
   type BuildConfig,
 } from "../src/config.js";
 import type { RepoStep } from "../src/repo-setup.js";
-import { git, seedBareRemote, tempConfig } from "./helpers.js";
+import {
+  git,
+  httpRemote,
+  missingObjects,
+  seedBareRemote,
+  tempConfig,
+} from "./helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mainScript = path.join(here, "..", "src", "main.ts");
@@ -232,6 +238,42 @@ test("a build clones the default branch, runs setup, scrubs its run state and id
   assert.deepEqual(children, [], "a child is running");
   child.kill("SIGTERM");
   assert.equal(await exited, 0);
+});
+
+// ADR111 D1, D12: a repository with no setup steps builds a clone-only
+// image, cloned as a session clones: its history without the files of 1 MiB
+// or more, which a session fetches from origin when it reads one.
+test("a clone-only build clones with the session filter and runs no step", async (t) => {
+  const { remote, cwd, repoUrl } = await httpRemote(t);
+  const { root } = await tempConfig();
+  const status = await build({
+    cwd,
+    repoUrl,
+    repository: "acme/widgets",
+    repoEnvironment: { setup: [], checks: [] },
+    statusPath: path.join(root, "run", "status.json"),
+    sessionLogPath: path.join(root, "log", "session.jsonl"),
+    prRecordPath: path.join(root, "run", "pull-request.json"),
+    resultRecordPath: path.join(root, "run", "result.json"),
+    secretValues: new Map(),
+  });
+  assert.equal(status.state, "succeeded");
+  assert.deepEqual(status.state === "succeeded" && status.build, {
+    head: git(remote, ["rev-parse", "main"]),
+    steps: [],
+  });
+  assert.equal(
+    git(cwd, ["config", "remote.origin.partialclonefilter"]),
+    "blob:limit=1048576",
+  );
+  assert.equal(git(cwd, ["config", "remote.origin.promisor"]), "true");
+  assert.deepEqual(missingObjects(cwd), [
+    git(remote, ["rev-parse", "main~1:large.bin"]),
+  ]);
+  assert.equal(
+    git(cwd, ["remote", "get-url", "origin"]),
+    "https://github.com/acme/widgets.git",
+  );
 });
 
 test("a step that exits non-zero fails the build setup_failed, naming it, with the steps so far", async () => {

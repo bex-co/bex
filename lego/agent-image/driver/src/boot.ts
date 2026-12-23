@@ -33,11 +33,22 @@
 // A checkout that is already there (a snapshot build's image, a stopped
 // turn's disk) has no clone, so its checkout includes the driver starting;
 // a session with no repository has neither, so its setup does.
+//
+// The report's `source` says where the checkout came from, and bex-api
+// labels every phase with it (ADR111 D12):
+//
+//   clone     the driver cloned the repository
+//   snapshot  the sandbox booted from a snapshot build's image
+//   disk      the checkout was already there otherwise (a stopped turn's disk)
+//   none      the session has no repository
 
 export type BootPhase = "clone" | "checkout" | "setup" | "first_model_request";
 
+export type BootSource = "clone" | "snapshot" | "disk" | "none";
+
 export class BootTimer {
   readonly phases: Partial<Record<BootPhase, number>> = {};
+  source: BootSource = "none";
   private last = 0;
 
   // now is in milliseconds; the default counts from the process's start.
@@ -52,3 +63,9 @@ export class BootTimer {
     this.last = now;
   }
 }
+
+// BootReport is a status's `boot`: the phases that ended and the checkout's
+// source.
+export type BootReport = Partial<Record<BootPhase, number>> & {
+  source: BootSource;
+};

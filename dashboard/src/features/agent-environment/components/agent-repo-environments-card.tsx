@@ -25,15 +25,13 @@ import { AgentRepoEnvironmentBuildsDialog } from "@/features/agent-environment/c
 import { RepoEnvironmentBuildBadge } from "@/features/agent-environment/components/repo-environment-build-badge";
 import {
   REPO_ENVIRONMENTS_ANCHOR,
+  hasEnvironment,
   repoEnvironmentErrorKey,
   type RepoEnvironmentView,
   type RepoStep,
   type RepoEnvironmentInput,
 } from "@/features/agent-environment/lib/repo-environments";
-import {
-  buildInstant,
-  hasBuilds,
-} from "@/features/agent-environment/lib/repo-environment-builds";
+import { buildInstant } from "@/features/agent-environment/lib/repo-environment-builds";
 
 /**
  * Settings → Repository environments (ADR109): per repository, the setup
@@ -42,9 +40,14 @@ import {
  * sessions see the list and can open an environment; only admins add, edit or
  * delete one. Each save replaces the repository's whole environment.
  *
- * A repository with setup steps also shows its newest build (ADR111): the
- * snapshot its sessions boot from. Its build log opens from the row, where
- * admins also start a build.
+ * The list also holds each repository a session or automation used in the
+ * last 7 days with no environment (ADR111 D12), as Devin's blueprint page lists
+ * a repository "Included" with no blueprint: its sessions boot from a clone of
+ * it. Admins add its environment from its row; there is nothing to delete.
+ *
+ * Every row shows its newest build (ADR111): the snapshot its sessions boot
+ * from, of its setup steps or, with none, of its clone alone. Its build log
+ * opens from the row, where admins also start a build.
  */
 export function AgentRepoEnvironmentsCard({ ownerId }: { ownerId: string }) {
   const { t } = useTranslations();
@@ -63,7 +66,11 @@ export function AgentRepoEnvironmentsCard({ ownerId }: { ownerId: string }) {
     environments.find((env) => env.repo === buildsRepo) ?? null;
 
   if (loading) {
-    return <AgentRepoEnvironmentsCardSkeleton canManage={loaded ? canManage : null} />;
+    return (
+      <AgentRepoEnvironmentsCardSkeleton
+        canManage={loaded ? canManage : null}
+      />
+    );
   }
 
   async function save(repo: string, environment: RepoEnvironmentInput) {
@@ -139,12 +146,10 @@ export function AgentRepoEnvironmentsCard({ ownerId }: { ownerId: string }) {
                   </div>
                   <RepoEnvironmentSummary environment={env} />
                 </div>
-                {hasBuilds(env) ? (
-                  <BuildsButton
-                    repo={env.repo}
-                    onClick={() => setBuildsRepo(env.repo)}
-                  />
-                ) : null}
+                <BuildsButton
+                  repo={env.repo}
+                  onClick={() => setBuildsRepo(env.repo)}
+                />
                 <Button
                   type="button"
                   variant="ghost"
@@ -177,7 +182,11 @@ export function AgentRepoEnvironmentsCard({ ownerId }: { ownerId: string }) {
                     <Eye className="size-4" />
                   )}
                 </Button>
-                {canManage ? (
+                {!canManage ? null : !hasEnvironment(env) ? (
+                  // Nothing to delete: the gap keeps the row's buttons in
+                  // line with the rows above and below.
+                  <span className="size-7 shrink-0" aria-hidden="true" />
+                ) : (
                   <ConfirmDialog
                     open={deleting === env.repo}
                     onOpenChange={(open) => setDeleting(open ? env.repo : null)}
@@ -205,7 +214,7 @@ export function AgentRepoEnvironmentsCard({ ownerId }: { ownerId: string }) {
                     pending={saving && deleting === env.repo}
                     onConfirm={() => void confirmDelete(env.repo)}
                   />
-                ) : null}
+                )}
               </li>
             ))}
           </ul>
@@ -243,7 +252,11 @@ export function AgentRepoEnvironmentsCard({ ownerId }: { ownerId: string }) {
         <AgentRepoEnvironmentDialog
           key={dialog.kind === "create" ? "create" : dialog.environment.repo}
           target={dialog}
-          existingRepos={environments.map((env) => env.repo)}
+          // A repository listed only because sessions use it can still be
+          // given an environment.
+          existingRepos={environments
+            .filter(hasEnvironment)
+            .map((env) => env.repo)}
           onOpenChange={(open) => {
             if (!open) setDialog(null);
           }}
@@ -292,15 +305,14 @@ function BuildsButton({
 }
 
 /**
- * The row's newest build: its status and how long ago it last changed. A
- * repository with setup steps that never built says so; a checks-only one
- * shows nothing, since it never builds (ADR111 D1).
+ * The row's newest build: its status and how long ago it last changed, or
+ * that the repository never built. Every listed repository builds, one with
+ * no setup steps as a clone alone (ADR111 D12).
  */
 function LatestBuild({ environment }: { environment: RepoEnvironmentView }) {
   const { t } = useTranslations();
   const build = environment.latestBuild;
   if (!build) {
-    if (!hasBuilds(environment)) return null;
     return (
       <span
         className="text-muted-foreground shrink-0 text-xs"
@@ -326,7 +338,11 @@ function LatestBuild({ environment }: { environment: RepoEnvironmentView }) {
   );
 }
 
-/** A row's second line: its setup steps, then its checks, by name. */
+/**
+ * A row's second line: its setup steps, then its checks, by name; or, for a
+ * repository with no environment, that its sessions boot from a clone of it
+ * (ADR111 D12).
+ */
 function RepoEnvironmentSummary({
   environment,
 }: {
@@ -346,7 +362,9 @@ function RepoEnvironmentSummary({
           names: names(environment.checks),
         })
       : t("agentEnvironment.repoEnvs.noChecks");
-  const summary = `${setup} · ${checks}`;
+  const summary = hasEnvironment(environment)
+    ? `${setup} · ${checks}`
+    : t("agentEnvironment.repoEnvs.noEnvironmentSummary");
   return (
     <p
       className="text-muted-foreground truncate text-xs"

@@ -547,6 +547,11 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
     description:
       "Repository row summary (and the read-only dialog) when the environment has no checks",
   },
+  "agentEnvironment.repoEnvs.noEnvironmentSummary": {
+    message: "没有环境 · 会话从它的克隆启动",
+    description:
+      "Repository row summary for a repository listed with no environment because a session or automation used it in the last 7 days: its sessions start from a clone-only snapshot (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.editLabel": {
     message: "编辑 {repo}",
     description:
@@ -843,6 +848,11 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
     message: "每日刷新",
     description: "What queued a build: the daily rebuild",
   },
+  "agentEnvironment.repoEnvs.builds.trigger.firstUse": {
+    message: "首次会话",
+    description:
+      "What queued a build: a session's first use of a repository that never built (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.builds.failure.setupFailed": {
     message: "某个设置步骤失败了。",
     description:
@@ -890,7 +900,7 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.buildNow": {
     message: "立即构建",
     description:
-      "Button that queues a build of the repository's setup steps (admins only)",
+      "Button that queues a build of the repository: its setup steps, or a clone alone with none (admins only)",
   },
   "agentEnvironment.repoEnvs.builds.snapshotNote": {
     message:
@@ -904,11 +914,6 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.forbidden": {
     message: "只有工作区管理员可以启动构建。",
     description: "Build now refused with FORBIDDEN",
-  },
-  "agentEnvironment.repoEnvs.builds.nothingToBuild": {
-    message: "此环境没有设置步骤，因此无需构建；检查项不需要构建。",
-    description:
-      "Build now on a checks-only environment (also AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD)",
   },
   "agentEnvironment.repoEnvs.builds.queued": {
     message: "已将 {repo} 的构建加入队列",
@@ -943,7 +948,7 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noneLog": {
     message:
-      "此仓库尚未构建。“立即构建”会运行一次设置步骤，并将结果保存为快照。",
+      "此仓库尚未构建。“立即构建”会克隆它，运行其设置步骤（如有），并将结果保存为快照。",
     description: "Build log panel when the repository has no builds",
   },
   "agentEnvironment.repoEnvs.builds.historyLabel": {
@@ -970,7 +975,7 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.notBuilt": {
     message: "尚未构建",
-    description: "Repository row: has setup steps but no build yet",
+    description: "Repository row: the repository has no build yet",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.queued": {
     message: "此构建正在等待启动。构建与会话共享工作区的智能体沙箱上限。",
@@ -979,6 +984,11 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.noSteps.building": {
     message: "设置步骤正在运行，构建完成后日志会显示在这里。",
     description: "Build log of a running build",
+  },
+  "agentEnvironment.repoEnvs.builds.noSteps.success": {
+    message: "此构建没有运行设置步骤：其快照是仓库的克隆。",
+    description:
+      "Build log of a successful build with no steps: a clone alone, of a repository with no setup steps (ADR111 D12)",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:

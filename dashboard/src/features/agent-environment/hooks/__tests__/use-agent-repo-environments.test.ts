@@ -47,6 +47,7 @@ vi.mock("@apollo/client/react", () => ({
               { __typename: "AgentRepoStep", name: "test", run: "npm test" },
             ],
             latestBuild: latest.status ? latestBuild(latest.status) : null,
+            updatedAt: "2026-11-14T08:00:00Z",
           },
           {
             __typename: "AgentRepoEnvironment",
@@ -57,6 +58,17 @@ vi.mock("@apollo/client/react", () => ({
               { __typename: "AgentRepoStep", name: "test", run: "npm test" },
             ],
             latestBuild: null,
+            updatedAt: "2026-11-14T08:30:00Z",
+          },
+          // A repository a session used with no environment (ADR111 D12).
+          {
+            __typename: "AgentRepoEnvironment",
+            repo: "acme/worker",
+            version: "v0",
+            setup: [],
+            checks: [],
+            latestBuild: null,
+            updatedAt: null,
           },
         ],
       },
@@ -81,7 +93,7 @@ describe("useAgentRepoEnvironments", () => {
 
   // The list feeds the editor, whose save goes back as mutation input: a
   // __typename riding along would be refused as an unknown input field.
-  it("reads environments as plain steps, with their version and newest build", () => {
+  it("reads environments as plain steps, with their version, newest build and save time", () => {
     latest.status = "success";
     const { result } = renderHook(() => useAgentRepoEnvironments("tea-1"));
     expect(result.current.environments).toStrictEqual([
@@ -91,6 +103,7 @@ describe("useAgentRepoEnvironments", () => {
         setup: [{ name: "deps", run: "npm ci" }],
         checks: [{ name: "test", run: "npm test" }],
         latestBuild: latestBuild("success"),
+        updatedAt: "2026-11-14T08:00:00Z",
       },
       {
         repo: "acme/web",
@@ -98,6 +111,15 @@ describe("useAgentRepoEnvironments", () => {
         setup: [],
         checks: [{ name: "test", run: "npm test" }],
         latestBuild: null,
+        updatedAt: "2026-11-14T08:30:00Z",
+      },
+      {
+        repo: "acme/worker",
+        version: "v0",
+        setup: [],
+        checks: [],
+        latestBuild: null,
+        updatedAt: null,
       },
     ]);
   });

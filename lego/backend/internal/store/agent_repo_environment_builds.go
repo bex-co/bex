@@ -56,14 +56,26 @@ const (
 	buildCancelledSQL = "'" + AgentRepoEnvironmentBuildCancelled + "'"
 )
 
-var (
-	// ErrAgentRepoEnvironmentNothingToBuild is a build of an environment with
-	// no setup steps: it has nothing to bake (ADR111 D1).
-	ErrAgentRepoEnvironmentNothingToBuild = errors.New("agent repo environment has no setup steps")
-	// ErrAgentRepoEnvironmentBuildBusy is an only-if-idle queue for a
-	// repository that already has a build queued or running.
-	ErrAgentRepoEnvironmentBuildBusy = errors.New("agent repo environment build already queued or running")
-)
+// AgentRepoEnvironmentCloneOnlyVersion is the version of an empty setup
+// list: the SHA-256 of "[]", as UpsertAgentRepoEnvironment hashes it. A
+// repository with no environment, or one with checks only, has it, and its
+// build is a clone-only build (ADR111 D7, D12).
+const AgentRepoEnvironmentCloneOnlyVersion = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+
+// cloneOnlyVersionSQL is the clone-only version as a SQL literal.
+const cloneOnlyVersionSQL = "'" + AgentRepoEnvironmentCloneOnlyVersion + "'"
+
+// ErrAgentRepoEnvironmentBuildBusy is an only-if-idle queue for a repository
+// that already has a build queued or running, or an only-if-never-built
+// queue for one that has any build.
+var ErrAgentRepoEnvironmentBuildBusy = errors.New("agent repo environment build already queued or running")
+
+// CloneOnlyAgentRepoEnvironment is the environment of a repository that has
+// none: no setup steps, no checks, the clone-only version.
+func CloneOnlyAgentRepoEnvironment(workspaceID, repo string) AgentRepoEnvironment {
+	return AgentRepoEnvironment{WorkspaceID: workspaceID, Repo: repo, Setup: json.RawMessage("[]"), Checks: json.RawMessage("[]"),
+		Version: AgentRepoEnvironmentCloneOnlyVersion}
+}
 
 // AgentRepoEnvironmentBuildRateError is a queue past the repository's build
 // starts in the window; NextAt is when the next one may start.
@@ -147,33 +159,32 @@ type NewAgentRepoEnvironmentBuild struct {
 	// repository already has a build queued or running, rather than replacing
 	// the queued one: the daily refresh's mode.
 	IfIdle bool
+	// IfNeverBuilt queues nothing (ErrAgentRepoEnvironmentBuildBusy) when the
+	// repository has any build at all: a session's first use (ADR111 D12).
+	IfNeverBuilt bool
 }
 
 // QueueAgentRepoEnvironmentBuild queues a build of the repository's current
-// environment. A build already queued for it is cancelled, replaced by this
-// one; a running one is left alone (ADR111 D3). The environment must exist
-// (ErrNotFound) and have setup steps (ErrAgentRepoEnvironmentNothingToBuild);
-// past RateLimit starts in RateWindow it is an
-// *AgentRepoEnvironmentBuildRateError.
+// environment: a clone-only build when it has no setup steps or no
+// environment (ADR111 D12). A build already queued for it is cancelled,
+// replaced by this one; a running one is left alone (ADR111 D3). Past
+// RateLimit starts in RateWindow it is an *AgentRepoEnvironmentBuildRateError.
 func (s *PGStore) QueueAgentRepoEnvironmentBuild(ctx context.Context, in NewAgentRepoEnvironmentBuild) (AgentRepoEnvironmentBuild, error) {
 	var out AgentRepoEnvironmentBuild
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		if err := lockAgentRepoEnvironmentBuilds(ctx, tx, in.WorkspaceID, in.Repo); err != nil {
 			return err
 		}
-		var version string
-		var steps int
-		if err := tx.QueryRow(ctx, `SELECT version, jsonb_array_length(setup) FROM agent_repo_environments
-			WHERE workspace_id = $1 AND repo = $2`, in.WorkspaceID, in.Repo).Scan(&version, &steps); err != nil {
-			return classify("agent repo environment", err)
+		version := AgentRepoEnvironmentCloneOnlyVersion
+		if err := tx.QueryRow(ctx, `SELECT version FROM agent_repo_environments
+			WHERE workspace_id = $1 AND repo = $2`, in.WorkspaceID, in.Repo).Scan(&version); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
-		if steps == 0 {
-			return ErrAgentRepoEnvironmentNothingToBuild
-		}
-		if in.IfIdle {
+		if in.IfIdle || in.IfNeverBuilt {
 			var busy bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_repo_environment_builds
-				WHERE workspace_id = $1 AND repo = $2 AND status IN (`+buildQueuedSQL+`, `+buildBuildingSQL+`))`, in.WorkspaceID, in.Repo).Scan(&busy); err != nil {
+				WHERE workspace_id = $1 AND repo = $2 AND ($3 OR status IN (`+buildQueuedSQL+`, `+buildBuildingSQL+`)))`,
+				in.WorkspaceID, in.Repo, in.IfNeverBuilt).Scan(&busy); err != nil {
 				return err
 			}
 			if busy {
@@ -208,8 +219,7 @@ func (s *PGStore) QueueAgentRepoEnvironmentBuild(ctx context.Context, in NewAgen
 		return err
 	})
 	var rate *AgentRepoEnvironmentBuildRateError
-	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrAgentRepoEnvironmentNothingToBuild) ||
-		errors.Is(err, ErrAgentRepoEnvironmentBuildBusy) || errors.As(err, &rate) {
+	if errors.Is(err, ErrAgentRepoEnvironmentBuildBusy) || errors.As(err, &rate) {
 		return AgentRepoEnvironmentBuild{}, err
 	}
 	if err != nil {
@@ -241,8 +251,7 @@ const maxClaimCandidates = 32
 // ClaimAgentRepoEnvironmentBuild starts the oldest queued build whose
 // repository runs none, whose workspace runs fewer than PerWorkspace and has
 // a free agent sandbox slot, and returns it, or ErrNotFound when none may
-// start. A queued build whose environment was deleted or lost its setup steps
-// is cancelled on the way. Every replica claims: a workspace's counts are read
+// start. Every replica claims: a workspace's counts are read
 // under its advisory lock, taken with try so a claim skips a workspace another
 // is claiming in rather than waiting, and only the started row is locked.
 func (s *PGStore) ClaimAgentRepoEnvironmentBuild(ctx context.Context, limits AgentRepoEnvironmentBuildLimits) (ClaimedAgentRepoEnvironmentBuild, error) {
@@ -318,16 +327,13 @@ func admitBuild(ctx context.Context, tx pgx.Tx, workspaceID string, limits Agent
 }
 
 // startQueuedBuild starts one queued build with its environment's current
-// version, or returns nil: when another claim took it, or when its
-// environment has no setup steps left, which cancels it.
+// version, a clone-only build for a repository with no environment (ADR111
+// D12), or returns nil when another claim took it.
 func startQueuedBuild(ctx context.Context, tx pgx.Tx, id, workspaceID, repo string) (*ClaimedAgentRepoEnvironmentBuild, error) {
 	env, err := scanAgentRepoEnvironment(tx.QueryRow(ctx, `SELECT `+agentRepoEnvironmentColumns+`
-		FROM agent_repo_environments WHERE workspace_id = $1 AND repo = $2 AND jsonb_array_length(setup) > 0`, workspaceID, repo))
+		FROM agent_repo_environments WHERE workspace_id = $1 AND repo = $2`, workspaceID, repo))
 	if errors.Is(err, pgx.ErrNoRows) {
-		_, err = tx.Exec(ctx, `UPDATE agent_repo_environment_builds
-			SET status = `+buildCancelledSQL+`, failure_reason = $2, finished_at = now()
-			WHERE id = $1 AND status = `+buildQueuedSQL, id, buildNoSetupStepsReason)
-		return nil, err
+		env, err = CloneOnlyAgentRepoEnvironment(workspaceID, repo), nil
 	}
 	if err != nil {
 		return nil, err
@@ -495,14 +501,18 @@ type AgentRepoEnvironmentBuildRef struct {
 }
 
 // NewestAgentRepoEnvironmentBuildImage returns the repository's newest
-// successful build of version, run on baseImage, whose image a session may
-// still boot from (ADR111 D4), or ErrNotFound.
+// successful build of version whose image a session may still boot from and
+// that runs baseImage (ADR111 D4): one its builder ran on baseImage, with its
+// own image, or one re-based onto baseImage, with that image. Else
+// ErrNotFound.
 func (s *PGStore) NewestAgentRepoEnvironmentBuildImage(ctx context.Context, workspaceID, repo, version, baseImage string) (AgentRepoEnvironmentBuildRef, error) {
 	var out AgentRepoEnvironmentBuildRef
-	err := s.Pool.QueryRow(ctx, `SELECT id, image_digest FROM agent_repo_environment_builds
-		WHERE workspace_id = $1 AND repo = $2 AND version = $3 AND base_image = $4
-		  AND status = `+buildSuccessSQL+` AND image_digest IS NOT NULL AND image_deleted_at IS NULL
-		ORDER BY finished_at DESC, id DESC LIMIT 1`, workspaceID, repo, version, baseImage).Scan(&out.ID, &out.ImageDigest)
+	err := s.Pool.QueryRow(ctx, `SELECT b.id, CASE WHEN b.base_image = $4 THEN b.image_digest ELSE r.image_digest END
+		FROM agent_repo_environment_builds b
+		LEFT JOIN agent_repo_environment_build_rebases r ON r.build_id = b.id AND r.base_image = $4
+		WHERE b.workspace_id = $1 AND b.repo = $2 AND b.version = $3 AND (b.base_image = $4 OR r.build_id IS NOT NULL)
+		  AND b.status = `+buildSuccessSQL+` AND b.image_digest IS NOT NULL AND b.image_deleted_at IS NULL
+		ORDER BY b.finished_at DESC, b.id DESC LIMIT 1`, workspaceID, repo, version, baseImage).Scan(&out.ID, &out.ImageDigest)
 	if err != nil {
 		return AgentRepoEnvironmentBuildRef{}, classify("agent repo environment build", err)
 	}
@@ -582,10 +592,20 @@ func (s *PGStore) ClearAgentRepoEnvironmentBuildImage(ctx context.Context, id st
 	return err
 }
 
-// AgentRepoEnvironmentRefresh is an environment with setup steps and no
-// build queued or running, with its newest build if it has one: a candidate
-// for the daily refresh. Newest carries its status, failure code, version,
-// agent image and times.
+// agentRepoSnapshotSetSQL is the repositories that keep a snapshot (ADR111
+// D12), as (workspace_id, repo): every repository with an environment, every
+// one a session of the workspace was active on within the window ($1
+// seconds), and every one an enabled automation names. A session's
+// updated_at moves with each of its dispatches.
+const agentRepoSnapshotSetSQL = `SELECT workspace_id, repo FROM agent_repo_environments
+	UNION SELECT workspace_id, repo FROM agent_sessions WHERE repo <> '' AND updated_at > now() - make_interval(secs => $1)
+	UNION SELECT workspace_id, lower(template->>'repo') FROM agent_automations WHERE enabled AND coalesce(template->>'repo', '') <> ''`
+
+// AgentRepoEnvironmentRefresh is a repository that keeps a snapshot and has
+// no build queued or running, with its environment's version (the clone-only
+// version without one) and its newest build if it has one: a candidate for
+// the daily refresh. Newest carries its status, failure code, version, agent
+// image and times.
 type AgentRepoEnvironmentRefresh struct {
 	WorkspaceID string
 	Repo        string
@@ -593,17 +613,20 @@ type AgentRepoEnvironmentRefresh struct {
 	Newest      *AgentRepoEnvironmentBuild
 }
 
-// AgentRepoEnvironmentRefreshes lists every refresh candidate.
-func (s *PGStore) AgentRepoEnvironmentRefreshes(ctx context.Context) ([]AgentRepoEnvironmentRefresh, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT e.workspace_id, e.repo, e.version,
+// AgentRepoEnvironmentRefreshes lists every refresh candidate among the
+// repositories that keep a snapshot, with sessions active within window.
+func (s *PGStore) AgentRepoEnvironmentRefreshes(ctx context.Context, window time.Duration) ([]AgentRepoEnvironmentRefresh, error) {
+	rows, err := s.Pool.Query(ctx, `WITH used AS (`+agentRepoSnapshotSetSQL+`)
+		SELECT u.workspace_id, u.repo, coalesce(e.version, `+cloneOnlyVersionSQL+`),
 		       b.status, coalesce(b.failure_code, ''), b.version, coalesce(b.base_image, ''), b.created_at, b.finished_at
-		FROM agent_repo_environments e
+		FROM used u
+		LEFT JOIN agent_repo_environments e ON e.workspace_id = u.workspace_id AND e.repo = u.repo
 		LEFT JOIN LATERAL (SELECT status, failure_code, version, base_image, created_at, finished_at
 		                   FROM agent_repo_environment_builds b
-		                   WHERE b.workspace_id = e.workspace_id AND b.repo = e.repo
+		                   WHERE b.workspace_id = u.workspace_id AND b.repo = u.repo
 		                   ORDER BY created_at DESC, id DESC LIMIT 1) b ON true
-		WHERE jsonb_array_length(e.setup) > 0 AND coalesce(b.status, '') NOT IN (`+buildQueuedSQL+`, `+buildBuildingSQL+`)
-		ORDER BY e.workspace_id, e.repo`)
+		WHERE length(u.repo) BETWEEN 3 AND 255 AND coalesce(b.status, '') NOT IN (`+buildQueuedSQL+`, `+buildBuildingSQL+`)
+		ORDER BY u.workspace_id, u.repo`, window.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("list agent repo environment refreshes: %w", err)
 	}
@@ -621,4 +644,91 @@ func (s *PGStore) AgentRepoEnvironmentRefreshes(ctx context.Context) ([]AgentRep
 		}
 		return r, nil
 	})
+}
+
+// AgentRepoSnapshotInUse reports whether a repository keeps a snapshot: it
+// has an environment, a session of the workspace was active on it within
+// window, or an enabled automation names it (ADR111 D12).
+func (s *PGStore) AgentRepoSnapshotInUse(ctx context.Context, workspaceID, repo string, window time.Duration) (bool, error) {
+	var used bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM (`+agentRepoSnapshotSetSQL+`) u WHERE u.workspace_id = $2 AND u.repo = $3)`,
+		window.Seconds(), workspaceID, repo).Scan(&used)
+	if err != nil {
+		return false, fmt.Errorf("read agent repo snapshot use: %w", err)
+	}
+	return used, nil
+}
+
+// AgentRepoSnapshotRepositories lists, by name, the workspace's repositories
+// that keep a snapshot but have no environment: those a session was active
+// on within window or an enabled automation names.
+func (s *PGStore) AgentRepoSnapshotRepositories(ctx context.Context, workspaceID string, window time.Duration) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT u.repo FROM (`+agentRepoSnapshotSetSQL+`) u WHERE u.workspace_id = $2
+		EXCEPT SELECT repo FROM agent_repo_environments WHERE workspace_id = $2
+		ORDER BY 1`, window.Seconds(), workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list agent repo snapshot repositories: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// RetireUnusedAgentRepoEnvironmentBuilds ends the builds of every repository
+// that no longer keeps a snapshot (ADR111 D8, D12): its queued builds are
+// cancelled and its images retired, so no session boots from them and the
+// purge deletes them. A running build finishes, and the next pass retires its
+// image. It returns how many images it retired.
+func (s *PGStore) RetireUnusedAgentRepoEnvironmentBuilds(ctx context.Context, window time.Duration) (int64, error) {
+	var retired int64
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		unused := `NOT EXISTS (SELECT 1 FROM (` + agentRepoSnapshotSetSQL + `) u WHERE u.workspace_id = b.workspace_id AND u.repo = b.repo)`
+		if _, err := tx.Exec(ctx, `UPDATE agent_repo_environment_builds b
+			SET status = `+buildCancelledSQL+`, failure_reason = $2, finished_at = now()
+			WHERE status = `+buildQueuedSQL+` AND `+unused, window.Seconds(), buildUnusedReason); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE agent_repo_environment_builds b SET image_deleted_at = now()
+			WHERE image_digest IS NOT NULL AND image_deleted_at IS NULL AND status = `+buildSuccessSQL+` AND `+unused, window.Seconds())
+		retired = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("retire unused agent repo environment builds: %w", err)
+	}
+	return retired, nil
+}
+
+// buildUnusedReason is why a queued build of a repository that no longer
+// keeps a snapshot was cancelled.
+const buildUnusedReason = "no session or automation uses the repository any more"
+
+// AgentRepoEnvironmentBuildsToRebase lists, oldest first and at most limit,
+// the builds to re-base onto baseImage (ADR111 D4): each repository's newest
+// successful clone-only build, while clone-only is its environment's version,
+// whose image is not retired, which its builder ran on another agent image
+// and which has not been re-based onto baseImage.
+func (s *PGStore) AgentRepoEnvironmentBuildsToRebase(ctx context.Context, baseImage string, limit int) ([]AgentRepoEnvironmentBuild, error) {
+	rows, err := collectWith(scanAgentRepoEnvironmentBuild)(s.Pool.Query(ctx, `SELECT `+agentRepoEnvironmentBuildColumns+` FROM (
+			SELECT DISTINCT ON (b.workspace_id, b.repo) b.* FROM agent_repo_environment_builds b
+			LEFT JOIN agent_repo_environments e ON e.workspace_id = b.workspace_id AND e.repo = b.repo
+			WHERE b.status = `+buildSuccessSQL+` AND b.version = `+cloneOnlyVersionSQL+`
+			  AND coalesce(e.version, `+cloneOnlyVersionSQL+`) = `+cloneOnlyVersionSQL+`
+			ORDER BY b.workspace_id, b.repo, b.finished_at DESC, b.id DESC) b
+		WHERE b.image_digest IS NOT NULL AND b.image_deleted_at IS NULL AND coalesce(b.base_image, '') NOT IN ('', $1)
+		  AND NOT EXISTS (SELECT 1 FROM agent_repo_environment_build_rebases r WHERE r.build_id = b.id AND r.base_image = $1)
+		ORDER BY b.finished_at LIMIT $2`, baseImage, limit))
+	if err != nil {
+		return nil, fmt.Errorf("list agent repo environment builds to rebase: %w", err)
+	}
+	return rows, nil
+}
+
+// RecordAgentRepoEnvironmentBuildRebase records a build's image re-based onto
+// baseImage. A second record for the same agent image keeps the first.
+func (s *PGStore) RecordAgentRepoEnvironmentBuildRebase(ctx context.Context, buildID, baseImage, digest string) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO agent_repo_environment_build_rebases (build_id, base_image, image_digest)
+		VALUES ($1, $2, $3) ON CONFLICT (build_id, base_image) DO NOTHING`, buildID, baseImage, digest)
+	if err != nil {
+		return fmt.Errorf("record agent repo environment build rebase: %w", err)
+	}
+	return nil
 }

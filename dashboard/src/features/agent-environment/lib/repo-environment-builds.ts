@@ -1,7 +1,8 @@
-// Repository environment builds (ADR111): a build runs a repository's setup
-// steps once and keeps the result as the snapshot its sessions boot from. The
-// helpers here word a build's status, trigger and failure, and the refusals of
-// Build now, from the server's stable codes.
+// Repository environment builds (ADR111): a build clones a repository, runs
+// its setup steps once (a clone alone when it has none, D12) and keeps the
+// result as the snapshot its sessions boot from. The helpers here word a
+// build's status, trigger and failure, and the refusals of Build now, from the
+// server's stable codes.
 
 import { ownValue } from "@/common/lib/own-value";
 import {
@@ -40,18 +41,6 @@ export function isActiveBuild(
   build: Pick<RepoEnvironmentBuildView, "status"> | null | undefined,
 ): boolean {
   return build?.status === "queued" || build?.status === "building";
-}
-
-/**
- * Whether a repository's environment has anything build-related to show: it
- * has setup steps (so it builds), or it built before its steps were removed.
- * A checks-only environment never builds (ADR111 D1).
- */
-export function hasBuilds(environment: {
-  setup: readonly unknown[];
-  latestBuild: RepoEnvironmentBuildView | null;
-}): boolean {
-  return environment.setup.length > 0 || environment.latestBuild != null;
 }
 
 /**
@@ -112,9 +101,10 @@ const TRIGGER_KEYS: Record<string, string> = {
   secret_changed: "agentEnvironment.repoEnvs.builds.trigger.secretChanged",
   manual: "agentEnvironment.repoEnvs.builds.trigger.manual",
   refresh: "agentEnvironment.repoEnvs.builds.trigger.refresh",
+  first_use: "agentEnvironment.repoEnvs.builds.trigger.firstUse",
 };
 
-/** The locale key of what queued a build (ADR111 D3), or null for an unknown trigger. */
+/** The locale key of what queued a build (ADR111 D3, D12), or null for an unknown trigger. */
 export function buildTriggerKey(trigger: string): string | null {
   return ownValue(TRIGGER_KEYS, trigger) ?? null;
 }
@@ -145,8 +135,6 @@ export interface BuildNowRefusal {
 }
 
 const BUILD_NOW_ERROR_KEYS: Record<string, string> = {
-  AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD:
-    "agentEnvironment.repoEnvs.builds.nothingToBuild",
   AGENT_REPO_ENVIRONMENT_NOT_FOUND: "agentEnvironment.repoEnvs.notFound",
   AGENT_REPO_ENVIRONMENT_BUILDS_UNAVAILABLE:
     "agentEnvironment.repoEnvs.builds.unavailable",

@@ -22,6 +22,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { BootTimer } from "../src/boot.js";
 import { runBuild } from "../src/build.js";
 import { ensureRepo } from "../src/git-setup.js";
 import { platformOverlay } from "../src/overlay.js";
@@ -31,6 +32,8 @@ import { UIMessageStreamHub } from "../src/stream-hub.js";
 import {
   childEnv,
   git,
+  httpRemote,
+  missingObjects,
   pushToRemote,
   seedBareRemote,
   tempConfig,
@@ -169,6 +172,59 @@ test("a prebuilt session pulls the latest code, keeps what setup installed and d
   await ensureRepo(config);
   assert.equal(git(workspace, ["rev-parse", "HEAD"]), latest);
   assert.equal(git(workspace, ["status", "--porcelain"]), "A  work.txt");
+});
+
+// ADR111 D12: a repository with no setup steps boots from a clone-only
+// snapshot: the session fetches only the commits since the build, over the
+// session's own remote, reports a snapshot boot, and its overlay lists no
+// setup step as already run.
+test("a session booted from a clone-only snapshot pulls the latest code and lists no setup step", async (t) => {
+  const { root, remote, cwd, repoUrl } = await httpRemote(t);
+  const checksOnly: RepoEnvironment = { setup: [], checks: environment.checks };
+  const built = await runBuild(
+    {
+      cwd,
+      repoUrl,
+      repository: "acme/widgets",
+      repoEnvironment: checksOnly,
+      statusPath: path.join(root, "build-status.json"),
+      sessionLogPath: path.join(root, "build-session.jsonl"),
+      prRecordPath: path.join(root, "build-pr.json"),
+      resultRecordPath: path.join(root, "build-result.json"),
+      secretValues: new Map(),
+    },
+    { env: { PATH: process.env.PATH ?? "" }, cloneRetry: { attempts: 1 } },
+  );
+  assert.equal(built.state, "succeeded");
+  const latest = await pushToRemote(root, remote, "main", {
+    "app.txt": "four\n",
+  });
+  const config = await sessionConfig({
+    cwd,
+    repoUrl,
+    prebuilt: "arb-1",
+    repoEnvironment: checksOnly,
+  });
+  const boot = new BootTimer();
+  config.setupBaked = (await ensureRepo(config, boot)).setupBaked;
+  assert.equal(boot.source, "snapshot");
+  assert.deepEqual(Object.keys(boot.phases), ["checkout"]);
+  assert.equal(git(cwd, ["rev-parse", "HEAD"]), latest);
+  assert.equal(await readFile(path.join(cwd, "app.txt"), "utf8"), "four\n");
+  assert.equal(git(cwd, ["status", "--porcelain"]), "");
+  // The fetch kept the build's filter: the file of 1 MiB or more an older
+  // commit added is still on origin only.
+  assert.deepEqual(missingObjects(cwd), [
+    git(remote, ["rev-parse", "main~2:large.bin"]),
+  ]);
+
+  const hub = new UIMessageStreamHub();
+  const result = await runHeadlessTurn(config, childEnv(config), hub);
+  assert.equal(result.state, "succeeded");
+  assert.deepEqual(setupCalls(hub), []);
+  const overlay = await overlaySent(config.systemPromptLog);
+  assert.doesNotMatch(overlay, /Repository setup|already ran/);
+  assert.match(overlay, /## Repository checks[\s\S]*### test/);
 });
 
 test("a later turn of a prebuilt session starts from the session branch it pushed", async () => {

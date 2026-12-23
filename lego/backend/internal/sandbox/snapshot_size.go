@@ -463,14 +463,21 @@ func (r *RegistryReaper) deleteTags(ctx context.Context, repo string, owns func(
 // DeleteImportedImage deletes an imported image (w2/m358) once its group is
 // deleted (w2/m359), a repository environment build's image (ADR111 D8) or a
 // stopped agent turn's retained image (ADR047 D12): the one tag its repository
-// holds. An image already gone is not an error.
+// holds, and a build's images re-based onto newer agent images (ADR111 D4).
+// An image already gone is not an error.
 func (r *RegistryReaper) DeleteImportedImage(ctx context.Context, workspaceID, buildID string) error {
 	if !agentsession.IsAgentImage(buildID) {
 		if err := validateBuildID(buildID); err != nil {
 			return err
 		}
 	}
-	return r.deleteTag(ctx, escapeRepository(r.importedRepository(workspaceID, buildID)), imageTag)
+	repo := r.importedRepository(workspaceID, buildID)
+	if agentsession.IsBuildPrincipal(buildID) {
+		if _, err := r.deleteTags(ctx, repo, rebasedTagPattern.MatchString); err != nil {
+			return err
+		}
+	}
+	return r.deleteTag(ctx, escapeRepository(repo), imageTag)
 }
 
 // DeleteSnapshotImage deletes a sandbox snapshot's image (w32/m285): the one

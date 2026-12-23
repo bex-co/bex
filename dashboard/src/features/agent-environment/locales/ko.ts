@@ -559,6 +559,11 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
     description:
       "Repository row summary (and the read-only dialog) when the environment has no checks",
   },
+  "agentEnvironment.repoEnvs.noEnvironmentSummary": {
+    message: "환경 없음 · 세션은 이 저장소의 클론에서 시작됩니다",
+    description:
+      "Repository row summary for a repository listed with no environment because a session or automation used it in the last 7 days: its sessions start from a clone-only snapshot (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.editLabel": {
     message: "{repo} 편집",
     description:
@@ -860,6 +865,11 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
     message: "매일 새로 고침",
     description: "What queued a build: the daily rebuild",
   },
+  "agentEnvironment.repoEnvs.builds.trigger.firstUse": {
+    message: "첫 세션",
+    description:
+      "What queued a build: a session's first use of a repository that never built (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.builds.failure.setupFailed": {
     message: "설정 단계가 실패했습니다.",
     description:
@@ -908,7 +918,7 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.buildNow": {
     message: "지금 빌드",
     description:
-      "Button that queues a build of the repository's setup steps (admins only)",
+      "Button that queues a build of the repository: its setup steps, or a clone alone with none (admins only)",
   },
   "agentEnvironment.repoEnvs.builds.snapshotNote": {
     message:
@@ -922,12 +932,6 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.forbidden": {
     message: "워크스페이스 관리자만 빌드를 시작할 수 있습니다.",
     description: "Build now refused with FORBIDDEN",
-  },
-  "agentEnvironment.repoEnvs.builds.nothingToBuild": {
-    message:
-      "이 환경에는 설정 단계가 없어 빌드할 것이 없습니다. 검사는 빌드가 필요하지 않습니다.",
-    description:
-      "Build now on a checks-only environment (also AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD)",
   },
   "agentEnvironment.repoEnvs.builds.queued": {
     message: "{repo}의 빌드를 대기열에 추가했습니다",
@@ -963,7 +967,7 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noneLog": {
     message:
-      "이 저장소는 아직 빌드된 적이 없습니다. 지금 빌드를 실행하면 설정 단계를 한 번 실행하고 그 결과를 스냅샷으로 보관합니다.",
+      "이 저장소는 아직 빌드된 적이 없습니다. 지금 빌드를 실행하면 저장소를 클론하고, 설정 단계가 있으면 실행한 뒤 그 결과를 스냅샷으로 보관합니다.",
     description: "Build log panel when the repository has no builds",
   },
   "agentEnvironment.repoEnvs.builds.historyLabel": {
@@ -990,7 +994,7 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.notBuilt": {
     message: "아직 빌드되지 않음",
-    description: "Repository row: has setup steps but no build yet",
+    description: "Repository row: the repository has no build yet",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.queued": {
     message:
@@ -1001,6 +1005,12 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "설정 단계를 실행 중입니다. 빌드가 끝나면 로그가 여기에 표시됩니다.",
     description: "Build log of a running build",
+  },
+  "agentEnvironment.repoEnvs.builds.noSteps.success": {
+    message:
+      "이 빌드는 설정 단계를 실행하지 않았습니다. 스냅샷은 저장소의 클론입니다.",
+    description:
+      "Build log of a successful build with no steps: a clone alone, of a repository with no setup steps (ADR111 D12)",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:

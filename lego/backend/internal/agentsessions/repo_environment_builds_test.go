@@ -175,7 +175,13 @@ func secretBuildTriggerFixture() (*Service, *deleteErrModelKeys, *fakeSecretScop
 	builds := &recordingRepoBuilds{}
 	svc.ModelKeys = keys
 	svc.SecretScopes = scopes
-	svc.RepoEnvs = newFakeRepoEnvs()
+	// Each repository the tests scope secrets to has setup steps: only those
+	// rebuild on a secret change (ADR111 D3).
+	envs := newFakeRepoEnvs()
+	for _, repo := range []string{"acme/a", "acme/b", "acme/c", "acme/d", "acme/gql-a", "acme/gql-b", "acme/mcp", "acme/rest"} {
+		envs.rows["tea-a/"+repo] = store.AgentRepoEnvironment{WorkspaceID: "tea-a", Repo: repo, SetupSteps: 1, Version: "v-" + repo}
+	}
+	svc.RepoEnvs = envs
 	svc.RepoBuilds = builds
 	svc.Builders = &fakeBuilders{base: "agent:1"}
 	return svc, keys, scopes, builds

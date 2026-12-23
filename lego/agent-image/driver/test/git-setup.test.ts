@@ -31,6 +31,7 @@ import {
   git,
   httpRemote,
   largeFile,
+  missingObjects,
   pushToRemote,
   seedBareRemote,
 } from "./helpers.js";
@@ -223,15 +224,6 @@ test("the disk's checkout is pointed at the next turn's own remote and holds no 
   const config = await readFile(path.join(cwd, ".git", "config"), "utf8");
   assert.doesNotMatch(config, /credential|token|password|extraheader/i);
 });
-
-// missingObjects lists the objects the checkout's history names but does not
-// hold.
-function missingObjects(cwd: string): string[] {
-  return git(cwd, ["rev-list", "--objects", "--missing=print", "--all"])
-    .split("\n")
-    .filter((line) => line.startsWith("?"))
-    .map((line) => line.slice(1));
-}
 
 test("a fresh clone has every commit and every file under 1 MiB, and fetches a larger one when it is read", async (t) => {
   const { server, cwd, repoUrl } = await httpRemote(t);

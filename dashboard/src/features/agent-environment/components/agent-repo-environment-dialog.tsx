@@ -17,6 +17,7 @@ import { normalizeSecretRepo } from "@/features/agent-environment/lib/secrets";
 import {
   MAX_REPO_ENVIRONMENTS,
   REPO_STEP_LIMITS,
+  hasEnvironment,
   repoEnvironmentErrorKey,
   repoEnvironmentProblem,
   repoStepProblems,
@@ -116,7 +117,9 @@ interface AgentRepoEnvironmentDialogProps {
  * setup steps and its checks, each a name and a shell command. Saving sends
  * the whole environment, which replaces the stored one. A row left entirely
  * blank is dropped rather than refused, so the empty rows a new environment
- * opens with cost nothing.
+ * opens with cost nothing. Editing a repository listed with no environment
+ * (ADR111 D12) adds one: it opens as a new environment would, under the
+ * workspace's limit.
  */
 export function AgentRepoEnvironmentDialog({
   target,
@@ -128,15 +131,20 @@ export function AgentRepoEnvironmentDialog({
   const { t } = useTranslations();
   const existing = target.kind === "create" ? null : target.environment;
   const readOnly = target.kind === "view";
+  // The environment the lists start from; null when the save adds one, as it
+  // does for a repository listed with no environment (blank rows, and the
+  // workspace's limit applies).
+  const stored =
+    existing && (readOnly || hasEnvironment(existing)) ? existing : null;
   const [repo, setRepo] = useState(existing?.repo ?? "");
-  const [draft, setDraft] = useState(() => initialDraft(existing));
+  const [draft, setDraft] = useState(() => initialDraft(stored));
   const { setup, checks } = draft;
   // Set by the first Save: a blank required field is flagged only after it.
   const [attempted, setAttempted] = useState(false);
   const [errorKey, setErrorKey] = useState<string | null>(null);
 
   const normalizedRepo = existing ? existing.repo : normalizeSecretRepo(repo);
-  const repoProblem = existing
+  const repoProblem = stored
     ? null
     : normalizedRepo == null
       ? "agentEnvironment.repoEnvs.repoInvalid"

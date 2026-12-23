@@ -56,7 +56,8 @@ interface AgentRepoEnvironmentBuildsDialogProps {
  * A repository's environment builds (ADR111 D10): Build now with Devin's
  * warning that files the setup steps write stay in the snapshot, the last 20
  * builds, and the selected build's log, step by step with redacted output.
- * Members read it; only admins start a build.
+ * Members read it; only admins start a build, of any listed repository: one
+ * with no setup steps, or no environment, builds a clone alone (D12).
  */
 export function AgentRepoEnvironmentBuildsDialog({
   ownerId,
@@ -72,7 +73,6 @@ export function AgentRepoEnvironmentBuildsDialog({
     picked ?? list.builds[0]?.id ?? environment.latestBuild?.id ?? null;
   const detail = useAgentRepoEnvironmentBuild(ownerId, selected);
   const [refusal, setRefusal] = useState<BuildNowRefusal | null>(null);
-  const canBuild = environment.setup.length > 0;
 
   async function buildNow() {
     setRefusal(null);
@@ -217,7 +217,7 @@ export function AgentRepoEnvironmentBuildsDialog({
               <Button
                 type="button"
                 className="self-start sm:self-auto"
-                disabled={!canManage || !canBuild || list.starting}
+                disabled={!canManage || list.starting}
                 onClick={() => void buildNow()}
               >
                 {list.starting ? (
@@ -237,10 +237,6 @@ export function AgentRepoEnvironmentBuildsDialog({
             {!canManage ? (
               <p className="text-muted-foreground text-xs">
                 {t("agentEnvironment.repoEnvs.builds.readOnly")}
-              </p>
-            ) : !canBuild ? (
-              <p className="text-muted-foreground text-xs">
-                {t("agentEnvironment.repoEnvs.builds.nothingToBuild")}
               </p>
             ) : null}
             {refusal ? <BuildNowRefusalMessage refusal={refusal} /> : null}
@@ -318,10 +314,14 @@ function BuildMeta({
   return <>{parts.filter((part) => part !== "").join(" · ")}</>;
 }
 
-/** Why a build has no step to show yet, by its status. */
+/**
+ * Why a build has no step to show, by its status. A successful one ran none:
+ * it is a clone alone, of a repository with no setup steps (ADR111 D12).
+ */
 const NO_STEPS_KEYS: Record<string, string> = {
   queued: "agentEnvironment.repoEnvs.builds.noSteps.queued",
   building: "agentEnvironment.repoEnvs.builds.noSteps.building",
+  success: "agentEnvironment.repoEnvs.builds.noSteps.success",
   cancelled: "agentEnvironment.repoEnvs.builds.noSteps.cancelled",
   failed: "agentEnvironment.repoEnvs.builds.noSteps.failed",
 };

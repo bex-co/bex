@@ -18,6 +18,7 @@ package agentsessions
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -64,7 +65,8 @@ type CompletionMetrics struct {
 	createRepeats prometheus.Counter
 	// bootSeconds is how long each phase of a sandbox's boot took, from the
 	// driver starting to the agent being handed its prompt, as the driver
-	// reported it with the turn the sandbox was started for (w22/m1172).
+	// reported it with the turn the sandbox was started for (w22/m1172),
+	// by where its checkout came from (ADR111 D12).
 	bootSeconds *prometheus.HistogramVec
 }
 
@@ -72,6 +74,14 @@ type CompletionMetrics struct {
 // boot.ts). The status file is the sandbox's own word: any other phase it
 // names is refused, so the label stays bounded.
 var bootPhases = []string{"clone", "checkout", "setup", "first_model_request"}
+
+// bootSources are where a boot's checkout came from (the driver's boot.ts):
+// a clone, a snapshot build's image, a disk already holding it, or no
+// repository. A report naming none of them, as a driver from before
+// w22/m1216 sends, counts as unknown, so the label stays bounded.
+var bootSources = []string{"clone", "snapshot", "disk", "none", bootSourceUnknown}
+
+const bootSourceUnknown = "unknown"
 
 // maxBootPhaseSeconds bounds a believed phase: no phase outlasts the
 // sandbox's 24 h lifetime.
@@ -201,11 +211,11 @@ func NewCompletionMetrics(reg prometheus.Registerer) *CompletionMetrics {
 		}),
 		bootSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "bex_agent_session_boot_seconds",
-			Help: "Agent-session sandbox boot by phase, as its driver reported it with the turn the sandbox was started for: clone (the driver starting, then the first clone), checkout, setup (Python, attachments, skills and the repository's setup steps) and first_model_request (the agent starting, until it is handed its prompt). Each phase runs from the end of the one before, so a phase that did not happen has no sample and its time is in the next one's: checkout includes the driver starting when the checkout was already there.",
+			Help: "Agent-session sandbox boot by phase, as its driver reported it with the turn the sandbox was started for: clone (the driver starting, then the first clone), checkout, setup (Python, attachments, skills and the repository's setup steps) and first_model_request (the agent starting, until it is handed its prompt). Each phase runs from the end of the one before, so a phase that did not happen has no sample and its time is in the next one's: checkout includes the driver starting when the checkout was already there. source is where the checkout came from: clone, snapshot (a repository snapshot build's image), disk (a stopped turn's disk), none (no repository) or unknown.",
 			// From a checkout or an agent start (about 1 s) through a large
 			// repository's full clone (about 60 s) to a slow setup step.
 			Buckets: []float64{1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300},
-		}, []string{"phase"}),
+		}, []string{"phase", "source"}),
 	}
 	reg.MustRegister(m.statusReads, m.convergences, m.turnOutcomes, m.turnDuration, m.provisionLatency, m.retentions, m.sandboxWaiting, m.sandboxWait, m.createRepeats, m.bootSeconds)
 	// Every phase's and outcome's series exists from the start, so the first
@@ -213,7 +223,9 @@ func NewCompletionMetrics(reg prometheus.Registerer) *CompletionMetrics {
 	// born holding one sample has no earlier value to increase from. On a
 	// new pod that first provision is the cold one after a deploy (w22/m1173).
 	for _, phase := range bootPhases {
-		m.bootSeconds.WithLabelValues(phase)
+		for _, source := range bootSources {
+			m.bootSeconds.WithLabelValues(phase, source)
+		}
 	}
 	for _, outcome := range provisionOutcomes {
 		m.provisionLatency.WithLabelValues(string(outcome))
@@ -222,7 +234,8 @@ func NewCompletionMetrics(reg prometheus.Registerer) *CompletionMetrics {
 }
 
 // observeBoot records the phases of a sandbox's boot from its driver's
-// report: each known phase with a believable time once, and nothing else.
+// report: each known phase with a believable time once, under the source the
+// report names, and nothing else.
 // Called once per settled turn, after its terminal CAS; a turn the sandbox
 // was not started for reports none.
 func (m *CompletionMetrics) observeBoot(raw json.RawMessage) {
@@ -233,10 +246,14 @@ func (m *CompletionMetrics) observeBoot(raw json.RawMessage) {
 	if err := json.Unmarshal(raw, &reported); err != nil {
 		return
 	}
+	source, _ := reported["source"].(string)
+	if !slices.Contains(bootSources, source) {
+		source = bootSourceUnknown
+	}
 	for _, phase := range bootPhases {
 		seconds, ok := reported[phase].(float64)
 		if ok && seconds >= 0 && seconds <= maxBootPhaseSeconds {
-			m.bootSeconds.WithLabelValues(phase).Observe(seconds)
+			m.bootSeconds.WithLabelValues(phase, source).Observe(seconds)
 		}
 	}
 }

@@ -1002,6 +1002,7 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 	}
 	s.Metrics.observeProvision(provisionRunning, provisioned)
 	s.recordEnvironmentBuild(ctx, record, buildOf(image, retained))
+	s.firstUseBuild(ctx, record, image, retained)
 	if err := s.copyAttachments(ctx, ws, record.ID, sb.ID, inputs); err != nil {
 		log.Printf("agent-session dispatch: attachment copy failed (session=%s): %v", record.ID, err)
 		return s.failDispatch(ctx, record, spec.turn, attachmentCopyFailure, err)

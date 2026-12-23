@@ -350,8 +350,8 @@ async function cleanDirectory(cwd: string): Promise<void> {
 // Pod-bound gateway smart-HTTP proxy; no GitHub credential enters this process
 // or .git/config. Repo-local identity, push.default=current and the branch
 // upstream make a plain `git commit` + `git push` by the agent land on the
-// bound branch. boot, when given, times the clone and the checkout
-// (boot.ts).
+// bound branch. boot, when given, times the clone and the checkout and
+// records where the checkout came from (boot.ts).
 export async function ensureRepo(
   config: RepoSetupConfig,
   boot?: BootTimer,
@@ -360,6 +360,8 @@ export async function ensureRepo(
     throw new Error("BEX_AGENT_REPO_URL is required for delivery");
   }
   const existing = await isGitRepo(config.cwd);
+  if (boot)
+    boot.source = !existing ? "clone" : config.prebuilt ? "snapshot" : "disk";
   if (!existing) {
     await cloneWithRetry(config.cwd, config.repoUrl, {
       filter: sessionCloneFilter,

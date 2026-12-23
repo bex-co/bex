@@ -576,6 +576,11 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
     description:
       "Repository row summary (and the read-only dialog) when the environment has no checks",
   },
+  "agentEnvironment.repoEnvs.noEnvironmentSummary": {
+    message: "Нет окружения · сессии запускаются из его клона",
+    description:
+      "Repository row summary for a repository listed with no environment because a session or automation used it in the last 7 days: its sessions start from a clone-only snapshot (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.editLabel": {
     message: "Редактировать {repo}",
     description:
@@ -881,6 +886,11 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
     message: "Ежедневное обновление",
     description: "What queued a build: the daily rebuild",
   },
+  "agentEnvironment.repoEnvs.builds.trigger.firstUse": {
+    message: "Первая сессия",
+    description:
+      "What queued a build: a session's first use of a repository that never built (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.builds.failure.setupFailed": {
     message: "Один из шагов настройки завершился сбоем.",
     description:
@@ -930,7 +940,7 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.buildNow": {
     message: "Собрать сейчас",
     description:
-      "Button that queues a build of the repository's setup steps (admins only)",
+      "Button that queues a build of the repository: its setup steps, or a clone alone with none (admins only)",
   },
   "agentEnvironment.repoEnvs.builds.snapshotNote": {
     message:
@@ -946,12 +956,6 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "Запускать сборку могут только администраторы рабочего пространства.",
     description: "Build now refused with FORBIDDEN",
-  },
-  "agentEnvironment.repoEnvs.builds.nothingToBuild": {
-    message:
-      "В этом окружении нет шагов настройки, поэтому собирать нечего. Проверкам сборка не нужна.",
-    description:
-      "Build now on a checks-only environment (also AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD)",
   },
   "agentEnvironment.repoEnvs.builds.queued": {
     message: "Сборка {repo} поставлена в очередь",
@@ -987,7 +991,7 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noneLog": {
     message:
-      "Этот репозиторий ещё не собирался. «Собрать сейчас» один раз выполнит его шаги настройки и сохранит результат как снимок.",
+      "Этот репозиторий ещё не собирался. «Собрать сейчас» клонирует его, выполнит шаги настройки, если они есть, и сохранит результат как снимок.",
     description: "Build log panel when the repository has no builds",
   },
   "agentEnvironment.repoEnvs.builds.historyLabel": {
@@ -1014,7 +1018,7 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.notBuilt": {
     message: "Ещё не собрано",
-    description: "Repository row: has setup steps but no build yet",
+    description: "Repository row: the repository has no build yet",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.queued": {
     message:
@@ -1025,6 +1029,12 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "Шаги настройки выполняются. Их лог появится здесь, когда сборка завершится.",
     description: "Build log of a running build",
+  },
+  "agentEnvironment.repoEnvs.builds.noSteps.success": {
+    message:
+      "Эта сборка не выполняла шагов настройки: её снимок — клон репозитория.",
+    description:
+      "Build log of a successful build with no steps: a clone alone, of a repository with no setup steps (ADR111 D12)",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:

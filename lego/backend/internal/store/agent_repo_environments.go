@@ -79,8 +79,9 @@ func (s *PGStore) GetAgentRepoEnvironment(ctx context.Context, workspaceID, repo
 // share a transaction under the workspace's advisory lock, so concurrent
 // writes cannot pass the limit or both see the same change. A write that
 // changes neither the steps nor the checks keeps updated_at. One that leaves
-// no setup steps ends the repository's builds and images, which no session can
-// boot from any more (ADR111 D8).
+// no setup steps ends the repository's builds of setup steps and their images,
+// which no session can boot from any more (ADR111 D8); its clone-only builds
+// stay, since its version is now theirs (D12).
 func (s *PGStore) UpsertAgentRepoEnvironment(ctx context.Context, workspaceID, repo string, setup, checks json.RawMessage, maxRepos int) (AgentRepoEnvironment, bool, error) {
 	var out AgentRepoEnvironment
 	var changed bool
@@ -112,7 +113,7 @@ func (s *PGStore) UpsertAgentRepoEnvironment(ctx context.Context, workspaceID, r
 		if out.SetupSteps > 0 {
 			return nil
 		}
-		return endAgentRepoEnvironmentBuilds(ctx, tx, workspaceID, repo, buildNoSetupStepsReason)
+		return endSetupBuilds(ctx, tx, workspaceID, repo, buildNoSetupStepsReason)
 	})
 	if errors.Is(err, ErrAgentRepoEnvironmentLimit) {
 		return AgentRepoEnvironment{}, false, err
@@ -125,8 +126,9 @@ func (s *PGStore) UpsertAgentRepoEnvironment(ctx context.Context, workspaceID, r
 
 // DeleteAgentRepoEnvironment removes one repository's environment, or
 // returns ErrNotFound. In the same transaction its queued and running builds
-// are cancelled and every image its builds hold is retired (ADR111 D8), so no
-// session boots from one afterwards.
+// of setup steps are cancelled and every image they hold is retired (ADR111
+// D8), so no session boots from one afterwards. Its clone-only builds stay:
+// a repository with no environment boots from them (D12).
 func (s *PGStore) DeleteAgentRepoEnvironment(ctx context.Context, workspaceID, repo string) error {
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM agent_repo_environments WHERE workspace_id = $1 AND repo = $2`, workspaceID, repo)
@@ -136,7 +138,7 @@ func (s *PGStore) DeleteAgentRepoEnvironment(ctx context.Context, workspaceID, r
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		return endAgentRepoEnvironmentBuilds(ctx, tx, workspaceID, repo, "its environment was deleted")
+		return endSetupBuilds(ctx, tx, workspaceID, repo, "its environment was deleted")
 	})
 	if errors.Is(err, ErrNotFound) {
 		return err
@@ -147,24 +149,27 @@ func (s *PGStore) DeleteAgentRepoEnvironment(ctx context.Context, workspaceID, r
 	return nil
 }
 
-// buildNoSetupStepsReason is why a build of an environment without setup steps
-// was cancelled.
+// buildNoSetupStepsReason is why a build of setup steps was cancelled when
+// its environment was saved without any.
 const buildNoSetupStepsReason = "the environment has no setup steps to build"
 
-// endAgentRepoEnvironmentBuilds cancels a repository's queued and running
-// builds, for reason, and retires every image its builds hold. It takes the
+// endSetupBuilds cancels a repository's queued and running builds of setup
+// steps, for reason, and retires every image they hold. It takes the
 // repository's build queue lock, so a build being queued from the environment
-// the caller's transaction replaces is cancelled too.
-func endAgentRepoEnvironmentBuilds(ctx context.Context, tx pgx.Tx, workspaceID, repo, reason string) error {
+// the caller's transaction replaces is cancelled too. Clone-only builds,
+// which baked no step, are left: the repository's version is now theirs.
+func endSetupBuilds(ctx context.Context, tx pgx.Tx, workspaceID, repo, reason string) error {
 	if err := lockAgentRepoEnvironmentBuilds(ctx, tx, workspaceID, repo); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE agent_repo_environment_builds
 		SET status = `+buildCancelledSQL+`, failure_reason = $3, size_bytes = NULL, finished_at = now()
-		WHERE workspace_id = $1 AND repo = $2 AND status IN (`+buildQueuedSQL+`, `+buildBuildingSQL+`)`, workspaceID, repo, reason); err != nil {
+		WHERE workspace_id = $1 AND repo = $2 AND status IN (`+buildQueuedSQL+`, `+buildBuildingSQL+`)
+		  AND version <> `+cloneOnlyVersionSQL, workspaceID, repo, reason); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `UPDATE agent_repo_environment_builds SET image_deleted_at = now()
-		WHERE workspace_id = $1 AND repo = $2 AND image_digest IS NOT NULL AND image_deleted_at IS NULL`, workspaceID, repo)
+		WHERE workspace_id = $1 AND repo = $2 AND image_digest IS NOT NULL AND image_deleted_at IS NULL
+		  AND version <> `+cloneOnlyVersionSQL, workspaceID, repo)
 	return err
 }

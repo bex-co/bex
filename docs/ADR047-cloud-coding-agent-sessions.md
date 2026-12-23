@@ -692,6 +692,8 @@ Over the 7 days to 2026-12-15, a sandbox's agent made its first model request 64
 
   The status of the turn the sandbox was started for carries the phases that ended as `boot`. bex-api observes them once, after that turn's terminal CAS, refuses a phase it does not know and a value outside 0 to 24 h, and creates every phase's series at startup. A phase that did not happen has no sample: a checkout that was already there has no clone, and a turn whose agent never got its prompt has no `first_model_request`.
 
+  Since w22/m1216 the report also names where the checkout came from, and every phase carries it as `source`: `clone`, `snapshot`, `disk`, `none` or `unknown` ([ADR111](ADR111-agent-repo-environment-snapshots.md) D10, D12).
+
 ### w9-routine/m1195 — a model provider's failure reads as one sentence, with a code (2026-12-21)
 
 On 2026-12-14 four scheduled runs failed while the model provider answered 503, and each stored the provider's HTML error page as its reason. Devin shows upstream errors "as legible warnings … with a retry hint", and they "reach ACP clients with a typed cause" ([CLI changelog](https://docs.devin.ai/cli/changelog/stable), v2026.4.17-0). bex now does the same.

@@ -56,14 +56,30 @@ export interface RepoEnvironmentInput {
   checks: RepoStep[];
 }
 
-/** A repository's environment as every read shows it. */
+/**
+ * A repository's environment as every read shows it. The list also carries
+ * each repository a session or automation used in the last 7 days that has no
+ * environment (ADR111 D12): no steps, no updatedAt, and a clone-only snapshot.
+ */
 export interface RepoEnvironmentView extends RepoEnvironmentInput {
   /** owner/name, lowercased by the server. */
   repo: string;
-  /** The SHA-256 of the setup steps (ADR111 D7). */
+  /** The SHA-256 of the setup steps, of [] with none (ADR111 D7, D12). */
   version: string;
   /** The newest build (ADR111 D10); null for a repository that never built. */
   latestBuild: RepoEnvironmentBuildView | null;
+  /** When the environment was last saved; null for a repository with none. */
+  updatedAt: string | null;
+}
+
+/**
+ * Whether the repository has a saved environment, rather than being listed
+ * only because sessions use it (ADR111 D12): only a saved one can be deleted.
+ */
+export function hasEnvironment(
+  environment: Pick<RepoEnvironmentView, "updatedAt">,
+): boolean {
+  return environment.updatedAt != null;
 }
 
 /** The locale keys of what is wrong with one row's name and command. */
@@ -131,9 +147,7 @@ export function repoEnvironmentBytes(
   checks: readonly RepoStep[],
 ): number {
   const count = (steps: readonly RepoStep[]) => {
-    const text = JSON.stringify(
-      steps.map(({ name, run }) => ({ name, run })),
-    );
+    const text = JSON.stringify(steps.map(({ name, run }) => ({ name, run })));
     let html = 0;
     for (const ch of text) {
       if (ch === "<" || ch === ">" || ch === "&") html += 5;

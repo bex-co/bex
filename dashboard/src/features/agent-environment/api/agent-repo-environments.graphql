@@ -1,14 +1,17 @@
 # Repository environments for agent sessions (ADR109): per repository, the
 # setup steps the driver runs from the repository root before the agent
 # starts, and the checks the agent runs before it delivers. Members who can
-# start sessions read them; only admins (can_manage) set or delete them.
+# start sessions read them; only admins (can_manage) set or delete them. After
+# the saved ones come the repositories a session or automation used in the
+# last 7 days with no environment (ADR111 D12), sorted together by repo.
 query AgentRepoEnvironments($ownerId: String!) {
   agentRepoEnvironments(ownerId: $ownerId) {
     ownerId
     environments {
       repo
-      # The SHA-256 of the setup steps (ADR111 D7): a build of another version
-      # is stale, and sessions fall back to running the steps.
+      # The SHA-256 of the setup steps, of [] with none (ADR111 D7, D12): a
+      # build of another version is stale, and sessions fall back to running
+      # the steps.
       version
       setup {
         name
@@ -19,16 +22,19 @@ query AgentRepoEnvironments($ownerId: String!) {
         run
       }
       # The newest build (ADR111 D10), for the row's status and time; null for
-      # a repository that never built (a checks-only environment never does).
+      # a repository that never built.
       latestBuild {
         ...AgentRepoEnvironmentBuildFields
       }
+      # Null for a repository listed with no environment (ADR111 D12).
+      updatedAt
     }
   }
 }
 
-# A build of a repository environment's setup steps into the image its
-# sessions boot from (ADR111). `steps` (the redacted log) is selected only by
+# A build of a repository into the image its sessions boot from (ADR111): its
+# default branch cloned and its setup steps run, or the clone alone for a
+# repository with none (D12). `steps` (the redacted log) is selected only by
 # the single-build read: lists never carry it, so it stays off this fragment.
 fragment AgentRepoEnvironmentBuildFields on AgentRepoEnvironmentBuild {
   id
@@ -72,7 +78,8 @@ query AgentRepoEnvironmentBuild($ownerId: String!, $id: String!) {
 }
 
 # Build now (admins only, ADR111 D3): replaces a queued build, never stops a
-# running one; at most 12 starts per repository in 24 hours.
+# running one; at most 12 starts per repository in 24 hours. Every listed
+# repository builds, one with no setup steps as a clone alone (D12).
 mutation BuildAgentRepoEnvironment($ownerId: String!, $repo: String!) {
   buildAgentRepoEnvironment(ownerId: $ownerId, repo: $repo) {
     ...AgentRepoEnvironmentBuildFields

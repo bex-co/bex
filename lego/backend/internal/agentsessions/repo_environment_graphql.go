@@ -37,13 +37,13 @@ var repoEnvironmentBuildStepGQLType = graphql.NewObject(graphql.ObjectConfig{
 
 var repoEnvironmentBuildGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "AgentRepoEnvironmentBuild",
-	Description: "A build of a repository environment's setup steps into the image its sessions boot from (ADR111).",
+	Description: "A build of a repository into the image its sessions boot from (ADR111): its default branch cloned and its environment's setup steps run, or the clone alone for a repository with none.",
 	Fields: graphql.Fields{
 		"id":            gqlutil.ReqStrField(func(v RepoEnvironmentBuild) any { return v.ID }),
 		"ownerId":       gqlutil.ReqStrField(func(v RepoEnvironmentBuild) any { return v.OwnerID }),
 		"repo":          gqlutil.ReqStrField(func(v RepoEnvironmentBuild) any { return v.Repo }),
 		"version":       &graphql.Field{Type: graphql.NewNonNull(graphql.String), Description: "The environment version the build baked; sessions use it while the environment's version is the same.", Resolve: gqlutil.Field(func(v RepoEnvironmentBuild) any { return v.Version })},
-		"trigger":       &graphql.Field{Type: graphql.NewNonNull(graphql.String), Description: "environment_saved, secret_changed, manual or refresh.", Resolve: gqlutil.Field(func(v RepoEnvironmentBuild) any { return v.Trigger })},
+		"trigger":       &graphql.Field{Type: graphql.NewNonNull(graphql.String), Description: "environment_saved, secret_changed, manual, refresh or first_use (a session's first use of a repository that never built).", Resolve: gqlutil.Field(func(v RepoEnvironmentBuild) any { return v.Trigger })},
 		"status":        &graphql.Field{Type: graphql.NewNonNull(graphql.String), Description: "queued, building, success, failed or cancelled.", Resolve: gqlutil.Field(func(v RepoEnvironmentBuild) any { return v.Status })},
 		"failureCode":   &graphql.Field{Type: graphql.String, Description: "setup_failed, step_timeout, build_timeout, checkout_failed, storage_limit_reached or internal_error, on a failed build.", Resolve: gqlutil.OptionalStrField(func(v RepoEnvironmentBuild) any { return v.FailureCode }).Resolve},
 		"failureReason": gqlutil.OptionalStrField(func(v RepoEnvironmentBuild) any { return v.FailureReason }),
@@ -102,7 +102,7 @@ func (s *Service) repoEnvironmentBuildMutations() graphql.Fields {
 	return graphql.Fields{
 		"buildAgentRepoEnvironment": &graphql.Field{
 			Type:        graphql.NewNonNull(repoEnvironmentBuildGQLType),
-			Description: "Build a repository environment now (admins only). A queued build is replaced; a running one finishes first. At most 12 builds start per repository in 24 hours.",
+			Description: "Build a repository now (admins only): its environment's setup steps, or a clone alone when it has none or no environment and a session or automation used it in the last 7 days. A queued build is replaced; a running one finishes first. At most 12 builds start per repository in 24 hours.",
 			Args: graphql.FieldConfigArgument{
 				"ownerId": gqlutil.Arg(graphql.String),
 				"repo":    gqlutil.ReqArg(graphql.String),

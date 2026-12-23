@@ -15,7 +15,10 @@ import { useBuildPolling } from "@/features/agent-environment/hooks/use-build-po
 import { skipPollWhenHidden } from "@/common/lib/polling";
 
 export interface UseAgentRepoEnvironmentsResult {
-  /** The workspace's repository environments, in the server's order. */
+  /**
+   * The workspace's repository environments, and the repositories sessions
+   * use with none (ADR111 D12), in the server's order.
+   */
   environments: RepoEnvironmentView[];
   /** Loading with no data yet — the skeleton gate. */
   loading: boolean;
@@ -29,8 +32,9 @@ export interface UseAgentRepoEnvironmentsResult {
 
 /**
  * Lists and writes the workspace's repository environments (ADR109), each
- * with its newest build (ADR111). While any of those builds is queued or
- * building, the list re-reads itself so the row's status follows the build.
+ * with its newest build (ADR111), then the repositories sessions use with no
+ * environment (D12). While any of those builds is queued or building, the
+ * list re-reads itself so the row's status follows the build.
  */
 export function useAgentRepoEnvironments(
   ownerId: string | null,
@@ -89,6 +93,7 @@ export function useAgentRepoEnvironments(
         setup: env.setup.map(({ name, run }) => ({ name, run })),
         checks: env.checks.map(({ name, run }) => ({ name, run })),
         latestBuild: env.latestBuild ?? null,
+        updatedAt: env.updatedAt ?? null,
       })) ?? [],
     [list],
   );

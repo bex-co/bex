@@ -119,6 +119,7 @@ func TestOrphanSweepDeletesOnlyTheRepositoriesOfDeletedWorkspaces(t *testing.T) 
 		ns(gone) + "images/sbb-aaaaaaaaaaaaaaaaaaaa":         {imageTag},
 		ns(alsoGone) + "os-2-sandbox":                        {"snap-gen7"},
 		ns(alsoGone) + "images/ari-bbbbbbbbbbbbbbbbbbbb":     {imageTag},
+		ns(alsoGone) + "images/arb-dddddddddddddddddddd":     {imageTag, "agent-0123456789abcdef"},
 		ns(live) + "os-3-sandbox":                            nil, // filled below
 		ns(live) + "images/ari-cccccccccccccccccccc":         nil,
 		"other/" + gone + "-sandbox/os-1-sandbox":            {"snap-gen1"}, // another registry area
@@ -145,6 +146,7 @@ func TestOrphanSweepDeletesOnlyTheRepositoriesOfDeletedWorkspaces(t *testing.T) 
 		ns(gone) + "images/sbb-aaaaaaaaaaaaaaaaaaaa":     nil,
 		ns(alsoGone) + "os-2-sandbox":                    nil,
 		ns(alsoGone) + "images/ari-bbbbbbbbbbbbbbbbbbbb": nil,
+		ns(alsoGone) + "images/arb-dddddddddddddddddddd": nil,
 	}
 	for repo, tags := range before {
 		want := tags
@@ -155,8 +157,8 @@ func TestOrphanSweepDeletesOnlyTheRepositoriesOfDeletedWorkspaces(t *testing.T) 
 			t.Errorf("%s = %v, want %v (before: %v)", repo, after[repo], want, tags)
 		}
 	}
-	if got := f.reaped(); got != 4 {
-		t.Errorf("orphan repositories reaped = %v, want 4", got)
+	if got := f.reaped(); got != 5 {
+		t.Errorf("orphan repositories reaped = %v, want 5", got)
 	}
 	want := []string{alsoGone, gone, live}
 	sort.Strings(want)
@@ -167,7 +169,7 @@ func TestOrphanSweepDeletesOnlyTheRepositoriesOfDeletedWorkspaces(t *testing.T) 
 	// digest delete, which would take every tag on the manifest.
 	for _, d := range f.registry.deletes() {
 		tag := d[strings.LastIndex(d, ":")+1:]
-		if tag != imageTag && !snapshotTag.MatchString(tag) {
+		if tag != imageTag && !snapshotTag.MatchString(tag) && !rebasedTagPattern.MatchString(tag) {
 			t.Errorf("unexpected delete %s", d)
 		}
 	}

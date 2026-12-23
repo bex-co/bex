@@ -495,7 +495,7 @@ func (s *Service) registerSkillMCP(server *mcp.Server) {
 
 // registerRepoEnvironmentMCP adds the ADR109 repository environment tools.
 func (s *Service) registerRepoEnvironmentMCP(server *mcp.Server) {
-	mcputil.AddTool(server, &mcp.Tool{Name: "list_agent_repo_environments", Title: "List agent repository environments", Description: "List a workspace's repository environments: per repository, the setup steps bex runs from the repository root before the agent starts, and the checks (lint, test, build) the agent runs before it delivers."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "list_agent_repo_environments", Title: "List agent repository environments", Description: "List a workspace's repository environments: per repository, the setup steps bex runs from the repository root before the agent starts, and the checks (lint, test, build) the agent runs before it delivers, with its newest build. Each repository a session or automation used in the last 7 days with no environment is listed too, with no steps and no updatedAt: its sessions boot from a clone-only build."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in environmentArgs) (*mcp.CallToolResult, RepoEnvironmentList, error) {
 			out, err := s.RepoEnvironments(ctx, in.OwnerID)
 			return nil, out, err
@@ -505,7 +505,7 @@ func (s *Service) registerRepoEnvironmentMCP(server *mcp.Server) {
 			out, err := s.SetRepoEnvironment(ctx, in.OwnerID, in.Repo, in.RepoEnvironmentInput)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "list_agent_repo_environment_builds", Title: "List agent repository environment builds", Description: "List a repository environment's builds, newest first (the last 20): each build bakes the setup steps into the image the repository's sessions boot from, with its status (queued, building, success, failed, cancelled), failure code and the environment version it built."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "list_agent_repo_environment_builds", Title: "List agent repository environment builds", Description: "List a repository's builds, newest first (the last 20): each build clones the repository and bakes its setup steps, if any, into the image its sessions boot from, with its status (queued, building, success, failed, cancelled), failure code and the environment version it built."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in repoEnvironmentArgs) (*mcp.CallToolResult, RepoEnvironmentBuildList, error) {
 			out, err := s.RepoEnvironmentBuilds(ctx, in.OwnerID, in.Repo)
 			return nil, out, err
@@ -515,7 +515,7 @@ func (s *Service) registerRepoEnvironmentMCP(server *mcp.Server) {
 			out, err := s.RepoEnvironmentBuild(ctx, in.OwnerID, in.ID)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "build_agent_repo_environment", Title: "Build agent repository environment", Description: "Build a repository environment now (workspace admins only): the setup steps run once with the repository's secrets (workspace- and repo-scoped), at most 3 hours, and the result becomes the image its sessions boot from with the steps already run. Files a step writes are kept in the image. A queued build is replaced; a running one finishes first. At most 12 builds start per repository in 24 hours (AGENT_REPO_ENVIRONMENT_BUILD_RATE_LIMITED).", Annotations: mcputil.NonDestructiveAnnotations(false, true)},
+	mcputil.AddTool(server, &mcp.Tool{Name: "build_agent_repo_environment", Title: "Build agent repository environment", Description: "Build a repository now (workspace admins only): the setup steps run once with the repository's secrets (workspace- and repo-scoped), at most 3 hours, and the result becomes the image its sessions boot from with the steps already run. Files a step writes are kept in the image. A repository with no setup steps, or with no environment that a session or automation used in the last 7 days, builds a clone alone; any other repository with no environment is AGENT_REPO_ENVIRONMENT_NOT_FOUND. A queued build is replaced; a running one finishes first. At most 12 builds start per repository in 24 hours (AGENT_REPO_ENVIRONMENT_BUILD_RATE_LIMITED).", Annotations: mcputil.NonDestructiveAnnotations(false, true)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in repoEnvironmentArgs) (*mcp.CallToolResult, RepoEnvironmentBuild, error) {
 			out, err := s.BuildRepoEnvironment(ctx, in.OwnerID, in.Repo)
 			return nil, out, err

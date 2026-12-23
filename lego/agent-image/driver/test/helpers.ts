@@ -125,6 +125,15 @@ export function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
 }
 
+// missingObjects lists the objects the checkout's history names but does not
+// hold: in a filtered clone, the files it left on origin.
+export function missingObjects(cwd: string): string[] {
+  return git(cwd, ["rev-list", "--objects", "--missing=print", "--all"])
+    .split("\n")
+    .filter((line) => line.startsWith("?"))
+    .map((line) => line.slice(1));
+}
+
 // seedBareRemote creates `root/remote.git`, a bare origin whose main branch
 // holds one seed commit, and returns its path.
 export async function seedBareRemote(root: string): Promise<string> {

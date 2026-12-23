@@ -598,10 +598,12 @@ func (s *OrphanSweeper) readCatalog(ctx context.Context) ([]string, error) {
 }
 
 // ownsOrphanTag is the tags the sweep deletes: the controller's snapshot tags
-// (a suspend's and a snapshot capture's), the importer's image tag and a
-// sandbox snapshot's, everything bex writes under a namespace.
+// (a suspend's and a snapshot capture's), the importer's image tag, a sandbox
+// snapshot's and a repository snapshot re-based onto a newer agent image's
+// (ADR111 D4), everything bex writes under a namespace.
 func ownsOrphanTag(tag string) bool {
-	return snapshotTag.MatchString(tag) || publicCommitTag.MatchString(tag) || tag == imageTag || tag == snapshotImageTag
+	return snapshotTag.MatchString(tag) || publicCommitTag.MatchString(tag) || tag == imageTag || tag == snapshotImageTag ||
+		rebasedTagPattern.MatchString(tag)
 }
 
 // sandboxRepositories picks, in catalog order and without repeats, the

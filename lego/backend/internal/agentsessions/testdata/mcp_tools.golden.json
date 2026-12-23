@@ -1312,7 +1312,7 @@
       "readOnlyHint": false,
       "title": "Build agent repository environment"
     },
-    "description": "Build a repository environment now (workspace admins only): the setup steps run once with the repository's secrets (workspace- and repo-scoped), at most 3 hours, and the result becomes the image its sessions boot from with the steps already run. Files a step writes are kept in the image. A queued build is replaced; a running one finishes first. At most 12 builds start per repository in 24 hours (AGENT_REPO_ENVIRONMENT_BUILD_RATE_LIMITED).",
+    "description": "Build a repository now (workspace admins only): the setup steps run once with the repository's secrets (workspace- and repo-scoped), at most 3 hours, and the result becomes the image its sessions boot from with the steps already run. Files a step writes are kept in the image. A repository with no setup steps, or with no environment that a session or automation used in the last 7 days, builds a clone alone; any other repository with no environment is AGENT_REPO_ENVIRONMENT_NOT_FOUND. A queued build is replaced; a running one finishes first. At most 12 builds start per repository in 24 hours (AGENT_REPO_ENVIRONMENT_BUILD_RATE_LIMITED).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -7838,7 +7838,7 @@
       "readOnlyHint": true,
       "title": "List agent repository environment builds"
     },
-    "description": "List a repository environment's builds, newest first (the last 20): each build bakes the setup steps into the image the repository's sessions boot from, with its status (queued, building, success, failed, cancelled), failure code and the environment version it built.",
+    "description": "List a repository's builds, newest first (the last 20): each build clones the repository and bakes its setup steps, if any, into the image its sessions boot from, with its status (queued, building, success, failed, cancelled), failure code and the environment version it built.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -7988,7 +7988,7 @@
       "readOnlyHint": true,
       "title": "List agent repository environments"
     },
-    "description": "List a workspace's repository environments: per repository, the setup steps bex runs from the repository root before the agent starts, and the checks (lint, test, build) the agent runs before it delivers.",
+    "description": "List a workspace's repository environments: per repository, the setup steps bex runs from the repository root before the agent starts, and the checks (lint, test, build) the agent runs before it delivers, with its newest build. Each repository a session or automation used in the last 7 days with no environment is listed too, with no steps and no updatedAt: its sessions boot from a clone-only build.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -8175,8 +8175,7 @@
               "repo",
               "setup",
               "checks",
-              "version",
-              "updatedAt"
+              "version"
             ],
             "type": "object"
           },
@@ -11903,8 +11902,7 @@
         "repo",
         "setup",
         "checks",
-        "version",
-        "updatedAt"
+        "version"
       ],
       "type": "object"
     }

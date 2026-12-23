@@ -12,7 +12,6 @@ import {
   buildStatusKey,
   buildTriggerKey,
   formatBuildDuration,
-  hasBuilds,
   isActiveBuild,
   type RepoEnvironmentBuildView,
 } from "@/features/agent-environment/lib/repo-environment-builds";
@@ -45,13 +44,6 @@ describe("repository environment builds (ADR111)", () => {
     for (const status of ["success", "failed", "cancelled", "partial"])
       expect(isActiveBuild(build({ status }))).toBe(false);
     expect(isActiveBuild(null)).toBe(false);
-  });
-
-  // A checks-only environment never builds (ADR111 D1).
-  it("shows builds for setup steps, or for a build made before they were removed", () => {
-    expect(hasBuilds({ setup: [{}], latestBuild: null })).toBe(true);
-    expect(hasBuilds({ setup: [], latestBuild: null })).toBe(false);
-    expect(hasBuilds({ setup: [], latestBuild: build() })).toBe(true);
   });
 
   it("dates a build by its finish, else its start, else its queueing", () => {
@@ -93,14 +85,19 @@ describe("repository environment builds (ADR111)", () => {
     ]);
     expect(buildStatusKey("toString")).toBeNull();
     expect(
-      ["environment_saved", "secret_changed", "manual", "refresh"].map(
-        buildTriggerKey,
-      ),
+      [
+        "environment_saved",
+        "secret_changed",
+        "manual",
+        "refresh",
+        "first_use",
+      ].map(buildTriggerKey),
     ).toEqual([
       "agentEnvironment.repoEnvs.builds.trigger.environmentSaved",
       "agentEnvironment.repoEnvs.builds.trigger.secretChanged",
       "agentEnvironment.repoEnvs.builds.trigger.manual",
       "agentEnvironment.repoEnvs.builds.trigger.refresh",
+      "agentEnvironment.repoEnvs.builds.trigger.firstUse",
     ]);
     expect(buildTriggerKey("constructor")).toBeNull();
     expect(
@@ -149,9 +146,6 @@ describe("repository environment builds (ADR111)", () => {
       nextBuildAt: null,
     });
     const key = (err: unknown) => buildNowRefusal(err).key;
-    expect(
-      key(codedGraphQLError("AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD")),
-    ).toBe("agentEnvironment.repoEnvs.builds.nothingToBuild");
     expect(key(codedGraphQLError("AGENT_REPO_ENVIRONMENT_NOT_FOUND"))).toBe(
       "agentEnvironment.repoEnvs.notFound",
     );
@@ -167,6 +161,11 @@ describe("repository environment builds (ADR111)", () => {
     expect(key(new Error("Failed to fetch"))).toBe(
       "agentEnvironment.repoEnvs.builds.buildFailed",
     );
+    // Retired by ADR111 D12: every listed repository builds, one with no
+    // setup steps as a clone alone, so no refusal says there is nothing to.
+    expect(
+      key(codedGraphQLError("AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD")),
+    ).toBe("agentEnvironment.repoEnvs.builds.buildFailed");
   });
 });
 

@@ -42,6 +42,7 @@ const ENV: RepoEnvironmentView = {
   ],
   checks: [{ name: "test", run: "npm test" }],
   latestBuild: null,
+  updatedAt: "2026-11-14T08:00:00Z",
 };
 
 function build(
@@ -236,10 +237,6 @@ describe("AgentRepoEnvironmentBuildsDialog (ADR111)", () => {
       "already started 12 builds in the last 24 hours. Try again later.",
     ],
     [
-      codedGraphQLError("AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD"),
-      "This environment has no setup steps, so there is nothing to build.",
-    ],
-    [
       codedGraphQLError("AGENT_REPO_ENVIRONMENT_NOT_FOUND"),
       "This repository no longer has an environment",
     ],
@@ -276,12 +273,44 @@ describe("AgentRepoEnvironmentBuildsDialog (ADR111)", () => {
     expect(within(dialog()).getAllByTestId("build-step")).toHaveLength(2);
   });
 
-  it("disables Build now once the environment has no setup steps", () => {
-    setup({ environment: { ...ENV, setup: [] } });
-    expect(buildNowButton()).toBeDisabled();
+  // Every listed repository builds, one with no setup steps or no
+  // environment as a clone alone (ADR111 D12).
+  it.each([
+    ["checks-only", { ...ENV, setup: [] }],
+    ["with no environment", { ...ENV, setup: [], checks: [], updatedAt: null }],
+  ])("builds a repository %s now", async (_, environment) => {
+    const { user, buildNow } = setup({ environment });
+    expect(buildNowButton()).toBeEnabled();
+    await user.click(buildNowButton());
+    expect(buildNow).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith("Queued a build of acme/api");
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+  });
+
+  // A session's first use of a repository that never built queues a clone
+  // alone, which runs no setup step (ADR111 D12).
+  it("words a first session's clone-only build", () => {
+    setup({
+      builds: [
+        build("arb-7", "success", {
+          trigger: "first_use",
+          startedAt: "2026-11-14T10:00:00Z",
+          finishedAt: "2026-11-14T10:00:40Z",
+        }),
+      ],
+    });
+    const history = within(dialog()).getByRole("list", {
+      name: "Build history",
+    });
+    expect(within(history).getByRole("button")).toHaveTextContent(
+      "First session",
+    );
     expect(
-      within(dialog()).getByText(/there is nothing to build/),
-    ).toBeInTheDocument();
+      within(dialog()).getByTestId("build-panel-header"),
+    ).toHaveTextContent("First session");
+    expect(within(dialog()).getByTestId("build-log")).toHaveTextContent(
+      "This build ran no setup steps: its snapshot is a clone of the repository.",
+    );
   });
 
   it("shows the newest build's log: each step's exit, duration and redacted output", () => {
@@ -370,7 +399,7 @@ describe("AgentRepoEnvironmentBuildsDialog (ADR111)", () => {
     setup({ builds: [] });
     expect(within(dialog()).getByText("No builds yet.")).toBeInTheDocument();
     expect(within(dialog()).getByTestId("build-log")).toHaveTextContent(
-      "This repository hasn't built yet.",
+      "This repository hasn't built yet. Build now clones it, runs its setup steps if it has any",
     );
   });
 

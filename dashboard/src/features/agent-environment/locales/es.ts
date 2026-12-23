@@ -578,6 +578,12 @@ const esAgentEnvironment: Record<string, TranslationEntry> = {
     description:
       "Repository row summary (and the read-only dialog) when the environment has no checks",
   },
+  "agentEnvironment.repoEnvs.noEnvironmentSummary": {
+    message:
+      "Sin entorno · las sesiones arrancan desde un clon del repositorio",
+    description:
+      "Repository row summary for a repository listed with no environment because a session or automation used it in the last 7 days: its sessions start from a clone-only snapshot (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.editLabel": {
     message: "Editar {repo}",
     description:
@@ -883,6 +889,11 @@ const esAgentEnvironment: Record<string, TranslationEntry> = {
     message: "Actualización diaria",
     description: "What queued a build: the daily rebuild",
   },
+  "agentEnvironment.repoEnvs.builds.trigger.firstUse": {
+    message: "Primera sesión",
+    description:
+      "What queued a build: a session's first use of a repository that never built (ADR111 D12)",
+  },
   "agentEnvironment.repoEnvs.builds.failure.setupFailed": {
     message: "Falló un paso de configuración.",
     description:
@@ -932,7 +943,7 @@ const esAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.repoEnvs.builds.buildNow": {
     message: "Hacer build ahora",
     description:
-      "Button that queues a build of the repository's setup steps (admins only)",
+      "Button that queues a build of the repository: its setup steps, or a clone alone with none (admins only)",
   },
   "agentEnvironment.repoEnvs.builds.snapshotNote": {
     message:
@@ -948,12 +959,6 @@ const esAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "Solo los administradores del espacio de trabajo pueden iniciar un build.",
     description: "Build now refused with FORBIDDEN",
-  },
-  "agentEnvironment.repoEnvs.builds.nothingToBuild": {
-    message:
-      "Este entorno no tiene pasos de configuración, así que no hay nada que compilar. Las comprobaciones no necesitan un build.",
-    description:
-      "Build now on a checks-only environment (also AGENT_REPO_ENVIRONMENT_NOTHING_TO_BUILD)",
   },
   "agentEnvironment.repoEnvs.builds.queued": {
     message: "Build de {repo} en cola",
@@ -989,7 +994,7 @@ const esAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.noneLog": {
     message:
-      "Este repositorio aún no tiene builds. Hacer build ahora ejecuta sus pasos de configuración una vez y guarda el resultado como instantánea.",
+      "Este repositorio aún no tiene builds. Hacer build ahora lo clona, ejecuta sus pasos de configuración si los tiene y guarda el resultado como instantánea.",
     description: "Build log panel when the repository has no builds",
   },
   "agentEnvironment.repoEnvs.builds.historyLabel": {
@@ -1016,7 +1021,7 @@ const esAgentEnvironment: Record<string, TranslationEntry> = {
   },
   "agentEnvironment.repoEnvs.builds.notBuilt": {
     message: "Aún sin build",
-    description: "Repository row: has setup steps but no build yet",
+    description: "Repository row: the repository has no build yet",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.queued": {
     message:
@@ -1027,6 +1032,12 @@ const esAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "Los pasos de configuración se están ejecutando. Su log aparecerá aquí cuando termine el build.",
     description: "Build log of a running build",
+  },
+  "agentEnvironment.repoEnvs.builds.noSteps.success": {
+    message:
+      "Este build no ejecutó pasos de configuración: su instantánea es un clon del repositorio.",
+    description:
+      "Build log of a successful build with no steps: a clone alone, of a repository with no setup steps (ADR111 D12)",
   },
   "agentEnvironment.repoEnvs.builds.noSteps.cancelled": {
     message:

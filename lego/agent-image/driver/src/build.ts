@@ -24,7 +24,12 @@ import type { BuildConfig } from "./config.js";
 import { describeError } from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";
 import { javaProxyPaths } from "./java-proxy.js";
-import { cloneWithRetry, git, scrubBuildCheckout } from "./git-setup.js";
+import {
+  cloneWithRetry,
+  git,
+  scrubBuildCheckout,
+  sessionCloneFilter,
+} from "./git-setup.js";
 import { choosePython } from "./python-select.js";
 import { SecretRedactor } from "./redact.js";
 import {
@@ -191,9 +196,13 @@ async function checkout(
     );
   }
   try {
-    // Sessions fetch any other commit they need by its id.
+    // Sessions fetch any other commit they need by its id. The session
+    // clone's filter keeps a clone-only image to its checkout and history
+    // (ADR111 D1): a session booted from it fetches a larger file as a
+    // session's own clone would.
     await cloneWithRetry(config.cwd, config.repoUrl, {
       flags: ["--single-branch", "--no-tags"],
+      filter: sessionCloneFilter,
       ...options.cloneRetry,
     });
   } catch (error) {
