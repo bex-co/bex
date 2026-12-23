@@ -20,6 +20,8 @@ Instead, report a vulnerability in either of these ways:
 
 Please include a description of the issue, the steps you took to create the issue, affected versions or URLs, and, if known, mitigations for the issue. Our team aims to respond to all new vulnerability reports within 7 business days.
 
+The [penetration testing policy](https://bex.co/docs/penetration-testing) says which security tests bex customers may run.
+
 ## Preferred languages
 
 We prefer all communications to be in English. We also read reports in the other languages `security.txt` lists.
