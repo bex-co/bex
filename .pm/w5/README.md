@@ -13,6 +13,15 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Approved queue — 2026-12-23 (recap fix-by-the-way)
+
+User selection 2026-12-23: "use agent teams to verify all the proposals and then /pmx them to w5 if they are valid". Four agents checked six items. The owner checks in the ship gate were left out because [w1/307](../w1/307.md) already asks for them, and the production check of w5/m1155 was made during the review (its results are in 238).
+
+- [ ] [236](236.md) — A mobile release is refused while production's API lacks a field the app asks for (~1h)
+- [ ] [237](237.md) — The stalled-body test survives a process stall of a few hundred milliseconds (~30m)
+- [ ] [238](238.md) — The usage billing cache says what it does, and w5/m1155 records its production check (~15m)
+- [ ] [239](239.md) — Board search explains a quoted phrase that finds nothing (~20m)
+
 ## Approved queue — 2026-12-21 (mobile performance)
 
 User selection 2026-12-21: "use agent teams to verify if they are really valid for optimization and not breaking user experience, if yes, /pmx to w5". Five agents checked the five items of `/pm-brainstorm performance improvement for mobile`; each was valid with changes, and the items below carry them. The usage item is split into its server half (w5/m1155) and its app half (w5/m1154/t005), and a startup bug found on the way is 234.
