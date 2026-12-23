@@ -49,7 +49,7 @@ const (
 // Kratos actions its sentinels expand to and the subject line (a Kratos
 // template of its own — it never passes through the HTML layout).
 type kratosCourierEmail struct {
-	method  string // "verification_code" | "recovery_code"
+	method  string // "registration_code" | "login_code" | "verification_code" | "recovery_code"
 	result  string // "valid" | "invalid"
 	subject string
 	message Message
@@ -65,6 +65,39 @@ type kratosCourierEmail struct {
 // "60 minutes" matches Kratos's default code lifespan, which bex does not
 // override; revisit if selfservice.flows.*.lifespan ever changes.
 var kratosCourierEmails = []kratosCourierEmail{
+	{
+		// Sign-up starts here (ADR075 D8): the code creates the account, so the
+		// email says so to whoever holds the address.
+		method:  "registration_code",
+		result:  "valid",
+		subject: "{{ .RegistrationCode }} is your bex sign-up code",
+		message: Message{
+			Title:      "Create your bex account",
+			Paragraphs: []string{"Someone is signing up for bex with this email address. Enter this code on the sign-up page to create the account:"},
+			Code: &Code{
+				Label: "Sign-up code",
+				Value: kratosCodeSentinel,
+				Desc:  "It expires in 60 minutes.",
+			},
+			Footer: []string{"If this wasn't you, ignore this email and don't share the code —\nno account is created without it."},
+		},
+		codeAction: "{{ .RegistrationCode }}",
+	},
+	{
+		// bex has no sign-in by code (ADR012 §9e), but Kratos mails this when a
+		// client asks for one, so the email gives no code to look for a use for.
+		method:  "login_code",
+		result:  "valid",
+		subject: "Sign-in attempted with this email address",
+		message: Message{
+			Title:      "Was this you?",
+			Paragraphs: []string{"Someone asked to sign in to bex with a code sent to this email address. bex doesn't sign anyone in by emailed code, so nothing happened."},
+			Footer: []string{
+				"If this was you, sign in with your password, or reset it from the sign-in page.",
+				"If it wasn't, you can safely ignore this email.",
+			},
+		},
+	},
 	{
 		method:  "verification_code",
 		result:  "valid",

@@ -2,7 +2,7 @@
 # Tenant-isolation E2E (w1/m9, docs/ADR012-auth.md#authorization) — proves the
 # control-plane store + enforced OpenFGA isolate tenants at the API layer, on
 # the CAPD mock cluster's Ory + bex-db substrate:
-#   1. Two Kratos identities sign up (API registration flow) → each's first
+#   1. Two Kratos identities (created verified, as a sign-up leaves them) → each's first
 #      authenticated call mints a personal tenant (tenant_members row +
 #      user:<id> admin workspace:tea-<id> grant).
 #   2. Each mints an API key → bound to its tenant at its creator's role
@@ -22,6 +22,7 @@ cd "$(dirname "$0")/.."
 
 NS=auth
 KRATOS=127.0.0.1:14433
+KRATOS_ADMIN=127.0.0.1:14434
 HYDRA_PUBLIC=127.0.0.1:24444
 HYDRA_ADMIN=127.0.0.1:24445
 OPENFGA=127.0.0.1:24446
@@ -52,6 +53,8 @@ wait_http() {
 echo "==> port-forwarding kratos + hydra + openfga + bex-db"
 kubectl -n "$NS" port-forward service/kratos-public 14433:80 >/dev/null 2>&1 &
 PIDS+=($!)
+kubectl -n "$NS" port-forward service/kratos-admin 14434:80 >/dev/null 2>&1 &
+PIDS+=($!)
 kubectl -n "$NS" port-forward service/hydra-public 24444:4444 >/dev/null 2>&1 &
 PIDS+=($!)
 kubectl -n "$NS" port-forward service/hydra-admin 24445:4445 >/dev/null 2>&1 &
@@ -60,7 +63,7 @@ kubectl -n "$NS" port-forward service/openfga 24446:8080 >/dev/null 2>&1 &
 PIDS+=($!)
 kubectl -n default port-forward service/bex-db-rw 15432:5432 >/dev/null 2>&1 &
 PIDS+=($!)
-for url in "http://$KRATOS/health/ready" "http://$HYDRA_ADMIN/health/ready" "http://$OPENFGA/healthz"; do
+for url in "http://$KRATOS/health/ready" "http://$KRATOS_ADMIN/health/ready" "http://$HYDRA_ADMIN/health/ready" "http://$OPENFGA/healthz"; do
   wait_http "$url"
 done
 
@@ -88,15 +91,18 @@ BEX_HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" BEX_KRATOS_URL="http://$KRATOS" \
 PIDS+=($!)
 wait_http "http://$API/healthz"
 
-# signup EMAIL PASSWORD -> echoes a Kratos session token (the session hook fires
-# on registration, so a session_token comes back immediately).
+# signup EMAIL PASSWORD -> echoes a Kratos session token. The person is created
+# through the admin API with a verified address: a real sign-up starts from an
+# emailed code (ADR012 §9e), which this substrate cannot read.
 signup() {
   local flow
-  flow="$(curl -s -X POST "http://$KRATOS/self-service/registration/api" | yq '.id' -)"
-  [ -n "$flow" ] || fail "registration flow init failed"
-  curl -s -X POST "http://$KRATOS/self-service/registration?flow=$flow" \
+  curl -s -o /dev/null -X POST "http://$KRATOS_ADMIN/admin/identities" -H 'Content-Type: application/json' \
+    -d "{\"schema_id\":\"default\",\"traits\":{\"email\":\"$1\"},\"credentials\":{\"password\":{\"config\":{\"password\":\"$2\"}}},\"verifiable_addresses\":[{\"value\":\"$1\",\"verified\":true,\"via\":\"email\",\"status\":\"completed\"}]}"
+  flow="$(curl -s "http://$KRATOS/self-service/login/api" | yq '.id' -)"
+  [ -n "$flow" ] || fail "login flow init failed"
+  curl -s -X POST "http://$KRATOS/self-service/login?flow=$flow" \
     -H 'Content-Type: application/json' \
-    -d "{\"method\":\"password\",\"traits\":{\"email\":\"$1\"},\"password\":\"$2\"}" \
+    -d "{\"method\":\"password\",\"identifier\":\"$1\",\"password\":\"$2\"}" \
     | yq '.session_token // ""' -
 }
 

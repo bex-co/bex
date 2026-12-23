@@ -105,6 +105,19 @@ for name in github google gitlab bitbucket both all; do
     grep -q '^function(ctx) { email: ctx.identity.traits.email, verified: .*\[a.value for a in ctx.identity.verifiable_addresses if a.verified\]' \
     <<<"$(q "${!name}" "$hook.body" | sed 's|^base64://||' | base64 --decode)"
 done
+# The other two sign-up rules carry nothing secret, so they are in the values
+# file (ADR012 §9e): an account starts from the emailed code, never from a
+# password, and a code never signs in.
+VALUES=deploy/gitops/base/values/kratos.values.yaml
+flows=".kratos.config.selfservice.flows"
+check "sign-up starts from an emailed code, which creates the session" \
+  test "$(yq -r ".kratos.config.selfservice.methods.code.passwordless_enabled, ([$flows.registration.after.code.hooks[].hook] | join(\",\")), (.kratos.identitySchemas[\"identity.schema.json\"] | from_json | .properties.traits.properties.email[\"ory.sh/kratos\"].credentials.code | (.identifier | tostring) + \" \" + .via)" "$VALUES" | paste -sd' ' -)" \
+  = "true session true email"
+for rule in registration.after.password:password-sign-up login.after.code:code-sign-in; do
+  check "${rule%%:*} is refused by bex-api and nothing else runs" \
+    test "$(yq -r "$flows.${rule%%:*}.hooks | (length | tostring) + \" \" + .[0].hook + \" \" + .[0].config.method + \" \" + .[0].config.url + \" \" + (.[0].config.response.parse | tostring)" "$VALUES")" \
+    = "1 web_hook POST http://bex-api.bex-system.svc.cluster.local:8091/internal/kratos/sign-up-guard?rule=${rule##*:} true"
+done
 
 mapper() { # fragment, provider id → the decoded Jsonnet mapper
   provider "$1" "$2" | yq -r .mapper_url | sed 's|^base64://||' | base64 --decode

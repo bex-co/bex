@@ -30,7 +30,8 @@ kratos:
                 "ory.sh/kratos": {
                   "credentials": {
                     "password": { "identifier": true },
-                    "webauthn": { "identifier": true }
+                    "webauthn": { "identifier": true },
+                    "code": { "identifier": true, "via": "email" }
                   },
                   "verification": { "via": "email" },
                   "recovery": { "via": "email" }
@@ -106,11 +107,13 @@ kratos:
         password:
           enabled: true # explicit: the only first factor
         code:
-          # One-time email codes — the delivery method for recovery + verification
-          # (docs/ADR012-auth.md §11). passwordless_enabled stays false (chart default), so
-          # this never adds a "sign in with a code" option to login; it only backs
-          # the recovery/verification flows' `use: code` below.
+          # One-time email codes: recovery and verification (docs/ADR012-auth.md
+          # §11), and the first step of sign-up (§9e, ADR075 D8).
+          # passwordless_enabled is what lets a sign-up start with a code, so the
+          # identity is created when the code is accepted. Kratos turns sign-in by
+          # code on with it; login.after.code below refuses that.
           enabled: true
+          passwordless_enabled: true
         totp:
           enabled: true
           # bex-api learns that a member has TOTP from the credential's presence
@@ -145,14 +148,11 @@ kratos:
       flows:
         login:
           ui_url: https://dashboard.bex.co/auth/login
-          # ADR075 D8 (w6/m42, revised 2026-08-20): the BACKSTOP half of the
-          # verification story — a returning unverified identity gets NO session
-          # at login and is routed into the verification flow. The signup moment
-          # itself stays seamless (registration mints a session below), so a
-          # normal user never hits this; it only bites accounts that signed up
-          # and never verified once their registration session ends. The OIDC
-          # mirror of this hook lives in the out-of-band oidc.yaml fragment
-          # (scripts/ops/auth-secrets.sh oidc_fragment); keep the two in lockstep.
+          # ADR075 D8: a returning unverified identity gets NO session at login
+          # and is routed into the verification flow. Sign-up creates only
+          # verified identities, so this is for accounts older than that rule. The
+          # OIDC mirror of this hook lives in the out-of-band oidc.yaml fragment
+          # (scripts/ops/lib/kratos-oidc-fragment.sh); keep the two in lockstep.
           # Recovery is the one session mint outside these hooks; verified on
           # Kratos v26.2.0 (chart 0.62.1, dev-6 2026-08-20): completing recovery
           # marks the recovering address verified, so no unverified session can
@@ -162,25 +162,41 @@ kratos:
             password:
               hooks:
                 - hook: require_verified_address
+            # No sign-in by emailed code: bex-api refuses it before Kratos creates
+            # the session (lego/backend/internal/settingsguard/signup.go).
+            code:
+              hooks:
+                - hook: web_hook
+                  config:
+                    url: http://bex-api.bex-system.svc.cluster.local:8091/internal/kratos/sign-up-guard?rule=code-sign-in
+                    method: POST
+                    body: base64://ZnVuY3Rpb24oY3R4KSB7fQ== # function(ctx) {}
+                    response:
+                      parse: true
         registration:
           enabled: true
           ui_url: https://dashboard.bex.co/auth/sign-up
-          # ADR075 D8 as revised 2026-08-20 (w6/m42, user decision — reversing
-          # the same-day "no session at the door" draft after the first-run
-          # walkthrough): sign-up mints a session (`session` — the password the
-          # user typed seconds ago IS the authentication) AND routes into the
-          # verification flow (`show_verification_ui` emits the continue_with;
-          # without it Kratos falls back to a bare redirect_browser_to,
-          # verified on dev-6). The user verifies IN the product and continues
-          # seamlessly — no re-login. The login hook below still refuses stale
-          # unverified accounts at their next login, so an unverified identity
-          # cannot persist across sessions. Keep the OIDC mirror in
-          # scripts/ops/auth-secrets.sh's oidc_fragment in lockstep.
+          # ADR075 D8 as revised 2026-12-23 (user decision): the email, then the
+          # emailed code, then the password. Kratos creates the identity, already
+          # verified, and its session when it accepts the code; the dashboard's
+          # /setup/password then sets the password through the settings flow. A
+          # password does not start a sign-up: bex-api refuses it before Kratos
+          # saves the identity (lego/backend/internal/settingsguard/signup.go), and
+          # Kratos fails the flow when the hook cannot answer. A provider's hooks
+          # are in the oidc.yaml fragment (scripts/ops/lib/kratos-oidc-fragment.sh).
           after:
+            code:
+              hooks:
+                - hook: session
             password:
               hooks:
-                - hook: show_verification_ui
-                - hook: session
+                - hook: web_hook
+                  config:
+                    url: http://bex-api.bex-system.svc.cluster.local:8091/internal/kratos/sign-up-guard?rule=password-sign-up
+                    method: POST
+                    body: base64://ZnVuY3Rpb24oY3R4KSB7fQ== # function(ctx) {}
+                    response:
+                      parse: true
         recovery:
           # Live end-to-end (w4/m7): the courier below delivers the one-time code,
           # the dashboard's forgot-password → reset-password pages complete it
@@ -207,10 +223,10 @@ kratos:
           # over these values; nothing here may define settings.after hooks of
           # its own, or the merge would replace the guard's.
         verification:
-          # Enabled (w4/m7): registration now triggers a verification email
-          # (docs/ADR012-auth.md §11). The dashboard's /auth/verification page
-          # (w4/008, Ory Elements) completes the loop — a user submits the
-          # emailed code there and reaches verified state, which bex-api's
+          # For accounts that signed up before the emailed code came first
+          # (registration above): the dashboard's /auth/verification page (w4/008,
+          # Ory Elements) takes the code and Kratos marks the address verified,
+          # which bex-api requires of every person (ADR075 D8) and its
           # BEX_REQUIRE_VERIFIED_INVITE_EMAIL invite gate relies on (w1/040,
           # docs/ADR024-members.md § Email verification).
           enabled: true

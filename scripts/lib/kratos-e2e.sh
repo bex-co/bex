@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# A throwaway Kratos for the auth e2es, on production's version, methods, hooks
-# and assurance levels: scripts/auth-mail-e2e.sh, scripts/auth-mfa-e2e.sh, and
+# A throwaway Kratos for the auth e2es, on production's version, identity
+# schema, methods, hooks and assurance levels: scripts/auth-mail-e2e.sh, scripts/auth-mfa-e2e.sh, and
 # scripts/auth-oidc-e2e.sh, which writes its own config and takes the image.
 # Source it from the repository root; it needs docker, curl and yq (mikefarah v4).
 #
@@ -8,12 +8,17 @@
 #                           NAME-kratos, answering on the URLs below
 #
 # The caller's EXIT trap calls kratos_e2e_stop. In-memory, so nothing is kept.
+#
+# Production's web hooks call bex-api. Here they call the host's
+# KRATOS_HOOK_PORT, where the caller may answer; Kratos fails a flow whose hook
+# nobody answers. E2E_HOST_GATEWAY is the host's address, as in auth-oidc-e2e.sh.
 
 KRATOS_IMAGE=oryd/kratos:v26.2.0@sha256:2a13bb8d362c7a7ae33bd7c0f5168aee46921f15c916a06346db91c06dc76643
 MAILPIT_IMAGE=axllent/mailpit:v1.21.8@sha256:81370195cd4a0eab9604d17c2617a7525b0486f9365555253b6c5376c6350f1a # the local overlay's
 KRATOS_PUB=http://localhost:4433
 KRATOS_ADM=http://localhost:4434
 MAILPIT_API=http://localhost:8025
+KRATOS_HOOK_PORT=4498
 
 # auth-mail-e2e.sh once stayed on v1.3.1 while production ran v26: a new chart
 # stops here until the image follows it.
@@ -44,7 +49,8 @@ pull_images() { # image...
 
 # production PATH: a value of production's Kratos config, as one line of JSON.
 production() {
-  yq -e -o=json -I=0 ".kratos.config.$1" deploy/gitops/base/values/kratos.values.yaml
+  yq -e -o=json -I=0 ".kratos.config.$1" deploy/gitops/base/values/kratos.values.yaml |
+    sed "s#http://bex-api\.bex-system\.svc\.cluster\.local:8091#http://host.docker.internal:$KRATOS_HOOK_PORT#g"
 }
 
 kratos_e2e_stop() {
@@ -61,41 +67,13 @@ kratos_e2e_start() {
   methods="$(production selfservice.methods)"
   whoami="$(production session.whoami)"
   settings_aal="$(production selfservice.flows.settings.required_aal)"
-  # A copy of the registration hooks once lacked show_verification_ui, and
-  # Kratos v26 then starts no verification flow.
+  # Read, never copied: a copy of the registration hooks once lacked one.
   login_after="$(production selfservice.flows.login.after)"
   registration_after="$(production selfservice.flows.registration.after)"
   recovery_after="$(production selfservice.flows.recovery.after)"
 
-  cat >"$kratos_e2e_dir/identity.schema.json" <<'JSON'
-{
-  "$id": "https://schemas.bex.co/e2e.schema.json",
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Person",
-  "type": "object",
-  "properties": {
-    "traits": {
-      "type": "object",
-      "properties": {
-        "email": {
-          "type": "string",
-          "format": "email",
-          "ory.sh/kratos": {
-            "credentials": {
-              "password": { "identifier": true },
-              "totp": { "account_name": true }
-            },
-            "verification": { "via": "email" },
-            "recovery": { "via": "email" }
-          }
-        }
-      },
-      "required": ["email"],
-      "additionalProperties": false
-    }
-  }
-}
-JSON
+  yq -e '.kratos.identitySchemas["identity.schema.json"]' deploy/gitops/base/values/kratos.values.yaml \
+    >"$kratos_e2e_dir/identity.schema.json"
   # connection_uri points at Mailpit over the shared netns; disable_starttls is
   # the plaintext-relay switch (production's SendGrid URI is smtps://).
   cat >"$kratos_e2e_dir/kratos.yaml" <<YAML
@@ -153,6 +131,7 @@ YAML
   # MP_SMTP_AUTH_ACCEPT_ANY takes the courier with or without credentials.
   docker run -d --name "$1-mailpit" \
     -p 8025:8025 -p 4433:4433 -p 4434:4434 \
+    --add-host "host.docker.internal:${E2E_HOST_GATEWAY:-host-gateway}" \
     -e MP_SMTP_AUTH_ACCEPT_ANY=1 -e MP_SMTP_AUTH_ALLOW_INSECURE=1 \
     "$MAILPIT_IMAGE" >/dev/null
   wait_http "$MAILPIT_API/readyz"

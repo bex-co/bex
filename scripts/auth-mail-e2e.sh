@@ -14,8 +14,13 @@
 #                 session → the NEW password logs in and the OLD one is rejected;
 #                 a session opened before the recovery is signed out, and the
 #                 recovering one is not.
-#   VERIFICATION: register a fresh identity → the verification mail arrives →
-#                 submit its code → the identity's address flips to verified.
+#   SIGN-UP:      submit an email → a code arrives and no identity exists → a
+#                 wrong code creates none → the right one creates it, verified,
+#                 with a session → that session sets the password, which signs in.
+#                 A password never starts a sign-up and a code never signs in.
+#   VERIFICATION: an identity whose address was never verified gets no session at
+#                 login; the verification flow mails a code, and submitting it
+#                 flips the address to verified.
 #   NEGATIVE:     a garbage recovery code is rejected (no session); recovery for
 #                 an unknown email returns the same "sent" state but sends NO mail
 #                 (anti-enumeration) — proving the flow never leaks who exists.
@@ -43,12 +48,33 @@ kratos_e2e_start bexmail-e2e
 echo "  ✓ mailpit and kratos up, the courier watching"
 
 echo "-> 3/5 recovery: reset a forgotten password end-to-end via the emailed code..."
-echo "-> 4/5 verification: a fresh signup's address is confirmed via its emailed code..."
+echo "-> 4/5 sign-up starts from the emailed code; an older unverified address is confirmed by one..."
 echo "-> 5/5 negatives: bad code rejected; unknown email sends no mail (anti-enum)..."
-python3 - "$KRATOS_PUB" "$KRATOS_ADM" "$MAILPIT_API" <<'PY'
-import http.cookiejar, json, re, sys, time, urllib.error, urllib.parse, urllib.request
+python3 - "$KRATOS_PUB" "$KRATOS_ADM" "$MAILPIT_API" "$KRATOS_HOOK_PORT" <<'PY'
+import http.cookiejar, http.server, json, re, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
-kratos_pub, kratos_adm, mailpit = sys.argv[1:4]
+kratos_pub, kratos_adm, mailpit, hook_port = sys.argv[1:5]
+
+# bex-api's side of the two sign-up hooks (lego/backend/internal/settingsguard/
+# signup.go, whose own tests pin its answers): a refusal, whatever the request.
+hook_calls = []
+
+class Hook(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        hook_calls.append(self.path)
+        out = json.dumps({'messages': [{'instance_ptr': '#/', 'messages': [
+            {'id': 4100005, 'text': 'refused by the e2e hook', 'type': 'error'}]}]}).encode()
+        self.send_response(403)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+    def log_message(self, *args):
+        pass
+
+hooks = http.server.ThreadingHTTPServer(('0.0.0.0', int(hook_port)), Hook)
+threading.Thread(target=hooks.serve_forever, daemon=True).start()
 
 # One cookie jar for the whole run: browser recovery/verification flows set the
 # csrf + continuity cookies (and, on recovery success, the privileged session
@@ -123,10 +149,11 @@ def mp_wait_code(addr, attempts=30):
         time.sleep(1)
     fail(f'no 6-digit code mail delivered to {addr} within {attempts}s')
 
-def admin_create_identity(email, password):
+def admin_create_identity(email, password, verified=True):
     code, body = req('POST', f'{kratos_adm}/admin/identities', {
-    # An unverified address gets no session at login (require_verified_address).
-    'verifiable_addresses': [{'value': email, 'verified': True, 'via': 'email', 'status': 'completed'}],
+        # An unverified address gets no session at login (require_verified_address).
+        'verifiable_addresses': [{'value': email, 'verified': verified, 'via': 'email',
+                                  'status': 'completed' if verified else 'pending'}],
         'schema_id': 'default',
         'traits': {'email': email},
         'credentials': {'password': {'config': {'password': password}}},
@@ -218,44 +245,116 @@ if st == 200:
 print(f'  ✓ new password logs in; old password rejected ({st})')
 
 # ===========================================================================
-# VERIFICATION
+# SIGN-UP — the email, the emailed code, then the password (ADR075 D8).
+# ===========================================================================
+def identities(email):
+    return req('GET', f'{kratos_adm}/admin/identities?credentials_identifier={urllib.parse.quote(email)}')[1]
+
+def errors(body):
+    ui = body.get('ui', {}) if isinstance(body, dict) else {}
+    return [m['id'] for m in ui.get('messages') or [] if m['type'] == 'error']
+
+def sign_up(email):
+    """Submit the email in a fresh browser. Returns the flow, waiting for its code."""
+    mp_clear()
+    _jar.clear()
+    _, flow = req('GET', f'{kratos_pub}/self-service/registration/browser')
+    st, body = req('POST', action_of(flow), {'method': 'code', 'traits': {'email': email}, 'csrf_token': csrf_of(flow)})
+    if st != 400 or body.get('state') != 'sent_email':
+        fail(f'the email step answered {st}: {json.dumps(body)[:400]}')
+    return body
+
+def submit_code(flow, code, email):
+    return req('POST', action_of(flow), {'method': 'code', 'code': code, 'traits': {'email': email}, 'csrf_token': csrf_of(flow)})
+
+up_email, up_pw = 'sign-me-up@bex.co', 'SignUpPassw0rd!789'
+flow = sign_up(up_email)
+code, _ = mp_wait_code(up_email)
+if identities(up_email) or whoami() != 401:
+    fail('an account or a session exists before the code was entered')
+print(f'  ✓ sign-up code delivered ({code[:2]}****); no account and no session yet')
+st, body = submit_code(flow, '000000' if code != '000000' else '111111', up_email)
+if st != 400 or not errors(body) or identities(up_email):
+    fail(f'a wrong code answered {st} {errors(body)}, accounts {len(identities(up_email))}')
+# The address the code went to is the only one it proves, however often another
+# is sent with it: Kratos keeps the last address submitted, not the code's.
+for _ in range(2):
+    st, body = submit_code(flow, code, 'someone-else@bex.co')
+    if st != 400 or identities('someone-else@bex.co') or whoami() != 401:
+        fail(f'the code was taken for another address: {st}')
+print('  ✓ a wrong code, or the code for another address, creates nothing')
+flow = sign_up(up_email)
+code, _ = mp_wait_code(up_email)
+st, body = submit_code(flow, code, up_email)
+if st != 200 or whoami() != 200:
+    fail(f'the right code answered {st}: {json.dumps(body)[:400]}')
+methods = [m['method'] for m in body['session']['authentication_methods']]
+if methods != ['code'] or not body['identity']['verifiable_addresses'][0]['verified']:
+    fail(f'the new session: methods {methods}, addresses {body["identity"]["verifiable_addresses"]}')
+print('  ✓ the right code creates the account, verified, and signs it in')
+_, sflow = req('GET', f'{kratos_pub}/self-service/settings/browser')
+st, body = req('POST', action_of(sflow), {'method': 'password', 'password': up_pw, 'csrf_token': csrf_of(sflow)})
+if st != 200:
+    fail(f'setting the first password failed: {st} {json.dumps(body)[:400]}')
+# What the dashboard's password step does next: the session then records the
+# password, which is how it knows the step is done.
+_, lflow = req('GET', f'{kratos_pub}/self-service/login/browser?refresh=true')
+st, body = req('POST', action_of(lflow), {'method': 'password', 'identifier': up_email, 'password': up_pw, 'csrf_token': csrf_of(lflow)})
+methods = [m['method'] for m in req('GET', f'{kratos_pub}/sessions/whoami')[1]['authentication_methods']]
+if st != 200 or methods != ['code', 'password']:
+    fail(f'signing the same session in with the password: {st}, methods {methods}')
+if password_login(up_email, up_pw)[0] != 200:
+    fail('the new password does not sign in')
+print('  ✓ that session sets the password, records it, and the password signs in')
+
+# A password never starts a sign-up, and an emailed code never signs in.
+no_email, no_pw = 'password-first@bex.co', 'PasswordFirst!123'
+_, flow = req('GET', f'{kratos_pub}/self-service/registration/api', opener=_nocookie)
+st, body = req('POST', action_of(flow), {'method': 'password', 'password': no_pw, 'traits': {'email': no_email}}, opener=_nocookie)
+if st != 400 or errors(body) != [4100005] or identities(no_email):
+    fail(f'a sign-up by password answered {st} {errors(body)}, accounts {len(identities(no_email))}')
+mp_clear()
+_, flow = req('GET', f'{kratos_pub}/self-service/login/api', opener=_nocookie)
+_, body = req('POST', action_of(flow), {'method': 'code', 'identifier': up_email}, opener=_nocookie)
+code, _ = mp_wait_code(up_email)
+st, body = req('POST', action_of(body), {'method': 'code', 'code': code, 'identifier': up_email}, opener=_nocookie)
+if st != 400 or errors(body) != [4100005] or 'session_token' in body:
+    fail(f'a sign-in by code answered {st} {json.dumps(body)[:400]}')
+want = [f'/internal/kratos/sign-up-guard?rule={rule}' for rule in ('password-sign-up', 'code-sign-in')]
+if hook_calls != want:
+    fail(f'Kratos asked {hook_calls}, want {want}')
+hooks.shutdown()
+hooks.server_close()
+_, flow = req('GET', f'{kratos_pub}/self-service/registration/api', opener=_nocookie)
+st, _ = req('POST', action_of(flow), {'method': 'password', 'password': no_pw, 'traits': {'email': no_email}}, opener=_nocookie)
+if st == 200 or identities(no_email):
+    fail(f'with nobody answering the hook a sign-up by password answered {st}, accounts {len(identities(no_email))}')
+print('  ✓ no sign-up by password and no sign-in by code, also when the hook cannot answer')
+
+# ===========================================================================
+# VERIFICATION — an account from before sign-up started with the code.
 # ===========================================================================
 mp_clear()
 _jar.clear()
-ver_email = 'verify-me@bex.co'
-ver_pw = 'VerifyPassw0rd!789'
-
-# Register a fresh identity via the public API; verification is enabled, so
-# Kratos mails a code and hands back a verification flow to continue.
-_, flow = req('GET', f'{kratos_pub}/self-service/registration/api')
-st, body = req('POST', action_of(flow), {
-    'method': 'password', 'password': ver_pw, 'traits': {'email': ver_email},
-})
-if st != 200:
-    fail(f'registration failed: {st} {json.dumps(body)[:400]}')
-ident_id = body['identity']['id']
-cont = body.get('continue_with', [])
-ver_flow_id = next((c['flow']['id'] for c in cont
-                    if c.get('action') == 'show_verification_ui'), None)
-if not ver_flow_id:
-    fail(f'registration did not start a verification flow: {json.dumps(cont)[:400]}')
-
+ver_email, ver_pw = 'verify-me@bex.co', 'VerifyPassw0rd!789'
+ident_id = admin_create_identity(ver_email, ver_pw, verified=False)
+st, tok = password_login(ver_email, ver_pw)
+if tok:
+    fail(f'an unverified address signed in ({st})')
+_, vflow = req('GET', f'{kratos_pub}/self-service/verification/browser')
+_, vflow = req('POST', action_of(vflow), {'method': 'code', 'email': ver_email, 'csrf_token': csrf_of(vflow)})
 code, _ = mp_wait_code(ver_email)
-print(f'  ✓ verification code delivered to Mailpit ({code[:2]}****)')
-
-# Submit the code against the verification flow the registration started.
-_, vflow = req('GET',
-               f'{kratos_pub}/self-service/verification/flows?id={ver_flow_id}')
-st, body = req('POST', action_of(vflow), {'method': 'code', 'code': code})
+print(f'  ✓ no session for an unverified address; verification code delivered ({code[:2]}****)')
+st, body = req('POST', action_of(vflow), {'method': 'code', 'code': code, 'csrf_token': csrf_of(vflow)})
 if st != 200:
     fail(f'verification submit-code failed: {st} {json.dumps(body)[:400]}')
-
-# Confirm via the admin API that the address is now verified.
 _, ident = req('GET', f'{kratos_adm}/admin/identities/{ident_id}')
 addrs = ident.get('verifiable_addresses', [])
 if not addrs or not addrs[0].get('verified'):
     fail(f'address not marked verified: {json.dumps(addrs)[:400]}')
-print('  ✓ identity address is now verified: true (admin API)')
+if password_login(ver_email, ver_pw)[0] != 200:
+    fail('the verified address still does not sign in')
+print('  ✓ the address is now verified: true (admin API), and signs in')
 
 # ===========================================================================
 # NEGATIVES
@@ -292,9 +391,10 @@ if len(mp_messages_to(unknown)) != 0:
 print('  ✓ unknown-email recovery: same "sent_email" state, zero mail delivered')
 
 print('\n✓ email flows end-to-end: courier delivers; recovery resets a password;')
-print('  verification confirms an address; invalid codes and unknown recipients')
+print('  sign-up starts from its code; verification confirms an older address;')
+print('  invalid codes and unknown recipients')
 print('  are handled without leaking. Same wiring prod runs (ADR012 §11).')
 PY
 
 echo
-echo "PASS: Kratos courier + recovery + verification verified end-to-end via Mailpit"
+echo "PASS: Kratos courier + recovery + sign-up + verification verified end-to-end via Mailpit"
