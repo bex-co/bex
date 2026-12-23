@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,6 +104,15 @@ func runBuildkitWithOutput(t *testing.T, o Options, transcript string, code int,
 // printing what it reads from the file (or FIFO) at transcript.
 func runBuildkitFrom(t *testing.T, o Options, transcript string, code int, output string) (log, message string, exit int) {
 	t.Helper()
+	var out bytes.Buffer
+	message, exit = runBuildkitInto(t, o, transcript, code, output, &out)
+	return out.String(), message, exit
+}
+
+// runBuildkitInto is runBuildkitFrom with the container's log written to w
+// as the phase prints it.
+func runBuildkitInto(t *testing.T, o Options, transcript string, code int, output string, w io.Writer) (message string, exit int) {
+	t.Helper()
 	dir := t.TempDir()
 	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
 	c := cachePhaseIn(&spec, "buildkit")
@@ -124,8 +134,7 @@ func runBuildkitFrom(t *testing.T, o Options, transcript string, code int, outpu
 			cmd.Env = append(cmd.Env, e.Name+"="+values[e.Name])
 		}
 	}
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Run(); err != nil {
 		ee, ok := errors.AsType[*exec.ExitError](err)
 		if !ok {
@@ -137,7 +146,7 @@ func runBuildkitFrom(t *testing.T, o Options, transcript string, code int, outpu
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	return out.String(), string(raw), exit
+	return string(raw), exit
 }
 
 // failedBuildkit is what EnsureBuild reports for o's build when its buildkit

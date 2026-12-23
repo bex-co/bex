@@ -96,7 +96,7 @@ func TestBuildCacheGateOffLeavesTheBuildJobUntouched(t *testing.T) {
 	// image is whole (w22/m1174) running the image's solve alone. Written out
 	// rather than derived, so a change to the cached form cannot silently
 	// redefine what "unchanged" means.
-	wantScript := phaseStopTrap + classifyPrelude + buildkitAlive + "cat > " + buildctlWrapperFile + " <<'BEX_BUILDCTL'\n" +
+	wantScript := phaseStopTrap + classifyPrelude + buildkitAlive + dockerfileLogDisplay + "cat > " + buildctlWrapperFile + " <<'BEX_BUILDCTL'\n" +
 		"bex_addr=$1\nshift\n[ \"${1:-}\" = build ] || exec buildctl \"$bex_addr\" \"$@\"\n" +
 		"buildctl \"$bex_addr\" \"$@\" || exit\n: > " + imageReadyFile + "\nexit 0\nBEX_BUILDCTL\n" +
 		revisionStamp + `bex_run buildctl-daemonless.sh "$@"`

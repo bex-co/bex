@@ -18,6 +18,7 @@ package build
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,7 +32,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // renderImageExport is the image's export step as all four timestamped Render
@@ -87,6 +90,144 @@ func TestTheImagesExportStepReadsAsRenders(t *testing.T) {
 	}
 }
 
+// dockerfileExport is the end of a Dockerfile build's transcript up to the
+// image's export of its config, as BuildKit v0.30.0 printed it for
+// bex-canary's qa-20261223-w22-122-docker (disposable) on production
+// (w22/122), digests abridged. Its RUN step prints the export's words as
+// output of its own.
+const dockerfileExport = `#9 [build 3/3] RUN echo sending tarball
+#9 0.087 sending tarball
+#9 DONE 0.1s
+
+#11 [stage-1 2/2] COPY --from=build /out/app /app
+#11 DONE 0.1s
+
+#12 exporting to docker image format
+#12 exporting layers 0.1s done
+#12 exporting manifest sha256:fe28b768 done
+#12 exporting config sha256:d489a575 done
+`
+
+// dockerfileSendingTarball is what BuildKit prints next, while it streams
+// the archive to buildctl, and Render's log never shows.
+const dockerfileSendingTarball = "#12 sending tarball\n#12 sending tarball 0.2s done\n"
+
+// dockerfileAfterExport closes the image's step with BuildKit's own seconds,
+// then exports the layer cache, as that build's log read.
+const dockerfileAfterExport = `#12 DONE 0.3s
+
+#13 exporting cache to client directory
+#13 preparing build cache for export
+#13 writing cache image manifest sha256:9a8b7c done
+#13 DONE 2.6s
+`
+
+// w22/127: a Dockerfile build's log is BuildKit's transcript, but the image's
+// export step reads as Render's four captures do, from `exporting config
+// sha256:… done` straight to its `DONE`, which keeps BuildKit's seconds. A
+// RUN step's own output and another step's lines pass as they came.
+func TestADockerfileBuildsLogSendsNoTarball(t *testing.T) {
+	// BuildKit's plain printer gives the status's end its seconds, unless it
+	// took under 0.01 s, and prints its start and end as one line when both
+	// came between two of its prints (a local build of a one-file image).
+	sends := map[string]string{
+		"production":  dockerfileSendingTarball,
+		"large image": "#12 sending tarball\n#12 sending tarball 21.4s done\n",
+		"one print":   "#12 sending tarball done\n",
+	}
+	other := "#14 [internal] sending tarball\n#14 sending tarball\n#14 DONE 0.0s\n"
+	for name, o := range map[string]Options{"dockerfile": opts(), "cached dockerfile": cacheOpts()} {
+		for send, sent := range sends {
+			t.Run(name+"/"+send, func(t *testing.T) {
+				log, message, exit := runBuildkit(t, o, dockerfileExport+sent+dockerfileAfterExport+other, 0)
+				if want := dockerfileExport + dockerfileAfterExport + other; exit != 0 || log != want {
+					t.Fatalf("exit %d, log:\n%s\nwant:\n%s", exit, log, want)
+				}
+				if message != "" {
+					t.Errorf("a build that succeeded left a termination message: %q", message)
+				}
+			})
+		}
+	}
+}
+
+// w22/127: an export that fails after the archive was sent still shows
+// BuildKit's error, and the termination message, which the failure reason
+// reads, is the transcript's tail as BuildKit printed it.
+func TestADockerfileBuildsFailedExportStillSaysWhy(t *testing.T) {
+	failure := "#12 ERROR: failed to copy: write /output/image.tar: no space left on device\n" +
+		"------\n > exporting to docker image format:\n------\n" +
+		"error: failed to solve: failed to copy: write /output/image.tar: no space left on device\n"
+	transcript := dockerfileExport + dockerfileSendingTarball + failure
+	log, message, exit := runBuildkit(t, opts(), transcript, 1)
+	if exit != ExitTenantError || log != dockerfileExport+failure {
+		t.Fatalf("exit %d, log:\n%s", exit, log)
+	}
+	if !strings.HasSuffix(message, dockerfileSendingTarball+failure) {
+		t.Errorf("termination message %q is not the transcript's tail", message)
+	}
+}
+
+// w22/127, w7/m28: the filter passes each line on as BuildKit prints it, as
+// cat did. The stand-in buildctl holds the rest of the export back until the
+// log has shown the step's config line.
+func TestADockerfileBuildsLogStillStreams(t *testing.T) {
+	streamingAwk(t)
+	fifo := filepath.Join(t.TempDir(), "transcript")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const config = "#12 exporting config sha256:d489a575 done"
+	shown := make(chan struct{})
+	var log strings.Builder
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		lines := bufio.NewScanner(r)
+		for lines.Scan() {
+			log.WriteString(lines.Text() + "\n")
+			if lines.Text() == config {
+				close(shown)
+			}
+		}
+	}()
+	streamed := make(chan bool, 1)
+	go func() {
+		f, err := os.OpenFile(fifo, os.O_WRONLY, 0)
+		if err != nil {
+			streamed <- false
+			return
+		}
+		defer func() { _ = f.Close() }()
+		_, _ = f.WriteString(dockerfileExport + "#12 sending tarball\n")
+		select {
+		case <-shown:
+			streamed <- true
+		case <-time.After(10 * time.Second):
+			streamed <- false
+		}
+		_, _ = f.WriteString("#12 sending tarball 0.2s done\n" + dockerfileAfterExport)
+	}()
+	_, exit := runBuildkitInto(t, cacheOpts(), fifo, 0, t.TempDir(), w)
+	_ = w.Close()
+	<-read
+	select {
+	case ok := <-streamed:
+		if !ok {
+			t.Fatal("the log showed the export's config line only once BuildKit's transcript had ended")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stand-in buildctl never read the transcript")
+	}
+	if want := dockerfileExport + dockerfileAfterExport; exit != 0 || log.String() != want {
+		t.Fatalf("exit %d, log:\n%s\nwant:\n%s", exit, log.String(), want)
+	}
+}
+
 // archiveFiles reads every regular file of an image archive.
 func archiveFiles(t *testing.T, archive string) map[string][]byte {
 	t.Helper()
@@ -133,6 +274,18 @@ func archiveBlob(t *testing.T, files map[string][]byte, d string) []byte {
 	return blob
 }
 
+// helloBuild is a one-file Dockerfile build's context, src, and the empty
+// directory, out, that stands for the build's output volume.
+func helloBuild(t *testing.T) (src, out string) {
+	t.Helper()
+	dir := t.TempDir()
+	src, out = filepath.Join(dir, "src"), filepath.Join(dir, "out")
+	writeFile(t, filepath.Join(src, "Dockerfile"), "FROM scratch\nCOPY hello.txt /hello.txt\n")
+	writeFile(t, filepath.Join(src, "hello.txt"), "hello\n")
+	must(t, os.MkdirAll(out, 0o777))
+	return src, out
+}
+
 // w22/122, on the pinned BuildKit and skopeo: a Dockerfile build's transcript
 // names the image's export as Render's does, and what the push uploads from
 // the docker variant's archive is the manifest the oci variant wrote for the
@@ -143,11 +296,7 @@ func TestTheDockerExportPushesTheImageTheOCIExportDid(t *testing.T) {
 	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "" {
 		t.Skip("set BEX_BUILDKIT_INTEGRATION=1 to run against the pinned BuildKit and skopeo images")
 	}
-	dir := t.TempDir()
-	src, out := filepath.Join(dir, "src"), filepath.Join(dir, "out")
-	writeFile(t, filepath.Join(src, "Dockerfile"), "FROM scratch\nCOPY hello.txt /hello.txt\n")
-	writeFile(t, filepath.Join(src, "hello.txt"), "hello\n")
-	must(t, os.MkdirAll(out, 0o777))
+	src, out := helloBuild(t)
 	state := fmt.Sprintf("bex-image-export-it-%d", os.Getpid())
 	t.Cleanup(func() { _ = exec.Command("docker", "volume", "rm", "-f", state).Run() })
 
@@ -222,5 +371,45 @@ func TestTheDockerExportPushesTheImageTheOCIExportDid(t *testing.T) {
 	}
 	if config := archiveBlob(t, files, manifest.Config.Digest); !bytes.Contains(config, []byte(`"`+revisionLabel+`":"0123abc"`)) {
 		t.Errorf("the pushed config lacks the revision label: %s", config)
+	}
+}
+
+// w22/127, on the pinned BuildKit: the image's export step BuildKit prints
+// for a Dockerfile build sends a tarball, and what a Dockerfile build's log
+// shows of that transcript, through the BuildKit image's own awk, is all of
+// it but those lines. Opt-in, as TestTheDockerExportPushesTheImageTheOCIExportDid.
+func TestABuildKitTranscriptShowsNoTarballInADockerfileBuildsLog(t *testing.T) {
+	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "" {
+		t.Skip("set BEX_BUILDKIT_INTEGRATION=1 to run against the pinned BuildKit image")
+	}
+	src, out := helloBuild(t)
+
+	o := opts()
+	job := BuildJob(o, o.ImageRef()).Spec.Template.Spec
+	run := []string{"run", "--rm", "--privileged", "--network", "none", "--entrypoint", "buildctl-daemonless.sh",
+		"-v", src + ":/source:ro", "-v", out + ":" + outputMount, defaultBuildkitImage}
+	raw, err := exec.Command("docker", append(run, containerByName(job.Containers, "buildkit").Args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("buildkit: %v\n%s", err, raw)
+	}
+	transcript := string(raw)
+	step := regexp.MustCompile(`(?m)^#(\d+) ` + regexp.QuoteMeta(renderImageExport) + `$`).FindStringSubmatch(transcript)
+	if step == nil {
+		t.Fatalf("the transcript has no image export step:\n%s", transcript)
+	}
+	sending := regexp.MustCompile(`(?m)^#` + step[1] + ` sending tarball( [0-9]+\.[0-9]s)?( done)?\n`)
+	if !sending.MatchString(transcript) {
+		t.Fatalf("BuildKit no longer prints the step's sending tarball:\n%s", transcript)
+	}
+
+	display := exec.Command("docker", "run", "--rm", "-i", "--network", "none", "--entrypoint", "sh", defaultBuildkitImage,
+		"-c", dockerfileLogDisplay+"bex_display")
+	display.Stdin = strings.NewReader(transcript)
+	shown, err := display.Output()
+	if err != nil {
+		t.Fatalf("display: %v", err)
+	}
+	if want := sending.ReplaceAllString(transcript, ""); string(shown) != want {
+		t.Fatalf("the log shows\n%s\nwant\n%s", shown, want)
 	}
 }

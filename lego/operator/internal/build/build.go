@@ -541,6 +541,31 @@ const (
 	buildkitCacheExport = "exporting cache to client directory"
 )
 
+// dockerfileLogDisplay is what a Dockerfile build's log shows of BuildKit's
+// plain transcript: every line as it comes, but for the image's export step's
+// `sending tarball` and `sending tarball <s> done` (w22/127). BuildKit prints
+// them while it streams imageOutput's archive to buildctl; none of Render's
+// four Dockerfile captures shows them, and the step reads `exporting config
+// sha256:… done`, then its `DONE` with BuildKit's own seconds, as Render's
+// does. Every other line still reaches the shipper as BuildKit prints it
+// (w7/m28): the awk flushes each one, as the BuildKit image's busybox awk
+// does unasked. bex_run still keeps the whole transcript for the
+// classification and the termination message. A native build's log is
+// nativeLogDisplay's.
+var dockerfileLogDisplay = `bex_display() {
+  awk '
+    /^#[0-9]+ / {
+      if ($0 == $1 " ` + buildkitImageExport + `") {
+        image[$1] = 1
+      } else if (($1 in image) && substr($0, length($1) + 2) ~ /^sending tarball( [0-9]+\.[0-9]s)?( done)?$/) {
+        next
+      }
+    }
+    { print; fflush() }
+  '
+}
+`
+
 // exportSecondsFile is where nativeLogDisplay leaves the export's parts for
 // nativeExportReport.
 const exportSecondsFile = "/tmp/bex-export"
@@ -2038,11 +2063,13 @@ fi
 	usesDockerBuildInputs := o.Builder != BuilderNative && (len(o.NativeFilesSecrets) > 0 || oidcVolume != nil)
 	if o.Builder != BuilderNative {
 		dockerLiterals = BuildLiterals(o.BuildEnv)
-		buildkitScript = dockerBuildInputsScript(o, dockerLiterals) + buildkitScript
+		// A Dockerfile build keeps BuildKit's output, as Render's log does,
+		// but the image export's `sending tarball` lines (w22/127).
+		buildkitScript = dockerfileLogDisplay + dockerBuildInputsScript(o, dockerLiterals) + buildkitScript
 	} else {
 		// A native build's log reads like Render's: the command, its output,
-		// and the verdict (w4/m324). A Dockerfile build keeps BuildKit's output.
-		// What its export cost goes to the operator (w33/m571).
+		// and the verdict (w4/m324). What its export cost goes to the operator
+		// (w33/m571).
 		buildkitScript = nativeLogDisplay + nativeBaseAnnotationsStamp + buildkitScript + nativeExportReport
 	}
 
