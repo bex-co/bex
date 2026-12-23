@@ -711,52 +711,20 @@ func lastOCILayer(t *testing.T, archive string) ([]byte, map[string][]byte) {
 // has none).
 func ociLayers(t *testing.T, archive string) ([]byte, []map[string][]byte) {
 	t.Helper()
-	f, err := os.Open(archive)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	blobs := map[string][]byte{}
-	tr := tar.NewReader(f)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if hdr.Typeflag != tar.TypeReg {
-			continue
-		}
-		if blobs[hdr.Name], err = io.ReadAll(tr); err != nil {
-			t.Fatal(err)
-		}
-	}
+	files := archiveFiles(t, archive)
 	type descriptor struct {
 		Digest string `json:"digest"`
-	}
-	blob := func(d descriptor) []byte {
-		b, ok := blobs["blobs/sha256/"+strings.TrimPrefix(d.Digest, "sha256:")]
-		if !ok {
-			t.Fatalf("archive missing blob %s", d.Digest)
-		}
-		return b
-	}
-	var index struct{ Manifests []descriptor }
-	if err := json.Unmarshal(blobs["index.json"], &index); err != nil || len(index.Manifests) == 0 {
-		t.Fatalf("index.json: %v", err)
 	}
 	var manifest struct {
 		Config descriptor
 		Layers []descriptor
 	}
-	if err := json.Unmarshal(blob(index.Manifests[0]), &manifest); err != nil || len(manifest.Layers) == 0 {
+	if err := json.Unmarshal(archiveManifest(t, files), &manifest); err != nil || len(manifest.Layers) == 0 {
 		t.Fatalf("manifest: %v", err)
 	}
 	layers := make([]map[string][]byte, len(manifest.Layers))
 	for i, d := range manifest.Layers {
-		body := openOCIBlob(t, blob(d))
+		body := openOCIBlob(t, archiveBlob(t, files, d.Digest))
 		layers[i] = map[string][]byte{}
 		lr := tar.NewReader(body)
 		for {
@@ -773,7 +741,7 @@ func ociLayers(t *testing.T, archive string) ([]byte, []map[string][]byte) {
 		}
 		_ = body.Close()
 	}
-	return blob(manifest.Config), layers
+	return archiveBlob(t, files, manifest.Config.Digest), layers
 }
 
 // openOCIBlob handles both inherited gzip layers and the zstd layers our

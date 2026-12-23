@@ -453,7 +453,7 @@ Gen-132's build command printed its last line at 03:30:24 and `==> Build success
 
 **Decision (this milestone's recommendation from the measurements, not a user decision; [ADR008](ADR008-vision.md) puts deploy speed in the Render-class experience):**
 
-1. **Every BuildKit build exports its image as `type=oci,dest=/output/image.tar,compression=zstd`** (`imageOutput`, `lego/operator/internal/build/build.go`). This covers Dockerfile builds too, since they share the argument and every consumer. There is no `force-compression`: base layers keep the gzip they were pulled with, and BuildKit compresses only the layers it makes. The layer cache was already zstd (w7/m86), so its export now reuses the image's blobs. Each consumer was checked:
+1. **Every BuildKit build exports its image as `type=oci,dest=/output/image.tar,compression=zstd`** (`imageOutput`, `lego/operator/internal/build/build.go`; BuildKit's docker variant with OCI media types since [the w22/122 amendment](#d3-amendment-w22122--the-images-export-is-buildkits-docker-variant)). This covers Dockerfile builds too, since they share the argument and every consumer. There is no `force-compression`: base layers keep the gzip they were pulled with, and BuildKit compresses only the layers it makes. The layer cache was already zstd (w7/m86), so its export now reuses the image's blobs. Each consumer was checked:
    - `skopeo copy` pushes the blobs as they are;
    - Zot stores any OCI media type;
    - cosign signs the manifest's digest;
@@ -495,6 +495,17 @@ A Dockerfile build's log is BuildKit's transcript, and Render's ends it with the
 - **What it costs.** The verdict of a Dockerfile build waits for the cache's export again: p50 7.1 s and p90 66 s over the 7 days to 2026-12-15, the figures the w22/m1174 amendment took off. Render's own captures show the same wait (`#28 DONE 10.6s`, `#21 DONE 19.3s`).
 - **What it keeps.** No second solve runs, so a Dockerfile build's BuildKit has ended before its push starts, and runs no solve beside it; `cache-save` starts with the push, as it did under the w33/m569 amendment. `ignore-error=true` keeps a failed export from failing the image's solve, and `cache-save` stores nothing without the layout's `index.json`.
 - **Verified locally (2026-12-22),** with the generated wrapper on the pinned BuildKit `v0.30.0` in Docker, privileged, cold and then importing the cache it exported: `#6 exporting to oci image format` … `#6 DONE`, then `#7 exporting cache to client directory` … `writing cache image manifest sha256:… done`, `#7 DONE`, and `/cache-out/index.json` was written before `/output/bex-image-ready`. Production: [w22/117](../.pm/w22/done/117.md).
+
+#### D3 amendment (w22/122) — the image's export is BuildKit's docker variant
+
+A Dockerfile build's log is BuildKit's transcript, and BuildKit names the image's export step after the exporter's type (`exporting to <type> image format`, `exporter/oci/export.go`). All four timestamped Render Dockerfile captures read `exporting to docker image format` ([ADR018 § Logs](ADR018/logs.md), Build logs row). bex's `type=oci` read `exporting to oci image format`, and no ADR018 section recorded a sign-off on that difference, so parity amends decision 1 ([ADR008 § Render parity first](ADR008-vision.md#render-parity-first)).
+
+**Decision: `imageOutput` is `type=docker,dest=/output/image.tar,compression=zstd,oci-mediatypes=true`, and the push still reads the archive as `oci-archive:`** (`lego/operator/internal/build/build.go`).
+
+- **The image is unchanged.** containerd's archive exporter writes the same OCI layout for both variants and adds Docker's `manifest.json` for the docker one. BuildKit's docker variant defaults to Docker media types, and on `v0.30.0` zstd does not force OCI ones: without `oci-mediatypes=true` it writes a Docker schema2 manifest whose new layers are `application/vnd.docker.image.rootfs.diff.tar.zstd`. With it, the manifest, config and layers are the oci variant's byte for byte, including the manifest annotations `nativeBaseAnnotationsStamp` adds.
+- **The push keeps `oci-archive:`.** skopeo's `docker-archive:` reads `manifest.json`, which names only the config and the layers, so it would build a new manifest without the annotations. The OCI index in the same archive keeps them.
+- **A native build** prints the same step in its BuildKit transcript, which its log hides. The display that reads the step's seconds (`buildkitImageExport`) follows the new name.
+- **Verified locally (2026-12-22)** on the pinned BuildKit `v0.30.0` and skopeo `v1.22.2`: one daemon built a Dockerfile with both variants and a fixed `SOURCE_DATE_EPOCH`. The docker variant's transcript read `#N exporting to docker image format`, then `exporting layers`, `exporting manifest sha256:…`, `exporting config sha256:…`, `sending tarball` and `DONE`. skopeo's `oci-archive:` read of its archive gave the manifest the oci variant wrote, byte for byte, with the revision label and a base annotation (`TestTheDockerExportPushesTheImageTheOCIExportDid`, opt-in with `BEX_BUILDKIT_INTEGRATION=1`). Production: [w22/122](../.pm/w22/122.md).
 
 ### D4 — Registry hardening for the build path
 

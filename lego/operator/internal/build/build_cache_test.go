@@ -428,7 +428,7 @@ func TestBuildKitExportsTheImageWithZstdLayers(t *testing.T) {
 					outputs = append(outputs, bk.Args[i+1])
 				}
 			}
-			if want := []string{"type=oci,dest=" + outputMount + "/image.tar,compression=zstd"}; !slices.Equal(outputs, want) {
+			if want := []string{"type=docker,dest=" + outputMount + "/image.tar,compression=zstd,oci-mediatypes=true"}; !slices.Equal(outputs, want) {
 				t.Errorf("--output = %q, want %q", outputs, want)
 			}
 			if !strings.Contains(cacheExport, ",compression=zstd,") {

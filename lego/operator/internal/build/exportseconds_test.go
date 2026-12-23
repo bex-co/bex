@@ -139,7 +139,7 @@ func TestOnlyASucceededNativeBuildReportsItsExport(t *testing.T) {
 	o := nativeLogOptions("npm install")
 	transcript := nativeThroughCommand(t, "npm install") + nativeAfterCommand + exportLine + " xdg 40\n"
 	_, message, exit := runBuildkit(t, o, transcript, 1)
-	if exit == 0 || !strings.Contains(message, "#25 exporting to oci image format") || strings.Contains(message, "export image") {
+	if exit == 0 || !strings.Contains(message, "#25 exporting to docker image format") || strings.Contains(message, "export image") {
 		t.Fatalf("exit %d, termination message:\n%q\nwant the transcript's tail", exit, message)
 	}
 	if got := exportSignals(new(buildkitPod(exit, message))); got != nil {

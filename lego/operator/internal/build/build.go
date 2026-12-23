@@ -534,10 +534,10 @@ bex_now=$(` + monotonicNowCommand + `)
 `
 
 // BuildKit's names for a build's two exports, as its plain progress heads
-// their steps (v0.30.0: exporter/oci/export.go and
-// cache/remotecache/local/local.go).
+// their steps (v0.30.0: exporter/oci/export.go, which names the image's after
+// imageOutput's type, and cache/remotecache/local/local.go).
 const (
-	buildkitImageExport = "exporting to oci image format"
+	buildkitImageExport = "exporting to docker image format"
 	buildkitCacheExport = "exporting cache to client directory"
 )
 
@@ -734,7 +734,17 @@ const (
 	// zstd export then reuses, and unpacks faster on the node. Base layers
 	// keep the gzip they were pulled with: without force-compression BuildKit
 	// compresses only the layers it makes.
-	imageOutput = "type=oci,dest=" + outputMount + "/image.tar,compression=zstd"
+	//
+	// The exporter is BuildKit's docker variant, which names its step
+	// `exporting to docker image format` as Render's Dockerfile build logs
+	// read (w22/122); the oci variant reads `oci`. Its archive is the oci
+	// variant's OCI layout with Docker's manifest.json added (containerd's
+	// archive exporter), so the push still reads it as oci-archive:.
+	// oci-mediatypes=true keeps the manifest, config and layers the oci
+	// variant wrote, byte for byte: without it the docker variant writes a
+	// Docker schema2 manifest whose zstd layers carry a non-standard media
+	// type.
+	imageOutput = "type=docker,dest=" + outputMount + "/image.tar,compression=zstd,oci-mediatypes=true"
 	// revisionLabel mirrors registry.RevisionLabel; build does not import
 	// registry.
 	revisionLabel = "org.opencontainers.image.revision"

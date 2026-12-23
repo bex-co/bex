@@ -617,7 +617,7 @@ func newWrapperRig(t *testing.T, dockerfile string) *wrapperRig {
 // FIFO, which it says timed out: the push has ended.
 var fakeTimeout = "#!/bin/sh\nshift\ncase \"$*\" in *" + filepath.Base(pushAliveFile) + ") exit 124 ;; esac\nexec \"$@\"\n"
 
-var wrapperBuildArgs = []string{"build", "--frontend", "dockerfile.v0", "--local", "context=/source", "--output", "type=oci,dest=/output/image.tar"}
+var wrapperBuildArgs = []string{"build", "--frontend", "dockerfile.v0", "--local", "context=/source", "--output", imageOutput}
 
 // run executes the wrapper as buildctl-daemonless.sh does, with its paths
 // retargeted at the rig.

@@ -59,7 +59,7 @@ func nativeTranscript(command, failure string) string {
 `
 	if failure == "" {
 		return out + `#23 DONE 2.6s
-#24 exporting to oci image format
+#24 exporting to docker image format
 #24 exporting layers 1.2s done
 #24 DONE 1.4s
 `
@@ -212,7 +212,7 @@ func TestNativeBuildLogSaysACachedCommandWasReused(t *testing.T) {
 // (buildctlWrapper).
 var nativeAfterCommand = `#24 [stage-0 12/12] RUN set -e; for name in .env; do [ -d "./$name" ] && [ ! -L "./$name" ] || ln -sfn "/etc/secrets/$name" "./$name"; done
 #24 DONE 0.1s
-#25 exporting to oci image format
+#25 exporting to docker image format
 #25 exporting layers
 #25 exporting layers 412.6s done
 #25 exporting manifest sha256:0e1f5d done
@@ -225,11 +225,11 @@ var nativeAfterCommand = `#24 [stage-0 12/12] RUN set -e; for name in .env; do [
 
 // nativeExportFailure is BuildKit's plain progress for an image export that
 // fails after the command step.
-const nativeExportFailure = `#25 exporting to oci image format
+const nativeExportFailure = `#25 exporting to docker image format
 #25 exporting layers
 #25 ERROR: failed to export layer: write /var/lib/buildkit/tmp/layer: no space left on device
 ------
- > exporting to oci image format:
+ > exporting to docker image format:
 ------
 error: failed to solve: failed to export layer: write /var/lib/buildkit/tmp/layer: no space left on device
 `
@@ -793,7 +793,7 @@ func TestNativeBuildLogOmitsInstallingLineForRuntimeLayersAndPythonTools(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			transcript := "#1 [internal] load build definition from Dockerfile\n#1 DONE 0.0s\n" +
-				tc.steps + run + "\n#23 1.000 ok\n#23 DONE 1.1s\n#24 exporting to oci image format\n#24 DONE 0.5s\n"
+				tc.steps + run + "\n#23 1.000 ok\n#23 DONE 1.1s\n#24 exporting to docker image format\n#24 DONE 0.5s\n"
 			log, _, exit := runBuildkit(t, nativeLogOptions(command), transcript, 0)
 			if exit != 0 {
 				t.Fatalf("exit %d, log:\n%s", exit, log)

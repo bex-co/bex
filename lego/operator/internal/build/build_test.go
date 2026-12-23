@@ -249,8 +249,8 @@ func assertBuildJobContainers(t *testing.T, o Options, j *batchv1.Job) {
 	}
 	bk := containerByName(pod.Containers, "buildkit")
 	joined := strings.Join(bk.Args, " ")
-	if !strings.Contains(joined, "context=/source") || !strings.Contains(joined, "type=oci,dest=/output/image.tar") {
-		t.Errorf("buildkit must use local source and OCI output: %q", joined)
+	if !strings.Contains(joined, "context=/source") || !strings.Contains(joined, "type=docker,dest=/output/image.tar") {
+		t.Errorf("buildkit must use local source and an image archive: %q", joined)
 	}
 	if strings.Contains(joined, o.Repo) || strings.Contains(joined, "push=true") {
 		t.Errorf("buildkit must neither clone nor push: %q", joined)
