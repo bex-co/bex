@@ -22,7 +22,7 @@
 - [ ] [010](blocked/010.md) — **BLOCKED (the user locks the Mac's screen, or a run finds it locked; then a worker runs the two-minute check at the end of the note)** — Mobile QA tooling: `drag` while the Mac is locked. The code is done and works on an unlocked Mac.
 - [x] [011](done/011.md) — Mobile QA tooling: the "Save Password?" sheet, two very slow taps, and taps in landscape
 - [x] [012](done/012.md) — Mobile: a failed deploy gives no reason, and the rollback dialog leaves out what the reader needs
-- [ ] [013](013.md) — Mobile: names, labels and dialogs that do not fit the screen
+- [x] [013](done/013.md) — Mobile: names, labels and dialogs that do not fit the screen
 - [ ] [014](014.md) — Mobile: a link opened while Settings is open lands underneath it
 - [ ] [015](015.md) — Mobile: metric numbers ignore the chosen language, and two small wordings
 - [ ] [016](016.md) — Mobile: the Pre-deploy log filter always says "Logs are unavailable"
