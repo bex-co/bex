@@ -15,10 +15,10 @@ Account deletion is therefore a control-plane workflow, not a dashboard call to 
 The Core feature is `accounts` and exposes:
 
 - `GET /v1/users/deletion-preview` and GraphQL `accountDeletionPreview`, classifying every workspace as `delete`, `leave`, or `blocked`.
-- `DELETE /v1/users` with `{ "confirmation": "delete my account" }` and GraphQL `deleteAccount(confirmation: String!)`, durably requesting deletion and returning its state. The internal begin operation is idempotent; after intent commits, public requests from an old session fail closed with `ACCOUNT_DELETION_PENDING`.
+- `DELETE /v1/users` with `{ "confirmation": "sudo delete my account" }` and GraphQL `deleteAccount(confirmation: String!)`, durably requesting deletion and returning its state. The internal begin operation is idempotent; after intent commits, public requests from an old session fail closed with `ACCOUNT_DELETION_PENDING`.
 - no MCP tool. An irreversible identity-boundary operation is intentionally unavailable to autonomous tool callers.
 
-Every verb begins with the normal `can_view` Core authorization check. It then requires `Identity.Method == "session"` and `Identity.Human == true`; an API key, machine OAuth client, or delegated human OAuth token is refused even when it represents the same subject. Confirmation is case-sensitive and exact.
+Every verb begins with the normal `can_view` Core authorization check. It then requires `Identity.Method == "session"` and `Identity.Human == true`; an API key, machine OAuth client, or delegated human OAuth token is refused even when it represents the same subject. Confirmation is case-sensitive and exact. The phrase is Render's: its Delete Account dialog asks for `sudo delete my account` (dashboard bundle, read 2026-12-23). bex asked for `delete my account` until then.
 
 | code | status | meaning |
 | --- | --- | --- |

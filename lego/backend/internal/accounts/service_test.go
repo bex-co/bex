@@ -186,7 +186,13 @@ func TestPreviewGroupsEveryWorkspaceDisposition(t *testing.T) {
 }
 
 func TestRequestRequiresExactConfirmationAndDirectSession(t *testing.T) {
-	for _, confirmation := range []string{"", "Delete my account", Confirmation + " "} {
+	// Render's phrase is accepted as typed; bex's earlier "delete my account",
+	// another case, or surrounding space is refused.
+	st := &fakeStore{}
+	if _, err := newService(st, &recorder{}).Request(accountContext("session", true), "sudo delete my account"); err != nil || st.beginCalls != 1 {
+		t.Fatalf("Render's phrase: err = %v, intents = %d, want accepted with one intent", err, st.beginCalls)
+	}
+	for _, confirmation := range []string{"", "delete my account", "Sudo delete my account", Confirmation + " "} {
 		t.Run("confirmation="+confirmation, func(t *testing.T) {
 			st := &fakeStore{}
 			_, err := newService(st, &recorder{}).Request(accountContext("session", true), confirmation)

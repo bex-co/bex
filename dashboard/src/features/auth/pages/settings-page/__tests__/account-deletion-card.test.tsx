@@ -84,7 +84,7 @@ describe("AccountDeletionCard", () => {
 
     await userEvent.type(
       screen.getByLabelText("Sudo Command"),
-      "delete account",
+      "delete my account",
     );
     expect(submit).toBeDisabled();
     await userEvent.clear(screen.getByLabelText("Sudo Command"));

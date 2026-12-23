@@ -32,7 +32,11 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-const Confirmation = "delete my account"
+// Confirmation is the phrase a member types to delete their account: Render's
+// own, which its Delete Account dialog asks for before it sends
+// deleteUserAccount (dashboard bundle, useUpdatePasswordForm chunk, read
+// 2026-12-23). The dashboard reads the same value (account-deletion.ts).
+const Confirmation = "sudo delete my account"
 
 const (
 	CodeBlocked     = "ACCOUNT_DELETION_BLOCKED"

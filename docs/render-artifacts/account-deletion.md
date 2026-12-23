@@ -13,7 +13,7 @@ The UI placement claim is a dated dashboard observation, not a public Render API
 | behavior | Render evidence | bex |
 | --- | --- | --- |
 | discoverability | bottom of profile/settings | fifth `/settings` section, **Danger zone** |
-| irreversible confirmation | destructive profile action | exact `delete my account` phrase, checked server-side |
+| irreversible confirmation | types `sudo delete my account`, trimmed, checked in the browser only: `deleteUserAccount(id, serviceUsers)` carries no phrase (dashboard bundle `useUpdatePasswordForm-*.js`, read 2026-12-23) | the same phrase, spaces collapsed in the browser and checked exactly server-side |
 | public self-delete API | absent from public OpenAPI | REST + GraphQL over one Core verb |
 | MCP | no public operation | intentionally omitted |
 | workspace impact preview | not publicly documented | names delete/leave/block workspaces before intent |

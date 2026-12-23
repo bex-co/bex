@@ -2,7 +2,7 @@
 
 This is the Account deletion (w2/m84, ADR086) part of the [Render parity matrix](../ADR018-render-parity.md) (ADR018), moved out of it on 2026-11-23 (w10/m607) to keep the ledger under the 1 MiB blob limit. The matrix's legend, method and evidence sources apply here. Amend these rows in this file, not in ADR018.
 
-Render makes account deletion discoverable at the bottom of profile/settings but publishes no self-delete operation in its public OpenAPI. bex matches that danger-zone placement and irreversible confirmation while deliberately exposing REST and GraphQL self-delete because ADR008 forbids dashboard-only behavior. bex also previews delete/leave/block disposition across every workspace; Render's public contract does not document equivalent multi-workspace behavior. MCP is omitted as an intentional irreversible-boundary restriction.
+Render makes account deletion discoverable at the bottom of profile/settings but publishes no self-delete operation in its public OpenAPI. bex matches that danger-zone placement and irreversible confirmation, the phrase included: both ask the member to type `sudo delete my account` (Render's Delete Account dialog, dashboard bundle `useUpdatePasswordForm-*.js`, read 2026-12-23; bex asked for `delete my account` until then), while deliberately exposing REST and GraphQL self-delete because ADR008 forbids dashboard-only behavior. bex also previews delete/leave/block disposition across every workspace; Render's public contract does not document equivalent multi-workspace behavior. MCP is omitted as an intentional irreversible-boundary restriction.
 
 ### List-query census (w4/164, 2026-09-27)
 

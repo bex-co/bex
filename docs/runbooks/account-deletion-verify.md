@@ -17,7 +17,7 @@ Record only opaque resource ids in the evidence file. Do not record cookies, tok
 
 Open `/settings#danger-zone` as A at desktop and narrow-mobile widths. Capture pending and ready states side by side and confirm the fifth navigation item, section bounds, headings, action placement, and card height remain stable.
 
-The preview must classify the sole-member workspace as delete, the shared-admin workspace as leave, and the last-admin workspace as blocked. Enter `delete my account`; the button remains disabled and the API returns `ACCOUNT_DELETION_BLOCKED` with workspace id/name but no identity id.
+The preview must classify the sole-member workspace as delete, the shared-admin workspace as leave, and the last-admin workspace as blocked. Enter `sudo delete my account`; the button remains disabled and the API returns `ACCOUNT_DELETION_BLOCKED` with workspace id/name but no identity id.
 
 Promote B to admin in the blocking workspace (or remove B/delete it), reload the preview, and confirm no blocker remains.
 

@@ -11,6 +11,7 @@ on:
       # keep one list; scripts/ci_test_inputs.py fails on a read it misses.
       - "docs/render-artifacts/dashboard-routes.md"
       - "docs/render-artifacts/fixtures/render-webhook-vocabulary-*.json"
+      - "lego/backend/internal/accounts/service.go"
       - "lego/backend/internal/agentsession/agent-profiles.json"
       - "lego/backend/internal/agentsessions/secrets.go"
       - "lego/backend/internal/agentsessions/turn_retention.go"
@@ -51,6 +52,7 @@ on:
       - "dashboard/**"
       - "docs/render-artifacts/dashboard-routes.md"
       - "docs/render-artifacts/fixtures/render-webhook-vocabulary-*.json"
+      - "lego/backend/internal/accounts/service.go"
       - "lego/backend/internal/agentsession/agent-profiles.json"
       - "lego/backend/internal/agentsessions/secrets.go"
       - "lego/backend/internal/agentsessions/turn_retention.go"

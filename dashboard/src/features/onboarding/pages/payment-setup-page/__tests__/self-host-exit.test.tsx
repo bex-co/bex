@@ -15,7 +15,7 @@ import { endBrowserSession } from "@/common/lib/ory/logout";
 import { SelfHostExit } from "../self-host-exit";
 
 const SELF_HOST_URL = "https://github.com/bex-co/bex";
-const PHRASE = "delete my account";
+const PHRASE = "sudo delete my account";
 
 const assign = vi.fn();
 const remove = vi.fn();
@@ -65,7 +65,7 @@ describe("SelfHostExit", () => {
     });
     expect(confirm).toBeDisabled();
 
-    await user.type(screen.getByRole("textbox"), "delete my accoun");
+    await user.type(screen.getByRole("textbox"), "sudo delete my accoun");
     expect(confirm).toBeDisabled();
 
     await user.type(screen.getByRole("textbox"), "t");
