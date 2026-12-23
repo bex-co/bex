@@ -952,7 +952,11 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 		}
 	}
 	oldCloneSecret, repoChanged := a.Spec.CloneSecret, sourceChanged && next.repo != a.Spec.Repo
-	if _, err := s.patchUntracked(ctx, a, func(app *appv1alpha1.App) {
+	save := s.patchUntracked
+	if buildChanged {
+		save = s.patchHeldSource
+	}
+	if _, err := save(ctx, a, func(app *appv1alpha1.App) {
 		if sourceChanged {
 			next.applySourceChange(app)
 			// Git-backed carriers auto-build on matching pushes (ADR097 § Git-push
@@ -1673,7 +1677,7 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 	}
 	oldCloneSecret := a.Spec.CloneSecret
 	fromBuildSourceID := core.BuildSourceIDOfLink(a.Labels[core.LabelTenant], a.Spec.BuildSource)
-	updated, err := s.patchUntracked(ctx, a, applyLink)
+	updated, err := s.patchHeldSource(ctx, a, applyLink)
 	if err != nil {
 		return AppView{}, err
 	}

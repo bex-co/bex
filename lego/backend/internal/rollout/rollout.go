@@ -171,7 +171,7 @@ func (t *Tracker) enforceBilling(ctx context.Context, before *Snapshot, a *appv1
 // Stamp decided it, behind a deploy the operator has not adopted
 // (AwaitAdoption). A write that holds its change for the next deploy answers
 // at once: it records the spec of the deploy ahead instead
-// (RecordRequestedRelease, w22/m787).
+// (core.HoldForNextDeploy, w22/m787).
 //
 // waited is how long the write has waited already, on its earlier attempts:
 // AdoptionWait bounds the write, not each attempt, so a locked patch that
@@ -330,7 +330,7 @@ func (s *Snapshot) heldOnEmptyRepo(a *appv1alpha1.App) bool {
 // suspended, or until the caller deploys. A service still waiting for its
 // repository's first commit (heldOnEmptyRepo) holds the change too. A
 // held change behind a deploy the operator has not adopted yet records that
-// deploy's spec (RecordRequestedRelease), so the deploy still runs it. A
+// deploy's spec (core.HoldForNextDeploy), so the deploy still runs it. A
 // release stamped over a held change restarts (restampHeldSaveRelease), and so
 // does one stamped while a release is still in flight ahead of it
 // (restampRacingRelease).
@@ -352,9 +352,8 @@ func (s *Snapshot) Stamp(ctx context.Context, a *appv1alpha1.App, lister DeployL
 		// would only close as canceled. The operator keeps the prior release
 		// serving through Resume, and the next deploy rolls the saved change —
 		// the annotation the source-update hold (apps.markSourcePending) writes.
-		a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = strconv.FormatInt(s.generation+1, 10)
 		s.rolls = false
-		return false, RecordRequestedRelease(a, s.spec)
+		return false, core.HoldForNextDeploy(a, s.spec)
 	}
 	// Not held on an empty repository: the write gave the service another source.
 	delete(a.Annotations, appv1alpha1.AnnotationRepoEmpty)

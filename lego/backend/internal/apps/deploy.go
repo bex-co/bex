@@ -5675,6 +5675,10 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, strconv.FormatInt(existing.Generation+1, 10))
 		} else {
 			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(existing.Generation+1, 10))
+			// This release runs every saved change, so nothing is pending behind
+			// it: not persistBlueprintIntent's marker, nor a later one a resync
+			// wrote over a deploy that landed since (store's holdCopiedSource).
+			delete(existing.Annotations, appv1alpha1.AnnotationPendingSourceGeneration)
 			delete(existing.Annotations, appv1alpha1.AnnotationRepoEmpty)
 		}
 		// final already holds desired applied over existing (the change probe

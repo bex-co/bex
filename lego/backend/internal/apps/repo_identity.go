@@ -139,7 +139,7 @@ func (s *Service) moveAppRepo(ctx context.Context, ids repoIdentityStore, a *app
 	if err != nil || !moved {
 		return err
 	}
-	if _, err := s.patchUntracked(ctx, a, func(a *appv1alpha1.App) { a.Spec.Repo = to }); err != nil {
+	if _, err := s.patchHeldSource(ctx, a, func(a *appv1alpha1.App) { a.Spec.Repo = to }); err != nil {
 		return err
 	}
 	s.RecordServiceRepoMoved(ctx, a, from, to)

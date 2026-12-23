@@ -89,7 +89,7 @@ var _ = Describe("Saved settings wait for the next deploy (w8/m135)", func() {
 	}
 	// heldSave is saveOnly as bex-api writes it since w22/m787: behind a
 	// release stamped and not yet adopted, the first held save also records
-	// the spec that release was requested with (rollout.RecordRequestedRelease).
+	// the spec that release was requested with (core.HoldForNextDeploy).
 	heldSave := func(mutate func(*appv1alpha1.AppSpec)) {
 		GinkgoHelper()
 		update(func(app *appv1alpha1.App) {

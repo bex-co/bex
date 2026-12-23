@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -390,24 +391,115 @@ func TestSaveOnlySourceInACompoundPatchStaysDeferred(t *testing.T) {
 	}
 }
 
-// TestSourcePatchDecidesItsHoldAgainstTheLiveApp is w34-routine/508: a source
-// save writes its pending marker straight to the App, ahead of the publish. A
-// write that lands before the marker, or between it and the publish, must not
-// leave the marker naming a generation the App already reached: a deploy
-// requested there would run the saved source instead of the spec it was
-// requested with. The record of that deploy is decided against the live App
-// too.
-func TestSourcePatchDecidesItsHoldAgainstTheLiveApp(t *testing.T) {
-	branch, autoDeploy, health := "release", false, "/livez"
-	patches := map[string]ServicePatch{
-		"source alone":               {Branch: &branch},
-		"source and auto-deploy":     {Branch: &branch, AutoDeploy: &autoDeploy},
-		"source and a held setting":  {Branch: &branch, HealthCheckPath: &health},
-		"display name, then source":  {DisplayName: new("Web"), Branch: &branch},
-		"display name, held setting": {DisplayName: new("Web"), HealthCheckPath: &health},
+// heldSave is one path that saves a change for the next deploy.
+type heldSave struct {
+	// writes is how many App writes it makes: a source save marks the App
+	// before its row and then writes the change, any other held save publishes
+	// once.
+	writes int
+	// sameSource says it keeps the commit and clone token of the source it
+	// finds: the same repository under its new URL.
+	sameSource bool
+	// start prepares the save on an App at generation 4 with release 4
+	// requested, adopted being the release the operator runs.
+	start func(t *testing.T, adopted int64) (svc *Service, key client.ObjectKey, save func() error)
+}
+
+// heldSaves are the paths that save a source, and a held setting beside them.
+func heldSaves() map[string]heldSave {
+	branch, repo, image, autoDeploy, health := "release", "https://github.com/bex-co/other.git", "nginx:1.27", false, "/livez"
+	atRelease4 := func(a *appv1alpha1.App, adopted int64) *appv1alpha1.App {
+		a.Generation = 4
+		core.StampReleaseGeneration(a, 4)
+		a.Status.ReleaseGeneration = adopted
+		return a
 	}
+	service := func(writes int, save func(svc *Service, a *appv1alpha1.App) error) heldSave {
+		return heldSave{writes: writes, start: func(t *testing.T, adopted int64) (*Service, client.ObjectKey, func() error) {
+			app := atRelease4(preDeployApp(), adopted)
+			app.Spec.DisplayName = "Old name"
+			svc, cl := newService(&recordingStore{}, app)
+			a := getApp(t, cl, "web")
+			return svc, client.ObjectKeyFromObject(a), func() error { return save(svc, a) }
+		}}
+	}
+	patch := func(writes int, p ServicePatch) heldSave {
+		return service(writes, func(svc *Service, _ *appv1alpha1.App) error {
+			_, err := svc.ApplyServicePatch(context.Background(), "web", p)
+			return err
+		})
+	}
+	source := func(p sourcePatch) heldSave {
+		return service(2, func(svc *Service, _ *appv1alpha1.App) error {
+			_, err := svc.SetSourceAndRegistryCredential(context.Background(), "web", p)
+			return err
+		})
+	}
+	moved := service(2, func(svc *Service, a *appv1alpha1.App) error {
+		ids := newRepoIDStore(map[string]repoIDRow{"srv-test": {repo: a.Spec.Repo, id: 7}})
+		return svc.moveAppRepo(context.Background(), ids, a, "srv-test", 7, "https://github.com/bex-co/renamed")
+	})
+	moved.sameSource = true
+	// besideBuildSource saves on a build source (carrier) or on a service
+	// beside it, whichever onCarrier names.
+	besideBuildSource := func(onCarrier bool, save func(ctx context.Context, svc *Service, carrierID, serviceID string) error) heldSave {
+		return heldSave{writes: 2, start: func(t *testing.T, adopted int64) (*Service, client.ObjectKey, func() error) {
+			svc, _, ctx := newBuildSourceService(t)
+			carrier, err := svc.CreateBuildSource(ctx, monorepoSource)
+			if err != nil {
+				t.Fatal(err)
+			}
+			web, err := svc.Create(ctx, CreateRequest{OwnerID: "tea-a", Name: "web", Type: appv1alpha1.TypeWebService,
+				Repo: "https://github.com/acme/web", Branch: "main", Runtime: "docker"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var list appv1alpha1.AppList
+			if err := svc.Client.List(ctx, &list); err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(list.Items, func(a appv1alpha1.App) bool { return core.IsBuildSource(&a) == onCarrier })
+			if err := svc.Client.Update(ctx, atRelease4(&list.Items[i], adopted)); err != nil {
+				t.Fatal(err)
+			}
+			return svc, client.ObjectKeyFromObject(&list.Items[i]), func() error { return save(ctx, svc, carrier.ID, web.ID) }
+		}}
+	}
+	updateBuildSource := func(git BuildSourceGitPatch) heldSave {
+		return besideBuildSource(true, func(ctx context.Context, svc *Service, carrierID, _ string) error {
+			_, err := svc.UpdateBuildSource(ctx, carrierID, UpdateBuildSourceRequest{Git: &git})
+			return err
+		})
+	}
+	return map[string]heldSave{
+		"PATCH, source alone":               patch(2, ServicePatch{Branch: &branch}),
+		"PATCH, source and auto-deploy":     patch(2, ServicePatch{Branch: &branch, AutoDeploy: &autoDeploy}),
+		"PATCH, source and a held setting":  patch(2, ServicePatch{Branch: &branch, HealthCheckPath: &health}),
+		"PATCH, display name, then source":  patch(2, ServicePatch{DisplayName: new("Web"), Branch: &branch}),
+		"PATCH, display name, held setting": patch(1, ServicePatch{DisplayName: new("Web"), HealthCheckPath: &health}),
+		"setBranch":                         source(sourcePatch{Branch: &branch}),
+		"setRepo":                           source(sourcePatch{Repo: &repo, Branch: &branch}),
+		"setImage":                          source(sourcePatch{Image: &image}),
+		"repository moved on GitHub":        moved,
+		"build source's branch":             updateBuildSource(BuildSourceGitPatch{Branch: &branch}),
+		"build source's build command":      updateBuildSource(BuildSourceGitPatch{BuildCommand: new("make")}),
+		"build source linked": besideBuildSource(false, func(ctx context.Context, svc *Service, carrierID, serviceID string) error {
+			_, err := svc.LinkBuildSource(ctx, serviceID, carrierID, new("npm start"), false)
+			return err
+		}),
+	}
+}
+
+// TestSourcePatchDecidesItsHoldAgainstTheLiveApp is w34-routine/508 and
+// w36/018: a source save writes its pending marker straight to the App, ahead
+// of the row and then the change. A write that lands before the marker, or
+// between it and the change, must not leave the marker naming a generation the
+// App already reached: a deploy requested there would run the saved source
+// instead of the spec it was requested with. The record of that deploy is
+// decided against the live App too. Every path that saves a source holds to it.
+func TestSourcePatchDecidesItsHoldAgainstTheLiveApp(t *testing.T) {
 	races := map[string]struct {
-		adopted  int64 // the release the operator adopted before the patch; 4 is stamped
+		adopted  int64 // the release the operator adopted before the save; 4 is requested
 		race     func(live *appv1alpha1.App)
 		pending  string
 		recorded int64 // the release the record is for; 0 for no record
@@ -416,6 +508,7 @@ func TestSourcePatchDecidesItsHoldAgainstTheLiveApp(t *testing.T) {
 		"a deploy requested": {adopted: 4, race: func(live *appv1alpha1.App) {
 			live.Generation = 5
 			live.Spec.RestartedAt = "2026-12-05T18:30:00Z"
+			live.Spec.BuildCommit, live.Spec.CloneSecret = "the-old-branch-tip", "bex-clone-web"
 			live.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "5"
 		}, pending: "6", recorded: 5},
 		"the deploy ahead adopted": {adopted: 3, race: func(live *appv1alpha1.App) {
@@ -426,47 +519,51 @@ func TestSourcePatchDecidesItsHoldAgainstTheLiveApp(t *testing.T) {
 			live.Spec.Suspended = true
 		}, pending: "6"},
 	}
-	for patchName, patch := range patches {
+	for saveName, path := range heldSaves() {
 		for raceName, tc := range races {
-			for write := 1; write <= 2; write++ {
-				if patch.Branch == nil && write == 2 {
-					continue // only a source save writes the App before the publish
-				}
-				t.Run(fmt.Sprintf("%s/%s/before write %d", patchName, raceName, write), func(t *testing.T) {
-					app := preDeployApp()
-					app.Spec.DisplayName = "Old name"
-					app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "4"}
-					app.Status.ReleaseGeneration = tc.adopted
-					svc, cl := newService(&recordingStore{}, app)
+			for write := 1; write <= path.writes; write++ {
+				t.Run(fmt.Sprintf("%s/%s/before write %d", saveName, raceName, write), func(t *testing.T) {
+					svc, key, save := path.start(t, tc.adopted)
+					cl := svc.Client
+					var before, requested, final appv1alpha1.App
+					if err := cl.Get(context.Background(), key, &before); err != nil {
+						t.Fatal(err)
+					}
 					writes := observeAppWrites(svc, cl)
-					var requested appv1alpha1.AppSpec
 					n := 0
 					writes.beforePatch = func(ctx context.Context, inner client.WithWatch) error {
 						if n++; n != write {
 							return nil
 						}
-						var live appv1alpha1.App
-						if err := inner.Get(ctx, client.ObjectKey{Namespace: "default", Name: "web"}, &live); err != nil {
+						if err := inner.Get(ctx, key, &requested); err != nil {
 							return err
 						}
-						tc.race(&live)
-						requested = *live.Spec.DeepCopy()
-						return inner.Update(ctx, &live)
+						tc.race(&requested)
+						return inner.Update(ctx, requested.DeepCopy())
 					}
-					if _, err := svc.ApplyServicePatch(context.Background(), "web", patch); err != nil {
-						t.Fatalf("ApplyServicePatch: %v", err)
+					if err := save(); err != nil {
+						t.Fatal(err)
 					}
-					if n < write {
-						t.Fatalf("the patch made %d App writes, so the race before write %d never ran", n, write)
+					if n < path.writes {
+						t.Fatalf("the save made %d App writes, want at least %d", n, path.writes)
 					}
-					final := getApp(t, cl, "web")
-					if patch.Branch != nil && final.Spec.Branch != branch {
-						t.Fatalf("branch = %q, want the saved %q", final.Spec.Branch, branch)
+					if err := cl.Get(context.Background(), key, &final); err != nil {
+						t.Fatal(err)
+					}
+					if !appv1alpha1.SpecRollsRelease(before.Spec, final.Spec) {
+						t.Fatalf("spec = %+v, want the saved change on it", final.Spec)
+					}
+					newRepo := !path.sameSource && final.Spec.Repo != before.Spec.Repo
+					if newRepo && final.Spec.CloneSecret != "" {
+						t.Errorf("the saved repository keeps clone Secret %q, minted for the one it left", final.Spec.CloneSecret)
+					}
+					if (newRepo || final.Spec.Branch != before.Spec.Branch) && final.Spec.BuildCommit != "" {
+						t.Errorf("the saved source keeps commit %q, pinned for the source it left", final.Spec.BuildCommit)
 					}
 					if got := final.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]; got != tc.pending {
 						t.Errorf("pending generation = %q, want %s: the change waits for the next deploy", got, tc.pending)
 					}
-					rec, err := appv1alpha1.RequestedReleaseOf(final)
+					rec, err := appv1alpha1.RequestedReleaseOf(&final)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -476,12 +573,82 @@ func TestSourcePatchDecidesItsHoldAgainstTheLiveApp(t *testing.T) {
 						}
 						return
 					}
-					if rec == nil || rec.Generation != tc.recorded || !apiequality.Semantic.DeepEqual(rec.Spec, requested) {
-						t.Fatalf("record %+v; want release %d with the spec it was requested with %+v", rec, tc.recorded, requested)
+					if rec == nil || rec.Generation != tc.recorded || !apiequality.Semantic.DeepEqual(rec.Spec, requested.Spec) {
+						t.Fatalf("record %+v; want release %d with the spec it was requested with %+v", rec, tc.recorded, requested.Spec)
 					}
 				})
 			}
 		}
+	}
+}
+
+// A projector resync between a source save's row and its App write copies the
+// row's source fields, and only those, onto the App (w36/018). The save still
+// lands whole: what a switch to a prebuilt image drops and keeps follows from
+// the source the save read, not from the half the resync wrote. The deploy the
+// resync held keeps its record.
+func TestASourceSaveLandsWholeOverAResyncThatCopiedItsRow(t *testing.T) {
+	image := "nginx:1.27"
+	for name, deployed := range map[string]bool{"a resync alone": false, "a deploy, then a resync": true} {
+		t.Run(name, func(t *testing.T) {
+			app := preDeployApp()
+			app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "4"}
+			app.Status.ReleaseGeneration = 4
+			app.Spec.CloneSecret, app.Spec.BuildCommit = "bex-clone-web", "main-tip"
+			svc, cl := newService(&recordingStore{}, app)
+			writes := observeAppWrites(svc, cl)
+			requested := *app.Spec.DeepCopy()
+			n, pending := 0, "6"
+			writes.beforePatch = func(ctx context.Context, inner client.WithWatch) error {
+				if n++; n != 2 {
+					return nil
+				}
+				live := getApp(t, inner, "web")
+				if deployed {
+					pending = "7"
+					live.Generation = 5
+					live.Spec.RestartedAt = "2026-12-05T18:30:00Z"
+					live.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "5"
+					requested = *live.Spec.DeepCopy()
+				}
+				// As the store's Reconciler does (holdCopiedSource).
+				live.Spec.Repo, live.Spec.Image = "", image
+				if deployed {
+					if err := core.HoldForNextDeploy(live, requested); err != nil {
+						return err
+					}
+				}
+				live.Generation++
+				return inner.Update(ctx, live)
+			}
+			if _, err := svc.SetSourceAndRegistryCredential(context.Background(), "web", sourcePatch{Image: &image}); err != nil {
+				t.Fatal(err)
+			}
+			final := getApp(t, cl, "web")
+			if final.Spec.Image != image || final.Spec.Repo != "" || final.Spec.BuildCommand != "" || final.Spec.StartCommand != "" ||
+				final.Spec.CloneSecret != "" || final.Spec.BuildCommit != "" {
+				t.Fatalf("spec = %+v, want the image with nothing of the repository's build", final.Spec)
+			}
+			if kept := switchBackCommands(final); kept != (nativeCommands{build: "go build -o app .", start: "./app"}) {
+				t.Fatalf("kept commands = %+v, want the build's own for a switch back", kept)
+			}
+			if got := final.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]; got != pending {
+				t.Fatalf("pending generation = %q, want %s", got, pending)
+			}
+			rec, err := appv1alpha1.RequestedReleaseOf(final)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !deployed {
+				if rec != nil {
+					t.Fatalf("record %+v, want none", rec)
+				}
+				return
+			}
+			if rec == nil || rec.Generation != 5 || !apiequality.Semantic.DeepEqual(rec.Spec, requested) {
+				t.Fatalf("record %+v; want release 5 with the spec it was requested with", rec)
+			}
+		})
 	}
 }
 

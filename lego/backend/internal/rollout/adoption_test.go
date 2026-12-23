@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -480,8 +481,7 @@ func TestAStagedHeldWriteDecidesItsRecordAgainstTheLiveApp(t *testing.T) {
 		// the change it holds.
 		"a marker, then its change": func(_ *listingDeployStore, stage *Stage, a *appv1alpha1.App) error {
 			base := client.MergeFrom(a.DeepCopy())
-			a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = strconv.FormatInt(a.Generation+1, 10)
-			if err := RecordRequestedRelease(a, StoredSpec(stage, a)); err != nil {
+			if err := core.HoldForNextDeploy(a, StoredSpec(stage, a)); err != nil {
 				return err
 			}
 			if err := stage.Patch(ctx, a, base); err != nil {

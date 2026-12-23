@@ -1199,10 +1199,15 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 			// materializes (w8/m529).
 			want.ExternalRegistryPullSecret = cur.Spec.ExternalRegistryPullSecret
 		}
+		before := cur.Spec
 		specChanged := applyOwnedSpec(&cur.Spec, want)
 		labelsChanged := stampLabels(cur, d, r.identity(), r.ManagedOIDC)
 		if specChanged || labelsChanged {
-			if err := r.Client.Update(ctx, cur); err != nil {
+			err := holdCopiedSource(cur, before)
+			if err == nil {
+				err = r.Client.Update(ctx, cur)
+			}
+			if err != nil {
 				errs = append(errs, fmt.Errorf("update App %s: %w", cur.Name, err))
 				// The CR was read but not converged: its rollout record still
 				// times the row, so a transient update failure cannot close a
@@ -4114,6 +4119,32 @@ func applyOwnedSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) bool {
 		dst.Disk, changed = wantDisk, true
 	}
 	return changed
+}
+
+// holdCopiedSource holds a source applyOwnedSpec copied from the row onto a for
+// a's next deploy; before is a's spec before the copy. A source save marks the
+// App, writes the row and then the App (apps.SetSourceAndRegistryCredential),
+// so a row whose source is ahead of its App is a save whose App write has not
+// landed, and only a deploy may run it. Its marker holds the copy, unless a
+// deploy requested since has taken the generation the marker names: the
+// operator would then run the copied source for that deploy, or start another
+// release on it once the deploy settled (w36/018).
+//
+// A deploy verb also writes the row ahead of the App: it clears a rollback's
+// image and selects a linked service's build. Those are the deploy's own, and
+// the App write that follows releases them.
+func holdCopiedSource(a *appv1alpha1.App, before appv1alpha1.AppSpec) error {
+	tenant := a.Labels[LabelTenant]
+	saved := a.Spec.Repo != before.Repo || a.Spec.Branch != before.Branch ||
+		(a.Spec.Image != before.Image && a.Spec.Image != "") ||
+		core.BuildSourceIDOfLink(tenant, a.Spec.BuildSource) != core.BuildSourceIDOfLink(tenant, before.BuildSource) ||
+		!equalStringPtrs(a.Spec.RegistryCredentialID, before.RegistryCredentialID)
+	pending, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationPendingSourceGeneration)
+	released, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	if !saved || pending > released {
+		return nil
+	}
+	return core.HoldForNextDeploy(a, before)
 }
 
 func projectDisk(d *Disk) *appv1alpha1.DiskSpec {

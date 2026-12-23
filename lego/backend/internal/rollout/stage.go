@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"sync"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
@@ -29,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -73,7 +73,7 @@ func NewStage(cl client.Client, a *appv1alpha1.App) *Stage {
 
 // StoredSpec is the spec a's stored App has: a's own, or, when cl is the Stage
 // that holds a, the one without the changes still staged on it. A write that
-// records the spec a deploy was requested with (RecordRequestedRelease) before
+// records the spec a deploy was requested with (core.HoldForNextDeploy) before
 // the publish records this one.
 func StoredSpec(cl client.Client, a *appv1alpha1.App) appv1alpha1.AppSpec {
 	if st, ok := cl.(*Stage); ok && client.ObjectKeyFromObject(a) == st.key {
@@ -258,11 +258,16 @@ func (s *Stage) Publish(ctx context.Context) (*appv1alpha1.App, error) {
 // marker a setter stamps names "the generation my write produces", which after
 // a lost race is live's next one, not original's. The record of the spec a
 // release ahead was requested with is decided against live too
-// (RecordRequestedRelease): live's own record of the release it stamps is
+// (core.HoldForNextDeploy): live's own record of the release it stamps is
 // kept, a release stamped since gets live's spec, which this change has not
 // touched, and a release adopted since gets none. Every staged write is
-// save-only (ApplyServicePatch, rollout.WithSaveOnly), so none stamps a release
-// or selects a release image for rebase to carry.
+// save-only (ApplyServicePatch, rollout.WithSaveOnly, PatchHeld), so none
+// stamps a release or selects a release image for rebase to carry.
+//
+// A deploy requested since the change was read may have pinned a commit and
+// minted a clone token on live. A change that leaves that deploy's source
+// drops both, as it drops the ones it read (w5/138): neither may reach the
+// repository or branch it moves to.
 func (s *Stage) rebase(live *appv1alpha1.App) (*appv1alpha1.App, error) {
 	original, err := json.Marshal(s.original)
 	if err != nil {
@@ -288,17 +293,51 @@ func (s *Stage) rebase(live *appv1alpha1.App) (*appv1alpha1.App, error) {
 	if err := json.Unmarshal(merged, next); err != nil {
 		return nil, err
 	}
+	from, to := &s.original.Spec, &s.staged.Spec
+	if to.Repo != from.Repo && to.CloneSecret == "" {
+		next.Spec.CloneSecret = ""
+	}
+	if (to.Repo != from.Repo || to.Branch != from.Branch) && to.BuildCommit == "" {
+		next.Spec.BuildCommit = ""
+	}
 	if !s.pendingSave {
 		return next, nil
 	}
-	metav1.SetMetaDataAnnotation(&next.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, strconv.FormatInt(live.Generation+1, 10))
 	requested := appv1alpha1.AnnotationRequestedRelease
 	delete(next.Annotations, requested)
 	if rec, ok := live.Annotations[requested]; ok {
 		metav1.SetMetaDataAnnotation(&next.ObjectMeta, requested, rec)
 	}
-	if err := RecordRequestedRelease(next, live.Spec); err != nil {
+	if err := core.HoldForNextDeploy(next, live.Spec); err != nil {
 		return nil, err
 	}
 	return next, nil
+}
+
+// PatchHeld applies mutate to a and writes it as one change held for the next
+// deploy, decided against the live App: a deploy requested, adopted or ended
+// by a suspend since a was read neither runs the change nor loses the spec it
+// was requested with (w36/018). A source save makes its spec write through it,
+// behind the marker that is on the App before the save's row. When cl is the
+// Stage that holds a, the change joins that stage and its Publish decides.
+func PatchHeld(ctx context.Context, cl client.Client, a *appv1alpha1.App, mutate func(*appv1alpha1.App)) error {
+	stage, joined := cl.(*Stage)
+	joined = joined && stage.key == client.ObjectKeyFromObject(a)
+	if !joined {
+		stage = NewStage(cl, a)
+	}
+	base := client.MergeFrom(a.DeepCopy())
+	before := StoredSpec(stage, a)
+	mutate(a)
+	if err := core.HoldForNextDeploy(a, before); err != nil {
+		return err
+	}
+	if err := stage.Patch(ctx, a, base); err != nil || joined {
+		return err
+	}
+	published, err := stage.Publish(ctx)
+	if published != nil {
+		*a = *published
+	}
+	return err
 }

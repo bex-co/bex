@@ -109,6 +109,51 @@ func TestBlueprintUpdateGrowsTheDiskRow(t *testing.T) {
 	}
 }
 
+// w36/018: a sync's own release runs the source it declares. A deploy requested
+// between persistBlueprintIntent's marker and the sync's App write, and a
+// resync that then copied the row and held it behind that deploy, must not
+// leave the sync's release held with it.
+func TestBlueprintReleaseIsNotHeldByAResyncThatCopiedItsRow(t *testing.T) {
+	existing := blueprintIntentApp(true)
+	svc, cl := newService(&recordingStore{}, existing)
+	writes := observeAppWrites(svc, cl)
+	final := existing.DeepCopy()
+	final.Spec.Branch = "release"
+	n := 0
+	writes.beforePatch = func(ctx context.Context, inner client.WithWatch) error {
+		if n++; n != 2 {
+			return nil
+		}
+		live := &appv1alpha1.App{}
+		if err := inner.Get(ctx, client.ObjectKeyFromObject(existing), live); err != nil {
+			return err
+		}
+		live.Generation++
+		core.StampReleaseGeneration(live, live.Generation)
+		requested := *live.Spec.DeepCopy()
+		live.Spec.Branch = final.Spec.Branch
+		if err := core.HoldForNextDeploy(live, requested); err != nil {
+			return err
+		}
+		live.Generation++
+		return inner.Update(ctx, live)
+	}
+	if _, err := svc.patchChangedStackService(context.Background(), CreateRequest{Name: existing.Name}, existing, final, stackChanges{specChanged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n < 2 {
+		t.Fatalf("the sync made %d App writes, so the deploy and resync before the second never ran", n)
+	}
+	stored := &appv1alpha1.App{}
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(existing), stored); err != nil {
+		t.Fatal(err)
+	}
+	pending, held := appv1alpha1.GenerationAnnotation(stored, appv1alpha1.AnnotationPendingSourceGeneration)
+	if released, _ := appv1alpha1.GenerationAnnotation(stored, appv1alpha1.AnnotationReleaseGeneration); held && released < pending {
+		t.Fatalf("the sync's release %d is held behind generation %d", released, pending)
+	}
+}
+
 // A failed row write leaves the CR and the deploy history untouched, and a
 // source change stays marked pending so a resync cannot roll it unrecorded.
 func TestBlueprintUpdateRowFailureOpensNoDeploy(t *testing.T) {

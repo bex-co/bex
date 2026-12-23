@@ -6667,10 +6667,15 @@ func (s *Service) SetSourceAndRegistryCredential(ctx context.Context, name strin
 	repoChanged := next.repo != a.Spec.Repo
 	oldCloneSecret := a.Spec.CloneSecret
 	// Render saves Update Source without deploying it. Deliberately bypass
-	// patchFetched's rollout tracker; the pending marker above tells the operator
-	// to keep the active artifact until a later deploy verb stamps
+	// patchFetched's rollout tracker; the pending marker tells the operator to
+	// keep the active artifact until a later deploy verb stamps
 	// AnnotationReleaseGeneration at this generation or newer.
-	updated, err := s.patchUntrackedWithLock(ctx, a, next.applySourceChange, conditional)
+	var updated AppView
+	if conditional {
+		updated, err = s.patchUntrackedWithLock(ctx, a, next.applySourceChange, true)
+	} else {
+		updated, err = s.patchHeldSource(ctx, a, next.applySourceChange)
+	}
 	if err != nil {
 		return AppView{}, err
 	}
@@ -6735,7 +6740,7 @@ func (s *Service) recordSourceChanged(ctx context.Context, a *appv1alpha1.App, f
 // the operator has not adopted yet, the same write records the spec that
 // deploy was requested with, which a's stored spec still is
 // (rollout.StoredSpec), so the operator runs it on that spec rather than
-// holding it with the marker (rollout.RecordRequestedRelease, w22/m787). It
+// holding it with the marker (core.HoldForNextDeploy, w22/m787). It
 // never waits.
 func (s *Service) markSourcePending(ctx context.Context, a *appv1alpha1.App) error {
 	return s.markSourcePendingWithLock(ctx, a, false)
@@ -6743,9 +6748,7 @@ func (s *Service) markSourcePending(ctx context.Context, a *appv1alpha1.App) err
 
 func (s *Service) markSourcePendingWithLock(ctx context.Context, a *appv1alpha1.App, conditional bool) error {
 	before := a.DeepCopy()
-	metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration,
-		strconv.FormatInt(a.Generation+1, 10))
-	if err := rollout.RecordRequestedRelease(a, rollout.StoredSpec(s.Client, a)); err != nil {
+	if err := core.HoldForNextDeploy(a, rollout.StoredSpec(s.Client, a)); err != nil {
 		return err
 	}
 	// Under a rollout.Stage a is the staged copy, which may already carry the
@@ -7973,12 +7976,7 @@ func (s *Service) patchFetched(ctx context.Context, a *appv1alpha1.App, mutate f
 		return AppView{}, err
 	}
 	err := s.rollouts().Patch(ctx, s.Client, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
-		before := a.Spec
-		mutate(a)
-		if a.Spec.Repo != before.Repo || a.Spec.Branch != before.Branch {
-			clearCheckedPending(a)
-		}
-		resourcemeta.Touch(a, s.Now())
+		s.applyChange(a, mutate)
 		return nil
 	})
 	if mapped, ok := core.InvalidFieldsError(err); ok {
@@ -8059,22 +8057,44 @@ func (s *Service) recordedPatchLocked(ctx context.Context, verb string, a *appv1
 }
 
 // patchUntracked applies a CR-only mutation without opening a generic deploy
-// row or stamping a release generation. Source updates use it because they are
-// deferred until the next deploy; redeployFetched uses it because that caller
-// records a richer deploy row itself.
+// row or stamping a release generation. redeployFetched uses it because that
+// caller records a richer deploy row itself. A source saved for the next deploy
+// goes through patchHeldSource.
 func (s *Service) patchUntracked(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App)) (AppView, error) {
 	return s.patchUntrackedWithLock(ctx, a, mutate, false)
 }
 
 func (s *Service) patchUntrackedWithLock(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App), conditional bool) (AppView, error) {
 	base := sourceMergePatch(a.DeepCopy(), conditional)
+	s.applyChange(a, mutate)
+	if err := s.PatchObject(ctx, a, base, false); err != nil {
+		return AppView{}, err
+	}
+	return s.view(a), nil
+}
+
+// applyChange makes mutate's change to a: a commit waiting for the checks of a
+// source the change leaves waits no longer, and updatedAt moves.
+func (s *Service) applyChange(a *appv1alpha1.App, mutate func(*appv1alpha1.App)) {
 	before := a.Spec
 	mutate(a)
 	if a.Spec.Repo != before.Repo || a.Spec.Branch != before.Branch {
 		clearCheckedPending(a)
 	}
 	resourcemeta.Touch(a, s.Now())
-	if err := s.PatchObject(ctx, a, base, false); err != nil {
+}
+
+// patchHeldSource is the App write of a source saved for the next deploy, made
+// once markSourcePending and the source row are in. It decides the hold again
+// on the live App (rollout.PatchHeld): a deploy that landed since the save read
+// the App has taken the generation the first marker names, and would run the
+// saved source (w36/018).
+func (s *Service) patchHeldSource(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App)) (AppView, error) {
+	err := rollout.PatchHeld(ctx, s.Client, a, func(a *appv1alpha1.App) { s.applyChange(a, mutate) })
+	if mapped, ok := core.InvalidFieldsError(err); ok {
+		return AppView{}, mapped
+	}
+	if err != nil {
 		return AppView{}, err
 	}
 	return s.view(a), nil

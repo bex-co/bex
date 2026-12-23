@@ -52,7 +52,7 @@ import (
 //     behind a queued deploy (w22/m787). The operator releases no deploy
 //     stamped below a pending save, so a save written before the deploy
 //     ahead is adopted records the spec that deploy was requested with
-//     (RecordRequestedRelease), in the same write, and the operator runs
+//     (core.HoldForNextDeploy), in the same write, and the operator runs
 //     the deploy on it. Without the record the save held that deploy too,
 //     left created until another deploy canceled it (w6/163); waiting for
 //     the adoption instead ran out behind any build longer than the wait,
@@ -171,28 +171,4 @@ func AwaitAdoption(ctx context.Context, cl client.Reader, lister DeployLister, a
 			return ctx.Err()
 		}
 	}
-}
-
-// RecordRequestedRelease records, on a write that holds a change for a's next
-// deploy, the spec the release stamped ahead of it was requested with
-// (appv1alpha1.AnnotationRequestedRelease, w22/m787): before, a's spec just
-// before the write's change. It needs no deploy history and never waits. The
-// record is for the release AnnotationReleaseGeneration stamps while the
-// operator has not adopted it (status.releaseGeneration below the stamp). A
-// record for that release already there is kept: the spec before the first
-// held save is the release's own, and a later save's is not. Any other record
-// is dropped, and a release the operator adopted, or a suspended service,
-// which deploys nothing, gets none. A stale status read can only record a
-// release the operator has adopted already, and the operator ignores that
-// record.
-func RecordRequestedRelease(a *appv1alpha1.App, before appv1alpha1.AppSpec) error {
-	stamped, ok := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
-	if !ok || stamped <= a.Status.ReleaseGeneration || a.Spec.Suspended {
-		delete(a.Annotations, appv1alpha1.AnnotationRequestedRelease)
-		return nil
-	}
-	if rec, err := appv1alpha1.RequestedReleaseOf(a); err == nil && rec != nil && rec.Generation == stamped {
-		return nil
-	}
-	return appv1alpha1.SetRequestedRelease(a, stamped, before)
 }
