@@ -692,7 +692,7 @@ func TestInstalledExtensionsReadsEveryDatabaseOnPostgres(t *testing.T) {
 	if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "ext-live"}, db); err != nil {
 		t.Fatal(err)
 	}
-	lists, err := svc.installedExtensions(ctx, db)
+	lists, err := svc.installedExtensions(ctx, db, nil)
 	if err != nil {
 		t.Fatalf("installedExtensions => %v", err)
 	}

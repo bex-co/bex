@@ -255,12 +255,15 @@ type databaseExtensionList struct {
 // never lists it as customer workload. The application database's reads
 // failing fail the whole read. Another database the credential cannot read
 // (its CONNECT revoked) is logged and left out, so nothing is answered about a
-// database that was not read. The caller has authorized reading d.
-func (s *Service) installedExtensions(ctx context.Context, d *appv1alpha1.Database) ([]databaseExtensionList, error) {
+// database that was not read. The caller has authorized reading d. Given a
+// read replica, the reads dial the replica instance itself (insightURI), as
+// every insight dials the replica whose id was addressed — never the
+// primary's extensions under the replica's name.
+func (s *Service) installedExtensions(ctx context.Context, d *appv1alpha1.Database, replica *appv1alpha1.DatabaseReadReplica) ([]databaseExtensionList, error) {
 	if err := requireQueryable(d); err != nil {
 		return nil, err
 	}
-	uri, err := s.databaseURI(ctx, d)
+	uri, err := s.insightURI(ctx, d, replica)
 	if err != nil {
 		return nil, err
 	}
@@ -321,11 +324,11 @@ func uriAtDatabase(uri, database string) (string, error) {
 // blocking extension installed only in another database of the instance is
 // listed too, once, and the guided page refuses the upgrade for it.
 func (s *Service) DatabaseExtensions(ctx context.Context, name string) ([]DatabaseExtensionView, error) {
-	d, _, err := s.insightDatabase(ctx, core.RelCanView, name)
+	d, replica, err := s.insightDatabase(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err
 	}
-	lists, err := s.installedExtensions(ctx, d)
+	lists, err := s.installedExtensions(ctx, d, replica)
 	if err != nil {
 		if errors.Is(err, core.ErrUnavailable) {
 			return nil, err
@@ -377,7 +380,7 @@ func (s *Service) checkUpgradeExtensions(ctx context.Context, d *appv1alpha1.Dat
 	if len(blocking) == 0 {
 		return nil
 	}
-	lists, err := s.installedExtensions(ctx, d)
+	lists, err := s.installedExtensions(ctx, d, nil)
 	if err != nil {
 		log.Printf("postgres upgrade %s: reading the installed extensions: %v", d.Name, err)
 		return nil
