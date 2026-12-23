@@ -18,5 +18,5 @@
 - [x] [007](done/007.md) — Mobile: full-screen messages lose their button at large text, and a bad invitation link has no way out
 - [x] [008](done/008.md) — Mobile: a Key Value store that is restarting shows its connection health as "Unknown"
 - [x] [009](done/009.md) — Mobile QA tooling: say when the Mac is locked, and fix two driver limits
-- [ ] [010](010.md) — Mobile QA tooling: `drag` while the Mac is locked
+- [ ] [010](blocked/010.md) — **BLOCKED (the user locks the Mac's screen, or a run finds it locked; then a worker runs the two-minute check at the end of the note)** — Mobile QA tooling: `drag` while the Mac is locked. The code is done and works on an unlocked Mac.
 - [ ] [011](011.md) — Mobile QA tooling: the "Save Password?" sheet and two very slow taps

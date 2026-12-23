@@ -22,25 +22,29 @@ simulator and names it; none or several booted is an error, as in expo-mcp.
                                 calls this with the QA credentials
   key return|tab|delete|escape
   unlocked                      exit 1 when the Mac's screen is locked, which
-                                stops drag, type and key; needs no simulator
+                                stops type and key; needs no simulator
   tools                         expo-mcp's own tools and arguments
   call TOOL [JSON] [--out FILE] one of them; projectRoot and platform are filled
                                 in, and an image answer is written to FILE
 
 tap, tools and call run the expo-mcp locked in tools/expo-mcp
-(`npm ci --prefix tools/expo-mcp --ignore-scripts`). drag, type and key post
-events through macOS, which needs the terminal's Accessibility permission. They
-bring Simulator.app to the front and stop as soon as another app takes it. Keys
-go to the Simulator process alone, so a password can never land in another
-window. On a locked Mac they exit 1: unlocking it is the user's to do.
+(`npm ci --prefix tools/expo-mcp --ignore-scripts`). drag runs a UI test of our
+own, built once per Xcode version into ~/Library/Caches/bex-qa-mobile. type and
+key post events through macOS, which needs the terminal's Accessibility
+permission. They bring Simulator.app to the front and stop as soon as another
+app takes it. Keys go to the Simulator process alone, so a password can never
+land in another window. On a locked Mac they exit 1: unlocking it is the user's
+to do.
 Exit 0 when done, 1 when the simulator or a tool failed, 2 for usage.
 """
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import pathlib
+import platform
 import plistlib
 import shutil
 import subprocess
@@ -51,6 +55,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 MOBILE = ROOT / "mobile"
 EXPO_MCP = ROOT / "tools/expo-mcp/node_modules/expo-mcp/bin/expo-mcp.mjs"
 XCTESTRUN = EXPO_MCP.parent.parent / "assets/ios-automation-driver/main.xctestrun"
+CACHE = pathlib.Path.home() / "Library/Caches/bex-qa-mobile"
 KEYS = {"return": 36, "tab": 48, "delete": 51, "escape": 53}
 
 # macOS virtual key codes of the US layout, which the simulated hardware
@@ -68,8 +73,6 @@ SHIFTED = dict(zip('!@#$%^&*()_+{}|:"<>?~', "1234567890-=[]\\;',./`"))
 JXA = r"""
 ObjC.import("AppKit"); ObjC.import("CoreGraphics");
 ObjC.bindFunction("AXIsProcessTrusted", ["bool", []]);
-ObjC.bindFunction("AXUIElementCreateApplication", ["id", ["int"]]);
-ObjC.bindFunction("AXUIElementCopyAttributeValue", ["int", ["id", "id", "id *"]]);
 const HOST = "com.apple.iphonesimulator";
 function run() {
   const input = $.NSString.alloc.initWithDataEncoding(
@@ -87,7 +90,6 @@ function run() {
     if (front !== HOST) throw new Error("QA: another app took the front; stopped before finishing.");
   };
   requireFront();
-  if (job.drag) return drag(job.drag, pid, requireFront);
   let sent = 0;
   for (const [code, shift, command] of job.keys) {
     if (sent++ % 8 === 0) requireFront();
@@ -109,46 +111,33 @@ function run() {
   requireFront();
   return "ok";
 }
-function drag(d, pid, requireFront) {
-  const attr = (element, name) => {
-    const ref = Ref();
-    return $.AXUIElementCopyAttributeValue(element, $(name), ref) === 0 ? ref[0] : undefined;
-  };
-  const list = (element, name) => {
-    const items = attr(element, name);
-    return items ? Array.from({ length: items.count }, (_, i) => items.objectAtIndex(i)) : [];
-  };
-  const find = (element, depth) => {
-    const subrole = attr(element, "AXSubrole");
-    if (subrole && ObjC.unwrap(subrole) === "iOSContentGroup") return element;
-    if (depth > 12) return undefined;
-    for (const child of list(element, "AXChildren")) {
-      const found = find(child, depth + 1);
-      if (found) return found;
+"""
+
+# expo-mcp's driver has no drag. This one works from inside the simulator, so a
+# locked Mac does not stop it. SpringBoard covers the whole screen, and a touch
+# sent through it lands on whatever is in front without accepting an alert.
+DRAG = r"""
+import XCTest
+
+final class Drag: XCTestCase {
+  func testDrag() {
+    let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let size = screen.frame.size
+    func point(_ nameX: String, _ nameY: String) -> XCUICoordinate {
+      let sent = ProcessInfo.processInfo.environment
+      let x = Double(sent[nameX]!)!, y = Double(sent[nameY]!)!
+      // A screenshot stays portrait when the device turns; XCTest's coordinates turn with it.
+      let offset = switch XCUIDevice.shared.orientation {
+      case .landscapeLeft: CGVector(dx: y, dy: size.width - x)
+      case .landscapeRight: CGVector(dx: size.height - y, dy: x)
+      default: CGVector(dx: x, dy: y)
+      }
+      return screen.coordinate(withNormalizedOffset: .zero).withOffset(offset)
     }
-    return undefined;
-  };
-  let screen;
-  for (const window of list($.AXUIElementCreateApplication(pid), "AXWindows")) screen = screen || find(window, 0);
-  // JXA cannot unpack an AXValue struct; its description carries the frame.
-  const frame = screen && /x:(-?[\d.]+) y:(-?[\d.]+) w:([\d.]+) h:([\d.]+)/.exec(attr(screen, "AXFrame").description.js);
-  if (!frame) throw new Error("QA: no device screen in Simulator.app's windows.");
-  const [x, y, w, h] = frame.slice(1).map(Number);
-  const at = (px, py) => $.CGPointMake(x + (px / d.width) * w, y + (py / d.height) * h);
-  const post = (type, point) =>
-    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), type, point, $.kCGMouseButtonLeft));
-  const before = $.CGEventGetLocation($.CGEventCreate($()));
-  const steps = 24;
-  requireFront();
-  post($.kCGEventLeftMouseDown, at(d.x1, d.y1));
-  for (let i = 1; i <= steps; i++) {
-    delay(0.015);
-    post($.kCGEventLeftMouseDragged, at(d.x1 + ((d.x2 - d.x1) * i) / steps, d.y1 + ((d.y2 - d.y1) * i) / steps));
+    // XCTest slows the finger down over the hold; at 0.1 s the content still glided on.
+    point("X1", "Y1").press(
+      forDuration: 0, thenDragTo: point("X2", "Y2"), withVelocity: .default, thenHoldForDuration: 0.5)
   }
-  delay(0.1); // hold still, so the content stops where the finger did
-  post($.kCGEventLeftMouseUp, at(d.x2, d.y2));
-  $.CGWarpMouseCursorPosition(before);
-  return "ok";
 }
 """
 
@@ -197,8 +186,8 @@ def png_size(path):
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
-def screenshot(device, full, out=None):
-    """Write the screen to out, if given; returns its size in points."""
+def screenshot(device, full, out):
+    """Write the screen to out; returns its size in points."""
     # simctl's own service writes the file, and macOS refuses it an external volume.
     with tempfile.TemporaryDirectory() as scratch:
         shot = pathlib.Path(scratch) / "screen.png"
@@ -209,11 +198,10 @@ def screenshot(device, full, out=None):
             result = run("sips", "-z", str(height), str(width), str(shot))
             if result.returncode:
                 raise Failure("sips could not resize the screenshot")
-        if out:
-            try:
-                shutil.copyfile(shot, out)
-            except OSError as error:
-                raise Failure(f"could not write {out}: {error.strerror}") from error
+        try:
+            shutil.copyfile(shot, out)
+        except OSError as error:
+            raise Failure(f"could not write {out}: {error.strerror}") from error
     return width, height
 
 
@@ -235,7 +223,7 @@ def require_unlocked():
     if result.returncode:
         raise Failure("ioreg could not say whether the Mac's screen is locked")
     if plistlib.loads(result.stdout).get("IOConsoleLocked"):
-        raise Failure("the Mac's screen is locked and must be unlocked by the user before drag, type or key can work")
+        raise Failure("the Mac's screen is locked and must be unlocked by the user before type or key can work")
 
 
 def post_events(job):
@@ -253,6 +241,16 @@ def require_expo_mcp():
         raise Failure("expo-mcp is not installed; run: npm ci --prefix tools/expo-mcp --ignore-scripts")
 
 
+def ui_test(device, xctestrun, *options, **sent):
+    """Run a built UI test on the simulator, with sent as its environment."""
+    with tempfile.TemporaryDirectory() as scratch:
+        return run(
+            "xcodebuild", "test-without-building", "-xctestrun", str(xctestrun),
+            "-destination", f"platform=iOS Simulator,id={device['udid']}", "-derivedDataPath", scratch,
+            "-parallel-testing-enabled", "NO", *options, timeout=180,
+            env={**os.environ, **{f"TEST_RUNNER_{name}": str(value) for name, value in sent.items()}})
+
+
 def tap_alert(device, x, y):
     """Tap a system alert as part of SpringBoard, which owns it.
 
@@ -262,19 +260,76 @@ def tap_alert(device, x, y):
     """
     require_expo_mcp()
     app = json.loads((MOBILE / "app.json").read_text())["expo"]["ios"]["bundleIdentifier"]
-    with tempfile.TemporaryDirectory() as scratch:
-        result = run(
-            "xcodebuild", "test-without-building", "-xctestrun", str(XCTESTRUN),
-            "-destination", f"platform=iOS Simulator,id={device['udid']}", "-derivedDataPath", scratch,
-            "-only-testing:AutomationUITests/AutomationUITests/testAutomationActions", "-parallel-testing-enabled", "NO",
-            timeout=180,
-            env={**os.environ, "TEST_RUNNER_TARGET_BUNDLE_ID": "com.apple.springboard",
-                 "TEST_RUNNER_ACTION": "tapByCoordinates", "TEST_RUNNER_X": str(x), "TEST_RUNNER_Y": str(y)})
+    result = ui_test(device, XCTESTRUN, "-only-testing:AutomationUITests/AutomationUITests/testAutomationActions",
+                     TARGET_BUNDLE_ID="com.apple.springboard", ACTION="tapByCoordinates", X=x, Y=y)
     # Targeting SpringBoard goes to the home screen; the app is still running behind it.
     simctl("launch", device["udid"], app)
     # The driver reports a tap it could not make in its answer, not its exit code.
     if result.returncode or b'"success":true' not in b"".join(result.stdout.split()):
         raise Failure("the tap on the alert failed")
+
+
+def drag_test():
+    """The .xctestrun of DRAG, built on first use of this script with this Xcode."""
+    version = run("xcodebuild", "-version")
+    if version.returncode:
+        raise Failure("xcodebuild is not available")
+    built = CACHE / hashlib.sha256(pathlib.Path(__file__).read_bytes() + version.stdout).hexdigest()[:16]
+    if built.exists():
+        return built / "drag.xctestrun"
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as scratch:
+        scratch = pathlib.Path(scratch)
+        sdk = ("xcrun", "--sdk", "iphonesimulator")
+        developer = pathlib.Path(run(*sdk, "--show-sdk-platform-path").stdout.decode().strip()) / "Developer"
+        # Xcode's own host app for UI tests, with its build settings filled in.
+        host = scratch / "build/Runner.app"
+        shutil.copytree(developer / "Library/Xcode/Agents/XCTRunner.app", host)
+        info = plistlib.loads((host / "Info.plist").read_bytes())
+        name, bundle = "XCTRunner", "co.bex.qa-mobile"
+        info |= {"CFBundleExecutable": name, "CFBundleName": name, "CFBundleIdentifier": f"{bundle}.xctrunner"}
+        (host / "Info.plist").write_bytes(plistlib.dumps(info))
+        test = host / "PlugIns/Drag.xctest"
+        test.mkdir(parents=True)
+        (test / "Info.plist").write_bytes(plistlib.dumps(
+            {"CFBundleExecutable": "Drag", "CFBundleIdentifier": bundle, "CFBundlePackageType": "BNDL"}))
+        source = scratch / "Drag.swift"
+        source.write_text(DRAG)
+        result = run(
+            *sdk, "swiftc", "-module-name", "Drag", "-target", f"{platform.machine()}-apple-ios16.0-simulator",
+            "-emit-library", "-Xlinker", "-bundle", "-F", str(developer / "Library/Frameworks"),
+            "-I", str(developer / "usr/lib"), "-L", str(developer / "usr/lib"), str(source), "-o", str(test / "Drag"),
+            timeout=180)
+        if result.returncode:
+            raise Failure(f"could not build the drag test: {result.stderr.decode(errors='replace').strip()[:300]}")
+        libraries = "__PLATFORMS__/iPhoneSimulator.platform/Developer"
+        (scratch / "build/drag.xctestrun").write_bytes(plistlib.dumps({
+            "__xctestrun_metadata__": {"FormatVersion": 1},
+            "Drag": {
+                "IsUITestBundle": True,
+                "IsXCTRunnerHostedTestBundle": True,
+                "ProductModuleName": "Drag",
+                "TestBundlePath": "__TESTHOST__/PlugIns/Drag.xctest",
+                "TestHostBundleIdentifier": f"{bundle}.xctrunner",
+                "TestHostPath": "__TESTROOT__/Runner.app",
+                "TestingEnvironmentVariables": {"DYLD_FRAMEWORK_PATH": f"{libraries}/Library/Frameworks",
+                                                "DYLD_LIBRARY_PATH": f"{libraries}/usr/lib"},
+                # Required, but never launched: the test drives whatever is on screen.
+                "UITargetAppPath": "__TESTROOT__/Runner.app",
+            }}))
+        try:
+            (scratch / "build").rename(built)
+        except OSError:
+            if not built.exists():  # another run built the same thing first
+                raise
+    return built / "drag.xctestrun"
+
+
+def drag(device, x1, y1, x2, y2):
+    result = ui_test(device, drag_test(), X1=x1, Y1=y1, X2=x2, Y2=y2)
+    if result.returncode:
+        output = (result.stdout + result.stderr).decode(errors="replace")
+        raise Failure("the drag failed: " + next((line for line in output.splitlines() if "error:" in line), "")[:300])
 
 
 class ExpoMcp:
@@ -344,9 +399,9 @@ def parse(argv):
     tap.add_argument("point", nargs="*", type=float)
     tap.add_argument("--id")
     tap.add_argument("--alert", action="store_true")
-    drag = commands.add_parser("drag")
+    dragging = commands.add_parser("drag")
     for name in ("x1", "y1", "x2", "y2"):
-        drag.add_argument(name, type=float)
+        dragging.add_argument(name, type=float)
     typing = commands.add_parser("type")
     typing.add_argument("text", nargs="?")
     typing.add_argument("--env")
@@ -375,7 +430,7 @@ def main(argv):
             for tool in mcp.request("tools/list", {})["tools"]:
                 print(tool["name"], json.dumps(tool["inputSchema"].get("properties", {})))
         return
-    if args.command in ("unlocked", "drag", "type", "key"):
+    if args.command in ("unlocked", "type", "key"):
         require_unlocked()
     if args.command == "unlocked":
         print("unlocked")
@@ -392,9 +447,7 @@ def main(argv):
         with ExpoMcp() as mcp:
             mcp.call("automation_tap", {"testID": args.id} if args.id else {"x": args.point[0], "y": args.point[1]})
     elif args.command == "drag":
-        width, height = screenshot(device, True)
-        post_events({"drag": {"x1": args.x1, "y1": args.y1, "x2": args.x2, "y2": args.y2,
-                              "width": width, "height": height}})
+        drag(device, args.x1, args.y1, args.x2, args.y2)
         print("dragged")
     elif args.command == "type":
         text = os.environ.get(args.env, "") if args.env else args.text

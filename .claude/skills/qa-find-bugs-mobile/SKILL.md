@@ -25,10 +25,10 @@ Arguments: `wN` (target workstream, default `w6`), journey names from § 3, a de
 
 Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-find-bugs-mcp/SKILL.md` § 0 does.
 
-1. **Screen lock.** Run `python3 scripts/qa-mobile.py unlocked` before building anything. Exit 1 means the Mac is locked: `drag`, `type` and `key` cannot work, while `tap`, `screenshot` and `xcrun simctl` still do. Never unlock the Mac or keep it awake; ask the user if they are there. On a locked Mac cover what needs no typing or scrolling:
+1. **Screen lock.** Run `python3 scripts/qa-mobile.py unlocked` before building anything. Exit 1 means the Mac is locked: `type` and `key` cannot work, while `tap`, `drag`, `screenshot` and `xcrun simctl` still do. Never unlock the Mac or keep it awake; ask the user if they are there. On a locked Mac cover what needs no typing:
 
    - signed out: the sign-in screen, canceling its alert, the sheet opening, invites and links, large text and dark mode;
-   - signed in: only when the app already holds a session, the parts of each journey that taps and links reach.
+   - signed in: only when the app already holds a session, the parts of each journey that taps, scrolling and links reach.
 
    Report every other journey as skipped because the Mac was locked.
 
@@ -54,7 +54,7 @@ Sync and record as the CLI skill's § 0 does, plus the deployed pin as `../qa-fi
    python3 scripts/qa-mobile.py call automation_find_view '{"testID":"app-drawer-button"}'
    ```
 
-   A screenshot has one pixel per point, so a position read off it is the position to tap. Look at a fresh screenshot before every tap on a point: a wrong guess can land on a destructive control. `tap` reaches the sign-in sheet too. While a system alert is up, a plain `tap` first accepts it, wherever the point is; `tap X Y --alert` presses the button at that point and then returns to the app. `drag`, `type` and `key` bring Simulator.app to the front and stop when another app takes it: run it again, do not fight the user for the screen. They need the terminal's Accessibility permission, and Simulator.app: Xcode 27's DeviceHub is not supported.
+   A screenshot has one pixel per point, so a position read off it is the position to tap. Look at a fresh screenshot before every tap on a point: a wrong guess can land on a destructive control. `tap` reaches the sign-in sheet too. While a system alert is up, a plain `tap` first accepts it, wherever the point is; `tap X Y --alert` presses the button at that point and then returns to the app. `drag` takes about 6 s; the first one after an Xcode or driver update also builds its UI test. `type` and `key` bring Simulator.app to the front and stop when another app takes it: run it again, do not fight the user for the screen. They need the terminal's Accessibility permission, and Simulator.app: Xcode 27's DeviceHub is not supported.
 
    App logs: `xcrun simctl spawn <udid> log show --last 2m --predicate 'process == "bex"'`. `call collect_app_logs` reads the JavaScript console and needs a development build with Metro (`yarn start`).
 

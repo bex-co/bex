@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,15 @@ XCRUN = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = sys.argv[2:]
 here = pathlib.Path(os.environ["FAKE"])
-if args[:2] == ["list", "devices"]:
+if args[-1] == "--show-sdk-platform-path":
+    print(here / "platform")
+elif "swiftc" in args:
+    with open(here / "builds", "a") as builds:
+        builds.write("built\n")
+    if os.environ.get("FAKE_BUILD_FAILS"):
+        sys.exit("error: no such module")
+    pathlib.Path(args[args.index("-o") + 1]).touch()
+elif args[:2] == ["list", "devices"]:
     print((here / "devices.json").read_text())
 elif args[:2] == ["list", "devicetypes"]:
     print(json.dumps({"devicetypes": [{"identifier": "type-1", "bundlePath": str(here / "type")}]}))
@@ -52,9 +61,13 @@ sys.stdout.buffer.write(plistlib.dumps({"IOConsoleLocked": locked}))
 '''
 XCODEBUILD = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
+if sys.argv[1:] == ["-version"]:
+    sys.exit(print(os.environ.get("FAKE_XCODE", "Xcode 1.0")))
 sent = {name[12:]: value for name, value in os.environ.items() if name.startswith("TEST_RUNNER_")}
 (pathlib.Path(os.environ["FAKE"]) / "xcodebuild.json").write_text(json.dumps({"argv": sys.argv[1:], "sent": sent}))
 print(json.dumps({"success": not os.environ.get("FAKE_TAP_FAILS")}, indent=2))
+if os.environ.get("FAKE_TEST_FAILS"):
+    sys.exit("Testing failed:\nDrag.swift:9: error: no such point")
 '''
 NODE = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -76,9 +89,11 @@ class QAMobileTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
+        runner = "platform/Developer/Library/Xcode/Agents/XCTRunner.app"
         for directory in ("scripts", "bin", "type/Contents/Resources", "tools/expo-mcp/node_modules/expo-mcp/bin",
-                          "mobile"):
+                          "mobile", runner):
             (self.root / directory).mkdir(parents=True)
+        (self.root / runner / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "$(WRAPPEDPRODUCTNAME)"}))
         for script in ("qa-mobile.py", "qa-login.sh"):
             shutil.copy(SCRIPTS / script, self.root / "scripts")
         (self.root / "tools/expo-mcp/node_modules/expo-mcp/bin/expo-mcp.mjs").touch()
@@ -151,15 +166,47 @@ class QAMobileTest(unittest.TestCase):
         self.assertEqual(unwritable.returncode, 1)
         self.assertIn("error: could not write", unwritable.stderr)
 
-    def test_a_drag_carries_the_screen_size_in_points(self):
-        self.assertEqual(self.helper("drag", "201", "700", "201", "300").returncode, 0)
-        self.assertEqual(json.loads(self.recorded("osascript")["stdin"])["drag"],
-                         {"x1": 201, "y1": 700, "x2": 201, "y2": 300, "width": 402, "height": 874})
+    def test_a_drag_runs_in_the_simulator_of_a_locked_mac_and_is_built_once(self):
+        (self.root / "locked").touch()
+
+        def checkout():
+            return {path for name in ("scripts", "tools", "mobile") for path in (self.root / name).rglob("*")}
+
+        def builds():
+            return len((self.root / "builds").read_text().splitlines())
+
+        before = checkout()
+        for _ in range(2):
+            result = self.helper("drag", "201", "700", "201", "300")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "osascript.json").exists())
+        run = self.recorded("xcodebuild")
+        self.assertEqual(run["sent"], {"X1": "201.0", "Y1": "700.0", "X2": "201.0", "Y2": "300.0"})
+        self.assertIn("platform=iOS Simulator,id=UDID-1", run["argv"])
+        xctestrun = Path(run["argv"][run["argv"].index("-xctestrun") + 1])
+        host = plistlib.loads(xctestrun.read_bytes())["Drag"]["TestHostPath"].replace("__TESTROOT__", str(xctestrun.parent))
+        self.assertTrue((Path(host) / "PlugIns/Drag.xctest/Drag").exists())
+        self.assertEqual(plistlib.loads((Path(host) / "Info.plist").read_bytes())["CFBundleExecutable"], "XCTRunner")
+        # Its results go with the command, and nothing lands in the checkout.
+        self.assertFalse(Path(run["argv"][run["argv"].index("-derivedDataPath") + 1]).exists())
+        self.assertEqual(checkout(), before)
+        self.assertEqual(builds(), 1)
+        self.assertEqual(self.helper("drag", "1", "2", "3", "4", FAKE_XCODE="Xcode 2.0").returncode, 0)
+        self.assertEqual(builds(), 2)
+
+    def test_a_drag_that_fails_says_why_and_a_failed_build_is_not_kept(self):
+        broken = self.helper("drag", "1", "2", "3", "4", FAKE_BUILD_FAILS="1")
+        self.assertEqual(broken.returncode, 1)
+        self.assertIn("could not build the drag test: error: no such module", broken.stderr)
+        self.assertEqual(list((self.root / "Library/Caches/bex-qa-mobile").iterdir()), [])
+        failed = self.helper("drag", "1", "2", "3", "4", FAKE_TEST_FAILS="1")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("the drag failed: Drag.swift:9: error: no such point", failed.stderr)
 
     def test_a_locked_mac_is_named_and_gets_no_events(self):
         self.assertEqual(self.helper("unlocked").returncode, 0)
         (self.root / "locked").touch()
-        for command in (("unlocked",), ("drag", "1", "2", "3", "4"), ("type", "x"), ("key", "return")):
+        for command in (("unlocked",), ("type", "x"), ("key", "return")):
             result = self.helper(*command)
             self.assertEqual(result.returncode, 1, command)
             self.assertIn("screen is locked and must be unlocked", result.stderr)
