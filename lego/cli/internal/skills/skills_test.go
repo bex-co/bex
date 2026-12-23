@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -992,5 +993,50 @@ func TestUpdateRefusesWithoutTerminal(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "bex-cli", "SKILL.md")); string(data) == "edited" {
 		t.Fatal("interactive update left the edited bex-cli")
+	}
+}
+
+// The pack directory is the tree of bex-co/skills (w4/802), which
+// `npx skills add bex-co/skills` reads as it reads render-oss/skills: it holds
+// nothing but the skills, their LICENSE and a README whose catalog names each
+// skill once.
+func TestPackIsTheSkillsRepository(t *testing.T) {
+	names := func(dir string) (names []string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return names
+	}
+	if got, want := names("pack"), []string{"LICENSE", "README.md", "skills"}; !slices.Equal(got, want) {
+		t.Errorf("pack holds %v, want %v", got, want)
+	}
+	data, err := os.ReadFile("pack/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, skills := string(data), names("pack/skills")
+	var listed []string
+	for _, m := range regexp.MustCompile("(?m)^\\| \\[`([^`]+)`\\]\\(skills/([^/]+)/SKILL\\.md\\) \\|").FindAllStringSubmatch(readme, -1) {
+		if m[1] != m[2] {
+			t.Errorf("README.md links %s to %s", m[1], m[2])
+		}
+		listed = append(listed, m[1])
+	}
+	slices.Sort(listed)
+	if !slices.Equal(listed, skills) {
+		t.Errorf("README.md lists %v, want the pack's %v", listed, skills)
+	}
+	for _, text := range []string{
+		"\nnpx skills add bex-co/skills\n",
+		fmt.Sprintf("\n%d skills that teach", len(skills)),
+		fmt.Sprintf("installs all %d into the project", len(skills)),
+	} {
+		if !strings.Contains(readme, text) {
+			t.Errorf("README.md does not contain %q", text)
+		}
 	}
 }

@@ -159,6 +159,20 @@ jobs:
           claude plugin install bex@bex-plugins
           claude plugin list --json | jq -e '[.[] | select(.id == "bex@bex-plugins" and .enabled and .mcpServers.bex.url == "https://api.bex.co/mcp")] | length == 1'
           test "$(ls "$CLAUDE_CONFIG_DIR"/plugins/cache/bex-plugins/bex/*/skills/*/SKILL.md | wc -l)" -eq 21
+      # The tree sync-plugins.yml publishes to bex-co/skills (w4/802):
+      # `npx skills add` installs exactly the pack from it with the newest
+      # release and with 1.5.18, which npx runs on Node below 22.20.
+      - name: install the skills from a repository of their own
+        env:
+          DISABLE_TELEMETRY: "1"
+        run: |
+          pack="$PWD/lego/cli/internal/skills/pack"
+          for version in 1.5.18 1.12.2; do
+            project="$RUNNER_TEMP/skills-$version"
+            mkdir -p "$project/home"
+            (cd "$project" && HOME="$project/home" npx --yes "skills@$version" add "$pack" --yes)
+            diff -r "$pack/skills" "$project/.agents/skills"
+          done
       # The Codex plugin installs from the checkout's marketplace into a
       # pinned Codex with a home of its own, which then lists the plugin, its
       # skills and the MCP server bex (w4/m745 t001).

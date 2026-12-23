@@ -40,7 +40,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed all:pack
+// The pack directory is also bex-co/skills' whole tree (sync-plugins.yml,
+// w4/802); its README.md is for that repository alone.
+//
+//go:embed pack/LICENSE all:pack/skills
 var pack embed.FS
 
 // prefix names every skill in the pack; it keeps bex's skills apart from
