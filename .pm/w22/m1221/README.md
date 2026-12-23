@@ -27,7 +27,7 @@ Total: **8 tasks, ~4h30m**.
 
 ## Source + Goal linkage
 
-- **Source:** the user's request in the `/loopx w22` session on 2026-12-23 ("先做上面这个改动 直接 land 然后恢复 m1219"). It followed a night when this machine ran out of memory: four concurrent `deadcode -test` runs (about 17 GB) plus the Colima VM (17 GB) filled 32 GB, which killed w22/m1219's worker mid-run.
+- **Source:** the user's request in the `/loopx w22` session on 2026-12-23 (do this change first, land it, then resume w22/m1219). It followed a night when this machine ran out of memory: four concurrent `deadcode -test` runs (about 17 GB) plus the Colima VM (17 GB) filled 32 GB, which killed w22/m1219's worker mid-run.
 - **Goal linkage:** agents ship reliably and cheaply from one shared machine ([AGENTS.md](../../../AGENTS.md): conventions are carried by checks).
 - **Expected outcome:** a push spends lint and dead-code time only on what it changed, and no number of agents can stack whole-program analyses on one machine.
 - **Why now:** it crashed the machine. w22/m1219 adds another whole-program analysis (a production function only tests call), which must use the same module selection and lock.
