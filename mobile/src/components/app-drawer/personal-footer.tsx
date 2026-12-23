@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "@/common/theme";
 import { fontSizes, fontWeights, gutter, space } from "@/common/theme";
+import { usePageOpened } from "@/common/hooks/use-page-opened";
 import { useThemeStyle } from "@/common/hooks/use-theme-style";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { identityDisplay } from "@/features/profile/current-user";
@@ -70,7 +71,8 @@ const getStyles = (theme: ColorTheme) =>
  * and signed-in name/email (or an honest offline/unavailable/"Signed in" state
  * with retry). Tapping it opens the personal {@link SettingsModal} — color
  * scheme, language, and logout — so the drawer stays a menu and the settings
- * page owns the preferences and the destructive sign-out.
+ * page owns the preferences and the destructive sign-out. Settings covers the
+ * whole app, so it closes when a page opens.
  */
 export function PersonalFooter() {
   const styles = useThemeStyle(getStyles);
@@ -78,6 +80,8 @@ export function PersonalFooter() {
   const { t } = useTranslations();
   const current = useCurrentUserState();
   const [settingsVisible, setSettingsVisible] = useState(false);
+  const closeSettings = useCallback(() => setSettingsVisible(false), []);
+  usePageOpened(closeSettings);
 
   const display = useMemo(
     () =>
@@ -151,10 +155,7 @@ export function PersonalFooter() {
         </Pressable>
       ) : null}
 
-      <SettingsModal
-        visible={settingsVisible}
-        onClose={() => setSettingsVisible(false)}
-      />
+      <SettingsModal visible={settingsVisible} onClose={closeSettings} />
     </View>
   );
 }

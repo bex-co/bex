@@ -4183,6 +4183,8 @@ function linking() {
   };
 }
 const AppNavigator = navigator(StackRouter);
+const plainTabs = () => h("Text", null, "Tabs");
+let tabs = plainTabs;
 const DETAIL_ROUTES = [
   "services/[serviceId]",
   "services/[serviceId]/logs",
@@ -4195,7 +4197,7 @@ function AppStack({ initialRouteName }) {
   return h(
     AppNavigator.Navigator,
     { initialRouteName },
-    h(AppNavigator.Screen, { name: "(tabs)" }, () => h("Text", null, "Tabs")),
+    h(AppNavigator.Screen, { name: "(tabs)" }, () => tabs()),
     ...DETAIL_ROUTES.map((name) => {
       const { default: Route } = require(`../app/(app)/${name}`);
       return h(AppNavigator.Screen, { key: name, name }, () => h(Route));
@@ -4203,7 +4205,7 @@ function AppStack({ initialRouteName }) {
   );
 }
 /** The real layout, providers and detail routes. `coldLink` starts the app. */
-async function openLayout(answers, coldLink) {
+async function openLayout(answers, coldLink, Drawer = React.Fragment) {
   const { default: AppLayout } = require("../app/(app)/_layout");
   storage.clear();
   routes.length = 0;
@@ -4220,8 +4222,9 @@ async function openLayout(answers, coldLink) {
   let workspace;
   adapters["@/components/app-drawer"].AppDrawerProvider = ({ children }) => {
     workspace = useWorkspace();
-    return children;
+    return h(Drawer, null, children);
   };
+  adapters["expo-router"].useNavigationContainerRef = () => ref;
   const root = createRoot();
   await React.act(async () =>
     root.render(
@@ -4612,6 +4615,27 @@ test("activity reads stop while can_view_activity alone is unconfirmed, and catc
   }
 });
 
+/** A workspace that can start an agent session. */
+const agentSetup = () => ({
+  agentSessionCapabilities: {
+    __typename: "AgentSessionCapabilities",
+    enabled: true,
+    ready: true,
+    modelKeyReady: true,
+    github: null,
+    agents: [
+      {
+        __typename: "AgentProfile",
+        id: "claude",
+        label: "Claude",
+        model: null,
+        models: [],
+      },
+    ],
+    templates: [],
+    defaultTemplate: null,
+  },
+});
 test("the composer reads nothing unconfirmed, keeps its form, and reads once when access returns", async (t) => {
   const app = await openApp(t);
   const { f } = app;
@@ -4623,27 +4647,7 @@ test("the composer reads nothing unconfirmed, keeps its form, and reads once whe
         node.props.placeholder ===
         translate("agentSessions.composer.promptPlaceholder"),
     );
-  const capable = () => ({
-    agentSessionCapabilities: {
-      __typename: "AgentSessionCapabilities",
-      enabled: true,
-      ready: true,
-      modelKeyReady: true,
-      github: null,
-      agents: [
-        {
-          __typename: "AgentProfile",
-          id: "claude",
-          label: "Claude",
-          model: null,
-          models: [],
-        },
-      ],
-      templates: [],
-      defaultTemplate: null,
-    },
-  });
-  app.answers.MobileAgentSessionCapabilities = capable;
+  app.answers.MobileAgentSessionCapabilities = agentSetup;
   app.answers.MobileAgentRepos = () => ({
     repos: [
       {
@@ -4686,7 +4690,7 @@ test("the composer reads nothing unconfirmed, keeps its form, and reads once whe
     assert.equal(task().props.value, "fix it");
     assert.ok(treeText(f.root).includes("web"));
 
-    app.answers.MobileAgentSessionCapabilities = capable;
+    app.answers.MobileAgentSessionCapabilities = agentSetup;
     await app.run(40);
     await press(f, translate("agentSessions.composer.submit"));
     assert.ok(
@@ -4997,5 +5001,160 @@ test("a dialog turns with the phone, and its safe area is its own", async () => 
     assert.equal(modal.children[0].type, "SafeAreaProvider");
   } finally {
     await f.close();
+  }
+});
+
+// --- A page opens in front of the drawer and Settings (w42-routine/014) ---
+/**
+ * The real layout inside the real drawer. Its animations never end, so the menu
+ * stays mounted and Settings has to close by itself.
+ */
+async function openDrawerLayout(changes = {}) {
+  const native = adapters["react-native"];
+  const listen = () => ({ remove: () => undefined });
+  Object.assign(native, {
+    Image: "Image",
+    BackHandler: { addEventListener: listen },
+    PanResponder: { create: () => ({ panHandlers: {} }) },
+    Animated: {
+      Value: class {
+        interpolate = () => 0;
+      },
+      View: "View",
+      timing: () => ({ start: () => undefined }),
+    },
+    findNodeHandle: () => null,
+  });
+  native.AccessibilityInfo.addEventListener = listen;
+  adapters["@/assets/images/logo.png"] = 1;
+  adapters["expo-constants"] = { __esModule: true, default: {} };
+  adapters["@/features/profile/current-user-provider"] = {
+    CurrentUserProvider: ({ children }) => children,
+    useCurrentUserState: () => ({ status: "ready", user: { name: "Ada" } }),
+  };
+  const {
+    AppDrawerProvider,
+    useAppDrawer,
+  } = require("../src/components/app-drawer/app-drawer-context");
+  let openDrawer;
+  function MenuButton() {
+    ({ openDrawer } = useAppDrawer());
+    return null;
+  }
+  const answers = {
+    ...healthyAnswers(),
+    MobileWorkspaces: () => workspaceData(["tea-a", "tea-b"]),
+    MobileServiceSupervision: ({ id }) =>
+      serviceRow({ id, displayName: `Page of ${id}` }),
+    ...changes,
+  };
+  const app = await openLayout(answers, undefined, ({ children }) =>
+    h(AppDrawerProvider, null, h(MenuButton), children),
+  );
+  const row = (name) =>
+    app.root.container.queryAll((node) =>
+      node.props.accessibilityLabel?.startsWith(name),
+    )[0];
+  const pressRow = (name) => React.act(async () => row(name).props.onPress());
+  const f = {
+    ...app,
+    drawer: () =>
+      app.root.container.queryAll((node) => node.props.accessibilityViewIsModal)
+        .length === 1,
+    settings: () => app.text().includes(translate("settings.colorScheme")),
+    openDrawer: () => React.act(async () => openDrawer()),
+    pressRow,
+    openSettings: async () => {
+      await f.openDrawer();
+      await pressRow("Signed in as Ada");
+      assert.ok(f.settings());
+    },
+  };
+  return f;
+}
+
+test("a page opens in front of Settings and the drawer, whether a link or an alert opened it", async () => {
+  for (const how of ["link", "tap"]) {
+    const app = await openDrawerLayout();
+    try {
+      // The second time the page is already the one in front.
+      for (const id of ["srv-a", "srv-a", "srv-b"]) {
+        await app.openSettings();
+        await app[how](`/services/${id}`);
+        await app.answer();
+        assert.equal(app.settings(), false, `${how} ${id}`);
+        assert.equal(app.drawer(), false, `${how} ${id}`);
+        assert.ok(app.text().includes(`Page of ${id}`), `${how} ${id}`);
+      }
+      await app.openDrawer();
+      assert.ok(app.drawer());
+      await app[how]("/services/srv-a");
+      await app.answer();
+      assert.equal(app.drawer(), false, how);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a page that opens closes neither a confirmation that is sending nor a task in the session composer", async () => {
+  for (const how of ["link", "tap"]) {
+    tabs = () => h(SessionsListScreen);
+    const app = await openDrawerLayout({
+      ...datastoreAnswers(),
+      MobileAgentSessionCapabilities: agentSetup,
+      MobileAgentRepos: () => ({ repos: [] }),
+    });
+    try {
+      await app.pressRow(translate("agentSessions.composer.new"));
+      await app.answer();
+      const task = () => inputs(app).find((node) => node.props.multiline);
+      await React.act(async () => task().props.onChangeText("fix the test"));
+      await app[how]("/services/srv-a");
+      await app.answer();
+      assert.ok(app.text().includes("Page of srv-a"), how);
+      assert.equal(task()?.props.value, "fix the test", how);
+      await app.pressRow(translate("agentSessions.composer.close"));
+
+      await confirmAction(app, "restartService");
+      assert.equal(modals(app), 1);
+      await app[how]("/databases/dpg-a");
+      assert.equal(modals(app), 1, how);
+      assert.ok(app.text().includes(translate("safeActions.pending")), how);
+    } finally {
+      tabs = plainTabs;
+      await app.close();
+    }
+  }
+});
+
+test("the drawer stays open while a workspace is switched, and while its screens come up", async () => {
+  const app = await openDrawerLayout();
+  // The navigator forgets the screens it lost in a timer of its own.
+  const settle = () =>
+    React.act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+  let release;
+  const stop = dataBoundary.registerResetHandler(
+    () => new Promise((resolve) => (release = resolve)),
+  );
+  try {
+    await app.link("/services/srv-a");
+    await app.answer();
+    await app.openDrawer();
+    await app.pressRow("tea-b, ");
+    await settle();
+    assert.ok(!app.text().includes("Page of srv-a"));
+    assert.ok(app.drawer());
+    await React.act(async () => release());
+    assert.equal(app.drawer(), false);
+
+    await app.openDrawer();
+    await app.answer();
+    await settle();
+    assert.match(app.text(), /Tabs/);
+    assert.ok(app.drawer());
+  } finally {
+    stop();
+    await app.close();
   }
 });
