@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -94,6 +95,40 @@ func ruleCoversSecrets(rule rbacv1.PolicyRule) bool {
 		}
 	}
 	return false
+}
+
+// grants flattens rules to "group/resource[name]: verbs", one line per
+// resource, so splitting or reordering a rule changes nothing and any widening,
+// a wildcard included, is a line of its own.
+func grants(rules []rbacv1.PolicyRule) []string {
+	verbs := map[string][]string{}
+	for _, rule := range rules {
+		for _, url := range rule.NonResourceURLs {
+			verbs["url "+url] = append(verbs["url "+url], rule.Verbs...)
+		}
+		names := rule.ResourceNames
+		if len(names) == 0 {
+			names = []string{""}
+		}
+		for _, group := range rule.APIGroups {
+			for _, resource := range rule.Resources {
+				for _, name := range names {
+					key := strings.TrimPrefix(group+"/"+resource, "/")
+					if name != "" {
+						key += "[" + name + "]"
+					}
+					verbs[key] = append(verbs[key], rule.Verbs...)
+				}
+			}
+		}
+	}
+	lines := make([]string, 0, len(verbs))
+	for key, granted := range verbs {
+		slices.Sort(granted)
+		lines = append(lines, key+": "+strings.Join(slices.Compact(granted), " "))
+	}
+	slices.Sort(lines)
+	return lines
 }
 
 var _ = Describe("RBAC least-privilege invariants", func() {
@@ -182,5 +217,84 @@ var _ = Describe("RBAC least-privilege invariants", func() {
 		}
 		Expect(hasKeyvalues).To(BeTrue(),
 			"api-role ClusterRole must grant keyvalues access — bex-api/internal/keyvalue/service.go uses List/Get/Create/Delete")
+	})
+
+	// The NamespaceReconciler binds these ClusterRoles into every workspace's
+	// namespaces (lego/backend/internal/store/namespaces.go), Secrets included,
+	// and Argo CD applies the file once it is on main. Six of the seven could be
+	// widened to every verb on every resource with no check failing (2026-12-23).
+	// To change a grant, change it here too and say in the commit why the
+	// component needs it.
+	It("tenant ClusterRoles grant exactly what this lists", func() {
+		const crud = "create delete get list patch update watch"
+		want := map[string][]string{
+			"bex-tenant-operator": {
+				"configmaps: create get update",
+				"secrets: " + crud,
+				"serviceaccounts: " + crud,
+			},
+			"bex-tenant-api": {
+				"acme.cert-manager.io/challenges: list",
+				"acme.cert-manager.io/orders: list",
+				"barmancloud.cnpg.io/objectstores[bex-tenant-postgres]: get",
+				"batch/jobs: get list",
+				"cert-manager.io/certificates: list",
+				"networking.k8s.io/ingresses: get list",
+				"pods/log: get",
+				"pods: get list",
+				"postgresql.cnpg.io/backups: list",
+				"secrets: create delete get list patch update",
+			},
+			"bex-tenant-ssh-gateway": {
+				"app.bex.co/appjobs: delete get",
+				"app.bex.co/apps: get list",
+				"pods/exec: create get",
+				"pods: get list",
+			},
+			"bex-tenant-sandbox-api": {
+				"pods: get list",
+			},
+			"bex-tenant-sandbox-server": {
+				"configmaps: " + crud,
+				"persistentvolumeclaims: " + crud,
+				"pods/exec: create get",
+				"pods/log: " + crud,
+				"pods: " + crud,
+				"sandbox.opensandbox.io/batchsandboxes: " + crud,
+				"sandbox.opensandbox.io/pools: " + crud,
+				"sandbox.opensandbox.io/sandboxsnapshots: " + crud,
+				"services: " + crud,
+			},
+			"bex-operator-snapshot-pull": {
+				"secrets: create get patch update",
+			},
+			"bex-tenant-sandbox-controller": {
+				"batch/jobs/status: get patch update",
+				"batch/jobs: " + crud,
+				"configmaps: get list watch",
+				"events: " + crud,
+				"pods/status: get patch update",
+				"pods: " + crud,
+				"sandbox.opensandbox.io/batchsandboxes/finalizers: update",
+				"sandbox.opensandbox.io/batchsandboxes/status: get patch update",
+				"sandbox.opensandbox.io/batchsandboxes: " + crud,
+				"sandbox.opensandbox.io/pools/finalizers: update",
+				"sandbox.opensandbox.io/pools/status: get patch update",
+				"sandbox.opensandbox.io/pools: " + crud,
+				"sandbox.opensandbox.io/sandboxsnapshots/finalizers: update",
+				"sandbox.opensandbox.io/sandboxsnapshots/status: get patch update",
+				"sandbox.opensandbox.io/sandboxsnapshots: " + crud,
+			},
+		}
+		got := map[string][]string{}
+		for _, cr := range parseClusterRoles(filepath.Join("..", "..", "..", "..", "deploy", "gitops", "base", "tenant-namespace-clusterroles.yaml")) {
+			Expect(got).NotTo(HaveKey(cr.Name), "two ClusterRoles named %s", cr.Name)
+			Expect(cr.AggregationRule).To(BeNil(), "%s would also grant whatever its aggregation selects", cr.Name)
+			got[cr.Name] = grants(cr.Rules)
+		}
+		for name, lines := range want {
+			Expect(got[name]).To(Equal(lines), "ClusterRole %s", name)
+		}
+		Expect(got).To(HaveLen(len(want)), "a tenant ClusterRole this does not list, or one it lists is gone")
 	})
 })

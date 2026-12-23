@@ -12,6 +12,9 @@
 # references it. The NamespaceReconciler stamps those RoleBindings
 # unconditionally whenever the control-plane store is wired (BEX_CP_DB_URI) —
 # the transitional BEX_TENANT_NAMESPACES gate was retired in w3/m34.
+#
+# lego/operator/internal/controller/rbac_test.go lists every grant below and
+# fails on any other, so a change here changes it too.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
