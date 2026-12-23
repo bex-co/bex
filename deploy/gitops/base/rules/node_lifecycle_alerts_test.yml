@@ -1,0 +1,143 @@
+# promtool unit tests for the node fence, the drain guard and the control-plane
+# prune.
+# Run: promtool test rules node_lifecycle_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # The node fence (w10/m779): a power-off unconfirmed for 2m pages, one
+  # confirmed within the 2m does not; a refusal pages per reason while it
+  # repeats and clears 10m after the last.
+  - name: BexNodeFence alerts fire on a stuck power-off and on refusals
+    interval: 1m
+    input_series:
+      # A power-off confirmed after 1m (minutes 5-6), then one never confirmed
+      # from minute 20; the standby replica reports 0 throughout.
+      - series: 'bex_node_fence_awaiting_power_off_nodes{job="bex-node-fence", pod="leader"}'
+        values: "0x5 1 0x13 1x20"
+      - series: 'bex_node_fence_awaiting_power_off_nodes{job="bex-node-fence", pod="standby"}'
+        values: "0x40"
+      # too_many_unreachable every 15s (4 a minute) for minutes 10-15.
+      - series: 'bex_node_fence_refusals_total{reason="too_many_unreachable", job="bex-node-fence", pod="leader"}'
+        values: "0x10 4+4x5 24x30"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: BexNodeFenceAwaitingPowerOff
+        exp_alerts: [] # confirmed within the 2m
+      - eval_time: 23m
+        alertname: BexNodeFenceAwaitingPowerOff
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "The node fence cannot confirm an unreachable node's server off"
+              description: "A covered node has been unreachable for over 2.5 minutes and Hetzner has not reported its server off, so the fence has not marked it out of service: its Key Value, Postgres, Zot and disk-backed services stay down until it does or CAPI replaces the Machine. The fence's log names the node and the Hetzner API error: kubectl -n bex-capi logs deploy/bex-node-fence. Never taint a node out of service by hand before its server is off. Runbook: docs/runbooks/node-fence.md"
+      - eval_time: 5m
+        alertname: BexNodeFenceRefusing
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: BexNodeFenceRefusing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              reason: too_many_unreachable
+            exp_annotations:
+              summary: "The node fence declined to act on an unreachable node (too_many_unreachable)"
+              description: "A covered node is unreachable and the fence will not power it off. too_many_unreachable: more than two covered nodes, or more than half of them, are unreachable at once, which looks like the control plane losing the nodes; check the control plane and network before anything else. provider_id_mismatch: the node's providerID is not its Machine's. unknown_provider: the server is not a Hetzner Cloud server. no_lease: the node has no Lease in kube-node-lease, so nothing proves it silent. Its stateful services stay down until it answers or CAPI replaces the Machine. Log: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md"
+      - eval_time: 30m
+        alertname: BexNodeFenceRefusing
+        exp_alerts: [] # nothing refused for over 10m
+
+  # The fence's credential check: the standby's 0 beside a leader's 1 is
+  # silent; the leader's 0 for 20m pages.
+  - name: BexNodeFenceProviderUnreachable fires only when the leader's check fails
+    interval: 1m
+    input_series:
+      - series: 'bex_node_fence_provider_reachable{job="bex-node-fence", pod="leader"}'
+        values: "1x30 0x40"
+      - series: 'bex_node_fence_provider_reachable{job="bex-node-fence", pod="standby"}'
+        values: "0x70"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BexNodeFenceProviderUnreachable
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: BexNodeFenceProviderUnreachable
+        exp_alerts: [] # 15m of failure, under the 20m
+      - eval_time: 55m
+        alertname: BexNodeFenceProviderUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "The node fence cannot use its Hetzner token"
+              description: "Hetzner refused the node fence's credential (bex-capi/hetzner, key hcloud) at its last two checks, or the API was unreachable. Until it works, a node that fails outright keeps its Key Value, Postgres, Zot and disk-backed services down until CAPI replaces it. The log names the error: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md"
+
+  # BexDrainGuardHoldTimedOut (w9/m1194): releases whose services had moved are
+  # silent; one on the bound fires, and clears once it is 15m old.
+  - name: BexDrainGuardHoldTimedOut fires on a timeout release only
+    interval: 1m
+    input_series:
+      - series: 'bex_drain_guard_releases_total{reason="ready", job="bex-drain-guard", pod="a"}'
+        values: "0x5 1x5 2x5 3x60"
+      - series: 'bex_drain_guard_releases_total{reason="node_not_ready", job="bex-drain-guard", pod="a"}'
+        values: "0x8 1x70"
+      - series: 'bex_drain_guard_releases_total{reason="timeout", job="bex-drain-guard", pod="a"}'
+        values: "0x30 1x50"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BexDrainGuardHoldTimedOut
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: BexDrainGuardHoldTimedOut
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A node was drained before its services had moved"
+              description: "drain-guard held a node's drain for its 10-minute bound and then let it go, so a service on that node may have gone down with it: a replacement never became Ready, or a cron run was still active. The log names the node and what was waited for: kubectl -n bex-system logs deploy/bex-drain-guard, or Loki {service=\"drain-guard\"}. Check the service's rollout before the roll reaches the next node. Runbook: docs/runbooks/drain-guard.md"
+      - eval_time: 60m
+        alertname: BexDrainGuardHoldTimedOut
+        exp_alerts: []
+
+  # BexControlPlanePruneRefused (w10/m778): silent at zero, fires while a
+  # replica keeps counting kept objects, one alert per kind and reason summed
+  # over the replicas, and clears once nothing is kept any more.
+  - name: BexControlPlanePruneRefused fires while objects are kept and clears after
+    interval: 1m
+    input_series:
+      # Zero for 20m, then two replicas each keep two Apps every 30s pass for
+      # 10m (an empty database), then nothing is kept.
+      - series: 'bex_controlplane_prune_refused_total{kind="app", reason="no_tombstone", job="bex-api", pod="bex-api-a"}'
+        values: "0x20 4+4x10 44x30"
+      - series: 'bex_controlplane_prune_refused_total{kind="app", reason="no_tombstone", job="bex-api", pod="bex-api-b"}'
+        values: "0x20 4+4x10 44x30"
+      # A breaker-held namespace delete on one replica from minute 25.
+      - series: 'bex_controlplane_prune_refused_total{kind="namespace", reason="breaker", job="bex-api", pod="bex-api-a"}'
+        values: "0x25 2+2x5 12x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BexControlPlanePruneRefused
+        exp_alerts: [] # zero in steady state
+      - eval_time: 27m
+        alertname: BexControlPlanePruneRefused
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              kind: app
+              reason: no_tombstone
+            exp_annotations:
+              summary: "bex-api kept app objects instead of deleting them (no_tombstone)"
+              description: "A prune pass kept owned app objects whose control-plane rows are gone. Nothing was deleted. no_tombstone: the database never recorded deleting them, so bex-api is probably reading an empty, restored or foreign database; check BEX_CP_DB_URI and the bex-db Cluster before anything else. breaker: one pass would have deleted in more than max(3, 10%) of the owned workspaces. paused: BEX_CP_PRUNE_PAUSED is set. The kept objects are named in the log: kubectl -n bex-system logs deploy/bex-api | grep 'controlplane: keeping'. Runbook: docs/runbooks/control-plane-restore.md"
+          - exp_labels:
+              severity: critical
+              kind: namespace
+              reason: breaker
+            exp_annotations:
+              summary: "bex-api kept namespace objects instead of deleting them (breaker)"
+              description: "A prune pass kept owned namespace objects whose control-plane rows are gone. Nothing was deleted. no_tombstone: the database never recorded deleting them, so bex-api is probably reading an empty, restored or foreign database; check BEX_CP_DB_URI and the bex-db Cluster before anything else. breaker: one pass would have deleted in more than max(3, 10%) of the owned workspaces. paused: BEX_CP_PRUNE_PAUSED is set. The kept objects are named in the log: kubectl -n bex-system logs deploy/bex-api | grep 'controlplane: keeping'. Runbook: docs/runbooks/control-plane-restore.md"
+      - eval_time: 55m
+        alertname: BexControlPlanePruneRefused
+        exp_alerts: [] # nothing kept for over 10m

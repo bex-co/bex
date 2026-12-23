@@ -891,7 +891,9 @@ Two warnings read them. `StaticServerOriginHighErrorRate` fires when errors are 
 
 ### Rules are tested, not just linted
 
-The rule pack is the single source of truth embedded in `prometheus.yaml`. `scripts/gitops-validate.sh` (CI: `.github/workflows/gitops.yml`) extracts it and runs `promtool check rules` plus `promtool test rules` against `deploy/gitops/base/rules/alerts_test.yml` — unit tests pin the non-obvious expressions (backup-age fires at >26h not 25h; the 5xx ratio ignores tiny denominators; CrashLoop respects `for: 10m`). A regressed expression fails CI, not prod.
+The rule pack is the single source of truth embedded in `prometheus.yaml`. `scripts/gitops-validate.sh` (CI: `.github/workflows/gitops.yml`) extracts it and runs `promtool check rules` plus `promtool test rules` over every `deploy/gitops/base/rules/*_test.yml` — unit tests pin the non-obvious expressions (backup-age fires at >26h not 25h; the 5xx ratio ignores tiny denominators; CrashLoop respects `for: 10m`). A regressed expression fails CI, not prod.
+
+`scripts/promtool-test-rules.sh` runs each test file in its own `promtool`, side by side (`BEX_PROMTOOL_JOBS`, the CPU count up to 8), and prints each file's verdict and wall time. promtool evaluates the whole rule pack at every evaluation step of every test group, so a file costs its groups' longest `eval_time` over its `evaluation_interval`: about 11 ms a step in CI with 212 rules. One serial call over every file took 19m35s of a 20-minute CI step until w37/m1140 split the files. A file over 120 seconds (`BEX_PROMTOOL_FILE_BUDGET`) fails CI and warns locally, where a loaded host is slower. Split such a file by area; a group whose windows span days goes in a file of its own with a coarser `evaluation_interval` that keeps each tested rule's `for:` at least four evaluations wide and every `eval_time` on a step, its input samples unchanged (`sandbox_storage_growth_alerts_test.yml` at 15m, `object_storage_sweep_listing_alerts_test.yml` at 5m). `python3 scripts/rule_test_inventory.py --against <rev>` shows that a reorganisation dropped no assertion.
 
 ### Verify the loop end-to-end
 

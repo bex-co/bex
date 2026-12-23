@@ -1,0 +1,38 @@
+# promtool unit tests for the Traefik edge's 5xx ratio.
+# Run: promtool test rules traefik_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # TraefikHigh5xxRate: a tiny denominator (1 request total) must NOT fire even at
+  # 100% 5xx — the traffic floor guards against alerting on noise.
+  - name: 5xx ratio ignores tiny denominators
+    interval: 1m
+    input_series:
+      # 1 fresh 5xx per ~2h => rate well under the 0.1 req/s floor.
+      - series: 'traefik_service_requests_total{code="500", service="web@kubernetes"}'
+        values: "0+1x30"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TraefikHigh5xxRate
+        exp_alerts: []
+
+  # TraefikHigh5xxRate: real 5xx spike over the floor SHOULD fire after 10m.
+  - name: 5xx ratio fires on a real spike
+    interval: 1m
+    input_series:
+      - series: 'traefik_service_requests_total{code="500", service="web@kubernetes"}'
+        values: "0+60x30" # 60 req/min == 1 req/s of 5xx
+      - series: 'traefik_service_requests_total{code="200", service="web@kubernetes"}'
+        values: "0+60x30" # 60 req/min == 1 req/s of 2xx => 50% 5xx, 2 req/s total
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: TraefikHigh5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Traefik is serving >5% 5xx responses"
+              description: "Over 5% of edge requests have been 5xx for >10m (with meaningful traffic). Debug: kubectl -n traefik logs deploy/traefik; check upstream service health and recent deploys."

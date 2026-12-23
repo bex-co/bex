@@ -33,8 +33,11 @@ if command -v promtool >/dev/null 2>&1; then
   cp deploy/gitops/base/rules/*_test.yml "$tmp/"
   # Run inside $tmp so the test file's `rule_files: [alerting_rules.yml]` resolves
   # to the freshly-extracted pack (promtool resolves rule_files from the CWD).
-  ( cd "$tmp" && promtool check rules alerting_rules.yml platform_gitops_expected.yml && promtool test rules *_test.yml ) \
-    || { echo "FAIL: alerting rules do not check/test clean — see deploy/gitops/base/prometheus.yaml + rules/alerts_test.yml" >&2; fail=1; }
+  ( cd "$tmp" && promtool check rules alerting_rules.yml platform_gitops_expected.yml ) \
+    || { echo "FAIL: alerting rules do not check clean — see deploy/gitops/base/prometheus.yaml + rules/alerting_rules.yml" >&2; fail=1; }
+  # One promtool per test file, side by side, each held to a time budget
+  # (w37/m1140; docs/ADR010-observability.md, the rule tests).
+  bash scripts/promtool-test-rules.sh "$tmp" || fail=1
 else
   echo "WARN: promtool not installed — skipping alerting-rule check/test (docs/ADR010-observability.md)" >&2
 fi

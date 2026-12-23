@@ -50,8 +50,8 @@ say "1. promtool: rule pack checks + unit tests"
 if command -v promtool >/dev/null 2>&1; then
   # The rule pack's single source (w3/m177), same file gitops-validate.sh tests.
   cp deploy/gitops/base/rules/alerting_rules.yml "$TMP/alerting_rules.yml"
-  cp deploy/gitops/base/rules/alerts_test.yml "$TMP/alerts_test.yml"
-  ( cd "$TMP" && promtool check rules alerting_rules.yml && promtool test rules alerts_test.yml ) \
+  cp deploy/gitops/base/rules/*_test.yml "$TMP/"
+  ( cd "$TMP" && promtool check rules alerting_rules.yml ) && bash scripts/promtool-test-rules.sh "$TMP" \
     || fail "rule pack failed promtool"
 else
   fail "promtool not installed — install it (see .github/workflows/gitops.yml) or run scripts/gitops-validate.sh"

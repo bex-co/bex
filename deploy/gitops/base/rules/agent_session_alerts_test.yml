@@ -1,0 +1,143 @@
+# promtool unit tests for agent sessions: provisions, a full sandbox pool and
+# status reads.
+# Run: promtool test rules agent_session_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: half of agent sandbox provisions failing pages
+    interval: 1m
+    input_series:
+      - series: 'bex_agent_session_provision_seconds_count{outcome="failed",job="bex-api",instance="prod-a"}'
+        values: "0+1x200"
+      - series: 'bex_agent_session_provision_seconds_count{outcome="running",job="bex-api",instance="prod-a"}'
+        values: "0+1x200"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: AgentSessionProvisionFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "50% of agent-session sandbox provisions are failing"
+              description: "More than a quarter of agent-session sandbox creations failed to reach Running in the last hour, so users are accepting a session that never boots (ADR047 accept-fast/provision-async). Check the OpenSandbox substrate first: kubectl -n opensandbox-system get pods, node capacity on the sandbox pool, and image-pull health for BEX_AGENT_SESSION_IMAGE. bex_agent_session_provision_seconds{outcome} separates a slow provision from a failed one. Runbook: docs/ADR047-cloud-coding-agent-sessions.md"
+
+  - name: occasional provision failures on a healthy substrate stay silent
+    interval: 1m
+    input_series:
+      # ~9% failed. Sandbox provisioning is not free of transient failure, and the
+      # threshold is set so ordinary noise never pages.
+      - series: 'bex_agent_session_provision_seconds_count{outcome="failed",job="bex-api",instance="prod-a"}'
+        values: "0+1x200"
+      - series: 'bex_agent_session_provision_seconds_count{outcome="running",job="bex-api",instance="prod-a"}'
+        values: "0+10x200"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: AgentSessionProvisionFailing
+        exp_alerts: []
+
+  # Creates that ended for want of room are waits, not failures: a busy pool
+  # whose sessions all start in the end does not read as a failing substrate.
+  - name: waits on a full pool are not provision failures
+    interval: 1m
+    input_series:
+      - series: 'bex_agent_session_provision_seconds_count{outcome="waiting",job="bex-api",instance="prod-a"}'
+        values: "0+3x200"
+      - series: 'bex_agent_session_provision_seconds_count{outcome="failed",job="bex-api",instance="prod-a"}'
+        values: "0+1x200"
+      - series: 'bex_agent_session_provision_seconds_count{outcome="running",job="bex-api",instance="prod-a"}'
+        values: "0+1x200"
+    alert_rule_test:
+      # Half the real provisions failed, whatever the waits.
+      - eval_time: 90m
+        alertname: AgentSessionProvisionFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "50% of agent-session sandbox provisions are failing"
+              description: "More than a quarter of agent-session sandbox creations failed to reach Running in the last hour, so users are accepting a session that never boots (ADR047 accept-fast/provision-async). Check the OpenSandbox substrate first: kubectl -n opensandbox-system get pods, node capacity on the sandbox pool, and image-pull health for BEX_AGENT_SESSION_IMAGE. bex_agent_session_provision_seconds{outcome} separates a slow provision from a failed one. Runbook: docs/ADR047-cloud-coding-agent-sessions.md"
+
+  - name: only waits on a full pool never read as failing provisions
+    interval: 1m
+    input_series:
+      - series: 'bex_agent_session_provision_seconds_count{outcome="waiting",job="bex-api",instance="prod-a"}'
+        values: "0+5x200"
+      - series: 'bex_agent_session_provision_seconds_count{outcome="running",job="bex-api",instance="prod-a"}'
+        values: "0+1x200"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: AgentSessionProvisionFailing
+        exp_alerts: []
+
+  # Sessions waiting for a sandbox machine for 15 minutes page, summed across
+  # the replicas that wait; a wait shorter than that stays silent.
+  - name: sessions waiting 15 minutes for a sandbox machine page
+    interval: 1m
+    input_series:
+      - series: 'bex_agent_session_sandbox_waiting{cause="pool_full",job="bex-api",instance="prod-a"}'
+        values: "0 1x40"
+      - series: 'bex_agent_session_sandbox_waiting{cause="pool_full",job="bex-api",instance="prod-b"}'
+        values: "0x10 1x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentSandboxPoolFull
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AgentSandboxPoolFull
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "2 agent sessions are waiting for a sandbox machine"
+              description: "The sandbox node pool has had no room for at least one agent session for 15 minutes, so sessions and automation runs are queued instead of running; each gives up after an hour with SANDBOX_START_FAILED cause pool_full. Check the sandbox pool's memory and CPU requests (kubectl describe node -l bex.co/pool=sandbox) and which sessions hold it. Growing the pool is ADR105's cost decision. bex_agent_session_sandbox_wait_seconds{outcome} shows how long waits last and how many gave up. Runbook: docs/ADR105-agent-sandbox-hetzner-bare-metal.md#until-the-ax42-1-arrives-the-cloud-sandbox-node-2026-11-12"
+
+  - name: a short wait for a sandbox machine stays silent
+    interval: 1m
+    input_series:
+      - series: 'bex_agent_session_sandbox_waiting{cause="pool_full",job="bex-api",instance="prod-a"}'
+        values: "0 1x10 0x40"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: AgentSandboxPoolFull
+        exp_alerts: []
+
+  - name: a quiet hour with one failed provision stays under the traffic floor
+    interval: 1m
+    input_series:
+      # One provision attempt every ~40 minutes, all failed: 100% failure over a
+      # sample too small to mean anything. No vector(0) coercion anywhere, so an
+      # hour with no provisions at all produces no series rather than a fake zero.
+      - series: 'bex_agent_session_provision_seconds_count{outcome="failed",job="bex-api",instance="prod-a"}'
+        values: "0x40 1x40 2x40 3x100"
+    alert_rule_test:
+      - eval_time: 180m
+        alertname: AgentSessionProvisionFailing
+        exp_alerts: []
+
+  # Status reads failing for a platform reason (the "error" outcome) page;
+  # transient ones (a node stall waiting out the retry window) do not.
+  - name: status reads failing for a platform reason page
+    interval: 1m
+    input_series:
+      - series: 'bex_agent_session_status_reads_total{outcome="error",job="bex-api",instance="prod-a"}'
+        values: "0+4x60"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: AgentSessionStatusReadsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Agent-session status reads are failing for a platform reason"
+              description: "bex-api's agent-session Completer has been unable to read sandbox status files for 15 minutes for a reason that is not a node stall or a gone sandbox, so running sessions cannot finish until their turn ceiling plus BEX_AGENT_STATUS_RETRY_WINDOW passes. Read the bex-api log lines 'read status failed, not counted toward the retry window' for the cause; check BEX_SANDBOX_EXEC_SECRET/BEX_SANDBOX_EXEC_URL match the SSH gateway and that the gateway's :8081 listener answers. Runbook: docs/ADR047-cloud-coding-agent-sessions.md"
+
+  - name: transient status-read failures stay silent
+    interval: 1m
+    input_series:
+      - series: 'bex_agent_session_status_reads_total{outcome="transient_error",job="bex-api",instance="prod-a"}'
+        values: "0+4x60"
+      - series: 'bex_agent_session_status_reads_total{outcome="error",job="bex-api",instance="prod-a"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: AgentSessionStatusReadsFailing
+        exp_alerts: []

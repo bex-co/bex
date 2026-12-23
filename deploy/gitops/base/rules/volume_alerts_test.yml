@@ -1,0 +1,277 @@
+# promtool unit tests for volumes filling up: a platform PersistentVolume, and
+# the Zot registry's fill, forecast and days to full.
+# Run: promtool test rules volume_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # PersistentVolumeFillingUp: the OPS alert stays on the PHYSICAL PVC
+  # (kubelet_volume_stats_capacity_bytes), fires above 85%, respects the 15m
+  # for-duration. w4/m91 repointed the USER-FACING disk_capacity metric at a
+  # datastore's logical/billed size — this ops alert deliberately keeps the
+  # physical series, because operations care about the real volume filling. This
+  # test pins that split: a genuinely-full platform PVC fires, while a managed
+  # 1 GB Postgres sitting on the fixed 10 GiB Hetzner floor (8% physical, though
+  # ~81% of its logical size) must NOT fire here.
+  - name: PersistentVolumeFillingUp evaluates the physical PVC above 85% for 15m
+    interval: 1m
+    input_series:
+      # 90% full platform PVC (above 85%) — fires after 15m.
+      - series: 'kubelet_volume_stats_used_bytes{namespace="bex-system", persistentvolumeclaim="loki-0"}'
+        values: "9000000000x30"
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="bex-system", persistentvolumeclaim="loki-0"}'
+        values: "10000000000x30"
+      # A managed 1 GB Postgres on the 10 GiB physical floor: ~8% physical — must
+      # NOT fire, even though its logical disk_capacity would read ~81% full.
+      - series: 'kubelet_volume_stats_used_bytes{namespace="tenant-a", persistentvolumeclaim="pg-1"}'
+        values: "850000000x30"
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="tenant-a", persistentvolumeclaim="pg-1"}'
+        values: "10000000000x30"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: PersistentVolumeFillingUp
+        exp_alerts: [] # not yet 15m for the 90% PVC
+      - eval_time: 16m
+        alertname: PersistentVolumeFillingUp
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: bex-system
+              persistentvolumeclaim: loki-0
+            exp_annotations:
+              summary: "PVC bex-system/loki-0 is 90% full"
+              description: "A platform PVC (etcd/Loki/OpenBao/Prometheus PVs — hcloud-csi on prod, local-path on the mock) is >85% full. Debug: kubectl -n bex-system get pvc loki-0; grow the volume or prune data."
+
+  # ZotRegistryFillingUp: fires above 70% (not at 65%), respects the 10m for-duration.
+  - name: ZotRegistryFillingUp threshold and for-duration
+    interval: 1m
+    input_series:
+      # 72% full (above 70%) — fires after 10m
+      - series: 'kubelet_volume_stats_used_bytes{namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "7200000000x30"
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "10000000000x30"
+      # 65% full (below 70%) — must NOT fire
+      - series: 'kubelet_volume_stats_used_bytes{namespace="bex-registry", persistentvolumeclaim="zot-other"}'
+        values: "6500000000x30"
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="bex-registry", persistentvolumeclaim="zot-other"}'
+        values: "10000000000x30"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ZotRegistryFillingUp
+        exp_alerts: [] # not yet 10m for the 72% PVC
+      - eval_time: 16m
+        alertname: ZotRegistryFillingUp
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: bex-registry
+              persistentvolumeclaim: zot-data
+            exp_annotations:
+              summary: "Zot registry PVC zot-data is 72% full"
+              description: "The Zot OCI registry PVC is >70% full — a runaway rebuild loop can fill it and silently 500 on pushes. Retention policy keeps 5 generations per repo; check kubelet_volume_stats_available_bytes, stale repos, and Zot logs, then resize if needed."
+
+  # ZotRegistryAlmostFull: pages on either >85% occupancy or <10 GiB free,
+  # and respects the shorter 5m critical for-duration.
+  - name: ZotRegistryAlmostFull percentage and absolute headroom
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="bex-registry", persistentvolumeclaim="zot-critical"}'
+        values: "92000000000x15"
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="bex-registry", persistentvolumeclaim="zot-critical"}'
+        values: "100000000000x15"
+      - series: 'kubelet_volume_stats_available_bytes{namespace="bex-registry", persistentvolumeclaim="zot-critical"}'
+        values: "8000000000x15"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ZotRegistryAlmostFull
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: ZotRegistryAlmostFull
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: bex-registry
+              persistentvolumeclaim: zot-critical
+            exp_annotations:
+              summary: "Zot registry PVC zot-critical is almost full"
+              description: "The Zot OCI registry PVC is >85% full or has <10 GiB available; new image pushes can fail with HTTP 500. Grow the PVC immediately and verify retention/GC is reclaiming old layers."
+
+  # w10/m1181: zot-0 moves from node a to node b. The kubelet on a stops
+  # reporting the volume at 30m and the kubelet on b reports it from 34m. Each
+  # fill alert stays one firing alert keyed on the volume claim, through the
+  # gap and after it: no new alert for the digest, no resolve and re-page.
+  - name: Zot fill alerts keep one alert while zot-0 moves to another node
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{job="kubernetes-kubelet", node="platform-a", namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "92000000000x30 stale"
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubernetes-kubelet", node="platform-a", namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "100000000000x30 stale"
+      - series: 'kubelet_volume_stats_available_bytes{job="kubernetes-kubelet", node="platform-a", namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "8000000000x30 stale"
+      - series: 'kubelet_volume_stats_used_bytes{job="kubernetes-kubelet", node="platform-b", namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "_x34 92000000000x40"
+      - series: 'kubelet_volume_stats_capacity_bytes{job="kubernetes-kubelet", node="platform-b", namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "_x34 100000000000x40"
+      - series: 'kubelet_volume_stats_available_bytes{job="kubernetes-kubelet", node="platform-b", namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "_x34 8000000000x40"
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: ZotRegistryFillingUp
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: bex-registry, persistentvolumeclaim: zot-data }
+            exp_annotations:
+              summary: "Zot registry PVC zot-data is 92% full"
+              description: "The Zot OCI registry PVC is >70% full — a runaway rebuild loop can fill it and silently 500 on pushes. Retention policy keeps 5 generations per repo; check kubelet_volume_stats_available_bytes, stale repos, and Zot logs, then resize if needed."
+      - eval_time: 36m
+        alertname: ZotRegistryFillingUp
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: bex-registry, persistentvolumeclaim: zot-data }
+            exp_annotations:
+              summary: "Zot registry PVC zot-data is 92% full"
+              description: "The Zot OCI registry PVC is >70% full — a runaway rebuild loop can fill it and silently 500 on pushes. Retention policy keeps 5 generations per repo; check kubelet_volume_stats_available_bytes, stale repos, and Zot logs, then resize if needed."
+      - eval_time: 60m
+        alertname: ZotRegistryFillingUp
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: bex-registry, persistentvolumeclaim: zot-data }
+            exp_annotations:
+              summary: "Zot registry PVC zot-data is 92% full"
+              description: "The Zot OCI registry PVC is >70% full — a runaway rebuild loop can fill it and silently 500 on pushes. Retention policy keeps 5 generations per repo; check kubelet_volume_stats_available_bytes, stale repos, and Zot logs, then resize if needed."
+      - eval_time: 36m
+        alertname: ZotRegistryAlmostFull
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: bex-registry, persistentvolumeclaim: zot-data }
+            exp_annotations:
+              summary: "Zot registry PVC zot-data is almost full"
+              description: "The Zot OCI registry PVC is >85% full or has <10 GiB available; new image pushes can fail with HTTP 500. Grow the PVC immediately and verify retention/GC is reclaiming old layers."
+      - eval_time: 60m
+        alertname: ZotRegistryAlmostFull
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: bex-registry, persistentvolumeclaim: zot-data }
+            exp_annotations:
+              summary: "Zot registry PVC zot-data is almost full"
+              description: "The Zot OCI registry PVC is >85% full or has <10 GiB available; new image pushes can fail with HTTP 500. Grow the PVC immediately and verify retention/GC is reclaiming old layers."
+
+  # The volume was grown at 20m: the alert holds for keep_firing_for's 15
+  # minutes, then clears.
+  - name: ZotRegistryFillingUp clears 15 minutes after the volume is grown
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{node="platform-a", namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "7200000000x60"
+      - series: 'kubelet_volume_stats_capacity_bytes{node="platform-a", namespace="bex-registry", persistentvolumeclaim="zot-data"}'
+        values: "10000000000x20 20000000000x40"
+    alert_rule_test:
+      - eval_time: 33m
+        alertname: ZotRegistryFillingUp
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: bex-registry, persistentvolumeclaim: zot-data }
+            exp_annotations:
+              summary: "Zot registry PVC zot-data is 72% full"
+              description: "The Zot OCI registry PVC is >70% full — a runaway rebuild loop can fill it and silently 500 on pushes. Retention policy keeps 5 generations per repo; check kubelet_volume_stats_available_bytes, stale repos, and Zot logs, then resize if needed."
+      - eval_time: 37m
+        alertname: ZotRegistryFillingUp
+        exp_alerts: []
+
+  # ZotRegistryForecastOverCapacity (w9/m1171/t002, ADR130 D4): the kinds'
+  # sum over 85% of a 200 GiB volume fires after 6h. 150+5+20+3 = 178 GiB is
+  # over 170 GiB.
+  - name: ZotRegistryForecastOverCapacity fires over 85% of capacity after 6h
+    interval: 1m
+    input_series:
+      - series: 'bex_registry_capacity_bytes{job="bex-operator"}'
+        values: "214748364800x600"
+      - series: 'bex_registry_forecast_bytes{job="bex-operator", kind="app_builds"}'
+        values: "161061273600x600"
+      - series: 'bex_registry_forecast_bytes{job="bex-operator", kind="build_cache"}'
+        values: "5368709120x600"
+      - series: 'bex_registry_forecast_bytes{job="bex-operator", kind="sandbox"}'
+        values: "21474836480x600"
+      - series: 'bex_registry_forecast_bytes{job="bex-operator", kind="other"}'
+        values: "3221225472x600"
+    alert_rule_test:
+      - eval_time: 5h50m
+        alertname: ZotRegistryForecastOverCapacity
+        exp_alerts: []
+      - eval_time: 6h10m
+        alertname: ZotRegistryForecastOverCapacity
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Zot's forecast, 178GiB, is over 85% of its volume"
+              description: "Once every App repository keeps its plan's count of builds (5, 15 or 30, as on Render), Zot will hold more than 85% of its volume. Read which kind grew with sum by (kind) (bex_registry_forecast_bytes) (app_builds, build_cache, sandbox, other), then grow the volume claim and record the size and its reason in deploy/gitops/base/zot.yaml before pushes reach ZotRegistryAlmostFull. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md#d4--the-volumes-size-is-forecast-not-grown-when-an-alert-fires"
+
+  # Just under: 150+5+11+3 = 169 GiB of 200 stays silent however long it holds.
+  - name: ZotRegistryForecastOverCapacity stays silent just under 85%
+    interval: 1m
+    input_series:
+      - series: 'bex_registry_capacity_bytes{job="bex-operator"}'
+        values: "214748364800x600"
+      - series: 'bex_registry_forecast_bytes{job="bex-operator", kind="app_builds"}'
+        values: "161061273600x600"
+      - series: 'bex_registry_forecast_bytes{job="bex-operator", kind="build_cache"}'
+        values: "5368709120x600"
+      - series: 'bex_registry_forecast_bytes{job="bex-operator", kind="sandbox"}'
+        values: "11811160064x600"
+      - series: 'bex_registry_forecast_bytes{job="bex-operator", kind="other"}'
+        values: "3221225472x600"
+    alert_rule_test:
+      - eval_time: 9h
+        alertname: ZotRegistryForecastOverCapacity
+        exp_alerts: []
+
+  # ZotRegistryFullSoon (w9/m1171/t002): a 100 GB volume. zot-fast holds 60 GB
+  # and grows 2.5 MB a minute (3.6 GB a day), so 14 days on it holds about
+  # 110 GB: it fires once that has held for 1h. zot-slow holds 59 GB and grows
+  # 2 MB a minute, so 14 days on, at 2h, it holds 99.56 GB: just under, silent.
+  - name: ZotRegistryFullSoon fires when 14 days of the 3-day trend fill the volume
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="bex-registry", persistentvolumeclaim="zot-fast"}'
+        values: "60000000000+2500000x130"
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="bex-registry", persistentvolumeclaim="zot-fast"}'
+        values: "100000000000x130"
+      - series: 'kubelet_volume_stats_used_bytes{namespace="bex-registry", persistentvolumeclaim="zot-slow"}'
+        values: "59000000000+2000000x130"
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="bex-registry", persistentvolumeclaim="zot-slow"}'
+        values: "100000000000x130"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: ZotRegistryFullSoon
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: ZotRegistryFullSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: bex-registry
+              persistentvolumeclaim: zot-fast
+            exp_annotations:
+              summary: "Zot registry PVC zot-fast fills within 14 days at its last three days' rate"
+              description: "At the growth of the last three days the registry's volume is full within 14 days (bex:zot_registry_days_to_full has the figure). Growth the forecast does not plan for is a leak: compare bex_registry_forecast_bytes by kind with the unowned bytes of bex_sandbox_registry_bytes and the orphan sweep's report, then delete what no one owns or grow the volume claim in deploy/gitops/base/zot.yaml. Runbook: docs/ADR130-registry-storage-ownership-and-capacity.md#d4--the-volumes-size-is-forecast-not-grown-when-an-alert-fires"
+
+  # bex:zot_registry_days_to_full: 86.4 GB free at 6 MB a minute (100 kB/s,
+  # 8.64 GB a day) is 10 days; a volume that is not growing reads the 3650 cap.
+  - name: bex:zot_registry_days_to_full reads days at the 3-day rate, capped when flat
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="bex-registry", persistentvolumeclaim="zot-growing"}'
+        values: "10000000000+6000000x60"
+      - series: 'kubelet_volume_stats_available_bytes{namespace="bex-registry", persistentvolumeclaim="zot-growing"}'
+        values: "86400000000x60"
+      - series: 'kubelet_volume_stats_used_bytes{namespace="bex-registry", persistentvolumeclaim="zot-flat"}'
+        values: "10000000000x60"
+      - series: 'kubelet_volume_stats_available_bytes{namespace="bex-registry", persistentvolumeclaim="zot-flat"}'
+        values: "86400000000x60"
+    promql_expr_test:
+      - expr: bex:zot_registry_days_to_full
+        eval_time: 30m
+        exp_samples:
+          - labels: 'bex:zot_registry_days_to_full{namespace="bex-registry", persistentvolumeclaim="zot-growing"}'
+            value: 10
+          - labels: 'bex:zot_registry_days_to_full{namespace="bex-registry", persistentvolumeclaim="zot-flat"}'
+            value: 3650

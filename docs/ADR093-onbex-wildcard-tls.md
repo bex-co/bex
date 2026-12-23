@@ -75,7 +75,7 @@ The public probe's validity floor drops from 30 to 14 days (`scripts/ops/lib/onb
 
 ### D5 — If renewal fails, the existing certificate alerts catch it
 
-The `Certificate` emits cert-manager metrics, so `CertificateNotReady` and `CertificateExpiringSoon` (< 14 days, not in the `tea-.*` exclusion) cover it with no rule change. A promtool case in `alerts_test.yml` pins that a stuck `traefik/onbex-wildcard` fires `CertificateExpiringSoon`; `CertificateNotReady` has no namespace exclusion that could skip `traefik`. With renewal starting at one third of the lifetime, the 14-day alert means renewal has been failing for at least a day on 45-day certificates and for over two weeks today.
+The `Certificate` emits cert-manager metrics, so `CertificateNotReady` and `CertificateExpiringSoon` (< 14 days, not in the `tea-.*` exclusion) cover it with no rule change. A promtool case in `deploy/gitops/base/rules/certificate_alerts_test.yml` pins that a stuck `traefik/onbex-wildcard` fires `CertificateExpiringSoon`; `CertificateNotReady` has no namespace exclusion that could skip `traefik`. With renewal starting at one third of the lifetime, the 14-day alert means renewal has been failing for at least a day on 45-day certificates and for over two weeks today.
 
 ## Rollout
 

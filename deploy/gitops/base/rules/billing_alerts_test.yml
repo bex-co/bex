@@ -1,0 +1,280 @@
+# promtool unit tests for billing export, cycle, reject queue and operation
+# failures.
+# Run: promtool test rules billing_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: enabled billing exposes durable backlog reject and ambiguity
+    interval: 1m
+    input_series:
+      - series: "bex_billing_enabled"
+        values: "1x30"
+      - series: "bex_billing_outbox_oldest_pending_age_seconds"
+        values: "300000x30"
+      - series: "bex_billing_export_rejected_rows"
+        values: "1x30"
+      - series: "bex_billing_export_ambiguous_rows"
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BillingExportBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Stripe billing export backlog is older than 72h"
+              description: "A sealed usage row has remained pending for >24h beyond the 48h seal horizon. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+      - eval_time: 20m
+        alertname: BillingPermanentReject
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Stripe permanently rejected billing meter events"
+              description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+      - eval_time: 20m
+        alertname: BillingExportAmbiguity
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Stripe billing export has an old ambiguous provider outcome"
+              description: "An attempted event exceeded Stripe's 24h identifier window without a local stamp and automatic replay stopped. Reconcile provider summaries, then explicitly mark repaired or acknowledge; never blind-retry. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  - name: a cycle draft that finalizes before the export raises an alert
+    interval: 1m
+    input_series:
+      # A 1-hour default grace: margin = 1h - 48h seal - 1h interval = -48h.
+      - series: 'bex_billing_finalization_margin_seconds{job="bex-api",instance="a",billing_reason="subscription_cycle"}'
+        values: "-172800x30"
+      - series: 'bex_billing_finalization_margin_period_end_timestamp_seconds{job="bex-api",instance="a",billing_reason="subscription_cycle"}'
+        values: "0x30"
+      # A replica still holding an older period's wide margin does not hide it.
+      - series: 'bex_billing_finalization_margin_seconds{job="bex-api",instance="b",billing_reason="subscription_cycle"}'
+        values: "82800x30"
+      - series: 'bex_billing_finalization_margin_period_end_timestamp_seconds{job="bex-api",instance="b",billing_reason="subscription_cycle"}'
+        values: "-2592000x30"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BillingCycleFinalizesBeforeExport
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BillingCycleFinalizesBeforeExport
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A cycle invoice finalizes before its period's last usage hours are exported"
+              description: "The newest period's cycle draft is scheduled to finalize less than an hour after the seal and export interval have exported the period's last hour (negative: before). Stripe adds usage that arrives after finalization to neither that invoice nor the next one. Check the Stripe finalization grace rule (72 hours, metered price, subscription cycle; docs/runbooks/stripe-billing-setup.md section 2) and the emitter's seal and interval (docs/ADR040-billing-metronome.md section 3). Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  - name: a cycle draft with a 72-hour grace stays quiet
+    interval: 1m
+    input_series:
+      # margin = 72h - 48h - 1h = 23h.
+      - series: 'bex_billing_finalization_margin_seconds{job="bex-api",instance="a",billing_reason="subscription_cycle"}'
+        values: "82800x30"
+      - series: 'bex_billing_finalization_margin_period_end_timestamp_seconds{job="bex-api",instance="a",billing_reason="subscription_cycle"}'
+        values: "0x30"
+      # A replica that has seen no draft publishes nothing; a stalled export
+      # below the 50h line stays quiet too.
+      - series: "bex_billing_enabled"
+        values: "1x30"
+      - series: "bex_billing_outbox_oldest_pending_age_seconds"
+        values: "176400x30"
+    alert_rule_test:
+      - { eval_time: 20m, alertname: BillingCycleFinalizesBeforeExport, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BillingExportBehindSeal, exp_alerts: [] }
+
+  - name: an export stalled past the seal raises an alert
+    interval: 1m
+    input_series:
+      - series: "bex_billing_enabled"
+        values: "1x60"
+      - series: "bex_billing_outbox_oldest_pending_age_seconds"
+        values: "183600x60"
+    alert_rule_test:
+      - { eval_time: 20m, alertname: BillingExportBehindSeal, exp_alerts: [] }
+      - eval_time: 40m
+        alertname: BillingExportBehindSeal
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Stripe billing export is stalled past the 48h seal"
+              description: "A sealed usage row is more than 50h old and still not exported (normally at most 49h). A cycle invoice that finalizes before it is exported leaves the row on no invoice. Check the emitter and Stripe health, and bex_billing_finalization_margin_seconds for how long the next cycle draft waits. Inspect without replay: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  # w9/m1191: a reject queue higher than 6 hours ago pages; a flat non-zero
+  # queue keeps only the digest warning; a shrinking one (a replay) adds
+  # nothing. Two pods report the same count, as bex-api's replicas do.
+  - name: a growing billing reject queue pages, a flat or shrinking one does not
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "1x480"
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-b"}'
+        values: "1x480"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "5x400 30x80"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-b"}'
+        values: "5x400 30x80"
+    alert_rule_test:
+      - eval_time: 400m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+      - eval_time: 405m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+      - eval_time: 420m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Stripe is rejecting more billing meter events than 6 hours ago"
+              description: "The durable reject queue holds 30 rows, more than 6 hours ago, so bex is still sending meter events Stripe refuses and every new hour of that usage joins them. Read the error shared by the newest rows (scripts/stripe-billing-reconcile.sh issues), fix what produces it, then retry the class oldest first (scripts/stripe-billing-reconcile.sh repair-all) before each row is 34 days old. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  - name: a flat billing reject queue stays a digest warning
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "1x480"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "30x480"
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+      - eval_time: 420m
+        alertname: BillingPermanentReject
+        exp_alerts:
+          - exp_labels: { severity: warning, job: bex-api, pod: bex-api-a }
+            exp_annotations:
+              summary: "Stripe permanently rejected billing meter events"
+              description: "One or more usage rows are held in the durable reject queue. A rejected hour can be retried until 34 days after it, and is never billed after that. Dry-run reconciliation before retry or acknowledgement: scripts/stripe-billing-reconcile.sh issues. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  - name: a billing reject queue shrinking under a replay adds no page
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "1x480"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "1300x400 1300-20x60 100x20"
+    alert_rule_test:
+      - eval_time: 430m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+      - eval_time: 470m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+
+  - name: disabled billing never pages on a growing reject queue
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",pod="bex-api-a"}'
+        values: "0x480"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",pod="bex-api-a"}'
+        values: "5x400 30x80"
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: BillingPermanentRejectGrowing
+        exp_alerts: []
+
+  - name: billing operation failures are bounded and actionable
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="prod"}'
+        values: "1x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="local_stamp",result="error"}'
+        values: "0+1x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="duplicate_customer",result="error"}'
+        values: "0+1x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="invoice_read",result="error"}'
+        values: "0+1x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="webhook_version",result="error"}'
+        values: "0+1x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="provisioning",result="error"}'
+        values: "0+1x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BillingLocalStampFailure
+        exp_alerts:
+          - exp_labels: { severity: critical, job: bex-api, instance: prod }
+            exp_annotations:
+              summary: "Stripe accepted usage but the local export stamp failed"
+              description: "Provider acceptance may be ahead of local state. Restore Postgres and reconcile before the 24h identifier window expires. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+      - eval_time: 20m
+        alertname: BillingProviderDuplicate
+        exp_alerts:
+          - exp_labels: { severity: critical, job: bex-api, instance: prod }
+            exp_annotations:
+              summary: "Stripe billing found duplicate Customer or Subscription ownership"
+              description: "The fail-closed ownership resolver found multiple provider objects for one workspace. Do not delete automatically; inspect metadata and subscription status under the test-mode guard. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+      - eval_time: 20m
+        alertname: BillingInvoiceReadDegraded
+        exp_alerts:
+          - exp_labels: { severity: warning, job: bex-api, instance: prod }
+            exp_annotations:
+              summary: "Stripe invoice read-back is degraded"
+              description: "Repeated invoice preview/history reads failed; the usage surface is falling back to estimates. Check restricted-key permissions and Stripe API health. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+      - eval_time: 20m
+        alertname: BillingWebhookDrift
+        exp_alerts:
+          - exp_labels: { severity: critical, job: bex-api, instance: prod }
+            exp_annotations:
+              summary: "Stripe billing webhook sends another API release than the SDK's"
+              description: "A signed Stripe event carried an API version from another release than stripe-go's stripe.APIVersion (the release is the name after the date, such as dahlia). bex dispatched it anyway, but the lifecycle, trust and customer.updated handlers decode the payload, which a new release may have reshaped. Rotate the endpoint to the SDK's version, or pin stripe-go back to the endpoint's release; never weaken verification. Runbook: docs/runbooks/stripe-billing-setup.md#rotate-the-live-webhook-endpoints-api-version"
+      - eval_time: 20m
+        alertname: BillingProvisioningFailure
+        exp_alerts:
+          - exp_labels: { severity: warning, job: bex-api, instance: prod }
+            exp_annotations:
+              summary: "Stripe Customer or Subscription provisioning is repeatedly failing"
+              description: "Usage cannot export until the workspace's unique Customer and metered Subscription converge. Inspect catalog/key permissions and duplicate-object alerts. Runbook: docs/runbooks/stripe-billing-setup.md#5-operations-reconciliation-and-repair"
+
+  - name: disabled billing never alerts on stale retained series
+    interval: 1m
+    input_series:
+      - series: 'bex_billing_enabled{job="bex-api",instance="prod"}'
+        values: "0x30"
+      - series: 'bex_billing_outbox_oldest_pending_age_seconds{job="bex-api",instance="prod"}'
+        values: "300000x30"
+      - series: 'bex_billing_export_rejected_rows{job="bex-api",instance="prod"}'
+        values: "1x30"
+      - series: 'bex_billing_export_ambiguous_rows{job="bex-api",instance="prod"}'
+        values: "1x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="local_stamp",result="error"}'
+        values: "0+10x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="duplicate_subscription",result="error"}'
+        values: "0+10x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="invoice_read",result="error"}'
+        values: "0+10x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="webhook_signature",result="error"}'
+        values: "0+10x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="provisioning",result="error"}'
+        values: "0+10x30"
+      - series: 'bex_billing_operations_total{job="bex-api",instance="prod",operation="webhook_signature",result="error"}'
+        values: "0+10x30"
+    alert_rule_test:
+      - { eval_time: 20m, alertname: BillingExportBacklog, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BillingPermanentReject, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BillingExportAmbiguity, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BillingLocalStampFailure, exp_alerts: [] }
+      - { eval_time: 20m, alertname: BillingProviderDuplicate, exp_alerts: [] }
+      - {
+          eval_time: 20m,
+          alertname: BillingInvoiceReadDegraded,
+          exp_alerts: [],
+        }
+      - { eval_time: 20m, alertname: BillingWebhookDrift, exp_alerts: [] }
+      - {
+          eval_time: 20m,
+          alertname: BillingWebhookSignatureRejects,
+          exp_alerts: [],
+        }
+      - {
+          eval_time: 20m,
+          alertname: BillingProvisioningFailure,
+          exp_alerts: [],
+        }

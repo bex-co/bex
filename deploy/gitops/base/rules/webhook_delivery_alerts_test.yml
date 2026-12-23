@@ -1,0 +1,78 @@
+# promtool unit tests for outbound webhook delivery: admission pressure and
+# fleet-wide failure.
+# Run: promtool test rules webhook_delivery_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: sustained webhook admission pressure fires and then clears
+    interval: 1m
+    input_series:
+      - series: 'bex_webhooks_delivery_admissions_total{result="capped",job="bex-api",instance="prod-a"}'
+        values: "0+20x30 600x20"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: WebhookDeliveryAdmissionPressure
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: WebhookDeliveryAdmissionPressure
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Outbound webhook admission is chronically hitting its workspace bound"
+              description: "More than 100 webhook notifications were capped in each rolling 15m window for >10m. First investigate event amplification and unhealthy endpoints/retry pressure; raise BEX_MAX_WEBHOOK_DELIVERIES_PER_WORKSPACE only after confirming database and worker capacity. Runbook: docs/ADR010-observability.md#webhook-admission-pressure"
+      - eval_time: 45m
+        alertname: WebhookDeliveryAdmissionPressure
+        exp_alerts: []
+
+  # ── w3/m83/t006: the three subsystems that exported health series with no
+  # rule. Each rule's whole design is a discriminator — a tenant's broken
+  # endpoint vs. bex's egress, an idle night vs. a dead push worker, a quiet
+  # hour vs. a failing sandbox substrate — so each gets both edges tested.
+  - name: a fleet-wide webhook egress failure pages
+    interval: 1m
+    input_series:
+      # Every attempt bex makes fails, and there is real volume: 3/min ≈ 0.05/s,
+      # well over the 0.02/s floor. This is the shape of bex's own egress being
+      # broken, not of N tenants breaking N endpoints at once.
+      - series: 'bex_webhooks_delivery_attempts_total{origin="automatic",result="failed",job="bex-api",instance="prod-a"}'
+        values: "0+3x120"
+      - series: 'bex_webhooks_delivery_attempts_total{origin="automatic",result="delivered",job="bex-api",instance="prod-a"}'
+        values: "0x120"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: WebhookDeliveryFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "100% of outbound webhook attempts are failing fleet-wide"
+              description: "Nearly every webhook delivery attempt bex made in the last 30m failed, across all endpoints and both automatic and manual origins. Suspect bex's own egress before any tenant's endpoint: cluster DNS resolution, the bex-api NetworkPolicy egress rules, outbound TLS trust, and the worker's own health. Confirm the failures are actually spread (bex_webhooks_delivery_attempts_total has no endpoint label, so check the deliveries surface for whether one busy endpoint dominates) before treating this as platform-wide. Runbook: docs/ADR010-observability.md#outbound-webhook-and-push-delivery"
+
+  - name: one tenant's broken endpoint never pages while the fleet delivers
+    interval: 1m
+    input_series:
+      # 1 failure/min against 9 deliveries/min: a tenant whose endpoint is down,
+      # which is theirs to fix. 10% is nowhere near the 90% fleet threshold.
+      - series: 'bex_webhooks_delivery_attempts_total{origin="automatic",result="failed",job="bex-api",instance="prod-a"}'
+        values: "0+1x120"
+      - series: 'bex_webhooks_delivery_attempts_total{origin="automatic",result="delivered",job="bex-api",instance="prod-a"}'
+        values: "0+9x120"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: WebhookDeliveryFailing
+        exp_alerts: []
+
+  - name: a trickle of all-failing webhook attempts stays under the traffic floor
+    interval: 1m
+    input_series:
+      # 100% failing, but one attempt every ~40 minutes. The ratio is maximal and
+      # the alert must still stay silent: at this volume the ratio carries no
+      # information about the platform, which is what the floor exists to say.
+      - series: 'bex_webhooks_delivery_attempts_total{origin="automatic",result="failed",job="bex-api",instance="prod-a"}'
+        values: "0x40 1x40 2x40 3x100"
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: WebhookDeliveryFailing
+        exp_alerts: []

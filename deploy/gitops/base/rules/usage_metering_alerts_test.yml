@@ -1,0 +1,90 @@
+# promtool unit tests for usage metering: unmetered hours and writes that reach
+# exported rows.
+# Run: promtool test rules usage_metering_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # w6/m334: an hour unmetered for 24h pages, a day before the 48h catch-up
+  # window would skip it for good. A younger hole and a metered source stay
+  # silent, and the alert clears once the hour is metered. The gauge is the
+  # hole's start time; promtool's clock starts at 0, so the series runs 31h.
+  - name: a usage hour unmetered for a day pages before it can no longer be metered
+    interval: 1m
+    input_series:
+      # Hole at t=1000s: unmetered 24h from ~25.3h on, metered at 30h.
+      - series: 'bex_usage_oldest_unmetered_hour_timestamp_seconds{job="bex-api",instance="prod-a",source="http"}'
+        values: "1000x1800 0x60"
+      # Hole at t=100000s: under 24h old throughout.
+      - series: 'bex_usage_oldest_unmetered_hour_timestamp_seconds{job="bex-api",instance="prod-a",source="direct"}'
+        values: "100000x1860"
+      - series: 'bex_usage_oldest_unmetered_hour_timestamp_seconds{job="bex-api",instance="prod-a",source="disk"}'
+        values: "0x1860"
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: UsageHourNearlyUnmeterable
+        exp_alerts: []
+      - eval_time: 29h
+        alertname: UsageHourNearlyUnmeterable
+        exp_alerts:
+          - exp_labels: { severity: critical, source: http }
+            exp_annotations:
+              summary: "http usage has an hour unmetered for over 24h"
+              description: "The usage rollup has not metered an hour of the http source for more than 24h. Once that hour is past the 48h catch-up window it is skipped for good: never billed, and Metered through passes it (w4/496). Restore the source (Prometheus, the meter behind it, or bex-api's rollup) within the next day; the next hourly pass meters the hour. Runbook: docs/ADR023-usage-metering.md (Degraded hours and the watermark)"
+      - eval_time: 30h30m
+        alertname: UsageHourNearlyUnmeterable
+        exp_alerts: []
+
+  # w2/m1203: a refused overwrite, a trigger-kept write and a redirect storm
+  # each alert; a few redirects stay silent.
+  - name: a write that reaches an exported usage row raises an alert
+    interval: 1m
+    input_series:
+      - series: 'bex_usage_write_after_export_total{job="bex-api",instance="a",kind="instance_seconds",outcome="refused"}'
+        values: "0x10 1x80"
+      - series: 'bex_usage_write_after_export_total{job="bex-api",instance="a",kind="sandbox_compute_seconds",outcome="redirected"}'
+        values: "0x10 3x80"
+      - series: 'bex_usage_write_after_export_total{job="bex-api",instance="b",kind="sandbox_compute_seconds",outcome="redirected"}'
+        values: "0 100 200 300 400 500 600 700 800 900 900x80"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: UsageWriteReachedExportedRow
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: UsageWriteReachedExportedRow
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "A usage write reached a row already exported to Stripe"
+              description: "A meter tried to change a usage_hourly row after its export was attempted (outcome refused), or a write bypassed the Go guards and the usage_hourly_keep_exported trigger kept the row (bex_usage_late_write_records grew). Stripe was sent the original quantity, which stays. Find the writer from the bex-api log line 'usage: write to exported' and the usage_late_writes rows; the missing amount, if any, needs a repair through scripts/stripe-billing-reconcile.sh. Runbook: docs/ADR023-usage-metering.md"
+      - eval_time: 9m
+        alertname: UsageLateAdditionsRedirected
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Many usage additions for exported hours were moved to the open hour"
+              description: "More than 20 sandbox or object-storage amounts in an hour belonged to an hour already exported and were added to the open hour instead. A few follow an outage of a meter's source and are expected; this many means a meter is running far behind (the OpenSandbox list, the CPU reader, the storage accrual). Find the meter from the kind label and restore its source. Runbook: docs/ADR023-usage-metering.md"
+      - eval_time: 75m
+        alertname: UsageLateAdditionsRedirected
+        exp_alerts: []
+
+  - name: a usage write the trigger kept off an exported row raises an alert
+    interval: 1m
+    input_series:
+      - series: 'bex_usage_late_write_records{job="bex-api",instance="a"}'
+        values: "0x10 1x50"
+      - series: 'bex_usage_late_write_records{job="bex-api",instance="b"}'
+        values: "0x10 1x50"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: UsageWriteReachedExportedRow
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: UsageWriteReachedExportedRow
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "A usage write reached a row already exported to Stripe"
+              description: "A meter tried to change a usage_hourly row after its export was attempted (outcome refused), or a write bypassed the Go guards and the usage_hourly_keep_exported trigger kept the row (bex_usage_late_write_records grew). Stripe was sent the original quantity, which stays. Find the writer from the bex-api log line 'usage: write to exported' and the usage_late_writes rows; the missing amount, if any, needs a repair through scripts/stripe-billing-reconcile.sh. Runbook: docs/ADR023-usage-metering.md"

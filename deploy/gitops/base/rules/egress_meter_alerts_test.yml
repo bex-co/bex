@@ -1,0 +1,262 @@
+# promtool unit tests for the tenant-node egress meter and the datastore
+# proxies' accounting.
+# Run: promtool test rules egress_meter_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: missing tenant-node egress meter target
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="tenant-a"}'
+        values: "1x10"
+      - series: 'kube_node_info{node="tenant-b"}'
+        values: "1x10"
+      - series: 'up{job="bex-egress-meter", node="tenant-a"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: EgressMeterTargetMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Not every metered node has a scrapeable egress meter"
+              description: "Outbound accounting is incomplete: the Ready egress-meter target count differs from the number of nodes the meter DaemonSet can schedule on (nodes with no pool taint, plus the serving and sandbox pools). Do not collect affected hourly egress windows. Debug: kubectl -n bex-system get pods -l app.bex.co/component=egress-meter -o wide; kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key"
+
+  # The expected population is "nodes the meter DaemonSet can schedule on":
+  # it tolerates the serving-pool and sandbox-pool taints and nothing else, so
+  # any other pool taint excludes a node, while the kubelet's own
+  # node.kubernetes.io/* condition taints are auto-tolerated and a
+  # PreferNoSchedule taint never blocks. The previous fixture named only the
+  # platform taint — and the rule fired for weeks on prod the moment a sandbox
+  # pool and a build-only node existed (2026-09-11). The sandbox pool left the
+  # excluded list when the meter began counting sandbox egress.
+  - name: only nodes the meter DaemonSet can schedule on count as expected
+    interval: 1m
+    input_series:
+      # Untainted tenant node with its meter: expected and present.
+      - series: 'kube_node_info{node="tenant-a"}'
+        values: "1x10"
+      - series: 'up{job="bex-egress-meter", node="tenant-a"}'
+        values: "1x10"
+      # A kubelet condition taint is auto-tolerated by DaemonSet pods: still
+      # expected, and its meter is still up.
+      - series: 'kube_node_info{node="tenant-b"}'
+        values: "1x10"
+      - series: 'kube_node_spec_taint{node="tenant-b", key="node.kubernetes.io/memory-pressure", effect="NoSchedule"}'
+        values: "1x10"
+      - series: 'up{job="bex-egress-meter", node="tenant-b"}'
+        values: "1x10"
+      # A PreferNoSchedule taint does not block scheduling: still expected.
+      - series: 'kube_node_info{node="tenant-c"}'
+        values: "1x10"
+      - series: 'kube_node_spec_taint{node="tenant-c", key="bex.co/soft", value="true", effect="PreferNoSchedule"}'
+        values: "1x10"
+      - series: 'up{job="bex-egress-meter", node="tenant-c"}'
+        values: "1x10"
+      # A dedicated serving-pool node runs tenant Apps (w2/m250) and the
+      # meter tolerates its taint: expected, and its meter is up.
+      - series: 'kube_node_info{node="tenant-xl"}'
+        values: "1x10"
+      - series: 'kube_node_spec_taint{node="tenant-xl", key="bex.co/serving-pool", value="xl", effect="NoSchedule"}'
+        values: "1x10"
+      - series: 'up{job="bex-egress-meter", node="tenant-xl"}'
+        values: "1x10"
+      # The sandbox pool runs every /v1/sandboxes sandbox and the meter
+      # tolerates its taint: expected, and its meter is up.
+      - series: 'kube_node_info{node="sandbox-a"}'
+        values: "1x10"
+      - series: 'kube_node_spec_taint{node="sandbox-a", key="bex.co/sandbox", value="true", effect="NoSchedule"}'
+        values: "1x10"
+      - series: 'up{job="bex-egress-meter", node="sandbox-a"}'
+        values: "1x10"
+      # Pool taints the DaemonSet does not tolerate: not expected, no meter.
+      - series: 'kube_node_info{node="platform-a"}'
+        values: "1x10"
+      - series: 'kube_node_spec_taint{node="platform-a", key="bex.co/platform", value="true", effect="NoSchedule"}'
+        values: "1x10"
+      - series: 'kube_node_info{node="build-a"}'
+        values: "1x10"
+      - series: 'kube_node_spec_taint{node="build-a", key="bex.co/build-only", value="true", effect="NoSchedule"}'
+        values: "1x10"
+      - series: 'kube_node_info{node="control-plane-a"}'
+        values: "1x10"
+      - series: 'kube_node_spec_taint{node="control-plane-a", key="node-role.kubernetes.io/control-plane", effect="NoSchedule"}'
+        values: "1x10"
+      - series: 'kube_node_role{node="control-plane-a", role="control-plane"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: EgressMeterTargetMissing
+        exp_alerts: []
+
+  # A serving-pool node bills tenant egress like any serving node, so one
+  # without a meter is missed accounting (w2/m250), never an excluded node.
+  - name: a dedicated serving-pool node without its meter fires
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="tenant-a"}'
+        values: "1x10"
+      - series: 'up{job="bex-egress-meter", node="tenant-a"}'
+        values: "1x10"
+      - series: 'kube_node_info{node="tenant-xxl"}'
+        values: "1x10"
+      - series: 'kube_node_spec_taint{node="tenant-xxl", key="bex.co/serving-pool", value="xxl", effect="NoSchedule"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: EgressMeterTargetMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Not every metered node has a scrapeable egress meter"
+              description: "Outbound accounting is incomplete: the Ready egress-meter target count differs from the number of nodes the meter DaemonSet can schedule on (nodes with no pool taint, plus the serving and sandbox pools). Do not collect affected hourly egress windows. Debug: kubectl -n bex-system get pods -l app.bex.co/component=egress-meter -o wide; kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key"
+
+  # A sandbox-pool node runs sandboxes whose egress is billed to nobody but
+  # watched per workspace, so one without a meter is missed accounting, never
+  # an excluded node (sandbox nodes used to be excluded, and this was silent).
+  - name: a sandbox-pool node without its meter fires
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="tenant-a"}'
+        values: "1x10"
+      - series: 'up{job="bex-egress-meter", node="tenant-a"}'
+        values: "1x10"
+      - series: 'kube_node_info{node="sandbox-a"}'
+        values: "1x10"
+      - series: 'kube_node_spec_taint{node="sandbox-a", key="bex.co/sandbox", value="true", effect="NoSchedule"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: EgressMeterTargetMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Not every metered node has a scrapeable egress meter"
+              description: "Outbound accounting is incomplete: the Ready egress-meter target count differs from the number of nodes the meter DaemonSet can schedule on (nodes with no pool taint, plus the serving and sandbox pools). Do not collect affected hourly egress windows. Debug: kubectl -n bex-system get pods -l app.bex.co/component=egress-meter -o wide; kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key"
+
+  # The other direction: a pool-tainted node that somehow lost its taint is
+  # expected from that moment on, and until a meter lands there the alert fires.
+  - name: a node that loses its pool taint becomes expected
+    interval: 1m
+    input_series:
+      - series: 'kube_node_info{node="tenant-a"}'
+        values: "1x10"
+      - series: 'up{job="bex-egress-meter", node="tenant-a"}'
+        values: "1x10"
+      - series: 'kube_node_info{node="was-platform"}'
+        values: "1x10"
+      # `stale` ends the series at once (a bare gap would still be found by
+      # the 5m lookback and the node would stay excluded until it aged out).
+      - series: 'kube_node_spec_taint{node="was-platform", key="bex.co/platform", value="true", effect="NoSchedule"}'
+        values: "1 1 1 1 stale"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: EgressMeterTargetMissing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: EgressMeterTargetMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Not every metered node has a scrapeable egress meter"
+              description: "Outbound accounting is incomplete: the Ready egress-meter target count differs from the number of nodes the meter DaemonSet can schedule on (nodes with no pool taint, plus the serving and sandbox pools). Do not collect affected hourly egress windows. Debug: kubectl -n bex-system get pods -l app.bex.co/component=egress-meter -o wide; kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key"
+
+  - name: egress meter unhealthy is per tenant node
+    interval: 1m
+    input_series:
+      - series: 'bex_egress_meter_healthy{node="tenant-a", source_instance="boot-a"}'
+        values: "0x10"
+      - series: 'bex_egress_meter_healthy{node="tenant-b", source_instance="boot-b"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: EgressMeterUnhealthy
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: tenant-a
+            exp_annotations:
+              summary: "Egress meter on tenant-a is incomplete"
+              description: "At least one App or sandbox Pod IP lacks stable attribution, or the meter reported a map/checkpoint error. The affected hourly source must fail rather than become zero. Debug: kubectl -n bex-system logs -l app.bex.co/component=egress-meter --prefix"
+
+  - name: egress meter map pressure threshold
+    interval: 1m
+    input_series:
+      - series: 'bex_egress_meter_resource_map_pressure_ratio{node="tenant-a", source_instance="boot-a"}'
+        values: "0.90x20"
+      - series: 'bex_egress_meter_resource_map_pressure_ratio{node="tenant-b", source_instance="boot-b"}'
+        values: "0.50x20"
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: EgressMeterMapPressure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node: tenant-a
+            exp_annotations:
+              summary: "Egress meter resource map on tenant-a is 90% full"
+              description: "The bounded counter map (one key per App, or per workspace for its sandboxes, the node has counted) is above 80%; reaching capacity makes new attribution fail closed. Debug: kubectl -n bex-system logs -l app.bex.co/component=egress-meter --prefix"
+
+  - name: egress meter counter loss is visible
+    interval: 1m
+    input_series:
+      - series: 'bex_egress_meter_last_counter_loss_time_seconds{node="tenant-a", source_instance="boot-a"}'
+        values: "60x10"
+      - series: 'bex_egress_meter_last_counter_loss_time_seconds{node="tenant-b", source_instance="boot-b"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: EgressMeterCounterLoss
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: tenant-a
+            exp_annotations:
+              summary: "Egress meter on tenant-a detected counter loss"
+              description: "The meter restored a node checkpoint or observed a counter decrease within the last hour. Its durable event timestamp rejects every overlapping direct-egress window automatically; inspect the node and pinned maps."
+
+  - name: websocket egress meter missing
+    interval: 1m
+    input_series:
+      - series: 'up{job="traefik"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: WebSocketEgressMeterUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "WebSocket outbound accounting is unavailable"
+              description: "The Traefik hijack-path byte meter is missing or unhealthy. Public WebSocket usage windows must fail rather than omit frames. Debug: kubectl -n traefik logs -l app.kubernetes.io/name=traefik; kubectl -n traefik get pods -o wide"
+
+  - name: datastore proxy accounting health
+    interval: 1m
+    input_series:
+      - series: 'up{job="bex-pg-proxy"}'
+        values: "1x10"
+      - series: 'bex_pg_proxy_healthy{resource_kind="postgres"}'
+        values: "1x10"
+      - series: 'up{job="bex-kv-proxy"}'
+        values: "1x10"
+      - series: 'bex_kv_proxy_healthy{resource_kind="key_value"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PostgresEgressProxyUnavailable
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: KeyValueEgressProxyUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Key Value outbound accounting is unavailable"
+              description: "The public Key Value proxy meter is missing or unhealthy. Public Key Value usage windows must fail rather than undercount. Debug: kubectl -n bex-system get pods -l app.bex.co/component=kv-sni-proxy -o wide"

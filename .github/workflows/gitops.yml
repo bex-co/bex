@@ -275,3 +275,5 @@ jobs:
         run: bash scripts/private-ingress-deny-check.test.sh
       - name: warning digest schedule self-test # w10/m1181: at most once a Pacific day, at 08:00
         run: python3 -B -m unittest scripts/test_alert_digest.py -v
+      - name: alert-rule test inventory self-test # w37/m1140: a dropped assertion shows
+        run: python3 -B -m unittest scripts/test_rule_test_inventory.py -v

@@ -1,0 +1,148 @@
+# promtool unit tests for push notification delivery.
+# Run: promtool test rules push_delivery_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: queued push work with no successful delivery pages
+    interval: 1m
+    input_series:
+      - series: 'bex_push_enabled{job="bex-api",instance="prod-a"}'
+        values: "1x200"
+      # Never stamped in this process: the gauge stays at 0, so the age is the
+      # wall clock itself. The 30m persistence window is what keeps a bex-api
+      # restart (which zeroes the gauge) from paging — a worker that CAN deliver
+      # stamps it within one poll, long before the window elapses.
+      - series: 'bex_push_last_success_timestamp_seconds{job="bex-api",instance="prod-a"}'
+        values: "0x200"
+      - series: 'bex_push_queue_rows{state="send_pending",job="bex-api",instance="prod-a"}'
+        values: "5x200"
+    alert_rule_test:
+      # Age crosses 2h at t=120m; for:30m fires at 150m.
+      - eval_time: 140m
+        alertname: PushDeliveryStale
+        exp_alerts: []
+      - eval_time: 160m
+        alertname: PushDeliveryStale
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Push delivery has not succeeded in 2h 40m 0s while work is queued"
+              description: "Push transport is configured and rows are waiting in send_pending/receipt_pending, but no provider operation has succeeded for over two hours — every mobile supervision notification (ADR048) is silently undelivered. Check the VAPID credentials and provider reachability first, then bex_push_transport_total{result} and bex_push_operations_total{result} for whether sends are being rejected or never attempted. Runbook: docs/ADR010-observability.md#outbound-webhook-and-push-delivery"
+
+  - name: an idle night with an empty push queue is not a failure
+    interval: 1m
+    input_series:
+      # Nothing has succeeded because nothing was asked for. Staleness alone must
+      # never page, or every quiet night would.
+      - series: 'bex_push_enabled{job="bex-api",instance="prod-a"}'
+        values: "1x200"
+      - series: 'bex_push_last_success_timestamp_seconds{job="bex-api",instance="prod-a"}'
+        values: "0x200"
+      - series: 'bex_push_queue_rows{state="send_pending",job="bex-api",instance="prod-a"}'
+        values: "0x200"
+    alert_rule_test:
+      - eval_time: 160m
+        alertname: PushDeliveryStale
+        exp_alerts: []
+
+  - name: a busy push worker with a standing backlog is not stale
+    interval: 1m
+    input_series:
+      - series: 'bex_push_enabled{job="bex-api",instance="prod-a"}'
+        values: "1x200"
+      # The gauge tracks the clock: something succeeds every minute. A permanently
+      # non-empty queue (a busy fleet) must not page while delivery is working.
+      - series: 'bex_push_last_success_timestamp_seconds{job="bex-api",instance="prod-a"}'
+        values: "0+60x200"
+      - series: 'bex_push_queue_rows{state="send_pending",job="bex-api",instance="prod-a"}'
+        values: "40x200"
+    alert_rule_test:
+      - eval_time: 160m
+        alertname: PushDeliveryStale
+        exp_alerts: []
+
+  # w21/084 — bex-api runs two replicas and Prometheus scrapes each as its own
+  # target. The push queue is one Postgres table both workers drain, so the
+  # replica that lost every claim race keeps a last-success gauge of 0 while the
+  # other delivers: judged per pod it would page on a healthy fleet.
+  - name: a replica that delivers nothing does not make push stale while the other delivers
+    interval: 1m
+    input_series:
+      - series: 'bex_push_enabled{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "1x200"
+      - series: 'bex_push_enabled{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "1x200"
+      # Replica a delivers every minute; replica b never stamps its gauge.
+      - series: 'bex_push_last_success_timestamp_seconds{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0+60x200"
+      - series: 'bex_push_last_success_timestamp_seconds{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "0x200"
+      # Both replicas read the same standing backlog.
+      - series: 'bex_push_queue_rows{state="send_pending",job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "40x200"
+      - series: 'bex_push_queue_rows{state="send_pending",job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "40x200"
+    alert_rule_test:
+      - eval_time: 160m
+        alertname: PushDeliveryStale
+        exp_alerts: []
+
+  - name: queued push work that no replica delivers pages once, not once per replica
+    interval: 1m
+    input_series:
+      - series: 'bex_push_enabled{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "1x200"
+      - series: 'bex_push_enabled{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "1x200"
+      - series: 'bex_push_last_success_timestamp_seconds{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0x200"
+      - series: 'bex_push_last_success_timestamp_seconds{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "0x200"
+      # The backlog is shared: the replicas report the same rows, which must not
+      # be added together (the lag between two polls could otherwise differ).
+      - series: 'bex_push_queue_rows{state="send_pending",job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "5x200"
+      - series: 'bex_push_queue_rows{state="receipt_pending",job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "2x200"
+      - series: 'bex_push_queue_rows{state="send_pending",job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "5x200"
+    alert_rule_test:
+      - eval_time: 140m
+        alertname: PushDeliveryStale
+        exp_alerts: []
+      - eval_time: 160m
+        alertname: PushDeliveryStale
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Push delivery has not succeeded in 2h 40m 0s while work is queued"
+              description: "Push transport is configured and rows are waiting in send_pending/receipt_pending, but no provider operation has succeeded for over two hours — every mobile supervision notification (ADR048) is silently undelivered. Check the VAPID credentials and provider reachability first, then bex_push_transport_total{result} and bex_push_operations_total{result} for whether sends are being rejected or never attempted. Runbook: docs/ADR010-observability.md#outbound-webhook-and-push-delivery"
+
+  # A replica that only just started publishes 0 while the fleet's freshest
+  # success is recent: the max across replicas must read the recent one.
+  - name: a freshly restarted replica does not hide the fleet's last push success
+    interval: 1m
+    input_series:
+      - series: 'bex_push_enabled{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "1x200"
+      - series: 'bex_push_enabled{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "1x200"
+      # Delivered once at t=60m, then nothing further for the rest of the run.
+      - series: 'bex_push_last_success_timestamp_seconds{job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "0x60 3600x140"
+      - series: 'bex_push_last_success_timestamp_seconds{job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "0x200"
+      - series: 'bex_push_queue_rows{state="send_pending",job="bex-api",instance="10.244.1.5:8091",pod="bex-api-a"}'
+        values: "3x200"
+      - series: 'bex_push_queue_rows{state="send_pending",job="bex-api",instance="10.244.2.7:8091",pod="bex-api-b"}'
+        values: "3x200"
+    alert_rule_test:
+      # At 170m replica a's stamp is 6600s old, inside the 2h window, while b's
+      # 0 alone would read 10200s and have paged since 150m: the freshest stamp
+      # across the replicas sets the age.
+      - eval_time: 170m
+        alertname: PushDeliveryStale
+        exp_alerts: []

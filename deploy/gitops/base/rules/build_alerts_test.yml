@@ -1,0 +1,432 @@
+# promtool unit tests for builds: the platform SLO, queue and hold times,
+# ClusterBuilder, push time and the build cache.
+# Run: promtool test rules build_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # w7/m82/t005 — the build-plane SLO and the flake-vs-user discriminator.
+  # Both are exactly the "non-obvious expression" this pack exists for: the SLO
+  # ratio must EXCLUDE tenant errors, and the correlated-failure alert must key
+  # on the SPREAD of failures across workspaces rather than their count.
+  - name: tenant build failures never consume the platform error budget
+    interval: 1m
+    input_series:
+      # A steady stream of tenant-caused failures and nothing else. This is a
+      # bad afternoon for tenants, not an outage: the SLO must stay at 1.
+      - series: 'bex_build_outcomes_total{outcome="user_failed"}'
+        values: "0+1x60"
+      - series: 'bex_build_outcomes_total{outcome="succeeded"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BuildInfraSuccessBelowSLO
+        exp_alerts: []
+
+  - name: platform-caused build failures breach the SLO
+    interval: 1m
+    input_series:
+      - series: 'bex_build_outcomes_total{outcome="infra_failed"}'
+        values: "0+1x60"
+      - series: 'bex_build_outcomes_total{outcome="succeeded"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BuildInfraSuccessBelowSLO
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Build infrastructure success is 50% (SLO 99.5%)"
+              description: "Builds are failing for reasons the platform owns, not tenant code (outcome=infra_failed excludes user_failed by construction). Check bex_build_outcomes_total by outcome, the Zot push path, and node capacity on the build pools. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D5."
+
+  - name: many failures in ONE workspace do not page
+    interval: 1m
+    input_series:
+      # 30 infra failures, all in one workspace. Loud, but not correlated —
+      # this is the false page the discriminator exists to suppress.
+      - series: 'bex_build_infra_failures_total{workspace="tea-aaa"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BuildInfraFailuresCorrelatedAcrossWorkspaces
+        exp_alerts: []
+
+  - name: failures spread across workspaces are a platform incident
+    interval: 1m
+    input_series:
+      # One failure each in three independent workspaces: far fewer failures
+      # than the case above, but the shape of a shared-dependency fault.
+      - series: 'bex_build_infra_failures_total{workspace="tea-aaa"}'
+        values: "0+1x60"
+      - series: 'bex_build_infra_failures_total{workspace="tea-bbb"}'
+        values: "0+1x60"
+      - series: 'bex_build_infra_failures_total{workspace="tea-ccc"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BuildInfraFailuresCorrelatedAcrossWorkspaces
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Infra-classified build failures across 3 distinct workspaces"
+              description: "Independent workspaces are failing builds infra-side at the same time, which is the signature of a platform fault rather than tenant code. Suspect the shared dependencies first: Zot (push/pull), the build node pools, image pulls. Isolated per-tenant failures deliberately do NOT fire this."
+
+  # ── Build queue time (w7/m83) ──────────────────────────────────────────────
+  # The threshold's whole justification is its relationship to bex-api's 18m
+  # DeployGateTimeout, so the tests assert both edges of that head room: silent
+  # while the deploy is comfortably safe, firing with minutes still to spare.
+  - name: a queued build stays silent while the deploy is still comfortably safe
+    interval: 1m
+    input_series:
+      # One build queues at t=0 and its age grows a minute per minute.
+      - series: "bex_build_queue_oldest_seconds"
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 7m # 420s queued — under the 480s threshold
+        alertname: BuildQueuedTooLong
+        exp_alerts: []
+
+  - name: a queued build pages with head room before the 18m deploy gate
+    interval: 1m
+    input_series:
+      - series: "bex_build_queue_oldest_seconds"
+        values: "0+60x20"
+    alert_rule_test:
+      # Crosses 480s at 9m, fires at 11m after for:2m — six minutes before the
+      # deploy gate would fail the deploy for a build that is perfectly healthy.
+      - eval_time: 12m
+        alertname: BuildQueuedTooLong
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A build has been queued 12m 0s waiting for capacity"
+              description: "A build Job's pod has not been placed on a node. It will be failed by bex-api's 18m deploy gate if this continues, so act now: check the build pools (bex-tenant-lg warm, bex-tenant-burst elastic) for scale-from-zero failures, cluster-autoscaler events, and whether a taint/toleration or capacity-hint change made the 7Gi build request unschedulable. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D5/D8."
+
+  # w6/m306: a held release (no build Job yet) alerts on its own series.
+  - name: a short hold stays silent
+    interval: 1m
+    input_series:
+      - series: "bex_build_hold_oldest_seconds"
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: BuildHeldTooLong
+        exp_alerts: []
+
+  - name: a release held before dispatch pages like a queued build
+    interval: 1m
+    input_series:
+      - series: "bex_build_hold_oldest_seconds"
+        values: "0+60x20"
+      # Nothing has a Job, so the node-wait alert stays silent: only the hold
+      # series can see this wait.
+      - series: "bex_build_queue_oldest_seconds"
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BuildHeldTooLong
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A release's build has been held 12m 0s before dispatch"
+              description: "A deploy is sitting queued with no build Job: the cluster build ceiling (BEX_MAX_ACTIVE_BUILDS) is full, or a linked datastore is still being created. bex_builds_held{cause} says which. For admission, the ceiling is sized to the build pools (ADR060 D8): raise both together, or look for builds that never finish. For datastore, check the linked Postgres or Key Value's provisioning. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D5/D6."
+      - eval_time: 12m
+        alertname: BuildQueuedTooLong
+        exp_alerts: []
+
+  - name: warm-node queue times never trip the chronic-queueing alert
+    interval: 1m
+    input_series:
+      # Every observation lands in the (5,15] bucket: the warm-node regime the
+      # histogram's low buckets exist to resolve.
+      - series: 'bex_build_queue_seconds_bucket{le="5"}'
+        values: "0x60"
+      - series: 'bex_build_queue_seconds_bucket{le="15"}'
+        values: "0+1x60"
+      - series: 'bex_build_queue_seconds_bucket{le="30"}'
+        values: "0+1x60"
+      - series: 'bex_build_queue_seconds_bucket{le="60"}'
+        values: "0+1x60"
+      - series: 'bex_build_queue_seconds_bucket{le="120"}'
+        values: "0+1x60"
+      - series: 'bex_build_queue_seconds_bucket{le="300"}'
+        values: "0+1x60"
+      - series: 'bex_build_queue_seconds_bucket{le="600"}'
+        values: "0+1x60"
+      - series: 'bex_build_queue_seconds_bucket{le="1200"}'
+        values: "0+1x60"
+      - series: 'bex_build_queue_seconds_bucket{le="+Inf"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BuildQueueTimeHigh
+        exp_alerts: []
+
+  - name: chronic queueing above five minutes is a capacity decision
+    interval: 1m
+    input_series:
+      # Every observation lands in the (300,600] bucket — the cold
+      # scale-from-zero regime become the norm rather than the exception.
+      - series: 'bex_build_queue_seconds_bucket{le="5"}'
+        values: "0x60"
+      - series: 'bex_build_queue_seconds_bucket{le="15"}'
+        values: "0x60"
+      - series: 'bex_build_queue_seconds_bucket{le="30"}'
+        values: "0x60"
+      - series: 'bex_build_queue_seconds_bucket{le="60"}'
+        values: "0x60"
+      - series: 'bex_build_queue_seconds_bucket{le="120"}'
+        values: "0x60"
+      - series: 'bex_build_queue_seconds_bucket{le="300"}'
+        values: "0x60"
+      - series: 'bex_build_queue_seconds_bucket{le="600"}'
+        values: "0+1x60"
+      - series: 'bex_build_queue_seconds_bucket{le="1200"}'
+        values: "0+1x60"
+      - series: 'bex_build_queue_seconds_bucket{le="+Inf"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BuildQueueTimeHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Build queue p95 is 9m 45s (capacity, not tenant code)"
+              description: "Builds are chronically waiting for a node before they start. This is the platform's SLI, not the tenant's: compare bex_build_run_seconds, which should be unaffected. Consider the build pools' max-size, BEX_MAX_ACTIVE_BUILDS, and whether cold scale-from-zero (bex_builds_queued > 0 with bex-tenant-burst at 0 replicas) dominates. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D5."
+
+  # w4/m86 — ClusterBuilder readiness vs image-age are distinct signals.
+  - name: ready clusterbuilder stays quiet
+    interval: 1m
+    input_series:
+      - series: "bex_build_clusterbuilder_present"
+        values: "1x30"
+      - series: "bex_build_clusterbuilder_ready"
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ClusterBuilderNotReady
+        exp_alerts: []
+
+  - name: unready clusterbuilder fires after the persistence window
+    interval: 1m
+    input_series:
+      - series: "bex_build_clusterbuilder_present"
+        values: "1x30"
+      - series: "bex_build_clusterbuilder_ready"
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClusterBuilderNotReady
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ClusterBuilderNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "kpack ClusterBuilder bex is not Ready"
+              description: "The platform ClusterBuilder has been missing, unknown, or not Ready for >15m, so buildpack deploys may stall or ship an incomplete builder. Inspect: kubectl get clusterbuilder bex -o yaml. Refresh is a reviewed digest update via python3 scripts/lib/toolchain-freshness.py resolve and .github/workflows/build-toolchain-freshness.yml — never an automatic rollout. Runbook: docs/ADR060-build-worker-reliability-and-performance.md D7."
+
+  - name: absent clusterbuilder fires
+    interval: 1m
+    input_series:
+      - series: "bex_build_clusterbuilder_present"
+        values: "0x30"
+      - series: "bex_build_clusterbuilder_ready"
+        values: "-1x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ClusterBuilderNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "kpack ClusterBuilder bex is not Ready"
+              description: "The platform ClusterBuilder has been missing, unknown, or not Ready for >15m, so buildpack deploys may stall or ship an incomplete builder. Inspect: kubectl get clusterbuilder bex -o yaml. Refresh is a reviewed digest update via python3 scripts/lib/toolchain-freshness.py resolve and .github/workflows/build-toolchain-freshness.yml — never an automatic rollout. Runbook: docs/ADR060-build-worker-reliability-and-performance.md D7."
+
+  - name: fresh clusterbuilder image pin stays quiet
+    interval: 1m
+    input_series:
+      # time() at 62m is 3720; a far-future unix timestamp is well inside 30d.
+      - series: "bex_build_clusterbuilder_image_resolved_timestamp_seconds"
+        values: "2000000000x70"
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: ClusterBuilderImageStale
+        exp_alerts: []
+
+  - name: over-age clusterbuilder image pin fires
+    interval: 1m
+    input_series:
+      # At eval_time 62m, time()=3720. Age = 3720 - (-2600000) = 2603720s ≈ 30.1d.
+      - series: "bex_build_clusterbuilder_image_resolved_timestamp_seconds"
+        values: "-2600000x70"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: ClusterBuilderImageStale
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: ClusterBuilderImageStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "ClusterBuilder image pin is older than the 30-day freshness SLO"
+              description: "Committed builder resolution metadata is missing, malformed, or older than 30 days. Resolve with python3 scripts/lib/toolchain-freshness.py resolve, review the observed digest, update the listed files and resolved_at together. The workflow never applies a pin. Runbook: docs/ADR060-build-worker-reliability-and-performance.md D7."
+
+  - name: missing freshness metadata fires as stale
+    interval: 1m
+    input_series:
+      - series: "bex_build_clusterbuilder_image_resolved_timestamp_seconds"
+        values: "0x70"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: ClusterBuilderImageStale
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: ClusterBuilderImageStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "ClusterBuilder image pin is older than the 30-day freshness SLO"
+              description: "Committed builder resolution metadata is missing, malformed, or older than 30 days. Resolve with python3 scripts/lib/toolchain-freshness.py resolve, review the observed digest, update the listed files and resolved_at together. The workflow never applies a pin. Runbook: docs/ADR060-build-worker-reliability-and-performance.md D7."
+
+  # BuildPushTimeHigh: the 60s ceiling sits far above the measured ~27s
+  # production p95, so the baseline must stay silent and a real regression must
+  # not. Both directions are asserted in one test.
+  - name: BuildPushTimeHigh fires on a push regression and ignores the baseline
+    interval: 1m
+    input_series:
+      # A regressed fleet: every push lands in the 120s bucket, so the p95 is
+      # ~120s — well past the 60s ceiling.
+      - series: 'bex_build_push_seconds_bucket{le="60"}'
+        values: "0x60"
+      - series: 'bex_build_push_seconds_bucket{le="120"}'
+        values: "0+3x60"
+      - series: 'bex_build_push_seconds_bucket{le="300"}'
+        values: "0+3x60"
+      - series: 'bex_build_push_seconds_bucket{le="600"}'
+        values: "0+3x60"
+      - series: 'bex_build_push_seconds_bucket{le="+Inf"}'
+        values: "0+3x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BuildPushTimeHigh
+        exp_alerts: [] # regression present but the 15m for-duration has not elapsed
+      - eval_time: 40m
+        alertname: BuildPushTimeHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Build push p95 is 1m 57s (platform-owned, not tenant code)"
+              description: "The skopeo push phase is chronically slow. Every part of it is ours: check Zot's PVC headroom (kubelet_volume_stats_used_bytes in bex-registry) first, since a filling volume slows pushes before it fails them, then bex_build_push_errors_total and Zot's own logs. If a registry build-cache trial is running, bex_build_cache_enabled shows whether the operator has already withdrawn the cache in response. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3/D4."
+
+  # The measured production distribution (p50 ~9s, p95 ~27s) must never page.
+  # A trial that alerted on its own baseline would be abandoned on day one.
+  - name: the measured production push baseline stays silent
+    interval: 1m
+    input_series:
+      # Every push inside 30s: p95 resolves below the 60s ceiling.
+      - series: 'bex_build_push_seconds_bucket{le="15"}'
+        values: "0+2x60"
+      - series: 'bex_build_push_seconds_bucket{le="30"}'
+        values: "0+3x60"
+      - series: 'bex_build_push_seconds_bucket{le="60"}'
+        values: "0+3x60"
+      - series: 'bex_build_push_seconds_bucket{le="120"}'
+        values: "0+3x60"
+      - series: 'bex_build_push_seconds_bucket{le="300"}'
+        values: "0+3x60"
+      - series: 'bex_build_push_seconds_bucket{le="600"}'
+        values: "0+3x60"
+      - series: 'bex_build_push_seconds_bucket{le="+Inf"}'
+        values: "0+3x60"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BuildPushTimeHigh
+        exp_alerts: []
+
+  # An idle fleet has no push samples at all. `or vector(0)` must keep the rule
+  # evaluable and silent rather than leaving a gap that reads as healthy for the
+  # wrong reason.
+  - name: an idle fleet does not alert on an absent push series
+    interval: 1m
+    input_series:
+      - series: 'bex_build_push_seconds_bucket{le="+Inf"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BuildPushTimeHigh
+        exp_alerts: []
+
+  # BuildCacheTrialWithdrawn: the breaker tripping must reach the fleet, and the
+  # reason label must survive so the alert distinguishes the 72h hard stop
+  # (expected, go record the decision) from a stop rule firing (investigate).
+  - name: BuildCacheTrialWithdrawn reports the first trip until the manager resets
+    interval: 1m
+    input_series:
+      - series: 'bex_build_cache_withdrawals_total{reason="deadline"}'
+        # The reason is created only when the breaker trips: its first sample
+        # is 1, not 0. Keep reporting it after the old one-hour window, then
+        # clear when the manager restarts and the old series becomes stale.
+        values: "_x10 1x120 stale _x10 0x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BuildCacheTrialWithdrawn
+        exp_alerts: [] # nothing has tripped yet
+      - eval_time: 11m
+        alertname: BuildCacheTrialWithdrawn
+        exp_alerts: &cache_withdrawal_alerts
+          - exp_labels:
+              severity: warning
+              reason: deadline
+            exp_annotations:
+              summary: "The build-cache trial withdrew itself (deadline)"
+              description: "The operator's trial breaker stopped dispatching registry cache phases. reason=deadline is the 72h hard stop firing as designed — record the retain-or-rollback decision and remove BEX_BUILD_CACHE_TRIAL_DEADLINE or the gate itself. reason=push_latency or push_errors means a stop rule tripped: the cache is already off, so investigate rather than scramble. The gate stays withdrawn until the manager is redeployed, which is deliberate — re-enabling is a decision a person makes. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."
+      - eval_time: 120m
+        alertname: BuildCacheTrialWithdrawn
+        exp_alerts: *cache_withdrawal_alerts
+      - eval_time: 133m
+        alertname: BuildCacheTrialWithdrawn
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: BuildCacheTrialWithdrawn
+        exp_alerts: []
+
+  # BuildCacheStoreErrors (w9/m492): a burst of S3 cache-phase errors fires,
+  # while ordinary first-build misses and an isolated error stay silent.
+  - name: BuildCacheStoreErrors fires on a burst of store errors, not on misses
+    interval: 1m
+    input_series:
+      - series: 'bex_build_cache_phase_seconds_count{phase="cache-restore",kind="layer",outcome="miss"}'
+        values: "0+1x60"
+      - series: 'bex_build_cache_phase_seconds_count{phase="cache-restore",kind="xdg",outcome="miss"}'
+        values: "0+1x60"
+      - series: 'bex_build_cache_phase_seconds_count{phase="cache-restore",kind="layer",outcome="error"}'
+        values: "0x20 1x10 1+1x30"
+      - series: 'bex_build_cache_phase_seconds_count{phase="cache-save",kind="xdg",outcome="error"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BuildCacheStoreErrors
+        exp_alerts: [] # sixty misses an hour are first builds, not an outage
+      - eval_time: 30m
+        alertname: BuildCacheStoreErrors
+        exp_alerts: [] # one error is a blip
+      - eval_time: 45m
+        alertname: BuildCacheStoreErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "14 S3 build-cache transfers failed in 30 minutes (builds are running uncached)"
+              description: "cache-restore, cache-purge or cache-save could not reach the bex-build-cache bucket, so builds fell back to building clean. Nothing has failed for tenants; their builds are only slower. Check that the bex-build/bex-build-cache-s3 Secret exists, then run scripts/build-cache-s3-credentials.sh verify against the cluster, then Wasabi's status. bex_build_cache_phase_seconds_count by phase and kind shows which direction, and which cache (the layer cache or a native build's $XDG_CACHE_HOME archive), is failing. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."

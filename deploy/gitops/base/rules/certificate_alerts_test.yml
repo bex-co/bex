@@ -1,0 +1,284 @@
+# promtool unit tests for certificates: the admin kubeconfig, platform and
+# tenant custom-domain readiness and expiry, public datastore certificates.
+# Run: promtool test rules certificate_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # AdminCertExpiringSoon: fires when (creation + 1yr - now) < 30d.
+  # Uses the bex-kubeconfig Secret creation timestamp as a proxy for cert issue time.
+  # At eval_time 62m, time() = 3720s.
+  # For the expression (created + 31536000 - time()) < 2592000 to be true from t=0:
+  #   created + 31536000 - 0 < 2592000  →  created < -28944000
+  # Use created = -29000000 (always-firing for the full for: 1h window).
+  - name: AdminCertExpiringSoon fires within 30d window
+    interval: 1m
+    input_series:
+      - series: 'kube_secret_created{namespace="bex-capi", secret="bex-kubeconfig"}'
+        values: "-29000000x70"
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: AdminCertExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: bex-capi
+              secret: bex-kubeconfig
+            exp_annotations:
+              summary: "App cluster admin cert (bex-kubeconfig) expires within 30d"
+              description: "The bex-kubeconfig Secret (holds CN=kubernetes-admin, O=system:masters cert, 1-year validity from CAPI mint) is estimated to expire within 30 days. Renew: sudo kubeadm certs renew all (on each CP node), then re-fetch: scripts/ops/fetch-app-kubeconfig.sh. Scoped kubeconfig: scripts/operator-kubeconfig.sh. Break-glass check: sudo kubeadm certs check-expiration. Runbook: docs/ADR036-ca-rotation-runbook.md"
+
+  - name: AdminCertExpiringSoon does not fire with >30d remaining
+    interval: 1m
+    input_series:
+      # created = 0 → remaining = 0 + 31536000 - 3720 = 31532280s ≈ 365d >> 30d → no fire
+      - series: 'kube_secret_created{namespace="bex-capi", secret="bex-kubeconfig"}'
+        values: "0x70"
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: AdminCertExpiringSoon
+        exp_alerts: []
+
+  # Certificate readiness is split by responsibility: PLATFORM certs page the
+  # operator (CertificateNotReady, warning); a tenant's own custom-domain cert
+  # (namespace tea-*, secret "<app>-tls-<host>" for a non-onbex.co host) is
+  # customer-side DNS and only raises TenantCustomDomainCertNotReady (info, routed
+  # to the null receiver — never paged). This pins the discriminator: the same
+  # not-Ready value (== 0) routes oppositely by namespace + cert name, and the
+  # `unless` must subtract ONLY the custom-domain series from the paging rule.
+  - name: certificate readiness splits platform paging from tenant custom-domain DNS
+    interval: 1m
+    input_series:
+      # Platform cert in a platform namespace — pages.
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="bex-system", name="bex-api-tls"}'
+        values: "0x90"
+      # A tenant's platform host cert ("<app>-tls", no host suffix): bex owns
+      # *.onbex.co DNS, so a stuck one is a platform fault and still pages.
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls"}'
+        values: "0x90"
+      # An onbex.co host that landed as a SECONDARY cert ("<app>-tls-<sub>.onbex.co"):
+      # still platform (kept by the name!~onbex.co guard), still pages.
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls-web.onbex.co"}'
+        values: "0x90"
+      # The tenant's CUSTOM domain ("<app>-tls-<host>"): customer DNS — info only,
+      # and must be subtracted from CertificateNotReady by the `unless`.
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls-blockeden.xyz"}'
+        values: "0x90"
+      # A healthy custom-domain cert (== 1) fires neither alert.
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls-ok.example.com"}'
+        values: "1x90"
+    alert_rule_test:
+      # At 20m: the three platform certs page; the custom domain has not yet been
+      # not-Ready for its 1h window, so the info alert is silent.
+      - eval_time: 20m
+        alertname: TenantCustomDomainCertNotReady
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CertificateNotReady
+        exp_alerts:
+          - exp_labels:
+              {
+                severity: warning,
+                condition: "True",
+                namespace: bex-system,
+                name: bex-api-tls,
+              }
+            exp_annotations:
+              summary: "Certificate bex-system/bex-api-tls is not Ready"
+              description: "cert-manager Certificate has been not-Ready for >15m (issuance/renewal failing). Debug: kubectl -n bex-system describe certificate bex-api-tls; kubectl -n bex-system get certificaterequest,order,challenge"
+          - exp_labels:
+              {
+                severity: warning,
+                condition: "True",
+                namespace: tea-abc,
+                name: tea-abc-web-tls,
+              }
+            exp_annotations:
+              summary: "Certificate tea-abc/tea-abc-web-tls is not Ready"
+              description: "cert-manager Certificate has been not-Ready for >15m (issuance/renewal failing). Debug: kubectl -n tea-abc describe certificate tea-abc-web-tls; kubectl -n tea-abc get certificaterequest,order,challenge"
+          - exp_labels:
+              {
+                severity: warning,
+                condition: "True",
+                namespace: tea-abc,
+                name: tea-abc-web-tls-web.onbex.co,
+              }
+            exp_annotations:
+              summary: "Certificate tea-abc/tea-abc-web-tls-web.onbex.co is not Ready"
+              description: "cert-manager Certificate has been not-Ready for >15m (issuance/renewal failing). Debug: kubectl -n tea-abc describe certificate tea-abc-web-tls-web.onbex.co; kubectl -n tea-abc get certificaterequest,order,challenge"
+      # At 75m: the custom-domain cert now raises the info-only alert, and is STILL
+      # absent from the paging rule (proving `unless` subtracts exactly it).
+      - eval_time: 75m
+        alertname: TenantCustomDomainCertNotReady
+        exp_alerts:
+          - exp_labels:
+              {
+                severity: info,
+                condition: "True",
+                namespace: tea-abc,
+                name: tea-abc-web-tls-blockeden.xyz,
+              }
+            exp_annotations:
+              summary: "Tenant custom-domain certificate tea-abc/tea-abc-web-tls-blockeden.xyz is not Ready (customer DNS)"
+              description: "A tenant custom-domain TLS cert has been not-Ready for >1h — almost always customer-side DNS, not a platform fault (so this is surfaced to the tenant, not paged). The domain must resolve to bex: point the apex via ALIAS/ANAME/CNAME-flattening at the app's <name>.onbex.co and keep it DNS-only — a Cloudflare-proxied record makes the ACME HTTP-01 challenge return 404 and the cert never issues. Confirm: kubectl -n tea-abc describe certificate tea-abc-web-tls-blockeden.xyz; kubectl -n tea-abc get order,challenge. Runbook: docs/ADR005-custom-domain.md"
+      - eval_time: 75m
+        alertname: CertificateNotReady
+        exp_alerts:
+          - exp_labels:
+              {
+                severity: warning,
+                condition: "True",
+                namespace: bex-system,
+                name: bex-api-tls,
+              }
+            exp_annotations:
+              summary: "Certificate bex-system/bex-api-tls is not Ready"
+              description: "cert-manager Certificate has been not-Ready for >15m (issuance/renewal failing). Debug: kubectl -n bex-system describe certificate bex-api-tls; kubectl -n bex-system get certificaterequest,order,challenge"
+          - exp_labels:
+              {
+                severity: warning,
+                condition: "True",
+                namespace: tea-abc,
+                name: tea-abc-web-tls,
+              }
+            exp_annotations:
+              summary: "Certificate tea-abc/tea-abc-web-tls is not Ready"
+              description: "cert-manager Certificate has been not-Ready for >15m (issuance/renewal failing). Debug: kubectl -n tea-abc describe certificate tea-abc-web-tls; kubectl -n tea-abc get certificaterequest,order,challenge"
+          - exp_labels:
+              {
+                severity: warning,
+                condition: "True",
+                namespace: tea-abc,
+                name: tea-abc-web-tls-web.onbex.co,
+              }
+            exp_annotations:
+              summary: "Certificate tea-abc/tea-abc-web-tls-web.onbex.co is not Ready"
+              description: "cert-manager Certificate has been not-Ready for >15m (issuance/renewal failing). Debug: kubectl -n tea-abc describe certificate tea-abc-web-tls-web.onbex.co; kubectl -n tea-abc get certificaterequest,order,challenge"
+
+  # Expiry is about ISSUED certificates. cert-manager exports
+  # expiration_timestamp_seconds = 0 for a Certificate that never issued, and
+  # "0 - time() < 14d" is trivially true — the exact input that paged on-call
+  # every 4h for weeks (blockeden.xyz, 2026-08/09). promtool's clock starts at
+  # unix 0, so "expires in 10d" is the literal value 864000.
+  - name: expiring-soon is only for issued certs, and tenant custom domains go to the info twin
+    interval: 1m
+    input_series:
+      # Issued platform cert, 10d left: pages.
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="bex-system", name="bex-api-tls"}'
+        values: "864000x90"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="bex-system", name="bex-api-tls"}'
+        values: "1x90"
+      # ADR093 D5: the *.onbex.co fallback wildcard is a platform Certificate
+      # in traefik; a stuck DNS-01 renewal pages like any other.
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="traefik", name="onbex-wildcard"}'
+        values: "864000x90"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="traefik", name="onbex-wildcard"}'
+        values: "1x90"
+      # Issued platform cert, 20d left: renewal not due yet, silent.
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="auth", name="kratos-public-tls"}'
+        values: "1728000x90"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="auth", name="kratos-public-tls"}'
+        values: "1x90"
+      # NEVER-issued platform cert: expiry reads 0. CertificateNotReady's job,
+      # so ExpiringSoon must stay silent (the bug this test pins).
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="bex-system", name="bex-ssh-shell-tls"}'
+        values: "0x90"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="bex-system", name="bex-ssh-shell-tls"}'
+        values: "0x90"
+      # NEVER-issued tenant custom-domain cert (the blockeden.xyz shape): fires
+      # neither expiry rule — only TenantCustomDomainCertNotReady owns it.
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="tea-abc", name="tea-abc-web-tls-blockeden.xyz"}'
+        values: "0x90"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls-blockeden.xyz"}'
+        values: "0x90"
+      # Issued tenant custom-domain cert not renewing, 10d left: customer DNS,
+      # so the info twin — and subtracted from the paging rule.
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="tea-abc", name="tea-abc-web-tls-shop.example.com"}'
+        values: "864000x90"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls-shop.example.com"}'
+        values: "1x90"
+      # A tenant's platform-host certs ("<app>-tls" and a secondary onbex.co
+      # host): bex owns that DNS, so a stuck renewal still pages.
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="tea-abc", name="tea-abc-web-tls"}'
+        values: "864000x90"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls"}'
+        values: "1x90"
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{namespace="tea-abc", name="tea-abc-web-tls-web.onbex.co"}'
+        values: "864000x90"
+      - series: 'certmanager_certificate_ready_status{condition="True", namespace="tea-abc", name="tea-abc-web-tls-web.onbex.co"}'
+        values: "1x90"
+    alert_rule_test:
+      # Inside the 1h `for` window nothing has fired yet.
+      - eval_time: 30m
+        alertname: CertificateExpiringSoon
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: TenantCustomDomainCertExpiringSoon
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: CertificateExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              { severity: warning, namespace: bex-system, name: bex-api-tls }
+            exp_annotations:
+              summary: "Certificate bex-system/bex-api-tls expires in <14d"
+              description: "An issued cert-manager Certificate expires in under 14 days and has not renewed (renewal normally completes at 30 days out). Debug: kubectl -n bex-system describe certificate bex-api-tls; kubectl -n bex-system get certificaterequest,order,challenge"
+          - exp_labels:
+              { severity: warning, namespace: traefik, name: onbex-wildcard }
+            exp_annotations:
+              summary: "Certificate traefik/onbex-wildcard expires in <14d"
+              description: "An issued cert-manager Certificate expires in under 14 days and has not renewed (renewal normally completes at 30 days out). Debug: kubectl -n traefik describe certificate onbex-wildcard; kubectl -n traefik get certificaterequest,order,challenge"
+          - exp_labels:
+              { severity: warning, namespace: tea-abc, name: tea-abc-web-tls }
+            exp_annotations:
+              summary: "Certificate tea-abc/tea-abc-web-tls expires in <14d"
+              description: "An issued cert-manager Certificate expires in under 14 days and has not renewed (renewal normally completes at 30 days out). Debug: kubectl -n tea-abc describe certificate tea-abc-web-tls; kubectl -n tea-abc get certificaterequest,order,challenge"
+          - exp_labels:
+              {
+                severity: warning,
+                namespace: tea-abc,
+                name: tea-abc-web-tls-web.onbex.co,
+              }
+            exp_annotations:
+              summary: "Certificate tea-abc/tea-abc-web-tls-web.onbex.co expires in <14d"
+              description: "An issued cert-manager Certificate expires in under 14 days and has not renewed (renewal normally completes at 30 days out). Debug: kubectl -n tea-abc describe certificate tea-abc-web-tls-web.onbex.co; kubectl -n tea-abc get certificaterequest,order,challenge"
+      - eval_time: 65m
+        alertname: TenantCustomDomainCertExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              {
+                severity: info,
+                namespace: tea-abc,
+                name: tea-abc-web-tls-shop.example.com,
+              }
+            exp_annotations:
+              summary: "Tenant custom-domain certificate tea-abc/tea-abc-web-tls-shop.example.com expires in <14d and is not renewing (customer DNS)"
+              description: "A tenant custom-domain TLS cert was issued but has not renewed with under 14 days left — almost always the domain's DNS moved after issuance (proxied through Cloudflare, or pointed away from bex), so the ACME HTTP-01 challenge no longer reaches bex. Not a platform fault; surfaced to the tenant, not paged. Confirm: kubectl -n tea-abc describe certificate tea-abc-web-tls-shop.example.com; kubectl -n tea-abc get order,challenge. Runbook: docs/ADR005-custom-domain.md"
+
+  # w4/m357: a public datastore waiting past 10 minutes for its publicly
+  # trusted certificate fires; one issued in two minutes never does.
+  - name: public certificate pending past 10 minutes fires, a quick issuance stays quiet
+    interval: 1m
+    input_series:
+      - series: 'bex_datastore_public_certificate_pending_seconds{kind="database",namespace="tea-a",name="dpg-slow",reason="RateLimited"}'
+        values: "0+60x20"
+      - series: 'bex_datastore_public_certificate_pending_seconds{kind="keyvalue",namespace="tea-a",name="red-fast",reason="Issuing"}'
+        values: "0+60x2"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PublicCertificatePendingTooLong
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: PublicCertificatePendingTooLong
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              kind: database
+              namespace: tea-a
+              name: dpg-slow
+              reason: RateLimited
+            exp_annotations:
+              summary: "database tea-a/dpg-slow has waited over 10 minutes for its publicly trusted certificate (RateLimited)"
+              description: "The datastore's PublicCertificateReady condition has been False for over 10 minutes. Reason RateLimited means Let's Encrypt refused the order with its new-certificates-per-registered-domain limit for bex.co (50 per rolling week, refilled about one per 202 minutes); cert-manager then backs the Certificate off 1h, 2h, 4h up to 32h. Debug: kubectl -n tea-a describe certificate dpg-slow-public-tls (Database) or dpg-slow-kv-tls (Key Value). The lasting fix is the *.db.bex.co / *.kv.bex.co DNS-01 wildcard in docs/ADR009-postgresql-management.md § Publicly trusted server certificates."

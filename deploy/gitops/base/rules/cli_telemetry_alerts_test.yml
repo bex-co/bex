@@ -1,8 +1,9 @@
 # w3/m438 (ADR113 D8): the CLI telemetry pipeline warns when ingest fails, when
 # the CLI is in use and nothing is stored, and when the execution_error share
-# jumps over its week. Every replica exports the series these rules read at 0
-# (lego/backend/internal/api/httpmetrics.go), so the inputs below start at 0
-# rather than appearing at their first increment.
+# jumps over its week (cli_execution_error_alerts_test.yml). Every replica
+# exports the series these rules read at 0 (lego/backend/internal/api/
+# httpmetrics.go), so the inputs below start at 0 rather than appearing at
+# their first increment.
 # Run: promtool test rules cli_telemetry_alerts_test.yml (alerting_rules.yml alongside).
 rule_files:
   - alerting_rules.yml
@@ -208,104 +209,3 @@ tests:
             exp_annotations:
               summary: "1.44k bex CLI requests in 24h and no CLI telemetry event stored"
               description: "The bex CLI made at least 200 requests to bex-api in 24 hours (bex_api_cli_requests_total{client=\"bex\"}) and no telemetry event from any client was stored in that day. Check, in order: the route is still mounted (curl -s -o /dev/null -w '%{http_code}' -X POST https://api.bex.co/v1/cli-telemetry-events answers 401, not 404; a 404 silences each CLI for an hour); CLITelemetryIngestFailing and the Backoff-causing answers panel (a fleet-wide 503/429 backoff); a bex CLI release in the last day that changed the disclosure gate (ADR113 D5: a machine whose runs have no terminal and no CI=true sends nothing until the notice was shown once). A day on which only clients that never send (opted out, or headless and never shown the notice) used the CLI trips it too: the Telemetry coverage panel splits requests and events by client. Runbook: docs/runbooks/cli-analytics.md#collection-health"
-
-  # --- CLIExecutionErrorShareHigh --------------------------------------------
-  # The baseline reads whatever of the last seven days exists; a day of history
-  # keeps these tests fast and exercises the same arithmetic.
-
-  # A day at 5% execution errors, then every other command fails for an hour.
-  - name: execution errors jumping far over the week's share warn
-    interval: 1m
-    input_series:
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="json"}'
-        values: "0+1x1560"
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="execution_error",output_format="json"}'
-        values: "0+0.05x1440 73+1x119"
-    alert_rule_test:
-      - eval_time: 1440m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts: []
-      # Above the line from about minute 1445, not yet for ten minutes.
-      - eval_time: 1448m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts: []
-      - eval_time: 1470m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts:
-          - exp_labels: { severity: warning }
-            exp_annotations:
-              summary: "50% of stored CLI commands failed in execution over 30m, over 3x the 7-day share"
-              description: "The execution_error share of stored CLI telemetry events over the last 30 minutes is more than three times its 7-day share, with at least 10 events and 5 execution errors. Find the command on the CLI usage board (Commands — reach, failures and non-interactive duration; filter the last hour) or in SQL: SELECT command, count(*) FROM cli_analytics.events WHERE received_at > now() - interval '1 hour' AND completion_kind = 'execution_error' GROUP BY 1 ORDER BY 2 DESC. Then compare that command's REST route on the bex-api-gateways board (origin 5xx by route) and the last bex-api deploy. One workspace running a failing command in a loop (a QA sweep, an agent) is also this: check workspace_id before rolling back. Runbook: docs/runbooks/cli-analytics.md#collection-health"
-
-  # A fifth of commands fail all day, then two in five for an hour: the share
-  # doubles, which is under three times the week's.
-  - name: an execution error share doubling over the week's stays quiet
-    interval: 1m
-    input_series:
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="json"}'
-        values: "0+1x1560"
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="execution_error",output_format="json"}'
-        values: "0+0.25x1440 360.6667+0.6667x119"
-    alert_rule_test:
-      - eval_time: 1470m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts: []
-      - eval_time: 1550m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts: []
-
-  # One command in a hundred fails all day, then four in twenty for an hour:
-  # twenty times the share and enough events, but four execution errors is
-  # under the floor of five.
-  - name: four execution errors in half an hour stay quiet
-    interval: 1m
-    input_series:
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="text"}'
-        values: "0+0.5x1560"
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="execution_error",output_format="text"}'
-        values: "0+0.005x1440 7.3333+0.1333x119"
-    alert_rule_test:
-      - eval_time: 1470m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts: []
-      - eval_time: 1550m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts: []
-
-  # Five execution errors and four successes in each half hour: more than half
-  # failing, but nine events is under the floor of ten.
-  - name: five errors in nine events stay quiet
-    interval: 1m
-    input_series:
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="success",output_format="text"}'
-        values: "0+0.1333x1560"
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="bex",completion_kind="execution_error",output_format="text"}'
-        values: "0+0.001x1440 1.6067+0.1667x119"
-    alert_rule_test:
-      - eval_time: 1470m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts: []
-      - eval_time: 1550m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts: []
-
-  # A day without a single execution error, then six in half an hour: three
-  # times nothing is nothing, so the floors alone decide.
-  - name: against a week without execution errors, six in half an hour warn
-    interval: 1m
-    input_series:
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="render-cli",completion_kind="success",output_format="interactive"}'
-        values: "0+1x1560"
-      - series: 'bex_api_cli_telemetry_events_total{job="bex-api",pod="bex-api-a",client="render-cli",completion_kind="execution_error",output_format="interactive"}'
-        values: "0x1440 0.2+0.2x119"
-    alert_rule_test:
-      - eval_time: 1460m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts: []
-      - eval_time: 1490m
-        alertname: CLIExecutionErrorShareHigh
-        exp_alerts:
-          - exp_labels: { severity: warning }
-            exp_annotations:
-              summary: "16.67% of stored CLI commands failed in execution over 30m, over 3x the 7-day share"
-              description: "The execution_error share of stored CLI telemetry events over the last 30 minutes is more than three times its 7-day share, with at least 10 events and 5 execution errors. Find the command on the CLI usage board (Commands — reach, failures and non-interactive duration; filter the last hour) or in SQL: SELECT command, count(*) FROM cli_analytics.events WHERE received_at > now() - interval '1 hour' AND completion_kind = 'execution_error' GROUP BY 1 ORDER BY 2 DESC. Then compare that command's REST route on the bex-api-gateways board (origin 5xx by route) and the last bex-api deploy. One workspace running a failing command in a loop (a QA sweep, an agent) is also this: check workspace_id before rolling back. Runbook: docs/runbooks/cli-analytics.md#collection-health"

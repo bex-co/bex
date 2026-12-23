@@ -1,0 +1,42 @@
+# promtool unit tests for suspended sandbox images growing the registry over
+# a week. SandboxStorageGrowth compares the bytes with seven days earlier, so
+# these groups run eight and nine days. promtool evaluates the whole rule pack
+# at every evaluation step, which at 1m took about four and a half minutes; at
+# 15m the rule's `for: 1h` is still four evaluations wide, every eval_time is
+# on a step and the 1m input samples are unchanged (w37/m1140).
+# Run: promtool test rules sandbox_storage_growth_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 15m
+
+tests:
+  # Registry growth the sandbox path causes: 80 GB ramping over a week to 140 GB,
+  # so seven days before day 8 it held 88.6 GB and 1.5x that is under 140.
+  - name: sandbox registry bytes above 100 GB and up half in a week warn
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_storage_bytes{job="bex-api"}'
+        values: "80e9+5953000x10079 140000287000x1500"
+    alert_rule_test:
+      # Day 3: above 100 GB, but there is no sample seven days earlier to compare.
+      - eval_time: 72h
+        alertname: SandboxStorageGrowth
+        exp_alerts: []
+      - eval_time: 192h
+        alertname: SandboxStorageGrowth
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Suspended sandboxes hold 130.4GiB of registry, up half in a week"
+              description: "The registry growth the sandbox path causes (ADR104 D11) is above 100 GB and grew by half over seven days. Check which workspaces hold it (bex_sandbox_storage_bytes is per fleet; SELECT workspace_id, sum(bytes) FROM sandbox_storage_objects WHERE ended_at IS NULL GROUP BY 1), the per-workspace cap BEX_SANDBOX_MAX_STORAGE_GB_PER_WORKSPACE, and ZotRegistryFillingUp. Runbook: docs/ADR104-sandbox-render-parity.md D11"
+
+  - name: a large but flat sandbox registry stays silent
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_storage_bytes{job="bex-api"}'
+        values: "200e9x12960"
+    alert_rule_test:
+      - eval_time: 216h
+        alertname: SandboxStorageGrowth
+        exp_alerts: []

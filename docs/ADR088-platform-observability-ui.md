@@ -235,7 +235,7 @@ Two alert rules read these, both per surface with a traffic floor so a quiet sur
 - **`BexApiOriginHighErrorRate`** — 5xx ratio > 5% over 5m above 0.1 req/s, for 10m. Deliberately the same shape as `TraefikHigh5xxRate` so the pair is read together.
 - **`BexApiOriginLatencyHigh`** — p95 > **2.5s** over 10m above 0.1 req/s, for 10m. That threshold is the recorded baseline: roughly an order of magnitude above bex-api's normal p95, so load never pages and a real stall does.
 
-Both land with panels on **bex-api + gateways** (origin p50/p95/p99 by surface, origin 5xx ratio + request rate, 5xx rate by route, slowest routes p95, GraphQL mutation fault ratio + p95, MCP tool p95 + outcomes, in-flight by surface) and with promtool fire/no-fire tests in `deploy/gitops/base/rules/alerts_test.yml`. The families reach Prometheus only because the bex-api scrape job's keep-list admits `bex_api_.*` — the m86 death-layer lesson: a rule that evaluates a never-scraped series is worse than no rule.
+Both land with panels on **bex-api + gateways** (origin p50/p95/p99 by surface, origin 5xx ratio + request rate, 5xx rate by route, slowest routes p95, GraphQL mutation fault ratio + p95, MCP tool p95 + outcomes, in-flight by surface) and with promtool fire/no-fire tests in `deploy/gitops/base/rules/bex_api_origin_alerts_test.yml`. The families reach Prometheus only because the bex-api scrape job's keep-list admits `bex_api_.*` — the m86 death-layer lesson: a rule that evaluates a never-scraped series is worse than no rule.
 
 Remaining, still recorded: per §1, whole-cluster outage detection stays with the external uptime check (`alerting-heartbeat.yml`, w3-routine/m174) — this stack must never be its own only witness.
 
