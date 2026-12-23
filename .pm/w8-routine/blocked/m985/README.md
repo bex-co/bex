@@ -1,6 +1,6 @@
 # w8-routine · m985 — A new service's first native build uploads in seconds, as its later builds do: its push links the platform's common base instead of sending it again
 
-**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** blocked (t001–t007 shipped in `de5a1eb221`; on production pin `882ad4b76eee`, t008's walk found each new service's first push still sending the base; t009, the production diagnosis and fix, needs production cluster access, then t008 walks again)
+**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** blocked (t001–t007 shipped in `de5a1eb221`; on production pin `882ad4b76eee`, t008's walk found each new service's first push still sending the base; t009 superseded by w37/m1139's `9f17c9ab37`, which found the cause on production and fixed it; t008 walks again once a production pin carries it)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | Amend ADR060 D4 and ADR022 § Registry access control for the platform repository and the mount — **DONE** | 30m | t003, t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
-| [t009](t009.md) | On production, find why a new App's repository lacks the platform base at its first push, and fix it | 2h | t007 |
+| [t009](done/t009.md) | On production, find why a new App's repository lacks the platform base at its first push, and fix it — **SUPERSEDED** by w37/m1139 (`9f17c9ab37`) | 2h | t007 |
 | [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t009 |
 
 Total: **9 tasks, about 10h50m**.
@@ -114,6 +114,16 @@ t008's walk, 05:47–06:02 UTC, as the QA user in `bex-canary` with `bex` built 
 
 - **Gate:** the user: production cluster access from this host, as for w8-routine/m781 and w8-routine/m984, meaning a `HCLOUD_TOKEN` the Hetzner API accepts in this checkout's `.env` (`/unblock w8-routine`). Production already carries `de5a1eb221` (pin `882ad4b76eee`).
 - **Next, with access:** t009. Read the operator's seed and link lines, read `bex_native-base` in Zot, and compare a new App's pushed layers with the platform copy's. Fix the cause with a regression test that fails without the fix, ship it, and once a pin carries the fix, walk t008 again.
+
+## Unblock record (2026-12-22): t009's cause found and fixed in w37/m1139
+
+- **Affected:** w8-routine/m985/t009 (superseded) and w8-routine/m985/t008 (next). **Source:** verified evidence from w37/m1139, filed by `/pmx` from `/recap-fix-by-the-way` of `/loopx w37` (item 1). It is not a user decision, and no credential was needed.
+- **The cause.** w37/m1139's production read on 2026-12-22 ([its README](../../../w37/blocked/m1139/README.md), "Why w8-routine/m985's link never worked") found both of w37/m1138's new sites logging `native base not linked whole; the push uploads the rest`, `linked: 5`, `net/http: timeout awaiting response headers`. Each new App's ACL is a write to Zot's `config.json`, and each such write restarts Zot's GC, dedupe and scrub over the whole store. For minutes afterwards those tasks hold the store's lock for up to seconds, and with `dedupe: true` every blob `HEAD` and mount waits for it. A new App's link runs inside that window. Its mounts took 0.9–1.2 s each and the sixth took 4.4 s, past the shared transport's 3 s `ResponseHeaderTimeout`, and `LinkPlatformBase` stopped at its first error. That is candidates (a) and (c) of § Production walk together: the 3 s bound, met on the link's mounts.
+- **The fix,** in `9f17c9ab37` (on `main`): `LinkPlatformBase` lets each mount wait 30 s and goes on past a failed one, and the link runs beside the reconcile, bounded by 2 minutes (`lego/operator/internal/controller/native_base_link.go`, `lego/operator/internal/registry/`). Its test pins the link's patience against the revert (`native_base_link_test.go`). App credentials are also hashed at `bcrypt.MinCost` now, which shortens each request Zot authenticates during the same window.
+- **t009's acceptance, checked:** the failing step is named with production evidence (above, with no credentials); the fix shipped with a regression test that fails reverted; and the gate below is in the checkable form t009 asked for.
+- **Production access is not the gate.** During `/loopx w37` on 2026-12-21 and 2026-12-22, workers fetched a production kubeconfig with `bash scripts/ops/fetch-app-kubeconfig.sh` from this host (w37/m990, w37/m1133, w37/m1136, w37/m1138), so the earlier `HCLOUD_TOKEN is required` stop no longer holds. If it recurs, put `~/.local/toolchains/bin` on `PATH` first: the script needs `kubectl` ([w37/040](../../../w37/040.md)).
+- **Remaining gate:** pin must carry `9f17c9ab37`. It clears by itself, with no person needed.
+- **Next, once it does:** t008 as written. As the QA user in `bex-canary`, create the disposable free Python and Node services, give each a first and a second deploy and the Python one a `--clear-cache` deploy, read each `Uploaded in`, delete both by id and confirm `404`. If a first deploy is still more than 10 s behind its second, read the operator's `native base not linked` lines for that App before parking again.
 
 ## Source + Goal linkage
 
