@@ -1,6 +1,6 @@
 # w22 · m1218 — A logs or metrics read resolves its scope, authorizes, judges its arguments and reads in one place for REST, GraphQL and MCP
 
-**Worker:** worker22 **Goal:** changing which refusal a logs or metrics read answers first is one edit, not one per surface. **Status:** todo (t001–t006 done)
+**Worker:** worker22 **Goal:** changing which refusal a logs or metrics read answers first is one edit, not one per surface. **Status:** done 2026-12-23
 
 ## Tasks (in order)
 
@@ -12,10 +12,10 @@
 | [t004](done/t004.md) | One read flow in `logs`, used by REST — **DONE** | 90m | t001 |
 | [t005](done/t005.md) | `logs` GraphQL and MCP use the flow — **DONE** | 60m | t004 |
 | [t006](done/t006.md) | Keep the adapters out of scope resolution, and delete the order tests the table replaces — **DONE** | 40m | t003, t005 |
-| [t007](t007.md) | Render parity | 25m | t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007 |
-| [t010](t010.md) | Closeout | 10m | t008, t009 |
+| [t007](done/t007.md) | Render parity — **DONE** | 25m | t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t008, t009 |
 
 Total: **10 tasks, ~8h15m**.
 
@@ -35,7 +35,7 @@ Total: **10 tasks, ~8h15m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm quality improvement and simplification for ./lego` 2026-12-22, item 2, measured at `55909f43db` and re-measured at `1507067955`, filed at the user's request (`/pm them to w22`). It was proposed for w6; the user placed it here
-- **Goal linkage:** observability reads that answer as Render's ([ADR018](../../../docs/ADR018-render-parity.md), [ADR006](../../../docs/ADR006-bex-api.md)).
+- **Goal linkage:** observability reads that answer as Render's ([ADR018](../../../../docs/ADR018-render-parity.md), [ADR006](../../../../docs/ADR006-bex-api.md)).
 - **Expected outcome:** the next change to a logs or metrics refusal is made once.
 - **Why now:** the four w6 notes show these rules are still changing, and w22/125 adds the sweep that protects the move.
 - **Render parity:** included: it moves the code that decides refusals on REST, GraphQL and MCP, though no answer should change.

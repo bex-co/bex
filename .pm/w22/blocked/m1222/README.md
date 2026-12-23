@@ -145,5 +145,5 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
 - **Goal linkage:** pillar 1, [ADR008](../../../../docs/ADR008-vision.md), and [ADR010](../../../../docs/ADR010-observability.md). The Metrics page is where a customer sees an instance's CPU and memory, and these two charts draw last.
 - **Expected outcome:** the CPU and memory charts draw with the rest of the page, about 0.3 s sooner on a hard load and 0.4 s sooner on an in-app navigation. Every reader of those series also gets a smaller answer: REST and MCP as well as the dashboard.
 - **Why now:** [w22/m1176](../m1176/README.md)'s definition of done point 3 waits on it. The work touches both bex-api and the dashboard, which is why the note was promoted.
-  - t004 changes how a metrics read finds its service. [w22/m1218](../../m1218/README.md) moves every metrics read onto one flow, so t004 makes its change in whichever flow is on `main`.
+  - t004 changes how a metrics read finds its service. [w22/m1218](../../done/m1218/README.md) moves every metrics read onto one flow, so t004 makes its change in whichever flow is on `main`.
 - **Render parity included:** t002 may change the values REST, GraphQL and MCP answer, and t005 changes when the dashboard reads. t007 checks the three surfaces against each other and against what Render publishes.
