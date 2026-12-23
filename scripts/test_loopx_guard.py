@@ -2156,6 +2156,8 @@ class PushcheckTest(RemoteFixture):
     def test_the_files_that_describe_private_boards_may_name_them(self) -> None:
         self.local_commit("scripts/loopx-guard.py", "# a board under .internal/wN is private\n", push=False)
         self.local_commit(".gitignore", "/.internal/\n", push=False)
+        self.local_commit("scripts/pm-next-free.py", "# --worker .internal/wN numbers a private board\n", push=False)
+        self.local_commit(".claude/skills/pm/SKILL.md", "Write it under `.internal/wN`.\n", push=False)
         self.record()
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 

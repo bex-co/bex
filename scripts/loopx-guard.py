@@ -1906,8 +1906,21 @@ def gate_status() -> dict[str, str]:
 # A private board's path. A host name such as `metadata.google.internal/` is
 # not one: the path starts where no word or host name continues.
 PRIVATE_PATH = re.compile(r"(?<![\w.-])\.internal/")
-# The files that describe private boards themselves may name the directory.
-PRIVATE_DOCS = (".gitignore", "scripts/loopx-guard.py", "scripts/test_loopx_guard.py", ".claude/skills/loopx")
+# The files that describe private boards themselves may name the directory:
+# the guard, the board tools that read one, and the skills that say how one is
+# filed and drained.
+PRIVATE_DOCS = (
+    ".gitignore",
+    "scripts/loopx-guard.py",
+    "scripts/test_loopx_guard.py",
+    "scripts/pm_numbers.py",
+    "scripts/pm-next-free.py",
+    "scripts/test_pm_next_free.py",
+    "scripts/prettier-md.sh",
+    ".claude/skills/loopx",
+    ".claude/skills/pm/SKILL.md",
+    ".claude/skills/pmx/SKILL.md",
+)
 
 
 def private_items(top: pathlib.Path) -> dict[str, set[str]]:

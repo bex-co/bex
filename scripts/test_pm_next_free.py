@@ -104,6 +104,32 @@ class NextFreeTest(unittest.TestCase):
         self.assertEqual(self.run_cmd("--no-fetch", "--worker", "w1"), "milestone: m11\nnote: 003\n")
         self.assertEqual(self.run_cmd("--worker", "w1"), "milestone: m31\nnote: 003\n")
 
+    def test_a_private_board_is_numbered_from_its_own_working_tree(self) -> None:
+        # Private boards never reach git: their numbers come from their own
+        # files, done/ and blocked/ included, and the public board's are not theirs.
+        touch(self.mine, ".internal/w1/m3/README.md")
+        touch(self.mine, ".internal/w1/done/m4/README.md")
+        touch(self.mine, ".internal/w1/blocked/005.md")
+        touch(self.mine, ".internal/w1/done/006.md")
+        touch(self.mine, ".internal/w1/m3/t009.md")  # a task file is not a note
+        touch(self.mine, ".internal/w2/m40/README.md")
+        self.assertEqual(self.run_cmd("--worker", ".internal/w1"), "milestone: m5\nnote: 007\n")
+        self.assertEqual(self.run_cmd("--worker", ".internal/w9"), "milestone: m1\nnote: 001\n")
+        touch(self.mine, ".internal/team/w1/m7/README.md")
+        self.assertEqual(self.run_cmd("--worker", ".internal/team/w1"), "milestone: m8\nnote: 001\n")
+        # The public w1 keeps its own numbers.
+        self.assertEqual(self.run_cmd("--worker", "w1"), "milestone: m11\nnote: 003\n")
+
+    def test_a_private_board_name_must_be_a_board(self) -> None:
+        for bad in (".internal/a/b/w1", ".internal/w1/m3", ".internal/../w1"):
+            done = subprocess.run(
+                [sys.executable, str(SCRIPT), "--root", str(self.mine), "--worker", bad],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(done.returncode, 2, bad)
+            self.assertIn("not a private board", done.stderr)
+
     def test_a_workstream_is_required(self) -> None:
         done = subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.mine)], capture_output=True, text=True)
         self.assertEqual(done.returncode, 2, done.stdout)

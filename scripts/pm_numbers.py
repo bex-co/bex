@@ -23,6 +23,28 @@ _WS = r"w\d+(?:-[a-z0-9]+)*"
 _MILESTONE = re.compile(rf"^\.pm/({_WS})/(?:(?:done|blocked)/)?m(\d+)/")
 # .pm/wN/NNN.md, also under done/ and blocked/.
 _NOTE = re.compile(rf"^\.pm/({_WS})/(?:(?:done|blocked)/)?(\d{{3}})\.md$")
+# A private board, as scripts/loopx-guard.py names one: `.internal/wN` or
+# `.internal/<dir>/wN`, gitignored and present only in its own checkout.
+PRIVATE_BOARD = re.compile(rf"\.internal/(?:\.?[A-Za-z0-9_-][A-Za-z0-9_.-]*/)?{_WS}")
+# mN/... and NNN.md inside a board, also under done/ and blocked/.
+_BOARD_MILESTONE = re.compile(r"^(?:(?:done|blocked)/)?m(\d+)/")
+_BOARD_NOTE = re.compile(r"^(?:(?:done|blocked)/)?(\d{3})\.md$")
+
+
+def private_board_numbers(root: str, board: str) -> tuple[set[int], set[int]]:
+    """The milestone and note numbers a private board uses, read from its working tree:
+    a private board never reaches git, so origin/main holds none of its items."""
+    milestones: set[int] = set()
+    notes: set[int] = set()
+    top = os.path.join(root, board)
+    for dirpath, _, names in os.walk(top):
+        for name in names:
+            rel = os.path.relpath(os.path.join(dirpath, name), top).replace(os.sep, "/")
+            if m := _BOARD_MILESTONE.match(rel):
+                milestones.add(int(m.group(1)))
+            elif m := _BOARD_NOTE.match(rel):
+                notes.add(int(m.group(1)))
+    return milestones, notes
 
 
 def milestone_numbers(paths: list[str], worker: str) -> set[int]:

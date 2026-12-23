@@ -13,7 +13,7 @@ description: 'Materialize a /pm-brainstorm proposal onto a workstream, ship the 
 
 Parse from `$ARGUMENTS`:
 
-- **`<wN>`** (required) — the last `wN` token. If there is none, **STOP** and ask which workstream; never guess.
+- **`<wN>`** (required) — the last `wN` token. If there is none, **STOP** and ask which workstream; never guess. A private board, `.internal/wN` or `.internal/<dir>/wN` ([`/loopx` § Private boards](../loopx/SKILL.md#private-boards)), is one token: it names that board, never the public `.pm/wN`.
 - **`--no-listen`** (optional, after `<wN>`) — passed through to `/loopx` in step 4, so the run ends when the queue is drained instead of listening for more.
 - **`<selection>`** — `them all`, `all` or empty selects every numbered item in the proposal's **Summary (priority order)** plus the existing-item actions in its `/pm` hand-off (e.g. `/pm unblock …` of items whose gate cleared). Item numbers (`1,3`, `2-4`) select only those items; a hand-off action is included only when named.
 
@@ -35,6 +35,8 @@ Parse from `$ARGUMENTS`:
 5. Run `bash scripts/prettier-md.sh`, then verify task ids match paths, README lines and `(N tasks)` counts, links and `depends_on`.
 
 ## 3. Ship the filing
+
+**A private board skips this step:** its filing stays local and is never staged, so there is no commit, and step 4 runs `/loopx .internal/wN` straight away.
 
 Invoke `/land` for this board-only change, staging only the files step 2 wrote: one `docs(pm): file <ids> (from /pm-brainstorm for <wN>)` commit. Invoking `/pmx` is the user's explicit request to ship this filing and the items `/loopx` lands. Shipping before the drain puts the items on `origin/main` where other sessions see them, and keeps `/loopx`'s per-item commits free of filing noise.
 

@@ -25,6 +25,11 @@ working tree (uncommitted and untracked files too), and prints one more.
 
 Prints "milestone: mN" (the next `.pm/wN/mN/`) and "note: NNN" (the next inbox
 note `.pm/wN/NNN.md`). Exit 0, or 2 when the base cannot be read.
+
+A private board (`--worker .internal/wN` or `.internal/<dir>/wN`, see
+`.claude/skills/loopx/SKILL.md` § Private boards) is numbered from its own
+working tree, done/ and blocked/ included, and nothing is fetched: it never
+reaches git.
 """
 
 from __future__ import annotations
@@ -45,6 +50,14 @@ def main() -> int:
     parser.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     args = parser.parse_args()
     root = os.path.abspath(args.root)
+    if args.worker.startswith(".internal/"):
+        if not pm_numbers.PRIVATE_BOARD.fullmatch(args.worker):
+            print(f"{args.worker!r} is not a private board like .internal/w2 or .internal/<dir>/w2", file=sys.stderr)
+            return 2
+        milestones, notes = pm_numbers.private_board_numbers(root, args.worker)
+        print(f"milestone: m{pm_numbers.next_free(milestones)}")
+        print(f"note: {pm_numbers.next_free(notes):03d}")
+        return 0
     remote, _, branch = args.base.partition("/")
     if not args.no_fetch and branch:
         fetched = subprocess.run(["git", "-C", root, "fetch", "-q", remote, branch], capture_output=True, text=True)
