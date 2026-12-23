@@ -81,12 +81,10 @@ Do the actual engineering, task by task, in `depends_on` order:
 - Follow the root `AGENTS.md`. Conventions (id minting, license headers, `.env.example` sync, prettier, skill layout, import DAG) are checks: `make lint`, the suites and `scripts/ship-gates.sh` name each violation.
 - Keep a running list of the user-visible choices you make ([Decisions the user will meet](#decisions-the-user-will-meet)) as you make them, not from memory at the end. Each goes in the result block's `decisions:`. Recording it in an ADR, a ledger or the item does not replace that.
 - Milestones ship features **end to end**: include the frontend tasks alongside the backend ones; do not stop at the API.
-- Run the suites the change touches and make them pass before considering a task done. Never mark a task complete on unverified code.
-  - `lego/operator/`, `lego/types/` → `make test` (from `lego/operator/`); the ship gate also runs the operator tests a push reaches, and a failing one stops the push
-  - `lego/backend/` → `cd lego/backend && go test ./...`
-  - `lego/cli/` → `cd lego/cli && go test ./...`
-  - any Go module → `make lint` (from `lego/operator/`)
-  - `dashboard/` → `yarn lint` and `yarn test`
+- Test what the change touches while you work; never mark a task complete on unverified code. Do not run a whole suite by hand: the ship gate runs every test the push can reach, once, before it ships, and CI and the deploy run the suites in full.
+  - `lego/` modules → `go test` on the packages you changed and the ones that use what you changed; in `lego/operator/`, after a type or marker change, `make manifests generate`
+  - any Go module → `make lint` (from `lego/operator/`), once, before you commit
+  - `dashboard/` → `yarn vitest related --run <changed src files>`; the gate runs `yarn lint`
   - `scripts/` → the script's own `*.test.sh` or `test_*.py`
   - skills → `bash scripts/skill-layout-validate.sh`
   - markdown → `bash scripts/prettier-md.sh` on the files you touched

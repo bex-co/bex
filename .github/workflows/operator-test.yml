@@ -79,12 +79,14 @@ on:
 permissions:
   contents: read
 
-# A PR's newer push cancels its superseded run; each main push runs to the
-# end, so every code push gets its own verdict. Inside deploy.yml's
-# workflow_call `github.workflow` names the caller, so the group uses a fixed
-# prefix and the caller's run id: deploy runs never cancel each other's gates.
+# A PR's newer push cancels its superseded run. Main runs one at a time with
+# the newest push waiting, and `gate` batches the pushes that land soon after a
+# pass: 40 full backend runs in six hours held other jobs up to 45 minutes at
+# the organization's 20-job limit. Inside deploy.yml's workflow_call
+# `github.workflow` names the caller, so its group is the caller's run id:
+# deploy runs never cancel each other's gates.
 concurrency:
-  group: operator-test-${{ github.head_ref || github.run_id }}
+  group: operator-test-${{ github.workflow == 'test (operator)' && (github.head_ref || github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # `make test` took about 24 minutes on one runner, 17 of them the controller
@@ -95,9 +97,38 @@ concurrency:
 # this workflow and still gets one result: a reusable workflow fails when any
 # of its jobs fails. `make test` stays the local entry point.
 jobs:
-  checks:
+  # Whether this run tests anything (scripts/suite_due.py): a pull request and
+  # deploy.yml's call always do; a main push does unless the suite passed there
+  # in the last 30 minutes. After a failure every push does.
+  gate:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ github.workflow != 'test (operator)' || github.event_name != 'push' || steps.due.outputs.run != 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.workflow == 'test (operator)' && github.event_name == 'push'
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/suite_due.py
+          persist-credentials: false
+      - id: due
+        if: github.workflow == 'test (operator)' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -B scripts/suite_due.py operator-test.yml >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: gate
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: needs.gate.outputs.run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
@@ -197,8 +228,9 @@ jobs:
           test -d "$assets"
           KUBEBUILDER_ASSETS="$assets" LC_ALL=C go test -timeout 30m $(go list ./... | grep -v /e2e) -skip '^TestControllers$'
   controller:
+    needs: gate
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.gate.outputs.run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
@@ -256,8 +288,9 @@ jobs:
           KUBEBUILDER_ASSETS="$assets" LC_ALL=C go test -timeout 30m ./internal/controller -run '^TestControllers$' -args "${focus[@]}"
 
   race:
+    needs: gate
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.gate.outputs.run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:

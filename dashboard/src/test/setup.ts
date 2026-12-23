@@ -285,22 +285,25 @@ afterEach(() => {
 // draws no recommendation; the recommendation's tests override per file with
 // vi.mocked(useOidcRecommendedProviders).mockReturnValue, which the reset below
 // undoes after each test, and the hook's own test unmocks it.
+// The mock is hoisted rather than imported below: importing the module here
+// would load the actual one, and Apollo with it, before every test file.
+const { useOidcRecommendedProviders } = vi.hoisted(() => ({
+  useOidcRecommendedProviders: vi.fn(() => ({
+    providers: [],
+    loading: false,
+  })),
+}));
 vi.mock(
   "@/features/services/hooks/use-oidc-recommendation",
   async (importOriginal) => ({
     ...(await importOriginal<
       typeof import("@/features/services/hooks/use-oidc-recommendation")
     >()),
-    useOidcRecommendedProviders: vi.fn(() => ({
-      providers: [],
-      loading: false,
-    })),
+    useOidcRecommendedProviders,
   }),
 );
 afterEach(() => {
-  if (vi.isMockFunction(useOidcRecommendedProviders)) {
-    vi.mocked(useOidcRecommendedProviders).mockReset();
-  }
+  useOidcRecommendedProviders.mockReset();
 });
 
 // An empty log explorer reads its newest line and the plan's window (w4/m884)
@@ -347,7 +350,6 @@ import { useCachedLinkableServices } from "@/features/build-sources/hooks/use-ca
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
-import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import { useMostRecentLog } from "@/features/logs/hooks/use-most-recent-log";
 import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
 import enResources from "@/i18n/resources-en";

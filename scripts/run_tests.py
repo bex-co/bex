@@ -16,7 +16,8 @@
 
 A test is a tracked file under scripts/ named `*.test.sh` (run with bash),
 `test_*.py` (python3 -B -m unittest) or `*.test.mjs` (node --test). This runs
-each from the repository root, in path order, and fails when one fails.
+each from the repository root, a few at once (each keeps to files of its own),
+and fails when one fails.
 
 Every test runs somewhere. One that another workflow or script runs, because
 that job has what it needs or triggers on what it reads, is in ELSEWHERE with
@@ -30,12 +31,13 @@ does not run, and a file named like a test that no pattern matches
 scripts/ci_test_inputs.py follows `selected`, so scripts.yml's trigger paths
 still cover every file the tests this runs read.
 
-  python3 -B scripts/run_tests.py [--list] [FILTER ...]   # FILTER: part of a test's path
+  python3 -B scripts/run_tests.py [--list] [--jobs N] [FILTER ...]   # FILTER: part of a test's path
 """
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import os
 import pathlib
 import re
@@ -104,6 +106,10 @@ ELSEWHERE = {
 
 # Tests no CI job runs: test -> why, and what it takes to run it by hand.
 MANUAL: dict[str, str] = {}
+
+# The tests that take over a minute on a hosted runner.
+SLOWEST = {"scripts/clusterapi-validate.test.sh", "scripts/ship-gates.test.sh", "scripts/render-schema-drift.test.sh",
+           "scripts/ops/render-examples-live.test.sh", "scripts/test_loopx_guard.py"}
 
 WORKFLOWS = ".github/workflows/"
 _NEAR_MISS = re.compile(r"[-_.](self-)?test\.(sh|py|mjs|js|cjs)$|\.test\.(js|cjs)$|/test[-_][^/]*\.(sh|mjs|js|cjs)$")
@@ -208,39 +214,37 @@ def command(path: str) -> list[str]:
     }[kind(path)]
 
 
-def execute(repo: pathlib.Path, test: str, capture: bool) -> tuple[int, str]:
-    """Exit code and, when captured, combined output; 127 when the interpreter is missing."""
+def execute(repo: pathlib.Path, test: str) -> tuple[int, str, float]:
+    """Exit code, combined output and seconds; 127 when the interpreter is missing."""
+    start = time.monotonic()
     try:
         done = subprocess.run(command(test), cwd=repo, stdin=subprocess.DEVNULL, text=True, errors="replace",
-                              stdout=subprocess.PIPE if capture else None,
-                              stderr=subprocess.STDOUT if capture else None)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as exc:
-        print(f"run-tests: cannot run {test}: {exc}", flush=True)
-        return 127, ""
-    return done.returncode, done.stdout or ""
+        return 127, f"run-tests: cannot run {test}: {exc}", time.monotonic() - start
+    return done.returncode, done.stdout, time.monotonic() - start
 
 
-def run(repo: pathlib.Path, tests: list[str]) -> int:
-    """Run each test; on GitHub Actions stream it in a log group, elsewhere show only a failure's output."""
+def run(repo: pathlib.Path, tests: list[str], jobs: int = 1) -> int:
+    """Run the tests, jobs at once, and report them in path order: on GitHub Actions each in a log
+    group, elsewhere only a failure's output."""
     actions = os.environ.get("GITHUB_ACTIONS") == "true"
     failed = []
-    for test in tests:
-        start = time.monotonic()
-        if actions:
-            print(f"::group::{test}", flush=True)
-        code, output = execute(repo, test, capture=not actions)
-        if actions:
-            # On a line of its own even when the test's last output has no newline.
-            print("\n::endgroup::", flush=True)
-        seconds = time.monotonic() - start
-        if code == 0:
-            print(f"PASS {test} ({seconds:.1f}s)", flush=True)
-            continue
-        failed.append(test)
-        if actions:
-            print(f"::error file={test}::{test} failed (exit {code})", flush=True)
-        else:
-            print(f"FAIL {test} (exit {code}, {seconds:.1f}s)\n{output.rstrip()}\n", flush=True)
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        # The slowest start first, so none of them is left running alone at the end.
+        started = {test: pool.submit(execute, repo, test) for test in sorted(tests, key=lambda t: t not in SLOWEST)}
+        for test in tests:
+            code, output, seconds = started[test].result()
+            if actions:
+                print(f"::group::{test}\n{output.rstrip()}\n::endgroup::", flush=True)
+            if code == 0:
+                print(f"PASS {test} ({seconds:.1f}s)", flush=True)
+                continue
+            failed.append(test)
+            if actions:
+                print(f"::error file={test}::{test} failed (exit {code})", flush=True)
+            else:
+                print(f"FAIL {test} (exit {code}, {seconds:.1f}s)\n{output.rstrip()}\n", flush=True)
     print(f"run-tests: {len(tests) - len(failed)} passed, {len(failed)} failed; "
           f"{len(ELSEWHERE)} run by other jobs, {len(MANUAL)} by hand", flush=True)
     for test in failed:
@@ -252,6 +256,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", default=str(pathlib.Path(__file__).resolve().parent.parent))
     parser.add_argument("--list", action="store_true", help="print the tests this would run, and run none")
+    parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="tests to run at once")
     parser.add_argument("filters", nargs="*", help="run only the tests whose path contains one of these")
     args = parser.parse_args(argv)
     repo = pathlib.Path(args.repo)
@@ -271,7 +276,7 @@ def main(argv: list[str]) -> int:
     if args.list:
         print("\n".join(tests), flush=True)
     else:
-        code = run(repo, tests)
+        code = run(repo, tests, args.jobs)
     for problem in found:
         print(f"FAIL: {problem}", file=sys.stderr)
     return 1 if found else code

@@ -60,21 +60,33 @@ env:
 
 jobs:
   # --- gates: all product + carried-controller tests pass before any image build ---
-  # Each suite also runs on every push touching its inputs, in its own
-  # workflow; here it runs again on the exact commit being deployed.
+  # Each suite also runs on pushes touching its inputs, batched, in its own
+  # workflow; here it always runs, on the exact commit being deployed.
   test-backend:
     needs: changes
     if: needs.changes.outputs.deploy == 'true' && github.ref == 'refs/heads/main'
+    # The suite's gate job asks for actions: read, which a caller must grant.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/backend-test.yml
 
   test-operator:
     needs: changes
     if: needs.changes.outputs.deploy == 'true' && github.ref == 'refs/heads/main'
+    # The suite's gate job asks for actions: read, which a caller must grant.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/operator-test.yml
 
   test-dashboard:
     needs: changes
     if: needs.changes.outputs.deploy == 'true' && github.ref == 'refs/heads/main'
+    # The suite's gate job asks for actions: read, which a caller must grant.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/dashboard-test.yml
 
   test-opensandbox-controller:

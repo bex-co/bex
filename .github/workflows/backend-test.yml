@@ -167,12 +167,14 @@ on:
 permissions:
   contents: read
 
-# A PR's newer push cancels its superseded run; each main push runs to the
-# end, so every code push gets its own verdict. Inside deploy.yml's
-# workflow_call `github.workflow` names the caller, so the group uses a fixed
-# prefix and the caller's run id: deploy runs never cancel each other's gates.
+# A PR's newer push cancels its superseded run. Main runs one at a time with
+# the newest push waiting, and `gate` batches the pushes that land soon after a
+# pass: 40 full backend runs in six hours held other jobs up to 45 minutes at
+# the organization's 20-job limit. Inside deploy.yml's workflow_call
+# `github.workflow` names the caller, so its group is the caller's run id:
+# deploy runs never cancel each other's gates.
 concurrency:
-  group: backend-test-${{ github.head_ref || github.run_id }}
+  group: backend-test-${{ github.workflow == 'test (backend)' && (github.head_ref || github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # `go test -p 1 ./...` took about 15 of the job's 17 minutes: every package ran
@@ -185,9 +187,39 @@ concurrency:
 # checks the whole Render response corpus the jobs recorded. deploy.yml calls
 # this workflow and still gets one result: it fails when any job fails.
 jobs:
-  unit:
+  # Whether this run tests anything (scripts/suite_due.py): a pull request and
+  # deploy.yml's call always do; a main push does unless the suite passed there
+  # in the last 30 minutes. After a failure every push does.
+  gate:
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ github.workflow != 'test (backend)' || github.event_name != 'push' || steps.due.outputs.run != 'false' }}
+      base: ${{ steps.due.outputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.workflow == 'test (backend)' && github.event_name == 'push'
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/suite_due.py
+          persist-credentials: false
+      - id: due
+        if: github.workflow == 'test (backend)' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -B scripts/suite_due.py backend-test.yml >> "$GITHUB_OUTPUT"
+
+  unit:
+    needs: gate
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: needs.gate.outputs.run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
@@ -218,13 +250,14 @@ jobs:
       # base: a database already past a number skips a lower one for good,
       # while this job's fresh database applies it and stays green (w4/701:
       # 0283 landed below production's 0284). The base is the pull request's
-      # base branch tip or the pushed range's start. Only in this workflow's
+      # base branch tip or the last commit this suite passed on main, so the
+      # pushes batched since are checked too. Only in this workflow's
       # own runs, like the trigger-path check: deploy.yml's call carries no
       # range of its own.
       - name: new migrations number above the base's highest
         if: github.workflow == 'test (backend)'
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || needs.gate.outputs.base || github.event.before }}
         run: |
           if [ -z "$BASE" ] || [ -z "${BASE//0/}" ]; then
             echo "no base commit to compare against"
@@ -292,8 +325,9 @@ jobs:
           scripts/test_stripe_customer_names.py
 
   integration:
+    needs: gate
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.gate.outputs.run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
@@ -524,9 +558,9 @@ jobs:
         run: docker rm -f backend-test-postgres backend-test-openbao backend-test-loki
 
   render-sdk:
-    needs: [unit, integration]
+    needs: [gate, unit, integration]
     # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.gate.outputs.run == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:

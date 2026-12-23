@@ -7,8 +7,8 @@
 #   1. Main's CI status is reported, never enforced (user decision
 #      2026-10-21: never stop or wait because main is red). When the newest
 #      completed (not cancelled, skipped or neutral) run on main of
-#      `deploy (bex via Argo)` or of a test suite (each runs on every main push
-#      touching its inputs) failed or timed out, the gate prints a warning
+#      `deploy (bex via Argo)` or of a test suite (each runs on main pushes touching
+#      its inputs, batched after a pass) failed or timed out, the gate prints a warning
 #      naming it so the caller pauses to fix CI first, then ships either way.
 #      Pass --fixes-red-main when this push is that fix: it only changes the
 #      message. One read per workflow, no waiting.
@@ -25,7 +25,7 @@
 #      tests the push can reach (`vitest related` on its changed src/ files plus
 #      every test that reads a file from disk, scripts/dashboard_test_selection.py;
 #      the full `yarn test` when it changes config, dependencies or src/test/).
-#      dashboard-test.yml runs the full suite after the push. Blocks: four red
+#      dashboard-test.yml runs the full suite on main. Blocks: four red
 #      mains in two days were dashboard pushes nothing checked before CI (w6/m159).
 #   4. A commit in the push adds a build artifact or evidence dump: a blob over
 #      1 MiB or a binary/archive under .pm/ (scripts/repo-artifact-guard.sh,
