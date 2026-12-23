@@ -494,7 +494,7 @@ A Dockerfile build's log is BuildKit's transcript, and Render's ends it with the
 
 - **What it costs.** The verdict of a Dockerfile build waits for the cache's export again: p50 7.1 s and p90 66 s over the 7 days to 2026-12-15, the figures the w22/m1174 amendment took off. Render's own captures show the same wait (`#28 DONE 10.6s`, `#21 DONE 19.3s`).
 - **What it keeps.** No second solve runs, so a Dockerfile build's BuildKit has ended before its push starts, and runs no solve beside it; `cache-save` starts with the push, as it did under the w33/m569 amendment. `ignore-error=true` keeps a failed export from failing the image's solve, and `cache-save` stores nothing without the layout's `index.json`.
-- **Verified locally (2026-12-22),** with the generated wrapper on the pinned BuildKit `v0.30.0` in Docker, privileged, cold and then importing the cache it exported: `#6 exporting to oci image format` … `#6 DONE`, then `#7 exporting cache to client directory` … `writing cache image manifest sha256:… done`, `#7 DONE`, and `/cache-out/index.json` was written before `/output/bex-image-ready`. Production: [w22/117](../.pm/w22/blocked/117.md).
+- **Verified locally (2026-12-22),** with the generated wrapper on the pinned BuildKit `v0.30.0` in Docker, privileged, cold and then importing the cache it exported: `#6 exporting to oci image format` … `#6 DONE`, then `#7 exporting cache to client directory` … `writing cache image manifest sha256:… done`, `#7 DONE`, and `/cache-out/index.json` was written before `/output/bex-image-ready`. Production: [w22/117](../.pm/w22/done/117.md).
 
 ### D4 — Registry hardening for the build path
 
