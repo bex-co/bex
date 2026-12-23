@@ -851,6 +851,11 @@ const enAgentSessions: Record<string, TranslationEntry> = {
     message: 'Egress allowlist entry "{entry}" is invalid: {reason}',
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
   },
+  "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID_unnamed": {
+    message: "An egress allowlist entry is invalid: {reason}",
+    description:
+      "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID when the request sent no list to name the entry from",
+  },
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE": {
     message: "The egress allowlist can't be changed after the session starts.",
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE",

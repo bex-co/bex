@@ -345,3 +345,18 @@ export function planLimitExtensions(
     limit: Number(ext["limit"] ?? 0),
   };
 }
+
+/**
+ * The entry of the list a request sent that a refusal's `index` names, or
+ * undefined when the refusal names none or the list has no such entry. A
+ * refusal repeats no value it refused (ADR006, w22/m1215), so a form names a
+ * refused entry from what it sent.
+ */
+export function refusedEntry(
+  sent: readonly string[] | null | undefined,
+  index: unknown,
+): string | undefined {
+  return typeof index === "number" && Number.isInteger(index)
+    ? sent?.[index]
+    : undefined;
+}

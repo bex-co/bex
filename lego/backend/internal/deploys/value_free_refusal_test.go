@@ -88,6 +88,24 @@ func TestTriggerRefusalsNeverEchoTheValue(t *testing.T) {
 		}
 	})
 
+	// w22/m1215: a reference the grammar or the registry policy refuses is
+	// refused by rule, in the reference, the digest or the registry host.
+	t.Run("imageUrl the grammar or the registry policy refuses", func(t *testing.T) {
+		svc, _ := newService(newFakeStore(), sampleApp("web", "srv-1"))
+		lower := strings.ToLower(valueFreeMarker)
+		for _, image := range []string{
+			"docker.io/" + valueFreeMarker + "/web:v1",
+			"docker.io/library/web@sha256:" + lower,
+			lower + ".lan/library/web:v1",
+		} {
+			_, err := svc.Trigger(ctx, "web", TriggerParams{ImageURL: image})
+			assertValueFree(t, err, core.ErrBadRequest, "")
+			if !strings.HasPrefix(err.Error(), "bad request: imageUrl: image ") {
+				t.Errorf("err = %q, want the field and its rule", err)
+			}
+		}
+	})
+
 	t.Run("commitId the repository does not have", func(t *testing.T) {
 		svc, _ := newService(newFakeStore(), repoApp("web", "srv-1", "main"))
 		svc.Commits = &fakeResolver{err: store.ErrCommitNotFound}

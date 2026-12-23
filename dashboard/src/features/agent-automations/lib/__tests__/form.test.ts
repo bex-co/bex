@@ -411,4 +411,43 @@ describe("the gh binding", () => {
       code: "AGENT_AUTOMATION_GITHUB_CLI_LOCKED",
     });
   });
+
+  // w22/m1215: the refusal names the entry's index; the form names the entry
+  // the template it saved carried there, never one the server sent, and
+  // words the refusal without one when the template has none there.
+  it("names a refused egress entry from the template it saved", () => {
+    const sent = toAutomationInput({
+      ...emptyFormValues(),
+      name: "nightly",
+      task: "triage",
+      carried: { egressAllowlist: ["docs.example.com", "http://x"] },
+    });
+    const refusal = (params: Record<string, unknown>) =>
+      mapAutomationError(
+        codedGraphQLError(
+          "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
+          { reason: "not_a_hostname", ...params },
+          "use an exact hostname without a scheme",
+        ),
+        "Couldn't save",
+        sent,
+      );
+    expect(refusal({ index: 1 })).toEqual({
+      target: "general",
+      message: "Use an exact hostname without a scheme",
+      messageKey: "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
+      messageParams: { entry: "http://x", reason: "not_a_hostname" },
+      code: "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
+    });
+    for (const params of [{}, { index: 2 }, { entry: "sk-live-server-sent" }]) {
+      expect(refusal(params)).toEqual({
+        target: "general",
+        message: "Use an exact hostname without a scheme",
+        messageKey:
+          "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID_unnamed",
+        messageParams: { reason: "not_a_hostname" },
+        code: "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
+      });
+    }
+  });
 });

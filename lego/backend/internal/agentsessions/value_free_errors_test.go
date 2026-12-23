@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -397,4 +398,107 @@ func TestAutomationRefusalsDoNotRepeatTheValue(t *testing.T) {
 		t.Errorf("GraphQL cron = %s", errs)
 	}
 	withoutTheValue(t, "GraphQL cron", errs)
+}
+
+// w22/m1215: an egress refusal names the entry by its index in the list the
+// caller sent, never its value: the agent environment's customHosts on every
+// surface, and a session's egressAllowlist. A list the caller did not send in
+// that order, the workspace's hosts merged with the request's, names none.
+func TestEgressRefusalsNameTheIndexNotTheValue(t *testing.T) {
+	host := strings.ToLower(marker) + ".example.com"
+	for _, tc := range []struct {
+		name   string
+		hosts  []any
+		reason string
+		index  int
+	}{
+		{"whitespace", []any{"docs.example.com", host + " "}, "whitespace", 1},
+		{"scheme", []any{"https://" + host}, "not_a_hostname", 0},
+		{"private name", []any{"docs.example.com", strings.ToLower(marker) + ".internal"}, "private_name", 1},
+		{"duplicate", []any{host, "docs.example.com", strings.ToUpper(host)}, "duplicate", 2},
+		{"github baseline", []any{host, "docs.example.com", "github.com"}, "already_baseline", 2},
+		{"model provider", []any{host, "api.anthropic.com"}, "already_baseline", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := environmentService("tea-a", newFakeEnvironments())
+			body := map[string]any{"customHosts": tc.hosts}
+			var input EnvironmentInput
+			raw, _ := json.Marshal(body)
+			if err := json.Unmarshal(raw, &input); err != nil {
+				t.Fatal(err)
+			}
+			_, err := svc.UpdateEnvironment(caller("admin"), "tea-a", input)
+			coded := refusedWithoutTheValue(t, "service", err, "AGENT_ENVIRONMENT_HOSTS_INVALID", core.ErrBadRequest)
+			if coded.Params["field"] != "customHosts" || coded.Params["reason"] != tc.reason || coded.Params["index"] != tc.index {
+				t.Errorf("params = %v, want customHosts %s at %d", coded.Params, tc.reason, tc.index)
+			}
+
+			a := newModelSurfaces(t, svc).a
+			if status, code, out := restRefusal(a, http.MethodPatch, "/v1/agent-environment?ownerId=tea-a", body, "admin"); status != http.StatusBadRequest || code != "AGENT_ENVIRONMENT_HOSTS_INVALID" {
+				t.Errorf("REST = %d %s", status, out)
+			} else {
+				withoutTheValue(t, "REST", out)
+			}
+			if _, text := a.mcp("update_agent_environment", withOwner(body), "admin"); !strings.HasPrefix(text, "AGENT_ENVIRONMENT_HOSTS_INVALID: ") {
+				t.Errorf("MCP = %q", text)
+			} else {
+				withoutTheValue(t, "MCP", text)
+			}
+			code, errs := gqlRefusal(t, svc, "admin", `mutation($input: AgentEnvironmentInput!) { updateAgentEnvironment(ownerId: "tea-a", input: $input) { customHosts } }`,
+				map[string]any{"input": body})
+			if code != "AGENT_ENVIRONMENT_HOSTS_INVALID" || !strings.Contains(errs, fmt.Sprintf(`"index":%d`, tc.index)) {
+				t.Errorf("GraphQL = %s, want the index %d", errs, tc.index)
+			}
+			withoutTheValue(t, "GraphQL", errs)
+		})
+	}
+
+	svc, _, _ := sessionWithEnvironment(t, nil)
+	in := createInput()
+	in.AgentConfig = AgentConfig{Agent: "claude", Task: "fix the tests"}
+	in.EgressAllowlist = []string{"docs.example.com", "https://" + host}
+	_, err := svc.Create(caller("alice"), in)
+	if coded := refusedWithoutTheValue(t, "egressAllowlist", err, "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID", core.ErrBadRequest); coded.Params["index"] != 1 {
+		t.Errorf("egressAllowlist params = %v, want index 1", coded.Params)
+	}
+
+	// A workspace host saved before a rule tightened fails only in the merged
+	// list, where a position names nothing the caller sent.
+	_, _, err = createEgress(AgentConfig{Agent: "codex"}, []string{"a.example.com", strings.ToLower(marker) + ".internal"}, []string{"b.example.com"}, false)
+	if coded := refusedWithoutTheValue(t, "merged", err, "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID", core.ErrBadRequest); coded.Params["reason"] != "private_name" {
+		t.Errorf("merged params = %v, want private_name", coded.Params)
+	} else if _, named := coded.Params["index"]; named {
+		t.Errorf("merged params = %v, want no index", coded.Params)
+	}
+}
+
+// w22/m1215: an outputSchema the JSON Schema compiler refuses is named by
+// the rule, and where the compiler places it by the JSON pointer and the
+// metaschema keyword, never by the compiler's text, which quotes a $ref's URL,
+// a pattern or the value that failed.
+func TestOutputSchemaRefusalsNameTheRuleNotTheValue(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		schema map[string]any
+		want   string
+	}{
+		{"a remote $ref", map[string]any{"$ref": "https://" + marker + ".example/s.json"}, "$ref must point inside the schema"},
+		{"a relative $ref", map[string]any{"properties": map[string]any{"a": map[string]any{"$ref": marker + ".json"}}}, "$ref must point inside the schema"},
+		{"a dangling local $ref", map[string]any{"$ref": "#/$defs/" + marker}, "$ref must name a location the schema has"},
+		{"a malformed pattern", map[string]any{"properties": map[string]any{"a": map[string]any{"pattern": "(" + marker}}}, "/properties/a/pattern fails the JSON Schema 2020-12 metaschema's format rule"},
+		{"an anchor", map[string]any{"$anchor": "1" + marker}, "/$anchor fails the JSON Schema 2020-12 metaschema's pattern rule"},
+		{"an enum that is not a list", map[string]any{"enum": marker}, "/enum fails the JSON Schema 2020-12 metaschema's type rule"},
+		{"another dialect", map[string]any{"$schema": "https://" + marker + ".example/schema"}, "$schema must be " + outputSchemaDialect},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, _, _ := fixture()
+			req := createInput()
+			req.OutputSchema = tc.schema
+			_, err := svc.Create(caller("alice"), req)
+			coded := refusedWithoutTheValue(t, "Create outputSchema", err, codeOutputSchemaInvalid, core.ErrBadRequest)
+			if !strings.Contains(coded.Error(), tc.want) {
+				t.Errorf("Create outputSchema = %q, want it to name %q", coded.Error(), tc.want)
+			}
+		})
+	}
 }

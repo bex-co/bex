@@ -14,7 +14,9 @@ import {
   githubCliAutomationsErrorKey,
   githubCliErrorKey,
   githubCliMandatoryErrorKey,
+  hostsProblemMessage,
   idleTimeoutErrorKey,
+  MAX_CUSTOM_HOSTS,
   modelKeyErrorKey,
   normalizeModelKey,
   parseHostLines,
@@ -154,8 +156,9 @@ describe("saveErrorFrom", () => {
         codedGraphQLError("AGENT_ENVIRONMENT_HOSTS_INVALID", {
           field: "customHosts",
           reason: "private_name",
-          entry: "db.internal.example",
+          index: 1,
         }),
+        { customHosts: ["api.example.com", "db.internal.example"] },
       ),
     ).toEqual({
       field: "hosts",
@@ -521,6 +524,57 @@ describe("parseIdleTimeout", () => {
     );
     expect(idleTimeoutErrorKey(uncodedGraphQLError("boom"))).toBe(
       "agentEnvironment.idleTimeoutSaveFailed",
+    );
+  });
+});
+
+// w22/m1215: a host refusal repeats no value; the page names the host this
+// save sent at the refusal's index, and never one the server sent.
+describe("a refused custom host", () => {
+  const refusal = (params: Record<string, unknown>) =>
+    saveErrorFrom(
+      codedGraphQLError("AGENT_ENVIRONMENT_HOSTS_INVALID", {
+        field: "customHosts",
+        ...params,
+      }),
+      { customHosts: ["api.example.com", " db.example.com"] },
+    );
+
+  it("is the host the save sent at the refusal's index", () => {
+    const err = refusal({ reason: "whitespace", index: 1 });
+    expect(err).toEqual({
+      field: "hosts",
+      problem: { reason: "whitespace", entry: " db.example.com" },
+    });
+    expect(
+      err.field === "hosts" ? hostsProblemMessage(err.problem) : null,
+    ).toEqual({
+      key: "agentEnvironment.hostsError.whitespace",
+      params: { entry: " db.example.com", max: MAX_CUSTOM_HOSTS },
+    });
+  });
+
+  it("names no host without an index the sent list has", () => {
+    for (const params of [
+      { reason: "whitespace" },
+      { reason: "whitespace", index: 2 },
+      { reason: "whitespace", index: "1" },
+      { reason: "whitespace", entry: "sk-live-server-sent" },
+    ]) {
+      const err = refusal(params);
+      expect(err).toEqual({
+        field: "hosts",
+        problem: { reason: "whitespace", entry: undefined },
+      });
+      expect(
+        err.field === "hosts" ? hostsProblemMessage(err.problem).key : null,
+      ).toBe("agentEnvironment.hostsError.invalid");
+    }
+  });
+
+  it("keeps the copy of a reason that names no host", () => {
+    expect(hostsProblemMessage({ reason: "too_many_entries" }).key).toBe(
+      "agentEnvironment.hostsError.too_many_entries",
     );
   });
 });

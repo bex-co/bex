@@ -162,7 +162,7 @@ export interface UseAgentSessionMutationsResult {
  * runs `no-cache` (the polled queries own the cache) and re-throws through
  * `toAgentSessionError`, so a caller catches a typed `AgentSessionError` (coded
  * `AGENT_SESSION_*`: an unconfigured platform, egress errors carrying
- * `{reason, entry}`) — never a raw Apollo error. bex-api authorizes + mints; the browser presents the returned
+ * `{reason, index}`) — never a raw Apollo error. bex-api authorizes + mints; the browser presents the returned
  * ticket to the m43 stream endpoint (t002).
  */
 
@@ -369,7 +369,9 @@ export function useAgentSessionMutations(): UseAgentSessionMutationsResult {
         }
         return result;
       } catch (err) {
-        throw toAgentSessionError(err);
+        throw toAgentSessionError(err, {
+          egressAllowlist: options?.egressAllowlist,
+        });
       }
     },
     [client, paymentGate, steerMutation, reconcileSession],

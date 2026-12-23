@@ -367,32 +367,35 @@ func discoverBlueprintFileAtCommit(ctx context.Context, fetcher BlueprintFetcher
 // GitHub app was uninstalled" both read as `github: unexpected status 404`, and
 // a missing file quoted the pinned commit SHA at the user. Nothing this
 // function returns contains upstream vocabulary or a SHA — the message is built
-// here from the caller's own inputs, never from err.Error().
-func classifyBlueprintFetchError(err error, repo, requestedPath, branch string) (BlueprintPreviewReason, string) {
-	return classifyBlueprintFetchErrorAt(err, repo, requestedPath, branch, fmt.Sprintf("on branch %q", branch))
+// here, never from err.Error(). Nor does it repeat the caller's branch, path
+// or commit, any of which may be a secret pasted into the wrong field
+// (ADR006, w22/m1215); the reason code says which one is wrong.
+func classifyBlueprintFetchError(err error, repo string) (BlueprintPreviewReason, string) {
+	return classifyBlueprintFetchErrorAt(err, repo, onTheBranch)
 }
 
+// The revision a Blueprint file was read at, as a fetch refusal names it: a
+// branch tip, or a commit the caller pinned (w34-routine/279).
+const (
+	onTheBranch    = "on the branch"
+	atPinnedCommit = "at the pinned commit"
+)
+
 // classifyBlueprintFetchErrorAt is classifyBlueprintFetchError with the
-// revision the file was read at spelled out: "on branch …" for a branch tip,
-// "at commit …" for a commit the caller pinned (w34-routine/279).
-func classifyBlueprintFetchErrorAt(err error, repo, requestedPath, branch, revision string) (BlueprintPreviewReason, string) {
-	displayPath := requestedPath
-	if displayPath == "" {
-		displayPath = CanonicalBlueprintFilename
-	}
+// revision the file was read at, onTheBranch or atPinnedCommit.
+func classifyBlueprintFetchErrorAt(err error, repo, revision string) (BlueprintPreviewReason, string) {
 	switch {
 	case errors.Is(err, ErrBlueprintFilenameAmbiguous):
 		return BlueprintFetchAmbiguousFilename, fmt.Sprintf(
 			"This repository has both %s and %s %s. Remove one, or name the file explicitly.",
 			CanonicalBlueprintFilename, LegacyBlueprintFilename, revision)
 	case errors.Is(err, github.ErrBranchNotFound):
-		return BlueprintFetchBranchNotFound, fmt.Sprintf("Branch %q does not exist in this repository.", branch)
+		return BlueprintFetchBranchNotFound, "The branch does not exist in this repository."
 	case errors.Is(err, github.ErrRepoNotFoundOrNoAccess):
 		return BlueprintFetchRepoNotFound, blueprintWordingFor(repo).repoNotFound
 	case errors.Is(err, github.ErrFileTooLarge):
-		return BlueprintFetchFileTooLarge, fmt.Sprintf(
-			"Blueprint file %q is larger than the 1 MiB Blueprint size limit. Shrink it below the limit and try again.",
-			displayPath)
+		return BlueprintFetchFileTooLarge,
+			"The Blueprint file is larger than the 1 MiB Blueprint size limit. Shrink it below the limit and try again."
 	}
 	// A repository on a host bex reads no Blueprint from (w8/344): its
 	// message names the host from the caller's own URL.
@@ -425,8 +428,7 @@ func classifyBlueprintFetchErrorAt(err error, repo, requestedPath, branch, revis
 			// caught above), so the only remaining 404 is the file itself. A
 			// pinned read has resolved nothing: its caller rules the
 			// repository out (readBlueprintAtCommit).
-			return BlueprintFetchFileNotFound, fmt.Sprintf(
-				"Blueprint file %q not found %s.", displayPath, revision)
+			return BlueprintFetchFileNotFound, "The Blueprint file was not found " + revision + "."
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return BlueprintFetchAccessDenied, blueprintWordingFor(repo).accessDenied
 		case http.StatusTooManyRequests:
@@ -473,8 +475,8 @@ func blueprintWordingFor(repo string) blueprintWording {
 // column or migration: the existing error_message carries it. Split on the
 // first ": " to read the code. The sentence is the public refusal a create
 // answers, so sync history keeps it (publicSyncError).
-func blueprintFetchFailure(err error, repo, requestedPath, branch string) error {
-	reason, message := classifyBlueprintFetchError(err, repo, requestedPath, branch)
+func blueprintFetchFailure(err error, repo string) error {
+	reason, message := classifyBlueprintFetchError(err, repo)
 	return fmt.Errorf("%s: %w", reason, blueprintFetchRefusal(reason, message, nil))
 }
 
@@ -485,8 +487,8 @@ func blueprintFetchFailure(err error, repo, requestedPath, branch string) error 
 // branch, path or GitHub access is a 400; GitHub being rate-limited or
 // unreachable a 503. The reason is the error code, the same token the preview
 // and sync history carry.
-func blueprintCreateFetchError(err error, repo, requestedPath, branch string) error {
-	reason, message := classifyBlueprintFetchError(err, repo, requestedPath, branch)
+func blueprintCreateFetchError(err error, repo string) error {
+	reason, message := classifyBlueprintFetchError(err, repo)
 	var params map[string]any
 	var apiErr *github.APIError
 	if reason == BlueprintFetchRateLimited && errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
@@ -1474,7 +1476,7 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 		}
 		contents, commitSHA, discoveredPath, err = discoverBlueprintFile(ctx, s.GitFetcher, tenantID, repo, branch, filePath)
 		if err != nil {
-			reason, message := classifyBlueprintFetchError(err, repo, filePath, branch)
+			reason, message := classifyBlueprintFetchError(err, repo)
 			return BlueprintPreview{Branch: branch, Reason: reason, Error: message}, nil
 		}
 	}
@@ -1559,14 +1561,14 @@ func (s *Service) readBlueprintAtCommit(ctx context.Context, tenantID, repo, bra
 		}
 	case !knownBranch:
 		if _, err := s.GitFetcher.ResolveBlueprintCommit(ctx, tenantID, repo, branch); err != nil {
-			return refuse(classifyBlueprintFetchError(err, repo, filePath, branch))
+			return refuse(classifyBlueprintFetchError(err, repo))
 		}
 	}
 	contents, discoveredPath, err := discoverBlueprintFileAtCommit(ctx, s.GitFetcher, tenantID, repo, commitSHA, filePath)
 	if err == nil {
 		return BlueprintPreview{Found: true, Branch: branch, CommitID: commitSHA, Manifest: contents}, discoveredPath, nil
 	}
-	reason, message := classifyBlueprintFetchErrorAt(err, repo, filePath, branch, "at commit "+commitSHA[:7])
+	reason, message := classifyBlueprintFetchErrorAt(err, repo, atPinnedCommit)
 	if reason == BlueprintFetchFileNotFound && knownBranch {
 		// Nothing has read the repository yet, and GitHub answers one 404 for a
 		// missing file and for a repository it does not show.
@@ -1704,7 +1706,7 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	}
 	contents, commitSHA, discoveredPath, err := discoverBlueprintFile(ctx, s.GitFetcher, tenantID, req.Repo, req.Branch, req.Path)
 	if err != nil {
-		return BlueprintView{}, blueprintCreateFetchError(err, req.Repo, req.Path, req.Branch)
+		return BlueprintView{}, blueprintCreateFetchError(err, req.Repo)
 	}
 	req.Path = discoveredPath
 
@@ -2314,8 +2316,8 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	// Only pre-apply, retryable provider failures retain the automatic intent.
 	// The public failure stays sanitized through the shared source classifier.
 	failSource := func(commit string, sourceErr error) (SyncBlueprintResult, error) {
-		reason, _ := classifyBlueprintFetchError(sourceErr, src.Repo, src.Path, src.Branch)
-		result, err := s.failSync(ctx, b, commit, now, blueprintFetchFailure(sourceErr, src.Repo, src.Path, src.Branch), reason)
+		reason, _ := classifyBlueprintFetchError(sourceErr, src.Repo)
+		result, err := s.failSync(ctx, b, commit, now, blueprintFetchFailure(sourceErr, src.Repo), reason)
 		if auto != nil && RetryableBlueprintFetch(reason) {
 			return result, &blueprintAutoSyncRetry{err: err}
 		}
@@ -2325,7 +2327,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 			// rate-limiting or unreachable, 400 for the repository, path or
 			// access it can fix. The plain history error answered every one of
 			// them 500 (w21/m421; production, 2026-11-08).
-			return result, blueprintCreateFetchError(sourceErr, src.Repo, src.Path, src.Branch)
+			return result, blueprintCreateFetchError(sourceErr, src.Repo)
 		}
 		return result, err
 	}
@@ -2453,8 +2455,8 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		// or any workload mutation. A retry resolves the new head afresh.
 		head, err := s.GitFetcher.ResolveBlueprintCommit(ctx, tenantID, b.Repo, b.Branch)
 		if err != nil {
-			reason, _ := classifyBlueprintFetchError(err, b.Repo, b.Path, b.Branch)
-			failure := blueprintFetchFailure(err, b.Repo, b.Path, b.Branch)
+			reason, _ := classifyBlueprintFetchError(err, b.Repo)
+			failure := blueprintFetchFailure(err, b.Repo)
 			if RetryableBlueprintFetch(reason) {
 				return settleStage(&blueprintAutoSyncRetry{err: failure}, reason)
 			}
@@ -2705,7 +2707,7 @@ func (s *Service) updateLoadedBlueprint(ctx context.Context, tenantID, bpID stri
 			path = *req.Path
 		}
 		if _, _, _, err := discoverBlueprintFile(ctx, s.GitFetcher, tenantID, b.Repo, branch, path); err != nil {
-			reason, message := classifyBlueprintFetchError(err, b.Repo, path, branch)
+			reason, message := classifyBlueprintFetchError(err, b.Repo)
 			if !branchChanged && reason == BlueprintFetchFileNotFound {
 				return store.Blueprint{}, core.NewNotFoundError(string(reason), message, nil)
 			}
@@ -3446,7 +3448,7 @@ func (s *Service) blueprintBranch(ctx context.Context, tenantID, repo, branch st
 		return branch, nil
 	}
 	if err := github.RefuseBlueprintHost(repo); err != nil {
-		return "", blueprintCreateFetchError(err, repo, "", "")
+		return "", blueprintCreateFetchError(err, repo)
 	}
 	if s.GitHub != nil {
 		defaultBranch, _, err := s.GitHub.ValidateRepo(ctx, tenantID, repo)

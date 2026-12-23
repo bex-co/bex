@@ -829,6 +829,11 @@ const jaAgentSessions: Record<string, TranslationEntry> = {
     message: "下り通信の許可リストのエントリ「{entry}」は無効です: {reason}",
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
   },
+  "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID_unnamed": {
+    message: "下り通信の許可リストのエントリが無効です: {reason}",
+    description:
+      "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID when the request sent no list to name the entry from",
+  },
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE": {
     message: "下り通信の許可リストは、セッションの開始後に変更できません。",
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE",

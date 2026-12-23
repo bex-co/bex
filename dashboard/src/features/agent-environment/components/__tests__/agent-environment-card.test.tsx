@@ -209,18 +209,18 @@ describe("AgentEnvironmentCard", () => {
       codedGraphQLError("AGENT_ENVIRONMENT_HOSTS_INVALID", {
         field: "customHosts",
         reason: "private_name",
-        entry: "db.corp.example",
+        index: 1,
       }),
     );
     await user.click(radio(/^Custom/));
     await user.type(
       screen.getByLabelText("Additional hostnames"),
-      "db.corp.example",
+      "api.example.com{enter}db.corp.example",
     );
     await user.click(save());
     expect(update).toHaveBeenCalledWith({
       networkTier: AgentNetworkTier.Custom,
-      customHosts: ["db.corp.example"],
+      customHosts: ["api.example.com", "db.corp.example"],
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
       '"db.corp.example" is a private or cluster-local name',

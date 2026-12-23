@@ -75,6 +75,12 @@ func CheckConfigSize(img v1.Image) error {
 	if err != nil {
 		return fmt.Errorf("unreadable manifest: %w", err)
 	}
+	return CheckManifestConfigSize(m)
+}
+
+// CheckManifestConfigSize is CheckConfigSize for a manifest already read. Its
+// refusal names the declared size and the limit, nothing of the reference.
+func CheckManifestConfigSize(m *v1.Manifest) error {
 	if size := m.Config.Size; size <= 0 || size > MaxConfigBytes {
 		return fmt.Errorf("its manifest declares a %d-byte config; a config must be between 1 byte and %d bytes", size, MaxConfigBytes)
 	}

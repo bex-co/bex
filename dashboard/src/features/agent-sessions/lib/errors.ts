@@ -8,13 +8,19 @@ import { CombinedGraphQLErrors, ServerError } from "@apollo/client/errors";
 import {
   graphQLErrorCode,
   mutationErrorMessage,
+  refusedEntry,
 } from "@/common/lib/graphql-error";
 
 /** Structured params carried on a coded agent-session error's extensions. */
 export interface AgentSessionErrorParams {
   /** Egress-allowlist rejection reason (AGENT_SESSION_EGRESS_ALLOWLIST_INVALID). */
   reason?: string;
-  /** The offending allowlist entry, when the reason names one. */
+  /** The refused allowlist entry's position in the list the request sent. */
+  index?: number;
+  /**
+   * The refused allowlist entry, read from the list the request sent at
+   * `index`: the server repeats no value it refused (ADR006, w22/m1215).
+   */
   entry?: string;
   /** The offending input field, when the backend named one. */
   field?: string;
@@ -39,13 +45,16 @@ const MESSAGE_VARIANTS: Record<
     params.locked === true ? "locked" : null,
   AGENT_SESSION_GITHUB_CLI_LOCKED: (params) =>
     params.reason === "admin_required" ? "adminRequired" : null,
+  AGENT_SESSION_EGRESS_ALLOWLIST_INVALID: (params) =>
+    params.entry === undefined ? "unnamed" : null,
 };
 
 /**
  * A coded `AGENT_SESSION_*` failure. Carries the stable `code`, an i18n-ready
  * `messageKey` (`agentSessions.errors.<CODE>`) the caller resolves through
  * `t()`, the server's human message as the fallback, and the structured
- * `params` (egress errors carry `{reason, entry}`).
+ * `params` (egress errors carry `{reason, index}`, and `entry` when the list
+ * the request sent has it).
  */
 export class AgentSessionError extends Error {
   readonly code: string;
@@ -117,17 +126,29 @@ export function agentSessionAvailabilityCopy(
 // attachments), which share the same `agentSessions.errors.*` messages.
 const AGENT_SESSION_CODE = /^AGENT_(SESSION|QUEUED_MESSAGE)_/;
 
-/** Pulls the flattened extension params (minus `code`) off one GraphQL error. */
+/**
+ * Pulls the flattened extension params (minus `code`) off one GraphQL error.
+ * A refused egress entry is the one `sent` holds at the refusal's `index`;
+ * an `entry` the server sent is never shown.
+ */
 function extensionParams(
   extensions: Record<string, unknown> | undefined,
+  sent: SentLists,
 ): AgentSessionErrorParams {
   const out: AgentSessionErrorParams = {};
   if (!extensions) return out;
   for (const [key, value] of Object.entries(extensions)) {
-    if (key === "code") continue;
+    if (key === "code" || key === "entry") continue;
     out[key] = value;
   }
+  const entry = refusedEntry(sent.egressAllowlist, out.index);
+  if (entry !== undefined) out.entry = entry;
   return out;
+}
+
+/** The lists a request sent, which a refusal names entries of by index. */
+export interface SentLists {
+  egressAllowlist?: readonly string[];
 }
 
 /**
@@ -136,9 +157,13 @@ function extensionParams(
  * `AGENT_QUEUED_MESSAGE_*` code (an
  * unconfigured platform is AGENT_SESSION_NOT_CONFIGURED), and a cause-less
  * transport 503 becomes dependency-unavailable. Other failures, wording that
- * merely says "not configured" included, stay unchanged (w5/m130).
+ * merely says "not configured" included, stay unchanged (w5/m130). `sent`
+ * is what the request sent, so a refused egress entry is named from it.
  */
-export function toAgentSessionError(err: unknown): unknown {
+export function toAgentSessionError(
+  err: unknown,
+  sent: SentLists = {},
+): unknown {
   // A raw non-GraphQL 503 carries no cause code. Treat it as retryable rather
   // than claiming the platform was never configured — only the explicit code
   // is allowed to produce operator-directed copy.
@@ -156,7 +181,7 @@ export function toAgentSessionError(err: unknown): unknown {
         return new AgentSessionError(
           code,
           item.message,
-          extensionParams(item.extensions as Record<string, unknown>),
+          extensionParams(item.extensions as Record<string, unknown>, sent),
         );
       }
     }

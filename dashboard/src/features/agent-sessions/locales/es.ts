@@ -859,6 +859,12 @@ const esAgentSessions: Record<string, TranslationEntry> = {
       "La entrada “{entry}” de la lista de permitidos de salida no es válida: {reason}",
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
   },
+  "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID_unnamed": {
+    message:
+      "Una entrada de la lista de permitidos de salida no es válida: {reason}",
+    description:
+      "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID when the request sent no list to name the entry from",
+  },
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE": {
     message:
       "La lista de permitidos de salida no se puede cambiar después de iniciar la sesión.",

@@ -73,8 +73,7 @@ func (s *Service) IsDeployableImage(ctx context.Context, imageURL, credentialID 
 		// The deploy's pull secret names one registry host; another host's image
 		// would be pulled anonymously and the credential never used.
 		if host := registryHost(imageURL); !sameRegistryHost(row.Host, host) {
-			return registryread.Refused(registryread.FailureInvalidRegistryCredential,
-				"the registry credential is for "+row.Host+", not "+host), nil
+			return registryread.Refused(registryread.FailureInvalidRegistryCredential, credentialHostRule(row.Host)), nil
 		}
 		// The stored secret is used on an uncached decision only.
 		if err := s.AuthorizeFresh(ctx, core.RelCanView); err != nil {

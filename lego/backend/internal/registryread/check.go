@@ -314,3 +314,31 @@ func classify(err error, withCredential bool, timeout time.Duration) Verdict {
 	}
 	return Refused("", "the registry could not be read: "+err.Error())
 }
+
+// FailureText is what a registry's failure was, by kind and without the
+// registry client's text, which quotes the reference's URL (ADR006,
+// w22/m1215).
+func FailureText(err error) string {
+	var terr *transport.Error
+	if errors.As(err, &terr) {
+		switch terr.StatusCode {
+		case http.StatusNotFound:
+			return "the registry has no such image"
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "the registry refused the read"
+		case http.StatusTooManyRequests:
+			return "the registry is limiting reads; try again later"
+		}
+		return fmt.Sprintf("the registry answered HTTP %d", terr.StatusCode)
+	}
+	var dns *net.DNSError
+	switch {
+	case errors.As(err, &dns) && dns.IsNotFound:
+		return "the registry host does not exist"
+	case errors.Is(err, netutil.ErrBlockedAddress):
+		return "the registry host resolves to a private or reserved address"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "the registry did not answer in time"
+	}
+	return "the registry could not be read"
+}

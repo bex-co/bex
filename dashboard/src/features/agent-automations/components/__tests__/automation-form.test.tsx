@@ -339,6 +339,37 @@ describe("AutomationForm", () => {
       screen.getByRole("button", { name: "Create automation" }),
     ).toBeEnabled();
   });
+
+  // w22/m1215: the refusal names the entry's index, and the alert names the
+  // entry the saved template carried there.
+  it("names a refused egress entry from the template it saved", async () => {
+    const user = userEvent.setup();
+    const stored = automation();
+    stored.template = {
+      ...stored.template,
+      egressAllowlist: ["docs.example.com", "http://x"],
+    };
+    const onSave = vi.fn(async () => {
+      throw codedGraphQLError(
+        "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
+        { reason: "not_a_hostname", index: 1 },
+        "use an exact hostname without a scheme",
+      );
+    });
+    render(
+      <AutomationForm
+        mode="edit"
+        initial={valuesFromAutomation(stored)}
+        version={stored.version}
+        onSave={onSave}
+        cancelTo={{ to: "/automations/$automationId", id: stored.id }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'Egress allowlist entry "http://x" is invalid: not_a_hostname',
+    );
+  });
 });
 
 // w10/m516: an automation picks its model from the agent's catalog, and a

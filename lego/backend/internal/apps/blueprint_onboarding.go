@@ -227,7 +227,7 @@ func (s *Service) CreatePlannedBlueprint(ctx context.Context, req RenderCreateBl
 	}
 	contents, commitSHA, discoveredPath, err := discoverBlueprintFile(ctx, s.GitFetcher, tenantID, req.Source.Repo, branch, path)
 	if err != nil {
-		return BlueprintPlanResult{}, blueprintCreateFetchError(err, req.Source.Repo, path, branch)
+		return BlueprintPlanResult{}, blueprintCreateFetchError(err, req.Source.Repo)
 	}
 	if err := s.requireBlueprintManifestViewGrants(ctx, contents, ""); err != nil {
 		return BlueprintPlanResult{}, err
@@ -316,7 +316,7 @@ func (s *Service) planStoredBlueprint(ctx context.Context, bpID, ownerID string)
 	}
 	contents, commitSHA, _, fetchErr := discoverBlueprintFile(ctx, s.GitFetcher, tenantID, b.Repo, b.Branch, b.Path)
 	if fetchErr != nil {
-		reason, message := classifyBlueprintFetchError(fetchErr, b.Repo, b.Path, b.Branch)
+		reason, message := classifyBlueprintFetchError(fetchErr, b.Repo)
 		res, err := s.recordFailedPlan(ctx, plans, b, commitSHA, []BlueprintNotice{{Severity: "error", Message: message}}, reason)
 		return res, b, err
 	}

@@ -9,6 +9,7 @@ import {
   graphQLErrorExtensions,
   hasGraphQLErrorCode,
   isForbiddenError,
+  refusedEntry,
 } from "@/common/lib/graphql-error";
 import {
   AgentNetworkTier,
@@ -206,7 +207,8 @@ export type SaveError =
  * (`graphQLErrorCode`), never its wording. Unknown failures become a
  * form-level error with the server's message as the fallback. A refusal
  * does not repeat the value it refused (ADR006, w22/m1214), so the model
- * and template it names are the ones this save sent.
+ * and template it names are the ones this save sent, and a refused custom
+ * host is the one this save sent at the refusal's `index` (w22/m1215).
  */
 export function saveErrorFrom(
   err: unknown,
@@ -223,7 +225,7 @@ export function saveErrorFrom(
             field: "hosts",
             problem: {
               reason: str("reason") ?? "invalid",
-              entry: str("entry"),
+              entry: refusedEntry(sent.customHosts, ext["index"]),
             },
           };
         case "AGENT_ENVIRONMENT_MODEL_INVALID":
@@ -268,9 +270,11 @@ export function saveErrorFrom(
   return { field: "form", key: "agentEnvironment.saveFailed" };
 }
 
-const HOST_REASONS = new Set([
-  "too_many_entries",
-  "empty",
+/** The reasons whose copy names no host. */
+const LIST_REASONS = new Set(["too_many_entries", "empty"]);
+
+/** The reasons whose copy names the refused host as `{entry}`. */
+const ENTRY_REASONS = new Set([
   "whitespace",
   "not_a_hostname",
   "ip_literal",
@@ -279,12 +283,20 @@ const HOST_REASONS = new Set([
   "duplicate",
 ]);
 
-/** The locale key + params that describe a host-list problem. */
+/**
+ * The locale key + params that describe a host-list problem. A reason whose
+ * copy names the host reads as the list's generic problem when the host is
+ * unknown (a refusal of a list this save did not send).
+ */
 export function hostsProblemMessage(problem: HostsProblem): {
   key: string;
   params: Record<string, string | number>;
 } {
-  const reason = HOST_REASONS.has(problem.reason) ? problem.reason : "invalid";
+  const reason =
+    LIST_REASONS.has(problem.reason) ||
+    (ENTRY_REASONS.has(problem.reason) && problem.entry !== undefined)
+      ? problem.reason
+      : "invalid";
   return {
     key: `agentEnvironment.hostsError.${reason}`,
     params: { entry: problem.entry ?? "", max: MAX_CUSTOM_HOSTS },

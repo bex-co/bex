@@ -21,15 +21,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/random"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/netutil"
 )
 
 // refusalMarker stands for a secret pasted into the wrong field. A refusal
@@ -290,5 +300,106 @@ func TestSandboxPortsRunsAndMountsDoNotRepeatTheValue(t *testing.T) {
 		if err != nil && !strings.Contains(err.Error(), tc.names) {
 			t.Errorf("%s: %q does not name %s", tc.what, err.Error(), tc.names)
 		}
+	}
+}
+
+// w22/m1215: a rule's domain refusal names the rule by its index in the
+// request, on the service and on REST, never the domain.
+func TestNetworkPolicyRuleRefusalNamesTheIndexNotTheDomain(t *testing.T) {
+	for _, tc := range []struct {
+		domain string
+		reason string
+	}{
+		{"https://" + lowerMarker + ".example.com", "not_a_hostname"},
+		{refusalMarker + ".example.com", "not_lowercase"},
+		{lowerMarker + ".internal", "private_name"},
+		{"docs.example.com", "duplicate"},
+	} {
+		_, err := normalizeNetworkPolicy(&NetworkPolicy{Type: NetworkPolicyAllowList,
+			Rules: []NetworkPolicyRule{{Domain: "docs.example.com"}, {Domain: tc.domain}}})
+		assertValueFree(t, tc.reason, err, core.ErrBadRequest, "SANDBOX_NETWORK_POLICY_INVALID", lowerMarker)
+		assertValueFree(t, tc.reason, err, core.ErrBadRequest, "SANDBOX_NETWORK_POLICY_INVALID", refusalMarker)
+		var coded *core.CodedError
+		if errors.As(err, &coded) && (coded.Params["reason"] != tc.reason || coded.Params["index"] != 1 || coded.Params["field"] != "networkPolicy.rules") {
+			t.Errorf("%s: params = %v, want networkPolicy.rules index 1", tc.reason, coded.Params)
+		}
+	}
+
+	mux := http.NewServeMux()
+	policyAdapterService(t).RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(
+		`{"networkPolicy":{"type":"allow-list","rules":[{"domain":"docs.example.com"},{"domain":"https://`+lowerMarker+`.example.com"}]}}`,
+	)).WithContext(callerCtx()))
+	if body := rec.Body.String(); rec.Code != http.StatusBadRequest || strings.Contains(strings.ToLower(body), lowerMarker) || !strings.Contains(body, `"index":1`) {
+		t.Errorf("REST = %d %s, want a 400 naming index 1 and not the domain", rec.Code, body)
+	}
+}
+
+// w22/m1215: an import's refusals and a failed build's reason name
+// sourceImage and what failed by kind, never the reference or the registry
+// client's text, which quotes the reference's URL.
+func TestImportRefusalsDoNotRepeatTheSourceImage(t *testing.T) {
+	marker := lowerMarker // a repository name takes only lower case
+	repeats := func(text string) bool { return strings.Contains(strings.ToLower(text), marker) }
+	f := newImageFixture(t)
+	img, _ := pushImage(t, hostOf(f.source)+"/library/"+marker+"-base:1", linuxAMD64, 256)
+	foreign, err := random.Layer(128, types.DockerForeignLayer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withForeign, err := mutate.Append(img, mutate.Addendum{Layer: foreign, MediaType: types.DockerForeignLayer,
+		URLs: []string{"https://downloads.example/layer.tar.gz"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignRef, err := name.ParseReference(hostOf(f.source) + "/library/" + marker + "-foreign:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remote.Write(foreignRef, withForeign); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ source, code, says string }{
+		{hostOf(f.source) + "/library/" + marker + ":1", CodeSandboxImageUnavailable, "the registry could not serve sourceImage: the registry has no such image"},
+		{hostOf(f.sink) + "/library/" + marker + ":1", CodeSandboxImageInvalid, "sourceImage is in the sandbox registry itself"},
+		{foreignRef.String(), CodeSandboxImageInvalid, "sourceImage has a blob bex would not hold"},
+	} {
+		code, body := f.importImage(t, fmt.Sprintf(`{"name":"refused","sourceImage":%q}`, tc.source))
+		if code != http.StatusBadRequest || errCode(body) != tc.code || !strings.Contains(body, tc.says) || repeats(body) {
+			t.Errorf("import of %s = %d %s, want 400 %s saying %q and not the reference", tc.source, code, body, tc.code, tc.says)
+		}
+	}
+}
+
+// w22/m1215: a source registry's refusal during the copy settles the build
+// with a reason by kind, never the registry client's text, which quotes the
+// reference's URL.
+func TestBuildFailureReasonNamesTheRegistrysAnswerByKind(t *testing.T) {
+	marker := lowerMarker // a repository name takes only lower case
+	repeats := func(text string) bool { return strings.Contains(strings.ToLower(text), marker) }
+	request := httptest.NewRequest(http.MethodGet, "https://registry.example/v2/library/"+marker+"/manifests/1", nil)
+	for _, tc := range []struct {
+		err        error
+		code, says string
+	}{
+		{&transport.Error{StatusCode: http.StatusNotFound, Request: request}, buildFailedNotFound, "the registry has no such image"},
+		{&transport.Error{StatusCode: http.StatusUnauthorized, Request: request}, buildFailedAccessDenied, "the registry refused the read"},
+		{&transport.Error{StatusCode: http.StatusBadGateway, Request: request}, buildFailedPull, "the registry answered HTTP 502"},
+		{&net.DNSError{Name: marker + ".example", Err: "no such host", IsNotFound: true}, buildFailedPull, "the registry host does not exist"},
+		{fmt.Errorf("read %s: %w", marker, netutil.ErrBlockedAddress), buildFailedPull, "private or reserved address"},
+		{fmt.Errorf("pull %s: unexpected EOF", marker), buildFailedPull, "the registry could not be read"},
+	} {
+		code, reason := buildFailureOf(sourceError{tc.err})
+		if code != tc.code || !strings.Contains(reason, tc.says) || repeats(reason) {
+			t.Errorf("buildFailureOf(%v) = %s %q, want %s saying %q and not the reference", tc.err, code, reason, tc.code, tc.says)
+		}
+	}
+	// A failure bex does not trace to the source registry is bex's own, and
+	// its text, a source layer's URL read during the write, is not repeated.
+	leak := fmt.Errorf("PUT blob: Get %q: dial tcp: i/o timeout", "https://registry.example/v2/library/"+marker+"/blobs/sha256:00")
+	if code, reason := buildFailureOf(leak); code != buildFailedInternal || repeats(reason) {
+		t.Errorf("buildFailureOf(%v) = %s %q, want %s repeating nothing", leak, code, reason, buildFailedInternal)
 	}
 }

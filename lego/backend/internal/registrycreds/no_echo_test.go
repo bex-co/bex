@@ -30,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/registryread"
 )
 
 // noEchoMarker stands for a token pasted into the wrong field. It is a valid
@@ -152,4 +153,60 @@ func createHostErr(registry, host string) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// A registryCredentialId that names no credential, one for another registry
+// than the image's, and an image that fails the grammar or the registry
+// policy are refused by rule, repeating neither the id nor the image, on the
+// pull-secret check every write runs and on isDeployableImage (w22/m1215).
+func TestCredentialAndImageRefusalsNeverEchoTheValue(t *testing.T) {
+	marker := strings.ToLower(noEchoMarker) // a registry host and a repository take only lower case
+	ctx := context.Background()
+	s, _, kv := newTestService()
+	ghcr, err := s.Create(ctx, CreateRequest{Host: "ghcr.io", Username: "alice", Secret: "fixture-ghcr-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kv.Put(ctx, secretPath(core.DefaultTenant, ghcr.ID), map[string]string{"password": "fixture-ghcr-token"}); err != nil {
+		t.Fatal(err)
+	}
+	pulls := s.DeployPullSecretSource()
+	for name, tc := range map[string]struct {
+		image, id string
+		sentinel  error
+		says      string
+	}{
+		"unknown id":       {"ghcr.io/acme/app:1", "SK-LIVE-M1214MARKER", core.ErrNotFound, "registry credential not found"},
+		"another registry": {marker + ".example.com/acme/app:1", ghcr.ID, core.ErrBadRequest, "the registry credential is for ghcr.io; it cannot pull from another registry"},
+	} {
+		err := pulls.ValidatePullSecret(ctx, core.DefaultTenant, tc.image, &tc.id)
+		if !errors.Is(err, tc.sentinel) || !strings.HasSuffix(err.Error(), tc.says) {
+			t.Errorf("%s = %v, want %v saying %q", name, err, tc.sentinel, tc.says)
+		}
+		if err != nil && echoesMarker(err.Error()) {
+			t.Errorf("%s = %q repeats the value", name, err)
+		}
+	}
+
+	checker, _, _ := imageCheckService(t)
+	for _, image := range []string{
+		"ghcr.io/" + strings.ToUpper(marker) + "/app:1",
+		"nginx@sha256:" + marker,
+		marker + ".lan/app:1",
+	} {
+		got, errs := checkGQL(t, checker, ctx, image, "")
+		wantAnswer(t, got, errs, false, registryread.FailureInvalidInputURL)
+		if raw, _ := json.Marshal(got); echoesMarker(string(raw)) {
+			t.Errorf("isDeployableImage(%q) = %s repeats the reference", image, raw)
+		}
+	}
+	other, err := checker.Create(ctx, CreateRequest{Host: "ghcr.io", Username: "alice", Secret: "fixture-ghcr-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, errs := checkGQL(t, checker, ctx, marker+".example.com/acme/app:1", other.ID)
+	wantAnswer(t, got, errs, false, registryread.FailureInvalidRegistryCredential)
+	if raw, _ := json.Marshal(got); echoesMarker(string(raw)) || !strings.Contains(string(raw), "ghcr.io") {
+		t.Errorf("isDeployableImage with another registry's credential = %s, want the credential's host and not the image's", raw)
+	}
 }

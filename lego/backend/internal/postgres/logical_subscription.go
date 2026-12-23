@@ -61,14 +61,15 @@ type LogicalSubscriptionRequest struct {
 
 // parseSubscriptionRequest checks req and returns the spec entry (without
 // its password Secret) and the password. No message repeats the URL: it
-// carries the password.
+// carries the password; nor the name.
 func parseSubscriptionRequest(req LogicalSubscriptionRequest, params map[string]any) (appv1alpha1.DatabaseLogicalSubscription, string, error) {
 	invalid := func(message string) (appv1alpha1.DatabaseLogicalSubscription, string, error) {
 		return appv1alpha1.DatabaseLogicalSubscription{}, "", core.NewBadRequestError(logicalReplicationInvalidRequestCode, message, params)
 	}
-	params["subscription"] = req.Name
 	if !appv1alpha1.ValidPostgresIdentifier(req.Name) {
-		return invalid(fmt.Sprintf("subscription name %q is not a lowercase PostgreSQL identifier (a-z, 0-9 and _, at most 63 bytes)", req.Name))
+		// Named by its field, never its value (ADR006, w22/m1215).
+		params["field"] = "subscription.name"
+		return invalid("subscription.name is not a lowercase PostgreSQL identifier (a-z, 0-9 and _, at most 63 bytes)")
 	}
 	if req.Publication == "" || len(req.Publication) > 63 || strings.ContainsRune(req.Publication, 0) {
 		return invalid("publication must name the publication to follow (at most 63 bytes)")
@@ -115,7 +116,7 @@ func checkLogicalReplicationSQL(ctx context.Context, uri string, change *logical
 	}
 	defer func() { _ = conn.Close(ctx) }()
 	if change.publisher {
-		if err := checkPublisherSQL(ctx, conn, change.next); err != nil {
+		if err := checkPublisherSQL(ctx, conn, change.requestedSchemas, change.next.AllTables); err != nil {
 			return err
 		}
 	}

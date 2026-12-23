@@ -28,11 +28,12 @@ import (
 // route) and the session's tenant widening: the hosts the workspace network
 // tier contributes (workspaceHosts, already validated when the environment
 // was saved) merged with the request's explicit egressAllowlist. The
-// request list is validated on its own first, so its errors keep naming the
-// caller's entry; the merged list is capped at the same 32 destinations. The
-// package-registry catalog is not part of the widening: sessionegress renders
-// it for the registries and custom tiers, in both phases (the full tier
-// renders no FQDN rule at all).
+// request list is validated on its own first, so its errors name the
+// caller's entry by its index; the merged list is capped at the same 32
+// destinations, and its refusal names no index, which would be a position
+// in a list the caller never sent. The package-registry catalog is not part
+// of the widening: sessionegress renders it for the registries and custom
+// tiers, in both phases (the full tier renders no FQDN rule at all).
 func createEgress(config AgentConfig, workspaceHosts, requested []string, byoKey bool) (string, []string, error) {
 	endpoint, err := agentsession.RegisteredModelEndpoint(config.Agent, config.ModelEndpoint, byoKey)
 	if err != nil {
@@ -47,7 +48,7 @@ func createEgress(config AgentConfig, workspaceHosts, requested []string, byoKey
 	}
 	merged := append(slices.Clone(workspaceHosts), allowlist...)
 	slices.Sort(merged)
-	allowlist, err = sessionegress.ExtraDestinations(slices.Compact(merged))
+	allowlist, err = sessionegress.MergedDestinations(slices.Compact(merged))
 	if err != nil {
 		return "", nil, err
 	}

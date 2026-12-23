@@ -855,6 +855,11 @@ const deAgentSessions: Record<string, TranslationEntry> = {
     message: "Der Egress-Allowlist-Eintrag „{entry}“ ist ungültig: {reason}",
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
   },
+  "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID_unnamed": {
+    message: "Ein Eintrag der Egress-Allowlist ist ungültig: {reason}",
+    description:
+      "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID when the request sent no list to name the entry from",
+  },
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE": {
     message:
       "Die Egress-Allowlist kann nach dem Start der Sitzung nicht mehr geändert werden.",

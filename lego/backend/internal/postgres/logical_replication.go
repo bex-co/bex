@@ -177,6 +177,9 @@ type logicalReplicationChange struct {
 	// catalog may hold that database's subscriptions (holdsRecoveredSubscriptions
 	// in the operator).
 	recovered bool
+	// requestedSchemas is the request's schemas in its own order, so a
+	// refusal names an entry at the index the caller sent it.
+	requestedSchemas []string
 }
 
 // SetLogicalReplication enables or disables d for logical replication. It is
@@ -404,18 +407,23 @@ func (s *Service) checkLogicalReplicationRequest(ctx context.Context, d *appv1al
 		if err := requireCredential(d, "publisherRole", req.PublisherRole, params); err != nil {
 			return nil, err
 		}
+		// Each entry is judged in the request's order, before the list is
+		// sorted, so its index is the caller's; the refusal names the index,
+		// never the value (ADR006, w22/m1215).
+		for i, schema := range req.Schemas {
+			if schema == "" || len(schema) > 63 || strings.ContainsRune(schema, 0) {
+				params["field"], params["index"] = "schemas", i
+				return nil, core.NewBadRequestError(logicalReplicationInvalidRequestCode,
+					fmt.Sprintf("schemas[%d] is not a valid PostgreSQL schema name (1 to 63 bytes, no NUL)", i), params)
+			}
+		}
 		schemas := slices.Clone(req.Schemas)
 		slices.Sort(schemas)
 		schemas = slices.Compact(schemas)
 		if len(schemas) == 0 {
 			return nil, core.NewBadRequestError(logicalReplicationInvalidRequestCode, "schemas is required: the schemas subscribers read", params)
 		}
-		for _, schema := range schemas {
-			if schema == "" || len(schema) > 63 || strings.ContainsRune(schema, 0) {
-				params["schema"] = schema
-				return nil, core.NewBadRequestError(logicalReplicationInvalidRequestCode, fmt.Sprintf("schema %q is not a valid PostgreSQL schema name", schema), params)
-			}
-		}
+		change.requestedSchemas = req.Schemas
 		next.PublisherRole, next.Schemas, next.AllTables = req.PublisherRole, schemas, req.AllTables
 		change.publisher = true
 	}
@@ -475,15 +483,16 @@ func (s *Service) checkLogicalReplicationRequest(ctx context.Context, d *appv1al
 	return change, nil
 }
 
-// requireCredential refuses a role, named by the request's field, that is
-// not a live credential of d.
+// requireCredential refuses a role that is not a live credential of d. It
+// names the request's field and never the role, which may be a secret pasted
+// into the wrong field (ADR006, w22/m1215).
 func requireCredential(d *appv1alpha1.Database, field, role string, params map[string]any) error {
 	if liveCredential(d, role) {
 		return nil
 	}
-	params[field] = role
+	params["field"] = field
 	return core.NewBadRequestError(LogicalReplicationRoleUnknownCode,
-		fmt.Sprintf("%s %q is not one of this database's credentials (its owner or a user added to it)", field, role), params)
+		field+" is not one of this database's credentials (its owner or a user added to it)", params)
 }
 
 // liveCredential reports whether role is a live credential of d: its owner
@@ -687,29 +696,35 @@ func connectForLogicalReplication(ctx context.Context, uri string) (*pgx.Conn, e
 // existing publication of the all-tables name that is not a FOR ALL TABLES
 // one (a user's FOR TABLE publication, which CNPG would adopt and, on disable,
 // drop).
-func checkPublisherSQL(ctx context.Context, conn *pgx.Conn, lr *appv1alpha1.DatabaseLogicalReplication) error {
-	var missing []string
+func checkPublisherSQL(ctx context.Context, conn *pgx.Conn, schemas []string, allTables bool) error {
+	// schemas is the request's list in its own order, so a missing one is
+	// named by the index the caller sent it at, never by its name (w22/m1215).
+	var missing []int
 	if err := conn.QueryRow(ctx,
-		tagInsight(`SELECT coalesce(array_agg(n ORDER BY n), '{}') FROM unnest($1::text[]) AS n WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = n)`),
-		lr.Schemas).Scan(&missing); err != nil {
+		tagInsight(`SELECT coalesce(array_agg((i - 1)::int ORDER BY i), '{}') FROM unnest($1::text[]) WITH ORDINALITY AS s(n, i) WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = n)`),
+		schemas).Scan(&missing); err != nil {
 		return mapPGError(err)
 	}
 	if len(missing) > 0 {
+		at := make([]string, len(missing))
+		for k, i := range missing {
+			at[k] = fmt.Sprintf("schemas[%d]", i)
+		}
 		return core.NewBadRequestError(LogicalReplicationSchemaUnknownCode,
-			"the database has no schema named "+strings.Join(missing, ", "), map[string]any{"schemas": missing})
+			strings.Join(at, ", ")+" names no schema the database has", map[string]any{"field": "schemas", "indexes": missing})
 	}
-	if !lr.AllTables {
+	if !allTables {
 		return nil
 	}
-	var allTables bool
-	err := conn.QueryRow(ctx, tagInsight(`SELECT puballtables FROM pg_catalog.pg_publication WHERE pubname = $1`), appv1alpha1.LogicalReplicationAllTablesPublication).Scan(&allTables)
+	var forAllTables bool
+	err := conn.QueryRow(ctx, tagInsight(`SELECT puballtables FROM pg_catalog.pg_publication WHERE pubname = $1`), appv1alpha1.LogicalReplicationAllTablesPublication).Scan(&forAllTables)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return mapPGError(err)
 	}
-	if !allTables {
+	if !forAllTables {
 		return core.NewConflictError(LogicalReplicationPublicationInUseCode,
 			fmt.Sprintf("the database already has a publication named %s that is not FOR ALL TABLES; drop or rename it first", appv1alpha1.LogicalReplicationAllTablesPublication),
 			map[string]any{"publication": appv1alpha1.LogicalReplicationAllTablesPublication})

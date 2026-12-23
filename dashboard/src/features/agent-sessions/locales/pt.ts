@@ -860,6 +860,11 @@ const ptAgentSessions: Record<string, TranslationEntry> = {
       'A entrada "{entry}" da lista de permissões de saída é inválida: {reason}',
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
   },
+  "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID_unnamed": {
+    message: "Uma entrada da lista de permissões de saída é inválida: {reason}",
+    description:
+      "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID when the request sent no list to name the entry from",
+  },
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE": {
     message:
       "A lista de permissões de saída não pode ser alterada depois que a sessão inicia.",

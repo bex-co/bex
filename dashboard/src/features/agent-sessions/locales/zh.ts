@@ -824,6 +824,11 @@ const zhAgentSessions: Record<string, TranslationEntry> = {
     message: "出站允许列表条目“{entry}”无效：{reason}",
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
   },
+  "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID_unnamed": {
+    message: "出站允许列表条目无效：{reason}",
+    description:
+      "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID when the request sent no list to name the entry from",
+  },
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE": {
     message: "会话开始后无法更改出站允许列表。",
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE",

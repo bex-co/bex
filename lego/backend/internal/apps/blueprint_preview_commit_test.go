@@ -84,9 +84,9 @@ func TestPreviewAtCommitSettlesRepositoryAndBranch(t *testing.T) {
 			github: &fakeCloneTokens{validateErr: notVisible}, path: pathCron, wantReason: BlueprintFetchRepoNotFound},
 		"omitted branch while GitHub is rate-limiting": {
 			repoBranch: "main", github: &fakeCloneTokens{validateErr: rateLimited}, path: pathCron, wantReason: BlueprintFetchRateLimited},
-		"missing file names the commit": {
+		"missing file is placed at the pinned commit": {
 			repoBranch: "main", github: &fakeCloneTokens{}, path: "nope.yaml", wantReason: BlueprintFetchFileNotFound,
-			wantError: `Blueprint file "nope.yaml" not found at commit c4e7c78.`},
+			wantError: "The Blueprint file was not found at the pinned commit."},
 		"named branch that exists": {
 			repoBranch: "main", github: &fakeCloneTokens{}, branch: "main", path: pathCron, wantBranch: "main", wantResolved: 1},
 		"named branch that does not exist": {
@@ -101,7 +101,7 @@ func TestPreviewAtCommitSettlesRepositoryAndBranch(t *testing.T) {
 			repoBranch: "main", github: &fakeCloneTokens{defaultBranch: "main"}, branch: "release", path: pathCron, blueprintID: own.ID, wantBranch: "release"},
 		"existing Blueprint whose file is not at the commit": {
 			repoBranch: "main", github: &fakeCloneTokens{defaultBranch: "main"}, path: "nope.yaml", blueprintID: own.ID, wantBranch: "release",
-			wantReason: BlueprintFetchFileNotFound, wantError: `Blueprint file "nope.yaml" not found at commit c4e7c78.`},
+			wantReason: BlueprintFetchFileNotFound, wantError: "The Blueprint file was not found at the pinned commit."},
 		"existing Blueprint whose repository is gone": {
 			github: &fakeCloneTokens{validateErr: notVisible}, path: pathCron, blueprintID: own.ID, wantBranch: "release",
 			wantReason: BlueprintFetchRepoNotFound},

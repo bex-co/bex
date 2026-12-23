@@ -170,33 +170,53 @@ func RegistryConfig(raw string) []string {
 // ExtraDestinations validates and canonicalizes a tenant's explicit widening.
 // Only exact public DNS hostnames are supported. Schemes, ports, paths, IPs,
 // wildcards, cluster-local names, duplicates, and overbroad single-label names
-// receive one named 400 instead of being stripped or silently ignored.
+// receive one named 400 instead of being stripped or silently ignored. The
+// refusal names the entry by its index in entries, never by its value: a
+// secret pasted into the list must not come back (ADR006, w22/m1215).
 func ExtraDestinations(entries []string) ([]string, error) {
+	return extraDestinations(entries, true)
+}
+
+// MergedDestinations is ExtraDestinations for a list no request sent in that
+// order: one merged with the workspace's hosts, or a stored one. Its refusal
+// names no index, which would be a position the caller cannot read back.
+func MergedDestinations(entries []string) ([]string, error) {
+	return extraDestinations(entries, false)
+}
+
+// noIndex marks a refusal that names no entry.
+const noIndex = -1
+
+func extraDestinations(entries []string, indexed bool) ([]string, error) {
 	if len(entries) > maxExtraDestinations {
-		return nil, invalidAllowlist("too_many_entries", "", fmt.Sprintf("at most %d destinations are allowed", maxExtraDestinations))
+		return nil, invalidAllowlist("too_many_entries", noIndex, fmt.Sprintf("at most %d destinations are allowed", maxExtraDestinations))
 	}
 	out := make([]string, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
-	for _, raw := range entries {
+	for at, raw := range entries {
+		i := noIndex
+		if indexed {
+			i = at
+		}
 		host := strings.ToLower(raw)
 		switch {
 		case raw == "":
-			return nil, invalidAllowlist("empty", raw, "destination must not be empty")
+			return nil, invalidAllowlist("empty", i, "destination must not be empty")
 		case raw != strings.TrimSpace(raw):
-			return nil, invalidAllowlist("whitespace", raw, "destination must not contain surrounding whitespace")
+			return nil, invalidAllowlist("whitespace", i, "destination must not contain surrounding whitespace")
 		case strings.ContainsAny(raw, ":/*?#@"):
-			return nil, invalidAllowlist("not_a_hostname", raw, "use an exact hostname without a scheme, port, path, query, or wildcard")
+			return nil, invalidAllowlist("not_a_hostname", i, "use an exact hostname without a scheme, port, path, query, or wildcard")
 		case slices.Contains(modelProviderDomains, host):
-			return nil, invalidAllowlist("already_baseline", raw, "model-provider APIs are reachable only through the credential proxy")
+			return nil, invalidAllowlist("already_baseline", i, "model-provider APIs are reachable only through the credential proxy")
 		case IsIPLiteral(host):
-			return nil, invalidAllowlist("ip_literal", raw, "IP literals are not supported")
+			return nil, invalidAllowlist("ip_literal", i, "IP literals are not supported")
 		case len(validation.IsDNS1123Subdomain(host)) != 0 || !HasPublicDNSTLD(host):
-			return nil, invalidAllowlist("not_a_hostname", raw, "destination must be a valid multi-label DNS hostname")
+			return nil, invalidAllowlist("not_a_hostname", i, "destination must be a valid multi-label DNS hostname")
 		case PrivateOrClusterHost(host):
-			return nil, invalidAllowlist("private_name", raw, "private and cluster-local destinations cannot be allowlisted")
+			return nil, invalidAllowlist("private_name", i, "private and cluster-local destinations cannot be allowlisted")
 		}
 		if _, exists := seen[host]; exists {
-			return nil, invalidAllowlist("duplicate", raw, "duplicate destinations are not allowed")
+			return nil, invalidAllowlist("duplicate", i, "duplicate destinations are not allowed")
 		}
 		seen[host] = struct{}{}
 		out = append(out, host)
@@ -205,12 +225,20 @@ func ExtraDestinations(entries []string) ([]string, error) {
 	return out, nil
 }
 
-func invalidAllowlist(reason, entry, message string) error {
+// invalidAllowlist is the allowlist refusal for reason, naming the entry at
+// index (none for noIndex).
+func invalidAllowlist(reason string, index int, message string) error {
+	return core.NewBadRequestError("AGENT_SESSION_EGRESS_ALLOWLIST_INVALID", message, entryParams(reason, index))
+}
+
+// entryParams is an egress refusal's params: its reason and, for an entry of
+// the list the caller sent, that entry's index.
+func entryParams(reason string, index int) map[string]any {
 	params := map[string]any{"reason": reason}
-	if entry != "" {
-		params["entry"] = entry
+	if index >= 0 {
+		params["index"] = index
 	}
-	return core.NewBadRequestError("AGENT_SESSION_EGRESS_ALLOWLIST_INVALID", message, params)
+	return params
 }
 
 // Validate reports the configuration errors NewManager would surface, so
@@ -422,7 +450,7 @@ func (m *Manager) apply(ctx context.Context, namespace, sessionID string, phase 
 	if len(validation.IsDNS1123Label(sessionID)) != 0 {
 		return fmt.Errorf("session egress: invalid session id %q", sessionID)
 	}
-	extra, err := ExtraDestinations(egress.Hosts)
+	extra, err := MergedDestinations(egress.Hosts)
 	if err != nil {
 		return err
 	}
@@ -508,7 +536,9 @@ func (m *Manager) policy(namespace, sessionID string, phase Phase, modelEndpoint
 	}
 	for _, domain := range extra {
 		if domain == modelHost || slices.Contains(modelProviderDomains, domain) || slices.Contains(githubDomains, domain) {
-			return nil, invalidAllowlist("already_baseline", domain, "destination is already part of the agent baseline")
+			// egress.Hosts is the sorted, canonical list, so a position in it
+			// is not the caller's: the refusal names none.
+			return nil, invalidAllowlist("already_baseline", noIndex, "destination is already part of the agent baseline")
 		}
 	}
 	allowJSON, _ := json.Marshal(extra)

@@ -50,7 +50,7 @@ describe("useUpdateBlueprint", () => {
       data: null,
       errors: [
         {
-          message: 'Blueprint file "x.yaml" not found on branch "main".',
+          message: "The Blueprint file was not found on the branch.",
           extensions: { code: "file_not_found" },
         },
       ],

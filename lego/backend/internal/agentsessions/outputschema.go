@@ -53,9 +53,19 @@ const (
 // metaschema. It never gets to touch the filesystem or the network.
 type externalRefs struct{}
 
-func (externalRefs) Load(url string) (any, error) {
-	return nil, fmt.Errorf("external reference %s is not allowed", url)
+// Load refuses every URL. The compiler wraps the refusal in a LoadURLError
+// that quotes the URL, which outputSchemaProblem words as refOutsideSchema.
+func (externalRefs) Load(string) (any, error) {
+	return nil, errors.New(refOutsideSchema)
 }
+
+const refOutsideSchema = "$ref must point inside the schema"
+
+// schemaRule is a refusal of a turn schema worded here, which names no value
+// of the schema.
+type schemaRule string
+
+func (r schemaRule) Error() string { return string(r) }
 
 const outputSchemaURL = "bex://agent-session/output-schema.json"
 
@@ -63,14 +73,14 @@ const outputSchemaURL = "bex://agent-session/output-schema.json"
 func compileOutputSchema(raw []byte) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
-		return nil, fmt.Errorf("not valid JSON: %w", err)
+		return nil, schemaRule("not valid JSON")
 	}
 	object, ok := doc.(map[string]any)
 	if !ok {
-		return nil, errors.New("must be a JSON object")
+		return nil, schemaRule("must be a JSON object")
 	}
 	if dialect, present := object["$schema"]; present && strings.TrimSuffix(fmt.Sprint(dialect), "#") != outputSchemaDialect {
-		return nil, fmt.Errorf("$schema must be %s", outputSchemaDialect)
+		return nil, schemaRule("$schema must be " + outputSchemaDialect)
 	}
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
@@ -105,9 +115,50 @@ func parseTurnOutput(schema map[string]any, required *bool) (store.AgentTurnOutp
 		return store.AgentTurnOutput{}, invalid("must not contain NUL characters")
 	}
 	if _, err := compileOutputSchema(raw); err != nil {
-		return store.AgentTurnOutput{}, invalid(err.Error())
+		return store.AgentTurnOutput{}, invalid(outputSchemaProblem(err))
 	}
 	return store.AgentTurnOutput{Schema: raw, Required: required == nil || *required}, nil
+}
+
+// outputSchemaProblem is why a turn schema does not compile: the rule, and
+// where the compiler places it the JSON pointer into the schema and the
+// metaschema keyword it fails. Never the compiler's text, which quotes a
+// $ref's URL, a pattern or another value of the schema (ADR006, w22/m1215).
+func outputSchemaProblem(err error) string {
+	var (
+		rule    schemaRule
+		load    *jsonschema.LoadURLError
+		pointer *jsonschema.JSONPointerNotFoundError
+		badPtr  *jsonschema.InvalidJsonPointerError
+		anchor  *jsonschema.AnchorNotFoundError
+		meta    *jsonschema.SchemaValidationError
+	)
+	switch {
+	case errors.As(err, &rule):
+		return string(rule)
+	case errors.As(err, &load):
+		return refOutsideSchema
+	case errors.As(err, &pointer), errors.As(err, &badPtr), errors.As(err, &anchor):
+		return "$ref must name a location the schema has"
+	case errors.As(err, &meta):
+		var verr *jsonschema.ValidationError
+		if errors.As(meta.Err, &verr) {
+			leaf := verr
+			for len(leaf.Causes) > 0 {
+				leaf = leaf.Causes[0]
+			}
+			keyword := "metaschema"
+			if path := leaf.ErrorKind.KeywordPath(); len(path) > 0 {
+				keyword = path[len(path)-1]
+			}
+			at := leaf.BasicOutput().InstanceLocation
+			if at == "" {
+				at = "the schema root"
+			}
+			return fmt.Sprintf("the value at %s fails the JSON Schema 2020-12 metaschema's %s rule", at, keyword)
+		}
+	}
+	return "it is not a valid JSON Schema 2020-12 schema"
 }
 
 // outputArgs reads a GraphQL mutation's outputSchema (JSON text; empty is no

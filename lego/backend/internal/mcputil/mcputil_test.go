@@ -305,7 +305,8 @@ func TestNumberOrString(t *testing.T) {
 
 // BoolOrEnum takes Render's boolean or the REST enum's two strings, and
 // refuses every other string by name, an explicit "" included: only an absent
-// argument reads as omitted (w37/m978).
+// argument reads as omitted (w37/m978). The refusal names what the argument
+// accepts and never repeats the value (w22/m1215).
 func TestBoolOrEnum(t *testing.T) {
 	for _, tc := range []struct {
 		in   any
@@ -325,10 +326,11 @@ func TestBoolOrEnum(t *testing.T) {
 		in   any
 		want string
 	}{
-		{"", `bad request: unknown clearCache "" (valid: clear, do_not_clear)`},
-		{"   ", `bad request: unknown clearCache "   " (valid: clear, do_not_clear)`},
-		{"true", `bad request: unknown clearCache "true" (valid: clear, do_not_clear)`},
-		{float64(1), `bad request: clearCache must be a boolean (or "clear"/"do_not_clear")`},
+		{"", "bad request: clearCache must be one of clear|do_not_clear or a boolean"},
+		{"   ", "bad request: clearCache must be one of clear|do_not_clear or a boolean"},
+		{"true", "bad request: clearCache must be one of clear|do_not_clear or a boolean"},
+		{"sk-live-M1214MARKER", "bad request: clearCache must be one of clear|do_not_clear or a boolean"},
+		{float64(1), "bad request: clearCache must be one of clear|do_not_clear or a boolean"},
 	} {
 		got, err := mcputil.BoolOrEnum("clearCache", tc.in, "clear", "do_not_clear")
 		if !errors.Is(err, core.ErrBadRequest) || err.Error() != tc.want || got != "" {

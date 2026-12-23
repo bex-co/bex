@@ -83,23 +83,53 @@ describe("toAgentSessionError", () => {
       expect(out).toBeInstanceOf(AgentSessionError);
       const e = out as AgentSessionError;
       expect(e.code).toBe(code);
-      expect(e.messageKey).toBe(`agentSessions.errors.${code}`);
+      // A refused egress entry the request did not send reads host-less.
+      const variant =
+        code === "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID" ? "_unnamed" : "";
+      expect(e.messageKey).toBe(`agentSessions.errors.${code}${variant}`);
       // The server's own message is preserved as the i18n fallback.
       expect(e.message).toBe("server said no");
     },
   );
 
-  it("carries the egress {reason, entry} params (minus code) on the typed error", () => {
-    const out = toAgentSessionError(
-      gqlError("AGENT_SESSION_EGRESS_ALLOWLIST_INVALID", "bad entry", {
-        reason: "not a hostname",
-        entry: "http://x",
-      }),
-    );
-    const e = out as AgentSessionError;
-    expect(e.params).toEqual({ reason: "not a hostname", entry: "http://x" });
+  // w22/m1215: the refusal names the entry's index; the entry is the one the
+  // request sent there, never one the server sent.
+  it("names a refused egress entry from the list the request sent", () => {
+    const refusal = (params: Record<string, unknown>) =>
+      toAgentSessionError(
+        gqlError("AGENT_SESSION_EGRESS_ALLOWLIST_INVALID", "bad entry", {
+          reason: "not_a_hostname",
+          ...params,
+        }),
+        { egressAllowlist: ["docs.example.com", "http://x"] },
+      ) as AgentSessionError;
+    const e = refusal({ index: 1 });
+    expect(e.params).toEqual({
+      reason: "not_a_hostname",
+      index: 1,
+      entry: "http://x",
+    });
     // `code` is stripped from params (it lives on `.code`).
     expect(e.params).not.toHaveProperty("code");
+    expect(e.messageKey).toBe(
+      "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
+    );
+    expect(agentSessionErrorMessage(e, translator("en"))).toBe(
+      'Egress allowlist entry "http://x" is invalid: not_a_hostname',
+    );
+
+    for (const params of [
+      {},
+      { index: 2 },
+      { index: "1" },
+      { entry: "sk-live-server-sent" },
+    ]) {
+      const unnamed = refusal(params);
+      expect(unnamed.params).not.toHaveProperty("entry");
+      expect(agentSessionErrorMessage(unnamed, translator("en"))).toBe(
+        "An egress allowlist entry is invalid: not_a_hostname",
+      );
+    }
   });
 
   it("carries the phase param on a NOT_STEERABLE conflict", () => {

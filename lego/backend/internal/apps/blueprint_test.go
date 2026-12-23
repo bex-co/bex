@@ -1879,10 +1879,10 @@ func TestPreviewBlueprintClassifiesEveryFetchFailure(t *testing.T) {
 		retryable  bool
 	}{
 		{
-			name:       "a missing branch names the branch",
+			name:       "a missing branch is its reason, the branch unrepeated",
 			err:        fmt.Errorf("%w: %w", github.ErrBranchNotFound, &github.APIError{Status: 404, Body: `{"message":"Branch not found"}`}),
 			wantReason: BlueprintFetchBranchNotFound,
-			wantIn:     `"main"`,
+			wantIn:     "The branch does not exist in this repository.",
 		},
 		{
 			name:       "a missing or invisible repo is one reason",
@@ -1891,17 +1891,17 @@ func TestPreviewBlueprintClassifiesEveryFetchFailure(t *testing.T) {
 			wantIn:     "GitHub app",
 		},
 		{
-			name:       "a missing file names the file and branch",
+			name:       "a missing file is its reason",
 			err:        fmt.Errorf("github: file %q not found at ref %q: %w", "render.yaml", sha, &github.APIError{Status: 404}),
 			wantReason: BlueprintFetchFileNotFound,
-			wantIn:     `"render.yaml"`,
+			wantIn:     "The Blueprint file was not found on the branch.",
 		},
 		{
-			name:       "an explicit path is named in the file-not-found message",
+			name:       "an explicit path is not repeated in the file-not-found message",
 			path:       "deploy/render.yaml",
 			err:        fmt.Errorf("github: file not found: %w", &github.APIError{Status: 404}),
 			wantReason: BlueprintFetchFileNotFound,
-			wantIn:     `"deploy/render.yaml"`,
+			wantIn:     "The Blueprint file was not found on the branch.",
 		},
 		{
 			name:       "401 is access denied",
@@ -2384,8 +2384,8 @@ func TestSyncBlueprintFetchFailureRecordsErrorRun(t *testing.T) {
 	if !ok || BlueprintPreviewReason(code) != BlueprintFetchFileNotFound {
 		t.Fatalf("recorded message = %q, want a leading %q token", *msg, BlueprintFetchFileNotFound)
 	}
-	if !strings.Contains(sentence, `"render.yaml"`) || !strings.Contains(sentence, `"main"`) {
-		t.Errorf("sentence %q should name the file and the branch", sentence)
+	if sentence != "The Blueprint file was not found on the branch." {
+		t.Errorf("sentence = %q, want the file_not_found sentence, which repeats neither the path nor the branch", sentence)
 	}
 	assertNoUpstreamLeak(t, *msg, strings.Repeat("a", 40))
 }

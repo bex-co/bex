@@ -832,7 +832,8 @@ func listedProviders(catalog, input []string) ([]string, error) {
 // allowlist rules (exact public DNS names, at most 32) and additionally
 // refuses names already in every session's baseline, so a saved list can
 // never make a later dispatch fail. Errors carry the AGENT_ENVIRONMENT_*
-// code with the same reason/entry params as the session allowlist.
+// code with the same reason/index params as the session allowlist: the
+// index of the entry in entries, never its value (w22/m1215).
 func workspaceHosts(entries []string) ([]string, error) {
 	hosts, err := sessionegress.ExtraDestinations(entries)
 	if err != nil {
@@ -847,11 +848,12 @@ func workspaceHosts(entries []string) ([]string, error) {
 		}
 		return nil, err
 	}
-	for _, host := range hosts {
-		if sessionegress.BaselineDestination(host) {
+	// hosts is sorted; entries holds the caller's order, which the index names.
+	for i, entry := range entries {
+		if sessionegress.BaselineDestination(entry) {
 			return nil, core.NewBadRequestError("AGENT_ENVIRONMENT_HOSTS_INVALID",
 				"destination is already part of the agent baseline or reachable only through the model proxy",
-				map[string]any{"field": "customHosts", "reason": "already_baseline", "entry": host})
+				map[string]any{"field": "customHosts", "reason": "already_baseline", "index": i})
 		}
 	}
 	return hosts, nil

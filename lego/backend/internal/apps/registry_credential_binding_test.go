@@ -463,7 +463,7 @@ func TestMCPDockerBuildRegistryCredentialCreateUpdateAndEcho(t *testing.T) {
 // "validating registry pull secret for <image>", it read as a missing image
 // (w8/354).
 func TestRegistryCredentialRefusalNamesTheCredentialOnEverySurface(t *testing.T) {
-	const want = `registry credential "rgc-gone" not found`
+	const want = `registry credential not found`
 	rc := &fakePullSecrets{name: "web-registry-pull", ok: true}
 	svc, cl := rcService(rc)
 	ctx := context.Background()
@@ -485,7 +485,7 @@ func TestRegistryCredentialRefusalNamesTheCredentialOnEverySurface(t *testing.T)
 	if rec := serve(http.MethodPost, "/v1/services", `{"name":"web","type":"web_service","image":{"imagePath":"ghcr.io/acme/private:1","registryCredentialId":"rgc-one"}}`); rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
 	}
-	rc.err = core.NotFound(`registry credential "rgc-gone"`) // registrycreds' refusal
+	rc.err = core.NotFound("registry credential") // registrycreds' refusal
 
 	newImage := `{"name":"api","type":"web_service","image":{"imagePath":"docker.io/library/nginx:1.27-alpine","registryCredentialId":"rgc-gone"}}`
 	rest(http.MethodPost, "/v1/services?dryRun=true", newImage)

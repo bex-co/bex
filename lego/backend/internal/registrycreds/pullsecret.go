@@ -98,16 +98,18 @@ func (s *Service) resolvePullCredential(ctx context.Context, workspaceID, image 
 	}
 	switch {
 	case errors.Is(err, store.ErrNotFound), err == nil && cred.WorkspaceID != workspaceID:
-		// Names the id the caller sent, which may be a credential's name or a
-		// stale id: the image is not what is missing (w8/354). Scoping the
-		// lookup by workspaceID also makes nonexistent and foreign-workspace
-		// ids answer identically, closing the cross-tenant existence oracle
+		// Names what is missing, a registry credential: the image is not
+		// (w8/354). Not the id the caller sent, which may be a secret pasted
+		// into the wrong field (ADR006, w22/m1215). Scoping the lookup by
+		// workspaceID also makes nonexistent and foreign-workspace ids answer
+		// identically, closing the cross-tenant existence oracle
 		// (w34-routine/175).
-		return "", store.RegistryCredential{}, "", false, core.NotFound(fmt.Sprintf("registry credential %q", id))
+		return "", store.RegistryCredential{}, "", false, core.NotFound("registry credential")
 	case err != nil:
 		return "", store.RegistryCredential{}, "", false, err
 	case host != "" && !sameRegistryHost(cred.Host, host):
-		return "", store.RegistryCredential{}, "", false, fmt.Errorf("%w: registry credential %q is for %s, not %s", core.ErrBadRequest, id, cred.Host, host)
+		// The stored host is the workspace's own; the image's is the caller's.
+		return "", store.RegistryCredential{}, "", false, credentialHostMismatch(cred.Host)
 	case host == "":
 		host = cred.Host // explicit Docker-build binding: FROM host is not known at create time
 	}
@@ -381,4 +383,17 @@ func (s *Service) pendingRotationSecrets(ctx context.Context, workspaceID, id st
 func (s *Service) reapCredentialPullSecrets(ctx context.Context, workspaceID, id string) error {
 	return s.DeleteListed(ctx, &corev1.SecretList{}, client.InNamespace(s.AppNamespace(workspaceID)),
 		client.MatchingLabels{appv1alpha1.LabelRegistryPullCredential: id})
+}
+
+// credentialHostMismatch refuses a credential bound to an image on another
+// registry. It names the credential's own host, never the image's (ADR006,
+// w22/m1215).
+func credentialHostMismatch(credentialHost string) error {
+	return fmt.Errorf("%w: %s", core.ErrBadRequest, credentialHostRule(credentialHost))
+}
+
+// credentialHostRule is that refusal's sentence, which a registry check
+// reports as its reason too.
+func credentialHostRule(credentialHost string) string {
+	return "the registry credential is for " + credentialHost + "; it cannot pull from another registry"
 }

@@ -79,8 +79,8 @@ func TestUpdateBlueprintPathMustHoldTheFile(t *testing.T) {
 	_, err := svc.UpdateBlueprint(ctx, bp.ID, "tea-a", UpdateBlueprintRequest{Path: new("nope.yaml")})
 	var c *core.CodedError
 	if !errors.As(err, &c) || c.Code != string(BlueprintFetchFileNotFound) || !errors.Is(err, core.ErrNotFound) ||
-		c.Error() != `Blueprint file "nope.yaml" not found on branch "main".` {
-		t.Fatalf("a path with no file: err = %#v, want 404 %s naming the path and branch", err, BlueprintFetchFileNotFound)
+		c.Error() != "The Blueprint file was not found on the branch." {
+		t.Fatalf("a path with no file: err = %#v, want 404 %s", err, BlueprintFetchFileNotFound)
 	}
 	if branch, path := source(); branch != "main" || path != "render.yaml" {
 		t.Fatalf("a refused path was written: %s %s", branch, path)
@@ -140,8 +140,8 @@ func TestUpdateBlueprintPathRefusalOnRESTAndMCP(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `Blueprint file \"nope.yaml\" not found on branch \"main\".`) {
-		t.Fatalf("REST PATCH a path with no file = %d %s, want 404 naming the file", rec.Code, rec.Body)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "The Blueprint file was not found on the branch.") {
+		t.Fatalf("REST PATCH a path with no file = %d %s, want 404 file_not_found", rec.Code, rec.Body)
 	}
 
 	_, _, err = svc.updateBlueprintTool(ctx, updateBlueprintArgs{BlueprintID: id, Path: new("nope.yaml")})

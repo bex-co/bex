@@ -35,6 +35,11 @@ func TestImageValidationRefusesBeforeMutation(t *testing.T) {
 		{"short digest", "nginx@sha256:deadbeef", "digest length"},
 		{"private registry", "127.0.0.1:5000/app:tag", "private or reserved"},
 		{"internal registry", "metadata.google.internal/app:tag", "not a public registry"},
+		// w22/m1215: a secret pasted as the reference, its digest or its
+		// registry host is refused by rule and comes back nowhere.
+		{"marker repository", "ghcr.io/" + echoMarker + "/app:tag", "must be lowercase"},
+		{"marker digest", "nginx@sha256:" + strings.ToLower(echoMarker), "digest length"},
+		{"marker host", strings.ToLower(echoMarker) + ".lan/app:tag", "not a public registry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &recordingStore{}
@@ -43,6 +48,7 @@ func TestImageValidationRefusesBeforeMutation(t *testing.T) {
 			if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("create error = %v, want bad request naming %q", err, tc.reason)
 			}
+			requireNoEchoMarker(t, "create", err)
 
 			// A valid earlier declaration must not be applied when a later image
 			// is refused; both validation and apply share create's source check.
@@ -51,13 +57,16 @@ func TestImageValidationRefusesBeforeMutation(t *testing.T) {
 			if err != nil || validation.Valid || len(validation.Errors) != 1 || !strings.Contains(validation.Errors[0].Error, tc.reason) {
 				t.Fatalf("Blueprint validation = %+v, err=%v", validation, err)
 			}
+			requireNoEchoMarker(t, "Blueprint validation", nil, validation.Errors[0].Error)
 			problem := validation.Errors[0]
 			if problem.Path == nil || *problem.Path != "services[1].image" || problem.Line == nil || *problem.Line == 0 {
 				t.Fatalf("image refusal has no source location: %+v", problem)
 			}
-			if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), tc.reason) {
+			_, err = svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest})
+			if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("Blueprint apply error = %v, want bad request naming %q", err, tc.reason)
 			}
+			requireNoEchoMarker(t, "Blueprint apply", err)
 			var apps appv1alpha1.AppList
 			if err := cl.List(context.Background(), &apps); err != nil {
 				t.Fatal(err)

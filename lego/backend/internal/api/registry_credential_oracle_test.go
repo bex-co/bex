@@ -133,9 +133,9 @@ func TestRegistryCredentialBindingConcealsForeignWorkspaceAcrossSurfaces(t *test
 		t.Fatalf("control list_registry_credentials = err %v res %+v, want api_key_permission_denied", err, listRes)
 	}
 
-	wantMsg := func(id string) string {
-		return fmt.Sprintf("registry credential %q not found", id)
-	}
+	// The refusal names neither id: one may be a secret pasted into the
+	// wrong field (w22/m1215).
+	const wantMsg = "registry credential not found"
 	normalize := func(s, id string) string {
 		return strings.ReplaceAll(s, id, "<id>")
 	}
@@ -208,7 +208,7 @@ func TestRegistryCredentialBindingConcealsForeignWorkspaceAcrossSurfaces(t *test
 					t.Fatalf("%s(%s): err=%v res=%+v, want error", tc.tool, id, err, res)
 				}
 				text := res.Content[0].(*mcp.TextContent).Text
-				want := core.NotFoundCode + ": " + wantMsg(id)
+				want := core.NotFoundCode + ": " + wantMsg
 				if text != want {
 					t.Fatalf("%s(%s) = %q, want %q", tc.tool, id, text, want)
 				}
@@ -292,8 +292,8 @@ func TestRegistryCredentialBindingConcealsForeignWorkspaceAcrossSurfaces(t *test
 					Code    string `json:"code"`
 					Message string `json:"message"`
 				}
-				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusNotFound || got.Code != core.NotFoundCode || got.Message != wantMsg(id) {
-					t.Fatalf("%s %s (%s) = %d %s, want 404 NOT_FOUND %q", tc.method, tc.target, id, rec.Code, rec.Body.String(), wantMsg(id))
+				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusNotFound || got.Code != core.NotFoundCode || got.Message != wantMsg {
+					t.Fatalf("%s %s (%s) = %d %s, want 404 NOT_FOUND %q", tc.method, tc.target, id, rec.Code, rec.Body.String(), wantMsg)
 				}
 				return normalize(rec.Body.String(), id)
 			}
@@ -359,8 +359,8 @@ func TestRegistryCredentialBindingConcealsForeignWorkspaceAcrossSurfaces(t *test
 				msg, _ := e["message"].(string)
 				ext, _ := e["extensions"].(map[string]any)
 				code, _ := ext["code"].(string)
-				if code != core.NotFoundCode || msg != wantMsg(id) {
-					t.Fatalf("%s(%s) = code=%q msg=%q (full=%v), want NOT_FOUND %q", tc.name, id, code, msg, out, wantMsg(id))
+				if code != core.NotFoundCode || msg != wantMsg {
+					t.Fatalf("%s(%s) = code=%q msg=%q (full=%v), want NOT_FOUND %q", tc.name, id, code, msg, out, wantMsg)
 				}
 				return normalize(code+": "+msg, id)
 			}
@@ -379,8 +379,8 @@ func TestRegistryCredentialBindingConcealsForeignWorkspaceAcrossSurfaces(t *test
 		probe.Spec.RegistryCredentialID = &cred
 		_, err := srv.Apps.DeployPullSecretPreparer().EnsurePullSecret(ctx, probe)
 		var coded *core.CodedError
-		if !errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != core.NotFoundCode || err.Error() != wantMsg(id) {
-			t.Fatalf("EnsurePullSecret(%s) = %v, want 404 NOT_FOUND %q", id, err, wantMsg(id))
+		if !errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != core.NotFoundCode || err.Error() != wantMsg {
+			t.Fatalf("EnsurePullSecret(%s) = %v, want 404 NOT_FOUND %q", id, err, wantMsg)
 		}
 	}
 }

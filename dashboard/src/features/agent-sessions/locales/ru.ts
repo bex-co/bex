@@ -867,6 +867,12 @@ const ruAgentSessions: Record<string, TranslationEntry> = {
       "Запись списка разрешённого исходящего трафика «{entry}» недопустима: {reason}",
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
   },
+  "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID_unnamed": {
+    message:
+      "Запись списка разрешённого исходящего трафика недопустима: {reason}",
+    description:
+      "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID when the request sent no list to name the entry from",
+  },
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE": {
     message:
       "Список разрешённого исходящего трафика нельзя изменить после запуска сессии.",

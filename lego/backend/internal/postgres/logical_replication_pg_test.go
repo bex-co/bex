@@ -255,9 +255,10 @@ func TestLogicalReplicationIntegration(t *testing.T) {
 
 	// Refusals that need the database read it, and still write nothing.
 	missing := enable
-	missing.Schemas = []string{"public", "analytics"}
-	if _, err := f.svc.SetLogicalReplication(ctx, missing); codeOf(err) != LogicalReplicationSchemaUnknownCode || !strings.Contains(err.Error(), "analytics") {
-		t.Fatalf("a missing schema = %v, want %s naming it", err, LogicalReplicationSchemaUnknownCode)
+	missing.Schemas = []string{"public", valueFreeMarker}
+	if _, err := f.svc.SetLogicalReplication(ctx, missing); codeOf(err) != LogicalReplicationSchemaUnknownCode ||
+		!strings.Contains(err.Error(), "schemas[1]") || strings.Contains(err.Error()+fmt.Sprint(paramsOf(err)), valueFreeMarker) {
+		t.Fatalf("a missing schema = %v, want %s naming schemas[1], never its value", err, LogicalReplicationSchemaUnknownCode)
 	}
 	execAs(t, f.owner, `CREATE PUBLICATION bex_all_tables FOR TABLE public.orders`)
 	if _, err := f.svc.SetLogicalReplication(ctx, enable); codeOf(err) != LogicalReplicationPublicationInUseCode {

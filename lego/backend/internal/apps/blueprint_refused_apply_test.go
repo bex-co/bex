@@ -248,7 +248,7 @@ func refusedApplyCases() []refusedApplyCase {
 				t.Helper()
 				w.editApp(t, "legacy", func(a *appv1alpha1.App) { a.Spec.RegistryCredentialID = strPtr("rcr-hub") })
 			},
-			refusal: `registry credential "rcr-hub" is for docker.io, not ghcr.io`, path: "services[1]",
+			refusal: "the registry credential is for docker.io; it cannot pull from another registry", path: "services[1]",
 		},
 		{
 			// a page URL the service kept, on a host the file adds.
@@ -529,7 +529,7 @@ func (c hostBoundCredentials) check(image string, credentialID *string) (bool, e
 		host = "docker.io"
 	}
 	if c[*credentialID] != host {
-		return false, fmt.Errorf("%w: registry credential %q is for %s, not %s", core.ErrBadRequest, *credentialID, c[*credentialID], host)
+		return false, fmt.Errorf("%w: the registry credential is for %s; it cannot pull from another registry", core.ErrBadRequest, c[*credentialID])
 	}
 	return true, nil
 }

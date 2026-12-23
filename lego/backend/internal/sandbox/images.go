@@ -549,12 +549,21 @@ func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryC
 	// by uploadOnly, w5/192.)
 	if sink, _, err := im.registryHost(); err == nil && sameRegistryHost(parsed.Context().RegistryStr(), sink) {
 		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("sourceImage %s is in the sandbox registry itself; import it from the registry it was published to", parsed),
+			"sourceImage is in the sandbox registry itself; import it from the registry it was published to",
 			map[string]any{"field": "sourceImage"})
 	}
+	// A refusal names sourceImage and what failed by kind, never the
+	// reference or the registry client's text, which quotes its URL: the
+	// reference may be a secret pasted into the wrong field (ADR006,
+	// w22/m1215). The whole error is logged.
 	unavailable := func(err error) error {
+		log.Printf("sandbox images: the registry could not serve a sourceImage: %v", err)
 		return core.NewBadRequestError(CodeSandboxImageUnavailable,
-			fmt.Sprintf("the registry could not serve %s: %v", parsed, err), map[string]any{"field": "sourceImage"})
+			"the registry could not serve sourceImage: "+registryread.FailureText(err), map[string]any{"field": "sourceImage"})
+	}
+	unreadable := func(what string, err error) error {
+		log.Printf("sandbox images: sourceImage %s: %v", what, err)
+		return core.NewBadRequestError(CodeSandboxImageInvalid, "sourceImage "+what, map[string]any{"field": "sourceImage"})
 	}
 	opts := im.sourceOptions(ctx, cred)
 	desc, err := remote.Get(parsed, opts...)
@@ -578,17 +587,15 @@ func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryC
 		if platforms, ok := indexWithoutLinuxAMD64(desc); ok {
 			return failed(buildFailedPlatform, unsupportedPlatform(platforms))
 		}
-		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("%s could not be read as an image: %v", parsed, err), map[string]any{"field": "sourceImage"})
-	}
-	if err := registryread.CheckConfigSize(img); err != nil {
-		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("%s: %v", parsed, err), map[string]any{"field": "sourceImage"})
+		return resolvedSource{}, unreadable("could not be read as an image", err)
 	}
 	manifest, err := img.Manifest()
 	if err != nil {
+		return resolvedSource{}, unreadable("has an unreadable manifest", err)
+	}
+	if err := registryread.CheckManifestConfigSize(manifest); err != nil {
 		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("%s has an unreadable manifest: %v", parsed, err), map[string]any{"field": "sourceImage"})
+			"sourceImage: "+err.Error(), map[string]any{"field": "sourceImage"})
 	}
 	if mt := manifest.Config.MediaType; mt != "" && mt != types.OCIConfigJSON && mt != types.DockerConfigJSON {
 		return failed(buildFailedInvalid, fmt.Sprintf("source image is not a container image: its config is %s, not an image config", mt))
@@ -608,17 +615,16 @@ func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryC
 	}
 	size, err := imageBytes(img)
 	if err != nil {
-		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("%s has an unreadable manifest: %v", parsed, err), map[string]any{"field": "sourceImage"})
+		return resolvedSource{}, unreadable("has an unreadable manifest", err)
 	}
 	blob, err := foreignBlob(img)
 	if err != nil {
-		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("%s has an unreadable manifest: %v", parsed, err), map[string]any{"field": "sourceImage"})
+		return resolvedSource{}, unreadable("has an unreadable manifest", err)
 	}
 	if blob != "" {
+		// The blob's digest is the registry's, not the caller's.
 		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("%s has a blob bex would not hold (%s carries download URLs or is non-distributable); sandbox images must hold every layer", parsed, blob),
+			fmt.Sprintf("sourceImage has a blob bex would not hold (%s carries download URLs or is non-distributable); sandbox images must hold every layer", blob),
 			map[string]any{"field": "sourceImage", "layer": blob})
 	}
 	checked, err := img.Digest()
@@ -1344,6 +1350,7 @@ func (im *Images) deleteImported(ctx context.Context, workspace string, buildIDs
 // failBuild settles a build as failed with the code and reason of err.
 func (im *Images) failBuild(ctx context.Context, id string, err error) {
 	code, reason := buildFailureOf(err)
+	log.Printf("sandbox images: build %s failed: %v", id, err)
 	if ferr := im.Store.FailSandboxBuild(ctx, id, code, reason); ferr != nil {
 		log.Printf("sandbox images: fail %s: %v", id, ferr)
 	}
@@ -1396,11 +1403,19 @@ func buildFailureOf(err error) (code, reason string) {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return buildFailedDeadline, fmt.Sprintf("the import did not finish within %s", importTimeout)
 	}
-	reason = "the image could not be imported: " + err.Error()
 	var src sourceError
 	if !errors.As(err, &src) {
-		return buildFailedInternal, reason
+		// Its text can still name the source's URL (a layer read during the
+		// write), so the reason names only whose fault it is; failBuild logs
+		// the text.
+		if errors.As(err, new(registryReadError)) {
+			return buildFailedInternal, "the image could not be imported: reading it back from the sandbox registry failed; try again"
+		}
+		return buildFailedInternal, "the image could not be imported because of an error on bex's side; try again"
 	}
+	// The source registry's text quotes the reference's URL; the reason
+	// names its kind instead (ADR006, w22/m1215), and failBuild logs it.
+	reason = "the image could not be imported: " + registryread.FailureText(err)
 	var terr *transport.Error
 	if errors.As(err, &terr) {
 		switch terr.StatusCode {

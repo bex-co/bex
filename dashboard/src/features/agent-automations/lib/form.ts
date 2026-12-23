@@ -21,6 +21,10 @@ import {
   composerSkillsValid,
   type ComposerSkill,
 } from "@/features/agent-sessions/lib/composer-skills";
+import {
+  AgentSessionError,
+  toAgentSessionError,
+} from "@/features/agent-sessions/lib/errors";
 import { parseSpendLimit } from "@/features/agent-sessions/lib/spend-limit";
 import {
   githubCliBinding,
@@ -234,6 +238,8 @@ export interface MappedError {
    * w10/m561), shown instead of `message`.
    */
   messageKey?: string;
+  /** The params `messageKey` interpolates. */
+  messageParams?: Record<string, string | number>;
   code: string | null;
 }
 
@@ -317,17 +323,39 @@ function githubCliLockedKey(reason: unknown): string {
  * Maps a refused create/update onto the field it concerns: the `field`
  * extension the server names wins, the error code decides otherwise, and
  * anything else is a general message above the form. The message is the
- * server's own wording; a transport failure falls back to `fallback`.
+ * server's own wording; a transport failure falls back to `fallback`. A
+ * refused egress allowlist entry is worded as a session's is, named from the
+ * template `sent` carried at the refusal's `index`: the server repeats no
+ * value (w22/m1215).
  */
 export function mapAutomationError(
   err: unknown,
   fallback: string,
+  sent?: AgentAutomationInput,
 ): MappedError {
   const message = mutationErrorMessage(err, fallback);
   if (CombinedGraphQLErrors.is(err)) {
     const first = err.errors[0];
     const code = graphQLErrorCode(first);
     const field = first?.extensions?.["field"];
+    if (code === "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID") {
+      const refusal = toAgentSessionError(err, {
+        egressAllowlist: sent?.template?.egressAllowlist ?? undefined,
+      });
+      if (refusal instanceof AgentSessionError) {
+        const { entry, reason } = refusal.params;
+        return {
+          target: "general",
+          message,
+          messageKey: refusal.messageKey,
+          messageParams: {
+            reason: reason ?? "",
+            ...(entry === undefined ? {} : { entry }),
+          },
+          code,
+        };
+      }
+    }
     if (code === "AGENT_AUTOMATION_GITHUB_CLI_LOCKED") {
       return {
         target: "githubCli",

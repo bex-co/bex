@@ -73,7 +73,7 @@ func (mismatchedCredential) ValidatePullSecret(_ context.Context, _, _ string, c
 	if credentialID == nil || *credentialID != "rgc-ghcr" {
 		return nil
 	}
-	return core.NewBadRequestError("REGISTRY_CREDENTIAL_HOST_MISMATCH", "registry credential rgc-ghcr is for ghcr.io, not docker.io", nil)
+	return core.NewBadRequestError("REGISTRY_CREDENTIAL_HOST_MISMATCH", "the registry credential is for ghcr.io; it cannot pull from another registry", nil)
 }
 
 // TestBlueprintPreviewAnswersExactlyTheApply is w5/m126's matrix: a refusal a

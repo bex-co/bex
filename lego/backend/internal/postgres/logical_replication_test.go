@@ -71,6 +71,15 @@ func codeOf(err error) string {
 	return ""
 }
 
+// paramsOf is a coded refusal's params, nil for any other error.
+func paramsOf(err error) map[string]any {
+	var coded *core.CodedError
+	if errors.As(err, &coded) {
+		return coded.Params
+	}
+	return nil
+}
+
 // Render's prerequisites, and the request's own validity, refuse by name
 // before anything is written: no spec change, no audit row (DoD 2).
 func TestLogicalReplicationRefusesBeforeWriting(t *testing.T) {

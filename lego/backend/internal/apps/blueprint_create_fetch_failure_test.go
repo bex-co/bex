@@ -46,8 +46,8 @@ func TestCreateBlueprintAnswersItsFetchFailureReason(t *testing.T) {
 		wantIn   string
 	}{
 		{"missing repo", "", fmt.Errorf("%w: %w", github.ErrRepoNotFoundOrNoAccess, &github.APIError{Status: 404}), core.ErrBadRequest, BlueprintFetchRepoNotFound, "GitHub app"},
-		{"missing branch", "", fmt.Errorf("%w: %w", github.ErrBranchNotFound, &github.APIError{Status: 404}), core.ErrBadRequest, BlueprintFetchBranchNotFound, `"main"`},
-		{"missing file", "", fmt.Errorf("github: file not found: %w", &github.APIError{Status: 404}), core.ErrBadRequest, BlueprintFetchFileNotFound, `"render.yaml"`},
+		{"missing branch", "", fmt.Errorf("%w: %w", github.ErrBranchNotFound, &github.APIError{Status: 404}), core.ErrBadRequest, BlueprintFetchBranchNotFound, "The branch does not exist"},
+		{"missing file", "", fmt.Errorf("github: file not found: %w", &github.APIError{Status: 404}), core.ErrBadRequest, BlueprintFetchFileNotFound, "was not found on the branch"},
 		{"invalid path", "../render.yaml", nil, core.ErrBadRequest, BlueprintFetchInvalidPath, "clean repository-relative path"},
 		{"access denied", "", fmt.Errorf("github: denied: %w", &github.APIError{Status: 403}), core.ErrBadRequest, BlueprintFetchAccessDenied, "not authorized"},
 		{"ambiguous filename", "", ErrBlueprintFilenameAmbiguous, core.ErrBadRequest, BlueprintFetchAmbiguousFilename, LegacyBlueprintFilename},
@@ -164,7 +164,7 @@ func TestSyncBlueprintAnswersItsFetchFailureReason(t *testing.T) {
 		reason   BlueprintPreviewReason
 		wantIn   string
 	}{
-		{"missing file", fmt.Errorf("github: file not found: %w", &github.APIError{Status: 404}), core.ErrBadRequest, BlueprintFetchFileNotFound, `"render.yaml"`},
+		{"missing file", fmt.Errorf("github: file not found: %w", &github.APIError{Status: 404}), core.ErrBadRequest, BlueprintFetchFileNotFound, "was not found on the branch"},
 		{"access denied", fmt.Errorf("github: denied: %w", &github.APIError{Status: 403}), core.ErrBadRequest, BlueprintFetchAccessDenied, "not authorized"},
 		{"rate limited", fmt.Errorf("github: limited: %w", &github.APIError{Status: 429}), core.ErrUnavailable, BlueprintFetchRateLimited, "rate-limiting"},
 		{"rate limited 403", fmt.Errorf("github: limited: %w", &github.APIError{Status: 403, RateLimited: true}), core.ErrUnavailable, BlueprintFetchRateLimited, "rate-limiting"},

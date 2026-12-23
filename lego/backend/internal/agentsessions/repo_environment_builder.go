@@ -385,7 +385,7 @@ func (s *Service) startBuilder(ctx context.Context, claimed store.ClaimedAgentRe
 	if err != nil {
 		return sandbox.Sandbox{}, err
 	}
-	allowlist, err := sessionegress.ExtraDestinations(effectiveHosts(workspaceEnv))
+	allowlist, err := sessionegress.MergedDestinations(effectiveHosts(workspaceEnv))
 	if err != nil {
 		return sandbox.Sandbox{}, err
 	}

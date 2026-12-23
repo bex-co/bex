@@ -823,6 +823,11 @@ const koAgentSessions: Record<string, TranslationEntry> = {
     message: '이그레스 허용 목록 항목 "{entry}"이 올바르지 않습니다: {reason}',
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
   },
+  "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_INVALID_unnamed": {
+    message: "이그레스 허용 목록 항목이 올바르지 않습니다: {reason}",
+    description:
+      "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_INVALID when the request sent no list to name the entry from",
+  },
   "agentSessions.errors.AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE": {
     message: "세션이 시작된 후에는 이그레스 허용 목록을 변경할 수 없습니다.",
     description: "Mapped message for AGENT_SESSION_EGRESS_ALLOWLIST_IMMUTABLE",

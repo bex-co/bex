@@ -19,6 +19,7 @@ package store
 import (
 	_ "crypto/sha256" // Register OCI digest algorithms independently of other imports.
 	_ "crypto/sha512"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -39,6 +40,10 @@ import (
 // here (the kubelet's later lookup could rebind); the node bootstrap instead
 // denies containerd's own cgroup any link-local destination, which covers the
 // instance-metadata service (infra/clusterapi bootstrap, ADR022).
+//
+// A refusal states the rule the reference breaks and never repeats it, its
+// registry host or a parser's text quoting it: it may be a secret pasted into
+// the wrong field (ADR006, w22/m1215).
 func ValidateImage(v string) error {
 	if v == "" {
 		return fmt.Errorf("image reference is required")
@@ -50,12 +55,12 @@ func ValidateImage(v string) error {
 	// sees it. Validate the suffix first so callers get the actual digest reason.
 	if _, checksum, ok := strings.Cut(v, "@"); ok {
 		if _, err := digest.Parse(checksum); err != nil {
-			return fmt.Errorf("image digest is invalid: %w", err)
+			return errors.New(imageDigestRule(err))
 		}
 	}
 	named, err := reference.ParseNormalizedNamed(v)
 	if err != nil {
-		return fmt.Errorf("image reference is malformed: %w", err)
+		return errors.New(imageReferenceRule(err))
 	}
 	registry := reference.Domain(named)
 	// Preserve the explicit host before Docker Hub alias normalization; parsing
@@ -65,18 +70,49 @@ func ValidateImage(v string) error {
 	}
 	host := (&url.URL{Host: registry}).Hostname()
 	if strings.EqualFold(host, "localhost") {
-		return fmt.Errorf("image registry host %q is private or reserved", host)
+		return errors.New("image registry host is private or reserved")
 	}
 	if ip := net.ParseIP(host); ip != nil && netutil.UnsafeOriginIP(ip) {
-		return fmt.Errorf("image registry host %q is private or reserved", host)
+		return errors.New("image registry host is private or reserved")
 	}
 	switch {
 	case PublicImageRegistries && !publicImageRegistry(host):
-		return fmt.Errorf("image registry host %q is not a public registry", host)
+		return errors.New("image registry host is not a public registry")
 	case !PublicImageRegistries && !trustedImageRegistry(host):
-		return fmt.Errorf("image registry host %q is not trusted", host)
+		return errors.New("image registry host is not trusted")
 	}
 	return nil
+}
+
+// imageDigestRule is the rule a reference's @DIGEST breaks, by the digest
+// parser's sentinel rather than its text.
+func imageDigestRule(err error) string {
+	switch {
+	case errors.Is(err, digest.ErrDigestUnsupported):
+		return "image digest is invalid: unsupported digest algorithm; use sha256 or sha512"
+	case errors.Is(err, digest.ErrDigestInvalidLength):
+		return "image digest is invalid: wrong digest length for its algorithm"
+	default:
+		return "image digest is invalid: wrong digest format; use ALGORITHM:HEX in lower-case hex, such as sha256: and 64 hex digits"
+	}
+}
+
+// imageReferenceRule is the rule a reference the grammar refuses breaks. The
+// parser's own errors quote the reference, so only their class is read.
+func imageReferenceRule(err error) string {
+	const malformed = "image reference is malformed"
+	switch text := err.Error(); {
+	case errors.Is(err, reference.ErrNameTooLong):
+		return fmt.Sprintf("%s: the repository name must be at most %d characters", malformed, reference.RepositoryNameTotalLengthMax)
+	case errors.Is(err, reference.ErrNameContainsUppercase), strings.Contains(text, "must be lowercase"):
+		return malformed + ": the repository name must be lowercase"
+	case strings.Contains(text, "64-byte hexadecimal"):
+		return malformed + ": the repository name must not be a 64-character hexadecimal string"
+	case errors.Is(err, reference.ErrTagInvalidFormat):
+		return malformed + ": a tag is up to 128 letters, digits, _, . and -, and starts with a letter, digit or _"
+	default:
+		return malformed + "; name one as [REGISTRY/]REPOSITORY[:TAG|@DIGEST], such as docker.io/library/nginx:1.27"
+	}
 }
 
 // ImageRepository returns the registry host + repository of an image reference
@@ -87,7 +123,7 @@ func ValidateImage(v string) error {
 func ImageRepository(v string) (string, error) {
 	named, err := reference.ParseNormalizedNamed(v)
 	if err != nil {
-		return "", fmt.Errorf("image reference is malformed: %w", err)
+		return "", errors.New(imageReferenceRule(err))
 	}
 	return strings.ToLower(reference.Domain(named)) + "/" + reference.Path(named), nil
 }

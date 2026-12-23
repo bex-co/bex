@@ -85,36 +85,37 @@ var sandboxDomain = regexp.MustCompile(`^(\*\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.
 // `api.example.com`; `*.example.com` covers one subdomain level and not the
 // apex (the TLS-certificate wildcard reading of Render's leftmost-label rule).
 // Schemes, ports, paths, uppercase, IP literals, cluster-local names,
-// duplicates and more than MaxSandboxRules entries each get a named 400.
+// duplicates and more than MaxSandboxRules entries each get a named 400,
+// which names the rule by its index in domains.
 func SandboxAllowList(domains []string) ([]string, error) {
 	if len(domains) == 0 {
-		return nil, invalidSandboxRule("rules_required", "", "an allow-list policy needs at least one rule")
+		return nil, invalidSandboxRule("rules_required", noIndex, "an allow-list policy needs at least one rule")
 	}
 	if len(domains) > MaxSandboxRules {
-		return nil, invalidSandboxRule("too_many_rules", "", fmt.Sprintf("at most %d rules are allowed", MaxSandboxRules))
+		return nil, invalidSandboxRule("too_many_rules", noIndex, fmt.Sprintf("at most %d rules are allowed", MaxSandboxRules))
 	}
 	out := make([]string, 0, len(domains))
 	seen := make(map[string]struct{}, len(domains))
-	for _, domain := range domains {
+	for i, domain := range domains {
 		bare := strings.TrimPrefix(domain, "*.")
 		switch {
 		case domain == "":
-			return nil, invalidSandboxRule("empty", domain, "rule domain must not be empty")
+			return nil, invalidSandboxRule("empty", i, "rule domain must not be empty")
 		case len(domain) > 253:
-			return nil, invalidSandboxRule("too_long", domain, "rule domain must be at most 253 characters")
+			return nil, invalidSandboxRule("too_long", i, "rule domain must be at most 253 characters")
 		case strings.ContainsAny(domain, ":/?#@ "):
-			return nil, invalidSandboxRule("not_a_hostname", domain, "use a hostname without a scheme, port, or path")
+			return nil, invalidSandboxRule("not_a_hostname", i, "use a hostname without a scheme, port, or path")
 		case domain != strings.ToLower(domain):
-			return nil, invalidSandboxRule("not_lowercase", domain, "rule domain must be lowercase")
+			return nil, invalidSandboxRule("not_lowercase", i, "rule domain must be lowercase")
 		case IsIPLiteral(bare):
-			return nil, invalidSandboxRule("ip_literal", domain, "IP addresses are not supported; name a hostname")
+			return nil, invalidSandboxRule("ip_literal", i, "IP addresses are not supported; name a hostname")
 		case !sandboxDomain.MatchString(domain) || len(validation.IsDNS1123Subdomain(bare)) != 0 || !HasPublicDNSTLD(bare):
-			return nil, invalidSandboxRule("not_a_hostname", domain, "rule domain must be a multi-label hostname; a wildcard is only allowed as the leftmost label (*.example.com)")
+			return nil, invalidSandboxRule("not_a_hostname", i, "rule domain must be a multi-label hostname; a wildcard is only allowed as the leftmost label (*.example.com)")
 		case PrivateOrClusterHost(bare):
-			return nil, invalidSandboxRule("private_name", domain, "private and cluster-local names cannot be allowed")
+			return nil, invalidSandboxRule("private_name", i, "private and cluster-local names cannot be allowed")
 		}
 		if _, dup := seen[domain]; dup {
-			return nil, invalidSandboxRule("duplicate", domain, "each domain may be listed once")
+			return nil, invalidSandboxRule("duplicate", i, "each domain may be listed once")
 		}
 		seen[domain] = struct{}{}
 		out = append(out, domain)
@@ -123,11 +124,12 @@ func SandboxAllowList(domains []string) ([]string, error) {
 	return out, nil
 }
 
-func invalidSandboxRule(reason, domain, message string) error {
-	params := map[string]any{"field": "networkPolicy.rules", "reason": reason}
-	if domain != "" {
-		params["domain"] = domain
-	}
+// invalidSandboxRule is the networkPolicy.rules refusal for reason, naming
+// the rule at index (none when negative) and never its domain (ADR006,
+// w22/m1215).
+func invalidSandboxRule(reason string, index int, message string) error {
+	params := entryParams(reason, index)
+	params["field"] = "networkPolicy.rules"
 	return core.NewBadRequestError(CodeSandboxPolicyInvalid, message, params)
 }
 

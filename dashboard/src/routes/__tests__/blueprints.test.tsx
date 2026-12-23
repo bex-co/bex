@@ -2001,12 +2001,12 @@ describe("a Blueprint's Settings (w3/m679)", () => {
   it.each([
     [
       "file_not_found",
-      'Blueprint file "bex.yml" not found on branch "staging".',
+      "The Blueprint file was not found on the branch.",
       'Blueprint file "bex.yml" not found on "staging" branch. Please check that the file exists on this branch.',
     ],
     [
       "branch_not_found",
-      'Branch "staging" does not exist in this repository.',
+      "The branch does not exist in this repository.",
       "Branch not found in this repository. Choose another branch.",
     ],
   ])(
@@ -2035,7 +2035,7 @@ describe("a Blueprint's Settings (w3/m679)", () => {
       "the file is not at the path",
       refusedWith(
         "file_not_found",
-        'Blueprint file "infra/render.yaml" not found on branch "main".',
+        "The Blueprint file was not found on the branch.",
       ),
       'Blueprint file "infra/render.yaml" not found on "main" branch. Please check that the file exists on this branch.',
     ],

@@ -160,9 +160,11 @@ export function AutomationForm({
     setRefusal(null);
   }
 
+  const refusalText = (r: MappedError): string =>
+    r.messageKey ? t(r.messageKey, r.messageParams) : r.message;
   const fieldError = (field: FormFieldName): string | null => {
     if (refusal?.target === field) {
-      return refusal.messageKey ? t(refusal.messageKey) : refusal.message;
+      return refusalText(refusal);
     }
     const key = shown.fields[field];
     return key ? t(key) : null;
@@ -197,10 +199,15 @@ export function AutomationForm({
       return;
     }
     setSaving(true);
+    const input = toAutomationInput(values, { ifVersion: version });
     try {
-      await onSave(toAutomationInput(values, { ifVersion: version }));
+      await onSave(input);
     } catch (err) {
-      const mapped = mapAutomationError(err, t("agentAutomations.saveFailed"));
+      const mapped = mapAutomationError(
+        err,
+        t("agentAutomations.saveFailed"),
+        input,
+      );
       setRefusal(mapped);
       if (mapped.target === "general") {
         queueMicrotask(() =>
@@ -257,7 +264,7 @@ export function AutomationForm({
     >
       {refusal?.target === "general" ? (
         <Alert variant="destructive" data-form-error tabIndex={-1} role="alert">
-          <AlertDescription>{refusal.message}</AlertDescription>
+          <AlertDescription>{refusalText(refusal)}</AlertDescription>
         </Alert>
       ) : null}
 

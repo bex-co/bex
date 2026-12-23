@@ -1103,7 +1103,7 @@ describe("NewSessionComposer", () => {
       new AgentSessionError(
         "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID",
         "server copy",
-        { entry: "http://x", reason: "must be a hostname" },
+        { reason: "too_many_entries" },
       ),
     );
     const user = userEvent.setup();
@@ -1114,13 +1114,14 @@ describe("NewSessionComposer", () => {
     await user.click(screen.getByRole("button", { name: "Start session" }));
 
     // There is no egress field to anchor to any more; the i18n-resolved,
-    // param-interpolated message lands in the form-level alert.
+    // param-interpolated message lands in the form-level alert. The composer
+    // sends no allowlist, so the refusal names no entry (w22/m1215).
     expect(
       await screen.findByText("Couldn't start the session"),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Egress allowlist entry "http://x" is invalid: must be a hostname',
+        "An egress allowlist entry is invalid: too_many_entries",
       ),
     ).toBeInTheDocument();
   });
