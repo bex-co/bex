@@ -1,6 +1,6 @@
 # w22 · m1208 — Render's sandbox run `session`: Render's SDK `spawn()` writes a command's stdin, signals it and reads its output and exit over a WebSocket on bex
 
-**Worker:** worker22 **Goal:** a client that follows Render's session flow runs an interactive command in a bex sandbox. `POST /sandboxes/{sandboxId}/runs/session/token` answers `GET` and a `wss` uri, and a WebSocket opened there with the subprotocol `render.sandbox-exec.v1` carries the command's stdin, stdin close and signals in, and its output, exit and errors out, in the frames Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `sandboxes.spawn()` send and read. Today bex refuses `session` by name with 400, so `spawn()` fails at its mint. **Status:** blocked (t001–t005 and t007–t009 done in `a3a9eca85f`; t006 passed on production except the execution record, which `aac485b12c` fixes and production does not run yet; t010 closes after it)
+**Worker:** worker22 **Goal:** a client that follows Render's session flow runs an interactive command in a bex sandbox. `POST /sandboxes/{sandboxId}/runs/session/token` answers `GET` and a `wss` uri, and a WebSocket opened there with the subprotocol `render.sandbox-exec.v1` carries the command's stdin, stdin close and signals in, and its output, exit and errors out, in the frames Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `sandboxes.spawn()` send and read. Today bex refuses `session` by name with 400, so `spawn()` fails at its mint. **Status:** done (t001–t005 and t007–t009 in `a3a9eca85f`, the record's migration in `aac485b12c`; t006 walked on production on 2026-12-22 and 2026-12-23, t010 closed it on 2026-12-23)
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | [t003](done/t003.md) | bex-api's session redeem route upgrades with `render.sandbox-exec.v1`, starts the command from the `start` frame and relays the frames — **DONE** | 2h | t001, t002 |
 | [t004](done/t004.md) | A `signal` frame reaches the command's process group, and a signal death reads `exit_code: -1` with the signal's name — **DONE** | 1h30m | t003 |
 | [t005](done/t005.md) | ADR104, ADR018 and the SDK contract say `session` ships and `sync` stays refused — **DONE** | 40m | t004 |
-| [t006](t006.md) | On production: Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `spawn()` run against a bex sandbox | 1h | t005, t009 |
+| [t006](done/t006.md) | On production: Render's TypeScript SDK 1.18.0 and Python SDK 1.17.0 `spawn()` run against a bex sandbox — **DONE** | 1h | t005, t009 |
 | [t007](done/t007.md) | Render parity — **DONE** | 40m | t005 |
 | [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 1h | t007, t008 |
-| [t010](t010.md) | Closeout | 10m | t006, t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t006, t009 |
 
 Total: **10 tasks, about 10h05m**. t001 to t004 ship together: a mint whose uri nothing serves, or a session whose `kill()` does nothing, must not reach production.
 
@@ -110,3 +110,33 @@ The note's premise holds:
 3. GraphQL's and MCP's execution reads must show the same record (DoD 6).
 
 Then t010 closes. Every other check in t006 passed above and need not run again.
+
+## Unblocked (2026-12-23)
+
+**Finding (verified evidence, loopx worker22):** the gate cleared by itself. The newest pin on `origin/main`, `593bfa5cea` (`chore(deploy): pin platform images to 93e023a28f2b`), carries `aac485b12c`: `git merge-base --is-ancestor aac485b12c 93e023a28f2b` succeeds, and production's `bex-api` and `bex-ssh-gateway` run that pin's `bex-operator` digest (`sha256:b59cd739cd4c…`, 2/2 ready each). No decision was needed and none was made. Next: t006 walks the three checks of § Parked, and t010 closes.
+
+## Production walk, part 2 (2026-12-23, t006)
+
+Against `https://api.bex.co` at pin `93e023a28f2b`, as the QA user in `bex-canary`, with TypeScript SDK 1.18.0 unmodified (Node 24):
+
+1. **The record (DoD 6, step 1.7).** `spawn("cat")`, `sendStdin("hello\n")`, `closeStdin()` and `wait()` gave exit 0 and `hello\n`. `spawn("sleep 600")` and `kill("SIGTERM")` gave `exitCode: -1, signal: "SIGTERM"`. `GET /v1/sandboxes/{id}/execs/{execId}` answered 200 for each: `type: runs`, `operation: session`, `command` `cat` with `exitCode: 0`, and `command` `sleep 600` with `exitCode: -1`, each with `startedAt` and `stoppedAt`.
+2. **A dropped session (DoD 4, step 1.6).** A client SIGKILLed 1.5 s after `spawn("sleep 600")` returned left the command running: its record read `operation: session` and `startedAt` with no `stoppedAt`, and one `sleep 600` process ran in the sandbox. `POST …/execs/{execId}/stop` answered 204. 7 s later the record read `stoppedAt` and `exitCode: -1` (choice 6), and no `sleep 600` process was left. A second stop answered 204 again.
+3. **GraphQL and MCP (DoD 6).** GraphQL `sandboxExecution(id, executionId)` read the same three records field for field (`operation`, `command`, `exitCode`, `startedAt`, `stoppedAt`, `type`). MCP `list_sandbox_executions` with `workspaceId` listed all five of the sandbox's sessions newest first with the same fields, and so did REST's `GET …/execs`, which on 2026-12-22 listed nothing.
+
+**The fixture.** One sandbox, `sbx-dcllvkfojpmc73die5j0` (disposable), plan `1c-2g`, in `bex-canary`, created by the TypeScript SDK at 05:44:49Z and terminated at 05:45:45Z, after under 1 min. It reads `status: terminated` with its `terminatedAt`, as a terminated sandbox does. List price: at most $0.0014 of CPU and $0.0005 of memory, under $0.002 in all. The walk's API key, `qa-20261223-m1208-walk2` (disposable), was revoked (204) and is gone from the workspace's key list. The QA user's session was logged out, and the kubeconfig used to read production's images was deleted.
+
+## Closed (2026-12-23, t010)
+
+Each definition of done line against its evidence:
+
+1. Mint: § Production walk, part 1, on the wire.
+2. Frames: part 1, both SDKs' 1.1 to 1.3 and the raw session.
+3. Signals: part 1, 1.4 in both SDKs, and the helper's `v2` exits line.
+4. A dropped connection: part 1, 1.5 (the command keeps running, stdin closes 60.1 s later), and part 2, item 2 (the stop ends it and closes its record).
+5. Refusals: part 1, on the wire (400, 401, 403, 409, 410). 501 is covered by `connect_session_test.go`; every production sandbox can hold a session.
+6. The record: part 2, items 1 and 3.
+7. Ledgers: `notOfferedRunOperations` holds only `sync` (`lego/backend/internal/sandbox/notoffered.go`), and t005 updated the SDK contract, ADR104 gap 17 and the ADR018 row.
+8. Tested: t009's mutation record, `TestSandboxExecutionRecordsASessionPG` for the record (`aac485b12c`), and on 2026-12-23 `go test ./internal/sandbox/... ./internal/sshgateway/... ./internal/sandboxexec/...` in `lego/backend` passed at `bbddb2d681`.
+9. Seen on production: parts 1 and 2.
+
+`docs/cli-compatibility-checklist.md` grades `spawn()` `[x]`.
