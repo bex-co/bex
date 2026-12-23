@@ -68,6 +68,7 @@ var defaultKratosClient = &http.Client{Timeout: 5 * time.Second, Transport: core
 // include_credential so mfaEnabled can be derived without a second call.
 type kratosIdentity struct {
 	ID     string `json:"id"`
+	State  string `json:"state"` // "inactive" for a disabled account
 	Traits struct {
 		Email string `json:"email"`
 		Name  string `json:"name"`

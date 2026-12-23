@@ -294,6 +294,40 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the workspace settings section navigation",
   },
+  "workspaces.fieldEmail": {
+    message: "Эл. почта",
+    description: "Workspace email field label (w39/m6)",
+  },
+  "workspaces.fieldEmailHelp": {
+    message:
+      "Адрес для новостей рабочего пространства, например системных уведомлений.",
+    description: "Help under the workspace email field, in Render's words",
+  },
+  "workspaces.fieldEmailVerified": {
+    message:
+      "Уведомления приходят на адрес после того, как его подтвердит учётная запись bex.",
+    description:
+      "After the workspace email help: bex mails only verified addresses",
+  },
+  "workspaces.emailNoPermission": {
+    message:
+      "Изменить адрес рабочего пространства могут только его администраторы.",
+    description:
+      "Why the workspace email is disabled for a member who is not an admin",
+  },
+  "workspaces.emailSaved": {
+    message: "Адрес рабочего пространства: {email}",
+    description:
+      "Toast after the workspace email was saved; {email} is the address",
+  },
+  "workspaces.emailError": {
+    message: "Не удалось изменить адрес рабочего пространства",
+    description: "Fallback when the workspace email could not be saved",
+  },
+  "workspaces.emailUnreadable": {
+    message: "Не удалось загрузить адрес рабочего пространства.",
+    description: "Shown when the workspace email could not be read",
+  },
   "workspaces.renameSubmit": {
     message: "Сохранить",
     description: "Workspace rename form submit button",

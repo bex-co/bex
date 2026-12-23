@@ -30,6 +30,7 @@ import { WorkspaceAvatar } from "@/features/avatars/components/avatar";
 import { AvatarEditor } from "@/features/avatars/components/avatar-row";
 import { AvatarType } from "@/features/avatars/hooks/use-avatar-actions";
 import { workspaceMonogram } from "@/features/avatars/lib/avatar-utils";
+import { WorkspaceEmailField } from "@/features/workspaces/components/workspace-email-field";
 import { OrganizationPlanNote } from "@/features/workspaces/components/organization-plan-note";
 import { AFTER_PLAN_UPDATE_BILLING } from "@/features/workspaces/lib/update-plan";
 import {
@@ -140,7 +141,14 @@ export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
           </Alert>
         ) : null}
 
-        {/* Render's Avatar, after the name (w1/m648): Admins change it; every
+        {/* Render's Email, between the name and the avatar (w39/m6). */}
+        <WorkspaceEmailField
+          key={workspace.id}
+          workspaceId={workspace.id}
+          canEdit={capabilities.canManage}
+        />
+
+        {/* Render's Avatar, after the email (w1/m648): Admins change it; every
             other member sees it with Edit disabled and the reason. */}
         <div className="space-y-2">
           <p className="text-sm leading-none font-medium">

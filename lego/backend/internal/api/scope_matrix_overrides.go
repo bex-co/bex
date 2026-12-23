@@ -267,6 +267,7 @@ var scopeClassOverrides = map[string]string{
 	"GQL Mutation.updateOrgAllowedLoginMethods":           core.OpClassMint,
 	"GQL Mutation.revokeOrganizationAPIToken":             core.OpClassMint,
 	"GQL Mutation.renameWorkspace":                        core.OpClassMint,
+	"GQL Mutation.setWorkspaceEmail":                      core.OpClassMint,
 	"GQL Mutation.setWorkspaceRequireTwoFactor":           core.OpClassMint,
 	"GQL Mutation.setWorkspaceRequireGoogleLogin":         core.OpClassMint,
 	"GQL Mutation.setWorkspaceIPAllowList":                core.OpClassMint,

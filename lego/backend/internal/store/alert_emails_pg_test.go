@@ -531,3 +531,125 @@ func TestAlertEmailFeedKeysServicesBySrvID(t *testing.T) {
 		t.Errorf("streams = %v, want %v", streams, want)
 	}
 }
+
+// verifiedAlertEmails has an account's verified address in every one but
+// stranger@.
+type verifiedAlertEmails struct{ alertEmails }
+
+func (verifiedAlertEmails) AddressVerified(_ context.Context, address string) (bool, error) {
+	return address != "stranger@example.com", nil
+}
+
+// w39/m6: the workspace's own email is an alert recipient of its
+// own, mailed at the address it has at the send. Its rows survive a member's
+// removal, and go with the workspace.
+func TestAlertEmailsReachTheWorkspaceEmail(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	if err := store.Migrate(uri); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	st := store.NewPGStore(pool)
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	owner := "alert-own-" + stamp
+	ws, err := st.CreateWorkspace(ctx, "alert-own-"+stamp, store.PlanHobby, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), ws.ID) })
+	recipients := func() []string {
+		t.Helper()
+		one, err := st.ListAlertEmailRecipientsFor(ctx, ws.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, err := st.ListAlertEmailRecipients(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = slices.DeleteFunc(all, func(r store.AlertEmailRecipient) bool { return r.TenantID != ws.ID })
+		if !slices.Equal(one, all) {
+			t.Fatalf("one workspace's recipients = %v, among all %v", one, all)
+		}
+		var out []string
+		for _, r := range one {
+			out = append(out, r.Subject)
+		}
+		return out
+	}
+	set := func(email string) {
+		t.Helper()
+		if err := st.SetWorkspaceEmail(ctx, ws.ID, email); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := recipients(); !slices.Equal(got, []string{owner}) {
+		t.Fatalf("recipients with no email set = %v", got)
+	}
+	set("team@example.com")
+	if got := recipients(); !slices.Equal(got, []string{owner, store.WorkspaceEmailRecipient}) {
+		t.Fatalf("recipients = %v, want the workspace's email too", got)
+	}
+
+	mailer := &alertMailer{}
+	identities := verifiedAlertEmails{alertEmails{owner: "owner@example.com"}}
+	worker := &notifications.AlertEmailWorker{Store: st, Mailer: mailer, Identities: identities}
+	crash := notifications.CrashLoopNotifier{Store: st, Identities: identities, Window: time.Hour}
+	// alert queues one crash-loop suspension and answers who was mailed it.
+	alert := func(service string, between func()) []string {
+		t.Helper()
+		at := time.Now().Add(-time.Minute)
+		if err := crash.NotifyCrashLoopSuspended(ctx, ws.ID, service, service, at, at); err != nil {
+			t.Fatal(err)
+		}
+		between()
+		if err := worker.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var to []string
+		for _, m := range mailer.take() {
+			to = append(to, m.to)
+		}
+		slices.Sort(to)
+		return to
+	}
+	nothing := func() {}
+	if got := alert("srv-a", nothing); !slices.Equal(got, []string{"owner@example.com", "team@example.com"}) {
+		t.Fatalf("mailed %v, want the owner and the workspace's email", got)
+	}
+	if got := alert("srv-b", func() { set("stranger@example.com") }); !slices.Equal(got, []string{"owner@example.com"}) {
+		t.Fatalf("mailed %v after the address changed to one no account verified, want the owner alone", got)
+	}
+	set("OWNER@example.com")
+	if got := alert("srv-c", nothing); !slices.Equal(got, []string{"owner@example.com"}) {
+		t.Fatalf("mailed %v with the owner's address as the workspace's, want one", got)
+	}
+
+	rows := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM alert_email_streams WHERE tenant_id = $1`, ws.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM tenant_members WHERE tenant_id = $1 AND subject = $2`, ws.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(); got != 2 {
+		t.Fatalf("%d streams after the owner's removal, want the workspace's own 2", got)
+	}
+	if err := st.DeleteTenant(ctx, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(); got != 0 {
+		t.Fatalf("%d streams survived the workspace", got)
+	}
+}

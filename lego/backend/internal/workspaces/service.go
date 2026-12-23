@@ -438,6 +438,9 @@ type WorkspaceView struct {
 	// the GraphQL organization and primary fields cost none per row; nil when
 	// it was not read.
 	Organization *store.Organization `json:"-"`
+	// Email is the workspace's email (w39/m6): GraphQL reads it when the field
+	// is selected, nil until then. OwnerView carries REST's.
+	Email *string `json:"-"`
 }
 
 // requiresLogin reports whether the workspace may have a login requirement, so
@@ -496,20 +499,26 @@ func (s *Service) workspaceCreationPolicy(normalizedPlan string) WorkspaceCreati
 }
 
 func normalizeBillingEmail(value string) (string, error) {
+	return normalizeEmail("billing email", value)
+}
+
+// normalizeEmail lower-cases and checks an address a workspace sets; what
+// names it in a refusal.
+func normalizeEmail(what, value string) (string, error) {
 	email := strings.ToLower(strings.TrimSpace(value))
 	if email == "" {
-		return "", fmt.Errorf("%w: billing email is required", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: %s is required", core.ErrBadRequest, what)
 	}
 	if len(email) > 254 || hasInvalidEmailRune(value, email) {
-		return "", fmt.Errorf("%w: billing email is invalid", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: %s is invalid", core.ErrBadRequest, what)
 	}
 	parsed, err := mail.ParseAddress(email)
 	if err != nil || parsed.Address != email {
-		return "", fmt.Errorf("%w: billing email is invalid", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: %s is invalid", core.ErrBadRequest, what)
 	}
 	at := strings.LastIndexByte(email, '@')
 	if at <= 0 || at > 64 || !isValidBillingEmailDomain(email[at+1:]) {
-		return "", fmt.Errorf("%w: billing email is invalid", core.ErrBadRequest)
+		return "", fmt.Errorf("%w: %s is invalid", core.ErrBadRequest, what)
 	}
 	return email, nil
 }
@@ -1006,7 +1015,7 @@ func (s *Service) ListOwners(ctx context.Context, f OwnerFilter) ([]OwnerView, e
 	for _, w := range ws {
 		ids = append(ids, w.ID)
 	}
-	emails := s.ownerEmails(ctx, ids)
+	emails := s.workspaceEmails(ctx, ids)
 	matched := slices.DeleteFunc(ws, func(w WorkspaceView) bool {
 		return len(f.Emails) > 0 && !slices.Contains(f.Emails, emails[w.ID])
 	})
@@ -1073,7 +1082,7 @@ func (s *Service) ResolveResourceOwners(ctx context.Context, ownerIDs []string) 
 	for i, tenant := range tenants {
 		ids[i] = tenant.ID
 	}
-	emails := s.ownerEmails(ctx, ids)
+	emails := s.workspaceEmails(ctx, ids)
 	out := make(map[string]resourcemeta.Owner, len(tenants))
 	for _, tenant := range tenants {
 		out[tenant.ID] = resourcemeta.Owner{ID: tenant.ID, Name: tenant.Label(), Email: emails[tenant.ID], Type: "team"}
@@ -1086,7 +1095,7 @@ func (s *Service) ownerEmail(ctx context.Context, tenantID string) string {
 	return s.ownerEmails(ctx, []string{tenantID})[tenantID]
 }
 
-// ownerEmails resolves each workspace's contact email, with one store read and
+// ownerEmails resolves each workspace's owner's account email, with one store read and
 // one identity lookup for the whole list (w5/126).
 //
 // It follows the OWNER BINDING first (w5/m103): tenants.owner_identity_id is

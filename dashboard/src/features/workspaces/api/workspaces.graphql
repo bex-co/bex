@@ -146,6 +146,22 @@ mutation RenameWorkspace($id: String!, $name: String!) {
   }
 }
 
+# The workspace's own email (w39/m6), or its owner's account email while it has
+# none.
+query WorkspaceEmail($id: String!) {
+  workspace(id: $id) {
+    id
+    email
+  }
+}
+
+mutation SetWorkspaceEmail($id: String!, $email: String!) {
+  setWorkspaceEmail(id: $id, email: $email) {
+    id
+    email
+  }
+}
+
 mutation ChangeWorkspacePlan($id: String!, $plan: String!) {
   changeWorkspacePlan(id: $id, plan: $plan) {
     id

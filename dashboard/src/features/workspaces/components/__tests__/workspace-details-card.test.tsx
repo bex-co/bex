@@ -23,6 +23,11 @@ vi.mock("@/features/workspaces/hooks/use-rename-workspace", () => ({
   useRenameWorkspace: () => ({ rename, busy: false, error: null }),
 }));
 
+// The Email row has tests of its own (workspace-email-field.test.tsx).
+vi.mock("@/features/workspaces/components/workspace-email-field", () => ({
+  WorkspaceEmailField: () => <div data-testid="workspace-email-field" />,
+}));
+
 // The caller's workspaces: a secondary links to its primary only when the
 // caller is in it.
 const workspaceList = vi.hoisted(() => ({ value: [] as { id: string }[] }));
@@ -90,6 +95,29 @@ function render(ui: ReactElement) {
 }
 
 describe("WorkspaceDetailsCard", () => {
+  // Render's order (w39/m6): Name, Email, Avatar, ready and pending alike.
+  it("puts the Email row between the name and the avatar", () => {
+    const { container } = render(
+      <>
+        <WorkspaceDetailsCard workspace={workspace} />
+        <WorkspaceDetailsCardSkeleton />
+      </>,
+    );
+    const order = [
+      ...container.querySelectorAll(
+        "#workspace-settings-name, [data-testid=workspace-email-field], [data-skeleton-region=workspace-email], p",
+      ),
+    ].map((el) => el.id || (el.getAttribute("data-testid") ?? el.textContent));
+    expect(order).toEqual([
+      "workspace-settings-name",
+      "workspace-email-field",
+      "Avatar",
+      expect.stringMatching(/^Email/),
+      expect.stringMatching(/^Email address for workspace updates/),
+      "Avatar",
+    ]);
+  });
+
   // Render's Settings links its Plan row to the plan page, which returns to
   // Billing (w3/m708); the dialog this card opened is gone.
   it("links Change plan to Render's plan page, returning to Billing", async () => {

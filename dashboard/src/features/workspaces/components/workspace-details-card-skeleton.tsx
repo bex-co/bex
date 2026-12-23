@@ -12,9 +12,33 @@ import { OrganizationPlanNote } from "@/features/workspaces/components/organizat
 import { AvatarEditorSkeleton } from "@/features/avatars/components/avatar-editor-skeleton";
 import type { OrganizationPlanOwner } from "@/features/workspaces/types";
 
+/** The Email field while the page or the address loads. */
+export function WorkspaceEmailFieldSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <div
+      aria-hidden
+      className="space-y-2"
+      data-skeleton-region="workspace-email"
+    >
+      <Label>{t("workspaces.fieldEmail")}</Label>
+      <div className="flex gap-2">
+        <Skeleton className="h-9 w-full max-w-sm" />
+        <ReservedButton variant="default">
+          {t("workspaces.renameSubmit")}
+        </ReservedButton>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        {t("workspaces.fieldEmailHelp")} {t("workspaces.fieldEmailVerified")}
+      </p>
+    </div>
+  );
+}
+
 /**
  * WorkspaceDetailsCard's pending shape (w3/m305): the title, the Name field
- * with its Save button, the Avatar row's 64 px circle over its Edit button
+ * with its Save button, the Email field the same with its help (w39/m6), the
+ * Avatar row's 64 px circle over its Edit button
  * (w1/m648), and the plan/id/slug/created grid, each value a bar at
  * its ready line height (the id beside its 32 px copy button). The grid keeps
  * the ready container-query columns, so it stacks at phone width as the card
@@ -45,6 +69,7 @@ export function WorkspaceDetailsCardSkeleton({
             </ReservedButton>
           </div>
         </div>
+        <WorkspaceEmailFieldSkeleton />
         <div className="space-y-2">
           <p className="text-sm leading-none font-medium">
             {t("avatars.rowLabel")}

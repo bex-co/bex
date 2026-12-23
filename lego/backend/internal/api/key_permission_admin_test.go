@@ -100,6 +100,7 @@ var adminOnlyVerbs = map[string][]string{
 	"*workspaces.Service.PlanChangeEffects":                     {"GQL Query.workspacePlanChangeEffects"},
 	"*workspaces.Service.RemoveMember":                          {"REST DELETE /v1/owners/{ownerId}/members/{userId}"},
 	"*workspaces.Service.Rename":                                {"GQL Mutation.renameWorkspace"},
+	"*workspaces.Service.SetEmail":                              {"GQL Mutation.setWorkspaceEmail"},
 	"*workspaces.Service.RenameOrganization":                    {"GQL Mutation.renameOrganization"},
 	"*workspaces.Service.SendTwoFactorReminders":                {"GQL Mutation.sendWorkspaceTwoFactorReminders"},
 	"*workspaces.Service.SetIPAllowList":                        {"GQL Mutation.setWorkspaceIPAllowList"},

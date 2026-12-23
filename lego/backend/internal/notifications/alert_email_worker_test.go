@@ -149,6 +149,11 @@ type fakeAlertStore struct {
 	retried    map[string]time.Time
 	results    map[string]string
 	resultKeys []string
+	own        map[string]string
+}
+
+func (f *fakeAlertStore) WorkspaceEmails(context.Context, []string) (map[string]string, error) {
+	return f.own, nil
 }
 
 func (f *fakeAlertStore) AlertFactMessages(_ context.Context, rows []store.WebhookEventRow) (map[string]string, error) {
@@ -245,9 +250,14 @@ func TestAlertEmailSendOutcomes(t *testing.T) {
 }
 
 type enqueueRecorder struct {
+	own        map[string]string
 	recipients []store.AlertEmailRecipient
 	watermark  string
 	items      []store.AlertEmailItem
+}
+
+func (r *enqueueRecorder) WorkspaceEmails(context.Context, []string) (map[string]string, error) {
+	return r.own, nil
 }
 
 func (r *enqueueRecorder) ListAlertEmailRecipientsFor(_ context.Context, tenantID string) ([]store.AlertEmailRecipient, error) {

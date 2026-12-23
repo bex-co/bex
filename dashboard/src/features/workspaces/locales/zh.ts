@@ -285,6 +285,37 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the workspace settings section navigation",
   },
+  "workspaces.fieldEmail": {
+    message: "邮箱",
+    description: "Workspace email field label (w39/m6)",
+  },
+  "workspaces.fieldEmailHelp": {
+    message: "用于接收工作区动态（例如系统通知）的邮箱地址。",
+    description: "Help under the workspace email field, in Render's words",
+  },
+  "workspaces.fieldEmailVerified": {
+    message: "只有经 bex 账户验证的地址才会收到通知。",
+    description:
+      "After the workspace email help: bex mails only verified addresses",
+  },
+  "workspaces.emailNoPermission": {
+    message: "只有工作区管理员可以更改工作区邮箱。",
+    description:
+      "Why the workspace email is disabled for a member who is not an admin",
+  },
+  "workspaces.emailSaved": {
+    message: "工作区邮箱已设为 {email}",
+    description:
+      "Toast after the workspace email was saved; {email} is the address",
+  },
+  "workspaces.emailError": {
+    message: "无法更新工作区邮箱",
+    description: "Fallback when the workspace email could not be saved",
+  },
+  "workspaces.emailUnreadable": {
+    message: "无法加载工作区邮箱。",
+    description: "Shown when the workspace email could not be read",
+  },
   "workspaces.renameSubmit": {
     message: "保存",
     description: "Workspace rename form submit button",

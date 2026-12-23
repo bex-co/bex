@@ -247,6 +247,7 @@ var classifiedOps = map[string]string{
 	"GQL Mutation.setWebhookEndpointEnabled":                                core.OpClassWrite,
 	"GQL Mutation.setWorkspaceBillingEmail":                                 core.OpClassMint,
 	"GQL Mutation.setWorkspaceBillingInfo":                                  core.OpClassWrite,
+	"GQL Mutation.setWorkspaceEmail":                                        core.OpClassMint,
 	"GQL Mutation.setWorkspaceIPAllowList":                                  core.OpClassMint,
 	"GQL Mutation.setWorkspaceOverlappingDeployPolicy":                      core.OpClassWrite,
 	"GQL Mutation.setWorkspacePrivacy":                                      core.OpClassMint,

@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -191,5 +192,57 @@ func TestFailureNoticeEmailNeverCarriesTheExactDestination(t *testing.T) {
 	}
 	if !strings.Contains(mailer.lastText, "https://hooks.example.test") {
 		t.Errorf("failure email should name the redacted origin so the admin can act:\n%s", mailer.lastText)
+	}
+}
+
+type ownEmailWorkerStore struct {
+	*fakeWorkerStore
+	own string
+}
+
+func (s ownEmailWorkerStore) WorkspaceEmails(_ context.Context, ids []string) (map[string]string, error) {
+	return map[string]string{ids[0]: s.own}, nil
+}
+
+// verifyingEmails has an account's verified address in every one but stranger@.
+type verifyingEmails struct{ EmailLookup }
+
+func (verifyingEmails) AddressVerified(_ context.Context, address string) (bool, error) {
+	return address != "stranger@example.com", nil
+}
+
+// w39/m6: both failure notices reach the workspace's own verified email once,
+// beside the creator, and still do when the creator is no longer an admin.
+func TestFailureNoticesReachTheWorkspaceEmail(t *testing.T) {
+	for name, tc := range map[string]struct {
+		own         string
+		creatorLeft bool
+		want        []string
+	}{
+		"beside the creator":     {"team@example.com", false, []string{"user-1@example.com", "team@example.com"}},
+		"the creator's address":  {"USER-1@example.com", false, []string{"user-1@example.com"}},
+		"after the creator left": {"team@example.com", true, []string{"team@example.com"}},
+		"no account's":           {"stranger@example.com", false, []string{"user-1@example.com"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newFakeWorkerStore()
+			st.nonAdmins["user-1"] = tc.creatorLeft
+			w, mailer, clock := failingEndpointWorker(t, st)
+			w.Store, w.Emails = ownEmailWorkerStore{st, tc.own}, verifyingEmails{w.Emails}
+			for range 4 {
+				if err := w.send(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				*clock = clock.Add(2 * time.Second)
+			}
+			var got []string
+			for _, sent := range mailer.sends {
+				to, _, _ := strings.Cut(sent, ": ")
+				got = append(got, to)
+			}
+			if want := append(slices.Clone(tc.want), tc.want...); !slices.Equal(got, want) {
+				t.Fatalf("mailed %v, want each notice to %v", got, tc.want)
+			}
+		})
 	}
 }

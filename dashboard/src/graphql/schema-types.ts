@@ -2912,6 +2912,7 @@ export type Mutation = {
   setWebhookEndpointEnabled: Maybe<WebhookEndpoint>;
   setWorkspaceBillingEmail: Maybe<WorkspaceBillingEmail>;
   setWorkspaceBillingInfo: Maybe<WorkspaceBillingInfo>;
+  setWorkspaceEmail: Maybe<Workspace>;
   setWorkspaceIPAllowList: Maybe<Workspace>;
   setWorkspaceOverlappingDeployPolicy: Maybe<Workspace>;
   setWorkspacePrivacy: Maybe<Workspace>;
@@ -4584,6 +4585,12 @@ export type MutationSetWorkspaceBillingInfoArgs = {
   companyName?: InputMaybe<Scalars['String']['input']>;
   taxId?: InputMaybe<BillingTaxIdInput>;
   workspaceId: Scalars['String']['input'];
+};
+
+
+export type MutationSetWorkspaceEmailArgs = {
+  email: Scalars['String']['input'];
+  id: Scalars['String']['input'];
 };
 
 
@@ -8038,6 +8045,7 @@ export type Workspace = {
   __typename: 'Workspace';
   avatarDownload: Maybe<PresignedDownload>;
   createdAt: Maybe<Scalars['String']['output']>;
+  email: Scalars['String']['output'];
   id: Maybe<Scalars['String']['output']>;
   ipAllowList: Array<IpAllowListEntry>;
   name: Maybe<Scalars['String']['output']>;

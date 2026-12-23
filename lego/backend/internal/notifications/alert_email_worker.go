@@ -63,6 +63,7 @@ const (
 
 // AlertEmailStore is the durable seam; *store.PGStore satisfies it.
 type AlertEmailStore interface {
+	core.WorkspaceEmailReader
 	ListAlertEmailRecipients(context.Context) ([]store.AlertEmailRecipient, error)
 	EnsureAlertEmailWatermark(context.Context, string, time.Time) (time.Time, string, error)
 	ListWebhookEvents(context.Context, time.Time, string, time.Time, []string, []string, int) ([]store.WebhookEventRow, error)
@@ -242,7 +243,7 @@ func (w *AlertEmailWorker) projectFeed(ctx context.Context, rows []store.Webhook
 			})
 		}
 	}
-	return items, nil
+	return withoutDuplicateWorkspaceEmail(ctx, w.Store, w.Identities, items)
 }
 
 // factMessages reads the message each fact row that someone is to be emailed
@@ -392,6 +393,9 @@ func (w *AlertEmailWorker) dispatchBlueprints(ctx context.Context, byTenant map[
 				})
 			}
 		}
+		if items, err = withoutDuplicateWorkspaceEmail(ctx, w.Store, w.Identities, items); err != nil {
+			return err
+		}
 		last := failed[len(failed)-1]
 		if err := w.Store.EnqueueAlertEmails(ctx, store.AlertEmailBlueprintWatermark, items, w.window(), last.CompletedAt, last.SyncID); err != nil {
 			return err
@@ -413,20 +417,34 @@ func (w *AlertEmailWorker) send(ctx context.Context) error {
 		return err
 	}
 	subjects := make([]string, 0, len(streams))
+	var workspaces []string
 	seen := map[string]bool{}
 	for _, st := range streams {
-		if !seen[st.Subject] {
+		if st.Subject == store.WorkspaceEmailRecipient {
+			workspaces = append(workspaces, st.TenantID)
+		} else if !seen[st.Subject] {
 			seen[st.Subject] = true
 			subjects = append(subjects, st.Subject)
 		}
 	}
 	addrs, lookupErr := w.Identities.LookupEmails(ctx, subjects)
+	var own map[string]string
+	var ownErr error
+	if len(workspaces) > 0 {
+		own, ownErr = w.Store.WorkspaceEmails(ctx, workspaces)
+	}
 	var errs []error
 	for _, st := range streams {
-		addr := addrs[st.Subject]
+		addr, readErr := addrs[st.Subject], lookupErr
+		if st.Subject == store.WorkspaceEmailRecipient {
+			// The address as it is now, once an account verified it.
+			if addr, readErr = "", ownErr; readErr == nil {
+				addr, readErr = core.VerifiedAddress(ctx, w.Identities, own[st.TenantID])
+			}
+		}
 		switch {
-		case addr == "" && lookupErr != nil:
-			errs = append(errs, w.retry(ctx, st, lookupErr))
+		case addr == "" && readErr != nil:
+			errs = append(errs, w.retry(ctx, st, readErr))
 			continue
 		case addr == "":
 			log.Printf("notifications: %s alert for %s not emailed to %s (no address)", st.Event, st.ResourceID, st.Subject)
@@ -582,6 +600,7 @@ func AppNotificationPolicy(c client.Client) ServiceNotificationPolicy {
 // ServiceAlertStore is what the worker-raised alerts (crash loop, disk
 // usage) need; *store.PGStore satisfies it.
 type ServiceAlertStore interface {
+	core.WorkspaceEmailReader
 	ListAlertEmailRecipientsFor(context.Context, string) ([]store.AlertEmailRecipient, error)
 	EnqueueAlertEmails(context.Context, string, []store.AlertEmailItem, time.Duration, time.Time, string) error
 }
@@ -594,6 +613,9 @@ type CrashLoopNotifier struct {
 	Store  ServiceAlertStore
 	Policy ServiceNotificationPolicy
 	Owners OwnerPolicyLookup
+	// Identities finds the member who has the workspace's own email, so it is
+	// mailed once.
+	Identities EmailLookup
 	// Window is the suspension window, named in the email.
 	Window time.Duration
 }
@@ -602,7 +624,7 @@ type CrashLoopNotifier struct {
 // and the moment its window started, so a retried or raced suspension mails
 // once.
 func (n CrashLoopNotifier) NotifyCrashLoopSuspended(ctx context.Context, tenantID, serviceID, name string, failingSince, at time.Time) error {
-	return enqueueServiceAlert(ctx, n.Store, n.Policy, n.Owners, tenantID, serviceID, levelFailure, store.AlertEmailItem{
+	return enqueueServiceAlert(ctx, n.Store, n.Policy, n.Owners, n.Identities, tenantID, serviceID, levelFailure, store.AlertEmailItem{
 		SourceKey:  "crashloop:" + serviceID + ":" + failingSince.UTC().Format(time.RFC3339),
 		ResourceID: serviceID, Event: store.AlertEmailServiceSuspended, ResourceName: name,
 		Detail: windowWords(n.Window), OccurredAt: at,
@@ -615,7 +637,7 @@ func (n CrashLoopNotifier) NotifyCrashLoopSuspended(ctx context.Context, tenantI
 // each member's failure preference; an "all" event has no member preference.
 // A worker-raised alert has no feed cursor; template.SourceKey makes a retry
 // or a racing replica mail once.
-func enqueueServiceAlert(ctx context.Context, st ServiceAlertStore, policyOf ServiceNotificationPolicy, owners OwnerPolicyLookup,
+func enqueueServiceAlert(ctx context.Context, st ServiceAlertStore, policyOf ServiceNotificationPolicy, owners OwnerPolicyLookup, identities EmailLookup,
 	tenantID, serviceID string, level notifyLevel, template store.AlertEmailItem) error {
 	if st == nil {
 		return nil
@@ -648,8 +670,8 @@ func enqueueServiceAlert(ctx context.Context, st ServiceAlertStore, policyOf Ser
 		item.TenantID, item.Subject = tenantID, r.Subject
 		items = append(items, item)
 	}
-	if len(items) == 0 {
-		return nil
+	if items, err = withoutDuplicateWorkspaceEmail(ctx, st, identities, items); err != nil || len(items) == 0 {
+		return err
 	}
 	return st.EnqueueAlertEmails(ctx, "", items, alertEmailWindow, time.Time{}, "")
 }
@@ -661,6 +683,8 @@ type DiskUsageNotifier struct {
 	Store  ServiceAlertStore
 	Policy ServiceNotificationPolicy
 	Owners OwnerPolicyLookup
+	// Identities is CrashLoopNotifier's.
+	Identities EmailLookup
 }
 
 // NotifyDiskUsage enqueues the alert under the crossing fact's source key.
@@ -670,7 +694,7 @@ func (n DiskUsageNotifier) NotifyDiskUsage(ctx context.Context, tenantID, servic
 	if !high {
 		event, level = store.AlertEmailDiskUsageRecovered, levelAll
 	}
-	return enqueueServiceAlert(ctx, n.Store, n.Policy, n.Owners, tenantID, serviceID, level, store.AlertEmailItem{
+	return enqueueServiceAlert(ctx, n.Store, n.Policy, n.Owners, n.Identities, tenantID, serviceID, level, store.AlertEmailItem{
 		SourceKey: sourceKey, ResourceID: serviceID, Event: event, ResourceName: name,
 		Detail:     diskUsageDetail(d),
 		OccurredAt: at,

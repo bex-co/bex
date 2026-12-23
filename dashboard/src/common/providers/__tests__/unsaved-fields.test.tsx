@@ -12,6 +12,7 @@ import { RegistryCredentialRow } from "@/features/services/components/registry-c
 import { BuildSection } from "@/features/services/components/build-deploy-section";
 import { ManualScalingSection } from "@/features/services/components/manual-scaling-section";
 import { WorkspaceDetailsCard } from "@/features/workspaces/components/workspace-details-card";
+import { WorkspaceEmailField } from "@/features/workspaces/components/workspace-email-field";
 import type { WorkspaceView } from "@/features/workspaces/types";
 import { OrganizationNameCard } from "@/features/organizations/components/organization-name-card";
 import { BillingEmailCardView } from "@/features/usage/components/billing-email-card";
@@ -158,6 +159,26 @@ vi.mock("@/features/workspaces/hooks/use-rename-workspace", async () => {
         },
         busy,
         error: null,
+      };
+    },
+  };
+});
+const workspaceEmail = vi.hoisted(() => ({ email: "owner@example.com" }));
+vi.mock("@/features/workspaces/hooks/use-workspace-email", async () => {
+  const { useFakeSave } = await import("@/test/unsaved-changes");
+  return {
+    useWorkspaceEmail: () => {
+      const { busy, save } = useFakeSave();
+      return {
+        email: workspaceEmail.email,
+        loading: false,
+        busy,
+        error: null,
+        save: async (email: string) => {
+          await save(email);
+          workspaceEmail.email = email;
+          return true;
+        },
       };
     },
   };
@@ -451,6 +472,20 @@ const GUARDED: Row[] = [
     label: "Name",
     edit: type("Name", "globex"),
     revert: type("Name", WORKSPACE.name),
+    // The first Save is the name's; the Email row has the other.
+    save: (user) =>
+      user.click(screen.getAllByRole("button", { name: "Save" })[0]!),
+  },
+  {
+    row: "workspace email",
+    ui: () => (
+      <Stored initial="">
+        {() => <WorkspaceEmailField workspaceId="tea-1" canEdit />}
+      </Stored>
+    ),
+    label: "Email",
+    edit: type("Email", "team@example.com"),
+    revert: type("Email", "owner@example.com"),
     save: press("Save"),
   },
   {
@@ -487,6 +522,7 @@ const GUARDED: Row[] = [
 beforeEach(() => {
   server.answer = Promise.resolve();
   billing.email = "owner@example.com";
+  workspaceEmail.email = "owner@example.com";
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
 });
 

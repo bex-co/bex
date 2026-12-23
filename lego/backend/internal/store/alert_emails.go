@@ -49,7 +49,8 @@ const (
 	AlertEmailOccurrenceCap = 20
 )
 
-// AlertEmailRecipient is one workspace member a failure alert may reach.
+// AlertEmailRecipient is one workspace member a failure alert may reach, or
+// the workspace's own email (Subject WorkspaceEmailRecipient).
 // DeployFailed is the member's failure-email preference, which also governs
 // these alerts under a service's `default` notification policy.
 type AlertEmailRecipient struct {
@@ -106,14 +107,17 @@ func validAlertEmailEvent(event string) bool {
 }
 
 // ListAlertEmailRecipients returns every user member of every workspace with
-// their failure-email preference (a missing settings row means failures on).
+// their failure-email preference (a missing settings row means failures on),
+// and each workspace's own email, which has no preference (w39/m6).
 func (s *PGStore) ListAlertEmailRecipients(ctx context.Context) ([]AlertEmailRecipient, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT m.tenant_id, m.subject, COALESCE(n.deploy_failed, true)
 		FROM tenant_members m
 		LEFT JOIN notification_settings n ON n.tenant_id = m.tenant_id AND n.subject = m.subject
 		WHERE m.kind = 'user'
-		ORDER BY m.tenant_id, m.subject`)
+		UNION ALL
+		SELECT id, $1, true FROM tenants WHERE email <> ''
+		ORDER BY 1, 2`, WorkspaceEmailRecipient)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +140,9 @@ func (s *PGStore) ListAlertEmailRecipientsFor(ctx context.Context, tenantID stri
 		FROM tenant_members m
 		LEFT JOIN notification_settings n ON n.tenant_id = m.tenant_id AND n.subject = m.subject
 		WHERE m.kind = 'user' AND m.tenant_id = $1
-		ORDER BY m.subject`, tenantID)
+		UNION ALL
+		SELECT id, $2, true FROM tenants WHERE id = $1 AND email <> ''
+		ORDER BY 2`, tenantID, WorkspaceEmailRecipient)
 	if err != nil {
 		return nil, err
 	}

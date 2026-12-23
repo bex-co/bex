@@ -295,6 +295,40 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the workspace settings section navigation",
   },
+  "workspaces.fieldEmail": {
+    message: "E-mail",
+    description: "Workspace email field label (w39/m6)",
+  },
+  "workspaces.fieldEmailHelp": {
+    message:
+      "Endereço de e-mail para novidades do workspace, como notificações do sistema.",
+    description: "Help under the workspace email field, in Render's words",
+  },
+  "workspaces.fieldEmailVerified": {
+    message:
+      "Os avisos chegam a um endereço depois que uma conta do bex o verifica.",
+    description:
+      "After the workspace email help: bex mails only verified addresses",
+  },
+  "workspaces.emailNoPermission": {
+    message:
+      "Somente administradores do workspace podem alterar o e-mail dele.",
+    description:
+      "Why the workspace email is disabled for a member who is not an admin",
+  },
+  "workspaces.emailSaved": {
+    message: "O e-mail do workspace agora é {email}",
+    description:
+      "Toast after the workspace email was saved; {email} is the address",
+  },
+  "workspaces.emailError": {
+    message: "Não foi possível atualizar o e-mail do workspace",
+    description: "Fallback when the workspace email could not be saved",
+  },
+  "workspaces.emailUnreadable": {
+    message: "Não foi possível carregar o e-mail do workspace.",
+    description: "Shown when the workspace email could not be read",
+  },
   "workspaces.renameSubmit": {
     message: "Salvar",
     description: "Workspace rename form submit button",

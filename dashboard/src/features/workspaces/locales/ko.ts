@@ -289,6 +289,37 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the workspace settings section navigation",
   },
+  "workspaces.fieldEmail": {
+    message: "이메일",
+    description: "Workspace email field label (w39/m6)",
+  },
+  "workspaces.fieldEmailHelp": {
+    message: "시스템 알림 등 워크스페이스 소식을 받을 이메일 주소입니다.",
+    description: "Help under the workspace email field, in Render's words",
+  },
+  "workspaces.fieldEmailVerified": {
+    message: "알림은 bex 계정에서 인증된 주소로만 전송됩니다.",
+    description:
+      "After the workspace email help: bex mails only verified addresses",
+  },
+  "workspaces.emailNoPermission": {
+    message: "워크스페이스 관리자만 워크스페이스 이메일을 변경할 수 있습니다.",
+    description:
+      "Why the workspace email is disabled for a member who is not an admin",
+  },
+  "workspaces.emailSaved": {
+    message: "워크스페이스 이메일을 {email}(으)로 설정했습니다",
+    description:
+      "Toast after the workspace email was saved; {email} is the address",
+  },
+  "workspaces.emailError": {
+    message: "워크스페이스 이메일을 업데이트할 수 없습니다",
+    description: "Fallback when the workspace email could not be saved",
+  },
+  "workspaces.emailUnreadable": {
+    message: "워크스페이스 이메일을 불러올 수 없습니다.",
+    description: "Shown when the workspace email could not be read",
+  },
   "workspaces.renameSubmit": {
     message: "저장",
     description: "Workspace rename form submit button",

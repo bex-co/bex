@@ -68,6 +68,7 @@ func TestAConnectedAgentIsRefusedTheGatedVerbsOnEverySurface(t *testing.T) {
 	for _, doc := range []string{
 		`mutation { deleteWorkspace(id: "tea-aaaaaaaaaaaaaaaaaaaa", confirmation: "wrong") }`,
 		`mutation { renameWorkspace(id: "tea-aaaaaaaaaaaaaaaaaaaa", name: "x") { id } }`,
+		`mutation { setWorkspaceEmail(id: "tea-aaaaaaaaaaaaaaaaaaaa", email: "notices@elsewhere.example") { id } }`,
 		`mutation { setWorkspaceRequireTwoFactor(workspaceId: "tea-aaaaaaaaaaaaaaaaaaaa", enabled: false) { id } }`,
 		`mutation { setWorkspaceRequireGoogleLogin(workspaceId: "tea-aaaaaaaaaaaaaaaaaaaa", enabled: false) { id } }`,
 		`mutation { setWorkspaceIPAllowList(id: "tea-aaaaaaaaaaaaaaaaaaaa", ipAllowList: [{cidrBlock: "0.0.0.0/0", description: "all"}]) { id } }`,

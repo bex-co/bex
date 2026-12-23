@@ -30,10 +30,26 @@ Read on 2026-12-23 from Render's public bundle (`WorkspaceSettings-CmjyiqGv.js`,
 
 - **Order and copy.** General lists Name, **Email**, Avatar, then Plan. Email's help reads "Email address for workspace updates, such as system notifications." A failed save says "We're sorry. We weren't able to update the team's email. Refresh and try again?"
 - **Write.** `updateTeamProfile(id: String!, profileInput: TeamProfileInput!)`, sent with `name`, `email` and `billingEmail`: the workspace email and the billing email are separate fields.
-- **Who edits.** The row follows the server's `updateTeamEmail` permission. The client has no plan check on it, so whether Hobby can edit it is not known.
+- **Who edits.** The row follows the server's `updateTeamEmail` permission.
 - **What is sent there** beyond that help text is not stated in the bundle or in Render's notification docs.
 
-bex has no such field yet: [w39/m6](../../.pm/w39/m6/README.md).
+The rule bex follows (w39/m6, 2026-12-23), from the same bundle, [render.com/docs/notifications](https://render.com/docs/notifications) and [render.com/docs/team-members](https://render.com/docs/team-members), read again that day:
+
+| Question | Answer | Basis |
+| --- | --- | --- |
+| Who edits it? | Admins. The docs give "organizational settings" to Admin alone; a Billing member edits "Billing settings only". | default: the docs do not name the email |
+| May a Hobby workspace? | Yes. The row has no plan check. The read-only Email w39/002 described belongs to an account with no team: there the page draws "My Workspace" with "This workspace is connected to your account email". Every bex workspace is a team (`tea-`). | the client: proven. The server's rule for a Hobby team: default |
+| What does a workspace that set none answer? | Its owner's current account email. | default: as bex did before |
+| Does Render verify the address? | The client has no such step: a save calls `updateTeamProfile`, and nothing in the bundle names a pending or unverified workspace email. Whether the server mails an unverified one is not known. | the client: proven. The server: unknown |
+| When does bex mail it? | Once a bex account has verified the address with Kratos, checked at each send. A typo, or a stranger with no account, is never mailed. bex sends no code or link of its own: [`#AUTH-UPSTREAM`](../../.pm/DO_NOT_DO.md) forbids a verification flow beside Kratos's. The holder of a verified account is not asked about this workspace. | bex's own rule |
+
+The notices it gets, once each, beside everyone who already does (all defaults, since Render names no list):
+
+- billing and usage: grace, suspension and recovery, Free instance hours, build minutes, included bandwidth, Free database expiry;
+- failures: a failed deploy, an unhealthy service, a failed cron run or image pull, a failed Blueprint sync, a crash-loop suspension, disk usage. The workspace's and the service's notification settings apply; a member's own preference does not;
+- a webhook that keeps failing or was disabled, also when its creator is no longer an Admin.
+
+Not sent there: invites, two-factor reminders and automation results, which are addressed to one person.
 
 ## Delete — Hobby/free workspaces only, `sudo`-phrase confirmation
 

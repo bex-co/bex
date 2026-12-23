@@ -33,7 +33,7 @@ func newCrashLoop(appsSvc *apps.Service, d Deps) *crashloop.Sweeper {
 	w := &crashloop.Sweeper{Apps: apps.CrashLoopWorker{Svc: appsSvc}, Window: window}
 	if alerts, ok := d.Store.(notifications.ServiceAlertStore); ok && appsSvc != nil && appsSvc.Base != nil {
 		w.Notifier = notifications.CrashLoopNotifier{
-			Store: alerts, Policy: notifications.AppNotificationPolicy(appsSvc.Client), Owners: ownerPolicies(d), Window: window,
+			Store: alerts, Policy: notifications.AppNotificationPolicy(appsSvc.Client), Owners: ownerPolicies(d), Identities: identityEmailLookup{d.Identities}, Window: window,
 		}
 	}
 	return w
@@ -49,7 +49,7 @@ func newDiskUsage(appsSvc *apps.Service, d Deps) *diskusage.Sweeper {
 	}
 	w := &diskusage.Sweeper{Apps: appsSvc.Client, Store: st, Usage: d.DiskUsage}
 	if alerts, ok := d.Store.(notifications.ServiceAlertStore); ok {
-		w.Notifier = notifications.DiskUsageNotifier{Store: alerts, Policy: notifications.AppNotificationPolicy(appsSvc.Client), Owners: ownerPolicies(d)}
+		w.Notifier = notifications.DiskUsageNotifier{Store: alerts, Policy: notifications.AppNotificationPolicy(appsSvc.Client), Owners: ownerPolicies(d), Identities: identityEmailLookup{d.Identities}}
 	}
 	return w
 }

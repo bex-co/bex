@@ -442,6 +442,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.renameOrganization":                                        {core.KeyNoGrant},
 	"GQL Mutation.renameProject":                                             {core.KeyProjectsManage},
 	"GQL Mutation.renameWorkspace":                                           {core.KeyWorkspaceSettingsManage},
+	"GQL Mutation.setWorkspaceEmail":                                         {core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.resendWebhookDelivery":                                     {core.KeyWorkspaceWebhooksManage},
 	"GQL Mutation.resendWorkspaceInvite":                                     {core.KeyNoGrant},
 	"GQL Mutation.restartDatabase":                                           {core.KeyPostgresManage},

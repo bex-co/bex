@@ -414,6 +414,7 @@ export { SetSubdomainPolicyDocument, type SetSubdomainPolicyMutationVariables, t
 export { SetWebhookEndpointEnabledDocument, type SetWebhookEndpointEnabledMutationVariables, type SetWebhookEndpointEnabledMutation } from "./documents/SetWebhookEndpointEnabledDocument";
 export { SetWorkspaceBillingEmailDocument, type SetWorkspaceBillingEmailMutationVariables, type SetWorkspaceBillingEmailMutation } from "./documents/SetWorkspaceBillingEmailDocument";
 export { SetWorkspaceBillingInfoDocument, type SetWorkspaceBillingInfoMutationVariables, type SetWorkspaceBillingInfoMutation } from "./documents/SetWorkspaceBillingInfoDocument";
+export { SetWorkspaceEmailDocument, type SetWorkspaceEmailMutationVariables, type SetWorkspaceEmailMutation } from "./documents/SetWorkspaceEmailDocument";
 export { SetWorkspaceIpAllowListDocument, type SetWorkspaceIpAllowListMutationVariables, type SetWorkspaceIpAllowListMutation } from "./documents/SetWorkspaceIpAllowListDocument";
 export { SetWorkspaceOverlappingDeployPolicyDocument, type SetWorkspaceOverlappingDeployPolicyMutationVariables, type SetWorkspaceOverlappingDeployPolicyMutation } from "./documents/SetWorkspaceOverlappingDeployPolicyDocument";
 export { SetWorkspacePrivacyDocument, type SetWorkspacePrivacyMutationVariables, type SetWorkspacePrivacyMutation } from "./documents/SetWorkspacePrivacyDocument";
@@ -488,6 +489,7 @@ export { WorkspaceBillingInfoDocument, type WorkspaceBillingInfoQueryVariables, 
 export { WorkspaceBillingInfoFieldsFragmentDoc, type WorkspaceBillingInfoFieldsFragment } from "./documents/WorkspaceBillingInfoFieldsFragmentDoc";
 export { WorkspaceCreationAttemptDocument, type WorkspaceCreationAttemptQueryVariables, type WorkspaceCreationAttemptQuery } from "./documents/WorkspaceCreationAttemptDocument";
 export { WorkspaceCreationPolicyDocument, type WorkspaceCreationPolicyQueryVariables, type WorkspaceCreationPolicyQuery } from "./documents/WorkspaceCreationPolicyDocument";
+export { WorkspaceEmailDocument, type WorkspaceEmailQueryVariables, type WorkspaceEmailQuery } from "./documents/WorkspaceEmailDocument";
 export { WorkspaceInvitePreviewDocument, type WorkspaceInvitePreviewQueryVariables, type WorkspaceInvitePreviewQuery } from "./documents/WorkspaceInvitePreviewDocument";
 export { WorkspaceInvitesDocument, type WorkspaceInvitesQueryVariables, type WorkspaceInvitesQuery } from "./documents/WorkspaceInvitesDocument";
 export { WorkspaceIpAllowListDocument, type WorkspaceIpAllowListQueryVariables, type WorkspaceIpAllowListQuery } from "./documents/WorkspaceIpAllowListDocument";

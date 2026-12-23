@@ -97,6 +97,8 @@ const WORKSPACES = [
 // with no entry reads its owner's account email; a Hobby workspace always does.
 const BILLING_EMAILS = new Map();
 const LOCAL_OWNER_EMAIL = "dev@localhost.test";
+// The emails workspaces set for their notices (w39/m6), by workspace id.
+const WORKSPACE_EMAILS = new Map();
 function billingEmailFor(workspaceId) {
   const ws = WORKSPACES.find((w) => w.id === workspaceId) ?? WORKSPACES[0];
   const configurable = ws.plan !== "hobby";
@@ -2897,6 +2899,25 @@ function resolveGraphQL({ operationName, variables = {} }) {
           expiresAt: "",
         },
       };
+    case "WorkspaceEmail":
+      return {
+        workspace: {
+          __typename: "Workspace",
+          id: variables.id,
+          email: WORKSPACE_EMAILS.get(variables.id) ?? LOCAL_OWNER_EMAIL,
+        },
+      };
+    case "SetWorkspaceEmail": {
+      const email = variables.email.trim().toLowerCase();
+      WORKSPACE_EMAILS.set(variables.id, email);
+      return {
+        setWorkspaceEmail: {
+          __typename: "Workspace",
+          id: variables.id,
+          email,
+        },
+      };
+    }
     case "WorkspaceBillingEmail":
       return { workspaceBillingEmail: billingEmailFor(variables.workspaceId) };
     case "SetWorkspaceBillingEmail": {

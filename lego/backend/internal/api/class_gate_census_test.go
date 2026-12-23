@@ -152,6 +152,7 @@ var classGateCensus = map[string]classGate{
 		"GQL Mutation.setOrganizationRequireTwoFactor", "GQL Mutation.updateIs2FARequiredForOrg",
 		"GQL Mutation.setOrganizationRequireGoogleLogin", "GQL Mutation.updateOrgAllowedLoginMethods"}},
 	"workspaces.Service.Rename":                {gate: exportGate, ops: []string{"GQL Mutation.renameWorkspace"}},
+	"workspaces.Service.SetEmail":              {gate: exportGate, ops: []string{"GQL Mutation.setWorkspaceEmail"}},
 	"workspaces.Service.SetRequireTwoFactor":   {gate: exportGate, ops: []string{"GQL Mutation.setWorkspaceRequireTwoFactor"}},
 	"workspaces.Service.SetRequireGoogleLogin": {gate: exportGate, ops: []string{"GQL Mutation.setWorkspaceRequireGoogleLogin"}},
 	"workspaces.Service.SetIPAllowList":        {gate: exportGate, ops: []string{"GQL Mutation.setWorkspaceIPAllowList"}},

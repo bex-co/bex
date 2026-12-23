@@ -63,7 +63,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		core.WriteJSON(w, http.StatusOK, toRenderOwner(OwnerView{WorkspaceView: filled[0], Email: s.ownerEmail(r.Context(), ws.ID)}))
+		core.WriteJSON(w, http.StatusOK, toRenderOwner(OwnerView{WorkspaceView: filled[0], Email: s.workspaceEmails(r.Context(), []string{ws.ID})[ws.ID]}))
 	})
 	mux.HandleFunc("GET /v1/owners/{ownerId}/members", func(w http.ResponseWriter, r *http.Request) {
 		members, err := s.ListMembers(r.Context(), r.PathValue("ownerId"))

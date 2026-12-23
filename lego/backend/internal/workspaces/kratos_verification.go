@@ -43,6 +43,23 @@ func (k *KratosIdentities) EmailVerification(ctx context.Context, subject string
 	return true, id.traitEmailVerified(), nil
 }
 
+// AddressVerified reports whether an active account has address as its email and
+// Kratos has verified it (w39/m6). An email trait is an identifier of every
+// account, one that signs in only with Google or GitHub included, so Kratos
+// finds the account by it.
+func (k *KratosIdentities) AddressVerified(ctx context.Context, address string) (bool, error) {
+	var found []kratosIdentity
+	if err := core.DoJSON(ctx, k.client(), http.MethodGet, k.AdminURL+"/admin/identities?credentials_identifier="+url.QueryEscape(strings.ToLower(address)), "", nil, http.StatusOK, &found); err != nil {
+		return false, fmt.Errorf("kratos admin identity lookup by address: %w", err)
+	}
+	for _, id := range found {
+		if id.State != "inactive" && strings.EqualFold(id.Traits.Email, address) && id.traitEmailVerified() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // MFAEnrolled answers the workspace two-factor gate's question (w22/m402,
 // docs/ADR012-auth.md §9a): does this Kratos identity have an enrolled second
 // factor? The rule is attrs()'s — a TOTP credential, or a WebAuthn credential

@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/textproto"
 	"net/url"
 	"path"
@@ -213,95 +214,110 @@ func (s *Service) notifyBilling(ctx context.Context, n store.BillingNotification
 		reached[owner] = true
 	}
 	to, addressErr := s.billingRecipients(ctx, n.WorkspaceID, subjects)
-	if reached[billingAddressRecipient] {
-		to.address = ""
-	}
+	to.shared = slices.DeleteFunc(to.shared, func(a sharedAddress) bool { return reached[a.recipient] })
 	pending := slices.DeleteFunc(subjects, func(owner string) bool { return reached[owner] })
-	if len(pending) == 0 && to.address == "" {
+	if len(pending) == 0 && len(to.shared) == 0 {
 		return addressErr
 	}
 	subject, msg := billingEmail(n, livemode, s.DashboardBaseURL)
 	what := fmt.Sprintf("billing %s for %s", n.Status, n.WorkspaceID)
-	ownersErr := s.mailOwners(ctx, what, pending, to, subject, msg,
-		func(owner string) error {
-			return owners.RecordBillingNotificationMailed(ctx, n.WorkspaceID, n.TransitionVersion, owner)
-		})
-	return errors.Join(ownersErr, addressErr, s.mailAddress(ctx, what, to.address, subject, msg, func() error {
-		return owners.RecordBillingNotificationMailed(ctx, n.WorkspaceID, n.TransitionVersion, billingAddressRecipient)
-	}))
+	mailed := func(recipient string) error {
+		return owners.RecordBillingNotificationMailed(ctx, n.WorkspaceID, n.TransitionVersion, recipient)
+	}
+	return errors.Join(s.mailOwners(ctx, what, pending, to, subject, msg, mailed), addressErr,
+		s.mailShared(ctx, what, to.shared, subject, msg, mailed))
 }
 
 // recipients is where a billing notice goes, read in one batched lookup
-// (w5/145): each billing owner's address, and the workspace's own billing
-// email (w6/m627).
+// (w5/145): each billing owner's address, and the addresses that are the
+// workspace's rather than a member's.
 type recipients struct {
 	emails    map[string]string // owner subject → address
 	lookupErr error             // some owners' addresses could not be read
-	// address is the workspace's own billing email; "" when its plan
-	// includes none, it set none, or an owner already gets the notice there.
-	address string
+	shared    []sharedAddress
 }
 
-// billingRecipients reads owners' addresses and the workspace's own billing
-// email, which goes out once beside them when its plan includes one (Pro and
-// higher) and no owner has the same address. Render merged "Separate email
-// for billing and failure notifications" into its billing email
-// (docs/render-artifacts/billing-email.md). An owner whose address could not
-// be read may have the same one, so the billing email then waits for the
-// notice's retry, and the lookup's error is returned for it.
+// sharedAddress is the workspace's billing email (w6/m627) or its own email
+// (w39/m6). recipient is what a lifecycle notice records once it was mailed.
+type sharedAddress struct{ recipient, address string }
+
+// billingRecipients reads owners' addresses and the workspace's shared ones:
+// its billing email when its plan includes one (Pro and higher), and its own
+// email once an account verified it. Each goes out once, unless an owner or
+// the other has the same address. Render merged "Separate email for billing and failure
+// notifications" into its billing email (docs/render-artifacts/billing-email.md).
+// An owner whose address could not be read may have the same one, so the
+// shared ones then wait for the notice's retry, and the lookup's error is
+// returned for it.
 func (s *Service) billingRecipients(ctx context.Context, workspaceID string, owners []string) (recipients, error) {
 	var to recipients
 	if len(owners) > 0 {
 		to.emails, to.lookupErr = s.Identities.LookupEmails(ctx, owners)
 	}
+	taken := slices.Collect(maps.Values(to.emails))
+	var errs []error
+	add := func(recipient, address string, err error) {
+		if err != nil {
+			errs = append(errs, err)
+		} else if address != "" && !containsAddress(taken, address) {
+			taken = append(taken, address)
+			to.shared = append(to.shared, sharedAddress{recipient, address})
+		}
+	}
+	billing, err := s.billingAddress(ctx, workspaceID)
+	add(billingAddressRecipient, billing, err)
+	own, err := core.WorkspaceNoticeEmail(ctx, s.Store, s.Identities, workspaceID)
+	add(store.WorkspaceEmailRecipient, own, err)
+	if to.lookupErr != nil && len(to.shared) > 0 {
+		to.shared = nil
+		errs = append(errs, to.lookupErr)
+	}
+	return to, errors.Join(errs...)
+}
+
+// billingAddress is the workspace's own billing email, "" when its plan
+// includes none or it set none.
+func (s *Service) billingAddress(ctx context.Context, workspaceID string) (string, error) {
 	st, ok := s.Store.(billingAddressStore)
 	if !ok {
-		return to, nil
+		return "", nil
 	}
 	plan, address, err := st.WorkspaceBillingEmail(ctx, workspaceID)
 	if errors.Is(err, store.ErrNotFound) {
-		return to, nil
+		return "", nil
 	}
-	if err != nil || address == "" || !core.PlanIncludes(plan, core.FeatureBillingEmail) {
-		return to, err
+	if err != nil || !core.PlanIncludes(plan, core.FeatureBillingEmail) {
+		return "", err
 	}
-	for _, owner := range to.emails {
-		if strings.EqualFold(strings.TrimSpace(owner), address) {
-			return to, nil
-		}
-	}
-	if to.lookupErr != nil {
-		return to, to.lookupErr
-	}
-	to.address = address
-	return to, nil
+	return address, nil
 }
 
-// mailAddress sends one message to a workspace's own billing email, if it
-// has one. An address the server refused for good is logged and skipped, as
-// an owner's is (mailOwners); mailed, when set, records that it was sent. The
-// address stays out of the log.
-func (s *Service) mailAddress(ctx context.Context, what, address, subject string, msg email.Message, mailed func() error) error {
-	if address == "" {
-		return nil
-	}
-	if err := s.Mailer.Send(ctx, address, subject, msg.Text(), msg.HTML()); err != nil {
-		if permanentRejection(err) {
-			log.Printf("notifications: %s not emailed to the workspace's billing email (address rejected: %v)", what, err)
-			return nil
+// mailShared sends one message to each of the workspace's shared addresses.
+// One the server refused for good is logged and skipped, as an owner's is
+// (mailOwners); mailed, when set, records each that was sent. The addresses
+// stay out of the log.
+func (s *Service) mailShared(ctx context.Context, what string, shared []sharedAddress, subject string, msg email.Message, mailed func(recipient string) error) error {
+	var errs []error
+	for _, to := range shared {
+		if err := s.Mailer.Send(ctx, to.address, subject, msg.Text(), msg.HTML()); err != nil {
+			if permanentRejection(err) {
+				log.Printf("notifications: %s not emailed to the workspace's %s (address rejected: %v)", what, to.recipient, err)
+				continue
+			}
+			errs = append(errs, err)
+			continue
 		}
-		return err
+		if mailed != nil {
+			errs = append(errs, mailed(to.recipient))
+		}
 	}
-	if mailed != nil {
-		return mailed()
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // mailBillingOwners mails workspaceID's billing owners the message compose
 // builds, the scaffolding the worker notifiers (Free instance hours, build
 // minutes, included bandwidth, Free database expiry) share, and the
-// workspace's own billing email beside them (billingRecipients). what names
+// workspace's shared addresses beside them (billingRecipients). what names
 // the email in logs. A store, mailer or identity lookup that is not wired
 // logs and sends nothing; a workspace with neither is nothing to send.
 func (s *Service) mailBillingOwners(ctx context.Context, workspaceID, what string, compose func() (string, email.Message, error)) error {
@@ -318,7 +334,7 @@ func (s *Service) mailBillingOwners(ctx context.Context, workspaceID, what strin
 		return err
 	}
 	to, addressErr := s.billingRecipients(ctx, workspaceID, subjects)
-	if len(subjects) == 0 && to.address == "" {
+	if len(subjects) == 0 && len(to.shared) == 0 {
 		return addressErr
 	}
 	subject, msg, err := compose()
@@ -326,7 +342,7 @@ func (s *Service) mailBillingOwners(ctx context.Context, workspaceID, what strin
 		return err
 	}
 	return errors.Join(s.mailOwners(ctx, what, subjects, to, subject, msg, nil), addressErr,
-		s.mailAddress(ctx, what, to.address, subject, msg, nil))
+		s.mailShared(ctx, what, to.shared, subject, msg, nil))
 }
 
 // mailOwners sends one message to each owner, at the addresses to read in one
@@ -1116,7 +1132,14 @@ func (s *Service) notifyDeploy(ctx context.Context, tenantID, appName string, no
 			to = append(to, r.Subject)
 		}
 	}
-	if len(to) == 0 {
+	// The workspace's own email has no preference of its own (w39/m6).
+	own := ""
+	if policy.wants(levelFailure, toggleFailed, memberPrefs{failed: true}) {
+		if own, err = core.WorkspaceNoticeEmail(ctx, s.Store, s.Identities, tenantID); err != nil {
+			log.Printf("notifications: read the workspace email of %s: %v", tenantID, err)
+		}
+	}
+	if len(to) == 0 && own == "" {
 		return
 	}
 	// One batched read resolves every recipient's address (w5/145); a
@@ -1128,10 +1151,13 @@ func (s *Service) notifyDeploy(ctx context.Context, tenantID, appName string, no
 	if err != nil {
 		log.Printf("notifications: some deploy recipients' addresses could not be read: %v", err)
 	}
+	send := slices.Collect(maps.Values(addrs))
+	if own != "" && !containsAddress(send, own) {
+		send = append(send, own)
+	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, notifyConcurrency)
-	for _, subject := range to {
-		addr := addrs[subject]
+	for _, addr := range send {
 		if addr == "" {
 			continue
 		}

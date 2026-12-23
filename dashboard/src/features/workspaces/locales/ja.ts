@@ -292,6 +292,39 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the workspace settings section navigation",
   },
+  "workspaces.fieldEmail": {
+    message: "メール",
+    description: "Workspace email field label (w39/m6)",
+  },
+  "workspaces.fieldEmailHelp": {
+    message:
+      "システム通知など、ワークスペースの最新情報を受け取るメールアドレス。",
+    description: "Help under the workspace email field, in Render's words",
+  },
+  "workspaces.fieldEmailVerified": {
+    message: "通知は、bex アカウントで確認済みのアドレスにのみ届きます。",
+    description:
+      "After the workspace email help: bex mails only verified addresses",
+  },
+  "workspaces.emailNoPermission": {
+    message:
+      "ワークスペースのメールを変更できるのはワークスペース管理者のみです。",
+    description:
+      "Why the workspace email is disabled for a member who is not an admin",
+  },
+  "workspaces.emailSaved": {
+    message: "ワークスペースのメールを {email} に設定しました",
+    description:
+      "Toast after the workspace email was saved; {email} is the address",
+  },
+  "workspaces.emailError": {
+    message: "ワークスペースのメールを更新できませんでした",
+    description: "Fallback when the workspace email could not be saved",
+  },
+  "workspaces.emailUnreadable": {
+    message: "ワークスペースのメールを読み込めませんでした。",
+    description: "Shown when the workspace email could not be read",
+  },
   "workspaces.renameSubmit": {
     message: "保存",
     description: "Workspace rename form submit button",

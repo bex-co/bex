@@ -159,6 +159,7 @@ GQL Mutation.removeSlackAuth | delete or revoke: removes a resource and takes no
 GQL Mutation.removeWorkspaceMember | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.renameOrganization | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.renameWorkspace | update with comparable fields, not yet aliased: workspace and organization settings
+GQL Mutation.setWorkspaceEmail | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.resendWebhookDelivery | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 GQL Mutation.resendWorkspaceInvite | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 GQL Mutation.restartDatabase | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare

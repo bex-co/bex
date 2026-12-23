@@ -2654,6 +2654,7 @@ type Mutation {
   setWebhookEndpointEnabled(enabled: Boolean!, id: String!, ownerId: String): WebhookEndpoint
   setWorkspaceBillingEmail(email: String!, workspaceId: String!): WorkspaceBillingEmail
   setWorkspaceBillingInfo(address: BillingAddressInput, companyName: String, taxId: BillingTaxIdInput, workspaceId: String!): WorkspaceBillingInfo
+  setWorkspaceEmail(email: String!, id: String!): Workspace
   setWorkspaceIPAllowList(id: String!, ipAllowList: [IPAllowListEntryInput!]!): Workspace
   setWorkspaceOverlappingDeployPolicy(id: String!, policy: String!): Workspace
   setWorkspacePrivacy(privacy: String!, workspaceId: String!): Workspace
@@ -4274,6 +4275,7 @@ type WebhookEndpoint {
 type Workspace {
   avatarDownload: PresignedDownload
   createdAt: String
+  email: String!
   id: String
   ipAllowList: [IPAllowListEntry!]!
   name: String

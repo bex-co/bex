@@ -291,6 +291,7 @@ var exportClassMintOps = map[string][]core.KeyAction{
 	"REST PATCH /v1/environments/{id}/acl":                     {core.KeyProjectsProtect},
 	"GQL Mutation.setEnvironmentACL":                           {core.KeyProjectsProtect},
 	"GQL Mutation.renameWorkspace":                             {core.KeyWorkspaceSettingsManage},
+	"GQL Mutation.setWorkspaceEmail":                           {core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.setWorkspaceRequireTwoFactor":                {core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.setWorkspaceRequireGoogleLogin":              {core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.setWorkspaceIPAllowList":                     {core.KeyWorkspaceSettingsManage},

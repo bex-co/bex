@@ -295,6 +295,40 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Accessible label for the workspace settings section navigation",
   },
+  "workspaces.fieldEmail": {
+    message: "E-Mail",
+    description: "Workspace email field label (w39/m6)",
+  },
+  "workspaces.fieldEmailHelp": {
+    message:
+      "E-Mail-Adresse für Neuigkeiten zum Workspace, z. B. Systembenachrichtigungen.",
+    description: "Help under the workspace email field, in Render's words",
+  },
+  "workspaces.fieldEmailVerified": {
+    message:
+      "Benachrichtigungen erreichen eine Adresse erst, wenn ein bex-Konto sie bestätigt hat.",
+    description:
+      "After the workspace email help: bex mails only verified addresses",
+  },
+  "workspaces.emailNoPermission": {
+    message:
+      "Nur Workspace-Admins können die E-Mail-Adresse des Workspace ändern.",
+    description:
+      "Why the workspace email is disabled for a member who is not an admin",
+  },
+  "workspaces.emailSaved": {
+    message: "E-Mail-Adresse des Workspace ist jetzt {email}",
+    description:
+      "Toast after the workspace email was saved; {email} is the address",
+  },
+  "workspaces.emailError": {
+    message: "Die E-Mail-Adresse des Workspace konnte nicht geändert werden",
+    description: "Fallback when the workspace email could not be saved",
+  },
+  "workspaces.emailUnreadable": {
+    message: "Die E-Mail-Adresse des Workspace konnte nicht geladen werden.",
+    description: "Shown when the workspace email could not be read",
+  },
   "workspaces.renameSubmit": {
     message: "Speichern",
     description: "Workspace rename form submit button",

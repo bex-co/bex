@@ -106,6 +106,23 @@ func (s *Service) workspaceType() *graphql.Object {
 					},
 				},
 				"privacy": gqlutil.OptionalStrField(func(w WorkspaceView) any { return w.Privacy }),
+				// email is Render's owner.email: the address the workspace set
+				// (w39/m6), else its owner's account email. Read only when
+				// selected.
+				"email": &graphql.Field{
+					Type: graphql.NewNonNull(graphql.String),
+					Resolve: func(p graphql.ResolveParams) (any, error) {
+						w, _ := p.Source.(WorkspaceView)
+						if w.Email == nil {
+							views, err := s.withEmails(p.Context, []WorkspaceView{w})
+							if err != nil {
+								return nil, err
+							}
+							w = views[0]
+						}
+						return *w.Email, nil
+					},
+				},
 				// overlappingDeployPolicy is the workspace's Overlapping Deploy
 				// Policy (w4/653), "wait" or "override": Render's Workspace
 				// Settings section of that name. Read only when selected; the
@@ -291,17 +308,22 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	return fields
 }
 
-// withSelectedSettings reads the inbound IP rules and the Overlapping Deploy
-// Policy for a whole workspaces list at once, one store read each, when the
-// query selects them. Read per workspace by the field resolvers, a document
+// withSelectedSettings reads the inbound IP rules, the emails and the
+// Overlapping Deploy Policy for a whole workspaces list at once, one store
+// read each, when the query selects them. Read per workspace by the field resolvers, a document
 // the cost gate admits (11 copies of the list, each field aliased 10 times)
 // made 42 store reads a membership: 42,000 and 4 s for a caller in 1,000
 // workspaces, which an org Owner creates at no fee (2026-11-20). The polled
-// switcher list selects neither, so it still pays for neither.
+// switcher list selects none of them, so it still pays for none.
 func (s *Service) withSelectedSettings(p graphql.ResolveParams, views []WorkspaceView) ([]WorkspaceView, error) {
 	var err error
 	if gqlutil.Selects(p, "ipAllowList") {
 		if views, err = s.withIPAllowLists(p.Context, views); err != nil {
+			return nil, err
+		}
+	}
+	if gqlutil.Selects(p, "email") {
+		if views, err = s.withEmails(p.Context, views); err != nil {
 			return nil, err
 		}
 	}
@@ -491,6 +513,19 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 			},
 		},
 		"renameWorkspace": gqlutil.ArgMutation(s.workspaceType(), "name", s.Rename),
+		// setWorkspaceEmail sets the workspace's email (w39/m6), Render's Email
+		// row: Admin only, on every plan. GraphQL-only: Render's REST and MCP
+		// have no such write.
+		"setWorkspaceEmail": &graphql.Field{
+			Type: s.workspaceType(),
+			Args: graphql.FieldConfigArgument{
+				"id":    gqlutil.ReqArg(graphql.String),
+				"email": gqlutil.ReqArg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.SetEmail(p.Context, p.Args["id"].(string), p.Args["email"].(string))
+			},
+		},
 		// setWorkspaceIPAllowList replaces the workspace's inbound IP rules
 		// (w9/m388): Admin only, Scale and Enterprise (PLAN_FEATURE_REQUIRED
 		// below), an empty list is deny-all. GraphQL-only: Render's REST owners

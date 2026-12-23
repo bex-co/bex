@@ -1814,6 +1814,16 @@ func (a identityEmailLookup) LookupEmails(ctx context.Context, subjects []string
 	return a.Identities.LookupEmails(ctx, subjects)
 }
 
+// AddressVerified fails closed: without an identity provider that answers it,
+// no address is verified.
+func (a identityEmailLookup) AddressVerified(ctx context.Context, address string) (bool, error) {
+	verifier, ok := a.Identities.(core.AddressVerifier)
+	if !ok {
+		return false, nil
+	}
+	return verifier.AddressVerified(ctx, address)
+}
+
 func memberAttrs(attrs workspaces.IdentityAttrs) members.IdentityAttrs {
 	return members.IdentityAttrs{Email: attrs.Email, EmailVerified: attrs.EmailVerified, Name: attrs.Name, MFAEnabled: attrs.MFAEnabled}
 }

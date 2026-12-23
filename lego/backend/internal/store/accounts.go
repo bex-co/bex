@@ -499,6 +499,8 @@ func cleanupAccountEmail(ctx context.Context, tx pgx.Tx, email, marker string) e
 	for _, statement := range []string{
 		`DELETE FROM tenant_invites WHERE lower(email) = lower($1) AND accepted_at IS NULL`,
 		`DELETE FROM organization_invites WHERE lower(email) = lower($1) AND accepted_at IS NULL`,
+		// The workspace's email goes back to its owner's (w39/m6).
+		`UPDATE tenants SET email = '' WHERE lower(email) = lower($1)`,
 	} {
 		if _, err := tx.Exec(ctx, statement, email); err != nil {
 			return err

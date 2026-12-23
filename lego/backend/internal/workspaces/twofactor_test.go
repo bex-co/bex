@@ -501,8 +501,7 @@ func TestExemptReadsLeakNothingAboutAWorkspaceToABlockedMember(t *testing.T) {
 
 	// What the exempt reads return is pinned to non-resource fields, so adding a
 	// field that exposes workspace contents is a decision, not an accident.
-	// IPAllowList (the inbound IP rules) and OverlappingDeployPolicy are
-	// workspace configuration, so they are never filled for a blocked member:
+	// IPAllowList (the inbound IP rules), OverlappingDeployPolicy and Email are workspace configuration, so they are never filled for a blocked member:
 	// see the tests below.
 	fieldNames := func(v any) []string {
 		var names []string
@@ -515,7 +514,7 @@ func TestExemptReadsLeakNothingAboutAWorkspaceToABlockedMember(t *testing.T) {
 	// its org Members may join it (w7/m464): org placement, not contents.
 	// RequireGoogleLogin, like RequireTwoFactor, is what a blocked member needs
 	// to see why (w7/m465).
-	if got, want := fieldNames(WorkspaceView{}), []string{"ID", "Name", "Slug", "Plan", "Role", "CreatedAt", "IPAllowList", "RequireTwoFactor", "RequireGoogleLogin", "OverlappingDeployPolicy", "OrganizationID", "Privacy", "Organization"}; !slices.Equal(got, want) {
+	if got, want := fieldNames(WorkspaceView{}), []string{"ID", "Name", "Slug", "Plan", "Role", "CreatedAt", "IPAllowList", "RequireTwoFactor", "RequireGoogleLogin", "OverlappingDeployPolicy", "OrganizationID", "Privacy", "Organization", "Email"}; !slices.Equal(got, want) {
 		t.Errorf("WorkspaceView fields = %v, want %v: List is exempt from the 2FA requirement", got, want)
 	}
 	if got, want := fieldNames(UserView{}), []string{"ID", "Email", "Name"}; !slices.Equal(got, want) {

@@ -809,8 +809,14 @@ func readResponseEvidence(r io.Reader) (string, error) {
 // admin at send time; anything else (or an unanswerable check) skips the
 // notice, fail-closed.
 func (w *Worker) notifyFailure(ctx context.Context, d store.DueWebhookAttempt, final bool) {
-	recipient, ok := w.resolveFailureRecipient(ctx, d.EndpointID, d.TenantID, d.CreatedBy)
-	if !ok {
+	recipient, _ := w.resolveFailureRecipient(ctx, d.EndpointID, d.TenantID, d.CreatedBy)
+	// The workspace's own email gets the notice too (w39/m6), also when the
+	// creator no longer does: an Admin chose it for the workspace's notices.
+	own, err := core.WorkspaceNoticeEmail(ctx, w.Store, w.Emails, d.TenantID)
+	if err != nil {
+		log.Printf("webhooks: failure notice for %s: reading the workspace email: %v", d.EndpointID, err)
+	}
+	if recipient == "" && own == "" {
 		return
 	}
 	// The 3rd-failure notice is suppressed to one per endpoint per window via a
@@ -857,18 +863,22 @@ func (w *Worker) notifyFailure(ctx context.Context, d store.DueWebhookAttempt, f
 		log.Printf("webhooks: %s (no SMTP relay or identity lookup configured; notice not emailed)", subject)
 		return
 	}
-	emails, err := w.Emails.LookupEmails(ctx, []string{recipient})
-	to := emails[recipient]
-	if to == "" && err != nil {
-		log.Printf("webhooks: %s (email lookup for %s failed: %v; notice not emailed)", subject, recipient, err)
-		return
+	var to []string
+	if recipient != "" {
+		emails, err := w.Emails.LookupEmails(ctx, []string{recipient})
+		if creator := emails[recipient]; creator != "" {
+			to = append(to, creator)
+		} else {
+			log.Printf("webhooks: %s (no email address for %s: %v; notice not emailed to them)", subject, recipient, err)
+		}
 	}
-	if to == "" {
-		log.Printf("webhooks: %s (no email address for %s; notice not emailed)", subject, recipient)
-		return
+	if own != "" && !slices.ContainsFunc(to, func(a string) bool { return strings.EqualFold(a, own) }) {
+		to = append(to, own)
 	}
-	if err := w.Mailer.Send(ctx, to, subject, msg.Text(), msg.HTML()); err != nil {
-		log.Printf("webhooks: email %s: %v", to, err)
+	for _, address := range to {
+		if err := w.Mailer.Send(ctx, address, subject, msg.Text(), msg.HTML()); err != nil {
+			log.Printf("webhooks: emailing %s: %v", subject, err)
+		}
 	}
 }
 

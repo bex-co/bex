@@ -53,7 +53,7 @@ Render's root provider asks only about a field that registers itself (`useUnsave
 | Service Build Filters | asks | asks since w39/m4 | `FieldWithLabel`, id `build_filters` |
 | Service Name, Branch, Root Directory, commands, Dockerfile Path, Publish Directory | asks | asked already | bex's `EditableFieldRow` registers |
 | Workspace name | asks | asks since w39/m4 | `WorkspaceSettings`, `RowInput` |
-| Workspace email | asks | no such field; planned as [w39/m6](../../.pm/w39/m6/README.md) | `WorkspaceSettings`, `RowInput` |
+| Workspace email | asks | asks since w39/m6 | `WorkspaceSettings`, `RowInput` |
 | Organization name | asks | asks since w39/m4 | `Settings`, `RowInput` |
 | Billing email | asks | asks since w39/m4 | `Billing`, `RowInput`. bex edits it in a dialog, so only leaving with it open (the browser's Back) asks |
 | Autoscaling, manual scaling | no | no | not among the hook's callers |
