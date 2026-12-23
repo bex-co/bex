@@ -50,7 +50,7 @@ func permittedPostgresVersions(t *testing.T) []string {
 
 // The upstream pins serve a major no bex operand is adopted for, and are the
 // rollback for one that is (ADR092 D4); the adopted path is
-// TestExportJobsUseTheServingOperand.
+// TestExportJobsUseABexOperand.
 func TestCNPGExportImagesArePinnedForEveryPermittedVersion(t *testing.T) {
 	withBexOperands(t, map[string]string{})
 	versions := permittedPostgresVersions(t)

@@ -74,13 +74,19 @@ var cnpgExportImages = map[string]string{
 // offered (an 18 pg_dump cannot dump a 19 server), and each major's archive
 // stays what its own pg_dump writes.
 //
-// A major served by a bex operand (bexOperandImages) exports from that same
-// image, so pg_dump of a database using one of its extensions keeps working.
+// A major served by a bex operand (bexOperandImages) exports from its
+// bexExportImages entry, a bex operand of the same PostgreSQL version, or from
+// the serving image when it has none. A major on the upstream image exports
+// from that one.
 func cnpgExportImage(version string) string {
 	if _, ok := cnpgExportImages[version]; !ok {
 		version = logicalExportClientVersion
 	}
-	if image, _ := cnpgOperandImage(version); image != "" {
+	image, operand := cnpgOperandImage(version)
+	if export := bexExportImages[version]; operand && export != "" {
+		return export
+	}
+	if image != "" {
 		return image
 	}
 	// Unreachable while logicalExportClientVersion stays in the map; kept so a

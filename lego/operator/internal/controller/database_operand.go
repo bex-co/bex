@@ -34,8 +34,9 @@ import (
 // bexOperandImages are the published bex managed-Postgres operand images
 // (ADR092 D1: deploy/pg-operand, .github/workflows/pg-operand-image.yml),
 // adopted per major by a reviewed commit (ADR060 D7). A major listed here
-// serves and exports from this image instead of cnpgExportImages' upstream
-// one, and its clusters get the extension allowlist (pgExtensionParameters).
+// serves from this image instead of cnpgExportImages' upstream one, exports
+// from it unless bexExportImages names another, and its clusters get the
+// extension allowlist (pgExtensionParameters).
 // Adopting a digest restarts every managed cluster of that major once, which
 // runs off-peak with health checks and a recorded rollback (ADR092 D4).
 //

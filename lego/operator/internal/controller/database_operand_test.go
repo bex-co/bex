@@ -22,6 +22,8 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -323,25 +325,80 @@ func TestClusterSpecProjectsTheAllowlistOnlyWithABexOperand(t *testing.T) {
 	}
 }
 
-// TestExportJobsUseTheServingOperand: pg_dump of a database that uses one of
-// the operand's extensions runs from the same image (ADR092 D1). A major bex
-// does not offer ("12") and an unknown one take the default client.
-func TestExportJobsUseTheServingOperand(t *testing.T) {
-	const bex = "ghcr.io/bex-co/bex-operator:18.6-postgres-abc@sha256:0123"
-	withBexOperands(t, map[string]string{"18": bex})
-	for _, v := range []string{"18", "", "12"} {
-		if got := cnpgExportImage(v); got != bex {
-			t.Errorf("cnpgExportImage(%q) = %q, want the PG18 bex operand", v, got)
+func withBexExports(t *testing.T, exports map[string]string) {
+	t.Helper()
+	saved := bexExportImages
+	bexExportImages = exports
+	t.Cleanup(func() { bexExportImages = saved })
+}
+
+// TestExportJobsUseABexOperand: pg_dump of a database that uses one of the
+// operand's extensions runs from a bex operand of its major (ADR092 D1): the
+// export image, or the serving one where none is set. A major bex does not
+// offer ("12") and an unknown one take the default client. A major on the
+// upstream image keeps the upstream client and command, whatever export image
+// it has.
+func TestExportJobsUseABexOperand(t *testing.T) {
+	const (
+		serving = "ghcr.io/bex-co/bex-operator:18.6-postgres-abc@sha256:0123"
+		export  = "ghcr.io/bex-co/bex-operator:18.6-postgres-def@sha256:4567"
+	)
+	withBexOperands(t, map[string]string{"18": serving})
+	for want, exports := range map[string]map[string]string{
+		serving: {},
+		export:  {"18": export, "17": "ghcr.io/bex-co/bex-operator:17.9-postgres-def@sha256:89ab"},
+	} {
+		withBexExports(t, exports)
+		for _, v := range []string{"18", "", "12"} {
+			if got := cnpgExportImage(v); got != want {
+				t.Errorf("cnpgExportImage(%q) = %q, want %q", v, got, want)
+			}
+			if command := postgresExportCommand(v); command != "exec /usr/local/bin/bex-postgres-export" {
+				t.Errorf("operand export must retain coherent IVM metadata on version %q: %s", v, command)
+			}
 		}
-		if command := postgresExportCommand(v); command != "exec /usr/local/bin/bex-postgres-export" {
-			t.Errorf("operand export must retain coherent IVM metadata on version %q: %s", v, command)
+		if got := cnpgExportImage("17"); got != cnpgExportImages["17"] {
+			t.Errorf("cnpgExportImage(17) = %q, want the upstream pin", got)
+		}
+		if command := postgresExportCommand("17"); strings.Contains(command, "bex-postgres-export") || !strings.Contains(command, "pg_dump --format=directory") {
+			t.Fatalf("upstream export lost its supported command: %s", command)
 		}
 	}
-	if got := cnpgExportImage("17"); got != cnpgExportImages["17"] {
-		t.Errorf("cnpgExportImage(17) = %q, want the upstream pin", got)
+}
+
+// TestExportImagesMatchTheServingVersion guards each export adoption: a
+// digest-pinned bex operand, with the PostgreSQL version of the image that
+// serves the major, so a serving adoption that moves the version cannot leave
+// an older client behind.
+func TestExportImagesMatchTheServingVersion(t *testing.T) {
+	pin := regexp.MustCompile(`^ghcr\.io/bex-co/bex-operator:([0-9]+\.[0-9]+)-postgres-[0-9a-f]{40}@sha256:[0-9a-f]{64}$`)
+	for v, image := range bexExportImages {
+		export, serving := pin.FindStringSubmatch(image), pin.FindStringSubmatch(bexOperandImages[v])
+		if export == nil || serving == nil || export[1] != serving[1] || !strings.HasPrefix(export[1], v+".") {
+			t.Errorf("PG%s exports with %q and is served by %q, want digest-pinned operands of one PostgreSQL version", v, image, bexOperandImages[v])
+		}
 	}
-	if command := postgresExportCommand("17"); strings.Contains(command, "bex-postgres-export") || !strings.Contains(command, "pg_dump --format=directory") {
-		t.Fatalf("upstream export lost its supported command: %s", command)
+}
+
+// TestExportImagesNeverReachACluster: a changed imageName restarts a
+// database, so every major's Cluster is the same with and without the export
+// images, and runs its serving image.
+func TestExportImagesNeverReachACluster(t *testing.T) {
+	exports := bexExportImages
+	render := func(v string) map[string]any {
+		plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
+		return cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, version: v, dbname: "app", owner: "app"})
+	}
+	for _, v := range permittedPostgresVersions(t) {
+		withBexExports(t, exports)
+		with := render(v)
+		withBexExports(t, nil)
+		if !reflect.DeepEqual(with, render(v)) {
+			t.Errorf("PG%s: the export image changes the Cluster", v)
+		}
+		if with["imageName"] != bexOperandImages[v] {
+			t.Errorf("PG%s: imageName = %v, want the serving image %q", v, with["imageName"], bexOperandImages[v])
+		}
 	}
 }
 
@@ -353,7 +410,7 @@ func TestExportJobsUseTheServingOperand(t *testing.T) {
 // takes the default major's.
 func TestExportClientIsTheSourcesOwnMajor(t *testing.T) {
 	for _, v := range permittedPostgresVersions(t) {
-		want, _ := cnpgOperandImage(v)
+		want := cnpgExportImage(v)
 		if want == "" || !strings.Contains(want, ":"+v+".") && !strings.Contains(want, ":"+v+"@") {
 			t.Fatalf("PG%s has no image of its own major: %q", v, want)
 		}

@@ -73,7 +73,7 @@ docker run --rm --network none --memory 256m --memory-swap 256m -v "$PWD/deploy/
 
 ## Restore consumer
 
-The image installs `bex-postgres-restore` for an extracted operand export. Pass the directory containing `toc.dat`; its parent must contain the original `pg_ivm_restore.sql` sidecar, including an empty sidecar for a database without IMMVs. The target database must already exist. Normal libpq credentials select the actor, and `PGDATABASE` selects the target:
+The image installs `bex-postgres-restore` for an extracted operand export. Run it from the image `bexExportImages` (`lego/operator/internal/controller/database_export_operand.go`) names for the export's major, not from the serving image, whose helpers can be older. Pass the directory containing `toc.dat`; its parent must contain the original `pg_ivm_restore.sql` sidecar, including an empty sidecar for a database without IMMVs. The target database must already exist. Normal libpq credentials select the actor, and `PGDATABASE` selects the target:
 
 ```sh
 PGDATABASE=orders_restored bex-postgres-restore \
@@ -86,7 +86,7 @@ The consumer renders the complete dump with `pg_restore --no-owner --no-privileg
 
 ## Publish, then pin
 
-The workflow publishes `ghcr.io/bex-co/bex-operator:<pg version>-postgres-<commit>` (the public package the CSI derivative also uses; CNPG reads the major from the tag's leading version) for `linux/amd64` and `linux/arm64`. It signs the image and attests an SBOM. It never pins. Adopting a digest is a reviewed commit to `bexOperandImages` in `lego/operator/internal/controller/database_operand.go`. That commit restarts every managed cluster of the major once, so it follows ADR092 D4: off-peak, health checks before and after each cluster, and the previous pin kept as the rollback.
+The workflow publishes `ghcr.io/bex-co/bex-operator:<pg version>-postgres-<commit>` (the public package the CSI derivative also uses; CNPG reads the major from the tag's leading version) for `linux/amd64` and `linux/arm64`. It signs the image and attests an SBOM. It never pins. Adopting a digest is a reviewed commit to `bexOperandImages` in `lego/operator/internal/controller/database_operand.go`. That commit restarts every managed cluster of the major once, so it follows ADR092 D4: off-peak, health checks before and after each cluster, and the previous pin kept as the rollback. A change to the export or restore helpers alone is adopted in `bexExportImages` instead, which only the export Jobs run and which restarts nothing.
 
 Container-free protocols: `python3 -B -m unittest discover -s deploy/pg-operand -p '*_test.py'`. The workflow runs these before its image matrix. Cosign 3.1.4 and Syft 1.55.0 are pinned tool inputs; the existing signing/SBOM policy is unchanged. No vulnerability-audit or native signing-config migration is added. The current single SBOM command must not be described as proving both architectures; both architecture runtime gates remain required.
 

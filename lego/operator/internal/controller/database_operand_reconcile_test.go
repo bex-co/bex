@@ -171,6 +171,7 @@ func anyStrings(values []any) []string {
 func TestExportUsesOneSpecOrObservedMajorForImageAndHelper(t *testing.T) {
 	const pg14 = "ghcr.io/bex-co/bex-operator:14.24-postgres-reviewed@sha256:0123"
 	withBexOperands(t, map[string]string{"14": pg14})
+	withBexExports(t, nil)
 	for _, spec := range []string{"", "17"} {
 		db := exportTestDatabase(time.Now())
 		db.Spec.Version = spec
