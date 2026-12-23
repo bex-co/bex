@@ -796,7 +796,7 @@ install_zot() {
   if argo_manages zot; then
     return 0
   fi
-  local dir chart values
+  local dir chart values pvc_size
   wl_kubectl create namespace "$ZOT_NS" --dry-run=client -o yaml | wl_kubectl apply -f - >/dev/null || return 1
   ensure_registry_credentials || return 1
   if ! wl_kubectl -n "$ZOT_NS" get secret zot-config >/dev/null 2>&1; then
@@ -808,6 +808,11 @@ install_zot() {
   fi
   # A first install starts Zot on the credentials just written: no bounce.
   wl_kubectl -n "$ZOT_NS" get statefulset zot >/dev/null 2>&1 || REGISTRY_CREDS_ROTATED=
+  # A StatefulSet's claim template is immutable, so an existing Zot keeps the
+  # size it was created with: production's newer pvc.storage would make the API
+  # refuse the whole upgrade (w1/311). Empty on a first install.
+  pvc_size=$(wl_kubectl -n "$ZOT_NS" get statefulset zot --ignore-not-found \
+    -o jsonpath='{.spec.volumeClaimTemplates[0].spec.resources.requests.storage}') || return 1
   dir=$(mktemp -d "${TMPDIR:-/tmp}/bex-zot-chart.XXXXXX")
   values="$dir/values.yaml"
   if ! chart=$(fetch_pinned_chart zot "$dir") || ! zot_values >"$values"; then
@@ -815,7 +820,7 @@ install_zot() {
     return 1
   fi
   if ! KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install zot "$chart" -n "$ZOT_NS" \
-    -f "$values" --wait --timeout 5m >/dev/null; then
+    -f "$values" ${pvc_size:+--set "pvc.storage=$pvc_size"} --wait --timeout 5m >/dev/null; then
     rm -rf "$dir"
     echo "error: installing Zot (release zot, namespace $ZOT_NS) failed" >&2
     return 1

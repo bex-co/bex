@@ -630,7 +630,7 @@ kubectl() { echo "kubectl $*" >>"$zcalls"; [ "$*" = "-n argocd get application z
 helm() { echo "helm $*" >>"$zcalls"; }
 install_zot >/dev/null
 check "an Argo-managed Zot gets no Helm call and no Secret writes" "$(grep -cE '^helm|create secret' "$zcalls" || true)" "0"
-zcfg_exists=; zsts_absent=
+zcfg_exists=; zsts_absent=; zsts_read_rc=0
 kubectl() {
   case "$*" in
   "apply -f -") echo "kubectl apply -f - $(jq -r '.metadata.name + ":" + (.data["config.json"] // "" | @base64d | fromjson? | .http.port // "")' 2>/dev/null)" >>"$zcalls"; return 0 ;;
@@ -642,6 +642,8 @@ kubectl() {
   "-n argocd get application zot") return 1 ;;
   *"get secret zot-config") [ -n "$zcfg_exists" ] ;;
   *"get statefulset zot") [ -z "$zsts_absent" ] ;;
+  *"get statefulset zot --ignore-not-found -o jsonpath={.spec.volumeClaimTemplates[0].spec.resources.requests.storage}")
+    [ -n "$zsts_absent" ] || printf 100Gi; return "$zsts_read_rc" ;;
   *) return 0 ;;
   esac
 }
@@ -666,10 +668,12 @@ helm_pin() { echo "0.1.121 https://zotregistry.dev/helm-charts $(sha256_of "$tmp
 : >"$zcalls"
 install_zot >/dev/null
 check "the verified archive installs as release zot in bex-registry with values, waiting" \
-  "$(grep -cE '^helm upgrade --install zot .*/zot-0\.1\.121\.tgz -n bex-registry -f .*/values\.yaml --wait' "$zcalls")" "1"
+  "$(grep -cE '^helm upgrade --install zot .*/zot-0\.1\.121\.tgz -n bex-registry -f .*/values\.yaml .*--wait' "$zcalls")" "1"
 check "a missing zot-config is seeded with the canonical config (port 5000)" "$(grep -c 'apply -f - zot-config:5000$' "$zcalls")" "1"
 check "credentials exist before the release and serving is proven after it" \
   "$(grep -oE '^(ensure-creds|helm upgrade|serving)' "$zcalls" | tr '\n' ' ')" "ensure-creds helm upgrade serving "
+check "an existing Zot keeps the claim size it was created with" \
+  "$(grep -cE '^helm upgrade .*/values\.yaml --set pvc\.storage=100Gi --wait' "$zcalls")" "1"
 check "kept credentials leave a running Zot alone" \
   "$(grep -c 'rollout restart statefulset/zot' "$zcalls" || true)" "0"
 ensure_registry_credentials() { echo ensure-creds >>"$zcalls"; REGISTRY_CREDS_ROTATED=1; }
@@ -681,7 +685,12 @@ zsts_absent=1; : >"$zcalls"
 install_zot >/dev/null
 check "a first install starts on the fresh credentials with no bounce" \
   "$(grep -c 'rollout restart statefulset/zot' "$zcalls" || true)" "0"
-zsts_absent=; zcfg_exists=1; : >"$zcalls"
+check "a first install takes production's claim size" \
+  "$(grep -cE '^helm upgrade .*/values\.yaml --wait' "$zcalls") $(grep -c 'pvc.storage' "$zcalls" || true)" "1 0"
+zsts_absent=; zsts_read_rc=1; : >"$zcalls"
+set +e; install_zot >/dev/null 2>&1; rc=$?; set -e
+check "an unreadable claim size stops before helm upgrade" "$rc $(grep -c '^helm upgrade' "$zcalls" || true)" "1 0"
+zsts_read_rc=0; zcfg_exists=1; : >"$zcalls"
 install_zot >/dev/null
 check "an existing (operator-owned) zot-config is never overwritten" "$(grep -c 'zot-config:' "$zcalls" || true)" "0"
 unset -f kubectl helm helm_pin ensure_registry_credentials zot_serving
