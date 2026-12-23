@@ -21,7 +21,7 @@ import {
 import { DatastoreDetailLayout } from "@/features/resources/datastore-detail-layout";
 import {
   MissingResourceBoundary,
-  useReportMissing,
+  useWorkspaceItem,
   type OnMissing,
 } from "@/features/resources/missing-resource";
 import {
@@ -80,14 +80,21 @@ function KeyValueDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
-  useReportMissing(keyValueId, query.error, onMissing);
+  const owned = useWorkspaceItem({
+    typename: "KeyValue",
+    id: keyValueId,
+    item: query.data?.keyValue,
+    error: query.error,
+    onMissing,
+  });
+  const keyValue = owned ? query.data?.keyValue : undefined;
   // Authoritative lifecycle eligibility (keyValueActions) — same shared
   // semantics as Postgres: server preconditions replace the local
   // status/suspended presentation predicates.
   const actionsState = useKeyValueActions(
-    keyValueId,
-    query.data?.keyValue?.status,
-    query.data?.keyValue?.suspended,
+    owned ? keyValueId : null,
+    keyValue?.status,
+    keyValue?.suspended,
   );
   const actionsSnapshot =
     actionsState.status === "ready" ? actionsState.snapshot : null;
@@ -120,7 +127,6 @@ function KeyValueDetail({
     });
   }
 
-  const keyValue = query.data?.keyValue;
   const resource = keyValue?.id ? keyValueResource(keyValue) : null;
   // Confirm-time reads: the run closures below execute when the user confirms,
   // not when the option rendered, so they re-read the CURRENT projection

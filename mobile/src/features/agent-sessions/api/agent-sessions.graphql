@@ -75,6 +75,7 @@ mutation MobileCreateAgentSession(
 query MobileAgentSession($id: String!) {
   agentSession(id: $id) {
     id
+    ownerId
     repo
     branch
     phase

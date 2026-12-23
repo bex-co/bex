@@ -3,7 +3,6 @@ import {
   hasInviteLinkingParameter,
   verifiedInvite,
 } from "../invite-link-bootstrap";
-import { parseInviteToken } from "../invite-token";
 
 const token = "0123456789abcdef0123456789abcdef";
 
@@ -100,7 +99,7 @@ describe("invite link bootstrap", () => {
     const calls: string[] = [];
     let resolve = (_accepted: boolean) => {};
     const pending = bootstrapInviteLink(
-      "0123456789abcdef0123456789abcdef",
+      { kind: "workspace", token },
       () => calls.push("scrub"),
       async () => {
         calls.push("capture");
@@ -115,25 +114,18 @@ describe("invite link bootstrap", () => {
     expect(await pending).toBe(true);
   });
 
-  it("scrubs but refuses malformed and unverified values", async () => {
-    for (const value of [
-      [token],
-      token.toUpperCase(),
-      `https://evil.example/invite?invite=${token}`,
-      `bex://invite?invite=${token}`,
-    ]) {
-      const calls: string[] = [];
-      const accepted = await bootstrapInviteLink(
-        value,
-        () => calls.push("scrub"),
-        async (candidate) => {
-          calls.push("capture");
-          return parseInviteToken(candidate) !== null;
-        },
-      );
-      expect(calls).toEqual(["scrub", "capture"]);
-      expect(accepted).toBe(false);
-    }
+  it("scrubs an unverified link and never captures it", async () => {
+    const calls: string[] = [];
+    const accepted = await bootstrapInviteLink(
+      verifiedInvite(`bex://invite?invite=${token}`, { invite: token }),
+      () => calls.push("scrub"),
+      async () => {
+        calls.push("capture");
+        return true;
+      },
+    );
+    expect(calls).toEqual(["scrub"]);
+    expect(accepted).toBe(false);
   });
 
   it("scrubs before a capture/storage rejection escapes", async () => {
@@ -141,7 +133,7 @@ describe("invite link bootstrap", () => {
     let failed = false;
     try {
       await bootstrapInviteLink(
-        token,
+        { kind: "workspace", token },
         () => calls.push("scrub"),
         async () => {
           calls.push("capture");

@@ -94,13 +94,14 @@ export function verifiedInvite(
 /**
  * Remove the bearer from navigation synchronously, before waiting on secure
  * storage. The capture promise keeps the snapshotted value alive without ever
- * publishing it through component state or rendered copy.
+ * publishing it through component state or rendered copy. A link that is not a
+ * genuine invite is never captured: another invite may be waiting.
  */
 export function bootstrapInviteLink(
-  value: unknown,
+  verified: PendingInvite | null,
   scrubRoute: () => void,
-  capture: (value: unknown) => Promise<boolean>,
+  capture: (invite: PendingInvite) => Promise<boolean>,
 ): Promise<boolean> {
   scrubRoute();
-  return capture(value);
+  return verified ? capture(verified) : Promise.resolve(false);
 }

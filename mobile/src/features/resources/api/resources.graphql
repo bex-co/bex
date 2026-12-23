@@ -8,6 +8,7 @@ query MobileResourceStatus($ownerId: String!) {
   }
   services(ownerId: $ownerId) {
     id
+    ownerId
     name
     displayName
     type
@@ -19,6 +20,7 @@ query MobileResourceStatus($ownerId: String!) {
   }
   databases(ownerId: $ownerId) {
     id
+    ownerId
     name
     status
     suspended
@@ -28,6 +30,7 @@ query MobileResourceStatus($ownerId: String!) {
   }
   keyValues(ownerId: $ownerId) {
     id
+    ownerId
     name
     status
     suspended

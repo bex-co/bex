@@ -174,7 +174,8 @@ export const pt = {
       "Algumas evidências do serviço não puderam ser atualizadas. Os dados exibidos podem estar desatualizados.",
     loadError: "Não foi possível carregar as evidências do serviço.",
     notFoundTitle: "Serviço não encontrado",
-    notFoundBody: "Este serviço não existe ou você não tem acesso a ele.",
+    notFoundBody:
+      "Este serviço não existe neste workspace ou você não tem acesso a ele.",
   },
   cron: {
     title: "Histórico de execuções do cron",
@@ -384,7 +385,8 @@ export const pt = {
     loadError:
       "Este datastore não pôde ser atualizado. O estado exibido pode estar desatualizado; puxe para baixo para tentar novamente.",
     notFoundTitle: "Datastore não encontrado",
-    notFoundBody: "Este datastore não existe ou você não tem acesso a ele.",
+    notFoundBody:
+      "Este datastore não existe neste workspace ou você não tem acesso a ele.",
   },
   postgresInsights: {
     title: "Insights do Postgres",
@@ -593,7 +595,9 @@ export const pt = {
       phase: "Fase",
       updated: "Atualizado %{time}",
       unavailable: "Esta sessão está indisponível.",
-      notFound: "Sessão não encontrada.",
+      notFoundTitle: "Sessão não encontrada",
+      notFoundBody:
+        "Esta sessão não existe neste workspace ou você não tem acesso a ela.",
       failure: "Falha",
       deliveryNote: "Alterações não totalmente entregues",
       pullRequest: "Pull request",
@@ -656,6 +660,7 @@ export const pt = {
       "O convite foi aceito, mas a lista de workspaces não pôde ser atualizada. Reabrir Status tentará novamente.",
     openWorkspace: "Abrir Status",
     failedTitle: "Convite indisponível",
+    showWaiting: "Ver o convite pendente",
     empty:
       "Não há nenhum convite pendente. Abra o link no seu e-mail de convite.",
     failures: {

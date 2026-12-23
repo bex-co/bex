@@ -22,7 +22,7 @@ import {
 import { DatastoreDetailLayout } from "@/features/resources/datastore-detail-layout";
 import {
   MissingResourceBoundary,
-  useReportMissing,
+  useWorkspaceItem,
   type OnMissing,
 } from "@/features/resources/missing-resource";
 import {
@@ -82,14 +82,21 @@ function PostgresDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval: useForegroundPollInterval(),
   });
-  useReportMissing(databaseId, query.error, onMissing);
+  const owned = useWorkspaceItem({
+    typename: "Database",
+    id: databaseId,
+    item: query.data?.database,
+    error: query.error,
+    onMissing,
+  });
+  const database = owned ? query.data?.database : undefined;
   // Authoritative lifecycle eligibility (databaseActions): the server's
   // protected-environment and billing preconditions replace the local
   // status/suspended presentation predicates.
   const actionsState = useDatabaseActions(
-    databaseId,
-    query.data?.database?.status,
-    query.data?.database?.suspended,
+    owned ? databaseId : null,
+    database?.status,
+    database?.suspended,
   );
   const actionsSnapshot =
     actionsState.status === "ready" ? actionsState.snapshot : null;
@@ -126,7 +133,6 @@ function PostgresDetail({
     });
   }
 
-  const database = query.data?.database;
   const resource = database?.id ? postgresResource(database) : null;
   // Confirm-time reads: the run closures below execute when the user confirms,
   // not when the option rendered, so they re-read the CURRENT projection

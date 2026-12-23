@@ -169,7 +169,8 @@ export const ko = {
       "일부 서비스 정보를 새로 고치지 못했습니다. 표시된 데이터가 오래되었을 수 있습니다.",
     loadError: "서비스 정보를 불러오지 못했습니다.",
     notFoundTitle: "서비스를 찾을 수 없습니다",
-    notFoundBody: "이 서비스가 존재하지 않거나 접근 권한이 없습니다.",
+    notFoundBody:
+      "이 서비스가 이 워크스페이스에 존재하지 않거나 접근 권한이 없습니다.",
   },
   cron: {
     title: "Cron 실행 기록",
@@ -376,7 +377,8 @@ export const ko = {
     loadError:
       "이 데이터스토어를 새로 고치지 못했습니다. 표시된 상태가 오래되었을 수 있습니다. 아래로 당겨 다시 시도하세요.",
     notFoundTitle: "데이터스토어를 찾을 수 없습니다",
-    notFoundBody: "이 데이터스토어가 존재하지 않거나 접근 권한이 없습니다.",
+    notFoundBody:
+      "이 데이터스토어가 이 워크스페이스에 존재하지 않거나 접근 권한이 없습니다.",
   },
   postgresInsights: {
     title: "Postgres 인사이트",
@@ -574,7 +576,9 @@ export const ko = {
       phase: "단계",
       updated: "%{time}에 업데이트됨",
       unavailable: "이 세션을 사용할 수 없습니다.",
-      notFound: "세션을 찾을 수 없습니다.",
+      notFoundTitle: "세션을 찾을 수 없습니다",
+      notFoundBody:
+        "이 세션이 이 워크스페이스에 존재하지 않거나 접근 권한이 없습니다.",
       failure: "실패",
       deliveryNote: "변경 사항이 완전히 전달되지 않았습니다",
       pullRequest: "풀 리퀘스트",
@@ -637,6 +641,7 @@ export const ko = {
       "초대를 수락했지만 워크스페이스 목록을 새로 고치지 못했습니다. 상태를 다시 열면 다시 시도합니다.",
     openWorkspace: "상태 열기",
     failedTitle: "초대를 사용할 수 없습니다",
+    showWaiting: "대기 중인 초대 보기",
     empty: "대기 중인 초대가 없습니다. 초대 이메일의 링크를 여세요.",
     failures: {
       invalid: "이 초대 링크가 올바르지 않거나 더 이상 존재하지 않습니다.",

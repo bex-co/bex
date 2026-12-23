@@ -1,6 +1,7 @@
 query MobileKeyValueLifecycle($id: String!) {
   keyValue(id: $id) {
     id
+    ownerId
     name
     status
     suspended

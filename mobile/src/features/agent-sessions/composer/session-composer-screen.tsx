@@ -29,7 +29,14 @@ import {
   type SafeActionFeedbackMessages,
 } from "@/components/safe-action";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
+import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
+import {
+  useForegroundPollInterval,
+  useScreenRecovery,
+} from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useAccessReturn } from "@/features/capabilities/use-access-return";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import {
   fontSizes,
   fontWeights,
@@ -87,21 +94,39 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
   const { selected } = useWorkspace();
   const ownerId = selected?.id ?? "";
 
+  // The setup needs can_operate, the repository list can_create. An open
+  // composer keeps both answers, and its text, while access is checked again.
+  const operate = useHeldAccess("can_operate");
+  const create = useHeldAccess("can_create");
+  const inView = useForegroundPollInterval() > 0;
   const capabilities = useQuery(MobileAgentSessionCapabilitiesDocument, {
     variables: { ownerId },
-    skip: !selected,
+    skip: !selected || !operate.open,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
   const repos = useQuery(MobileAgentReposDocument, {
     variables: { ownerId },
-    skip: !selected,
+    skip: !selected || !create.open,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
+  const refreshSetup = () =>
+    refetchUnlessSkipped(!operate.active, () => capabilities.refetch());
+  const refreshRepos = () =>
+    refetchUnlessSkipped(!create.active, () => repos.refetch());
+  useScreenRecovery({
+    query: capabilities,
+    attempt: async () =>
+      void (await Promise.all([refreshSetup(), refreshRepos()])),
+  });
+  useAccessReturn(operate, inView, refreshSetup);
+  useAccessReturn(create, inView, refreshRepos);
   const [createSession] = useMutation(MobileCreateAgentSessionDocument);
 
-  const caps = capabilities.data?.agentSessionCapabilities;
+  // A failed re-read must not take the form away.
+  const setup = capabilities.data ?? capabilities.previousData;
+  const caps = setup?.agentSessionCapabilities;
   const agents = caps?.agents ?? [];
   const ready = caps?.ready ?? false;
   const enabled = caps?.enabled ?? false;
@@ -121,8 +146,11 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
     setFields((prev) => ({ ...prev, ...patch }));
 
   const repoList = useMemo(
-    () => (repos.data?.repos ?? []).filter((r) => r?.fullName),
-    [repos.data],
+    () =>
+      ((repos.data ?? repos.previousData)?.repos ?? []).filter(
+        (r) => r?.fullName,
+      ),
+    [repos.data, repos.previousData],
   );
 
   // Select a repo by name (shared by the quick pills and the full picker).
@@ -226,7 +254,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
     canceled: t("safeActions.feedback.canceled"),
   };
 
-  const loadingCaps = capabilities.loading && !capabilities.data;
+  const loadingCaps = (capabilities.loading || !operate.open) && !setup;
   const composing = enabled && ready && !createdId;
 
   const agentLabel = !agentTouched
@@ -540,6 +568,7 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
         title={t("safeActions.title")}
         message={t("safeActions.message")}
         actionLabel={t("agentSessions.composer.submit")}
+        workspaceLabel={t("workspace.current")}
         confirmLabel={t("safeActions.confirm")}
         cancelLabel={t("safeActions.cancel")}
         pendingLabel={t("safeActions.pending")}

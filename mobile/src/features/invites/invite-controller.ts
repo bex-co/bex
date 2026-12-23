@@ -77,7 +77,9 @@ export class InviteFlowController {
     await this.ensureLoaded();
     const parsed = parsePendingInvite(value);
     if (!parsed || !isValidInviteSubject(subject)) {
-      await this.discard({ status: "terminal", failure: "invalid" });
+      // What is not an invite must not cost the user one that is waiting.
+      if (!this.pending)
+        this.setState({ status: "terminal", failure: "invalid" });
       return false;
     }
     const invite: StoredInvite = { version: 2, ...parsed, subject };

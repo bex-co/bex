@@ -20,6 +20,7 @@ Run this release gate against a disposable, non-production workspace on one phys
 ## Network and lifecycle
 
 - Interrupt the network after confirming an action but before the response arrives. Verify the result is reported as possibly committed, no blind retry is offered, and pull-to-refresh reconciles server truth before another confirmation.
+- Verify every confirmation names the workspace, and that VoiceOver and TalkBack read it.
 - Double-tap every confirmation and verify the server records at most one intended operation.
 - Background and foreground the app during convergence. Verify current server state refreshes and no stale result crosses a workspace/logout boundary.
 

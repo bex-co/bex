@@ -176,7 +176,8 @@ export const es = {
       "No se pudo actualizar parte de la evidencia del servicio. Los datos visibles pueden estar desactualizados.",
     loadError: "No se pudo cargar la evidencia del servicio.",
     notFoundTitle: "Servicio no encontrado",
-    notFoundBody: "Este servicio no existe o no tienes acceso a él.",
+    notFoundBody:
+      "Este servicio no existe en este espacio de trabajo o no tienes acceso a él.",
   },
   cron: {
     title: "Historial de ejecuciones de cron",
@@ -389,7 +390,8 @@ export const es = {
     loadError:
       "No se pudo actualizar este almacén de datos. El estado visible puede estar desactualizado; desliza hacia abajo para intentarlo de nuevo.",
     notFoundTitle: "Almacén de datos no encontrado",
-    notFoundBody: "Este almacén de datos no existe o no tienes acceso a él.",
+    notFoundBody:
+      "Este almacén de datos no existe en este espacio de trabajo o no tienes acceso a él.",
   },
   postgresInsights: {
     title: "Información de Postgres",
@@ -600,7 +602,9 @@ export const es = {
       phase: "Fase",
       updated: "Actualizado %{time}",
       unavailable: "Esta sesión no está disponible.",
-      notFound: "Sesión no encontrada.",
+      notFoundTitle: "Sesión no encontrada",
+      notFoundBody:
+        "Esta sesión no existe en este espacio de trabajo o no tienes acceso a ella.",
       failure: "Fallo",
       deliveryNote: "Los cambios no se entregaron por completo",
       pullRequest: "Pull request",
@@ -663,6 +667,7 @@ export const es = {
       "La invitación se aceptó, pero no se pudo actualizar la lista de espacios de trabajo. Al volver a abrir Estado se reintentará.",
     openWorkspace: "Abrir Estado",
     failedTitle: "Invitación no disponible",
+    showWaiting: "Ver la invitación pendiente",
     empty:
       "No hay ninguna invitación pendiente. Abre el enlace de tu correo de invitación.",
     failures: {

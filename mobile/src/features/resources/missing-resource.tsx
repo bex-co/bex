@@ -1,13 +1,16 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
+import { gql } from "@apollo/client";
+import { useApolloClient } from "@apollo/client/react";
 import { router } from "expo-router";
-import { isNotFoundError } from "@/common/apollo/error-code";
+import { isUnavailableItemError } from "@/common/apollo/error-code";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
+import { useWorkspace } from "@/features/workspaces/workspace-provider";
 
 export type OnMissing = (id: string) => void;
 
 /**
- * Replaces a resource's page with one "not found" screen once the page
- * reports, through `useReportMissing`, that the server says it does not exist.
+ * Replaces an item's page with one "not found" screen once the page reports,
+ * through `useWorkspaceItem`, that the workspace on screen has no such item.
  */
 export function MissingResourceBoundary({
   id,
@@ -35,13 +38,41 @@ export function MissingResourceBoundary({
   return children(setMissingId);
 }
 
-export function useReportMissing(
-  id: string,
-  error: unknown,
-  onMissing: OnMissing,
-) {
-  const missing = isNotFoundError(error);
+/**
+ * Whether the item is known to belong to the workspace on screen. Nothing of it
+ * may be shown, read or acted on before. bex-api answers an id from any
+ * workspace the caller belongs to, so another workspace's item is reported
+ * missing here, exactly as one that does not exist.
+ */
+export function useWorkspaceItem({
+  typename,
+  id,
+  item,
+  error,
+  onMissing,
+}: {
+  typename: "Service" | "Database" | "KeyValue" | "AgentSession";
+  id: string;
+  /** The page's own read: undefined before its answer, null for no item. */
+  item: { ownerId: string | null } | null | undefined;
+  error: unknown;
+  onMissing: OnMissing;
+}): boolean {
+  const workspaceId = useWorkspace().selected?.id;
+  const { cache } = useApolloClient();
+  // The list that led here named the owner already: no wait for the item.
+  const owner = item
+    ? item.ownerId
+    : cache.readFragment<{ ownerId: string | null }>({
+        id: cache.identify({ __typename: typename, id }),
+        fragment: gql`fragment ${typename}Owner on ${typename} { ownerId }`,
+      })?.ownerId;
+  const missing =
+    isUnavailableItemError(error) ||
+    (item === null && !error) ||
+    (workspaceId !== undefined && owner !== undefined && owner !== workspaceId);
   useLayoutEffect(() => {
     if (missing) onMissing(id);
   }, [missing, onMissing, id]);
+  return !missing && owner !== undefined && owner === workspaceId;
 }

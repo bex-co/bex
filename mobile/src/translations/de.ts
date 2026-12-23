@@ -177,7 +177,7 @@ export const de = {
     loadError: "Service-Nachweise konnten nicht geladen werden.",
     notFoundTitle: "Service nicht gefunden",
     notFoundBody:
-      "Dieser Service existiert nicht oder du hast keinen Zugriff darauf.",
+      "Dieser Service existiert in diesem Workspace nicht oder du hast keinen Zugriff darauf.",
   },
   cron: {
     title: "Cron-Ausführungsverlauf",
@@ -389,7 +389,7 @@ export const de = {
       "Dieser Datastore konnte nicht aktualisiert werden. Der angezeigte Zustand ist möglicherweise veraltet; zieh nach unten, um es erneut zu versuchen.",
     notFoundTitle: "Datastore nicht gefunden",
     notFoundBody:
-      "Dieser Datastore existiert nicht oder du hast keinen Zugriff darauf.",
+      "Dieser Datastore existiert in diesem Workspace nicht oder du hast keinen Zugriff darauf.",
   },
   postgresInsights: {
     title: "Postgres-Einblicke",
@@ -598,7 +598,9 @@ export const de = {
       phase: "Phase",
       updated: "Aktualisiert %{time}",
       unavailable: "Diese Sitzung ist nicht verfügbar.",
-      notFound: "Sitzung nicht gefunden.",
+      notFoundTitle: "Sitzung nicht gefunden",
+      notFoundBody:
+        "Diese Sitzung existiert in diesem Workspace nicht oder du hast keinen Zugriff darauf.",
       failure: "Fehler",
       deliveryNote: "Änderungen nicht vollständig übermittelt",
       pullRequest: "Pull Request",
@@ -662,6 +664,7 @@ export const de = {
       "Die Einladung wurde angenommen, aber die Workspace-Liste konnte nicht aktualisiert werden. Beim erneuten Öffnen von Status wird es noch einmal versucht.",
     openWorkspace: "Status öffnen",
     failedTitle: "Einladung nicht verfügbar",
+    showWaiting: "Wartende Einladung anzeigen",
     empty:
       "Hier gibt es keine ausstehende Einladung. Öffne den Link in deiner Einladungs-E-Mail.",
     failures: {

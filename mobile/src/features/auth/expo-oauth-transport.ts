@@ -18,6 +18,7 @@ import {
 } from "./secure-storage";
 import {
   authResponseFailure,
+  isExactAuthRedirect,
   validateIdTokenCorrelation,
   validatePendingOAuthCallback,
 } from "./session-validation";
@@ -133,10 +134,8 @@ export class ExpoOAuthTransport implements OAuthTransport {
   private unconfirmed?: { replaces: string; token: TokenResponse };
   /** Session ends so far. A rotation from before the last one is not kept. */
   private resets = 0;
-  private completion?: {
-    redirectUrl: string;
-    result: Promise<OAuthTokenSet>;
-  };
+  /** The callbacks of this authorization, by what makes two of them one. */
+  private completions = new Map<string, Promise<OAuthTokenSet>>();
 
   constructor(
     private readonly config = mobileConfig,
@@ -227,7 +226,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
       nonce,
       createdAt: this.now(),
     };
-    this.completion = undefined;
+    this.completions.clear();
     await this.pendingStorage.save(pending);
 
     let result: Awaited<ReturnType<AuthRequest["promptAsync"]>>;
@@ -254,9 +253,12 @@ export class ExpoOAuthTransport implements OAuthTransport {
 
   /**
    * Converges the two observers of one native callback (the active AuthSession
-   * and the Expo Router deep link both call this with the same URL) onto ONE
-   * code exchange — the second observer must not re-run exchangeRedirect,
-   * which would consume-fail the already-spent pending state. The memo is
+   * and the Expo Router deep link) onto ONE code exchange — the second observer
+   * must not re-run exchangeRedirect, because an authorization server may revoke
+   * the tokens of a code it sees twice. They are one callback when state and
+   * code agree: the observers may differ in other parameters and their order.
+   * A failed attempt leaves the memo, and an unrelated callback has an entry of
+   * its own, so neither replaces an exchange in progress. The memo is
    * authorization-scoped, NOT session-scoped: authorize() clears it at the
    * start of a new login and reset() clears it at every terminal session
    * boundary (sign-out, forced clear), so a replayed deep link after logout
@@ -264,11 +266,22 @@ export class ExpoOAuthTransport implements OAuthTransport {
    * exchangeRedirect, whose pending-state/PKCE checks reject it.
    */
   completeAuthorization(redirectUrl: string): Promise<OAuthTokenSet> {
-    if (this.completion?.redirectUrl === redirectUrl) {
-      return this.completion.result;
+    // Another address never shares the result of the right one.
+    if (!isExactAuthRedirect(redirectUrl, this.config.oauthRedirectUri)) {
+      return Promise.reject(new AuthFailure("invalid_redirect"));
     }
+    const query = new URL(redirectUrl).searchParams;
+    const callback = JSON.stringify(
+      ["state", "code", "error"].map((name) => query.get(name)),
+    );
+    const known = this.completions.get(callback);
+    if (known) return known;
     const result = this.exchangeRedirect(redirectUrl);
-    this.completion = { redirectUrl, result };
+    this.completions.set(callback, result);
+    result.catch(() => {
+      if (this.completions.get(callback) === result)
+        this.completions.delete(callback);
+    });
     return result;
   }
 
@@ -276,7 +289,7 @@ export class ExpoOAuthTransport implements OAuthTransport {
   reset(): string | undefined {
     const held = this.unconfirmed?.token.accessToken;
     this.resets += 1;
-    this.completion = undefined;
+    this.completions.clear();
     this.unconfirmed = undefined;
     return held;
   }

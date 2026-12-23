@@ -172,7 +172,8 @@ export const ja = {
       "サービスの一部の情報を更新できませんでした。表示中のデータは古い可能性があります。",
     loadError: "サービスの情報を読み込めませんでした。",
     notFoundTitle: "サービスが見つかりません",
-    notFoundBody: "このサービスは存在しないか、アクセス権がありません。",
+    notFoundBody:
+      "このサービスはこのワークスペースに存在しないか、アクセス権がありません。",
   },
   cron: {
     title: "Cron 実行履歴",
@@ -379,7 +380,8 @@ export const ja = {
     loadError:
       "このデータストアを更新できませんでした。表示中の状態は古い可能性があります。下に引っ張って、もう一度お試しください。",
     notFoundTitle: "データストアが見つかりません",
-    notFoundBody: "このデータストアは存在しないか、アクセス権がありません。",
+    notFoundBody:
+      "このデータストアはこのワークスペースに存在しないか、アクセス権がありません。",
   },
   postgresInsights: {
     title: "Postgres のインサイト",
@@ -583,7 +585,9 @@ export const ja = {
       phase: "フェーズ",
       updated: "%{time} に更新",
       unavailable: "このセッションは利用できません。",
-      notFound: "セッションが見つかりません。",
+      notFoundTitle: "セッションが見つかりません",
+      notFoundBody:
+        "このセッションはこのワークスペースに存在しないか、アクセス権がありません。",
       failure: "失敗",
       deliveryNote: "変更が完全には反映されていません",
       pullRequest: "プルリクエスト",
@@ -647,6 +651,7 @@ export const ja = {
       "招待は承諾されましたが、ワークスペースの一覧を更新できませんでした。ステータスを開き直すと、再試行されます。",
     openWorkspace: "ステータスを開く",
     failedTitle: "招待を利用できません",
+    showWaiting: "保留中の招待を表示",
     empty: "保留中の招待はありません。招待メールのリンクを開いてください。",
     failures: {
       invalid: "この招待リンクは無効か、すでに存在しません。",

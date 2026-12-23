@@ -63,7 +63,7 @@ do not satisfy this gate.
 | App installed, valid `/invite#org-invite=<token>`       | The same flow, titled as an organization invitation; accepting joins the organization, not a workspace.                                                  |
 | Signed in with another email                            | Accepting reports that the invite was sent to a different address; nothing is joined.                                                                    |
 | App absent                                              | The same HTTPS URL opens the dashboard invitation fallback and supports sign-up/sign-in.                                                                 |
-| Wrong path, subpath, HTTP, or custom scheme             | It does not enter the production invite flow.                                                                                                            |
+| Wrong path, subpath, HTTP, or custom scheme             | It does not enter the production invite flow. An invite already waiting stays, one button away.                                                          |
 | Missing, malformed, oversized, expired, or reused token | It fails safely according to the invite-flow matrix; no workspace is joined accidentally.                                                                |
 | Android verification                                    | `adb shell pm get-app-links co.bex.mobile` reports `dashboard.bex.co` verified for the installed release signature.                                      |
 | iOS verification                                        | A fresh install after association deployment opens the app from Mail/Safari without an interstitial; long-press still offers the website fallback.       |

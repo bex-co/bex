@@ -36,6 +36,8 @@ export function InviteScreen() {
   const captured = useRef<string | undefined>(undefined);
   const [signingIn, setSigningIn] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
+  // The last link was not a genuine invite, whatever else is waiting.
+  const [badLink, setBadLink] = useState(false);
 
   useEffect(() => {
     const parameters: InviteRouteParameters = {
@@ -55,6 +57,7 @@ export function InviteScreen() {
     if (captured.current === captureKey) return;
     captured.current = captureKey;
     const verified = verifiedInvite(linkingURL, parameters);
+    setBadLink(verified === null);
     void bootstrapInviteLink(
       verified,
       // In place: a replace mounts a new screen, which would capture the same
@@ -76,14 +79,36 @@ export function InviteScreen() {
     workspaceParam,
   ]);
 
-  const content = inviteContent(invite.state, auth.status, signInFailed, t);
+  // An invite of its own: the bad link neither shows it nor ends it.
+  const waiting =
+    badLink &&
+    (invite.state.status === "ready" ||
+      invite.state.status === "retryable" ||
+      invite.state.status === "accepting" ||
+      invite.state.status === "accepted");
+  const content = waiting
+    ? {
+        title: t("invite.failedTitle"),
+        body: t("invite.failures.invalid"),
+        action: t("invite.showWaiting"),
+      }
+    : inviteContent(
+        badLink && invite.state.status !== "loading"
+          ? { status: "terminal", failure: "invalid" }
+          : invite.state,
+        auth.status,
+        signInFailed,
+        t,
+      );
   const busy =
-    invite.state.status === "loading" ||
-    invite.state.status === "accepting" ||
-    auth.status === "loading" ||
-    signingIn;
-  const action =
-    invite.state.status === "ready" && auth.status === "signedIn"
+    !waiting &&
+    (invite.state.status === "loading" ||
+      invite.state.status === "accepting" ||
+      auth.status === "loading" ||
+      signingIn);
+  const action = waiting
+    ? () => setBadLink(false)
+    : invite.state.status === "ready" && auth.status === "signedIn"
       ? () => void invite.accept()
       : invite.state.status === "retryable" && auth.status === "signedIn"
         ? () => void invite.accept()
@@ -115,7 +140,9 @@ export function InviteScreen() {
       <Text style={[styles.body, { color: theme.mutedForeground }]}>
         {content.body}
       </Text>
-      {invite.state.status === "accepted" && invite.state.refreshFailed ? (
+      {!waiting &&
+      invite.state.status === "accepted" &&
+      invite.state.refreshFailed ? (
         <Text
           accessibilityRole="alert"
           style={[styles.note, { color: theme.warning }]}

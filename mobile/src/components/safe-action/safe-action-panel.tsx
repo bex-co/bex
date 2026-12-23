@@ -147,6 +147,7 @@ export function SafeActionPanel({
       createSafeActionIntent(
         option.definition,
         option.target,
+        access.workspace,
         mobileRetryIdentity,
       ),
     );
@@ -215,6 +216,7 @@ export function SafeActionPanel({
           createSafeActionIntent(
             selected.definition,
             selected.target,
+            intent.workspace,
             mobileRetryIdentity,
           ),
         );
@@ -308,6 +310,7 @@ export function SafeActionPanel({
             : t("safeActions.message")
         }
         actionLabel={selected?.label ?? ""}
+        workspaceLabel={t("workspace.current")}
         confirmLabel={t("safeActions.confirm")}
         cancelLabel={t("safeActions.cancel")}
         pendingLabel={t("safeActions.pending")}

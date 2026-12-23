@@ -38,7 +38,7 @@ import {
 } from "@/features/resources/resource-groups";
 import {
   MissingResourceBoundary,
-  useReportMissing,
+  useWorkspaceItem,
   type OnMissing,
 } from "@/features/resources/missing-resource";
 import { StatusBadge } from "@/features/resources/status-badge";
@@ -81,7 +81,6 @@ function ServiceDetail({
   // (ADR087 Hide). A Billing member still sees the service, its overview and
   // actions.
   const activityAccess = useHeldAccess("can_view_activity");
-  const showActivity = activityAccess.open;
   const logAccess = useHeldAccess("can_view_logs");
   const serviceQuery = useQuery(MobileServiceSupervisionDocument, {
     variables: { id: serviceId },
@@ -90,11 +89,18 @@ function ServiceDetail({
     notifyOnNetworkStatusChange: true,
     pollInterval,
   });
-  useReportMissing(serviceId, serviceQuery.error, onMissing);
+  const owned = useWorkspaceItem({
+    typename: "Service",
+    id: serviceId,
+    item: serviceQuery.data?.service,
+    error: serviceQuery.error,
+    onMissing,
+  });
+  const showActivity = owned && activityAccess.open;
   const activity = useServiceActivity({
     serviceId,
-    enabled: showActivity,
-    pollInterval: activityAccess.active ? pollInterval : 0,
+    access: { open: showActivity, active: activityAccess.active },
+    pollInterval,
   });
   const recovery = useScreenRecovery({
     query: serviceQuery,
@@ -108,7 +114,7 @@ function ServiceDetail({
     },
   });
   const { timeline } = activity;
-  const service = serviceQuery.data?.service;
+  const service = owned ? serviceQuery.data?.service : undefined;
   const serviceName = service?.displayName || service?.name;
   const initialLoading =
     (serviceQuery.loading || activity.loading) &&
@@ -206,7 +212,7 @@ function ServiceDetail({
 
         {showActivity ? <MetricSnapshots resourceId={serviceId} /> : null}
 
-        {logAccess.open ? (
+        {owned && logAccess.open ? (
           <DashboardCard title={t("logs.title")}>
             <Text style={[styles.logBody, { color: theme.mutedForeground }]}>
               {t("logs.description")}
@@ -236,7 +242,7 @@ function ServiceDetail({
                 <Button
                   type="outline"
                   loading={activity.loadingMore}
-                  disabled={activity.loadingMore}
+                  disabled={activity.loadingMore || !activityAccess.active}
                   onPress={() =>
                     void activity.loadMore().catch(() => undefined)
                   }

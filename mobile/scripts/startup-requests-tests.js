@@ -53,10 +53,11 @@ class AuthRequest {
     server.authorizedAt = discovery.authorizationEndpoint;
     return discovery.authorizationEndpoint;
   };
-  promptAsync = async () => ({
-    type: "success",
-    url: `co.bex.mobile:/oauth2redirect?code=c&state=${this.state}`,
-  });
+  promptAsync = async () => {
+    server.callback = `co.bex.mobile:/oauth2redirect?code=c&state=${this.state}`;
+    await server.prompt?.();
+    return { type: "success", url: server.callback };
+  };
 }
 
 let authSession;
@@ -1143,5 +1144,77 @@ test("a repository use still being recorded at sign-out is not stored", async ()
     await settle();
     await a.finish();
     assert.deepEqual([...preferences.keys()], []);
+  });
+});
+
+test("one callback seen by two observers redeems its code once, whatever else it carries", async () => {
+  for (const second of [
+    (callback) => `${callback}&scope=openid`,
+    (callback) => {
+      const [address, query] = callback.split("?");
+      return `${address}?iss=x&${query.split("&").reverse().join("&")}`;
+    },
+  ]) {
+    seed({ workspace: null });
+    secure.delete(SESSION_KEY);
+    await launched(async (a) => {
+      const failures = [];
+      const observe = (callback) =>
+        React.act(async () => {
+          void auth
+            .completeSignIn(callback)
+            .catch((error) => failures.push(error.code));
+        });
+      await React.act(async () => void auth.signIn());
+      await settle();
+      await a.answer();
+      // The exchange is in progress. Neither of these is that callback.
+      await observe("co.bex.mobile:/oauth2redirect?code=c&state=other");
+      await observe(server.callback.replace("co.bex.mobile:/", "bex://"));
+      await observe(second(server.callback));
+      await settle();
+      assert.deepEqual(failures.sort(), ["invalid_redirect", "replay"]);
+      assert.equal(await a.finish(), "status of tea-a loaded");
+      await observe(second(server.callback));
+      await settle();
+      assert.equal(a.count("/token"), 1);
+      assert.equal(failures.length, 2);
+    });
+  }
+});
+
+test("a callback at another address is refused unredeemed, and one that failed can be tried again", async () => {
+  seed({ workspace: null });
+  secure.delete(SESSION_KEY);
+  await launched(async (a) => {
+    // The browser is open when the system ends the app.
+    server.prompt = () => new Promise(() => undefined);
+    await React.act(async () => void auth.signIn());
+    await settle();
+    await a.finish();
+  });
+  const { callback } = server;
+  await launched(async (a) => {
+    const complete = async (address) => {
+      const done = auth.completeSignIn(address).then(
+        () => "signed in",
+        (error) => error.code,
+      );
+      await settle();
+      await a.finish();
+      return done;
+    };
+    for (const address of [
+      callback.replace("co.bex.mobile:/", "bex://"),
+      callback.replace("co.bex.mobile:/", "https://dashboard.bex.co/"),
+      callback.replace("oauth2redirect", "oauth2redirect/x"),
+    ])
+      assert.equal(await complete(address), "invalid_redirect", address);
+    assert.deepEqual(a.requests, []);
+    server[DISCOVER] = lost;
+    assert.equal(await complete(callback), "offline");
+    server[DISCOVER] = () => json(discovery());
+    assert.equal(await complete(callback), "signed in");
+    assert.equal(a.count("/token"), 1);
   });
 });

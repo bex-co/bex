@@ -99,7 +99,11 @@ const adapters = {
     router: { replace: (route) => routes.push(route) },
     useRouter: () => notificationRouter,
     useNavigation: () => ({ setParams: () => undefined }),
-    useLocalSearchParams: () => ({}),
+    useLocalSearchParams: () =>
+      React.useContext(navigation.NavigationRouteContext)?.params ?? {},
+    Redirect: () => null,
+    // The layout under test gets the app's own routes: see openLayout.
+    Stack: Object.assign((props) => h(AppStack, props), { Screen: () => null }),
   },
   "expo-router/build/react-navigation/bottom-tabs": {
     BottomTabBarHeightContext: React.createContext(undefined),
@@ -110,7 +114,10 @@ const adapters = {
   },
   // Draws with Animated, which has no part in what these tests check.
   "@/components/picker": { Picker: () => null },
-  "@/components/app-drawer": { AppDrawerButton: "AppDrawerButton" },
+  "@/components/app-drawer": {
+    AppDrawerButton: "AppDrawerButton",
+    AppDrawerProvider: ({ children }) => children,
+  },
   "react-native-svg": {
     __esModule: true,
     default: "Svg",
@@ -150,7 +157,13 @@ const adapters = {
     },
     addPushTokenListener: () => ({ remove: () => undefined }),
   },
-  "@/features/auth/config": { mobileConfig: { easProjectId: null } },
+  "@/features/auth/config": {
+    mobileConfig: {
+      easProjectId: null,
+      apiOrigin: "https://api.test",
+      oauthRedirectUri: "co.bex.mobile:/oauth2redirect",
+    },
+  },
   "@/common/apollo/apollo-client": {
     get apolloClient() {
       return notificationClient;
@@ -169,6 +182,7 @@ const adapters = {
   "@/features/auth/auth-provider": {
     useAuth: () => ({ state: notificationIdentity, ...auth }),
     authManager: {
+      getAccessToken: async () => "token",
       getState: () => notificationIdentity,
       registerSessionClearHook: (hook) => {
         sessionClearHooks.add(hook);
@@ -346,21 +360,8 @@ test("mounted recovery serializes membership and distinguishes outage from denia
   }
 });
 
-async function fixture(
-  content,
-  notifications = false,
-  initialStorage = [],
-  network = "online",
-) {
-  storage.clear();
-  for (const [key, value] of initialStorage) storage.set(key, value);
-  notificationBadges.length = 0;
-  announcements.length = 0;
-  routes.length = 0;
-  connectivity = network;
-  AppState.currentState = "active";
-  locale = "en";
-  await dataBoundary.reset(null);
+/** The app's links over a server that a test answers by hand. */
+function newClient() {
   const requests = [];
   const client = new ApolloClient({
     cache: new InMemoryCache(),
@@ -376,6 +377,24 @@ async function fixture(
     ]),
   });
   notificationClient = client;
+  return { client, requests };
+}
+async function fixture(
+  content,
+  notifications = false,
+  initialStorage = [],
+  network = "online",
+) {
+  storage.clear();
+  for (const [key, value] of initialStorage) storage.set(key, value);
+  notificationBadges.length = 0;
+  announcements.length = 0;
+  routes.length = 0;
+  connectivity = network;
+  AppState.currentState = "active";
+  locale = "en";
+  await dataBoundary.reset(null);
+  const { client, requests } = newClient();
   let observed;
   let children = content;
   function Probe() {
@@ -1673,6 +1692,7 @@ test("a Billing member reads no events, deploys, cron runs or metrics, and still
       service: {
         __typename: "Service",
         id: "srv-a",
+        ownerId: "tea-a",
         name: "nightly-report",
         displayName: "Nightly report",
         type: "cron_job",
@@ -1766,6 +1786,7 @@ const serviceRow = (changes = {}) => ({
   service: {
     __typename: "Service",
     id: "srv-a",
+    ownerId: "tea-a",
     name: "web",
     displayName: "Web",
     type: "web_service",
@@ -2012,7 +2033,7 @@ test("a service suspended elsewhere offers Resume after one poll or a pull to re
   }
 });
 
-test("the page asks about its own workspace and drops the previous one's decisions", async () => {
+test("the page asks about its own workspace, and never about its service in another one", async () => {
   const f = await openService(["tea-a", "tea-b"]);
   try {
     for (const name of ["MobileServerActions", "MobileDeployActions"])
@@ -2025,11 +2046,8 @@ test("the page asks about its own workspace and drops the previous one's decisio
     await React.act(async () => f.observed.workspace.switchWorkspace("tea-b"));
     assert.equal(action(f, label("restartService")), undefined);
     await replyNotification(f, "MobileViewerCapabilities", capabilityData());
-    assert.equal(action(f, label("restartService")), undefined);
-    const owners = pendingReads(f, "MobileServerActions").map(
-      (r) => r.operation.variables.ownerId,
-    );
-    assert.equal(owners.at(-1), "tea-b");
+    assert.ok(treeText(f.root).includes(translate("service.notFoundTitle")));
+    assert.deepEqual(pendingReads(f, "MobileServerActions"), []);
   } finally {
     await f.close();
   }
@@ -2062,6 +2080,7 @@ test("a datastore action's result survives the options changing under it", async
     const store = (changes = {}) => ({
       __typename: typename,
       id: kind.id,
+      ownerId: "tea-a",
       name: "orders",
       status: "available",
       suspended: "not_suspended",
@@ -2515,7 +2534,11 @@ test("a task typed in the session composer survives leaving the app", async () =
     assert.equal(taskInput().props.value, "fix the flaky test");
     await f.reply("MobileWorkspaceAccess", accessData());
     assert.equal(taskInput().props.value, "fix the flaky test");
-    assert.deepEqual(operations(f), ["MobileAgentSessions"]);
+    assert.deepEqual(operations(f), [
+      "MobileAgentSessionCapabilities",
+      "MobileAgentRepos",
+      "MobileAgentSessions",
+    ]);
   } finally {
     await f.close();
   }
@@ -2600,7 +2623,7 @@ const {
 async function openActivity(events, deploys) {
   const f = await fixture();
   await f.reply("MobileWorkspaces", workspaceData());
-  await f.reply("MobileViewerCapabilities", capabilityData());
+  await f.reply("MobileViewerCapabilities", everyGrant());
   const server = activityServer(f);
   server.lists.MobileServiceEvents = events.map((m) => eventRow(m));
   server.lists.MobileDeployHistory = deploys.map(deployRow);
@@ -2608,7 +2631,7 @@ async function openActivity(events, deploys) {
   function Activity() {
     seen.activity = useServiceActivity({
       serviceId: "srv-a",
-      enabled: true,
+      access: { open: true, active: true },
       pollInterval: 0,
     });
     return null;
@@ -2956,7 +2979,9 @@ test("a missing service opens one not-found screen; an outage keeps the page and
     const text = treeText(outage.root);
     assert.ok(text.includes(translate("service.loadError")), text);
     assert.ok(!text.includes(translate("service.notFoundTitle")), text);
-    for (const key of cards) assert.ok(text.includes(translate(key)), key);
+    // Nobody knows yet whose service it is.
+    for (const key of cards) assert.ok(!text.includes(translate(key)), key);
+    assert.deepEqual(operations(outage), []);
     const [scroll] = outage.root.container.queryAll(
       (node) => node.props.refreshControl,
     );
@@ -2965,6 +2990,8 @@ test("a missing service opens one not-found screen; an outage keeps the page and
     });
     await replyNotification(outage, "MobileServiceSupervision", serviceRow());
     assert.ok(treeText(outage.root).includes("Web"));
+    for (const key of cards)
+      assert.ok(treeText(outage.root).includes(translate(key)), key);
   } finally {
     await outage.close();
   }
@@ -2999,6 +3026,7 @@ test("a missing database opens one not-found screen in every language; an outage
     const row = {
       __typename: typename,
       id,
+      ownerId: "tea-a",
       name: "orders",
       status: "available",
       suspended: "not_suspended",
@@ -3066,6 +3094,7 @@ test("a suspended database's insights say so, and recover once it answers", asyn
   const row = (status, suspended = "not_suspended") => ({
     __typename: "Database",
     id: "dpg-a",
+    ownerId: "tea-a",
     name: "orders",
     status,
     suspended,
@@ -3228,6 +3257,7 @@ test("an unreachable server is still a connection error, also for a suspended da
         database: {
           __typename: "Database",
           id: "dpg-a",
+          ownerId: "tea-a",
           name: "orders",
           status: suspended === "suspended" ? "suspended" : "available",
           suspended,
@@ -3313,6 +3343,7 @@ const statusAnswer = (name = "web") => ({
     {
       __typename: "Service",
       id: "srv-a",
+      ownerId: "tea-a",
       name,
       displayName: name,
       type: "web_service",
@@ -3337,6 +3368,53 @@ const cronRun = (number, status = "successful") => ({
 /** The background work of the app itself, whichever screen is in view. */
 const APP_READS = ["MobileViewerCapabilities", "MobileNotificationInbox"];
 
+/** What a healthy server says to each operation. */
+const healthyAnswers = () => ({
+  MobileWorkspaces: () => workspaceData(),
+  MobileViewerCapabilities: everyGrant,
+  MobileWorkspaceAccess: () => ({ ...workspaceData(), ...everyGrant() }),
+  MobileResourceStatus: () => statusAnswer(),
+  MobileUsageGlance: () => usageAnswer(),
+  MobileReceivedInvites: () => ({
+    viewerWorkspaceInvites: [],
+    viewerOrganizationInvites: [],
+  }),
+  MobileAgentSessions: () => ({ agentSessions: [] }),
+  MobileAgentSession: () => ({ agentSession: null }),
+  MobileServiceSupervision: () => serviceRow({ type: "cron_job" }),
+  MobileDeployHistory: () => ({ deploys: [] }),
+  MobileServiceEvents: () => ({ serviceEvents: [] }),
+  MobileMetricSnapshot: () => ({
+    metrics: { __typename: "Metrics", series: [], degradedSources: [] },
+  }),
+  MobileServerActions: () => ({
+    serverActions: [
+      ...lifecycleRows(false),
+      ...actionRows({ cron_run_now: "", cron_cancel_run: "no_active_run" }),
+    ],
+  }),
+  MobileDeployActions: () => ({ deployActions: deployRows() }),
+  MobileCronRuns: () => ({ cronJobRuns: [] }),
+  MobileNotificationInbox: () => inboxData(),
+});
+/** Answers what was asked until nothing is; returns what it was. */
+async function answerAll(requests, answers) {
+  const sent = [];
+  while (requests.length) {
+    const { operation, observer } = requests.shift();
+    const name = operation.operationName;
+    sent.push(operation);
+    assert.ok(answers[name], `no answer for ${name}`);
+    await React.act(async () => {
+      const data = answers[name](operation.variables);
+      if (data instanceof Error) return observer.error(data);
+      observer.next({ data });
+      observer.complete();
+    });
+  }
+  return sent;
+}
+
 /**
  * The app's real screens in real navigators, over a server that answers at
  * once and a mocked clock: tabs (Status, Activity, Sessions), then a service,
@@ -3344,34 +3422,7 @@ const APP_READS = ["MobileViewerCapabilities", "MobileNotificationInbox"];
  */
 async function openApp(t, { extra } = {}) {
   mockPollClock(t);
-  const answers = {
-    MobileWorkspaces: () => workspaceData(),
-    MobileViewerCapabilities: everyGrant,
-    MobileWorkspaceAccess: () => ({ ...workspaceData(), ...everyGrant() }),
-    MobileResourceStatus: () => statusAnswer(),
-    MobileUsageGlance: () => usageAnswer(),
-    MobileReceivedInvites: () => ({
-      viewerWorkspaceInvites: [],
-      viewerOrganizationInvites: [],
-    }),
-    MobileAgentSessions: () => ({ agentSessions: [] }),
-    MobileAgentSession: () => ({ agentSession: null }),
-    MobileServiceSupervision: () => serviceRow({ type: "cron_job" }),
-    MobileDeployHistory: () => ({ deploys: [] }),
-    MobileServiceEvents: () => ({ serviceEvents: [] }),
-    MobileMetricSnapshot: () => ({
-      metrics: { __typename: "Metrics", series: [], degradedSources: [] },
-    }),
-    MobileServerActions: () => ({
-      serverActions: [
-        ...lifecycleRows(false),
-        ...actionRows({ cron_run_now: "", cron_cancel_run: "no_active_run" }),
-      ],
-    }),
-    MobileDeployActions: () => ({ deployActions: deployRows() }),
-    MobileCronRuns: () => ({ cronJobRuns: [] }),
-    MobileNotificationInbox: () => inboxData(),
-  };
+  const answers = healthyAnswers();
   const session = new LogSession({
     history: async () => ({ logs: [], hasMore: false }),
     subscribe: async () => ({ close: () => undefined }),
@@ -3426,18 +3477,8 @@ async function openApp(t, { extra } = {}) {
   let sent = [];
   /** Answers what was asked until nothing is. */
   const answer = async () => {
-    while (f.requests.length) {
-      const request = f.requests.shift();
-      const name = request.operation.operationName;
-      sent.push(name);
-      assert.ok(answers[name], `no answer for ${name}`);
-      await React.act(async () => {
-        const data = answers[name](request.operation.variables);
-        if (data instanceof Error) return request.observer.error(data);
-        request.observer.next({ data });
-        request.observer.complete();
-      });
-    }
+    for (const operation of await answerAll(f.requests, answers))
+      sent.push(operation.operationName);
   };
   const run = async (seconds) => {
     for (let i = 0; i < seconds * 2; i += 1) {
@@ -3611,6 +3652,7 @@ test("a database and a Key Value store stop under another screen and catch up on
   const store = (typename, id) => ({
     __typename: typename,
     id,
+    ownerId: "tea-a",
     name: "orders",
     status: "available",
     suspended: "not_suspended",
@@ -3679,6 +3721,7 @@ test("a finished session is not read again on return, a running one is", async (
     agentSession: {
       __typename: "AgentSession",
       id: "ags-a",
+      ownerId: "tea-a",
       phase,
       status: phase,
       repo: "acme/web",
@@ -3952,5 +3995,672 @@ test("the usage card reads every five minutes, retries a failure each minute, an
     ]);
   } finally {
     await app.close();
+  }
+});
+
+// --- Links and the workspace on screen (w5/m1157) ---
+const { getRoutes } = require("expo-router/build/getRoutes");
+const {
+  getReactNavigationConfig,
+} = require("expo-router/build/getReactNavigationConfig");
+const { getStateFromPath } = require("expo-router/build/fork/getStateFromPath");
+const {
+  findDivergentState,
+  getPayloadFromStateRoute,
+} = require("expo-router/build/global-state/stateUtils");
+
+/** Expo Router's own reading of app/, which decides what a link does. */
+function linking() {
+  const root = path.resolve(__dirname, "../app");
+  const files = fs
+    .readdirSync(root, { recursive: true })
+    .map(String)
+    .filter((file) => file.endsWith(".tsx"));
+  const load = (key) => require(path.join(root, key));
+  const context = Object.assign(load, {
+    keys: () => files.map((file) => `./${file}`),
+    resolve: (key) => key,
+    id: "app",
+  });
+  // Layouts are read for their initial route; screens are never rendered here.
+  const routes = getRoutes(
+    Object.assign(
+      (key) =>
+        key === "./(app)/_layout.tsx" ? load(key) : { default: () => null },
+      context,
+    ),
+    {},
+  );
+  return {
+    screens: {
+      __root: { path: "", ...getReactNavigationConfig(routes, true) },
+    },
+  };
+}
+const AppNavigator = navigator(StackRouter);
+const DETAIL_ROUTES = [
+  "services/[serviceId]",
+  "services/[serviceId]/logs",
+  "databases/[databaseId]",
+  "key-values/[keyValueId]",
+  "sessions/[sessionId]",
+];
+/** The Stack of app/(app)/_layout.tsx over the app's detail routes. */
+function AppStack({ initialRouteName }) {
+  return h(
+    AppNavigator.Navigator,
+    { initialRouteName },
+    h(AppNavigator.Screen, { name: "(tabs)" }, () => h("Text", null, "Tabs")),
+    ...DETAIL_ROUTES.map((name) => {
+      const { default: Route } = require(`../app/(app)/${name}`);
+      return h(AppNavigator.Screen, { key: name, name }, () => h(Route));
+    }),
+  );
+}
+/** The real layout, providers and detail routes. `coldLink` starts the app. */
+async function openLayout(answers, coldLink) {
+  const { default: AppLayout } = require("../app/(app)/_layout");
+  storage.clear();
+  routes.length = 0;
+  connectivity = "online";
+  AppState.currentState = "active";
+  locale = "en";
+  await dataBoundary.reset(null);
+  const { client, requests } = newClient();
+  const Root = navigator(StackRouter);
+  const Slot = navigator(StackRouter);
+  const ref = navigation.createNavigationContainerRef();
+  const config = linking();
+  const initialState = coldLink && getStateFromPath(coldLink, config, []);
+  let workspace;
+  adapters["@/components/app-drawer"].AppDrawerProvider = ({ children }) => {
+    workspace = useWorkspace();
+    return children;
+  };
+  const root = createRoot();
+  await React.act(async () =>
+    root.render(
+      h(
+        ApolloProvider,
+        { client },
+        h(
+          navigation.BaseNavigationContainer,
+          { ref, initialState },
+          h(
+            Root.Navigator,
+            null,
+            h(Root.Screen, { name: "__root" }, () =>
+              h(
+                Slot.Navigator,
+                null,
+                h(Slot.Screen, { name: "(app)" }, () => h(AppLayout)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  const answer = () => answerAll(requests, answers);
+  await answer();
+  return {
+    root,
+    answer,
+    text: () => treeText(root),
+    /** A link the system delivers to the running app. */
+    link: (url) =>
+      React.act(async () =>
+        ref.dispatch(
+          navigation.getActionFromState(
+            getStateFromPath(url, config, []),
+            config,
+          ),
+        ),
+      ),
+    /** router.push(url) */
+    tap: (url) =>
+      React.act(async () => {
+        const { actionStateRoute, navigationState } = findDivergentState(
+          getStateFromPath(url, config, []),
+          ref.getRootState(),
+        );
+        const { screen, params } = getPayloadFromStateRoute(actionStateRoute);
+        ref.dispatch({
+          type: "PUSH",
+          target: navigationState.key,
+          payload: { name: screen, params },
+        });
+      }),
+    switchTo: (id) => React.act(async () => workspace.switchWorkspace(id)),
+    close: async () => {
+      await React.act(async () => root.unmount());
+      client.stop();
+    },
+  };
+}
+
+test("a workspace switch closes an open detail, whether a tap or a link opened it", async () => {
+  for (const how of ["tap", "link", "cold link"]) {
+    const app = await openLayout(
+      {
+        ...healthyAnswers(),
+        MobileWorkspaces: () => workspaceData(["tea-a", "tea-b"]),
+      },
+      how === "cold link" ? "/services/srv-a" : undefined,
+    );
+    try {
+      assert.match(app.text(), /Tabs/, how);
+      if (app[how]) await app[how]("/services/srv-a");
+      await app.answer();
+      assert.ok(app.text().includes("Web"), how);
+
+      await app.switchTo("tea-b");
+      const asked = await app.answer();
+      assert.ok(asked.length > 0, how);
+      assert.deepEqual(
+        asked.filter(({ variables }) =>
+          JSON.stringify(variables).includes("srv-a"),
+        ),
+        [],
+        how,
+      );
+      assert.equal(app.text().trim(), "Tabs", how);
+
+      // The same link in the new workspace is still followed.
+      await app.link("/services/srv-a");
+      await app.answer();
+      assert.ok(app.text().includes(translate("service.notFoundTitle")), how);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+const itemRow = (typename, id, ownerId) => ({
+  __typename: typename,
+  id,
+  ownerId,
+  name: "Private item",
+  displayName: "Private item",
+  type: "web_service",
+  runtime: "image",
+  phase: "running",
+  replicas: 1,
+  revision: "rev-1",
+  status: "available",
+  suspended: "not_suspended",
+  version: "17",
+  plan: "starter",
+  region: "fsn1",
+  updatedAt: "2026-12-21T00:00:00Z",
+  createdAt: "2026-12-21T00:00:00Z",
+  canceledAt: null,
+  repo: "Private item",
+  branch: "main",
+  turns: 1,
+  failureReason: null,
+  deliveryMode: null,
+  deliveryNote: null,
+  headSha: null,
+  prNumber: null,
+  prUrl: null,
+});
+const DETAILS = [
+  {
+    url: "/services/srv-a",
+    typename: "Service",
+    read: ["MobileServiceSupervision", "service"],
+    title: "service.notFoundTitle",
+  },
+  {
+    url: "/services/srv-a/logs",
+    typename: "Service",
+    read: ["MobileServiceSupervision", "service"],
+    title: "service.notFoundTitle",
+  },
+  {
+    url: "/databases/dpg-a",
+    typename: "Database",
+    read: ["MobilePostgresLifecycle", "database"],
+    title: "datastores.notFoundTitle",
+  },
+  {
+    url: "/key-values/red-a",
+    typename: "KeyValue",
+    read: ["MobileKeyValueLifecycle", "keyValue"],
+    title: "datastores.notFoundTitle",
+  },
+  {
+    url: "/sessions/ags-a",
+    typename: "AgentSession",
+    read: ["MobileAgentSession", "agentSession"],
+    title: "agentSessions.detail.notFoundTitle",
+  },
+];
+
+test("a link to another workspace's item reads like one to an item that does not exist, and asks nothing else", async () => {
+  const historyReads = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    historyReads.push(String(url));
+    return new Response(JSON.stringify({ logs: [], hasMore: false }));
+  };
+  try {
+    for (const { url, typename, read, title } of DETAILS) {
+      const [name, field] = read;
+      const id = url.split("/")[2];
+      const refusedWith = (code) =>
+        new CombinedGraphQLErrors({
+          errors: [{ message: "x", extensions: { errorCode: code } }],
+        });
+      const shown = new Set();
+      for (const answer of [
+        { [field]: itemRow(typename, id, "tea-b") },
+        { [field]: itemRow(typename, id, null) },
+        { [field]: null },
+        refusedWith("NOT_FOUND"),
+        refusedWith("FORBIDDEN"),
+      ]) {
+        const app = await openLayout({
+          ...healthyAnswers(),
+          [name]: () => answer,
+        });
+        try {
+          await app.link(url);
+          const asked = await app.answer();
+          assert.deepEqual(
+            asked.map((operation) => operation.operationName),
+            [name],
+            url,
+          );
+          assert.ok(app.text().includes(translate(title)), app.text());
+          assert.ok(!app.text().includes("Private item"), url);
+          shown.add(app.text());
+          assert.deepEqual(
+            app.root.container
+              .queryAll((node) => node.type === "Pressable")
+              .map((node) => node.props.accessibilityLabel),
+            [translate("common.backToStatus")],
+            url,
+          );
+        } finally {
+          await app.close();
+        }
+      }
+      assert.equal(shown.size, 1, `${url} says which case it is`);
+    }
+    assert.deepEqual(historyReads, []);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("a link to an item of the workspace on screen opens it, and offers its actions", async () => {
+  const store = { ...itemRow("", "", "tea-a") };
+  const answers = {
+    ...healthyAnswers(),
+    MobileServiceSupervision: () => ({
+      service: itemRow("Service", "srv-a", "tea-a"),
+    }),
+    MobilePostgresLifecycle: () => ({
+      database: { ...store, __typename: "Database", id: "dpg-a" },
+    }),
+    MobileKeyValueLifecycle: () => ({
+      keyValue: { ...store, __typename: "KeyValue", id: "red-a" },
+    }),
+    MobileAgentSession: () => ({
+      agentSession: {
+        ...itemRow("AgentSession", "ags-a", "tea-a"),
+        phase: "running",
+      },
+    }),
+    MobileDatabaseActions: () => ({ databaseActions: lifecycleRows(false) }),
+    MobileKeyValueActions: () => ({ keyValueActions: lifecycleRows(false) }),
+    MobilePostgresCapacity: () => ({ disk: [], capacity: [], connections: [] }),
+    MobilePostgresSizes: () => ({ databaseSizes: null }),
+    MobilePostgresTableScans: () => ({ databaseTableScans: [] }),
+    MobileKeyValueInsights: () => ({
+      disk: [],
+      diskCapacity: [],
+      memory: [],
+      connections: [],
+    }),
+  };
+  for (const [url, offered] of [
+    ["/services/srv-a", label("restartService")],
+    ["/databases/dpg-a", label("suspendDatabase")],
+    ["/key-values/red-a", label("suspendKeyValue")],
+    ["/sessions/ags-a", translate("agentSessions.detail.cancel")],
+  ]) {
+    const app = await openLayout(answers);
+    try {
+      await app.link(url);
+      await app.answer();
+      assert.ok(app.text().includes("Private item"), url);
+      assert.equal(disabled(app, offered), false, url);
+      // Every safe action names the workspace it was prepared in.
+      await press(app, offered);
+      assert.ok(
+        app.text().includes(`${translate("workspace.current")}: tea-a`),
+        url,
+      );
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a service opened from its list waits for no owner check, and its logs ask for none", async (t) => {
+  const app = await openApp(t);
+  try {
+    await app.push("service");
+    // All of it at once: the list named the owner.
+    for (const name of [
+      "MobileServiceSupervision",
+      "MobileDeployHistory",
+      "MobileServiceEvents",
+      "MobileMetricSnapshot",
+    ])
+      assert.ok(operations(app.f).includes(name), name);
+  } finally {
+    await app.close();
+  }
+
+  const realFetch = globalThis.fetch;
+  const reads = [];
+  globalThis.fetch = async (url) => {
+    reads.push(String(url));
+    return new Response(JSON.stringify({ logs: [], hasMore: false }));
+  };
+  const layout = await openLayout(healthyAnswers());
+  try {
+    await layout.link("/services/srv-a");
+    await layout.answer();
+    await layout.tap("/services/srv-a/logs");
+    assert.deepEqual(await layout.answer(), []);
+    assert.ok(inputs(layout).length > 0, "the log view is open");
+    await React.act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    assert.match(reads[0], /ownerId=tea-a/);
+  } finally {
+    await layout.close();
+    globalThis.fetch = realFetch;
+  }
+});
+
+/** One permission's answer changes; the others stay allowed. */
+const grantsWith = (outcomes) => {
+  const data = everyGrant();
+  for (const grant of data.viewerCapabilities.grants)
+    grant.outcome = outcomes[grant.action] ?? grant.outcome;
+  return data;
+};
+
+test("activity reads stop while can_view_activity alone is unconfirmed, and catch up once", async (t) => {
+  const app = await openApp(t);
+  const { f } = app;
+  const activityReads = [
+    "MobileCronRuns",
+    "MobileDeployHistory",
+    "MobileMetricSnapshot",
+    "MobileMetricSnapshot",
+    "MobileMetricSnapshot",
+    "MobileServiceEvents",
+  ];
+  const ofActivity = () =>
+    app.asked().filter((name) => activityReads.includes(name));
+  try {
+    app.answers.MobileCronRuns = ({ cursor }) => ({
+      cronJobRuns: cursor
+        ? []
+        : countdown(10, 1).map((number) => cronRun(number)),
+    });
+    app.answers.MobileServiceEvents = ({ limit }) => ({
+      serviceEvents: countdown(45, 1)
+        .slice(0, limit)
+        .map((m) => eventRow(m)),
+    });
+    await app.push("service");
+    await app.run(1);
+    const before = treeText(f.root);
+    assert.ok(before.includes(translate("activity.loadMore")));
+    app.asked();
+
+    app.answers.MobileViewerCapabilities = () =>
+      grantsWith({ can_view_activity: "unavailable" });
+    // Up to the access poll that says so.
+    for (let i = 0; f.observed.access.allows("can_view_activity"); i += 1) {
+      assert.ok(i < 60, "the access poll ran");
+      await app.run(1);
+    }
+    app.asked();
+    await app.run(70);
+    const [scroll] = f.root.container
+      .queryAll((node) => node.props.refreshControl)
+      .slice(-1);
+    await React.act(async () => scroll.props.refreshControl.props.onRefresh());
+    for (const name of ["activity.loadMore", "cron.loadMore"]) {
+      const more = button(f.root, translate(name));
+      if (more) await React.act(async () => more.props.onPress?.());
+    }
+    await app.run(1);
+    assert.deepEqual(ofActivity(), [], "unconfirmed");
+    const during = treeText(f.root);
+    for (const key of [
+      "service.partialError",
+      "cron.loadError",
+      "metrics.error",
+    ])
+      assert.ok(!during.includes(translate(key)), key);
+    assert.ok(during.includes(translate("activity.timelineTitle")));
+    assert.ok(during.includes(translate("cron.title")));
+
+    app.answers.MobileViewerCapabilities = everyGrant;
+    for (let i = 0; !f.observed.access.allows("can_view_activity"); i += 1) {
+      assert.ok(i < 60, "the access poll ran");
+      await app.answer();
+      await React.act(async () => t.mock.timers.tick(500));
+    }
+    await app.answer();
+    assert.deepEqual(ofActivity(), activityReads, "confirmed");
+  } finally {
+    await app.close();
+  }
+});
+
+test("the composer reads nothing unconfirmed, keeps its form, and reads once when access returns", async (t) => {
+  const app = await openApp(t);
+  const { f } = app;
+  const setup = ["MobileAgentRepos", "MobileAgentSessionCapabilities"];
+  const ofSetup = () => app.asked().filter((name) => setup.includes(name));
+  const task = () =>
+    inputs(f).find(
+      (node) =>
+        node.props.placeholder ===
+        translate("agentSessions.composer.promptPlaceholder"),
+    );
+  const capable = () => ({
+    agentSessionCapabilities: {
+      __typename: "AgentSessionCapabilities",
+      enabled: true,
+      ready: true,
+      modelKeyReady: true,
+      github: null,
+      agents: [
+        {
+          __typename: "AgentProfile",
+          id: "claude",
+          label: "Claude",
+          model: null,
+          models: [],
+        },
+      ],
+      templates: [],
+      defaultTemplate: null,
+    },
+  });
+  app.answers.MobileAgentSessionCapabilities = capable;
+  app.answers.MobileAgentRepos = () => ({
+    repos: [
+      {
+        __typename: "Repo",
+        fullName: "acme/web",
+        defaultBranch: "main",
+        private: true,
+      },
+    ],
+  });
+  try {
+    await app.tab("sessions");
+    await app.run(1);
+    await press(f, translate("agentSessions.composer.new"));
+    await app.answer();
+    assert.deepEqual(ofSetup(), setup);
+    await React.act(async () => task().props.onChangeText("fix it"));
+
+    // Only the repository list needs can_create.
+    app.answers.MobileViewerCapabilities = () =>
+      grantsWith({ can_create: "unavailable" });
+    for (let i = 0; f.observed.access.allows("can_create"); i += 1) {
+      assert.ok(i < 60, "the access poll ran");
+      await app.run(1);
+    }
+    await app.run(40);
+    assert.deepEqual(ofSetup(), []);
+    assert.equal(task().props.value, "fix it");
+    app.answers.MobileViewerCapabilities = everyGrant;
+    await app.run(40);
+    assert.deepEqual(ofSetup(), ["MobileAgentRepos"]);
+
+    // A return re-reads both; an answer that fails leaves the form in place.
+    await appState("background");
+    app.answers.MobileAgentSessionCapabilities = () => new Error("lost");
+    await appState("active");
+    assert.deepEqual(ofSetup(), []);
+    await app.answer();
+    assert.deepEqual([...new Set(ofSetup())], setup);
+    assert.equal(task().props.value, "fix it");
+    assert.ok(treeText(f.root).includes("web"));
+
+    app.answers.MobileAgentSessionCapabilities = capable;
+    await app.run(40);
+    await press(f, translate("agentSessions.composer.submit"));
+    assert.ok(
+      treeText(f.root).includes(`${translate("workspace.current")}: tea-a`),
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("an invalid invite link says so, and the waiting invite is one step away", async () => {
+  const { InviteScreen } = require("../src/features/invites/invite-screen");
+  const token = "a".repeat(32);
+  const showWaiting = translate("invite.showWaiting");
+  let url = `bex://invite?invite=${token}`;
+  const captured = [];
+  let scrubs = 0;
+  const router = adapters["expo-router"];
+  const { useNavigation } = router;
+  adapters["expo-linking"].useLinkingURL = () => url;
+  router.useNavigation = () => ({ setParams: () => (scrubs += 1) });
+  const { useInvite } = adapters["./invite-provider"];
+  const capture = async (value) => {
+    captured.push(value);
+    return true;
+  };
+  adapters["./invite-provider"].useInvite = () => ({
+    state: inviteState,
+    capture,
+  });
+  const invalid = translate("invite.failures.invalid");
+  try {
+    for (const [state, next] of [
+      [readyInvite, "invite.readyBody"],
+      [{ status: "accepting", kind: "workspace" }, "invite.accepting"],
+    ]) {
+      inviteState = state;
+      const f = await fixture(() => React.createElement(InviteScreen));
+      try {
+        assert.ok(treeText(f.root).includes(invalid), state.status);
+        assert.ok(!treeText(f.root).includes(translate(next)), state.status);
+        await press(f, showWaiting);
+        assert.ok(treeText(f.root).includes(translate(next)), state.status);
+        assert.ok(!treeText(f.root).includes(invalid), state.status);
+      } finally {
+        await f.close();
+      }
+    }
+    inviteState = { status: "empty" };
+    const f = await fixture(() => React.createElement(InviteScreen));
+    try {
+      assert.ok(treeText(f.root).includes(invalid));
+      assert.equal(action(f, showWaiting), undefined);
+      assert.ok(action(f, translate("common.backToStatus")));
+      assert.deepEqual(captured, [], "a bad link is never captured");
+      assert.equal(scrubs, 3);
+
+      // A genuine link after it is taken as before.
+      url = `https://dashboard.bex.co/invite#invite=${token}`;
+      inviteState = readyInvite;
+      await f.update(() => React.createElement(InviteScreen));
+      assert.deepEqual(captured, [{ kind: "workspace", token }]);
+      assert.ok(treeText(f.root).includes(translate("invite.readyBody")));
+    } finally {
+      await f.close();
+    }
+  } finally {
+    inviteState = readyInvite;
+    router.useNavigation = useNavigation;
+    adapters["expo-linking"].useLinkingURL = () => null;
+    adapters["./invite-provider"].useInvite = useInvite;
+  }
+});
+
+test("the sign-in callback hands on the address that arrived", async () => {
+  const { default: OAuthRedirect } = require("../app/oauth2redirect");
+  const linking = adapters["expo-linking"];
+  const router = adapters["expo-router"];
+  const { useLocalSearchParams } = router;
+  const params = { code: "c", state: "s" };
+  const right = "co.bex.mobile:/oauth2redirect";
+  let url;
+  const completed = [];
+  router.useLocalSearchParams = () => params;
+  linking.useLinkingURL = () => url;
+  auth = {
+    state: { status: "signedOut" },
+    completeSignIn: async (address) => {
+      completed.push(address);
+      if (!address.startsWith(right)) throw new Error("refused");
+    },
+  };
+  try {
+    url = "bex://oauth2redirect?code=c&state=s";
+    const f = await fixture(() => React.createElement(OAuthRedirect));
+    try {
+      assert.deepEqual(completed, [url]);
+      assert.ok(treeText(f.root).includes(translate("auth.signInError")));
+      // The real callback after it is still taken, once.
+      url = `${right}?code=c&state=s&scope=openid&iss=x`;
+      await f.update(() => React.createElement(OAuthRedirect));
+      await f.update(() => React.createElement(OAuthRedirect));
+      assert.deepEqual(completed.slice(1), [url]);
+      assert.ok(treeText(f.root).includes(translate("auth.callbackTitle")));
+    } finally {
+      await f.close();
+    }
+    // A platform that gives no address does not break sign-in.
+    completed.length = 0;
+    url = null;
+    const g = await fixture(() => React.createElement(OAuthRedirect));
+    try {
+      assert.deepEqual(completed, [`${right}?code=c&state=s`]);
+    } finally {
+      await g.close();
+    }
+  } finally {
+    auth = {};
+    router.useLocalSearchParams = useLocalSearchParams;
+    linking.useLinkingURL = () => null;
   }
 });

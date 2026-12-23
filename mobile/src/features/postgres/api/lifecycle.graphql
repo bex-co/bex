@@ -1,6 +1,7 @@
 query MobilePostgresLifecycle($id: String!) {
   database(id: $id) {
     id
+    ownerId
     name
     status
     suspended

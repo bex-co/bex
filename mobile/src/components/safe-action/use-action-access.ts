@@ -24,6 +24,7 @@ export function useActionAccess() {
     latest.current.capabilities.generation === dataBoundary.getGeneration();
   return {
     key,
+    workspace: selected?.name ?? "",
     isBound,
     /** Why the action is blocked. Null during a re-check: it ends in a moment,
      * and a line that comes and goes would move the buttons. */

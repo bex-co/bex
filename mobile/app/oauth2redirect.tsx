@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useLinkingURL } from "expo-linking";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
 import { useAuth } from "@/features/auth/auth-provider";
@@ -23,9 +24,14 @@ export default function OAuthRedirect() {
     >();
   const router = useRouter();
   const { state, completeSignIn } = useAuth();
-  const started = useRef(false);
+  const linkingURL = useLinkingURL();
+  const handled = useRef<string | null>(null);
   const [failed, setFailed] = useState(false);
+  // The address that arrived, which the transport checks: the router also opens
+  // this route for the app's other schemes. Without one from the platform, the
+  // parameters stand on the configured address.
   const redirectUrl = useMemo(() => {
+    if (linkingURL) return linkingURL;
     const query = new URLSearchParams();
     for (const key of CALLBACK_KEYS) {
       const value = first(params[key]);
@@ -33,16 +39,20 @@ export default function OAuthRedirect() {
     }
     const encoded = query.toString();
     return `${mobileConfig.oauthRedirectUri}${encoded ? `?${encoded}` : ""}`;
-  }, [params]);
+  }, [linkingURL, params]);
 
   useEffect(() => {
     // On a cold callback, AuthProvider first checks SecureStore for an existing
     // session. Wait for that read so it cannot overwrite the new session after
     // the authorization-code exchange finishes.
     if (state.status === "loading" || state.status === "signedIn") return;
-    if (started.current) return;
-    started.current = true;
-    completeSignIn(redirectUrl).catch(() => setFailed(true));
+    if (handled.current === redirectUrl) return;
+    handled.current = redirectUrl;
+    setFailed(false);
+    completeSignIn(redirectUrl).catch(() => {
+      // A refused address must not hide the callback that came after it.
+      if (handled.current === redirectUrl) setFailed(true);
+    });
   }, [completeSignIn, redirectUrl, state.status]);
 
   if (state.status === "signedIn") return <Redirect href="/(app)" />;

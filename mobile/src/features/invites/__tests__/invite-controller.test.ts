@@ -7,7 +7,6 @@ import {
 } from "../invite-controller";
 import type { InviteStore } from "../invite-storage";
 import type { PendingInvite, StoredInvite } from "../invite-token";
-import { verifiedInvite } from "../invite-link-bootstrap";
 
 const token = "0123456789abcdef0123456789abcdef";
 const link: PendingInvite = { kind: "workspace", token };
@@ -144,25 +143,43 @@ describe("native invite flow", () => {
     });
   });
 
-  it("invalid source verification clears an existing pending bearer", async () => {
+  it("something that is not an invite leaves a waiting one, and an acceptance, alone", async () => {
     const { controller, store, client } = setup();
-    store.value = {
-      version: 2,
-      ...link,
-      subject: "identity-a",
-    };
     await controller.bootstrap("identity-a");
-    const unverified = verifiedInvite(`bex://invite?invite=${token}`, {
-      invite: token,
+    await controller.capture(link, "identity-a");
+    const waiting = store.value;
+
+    expect(await controller.capture(null, "identity-a")).toBe(false);
+    expect(store.value).toBe(waiting);
+    expect(controller.getState()).toEqual({
+      status: "ready",
+      kind: "workspace",
     });
 
-    expect(await controller.capture(unverified, "identity-a")).toBe(false);
-    expect(store.value === null).toBe(true);
-    expect(client.calls).toBe(0);
-    expect(controller.getState()).toEqual({
-      status: "terminal",
-      failure: "invalid",
+    let resolve = (_value: AcceptedMembership) => {};
+    client.result = new Promise<AcceptedMembership>((done) => {
+      resolve = done;
     });
+    const accepting = controller.accept("identity-a");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(await controller.capture(null, "identity-a")).toBe(false);
+    expect(controller.getState().status).toBe("accepting");
+    resolve(accepted);
+    await accepting;
+    expect(controller.getState().status).toBe("accepted");
+  });
+
+  it("a genuine new invite replaces the waiting one", async () => {
+    const { controller, store } = setup();
+    await controller.bootstrap("identity-a");
+    await controller.capture(link, "identity-a");
+    const next: PendingInvite = {
+      kind: "organization",
+      token: "b".repeat(32),
+    };
+    expect(await controller.capture(next, "identity-a")).toBe(true);
+    expect(store.value).toEqual({ version: 2, ...next, subject: "identity-a" });
   });
 
   it("requires an explicit accept, single-flights it, clears, and refreshes", async () => {

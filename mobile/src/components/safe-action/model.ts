@@ -14,6 +14,8 @@ export interface SafeActionTarget {
 export interface SafeActionIntent {
   actionId: MobileSafeActionId;
   target: Readonly<SafeActionTarget>;
+  /** The name of the workspace the action was prepared in. */
+  workspace: string;
   retryIdentity: string;
   confirmationKey: string;
   confirmed: boolean;
@@ -40,6 +42,7 @@ function confirmationKey(
 export function createSafeActionIntent(
   definition: SafeActionDefinition,
   target: SafeActionTarget,
+  workspace: string,
   identityFactory: RetryIdentityFactory = defaultRetryIdentity,
 ): SafeActionIntent {
   if (target.kind !== definition.targetKind) {
@@ -56,6 +59,7 @@ export function createSafeActionIntent(
   return Object.freeze({
     actionId: definition.id,
     target: immutableTarget,
+    workspace,
     retryIdentity,
     confirmationKey: confirmationKey(definition.id, immutableTarget),
     confirmed: false,

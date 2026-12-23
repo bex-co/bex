@@ -18,6 +18,8 @@ export interface SafeActionConfirmationDialogProps {
   title: string;
   message: string;
   actionLabel: string;
+  /** The word for "Workspace", before the name of the intent's own. */
+  workspaceLabel: string;
   confirmLabel: string;
   cancelLabel: string;
   pendingLabel: string;
@@ -76,7 +78,8 @@ const stylesFor = (theme: ColorTheme) =>
   });
 
 /**
- * Confirmation is visibly and structurally bound to both action and target.
+ * Confirmation is visibly and structurally bound to action and target, and
+ * names the workspace.
  * All copy is supplied by the feature through translations.
  */
 export function SafeActionConfirmationDialog({
@@ -86,6 +89,7 @@ export function SafeActionConfirmationDialog({
   title,
   message,
   actionLabel,
+  workspaceLabel,
   confirmLabel,
   cancelLabel,
   pendingLabel,
@@ -110,6 +114,9 @@ export function SafeActionConfirmationDialog({
           <View style={styles.binding}>
             <Text style={styles.bindingText}>{actionLabel}</Text>
             <Text style={styles.bindingText}>{intent.target.label}</Text>
+            <Text style={styles.message}>
+              {`${workspaceLabel}: ${intent.workspace}`}
+            </Text>
           </View>
           <View style={styles.buttons}>
             <Pressable

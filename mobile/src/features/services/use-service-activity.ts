@@ -14,6 +14,8 @@ import {
 } from "@/features/events/paged-feed";
 import { deployTime, mergeTimeline } from "@/features/events/timeline";
 import { usePagedFeed } from "@/features/events/use-paged-feed";
+import { useAccessReturn } from "@/features/capabilities/use-access-return";
+import type { HeldAccess } from "@/features/capabilities/use-held-access";
 import type { MobileDeployActionTarget } from "./service-actions-card";
 
 const PAGE_SIZE = 20;
@@ -49,26 +51,29 @@ function pageRows<T>(rows: readonly (T | null)[] | null | undefined): T[] {
 }
 
 // A service's deploy history and events, paged together into one timeline.
-// Disabled (no can_view_activity: Render's "View service events", w9/m621),
-// both reads are skipped and the timeline is empty, idle and error-free.
+// Not open (no can_view_activity: Render's "View service events", w9/m621),
+// both reads are skipped and the timeline is empty, idle and error-free. Open
+// but not active, the timeline stays and nothing is asked.
 // Apollo's standby emits nothing, so a skipped query can keep its last data
 // or error; the gating below is what keeps them off the screen.
 export function useServiceActivity({
   serviceId,
-  enabled,
+  access,
   pollInterval,
 }: {
   serviceId: string;
-  enabled: boolean;
+  access: HeldAccess;
   pollInterval: number;
 }) {
+  const enabled = access.open;
+  const paused = !enabled || !access.active;
   const options = {
     variables: { serviceId, limit: LIMIT },
     skip: !enabled,
     fetchPolicy: "cache-and-network" as const,
     errorPolicy: "all" as const,
     notifyOnNetworkStatusChange: true,
-    pollInterval,
+    pollInterval: paused ? 0 : pollInterval,
   };
   const deployQuery = useQuery(MobileDeployHistoryDocument, options);
   const eventQuery = useQuery(MobileServiceEventsDocument, options);
@@ -118,7 +123,7 @@ export function useServiceActivity({
   // Only the list that ends the timeline: the other one already reaches
   // further back, and its rows appear as this one catches up.
   async function loadMore() {
-    if (loadingMore || !enabled) return;
+    if (loadingMore || paused) return;
     setLoadingMore(true);
     try {
       await Promise.all([
@@ -130,6 +135,13 @@ export function useServiceActivity({
     }
   }
 
+  const refetch = () =>
+    Promise.all([
+      refetchUnlessSkipped(paused, () => deployQuery.refetch()),
+      refetchUnlessSkipped(paused, () => eventQuery.refetch()),
+    ]);
+  useAccessReturn(access, pollInterval > 0, refetch);
+
   return {
     timeline,
     deployTargets,
@@ -140,14 +152,10 @@ export function useServiceActivity({
     hasMore: enabled && (deploys.feed.hasMore || events.feed.hasMore),
     loadingMore,
     loadMore,
-    refetch: () =>
-      Promise.all([
-        refetchUnlessSkipped(!enabled, () => deployQuery.refetch()),
-        refetchUnlessSkipped(!enabled, () => eventQuery.refetch()),
-      ]),
+    refetch,
     // The first page, re-read for the deploy actions' confirm-time targets.
     refetchDeploys: async () => {
-      const result = await refetchUnlessSkipped(!enabled, () =>
+      const result = await refetchUnlessSkipped(paused, () =>
         deployQuery.refetch(),
       );
       return actionTargets(result?.data?.deploys ?? []);

@@ -15,12 +15,17 @@ export function errorCodeOf(record: Record<string, unknown>): string | null {
   return null;
 }
 
-/** The server's own answer that the resource does not exist, not an outage. */
-export function isNotFoundError(error: unknown): boolean {
+/**
+ * The server's own answer that the caller has no such item, not an outage. An
+ * id from a workspace the caller is not in, and a session that does not exist,
+ * read as FORBIDDEN.
+ */
+export function isUnavailableItemError(error: unknown): boolean {
   return (
     CombinedGraphQLErrors.is(error) &&
-    error.errors.some(
-      ({ extensions }) => errorCodeOf(extensions ?? {}) === "NOT_FOUND",
-    )
+    error.errors.some(({ extensions }) => {
+      const code = errorCodeOf(extensions ?? {});
+      return code === "NOT_FOUND" || code === "FORBIDDEN";
+    })
   );
 }

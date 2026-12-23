@@ -169,7 +169,7 @@ export const zh = {
     partialError: "部分服务证据无法刷新。当前显示的数据可能已过期。",
     loadError: "无法加载服务证据。",
     notFoundTitle: "未找到服务",
-    notFoundBody: "此服务不存在，或者你没有访问权限。",
+    notFoundBody: "此服务在当前工作区中不存在，或者你没有访问权限。",
   },
   cron: {
     title: "定时任务运行记录",
@@ -374,7 +374,7 @@ export const zh = {
     id: "资源 ID",
     loadError: "无法刷新此数据存储。当前状态可能已过期；请下拉重试。",
     notFoundTitle: "未找到数据存储",
-    notFoundBody: "此数据存储不存在，或者你没有访问权限。",
+    notFoundBody: "此数据存储在当前工作区中不存在，或者你没有访问权限。",
   },
   postgresInsights: {
     title: "Postgres 洞察",
@@ -562,7 +562,8 @@ export const zh = {
       phase: "阶段",
       updated: "更新于 %{time}",
       unavailable: "该会话不可用。",
-      notFound: "未找到会话。",
+      notFoundTitle: "未找到会话",
+      notFoundBody: "此会话在当前工作区中不存在，或者你没有访问权限。",
       failure: "失败原因",
       deliveryNote: "改动尚未完全交付",
       pullRequest: "拉取请求",
@@ -618,6 +619,7 @@ export const zh = {
       "邀请已接受，但无法刷新工作区列表。重新打开“状态”时会再次刷新。",
     openWorkspace: "打开状态",
     failedTitle: "邀请不可用",
+    showWaiting: "查看待处理的邀请",
     empty: "没有待处理的邀请。请打开邀请邮件中的链接。",
     failures: {
       invalid: "此邀请链接无效或已不存在。",

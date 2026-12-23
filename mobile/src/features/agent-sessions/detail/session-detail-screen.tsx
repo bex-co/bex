@@ -25,6 +25,11 @@ import {
   MobileAgentSessionDocument,
   MobileCancelAgentSessionDocument,
 } from "@/generated-graphql";
+import {
+  MissingResourceBoundary,
+  useWorkspaceItem,
+  type OnMissing,
+} from "@/features/resources/missing-resource";
 import { isCancelablePhase, sessionPhaseView } from "../lifecycle";
 import { isGitHubPrUrl } from "./github-links";
 import { sessionDetailPollIntervalMs } from "./session-detail-refresh";
@@ -40,12 +45,26 @@ const cancelAgentSession = defineSafeAction(
 export function SessionDetailScreen({ sessionId }: { sessionId: string }) {
   return (
     <AccessBoundary action="can_operate">
-      <SessionDetail sessionId={sessionId} />
+      <MissingResourceBoundary
+        id={sessionId}
+        titleKey="agentSessions.detail.notFoundTitle"
+        bodyKey="agentSessions.detail.notFoundBody"
+      >
+        {(onMissing) => (
+          <SessionDetail sessionId={sessionId} onMissing={onMissing} />
+        )}
+      </MissingResourceBoundary>
     </AccessBoundary>
   );
 }
 
-function SessionDetail({ sessionId }: { sessionId: string }) {
+function SessionDetail({
+  sessionId,
+  onMissing,
+}: {
+  sessionId: string;
+  onMissing: OnMissing;
+}) {
   const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   const capabilities = useCapabilities();
@@ -73,6 +92,13 @@ function SessionDetail({ sessionId }: { sessionId: string }) {
     pollInterval: useForegroundPollInterval(everyMs),
   });
   const { data, loading, error, refetch } = query;
+  const owned = useWorkspaceItem({
+    typename: "AgentSession",
+    id: sessionId,
+    item: data?.agentSession,
+    error,
+    onMissing,
+  });
 
   useEffect(() => {
     setKnownPhase(data?.agentSession?.phase);
@@ -101,7 +127,7 @@ function SessionDetail({ sessionId }: { sessionId: string }) {
 
   const [cancelSession] = useMutation(MobileCancelAgentSessionDocument);
 
-  const session = data?.agentSession ?? null;
+  const session = (owned && data?.agentSession) || null;
   const phase = sessionPhaseView(session?.phase);
   const refreshFailed = Boolean(error && session);
   const staleCached =
@@ -157,19 +183,13 @@ function SessionDetail({ sessionId }: { sessionId: string }) {
             )}
           </Text>
         ) : null}
-        {loading && !data ? null : error && !session ? (
+        {loading && !data ? null : !session ? (
           <DashboardCard>
             <Text
               accessibilityRole="alert"
               style={[styles.body, { color: theme.mutedForeground }]}
             >
               {t("agentSessions.detail.unavailable")}
-            </Text>
-          </DashboardCard>
-        ) : !session ? (
-          <DashboardCard>
-            <Text style={[styles.body, { color: theme.mutedForeground }]}>
-              {t("agentSessions.detail.notFound")}
             </Text>
           </DashboardCard>
         ) : (

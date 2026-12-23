@@ -76,6 +76,12 @@ The release workflow runs it too and builds nothing while it fails. Once the
 deploy lands, re-run the failed job on the same tag. It does not cover the app's
 REST calls, variable values or what the resolvers do.
 
+**The release after 0.3.1 needs the sign-in check on real devices.** The callback
+now goes by the address the system delivered, and one code is redeemed once
+(w5/m1157). Rows 1, 10 and 11 of `e2e/m2-real-device.md` must pass on iOS and
+Android before that version leaves the tester tracks; name the check in its
+release notes, and remove this paragraph afterwards.
+
 A release is the tag `bex-mobile/vX.Y.Z` on a main commit whose `app.json`
 already carries that version ([ADR058](../docs/ADR058-release-engineering.md)
 mechanics; mobile versions independently of the platform).

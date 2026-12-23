@@ -174,7 +174,7 @@ export const en = {
     loadError: "Service evidence could not be loaded.",
     notFoundTitle: "Service not found",
     notFoundBody:
-      "This service does not exist, or you do not have access to it.",
+      "This service does not exist in this workspace, or you do not have access to it.",
   },
   cron: {
     title: "Cron run history",
@@ -382,7 +382,7 @@ export const en = {
       "This datastore could not refresh. Visible state may be stale; pull down to try again.",
     notFoundTitle: "Datastore not found",
     notFoundBody:
-      "This datastore does not exist, or you do not have access to it.",
+      "This datastore does not exist in this workspace, or you do not have access to it.",
   },
   postgresInsights: {
     title: "Postgres insights",
@@ -585,7 +585,9 @@ export const en = {
       phase: "Phase",
       updated: "Updated %{time}",
       unavailable: "This session is unavailable.",
-      notFound: "Session not found.",
+      notFoundTitle: "Session not found",
+      notFoundBody:
+        "This session does not exist in this workspace, or you do not have access to it.",
       failure: "Failure",
       deliveryNote: "Changes not fully delivered",
       pullRequest: "Pull request",
@@ -647,6 +649,7 @@ export const en = {
       "The invitation was accepted, but the workspace list could not refresh. Reopening Status will retry it.",
     openWorkspace: "Open Status",
     failedTitle: "Invitation unavailable",
+    showWaiting: "Show the waiting invitation",
     empty:
       "There is no pending invitation here. Open the link in your invitation email.",
     failures: {

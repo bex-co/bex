@@ -21,6 +21,7 @@ import { dataBoundary } from "@/common/apollo/data-boundary";
 import { hasAuthoritativeCurrentEvidence } from "@/common/apollo/authoritative-evidence";
 import { useForegroundPollInterval } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useAccessReturn } from "@/features/capabilities/use-access-return";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import {
@@ -95,12 +96,17 @@ export const CronRunsCard = forwardRef<
   const boundaryRef = useRef(0);
   const serviceIdRef = useRef(serviceId);
   serviceIdRef.current = serviceId;
+  const access = useHeldAccess("can_view_activity");
+  const mayRead = useRef(access.active);
+  mayRead.current = access.active;
+  const pollInterval = useForegroundPollInterval();
   const query = useQuery(MobileCronRunsDocument, {
     variables: { serviceId, limit: PAGE_SIZE },
+    skip: !access.open,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
     notifyOnNetworkStatusChange: true,
-    pollInterval: useForegroundPollInterval(),
+    pollInterval: access.active ? pollInterval : 0,
   });
   const [runNow] = useMutation(MobileRunCronJobDocument);
   const [cancelRun] = useMutation(MobileCancelCronRunDocument);
@@ -223,6 +229,7 @@ export const CronRunsCard = forwardRef<
     expectedService = serviceId,
     keepPages = false,
   ): Promise<CronRunSummary[]> {
+    if (!mayRead.current) throw new Error("cron history access unconfirmed");
     const result = await query.refetch({
       serviceId: expectedService,
       limit: PAGE_SIZE,
@@ -249,6 +256,7 @@ export const CronRunsCard = forwardRef<
   }
 
   async function authoritativeRefresh(keepPages = false) {
+    if (!mayRead.current) return;
     const boundary = boundaryRef.current;
     const requestedService = serviceId;
     setRefreshing(true);
@@ -276,12 +284,13 @@ export const CronRunsCard = forwardRef<
   }
 
   useImperativeHandle(ref, () => ({ refresh: authoritativeRefresh }));
+  useAccessReturn(access, pollInterval > 0, () => authoritativeRefresh(true));
 
   async function loadMore() {
     const boundary = boundaryRef.current;
     const requestedService = serviceId;
     const cursor = runs.at(-1)?.id;
-    if (!cursor || !hasMore || loadingMore) return;
+    if (!cursor || !hasMore || loadingMore || !mayRead.current) return;
     setLoadingMore(true);
     try {
       const result = await query.fetchMore({
@@ -419,7 +428,7 @@ export const CronRunsCard = forwardRef<
     }
   }
 
-  const initialLoading = query.loading && !query.data;
+  const initialLoading = (query.loading || !access.open) && !query.data;
   return (
     <DashboardCard title={t("cron.title")}>
       <Text style={[styles.description, { color: theme.mutedForeground }]}>

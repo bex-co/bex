@@ -1,7 +1,8 @@
 import { useMemo } from "react";
+import { useQuery } from "@apollo/client/react";
 import { useLocalSearchParams } from "expo-router";
 import { DetailHeader } from "@/components/detail-header";
-import { StyleSheet } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { mobileConfig } from "@/features/auth/config";
 import { authManager } from "@/features/auth/auth-provider";
@@ -10,7 +11,16 @@ import { InvalidDeepLinkScreen } from "@/features/navigation/invalid-deep-link-s
 import { validServiceDeepLink } from "@/features/navigation/deep-link";
 import { LogSession, LogViewer, RestLogTransport } from "@/features/logs";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useTheme } from "@/common/theme";
+import { fontSizes, space, useTheme } from "@/common/theme";
+import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
+import { useScreenRecovery } from "@/common/hooks/use-recovery";
+import { Button } from "@/components/button";
+import {
+  MissingResourceBoundary,
+  useWorkspaceItem,
+  type OnMissing,
+} from "@/features/resources/missing-resource";
+import { MobileServiceSupervisionDocument } from "@/generated-graphql";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
 
 export default function ServiceLogsScreen() {
@@ -25,24 +35,56 @@ export default function ServiceLogsScreen() {
   return (
     <AccessBoundary action="can_view_logs">
       {selected ? (
-        <ValidatedServiceLogsScreen
-          serviceId={serviceId}
-          ownerId={selected.id}
-        />
+        <MissingResourceBoundary
+          id={serviceId}
+          titleKey="service.notFoundTitle"
+          bodyKey="service.notFoundBody"
+        >
+          {(onMissing) => (
+            <ServiceLogs
+              serviceId={serviceId}
+              ownerId={selected.id}
+              onMissing={onMissing}
+            />
+          )}
+        </MissingResourceBoundary>
       ) : null}
     </AccessBoundary>
   );
 }
 
-function ValidatedServiceLogsScreen({
+function ServiceLogs({
   serviceId,
   ownerId,
+  onMissing,
 }: {
   serviceId: string;
   ownerId: string;
+  onMissing: OnMissing;
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  // Whose service it is comes first. The service's page, which leads here, has
+  // read it already; only a link straight to the logs asks.
+  const query = useQuery(MobileServiceSupervisionDocument, {
+    variables: { id: serviceId },
+    fetchPolicy: "cache-first",
+    errorPolicy: "all",
+    notifyOnNetworkStatusChange: true,
+  });
+  const owned = useWorkspaceItem({
+    typename: "Service",
+    id: serviceId,
+    item: query.data?.service,
+    error: query.error,
+    onMissing,
+  });
+  const recovery = useScreenRecovery({
+    query,
+    everyMs: 0,
+    attempt: async () =>
+      void (await refetchUnlessSkipped(owned, () => query.refetch())),
+  });
   const session = useMemo(
     () =>
       new LogSession(
@@ -57,9 +99,29 @@ function ValidatedServiceLogsScreen({
       style={[styles.safe, { backgroundColor: theme.background }]}
     >
       <DetailHeader title={t("logs.title")} subtitle={serviceId} />
-      <LogViewer resource={serviceId} session={session} initialType="app" />
+      {owned ? (
+        <LogViewer resource={serviceId} session={session} initialType="app" />
+      ) : query.loading ? (
+        <ActivityIndicator color={theme.primary} style={styles.pending} />
+      ) : (
+        <View style={styles.pending}>
+          <Text
+            accessibilityRole="alert"
+            style={[styles.message, { color: theme.mutedForeground }]}
+          >
+            {t("logs.unavailable")}
+          </Text>
+          <Button type="outline" onPress={() => void recovery.manualRetry()}>
+            {t("auth.retry")}
+          </Button>
+        </View>
+      )}
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({ safe: { flex: 1 } });
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  pending: { padding: space.lg, gap: space.md },
+  message: { fontSize: fontSizes.sm, lineHeight: fontSizes.sm * 1.5 },
+});

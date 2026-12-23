@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import ts from "typescript";
 import { Kind, parse, visit } from "graphql";
+import { OPERATION_ACCESS } from "../common/apollo/access-link";
 import { MOBILE_SAFE_ACTIONS } from "../components/safe-action/registry";
 
 const srcRoot = path.resolve(process.cwd(), "src");
@@ -84,7 +85,7 @@ const allowedGraphqlOperations: Record<string, string> = {
     "mutation|inviteId,token|acceptWorkspaceInvite,role,workspaceId,workspaceName",
   MobileAgentRepos: "query|ownerId|defaultBranch,fullName,private,repos",
   MobileAgentSession:
-    "query|id|agentSession,branch,canceledAt,createdAt,deliveryMode,deliveryNote,failureReason,headSha,id,phase,prNumber,prUrl,repo,status,turns,updatedAt",
+    "query|id|agentSession,branch,canceledAt,createdAt,deliveryMode,deliveryNote,failureReason,headSha,id,ownerId,phase,prNumber,prUrl,repo,status,turns,updatedAt",
   MobileAgentSessionCapabilities:
     "query|ownerId|accountLogin,agentSessionCapabilities,agents,connected,cpu,defaultTemplate,enabled,github,id,installUrl,label,memoryGb,model,modelKeyReady,models,name,ready,templates",
   MobileAgentSessions:
@@ -110,7 +111,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileKeyValueInsights:
     "query|id|datastoreMetrics,field,labels,time,unit,value,values",
   MobileKeyValueLifecycle:
-    "query|id|id,keyValue,name,plan,region,status,suspended,updatedAt,version",
+    "query|id|id,keyValue,name,ownerId,plan,region,status,suspended,updatedAt,version",
   MobileMarkPushNotificationRead:
     "mutation|id,ownerId|markPushNotificationRead",
   MobileMetricSnapshot:
@@ -122,7 +123,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobilePostgresCapacity:
     "query|id|datastoreMetrics,field,labels,time,unit,value,values",
   MobilePostgresLifecycle:
-    "query|id|database,id,name,plan,region,status,suspended,updatedAt,version",
+    "query|id|database,id,name,ownerId,plan,region,status,suspended,updatedAt,version",
   MobilePostgresSizes:
     "query|id|database,databaseSizes,name,schema,sizePretty,tables",
   MobilePostgresTableScans:
@@ -132,7 +133,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileRegisterNotificationDeviceSubscription:
     "mutation|deviceId,ownerId,platform,provider,sessionId,token|createdAt,deviceId,lastRegisteredAt,platform,preferenceRef,provider,registerNotificationDeviceSubscription,updatedAt",
   MobileResourceStatus:
-    "query|ownerId|databaseIds,databases,displayName,id,keyValueIds,keyValues,name,phase,projectId,projects,runtime,serviceIds,services,status,suspended,type,updatedAt,version",
+    "query|ownerId|databaseIds,databases,displayName,id,keyValueIds,keyValues,name,ownerId,phase,projectId,projects,runtime,serviceIds,services,status,suspended,type,updatedAt,version",
   MobileRestartPostgres:
     "mutation|id|id,restartDatabase,status,suspended,updatedAt",
   MobileRestartService:
@@ -150,7 +151,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileServiceEvents:
     "query|cursor,limit,serviceId|actor,branchFrom,branchTo,commitId,commitMessage,commitUrl,cursor,deployId,deployStatus,details,finishedAt,fromCount,id,image,instanceId,preDeployStatus,reasonCode,serviceEvents,startedAt,status,timestamp,toCount,triggeredByUser,type",
   MobileServiceSupervision:
-    "query|id|displayName,id,name,phase,region,replicas,revision,runtime,service,suspended,type,updatedAt",
+    "query|id|displayName,id,name,ownerId,phase,region,replicas,revision,runtime,service,suspended,type,updatedAt",
   MobileSuspendKeyValue:
     "mutation|confirm,id|id,status,suspendKeyValue,suspended,updatedAt",
   MobileSuspendPostgres:
@@ -408,6 +409,20 @@ describe("ADR048 mobile scope", () => {
         .map(([name]) => name)
         .sort(),
     ).toEqual([...allowedMutationNames].sort());
+  });
+
+  it("names the permission of every operation", () => {
+    const operations = Object.keys(graphqlOperationInventory());
+    const table = "OPERATION_ACCESS (src/common/apollo/access-link.ts)";
+    const missing = operations.filter((name) => !(name in OPERATION_ACCESS));
+    if (missing.length)
+      throw new Error(
+        `add ${missing} to ${table} with the permission bex-api checks`,
+      );
+    const gone = Object.keys(OPERATION_ACCESS).filter(
+      (name) => !operations.includes(name),
+    );
+    if (gone.length) throw new Error(`remove ${gone} from ${table}`);
   });
 
   it("independently denies desktop, admin, and destructive routes", () => {

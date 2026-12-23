@@ -10,6 +10,9 @@ import {
 } from "@/common/hooks/use-recovery";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import { MobileMetricSnapshotDocument } from "@/generated-graphql";
+import { refetchUnlessSkipped } from "@/common/apollo/refetch-unless-skipped";
+import { useAccessReturn } from "@/features/capabilities/use-access-return";
+import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { degradedSourcesNote } from "@/features/usage/usage-glance";
 import { adaptMetricSeries, formatMetricValue } from "./series";
 
@@ -57,20 +60,26 @@ function MetricSnapshotRow({
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  const access = useHeldAccess("can_view_activity");
+  const pollInterval = useForegroundPollInterval();
   const query = useQuery(MobileMetricSnapshotDocument, {
     variables: {
       resourceId,
       name: metric,
     },
+    skip: !access.open,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
-    pollInterval: useForegroundPollInterval(),
+    pollInterval: access.active ? pollInterval : 0,
   });
-  const { data, loading, error, refetch } = query;
+  const { data, error, refetch } = query;
+  const loading = query.loading || !access.open;
+  const refresh = () => refetchUnlessSkipped(!access.active, () => refetch());
   useScreenRecovery({
     query,
-    attempt: async () => void (await refetch()),
+    attempt: async () => void (await refresh()),
   });
+  useAccessReturn(access, pollInterval > 0, refresh);
   const snapshot = useMemo(
     () => adaptMetricSeries(data?.metrics?.series),
     [data],

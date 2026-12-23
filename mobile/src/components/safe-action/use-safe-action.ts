@@ -80,6 +80,7 @@ export function useSafeAction<Data>(
         createSafeActionIntent(
           definition,
           target,
+          current.workspace,
           optionsRef.current.identityFactory,
         ),
       );

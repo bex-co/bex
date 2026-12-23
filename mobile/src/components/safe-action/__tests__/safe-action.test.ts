@@ -8,24 +8,24 @@ const identity = () => "retry-fixed";
 
 describe("safe actions", () => {
   it("binds confirmation to the exact action and target", () => {
-    const intent = createSafeActionIntent(restart, target, identity);
+    const intent = createSafeActionIntent(restart, target, "Acme", identity);
     expect(intent.confirmed).toBe(false);
     expect(confirmSafeAction(intent)).toEqual({ ...intent, confirmed: true });
     expect(() =>
       confirmSafeAction({ ...intent, confirmationKey: "stale-target" }),
     ).toThrow("safe action confirmation no longer matches its target");
     expect(() =>
-      createSafeActionIntent(restart, {
-        kind: "database",
-        id: "dpg-wrong",
-        label: "db",
-      }),
+      createSafeActionIntent(
+        restart,
+        { kind: "database", id: "dpg-wrong", label: "db" },
+        "Acme",
+      ),
     ).toThrow("mobile action restart-service cannot target database");
   });
 
   it("refuses execution without explicit confirmation", async () => {
     const executor = new SafeActionExecutor();
-    const intent = createSafeActionIntent(restart, target, identity);
+    const intent = createSafeActionIntent(restart, target, "Acme", identity);
     let rejected = false;
     try {
       await executor.execute(intent, async () => ({ data: "never" }));
@@ -38,7 +38,7 @@ describe("safe actions", () => {
   it("dedupes double taps by action and target while preserving retry identity", async () => {
     const executor = new SafeActionExecutor();
     const intent = confirmSafeAction(
-      createSafeActionIntent(restart, target, identity),
+      createSafeActionIntent(restart, target, "Acme", identity),
     );
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -73,7 +73,7 @@ describe("safe actions", () => {
   it("keeps timeout-after-commit honest and requires reconciliation", async () => {
     const executor = new SafeActionExecutor();
     const intent = confirmSafeAction(
-      createSafeActionIntent(restart, target, identity),
+      createSafeActionIntent(restart, target, "Acme", identity),
     );
     const timeout = Object.assign(new Error("gateway timeout"), {
       name: "TimeoutError",
@@ -90,7 +90,7 @@ describe("safe actions", () => {
   it("reports committed audit trouble as partial and never as success", async () => {
     const executor = new SafeActionExecutor();
     const intent = confirmSafeAction(
-      createSafeActionIntent(restart, target, identity),
+      createSafeActionIntent(restart, target, "Acme", identity),
     );
     const result = await executor.execute(intent, async () => ({
       data: "committed",
@@ -104,7 +104,7 @@ describe("safe actions", () => {
   it("keeps accepted but unverifiable work distinct from success", async () => {
     const executor = new SafeActionExecutor();
     const intent = confirmSafeAction(
-      createSafeActionIntent(restart, target, identity),
+      createSafeActionIntent(restart, target, "Acme", identity),
     );
     const result = await executor.execute(intent, async () => ({
       data: "accepted",
@@ -174,7 +174,7 @@ describe("safe actions", () => {
   it("cancels in-flight work without presenting a failure or success", async () => {
     const executor = new SafeActionExecutor();
     const intent = confirmSafeAction(
-      createSafeActionIntent(restart, target, identity),
+      createSafeActionIntent(restart, target, "Acme", identity),
     );
     const pending = executor.execute(intent, async ({ signal }) => {
       await new Promise<void>((_resolve, reject) => {
