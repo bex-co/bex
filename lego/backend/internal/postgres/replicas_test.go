@@ -982,9 +982,11 @@ func TestReplicaSharedStateReadsResolveToPrimary(t *testing.T) {
 // surface exposes, and the logical exports (spec/status.exports) whose
 // create sibling already refuses a replica id with the named primary-only
 // 400. Their answers carry no per-node field. The per-node dial reads
-// (insights, query, logs, extensions, recovery) keep answering 404 for a
-// replica id, deliberately: resolving one to the primary would present the
-// primary's processes, settings or recovery window as the replica's.
+// (insights, query, extensions) dial the replica instance itself under a
+// replica id — never the primary's rows under the replica's name. Logs and
+// recovery keep answering 404 for a replica id, deliberately: resolving one
+// to the primary would present the primary's log stream or recovery window
+// as the replica's.
 func TestReplicaExportAndParameterReadsResolveToPrimary(t *testing.T) {
 	svc, primaryID, eastID := newReplicaTestService(t)
 	seedReplicaSecrets(t, svc, primaryID)
@@ -1087,5 +1089,63 @@ func TestReplicaExportAndParameterReadsResolveToPrimary(t *testing.T) {
 		if err := call(ghost); !errors.Is(err, core.ErrForbidden) {
 			t.Errorf("unauthorized %s(missing replica) = %v, want ErrForbidden before existence", name, err)
 		}
+	}
+}
+
+// DatabaseExtensions is a per-node dial read like the insights: addressed to
+// a replica id it must dial the replica instance itself, never the primary's
+// extensions under the replica's name.
+func TestDatabaseExtensionsOnReplicaIDDialsTheReplica(t *testing.T) {
+	svc, primaryID, eastID := newReplicaTestService(t)
+	seedReplicaSecrets(t, svc, primaryID)
+	ctx := ctxAs("user-a")
+
+	var dialed []string
+	svc.queryExecutor = func(_ context.Context, uri, sql string, _ queryLimits, _ bool) (QueryResult, error) {
+		dialed = append(dialed, uri)
+		switch {
+		case strings.Contains(sql, "pg_database"):
+			return QueryResult{Rows: [][]any{{"orders_db"}}}, nil
+		case strings.Contains(sql, "pg_extension"):
+			return QueryResult{Rows: [][]any{{"plpgsql"}}}, nil
+		}
+		return QueryResult{}, nil
+	}
+
+	replicaHost := primaryID + "-ro-east.default.svc"
+	exts, err := svc.DatabaseExtensions(ctx, eastID)
+	if err != nil {
+		t.Fatalf("DatabaseExtensions(replica) => %v, want the replica dialed", err)
+	}
+	if len(exts) != 1 || exts[0].Name != "plpgsql" {
+		t.Fatalf("DatabaseExtensions(replica) = %+v, want plpgsql", exts)
+	}
+	if len(dialed) == 0 {
+		t.Fatal("DatabaseExtensions(replica) dialed nothing")
+	}
+	for _, uri := range dialed {
+		if !strings.Contains(uri, "@"+replicaHost+":5432/") {
+			t.Errorf("DatabaseExtensions(replica) dialed %q, want host %s", uri, replicaHost)
+		}
+	}
+
+	// The primary still dials itself.
+	dialed = nil
+	if _, err := svc.DatabaseExtensions(ctx, primaryID); err != nil {
+		t.Fatalf("DatabaseExtensions(primary) => %v", err)
+	}
+	for _, uri := range dialed {
+		if strings.Contains(uri, "-ro-") {
+			t.Errorf("DatabaseExtensions(primary) dialed %q, a replica host", uri)
+		}
+	}
+
+	// An unknown replica 404s before any dial.
+	dialed = nil
+	if _, err := svc.DatabaseExtensions(ctx, core.ReadReplicaID(primaryID, "nope")); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("DatabaseExtensions(unknown replica) => %v, want ErrNotFound", err)
+	}
+	if len(dialed) != 0 {
+		t.Errorf("DatabaseExtensions(unknown replica) dialed %v, want nothing", dialed)
 	}
 }
