@@ -29,7 +29,8 @@ limitations under the License.
 // the checkout's Claude Code plugin and marketplace into DIR as that GitHub
 // repository holds them, for `/plugin marketplace add OWNER/REPO` (w4/787):
 // the plugin at the root, or under -claude-code-dir in a repository shared
-// with other clients' plugins.
+// with other clients' plugins. sync-plugins.yml publishes the first form to
+// bex-co/bex-plugin-claude-code.
 //
 // With -opencode-plugin DIR -opencode-source OWNER/REPO it writes the
 // checkout's OpenCode plugin into DIR as that GitHub repository holds it,

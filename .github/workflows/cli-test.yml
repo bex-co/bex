@@ -136,8 +136,8 @@ jobs:
         run: |
           npx --yes @anthropic-ai/claude-code@2.1.322 plugin validate --strict .claude-plugin/marketplace.json
           npx --yes @anthropic-ai/claude-code@2.1.322 plugin validate --strict plugins/claude-code/bex
-      # The repository of its own w4/787 asks for, as `go run ./hack/plugins
-      # -claude-code-marketplace` writes it in both of w4/785's layouts: the
+      # The tree sync-plugins.yml publishes to bex-co/bex-plugin-claude-code,
+      # and the shared-repository layout packgen also writes (w4/787): the
       # same validator over each, then a pinned Claude Code with a config of
       # its own installs bex from the per-client one and finds its 21 skills
       # and the MCP server bex.

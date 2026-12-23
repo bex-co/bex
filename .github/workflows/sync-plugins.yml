@@ -79,3 +79,15 @@ jobs:
           tree="$RUNNER_TEMP/pi"
           (unset PUSH_KEY; cd lego/cli && go run ./hack/plugins -pi-package "$tree" -pi-source https://github.com/bex-co/bex-pi-plugin)
           VERSION="$(jq -er .version "$tree/package.json")" bash scripts/ops/sync-plugin-repo.sh bex-co/bex-pi-plugin "$tree"
+
+      # No VERSION, so no tags, as Render's repository has none: the plugin's
+      # version is a digest of its files, which Claude Code compares on update.
+      # One repository's failure must not leave the next one stale.
+      - name: Claude Code (bex-co/bex-plugin-claude-code)
+        if: ${{ !cancelled() }}
+        env:
+          PUSH_KEY: ${{ secrets.BEX_CLAUDE_CODE_PLUGIN_PUSH_KEY }}
+        run: |
+          tree="$RUNNER_TEMP/claude-code"
+          (unset PUSH_KEY; cd lego/cli && go run ./hack/plugins -claude-code-marketplace "$tree" -claude-code-source bex-co/bex-plugin-claude-code)
+          bash scripts/ops/sync-plugin-repo.sh bex-co/bex-plugin-claude-code "$tree"
