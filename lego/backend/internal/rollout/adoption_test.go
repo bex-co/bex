@@ -433,7 +433,9 @@ func TestAHeldWriteWithNothingAheadRecordsNothing(t *testing.T) {
 // against the live App, as it stamps the pending marker again: live's own
 // record of the deploy it stamps is kept, a deploy stamped since gets the
 // spec it was requested with, which the patch has not touched, and a deploy
-// adopted since gets none.
+// adopted since gets none. A source save's marker reaches the API server ahead
+// of the publish, and the publish decides both again all the same
+// (w34-routine/508).
 func TestAStagedHeldWriteDecidesItsRecordAgainstTheLiveApp(t *testing.T) {
 	other := appv1alpha1.AppSpec{Image: "web:recorded"}
 	cases := map[string]struct {
@@ -469,34 +471,60 @@ func TestAStagedHeldWriteDecidesItsRecordAgainstTheLiveApp(t *testing.T) {
 			want: func(*appv1alpha1.App) *appv1alpha1.RequestedRelease { return nil },
 		},
 	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			cl, a, ds, _ := adoptionFixture(t, nil)
-			stamp(t, cl, a, 2, nil)
-			stage := NewStage(cl, a)
-			if err := (&Tracker{Store: ds}).Patch(WithSaveOnly(context.Background()), stage, a.DeepCopy(), store.TriggerSettingsChange, healthCheck); err != nil {
-				t.Fatal(err)
+	ctx := WithSaveOnly(context.Background())
+	saves := map[string]func(ds *listingDeployStore, stage *Stage, a *appv1alpha1.App) error{
+		"a held setting": func(ds *listingDeployStore, stage *Stage, a *appv1alpha1.App) error {
+			return (&Tracker{Store: ds}).Patch(ctx, stage, a, store.TriggerSettingsChange, healthCheck)
+		},
+		// apps.SetSourceAndRegistryCredential's order: the marker alone, then
+		// the change it holds.
+		"a marker, then its change": func(_ *listingDeployStore, stage *Stage, a *appv1alpha1.App) error {
+			base := client.MergeFrom(a.DeepCopy())
+			a.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = strconv.FormatInt(a.Generation+1, 10)
+			if err := RecordRequestedRelease(a, StoredSpec(stage, a)); err != nil {
+				return err
 			}
-			if tc.race != nil {
+			if err := stage.Patch(ctx, a, base); err != nil {
+				return err
+			}
+			base = client.MergeFrom(a.DeepCopy())
+			if err := healthCheck(a); err != nil {
+				return err
+			}
+			return stage.Patch(ctx, a, base)
+		},
+	}
+	for saveName, save := range saves {
+		for name, tc := range cases {
+			t.Run(saveName+"/"+name, func(t *testing.T) {
+				cl, a, ds, _ := adoptionFixture(t, nil)
+				stamp(t, cl, a, 2, nil)
+				stage := NewStage(cl, a)
+				if err := save(ds, stage, a.DeepCopy()); err != nil {
+					t.Fatal(err)
+				}
 				live := &appv1alpha1.App{}
 				if err := cl.Get(context.Background(), client.ObjectKeyFromObject(a), live); err != nil {
 					t.Fatal(err)
 				}
-				tc.race(live)
-				if err := cl.Update(context.Background(), live); err != nil {
+				if tc.race != nil {
+					tc.race(live)
+					live.Generation++
+					if err := cl.Update(context.Background(), live); err != nil {
+						t.Fatal(err)
+					}
+				}
+				published, err := stage.Publish(context.Background())
+				if err != nil {
 					t.Fatal(err)
 				}
-			}
-			published, err := stage.Publish(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if published.Spec.HealthCheckPath != "/healthz" || published.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" {
-				t.Fatalf("published spec %+v, annotations %v; want the held change saved and pending", published.Spec, published.Annotations)
-			}
-			if got, want := requestedRelease(t, published), tc.want(published); !reflect.DeepEqual(got, want) {
-				t.Fatalf("record %+v, want %+v", got, want)
-			}
-		})
+				if want := strconv.FormatInt(live.Generation+1, 10); published.Spec.HealthCheckPath != "/healthz" || published.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] != want {
+					t.Fatalf("published spec %+v, annotations %v; want the held change saved and pending at %s", published.Spec, published.Annotations, want)
+				}
+				if got, want := requestedRelease(t, published), tc.want(published); !reflect.DeepEqual(got, want) {
+					t.Fatalf("record %+v, want %+v", got, want)
+				}
+			})
+		}
 	}
 }

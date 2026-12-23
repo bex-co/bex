@@ -6745,9 +6745,10 @@ func (s *Service) recordSourceChanged(ctx context.Context, a *appv1alpha1.App, f
 // operator keeps the active release serving until a deploy verb stamps
 // AnnotationReleaseGeneration at that generation or newer. Behind a deploy
 // the operator has not adopted yet, the same write records the spec that
-// deploy was requested with, which a's spec still is, so the operator runs
-// it on that spec rather than holding it with the marker
-// (rollout.RecordRequestedRelease, w22/m787). It never waits.
+// deploy was requested with, which a's stored spec still is
+// (rollout.StoredSpec), so the operator runs it on that spec rather than
+// holding it with the marker (rollout.RecordRequestedRelease, w22/m787). It
+// never waits.
 func (s *Service) markSourcePending(ctx context.Context, a *appv1alpha1.App) error {
 	return s.markSourcePendingWithLock(ctx, a, false)
 }
@@ -6756,7 +6757,7 @@ func (s *Service) markSourcePendingWithLock(ctx context.Context, a *appv1alpha1.
 	before := a.DeepCopy()
 	metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration,
 		strconv.FormatInt(a.Generation+1, 10))
-	if err := rollout.RecordRequestedRelease(a, a.Spec); err != nil {
+	if err := rollout.RecordRequestedRelease(a, rollout.StoredSpec(s.Client, a)); err != nil {
 		return err
 	}
 	// Under a rollout.Stage a is the staged copy, which may already carry the

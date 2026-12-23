@@ -53,6 +53,12 @@ type Stage struct {
 	key      client.ObjectKey
 	original *appv1alpha1.App
 	staged   *appv1alpha1.App
+	// pendingSave reports that a write since the last publish saved its change
+	// for the next deploy (AnnotationPendingSourceGeneration), so the publish
+	// names its own generation in that marker. Comparing the annotations cannot
+	// tell: a source save's marker is on the live App before the publish
+	// (stageOrWrite), so original and staged both carry it (w34-routine/508).
+	pendingSave bool
 }
 
 // NewStage stages writes to a (as read) on top of cl.
@@ -63,6 +69,19 @@ func NewStage(cl client.Client, a *appv1alpha1.App) *Stage {
 		original: a.DeepCopy(),
 		staged:   a.DeepCopy(),
 	}
+}
+
+// StoredSpec is the spec a's stored App has: a's own, or, when cl is the Stage
+// that holds a, the one without the changes still staged on it. A write that
+// records the spec a deploy was requested with (RecordRequestedRelease) before
+// the publish records this one.
+func StoredSpec(cl client.Client, a *appv1alpha1.App) appv1alpha1.AppSpec {
+	if st, ok := cl.(*Stage); ok && client.ObjectKeyFromObject(a) == st.key {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return *st.original.Spec.DeepCopy()
+	}
+	return a.Spec
 }
 
 func (s *Stage) holds(obj client.Object) (*appv1alpha1.App, bool) {
@@ -128,14 +147,18 @@ func (s *Stage) Patch(ctx context.Context, obj client.Object, patch client.Patch
 // sends it to the API server and the stage rebases onto the App it answered —
 // so the publish neither repeats that write nor loses its lock to it.
 func (s *Stage) stageOrWrite(next, a *appv1alpha1.App, write func() error) error {
+	// A setter's marker names the generation after the one it read here.
+	pending, marked := appv1alpha1.GenerationAnnotation(next, appv1alpha1.AnnotationPendingSourceGeneration)
+	pendingSave := s.pendingSave || (marked && pending > s.staged.Generation)
 	if !apiequality.Semantic.DeepEqual(next.Spec, s.staged.Spec) {
-		s.staged = next
+		s.staged, s.pendingSave = next, pendingSave
 		next.DeepCopyInto(a)
 		return nil
 	}
 	if err := write(); err != nil {
 		return err
 	}
+	s.pendingSave = pendingSave
 	live := a.DeepCopy()
 	rebased, err := s.rebase(live)
 	if err != nil {
@@ -226,7 +249,7 @@ func (s *Stage) Publish(ctx context.Context) (*appv1alpha1.App, error) {
 	}); err != nil {
 		return nil, err
 	}
-	s.original, s.staged = next.DeepCopy(), next.DeepCopy()
+	s.original, s.staged, s.pendingSave = next.DeepCopy(), next.DeepCopy(), false
 	return next, nil
 }
 
@@ -265,14 +288,11 @@ func (s *Stage) rebase(live *appv1alpha1.App) (*appv1alpha1.App, error) {
 	if err := json.Unmarshal(merged, next); err != nil {
 		return nil, err
 	}
-	pending, requested := appv1alpha1.AnnotationPendingSourceGeneration, appv1alpha1.AnnotationRequestedRelease
-	held := s.staged.Annotations[pending] != s.original.Annotations[pending]
-	if held {
-		metav1.SetMetaDataAnnotation(&next.ObjectMeta, pending, strconv.FormatInt(live.Generation+1, 10))
-	}
-	if !held && s.staged.Annotations[requested] == s.original.Annotations[requested] {
+	if !s.pendingSave {
 		return next, nil
 	}
+	metav1.SetMetaDataAnnotation(&next.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, strconv.FormatInt(live.Generation+1, 10))
+	requested := appv1alpha1.AnnotationRequestedRelease
 	delete(next.Annotations, requested)
 	if rec, ok := live.Annotations[requested]; ok {
 		metav1.SetMetaDataAnnotation(&next.ObjectMeta, requested, rec)

@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"testing"
@@ -386,6 +387,101 @@ func TestSaveOnlySourceInACompoundPatchStaysDeferred(t *testing.T) {
 	}
 	if len(st.deployCalls) != 0 {
 		t.Fatalf("a save-only source patch opened %d deploy rows, want none", len(st.deployCalls))
+	}
+}
+
+// TestSourcePatchDecidesItsHoldAgainstTheLiveApp is w34-routine/508: a source
+// save writes its pending marker straight to the App, ahead of the publish. A
+// write that lands before the marker, or between it and the publish, must not
+// leave the marker naming a generation the App already reached: a deploy
+// requested there would run the saved source instead of the spec it was
+// requested with. The record of that deploy is decided against the live App
+// too.
+func TestSourcePatchDecidesItsHoldAgainstTheLiveApp(t *testing.T) {
+	branch, autoDeploy, health := "release", false, "/livez"
+	patches := map[string]ServicePatch{
+		"source alone":               {Branch: &branch},
+		"source and auto-deploy":     {Branch: &branch, AutoDeploy: &autoDeploy},
+		"source and a held setting":  {Branch: &branch, HealthCheckPath: &health},
+		"display name, then source":  {DisplayName: new("Web"), Branch: &branch},
+		"display name, held setting": {DisplayName: new("Web"), HealthCheckPath: &health},
+	}
+	races := map[string]struct {
+		adopted  int64 // the release the operator adopted before the patch; 4 is stamped
+		race     func(live *appv1alpha1.App)
+		pending  string
+		recorded int64 // the release the record is for; 0 for no record
+	}{
+		"no race, deploy ahead unadopted": {adopted: 3, race: func(*appv1alpha1.App) {}, pending: "5", recorded: 4},
+		"a deploy requested": {adopted: 4, race: func(live *appv1alpha1.App) {
+			live.Generation = 5
+			live.Spec.RestartedAt = "2026-12-05T18:30:00Z"
+			live.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "5"
+		}, pending: "6", recorded: 5},
+		"the deploy ahead adopted": {adopted: 3, race: func(live *appv1alpha1.App) {
+			live.Status.ReleaseGeneration = 4
+		}, pending: "5"},
+		"the service suspended": {adopted: 3, race: func(live *appv1alpha1.App) {
+			live.Generation = 5
+			live.Spec.Suspended = true
+		}, pending: "6"},
+	}
+	for patchName, patch := range patches {
+		for raceName, tc := range races {
+			for write := 1; write <= 2; write++ {
+				if patch.Branch == nil && write == 2 {
+					continue // only a source save writes the App before the publish
+				}
+				t.Run(fmt.Sprintf("%s/%s/before write %d", patchName, raceName, write), func(t *testing.T) {
+					app := preDeployApp()
+					app.Spec.DisplayName = "Old name"
+					app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "4"}
+					app.Status.ReleaseGeneration = tc.adopted
+					svc, cl := newService(&recordingStore{}, app)
+					writes := observeAppWrites(svc, cl)
+					var requested appv1alpha1.AppSpec
+					n := 0
+					writes.beforePatch = func(ctx context.Context, inner client.WithWatch) error {
+						if n++; n != write {
+							return nil
+						}
+						var live appv1alpha1.App
+						if err := inner.Get(ctx, client.ObjectKey{Namespace: "default", Name: "web"}, &live); err != nil {
+							return err
+						}
+						tc.race(&live)
+						requested = *live.Spec.DeepCopy()
+						return inner.Update(ctx, &live)
+					}
+					if _, err := svc.ApplyServicePatch(context.Background(), "web", patch); err != nil {
+						t.Fatalf("ApplyServicePatch: %v", err)
+					}
+					if n < write {
+						t.Fatalf("the patch made %d App writes, so the race before write %d never ran", n, write)
+					}
+					final := getApp(t, cl, "web")
+					if patch.Branch != nil && final.Spec.Branch != branch {
+						t.Fatalf("branch = %q, want the saved %q", final.Spec.Branch, branch)
+					}
+					if got := final.Annotations[appv1alpha1.AnnotationPendingSourceGeneration]; got != tc.pending {
+						t.Errorf("pending generation = %q, want %s: the change waits for the next deploy", got, tc.pending)
+					}
+					rec, err := appv1alpha1.RequestedReleaseOf(final)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if tc.recorded == 0 {
+						if rec != nil {
+							t.Fatalf("record %+v, want none: no deploy ahead is waiting to run", rec)
+						}
+						return
+					}
+					if rec == nil || rec.Generation != tc.recorded || !apiequality.Semantic.DeepEqual(rec.Spec, requested) {
+						t.Fatalf("record %+v; want release %d with the spec it was requested with %+v", rec, tc.recorded, requested)
+					}
+				})
+			}
+		}
 	}
 }
 
