@@ -99,7 +99,7 @@ Total: **7 tasks, ~8h35m**.
   - The `bex-build-cache-s3` Secret did not exist in `bex-build` until 2026-12-20T02:43Z, its creation time, so those builds ran uncached. Every restore and save since then has reached the store.
   - Before the rebuild, every save stored a cache under this change (15 of 15, above). The hit rate in the table counts only the restores that reached the store.
 - **Why the native p50 falls short.**
-  - Native times form two clusters. A service's first build sends its whole image: `Uploaded in` reads 68–90 s on first deploys and 14–20 s on later ones ([w8-routine/478](../../../w8-routine/done/478.md), [w8-routine/m985](../../../w8-routine/blocked/m985/README.md)).
+  - Native times form two clusters. A service's first build sends its whole image: `Uploaded in` reads 68–90 s on first deploys and 14–20 s on later ones ([w8-routine/478](../../../w8-routine/done/478.md), [w8-routine/m985](../../../w8-routine/done/m985/README.md)).
   - Here 30 first builds read p50 86.7 s, and 36 later builds p50 21.8 s. The fleet p50 sits in whichever cluster holds the middle build, so it follows the share of first builds (45% here) more than the seconds this change removes.
   - Read by time, the builds to 2026-12-22T04:52Z give p50 72.1 s (n=42), above the before figure. The 24 builds after that read lower, most of them QA redeploys.
   - Per build, the seconds this change moved after the verdict are about what the before figures predicted. Prometheus holds 59 native builds:

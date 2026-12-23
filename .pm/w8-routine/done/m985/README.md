@@ -1,6 +1,6 @@
 # w8-routine · m985 — A new service's first native build uploads in seconds, as its later builds do: its push links the platform's common base instead of sending it again
 
-**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** blocked (t001–t007 shipped in `de5a1eb221`; on production pin `882ad4b76eee`, t008's walk found each new service's first push still sending the base; t009 superseded by w37/m1139's `9f17c9ab37`, which found the cause on production and fixed it; t008 walks again once a production pin carries it)
+**Worker:** worker8 **Goal:** a new service's first native deploy stops spending 50–70 s more on `==> Uploading build...` than its later deploys. Today its push sends the whole 799 MB common base to the service's new, empty repository, though the registry already holds those blobs for every other native service. Render's `Uploaded in` reads 2–25 s on first deploys too. **Status:** done (t001–t007 shipped in `de5a1eb221`; t009 superseded by w37/m1139's `9f17c9ab37`; t008's walk on production pin `c021b2d71208` read first deploys' `Uploaded in` 17.3 s (Python) and 15.3 s (Node), within 10 s of their second deploys' 9.4 s and 9.3 s)
 
 ## Tasks (in order)
 
@@ -14,7 +14,7 @@
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
 | [t009](done/t009.md) | On production, find why a new App's repository lacks the platform base at its first push, and fix it — **SUPERSEDED** by w37/m1139 (`9f17c9ab37`) | 2h | t007 |
-| [t008](t008.md) | Closeout: production walk with the bex CLI | 45m | t009 |
+| [t008](done/t008.md) | Closeout: production walk with the bex CLI — **DONE** | 45m | t009 |
 
 Total: **9 tasks, about 10h50m**.
 
@@ -125,6 +125,27 @@ t008's walk, 05:47–06:02 UTC, as the QA user in `bex-canary` with `bex` built 
 - **Remaining gate:** pin must carry `9f17c9ab37`. It clears by itself, with no person needed.
 - **Next, once it does:** t008 as written. As the QA user in `bex-canary`, create the disposable free Python and Node services, give each a first and a second deploy and the Python one a `--clear-cache` deploy, read each `Uploaded in`, delete both by id and confirm `404`. If a first deploy is still more than 10 s behind its second, read the operator's `native base not linked` lines for that App before parking again.
 
+## Unblocked (2026-12-23)
+
+- **Affected:** t008. **Source:** verified evidence, the gate's own form. The newest `chore(deploy): pin platform images to c021b2d71208` (`f367d6a6a3`, 2026-12-23 21:44 UTC) carries `9f17c9ab37` (`git merge-base --is-ancestor 9f17c9ab37 c021b2d71208`). Production rolled onto it at 21:47–21:50 UTC (deploy run 51441029913, step "roll bex onto the freshly-pushed image").
+- **Next:** t008 as written. As the QA user in `bex-canary`, create the disposable free Python and Node services, give each a first and a second deploy and the Python one a `--clear-cache` deploy, read each `Uploaded in`, delete both by id and confirm `404`. If a first deploy is still more than 10 s behind its second, read the operator's `native base not linked` lines for that App before parking again.
+
+## Production walk (2026-12-23, pin `c021b2d71208`): the first push links the base
+
+t008's walk, 22:58–23:10 UTC, as the QA user in `bex-canary` with `bex` built at `e9dc45caf2`, about 70 minutes after production rolled onto `c021b2d71208`.
+
+| service | deploy | `Uploaded in` |
+| --- | --- | --- |
+| Python, `qa-20261223-m985-py` | first, `dep-dcm54aest30c739qn2b0` | **17.3s**. Compression took 8.1s |
+| Python | second, cached, `dep-dcm55gust30c739qn2rg` | 9.4s. Compression took 0.2s |
+| Python | third, `--clear-cache`, `dep-dcm568p9qj3c73bdpc90` | 16.0s. Compression took 7.3s |
+| Node, `qa-20261223-m985-node` | first, `dep-dcm57d6st30c739qn3lg` | **15.3s**. Compression took 8.2s |
+| Node | second, cached, `dep-dcm58kest30c739qn3ng` | 9.3s. Compression took 0.1s |
+
+- **Definition of done point 3 holds.** Each first deploy is within 10 s of its second: 7.9 s (Python) and 6.0 s (Node), against 62 s and 69 s on pin `882ad4b76eee` (§ Production walk, 2026-12-22). Python's first deploy is within 1.3 s of its `--clear-cache` deploy, so what a first push still sends is the layers its own build makes, as t004 measured, and no task for them is added. The first deploys' uploads now sit inside Render's public 1.7–25.0 s (w8-routine/478).
+- **Fixtures,** both deleted by id, `GET /v1/services/<id>` `404` at 23:10 UTC (a read-only control, `hello-go`, answered `200`): `qa-20261223-m985-py` (`srv-dcm54aest30c739qn2ag`, disposable), free, 11 minutes; `qa-20261223-m985-node` (`srv-dcm57d6st30c739qn3l0`, disposable), free, 5 minutes. List-price total: $0.
+- **Not read:** the operator's link lines. The walk passed, so the gate's fallback (read `native base not linked` before parking again) did not apply, and this checkout's `.env` still has no `HCLOUD_TOKEN` for `scripts/ops/fetch-app-kubeconfig.sh`.
+
 ## Source + Goal linkage
 
 - **Source:** promoted from [w8-routine/478](../../done/478.md) on 2026-12-21 by `/loopx w8-routine`. Found in routine `cli-qa` sweep 9456 on 2026-12-21, production pin `c7652b19a3c4`, in `bex-canary`. That note has the repro, the deploys' `Uploaded in` table, and 33 public Render logs (1.7–25.0 s).
@@ -133,4 +154,4 @@ t008's walk, 05:47–06:02 UTC, as the QA user in `bex-canary` with `bex` built 
 - **Why now:** every new native service pays it once. The cause is now known and the mechanism has been checked against the pinned Zot. The note said to promote it if the push tool had to change, and it does: the push must mount before it copies.
 - **Render parity task omitted:** the change has no REST, GraphQL, MCP or dashboard surface. The build log keeps its lines, `==> Uploading build...` and `Uploaded in …`, and only their seconds move. t008's walk reads that log as a tenant does.
 - **Severity:** minor (latency on each new service's first build, no functional effect).
-- **Related, not duplicates:** [w8-routine/m984](../m984/README.md) is the minute before the build command, while BuildKit loads and unpacks the same base. Its node-side copy does not change what the push sends. Dockerfile builds (`dockerfilePush`) push whatever public base their `FROM` names, so they are outside this milestone: `examples/hello-go`'s first push read 16 s.
+- **Related, not duplicates:** [w8-routine/m984](../../blocked/m984/README.md) is the minute before the build command, while BuildKit loads and unpacks the same base. Its node-side copy does not change what the push sends. Dockerfile builds (`dockerfilePush`) push whatever public base their `FROM` names, so they are outside this milestone: `examples/hello-go`'s first push read 16 s.
