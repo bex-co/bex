@@ -1,6 +1,6 @@
 # w27 · m1135 — kube-state-metrics exports only the series something reads
 
-**Worker:** worker27 **Goal:** Prometheus stops storing about 38,000 kube-state-metrics series that no rule, dashboard, code or runbook reads (about 40% of its head series, most of them growing with every tenant namespace), and CI fails a reference to one the allowlist drops. **Status:** blocked (t001–t003, t005, t006 done in `7787455e33`; t004 waits for production access, then t007 closes)
+**Worker:** worker27 **Goal:** Prometheus stops storing about 38,000 kube-state-metrics series that no rule, dashboard, code or runbook reads (about 40% of its head series, most of them growing with every tenant namespace), and CI fails a reference to one the allowlist drops. **Status:** blocked (t001–t003, t005, t006 done in `7787455e33`; t004 measured production on 2026-12-23: every figure holds except the head series, down 25% where the definition of done asks for 35%; t007 waits for the user's decision on that)
 
 ## Tasks (in order)
 
@@ -26,13 +26,14 @@ Total: **7 tasks, ~3h50m**.
 
 ## The list
 
-`kube-state-metrics.metricAllowlist` in `deploy/gitops/base/prometheus.yaml`: 30 metrics. "Panels" counts Grafana queries (`deploy/gitops/base/values/grafana.values.yaml`).
+`kube-state-metrics.metricAllowlist` in `deploy/gitops/base/prometheus.yaml`: 30 metrics on 2026-12-20, 31 since 2026-12-22. "Panels" counts Grafana queries (`deploy/gitops/base/values/grafana.values.yaml`).
 
 | Metric | Alerts and recording rules | Panels | Read elsewhere |
 | --- | --- | --- | --- |
 | `bex_caph_hcloudmachine_server_create_succeeded` | `ClusterAutoscalerScaleUpFailed`, `HetznerServerCreateRefused` | 1 | |
 | `bex_cnpg_backup_stopped_at_seconds` | `PostgresBaseBackupStale`, `TenantPostgresBaseBackupStale` | 1 | |
 | `bex_cnpg_cluster_info` | `TenantPostgresBaseBackupStale` | | |
+| `bex_cnpg_cluster_ready_instance` (added by w1/297, 2026-12-22) | `bex:postgres_ha_primary_ready` | | |
 | `kube_cronjob_created`, `kube_cronjob_spec_suspend`, `kube_cronjob_status_last_successful_time` | `BackupCronJobStale`, `bex:analytics_datasource_probe_age_seconds` | 1 each | |
 | `kube_deployment_spec_replicas` | `PlatformDeploymentNotReady` | 1 | |
 | `kube_deployment_status_replicas_available` | `BexApiDown`, `PlatformDeploymentNotReady`, `StaticHostingPathDown` | 1 | |
@@ -58,6 +59,48 @@ Total: **7 tasks, ~3h50m**.
 | `kube_statefulset_replicas`, `kube_statefulset_status_replicas_ready` | `KratosCourierNotReady`, `SfsStoreDown`, `ZotRegistryNotReady` | 3 each | |
 
 No runbook names one. How the list was proven complete without production is in [t001](done/t001.md).
+
+## Unblocked, measured and parked again (2026-12-23)
+
+**The two gates cleared** (verified evidence, not a decision). `bash scripts/ops/fetch-app-kubeconfig.sh` exits 0 and the kubeconfig reads the cluster, and 2026-12-22T09:00Z has passed. Production's exporter runs with the 31 metrics of `main`'s list.
+
+**The change went live between 06:41:00Z and 06:41:30Z on 2026-12-21**, two minutes after the push: one scrape fell from 41,848 samples to 6,274. All figures below come from Prometheus's own history. "Before" is the 24 hours to 2026-12-21T05:15Z, just ahead of two restarts that preceded the change. Day 1 is 6 to 30 hours after the change, and day 2 is the 24 hours to 2026-12-23T12:00Z.
+
+| | Before | Day 1 | Day 2 | Day 2 against before |
+| --- | --- | --- | --- | --- |
+| kube-state-metrics series, average (highest) | 41,077 (41,885) | 6,322 (6,748) | 6,434 (6,811) | −84% |
+| Head series, average | 109,964 | 90,973 | 82,349 | **−25%** |
+| Head series, lowest to highest | 98,434 to 126,553 | 66,428 to 122,847 | 62,864 to 104,520 | |
+| Active series, average | 103,602 | 76,608 | 70,005 | −32% |
+| Samples a second | 4,404 | 4,245 | 3,844 | −13% |
+| WAL, average (highest) | 301 MB (425) | 298 MB (448) | 269 MB (395) | −11% |
+| Working set, median (highest) | 543 MiB (1,309) | 590 MiB (1,069) | 642 MiB (1,411) | +18% |
+
+**Replay peak** (highest working set in the 15 minutes after a start): 652 MiB at the last restart before the change (2026-12-21T06:27Z, 13.3 s of replay), 578 MiB at the first one after it (07:33Z, 5.1 s). The second replayed a WAL that still held the dropped series (its head had 123,860), so it does not show the full effect. Prometheus has not restarted since.
+
+**Against the definition of done:**
+
+1. **Holds.** The list above is the exporter's.
+2. **Holds.** `scripts/obs-scrape-keep-check.sh` and its test pass on `main`.
+3. **Half holds.** kube-state-metrics has at most 6,811 series (target 8,000). Head series are down 25%, not 35%. No fair reading reaches the target:
+   - The instants t004 names, an hour before and six hours after, give 113,732 and 79,361, −30%. A day after it was 108,237. Against the 95,871 of 2026-12-14 the target is 62,316, and the lowest head since the change is 62,864.
+   - The exporter's cut alone could not reach it: 34,643 fewer series are 32% of the head before. The 40% estimated on 2026-12-14 was of a smaller head, 95,871, in which this exporter held 46%; by the change it held 37%.
+   - The rest is pod turnover. 428 pods started in the day before and 968 on day 2, and a replaced pod's series stay in the head until it is truncated, so the head held about 12,000 series beyond the active ones, up from about 6,000. The other jobs' active series barely moved (62,509 before, 63,569 on day 2: bex-api up 6,100, cAdvisor up 1,100, Traefik down 8,100).
+   - About 23,900 of the active series left, from Traefik and cAdvisor, are read by nothing: [w27/009](../../009.md).
+4. **Holds.** 33 of the 174 alert rules read a kube-state-metrics series, directly or through a recording rule, and every metric they read is on the list. None that was pending or firing in the 24 hours before went silent in the 24 hours after. Eleven were pending or firing for a different time, each for a real cause:
+   - `NodeNotReady`, `EtcdMetricsMissing`, `LogDeliveryCollectorMissing` and `TenantNodeFilesystemTelemetryMissing` were pending for a minute or two, each within a minute of its node joining or leaving.
+   - `EgressMeterTargetMissing` fired three times for 3 to 4 minutes, while a node being removed still ran its meter.
+   - `BexApiRestarting` fired four times (once before). The `api` containers' restart counts rose at each of them.
+   - `TenantNodeFilesystemFillingSoon` and `TenantNodeFilesystemSpaceLow`: free space really fell on the three nodes named, on one from 86% to 26%.
+   - `TenantPodUnschedulable` was pending twice, until a new node joined. `PlatformDeploymentNotReady` and `SfsStoreDown` were pending for 1 to 3 minutes at a time, as before the change.
+5. **Holds.** The WAL, working set and replay figures are above and in [ADR010](../../../../docs/ADR010-observability.md#production-replay-budget-w4m144-2026-10-02). Steady memory did not fall.
+
+**Every listed metric that had samples an hour before the change had them an hour after.** The exporter's metric names went from 198 to 34, Prometheus's own bookkeeping series included. Two listed metrics have no sample at either time, since they exist only while a container waits or a pod cannot be scheduled.
+
+**What is left is the user's to decide** (`/unblock w27`): whether definition of done 3 keeps its 35%.
+
+- **A, recommended: accept 25% and close.** The exporter's cut is done and nothing more can come from it: with no kube-state-metrics series at all, the head would be about 6,400 smaller. w27/009 holds the rest with its own target. A worker then records the decision in definition of done 3 and runs t007.
+- **B: keep 35%.** The milestone stays parked until w27/009 is live and the 24-hour average is at most 71,476. Removing its 23,900 series should bring it to about 58,000 (projected, not measured).
 
 ## Triage (2026-12-20): valid, with two corrections
 

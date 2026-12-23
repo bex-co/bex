@@ -424,7 +424,17 @@ Keep the existing PVC, WAL, three-day retention, scrape jobs and rules. Before c
 - **A new reader adds its metric to the list.** The exporter drops any other metric, and the reader goes quietly empty. `scripts/obs-scrape-keep-check.sh` therefore fails a rule, dashboard, source file or runbook that names a `kube_*` metric missing from the list.
 - **A query by hand finds only the listed metrics.** For any other object state, ask the API server; its history is no longer stored.
 - **The list also filters the custom resource metrics** (`bex_cnpg_*`, `bex_caph_*`). The exporter looks for each entry anywhere in a metric's name, so each is anchored as `^name$`.
-- **The effect is unmeasured.** Head series, WAL size and memory before and after are w27/m1135/t004, which needs production access.
+- **Measured on production, 2026-12-23.** The list went live on 2026-12-21 at 06:41 UTC. "Before" is the 24 hours to 05:15 that day, and "after" is the 24 hours to 2026-12-23 12:00. Averages, unless it says otherwise:
+
+  |                               | Before          | After           |
+  | ----------------------------- | --------------- | --------------- |
+  | kube-state-metrics series     | 41,077          | 6,434           |
+  | Head series                   | 109,964         | 82,349          |
+  | Samples a second              | 4,404           | 3,844           |
+  | WAL                           | 301 MB          | 269 MB          |
+  | Working set, median (highest) | 543 MiB (1,309) | 642 MiB (1,411) |
+
+  Head series fell 25%, short of the 35% planned: the exporter's cut was 32% of the head, and twice as many pods were replaced a day afterwards, whose series stay in the head until it is truncated. Traefik and cAdvisor still store about 23,900 series nothing reads (w27/009). Steady memory did not fall, so the 2 GiB limit stays. The replay peak was 652 MiB at the last restart before the change and 578 MiB at the first one after it, which still replayed the dropped series; no restart since shows the full effect.
 
 ### Retention: ten days, capped by size (w21/091, 2026-11-16)
 
