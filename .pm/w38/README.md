@@ -4,6 +4,7 @@
 
 ## Milestones
 
+- [ ] **m1064** — [A sandbox whose save fails keeps its files and leaves no frozen container behind](m1064/README.md) (12 tasks) ← from a stuck sandbox Pod on 2026-12-22. **High priority:** files written since the last good save are lost today
 - [x] **m1051** — [Enforce billing, protected-environment, and sensitive-access gates on one-off jobs, ephemeral shells, and cron shells](done/m1051/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 1; verified at `dcfaac9296`)
 - [x] **m1052** — [Emit Render's structured `details.reason` (`FailureReason`) on `job_run_ended` across operator, events, webhooks, GraphQL, MCP, and dashboard](done/m1052/README.md) (8 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 2; verified at `dcfaac9296`)
 - [x] **m1053** — [Fix cron job dashboard shell startup timeout, failure reconnect storm, and leaked sandbox/SSH copy](done/m1053/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 3; verified at `dcfaac9296`)
