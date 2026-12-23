@@ -1588,9 +1588,10 @@ func (s *Service) checkAndPromoteClaim(ctx context.Context, app *appv1alpha1.App
 // workspace-local CR name: App names collide across tenants (ADR043 per-tenant
 // namespaces), so exempting a caller-supplied `<appName>.<base>` let a tenant
 // name its service after a victim's slug and claim the victim's platform host
-// (codex F5). Empty when BaseDomain is unset (nothing to exempt under it).
+// (codex F5). Empty when BaseDomain is unset (nothing to exempt under it), or
+// for a nil app: a service not created yet has no slug, so it exempts nothing.
 func (s *Service) ownPlatformHost(app *appv1alpha1.App) string {
-	if s.BaseDomain == "" {
+	if s.BaseDomain == "" || app == nil {
 		return ""
 	}
 	return app.Spec.PlatformSubdomain(app.Name) + "." + s.BaseDomain

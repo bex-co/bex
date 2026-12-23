@@ -437,8 +437,7 @@ func refusedApplyCases() []refusedApplyCase {
   - {name: www, type: web, runtime: image, image: {url: nginx:1}, plan: starter, domains: [c.acme.dev, d.acme.dev]}
 `,
 			change: func(_ *testing.T, w refusedApplyWorkspace) {
-				w.svc.MaxCustomDomainsPerWorkspace = 3
-				w.svc.Store = domainCountingStore{blueprintGroupingTestStore: w.st, cl: w.svc.Client}
+				limitWorkspaceDomains(w, 3)
 			},
 			refusal: "CUSTOM_DOMAIN_LIMIT", path: "services[2].domains",
 		},
@@ -465,6 +464,34 @@ func (w refusedApplyWorkspace) setOpsACL(t *testing.T, protectedStatus string, i
 	w.st.protectedStatus = map[string]string{legacy: protectedStatus}
 	project, environment, _ := strings.Cut(groupingAt(t, w.st, "ops", "prod"), "/")
 	w.st.placements = map[string][2]string{legacy: {project, environment}}
+}
+
+// limitWorkspaceDomains sets the workspace's custom-domain limit as production
+// runs it: with a base domain, under which each service has a host of its own.
+func limitWorkspaceDomains(w refusedApplyWorkspace, limit int) {
+	w.svc.BaseDomain = "onbex.co"
+	w.svc.MaxCustomDomainsPerWorkspace = limit
+	w.svc.Store = domainCountingStore{blueprintGroupingTestStore: w.st, cl: w.svc.Client}
+}
+
+// The workspace's custom-domain limit is judged for a service the file would
+// create too, which has no platform host yet: validating one crashed
+// (w34-routine/279).
+func TestNewServicesWithinTheWorkspaceDomainLimitValidate(t *testing.T) {
+	for name, domains := range map[string]string{
+		"no domains":     "",
+		"custom domains": ", domains: [a.acme.dev, www.acme.dev]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRefusedApplyWorkspace(t)
+			limitWorkspaceDomains(w, 5)
+			manifest := "services:\n  - {name: api, type: web, runtime: image, image: {url: nginx:1}, plan: starter" + domains + "}\n"
+			v, err := w.svc.ValidateBlueprint(w.ctx, "tea-a", manifest, "")
+			if err != nil || !v.Valid {
+				t.Fatalf("validate = %+v, %v; want valid", v, err)
+			}
+		})
+	}
 }
 
 // domainCountingStore counts the workspace's custom domains as the hosts its
