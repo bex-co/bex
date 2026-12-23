@@ -57,7 +57,7 @@
 - [ ] **023** — [`scripts/secrets-verify.sh` runs to the end again](023.md) (~1h) ← from `/recap-fix-by-the-way` of `/loopx w34-routine` 2026-12-23 (item 9), independently verified
 - [ ] **024** — [`scripts/webhooks-verify.sh` creates its webhook as a caller bex-api accepts](024.md) (~1h) ← from `/recap-fix-by-the-way` of `/loopx w34-routine` 2026-12-23 (item 9), independently verified
 - [ ] **025** — [Four backend tests with a 1-second limit, and two that end a database session, no longer fail on a busy machine](025.md) (~45m) ← from `/recap-fix-by-the-way` of `/loopx w34-routine` 2026-12-23 (item 10), independently verified
-- [ ] **026** — [`TestLiveAcceptance` runs only when asked for by name, and only on a mock cluster](026.md) (~40m) ← found during w36/015, 2026-12-23
+- [x] **026** — **DONE 2026-12-23** — [`TestLiveAcceptance` runs only when asked for by name, and only on a mock cluster](done/026.md) (~40m) ← found during w36/015, 2026-12-23
 - [ ] **027** — [An environment group's content lock no longer holds a query-pool connection](027.md) (~1h) ← found during w36/015, 2026-12-23
 - [x] **008** — [Refresh sandbox log access and membership on every live check](done/008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
 - [x] **009** — [Check the selected sandbox and time range before opening the stream](done/009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12

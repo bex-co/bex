@@ -18,11 +18,15 @@ package deploys
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -38,35 +42,34 @@ import (
 // trigger -> deploy #2 recorded -> polled to live; a broken image -> the
 // deploy truthfully reads update_failed. It drives the REAL PGStore, the
 // REAL Reconciler, and a REAL App CR against a REAL cluster + REAL operator —
-// a manual/local-only run, not CI (needs BEX_TEST_DB_URI + KUBECONFIG
-// pointing at a running mock cluster with the operator reconciling it).
+// a manual/local-only run, not CI.
+//
+// It empties BEX_TEST_DB_URI's database and runs a reconciler that creates,
+// updates and prunes Apps from it, so it runs only when BEX_LIVE_ACCEPTANCE=1
+// asks for it, and only on a cluster scripts/mock-cluster.sh made
+// (requireMockCluster): a KUBECONFIG left exported may name production's.
+// From lego/backend, with that cluster up, its operator deployed
+// (scripts/mock-cluster.sh operator) and the test Postgres exported
+// (testenv.SetupHint):
+//
+//	BEX_LIVE_ACCEPTANCE=1 KUBECONFIG="$PWD/../../infra/local/bex.kubeconfig" \
+//	  go test ./internal/deploys -run '^TestLiveAcceptance$' -v
+//
+// It has not passed since ADR043: the reconciler puts an App in its
+// workspace's namespace, which nothing here creates, and the checks below
+// read "default" (found in w36/026, not fixed there).
 func TestLiveAcceptance(t *testing.T) {
+	if os.Getenv("BEX_LIVE_ACCEPTANCE") != "1" {
+		t.Skip("opt-in live test: set BEX_LIVE_ACCEPTANCE=1, and KUBECONFIG to a scripts/mock-cluster.sh cluster running the operator")
+	}
 	dbURI := os.Getenv("BEX_TEST_DB_URI")
 	if dbURI == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
 	}
-	// This drives a REAL App CR against a REAL cluster + operator, so it needs a
-	// KUBECONFIG pointing at a running mock cluster (see the doc comment above).
-	// CI sets BEX_TEST_DB_URI for the other integration tests but has no such
-	// cluster, so gate on KUBECONFIG too — otherwise ctrl.GetConfig() below
-	// fatals in CI. Manual/local runs export KUBECONFIG to opt in.
 	if os.Getenv("KUBECONFIG") == "" {
-		t.Skip("KUBECONFIG not set — TestLiveAcceptance is manual/local-only (needs a mock cluster + operator)")
+		t.Fatal("an explicit KUBECONFIG is required: without one ctrl.GetConfig falls back to ~/.kube/config")
 	}
 	ctx := context.Background()
-
-	if err := store.Migrate(dbURI); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	pool, err := pgxpool.New(ctx, dbURI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if _, err := pool.Exec(ctx, `TRUNCATE tenants CASCADE`); err != nil {
-		t.Fatal(err)
-	}
-	st := store.NewPGStore(pool)
 
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
@@ -83,6 +86,23 @@ func TestLiveAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kube client: %v", err)
 	}
+	// Before the first write, to the database included.
+	if err := requireMockCluster(ctx, cl); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.Migrate(dbURI); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, dbURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `TRUNCATE tenants CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	st := store.NewPGStore(pool)
 
 	rec := store.NewReconciler(cl, st)
 	rec.DeployGateTimeout = 6 * time.Second // short so the broken-image case doesn't take 3 real minutes
@@ -226,6 +246,33 @@ func TestLiveAcceptance(t *testing.T) {
 	if err := rec.ReconcileOnce(ctx); err != nil {
 		t.Logf("cleanup reconcile: %v", err)
 	}
+}
+
+// requireMockCluster refuses every cluster but one scripts/mock-cluster.sh
+// made. Its nodes are containers, which Cluster API's Docker provider gives
+// the provider ID docker:////<container>; production's are Hetzner servers,
+// and the API server lets nobody change a node's provider ID once it is set.
+// It only reads, and refuses a cluster whose nodes it cannot read.
+func requireMockCluster(ctx context.Context, cl client.Reader) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var nodes corev1.NodeList
+	if err := cl.List(ctx, &nodes); err != nil {
+		return fmt.Errorf("refusing KUBECONFIG's cluster: cannot tell whether it is a mock one: list nodes: %w", err)
+	}
+	if len(nodes.Items) == 0 {
+		return errors.New("refusing KUBECONFIG's cluster: cannot tell whether it is a mock one: it lists no nodes")
+	}
+	other := 0
+	for _, node := range nodes.Items {
+		if !strings.HasPrefix(node.Spec.ProviderID, "docker:////") {
+			other++
+		}
+	}
+	if other > 0 {
+		return fmt.Errorf("refusing KUBECONFIG's cluster: not a mock one: %d of its %d nodes are not scripts/mock-cluster.sh's containers", other, len(nodes.Items))
+	}
+	return nil
 }
 
 // waitForPhase drives the reconciler and polls the CR until it reaches phase
