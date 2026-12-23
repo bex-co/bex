@@ -294,6 +294,65 @@ var _ = Describe("Operator pod label admission", func() {
 		}
 	})
 
+	// w3-routine/272: a certificate issued while the store runs reaches its pod
+	// when the kubelet syncs it, so the operator stamps the pod
+	// (projectKeyValueTLSFiles) instead of having Valkey log errors about
+	// missing files until the one-minute sync.
+	It("admits the Key Value certificate stamp on a pod mounting one, and nothing more", func() {
+		admin, operator := startOperatorPodAdmission()
+
+		kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-podlabeltls", Namespace: "default"},
+			Spec: appv1alpha1.KeyValueSpec{Plan: "free", PersistenceMode: appv1alpha1.KeyValuePersistenceOff}}
+		plan, storage := resolveKVPlan(kv.Spec)
+		volumes := func(runtimeSwitch bool) []corev1.Volume {
+			sts := &appsv1.StatefulSet{}
+			intent := keyValueIntentFor(kv, plan, storage, "", false, runtimeSwitch)
+			intent.tlsSecretName = keyValueTLSName(kv)
+			applyKeyValueStatefulSet(sts, kv, intent)
+			// Only the certificate volume matters here.
+			if v := keyValueTLSVolume(sts.Spec.Template.Spec.Volumes); v != nil {
+				return []corev1.Volume{*v}
+			}
+			return nil
+		}
+		pod := func(name, container string, volumes []corev1.Volume) *corev1.Pod {
+			p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: kv.Namespace, Labels: map[string]string{labelKeyValue: kv.Name}},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: container, Image: "valkey/valkey:8"}}, Volumes: volumes}}
+			Expect(admin.Create(ctx, p)).To(Succeed())
+			return p
+		}
+		serving := pod(kv.Name+"-0", keyValueContainerName, volumes(true))
+		Expect(serving.Spec.Volumes).NotTo(BeEmpty())
+		private := pod("red-podlabelprivate-0", keyValueContainerName, volumes(false))
+		other := pod("srv-podlabelother-1", appContainerName, volumes(true))
+		awaitOperatorPodAdmission(operator, serving)
+
+		r := &KeyValueReconciler{Client: operator, Scheme: admin.Scheme()}
+		for _, version := range []string{"41", "42"} {
+			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{ResourceVersion: version}}
+			Expect(r.projectKeyValueTLSFiles(ctx, serving, secret, kvTLSProjectionWait)).To(BeTrue(), "certificate "+version)
+		}
+		got := &corev1.Pod{}
+		Expect(admin.Get(ctx, client.ObjectKeyFromObject(serving), got)).To(Succeed())
+		Expect(got.Annotations).To(HaveKeyWithValue(annotKVTLSSwitch, HavePrefix("42 ")), "a certificate and the next one")
+
+		stamp := func(target *corev1.Pod, patch string) error {
+			return operator.Patch(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: target.Name, Namespace: target.Namespace}},
+				client.RawPatch(types.MergePatchType, []byte(patch)))
+		}
+		for name, err := range map[string]error{
+			"other annotation on a Key Value pod":      stamp(serving, `{"metadata":{"annotations":{"x":"y"}}}`),
+			"certificate stamp removed":                stamp(serving, `{"metadata":{"annotations":{"`+annotKVTLSSwitch+`":null}}}`),
+			"certificate stamp on a pod mounting none": stamp(private, `{"metadata":{"annotations":{"`+annotKVTLSSwitch+`":"42 x"}}}`),
+			"certificate stamp on another pod":         stamp(other, `{"metadata":{"annotations":{"`+annotKVTLSSwitch+`":"42 x"}}}`),
+			"image": operator.Patch(ctx, serving, client.RawPatch(types.StrategicMergePatchType,
+				[]byte(`{"spec":{"containers":[{"name":"`+keyValueContainerName+`","image":"evil/valkey:8"}]}}`))),
+		} {
+			Expect(err).To(HaveOccurred(), name)
+			Expect(err.Error()).To(ContainSubstring("bex-operator-pod-labels"), name)
+		}
+	})
+
 	// w6/m456 t006: production refused the Key Value client-limit pass's record
 	// of the limit it applied, because it was a pod annotation, so a settled
 	// store was dialed again on every pass. The record lives on the

@@ -27,6 +27,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,10 +45,11 @@ import (
 // Valkey images (BEX_TEST_VALKEY=1) and drives the operator's real switch
 // against it (w8/m134 t003):
 //   - started without the certificate, no TLS listener runs;
-//   - an enable before the kubelet projected the files is refused and leaves
-//     the listener closed and the keyspace intact;
+//   - an enable before the kubelet projected the files is refused, leaves
+//     the listener closed and the keyspace intact, and writes error lines to
+//     the server's log (w3-routine/272);
 //   - with the files present, the enable opens the listener in the same
-//     process (same run_id) and a Persistence Off key survives;
+//     process (same run_id), adds no such line and keeps a Persistence Off key;
 //   - tls-port 0 closes it, again in the same process;
 //   - a restart with the files mounted starts listening on its own, and one
 //     without them does not.
@@ -189,10 +191,24 @@ func (e *tlsSwitchEngine) expectKey(step string) {
 // switchTo runs the operator's switch and asserts its outcome.
 func (e *tlsSwitchEngine) switchTo(step string, on, wantListening, wantErr bool) {
 	e.t.Helper()
-	listening, err := switchValkeyTLS(e.ctx, e.platform, on)
-	if listening != wantListening || (err != nil) != wantErr {
-		e.t.Fatalf("%s: listening %v, err %v\n%s", step, listening, err, e.docker("logs", e.id))
+	switchErr := switchValkeyTLS(e.ctx, e.platform, on)
+	listening, err := valkeyTLSListening(e.ctx, e.platform)
+	if listening != wantListening || err != nil || (switchErr != nil) != wantErr {
+		e.t.Fatalf("%s: listening %v, switch err %v, read err %v\n%s", step, listening, switchErr, err, e.docker("logs", e.id))
 	}
+	if wantErr && !valkeyRefused(switchErr) {
+		e.t.Fatalf("%s: %v does not read as the server's refusal", step, switchErr)
+	}
+}
+
+// certificateErrors counts the lines about its certificate in the server's log.
+func (e *tlsSwitchEngine) certificateErrors() int {
+	e.t.Helper()
+	out, err := exec.Command("docker", "logs", e.id).CombinedOutput()
+	if err != nil {
+		e.t.Fatalf("docker logs: %v\n%s", err, out)
+	}
+	return strings.Count(string(out), "Failed to load certificate")
 }
 
 // projectCertificate stands in for the kubelet writing the Secret's files.
@@ -223,9 +239,16 @@ func testValkeyRuntimeTLSSwitch(t *testing.T, major string) {
 	e.switchTo("enable without the files", true, false, true)
 	e.expectTLSPort("a refused enable", "0")
 	e.expectKey("a refused enable")
+	refused := e.certificateErrors()
+	if refused == 0 {
+		t.Fatal("a refused enable logged nothing, so the operator need not wait for the files")
+	}
 
 	e.projectCertificate()
 	e.switchTo("enable", true, true, false)
+	if got := e.certificateErrors(); got != refused {
+		t.Fatalf("the enable logged %d certificate errors", got-refused)
+	}
 	e.expectTLSPort("enabled", "6380")
 	e.expectKey("the enable")
 	e.switchTo("a repeated enable", true, true, false)

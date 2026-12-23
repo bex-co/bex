@@ -382,9 +382,12 @@ type KeyValueReconciler struct {
 	// APIReader bypasses informer lag when fencing persistence handoffs against
 	// a replaced process or a superseding desired generation.
 	APIReader client.Reader
+	// readTLS reports whether a running store's TLS listener is open; nil is
+	// valkeyTLSListeningAtPod. Tests substitute it.
+	readTLS func(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret) (bool, error)
 	// switchTLS turns a running store's TLS listener on or off; nil is
 	// switchValkeyTLSAtPod. Tests substitute it.
-	switchTLS func(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, on bool) (bool, error)
+	switchTLS func(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, on bool) error
 	// setMaxmemory sets a running store's memory budget and eviction policy;
 	// nil is setValkeyMaxmemoryAtPod. Tests substitute it.
 	setMaxmemory func(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, maxmemory, policy string) error
@@ -1284,7 +1287,8 @@ func (r *KeyValueReconciler) reconcileKeyValueRuntime(ctx context.Context, kv *a
 
 // keyValueRuntimeRequeue polls sooner while a runtime TLS, maxmemory or client
 // limit switch is pending: no watch fires when cert-manager writes the Secret,
-// the kubelet projects it, or a refused CONFIG SET can be retried. A stale
+// the kubelet has had its time to project it, or a refused CONFIG SET can be
+// retried. A stale
 // proxy pod whose clients are being cut is polled sooner still.
 func keyValueRuntimeRequeue(result ctrl.Result, pending, proxyCutPending, backupKeyPending bool) ctrl.Result {
 	within := func(after time.Duration) {
@@ -1402,8 +1406,8 @@ func (r *KeyValueReconciler) updateKeyValueReadiness(
 }
 
 // kvFirstListenerWait bounds how long a store created public reads creating
-// while its external TLS listener has not opened. The listener opens about a
-// minute after the create, once the certificate is issued; a certificate
+// while its external TLS listener has not opened. The listener opens within a
+// minute of the create, once the certificate is issued; a certificate
 // still not issued after this reads available with externalCertificate
 // pending, so a stalled issuance never holds the store's internal clients.
 const kvFirstListenerWait = 5 * time.Minute

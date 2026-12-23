@@ -61,8 +61,8 @@ const (
 	// annotKVMaxclients records on the StatefulSet the limit CONFIG SET gave
 	// its server and that server's process (persistenceProcess), so a settled
 	// store is not dialed again until the server restarts from its template.
-	// Not on the pod: the bex-operator-pod-labels admission policy lets the
-	// operator change no pod annotation (w6/m456 t006).
+	// Not on the pod: the bex-operator-pod-labels admission policy does not let
+	// the operator write it there (w6/m456 t006).
 	annotKVMaxclients = "app.bex.co/valkey-maxclients"
 )
 

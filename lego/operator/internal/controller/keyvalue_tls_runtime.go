@@ -19,6 +19,7 @@ package controller
 import (
 	"cmp"
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -41,9 +42,10 @@ import (
 //   - Its server starts through kvTLSWrapperScript, which adds the listener
 //     flags only when the certificate files are present. A pod restarted while
 //     the store is public comes back listening from the mounted Secret.
-//   - On an enable, once the Secret exists, the operator sets the certificate
-//     files and then tls-port with CONFIG SET as the platform user; on a
-//     disable it sets tls-port 0. Neither touches the pod template or data.
+//   - On an enable, once the Secret exists, the operator has the kubelet
+//     project it into the running pod (annotKVTLSSwitch), then sets the
+//     certificate files and tls-port with CONFIG SET as the platform user; on
+//     a disable it sets tls-port 0. Neither touches the pod template or data.
 //
 // Older stores keep the static listener in their template (w4/m233) until the
 // first enable that would add it, which is the one restart they still take; it
@@ -53,9 +55,26 @@ const (
 	kvTLSCertFile  = kvTLSMountPath + "/" + corev1.TLSCertKey
 	kvTLSKeyFile   = kvTLSMountPath + "/" + corev1.TLSPrivateKeyKey
 	// kvRuntimePendingRequeue paces the wait for the Certificate's Secret and
-	// for the kubelet to project it into the running pod, and the retry of a
-	// refused runtime maxmemory or client limit change.
+	// for the listener's next try, and the retry of a refused runtime maxmemory
+	// or client limit change.
 	kvRuntimePendingRequeue = 5 * time.Second
+	// annotKVTLSSwitch, on the store's running pod, is "<resourceVersion of the
+	// certificate Secret> <time before which the listener is not opened>".
+	// Valkey writes four error lines to the customer's own log each time it is
+	// told to open the listener before the files are in the pod
+	// (w3-routine/272), and the kubelet projects a Secret into a running pod
+	// only when it syncs that pod, about once a minute. A pod update starts that
+	// sync, so the write of this annotation is what brings the files, and the
+	// time in it leaves the kubelet kvTLSProjectionWait to do so. The
+	// bex-operator-pod-labels admission policy admits this one annotation on a
+	// Key Value pod.
+	annotKVTLSSwitch = "app.bex.co/kv-tls-switch"
+	// kvTLSProjectionWait is far above what the kubelet needs: on production the
+	// files were in the pod 0.07 to 0.35 s after the annotation, 12 times of 12.
+	kvTLSProjectionWait = 5 * time.Second
+	// kvTLSRefusedRetry spaces the tries of a server that still refused, each of
+	// which writes those four lines again.
+	kvTLSRefusedRetry = 30 * time.Second
 )
 
 // valkeyTLSConfig is the listener's configuration, in the order a runtime
@@ -138,55 +157,108 @@ func (r *KeyValueReconciler) reconcileKeyValueTLSListener(ctx context.Context, k
 		// pod mid-roll); the pod watch brings the next pass.
 		return false, intent.public
 	}
+	secret := &corev1.Secret{}
 	if intent.public {
-		// The listener can open only once cert-manager has written the Secret
-		// (and the kubelet has projected it, which CONFIG SET tls-port checks).
-		secret := &corev1.Secret{}
+		// The listener can open only once cert-manager has written the Secret.
 		if err := r.secretClient().Get(ctx, client.ObjectKey{Namespace: kv.Namespace, Name: intent.tlsSecretName}, secret); err != nil ||
 			len(secret.Data[corev1.TLSCertKey]) == 0 || len(secret.Data[corev1.TLSPrivateKeyKey]) == 0 {
 			return false, true
 		}
 	}
-	switchTLS := r.switchTLS
+	readTLS, switchTLS := r.readTLS, r.switchTLS
+	if readTLS == nil {
+		readTLS = valkeyTLSListeningAtPod
+	}
 	if switchTLS == nil {
 		switchTLS = switchValkeyTLSAtPod
 	}
-	listening, err := switchTLS(ctx, pod, platform, intent.public)
+	// The errors can name the pod address; they go to the log, not status.
+	log := logf.FromContext(ctx).WithValues("name", kv.Name, "on", intent.public)
+	listening, err := readTLS(ctx, pod, platform)
 	if err != nil {
-		// The error can name the pod address; it goes to the log, not status.
-		logf.FromContext(ctx).Info("Valkey TLS listener switch did not complete; retrying", "name", kv.Name, "on", intent.public, "error", err.Error())
+		log.Info("Valkey TLS listener state could not be read; retrying", "error", err.Error())
 		return kv.Status.TLSListener, true
 	}
-	return listening, listening != intent.public
+	if listening == intent.public {
+		return listening, false
+	}
+	if intent.public && !r.keyValueTLSFilesDue(ctx, pod, secret) {
+		return false, true
+	}
+	if err := switchTLS(ctx, pod, platform, intent.public); err != nil {
+		log.Info("Valkey TLS listener switch did not complete; retrying", "error", err.Error())
+		if intent.public && valkeyRefused(err) {
+			r.projectKeyValueTLSFiles(ctx, pod, secret, kvTLSRefusedRetry)
+		}
+		return listening, true
+	}
+	return intent.public, false
+}
+
+// keyValueTLSFilesDue reports whether the kubelet has had the time to project
+// this version of the certificate Secret into pod, asking it to on the first
+// call for that version.
+func (r *KeyValueReconciler) keyValueTLSFilesDue(ctx context.Context, pod *corev1.Pod, secret *corev1.Secret) bool {
+	version, notBefore, _ := strings.Cut(pod.Annotations[annotKVTLSSwitch], " ")
+	if version != secret.ResourceVersion {
+		// A pod that cannot be annotated still gets the files on the kubelet's
+		// own schedule, so its listener is tried on every pass.
+		return !r.projectKeyValueTLSFiles(ctx, pod, secret, kvTLSProjectionWait)
+	}
+	at, err := time.Parse(time.RFC3339, notBefore)
+	return err != nil || !time.Now().Before(at)
+}
+
+// projectKeyValueTLSFiles has the kubelet project the certificate Secret into
+// pod now and holds the listener's next try back by wait (annotKVTLSSwitch).
+// It patches the pod, never the StatefulSet's template, so nothing restarts.
+// It reports whether the pod took the annotation.
+func (r *KeyValueReconciler) projectKeyValueTLSFiles(ctx context.Context, pod *corev1.Pod, secret *corev1.Secret, wait time.Duration) bool {
+	patch := client.MergeFrom(pod.DeepCopy())
+	metav1.SetMetaDataAnnotation(&pod.ObjectMeta, annotKVTLSSwitch, secret.ResourceVersion+" "+time.Now().Add(wait).UTC().Format(time.RFC3339))
+	if err := r.Patch(ctx, pod, patch); err != nil {
+		logf.FromContext(ctx).Error(err, "asking the node to project the certificate failed", "pod", pod.Name)
+		return false
+	}
+	return true
+}
+
+// valkeyRefused reports whether err is the server's own answer rather than a
+// failure to reach it.
+func valkeyRefused(err error) bool {
+	var reply redis.Error
+	return errors.As(err, &reply)
+}
+
+// valkeyTLSListeningAtPod runs valkeyTLSListening as kvPlatformUser.
+func valkeyTLSListeningAtPod(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret) (bool, error) {
+	return withPlatformValkey(ctx, pod, platform, valkeyTLSListening)
+}
+
+// valkeyTLSListening reports whether the running process has its TLS listener
+// open.
+func valkeyTLSListening(ctx context.Context, c *redis.Client) (bool, error) {
+	current, err := c.ConfigGet(ctx, "tls-port").Result()
+	return current["tls-port"] != "" && current["tls-port"] != "0", err
 }
 
 // switchValkeyTLSAtPod runs switchValkeyTLS as kvPlatformUser: CONFIG SET is
 // an @admin verb the tenant's default user cannot run.
-func switchValkeyTLSAtPod(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, on bool) (bool, error) {
-	return withPlatformValkey(ctx, pod, platform, func(ctx context.Context, c *redis.Client) (bool, error) {
-		return switchValkeyTLS(ctx, c, on)
+func switchValkeyTLSAtPod(ctx context.Context, pod *corev1.Pod, platform *corev1.Secret, on bool) error {
+	_, err := withPlatformValkey(ctx, pod, platform, func(ctx context.Context, c *redis.Client) (struct{}, error) {
+		return struct{}{}, switchValkeyTLS(ctx, c, on)
 	})
+	return err
 }
 
-// switchValkeyTLS turns the TLS listener on or off in the running process and
-// reports whether it listens afterwards. Enabling sets the certificate files
-// first, then tls-port: Valkey loads the certificate when the port opens, and
-// refuses (keeping tls-port 0) while the files are missing. tls-port 0 closes
-// the listener. Neither changes the keyspace.
-func switchValkeyTLS(ctx context.Context, c *redis.Client, on bool) (bool, error) {
-	current, err := c.ConfigGet(ctx, "tls-port").Result()
-	if err != nil {
-		return false, err
-	}
-	listening := current["tls-port"] != "" && current["tls-port"] != "0"
-	if listening == on {
-		return listening, nil
-	}
+// switchValkeyTLS turns the TLS listener on or off in the running process.
+// Enabling sets the certificate files first, then tls-port: Valkey loads the
+// certificate when the port opens, and refuses (keeping tls-port 0) while the
+// files are missing. tls-port 0 closes the listener. Neither changes the
+// keyspace.
+func switchValkeyTLS(ctx context.Context, c *redis.Client, on bool) error {
 	if !on {
-		if err := c.ConfigSet(ctx, "tls-port", "0").Err(); err != nil {
-			return true, err
-		}
-		return false, nil
+		return c.ConfigSet(ctx, "tls-port", "0").Err()
 	}
 	config := valkeyTLSConfig()
 	files := []any{"CONFIG", "SET"}
@@ -194,11 +266,8 @@ func switchValkeyTLS(ctx context.Context, c *redis.Client, on bool) (bool, error
 		files = append(files, setting[0], setting[1])
 	}
 	if err := c.Do(ctx, files...).Err(); err != nil {
-		return false, err
+		return err
 	}
 	port := config[len(config)-1]
-	if err := c.ConfigSet(ctx, port[0], port[1]).Err(); err != nil {
-		return false, err
-	}
-	return true, nil
+	return c.ConfigSet(ctx, port[0], port[1]).Err()
 }

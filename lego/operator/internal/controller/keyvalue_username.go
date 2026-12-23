@@ -50,7 +50,7 @@ import (
 // annotKVUsername records on the StatefulSet the credential revision and the
 // server process (persistenceProcess) ACL SETUSER gave the store's id user to,
 // so a settled store is not dialed again until its server restarts. Not on the
-// pod: the operator may change no pod annotation (annotKVMaxclients).
+// pod: the operator may not write it there (annotKVMaxclients).
 const annotKVUsername = "app.bex.co/valkey-username"
 
 // reconcileKeyValueUsername brings the store's id user to the server it runs

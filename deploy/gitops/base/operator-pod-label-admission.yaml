@@ -33,7 +33,7 @@
 # reaches it without restarting it. They change nothing the kubelet runs;
 # removing one is still denied, and every other rule still holds for that pod.
 #
-# The disk grow nudge is the last exception (w6/m557): on a pod mounting a
+# The disk grow nudge is another (w6/m557): on a pod mounting a
 # persistent disk (a volume named disk backed by a claim), the operator may set
 # or change app.bex.co/disk-resize-requested (annotDiskResizeRequested). The
 # kubelet grows a mounted volume only when it syncs the volume's pod, so a grow
@@ -41,6 +41,15 @@
 # annotation starts that sync at once, like zot's reload stamp. It changes
 # nothing the kubelet runs; removing it is still denied, and every other rule
 # still holds for that pod.
+#
+# The Key Value certificate nudge is the last exception (w3-routine/272): on a
+# pod running a store's Valkey (a container named valkey) with its certificate
+# mounted (a volume named public-tls from a Secret), the operator may set or
+# change app.bex.co/kv-tls-switch (annotKVTLSSwitch). It makes the kubelet
+# project a certificate issued since the pod started at once, so the store's
+# external listener opens without Valkey logging errors about missing files. It
+# changes nothing the kubelet runs; removing it is still denied, and every other
+# rule still holds for that pod.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -81,11 +90,16 @@ spec:
       expression: >-
         object.spec.?volumes.orValue([]).exists(v, v.name == 'disk' && has(v.persistentVolumeClaim))
         ? ['app.bex.co/disk-resize-requested'] : []
+    - name: keyValueTLS
+      expression: >-
+        object.spec.containers.exists(c, c.name == 'valkey') &&
+        object.spec.?volumes.orValue([]).exists(v, v.name == 'public-tls' && has(v.secret))
+        ? ['app.bex.co/kv-tls-switch'] : []
   validations:
     - expression: object.spec == oldObject.spec
       message: the operator may relabel a pod but never change its spec
     - expression: >-
-        variables.annotations.all(k, k in variables.zotReload || k in variables.edgeCacheControl || k in variables.diskGrow ||
+        variables.annotations.all(k, k in variables.zotReload || k in variables.edgeCacheControl || k in variables.diskGrow || k in variables.keyValueTLS ||
           (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k])) &&
         variables.oldAnnotations.all(k, k in variables.annotations) &&
         object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) && object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])

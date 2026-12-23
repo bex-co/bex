@@ -18,12 +18,15 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -80,8 +83,8 @@ func useStaticTLSLayout(t *testing.T, cl client.Client, kv *appv1alpha1.KeyValue
 	}
 }
 
-// runtimeTLSFixture is a store reconciled through a fake API server, with the
-// runtime switch stubbed to record each call.
+// runtimeTLSFixture is a store reconciled through a fake API server, with its
+// server's TLS listener stubbed to record each switch.
 type runtimeTLSFixture struct {
 	t        *testing.T
 	ctx      context.Context
@@ -93,6 +96,11 @@ type runtimeTLSFixture struct {
 	calls    []bool
 	template *corev1.PodTemplateSpec
 	spec     *appsv1.StatefulSetSpec
+
+	listening bool     // the server's TLS listener is open
+	switchErr error    // what a switch fails with
+	nudges    []string // each annotKVTLSSwitch written to the pod
+	nudgeErr  error    // what the API server refuses that write with
 }
 
 func newRuntimeTLSFixture(t *testing.T) *runtimeTLSFixture {
@@ -111,14 +119,33 @@ func newRuntimeTLSFixture(t *testing.T) *runtimeTLSFixture {
 			}
 			return c.Create(ctx, obj, opts...)
 		},
-	}).Build()
-	f.r = &KeyValueReconciler{Client: f.cl, Scheme: f.cl.Scheme(), KvDomain: "kv.example.test", ClusterIssuer: "letsencrypt-prod",
-		switchTLS: func(_ context.Context, pod *corev1.Pod, platform *corev1.Secret, on bool) (bool, error) {
-			if pod.Status.PodIP != "10.0.0.7" || platform.Name != "cache-kv-platform" {
-				t.Fatalf("switch dialed pod %q as %q", pod.Status.PodIP, platform.Name)
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, ok := obj.(*corev1.Pod); ok {
+				if f.nudgeErr != nil {
+					return f.nudgeErr
+				}
+				f.nudges = append(f.nudges, obj.GetAnnotations()[annotKVTLSSwitch])
 			}
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	}).Build()
+	dialed := func(pod *corev1.Pod, platform *corev1.Secret) {
+		if pod.Status.PodIP != "10.0.0.7" || platform.Name != "cache-kv-platform" {
+			t.Fatalf("dialed pod %q as %q", pod.Status.PodIP, platform.Name)
+		}
+	}
+	f.r = &KeyValueReconciler{Client: f.cl, Scheme: f.cl.Scheme(), KvDomain: "kv.example.test", ClusterIssuer: "letsencrypt-prod",
+		readTLS: func(_ context.Context, pod *corev1.Pod, platform *corev1.Secret) (bool, error) {
+			dialed(pod, platform)
+			return f.listening, nil
+		},
+		switchTLS: func(_ context.Context, pod *corev1.Pod, platform *corev1.Secret, on bool) error {
+			dialed(pod, platform)
 			f.calls = append(f.calls, on)
-			return on, nil
+			if f.switchErr == nil {
+				f.listening = on
+			}
+			return f.switchErr
 		}}
 	return f
 }
@@ -191,6 +218,25 @@ func (f *runtimeTLSFixture) issueCertificate() {
 	}
 }
 
+// renewCertificate stands in for cert-manager writing the Secret again.
+func (f *runtimeTLSFixture) renewCertificate() {
+	f.t.Helper()
+	secret := f.certificateSecret()
+	secret.Data[corev1.TLSCertKey] = append(secret.Data[corev1.TLSCertKey], '+')
+	if err := f.cl.Update(f.ctx, secret); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *runtimeTLSFixture) certificateSecret() *corev1.Secret {
+	f.t.Helper()
+	secret := &corev1.Secret{}
+	if err := f.cl.Get(f.ctx, types.NamespacedName{Name: keyValueTLSName(f.kv), Namespace: "default"}, secret); err != nil {
+		f.t.Fatal(err)
+	}
+	return secret
+}
+
 func (f *runtimeTLSFixture) certificateErr() error {
 	c := &unstructured.Unstructured{}
 	c.SetGroupVersionKind(certManagerCertificateGVK)
@@ -221,6 +267,10 @@ func (f *runtimeTLSFixture) lastCall() any {
 // process once the Secret exists, and disabling closes it; neither changes the
 // pod template, so the StatefulSet never rolls and the keyspace survives.
 func TestKeyValueRuntimeTLSSwitchRestartsNothing(t *testing.T) {
+	synctest.Test(t, testKeyValueRuntimeTLSSwitchRestartsNothing)
+}
+
+func testKeyValueRuntimeTLSSwitchRestartsNothing(t *testing.T) {
 	f := newRuntimeTLSFixture(t)
 	f.reconcileTwice()
 	if err := f.certificateErr(); !apierrors.IsNotFound(err) {
@@ -246,6 +296,8 @@ func TestKeyValueRuntimeTLSSwitchRestartsNothing(t *testing.T) {
 	}
 	f.issueCertificate()
 	f.reconcileTwice()
+	time.Sleep(kvTLSProjectionWait)
+	f.reconcileTwice()
 	f.unrolled("opening the listener")
 	if !f.kv.Status.TLSListener || f.lastCall() != true || f.kv.Status.Phase == appv1alpha1.KVPhaseFailed {
 		t.Fatalf("issued certificate: status %+v, switch calls %v", f.kv.Status, f.calls)
@@ -267,6 +319,128 @@ func TestKeyValueRuntimeTLSSwitchRestartsNothing(t *testing.T) {
 	if !f.kv.Status.TLSListener || f.lastCall() != true {
 		t.Fatalf("re-enabled store: status %+v, switch calls %v", f.kv.Status, f.calls)
 	}
+}
+
+// publicTLSFixture is a serving store with external access on and its
+// certificate just issued, before the pass that sees it.
+func publicTLSFixture(t *testing.T) *runtimeTLSFixture {
+	f := newRuntimeTLSFixture(t)
+	f.reconcileTwice()
+	f.startPod()
+	f.setPublic(true)
+	if len(f.nudges) != 0 || len(f.calls) != 0 {
+		t.Fatalf("before the certificate: nudges %q, switch calls %v", f.nudges, f.calls)
+	}
+	f.issueCertificate()
+	return f
+}
+
+// expect asserts how many times the kubelet was asked for the certificate,
+// each switch of the server, and whether the store reports its listener.
+func (f *runtimeTLSFixture) expect(step string, nudges int, calls []bool, listening bool) {
+	f.t.Helper()
+	if len(f.nudges) != nudges || !slices.Equal(f.calls, calls) || f.kv.Status.TLSListener != listening {
+		f.t.Fatalf("%s: nudges %q, want %d; switch calls %v, want %v; listener %v, want %v",
+			step, f.nudges, nudges, f.calls, calls, f.kv.Status.TLSListener, listening)
+	}
+	f.unrolled(step)
+	if !listening && (f.result.RequeueAfter == 0 || f.result.RequeueAfter > kvRuntimePendingRequeue) {
+		f.t.Fatalf("%s: a pending listener requeues after %v", step, f.result.RequeueAfter)
+	}
+}
+
+// w3-routine/272: a server told to open its listener before the kubelet has
+// projected the certificate writes four error lines to the customer's log. The
+// operator annotates the pod once per certificate, which brings the files, and
+// opens the listener only after giving the kubelet the time to.
+func TestKeyValueTLSListenerOpensOnceTheCertificateIsProjected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := publicTLSFixture(t)
+		f.reconcileTwice()
+		f.expect("the certificate's first passes", 1, nil, false)
+		if version, _, _ := strings.Cut(f.nudges[0], " "); version != f.certificateSecret().ResourceVersion {
+			t.Fatalf("the pod was asked for %q, want the Secret's version %s", f.nudges[0], f.certificateSecret().ResourceVersion)
+		}
+		time.Sleep(kvTLSProjectionWait - time.Second)
+		f.reconcileTwice()
+		f.expect("passes within the wait", 1, nil, false)
+		time.Sleep(time.Second)
+		f.reconcileTwice()
+		f.expect("after the wait", 1, []bool{true}, true)
+
+		f.renewCertificate()
+		f.reconcileTwice()
+		f.expect("a renewal under an open listener", 1, []bool{true}, true)
+
+		f.setPublic(false)
+		f.setPublic(true)
+		f.expect("reopening with a certificate the pod was not asked for", 2, []bool{true, false}, false)
+		time.Sleep(kvTLSProjectionWait)
+		f.reconcileTwice()
+		f.expect("after its wait", 2, []bool{true, false, true}, true)
+
+		f.setPublic(false)
+		f.setPublic(true)
+		f.expect("reopening with the same certificate", 2, []bool{true, false, true, false, true}, true)
+	})
+}
+
+// A store restarted while public starts with the files and its listener open,
+// so its new pod is asked for nothing.
+func TestKeyValueTLSListenerAlreadyOpenAsksForNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := publicTLSFixture(t)
+		f.listening = true
+		f.reconcileTwice()
+		f.expect("a pod that started listening", 0, nil, true)
+	})
+}
+
+type valkeyRefusal string
+
+func (e valkeyRefusal) Error() string { return string(e) }
+func (valkeyRefusal) RedisError()     {}
+
+// A server that still refuses is asked again after kvTLSRefusedRetry, not on
+// every pass, and the kubelet is asked for the files again. One that could not
+// be reached wrote nothing to the customer's log, so the next pass retries.
+func TestKeyValueTLSListenerRetriesARefusalLater(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := publicTLSFixture(t)
+		f.reconcileTwice()
+		time.Sleep(kvTLSProjectionWait)
+		f.switchErr = valkeyRefusal("ERR CONFIG SET failed (possibly related to argument 'tls-port') - Unable to update TLS configuration. Check server logs.")
+		f.reconcileTwice()
+		f.expect("the refusal", 2, []bool{true}, false)
+		for range 5 {
+			time.Sleep(kvRuntimePendingRequeue)
+			f.reconcileTwice()
+		}
+		f.expect("passes after the refusal", 2, []bool{true}, false)
+
+		f.switchErr = errors.New("dial tcp 10.0.0.7:6379: i/o timeout")
+		time.Sleep(kvRuntimePendingRequeue)
+		f.reconcileTwice()
+		f.expect("an unreachable server", 2, []bool{true, true, true}, false)
+		f.switchErr = nil
+		f.reconcileTwice()
+		f.expect("the retry", 2, []bool{true, true, true, true}, true)
+	})
+}
+
+// A pod the operator may not annotate gets the files on the kubelet's own
+// schedule, so its listener is tried on every pass and still opens.
+func TestKeyValueTLSListenerOpensWithoutTheAnnotation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := publicTLSFixture(t)
+		f.nudgeErr = apierrors.NewForbidden(corev1.Resource("pods"), "cache-kv-0", errors.New("denied by policy"))
+		f.switchErr = valkeyRefusal("ERR CONFIG SET failed")
+		f.reconcileTwice()
+		f.expect("a denied annotation", 0, []bool{true, true}, false)
+		f.switchErr = nil
+		f.reconcileTwice()
+		f.expect("once the files are there", 0, []bool{true, true, true}, true)
+	})
 }
 
 // TestKeyValueTLSWrapperStartsTheListenerFromTheMountedCertificate runs the
