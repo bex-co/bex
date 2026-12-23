@@ -25,7 +25,10 @@ name: CloudNativePG operator qualification (kind)
 # database keeps the en_US.UTF8 locale it was made with, its text order and an
 # intact text index (w8-routine/m983). Then TestStandbyProbesASilentPrimaryOnCNPG:
 # a standby streams with TCP keepalives, and the old primary rejoins after a
-# switchover (patch 0006, w1/m1202). A CloudNativePG bump that loses one of bex's patches fails here
+# switchover (patch 0006, w1/m1202). Then TestRetiredCredentialsOnCNPG: a
+# deleted Postgres login is refused whatever it owns or was granted (w4/m179),
+# and a rotated default credential reaches every earlier one's tables (w5/m265).
+# A CloudNativePG bump that loses one of bex's patches fails here
 # before it reaches production. Both architectures: production's nodes are amd64, local
 # clusters arm64.
 #
@@ -47,6 +50,8 @@ on:
       - "deploy/helm-artifacts.lock"
       - "deploy/pg-operand/matrix.json"
       - "lego/operator/internal/controller/database_operand.go"
+      - "lego/operator/internal/controller/database_roles.go"
+      - "lego/operator/internal/controller/database_credentials_cnpg_test.go"
       - "lego/operator/internal/controller/database_exports.go"
       - "lego/operator/internal/controller/database_operand_test.go"
       - "lego/operator/internal/controller/database_operand_cnpg_test.go"
@@ -68,6 +73,8 @@ on:
       - "deploy/helm-artifacts.lock"
       - "deploy/pg-operand/matrix.json"
       - "lego/operator/internal/controller/database_operand.go"
+      - "lego/operator/internal/controller/database_roles.go"
+      - "lego/operator/internal/controller/database_credentials_cnpg_test.go"
       - "lego/operator/internal/controller/database_exports.go"
       - "lego/operator/internal/controller/database_operand_test.go"
       - "lego/operator/internal/controller/database_operand_cnpg_test.go"

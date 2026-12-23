@@ -12,9 +12,11 @@
 # TestMajorUpgradeUpdatesExtensionsOnCNPG (an in-place 16 -> 18 upgrade that
 # updates extensions, w3/m724, keeps pg_ivm's views maintained, w8/m110,
 # preserves pg_similarity, w3/m806, and keeps the en_US.UTF8 locale,
-# w8-routine/m983) and
+# w8-routine/m983),
 # TestStandbyProbesASilentPrimaryOnCNPG (a standby streams with TCP keepalives,
-# and the old primary rejoins after a switchover, w1/m1202),
+# and the old primary rejoins after a switchover, w1/m1202) and
+# TestRetiredCredentialsOnCNPG (a deleted login is refused whatever it owns, and
+# the default credential reaches every earlier one's tables, w4/m179, w5/m265),
 # unless BEX_CNPG_QUALIFY_TEST names others (a regular expression's
 # alternatives), such as TestOwnerPgauditAcrossRestartOnCNPG, the restart step
 # alone.
@@ -46,7 +48,7 @@ die() {
 
 operator=${1:-pinned}
 major=${BEX_CNPG_MAJORS:-18}
-test_name=${BEX_CNPG_QUALIFY_TEST:-TestApplicationDatabaseExtensionsOnCNPG|TestAnExistingDatabaseMovesOntoTheOperandOnCNPG|TestMajorUpgradeUpdatesExtensionsOnCNPG|TestStandbyProbesASilentPrimaryOnCNPG}
+test_name=${BEX_CNPG_QUALIFY_TEST:-TestApplicationDatabaseExtensionsOnCNPG|TestAnExistingDatabaseMovesOntoTheOperandOnCNPG|TestMajorUpgradeUpdatesExtensionsOnCNPG|TestStandbyProbesASilentPrimaryOnCNPG|TestRetiredCredentialsOnCNPG}
 cluster=${BEX_CNPG_QUALIFY_CLUSTER:-bex-cnpg-qualify}
 node_image=kindest/node:v1.36.1
 
