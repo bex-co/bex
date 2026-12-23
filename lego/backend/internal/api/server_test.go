@@ -213,6 +213,12 @@ func buildHandler(t *testing.T, srv *Server) http.Handler {
 	return validatingRenderResponses(t, muxes.rest, srv.wrapMuxes(muxes), unconfiguredSources(srv)...)
 }
 
+// currentHour is the start of the hour this test runs in. A test that sends a
+// startTime to the logs reads dates it from here: they judge it by the real
+// clock, not Base.Clock, and refuse one more than 30 days back, so a fixed
+// date passes only until then.
+func currentHour() time.Time { return time.Now().UTC().Truncate(time.Hour) }
+
 func do(t *testing.T, h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	var r *http.Request

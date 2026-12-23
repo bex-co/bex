@@ -623,7 +623,8 @@ func TestCompleterFailsAnUnreadableTurnPastItsCeiling(t *testing.T) {
 // Each status read is bounded at 10 s, and a read cut off by that bound
 // counts as transient.
 func TestCompleterBoundsEachStatusRead(t *testing.T) {
-	c, _, lc, id := completerFixture("", context.DeadlineExceeded)
+	c, st, lc, id := completerFixture("", context.DeadlineExceeded)
+	c.Now = func() time.Time { return st.now } // the row's clock: on the real one the turn would pass its deadline
 	c.Reconcile(context.Background())
 	if lc.statusReadBudget <= 0 || lc.statusReadBudget > 10*time.Second {
 		t.Fatalf("status read budget = %v, want at most 10s", lc.statusReadBudget)
@@ -705,6 +706,7 @@ func TestCompleterBoundsContinuousAmbiguousStatusFailure(t *testing.T) {
 
 func TestCompleterPrunesStatusFailureForSessionThatLeftActiveSet(t *testing.T) {
 	c, st, _, id := completerFixture("", transientReadErr)
+	c.Now = func() time.Time { return st.now } // the row's clock: on the real one the turn would pass its deadline
 	c.Reconcile(context.Background())
 	if len(c.statusFailures) != 1 {
 		t.Fatalf("status failure streaks=%d, want 1", len(c.statusFailures))

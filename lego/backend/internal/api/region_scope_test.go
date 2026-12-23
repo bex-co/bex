@@ -66,7 +66,7 @@ func (p regionScopeProjects) ListProjectServices(context.Context, string) ([]sto
 // only the frankfurt service.
 func TestProjectScopeReadsEveryRegionAndRegionStillFilters(t *testing.T) {
 	const ws = "tea-region426"
-	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	now := currentHour()
 	start := now.Add(-time.Hour).Format(time.RFC3339)
 	end := now.Format(time.RFC3339)
 	prjID := ids.New(ids.Project)
@@ -406,7 +406,7 @@ func TestProjectViewReadsEveryRegionUnlessItNamesOne(t *testing.T) {
 // its own refusal, never a 400 that would name its region.
 func TestNamedResourcesInTwoRegionsReadTogether(t *testing.T) {
 	const ws = "tea-region428"
-	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	now := currentHour()
 	start := now.Add(-time.Hour).Format(time.RFC3339)
 	end := now.Format(time.RFC3339)
 	oregonID := ids.New(ids.Service)
@@ -616,7 +616,7 @@ func TestNamedResourcesInTwoRegionsReadTogether(t *testing.T) {
 // lists no region for it.
 func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 	const ws = "tea-region800"
-	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	now := currentHour()
 	start := now.Add(-time.Hour).Format(time.RFC3339)
 	end := now.Format(time.RFC3339)
 	prjID := ids.New(ids.Project)

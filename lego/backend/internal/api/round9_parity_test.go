@@ -202,9 +202,7 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 		Spec:       appv1alpha1.KeyValueSpec{Plan: "free", StorageGB: 2},
 	}
 
-	// The logs reads judge startTime by the real clock and refuse one more
-	// than 30 days back, so a fixed date here expires.
-	now := time.Now().UTC().Truncate(time.Hour)
+	now := currentHour()
 	ts := now.Add(-10 * time.Minute).Format(time.RFC3339)
 	start := now.Add(-time.Hour).Format(time.RFC3339)
 	end := now.Format(time.RFC3339)

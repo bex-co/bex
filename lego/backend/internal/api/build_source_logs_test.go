@@ -43,7 +43,7 @@ import (
 // Render's OpenAPI request validator, Loki query/label-values builders,
 // GraphQL, MCP, and scoped API key permissions (KeyMonitoringLogs).
 func TestBuildSourceLogsEndToEndThroughComposedServer(t *testing.T) {
-	at := time.Date(2026, 11, 23, 18, 0, 0, 0, time.UTC)
+	at := currentHour()
 	ws := "tea-a"
 	bdsID := ids.New(ids.BuildSource)
 	dep1 := ids.New(ids.Deploy)
@@ -187,7 +187,11 @@ func TestBuildSourceLogsEndToEndThroughComposedServer(t *testing.T) {
 			t.Errorf("Build Source narration leaked runtime line: %q", l.Message)
 		}
 	}
-	for _, want := range []string{"==> Build queued", "==> Building from https://github.com/bex-co/monorepo@2222222", "building monorepo artifact", "==> Build succeeded 🎉"} {
+	// Only deploys created before 2026-12-06 open with this line (w6/226).
+	if slices.Contains(messages, "==> Build queued") {
+		t.Errorf("REST logs open with bex's own queued line: %v", messages)
+	}
+	for _, want := range []string{"==> Building from https://github.com/bex-co/monorepo@2222222", "building monorepo artifact", "==> Build succeeded 🎉"} {
 		if !slices.Contains(messages, want) {
 			t.Errorf("REST logs missing %q: %v", want, messages)
 		}
