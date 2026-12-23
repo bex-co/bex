@@ -21,6 +21,9 @@ const SETTINGS_GUARD_MESSAGES: ReadonlyMap<number, string> = new Map([
   [4100002, "auth.settingsGuardUnlinkRefused"],
 ]);
 
+/** The guard's refusal of linking a provider before the email is verified. */
+const LINK_UNVERIFIED_MESSAGE_ID = 4100004;
+
 /** The workspace names a guard refusal carries, or null when it carries none. */
 function guardWorkspaces(message: UiText): string[] | null {
   const workspaces = (message.context as { workspaces?: unknown } | undefined)
@@ -47,6 +50,9 @@ export function useOryMessageText(message: UiText): string {
   // knows no such id and would show its English text in every language.
   if (message.id === SUBMIT_THROTTLED_MESSAGE_ID) {
     return t("auth.submitThrottled");
+  }
+  if (message.id === LINK_UNVERIFIED_MESSAGE_ID) {
+    return t("auth.settingsGuardLinkUnverified");
   }
   const key = SETTINGS_GUARD_MESSAGES.get(message.id);
   const names = key ? guardWorkspaces(message) : null;

@@ -662,6 +662,11 @@ const jaAuth: Record<string, TranslationEntry> = {
     description:
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
+  "auth.settingsGuardLinkUnverified": {
+    message: "別のログイン方法を連携する前に、メールアドレスを確認してください。",
+    description:
+      "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
   "auth.submitThrottled": {
     message: "試行回数が多すぎます。数分後にもう一度お試しください。",
     description:

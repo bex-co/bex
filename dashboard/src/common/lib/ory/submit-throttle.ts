@@ -21,7 +21,7 @@ import type { UiNode, UiText } from "@ory/client-fetch";
 
 /**
  * bex's id for the message. Kratos leaves the 41xxxxx range to integrations
- * (4100001 and 4100002 are the settings guard's), so no Kratos message and
+ * (4100001, 4100002 and 4100004 are the settings guard's), so no Kratos message and
  * no Ory translation shares it; `ory-message-text.ts` words it.
  */
 export const SUBMIT_THROTTLED_MESSAGE_ID = 4100003;

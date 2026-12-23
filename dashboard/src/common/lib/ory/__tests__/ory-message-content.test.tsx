@@ -103,6 +103,26 @@ describe("the settings guard's refusals in account settings (w7/m465)", () => {
     );
   });
 
+  it("words the refusal to link a provider before the email is verified", async () => {
+    const LINK_REFUSED: UiText = {
+      id: 4100004,
+      type: "error",
+      text: "Verify your email address before you connect another way to sign in.",
+      context: {},
+    };
+    const { unmount } = inOry(<Toast id="t1" message={LINK_REFUSED} />);
+    expect(screen.getByTestId("ory/message/4100004")).toHaveTextContent(
+      LINK_REFUSED.text,
+    );
+    unmount();
+
+    await i18n.changeLanguage("zh");
+    inOry(<Toast id="t1" message={LINK_REFUSED} />, "zh");
+    expect(screen.getByTestId("ory/message/4100004")).toHaveTextContent(
+      "请先验证你的邮箱地址，再关联其他登录方式。",
+    );
+  });
+
   it("keeps the server's text for a refusal that names no workspace", () => {
     inOry(<Content message={{ ...EMAIL_REFUSED, context: {} }} />);
     expect(screen.getByTestId("ory/message/4100001")).toHaveTextContent(

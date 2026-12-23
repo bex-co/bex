@@ -660,6 +660,11 @@ const ruAuth: Record<string, TranslationEntry> = {
     description:
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
+  "auth.settingsGuardLinkUnverified": {
+    message: "Подтвердите адрес электронной почты, прежде чем подключать другой способ входа.",
+    description:
+      "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
+  },
   "auth.submitThrottled": {
     message: "Слишком много попыток. Повторите попытку через несколько минут.",
     description:
