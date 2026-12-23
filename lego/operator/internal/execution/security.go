@@ -58,10 +58,12 @@ const (
 	// LabelFreePlan marks the pods of a free-plan App. The platform's
 	// deny-free-plan-smtp-egress policy (deploy/gitops/base/tenant-node-egress.yaml)
 	// selects it to refuse outbound TCP 25/465/587, as Render does for free
-	// instances (w8/m127). Paid Apps carry no label, so their templates are
-	// unchanged.
-	LabelFreePlan = "app.bex.co/free-plan"
-	FreePlanValue = "true"
+	// instances (w8/m127), and the egress meter gives it Render's Free
+	// outbound connection cap (w41/m8). Paid Apps carry no label, so their
+	// templates are unchanged. It aliases the canonical key in lego/types
+	// (v1alpha1), which the meter reads without importing this package.
+	LabelFreePlan = appv1alpha1.LabelFreePlan
+	FreePlanValue = appv1alpha1.FreePlanValue
 	// LabelPrivateNetwork marks a pod that sends private network traffic but
 	// receives none. On Render, background workers, cron jobs and free
 	// instances "can send private network requests, but they can't receive

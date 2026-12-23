@@ -6,15 +6,15 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The mechanism: a per-Pod bound on new outbound connections in the node's netfilter, proven on kind | 1h | — |
-| [t002](t002.md) | A service instance holds 800 concurrent outbound connections on Free and 3,000 on a paid plan | 1h30m | t001 |
-| [t003](t003.md) | A sandbox holds 4,096 under `allow-all` and 1,024 under `allow-list`, its brokered 443 included | 1h | t002 |
+| [t001](done/t001.md) | The mechanism: a per-Pod bound on new outbound connections in the node's netfilter, proven on kind — **DONE** | 1h | — |
+| [t002](done/t002.md) | A service instance holds 800 concurrent outbound connections on Free and 3,000 on a paid plan — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | A sandbox holds 4,096 under `allow-all` and 1,024 under `allow-list`, its brokered 443 included — **DONE** | 1h | t002 |
 | [t004](t004.md) | The kind matrix proves every cap and the private-network exemption | 1h15m | t002, t003 |
 | [t005](t005.md) | The user settles a sandbox's port `465`, and the row records the answer | 15m | — |
-| [t006](t006.md) | ADR022, ADR104, ADR122, ADR018 and the docs ledger state the caps | 30m | t004 |
-| [t007](t007.md) | Render parity | 30m | t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007 |
+| [t006](done/t006.md) | ADR022, ADR104, ADR122, ADR018 and the docs ledger state the caps — **DONE** | 30m | t004 |
+| [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
 | [t010](t010.md) | Production walk in `bex-canary` | 45m | t008, t009 |
 | [t011](t011.md) | Closeout | 10m | t005, t010 |
 
@@ -23,11 +23,11 @@ Total: **11 tasks, about 7h40m**.
 ## Definition of done
 
 - **Instances.** A web service, private service, background worker, cron run or pre-deploy Job on a paid plan opens 3,000 concurrent TCP connections to one internet destination and its 3,001st fails (refused or timed out), while the 3,000 keep exchanging data. A Free web service's 801st fails the same way. Closing connections frees room for new ones.
-- **Sandboxes.** A `/v1/sandboxes` sandbox under `allow-all` opens 4,096 and its 4,097th fails; under `allow-list` its 1,025th fails, across all its allowed hostnames; under `deny-all` it still opens none. A group sandbox's TCP 443 through the credential broker counts toward the same budget, so no port mix gives a sandbox more than Render's number.
+- **Sandboxes.** A `/v1/sandboxes` sandbox under `allow-all` opens 4,096 and its 4,097th fails; under `allow-list` its 1,025th fails, across all its allowed hostnames; under `deny-all` it still opens none. A group sandbox's TCP 443 through the credential broker counts toward the same budget, so no port mix gives a sandbox more than Render's number. _Amended 2026-12-22 (t001, t003, measured on kind): the node cannot count a brokered connection as the sandbox's (Cilium marks traffic to its proxy `NOTRACK`, and Envoy reaches the gateway from `cilium_host`), and the broker holds that leg to the same per-sandbox number. That is an `allow-list` group sandbox's whole budget. One budget for an `allow-all` group sandbox's 443 and its other ports is [w41/018](../018.md), and the node-wide 1,024 of Cilium's Envoy that `allow-list` sandboxes outside a group share is [w41/019](../019.md)._
 - **Uncounted.** Connections to the pod and Service ranges, RFC 1918 and the nodes' addresses (a same-workspace private service, cluster DNS) are not counted: an instance holding its cap still reaches its private services. An agent session's sandbox, a build and platform pods are not capped.
 - **Proof.** `scripts/verify-egress-meter.sh` (or a sibling matrix the same workflow runs) shows each line above on kind under production's Cilium flags, and it fails when the bound is removed. w41 has no `dev-N` stack, so kind is the dev proof.
 - **Live.** On production, in `bex-canary`, a paid and a Free web service and an `allow-all` and an `allow-list` sandbox each fail at Render's next connection (t010).
-- **Port 465.** The ADR018 § Services & lifecycle: Outbound connection limits row records the user's answer on a sandbox's `465` (t005), and neither of the row's two `**Unsigned divergence:**` paragraphs on caps and ports remains. The third, on collected metadata, belongs to [w41/012](../012.md).
+- **Port 465.** The ADR018 § Services & lifecycle: Outbound connection limits row records the user's answer on a sandbox's `465` (t005), and neither of the row's two `**Unsigned divergence:**` paragraphs on caps and ports remains. The third, on collected metadata, belongs to [w41/012](../012.md). _Amended 2026-12-22: the caps paragraph is replaced. The two remainders it names instead belong to [w41/018](../018.md) and [w41/019](../019.md)._
 - **Suites.** `make test` and `make lint` (from `lego/operator/`), `bash scripts/gitops-validate.sh`, `bash scripts/docs-links-validate.sh`, and `go test ./internal/sshgateway/sandboxbroker/...` in `lego/backend` if t003 touches the broker.
 
 ## Source + Goal linkage

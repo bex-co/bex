@@ -41,9 +41,9 @@ func TestReconcilePodsMakesOneClusterWideNodeScopedList(t *testing.T) {
 	meter := &Meter{config: Config{NodeName: "node-a"}, client: client}
 	meter.config.defaults()
 
-	// The fake client records the list action before reconcile reaches the
-	// deliberately unavailable BPF maps in this unit test.
-	_ = meter.reconcilePods(context.Background())
+	if _, err := meter.observe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	var lists []ktesting.ListAction
 	for _, action := range client.Actions() {
 		if list, ok := action.(ktesting.ListAction); ok && list.GetResource().Resource == "pods" {
@@ -144,14 +144,14 @@ func TestDesiredPodResourcesUsesUIDToRejectStaleIPReuse(t *testing.T) {
 		}
 	}
 
-	if _, _, _, err := desiredPodResources([]corev1.Pod{
+	if _, _, _, err := resources([]corev1.Pod{
 		pod("old-uid", "srv-old"),
 		pod("new-uid", "srv-new"),
 	}); err == nil {
 		t.Fatal("concurrent IP reuse by different immutable UIDs must fail closed")
 	}
 
-	v4, _, expected, err := desiredPodResources([]corev1.Pod{pod("new-uid", "srv-new")})
+	v4, _, expected, err := resources([]corev1.Pod{pod("new-uid", "srv-new")})
 	if err != nil || expected != 1 {
 		t.Fatalf("replacement attribution = (%d, %v), want (1, nil)", expected, err)
 	}
@@ -179,7 +179,7 @@ func TestDesiredPodResourcesSkipsJobPodsWithoutAnAppID(t *testing.T) {
 		},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIPs: []corev1.PodIP{{IP: "10.244.1.12"}}},
 	}
-	v4, _, expected, err := desiredPodResources([]corev1.Pod{app, job})
+	v4, _, expected, err := resources([]corev1.Pod{app, job})
 	if err != nil || expected != 1 || len(v4) != 1 {
 		t.Fatalf("attribution = (%v, expected %d, %v), want only the App pod", v4, expected, err)
 	}
@@ -198,7 +198,7 @@ func TestDesiredPodResourcesAttributesPreDeployEgress(t *testing.T) {
 		},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIPs: []corev1.PodIP{{IP: "10.244.1.13"}}},
 	}
-	v4, _, expected, err := desiredPodResources([]corev1.Pod{pre})
+	v4, _, expected, err := resources([]corev1.Pod{pre})
 	if err != nil || expected != 1 {
 		t.Fatalf("attribution = (%d, %v), want (1, nil)", expected, err)
 	}
@@ -212,7 +212,7 @@ func TestDesiredPodResourcesRejectsMissingStableIdentity(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "no-uid", Namespace: "default", Labels: map[string]string{PodLabelApp: "web", PodLabelAppID: "srv-one"}},
 		Status:     corev1.PodStatus{Phase: corev1.PodRunning, PodIPs: []corev1.PodIP{{IP: "10.244.1.10"}}},
 	}
-	if _, _, _, err := desiredPodResources([]corev1.Pod{pod}); err == nil {
+	if _, _, _, err := resources([]corev1.Pod{pod}); err == nil {
 		t.Fatal("pod without UID must fail source health")
 	}
 }
@@ -240,7 +240,7 @@ func sandboxPod(name, namespace string, uid types.UID, ip string, extra map[stri
 // is the workspace's, keyed by the sandbox namespace and one constant app id so
 // the series count follows workspaces, not short-lived sandboxes.
 func TestDesiredPodResourcesAttributesSandboxPodToItsWorkspace(t *testing.T) {
-	v4, _, expected, err := desiredPodResources([]corev1.Pod{
+	v4, _, expected, err := resources([]corev1.Pod{
 		sandboxPod("one", "tea-aaa-sandbox", "uid-1", "10.244.5.7", nil),
 	})
 	if err != nil || expected != 1 {
@@ -253,7 +253,7 @@ func TestDesiredPodResourcesAttributesSandboxPodToItsWorkspace(t *testing.T) {
 }
 
 func TestDesiredPodResourcesSandboxesOfAWorkspaceShareOneKey(t *testing.T) {
-	v4, _, expected, err := desiredPodResources([]corev1.Pod{
+	v4, _, expected, err := resources([]corev1.Pod{
 		sandboxPod("one", "tea-aaa-sandbox", "uid-1", "10.244.5.7", nil),
 		sandboxPod("two", "tea-aaa-sandbox", "uid-2", "10.244.5.8", nil),
 		sandboxPod("three", "tea-aaa-sandbox", "uid-3", "10.244.5.9", nil),
@@ -273,7 +273,7 @@ func TestDesiredPodResourcesSandboxesOfAWorkspaceShareOneKey(t *testing.T) {
 
 // An App pod is attributed exactly as before, next to a sandbox pod.
 func TestDesiredPodResourcesKeepsAppPodsBesideSandboxPods(t *testing.T) {
-	v4, _, expected, err := desiredPodResources([]corev1.Pod{
+	v4, _, expected, err := resources([]corev1.Pod{
 		appPod("web-1", "tea-aaa", "uid-app", "srv-one", "10.244.1.20"),
 		sandboxPod("one", "tea-aaa-sandbox", "uid-sbx", "10.244.5.7", nil),
 	})
@@ -302,7 +302,7 @@ func TestDesiredPodResourcesSkipsPodsThatAreNeitherAppNorSandbox(t *testing.T) {
 		// a hosting namespace.
 		testPod("misplaced", "tea-aaa", "uid-5", "10.244.1.30", map[string]string{PodLabelSandboxID: "sbx-x"}),
 	}
-	v4, v6, expected, err := desiredPodResources(pods)
+	v4, v6, expected, err := resources(pods)
 	if err != nil || expected != 0 || len(v4) != 0 || len(v6) != 0 {
 		t.Fatalf("attribution = (%v, %v, expected %d, %v), want nothing attributed and no error", v4, v6, expected, err)
 	}
@@ -317,7 +317,7 @@ func TestDesiredPodResourcesSkipsAgentSessionSandboxes(t *testing.T) {
 	delete(session.Labels, PodLabelSandboxID)
 	// Belt and braces: the session label wins even beside a sandbox id.
 	both := sandboxPod("session-and-id", "tea-aaa-sandbox", "uid-2", "10.244.5.31", map[string]string{PodLabelAgentSession: "ses-1"})
-	v4, _, expected, err := desiredPodResources([]corev1.Pod{session, both})
+	v4, _, expected, err := resources([]corev1.Pod{session, both})
 	if err != nil || expected != 0 || len(v4) != 0 {
 		t.Fatalf("attribution = (%v, expected %d, %v), want agent-session pods skipped", v4, expected, err)
 	}
@@ -329,7 +329,7 @@ func TestDesiredPodResourcesSkipsTerminalSandboxPods(t *testing.T) {
 		pod.Status.Phase = phase
 		app := appPod("web-1", "tea-aaa", "uid-2", "srv-one", "10.244.1.40")
 		app.Status.Phase = phase
-		v4, _, expected, err := desiredPodResources([]corev1.Pod{pod, app})
+		v4, _, expected, err := resources([]corev1.Pod{pod, app})
 		if err != nil || expected != 0 || len(v4) != 0 {
 			t.Fatalf("%s pods attribution = (%v, expected %d, %v), want none", phase, v4, expected, err)
 		}
@@ -339,7 +339,7 @@ func TestDesiredPodResourcesSkipsTerminalSandboxPods(t *testing.T) {
 	gone := sandboxPod("old", "tea-aaa-sandbox", "uid-old", "10.244.5.41", nil)
 	gone.Status.Phase = corev1.PodFailed
 	live := sandboxPod("new", "tea-aaa-sandbox", "uid-new", "10.244.5.41", nil)
-	if _, _, expected, err := desiredPodResources([]corev1.Pod{gone, live}); err != nil || expected != 1 {
+	if _, _, expected, err := resources([]corev1.Pod{gone, live}); err != nil || expected != 1 {
 		t.Fatalf("IP reuse after a terminal sandbox = (%d, %v), want (1, nil)", expected, err)
 	}
 }
@@ -362,20 +362,20 @@ func TestDesiredPodResourcesSandboxIPReuseByTwoUIDsFailsClosed(t *testing.T) {
 		},
 	}
 	for name, pods := range cases {
-		if _, _, _, err := desiredPodResources(pods); err == nil {
+		if _, _, _, err := resources(pods); err == nil {
 			t.Errorf("%s: one IP for two UIDs must fail closed", name)
 		}
 	}
 	// The same pod listed twice is not a conflict.
 	same := sandboxPod("a", "tea-aaa-sandbox", "uid-a", "10.244.5.50", nil)
-	if _, _, expected, err := desiredPodResources([]corev1.Pod{same, same}); err != nil || expected != 2 {
+	if _, _, expected, err := resources([]corev1.Pod{same, same}); err != nil || expected != 2 {
 		t.Fatalf("one UID twice = (%d, %v), want (2, nil)", expected, err)
 	}
 }
 
 func TestDesiredPodResourcesRejectsSandboxPodWithoutStableIdentity(t *testing.T) {
 	pod := sandboxPod("no-uid", "tea-aaa-sandbox", "", "10.244.5.60", nil)
-	if _, _, _, err := desiredPodResources([]corev1.Pod{pod}); err == nil {
+	if _, _, _, err := resources([]corev1.Pod{pod}); err == nil {
 		t.Fatal("sandbox pod without UID must fail source health")
 	}
 }
@@ -383,7 +383,7 @@ func TestDesiredPodResourcesRejectsSandboxPodWithoutStableIdentity(t *testing.T)
 func TestDesiredPodResourcesAttributesDualStackSandboxPod(t *testing.T) {
 	pod := sandboxPod("dual", "tea-aaa-sandbox", "uid-1", "10.244.5.70", nil)
 	pod.Status.PodIPs = append(pod.Status.PodIPs, corev1.PodIP{IP: "fd00::70"})
-	v4, v6, expected, err := desiredPodResources([]corev1.Pod{pod})
+	v4, v6, expected, err := resources([]corev1.Pod{pod})
 	if err != nil || expected != 1 || len(v4) != 1 || len(v6) != 1 {
 		t.Fatalf("attribution = (%d v4, %d v6, expected %d, %v)", len(v4), len(v6), expected, err)
 	}
@@ -477,4 +477,11 @@ func TestCorruptCounterLossStateFailsMeterLoad(t *testing.T) {
 	if err := meter.Load(); err == nil {
 		t.Fatal("meter loaded with corrupt counter-loss state")
 	}
+}
+
+// resources is desiredPodResources' Pod-IP maps and attributed Pod count, the
+// shape the attribution tests above read.
+func resources(pods []corev1.Pod) (map[[4]byte]ResourceKey, map[[16]byte]ResourceKey, int, error) {
+	got, err := desiredPodResources(pods)
+	return got.v4, got.v6, got.expected, err
 }

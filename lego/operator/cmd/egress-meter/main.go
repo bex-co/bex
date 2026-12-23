@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"cmp"
 	"context"
 	"log"
 	"net/http"
@@ -48,9 +49,18 @@ func main() {
 	if err != nil {
 		log.Fatalf("egress-meter: kubernetes client: %v", err)
 	}
+	// BEX_EGRESS_CONNECTION_CAPS=off removes the node's outbound connection
+	// cap table (the kind matrix proves its check fails without it); the caps
+	// are on otherwise.
+	caps := cmp.Or(os.Getenv("BEX_EGRESS_CONNECTION_CAPS"), egressmeter.ConnCapsOn)
+	if caps != egressmeter.ConnCapsOn && caps != egressmeter.ConnCapsOff {
+		log.Fatalf("egress-meter: BEX_EGRESS_CONNECTION_CAPS=%q, want %q or %q",
+			caps, egressmeter.ConnCapsOn, egressmeter.ConnCapsOff)
+	}
 	meter := egressmeter.New(egressmeter.Config{
-		NodeName:      os.Getenv("BEX_EGRESS_NODE_NAME"),
-		ExcludedCIDRs: csv(os.Getenv("BEX_EGRESS_EXCLUDED_CIDRS")),
+		NodeName:       os.Getenv("BEX_EGRESS_NODE_NAME"),
+		ExcludedCIDRs:  csv(os.Getenv("BEX_EGRESS_EXCLUDED_CIDRS")),
+		ConnectionCaps: caps,
 	}, client)
 
 	registry := prometheus.NewRegistry()

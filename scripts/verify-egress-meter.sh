@@ -16,6 +16,11 @@
 # Isolated, non-casual live traffic matrix for outbound-bandwidth accounting.
 # It creates a three-node Cilium 1.20.5 kind cluster unless REUSE_CLUSTER=1,
 # runs every included and excluded byte path, then exercises source resets.
+# Its last stage holds each outbound connection cap Render documents
+# (render.com/docs/outbound-connections, w41/m8): 3,000 for a paid instance,
+# 800 for a Free one, 4,096 for an allow-all sandbox and 1,024 for an
+# allow-list one, the private network uncounted; then it turns the caps off
+# (BEX_EGRESS_CONNECTION_CAPS=off) and the same Pods go past every number.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -42,7 +47,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for command in docker kind kubectl helm curl awk go; do
+for command in docker kind kubectl helm curl awk go python3; do
   command -v "$command" >/dev/null || {
     printf 'required command not found: %s\n' "$command" >&2
     exit 1
@@ -172,6 +177,7 @@ YAML
     --set routingMode=tunnel --set tunnelProtocol=vxlan \
     --set encryption.enabled=true --set encryption.type=wireguard \
     --set bpf.hostLegacyRouting=true --set envoyConfig.enabled=true \
+    --set envoy.clusterMaxConnections=16384 \
     --set operator.replicas=1 --wait --timeout 10m
   kubectl --context "$CONTEXT" wait node --all --for=condition=Ready --timeout=5m
 fi
@@ -185,7 +191,7 @@ helm repo add cilium https://helm.cilium.io/ --force-update >/dev/null
 helm --kube-context "$CONTEXT" upgrade cilium cilium/cilium \
   --namespace kube-system --version 1.20.5 --reuse-values \
   --set "k8sServiceHost=${API_IP}" --set k8sServicePort=6443 \
-  --set bpf.hostLegacyRouting=true --wait --timeout 10m
+  --set bpf.hostLegacyRouting=true --set envoy.clusterMaxConnections=16384 --wait --timeout 10m
 kubectl --context "$CONTEXT" wait node --all --for=condition=Ready --timeout=5m
 kubectl --context "$CONTEXT" -n kube-system rollout status daemonset/cilium --timeout=5m
 sleep 5
@@ -207,7 +213,11 @@ kubectl --context "$CONTEXT" apply -f "$ROOT/lego/operator/config/crd/bases/app.
 kubectl --context "$CONTEXT" apply -f "$ROOT/lego/operator/config/crd/bases/app.bex.co_keyvalues.yaml"
 kubectl --context "$CONTEXT" apply -k "$ROOT/lego/operator/config/egress-meter"
 kubectl --context "$CONTEXT" apply -k "$ROOT/lego/operator/config/pg-sni-proxy"
-kubectl --context "$CONTEXT" apply -k "$ROOT/lego/operator/config/kv-sni-proxy"
+# The regional TLS Certificate (w22/m822) needs cert-manager, which this
+# cluster does not run; the proxy mounts its Secret as optional.
+kubectl --context "$CONTEXT" kustomize "$ROOT/lego/operator/config/kv-sni-proxy" \
+  | python3 -I -c 'import re, sys; docs = re.split(r"(?m)^---\s*$", sys.stdin.read()); print("\n---\n".join(d for d in docs if not re.search(r"(?m)^kind: Certificate\s*$", d)))' \
+  | kubectl --context "$CONTEXT" apply -f -
 kubectl --context "$CONTEXT" -n system set image daemonset/egress-meter "egress-meter=${OPERATOR_IMAGE}"
 kubectl --context "$CONTEXT" -n system set image daemonset/pg-sni-proxy "pg-sni-proxy=${OPERATOR_IMAGE}"
 kubectl --context "$CONTEXT" -n system set image daemonset/kv-sni-proxy "kv-sni-proxy=${OPERATOR_IMAGE}"
@@ -612,5 +622,200 @@ assert_between node_restart_loss_events "$node_loss_events" "$loss_events" "$(aw
 node_loss_time=$(metric_value http://127.0.0.1:49091/metrics bex_egress_meter_last_counter_loss_time_seconds 'node=')
 assert_between node_restart_loss_timestamp "$node_loss_time" "$loss_time" 9999999999
 
-printf 'PASS HTTP=%s WebSocket=%s direct_udp=%s direct_tcp=%s Postgres=%s KeyValue=%s private=0 dropped=0 loss_events=%s reset_gap=%s\n' \
-	"$http_delta" "$ws_value" "$udp_delta" "$tcp_delta" "$pg_value" "$kv_value" "$node_loss_events" "$reset_gap"
+# Outbound connection caps (w41/m8, ADR022 § Outbound connection caps). The
+# control-plane node plays the internet on two more addresses (the platform
+# node's Traefik owns :443 there), with a plain and TLS echo on 443 and
+# CAP_PORT; CoreDNS names them for the allow-list sandbox. Cilium's Envoy
+# allows 1,024 connections per cluster on a node (envoy.clusterMaxConnections),
+# which would refuse an allow-list sandbox's 1,025th even without the cap, so
+# this cluster raises it: the check must show the cap's own refusal.
+CONTROL_PLANE="${CLUSTER_NAME}-control-plane"
+CONTROL_PLANE_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTROL_PLANE")
+CAP_IP_A=9.9.9.9
+CAP_IP_B=149.112.112.112
+CAP_PORT=18002
+CAP_NS=tea-capmatrix-sandbox
+for ip in "$CAP_IP_A" "$CAP_IP_B"; do
+  docker exec "$CONTROL_PLANE" ip address replace "${ip}/32" dev eth0
+  docker exec "$WORKER" ip route replace "${ip}/32" via "$CONTROL_PLANE_IP" dev eth0
+done
+kubectl --context "$CONTEXT" -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' >"/tmp/${CLUSTER_NAME}-Corefile"
+python3 -I - "/tmp/${CLUSTER_NAME}-Corefile" "$CAP_IP_A cap-a.example.com" "$CAP_IP_B cap-b.example.com" <<'PY'
+import sys
+path, *entries = sys.argv[1:]
+text = open(path).read()
+if "connection-cap-matrix" not in text:
+    block = "    hosts {  # connection-cap-matrix\n" + "".join(f"       {e}\n" for e in entries) + "       fallthrough\n    }\n"
+    text = text.replace(".:53 {\n", ".:53 {\n" + block, 1)
+    open(path, "w").write(text)
+PY
+kubectl --context "$CONTEXT" -n kube-system create configmap coredns --from-file=Corefile="/tmp/${CLUSTER_NAME}-Corefile" --dry-run=client -o yaml | kubectl --context "$CONTEXT" apply -f -
+kubectl --context "$CONTEXT" -n kube-system rollout restart deployment/coredns
+kubectl --context "$CONTEXT" -n kube-system rollout status deployment/coredns --timeout=3m
+
+kubectl --context "$CONTEXT" -n default delete pod cap-server cap-paid cap-free --ignore-not-found --wait=true
+kubectl --context "$CONTEXT" delete namespace "$CAP_NS" --ignore-not-found --wait=true
+kubectl --context "$CONTEXT" apply -f - <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: cap-server, namespace: default}
+spec:
+  hostNetwork: true
+  nodeName: ${CONTROL_PLANE}
+  tolerations: [{operator: Exists}]
+  containers:
+    - name: fixture
+      image: ${FIXTURE_IMAGE}
+      imagePullPolicy: IfNotPresent
+      args: ["cap-server", "${CAP_IP_A}:443", "${CAP_IP_A}:${CAP_PORT}", "${CAP_IP_B}:443"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cap-paid
+  namespace: default
+  labels: {app.bex.co/app: cap-paid, bex.co/app-id: srv-cap-paid}
+spec:
+  nodeName: ${WORKER}
+  containers:
+    - {name: fixture, image: "${FIXTURE_IMAGE}", imagePullPolicy: IfNotPresent, args: ["idle"]}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cap-free
+  namespace: default
+  labels: {app.bex.co/app: cap-free, bex.co/app-id: srv-cap-free, app.bex.co/free-plan: "true"}
+spec:
+  nodeName: ${WORKER}
+  containers:
+    - {name: fixture, image: "${FIXTURE_IMAGE}", imagePullPolicy: IfNotPresent, args: ["idle"]}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: ${CAP_NS}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cap-sbx-all
+  namespace: ${CAP_NS}
+  labels: {bex.co/sandbox-id: sbx-capmatrixallowall, bex.co/egress: allow-all}
+spec:
+  nodeName: ${WORKER}
+  containers:
+    - {name: fixture, image: "${FIXTURE_IMAGE}", imagePullPolicy: IfNotPresent, args: ["idle"]}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cap-sbx-list
+  namespace: ${CAP_NS}
+  labels: {bex.co/sandbox-id: sbx-capmatrixallowlst, bex.co/egress: allow-list}
+spec:
+  nodeName: ${WORKER}
+  containers:
+    - {name: fixture, image: "${FIXTURE_IMAGE}", imagePullPolicy: IfNotPresent, args: ["idle"]}
+---
+# The shape sessionegress.RenderSandboxPolicy gives an allow-list sandbox
+# outside a group: filtered DNS for, and TLS 443 with a matching SNI to, the
+# listed names. Cilium's Envoy checks the SNI and opens the connection out
+# from the sandbox's own address.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: cap-sbx-list, namespace: ${CAP_NS}}
+spec:
+  endpointSelector: {matchLabels: {bex.co/sandbox-id: sbx-capmatrixallowlst}}
+  egress:
+    - toEndpoints: [{matchLabels: {k8s:io.kubernetes.pod.namespace: kube-system, k8s:k8s-app: kube-dns}}]
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules: {dns: [{matchName: cap-a.example.com}, {matchName: cap-b.example.com}]}
+    - toFQDNs: [{matchName: cap-a.example.com}, {matchName: cap-b.example.com}]
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+          serverNames: [cap-a.example.com, cap-b.example.com]
+YAML
+kubectl --context "$CONTEXT" -n default wait pod/cap-server pod/cap-paid pod/cap-free --for=condition=Ready --timeout=3m
+kubectl --context "$CONTEXT" -n "$CAP_NS" wait pod/cap-sbx-all pod/cap-sbx-list --for=condition=Ready --timeout=3m
+CAP_METRICS=http://127.0.0.1:49091/metrics
+wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="800"' 1 >/dev/null
+wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="4096"' 1 >/dev/null
+wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="1024"' 1 >/dev/null
+assert_equal connection_caps_healthy "$(metric_value "$CAP_METRICS" bex_egress_connection_cap_healthy 'node=')" 1
+
+# cap_client <namespace> <pod> <fixture cap-client args...>: one run's JSON.
+cap_client() {
+  local namespace=$1 pod=$2
+  shift 2
+  kubectl --context "$CONTEXT" -n "$namespace" exec "$pod" -- /egress-fixture cap-client "$@"
+}
+# cap_check <label> <json> <python expression over r>
+cap_check() {
+  python3 -I -c 'import json, sys; r = json.loads(sys.argv[1]); sys.exit(0 if eval(sys.argv[2]) else 1)' "$2" "$3" || {
+    printf '%s: %s\n' "$1" "$2" >&2
+    exit 1
+  }
+  printf 'ok: %s %s\n' "$1" "$2"
+}
+# At its cap a Pod holds every connection and one of the next few (5% of the
+# cap, at least 5: the kernel's count can trail a burst) fails;
+# closing 10 lets 10 open, and one of the next few fails again.
+held_at_cap() { printf 'r["held"] == %s and r["held_echo"] == %s and r["next_refused"] and r["reopened"] == 10 and r["after_reopen_refused"]' "$1" "$1"; }
+past_cap() { printf 'r["held"] == %s and not r["next_refused"]' "$1"; }
+PAID_TARGET="tcp:${CAP_IP_A}:${CAP_PORT}"
+SANDBOX_MIX=("tcp:${CAP_IP_A}:443" "tcp:${CAP_IP_A}:${CAP_PORT}")
+ALLOW_LIST=(tls:cap-a.example.com:443 tls:cap-b.example.com:443)
+refused_before=$(metric_value "$CAP_METRICS" bex_egress_connection_cap_refused_total 'cap="3000"')
+
+# 1 and 3: a paid instance holds 3,000, the 3,001st fails and each of the
+# 3,000 still echoes, closing 10 lets 10 open; while it holds 3,000 it still
+# reaches a private Service and cluster DNS.
+paid=$(cap_client default cap-paid 3000 10 "$PAID_TARGET" --private \
+  tcp:private-server.default.svc.cluster.local:18000 tcp:kube-dns.kube-system.svc.cluster.local:53)
+cap_check "paid instance holds 3,000 and its 3,001st fails" "$paid" "$(held_at_cap 3000)"
+cap_check "paid instance at its cap reaches a private Service and cluster DNS" "$paid" 'len(r["private_opened"] or []) == 2'
+refused_after=$(metric_value "$CAP_METRICS" bex_egress_connection_cap_refused_total 'cap="3000"')
+assert_between paid_refusals_counted "$(awk -v a="$refused_after" -v b="$refused_before" 'BEGIN { print a-b }')" 2 20
+
+# 2: a Free instance's 801st fails; without the Free label the same Pod holds
+# the paid 3,000.
+free=$(cap_client default cap-free 800 10 "$PAID_TARGET")
+cap_check "Free instance holds 800 and its 801st fails" "$free" "$(held_at_cap 800)"
+kubectl --context "$CONTEXT" -n default label pod cap-free app.bex.co/free-plan-
+wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="800"' 0 >/dev/null
+upgraded=$(cap_client default cap-free 3000 10 "tcp:${CAP_IP_B}:443")
+cap_check "the same Pod on a paid plan holds 3,000 and its 3,001st fails" "$upgraded" "$(held_at_cap 3000)"
+kubectl --context "$CONTEXT" -n default label pod cap-free app.bex.co/free-plan=true
+wait_metric "$CAP_METRICS" bex_egress_connection_cap_pods 'cap="800"' 1 >/dev/null
+
+# 4: an allow-all sandbox holds 4,096 across 443 and another port; an
+# allow-list sandbox 1,024 across its two names, counted where Envoy opens
+# them from the sandbox's address.
+sandbox_all=$(cap_client "$CAP_NS" cap-sbx-all 4096 10 "${SANDBOX_MIX[@]}")
+cap_check "allow-all sandbox holds 4,096 across 443 and ${CAP_PORT} and its 4,097th fails" "$sandbox_all" "$(held_at_cap 4096)"
+sandbox_list=$(cap_client "$CAP_NS" cap-sbx-list 1024 10 "${ALLOW_LIST[@]}")
+cap_check "allow-list sandbox holds 1,024 across two names and its 1,025th fails" "$sandbox_list" "$(held_at_cap 1024)"
+
+# 5: with the caps off, every Pod above goes past its number, so each check
+# above fails without the cap.
+kubectl --context "$CONTEXT" -n system set env daemonset/egress-meter BEX_EGRESS_CONNECTION_CAPS=off
+kubectl --context "$CONTEXT" -n system rollout status daemonset/egress-meter --timeout=3m
+for _ in $(seq 1 30); do
+  docker exec "$WORKER" nft list table inet bex_egress_conn_cap >/dev/null 2>&1 || break
+  sleep 1
+done
+if docker exec "$WORKER" nft list table inet bex_egress_conn_cap >/dev/null 2>&1; then
+  printf 'BEX_EGRESS_CONNECTION_CAPS=off left the cap table\n' >&2
+  exit 1
+fi
+cap_check "without the cap a paid instance opens 3,001" "$(cap_client default cap-paid 3001 0 "$PAID_TARGET")" "$(past_cap 3001)"
+cap_check "without the cap a Free instance opens 801" "$(cap_client default cap-free 801 0 "$PAID_TARGET")" "$(past_cap 801)"
+cap_check "without the cap an allow-all sandbox opens 4,097" "$(cap_client "$CAP_NS" cap-sbx-all 4097 0 "${SANDBOX_MIX[@]}")" "$(past_cap 4097)"
+cap_check "without the cap an allow-list sandbox opens 1,025" "$(cap_client "$CAP_NS" cap-sbx-list 1025 0 "${ALLOW_LIST[@]}")" "$(past_cap 1025)"
+kubectl --context "$CONTEXT" -n system set env daemonset/egress-meter BEX_EGRESS_CONNECTION_CAPS-
+kubectl --context "$CONTEXT" -n system rollout status daemonset/egress-meter --timeout=3m
+cap_refusals=$refused_after
+
+printf 'PASS HTTP=%s WebSocket=%s direct_udp=%s direct_tcp=%s Postgres=%s KeyValue=%s private=0 dropped=0 loss_events=%s reset_gap=%s caps=paid:3000,free:800,allow-all:4096,allow-list:1024 cap_refusals_3000=%s\n' \
+	"$http_delta" "$ws_value" "$udp_delta" "$tcp_delta" "$pg_value" "$kv_value" "$node_loss_events" "$reset_gap" "$cap_refusals"

@@ -1,0 +1,49 @@
+chain forward
+  ct state & new == 0 return
+  meta nfproto ipv4 jump public4
+  meta nfproto ipv6 jump public6
+  meta nfproto ipv4 ip saddr add @conns4_800 { ip saddr ct count over 800 } ip saddr @pods4_800 counter name refused_800 jump refuse
+  meta nfproto ipv4 ip saddr add @conns4_3000 { ip saddr ct count over 3000 } ip saddr @pods4_3000 counter name refused_3000 jump refuse
+  meta nfproto ipv4 ip saddr add @conns4_4096 { ip saddr ct count over 4096 } ip saddr @pods4_4096 counter name refused_4096 jump refuse
+  meta nfproto ipv4 ip saddr add @conns4_1024 { ip saddr ct count over 1024 } ip saddr @pods4_1024 counter name refused_1024 jump refuse
+  meta nfproto ipv6 ip6 saddr add @conns6_800 { ip6 saddr ct count over 800 } ip6 saddr @pods6_800 counter name refused_800 jump refuse
+  meta nfproto ipv6 ip6 saddr add @conns6_3000 { ip6 saddr ct count over 3000 } ip6 saddr @pods6_3000 counter name refused_3000 jump refuse
+  meta nfproto ipv6 ip6 saddr add @conns6_4096 { ip6 saddr ct count over 4096 } ip6 saddr @pods6_4096 counter name refused_4096 jump refuse
+  meta nfproto ipv6 ip6 saddr add @conns6_1024 { ip6 saddr ct count over 1024 } ip6 saddr @pods6_1024 counter name refused_1024 jump refuse
+chain output
+  ct state & new == 0 return
+  meta nfproto ipv4 jump public4
+  meta nfproto ipv6 jump public6
+  meta nfproto ipv4 ip saddr add @conns4_800 { ip saddr ct count over 800 } ip saddr @pods4_800 counter name refused_800 drop
+  meta nfproto ipv4 ip saddr add @conns4_3000 { ip saddr ct count over 3000 } ip saddr @pods4_3000 counter name refused_3000 drop
+  meta nfproto ipv4 ip saddr add @conns4_4096 { ip saddr ct count over 4096 } ip saddr @pods4_4096 counter name refused_4096 drop
+  meta nfproto ipv4 ip saddr add @conns4_1024 { ip saddr ct count over 1024 } ip saddr @pods4_1024 counter name refused_1024 drop
+  meta nfproto ipv6 ip6 saddr add @conns6_800 { ip6 saddr ct count over 800 } ip6 saddr @pods6_800 counter name refused_800 drop
+  meta nfproto ipv6 ip6 saddr add @conns6_3000 { ip6 saddr ct count over 3000 } ip6 saddr @pods6_3000 counter name refused_3000 drop
+  meta nfproto ipv6 ip6 saddr add @conns6_4096 { ip6 saddr ct count over 4096 } ip6 saddr @pods6_4096 counter name refused_4096 drop
+  meta nfproto ipv6 ip6 saddr add @conns6_1024 { ip6 saddr ct count over 1024 } ip6 saddr @pods6_1024 counter name refused_1024 drop
+chain public4
+  meta nfproto ipv4 ip daddr /8 0.0.0.0 accept
+  meta nfproto ipv4 ip daddr /8 10.0.0.0 accept
+  meta nfproto ipv4 ip daddr /10 100.64.0.0 accept
+  meta nfproto ipv4 ip daddr /8 127.0.0.0 accept
+  meta nfproto ipv4 ip daddr /16 169.254.0.0 accept
+  meta nfproto ipv4 ip daddr /12 172.16.0.0 accept
+  meta nfproto ipv4 ip daddr /24 192.0.0.0 accept
+  meta nfproto ipv4 ip daddr /24 192.0.2.0 accept
+  meta nfproto ipv4 ip daddr /16 192.168.0.0 accept
+  meta nfproto ipv4 ip daddr /15 198.18.0.0 accept
+  meta nfproto ipv4 ip daddr /24 198.51.100.0 accept
+  meta nfproto ipv4 ip daddr /24 203.0.113.0 accept
+  meta nfproto ipv4 ip daddr /4 224.0.0.0 accept
+  meta nfproto ipv4 ip daddr /4 240.0.0.0 accept
+chain public6
+  meta nfproto ipv6 ip6 daddr :: accept
+  meta nfproto ipv6 ip6 daddr ::1 accept
+  meta nfproto ipv6 ip6 daddr /32 2001:db8:: accept
+  meta nfproto ipv6 ip6 daddr /7 fc00:: accept
+  meta nfproto ipv6 ip6 daddr /10 fe80:: accept
+  meta nfproto ipv6 ip6 daddr /8 ff00:: accept
+chain refuse
+  meta l4proto tcp reject with tcp reset
+  reject with icmpx admin-prohibited

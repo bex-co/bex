@@ -34,7 +34,26 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+// A sandbox Pod's egress label is its policy's value verbatim (creating.go),
+// and the operator's egress meter reads it as lego/types names it to pick the
+// sandbox's outbound connection cap (w41/m8), so the two spellings must agree.
+func TestNetworkPolicyValuesAreTheEgressLabelValues(t *testing.T) {
+	for policy, label := range map[NetworkPolicyDefault]string{
+		NetworkPolicyAllowAll:  appv1alpha1.SandboxEgressAllowAll,
+		NetworkPolicyAllowList: appv1alpha1.SandboxEgressAllowList,
+		NetworkPolicyDenyAll:   appv1alpha1.SandboxEgressDenyAll,
+	} {
+		if string(policy) != label {
+			t.Errorf("network policy %q stamps label value %q the egress meter does not read", policy, label)
+		}
+	}
+	if metadataEgress != appv1alpha1.LabelSandboxEgress {
+		t.Fatalf("egress label key %q, want %q", metadataEgress, appv1alpha1.LabelSandboxEgress)
+	}
+}
 
 // fakeSandboxEgress records allow-list policy calls and serves Rules from them,
 // the way the real manager reads the per-sandbox policy back.

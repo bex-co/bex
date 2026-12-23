@@ -88,6 +88,10 @@ func main() {
 		err = serveSourceEcho(argument(os.Args[2:], 0, ":18001"))
 	case "source-client":
 		err = runSourceClient(os.Args[2:])
+	case "cap-server":
+		err = serveCapEcho(os.Args[2:])
+	case "cap-client":
+		err = runCapClient(os.Args[2:])
 	case "gen-cert":
 		err = runGenCert(os.Args[2:])
 	case "private-registry":
@@ -917,4 +921,262 @@ func runRegistryCheck(args []string) error {
 	}
 	fmt.Printf("ok %d %s\n", resp.StatusCode, resp.Header.Get("Docker-Content-Digest"))
 	return nil
+}
+
+// serveCapEcho echoes on every address it is given, in TLS when the client
+// starts a handshake and in plain TCP otherwise, and holds every connection
+// open until its client closes it: the internet end of the connection-cap
+// matrix (w41/m8).
+func serveCapEcho(addrs []string) error {
+	if len(addrs) == 0 {
+		return errors.New("usage: egress-fixture cap-server <addr>...")
+	}
+	certificate, err := selfSignedCertificate()
+	if err != nil {
+		return err
+	}
+	config := &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+	errs := make(chan error, len(addrs))
+	for _, addr := range addrs {
+		listener, err := net.Listen("tcp", addr)
+		if err != nil {
+			return err
+		}
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					errs <- err
+					return
+				}
+				go func() {
+					defer conn.Close()
+					reader := bufio.NewReader(conn)
+					first, err := reader.Peek(1)
+					if err != nil {
+						return
+					}
+					var stream io.ReadWriter = struct {
+						io.Reader
+						io.Writer
+					}{reader, conn}
+					if first[0] == 0x16 { // a TLS handshake record
+						stream = tls.Server(&peekedConn{Conn: conn, reader: reader}, config)
+					}
+					_, _ = io.Copy(stream, stream)
+				}()
+			}
+		}()
+	}
+	return <-errs
+}
+
+type peekedConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (c *peekedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+// capTarget is one destination of runCapClient: tcp:<host:port> for plain
+// TCP, tls:<name>:<port> for TLS with that name as SNI (resolved once, as an
+// allow-list sandbox resolves through its DNS filter).
+type capTarget struct {
+	label, network, addr, sni string
+}
+
+func parseCapTarget(raw string) (capTarget, error) {
+	kind, rest, ok := strings.Cut(raw, ":")
+	if !ok || (kind != "tcp" && kind != "tls") {
+		return capTarget{}, fmt.Errorf("target %q: want tcp:<host:port> or tls:<name:port>", raw)
+	}
+	target := capTarget{label: raw, network: kind, addr: rest}
+	if kind == "tls" {
+		host, port, err := net.SplitHostPort(rest)
+		if err != nil {
+			return capTarget{}, err
+		}
+		addrs, err := net.LookupHost(host + ".")
+		if err != nil {
+			return capTarget{}, err
+		}
+		chosen := addrs[0]
+		for _, addr := range addrs {
+			if ip := net.ParseIP(addr); ip != nil && ip.To4() != nil {
+				chosen = addr
+				break
+			}
+		}
+		target.sni, target.addr = host, net.JoinHostPort(chosen, port)
+	}
+	return target, nil
+}
+
+func (t capTarget) dial(timeout time.Duration) (net.Conn, error) {
+	conn, err := net.DialTimeout("tcp", t.addr, timeout)
+	if err != nil || t.network == "tcp" {
+		return conn, err
+	}
+	tlsConn := tls.Client(conn, &tls.Config{ServerName: t.sni, InsecureSkipVerify: true}) //nolint:gosec // a matrix peer's self-signed certificate
+	_ = tlsConn.SetDeadline(time.Now().Add(timeout))
+	if err := tlsConn.Handshake(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	_ = tlsConn.SetDeadline(time.Time{})
+	return tlsConn, nil
+}
+
+// echoOnce sends one line on conn and reads it back.
+func echoOnce(conn net.Conn, line string) error {
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	defer func() { _ = conn.SetDeadline(time.Time{}) }()
+	if _, err := io.WriteString(conn, line); err != nil {
+		return err
+	}
+	got := make([]byte, len(line))
+	if _, err := io.ReadFull(conn, got); err != nil {
+		return err
+	}
+	if string(got) != line {
+		return fmt.Errorf("echo %q, want %q", got, line)
+	}
+	return nil
+}
+
+// runCapClient holds <count> connections spread across the targets, each one
+// echoing once, then reports whether one of the next few is refused (and how
+// many opened past <count> first), whether every held connection still
+// echoes, how many of <free> closed ones open again, whether one of the next
+// few after those is refused, and which of the --private targets open while
+// the cap is held. "A few" is 5% of <count>, at least 5: the kernel's count
+// can trail a burst of hundreds of connections (ADR022).
+//
+//	cap-client <count> <free> <target>... [--private <target>...]
+func runCapClient(args []string) error {
+	if len(args) < 3 {
+		return errors.New("usage: egress-fixture cap-client <count> <free> <target>... [--private <target>...]")
+	}
+	count, err := strconv.Atoi(args[0])
+	if err != nil {
+		return err
+	}
+	free, err := strconv.Atoi(args[1])
+	if err != nil {
+		return err
+	}
+	var targets, private []capTarget
+	list := &targets
+	for _, raw := range args[2:] {
+		if raw == "--private" {
+			list = &private
+			continue
+		}
+		target, err := parseCapTarget(raw)
+		if err != nil {
+			return err
+		}
+		*list = append(*list, target)
+	}
+	type result struct {
+		Held           int      `json:"held"`
+		OpenErrors     []string `json:"open_errors"`
+		NextRefused    bool     `json:"next_refused"`
+		NextError      string   `json:"next_error"`
+		PastCount      int      `json:"past_count"`
+		HeldEcho       int      `json:"held_echo"`
+		Reopened       int      `json:"reopened"`
+		AfterRefused   bool     `json:"after_reopen_refused"`
+		PrivateOpened  []string `json:"private_opened"`
+		PrivateRefused []string `json:"private_refused"`
+		Seconds        float64  `json:"seconds"`
+	}
+	var out result
+	start := time.Now()
+	held := make([]net.Conn, count)
+	errs := make([]error, count)
+	gate := make(chan struct{}, 256)
+	done := make(chan int, count)
+	for i := range count {
+		go func() {
+			gate <- struct{}{}
+			defer func() { <-gate }()
+			conn, err := targets[i%len(targets)].dial(20 * time.Second)
+			if err == nil {
+				if err = echoOnce(conn, fmt.Sprintf("open %d\n", i)); err != nil {
+					_ = conn.Close()
+					conn = nil
+				}
+			}
+			held[i], errs[i] = conn, err
+			done <- i
+		}()
+	}
+	for range count {
+		<-done
+	}
+	var open []net.Conn
+	seen := map[string]bool{}
+	for i, conn := range held {
+		if conn != nil {
+			open = append(open, conn)
+		} else if msg := errs[i].Error(); !seen[msg] && len(out.OpenErrors) < 3 {
+			seen[msg] = true
+			out.OpenErrors = append(out.OpenErrors, msg)
+		}
+	}
+	out.Held = len(open)
+	slack := max(5, count/20)
+	// tryPast opens up to slack more, each held until one is refused, then
+	// closes them.
+	tryPast := func() (refused bool, opened int, msg string) {
+		var extra []net.Conn
+		defer func() {
+			for _, conn := range extra {
+				_ = conn.Close()
+			}
+		}()
+		for range slack {
+			conn, err := targets[0].dial(10 * time.Second)
+			if err != nil {
+				return true, len(extra), err.Error()
+			}
+			extra = append(extra, conn)
+		}
+		return false, len(extra), ""
+	}
+	out.NextRefused, out.PastCount, out.NextError = tryPast()
+	for i, conn := range open {
+		if echoOnce(conn, fmt.Sprintf("held %d\n", i)) == nil {
+			out.HeldEcho++
+		}
+	}
+	for _, target := range private {
+		if conn, err := target.dial(5 * time.Second); err != nil {
+			out.PrivateRefused = append(out.PrivateRefused, target.label+": "+err.Error())
+		} else {
+			out.PrivateOpened = append(out.PrivateOpened, target.label)
+			_ = conn.Close()
+		}
+	}
+	free = min(free, len(open))
+	for _, conn := range open[:free] {
+		_ = conn.Close()
+	}
+	time.Sleep(time.Second)
+	for i := range free {
+		conn, err := targets[i%len(targets)].dial(10 * time.Second)
+		if err == nil {
+			open[i] = conn
+			out.Reopened++
+		}
+	}
+	out.AfterRefused, _, _ = tryPast()
+	for _, conn := range open {
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}
+	out.Seconds = time.Since(start).Round(100 * time.Millisecond).Seconds()
+	return json.NewEncoder(os.Stdout).Encode(out)
 }

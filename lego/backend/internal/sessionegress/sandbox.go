@@ -56,8 +56,10 @@ const (
 	SandboxGroupLabel = "bex.co/sandbox-group"
 	// EgressLabel names the enforced posture of a Render sandbox: allow-all,
 	// deny-all or allow-list. A sandbox Pod without it predates w32/m283 and
-	// keeps the legacy platform allowlist.
-	EgressLabel = "bex.co/egress"
+	// keeps the legacy platform allowlist. Aliases the canonical key in
+	// lego/types (v1alpha1), which the operator's egress meter reads for the
+	// sandbox's outbound connection cap.
+	EgressLabel = appv1alpha1.LabelSandboxEgress
 
 	// MaxSandboxRules is Render's `rules` maxItems.
 	MaxSandboxRules = 100

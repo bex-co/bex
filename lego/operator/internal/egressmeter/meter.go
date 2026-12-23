@@ -93,7 +93,16 @@ type Config struct {
 	ExcludedCIDRs   []string
 	ReconcileEvery  time.Duration
 	CheckpointEvery time.Duration
+	// ConnectionCaps is ConnCapsOn to hold each local App and sandbox Pod to
+	// Render's outbound connection cap (conncap.go), ConnCapsOff to remove
+	// the node's cap table, and empty to leave nftables untouched.
+	ConnectionCaps string
 }
+
+const (
+	ConnCapsOn  = "on"
+	ConnCapsOff = "off"
+)
 
 func (c *Config) defaults() {
 	if c.PinPath == "" {
@@ -134,11 +143,20 @@ type Meter struct {
 	lossEvents      atomic.Uint64
 	lastLossUnix    atomic.Int64
 	counterLoss     atomic.Bool
+
+	// caps holds the outbound connection caps; nil unless ConnCapsOn. Its
+	// health is its own: a cap the meter cannot write never stops metering.
+	caps        *connCapper
+	capsHealthy atomic.Int64
+	capsErrors  atomic.Uint64
 }
 
 func New(config Config, client kubernetes.Interface) *Meter {
 	config.defaults()
 	meter := &Meter{config: config, client: client}
+	if config.ConnectionCaps == ConnCapsOn {
+		meter.caps = newConnCapper()
+	}
 	state, err := readCounterLossState(config.LossStatePath)
 	meter.stateErr = err
 	meter.lossEvents.Store(state.Events)
@@ -147,12 +165,15 @@ func New(config Config, client kubernetes.Interface) *Meter {
 }
 
 func (m *Meter) Load() error {
-	if m.client == nil {
-		return errors.New("kubernetes client is required")
+	observed, err := m.observe(context.Background())
+	if err != nil {
+		return err
 	}
-	if m.config.NodeName == "" {
-		return errors.New("node name is required")
-	}
+	return m.load(observed)
+}
+
+// load attaches the accounting hooks with one pass's observation.
+func (m *Meter) load(observed observation) error {
 	if m.stateErr != nil {
 		return fmt.Errorf("read persistent counter-loss state: %w", m.stateErr)
 	}
@@ -177,13 +198,13 @@ func (m *Meter) Load() error {
 		_ = objects.Close()
 		return err
 	}
-	if err := m.syncExcludedPrefixes(context.Background()); err != nil {
+	if err := m.syncExcludedPrefixes(observed.excluded); err != nil {
 		return cleanup(err)
 	}
 	if err := m.restoreCheckpoint(); err != nil {
 		return cleanup(err)
 	}
-	if err := m.reconcilePods(context.Background()); err != nil {
+	if err := m.reconcilePods(observed.pods); err != nil {
 		return cleanup(err)
 	}
 	links, err := attachNetfilter(objects, m.config.PinPath)
@@ -320,7 +341,17 @@ func cleanupLinks(links []link.Link) {
 // increasing totals onto node disk. Load failure remains visible as health=0
 // instead of terminating the metrics endpoint and looking like a missing job.
 func (m *Meter) Run(ctx context.Context) {
-	if err := m.Load(); err != nil {
+	if m.config.ConnectionCaps == ConnCapsOff {
+		if err := newConnCapper().remove(); err != nil {
+			log.Printf("egress-meter: remove connection cap table: %v", err)
+		}
+	}
+	observed, err := m.observe(ctx)
+	m.syncConnectionCaps(observed, err)
+	if err == nil {
+		err = m.load(observed)
+	}
+	if err != nil {
 		m.mu.Lock()
 		m.loadErr = err
 		m.mu.Unlock()
@@ -335,6 +366,7 @@ func (m *Meter) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			_ = m.checkpoint()
+			m.releaseConnectionCaps()
 			return
 		case <-reconcileTicker.C:
 			m.reconcile(ctx)
@@ -362,16 +394,20 @@ func (m *Meter) Close() {
 func (m *Meter) Ready() bool { return m.healthy.Load() == 1 }
 
 func (m *Meter) reconcile(ctx context.Context) {
+	observed, err := m.observe(ctx)
+	m.syncConnectionCaps(observed, err)
 	m.mu.RLock()
 	available := m.objects != nil && len(m.links) == 2
 	m.mu.RUnlock()
 	if !available {
-		if err := m.Load(); err != nil {
+		if err == nil {
+			err = m.load(observed)
+		}
+		if err != nil {
 			m.mu.Lock()
 			m.loadErr = err
 			m.mu.Unlock()
 			m.fail("reload accounting hooks", err)
-			return
 		}
 		return
 	}
@@ -379,18 +415,40 @@ func (m *Meter) reconcile(ctx context.Context) {
 		m.healthy.Store(0)
 		return
 	}
-	if err := m.syncExcludedPrefixes(ctx); err != nil {
+	if err != nil {
+		m.fail("observe node Pods and destinations", err)
+		return
+	}
+	if err := m.syncExcludedPrefixes(observed.excluded); err != nil {
 		m.fail("sync excluded destinations", err)
 		return
 	}
-	if err := m.reconcilePods(ctx); err != nil {
+	if err := m.reconcilePods(observed.pods); err != nil {
 		m.fail("reconcile Pod attribution", err)
 		return
 	}
 	m.healthy.Store(1)
 }
 
-func (m *Meter) reconcilePods(ctx context.Context) error {
+// observation is one pass's view of the node, read once and used by both the
+// byte meter and the connection caps: its Pods' attribution, and the
+// destinations neither meters nor caps (the private network).
+type observation struct {
+	pods     podAttribution
+	excluded []netip.Prefix
+}
+
+func (m *Meter) observe(ctx context.Context) (observation, error) {
+	if m.client == nil {
+		return observation{}, errors.New("kubernetes client is required")
+	}
+	if m.config.NodeName == "" {
+		return observation{}, errors.New("node name is required")
+	}
+	excluded, err := m.excludedPrefixes(ctx)
+	if err != nil {
+		return observation{}, err
+	}
 	// App Pods live in canonical per-workspace namespaces, and a sandbox Pod in
 	// its workspace's `<ws>-sandbox` namespace. Keep this list cluster-wide and
 	// constrain it by node alone: a namespaced list would silently omit every
@@ -400,13 +458,48 @@ func (m *Meter) reconcilePods(ctx context.Context) error {
 		FieldSelector: fields.OneTermEqualSelector("spec.nodeName", m.config.NodeName).String(),
 	})
 	if err != nil {
-		return fmt.Errorf("list node-local pods: %w", err)
+		return observation{}, fmt.Errorf("list node-local pods: %w", err)
 	}
-	v4, v6, expected, err := desiredPodResources(pods.Items)
+	attribution, err := desiredPodResources(pods.Items)
 	if err != nil {
-		return err
+		return observation{}, err
 	}
-	m.expectedPods.Store(int64(expected))
+	return observation{pods: attribution, excluded: excluded}, nil
+}
+
+// syncConnectionCaps writes the pass's caps. A pass that could not observe the
+// node keeps the caps it last wrote.
+func (m *Meter) syncConnectionCaps(observed observation, observeErr error) {
+	if m.caps == nil {
+		return
+	}
+	err := observeErr
+	if err == nil {
+		err = m.caps.sync(observed.pods.caps, observed.pods.capPods, observed.excluded)
+	}
+	if err != nil {
+		m.capsErrors.Add(1)
+		m.capsHealthy.Store(0)
+		log.Printf("egress-meter: connection caps: %v", err)
+		return
+	}
+	m.capsHealthy.Store(1)
+}
+
+// releaseConnectionCaps stops refusing on a clean stop and keeps the counts
+// for the meter that follows on this node.
+func (m *Meter) releaseConnectionCaps() {
+	if m.caps == nil {
+		return
+	}
+	if err := m.caps.release(); err != nil {
+		log.Printf("egress-meter: release connection caps: %v", err)
+	}
+}
+
+func (m *Meter) reconcilePods(pods podAttribution) error {
+	v4, v6 := pods.v4, pods.v6
+	m.expectedPods.Store(int64(pods.expected))
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -456,15 +549,28 @@ func egressAppID(pod *corev1.Pod) string {
 	return ""
 }
 
+// podAttribution is what the node's Pods mean for the meter: each attributed
+// Pod address's resource, how many Pods are attributed, and each address's
+// outbound connection cap with the number of Pods each cap holds.
+type podAttribution struct {
+	v4       map[[4]byte]ResourceKey
+	v6       map[[16]byte]ResourceKey
+	expected int
+	caps     map[netip.Addr]uint32
+	capPods  map[uint32]int
+}
+
 // desiredPodResources resolves the short-lived packet identity (Pod IP) through
 // the immutable Pod UID before producing the low-cardinality App map. If a
 // stale list ever presents one IP for two UIDs, accounting stops instead of
 // depending on list order and cross-attributing bytes during churn.
-func desiredPodResources(pods []corev1.Pod) (map[[4]byte]ResourceKey, map[[16]byte]ResourceKey, int, error) {
+func desiredPodResources(pods []corev1.Pod) (podAttribution, error) {
 	v4 := map[[4]byte]ResourceKey{}
 	v6 := map[[16]byte]ResourceKey{}
 	v4Owners := map[[4]byte]types.UID{}
 	v6Owners := map[[16]byte]types.UID{}
+	caps := map[netip.Addr]uint32{}
+	capPods := map[uint32]int{}
 	expected := 0
 	for i := range pods {
 		pod := &pods[i]
@@ -476,36 +582,43 @@ func desiredPodResources(pods []corev1.Pod) (map[[4]byte]ResourceKey, map[[16]by
 			continue
 		}
 		if pod.UID == "" {
-			return nil, nil, 0, fmt.Errorf("pod %s has no immutable UID", pod.Name)
+			return podAttribution{}, fmt.Errorf("pod %s has no immutable UID", pod.Name)
 		}
 		expected++
 		key, err := NewResourceKey(pod.Namespace, appID)
 		if err != nil {
-			return nil, nil, 0, fmt.Errorf("pod %s: %w", pod.Name, err)
+			return podAttribution{}, fmt.Errorf("pod %s: %w", pod.Name, err)
+		}
+		limit := podConnCap(pod, appID)
+		if limit != 0 && len(pod.Status.PodIPs) > 0 {
+			capPods[limit]++
 		}
 		for _, podIP := range pod.Status.PodIPs {
 			ip, err := netip.ParseAddr(podIP.IP)
 			if err != nil {
-				return nil, nil, 0, fmt.Errorf("pod %s IP %q: %w", pod.Name, podIP.IP, err)
+				return podAttribution{}, fmt.Errorf("pod %s IP %q: %w", pod.Name, podIP.IP, err)
 			}
 			if ip.Is4() {
 				address := ip.As4()
 				if owner, exists := v4Owners[address]; exists && owner != pod.UID {
-					return nil, nil, 0, fmt.Errorf("pod IP %s belongs to both UID %s and %s", ip, owner, pod.UID)
+					return podAttribution{}, fmt.Errorf("pod IP %s belongs to both UID %s and %s", ip, owner, pod.UID)
 				}
 				v4Owners[address] = pod.UID
 				v4[address] = key
 			} else {
 				address := ip.As16()
 				if owner, exists := v6Owners[address]; exists && owner != pod.UID {
-					return nil, nil, 0, fmt.Errorf("pod IP %s belongs to both UID %s and %s", ip, owner, pod.UID)
+					return podAttribution{}, fmt.Errorf("pod IP %s belongs to both UID %s and %s", ip, owner, pod.UID)
 				}
 				v6Owners[address] = pod.UID
 				v6[address] = key
 			}
+			if limit != 0 {
+				caps[ip.Unmap()] = limit
+			}
 		}
 	}
-	return v4, v6, expected, nil
+	return podAttribution{v4: v4, v6: v6, expected: expected, caps: caps, capPods: capPods}, nil
 }
 
 func syncResourceMap4(m *ebpf.Map, desired map[[4]byte]ResourceKey) error {
@@ -578,20 +691,23 @@ func (m *Meter) fail(action string, err error) {
 	log.Printf("egress-meter: %s: %v", action, err)
 }
 
-func (m *Meter) syncExcludedPrefixes(ctx context.Context) error {
+// excludedPrefixes is every destination neither metered nor capped: the
+// built-in private ranges, the configured ones, and each node's Pod CIDRs and
+// addresses.
+func (m *Meter) excludedPrefixes(ctx context.Context) ([]netip.Prefix, error) {
 	prefixes, err := parsePrefixes(m.config.ExcludedCIDRs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	nodes, err := m.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return fmt.Errorf("list node addresses: %w", err)
+		return nil, fmt.Errorf("list node addresses: %w", err)
 	}
 	for _, node := range nodes.Items {
 		for _, raw := range node.Spec.PodCIDRs {
 			prefix, err := netip.ParsePrefix(raw)
 			if err != nil {
-				return fmt.Errorf("parse node %s pod CIDR %q: %w", node.Name, raw, err)
+				return nil, fmt.Errorf("parse node %s pod CIDR %q: %w", node.Name, raw, err)
 			}
 			prefixes = append(prefixes, prefix.Masked())
 		}
@@ -605,6 +721,10 @@ func (m *Meter) syncExcludedPrefixes(ctx context.Context) error {
 			}
 		}
 	}
+	return prefixes, nil
+}
+
+func (m *Meter) syncExcludedPrefixes(prefixes []netip.Prefix) error {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.objects == nil {

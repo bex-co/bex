@@ -115,6 +115,23 @@ const (
 	// /v1/sandboxes metering; it lives here so the stamp and the read can
 	// never drift apart.
 	LabelAgentSession = "bex.co/agent-session"
+	// LabelSandboxEgress names a /v1/sandboxes sandbox's network policy
+	// posture: Render's networkPolicy default, SandboxEgressAllowAll,
+	// SandboxEgressAllowList or SandboxEgressDenyAll. Stamped by bex-api at
+	// creation and immutable on the Pod; the platform egress policies select
+	// it and the operator's egress meter reads it for the sandbox's
+	// outbound connection cap. A sandbox Pod without it predates w32/m283.
+	LabelSandboxEgress     = "bex.co/egress"
+	SandboxEgressAllowAll  = "allow-all"
+	SandboxEgressAllowList = "allow-list"
+	SandboxEgressDenyAll   = "deny-all"
+	// LabelFreePlan marks the Pods of a Free-plan App, web service, cron run
+	// and pre-deploy Job alike. Stamped by the operator; the platform's
+	// deny-free-plan-smtp-egress policy selects it and the egress meter reads
+	// it for the instance's outbound connection cap. FreePlanValue is its
+	// only value; a paid App's Pods carry no label.
+	LabelFreePlan = "app.bex.co/free-plan"
+	FreePlanValue = "true"
 	// LabelNodePool is the node label infra stamps on every worker, whose
 	// value names the pool. bex-api selects it for the tenant pool's
 	// outbound IPs and the operator selects it for untrusted workload
