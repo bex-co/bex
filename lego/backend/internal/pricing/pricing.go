@@ -743,8 +743,15 @@ func (s *Sheet) EstimateIncluding(rows []store.UsageSummaryRow, included Include
 	}
 }
 
-// coveredKey is one resource's line of one meter kind.
-type coveredKey struct{ serviceID, resourceKind, kind string }
+// coveredKey is one resource's line of one meter kind: the identity a
+// charge line is grouped by in resourceEstimates (service, resource kind,
+// meter kind, tier, unbilled), so a service that used a meter on two tiers
+// (a plan change mid-month) credits each line only with what the allowance
+// covered on that line, never the resource's whole covered quantity twice.
+type coveredKey struct {
+	serviceID, resourceKind, kind, tier string
+	unbilled                            bool
+}
 
 // applyIncluded spends each allowance on its meter's rows in order. It returns
 // the rows with each one's quantity cut to what is charged, and how much each
@@ -769,7 +776,7 @@ func applyIncluded(rows []store.UsageSummaryRow, included Included) ([]store.Usa
 		free := min(left[r.Kind], r.Total)
 		left[r.Kind] -= free
 		charged[i].Total -= free
-		covered[coveredKey{r.ServiceID, r.ResourceKind, r.Kind}] += free
+		covered[coveredKey{r.ServiceID, r.ResourceKind, r.Kind, r.Tier, r.Unbilled}] += free
 	}
 	return charged, covered
 }
@@ -798,7 +805,7 @@ func (s *Sheet) resourceEstimates(rows []store.UsageSummaryRow, covered map[cove
 	var resOrder []resKey
 	lineOrder := map[resKey][]lineKey{}
 	for _, r := range rows {
-		if r.Total == 0 && covered[coveredKey{r.ServiceID, r.ResourceKind, r.Kind}] == 0 {
+		if r.Total == 0 && covered[coveredKey{r.ServiceID, r.ResourceKind, r.Kind, r.Tier, r.Unbilled}] == 0 {
 			continue
 		}
 		rk := resKey{r.ServiceID, r.ResourceKind}
@@ -855,7 +862,7 @@ func (s *Sheet) resourceEstimates(rows []store.UsageSummaryRow, covered map[cove
 				CostUSD:  costUSD,
 				Unbilled: lk.unbilled,
 			}
-			if free := covered[coveredKey{rk.serviceID, rk.resourceKind, lk.kind}]; free > 0 {
+			if free := covered[coveredKey{rk.serviceID, rk.resourceKind, lk.kind, lk.tier, lk.unbilled}]; free > 0 {
 				// Quantity stays what was used; the plan's allowance covered
 				// Included of it, and Cost prices only the rest.
 				line.Quantity = formatQuantity(float64(qty+free) / unit.per)
