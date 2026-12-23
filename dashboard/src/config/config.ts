@@ -9,6 +9,12 @@ interface Config {
    * freshly minted API key (`features/api-keys`).
    */
   apiBaseUrl: string;
+  /**
+   * bex-api's GraphQL URL as the SSR server reaches it: `VITE_SSR_API_URL`,
+   * the in-cluster Service in production, or `apiUrl` when that is unset. The
+   * browser build holds `apiUrl` here, so the in-cluster address stays in the
+   * server bundle.
+   */
   ssrApiUrl: string;
   /**
    * bex-api's REST base as the SSR server reaches it: `ssrApiUrl` with the
@@ -39,7 +45,11 @@ interface Config {
 }
 
 const apiUrl = import.meta.env.VITE_API_URL;
-const ssrApiUrl = import.meta.env.VITE_SSR_API_URL || apiUrl;
+// Vite resolves `SSR` at build time, which drops the server branch from the
+// browser build.
+const ssrApiUrl = import.meta.env.SSR
+  ? import.meta.env.VITE_SSR_API_URL || apiUrl
+  : apiUrl;
 const withoutGraphQLPath = (url: string | undefined) =>
   (url ?? "").replace(/\/graphql\/?$/, "");
 const apiBaseUrl = withoutGraphQLPath(apiUrl);
