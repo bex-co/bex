@@ -394,6 +394,49 @@ func TestTriggerBuildIDRefusesABuildThatIsNoLongerStored(t *testing.T) {
 	}
 }
 
+// A build built for another runtime than the carrier's current one is not a
+// succeeded build a linked service may ship, exactly as the rollback verb
+// refuses it (restoreRefusal, w41/m5) — even while the registry still holds it.
+func TestABuildBuiltForAnotherRuntimeCannotBeChosen(t *testing.T) {
+	ds := newFakeStore()
+	ds.mintIDs = true
+	ctx := context.Background()
+	nodeCtx := store.WithDeployRuntime(ctx, "node")
+	node, err := ds.CreateDeploy(nodeCtx, "bds-1", store.TriggerAPI, "", 1, store.CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if won, err := ds.CloseDeploy(ctx, node.ID, store.DeployLive, clusterRepo+":gen-1@"+digestOld); err != nil || !won {
+		t.Fatalf("close node build live: won=%v err=%v", won, err)
+	}
+	dockerCtx := store.WithDeployRuntime(ctx, "docker")
+	live, err := ds.CreateDeploy(dockerCtx, "bds-1", store.TriggerAPI, "", 2, store.CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if won, err := ds.CloseDeploy(ctx, live.ID, store.DeployLive, clusterRepo+":gen-2@"+digestLive); err != nil || !won {
+		t.Fatalf("close docker build live: won=%v err=%v", won, err)
+	}
+	carrier := builtCarrier("bds-1", clusterRepo+":gen-2@"+digestLive)
+	carrier.Spec.Runtime = "docker"
+	carrier.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: 2, Digest: digestLive}
+	svc, _ := newService(ds, carrier, linkedService("web", "srv-1", "bds-1", "", false))
+
+	before, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50})
+	_, err = svc.Trigger(ctx, "web", TriggerParams{BuildID: BuildID(node.ID)})
+	if !errors.Is(err, core.ErrConflict) || codeOf(err) != buildNotSucceededCode {
+		t.Fatalf("deploy of another runtime's build = %v (code %q), want a build_not_succeeded conflict", err, codeOf(err))
+	}
+	for _, want := range []string{BuildID(node.ID), "built for Node", "runtime is now Docker"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not say %q", err, want)
+		}
+	}
+	if after, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50}); len(after) != len(before) {
+		t.Fatalf("the refused deploy added a deploy row: %d, was %d", len(after), len(before))
+	}
+}
+
 // A rollback to a deploy that shipped a build reports that build too.
 func TestRollbackCarriesTheRestoredBuildID(t *testing.T) {
 	ds := newFakeStore()
