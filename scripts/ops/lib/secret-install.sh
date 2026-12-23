@@ -42,24 +42,27 @@ apply_secret() {
 # stale value back. Keys the Secret does not hold yet are added. Prints key
 # names only, never values.
 apply_secret_unchanged() {
-  local namespace="$1" name="$2"
-  if [ "${BEX_SECRET_CHANGE:-0}" != "1" ]; then
-    local existing
-    existing="$(kubectl -n "$namespace" get secret "$name" --ignore-not-found -o json)" || return
-    if [ -n "$existing" ]; then
-      local i j key current changed=()
-      for ((i = 4; i < $#; i += 2)); do
-        j=$((i + 1))
-        key="${!i}"
-        current="$(jq -r --arg k "$key" '.data[$k] // empty' <<<"$existing")" || return
-        [ -z "$current" ] || [ "$current" = "$(secret_b64 "${!j}")" ] || changed+=("$key")
-      done
-      if (( ${#changed[@]} > 0 )); then
-        printf 'secret-install: %s/%s already holds a different %s; refusing to replace it (BEX_SECRET_CHANGE=1 rotates on purpose)\n' \
-          "$namespace" "$name" "${changed[*]}" >&2
-        return 3
-      fi
-    fi
-  fi
+  secret_values_unchanged "$1" "$2" "${@:4}" || return
   apply_secret "$@"
+}
+
+# secret_values_unchanged NAMESPACE NAME KEY VALUE [KEY VALUE ...] —
+# apply_secret_unchanged's check on its own, for a caller that applies other
+# keys of the same Secret beside these: fails (3) when the existing Secret
+# holds a different value under one of these keys, unless BEX_SECRET_CHANGE=1.
+secret_values_unchanged() {
+  [ "${BEX_SECRET_CHANGE:-0}" != "1" ] || return 0
+  local namespace="$1" name="$2" existing i j key current changed=()
+  existing="$(kubectl -n "$namespace" get secret "$name" --ignore-not-found -o json)" || return
+  [ -n "$existing" ] || return 0
+  for ((i = 3; i < $#; i += 2)); do
+    j=$((i + 1)) key="${!i}"
+    current="$(jq -r --arg k "$key" '.data[$k] // empty' <<<"$existing")" || return
+    [ -z "$current" ] || [ "$current" = "$(secret_b64 "${!j}")" ] || changed+=("$key")
+  done
+  if (( ${#changed[@]} > 0 )); then
+    printf 'secret-install: %s/%s already holds a different %s; refusing to replace it (BEX_SECRET_CHANGE=1 rotates on purpose)\n' \
+      "$namespace" "$name" "${changed[*]}" >&2
+    return 3
+  fi
 }

@@ -243,13 +243,22 @@ else
   unset DEX_KRATOS_CLIENT_SECRET
 fi
 
-apply_secret_unchanged "$NS" kratos Opaque \
-  dsn "$(dsn kratos-db kratos)" \
-  secretsDefault "$(ory_list "$KRATOS_SECRETS_DEFAULT")" \
-  secretsCookie "$(ory_list "$KRATOS_SECRETS_COOKIE")" \
-  secretsCipher "$(ory_list "$KRATOS_SECRETS_CIPHER")" \
-  smtpConnectionURI "$KRATOS_COURIER_SMTP_URI" \
-  oidc.yaml "$(kratos_oidc_fragment)"
+# The kratos Secret's credentials are kept as the cluster holds them
+# (apply_secret_unchanged's rule), oidc.yaml's included: the client ids and
+# secrets and the guard's bearer inside it. The rest of oidc.yaml is config
+# main renders, so a provider, hook or provider type changed on main applies.
+kratos_keys=(dsn "$(dsn kratos-db kratos)" secretsDefault "$(ory_list "$KRATOS_SECRETS_DEFAULT")"
+  secretsCookie "$(ory_list "$KRATOS_SECRETS_COOKIE")" secretsCipher "$(ory_list "$KRATOS_SECRETS_CIPHER")"
+  smtpConnectionURI "$KRATOS_COURIER_SMTP_URI")
+oidc_yaml="$(kratos_oidc_fragment)"
+secret_values_unchanged "$NS" kratos "${kratos_keys[@]}"
+held_oidc_yaml="$(kubectl -n "$NS" get secret kratos --ignore-not-found -o jsonpath='{.data.oidc\.yaml}' | base64 --decode)"
+changed="$(kratos_oidc_changed_credentials "$held_oidc_yaml" "$oidc_yaml" | paste -sd, -)"
+if [ -n "$changed" ] && [ "${BEX_SECRET_CHANGE:-0}" != "1" ]; then
+  echo "auth-secrets: $NS/kratos oidc.yaml already holds a different $changed; refusing to replace it (BEX_SECRET_CHANGE=1 rotates on purpose)" >&2
+  exit 3
+fi
+apply_secret "$NS" kratos Opaque "${kratos_keys[@]}" oidc.yaml "$oidc_yaml"
 
 # Without the pair, Dex goes away once Kratos no longer offers the button.
 # One read on the usual deploy, where Dex is already off and its Secret gone.

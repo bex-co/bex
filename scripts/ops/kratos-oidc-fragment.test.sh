@@ -198,7 +198,87 @@ check "auth-secrets.sh dry run prints no secret" bash -c '! grep -Eq "google-sec
 dry_off="$(dry_run "${GOOGLE[@]}")"
 check "auth-secrets.sh dry run without the Bitbucket pair takes Dex down" \
   grep -q "scale auth/deploy/dex to 0 replicas and delete secret auth/dex" <<<"$dry_off"
-check "auth-secrets.sh calls the library" grep -q 'oidc.yaml "$(kratos_oidc_fragment)"' scripts/ops/auth-secrets.sh
+check "auth-secrets.sh calls the library" grep -q 'oidc_yaml="$(kratos_oidc_fragment)"' scripts/ops/auth-secrets.sh
 check "auth-secrets.sh writes Dex's config from the library" grep -q 'dex_config="$(dex_bitbucket_config)"' scripts/ops/auth-secrets.sh
+
+# The credentials a fragment carries, and which of them another fragment changes.
+guarded="$(fragment "${GH[@]}" "${GOOGLE[@]}" "${GITLAB[@]}" "${BITBUCKET[@]}" "${GUARD[@]}")"
+changed() { kratos_oidc_changed_credentials "$1" "$2" | paste -sd, -; }
+check "every credential: each provider's client id and secret, and the guard's bearer" \
+  test "$(changed "$(sed -E 's/(client_(id|secret): )"[^"]*"/\1"rotated"/; s/Bearer guard-token/Bearer rotated/' <<<"$guarded")" "$guarded")" \
+  = "bitbucket client_id,bitbucket client_secret,github client_id,github client_secret,gitlab client_id,gitlab client_secret,google client_id,google client_secret,settings-guard bearer"
+old_shape="$(sed 's|provider: generic|provider: google|; /issuer_url: "https:\/\/accounts.google.com"/d' <<<"$guarded")"
+check "a provider type or issuer changed on main changes no credential" test -z "$(changed "$old_shape" "$guarded")"
+check "a provider added or removed changes no credential" \
+  test -z "$(changed "$(fragment "${GOOGLE[@]}" "${GUARD[@]}")" "$guarded")$(changed "$guarded" "$(fragment "${GOOGLE[@]}" "${GUARD[@]}")")"
+check "a held client secret CI would replace is named" \
+  test "$(changed "$(sed 's|"google-secret"|"rotated-secret"|' <<<"$guarded")" "$guarded")" = "google client_secret"
+check "a held bearer and client id CI would replace are named" \
+  test "$(changed "$(sed 's|Bearer guard-token|Bearer rotated-token|; s|"gh-id"|"other-id"|' <<<"$guarded")" "$guarded")" = "github client_id,settings-guard bearer"
+
+# auth-secrets.sh itself against a stub kubectl, from a copy of the scripts so a
+# developer's .env is never read: it keeps the kratos Secret's credentials as
+# the cluster holds them, oidc.yaml's included, and applies the rest of
+# oidc.yaml as main renders it.
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+mkdir -p "$work/repo/scripts/ops/lib" "$work/bin" "$work/out"
+cp scripts/ops/auth-secrets.sh "$work/repo/scripts/ops/"
+cp scripts/ops/lib/secret-install.sh scripts/ops/lib/kratos-oidc-fragment.sh "$work/repo/scripts/ops/lib/"
+cat >"$work/bin/kubectl" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  "get namespace auth" | "get namespace bex-system") ;;
+  "-n auth get secret "*"-app -o go-template="*) printf 'user\npass\n' ;;
+  "-n bex-system get secret bex-kratos-settings-guard -o jsonpath="*) printf '%s' guard-token | base64 ;;
+  "-n auth get deploy/dex secret/dex --ignore-not-found -o jsonpath="*) ;;
+  "-n auth get secret kratos --ignore-not-found -o json") [ ! -f "$HELD/kratos.json" ] || cat "$HELD/kratos.json" ;;
+  "-n auth get secret kratos --ignore-not-found -o jsonpath={.data.oidc\.yaml}")
+    [ ! -f "$HELD/kratos.json" ] || jq -r '.data["oidc.yaml"] // empty' "$HELD/kratos.json" ;;
+  "-n "*" get secret "*" --ignore-not-found -o json") ;;
+  "apply -f -") m="$(cat)"; printf '%s\n' "$m" >"$OUT/$(sed -n 's/^  name: //p' <<<"$m" | head -1).yaml" ;;
+  *) echo "unexpected kubectl call: $*" >&2; exit 1 ;;
+esac
+MOCK
+chmod +x "$work/bin/kubectl"
+held_dir="$work/held"
+mkdir -p "$held_dir"
+apply_run() { # env assignments... → auth-secrets.sh's exit status; its stderr in $work/err
+  rm -f "$work/out"/*
+  env -i PATH="$work/bin:$PATH" HOME="$HOME" HELD="$held_dir" OUT="$work/out" "$@" "${GOOGLE[@]}" \
+    KRATOS_SECRETS_DEFAULT="$long" KRATOS_SECRETS_COOKIE="$long" KRATOS_SECRETS_CIPHER="$cipher" \
+    HYDRA_SECRETS_SYSTEM="$long" HYDRA_SECRETS_COOKIE="$long" HYDRA_OIDC_PAIRWISE_SALT="$long" \
+    OPENFGA_PRESHARED_KEY="$long" KRATOS_COURIER_SMTP_URI=smtp://relay:587 \
+    bash "$work/repo/scripts/ops/auth-secrets.sh" >/dev/null 2>"$work/err"
+}
+run_status() { if apply_run "$@"; then echo 0; else echo $?; fi; }
+applied_oidc() { sed -n 's/^  oidc.yaml: //p' "$work/out/kratos.yaml" | base64 --decode; }
+hold() { # SED-EXPR [KEY] — the cluster holds the last applied kratos Secret, KEY (default oidc.yaml) edited by SED-EXPR
+  local key="${2:-oidc.yaml}"
+  awk '/^data:/ { d = 1; next } d && /^  / { sub(/^  /, ""); k = $1; sub(/:$/, "", k); printf "%s\t%s\n", k, $2 }' "$work/out/kratos.yaml" |
+    while IFS=$'\t' read -r k v; do
+      if [ "$k" = "$key" ]; then v="$(base64 --decode <<<"$v" | sed "$1" | base64 | tr -d '\n')"; fi
+      printf '%s\t%s\n' "$k" "$v"
+    done | jq -Rn '{data: [inputs | split("\t") | {(.[0]): .[1]}] | add}' >"$held_dir/kratos.json"
+}
+check "a first run writes the kratos Secret" test "$(run_status)" = 0
+check "  its oidc.yaml is the library's fragment" grep -q 'provider: generic' <(applied_oidc)
+hold 's|provider: generic|provider: google|; /issuer_url: "https:\/\/accounts.google.com"/d'
+check "a held fragment of another shape with the same credentials is replaced" \
+  test "$(run_status)" = 0
+check "  by main's fragment" grep -q 'issuer_url: "https://accounts.google.com"' <(applied_oidc)
+hold 's|"google-secret"|"rotated-secret"|'
+check "a held client secret CI's copy would replace stops the run (exit 3)" \
+  test "$(run_status)" = 3
+check "  nothing is applied to the kratos Secret" test ! -e "$work/out/kratos.yaml"
+check "  the refusal names the credential, not its value" \
+  bash -c 'grep -q "oidc.yaml already holds a different google client_secret" "$1" && ! grep -Eq "rotated-secret|google-secret" "$1"' _ "$work/err"
+check "BEX_SECRET_CHANGE=1 replaces it on purpose" \
+  test "$(run_status BEX_SECRET_CHANGE=1)" = 0
+check "  with CI's client secret" grep -q '"google-secret"' <(applied_oidc)
+hold 's|^.*$|rotated-cookie-secret-xxxxxxxx|' secretsCookie
+check "a held Kratos secret CI's copy would replace still stops the run (exit 3)" \
+  bash -c '[ "$1" = 3 ] && grep -q "already holds a different secretsCookie" "$2"' _ "$(run_status)" "$work/err"
 
 exit "$fail"

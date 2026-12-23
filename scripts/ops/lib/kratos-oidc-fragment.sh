@@ -127,6 +127,21 @@ YAML
   fi
 }
 
+# kratos_oidc_changed_credentials HELD NEW — the "<owner> <field>" of each
+# credential the kratos_oidc_fragment output HELD carries (a provider's
+# client_id or client_secret, the settings guard's bearer) that NEW carries
+# with another value, reading the layout kratos_oidc_provider and the hooks
+# below print. auth-secrets.sh refuses those, as apply_secret_unchanged refuses
+# a changed key, and lets the rest of the fragment, which main renders,
+# change: a provider added or removed, a hook, a provider's type or issuer.
+kratos_oidc_changed_credentials() {
+  awk '/^ *- id: / { id = $3 }
+    /^ *(client_id|client_secret|value: "Bearer)/ {
+      k = $1 == "value:" ? "settings-guard bearer" : id " " substr($1, 1, length($1) - 1); v = $0; sub(/^ *[a-z_]+: /, "", v)
+      if (FILENAME == ARGV[1]) held[k] = v; else if ((k in held) && held[k] != v) print k }' \
+    <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sort -u
+}
+
 # kratos_oidc_mapper EXPR — a base64 Jsonnet claims→traits mapper: the email
 # always, the display name when the provider supplies one (w4/m25), and, when
 # EXPR is "verified", the email marked verified if the provider says it is.
