@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // w6/m319: a service suspended because its card-less workspace used its
@@ -117,6 +119,107 @@ func TestBillingWorkerRestampsAStaleMonthHold(t *testing.T) {
 	}
 	if stored := getApp(t, cl, "web"); !stored.Spec.Suspended || stored.Annotations[core.AnnotBandwidthSuspended] != "2026-11" {
 		t.Fatalf("restamped hold = suspended %v %v, want suspended for 2026-11", stored.Spec.Suspended, stored.Annotations)
+	}
+}
+
+// The bandwidth sweeper stamps (or restamps, #582) its hold only at its
+// next pass, so a manual resume whose service carries no current-month hold
+// reads the month's meter itself, as Resume reads the Free instance-hours
+// meter (w5/m929): while the workspace has spent this month's included
+// bandwidth without a payment method it refuses, and serverActions names
+// the same precondition. A meter that cannot be read refuses too and reads
+// unavailable. Bytes under the allowance, or a workspace that can pay for
+// the overage, resume as before.
+func TestAResumeReadsTheBandwidthMeter(t *testing.T) {
+	ctx := ctxAs("developer-1")
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	boom := errors.New("usage store down")
+	setup := func(t *testing.T, annotations map[string]string, rows []store.MonthUsage, readErr error) (*Service, client.Client) {
+		t.Helper()
+		a := managedApp("web", "srv-1")
+		a.Labels[core.LabelTenant] = "tea-a"
+		a.Spec.Suspended = true
+		a.Annotations = annotations
+		svc, cl := newService(&recordingStore{}, a)
+		svc.Workspace = fakeWorkspace{"developer-1": "tea-a"}
+		asNonAdmin(svc)
+		svc.Clock = func() time.Time { return now }
+		svc.Base.Plans = core.WorkspacePlanFunc(func(_ context.Context, ws string) (string, error) {
+			if ws == "tea-a" {
+				return store.PlanHobby, nil
+			}
+			return "", nil
+		})
+		svc.Payment = &rejectingPaymentGate{}
+		svc.EgressBytesByWorkspace = func(context.Context, time.Time, time.Time) ([]store.MonthUsage, error) {
+			return rows, readErr
+		}
+		return svc, cl
+	}
+	spentRow := func(bytes int64, canPay bool) []store.MonthUsage {
+		return []store.MonthUsage{{WorkspaceID: "tea-a", Quantity: bytes, CanPay: canPay}}
+	}
+	resumePre := func(t *testing.T, svc *Service) string {
+		t.Helper()
+		acts, err := svc.ActionCapabilities(ctx, "web")
+		if err != nil {
+			t.Fatalf("ActionCapabilities: %v", err)
+		}
+		return actionByID(t, acts, core.ActionResume).Precondition
+	}
+	wantRefused := func(t *testing.T, svc *Service, cl client.Client) {
+		t.Helper()
+		before := getApp(t, cl, "web")
+		_, err := svc.Resume(ctx, "web")
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != BandwidthErrorCode || coded.Params["month"] != "2026-11" {
+			t.Fatalf("resume = %v, want %s for 2026-11", err, BandwidthErrorCode)
+		}
+		if after := getApp(t, cl, "web"); after.ResourceVersion != before.ResourceVersion || !after.Spec.Suspended {
+			t.Fatalf("a refused resume changed the App: suspended %v annotations %v", after.Spec.Suspended, after.Annotations)
+		}
+		if pre := resumePre(t, svc); pre != core.PrecondBandwidthExhausted {
+			t.Fatalf("serverActions resume = %q, want %s as the verb refuses", pre, core.PrecondBandwidthExhausted)
+		}
+	}
+
+	t.Run("stale hold, meter spent", func(t *testing.T) {
+		svc, cl := setup(t, map[string]string{core.AnnotBandwidthSuspended: "2026-10"}, spentRow(6<<30, false), nil)
+		wantRefused(t, svc, cl)
+	})
+	t.Run("no hold yet, meter spent", func(t *testing.T) {
+		svc, cl := setup(t, map[string]string{core.AnnotUserSuspended: "2026-11-29T00:00:00Z"}, spentRow(6<<30, false), nil)
+		wantRefused(t, svc, cl)
+	})
+	t.Run("meter unreadable", func(t *testing.T) {
+		svc, cl := setup(t, map[string]string{core.AnnotBandwidthSuspended: "2026-10"}, nil, boom)
+		if _, err := svc.Resume(ctx, "web"); !errors.Is(err, boom) {
+			t.Fatalf("resume on an unreadable meter = %v, want the read's failure", err)
+		}
+		if !getApp(t, cl, "web").Spec.Suspended {
+			t.Fatal("a resume that could not read the meter brought the service back")
+		}
+		if pre := resumePre(t, svc); pre != core.PrecondUnavailable {
+			t.Fatalf("serverActions resume = %q, want %s", pre, core.PrecondUnavailable)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		rows []store.MonthUsage
+	}{
+		{"bytes left", spentRow(4<<30, false)},
+		{"spent but can pay", spentRow(6<<30, true)},
+		{"no meter row", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := setup(t, map[string]string{core.AnnotBandwidthSuspended: "2026-10"}, tc.rows, nil)
+			if pre := resumePre(t, svc); pre != "" {
+				t.Fatalf("serverActions resume = %q, want ready", pre)
+			}
+			if _, err := svc.Resume(ctx, "web"); err != nil {
+				t.Fatalf("resume = %v, want success as the projection says", err)
+			}
+		})
 	}
 }
 

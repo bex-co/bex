@@ -28,6 +28,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/highegress"
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // newFreeHours wires the monthly Free instance-hours sweeper. It does nothing
@@ -58,6 +59,22 @@ func wireFreeHoursGate(appsSvc *apps.Service, d Deps) {
 	}
 	appsSvc.FreeInstanceSeconds = meter.FreeInstanceSecondsOf
 	appsSvc.FreeInstanceHours = d.FreeInstanceHours
+}
+
+// wireBandwidthGate has a manual resume read the month's egress meter when
+// the service carries no current-month bandwidth hold, so it refuses a
+// workspace that already spent this month's included bandwidth before the
+// sweeper's next pass stamps the hold, as wireFreeHoursGate does for Free
+// instance hours. Without an intent store that can account the meter, as
+// without the sweeper, nothing extra is refused.
+func wireBandwidthGate(appsSvc *apps.Service, d Deps) {
+	meter, ok := d.Store.(interface {
+		EgressBytesByWorkspace(ctx context.Context, monthStart, now time.Time) ([]store.MonthUsage, error)
+	})
+	if !ok {
+		return
+	}
+	appsSvc.EgressBytesByWorkspace = meter.EgressBytesByWorkspace
 }
 
 // newBuildMinutes wires the monthly build-minutes sweeper (w6/m308): with Stripe

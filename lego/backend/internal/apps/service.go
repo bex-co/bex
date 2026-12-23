@@ -194,6 +194,16 @@ type Service struct {
 	// spent (requireFreeHoursLeft, w4/m725). nil (store off) refuses none.
 	FreeInstanceSeconds func(ctx context.Context, workspaceID string, monthStart, now time.Time) (int64, error)
 	FreeInstanceHours   float64
+	// EgressBytesByWorkspace reads every billable workspace's month-to-date
+	// egress bytes and whether it can pay for more, the meter the
+	// included-bandwidth sweeper reads (store.PGStore.EgressBytesByWorkspace).
+	// requireBandwidthAvailable reads it when a service carries no
+	// current-month bandwidth hold, so a manual resume refuses a workspace
+	// that already spent this month's included bandwidth before the
+	// sweeper's next pass stamps (or restamps) the hold, as Resume reads
+	// the Free instance-hours meter (w5/m929). nil (store off) reads as
+	// allowance left on that path, as before.
+	EgressBytesByWorkspace func(ctx context.Context, monthStart, now time.Time) ([]store.MonthUsage, error)
 	// EventFacts persists closed, non-secret service activity that cannot be
 	// represented by an ordinary authorization audit row. nil in store-less mode.
 	EventFacts store.EventFactWriter
