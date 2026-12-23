@@ -101,44 +101,14 @@ type EnvironmentPatchResult struct {
 	Deploy json.RawMessage `json:"-"`
 }
 
-// PatchEnvironment applies a mixed, sparse environment patch after validating
-// the complete request. It writes both OpenBao maps, projects both Kubernetes
-// Secrets, and persists one App patch with either zero or one restartedAt bump.
-// If a later write or projection fails, already-written source/projection state
-// is restored best-effort and a compensation error is joined to the cause. A
-// write a newer one superseded is left to it instead, and the call answers
-// ENVIRONMENT_RESTORATION_FAILED, since its change may survive in that write.
-//
-// The answer lists every variable and secret file the environment holds
-// after the save only to a caller that may read those names (namesShown);
-// any other learns only the names its patch wrote (w36/006). The variables
-// spec.Env holds, a Blueprint's among them, are listed for a caller the env
-// reads would list them to (w34-routine/340).
-func (s *Service) PatchEnvironment(ctx context.Context, service string, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
-	result, err := s.saveEnvironment(ctx, service, patch)
-	if err != nil || s.namesShown(ctx, service) {
-		return result, err
-	}
-	result.EnvVarKeys, result.SecretFileNames = core.PatchedNamesOnly(result.EnvVarKeys, result.SecretFileNames, patch.EnvVars, patch.SecretFiles)
-	return result, nil
-}
-
-// namesShown reports whether a caller may learn service's variable and
-// secret-file names, which EnvVarKeys and SecretFileNames refuse a scoped API
-// key without the values read permission (envValueKeyGrant, w36/m921). A
-// grant that cannot be read shows none.
-func (s *Service) namesShown(ctx context.Context, service string) bool {
-	granted, err := s.KeyGrantAllows(ctx, envValueKeyGrant(service))
-	return err == nil && granted
-}
-
 // environmentReadable reports whether the caller of a write on a may also read
-// a's variables, as the env reads decide: the relation, unaudited, and a scoped
-// API key's grant. A write's answer adds what only a read shows (the variables
-// spec.Env holds, the revision) for such a caller alone, so a write-only key or
-// OAuth token learns nothing more from it. A check that cannot be made is a no.
+// a's environment, as the env reads decide: the relation, unaudited, and a
+// scoped API key's grant (envValueKeyGrant). A write's answer adds what only a
+// read shows (the names the write did not send, the revision) for such a caller
+// alone. A check that cannot be made is a no.
 func (s *Service) environmentReadable(ctx context.Context, a *appv1alpha1.App) bool {
-	return s.namesShown(ctx, core.AppPublicID(a)) && s.AuthorizeAppFresh(ctx, core.RelCanViewSensitive, a) == nil
+	granted, err := s.KeyGrantAllows(ctx, envValueKeyGrant(core.AppPublicID(a)))
+	return err == nil && granted && s.AuthorizeAppFresh(ctx, core.RelCanViewSensitive, a) == nil
 }
 
 // withSpecEnvKeys adds to keys the names of the variables a's spec.Env holds
@@ -153,8 +123,19 @@ func withSpecEnvKeys(keys []string, a *appv1alpha1.App) []string {
 	return slices.Compact(keys)
 }
 
-// saveEnvironment is PatchEnvironment's save, answering every name.
-func (s *Service) saveEnvironment(ctx context.Context, service string, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
+// PatchEnvironment applies a mixed, sparse environment patch after validating
+// the complete request. It writes both OpenBao maps, projects both Kubernetes
+// Secrets, and persists one App patch with either zero or one restartedAt bump.
+// If a later write or projection fails, already-written source/projection state
+// is restored best-effort and a compensation error is joined to the cause. A
+// write a newer one superseded is left to it instead, and the call answers
+// ENVIRONMENT_RESTORATION_FAILED, since its change may survive in that write.
+//
+// The answer lists every variable and secret file the environment holds after
+// the save, the variables on spec.Env included (w34-routine/340), to a caller
+// the env reads would list them to (environmentReadable), and to any other the
+// names its patch wrote (w36/006, w36/017).
+func (s *Service) PatchEnvironment(ctx context.Context, service string, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
 	// The rebuild runs with the caller's context: the scoped one defers
 	// allowed-write audits, which would drop the rebuild's own audit row.
 	callerCtx := ctx
@@ -237,10 +218,14 @@ func (s *Service) saveEnvironment(ctx context.Context, service string, patch Env
 		}
 	}
 	result, err := s.patchEnvironment(ctx, service, a, patch)
-	// a is the App as patched: a variable the save moved or deleted has left
-	// spec.Env, and what remains there is live beside the store's.
-	if err == nil && len(a.Spec.Env) > 0 && s.environmentReadable(ctx, a) {
-		result.EnvVarKeys = withSpecEnvKeys(result.EnvVarKeys, a)
+	if err == nil {
+		if s.environmentReadable(ctx, a) {
+			// a is the App as patched: a variable the save moved or deleted has
+			// left spec.Env, and what remains there is live beside the store's.
+			result.EnvVarKeys = withSpecEnvKeys(result.EnvVarKeys, a)
+		} else {
+			result.EnvVarKeys, result.SecretFileNames = core.PatchedNamesOnly(result.EnvVarKeys, result.SecretFileNames, patch.EnvVars, patch.SecretFiles)
+		}
 	}
 	if err == nil && suspended {
 		result.RolloutError = suspendedSaveMessage

@@ -104,7 +104,7 @@ var billingGateCensus = map[string][]string{
 	"deploys.Service.trigger":                   {bgMutation},
 
 	// An environment save that would deploy is held (rolloutError).
-	"secrets.Service.saveEnvironment": {bgMutation},
+	"secrets.Service.PatchEnvironment": {bgMutation},
 
 	// Jobs and shells, datastores, sandboxes, seats and plans.
 	"jobs.Service.Create":                       {bgPlan},
@@ -157,7 +157,7 @@ var ungatedBillingWriters = map[string]string{
 		"runDeferredDeploy, a resume after resumeLifts); the one ungated caller is platformRebuildOne, the platform's own " +
 		"rebuild of the commit a service already serves",
 	"rollout.Tracker.Open":                   "opens the row of a write Patch and PatchLocked let roll, after enforceBilling",
-	"secrets.Service.deferServedBuildDeploy": "the deploy of an environment save saveEnvironment let roll, after its gate",
+	"secrets.Service.deferServedBuildDeploy": "the deploy of an environment save PatchEnvironment let roll, after its gate",
 }
 
 // billingGateSites is every function outside core and billing that refers to
