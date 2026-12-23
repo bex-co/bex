@@ -118,6 +118,7 @@ export class LogSession {
     this.abort = abort;
     const handoff = this.now().toISOString();
     try {
+      let emptyStart: string | undefined;
       if (shown === undefined) {
         const page = await this.transport.history(
           { ...filters, endTime: handoff, limit: filters.limit ?? 100 },
@@ -125,6 +126,10 @@ export class LogSession {
         );
         if (abort.signal.aborted) return;
         this.showResults(oldestFirst(filters, page.logs));
+        // An empty page's cursor is where bex-api began the window it found
+        // nothing in, by its own clock. The device's clock can run ahead of
+        // that one, and bex-api refuses a start in its future (w6/349).
+        emptyStart = page.nextStartTime;
       } else if (!(await this.catchUp(filters, shown, handoff, abort.signal)))
         return;
       if (hasStoreOnlyTailFilters(filters)) {
@@ -136,7 +141,11 @@ export class LogSession {
       this.phase = "connecting";
       this.emit();
       await this.connect(
-        { ...filters, startTime: this.tailStart(handoff) },
+        {
+          ...filters,
+          startTime:
+            this.buffer.lines.length > 0 ? this.tailStart(handoff) : emptyStart,
+        },
         generation,
       );
     } catch (error) {

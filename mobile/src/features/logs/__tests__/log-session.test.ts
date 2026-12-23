@@ -1,4 +1,5 @@
 import { LogSession } from "../log-session";
+import { classifyLogError } from "../sse-parser";
 import {
   LogApiError,
   type LogFilters,
@@ -46,6 +47,45 @@ class FakeTransport implements LogTransport {
     return { close: () => (this.closed += 1) };
   }
 }
+
+/**
+ * bex-api with its own clock and no lines: an empty page's cursor starts the
+ * hour before the earlier of its end and that clock, to the second
+ * (resolveWindow, pageCursors), and a tail start ahead of that clock is a 400
+ * once the request is out (checkWindowShape, w6/338).
+ */
+class ClockedTransport extends FakeTransport {
+  constructor(private readonly apiNow: number) {
+    super();
+  }
+
+  override async history(filters: LogFilters): Promise<LogHistoryPage> {
+    await super.history(filters);
+    const end = Math.min(Date.parse(filters.endTime!), this.apiNow);
+    return {
+      hasMore: false,
+      nextStartTime: new Date(end - 3_600_000)
+        .toISOString()
+        .replace(".000Z", "Z"),
+      nextEndTime: filters.endTime!,
+      logs: [],
+    };
+  }
+
+  override async subscribe(
+    filters: LogFilters,
+    callbacks: LogTailCallbacks,
+  ): Promise<{ close: () => void }> {
+    const connection = await super.subscribe(filters, callbacks);
+    if (filters.startTime && Date.parse(filters.startTime) > this.apiNow) {
+      const refusal = "start time must not be in the future";
+      setTimeout(() => callbacks.onError(classifyLogError(400, refusal)), 0);
+    }
+    return connection;
+  }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("LogSession", () => {
   it("starts the tail before the end of history and shows a repeated line once", async () => {
@@ -214,6 +254,34 @@ describe("LogSession", () => {
     const subject = new LogSession(transport, 5, () => new Date(boundary));
     await subject.start({ resource: "srv-1" });
     expect(transport.subscriptions[0].startTime).toBe(numbered(55).timestamp);
+  });
+
+  it("tails an empty view from the start bex-api named when the device's clock runs a minute ahead (w6/349)", async () => {
+    const transport = new ClockedTransport(Date.parse(boundary));
+    let reconnect = () => {};
+    const subject = new LogSession(
+      transport,
+      5,
+      () => new Date(Date.parse(boundary) + 60_000),
+      (callback) => {
+        reconnect = callback;
+        return () => {};
+      },
+    );
+    await subject.start({ resource: "srv-1" });
+    await settle();
+    expect(subject.snapshot().phase).toBe("live");
+    expect(subject.snapshot().error).toBe(undefined);
+    expect(transport.subscriptions[0].startTime).toBe("2026-08-02T09:00:00Z");
+
+    transport.callbacks?.onClose();
+    reconnect();
+    await settle();
+    expect(transport.subscriptions[1].startTime).toBe("2026-08-02T09:00:00Z");
+    transport.callbacks?.onLine(historyLine);
+    expect(subject.snapshot().phase).toBe("live");
+    expect(subject.snapshot().error).toBe(undefined);
+    expect(subject.snapshot().lines.map(({ id }) => id)).toEqual(["same"]);
   });
 
   it("keeps backing off from a stream that only repeats lines", async () => {
