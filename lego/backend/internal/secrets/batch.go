@@ -1056,9 +1056,15 @@ func (s *Service) rollbackCASEnvProjection(ctx context.Context, originalApp *app
 	if err != nil {
 		return safeCASProjectionError(err)
 	}
+	current, known := projectedRevision(sec, envProjection)
+	if known && current.version < projection.OwnerVersion {
+		// The write ended before it reached the Secret, which still holds what
+		// it held then.
+		return nil
+	}
 	// Only this write's own committed revision is its to roll back: a delete's
 	// provisional projection of that version is the delete's.
-	if current, known := projectedRevision(sec, envProjection); !known || current != committedAt(projection.OwnerVersion) {
+	if !known || current != committedAt(projection.OwnerVersion) {
 		return envRevisionConflict()
 	}
 	if !projection.ExistedBefore {

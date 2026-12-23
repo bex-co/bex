@@ -44,6 +44,7 @@ import (
 type raftKV struct {
 	mu      sync.Mutex
 	entries map[string]*raftEntry
+	onWrite func() // runs once a data write is received, before it commits
 }
 
 type raftEntry struct {
@@ -113,6 +114,9 @@ func (kv *raftKV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(body, &in); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		if kv.onWrite != nil {
+			kv.onWrite()
 		}
 		e := kv.entries[path]
 		if e == nil {

@@ -258,7 +258,16 @@ func (s *openBaoStore) Put(ctx context.Context, path string, data map[string]str
 // 409); both become the shared conflict sentinel with a fixed, value-free
 // message. The response body is never read on failure, preserving do's
 // structural redaction guarantee.
+//
+// OpenBao commits a write it has received even when the caller is gone, so one
+// started here runs to its answer past the end of ctx: the caller then knows
+// what the store holds, and what it has to undo (w34-routine/416).
 func (s *openBaoStore) PutCAS(ctx context.Context, path string, data map[string]string, expectedVersion uint64) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, sanitizeVersionedStoreError("write", err)
+	}
+	ctx, cancel := compensationContext(ctx)
+	defer cancel()
 	return s.writeMap(ctx, path, data, func(stored map[string]string) (uint64, error) {
 		body, _ := json.Marshal(struct {
 			Options struct {

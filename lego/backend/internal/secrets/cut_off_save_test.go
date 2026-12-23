@@ -103,7 +103,9 @@ func cutOffFixture(t *testing.T, app *appv1alpha1.App, lands bool) (context.Cont
 
 // w34-routine/416: a save whose request ended before its App patch landed
 // undid nothing, because the undo ran on the request's ended context: the
-// store and the Secret kept a value the caller was told had failed.
+// store and the Secret kept a value the caller was told had failed. One that
+// ended during its store write undid nothing either, because OpenBao commits a
+// write it has received and the save never learned that it had.
 func TestASaveCutOffByItsRequestIsUndone(t *testing.T) {
 	listed := encodeEnvRevision(1)
 	for name, tc := range map[string]struct {
@@ -125,25 +127,40 @@ func TestASaveCutOffByItsRequestIsUndone(t *testing.T) {
 			return err
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			ctx, svc, kv := cutOffFixture(t, sampleApp("web"), false)
-			err := tc.save(ctx, svc)
-			var coded *core.CodedError
-			if tc.code != "" {
-				if !errors.As(err, &coded) || coded.Code != tc.code {
-					t.Fatalf("err = %v, want %s", err, tc.code)
+		for _, during := range []string{"App patch", "store write"} {
+			t.Run(name+" during its "+during, func(t *testing.T) {
+				ctx, svc, _ := cutOffFixture(t, sampleApp("web"), false)
+				want := map[string]string{"TOKEN": "before"}
+				if during == "store write" {
+					bao, raft := newRaftKV(t)
+					if _, err := bao.PutCAS(ctx, envPath("web"), want, 0); err != nil {
+						t.Fatal(err)
+					}
+					svc.Store = bao
+					ctx, raft.onWrite = context.WithCancel(ctx)
 				}
-			} else if !errors.Is(err, context.Canceled) {
-				t.Fatalf("err = %v, want the request's own end", err)
-			}
-			want := map[string]string{"TOKEN": "before"}
-			if got := kv.m[envPath("web")]; !maps.Equal(got, want) {
-				t.Errorf("store = %v, want %v", got, want)
-			}
-			if got := string(getSecret(t, svc.Client, "web-env").Data["TOKEN"]); got != "before" {
-				t.Errorf("the Secret mounts TOKEN=%q, want the restored value", got)
-			}
-		})
+				err := tc.save(ctx, svc)
+				var coded *core.CodedError
+				switch {
+				case tc.code != "":
+					if !errors.As(err, &coded) || coded.Code != tc.code {
+						t.Errorf("err = %v, want %s", err, tc.code)
+					}
+				case during == "App patch":
+					if !errors.Is(err, context.Canceled) {
+						t.Errorf("err = %v, want the request's own end", err)
+					}
+				case err == nil:
+					t.Error("a save whose request ended must fail")
+				}
+				if got, err := svc.Store.Get(t.Context(), envPath("web")); err != nil || !maps.Equal(got, want) {
+					t.Errorf("store = %v (%v), want %v", got, err, want)
+				}
+				if got := string(getSecret(t, svc.Client, "web-env").Data["TOKEN"]); got != "before" {
+					t.Errorf("the Secret mounts TOKEN=%q, want the restored value", got)
+				}
+			})
+		}
 	}
 }
 
@@ -162,6 +179,19 @@ func TestASaveCutOffBeforeItsFilesWriteIsUndone(t *testing.T) {
 	}
 	if got := kv.m[envPath("web")]["TOKEN"]; got != "before" {
 		t.Fatalf("store holds TOKEN=%q, want the environment write undone", got)
+	}
+}
+
+// A request that has already ended writes nothing.
+func TestAnEndedRequestStartsNoStoreWrite(t *testing.T) {
+	bao, _ := newRaftKV(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := bao.PutCAS(ctx, envPath("web"), map[string]string{"TOKEN": "after"}, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the request's own end", err)
+	}
+	if stored, err := bao.Get(t.Context(), envPath("web")); err != nil || len(stored) != 0 {
+		t.Fatalf("store = %v (%v), want nothing written", stored, err)
 	}
 }
 
