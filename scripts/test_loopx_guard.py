@@ -115,6 +115,12 @@ class GuardFixture(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(task_text(rel, status, depends_on))
 
+    def write_listener(self, key: str, **state) -> pathlib.Path:
+        path = self.repo / ".git" / "loopx" / f"wait-{key}.state"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(state))
+        return path
+
     def fake_listener(self) -> int:
         """A live process whose command line reads like a running `wait`."""
         proc = subprocess.Popen(
@@ -178,11 +184,6 @@ class GuardTest(GuardFixture):
     def drain_w2(self) -> None:
         (self.repo / ".pm" / "w2" / "m53" / "README.md").unlink()
         (self.repo / ".pm" / "w2" / "089.md").unlink()
-
-    def write_listener(self, workstream: str, **state) -> None:
-        directory = self.repo / ".git" / "loopx"
-        directory.mkdir(exist_ok=True)
-        (directory / f"wait-{workstream}.state").write_text(json.dumps(state))
 
     def test_drained_no_listen_workstream_lets_the_stop_through_and_clears_the_mark(self) -> None:
         self.assertIn("ends when drained", self.run_guard("start", "w2", "--no-listen", session=A).stdout)
@@ -332,6 +333,71 @@ class GuardTest(GuardFixture):
         self.assertEqual(self.run_guard("dispatch", "w34-routine/015.md", session=A).returncode, 0)
         self.assertEqual(self.run_guard("start", "w34-", session=B).returncode, 2)
         self.assertEqual(self.run_guard("start", "w34-Bad", session=B).returncode, 2)
+
+
+class LimitsTest(GuardFixture):
+    """`--from N` and `--no-routines` are kept in the session's mark, and its Stop hook and listener follow them."""
+
+    def test_the_stop_hook_ignores_an_item_below_from_and_holds_for_one_at_or_above_it(self) -> None:
+        self.assertIn("items numbered 54 and up", self.run_guard("start", "w2", "--no-listen", "--from", "54", session=A).stdout)
+        held = self.stop(A)["reason"]
+        self.assertIn("1 item(s) are ready", held)  # w2/m53 is below 54, w2/089 is not
+        self.assertIn("the next pick is w2/089.md", held)
+        # The bound itself is taken, and it applies to notes and milestones alike.
+        self.run_guard("start", "w2", "--no-listen", "--from", "53", session=A)
+        self.assertIn("the next pick is w2/m53", self.stop(A)["reason"])
+        self.run_guard("start", "w2", "--no-listen", "--from", "90", session=A)
+        self.assertEqual(self.stop(A), {})  # w2/m53 and w2/089 are both below 90: drained
+        self.assertEqual(self.marks(), [])
+
+    def test_limits_need_a_session_id_and_a_whole_number(self) -> None:
+        listener = self.write_listener("w2", since=1)
+        for flags in (["--from", "54"], ["--no-routines"]):
+            refused = self.run_guard("start", "w2", *flags)
+            self.assertEqual(refused.returncode, 2, refused.stdout)
+            self.assertIn("no session id", refused.stderr)
+        self.assertTrue(listener.exists())  # a refused start changes nothing
+        for flags in (["--from"], ["--from", "m54"], ["--from", "-1"], ["--from", "--no-routines"], ["--until", "9"]):
+            self.assertEqual(self.run_guard("start", "w2", *flags, session=A).returncode, 2, flags)
+        self.assertEqual(self.marks(), [])
+        # Any harness with a session id can set them, in any order.
+        started = self.run_guard("start", "w2", "--no-routines", "--from", "054", "--session", "codex-1")
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertEqual((self.mark("codex-1")["from"], self.mark("codex-1")["routines"]), (54, False))
+
+    def test_a_mark_an_older_guard_wrote_has_no_limits(self) -> None:
+        for listen in (True, False):
+            self.run_guard("start", "w2", session=A)
+            self.save_mark(A, {"workstream": "w2", "started": "then", "listen": listen, "blocks": 0, "remaining": None})
+            self.assertIn("2 item(s) are ready", self.stop(A)["reason"])
+
+    def test_the_stop_hook_looks_for_the_listener_with_its_own_limits(self) -> None:
+        self.run_guard("start", "w2", "--from", "90", session=A)
+        self.write_listener("w2", since=time.time(), pid=self.fake_listener())
+        self.assertIn("is not listening", self.stop(A)["reason"])  # that one waits for everything
+        self.write_listener("w2.from-90", since=time.time(), pid=self.fake_listener())
+        self.assertEqual(self.stop(A), {})
+        self.write_listener("w2.from-90", since=0, gave_up=True)
+        self.assertEqual(self.stop(A), {})
+        self.assertEqual(self.marks(), [])  # its own listen window ran out: Done
+
+    def test_start_and_end_leave_another_sessions_live_listener_alone(self) -> None:
+        pid = self.fake_listener()
+        for owner in ({"session": A}, {}):  # {}: started by an older guard, which names no session
+            listener = self.write_listener("w2", since=1, pid=pid, **owner)
+            self.run_guard("start", "w2", session=B)
+            self.run_guard("end", session=B)
+            self.assertEqual(json.loads(listener.read_text()), {"since": 1, "pid": pid, **owner})
+        busy = self.run_guard("wait", "w2", session=B)
+        self.assertEqual(busy.returncode, 11, busy.stdout + busy.stderr)
+        self.write_listener("w2", since=1, pid=pid, session=A)
+        self.assertIn(f"the loop of session {A}, not this one", self.run_guard("wait", "w2", session=B).stdout)
+        # Its own session's next run starts a fresh window, and so does a run after a dead listener.
+        self.run_guard("start", "w2", session=A)
+        self.assertFalse(listener.exists())
+        self.write_listener("w2", since=1, session=A)
+        self.run_guard("start", "w2", session=B)
+        self.assertFalse(listener.exists())
 
 
 class DependencyTest(GuardFixture):
@@ -529,6 +595,11 @@ class RemoteFixture(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def board(self, session: str | None = None) -> dict:
+        result = self.run_guard("board", "w2", session=session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
     def mark(self, session: str) -> dict:
         return json.loads((self.repo / ".git" / "loopx" / f"{session}.json").read_text())
 
@@ -640,6 +711,74 @@ class RemoteTest(RemoteFixture):
         self.assertIn("already running", second.stdout)
         self.assertEqual(self.listener().get("pid"), first.pid)  # the first one's state is untouched
         self.assertIsNone(first.poll())
+
+    def listen(self, session: str) -> subprocess.Popen:
+        """A background `wait w2` of SESSION's."""
+        proc = subprocess.Popen(
+            [sys.executable, str(GUARD), "wait", "w2", *FAST, "--give-up", "60"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.guard_env(session),
+            start_new_session=True,
+        )
+        self.addCleanup(lambda: proc.poll() is None and reap(proc))
+        return proc
+
+    def recorded(self, name: str, pid: int) -> pathlib.Path:
+        """The state file NAME, once the listener PID has written itself there."""
+        path = self.repo / ".git" / "loopx" / name
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            try:
+                if json.loads(path.read_text()).get("pid") == pid:
+                    return path
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.02)
+        self.fail(f"{name} never named pid {pid}")
+
+    def test_two_loops_with_different_limits_both_listen_and_each_wakes_for_its_own(self) -> None:
+        self.run_guard("start", "w2", session=A)
+        everything = self.listen(A)
+        self.recorded("wait-w2.state", everything.pid)
+        self.run_guard("start", "w2", "--from", "500", "--no-routines", session=B)
+        later = self.listen(B)
+        self.recorded("wait-w2.from-500.no-routines.state", later.pid)
+        self.recorded("wait-w2.state", everything.pid)  # B's start left A's listener on record
+        self.assertEqual((self.stop(A), self.stop(B)), ({}, {}))
+        self.write(".pm/w2/m499/README.md", "milestone\n")
+        self.push("work below B's range")
+        out, err = everything.communicate(timeout=20)
+        self.assertEqual(everything.returncode, 0, err)
+        self.assertIn("next pick w2/m499", out)
+        time.sleep(0.3)
+        self.assertIsNone(later.poll(), "B woke for an item below --from")
+        self.write(".pm/w2/500.md", "note\n")
+        self.push("work in B's range")
+        out, err = later.communicate(timeout=20)
+        self.assertEqual(later.returncode, 0, err)
+        self.assertIn("has 1 actionable item(s)", out)
+        self.assertIn("next pick w2/500.md", out)
+
+    def test_from_filters_an_unpushed_filing_too(self) -> None:
+        self.run_guard("start", "w2", "--from", "16", session=A)
+        (self.repo / ".pm" / "w2" / "015.md").write_text("filed by a teammate, not committed\n")
+        idle = self.run_guard("wait", "w2", *FAST, "--chunk", "0.2", session=A)
+        self.assertEqual(idle.returncode, 10, idle.stdout + idle.stderr)
+        # The limits are A's: a caller with no loop on w2 has none.
+        self.assertEqual(self.run_guard("wait", "w2", *FAST, session=B).returncode, 0)
+
+    def test_a_listener_whose_state_was_dropped_leaves_the_next_ones_alone(self) -> None:
+        self.run_guard("start", "w2", session=A)
+        first = self.listen(A)
+        state = self.recorded("wait-w2.state", first.pid)
+        self.run_guard("end", session=A)
+        self.assertFalse(state.exists())
+        theirs = json.dumps({"since": 1, "pid": os.getpid(), "session": B})
+        state.write_text(theirs)
+        self.write(".pm/w2/007.md", "note\n")
+        self.push("work")
+        first.communicate(timeout=20)
+        self.assertEqual(first.returncode, 0)
+        self.assertEqual(state.read_text(), theirs)
 
     def test_a_waiting_milestone_does_not_wake_the_listener_until_its_dependency_is_done(self) -> None:
         self.write(".pm/w2/m7/README.md", "milestone\n")
@@ -1291,6 +1430,32 @@ class RoutineTest(RemoteFixture):
         result = self.run_guard("wait", "w2", "--min", "20", "--max", "20", "--give-up", "0.1")
         self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
 
+    def test_no_routines_leaves_them_out_of_board_and_wait(self) -> None:
+        self.schedule("| cli-qa | /qa-find-bugs-cli w2 | 30m | always |\n")
+        for flag in ("--no-routines", "--no-listen"):
+            self.run_guard("start", "w2", flag, session=A)
+            facts = self.board(A)
+            self.assertIsNone(facts["next"], flag)
+            self.assertEqual(facts["routine"], {"due": None, "next_in": None})
+            self.assertEqual(facts["limits"], {"from": None, "routines": False, "left_out": {"open": 0, "blocked": 0}})
+            # Neither a due routine nor one on schedule holds the idle limit off.
+            for _ in range(2):
+                idle = self.run_guard("wait", "w2", *FAST, "--give-up", "0.2", session=A)
+                self.assertEqual(idle.returncode, 3, idle.stdout + idle.stderr)
+                self.done("cli-qa", "empty")
+            (self.repo / ".git" / "loopx" / "routine-w2.state").unlink()
+        self.assertEqual(self.due()["due"]["name"], "cli-qa")  # /pm routine still sees the schedule
+        self.run_guard("start", "w2", session=A)
+        facts = self.board(A)
+        self.assertEqual(facts["next"], "routine:cli-qa")
+        self.assertNotIn("limits", facts)
+
+    def test_from_alone_keeps_the_routines(self) -> None:
+        self.schedule("| cli-qa | /qa-find-bugs-cli w2 | 30m | always |\n")
+        self.run_guard("start", "w2", "--from", "500", session=A)
+        self.assertEqual(self.board(A)["next"], "routine:cli-qa")
+        self.assertEqual(self.run_guard("wait", "w2", *FAST, session=A).returncode, 5)
+
     def test_board_work_wins_over_a_due_routine(self) -> None:
         self.schedule("| cli-qa | /qa-find-bugs-cli w2 | 30m | always |\n")
         self.assertIsNotNone(self.due()["due"])
@@ -1376,10 +1541,22 @@ class BoardTest(RemoteFixture):
         self.push("board")
         self.pull()
 
-    def board(self) -> dict:
-        result = self.run_guard("board", "w2")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+    def test_from_leaves_out_every_kind_of_item_below_it_and_counts_them(self) -> None:
+        self.run_guard("start", "w2", "--from", "10", session=A)
+        facts = self.board(A)
+        self.assertEqual((facts["ready"], facts["waiting"], facts["next"]), (["010.md"], {}, "w2/010.md"))
+        self.assertEqual(facts["blocked"], {"ready": [], "review": ["113.md"], "unchanged": 0})
+        self.assertEqual(facts["limits"], {"from": 10, "routines": True, "left_out": {"open": 2, "blocked": 1}})
+        # A parked item left out was not reviewed: a run that takes it still has it to review.
+        self.assertEqual(self.board(A)["blocked"], {"ready": [], "review": [], "unchanged": 1})
+        everything = self.board(B)
+        self.assertEqual(everything["blocked"], {"ready": [], "review": ["m3"], "unchanged": 1})
+        self.assertEqual(everything["next"], "w2/m4")
+        self.assertNotIn("limits", everything)
+
+    def test_limits_apply_to_their_own_workstream_only(self) -> None:
+        self.run_guard("start", "w5", "--from", "500", session=A)
+        self.assertEqual(self.board(A)["ready"], ["m4", "010.md"])
 
     def test_lists_ready_and_waiting_items_and_the_default_next(self) -> None:
         facts = self.board()
@@ -1794,6 +1971,16 @@ class CITest(RemoteFixture):
         self.assertEqual(idle.returncode, 10, idle.stdout + idle.stderr)
 
 
+    def test_limits_never_leave_out_an_own_failure(self) -> None:
+        self.run_guard("start", "w2", "--from", "500", "--no-routines", session=A)
+        self.local_commit(".pm/w2/500.md", "note\n")
+        self.pushed(self.ours)
+        self.gh_says(self.run_on("test (backend)", self.theirs, "success"), self.run_on("test (backend)", self.ours, "failure"))
+        self.assertEqual(self.run_guard("wait", "w2", *FAST, session=A).returncode, 6)
+        facts = self.board(A)
+        self.assertEqual((facts["next"], facts["ready"]), ("ci:test-backend", ["500.md"]))
+
+
 class GateTest(RemoteFixture):
     """A parked item whose checkable gate cleared is `blocked.ready`, with no board change (w5/m502)."""
 
@@ -1829,11 +2016,6 @@ class GateTest(RemoteFixture):
         self.git(self.other, "commit", "-q", "--allow-empty", "-m", f"chore(deploy): pin platform images to {sha[:12]} [skip ci]")
         self.git(self.other, "push", "-q", "origin", "HEAD:main")
         self.pull()
-
-    def board(self) -> dict:
-        result = self.run_guard("board", "w2")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
 
     def test_a_release_gate_is_ready_exactly_when_the_pin_carries_its_commit(self) -> None:
         self.assertEqual(self.board()["blocked"]["ready"], [])  # no pin at all yet
@@ -2001,6 +2183,21 @@ class GateTest(RemoteFixture):
         out, err = proc.communicate(timeout=20)
         self.assertEqual(proc.returncode, 0, err)
         self.assertIn("the gate of parked item w2/m3 cleared", out)
+
+    def test_a_cleared_gate_below_from_is_neither_next_nor_a_reason_to_wake(self) -> None:
+        self.git(self.other, "rm", "-q", "-r", ".pm/w2/m4")
+        self.push("drain the board")
+        self.pin(self.fix)
+        self.run_guard("start", "w2", "--from", "4", session=A)
+        facts = self.board(A)
+        self.assertEqual((facts["next"], facts["blocked"]["ready"], facts["blocked"]["review"]), (None, [], ["m8"]))
+        idle = self.run_guard("wait", "w2", *FAST, "--chunk", "0.2", session=A)
+        self.assertEqual(idle.returncode, 10, idle.stdout + idle.stderr)
+        self.run_guard("start", "w2", "--from", "3", session=A)
+        self.assertEqual(self.board(A)["next"], "w2/m3")
+        woke = self.run_guard("wait", "w2", *FAST, session=A)
+        self.assertEqual(woke.returncode, 0, woke.stdout + woke.stderr)
+        self.assertIn("the gate of parked item w2/m3 cleared", woke.stdout)
 
     def test_wait_does_not_wake_for_a_gate_still_closed(self) -> None:
         self.git(self.other, "rm", "-q", "-r", ".pm/w2/m4")

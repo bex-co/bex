@@ -54,10 +54,19 @@ and exponential backoff, costs no model tokens, and exits when the workstream
 gains actionable work or a ready parked item, a routine falls due, one of the
 loop's own pushes turned CI red, the idle limit passes, or fetch has failed
 for two hours straight. Sessions share this checkout, so it also wakes for an
-item a teammate filed here and has not pushed yet. One listener runs per workstream;
-a second `wait` exits at once. While a listener is alive the Stop hook lets
-the turn end and keeps the mark; a drained loop that is *not* listening is
-held until it starts one. With `--no-listen`, drained means done.
+item a teammate filed here and has not pushed yet. One listener runs per workstream
+and set of limits; a second `wait` exits at once. While a listener is alive the
+Stop hook lets the turn end and keeps the mark; a drained loop that is *not*
+listening is held until it starts one. With `--no-listen`, drained means done,
+and no routine runs.
+
+`start --from N` limits a run to the items numbered N and up, and
+`--no-routines` to board work. The limits live in the session's mark, so
+`board`, `wait` and the Stop hook read them there, and `start` refuses them
+without a session id. An item below N, ready, waiting or parked, is as good as
+absent for that run: `board` only counts it, under `limits`. Notes and
+milestones are numbered apart, and N applies to both. A CI failure of the
+loop's own always counts, whatever the limits.
 
 While the orchestrator waits for a background worker, `dispatch <label>` marks
 the loop in flight and the Stop hook lets turns end. For a board item the hook
@@ -113,14 +122,17 @@ checkout: the repository is public, and the board is private for a reason.
 
 Modes:
 
-    loopx-guard.py start <wN> [--no-listen]
-                                arm a loop for the calling Claude Code session
+    loopx-guard.py start <wN> [--no-listen] [--from N] [--no-routines]
+                                arm a loop for the calling Claude Code session,
+                                limited to items numbered N and up, or to board
+                                work (--no-listen implies --no-routines)
     loopx-guard.py end          disarm the calling session's loop (a genuine Exit)
     loopx-guard.py board <wN>   the facts for the next pick (JSON): own CI
                                 failures, ready and waiting items, parked
                                 items whose gate cleared, blocked items
                                 changed since they were last listed, the due
-                                routine, and the default next step
+                                routine, the run's limits if it has any, and
+                                the default next step
     loopx-guard.py dispatch <label>
                                 mark the calling session's loop as waiting on
                                 a background worker (Stop hook lets turns end)
@@ -180,6 +192,7 @@ import shutil
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 
 import pm_gates
 import suite_due
@@ -266,6 +279,28 @@ PULL = "git pull --rebase --autostash origin main"
 LEFTOVER_SHOWN = 50
 
 
+class Limits(NamedTuple):
+    """What a run takes from its workstream; the default is everything."""
+
+    first: int | None = None  # items numbered this and up, notes and milestones alike
+    routines: bool = True
+
+    def take(self, name: str) -> bool:
+        """Whether the item NAME (`m53`, `089.md`) is this run's; a name without a number always is."""
+        number = re.match(r"m?(\d+)", name)
+        return self.first is None or number is None or int(number.group(1)) >= self.first
+
+    def __str__(self) -> str:
+        """For people: empty without limits."""
+        parts = [] if self.first is None else [f"items numbered {self.first} and up"]
+        if not self.routines:
+            parts.append("no routines")
+        return " and ".join(parts)
+
+
+EVERYTHING = Limits()
+
+
 def project_dir() -> pathlib.Path:
     return pathlib.Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
 
@@ -307,9 +342,14 @@ def mark_path(session: object) -> pathlib.Path | None:
     return state_dir() / f"{session}.json"
 
 
-def wait_path(workstream: str) -> pathlib.Path:
-    """The listener's state for a workstream: idle start, pid, gave_up."""
-    return state_dir() / f"wait-{state_key(workstream)}.state"
+def wait_path(workstream: str, limits: Limits) -> pathlib.Path:
+    """The state of the listener for a workstream under LIMITS: idle start, pid, session, gave_up.
+
+    Loops with different limits wait for different things, so each has its own.
+    `state_key` never yields a dot, so no workstream's name can read as a limit.
+    """
+    first = "" if limits.first is None else f".from-{limits.first}"
+    return state_dir() / f"wait-{state_key(workstream)}{first}{'' if limits.routines else '.no-routines'}.state"
 
 
 def board_state_path(workstream: str) -> pathlib.Path:
@@ -353,6 +393,20 @@ def read_json(path: pathlib.Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def mark_limits(state: dict) -> Limits:
+    """The limits in a mark. One an older guard wrote holds only `listen`: no listening, no routines."""
+    first = state.get("from")
+    routines = state.get("routines", state.get("listen", True))
+    return Limits(first if isinstance(first, int) else None, routines is not False)
+
+
+def calling_limits(workstream: str) -> Limits:
+    """The limits of the calling session's loop on WORKSTREAM; none when it runs no such loop."""
+    mark = calling_session()
+    state = read_json(mark) if mark else {}
+    return mark_limits(state) if state.get("workstream") == workstream else EVERYTHING
+
+
 def write_json(path: pathlib.Path, data: dict) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -377,12 +431,13 @@ def natural(name: str) -> list:
     return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", name)]
 
 
-def classify(entries: list[tuple[str, bool]]) -> tuple[list[str], list[str]]:
-    """Open milestones and inbox notes among (name, is_dir) top-level entries.
+def classify(entries: list[tuple[str, bool]], limits: Limits = EVERYTHING) -> tuple[list[str], list[str]]:
+    """Open milestones and inbox notes among (name, is_dir) top-level entries that LIMITS take.
 
     `done/` and `blocked/` are directories that are not `mN`, so work that
     moved there never counts.
     """
+    entries = [(name, is_dir) for name, is_dir in entries if limits.take(name)]
     milestones = sorted((name for name, is_dir in entries if is_dir and MILESTONE_NAME.fullmatch(name)), key=natural)
     notes = sorted((name for name, is_dir in entries if not is_dir and NOTE_NAME.fullmatch(name)), key=natural)
     return milestones, notes
@@ -564,10 +619,10 @@ def dep_unmet(tree: Tree, dep: str) -> bool:
     return False
 
 
-def board(tree: Tree, workstream: str) -> dict:
+def board(tree: Tree, workstream: str, limits: Limits) -> dict:
     """Ready milestones and notes in pick order, and what each waiting milestone waits on."""
     root = board_root(workstream)
-    names, notes = classify(tree.children(root))
+    names, notes = classify(tree.children(root), limits)
     milestones = {
         name: [task for task, nested in tree.children(f"{root}/{name}") if not nested and TASK_FILE.fullmatch(task)]
         for name in names
@@ -614,24 +669,24 @@ def live_entries(directory: pathlib.Path) -> list[tuple[str, bool]]:
     return [(p.name, p.is_dir()) for p in directory.iterdir() if p.is_file() or contains_file(p)]
 
 
-def actionable(workstream: str) -> tuple[list[str], list[str]]:
+def actionable(workstream: str, limits: Limits) -> tuple[list[str], list[str]]:
     """Ready milestones and open inbox notes in the working tree, in pick order."""
     try:
-        facts = board(Tree(private=private_root(workstream)), workstream)
+        facts = board(Tree(private=private_root(workstream)), workstream, limits)
         return facts["milestones"], facts["notes"]
     except Exception:
         # Never let a parsing surprise release the loop: fall back to "it exists".
-        return classify(live_entries(project_dir() / board_root(workstream)))
+        return classify(live_entries(project_dir() / board_root(workstream)), limits)
 
 
 def digest(line: str) -> str:
     return hashlib.sha256(line.encode()).hexdigest()[:16]
 
 
-def parked_gates(tree: Tree, workstream: str) -> dict[str, tuple[pm_gates.Gate, str]]:
+def parked_gates(tree: Tree, workstream: str, limits: Limits) -> dict[str, tuple[pm_gates.Gate, str]]:
     """Each parked item with a checkable gate, in pick order: the gate and a digest of its line."""
     root = board_root(workstream)
-    milestones, notes = classify(tree.children(f"{root}/blocked"))
+    milestones, notes = classify(tree.children(f"{root}/blocked"), limits)
     if not milestones and not notes:
         return {}
     lines = pm_gates.parked_lines(tree.read_many([f"{root}/README.md"]).get(f"{root}/README.md", ""))
@@ -659,7 +714,7 @@ def is_ancestor(sha: str, of: str) -> bool:
     return git("merge-base", "--is-ancestor", sha, of).returncode == 0
 
 
-def gate_facts(tree: Tree, workstream: str, ref: str = REMOTE_REF) -> dict:
+def gate_facts(tree: Tree, workstream: str, limits: Limits, ref: str = REMOTE_REF) -> dict:
     """Parked items whose checkable gate holds now, in pick order.
 
     `ready`: every commit the gate names is an ancestor of the production pin
@@ -668,7 +723,7 @@ def gate_facts(tree: Tree, workstream: str, ref: str = REMOTE_REF) -> dict:
     date gate still ahead. `problems`: commits that are not on REF, such as
     an id a rebase replaced, so no pin will ever carry them.
     """
-    gates = parked_gates(tree, workstream)
+    gates = parked_gates(tree, workstream, limits)
     named = any(gate.commits for gate, _ in gates.values())
     pin = production_pin(ref) if named else None
     handed = read_json(handed_path(workstream)).get("handed")
@@ -762,6 +817,21 @@ def listener_alive(state: dict) -> bool:
     except Exception:
         return True  # no `ps` here: the pid check is all there is
     return shown.returncode == 0 and "loopx-guard" in shown.stdout and " wait" in shown.stdout
+
+
+def forget_listener(path: pathlib.Path, session: str | None) -> None:
+    """Drop the listener state at PATH, unless a `wait` that is not SESSION's still runs on it.
+
+    Without its state that loop would be told to start the listener it has.
+    A listener with no session recorded (an older guard's) counts as another's.
+    """
+    state = read_json(path)
+    if listener_alive(state) and (session is None or state.get("session") != session):
+        return
+    try:
+        path.unlink()
+    except OSError:
+        pass
 
 
 def item_open_locally(workstream: str, item: str) -> bool:
@@ -974,8 +1044,10 @@ def routine_list(workstream: str, ref: str = REMOTE_REF) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
-def due_routine(workstream: str, ref: str = REMOTE_REF) -> dict:
+def due_routine(workstream: str, limits: Limits = EVERYTHING, ref: str = REMOTE_REF) -> dict:
     """The first due routine at REF, or why none is: {"due": {...} | None, ...}."""
+    if not limits.routines:
+        return {"due": None, "reason": "this run takes no routines", "problems": [], "next_in": None}
     listed = routine_list(workstream, ref)
     if listed is None:
         return {"due": None, "reason": "no routine list", "problems": [], "next_in": None}
@@ -1285,18 +1357,22 @@ def local_blocked(workstream: str) -> dict[str, str]:
     return current
 
 
-def blocked_review(workstream: str, ready: list[str] | tuple = ()) -> tuple[list[str], int]:
-    """Blocked items whose content changed since `board` last listed them, and the count of the rest.
+def blocked_review(workstream: str, limits: Limits, ready: list[str]) -> tuple[list[str], int, int]:
+    """Blocked items whose content changed since `board` last listed them, the count of the rest,
+    and the count of those LIMITS leave out.
 
-    An item in READY is listed there instead, and counted in neither.
+    An item in READY is listed there instead, and counted in neither of the
+    first two. One left out stays unlisted, for a run that takes it.
     """
-    current = local_blocked(workstream) if is_private(workstream) else committed_blocked(workstream)
+    parked = local_blocked(workstream) if is_private(workstream) else committed_blocked(workstream)
+    current = {name: sha for name, sha in parked.items() if limits.take(name)}
     path = board_state_path(workstream)
     seen = read_json(path).get("blocked")
     seen = seen if isinstance(seen, dict) else {}
     review = sorted((name for name, sha in current.items() if seen.get(name) != sha and name not in ready), key=natural)
-    write_json(path, {"blocked": current})
-    return review, sum(1 for name in current if name not in ready) - len(review)
+    write_json(path, {"blocked": {name: sha for name, sha in seen.items() if name in parked} | current})
+    unchanged = sum(1 for name in current if name not in ready) - len(review)
+    return review, unchanged, len(parked) - len(current)
 
 
 def allow(path: pathlib.Path | None = None) -> None:
@@ -1331,16 +1407,26 @@ def check_workstream(workstream: str) -> None:
         sys.exit(2)
 
 
-def cmd_start(workstream: str, listen: bool) -> None:
+def cmd_start(workstream: str, listen: bool, limits: Limits) -> None:
     check_workstream(workstream)
+    path, has_stop_hook = calling_session_info()
+    if path is None and limits != EVERYTHING:
+        print(
+            "loopx guard: --from and --no-routines are kept with the session, and there is no "
+            "session id here to keep them under. Pass --session <id> to this and every later "
+            "guard command, or set LOOPX_SESSION_ID.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    if not listen:
+        limits = limits._replace(routines=False)
     sweep()
     # A new run starts a fresh idle window and reviews every blocked item once.
-    for stale in (wait_path(workstream), board_state_path(workstream)):
-        try:
-            stale.unlink()
-        except OSError:
-            pass
-    path, has_stop_hook = calling_session_info()
+    forget_listener(wait_path(workstream, limits), path.stem if path else None)
+    try:
+        board_state_path(workstream).unlink()
+    except OSError:
+        pass
     if path is None:
         print(
             "loopx guard not armed: no Claude Code session id here (set LOOPX_SESSION_ID "
@@ -1375,11 +1461,15 @@ def cmd_start(workstream: str, listen: bool) -> None:
             "workstream": workstream,
             "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "listen": listen,
+            "from": limits.first,
+            "routines": limits.routines,
             "blocks": 0,
             "remaining": None,
         },
     )
     mode = "listens when drained" if listen else "ends when drained (--no-listen)"
+    if str(limits):
+        mode += f"; it takes {limits}"
     if has_stop_hook:
         print(f"loopx guard armed for {workstream} in this session only; it {mode}")
     else:
@@ -1393,13 +1483,11 @@ def cmd_end() -> None:
     sweep()
     path = calling_session()
     if path is not None and path.is_file():
-        workstream = read_json(path).get("workstream")
+        state = read_json(path)
+        workstream = state.get("workstream")
         path.unlink()
         if isinstance(workstream, str) and WORKSTREAM.fullmatch(workstream):
-            try:
-                wait_path(workstream).unlink()
-            except OSError:
-                pass
+            forget_listener(wait_path(workstream, mark_limits(state)), path.stem)
         print("loopx guard cleared for this session")
     else:
         print("loopx guard was not armed in this session")
@@ -1516,26 +1604,34 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
     give_up, chunk = options["give-up"], options["chunk"]
     fetch_give_up = options["fetch-give-up"]
 
-    state_file = wait_path(workstream)
+    mark = calling_session()
+    session = mark.stem if mark else None
+    limits = calling_limits(workstream)
+    state_file = wait_path(workstream, limits)
     state = read_json(state_file)
     if state.get("pid") != os.getpid() and listener_alive(state):
+        owner = state.get("session")
+        wakes = "the loop" if owner in (None, session) else f"the loop of session {owner}, not this one"
         print(
             f"loopx wait: a listener (pid {state.get('pid')}) is already running for "
-            f"{workstream} and will wake the loop. Do not start another; end the turn."
+            f"{workstream} and will wake {wakes}. Do not start another; end the turn."
         )
         sys.exit(EXIT_BUSY)
     now = time.time()  # wall clock: a sleeping laptop still ages the idle window
     since = state.get("since") if isinstance(state.get("since"), (int, float)) else now
-    state = {"since": since, "pid": os.getpid()}
+    state = {"since": since, "pid": os.getpid(), "session": session}
     write_json(state_file, state)
 
     def finish(code: int, message: str, **extra: object) -> None:
         latest = read_json(state_file)
-        latest.pop("pid", None)
-        latest.update(extra)
-        if code in (EXIT_WORK, EXIT_ROUTINE, EXIT_CI):
-            latest.pop("since", None)
-        write_json(state_file, latest)
+        # Once `start` or `end` dropped this listener's state, the file is the next one's.
+        if latest.get("pid") == os.getpid():
+            for key in ("pid", "session"):
+                latest.pop(key, None)
+            latest.update(extra)
+            if code in (EXIT_WORK, EXIT_ROUTINE, EXIT_CI):
+                latest.pop("since", None)
+            write_json(state_file, latest)
         print(message)
         sys.exit(code)
 
@@ -1547,7 +1643,6 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
                 f"next pick {next_pick(workstream, milestones, notes)}. Run `{PULL}`, then pick it.",
             )
 
-    mark = calling_session()
     started = time.time()
     delay = floor
     failing_since = None
@@ -1564,7 +1659,7 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
         gate_in = None
         fetched = git("fetch", "-q", "origin", "main").returncode == 0
         tree = Tree(REMOTE_REF, private=private_root(workstream)) if fetched else None
-        facts = board(tree, workstream) if tree is not None and tree.ok else None
+        facts = board(tree, workstream, limits) if tree is not None and tree.ok else None
         if facts is None:
             # Offline: keep backing off, and do not pace on a stale routine schedule.
             failing_since = failing_since or time.time()
@@ -1592,7 +1687,7 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
                 facts["milestones"],
                 facts["notes"],
             )
-            gates = gate_facts(tree, workstream)
+            gates = gate_facts(tree, workstream, limits)
             if gates["ready"]:
                 first = f"{workstream}/{gates['ready'][0]}"
                 finish(
@@ -1604,10 +1699,10 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
             gate_in = gates["next_in"]
         # Sessions share this checkout: an item a teammate filed here and has
         # not pushed is board work too, online or not.
-        wake_for_items(f"in this checkout that {REMOTE_REF} does not list", *actionable(workstream))
+        wake_for_items(f"in this checkout that {REMOTE_REF} does not list", *actionable(workstream, limits))
         if facts is not None:
             # Board work was checked first and always wins; only then a routine.
-            schedule = due_routine(workstream)
+            schedule = due_routine(workstream, limits)
             due = schedule["due"]
             routine_in = schedule.get("next_in")
             if due:
@@ -1721,12 +1816,13 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
 
 def cmd_board(workstream: str) -> None:
     check_workstream(workstream)
+    limits = calling_limits(workstream)
     tree = Tree(private=private_root(workstream))
-    facts = board(tree, workstream)
+    facts = board(tree, workstream, limits)
     ci = own_ci(workstream, mark=True)
-    gates = gate_facts(tree, workstream)
-    review, unchanged = blocked_review(workstream, gates["ready"])
-    schedule = due_routine(workstream)
+    gates = gate_facts(tree, workstream, limits)
+    review, unchanged, parked_out = blocked_review(workstream, limits, gates["ready"])
+    schedule = due_routine(workstream, limits)
     due = schedule["due"]
 
     if ci["own_failures"]:
@@ -1742,10 +1838,17 @@ def cmd_board(workstream: str) -> None:
     routine = {"due": due, "next_in": schedule.get("next_in")}
     if schedule.get("problems"):
         routine["problems"] = schedule["problems"]
+    limited = {}
+    if limits != EVERYTHING:
+        milestones, notes = classify(tree.children(board_root(workstream)))
+        open_out = sum(1 for name in [*milestones, *notes] if not limits.take(name))
+        left_out = {"open": open_out, "blocked": parked_out}
+        limited = {"limits": {"from": limits.first, "routines": limits.routines, "left_out": left_out}}
     print(
         json.dumps(
             {
                 "workstream": workstream,
+                **limited,
                 "next": nxt,
                 "ci": {k: ci[k] for k in ("checked", "own_failures", "still_red", "pending") if k in ci}
                 | ({"reason": ci["reason"]} if "reason" in ci else {}),
@@ -1796,16 +1899,18 @@ def cmd_hook() -> None:
             )
 
     listen = state.get("listen", True) is not False
-    milestones, notes = actionable(workstream)
+    limits = mark_limits(state)
+    milestones, notes = actionable(workstream, limits)
     remaining = len(milestones) + len(notes)
 
     if remaining == 0:
         if not listen:
             allow(path)  # genuinely Done, or only waiting and blocked work is left
-        listener = read_json(wait_path(workstream))
+        listener_file = wait_path(workstream, limits)
+        listener = read_json(listener_file)
         if listener.get("gave_up"):
             try:
-                wait_path(workstream).unlink()
+                listener_file.unlink()
             except OSError:
                 pass
             allow(path)  # the listen window ran out: Done
@@ -2068,6 +2173,21 @@ def parse_wait_options(args: list[str]) -> dict[str, float]:
     return options
 
 
+def parse_start_options(args: list[str]) -> tuple[bool, Limits]:
+    listen, limits = True, EVERYTHING
+    it = iter(args)
+    for flag in it:
+        if flag == "--no-listen":
+            listen = False
+        elif flag == "--no-routines":
+            limits = limits._replace(routines=False)
+        elif flag == "--from" and re.fullmatch(r"[0-9]{1,9}", value := next(it)):
+            limits = limits._replace(first=int(value))
+        else:
+            raise ValueError(flag)
+    return listen, limits
+
+
 def usage() -> None:
     print(__doc__, file=sys.stderr)
     sys.exit(2)
@@ -2104,10 +2224,12 @@ def main() -> None:
     _SESSION_OVERRIDE, args = extract_session_override(sys.argv[1:])
     if not args:
         cmd_hook()
-    elif args[0] == "start" and len(args) == 2:
-        cmd_start(args[1], listen=True)
-    elif args[0] == "start" and len(args) == 3 and args[2] == "--no-listen":
-        cmd_start(args[1], listen=False)
+    elif args[0] == "start" and len(args) >= 2:
+        try:
+            listen, limits = parse_start_options(args[2:])
+        except (ValueError, StopIteration):
+            usage()
+        cmd_start(args[1], listen, limits)
     elif args == ["end"]:
         cmd_end()
     elif args == ["forget"]:
