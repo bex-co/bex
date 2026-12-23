@@ -17,6 +17,7 @@ limitations under the License.
 package deploys
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -111,12 +112,20 @@ func recordedRegistryBinding(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordS
 }
 
 // refreshedCredentials remembers, for one Restart or rollback, the pull Secret
-// each credential was refreshed into for an image ("" when it is gone). The
-// image is part of the key because it names the host of a credential that has
-// none (w27/m1136).
-type refreshedCredentials map[refreshedCredential]string
+// each credential was refreshed into for an image and the credential that
+// Secret holds (neither when it is gone). The image is part of the key because
+// it names the host of a credential that has none (w27/m1136).
+type refreshedCredentials map[refreshedCredential]appv1alpha1.ReleaseRegistryBinding
 
 type refreshedCredential struct{ id, image string }
+
+// credential is the id of the credential selected pulls with, "" for an
+// anonymous pull: its binding's, or the one that replaced it, whose login the
+// refresh wrote into the binding's own Secret (w27/007).
+func (r refreshedCredentials) credential(selected *appv1alpha1.ReleaseConfigReference) string {
+	id := selected.Registry.CredentialID
+	return cmp.Or(r[refreshedCredential{id, selected.Image}].CredentialID, id)
+}
 
 // refreshRegistryBinding refreshes the credential selected pulls with from its
 // stored token before its release opens, so a rotated token is used, as a new
@@ -130,15 +139,15 @@ func (s *Service) refreshRegistryBinding(ctx context.Context, a *appv1alpha1.App
 		return nil
 	}
 	key := refreshedCredential{binding.CredentialID, selected.Image}
-	name, ok := done[key]
+	refreshed, ok := done[key]
 	if !ok {
 		var err error
-		if name, err = s.PullSecrets.EnsureCredentialPullSecret(ctx, a, selected.Image, binding.CredentialID); err != nil {
+		if refreshed, err = s.PullSecrets.EnsureCredentialPullSecret(ctx, a, selected.Image, binding.CredentialID); err != nil {
 			return fmt.Errorf("refresh registry credential %q for the selected release: %w", binding.CredentialID, err)
 		}
-		done[key] = name
+		done[key] = refreshed
 	}
-	if name == "" {
+	if refreshed.PullSecret == "" {
 		selected.Registry = &appv1alpha1.ReleaseRegistryBinding{}
 	}
 	return nil
@@ -245,6 +254,9 @@ type selectedOpening struct {
 	// recorded config, and a static site's deploy_only restores its retained
 	// publication without rebuilding its build-time environment.
 	applySavedSettings bool
+	// refreshed holds what refreshRegistryBinding found for the selection's
+	// recorded credential, for the deploy row to name.
+	refreshed refreshedCredentials
 }
 
 // openSelectedRelease is shared by rollback and snapshot-backed Restart. The
@@ -295,6 +307,11 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 		}
 		return nil
 	}, func(ctx context.Context, release int64) (store.Deploy, error) {
+		// A selection with a recorded binding pulls with it, not with the
+		// saved credential (App.ReleasePullSecret).
+		if selected.Registry != nil {
+			ctx = store.WithReleaseCredential(ctx, o.refreshed.credential(selected))
+		}
 		// The restored release's build source build travels with its commit.
 		commit := target.CommitInfo()
 		commit.BuildID = target.BuildID
@@ -373,7 +390,7 @@ func (s *Service) openServing(ctx context.Context, service string, a *appv1alpha
 			err = s.refreshRegistryBinding(ctx, a, selected, refreshed)
 		}
 		return target, selected, err
-	}, selectedOpening{rowTrigger: store.TriggerRestart})
+	}, selectedOpening{rowTrigger: store.TriggerRestart, refreshed: refreshed})
 	if err != nil {
 		return nil, err
 	}

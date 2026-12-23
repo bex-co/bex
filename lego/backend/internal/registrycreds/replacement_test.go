@@ -146,11 +146,11 @@ func TestRegistryCredentialReplacementResumesAndKeepsHistoricalPulls(t *testing.
 			t.Fatalf("unexpected source or binding for %s", name)
 		}
 		historical, err := pulls.RefreshHistoricalPullSecret(ctx, core.DefaultTenant, app, img, old.ID)
-		if err != nil || historical != appv1alpha1.ExternalRegistryPullSecretName(name, old.ID) {
-			t.Fatalf("refresh historical pull for %s: %q, %v", name, historical, err)
+		if err != nil || historical != (appv1alpha1.ReleaseRegistryBinding{CredentialID: replacement.ID, PullSecret: appv1alpha1.ExternalRegistryPullSecretName(name, old.ID)}) {
+			t.Fatalf("refresh historical pull for %s: %+v, %v", name, historical, err)
 		}
 		var secret corev1.Secret
-		if err := s.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: historical}, &secret); err != nil {
+		if err := s.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: historical.PullSecret}, &secret); err != nil {
 			t.Fatal(err)
 		}
 		want := dockerConfigJSON([]string{candidate.Host}, registryread.Credential{Username: candidate.Username, Password: candidate.Secret})

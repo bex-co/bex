@@ -43,6 +43,9 @@ var deployGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"image":      gqlutil.StrField(func(d DeployView) any { return d.Image }),
 		"imageSha":   gqlutil.StrField(func(d DeployView) any { return d.ImageSHA }), // REST's image.sha, flat like commitId (w8/m122)
 		"rollbackOf": gqlutil.StrField(func(d DeployView) any { return d.RollbackOf }),
+		// REST's image.registryCredential, flat like imageSha: the name of the
+		// credential the deploy pulled its image with, null for none (w27/007).
+		"imageRegistryCredential": gqlutil.OptionalStrField(func(d DeployView) any { return d.RegistryCredentialName }),
 		// triggerDetails is Render's, for its user (w1/m756): who triggered
 		// the deploy, null when nobody did (trigger_user.go).
 		"triggerDetails": gqlutil.Typed(graphql.NewNonNull(deployTriggerDetailsGQLType), func(d DeployView) any { return d }),

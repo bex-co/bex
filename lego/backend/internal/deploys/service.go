@@ -106,8 +106,10 @@ type PullSecretPreparer interface {
 	EnsurePullSecret(ctx context.Context, app *appv1alpha1.App) (string, error)
 	// EnsureCredentialPullSecret refreshes credentialID's pull Secret for app
 	// from its stored token, for a Restart or rollback whose release runs image
-	// and recorded that credential (w8/m529). "": the credential is gone.
-	EnsureCredentialPullSecret(ctx context.Context, app *appv1alpha1.App, image, credentialID string) (string, error)
+	// and recorded that credential (w8/m529), and returns the Secret and the
+	// credential it holds: credentialID, or the one that replaced it. Neither:
+	// the credential is gone.
+	EnsureCredentialPullSecret(ctx context.Context, app *appv1alpha1.App, image, credentialID string) (appv1alpha1.ReleaseRegistryBinding, error)
 }
 
 // DeployView is the neutral projection of a store.Deploy the adapters render
@@ -122,11 +124,14 @@ type DeployView struct {
 	ServiceID     string
 	Status        string
 	Image         string
-	ImageSHA      string // Render's image.sha (w8/m122): see imageSHA
+	ImageSHA      string // Render's image.sha (w8/m122), "" while unknown and wherever Image is
 	Trigger       string
 	RollbackOf    string
 	CommitID      string
 	CommitMessage string
+	// RegistryCredentialName is Render's image.registryCredential (w27/007),
+	// store.Deploy's: "" for an anonymous pull and wherever Image is.
+	RegistryCredentialName string
 	// BuildID is the build source build this deploy shipped (Render's
 	// deploy.buildId), "" for any other deploy.
 	BuildID string
@@ -236,13 +241,19 @@ type DeployView struct {
 }
 
 func view(a *appv1alpha1.App, d store.Deploy) DeployView {
-	image, sha := store.PublicImageRef(d.Image), imageSHA(d)
+	image, sha, credential := store.PublicImageRef(d.Image), d.ImageSHA, d.RegistryCredentialName
 	// Including a config-change or rollback deploy that reuses a built image;
 	// the stored ref stays, because rollback runs it. Classify from the row's
 	// recorded provenance so switching an image service to Git never strips
 	// historical image.{ref,sha} (w36/m834 t004).
 	if store.DeployGitBacked(d.Repo, d.Commit, d.Runtime, d.Image, a != nil && a.Spec.Repo != "") {
-		image, sha = "", ""
+		image = ""
+	}
+	// A built image has a digest and may have been built with a credential, but
+	// Render reports no image object for a Git-backed deploy, so no surface
+	// reports either.
+	if image == "" {
+		sha, credential = "", ""
 	}
 	hookStatus, hookFinishedAt := initialDeployHookRun(a, d)
 	triggerType, triggerUserAgent := renderTriggerType(d), ""
@@ -255,6 +266,7 @@ func view(a *appv1alpha1.App, d store.Deploy) DeployView {
 		Status:                      d.Status,
 		Image:                       image,
 		ImageSHA:                    sha,
+		RegistryCredentialName:      credential,
 		Trigger:                     d.Trigger,
 		RollbackOf:                  d.RollbackOf,
 		CommitID:                    d.Commit,
@@ -312,16 +324,6 @@ func initialDeployHookRun(a *appv1alpha1.App, d store.Deploy) (status string, fi
 		finishedAt = &at
 	}
 	return store.PreDeployRowStatus(run.Status), finishedAt
-}
-
-// imageSHA is the digest d's image resolved to when d went live, "" while
-// unknown. A Git-backed deploy's built image has a digest too, but Render
-// reports no image object for one, so no surface reports its digest either.
-func imageSHA(d store.Deploy) string {
-	if d.Image == "" {
-		return ""
-	}
-	return d.ImageSHA
 }
 
 // Service lists and triggers deploys for store-managed Apps. Embeds
@@ -1868,7 +1870,8 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	}
 	// Its credential is refreshed only for a rollback that runs now; one that
 	// waits selects again when it runs.
-	if err := s.refreshRegistryBinding(ctx, a, selected, refreshedCredentials{}); err != nil {
+	refreshed := refreshedCredentials{}
+	if err := s.refreshRegistryBinding(ctx, a, selected, refreshed); err != nil {
 		return DeployView{}, err
 	}
 	// The release runs the plan and runtime saved on the App its write
@@ -1879,7 +1882,7 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	// this release on the spec it was requested with (w22/m787, w5/m930).
 	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
 		return target, selected, restoreRefusal(a, target, origins, s.Now())
-	}, selectedOpening{rowTrigger: store.TriggerRollback})
+	}, selectedOpening{rowTrigger: store.TriggerRollback, refreshed: refreshed})
 	if err != nil {
 		return DeployView{}, err
 	}

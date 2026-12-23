@@ -101,9 +101,9 @@ func (f *fakePullSecrets) MaterializePullSecret(_ context.Context, workspaceID s
 	return f.name, f.ok, f.err
 }
 
-func (f *fakePullSecrets) RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, a *appv1alpha1.App, image, credentialID string) (string, error) {
+func (f *fakePullSecrets) RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, a *appv1alpha1.App, image, credentialID string) (appv1alpha1.ReleaseRegistryBinding, error) {
 	name, _, err := f.MaterializePullSecret(ctx, workspaceID, a, image, &credentialID)
-	return name, err
+	return appv1alpha1.ReleaseRegistryBinding{CredentialID: credentialID, PullSecret: name}, err
 }
 
 func rcService(rc PullSecretSource, apps ...*appv1alpha1.App) (*Service, client.Client) {
@@ -288,17 +288,18 @@ func TestDeleteWithNoRegistryPullSecretIsANoOp(t *testing.T) {
 // failure stops the release.
 func TestEnsureCredentialPullSecretRefreshesForTheReleasesImage(t *testing.T) {
 	const image = "210987654321.dkr.ecr.eu-west-1.amazonaws.com/app:1"
+	pulls := appv1alpha1.ReleaseRegistryBinding{CredentialID: "rgc-a", PullSecret: "web-pull"}
 	for _, tc := range []struct {
 		err     error
-		name    string
+		want    appv1alpha1.ReleaseRegistryBinding
 		refused bool
-	}{{name: "web-pull"}, {err: core.NotFound("registry credential")}, {err: errors.New("openbao down"), refused: true}} {
+	}{{want: pulls}, {err: core.NotFound("registry credential")}, {err: errors.New("openbao down"), refused: true}} {
 		app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}, Spec: appv1alpha1.AppSpec{Image: "ghcr.io/acme/next:2"}}
-		rc := &fakePullSecrets{name: tc.name, ok: true, err: tc.err}
+		rc := &fakePullSecrets{name: tc.want.PullSecret, ok: true, err: tc.err}
 		svc, _ := rcService(rc, app)
-		name, err := svc.DeployPullSecretPreparer().EnsureCredentialPullSecret(t.Context(), app, image, "rgc-a")
-		if name != tc.name || (err != nil) != tc.refused {
-			t.Errorf("refresh failing with %v = %q, %v", tc.err, name, err)
+		got, err := svc.DeployPullSecretPreparer().EnsureCredentialPullSecret(t.Context(), app, image, "rgc-a")
+		if (err != nil) != tc.refused || (err == nil && got != tc.want) {
+			t.Errorf("refresh failing with %v = %+v, %v", tc.err, got, err)
 		}
 		if rc.lastImage != image || rc.lastID == nil || *rc.lastID != "rgc-a" {
 			t.Errorf("refreshed credential %v for %q, want rgc-a for the release's image", rc.lastID, rc.lastImage)

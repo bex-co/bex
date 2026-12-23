@@ -17,6 +17,7 @@ limitations under the License.
 package deploys
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,6 +87,9 @@ type fakeStore struct {
 	mintIDs  bool                     // mint real dep- ids instead of dep-N, for id-shape callers
 	builds   map[string]string        // appID -> last SetAppBuildSourceImage call
 	links    []store.App              // ListBuildSourceLinks rows (all carriers)
+	// credentialNames are the registry credentials that exist, id to name, as
+	// PGStore reads them when a release opens.
+	credentialNames map[string]string
 }
 
 func (f *fakeStore) SetAppBuildSourceImage(_ context.Context, id, _, image string) error {
@@ -222,7 +226,7 @@ func (f *fakeStore) CreateDeploy(ctx context.Context, appID, trigger, image stri
 		id = ids.New(ids.Deploy)
 	}
 	d := store.Deploy{ID: id, AppID: appID, Trigger: trigger, Image: image, Runtime: store.DeployRuntimeFrom(ctx), Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, BuildID: commit.BuildID, BuildDeployScope: store.BuildDeployScopeFrom(ctx), TriggeredBy: triggeredBy, ClearCache: len(clearCache) > 0 && clearCache[0], Status: status, OverlapPending: status == store.DeployQueued, CreatedAt: now, UpdatedAt: now,
-		FreePlanTransition: store.FreePlanTransition(ctx), Plan: store.ReleasePlan(ctx)}
+		FreePlanTransition: store.FreePlanTransition(ctx), Plan: store.ReleasePlan(ctx), RegistryCredentialName: f.credentialNames[store.ReleaseCredential(ctx)]}
 	if status == store.DeployCanceled {
 		d.FinishedAt = &now
 	}
@@ -402,7 +406,7 @@ func (f *fakeStore) CreateRollbackDeploy(ctx context.Context, appID, image, reso
 	d := store.Deploy{
 		ID: fmt.Sprintf("dep-%d", f.nextID), AppID: appID, Trigger: "rollback", Image: image, ResolvedImage: resolved,
 		RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, BuildID: commit.BuildID, TriggeredBy: triggeredBy, Status: status, OverlapPending: status == store.DeployQueued, CreatedAt: now, UpdatedAt: now,
-		FreePlanTransition: store.FreePlanTransition(ctx), Plan: store.ReleasePlan(ctx),
+		FreePlanTransition: store.FreePlanTransition(ctx), Plan: store.ReleasePlan(ctx), RegistryCredentialName: f.credentialNames[store.ReleaseCredential(ctx)],
 	}
 	if status == store.DeployCanceled {
 		d.FinishedAt = &now
@@ -1032,7 +1036,9 @@ type fakePullSecretPreparer struct {
 	name  string
 	// credentials maps each credential that still exists to its pull Secret.
 	credentials map[string]string
-	refreshed   []string
+	// replaced maps a replaced credential to the one its Secret holds now.
+	replaced  map[string]string
+	refreshed []string
 	// images is the image each refresh was for.
 	images []string
 }
@@ -1042,10 +1048,14 @@ func (f *fakePullSecretPreparer) EnsurePullSecret(_ context.Context, _ *appv1alp
 	return f.name, nil
 }
 
-func (f *fakePullSecretPreparer) EnsureCredentialPullSecret(_ context.Context, _ *appv1alpha1.App, image, credentialID string) (string, error) {
+func (f *fakePullSecretPreparer) EnsureCredentialPullSecret(_ context.Context, _ *appv1alpha1.App, image, credentialID string) (appv1alpha1.ReleaseRegistryBinding, error) {
 	f.refreshed = append(f.refreshed, credentialID)
 	f.images = append(f.images, image)
-	return f.credentials[credentialID], nil
+	secret, ok := f.credentials[credentialID]
+	if !ok {
+		return appv1alpha1.ReleaseRegistryBinding{}, nil
+	}
+	return appv1alpha1.ReleaseRegistryBinding{CredentialID: cmp.Or(f.replaced[credentialID], credentialID), PullSecret: secret}, nil
 }
 
 func TestTriggerMaterializesPendingSourcePullSecret(t *testing.T) {

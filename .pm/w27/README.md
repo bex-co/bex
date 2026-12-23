@@ -8,12 +8,12 @@
 
 ## Inbox
 
-- [ ] **007** — [A deploy names the registry credential that pulled its image](007.md) (~1h30m, minor) ← same brainstorm, item 5
 - [ ] **008** — [A bex-api restart no longer makes the first bandwidth read of a service re-read the whole month](008.md) (~1h) ← found by w27/m1134 on production, 2026-12-23: 0.71 s at five days of history, growing about 0.15 s a day
 - [ ] **009** — [Prometheus stops storing the Traefik and cAdvisor series nothing reads](009.md) (~1h) ← found by w27/m1135/t004 on production, 2026-12-23: about 23,900 of 79,900 active series
 
 ## Closed
 
+- [x] **007** — [A deploy names the registry credential that pulled its image](done/007.md) (~1h30m, minor) ← from `/pm-brainstorm one aspect of render parity for w27`, 2026-12-23, item 5 — **DONE 2026-12-23**: REST and MCP return `image.registryCredential` and GraphQL `imageRegistryCredential`, the credential the deploy pulled with, kept after a rename or a delete; tested on Postgres, not on a cluster, and Render sending the field is known only from its schema
 - [x] **005** — [One OpenBao login that hangs no longer queues every other secret read behind it](done/005.md) (~45m) ← found by w27/001, 2026-12-21 — **DONE 2026-12-23**: secret reads that need a login at the same moment share one attempt, so a login that hangs costs them one client timeout in all, not one each; tested against a server that never answers, not on production
 - [x] **004** — [The 30-day Outbound Bandwidth chart reads every sample in its window again on every poll](done/004.md) (~1h) ← found by w27/m1134/t004 on production, 2026-12-21 — **DONE 2026-12-23** (`8b6924be51`, `a8a3812b1f`): on production a later read of the busiest service's 30-day chart takes what a 29-day one does, a median of 0.08 s in bex-api (0.48 s before), and 0.0075 s of Prometheus time; a replica's first read still grows with the history (w27/008)
 - [x] **m1136** — [A Google Artifact or ECR credential needs no host, as on Render](done/m1136/README.md) (11 tasks) ← from `/pm-brainstorm one aspect of render parity for w27`, 2026-12-23, item 3 — **DONE 2026-12-23**: one credential serves every account, region and location of its registry, in image services and Dockerfile builds, and its token goes to no other host. A real private ECR or Google pull is still unproven (w7/m873)

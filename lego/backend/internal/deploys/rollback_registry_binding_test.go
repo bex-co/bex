@@ -34,7 +34,8 @@ import (
 // live with, and a rollback its target with the target's, whatever the service
 // binds now (w8/m529). On production a failed switch to a bad Docker Hub
 // credential left Restart pulling the served nginx digest with that
-// credential, which Docker Hub refused with 401 (w8/353).
+// credential, which Docker Hub refused with 401 (w8/353). The deploy row names
+// the credential the release pulls with (w27/007).
 func TestReleaseSelectionCarriesTheRecordedRegistryBinding(t *testing.T) {
 	const (
 		credentialA, secretA = "rgc-a", "web-registry-pull-rgc-a"
@@ -42,6 +43,7 @@ func TestReleaseSelectionCarriesTheRecordedRegistryBinding(t *testing.T) {
 	)
 	none := &appv1alpha1.ReleaseRegistryBinding{}
 	withA := &appv1alpha1.ReleaseRegistryBinding{CredentialID: credentialA, PullSecret: secretA}
+	deleted := &appv1alpha1.ReleaseRegistryBinding{CredentialID: "rgc-deleted", PullSecret: "web-registry-pull-rgc-deleted"}
 	for _, tc := range []struct {
 		name string
 		// restart selects the serving generation 2; else a rollback selects 1.
@@ -52,26 +54,35 @@ func TestReleaseSelectionCarriesTheRecordedRegistryBinding(t *testing.T) {
 		want    *appv1alpha1.ReleaseRegistryBinding
 		// refreshed is the credential re-materialized from its stored token.
 		refreshed []string
+		// replaced is a credential whose Secret holds B's login now.
+		replaced string
+		// named is the credential the deploy row names.
+		named string
 	}{
 		{name: "restart of a release that pulled anonymously", restart: true, recorded: none, want: none},
-		{name: "restart of a release that pulled with another credential", restart: true, recorded: withA, want: withA, refreshed: []string{credentialA}},
-		{name: "restart of a release whose credential was deleted since", restart: true,
-			recorded: &appv1alpha1.ReleaseRegistryBinding{CredentialID: "rgc-deleted", PullSecret: "web-registry-pull-rgc-deleted"},
-			want:     none, refreshed: []string{"rgc-deleted"}},
+		{name: "restart of a release that pulled with another credential", restart: true, recorded: withA, want: withA, refreshed: []string{credentialA}, named: "ci-a"},
+		{name: "restart of a release whose credential was deleted since", restart: true, recorded: deleted, want: none, refreshed: []string{"rgc-deleted"}},
+		{name: "restart of a release whose credential was replaced since", restart: true, recorded: withA, want: withA, refreshed: []string{credentialA},
+			replaced: credentialA, named: "ci-b"},
 		{name: "restart of a release adopted anonymously before w8/m529", restart: true,
 			adopted: &appv1alpha1.AppSpec{Image: "web:v2"}, want: none},
 		{name: "restart of a release adopted with a credential before w8/m529 moves to its own Secret", restart: true,
 			adopted: &appv1alpha1.AppSpec{Image: "web:v2", RegistryCredentialID: new(credentialA), ExternalRegistryPullSecret: "web-registry-pull"},
-			want:    withA, refreshed: []string{credentialA}},
-		{name: "restart of a release recorded with neither keeps the saved binding", restart: true},
+			want:    withA, refreshed: []string{credentialA}, named: "ci-a"},
+		{name: "restart of a release recorded with neither keeps the saved binding", restart: true, named: "ci-b"},
 		{name: "rollback to a deploy that pulled anonymously", recorded: none, want: none},
-		{name: "rollback to a deploy that pulled with another credential", recorded: withA, want: withA, refreshed: []string{credentialA}},
+		{name: "rollback to a deploy that pulled with another credential", recorded: withA, want: withA, refreshed: []string{credentialA}, named: "ci-a"},
+		{name: "rollback to a deploy whose credential was deleted since", recorded: deleted, want: none, refreshed: []string{"rgc-deleted"}},
+		{name: "rollback to a deploy whose credential was replaced since", recorded: withA, want: withA, refreshed: []string{credentialA},
+			replaced: credentialA, named: "ci-b"},
+		{name: "rollback to a deploy recorded with neither pulls with the saved binding", named: "ci-b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			svc, cl, d1 := rollbackFixture(t, false)
-			preparer := &fakePullSecretPreparer{credentials: map[string]string{credentialA: secretA, credentialB: secretB}}
+			preparer := &fakePullSecretPreparer{credentials: map[string]string{credentialA: secretA, credentialB: secretB}, replaced: map[string]string{tc.replaced: credentialB}}
 			svc.PullSecrets = preparer
+			svc.Store.(*fakeStore).credentialNames = map[string]string{credentialA: "ci-a", credentialB: "ci-b"}
 			app := getApp(t, cl, "web")
 			app.Spec.RegistryCredentialID, app.Spec.ExternalRegistryPullSecret = new(credentialB), secretB
 			if err := cl.Update(ctx, app); err != nil {
@@ -89,14 +100,18 @@ func TestReleaseSelectionCarriesTheRecordedRegistryBinding(t *testing.T) {
 			if err := cl.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: appv1alpha1.ReleaseRecordName("web", generation)}, Data: data}); err != nil {
 				t.Fatal(err)
 			}
+			var opened DeployView
 			var err error
 			if tc.restart {
-				_, err = svc.Restart(ctx, "web")
+				opened, err = svc.Restart(ctx, "web")
 			} else {
-				_, err = svc.Rollback(ctx, "web", d1.ID)
+				opened, err = svc.Rollback(ctx, "web", d1.ID)
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if opened.RegistryCredentialName != tc.named {
+				t.Errorf("the deploy names credential %q, want %q", opened.RegistryCredentialName, tc.named)
 			}
 			got := getApp(t, cl, "web")
 			selected := got.Spec.ReleaseConfig

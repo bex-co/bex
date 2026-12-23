@@ -378,13 +378,14 @@ func (s *Service) DeployPullSecretSource() pullSecretSource { return pullSecretS
 // template, for the release that runs image. Only an operational Secret
 // already belonging to the App can redirect an old binding to its explicit
 // replacement. image is never refused here: it may be bex's own copy, which no
-// external credential pulls.
-func (p pullSecretSource) RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, app *appv1alpha1.App, image, id string) (string, error) {
+// external credential pulls. It returns that Secret and the credential it now
+// holds: id, or its replacement.
+func (p pullSecretSource) RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, app *appv1alpha1.App, image, id string) (appv1alpha1.ReleaseRegistryBinding, error) {
 	name := appv1alpha1.ExternalRegistryPullSecretName(app.Name, id)
 	var secret corev1.Secret
 	err := p.s.Client.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, &secret)
 	if err != nil && !apierrors.IsNotFound(err) {
-		return "", err
+		return appv1alpha1.ReleaseRegistryBinding{}, err
 	}
 	replacement := ""
 	if err == nil && secret.Type == corev1.SecretTypeDockerConfigJson &&
@@ -397,17 +398,19 @@ func (p pullSecretSource) RefreshHistoricalPullSecret(ctx context.Context, works
 	current := cmp.Or(replacement, id)
 	cred, _, err := p.s.resolvePullCredential(ctx, workspaceID, "", &current)
 	if err != nil {
-		return "", err
+		return appv1alpha1.ReleaseRegistryBinding{}, err
 	}
+	refreshed := appv1alpha1.ReleaseRegistryBinding{CredentialID: current, PullSecret: name}
 	if replacement == "" {
-		return p.s.writePullSecret(ctx, app, image, cred)
+		_, err := p.s.writePullSecret(ctx, app, image, cred)
+		return refreshed, err
 	}
 	hosts, err := p.s.pullHosts(ctx, app, cred.scope, image)
 	if err != nil {
-		return "", err
+		return appv1alpha1.ReleaseRegistryBinding{}, err
 	}
 	setPullSecret(&secret, app.Name, hosts, cred)
-	return name, p.s.Client.Update(ctx, &secret)
+	return refreshed, p.s.Client.Update(ctx, &secret)
 }
 
 // appsBoundToCredential lists Apps in workspaceID's namespace that select

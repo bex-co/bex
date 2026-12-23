@@ -1887,6 +1887,7 @@ export type Deploy = {
   finishedAt: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
   image: Maybe<Scalars['String']['output']>;
+  imageRegistryCredential: Maybe<Scalars['String']['output']>;
   imageSha: Maybe<Scalars['String']['output']>;
   initialDeployHookFinishedAt: Maybe<Scalars['String']['output']>;
   initialDeployHookStatus: Maybe<Scalars['String']['output']>;

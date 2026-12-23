@@ -50,8 +50,9 @@ type PullSecretSource interface {
 	MaterializePullSecret(ctx context.Context, workspaceID string, a *appv1alpha1.App, image string, credentialID *string) (secretName string, ok bool, err error)
 	// RefreshHistoricalPullSecret rewrites the pull Secret of a release that ran
 	// image and pulled with credentialID, from the stored token of that
-	// credential or of the one that replaced it, and returns the Secret's name.
-	RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, a *appv1alpha1.App, image, credentialID string) (secretName string, err error)
+	// credential or of the one that replaced it, and returns the Secret and the
+	// credential it holds.
+	RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, a *appv1alpha1.App, image, credentialID string) (appv1alpha1.ReleaseRegistryBinding, error)
 	// ResolveCredentialNames batch-resolves names for a slice of credential ids
 	// owned by workspaceID (one query for the page). Foreign/unknown ids are
 	// silently omitted — the workspace filter keeps enrichment within the tenant.
@@ -143,17 +144,19 @@ func (b deployPullSecretBridge) EnsurePullSecret(ctx context.Context, a *appv1al
 // recorded that credential (w8/m529): a rotated token is used, as a new pull
 // on Render would. image names the host of a credential that has none; it may
 // be a digest in bex's own registry, which the credential does not serve and
-// the release does not pull with it. "" means the credential is gone (deleted,
-// or no longer this workspace's), and the release pulls anonymously.
-func (b deployPullSecretBridge) EnsureCredentialPullSecret(ctx context.Context, a *appv1alpha1.App, image, credentialID string) (string, error) {
+// the release does not pull with it. It returns the Secret and the credential
+// it holds, which is another one once credentialID was replaced. Neither means
+// the credential is gone (deleted, or no longer this workspace's), and the
+// release pulls anonymously.
+func (b deployPullSecretBridge) EnsureCredentialPullSecret(ctx context.Context, a *appv1alpha1.App, image, credentialID string) (appv1alpha1.ReleaseRegistryBinding, error) {
 	if b.svc.RegistryCreds == nil {
-		return "", core.ErrRegistryCredentialsUnavailable
+		return appv1alpha1.ReleaseRegistryBinding{}, core.ErrRegistryCredentialsUnavailable
 	}
-	name, err := b.svc.RegistryCreds.RefreshHistoricalPullSecret(ctx, b.svc.AppWorkspace(ctx, a), a, image, credentialID)
+	binding, err := b.svc.RegistryCreds.RefreshHistoricalPullSecret(ctx, b.svc.AppWorkspace(ctx, a), a, image, credentialID)
 	if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) {
-		return "", nil
+		return appv1alpha1.ReleaseRegistryBinding{}, nil
 	}
-	return name, err
+	return binding, err
 }
 
 func (s *Service) DeployPullSecretPreparer() deployPullSecretBridge {

@@ -130,11 +130,11 @@ func TestEveryRegistryLoginUsesTheRegistrysName(t *testing.T) {
 			if _, err := s.Update(ctx, replacement.ID, UpdateRequest{Secret: &rotated}); err != nil {
 				t.Fatal(err)
 			}
-			name, err = s.DeployPullSecretSource().RefreshHistoricalPullSecret(ctx, core.DefaultTenant, app, image, old.ID)
+			refreshed, err := s.DeployPullSecretSource().RefreshHistoricalPullSecret(ctx, core.DefaultTenant, app, image, old.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantPullHosts(t, s, "refreshed", name, []string{tc.host}, "", tc.login, rotated)
+			wantPullHosts(t, s, "refreshed", refreshed.PullSecret, []string{tc.host}, "", tc.login, rotated)
 
 			logins := reg.Logins()
 			if len(logins) == 0 || slices.ContainsFunc(logins, func(login string) bool { return login != tc.login }) {

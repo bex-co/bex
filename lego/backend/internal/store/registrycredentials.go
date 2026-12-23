@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -227,4 +228,22 @@ func (s *PGStore) DeleteRegistryCredential(ctx context.Context, workspaceID, id 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// registryCredentialName is the name of the registry credential id in the
+// workspace of the service appID, which a deploy row records as its release
+// opens (Deploy.RegistryCredentialName): "" for no id, and for a credential
+// deleted since or another workspace's.
+func registryCredentialName(ctx context.Context, tx pgx.Tx, appID, id string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	var name string
+	err := tx.QueryRow(ctx,
+		`SELECT c.name FROM registry_credentials c JOIN apps a ON a.tenant_id = c.workspace_id WHERE a.id = $1 AND c.id = $2`,
+		appID, id).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
 }

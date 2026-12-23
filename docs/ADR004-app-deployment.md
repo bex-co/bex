@@ -616,9 +616,19 @@ Observed on containerd (kind v1.36.1, arm64, 2026-10-20): a pod running `docker.
 - A cron job has no long-running pod at convergence, so it records a digest only for a digest-pinned image. A cron job on a tag reports none.
 - A static site has no runtime container and records nothing.
 - The pod read goes through the informer cache. If the cache has not yet seen the Ready pod's image id when the release is first named active, that release records no digest and its row stays without one. Nothing is backfilled after the live close.
-- `image.registryCredential` is not reported.
 
 **Remaining tag-based runs.** Image-port web services now resolve and pin each release before rollout (w4/m243, corrected to the top-level digest by w8-routine/208). Source-built private image-port services likewise pin their build reference. Other configured-port/tag paths still run the tag with `imagePullPolicy: Always`. A restart, scale-out or reschedule of the same release can therefore pull a moved tag and run bytes other than its recorded `image.sha`. Pinning each release to `ref@digest` would close that gap, but at a cost: digest resolution against tenant registries, with their credentials, before the rollout, instead of reading the kubelet afterwards. Render's docs are ambiguous about restarts; its rollback pulls the digest its target pulled (render.com/docs/rollbacks, read 2026-12-21), as bex's does since w41/006. This is a separate product decision; it is not implemented.
+
+### The registry credential it pulled with (w27/007, 2026-12-23)
+
+An image deploy also reports Render's `image.registryCredential`, "Name of credential used to pull the image, if provided": on REST and MCP under that name, on GraphQL as `Deploy.imageRegistryCredential`. It is omitted (null on GraphQL) for an anonymous pull and, with the rest of the `image` object, for a Git-backed deploy, a Dockerfile build that signed in with a credential included.
+
+The row records it when its release opens (`deploys.registry_credential_name`), beside the plan it runs, on every path that opens one: a service's first deploy, any later deploy, a Restart, a rollback, and a waiting deploy when it runs. A deploy still waiting names none. It is the credential the release pulls with, by `App.ReleasePullSecret`'s rule:
+
+- **A Restart or rollback** names the credential its target pulled with, not the one the service has now. If that credential was replaced since ([w8-routine/m529](../.pm/w8-routine/done/m529/README.md)'s pull Secret then holds the replacement's login), it names the replacement. If it was deleted, the release pulls anonymously and names none. A target recorded before bex kept its credential pulls with the service's saved one, and names that.
+- **Every other deploy** names the service's saved credential.
+
+The name is looked up within the service's workspace and copied, so a later rename or delete leaves past deploys as they were. Deploys from before 2026-12-23 name none; nothing was backfilled.
 
 ## A running image service's image is checked (w4/m671, 2026-11-26)
 

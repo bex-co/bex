@@ -532,18 +532,22 @@ func (s *PGStore) promoteAwaitingBuildDeploy(ctx context.Context, id, appID, ima
 			return err
 		}
 		overlapPending := status == DeployQueued
+		credentialName, err := registryCredentialName(ctx, tx, appID, ReleaseCredential(ctx))
+		if err != nil {
+			return err
+		}
 		d, err = scanDeploy(tx.QueryRow(ctx,
 			`UPDATE deploys
 			 SET image = $2, generation = $3, commit = $4, commit_message = $5, commit_author_at = $6,
 			     build_id = NULLIF($7, ''), status = $8, overlap_pending = $9, awaiting_build = false,
 			     cancel_reason = $10,
 			     finished_at = CASE WHEN $8 = $11 THEN clock_timestamp() END,
-			     free_plan_transition = $12, plan = $13,
+			     free_plan_transition = $12, plan = $13, registry_credential_name = $14,
 			     updated_at = GREATEST(updated_at + interval '1 microsecond', clock_timestamp())
 			 WHERE id = $1
 			 RETURNING `+deployColumns,
 			id, image, generation, commit.Hash, commit.Message, commit.AuthorAt, commit.BuildID, status, overlapPending, cancelReason, DeployCanceled,
-			FreePlanTransition(ctx), ReleasePlan(ctx)))
+			FreePlanTransition(ctx), ReleasePlan(ctx), credentialName))
 		return err
 	})
 	if err != nil {

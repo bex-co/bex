@@ -257,9 +257,12 @@ func conformDeploy(id, appID string) store.Deploy {
 		AppID:      appID,
 		Trigger:    store.TriggerAPI,
 		Image:      "web:v1",
+		ImageSHA:   "sha256:" + strings.Repeat("c", 64),
 		Status:     store.DeployLive,
 		CreatedAt:  conformEpoch,
 		FinishedAt: &finished,
+
+		RegistryCredentialName: "docker hub",
 	}
 }
 

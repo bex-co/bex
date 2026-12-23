@@ -831,8 +831,10 @@ type recordingStore struct {
 	deleteCalls []string
 	appCreates  []store.App
 	deployCalls []store.Deploy
-	// adopted is each CreateDeploy's store.AdoptedRelease (w8/396).
-	adopted []int64
+	// adopted is each CreateDeploy's store.AdoptedRelease (w8/396), and
+	// credentials its store.ReleaseCredential (w27/007).
+	adopted     []int64
+	credentials []string
 	// priorCommit is what LatestDeployCommit returns — set in tests that assert
 	// config_change rows inherit the running release's provenance (w4/m100).
 	priorCommit  store.CommitInfo
@@ -950,6 +952,7 @@ func (r *recordingStore) CreateDeploy(ctx context.Context, appID, trigger, image
 	d := store.Deploy{ID: "dep-test", AppID: appID, Trigger: trigger, Image: image, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, TriggeredBy: triggeredBy, Status: store.DeployUpdateInProgress}
 	d.BlueprintID, d.BlueprintSyncID = store.BlueprintSyncOf(ctx)
 	d.FreePlanTransition, d.Plan = store.FreePlanTransition(ctx), store.ReleasePlan(ctx)
+	r.credentials = append(r.credentials, store.ReleaseCredential(ctx))
 	r.deployCalls = append(r.deployCalls, d)
 	return d, nil
 }

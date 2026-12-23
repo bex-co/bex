@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -49,6 +50,8 @@ type fakeDeployStore struct {
 	// its store.ReleasePlan.
 	freePlan []bool
 	plans    []string
+	// credentials are each CreateDeploy's store.ReleaseCredential.
+	credentials []string
 	// updatedProperties are the settings named by each CreateDeploy.
 	updatedProperties []string
 	// err fails every CreateDeploy.
@@ -75,6 +78,7 @@ func (f *fakeDeployStore) CreateDeploy(ctx context.Context, appID, trigger, imag
 	f.adopted = append(f.adopted, store.AdoptedRelease(ctx))
 	f.freePlan = append(f.freePlan, store.FreePlanTransition(ctx))
 	f.plans = append(f.plans, store.ReleasePlan(ctx))
+	f.credentials = append(f.credentials, store.ReleaseCredential(ctx))
 	f.updatedProperties = append(f.updatedProperties, store.DeployUpdatedProperty(ctx))
 	if f.err != nil {
 		return store.Deploy{}, f.err
@@ -240,6 +244,23 @@ func TestOpenMarksAMoveToTheFreePlan(t *testing.T) {
 				t.Fatalf("release plans recorded = %q, want [%q]", ds.plans, tc.after)
 			}
 		})
+	}
+}
+
+// A settings deploy pulls with the saved registry credential and names it,
+// although the App still holds the Restart it was last deployed by, whose
+// release pulled with an earlier one (w27/007).
+func TestOpenNamesTheSavedCredentialAfterARestart(t *testing.T) {
+	ds := &fakeDeployStore{}
+	a := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Generation: 6},
+		Spec: appv1alpha1.AppSpec{Image: "acme/web:1", RegistryCredentialID: new("rgc-saved"), ReleaseConfig: &appv1alpha1.ReleaseConfigReference{
+			Generation: 5, SourceGeneration: 4, Image: "acme/web:1", Registry: &appv1alpha1.ReleaseRegistryBinding{CredentialID: "rgc-earlier", PullSecret: "web-registry-pull-rgc-earlier"}}},
+		Status: appv1alpha1.AppStatus{ReleaseGeneration: 5, SelectedReleaseGeneration: 5},
+	}
+	(&Tracker{Store: ds}).Open(context.Background(), Snapshot{appID: "srv-web", generation: 5, rolls: true}, a, store.TriggerSettingsChange)
+	if !slices.Equal(ds.credentials, []string{"rgc-saved"}) {
+		t.Fatalf("credentials recorded = %q, want the saved one", ds.credentials)
 	}
 }
 

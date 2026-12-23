@@ -53,10 +53,13 @@ type renderCommit struct {
 // deploy. Not present for Git-backed deploys" — {ref, registryCredential,
 // sha}), verified against the render-oss/cli generated client. Ref is the
 // image string bex ran; Sha is the digest it resolved to once the deploy went
-// live (w8/m122), omitted while unknown. registryCredential is not reported.
+// live (w8/m122), omitted while unknown. RegistryCredential is the "name of
+// credential used to pull the image, if provided" (w27/007), as it was when
+// the deploy's release opened, omitted for an anonymous pull.
 type renderDeployImage struct {
-	Ref string `json:"ref,omitempty"`
-	Sha string `json:"sha,omitempty"`
+	Ref                string `json:"ref,omitempty"`
+	Sha                string `json:"sha,omitempty"`
+	RegistryCredential string `json:"registryCredential,omitempty"`
 }
 
 // renderDeploy mirrors Render's deploy object for the fields bex can honor
@@ -153,7 +156,7 @@ func toRenderDeploy(d DeployView) renderDeploy {
 		InitialDeployHookFinishedAt: formatTimePtr(d.InitialDeployHookFinishedAt),
 	}
 	if d.Image != "" {
-		out.Image = &renderDeployImage{Ref: d.Image, Sha: d.ImageSHA}
+		out.Image = &renderDeployImage{Ref: d.Image, Sha: d.ImageSHA, RegistryCredential: d.RegistryCredentialName}
 	}
 	if d.CommitID != "" {
 		rc := &renderCommit{ID: d.CommitID, Message: d.CommitMessage}

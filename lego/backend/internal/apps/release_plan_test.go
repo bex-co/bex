@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -84,5 +85,29 @@ func TestABlueprintSyncOntoFreeRecordsTheMove(t *testing.T) {
 	}
 	if d := rec.deployCalls[len(rec.deployCalls)-1]; d.Plan != "free" || !d.FreePlanTransition {
 		t.Fatalf("sync deploy plan %q, move onto Free %v; want free, true", d.Plan, d.FreePlanTransition)
+	}
+}
+
+// w27/007: a sync that gives a service another registry credential records that
+// one as what its deploy pulls with, although the row is written before the
+// credential's pull Secret is.
+func TestABlueprintSyncRecordsTheCredentialItsDeployPullsWith(t *testing.T) {
+	rec := &recordingStore{}
+	svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, rec)
+	svc.DomainTraffic = allowDomainTraffic{}
+	svc.RegistryCreds = &fakePullSecrets{name: "web-registry-pull", ok: true, credentialIDsByName: map[string]string{"first": "rgc-first", "second": "rgc-second"}}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	manifest := func(credential string) string {
+		return ownershipManifest + "    registryCredential: {fromRegistryCreds: {name: " + credential + "}}\n"
+	}
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest("first")}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	rec.credentials = nil
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest("second")}); err != nil {
+		t.Fatalf("sync onto another credential: %v", err)
+	}
+	if !slices.Equal(rec.credentials, []string{"rgc-second"}) {
+		t.Fatalf("credentials recorded = %q, want the sync's", rec.credentials)
 	}
 }

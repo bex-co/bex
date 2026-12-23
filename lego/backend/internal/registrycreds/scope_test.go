@@ -130,8 +130,9 @@ func TestCredentialWithoutAHostThroughAServicesLife(t *testing.T) {
 	// release has to pull again wherever its pod moves.
 	app.Spec.Image = westImage
 	deploy("image moved to another account", eastHost, westHost)
-	if _, err := pulls.RefreshHistoricalPullSecret(ctx, core.DefaultTenant, app, eastImage, cred.ID); err != nil {
-		t.Fatal(err)
+	if refreshed, err := pulls.RefreshHistoricalPullSecret(ctx, core.DefaultTenant, app, eastImage, cred.ID); err != nil ||
+		refreshed != (appv1alpha1.ReleaseRegistryBinding{CredentialID: cred.ID, PullSecret: secretName}) {
+		t.Fatalf("restart refreshed %+v, %v", refreshed, err)
 	}
 	want("restart of the serving release", secretName, eastHost, westHost)
 
