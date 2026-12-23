@@ -84,7 +84,7 @@ var filePatches = map[string][]rule{
 		// which GitHub-hosted runners do not ship (w32/004). Pinned as
 		// .github/workflows/cli-release.yml pins it.
 		r(`(?m)^      - name: Install bex CLI\n`, "      - name: Install cosign (install-bex.sh verifies the release signature)\n"+
-			"        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n"+
+			"        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3\n"+
 			"      - name: Install bex CLI\n"),
 		r(`Disposable microVMs via`, "Disposable, isolated Linux environments via"),
 	},

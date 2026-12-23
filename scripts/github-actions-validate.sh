@@ -893,19 +893,19 @@ fi
 expected_actions='actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
 actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
 actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
 actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
 aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
 aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
-azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
 azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e
 docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-docker/login-action@dbcb813823bdd20940b903addbd779551569679f
+docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
 docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
 docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
-oras-project/setup-oras@005458ad77f1c8facd38a094e4af2e69e5607ff4
-sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6'
+oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128
+sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532'
 
 if ! diff -u <(printf '%s\n' "$expected_actions") <(third_party_refs); then
   echo "FAIL: GitHub Action refs differ from the reviewed SHA-pinned inventory" >&2

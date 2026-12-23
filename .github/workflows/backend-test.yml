@@ -263,7 +263,7 @@ jobs:
           fi
           git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE"
           python3 -B scripts/migration_order_guard.py "$BASE" HEAD
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/backend/go.mod
           # Hosted runners start empty: restore the module + build caches
@@ -417,7 +417,7 @@ jobs:
             -p 127.0.0.1:3100:3100 \
             grafana/loki:3.6.7@sha256:3c8fd3570dd9219951a60d3f919c7f31923d10baee578b77bc26c4a0b32d092d \
             -config.file=/etc/loki/local-config.yaml
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/backend/go.mod
           # Hosted runners start empty: restore the module + build caches
