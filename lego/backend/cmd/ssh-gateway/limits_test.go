@@ -17,8 +17,13 @@ limitations under the License.
 package main
 
 import (
+	"errors"
 	"fmt"
+	"net"
+	"runtime"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/sandboxbroker"
@@ -160,5 +165,64 @@ func TestSandboxBrokerTransparentListenerCaps(t *testing.T) {
 	t.Setenv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS", "2000")
 	if global, perSource = auxListenerCaps("sandbox credential broker transparent"); global != 2064 || perSource != 2064 {
 		t.Fatalf("raised transparent caps = (%d, %d), want (2064, 2064)", global, perSource)
+	}
+}
+
+// A peer that stops taking what it is sent is dropped after the bound, by a
+// timeout set on the listener alone, so a sandbox that ended without closing
+// its connection does not hold a model exchange open.
+func TestModelListenerDropsAPeerThatStopsAcknowledging(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("TCP_USER_TIMEOUT is Linux only")
+	}
+	listener, err := listenPeerTimeout(t.Context(), "127.0.0.1:0", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	peer, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close() // it never reads
+	conn, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	chunk := make([]byte, 1<<20)
+	for err == nil {
+		_, err = conn.Write(chunk)
+	}
+	if !errors.Is(err, syscall.ETIMEDOUT) {
+		t.Fatalf("write to a silent peer ended with %v, want the connection timed out", err)
+	}
+}
+
+// The bound is on the listener the model proxy really uses, and on no other.
+func TestOnlyTheModelListenerHasAPeerTimeout(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("TCP_USER_TIMEOUT is Linux only")
+	}
+	for name, want := range map[string]time.Duration{"agent model proxy": modelPeerTimeout, "agent git proxy": 0} {
+		listener, err := listenAux(t.Context(), name, "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		raw, err := listener.(*net.TCPListener).SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got int
+		if ctlErr := raw.Control(func(fd uintptr) {
+			got, err = syscall.GetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpUserTimeout)
+		}); ctlErr != nil || err != nil {
+			t.Fatal(ctlErr, err)
+		}
+		if time.Duration(got)*time.Millisecond != want {
+			t.Errorf("%s: peer timeout %d ms, want %s", name, got, want)
+		}
 	}
 }

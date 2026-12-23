@@ -26,6 +26,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -785,7 +786,7 @@ func startAuxListener(name, logName, addr string, handler http.Handler, sessionC
 	for _, opt := range opts {
 		opt(server)
 	}
-	listener, err := net.Listen("tcp", addr)
+	listener, err := listenAux(sessionCtx, name, addr)
 	if err != nil {
 		log.Fatalf("ssh gateway: %s listen %s: %v", name, addr, err)
 	}
@@ -803,6 +804,39 @@ func startAuxListener(name, logName, addr string, handler http.Handler, sessionC
 		err := server.Shutdown(ctx)
 		return errors.Join(err, sessions.Wait(ctx))
 	}
+}
+
+// modelPeerTimeout is how long the model proxy waits for a sandbox to
+// acknowledge what was sent to it. A sandbox runs its own network stack
+// (gVisor), so one that is deleted closes no connection; the bound ends its
+// model call and frees its concurrency slot soon after the turn is over.
+const modelPeerTimeout = 15 * time.Second
+
+func listenAux(ctx context.Context, name, addr string) (net.Listener, error) {
+	if name == "agent model proxy" {
+		return listenPeerTimeout(ctx, addr, modelPeerTimeout)
+	}
+	return net.Listen("tcp", addr)
+}
+
+// tcpUserTimeout is Linux's TCP_USER_TIMEOUT, which package syscall lacks.
+const tcpUserTimeout = 0x12
+
+// listenPeerTimeout listens on addr and ends an accepted connection whose peer
+// has acknowledged nothing for timeout. Accepted connections inherit the
+// option from the listening socket. Outside Linux it is a plain listener.
+func listenPeerTimeout(ctx context.Context, addr string, timeout time.Duration) (net.Listener, error) {
+	config := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
+		if runtime.GOOS != "linux" {
+			return nil
+		}
+		var optErr error
+		err := raw.Control(func(fd uintptr) {
+			optErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpUserTimeout, int(timeout.Milliseconds()))
+		})
+		return errors.Join(err, optErr)
+	}}
+	return config.Listen(ctx, "tcp", addr)
 }
 
 // auxListenerCaps returns the pre-parser TCP connection caps (global,
