@@ -153,6 +153,9 @@ SUITES = {
     }, runs=True),
     ".github/workflows/clusterapi-validate.yml": Suite(
         ("infra/clusterapi/overlays/hetzner-caph", "infra/packer"), (), {}, runs=True),
+    ".github/workflows/acceptance.yml": Suite((), (), {
+        "lego/operator/internal/registry/kept_builds.go": "named in verify-zot-retention.py's docstring as the code it models",
+    }, runs=True),
     ".github/workflows/docs.yml": Suite((), (), {}, runs=True, board=True),
     ".github/workflows/cli-test.yml": Suite(
         ("lego/cli", "lego/backend/internal/cliauth", "lego/backend/internal/api", "plugins/pi/bex",

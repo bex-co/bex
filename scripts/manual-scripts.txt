@@ -9,7 +9,6 @@
 # needs no line.
 
 # Known to be out of date, or finished work: fix or delete first.
-2027-01-31 scripts/auth-mfa-e2e.sh After a Kratos bump or an MFA change; its login predates require_verified_address
 2027-01-31 scripts/postgres-create-cli-smoke.sh After a Postgres naming or Render CLI change, on a dev-N; expects the names before 2026-12-21
 2027-01-31 scripts/postgres-export-verify.sh After an export or signed-URL change; its MinIO image can no longer be pulled
 2027-01-31 scripts/up.sh To bring up the first local substrate (Zot and OpenSandbox), older than dev-env.sh
@@ -19,7 +18,6 @@
 2027-02-28 scripts/auth-e2e.sh After a bex-api bearer or Hydra client change
 2027-02-28 scripts/auth-oauth21-e2e.sh After a Hydra or Kratos bump, or a consent change
 2027-02-28 scripts/auth-obs-e2e.sh After a change to the obs.bex.co consent gate or its OAuth client
-2027-02-28 scripts/auth-oidc-e2e.sh After a Kratos or Dex bump, or a social-login change
 2027-02-28 scripts/auth-oidc-verify.sh After a social-login provider's credentials change in production
 2027-02-28 scripts/auth-tenant-e2e.sh After an OpenFGA model or tenancy change
 2027-02-28 scripts/render-cli-auth-e2e.sh After a Render CLI bump or a device-login change
@@ -43,8 +41,6 @@
 2027-04-30 scripts/verify-registry-auth.sh After a Zot auth, credential or network-policy change
 2027-04-30 scripts/verify-sandbox-pause-resume-live.sh After an OpenSandbox controller, runsc or snapshot change
 2027-05-31 scripts/sandbox-probe.sh To compare sandbox substrates while ADR105 is undecided
-2027-05-31 scripts/verify-zot-gc.py On each Zot bump, with the new image as its argument
-2027-05-31 scripts/verify-zot-retention.py On each Zot bump or retention rule change
 
 # Drills on a disposable cluster.
 2027-05-31 scripts/control-plane-roll-drill.sh Before a control-plane roll or handoff change ships

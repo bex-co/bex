@@ -265,8 +265,6 @@ jobs:
         run: bash scripts/kratos-submit-limits-validate.test.sh
       - name: Kratos oidc.yaml fragment self-test # w7/m465, w7/m468
         run: bash scripts/ops/kratos-oidc-fragment.test.sh
-      - name: email recovery and verification through production's Kratos hooks and a real courier
-        run: bash scripts/auth-mail-e2e.sh
       - name: scrape keep-list guard self-test # w6/122, w27/m1135
         run: bash scripts/obs-scrape-keep-check.test.sh
       - name: metrics retention guard self-test

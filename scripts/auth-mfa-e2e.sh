@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# E2E for second-factor MFA (w4/m11, docs/ADR012-auth.md § MFA) against the current
-# kubeconfig cluster's Ory Kratos — the whole TOTP + recovery-code lifecycle,
-# no browser (WebAuthn ceremonies can't be scripted over curl; that path is the
-# manual check in t002). Everything here is Kratos-native self-service; there is
-# no custom auth code to exercise.
+# E2E for second-factor MFA (w4/m11, docs/ADR012-auth.md § MFA) on a throwaway
+# Kratos with production's version, methods, login hooks and assurance levels
+# (scripts/lib/kratos-e2e.sh): the whole TOTP + recovery-code lifecycle, no
+# browser (a WebAuthn ceremony can't be scripted over curl). Everything here is
+# Kratos-native self-service; there is no custom auth code to exercise.
 #
-#   1. Register a fresh identity (API flow) → aal1 session token.
+#   1. A person whose address is verified signs in with a password → aal1.
+#      (An unverified one gets no session: scripts/auth-mail-e2e.sh.)
 #   2. Enroll TOTP + lookup_secret recovery codes via the settings flow — the
-#      just-registered session stays privileged, so both enroll at aal1 (Kratos
-#      gates privileged submits by session recency, not by an aal2 flow; a
-#      *fresh* login below is what the AAL policy forces up to aal2).
+#      just-made session stays privileged, so both enroll at aal1 (Kratos gates
+#      privileged submits by session recency, not by an aal2 flow; a *fresh*
+#      login below is what the AAL policy forces up to aal2).
 #   3. Password-only login yields an aal1 token whose whoami 403s
 #      (`highest_available` policy) — the second factor is owed.
 #   4. aal2 step-up: a wrong TOTP code is rejected; the right one upgrades the
@@ -17,93 +18,37 @@
 #   5. Recovery: a burned lookup_secret code logs in "without the device"; the
 #      same code a second time is rejected (single-use).
 #
-# The `highest_available` AAL policy + the three methods must be live in the
-# Kratos config (base/values/kratos.values.yaml) — this script asserts the
-# behavior that config produces, so it fails loudly if any of it regresses.
-#
-# Talks to kratos-public via `kubectl port-forward` by default (works on the
-# CAPD mock cluster with no ingress), OR set KRATOS_PUBLIC_URL to hit a running
-# endpoint directly (e.g. https://auth.bex.co for the prod smoke in t004) — in
-# which case no port-forward/kubectl is used.
-#
-# Usage: scripts/auth-mfa-e2e.sh        # respects $KUBECONFIG; exits 0 on pass
-#        KRATOS_PUBLIC_URL=https://auth.bex.co scripts/auth-mfa-e2e.sh
-# Requires: curl, yq v4, node (TOTP computation); kubectl unless KRATOS_PUBLIC_URL is set.
+# Usage: scripts/auth-mfa-e2e.sh        # exits 0 on pass
+# Requires: docker, curl, python3, yq (mikefarah v4).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-NS=auth
-PF_PIDS=()
-TOTP_JS="$(mktemp)"
-
-cleanup() {
-  rm -f "$TOTP_JS"
-  if [ "${#PF_PIDS[@]}" -gt 0 ]; then
-    kill "${PF_PIDS[@]}" 2>/dev/null || true
-    wait "${PF_PIDS[@]}" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT
+# shellcheck source=lib/kratos-e2e.sh
+. scripts/lib/kratos-e2e.sh
+trap kratos_e2e_stop EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-wait_http() { # url — wait until it answers at all (any HTTP status)
-  for _ in $(seq 1 30); do
-    code="$(curl -sk -o /dev/null -w '%{http_code}' "$1" || true)"
-    [ "$code" != "000" ] && return 0
-    sleep 1
-  done
-  fail "$1 did not become reachable"
+# totp SECRET [SKEW]: the RFC 6238 code (SHA1, 30 s, 6 digits: Kratos's
+# defaults); SKEW moves the time window by that many steps.
+totp() {
+  python3 -c '
+import base64, hmac, struct, sys, time
+secret = sys.argv[1].replace(" ", "").upper().rstrip("=")
+key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+mac = hmac.digest(key, struct.pack(">Q", int(time.time()) // 30 + int(sys.argv[2])), "sha1")
+at = mac[-1] & 15
+print("%06d" % ((struct.unpack(">I", mac[at:at + 4])[0] & 0x7FFFFFFF) % 1_000_000))
+' "$1" "${2:-0}"
 }
 
-# RFC 6238 TOTP (SHA1/30s/6-digit, Kratos's defaults) with zero dependencies —
-# oathtool/otplib aren't guaranteed on a dev box, but node ships with the
-# dashboard toolchain. `totp <base32-secret> [skew]` prints the current code;
-# skew shifts the time window by N steps (used to build a guaranteed-wrong code).
-cat >"$TOTP_JS" <<'EOF'
-const crypto = require("crypto");
-function base32ToBuf(b32) {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const c of b32.replace(/=+$/, "").toUpperCase().replace(/\s+/g, "")) {
-    const v = alphabet.indexOf(c);
-    if (v >= 0) bits += v.toString(2).padStart(5, "0");
-  }
-  const bytes = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
-  return Buffer.from(bytes);
-}
-function totp(secret, skew) {
-  const key = base32ToBuf(secret);
-  let counter = Math.floor(Date.now() / 1000 / 30) + (skew | 0);
-  const buf = Buffer.alloc(8);
-  for (let i = 7; i >= 0; i--) { buf[i] = counter & 0xff; counter = Math.floor(counter / 256); }
-  const h = crypto.createHmac("sha1", key).update(buf).digest();
-  const off = h[h.length - 1] & 0xf;
-  const bin = ((h[off] & 0x7f) << 24) | ((h[off + 1] & 0xff) << 16) | ((h[off + 2] & 0xff) << 8) | (h[off + 3] & 0xff);
-  return (bin % 1e6).toString().padStart(6, "0");
-}
-process.stdout.write(totp(process.argv[2], Number(process.argv[3] || 0)));
-EOF
-totp() { node "$TOTP_JS" "$1" "${2:-0}"; }
+echo "==> kratos (in-memory) with production's methods, hooks and assurance levels"
+kratos_e2e_start bexmfa-e2e
 
-# --- reach kratos-public ------------------------------------------------------
-if [ -n "${KRATOS_PUBLIC_URL:-}" ]; then
-  K="${KRATOS_PUBLIC_URL%/}"
-  echo "==> using KRATOS_PUBLIC_URL=$K (no port-forward)"
-else
-  K=http://127.0.0.1:24433
-  echo "==> port-forwarding kratos-public"
-  kubectl -n "$NS" port-forward service/kratos-public 24433:80 >/dev/null 2>&1 &
-  PF_PIDS+=($!)
-fi
-wait_http "$K/health/ready"
-
-CURL=(curl -sk) # -k: prod public TLS is fine, but a port-forward has no cert
-
-# kratos METHOD PATH [SESSION_TOKEN] [JSON_BODY] — sets LAST_CODE + LAST_BODY.
+# kratos METHOD PATH_OR_URL [SESSION_TOKEN] [JSON_BODY] — sets LAST_CODE + LAST_BODY.
 kratos() {
-  local args=("${CURL[@]}" -w '\n%{http_code}' -X "$1" "$K$2")
+  local url="$2"
+  case "$url" in /*) url="$KRATOS_PUB$url" ;; esac
+  local args=(curl -s -w '\n%{http_code}' -X "$1" "$url")
   [ -n "${3:-}" ] && args+=(-H "X-Session-Token: $3")
   [ -n "${4:-}" ] && args+=(-H 'Content-Type: application/json' -d "$4")
   local out
@@ -114,25 +59,25 @@ kratos() {
 
 jqf() { printf '%s' "$LAST_BODY" | yq "$1" -; } # read a field off LAST_BODY
 
-# Kratos builds flow `ui.action` URLs from its configured base_url (e.g.
-# localhost:4433 on the mock overlay), which need not be the host we actually
-# reach it on (a port-forward on :24433). Reduce any action URL to its path so
-# we re-target it at $K. On prod (base_url == $K) this is a no-op.
-rel() { local a="${1#*://}"; printf '/%s' "${a#*/}"; }
+# Password (first-factor) login; leaves the session response in
+# LAST_CODE/LAST_BODY. Call directly, then read the token via jqf.
+login_password() {
+  kratos GET /self-service/login/api
+  kratos POST "$(jqf '.ui.action')" "" \
+    "{\"method\":\"password\",\"identifier\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"
+}
 
-# --- 1. register a fresh identity (API flow) ----------------------------------
-EMAIL="mfa-e2e-$(date +%s)-$RANDOM@bex.co"
+# --- 1. a verified person signs in --------------------------------------------
+EMAIL=mfa-e2e@bex.co
 PASSWORD="bex-Mfa-e2e-$RANDOM-Zq9!"
-echo "==> registering $EMAIL"
-kratos GET /self-service/registration/api
-reg_action="$(jqf '.ui.action')"
-[ -n "$reg_action" ] && [ "$reg_action" != "null" ] || fail "no registration flow action"
-kratos POST "$(rel "$reg_action")" "" \
-  "{\"method\":\"password\",\"password\":\"$PASSWORD\",\"traits\":{\"email\":\"$EMAIL\"}}"
-[ "$LAST_CODE" = "200" ] || fail "registration failed ($LAST_CODE): $LAST_BODY"
+kratos POST "$KRATOS_ADM/admin/identities" "" "{\"schema_id\":\"default\",\"traits\":{\"email\":\"$EMAIL\"},
+  \"credentials\":{\"password\":{\"config\":{\"password\":\"$PASSWORD\"}}},
+  \"verifiable_addresses\":[{\"value\":\"$EMAIL\",\"verified\":true,\"via\":\"email\",\"status\":\"completed\"}]}"
+[ "$LAST_CODE" = "201" ] || fail "creating the identity failed ($LAST_CODE): $LAST_BODY"
+login_password
 tok="$(jqf '.session_token')"
-[ -n "$tok" ] && [ "$tok" != "null" ] || fail "registration returned no session token"
-echo "    ok: registered, aal1 session token issued"
+[ -n "$tok" ] && [ "$tok" != "null" ] || fail "first login returned no session token ($LAST_CODE): $LAST_BODY"
+echo "    ok: signed in, aal1 session token issued"
 
 # whoami helper: prints the AAL, or the HTTP code (e.g. "403") when the session
 # is below required_aal. Always called in a $(...) so its kratos() call sets
@@ -152,7 +97,7 @@ kratos GET /self-service/settings/api "$tok"
 set_action="$(jqf '.ui.action')"
 secret="$(jqf '.ui.nodes[] | select(.attributes.id == "totp_secret_key") | .attributes.text.text')"
 [ -n "$secret" ] && [ "$secret" != "null" ] || fail "settings flow did not expose a TOTP secret"
-kratos POST "$(rel "$set_action")" "$tok" "{\"method\":\"totp\",\"totp_code\":\"$(totp "$secret")\"}"
+kratos POST "$set_action" "$tok" "{\"method\":\"totp\",\"totp_code\":\"$(totp "$secret")\"}"
 [ "$LAST_CODE" = "200" ] || fail "TOTP enrollment rejected ($LAST_CODE): $LAST_BODY"
 [ "$(jqf '.state')" = "success" ] || fail "settings flow did not report success after TOTP confirm: $LAST_BODY"
 echo "    ok: TOTP enrolled"
@@ -163,7 +108,7 @@ echo "    ok: TOTP enrolled"
 # Call directly (not in $()) so the caller can read LAST_*.
 step_up() { # session_token  method  extra-json (e.g. '"totp_code":"123456"')
   kratos GET "/self-service/login/api?aal=aal2&refresh=false" "$1"
-  kratos POST "$(rel "$(jqf '.ui.action')")" "$1" "{\"method\":\"$2\",$3}"
+  kratos POST "$(jqf '.ui.action')" "$1" "{\"method\":\"$2\",$3}"
 }
 
 # --- 2b. enroll lookup_secret recovery codes (same privileged aal1 session) ---
@@ -173,7 +118,7 @@ step_up() { # session_token  method  extra-json (e.g. '"totp_code":"123456"')
 echo "==> enrolling recovery codes"
 kratos GET /self-service/settings/api "$tok"
 [ "$LAST_CODE" = "200" ] || fail "settings flow failed ($LAST_CODE): $LAST_BODY"
-kratos POST "$(rel "$(jqf '.ui.action')")" "$tok" '{"method":"lookup_secret","lookup_secret_regenerate":true}'
+kratos POST "$(jqf '.ui.action')" "$tok" '{"method":"lookup_secret","lookup_secret_regenerate":true}'
 [ "$LAST_CODE" = "200" ] || fail "recovery-code generation failed ($LAST_CODE): $LAST_BODY"
 # Codes come back structured on the lookup_secret_codes node — one per secret.
 # (while-read, not mapfile: stay compatible with macOS's stock bash 3.2.)
@@ -181,20 +126,13 @@ CODES=()
 while IFS= read -r _code; do [ -n "$_code" ] && CODES+=("$_code"); done < <(
   jqf '.ui.nodes[] | select(.attributes.id == "lookup_secret_codes") | .attributes.text.context.secrets[].context.secret'
 )
-kratos POST "$(rel "$(jqf '.ui.action')")" "$tok" '{"method":"lookup_secret","lookup_secret_confirm":true}'
+kratos POST "$(jqf '.ui.action')" "$tok" '{"method":"lookup_secret","lookup_secret_confirm":true}'
 [ "$LAST_CODE" = "200" ] || fail "recovery-code confirm failed ($LAST_CODE): $LAST_BODY"
 [ "${#CODES[@]}" -ge 2 ] || fail "expected >=2 recovery codes, parsed ${#CODES[@]}"
 echo "    ok: recovery codes enrolled (${#CODES[@]} codes)"
 
 # --- 3 + 4. password login is aal1; TOTP challenge gates aal2 -----------------
 echo "==> login challenge: password → aal2"
-# Password (first-factor) login; leaves the aal1 session response in
-# LAST_CODE/LAST_BODY. Call directly, then read the token via jqf.
-login_password() {
-  kratos GET /self-service/login/api
-  kratos POST "$(rel "$(jqf '.ui.action')")" "" \
-    "{\"method\":\"password\",\"identifier\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"
-}
 login_password
 p_tok="$(jqf '.session_token')"
 [ -n "$p_tok" ] && [ "$p_tok" != "null" ] || fail "password login returned no token"

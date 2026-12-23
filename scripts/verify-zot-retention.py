@@ -58,10 +58,9 @@ import urllib.parse
 import urllib.request
 import uuid
 
-IMAGE = os.environ.get("BEX_ZOT_IMAGE") or (
-    "ghcr.io/bex-co/bex-operator:zot-2.1.22-bex.1-2a179bd6e6c595a51f886856a7796f93fd60fd7e@"
-    "sha256:c444108629edfb97c23532e421f9f5c79d2572f41c702f662877aa5f9777e30f"
-)
+import zot_image
+
+IMAGE = os.environ.get("BEX_ZOT_IMAGE") or zot_image.production()
 # lego/operator/internal/registry/zotconfig.go: defaultRetentionCount and
 # liveRetentionCount, in the order buildBaseZotConfig renders them.
 LIVE = {"patterns": ["^live-.*"], "mostRecentlyPushedCount": 10}

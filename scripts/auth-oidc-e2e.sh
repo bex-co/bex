@@ -56,11 +56,10 @@ cd "$(dirname "$0")/.."
 # shellcheck source=ops/lib/kratos-oidc-fragment.sh
 . scripts/ops/lib/kratos-oidc-fragment.sh
 
-KRATOS_IMAGE=oryd/kratos:v26.2.0 # production's version (chart 0.62.1)
+# shellcheck source=lib/kratos-e2e.sh
+. scripts/lib/kratos-e2e.sh
 KRATOS=bexoidc-e2e-kratos
 DEX=bexoidc-e2e-dex
-KRATOS_PUB=http://localhost:4433
-KRATOS_ADM=http://localhost:4434
 # Production's Dex, by the digest its manifest pins, from Docker Hub's copy
 # of the same image (ghcr.io/dexidp/dex and dexidp/dex publish one index).
 DEX_IMAGE="$(yq -r '.spec.template.spec.containers[0].image' deploy/gitops/charts/dex/deployment.yaml)"
@@ -88,14 +87,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-wait_http() { # url [attempts]
-  for _ in $(seq 1 "${2:-45}"); do
-    curl -sf -o /dev/null "$1" && return 0
-    sleep 1
-  done
-  echo "error: $1 never became ready" >&2
-  return 1
-}
+pull_images "$KRATOS_IMAGE" "$DEX_IMAGE"
 
 echo "-> 1/6 kratos (in-memory) — main config + the SECOND oidc config file auth-secrets.sh writes..."
 cat >"$TMP/identity.schema.json" <<'JSON'
@@ -590,4 +582,4 @@ echo "  -> verified first-party sessions signed in with each provider, and back 
 echo "  -> the settings guard refuses an email change and Google's unlink, lets another"
 echo "  provider's unlink through, and fails closed when unreachable; a saved email"
 echo "  change reaches the after-save hook, whose answer Kratos ignores (w7/105)"
-echo "  (docs/ADR012-auth.md §9b, §10)."
+echo "  (ADR012 §9b, §10)."

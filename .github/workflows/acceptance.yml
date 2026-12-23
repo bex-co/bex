@@ -1,0 +1,106 @@
+name: acceptance (Docker)
+
+# Checks that run the real components production pins, in throwaway containers:
+# sign-in, two-factor, account recovery and address verification on Kratos, and
+# what the registry deletes and keeps on Zot. No cluster and no credentials.
+# Every image is pinned, so a verdict changes only with the files below and
+# nothing is scheduled. Until 2026-12-23 people ran most of these by hand, and
+# two had broken unseen. Locally, run the command of a step below.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "deploy/gitops/base/values/kratos.values.yaml"
+      - "deploy/gitops/base/zot.yaml"
+      - "deploy/gitops/charts/dex/deployment.yaml"
+      - "deploy/helm-artifacts.lock"
+      - "scripts/auth-mail-e2e.sh"
+      - "scripts/auth-mfa-e2e.sh"
+      - "scripts/auth-oidc-e2e.sh"
+      - "scripts/ci-fetch-verified.sh"
+      - "scripts/ci_test_inputs.py"
+      - "scripts/lib/kratos-e2e.sh"
+      - "scripts/ops/lib/kratos-oidc-fragment.sh"
+      - "scripts/verify-zot-gc.py"
+      - "scripts/verify-zot-retention.py"
+      - "scripts/zot_image.py"
+      - ".github/workflows/acceptance.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/gitops/base/values/kratos.values.yaml"
+      - "deploy/gitops/base/zot.yaml"
+      - "deploy/gitops/charts/dex/deployment.yaml"
+      - "deploy/helm-artifacts.lock"
+      - "scripts/auth-mail-e2e.sh"
+      - "scripts/auth-mfa-e2e.sh"
+      - "scripts/auth-oidc-e2e.sh"
+      - "scripts/ci-fetch-verified.sh"
+      - "scripts/ci_test_inputs.py"
+      - "scripts/lib/kratos-e2e.sh"
+      - "scripts/ops/lib/kratos-oidc-fragment.sh"
+      - "scripts/verify-zot-gc.py"
+      - "scripts/verify-zot-retention.py"
+      - "scripts/zot_image.py"
+      - ".github/workflows/acceptance.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # Only PRs cancel a running check: each push to main keeps its own verdict.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  docker:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+      # The trigger paths above must cover every file these steps read; the
+      # check fails on one they miss.
+      - name: trigger paths cover the files the steps read
+        run: python3 -B scripts/ci_test_inputs.py .github/workflows/acceptance.yml
+      - name: install yq # pinned and checksum-verified, as in gitops.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          YQ_VERSION=4.44.6
+          YQ_LINUX_ARM64_SHA256=9477ac3cc447b6c083986129e35af8122eb2b938fe55c9c3e40436fb966e5813
+          mkdir -p "$RUNNER_TEMP/bin"
+          bash scripts/ci-fetch-verified.sh \
+            "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64" \
+            "$YQ_LINUX_ARM64_SHA256" "$RUNNER_TEMP/bin/yq"
+          chmod +x "$RUNNER_TEMP/bin/yq"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Each check runs whatever the ones before it said.
+      - name: email recovery and address verification
+        run: bash scripts/auth-mail-e2e.sh
+      - name: two-factor sign-in with TOTP and recovery codes
+        if: ${{ !cancelled() }}
+        run: bash scripts/auth-mfa-e2e.sh
+      - name: social sign-in with Google, GitLab and Bitbucket
+        if: ${{ !cancelled() }}
+        run: bash scripts/auth-oidc-e2e.sh
+      - name: Zot garbage collection after a restart
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/verify-zot-gc.py
+      - name: Zot keeps the builds a service and its rollbacks need
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/verify-zot-retention.py
+      - name: Zot keeps a workspace plan's count of builds
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/verify-zot-retention.py --kept-builds
+      - name: Zot keeps the plan's count after a rollback
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/verify-zot-retention.py --rollback

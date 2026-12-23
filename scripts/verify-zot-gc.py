@@ -19,6 +19,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import zot_image
+
 
 def docker(*args, check=True):
     return subprocess.run(
@@ -27,10 +29,7 @@ def docker(*args, check=True):
 
 
 def main():
-    image = sys.argv[1] if len(sys.argv) > 1 else (
-        "ghcr.io/bex-co/bex-operator:zot-2.1.22-bex.1-2a179bd6e6c595a51f886856a7796f93fd60fd7e@"
-        "sha256:c444108629edfb97c23532e421f9f5c79d2572f41c702f662877aa5f9777e30f"
-    )
+    image = sys.argv[1] if len(sys.argv) > 1 else zot_image.production()
     name = "bex-w7-gc-" + uuid.uuid4().hex[:10]
     with tempfile.TemporaryDirectory(prefix="bex-zot-gc-") as directory:
         root = Path(directory)
