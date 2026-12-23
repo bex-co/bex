@@ -1443,9 +1443,13 @@ func TestBexLoginReportsBexReleaseNotRenderCLI(t *testing.T) {
 		}
 	}))
 	t.Cleanup(deviceAPI.Close)
+	// Both platforms' openers are stubbed, so no real browser outlives the test
+	// and writes into its temporary HOME.
 	openerDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(openerDir, "open"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, opener := range []string{"open", "xdg-open"} {
+		if err := os.WriteFile(filepath.Join(openerDir, opener), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	run := func(extra []string, args ...string) (string, int32) {
