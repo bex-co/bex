@@ -25,17 +25,15 @@ import "testing"
 // unpagedListPages with where its unpaged page of 20 comes from, or in
 // unpagedListExemptions; renderOperationOmissions covers the ones bex does not
 // serve, so a re-pin that adds a list fails here until it is classified. Only
-// the six lists w10/m377 switched cite a behavior test; the rest cite the
-// helper the m377 inventory found. GraphQL and MCP keep their own defaults
-// (ADR006).
+// the lists w10/m377 switched cite a behavior test; the rest cite the helper
+// the m377 inventory found. GraphQL and MCP keep their own defaults (ADR006).
 var unpagedListPages = map[string]string{
 	// Switched by w10/m377, each with a behavior test.
-	"list-sandboxes":   "sandbox TestListLimitIsClampedToOneHundredAndAnUnpagedListGetsRendersFirstPage",
-	"list-routes":      "apps TestRESTUnpagedStaticRulesAreRendersFirstPage",
-	"list-headers":     "apps TestRESTUnpagedStaticRulesAreRendersFirstPage",
-	"list-deploys":     "deploys TestRESTUnpagedDeployListIsRendersFirstPage",
-	"list-job":         "jobs TestListJobsFilterEdgeCases (an absent limit reaches the store as 20)",
-	"list-logs-values": "logs TestRESTRequestLogsAndDiscovery (20 of 25 values unpaged)",
+	"list-sandboxes": "sandbox TestListLimitIsClampedToOneHundredAndAnUnpagedListGetsRendersFirstPage",
+	"list-routes":    "apps TestRESTUnpagedStaticRulesAreRendersFirstPage",
+	"list-headers":   "apps TestRESTUnpagedStaticRulesAreRendersFirstPage",
+	"list-deploys":   "deploys TestRESTUnpagedDeployListIsRendersFirstPage",
+	"list-job":       "jobs TestListJobsFilterEdgeCases (an absent limit reaches the store as 20)",
 	// Already Render's page of 20 (core.PageParams, PageLimitOrDefault,
 	// PageLimitOrAbsent or the store's default page), w10/m377 t001 inventory.
 	"list-services":                      "apps registerServiceRoutes, core.PageParams",
@@ -71,10 +69,13 @@ var unpagedListPages = map[string]string{
 	"list-sandbox-groups":                "sandbox groups REST, core.PageParams",
 }
 
-// unpagedListExemptions accept `limit` but answer no page.
+// unpagedListExemptions accept `limit` but answer no page. One that
+// servedListHandlers also names still has its admitted query checked.
 var unpagedListExemptions = map[string]string{
 	"subscribe-logs": "a log stream: limit bounds the backlog, not a page",
 	"listWorkflows":  "a stub that answers [] (Render Workflows are an omission)",
+	"list-logs-values": "Render answers every value whatever limit says, read live 2026-12-23 (w6/352): " +
+		"logs TestLabelValuesAreEveryValueWhateverTheLimit",
 }
 
 func TestEveryServedRenderListIsClassified(t *testing.T) {

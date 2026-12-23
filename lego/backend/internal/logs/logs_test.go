@@ -745,19 +745,6 @@ func TestRESTRequestLogsAndDiscovery(t *testing.T) {
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &values) != nil || !slices.Equal(values, []string{"200", "503"}) {
 		t.Errorf("label discovery => [200 503], got %d %s", rec.Code, rec.Body.String())
 	}
-	// Render's limitParam: an unpaged discovery returns the first 20 values,
-	// and limit=100 every one of these 25 (w10/m377).
-	many := make([]string, 25)
-	for i := range many {
-		many[i] = fmt.Sprintf("%q", fmt.Sprintf("v%02d", i))
-	}
-	f.body = `{"status":"success","data":[` + strings.Join(many, ",") + `]}`
-	for query, want := range map[string]int{"": 20, "&limit=100": 25, "&limit=3": 3} {
-		rec = serveREST(svc, "GET", "/v1/logs/values?resource=web&label=statusCode"+query)
-		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &values) != nil || len(values) != want || values[0] != "v00" {
-			t.Errorf("discovery%s => %d values from v00, got %d %s", query, want, rec.Code, rec.Body.String())
-		}
-	}
 	// level and method answer Render's fixed list whole, whatever the store
 	// holds and whatever the limit, as Render answers limit=2 (w6/344).
 	for _, label := range []string{LabelLevel, LabelMethod} {
@@ -771,6 +758,59 @@ func TestRESTRequestLogsAndDiscovery(t *testing.T) {
 	}
 	if rec = serveREST(svc, "GET", "/v1/logs/values?resource=web&label=bogus"); rec.Code != 400 {
 		t.Errorf("unknown label => 400, got %d", rec.Code)
+	}
+}
+
+// labelValuesBody is the store's label-values answer holding n values, v000
+// onwards.
+func labelValuesBody(n int) string {
+	quoted := make([]string, n)
+	for i := range quoted {
+		quoted[i] = fmt.Sprintf("%q", fmt.Sprintf("v%03d", i))
+	}
+	return `{"status":"success","data":[` + strings.Join(quoted, ",") + `]}`
+}
+
+// Render's /logs/values is not a page: read live with the reference
+// account's Render CLI login on 2026-12-23 (w6/352), a cron job answered 8
+// instances under no limit, `limit=2` and `limit=100` alike, a busier one
+// 5,730 over the default week and 10,051 over 13 days under `limit=1`, and a
+// web service 15 status codes and 3 types under `limit=1`; `limit=0`, `-1`,
+// `abc` and `101` are still refused. So REST and GraphQL answer every value
+// whatever the limit, and refuse one outside 1 to 100.
+func TestLabelValuesAreEveryValueWhateverTheLimit(t *testing.T) {
+	f := newFakeLoki(labelValuesBody(150))
+	defer f.srv.Close()
+	svc := newService(nil, sampleApp("web"), podFor("web", "web-1"))
+	svc.LabelValues = NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, limit := range []string{"", "1", "3", "20", "100"} {
+		path, gqlArgs := "/v1/logs/values?resource=web&label=statusCode", `resource:"web", label:"statusCode"`
+		if limit != "" {
+			path += "&limit=" + limit
+			gqlArgs += ", limit:" + limit
+		}
+		var rest []string
+		rec := serveREST(svc, http.MethodGet, path)
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &rest) != nil {
+			t.Fatalf("REST %s => %d %s", path, rec.Code, rec.Body)
+		}
+		gql := runQuery(t, schema, "{ logLabelValues("+gqlArgs+") }")["logLabelValues"].([]any)
+		if len(rest) != 150 || rest[0] != "v000" || rest[149] != "v149" || len(gql) != 150 {
+			t.Errorf("limit %q: REST answered %d values, GraphQL %d, want all 150", limit, len(rest), len(gql))
+		}
+	}
+
+	for _, limit := range []string{"0", "101"} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+			RequestString: `{ logLabelValues(resource:"web", label:"statusCode", limit:` + limit + `) }`})
+		if len(res.Errors) == 0 {
+			t.Errorf("GraphQL logLabelValues limit:%s answered %v, want a refusal", limit, res.Data)
+		}
 	}
 }
 

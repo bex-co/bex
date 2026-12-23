@@ -58,9 +58,11 @@ type listHandlerRoot struct {
 }
 
 // servedListHandlers maps every served Render list operation in
-// unpagedListPages to the REST handler that serves it. Adding a new served
-// list to the pinned OpenAPI fails TestListOperationsConsumeAdmittedQueries
-// until it is wired here and every admitted query parameter is verified.
+// unpagedListPages, and list-logs-values, which unpagedListExemptions holds
+// because Render's answer is no page, to the REST handler that serves it.
+// Adding a new served list to the pinned OpenAPI fails
+// TestListOperationsConsumeAdmittedQueries until it is wired here and every
+// admitted query parameter is verified.
 var servedListHandlers = map[string]listHandlerRoot{
 	"list-services":                      {"apps", "registerServiceRoutes", "GET /v1/services"},
 	"list-blueprints":                    {"apps", "registerBlueprintRoutes", "GET /v1/blueprints"},
@@ -117,8 +119,10 @@ func TestListOperationsConsumeAdmittedQueries(t *testing.T) {
 		}
 	}
 	for op := range servedListHandlers {
-		if _, ok := unpagedListPages[op]; !ok {
-			t.Errorf("servedListHandlers entry %s is not in unpagedListPages", op)
+		_, paged := unpagedListPages[op]
+		_, exempt := unpagedListExemptions[op]
+		if !paged && !exempt {
+			t.Errorf("servedListHandlers entry %s is in neither unpagedListPages nor unpagedListExemptions", op)
 		}
 	}
 
@@ -166,10 +170,10 @@ func TestListOperationsConsumeAdmittedQueries(t *testing.T) {
 		if _, omitted := renderOperationOmissions[op.OperationID]; omitted {
 			continue
 		}
-		if _, exempt := unpagedListExemptions[op.OperationID]; exempt {
+		root, ok := servedListHandlers[op.OperationID]
+		if _, exempt := unpagedListExemptions[op.OperationID]; exempt && !ok {
 			continue
 		}
-		root, ok := servedListHandlers[op.OperationID]
 		if !ok {
 			t.Errorf("served list %s is not wired into servedListHandlers", op.OperationID)
 			continue

@@ -85,6 +85,7 @@ func listedValuesOnEverySurface(t *testing.T, svc *Service, cs *mcp.ClientSessio
 		for k, v := range filters {
 			switch k {
 			case "limit":
+				gqlArgs += ", limit:" + v[0]
 			case "text", "type":
 				gqlArgs += fmt.Sprintf(", %s:%q", k, v[0])
 			default:
@@ -104,8 +105,8 @@ func listedValuesOnEverySurface(t *testing.T, svc *Service, cs *mcp.ClientSessio
 // GraphQL and MCP, for a web service, a cron job, a static site, a Postgres
 // and a Key Value, whatever their lines carry (the fixture's web lines carry
 // two levels and two methods, its datastores' one level and none) and
-// whatever filters sit beside them; REST's limit does not shorten them, and
-// a read of several resources answers the one list.
+// whatever filters sit beside them; neither REST's nor GraphQL's limit
+// shortens them, and a read of several resources answers the one list.
 func TestLevelAndMethodValuesAreRendersListsOnEverySurface(t *testing.T) {
 	svc, _ := newMixedResourceService()
 	cs := connectTestMCP(t, svc)
@@ -137,11 +138,12 @@ func TestLevelAndMethodValuesAreRendersListsOnEverySurface(t *testing.T) {
 		}
 	}
 
-	// The other labels are still the lines' values, which REST's limit
-	// shortens: the fixture's web service has two status codes.
+	// The other labels are still the lines' values, which REST's limit does
+	// not shorten either (w6/352): the fixture's web service has two status
+	// codes.
 	rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource=web&label=statusCode&startTime=2026-07-05T00:00:00Z&limit=1")
-	if rec.Code != http.StatusOK || rec.Body.String() != "[\"200\"]\n" {
-		t.Errorf("statusCode limit=1 => %d %s, want [\"200\"]", rec.Code, rec.Body)
+	if rec.Code != http.StatusOK || rec.Body.String() != "[\"200\",\"404\"]\n" {
+		t.Errorf("statusCode limit=1 => %d %s, want [\"200\",\"404\"]", rec.Code, rec.Body)
 	}
 }
 

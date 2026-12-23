@@ -291,7 +291,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		"logRetention": gqlutil.KeyVerb(logRetentionGQLType, "resource", s.LogRetention),
 		// The dashboard's filter dropdowns (and any GraphQL client) discover real
 		// values here — the logs sibling of metricsFilters.
-		"logLabelValues": limitLabelValues(&graphql.Field{
+		"logLabelValues": judgeLabelValuesLimit(&graphql.Field{
 			Type: graphql.NewList(graphql.NewNonNull(graphql.String)),
 			Args: valuesArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
@@ -468,22 +468,18 @@ func logQueryFromArgs(args map[string]any) (LogQuery, error) {
 	return q, nil
 }
 
-// limitLabelValues gives logLabelValues REST's limit: at most `limit` of the
-// sorted values. Absent, every value is kept, as before (the dashboard's
-// dropdowns read them all); REST's 20 applies only to a caller that asks.
-func limitLabelValues(field *graphql.Field) *graphql.Field {
+// judgeLabelValuesLimit gives logLabelValues REST's limit: one outside 1 to
+// 100 is refused once the read has answered, and every value is kept
+// whatever it says, as Render's /logs/values keeps them (w6/352).
+func judgeLabelValuesLimit(field *graphql.Field) *graphql.Field {
 	resolve := field.Resolve
 	field.Resolve = func(p graphql.ResolveParams) (any, error) {
 		out, err := resolve(p)
 		if err != nil {
 			return nil, err
 		}
-		limit, set, err := gqlutil.PageLimitRange(p.Args)
-		if err != nil {
+		if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 			return nil, err
-		}
-		if values, ok := out.([]string); ok && set && len(values) > limit {
-			return values[:limit], nil
 		}
 		return out, nil
 	}
