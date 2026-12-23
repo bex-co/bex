@@ -20,7 +20,8 @@ limitations under the License.
 // worker mints those providers' tokens through the workspace's issuer and
 // writes them to the App's <app>-oidc Secret, replacing each before a third
 // of its life has passed, with GCP's credential configuration beside its
-// token (D11, w2/m479). One bex-api replica writes at a time.
+// token (D11, w2/m479) and MongoDB Atlas's token for the audience the release
+// chose (D13, w41/m6). One bex-api replica writes at a time.
 package managedoidc
 
 import (
@@ -32,6 +33,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -196,21 +198,24 @@ type grant struct {
 	configs    map[string][]byte
 }
 
-// grantsOf is what st's release needs written for providers. GCP's audience
-// and configuration come from the release's recorded inputs; a release that
-// mounts GCP without them (never decided so) gets an empty audience, which
-// the signer refuses, so the pass reports it instead of minting for nobody.
+// grantsOf is what st's release needs written for providers. The audience
+// of GCP's token and of MongoDB Atlas's comes from the release's recorded
+// inputs (st.AudienceOf), and GCP's configuration too; a release that mounts
+// either without them (never decided so) gets an empty audience, which the
+// signer refuses, so the pass reports it instead of minting for nobody.
 func grantsOf(st *appv1alpha1.ManagedOIDCStatus, providers []appv1alpha1.ManagedOIDCProvider, runtime bool) []grant {
 	out := make([]grant, 0, len(providers))
 	for _, p := range providers {
-		g := grant{provider: p.Name, audience: p.Audience, tokenFiles: []string{p.File}}
+		g := grant{provider: p.Name, audience: st.AudienceOf(p), tokenFiles: []string{p.File}}
 		// Runtime Secrets are shared across rollout and rollback. Preserve the
 		// old projections alongside the new ones using the very same tokens.
+		// MongoDB Atlas never had a legacy release, but a rollback to a release
+		// recorded before the .jwt names mounts every provider by its legacy
+		// name (ManagedOIDCStatus.MountedProviders), so it gets the key too.
 		if runtime {
 			g.tokenFiles = append(g.tokenFiles, p.LegacyFile())
 		}
 		if p.Config != "" && st.GCP != nil && st.GCP.WorkloadIdentityProvider != "" {
-			g.audience = st.GCP.Audience()
 			if runtime {
 				g.configs = map[string][]byte{
 					p.RuntimeConfigKey(): gcpCredentialConfiguration(*st.GCP, p.Path()),
@@ -269,10 +274,10 @@ func (m *Minter) ensure(ctx context.Context, app *appv1alpha1.App, t target, now
 }
 
 // freshAt reports secret's signing time when its tokens are the ones t
-// needs now: the same subject, the same build, exactly the grants' keys, the
-// credential configurations they need (a new GCP audience changes its
-// configuration, so its token is replaced too), and younger than
-// RefreshAfter.
+// needs now: the same subject, the same build, exactly the grants' keys, each
+// token for its grant's audience (a redeploy with another
+// MONGODB_ATLAS_OIDC_AUDIENCE or GCP provider is replaced at once), the
+// credential configurations they need, and younger than RefreshAfter.
 func freshAt(secret *corev1.Secret, sub oidcissuer.Subject, t target, now time.Time) (time.Time, bool) {
 	issued, ok := issuedAt(secret)
 	if !ok || secret.Annotations[annotationSubject] != sub.String() || now.Sub(issued) >= RefreshAfter ||
@@ -282,7 +287,7 @@ func freshAt(secret *corev1.Secret, sub oidcissuer.Subject, t target, now time.T
 	want := 0
 	for _, g := range t.grants {
 		token := secret.Data[g.tokenFiles[0]]
-		if len(token) == 0 {
+		if len(token) == 0 || audienceOf(token) != g.audience {
 			return issued, false
 		}
 		for _, name := range g.tokenFiles[1:] {
@@ -298,6 +303,18 @@ func freshAt(secret *corev1.Secret, sub oidcissuer.Subject, t target, now time.T
 		want += len(g.tokenFiles) + len(g.configs)
 	}
 	return issued, len(secret.Data) == want
+}
+
+// audienceOf is the aud claim of a token bex-api wrote, read back without
+// verifying it: the Secret is bex-api's own, and the claim only decides
+// whether to mint again. "" for anything that is not a token with one
+// audience.
+func audienceOf(token []byte) string {
+	var claims jwt.RegisteredClaims
+	if _, _, err := jwt.NewParser().ParseUnverified(string(token), &claims); err != nil || len(claims.Audience) != 1 {
+		return ""
+	}
+	return claims.Audience[0]
 }
 
 // generationOf is t's AnnotationManagedOIDCGeneration value: the build's

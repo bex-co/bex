@@ -60,12 +60,9 @@ var _ = Describe("Managed OIDC at build time (w2/m480)", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 	}
-	create := func(name, builder string, pro bool) (types.NamespacedName, *appv1alpha1.App) {
+	createWithEnv := func(name, builder string, pro bool, vars map[string]string) (types.NamespacedName, *appv1alpha1.App) {
 		GinkgoHelper()
-		env := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-env", Namespace: ns}, StringData: map[string]string{
-			"AWS_ROLE_ARN":                   "arn:aws:iam::123456789012:role/build",
-			"GCP_WORKLOAD_IDENTITY_PROVIDER": gcpWIP,
-		}}
+		env := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name + "-env", Namespace: ns}, StringData: vars}
 		Expect(k8sClient.Create(ctx, env)).To(Succeed())
 		app := &appv1alpha1.App{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
@@ -92,6 +89,13 @@ var _ = Describe("Managed OIDC at build time (w2/m480)", func() {
 			_ = k8sClient.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: build.JobName(name, "gen-1"), Namespace: buildNS}})
 		})
 		return nn, app
+	}
+	create := func(name, builder string, pro bool) (types.NamespacedName, *appv1alpha1.App) {
+		GinkgoHelper()
+		return createWithEnv(name, builder, pro, map[string]string{
+			"AWS_ROLE_ARN":                   "arn:aws:iam::123456789012:role/build",
+			"GCP_WORKLOAD_IDENTITY_PROVIDER": gcpWIP,
+		})
 	}
 	jobOf := func(name string) corev1.PodSpec {
 		GinkgoHelper()
@@ -184,6 +188,37 @@ var _ = Describe("Managed OIDC at build time (w2/m480)", func() {
 		raw, err := json.Marshal(jobOf(name))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(raw)).NotTo(ContainSubstring("aws-jwt"), "a token must never enter the Job spec")
+	})
+
+	// w41/m6, docs/ADR116-managed-oidc.md D13: a build's decision records the
+	// MongoDB Atlas audience from the environment the build sees, so bex-api
+	// mints the build's token for it, and the Dockerfile build waits for
+	// mongodb-atlas.jwt, the BuildKit secret ID render.com/docs/docker-secrets
+	// lists. A refused audience leaves the build without it.
+	It("records the build's MongoDB Atlas audience and waits for mongodb-atlas.jwt (w41/m6)", func() {
+		nn, _ := createWithEnv("oidc-atlas-build", build.BuilderDockerfile, true, map[string]string{
+			"MONGODB_ATLAS_OIDC_AUDIENCE": " mongodb-atlas-prod ",
+		})
+		passN(nn)
+		st := envtestApp(nn).Status.BuildManagedOIDC
+		Expect(st.Mounted()).To(Equal([]string{"mongodb-atlas"}))
+		Expect(st.MongoDBAtlas).To(Equal(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-prod"}))
+		vol := tokenVolume(jobOf(nn.Name))
+		Expect(vol).NotTo(BeNil())
+		Expect(vol.Secret.Items).To(Equal([]corev1.KeyToPath{{Key: "mongodb-atlas.jwt", Path: "mongodb-atlas.jwt"}}))
+		spec := jobOf(nn.Name)
+		raw, err := json.Marshal(append(spec.InitContainers, spec.Containers...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(raw)).To(ContainSubstring(`"--secret","id=mongodb-atlas.jwt,src=`), "BuildKit gets Render's secret ID")
+
+		refused, _ := createWithEnv("oidc-atlas-build-refused", build.BuilderDockerfile, true, map[string]string{
+			"MONGODB_ATLAS_OIDC_AUDIENCE": "sts.amazonaws.com",
+		})
+		passN(refused)
+		st = envtestApp(refused).Status.BuildManagedOIDC
+		Expect(st.Mounted()).To(BeEmpty())
+		Expect(st.MongoDBAtlas.Refused).To(ContainSubstring("reserved for AWS"))
+		Expect(tokenVolume(jobOf(refused.Name))).To(BeNil())
 	})
 
 	It("projects the eligible Dockerfile build but skips Hobby and Build Sources", func() {

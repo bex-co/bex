@@ -37,9 +37,9 @@ import (
 
 // Managed OIDC at build time (docs/ADR116-managed-oidc.md D12, w2/m480).
 // A native or Dockerfile build decides its providers from the environment the
-// build sees, with the runtime's
-// rules (decideManagedOIDC), and records the decision in
-// status.buildManagedOIDC. bex-api mints those tokens into the App's
+// build sees, with the runtime's rules (decideManagedOIDC), and records the
+// decision in status.buildManagedOIDC, with the audiences a release fixes for
+// itself (GCP's provider, MongoDB Atlas's MONGODB_ATLAS_OIDC_AUDIENCE, D13). bex-api mints those tokens into the App's
 // <app>-oidc-build Secret, stamped with the build's generation; the operator,
 // which never sees a signing key, copies them next to the build Job, which
 // waits for them. The served release's <app>-oidc is never touched, so a

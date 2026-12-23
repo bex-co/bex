@@ -1,21 +1,21 @@
 # w41 · m6 — Managed OIDC authenticates to MongoDB Atlas, as on Render: `MONGODB_ATLAS_OIDC_AUDIENCE` mounts `mongodb-atlas.jwt` for the audience the service chose
 
-**Worker:** worker41 **Goal:** a service in a Pro-or-higher workspace that sets `MONGODB_ATLAS_OIDC_AUDIENCE` and deploys gets a rotating token at `/var/lib/render/oidc/mongodb-atlas.jwt`, whose `aud` is the trimmed variable, named by `MONGODB_ATLAS_IDENTITY_TOKEN_FILE`, in every container bex runs for it and in its native and Dockerfile builds. An empty, over-255-byte or reserved audience mounts nothing, and the deploy log says why by name. ADR116, ADR018 and the docs ledger say so, and an Atlas cluster accepts the token. **Status:** todo
+**Worker:** worker41 **Goal:** a service in a Pro-or-higher workspace that sets `MONGODB_ATLAS_OIDC_AUDIENCE` and deploys gets a rotating token at `/var/lib/render/oidc/mongodb-atlas.jwt`, whose `aud` is the trimmed variable, named by `MONGODB_ATLAS_IDENTITY_TOKEN_FILE`, in every container bex runs for it and in its native and Dockerfile builds. An empty, over-255-byte or reserved audience mounts nothing, and the deploy log says why by name. ADR116, ADR018 and the docs ledger say so, and an Atlas cluster accepts the token. **Status:** todo (t001–t010 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The fifth provider and Render's audience rules | 45m | — |
-| [t002](t002.md) | The operator decides, records and mounts the Atlas token | 1h | t001 |
-| [t003](t003.md) | bex-api mints the token for the release's own audience | 45m | t001, t002 |
-| [t004](t004.md) | The deploy log names a refused Atlas audience | 30m | t002 |
-| [t005](t005.md) | Native and Dockerfile builds get `mongodb-atlas.jwt` | 30m | t002, t003 |
-| [t006](t006.md) | The dashboard's OIDC recommendation follows Render's for MongoDB | 45m | — |
-| [t007](t007.md) | ADR116 D13, ADR018, the docs ledger and `oidc-audience-verify.sh` say what bex does | 45m | t001, t002, t003, t004, t005, t006 |
-| [t008](t008.md) | Render parity | 30m | t007 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008 |
+| [t001](done/t001.md) | The fifth provider and Render's audience rules — **DONE** | 45m | — |
+| [t002](done/t002.md) | The operator decides, records and mounts the Atlas token — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | bex-api mints the token for the release's own audience — **DONE** | 45m | t001, t002 |
+| [t004](done/t004.md) | The deploy log names a refused Atlas audience — **DONE** | 30m | t002 |
+| [t005](done/t005.md) | Native and Dockerfile builds get `mongodb-atlas.jwt` — **DONE** | 30m | t002, t003 |
+| [t006](done/t006.md) | The dashboard's OIDC recommendation follows Render's for MongoDB — **DONE** | 45m | — |
+| [t007](done/t007.md) | ADR116 D13, ADR018, the docs ledger and `oidc-audience-verify.sh` say what bex does — **DONE** | 45m | t001, t002, t003, t004, t005, t006 |
+| [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
 | [t011](t011.md) | Production walk in `bex-canary` | 45m | t009, t010 |
 | [t012](t012.md) | A real MongoDB Atlas cluster accepts the token | 45m | t011 |
 | [t013](t013.md) | Closeout | 10m | t012 |

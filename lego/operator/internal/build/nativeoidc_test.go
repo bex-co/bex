@@ -117,13 +117,49 @@ func TestNativeBuildMountsManagedOIDCFilesForTheBuildCommandOnly(t *testing.T) {
 	}
 }
 
+// w41/m6, docs/ADR116-managed-oidc.md D13: a native build of a service with
+// MONGODB_ATLAS_OIDC_AUDIENCE reads mongodb-atlas.jwt where its instances do,
+// named by MONGODB_ATLAS_IDENTITY_TOKEN_FILE in the build command's loader
+// alone, through the same transport as the other providers.
+func TestNativeBuildMountsTheMongoDBAtlasToken(t *testing.T) {
+	o := nativeOptions()
+	o.ManagedOIDCSecret = "bld-web-oidc"
+	o.ManagedOIDC = appv1alpha1.ManagedOIDCProvidersNamed([]string{"aws", "mongodb-atlas"})
+	if err := validateNativeOptions(o); err != nil {
+		t.Fatal(err)
+	}
+	df := nativeDockerfile(o)
+	want := " --mount=type=secret,id=bex-oidc-aws.jwt,target=/var/lib/render/oidc/aws.jwt,required=true" +
+		" --mount=type=secret,id=bex-oidc-mongodb-atlas.jwt,target=/var/lib/render/oidc/mongodb-atlas.jwt,required=true" + nativeXDGCacheMount + " ["
+	if !strings.Contains(df, nativeEnvRunMount+want) {
+		t.Fatalf("authored RUN missing the token mounts %q:\n%s", want, df)
+	}
+	exports := "export AWS_WEB_IDENTITY_TOKEN_FILE=/var/lib/render/oidc/aws.jwt\n" +
+		"export MONGODB_ATLAS_IDENTITY_TOKEN_FILE=/var/lib/render/oidc/mongodb-atlas.jwt\n" + nativeEnvLoaderEOF + "\n"
+	if !strings.Contains(df, exports) {
+		t.Fatalf("env loader missing MONGODB_ATLAS_IDENTITY_TOKEN_FILE:\n%s", df)
+	}
+	if strings.Contains(df, "ENV MONGODB_ATLAS_") || strings.Contains(df, "ARG MONGODB_ATLAS_") {
+		t.Fatalf("the Atlas file variable must stay in the loader:\n%s", df)
+	}
+	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
+	kit := containerByName(spec.Containers, "buildkit")
+	if !containsPair(kit.Args, "--secret", "id=bex-oidc-mongodb-atlas.jwt,src=/native/oidc/mongodb-atlas.jwt") {
+		t.Fatalf("buildctl args missing the Atlas secret: %v", kit.Args)
+	}
+	vol := volumeNamed(spec, managedOIDCVolume)
+	if vol == nil || !slices.Contains(vol.Secret.Items, corev1.KeyToPath{Key: "mongodb-atlas.jwt", Path: "mongodb-atlas.jwt"}) {
+		t.Fatalf("token volume = %+v, want mongodb-atlas.jwt listed so the preparer waits for it", vol)
+	}
+}
+
 func TestDockerfileBuildExposesManagedOIDCThroughExplicitSecretMounts(t *testing.T) {
 	for _, builder := range []string{BuilderDockerfile, BuilderAuto} {
 		o := oidcBuildOptions()
 		o.Builder = builder
 		o.ManagedOIDC = appv1alpha1.ManagedOIDCProviders
 		spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
-		if vol := volumeNamed(spec, managedOIDCVolume); vol == nil || vol.Secret.SecretName != o.ManagedOIDCSecret || len(vol.Secret.Items) != 5 {
+		if vol := volumeNamed(spec, managedOIDCVolume); vol == nil || vol.Secret.SecretName != o.ManagedOIDCSecret || len(vol.Secret.Items) != 6 {
 			t.Fatalf("%s build: invalid credential volume", builder)
 		}
 		for _, c := range spec.InitContainers {
@@ -136,13 +172,16 @@ func TestDockerfileBuildExposesManagedOIDCThroughExplicitSecretMounts(t *testing
 		if !strings.Contains(kit.Command[3], snapshotBuildOIDC(dockerOIDCDir)) {
 			t.Errorf("%s: BuildKit command does not prepare its credential snapshot", builder)
 		}
-		for _, name := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json", "anthropic.jwt", "openai.jwt"} {
+		// render.com/docs/docker-secrets' six IDs, mongodb-atlas.jwt (w41/m6) included.
+		for _, name := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json", "anthropic.jwt", "openai.jwt", "mongodb-atlas.jwt"} {
 			if !containsPair(kit.Args, "--secret", "id="+name+",src="+dockerOIDCDir+"/"+name) {
 				t.Errorf("%s: missing BuildKit secret %s", builder, name)
 			}
 		}
-		if strings.Contains(mustJSON(t, kit), "AWS_WEB_IDENTITY_TOKEN_FILE") {
-			t.Errorf("%s: injected the SDK file variable", builder)
+		for _, fileEnv := range []string{"AWS_WEB_IDENTITY_TOKEN_FILE", "MONGODB_ATLAS_IDENTITY_TOKEN_FILE"} {
+			if strings.Contains(mustJSON(t, kit), fileEnv) {
+				t.Errorf("%s: injected the SDK file variable %s", builder, fileEnv)
+			}
 		}
 	}
 }
@@ -336,9 +375,10 @@ func TestNativeManagedOIDCPinnedBuildKit(t *testing.T) {
 	files := map[string]string{
 		"aws.jwt": awsToken, "gcp.jwt": gcpToken, "gcp-credentials.json": gcpConfig,
 		"anthropic.jwt": "bex-m881-anthropic-test-marker", "openai.jwt": "bex-m881-openai-test-marker",
+		"mongodb-atlas.jwt": "bex-w41-m6-mongodb-atlas-test-marker",
 	}
 	checks := make([]string, 0, len(files))
-	for _, name := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json", "anthropic.jwt", "openai.jwt"} {
+	for _, name := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json", "anthropic.jwt", "openai.jwt", "mongodb-atlas.jwt"} {
 		must(t, os.WriteFile(filepath.Join(dir, "oidc-secret", name), []byte(files[name]), 0o600))
 		checks = append(checks, `printf '%s  %s\n' `+sum(files[name])+` /var/lib/render/oidc/`+name+` | sha256sum -c`)
 	}
@@ -351,12 +391,13 @@ func TestNativeManagedOIDCPinnedBuildKit(t *testing.T) {
 	}
 	dockerfile := "FROM " + nativeToolchains["node"].defaultImage() + "\n" +
 		`COPY . /fixture` + "\n" +
-		`RUN test -z "${AWS_WEB_IDENTITY_TOKEN_FILE:-}${GOOGLE_APPLICATION_CREDENTIALS:-}${ANTHROPIC_IDENTITY_TOKEN_FILE:-}${OPENAI_IDENTITY_TOKEN_FILE:-}" && test ! -e /var/lib/render/oidc && test "$(ls -A /fixture)" = Dockerfile` + "\n" +
+		`RUN test -z "${AWS_WEB_IDENTITY_TOKEN_FILE:-}${GOOGLE_APPLICATION_CREDENTIALS:-}${ANTHROPIC_IDENTITY_TOKEN_FILE:-}${OPENAI_IDENTITY_TOKEN_FILE:-}${MONGODB_ATLAS_IDENTITY_TOKEN_FILE:-}" && test ! -e /var/lib/render/oidc && test "$(ls -A /fixture)" = Dockerfile` + "\n" +
 		`RUN --mount=type=secret,id=aws.jwt,dst=/var/lib/render/oidc/aws.jwt,required=true ` +
 		`--mount=type=secret,id=gcp.jwt,dst=/var/lib/render/oidc/gcp.jwt,required=true ` +
 		`--mount=type=secret,id=gcp-credentials.json,dst=/var/lib/render/oidc/gcp-credentials.json,required=true ` +
 		`--mount=type=secret,id=anthropic.jwt,dst=/var/lib/render/oidc/anthropic.jwt,required=true ` +
 		`--mount=type=secret,id=openai.jwt,dst=/var/lib/render/oidc/openai.jwt,required=true ` +
+		`--mount=type=secret,id=mongodb-atlas.jwt,dst=/var/lib/render/oidc/mongodb-atlas.jwt,required=true ` +
 		strings.Join(checks, " && ") + ` && echo verified > /oidc-verified` + "\n"
 	must(t, os.WriteFile(filepath.Join(ddir, "src", "Dockerfile"), []byte(dockerfile), 0o644))
 	dlog := runJobBuildctl(t, docker, filepath.Join(ddir, "src"), filepath.Join(ddir, "native"), filepath.Join(ddir, "out"),

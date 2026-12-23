@@ -275,8 +275,9 @@ func (pc progressContext) isBuildSource() bool {
 
 // oidcRefusal is the release whose environment asked for Managed OIDC tokens
 // it does not get (status.managedOIDC): its workspace plan does not include
-// them (w2/m477), or its GCP variables are not ones Google can take (w2/m479).
-// lines are the deploy log's explanations; the zero value is none.
+// them (w2/m477), its GCP variables are not ones Google can take (w2/m479),
+// or its MONGODB_ATLAS_OIDC_AUDIENCE is empty, over 255 bytes or reserved
+// (w41/m6). lines are the deploy log's explanations; the zero value is none.
 type oidcRefusal struct {
 	generation int64
 	lines      []string
@@ -297,6 +298,9 @@ func appOIDCRefusal(app *appv1alpha1.App) oidcRefusal {
 	}
 	if st != nil && st.GCP != nil && st.GCP.Refused != "" {
 		lines = append(lines, "==> "+st.GCP.Refused)
+	}
+	if st != nil && st.MongoDBAtlas != nil && st.MongoDBAtlas.Refused != "" {
+		lines = append(lines, "==> "+st.MongoDBAtlas.Refused)
 	}
 	if len(lines) == 0 {
 		return oidcRefusal{}

@@ -42,6 +42,8 @@ const (
 	oidcFileEnv  = "AWS_WEB_IDENTITY_TOKEN_FILE"
 	oidcFilePath = "/var/lib/render/oidc/aws.jwt"
 	oidcRoleARN  = "arn:aws:iam::123456789012:role/bex-qa"
+	atlasTrigger = "MONGODB_ATLAS_OIDC_AUDIENCE"
+	atlasFileEnv = "MONGODB_ATLAS_IDENTITY_TOKEN_FILE"
 )
 
 func TestWithManagedOIDCReplacesTheServicesOwnValueAndKeepsPortLast(t *testing.T) {
@@ -111,6 +113,55 @@ func TestRecordManagedOIDCOfRestoresTheTemplatesGCPInputs(t *testing.T) {
 	withManagedOIDCPod(&tmpl, app, oidcMounts{providers: []appv1alpha1.ManagedOIDCProvider{aws}})
 	if _, ok := tmpl.Annotations[managedOIDCGCPAnnotation]; ok {
 		t.Fatalf("a template that no longer mounts GCP keeps its inputs annotation: %v", tmpl.Annotations)
+	}
+}
+
+// w41/m6: a cancel that restores a served release's template verbatim
+// records the MongoDB Atlas audience that template was decided with, not the
+// canceled release's, so bex-api keeps minting the token the restored pods
+// read for the audience Atlas expects. A template that no longer mounts Atlas
+// loses the annotation with it, and one that mounts neither GCP nor Atlas
+// carries no inputs at all.
+func TestRecordManagedOIDCOfRestoresTheTemplatesAtlasAudience(t *testing.T) {
+	aws, _ := appv1alpha1.ManagedOIDCProviderNamed("aws")
+	atlas, _ := appv1alpha1.ManagedOIDCProviderNamed(appv1alpha1.ManagedOIDCMongoDBAtlasName)
+	served := appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-prod"}
+	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web"}}
+	var tmpl corev1.PodTemplateSpec
+	tmpl.Spec.Containers = []corev1.Container{{Name: appContainerName, Env: []corev1.EnvVar{{Name: portEnvName, Value: "10000"}}}}
+	withManagedOIDCPod(&tmpl, app, oidcMounts{providers: []appv1alpha1.ManagedOIDCProvider{aws, atlas}, atlas: &served})
+	if got := tmpl.Annotations[managedOIDCAtlasAnnotation]; got != `{"audience":"mongodb-atlas-prod"}` {
+		t.Fatalf("Atlas inputs annotation = %q", got)
+	}
+	if _, ok := tmpl.Annotations[managedOIDCGCPAnnotation]; ok {
+		t.Fatalf("a template without GCP carries the GCP inputs annotation: %v", tmpl.Annotations)
+	}
+
+	// The canceled release had moved to another audience.
+	app.Status.ManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 3, Providers: []string{"mongodb-atlas"}, PlanAllowed: true,
+		MongoDBAtlas: &appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-canceled"}}
+	recordManagedOIDCOf(app, tmpl)
+	st := app.Status.ManagedOIDC
+	if got := st.Mounted(); !slices.Equal(got, []string{"aws", "mongodb-atlas"}) {
+		t.Fatalf("restored mounts = %v, want [aws mongodb-atlas]", got)
+	}
+	if st.MongoDBAtlas == nil || *st.MongoDBAtlas != served {
+		t.Fatalf("restored Atlas input = %+v, want the served template's %+v", st.MongoDBAtlas, served)
+	}
+	if got := st.AudienceOf(atlas); got != "mongodb-atlas-prod" {
+		t.Fatalf("restored Atlas audience = %q", got)
+	}
+
+	// The next release mounts AWS alone: the template sheds the Atlas input.
+	tmpl.Spec.Containers[0].Env = []corev1.EnvVar{{Name: portEnvName, Value: "10000"}}
+	tmpl.Spec.Containers[0].VolumeMounts, tmpl.Spec.Volumes = nil, nil
+	withManagedOIDCPod(&tmpl, app, oidcMounts{providers: []appv1alpha1.ManagedOIDCProvider{aws}})
+	if len(tmpl.Annotations) != 0 {
+		t.Fatalf("a template that mounts neither GCP nor Atlas keeps inputs annotations: %v", tmpl.Annotations)
+	}
+	recordManagedOIDCOf(app, tmpl)
+	if app.Status.ManagedOIDC.MongoDBAtlas != nil {
+		t.Fatalf("a restored template without Atlas recorded an Atlas input: %+v", app.Status.ManagedOIDC.MongoDBAtlas)
 	}
 }
 
@@ -459,6 +510,120 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		Expect(tmpl.Annotations).NotTo(HaveKey(managedOIDCGCPAnnotation))
 	})
 
+	// w41/m6, docs/ADR116-managed-oidc.md D13: MONGODB_ATLAS_OIDC_AUDIENCE
+	// mounts mongodb-atlas.jwt, named by MONGODB_ATLAS_IDENTITY_TOKEN_FILE,
+	// and records the trimmed value as the audience bex-api mints for; the
+	// template carries it so a cancel restores it. A redeploy with another
+	// audience records the new one.
+	It("mounts the MongoDB Atlas token for the audience the service chose, named by MONGODB_ATLAS_IDENTITY_TOKEN_FILE (w41/m6)", func() {
+		envSecret("oidc-atlas-env", map[string]string{atlasTrigger: "  mongodb-atlas-prod  "})
+		nn := create("oidc-atlas", true, func(a *appv1alpha1.App) {
+			a.Spec.EnvFromSecret = "oidc-atlas-env"
+			// Render: "Do not manually set" it; the platform's wins.
+			a.Spec.Env = []appv1alpha1.EnvVar{{Name: atlasFileEnv, Value: "/tmp/should-give-way"}}
+		})
+		passN(nn)
+		tmpl := envtestDeployment(nn).Spec.Template
+		expectMountedProviders(tmpl.Spec, nn.Name, map[string]string{atlasFileEnv: "mongodb-atlas.jwt"})
+		st := envtestApp(nn).Status.ManagedOIDC
+		Expect(st.Mounted()).To(Equal([]string{"mongodb-atlas"}))
+		Expect(st.MongoDBAtlas).To(Equal(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-prod"}))
+		Expect(tmpl.Annotations).To(HaveKeyWithValue(managedOIDCAtlasAnnotation, `{"audience":"mongodb-atlas-prod"}`))
+		Expect(tmpl.Annotations).NotTo(HaveKey(managedOIDCGCPAnnotation))
+		serveEnvtestRelease(nn, func() { passN(nn) })
+
+		// The next deploy names another audience: the decision and the
+		// template follow it, so bex-api re-mints for it.
+		s := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "oidc-atlas-env", Namespace: nn.Namespace}, s)).To(Succeed())
+		s.Data[atlasTrigger] = []byte("mongodb-atlas-staging")
+		Expect(k8sClient.Update(ctx, s)).To(Succeed())
+		update(nn, func(a *appv1alpha1.App) {
+			a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			stampRelease(a)
+		})
+		passN(nn)
+		st = envtestApp(nn).Status.ManagedOIDC
+		Expect(st.MongoDBAtlas).To(Equal(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-staging"}))
+		Expect(envtestDeployment(nn).Spec.Template.Annotations).To(HaveKeyWithValue(managedOIDCAtlasAnnotation, `{"audience":"mongodb-atlas-staging"}`))
+		serveEnvtestRelease(nn, func() { passN(nn) })
+
+		// A deploy with a third audience is canceled before it reaches the
+		// Deployment: the served release's audience is what bex-api keeps
+		// minting for.
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "oidc-atlas-env", Namespace: nn.Namespace}, s)).To(Succeed())
+		s.Data[atlasTrigger] = []byte("mongodb-atlas-canceled")
+		Expect(k8sClient.Update(ctx, s)).To(Succeed())
+		served := envtestDeployment(nn).Spec.Template.DeepCopy()
+		update(nn, func(a *appv1alpha1.App) {
+			a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			stampRelease(a)
+		})
+		update(nn, func(a *appv1alpha1.App) {
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationCanceledReleaseGeneration, strconv.FormatInt(a.Generation, 10))
+		})
+		passN(nn)
+		Expect(envtestDeployment(nn).Spec.Template.Annotations).To(Equal(served.Annotations))
+		st = envtestApp(nn).Status.ManagedOIDC
+		Expect(st.Mounted()).To(Equal([]string{"mongodb-atlas"}))
+		Expect(st.MongoDBAtlas).To(Equal(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-staging"}),
+			"a cancel restores the served release's audience")
+	})
+
+	// w41/m6/t008: REST, GraphQL, MCP, the CLI, a Blueprint's envVars and
+	// the dashboard all write a service's variables or a linked group's, and
+	// bex-api reserves no name, so the variable reaches the decision from a
+	// linked environment group as from the service's own variables.
+	It("reads MONGODB_ATLAS_OIDC_AUDIENCE from a linked environment group (w41/m6)", func() {
+		envSecret("evg-oidc-atlas-group-env", map[string]string{atlasTrigger: "mongodb-atlas-group"})
+		nn := create("oidc-atlas-group", true, func(a *appv1alpha1.App) { a.Spec.EnvFromSecrets = []string{"evg-oidc-atlas-group-env"} })
+		passN(nn)
+		expectMountedProviders(envtestDeployment(nn).Spec.Template.Spec, nn.Name, map[string]string{atlasFileEnv: "mongodb-atlas.jwt"})
+		Expect(envtestApp(nn).Status.ManagedOIDC.MongoDBAtlas).To(Equal(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-group"}))
+	})
+
+	// Render's troubleshooting: the trimmed value must be "nonempty and at
+	// most 255 bytes" and not "any audience that Render reserves for a
+	// different provider". Each mounts nothing, sets no file variable, and is
+	// recorded by name for the deploy log; a blank value included, which for
+	// the other providers is no trigger at all.
+	It("mounts no MongoDB Atlas token for an empty, over-255-byte or reserved audience, and records why (w41/m6)", func() {
+		for name, tc := range map[string]struct{ value, refused string }{
+			"oidc-atlas-blank":    {"   ", "MONGODB_ATLAS_OIDC_AUDIENCE is empty"},
+			"oidc-atlas-long":     {strings.Repeat("a", 256), "MONGODB_ATLAS_OIDC_AUDIENCE is 256 bytes long"},
+			"oidc-atlas-reserved": {"HTTPS://API.OpenAI.com/", "MONGODB_ATLAS_OIDC_AUDIENCE is reserved for OpenAI (api.openai.com)"},
+		} {
+			envSecret(name+"-env", map[string]string{atlasTrigger: tc.value})
+			nn := create(name, true, func(a *appv1alpha1.App) { a.Spec.EnvFromSecret = name + "-env" })
+			passN(nn)
+			tmpl := envtestDeployment(nn).Spec.Template
+			for _, v := range tmpl.Spec.Volumes {
+				Expect(v.Name).NotTo(Equal(managedOIDCVolumeName), name)
+			}
+			for _, e := range appContainerOf(tmpl.Spec).Env {
+				Expect(e.Name).NotTo(Equal(atlasFileEnv), name)
+			}
+			Expect(tmpl.Annotations).NotTo(HaveKey(managedOIDCAtlasAnnotation), name)
+			st := envtestApp(nn).Status.ManagedOIDC
+			Expect(st.Providers).To(BeEmpty(), name)
+			Expect(st.MongoDBAtlas).NotTo(BeNil(), name)
+			Expect(st.MongoDBAtlas.Audience).To(BeEmpty(), name)
+			Expect(st.MongoDBAtlas.Refused).To(HavePrefix(tc.refused), name)
+			Expect(st.MongoDBAtlas.Refused).To(HaveSuffix(", so no MongoDB Atlas identity token is mounted"), name)
+		}
+	})
+
+	It("mounts no MongoDB Atlas token below Pro, and names the variable among the refused (w41/m6)", func() {
+		nn := create("oidc-atlas-hobby", false, func(a *appv1alpha1.App) {
+			a.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}, {Name: atlasTrigger, Value: "mongodb-atlas-prod"}}
+		})
+		passN(nn)
+		expectNotMounted(envtestDeployment(nn).Spec.Template.Spec)
+		st := envtestApp(nn).Status.ManagedOIDC
+		Expect(st.Refused()).To(Equal([]string{"aws", "mongodb-atlas"}))
+		Expect(st.Mounted()).To(BeEmpty())
+	})
+
 	It("keeps AWS_ROLE_ARN but mounts nothing below Pro, and records the refusal for the deploy log", func() {
 		nn := create("oidc-hobby", false, func(a *appv1alpha1.App) {
 			a.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}}
@@ -559,12 +724,13 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		nn := create("oidc-cron", true, func(a *appv1alpha1.App) {
 			a.Spec.Type, a.Spec.Schedule, a.Spec.Command = appv1alpha1.TypeCronJob, "* * * * *", "aws sts get-caller-identity"
 			a.Spec.Port = 0
-			a.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}}
+			a.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}, {Name: atlasTrigger, Value: "mongodb-atlas-prod"}}
 		})
 		passN(nn)
 		cron := &batchv1.CronJob{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: appv1alpha1.CronJobName(nn.Name), Namespace: nn.Namespace}, cron)).To(Succeed())
-		expectMounted(cron.Spec.JobTemplate.Spec.Template.Spec, nn.Name)
+		expectMountedProviders(cron.Spec.JobTemplate.Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws.jwt", atlasFileEnv: "mongodb-atlas.jwt"})
+		Expect(cron.Spec.JobTemplate.Spec.Template.Annotations).To(HaveKeyWithValue(managedOIDCAtlasAnnotation, `{"audience":"mongodb-atlas-prod"}`))
 		// The template compares equal to itself on the next pass: nothing churns.
 		before := cron.Spec.JobTemplate.Spec.Template.DeepCopy()
 		passN(nn)
@@ -575,7 +741,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 	It("mounts the token in the pre-deploy step", func() {
 		nn := create("oidc-predeploy", true, func(a *appv1alpha1.App) {
 			a.Spec.PreDeployCommand = "migrate"
-			a.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}}
+			a.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}, {Name: atlasTrigger, Value: "mongodb-atlas-prod"}}
 		})
 		pass(nn) // the finalizer
 		update(nn, stampRelease)
@@ -585,9 +751,9 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		Expect(k8sClient.Get(ctx, types.NamespacedName{
 			Name: predeploy.JobName(nn.Name, appv1alpha1.BuildRevision(release)), Namespace: nn.Namespace,
 		}, job)).To(Succeed(), "the release's pre-deploy step started")
-		expectMounted(job.Spec.Template.Spec, nn.Name)
+		expectMountedProviders(job.Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws.jwt", atlasFileEnv: "mongodb-atlas.jwt"})
 		// The decision is on the App before the step's pod can start, so
 		// bex-api's minter is woken while the pod waits for its token.
-		Expect(envtestApp(nn).Status.ManagedOIDC.Mounted()).To(Equal([]string{"aws"}))
+		Expect(envtestApp(nn).Status.ManagedOIDC.Mounted()).To(Equal([]string{"aws", "mongodb-atlas"}))
 	})
 })

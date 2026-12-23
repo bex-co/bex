@@ -29,14 +29,16 @@ import (
 )
 
 // Managed OIDC delivery (docs/ADR116-managed-oidc.md D9, w2/m477; D10,
-// w2/m478; D11, w2/m479). A release whose environment sets a provider's
-// trigger variable (AWS_ROLE_ARN, GCP_WORKLOAD_IDENTITY_PROVIDER,
-// ANTHROPIC_FEDERATION_RULE_ID, OPENAI_IDENTITY_PROVIDER_ID), in a workspace
-// whose plan includes Managed OIDC (LabelManagedOIDC), mounts the App's token
-// Secret read-only at /var/lib/render/oidc and gets each provider's file
-// variable (AWS_WEB_IDENTITY_TOKEN_FILE, GOOGLE_APPLICATION_CREDENTIALS,
-// ANTHROPIC_IDENTITY_TOKEN_FILE, OPENAI_IDENTITY_TOKEN_FILE) in every
-// container bex runs for it: instances, cron runs, the pre-deploy step and
+// w2/m478; D11, w2/m479; D13, w41/m6). A release whose environment sets a
+// provider's trigger variable (AWS_ROLE_ARN, GCP_WORKLOAD_IDENTITY_PROVIDER,
+// ANTHROPIC_FEDERATION_RULE_ID, OPENAI_IDENTITY_PROVIDER_ID,
+// MONGODB_ATLAS_OIDC_AUDIENCE), in a workspace whose plan includes Managed
+// OIDC (LabelManagedOIDC), mounts the App's token Secret read-only at
+// /var/lib/render/oidc and gets each provider's file variable
+// (AWS_WEB_IDENTITY_TOKEN_FILE, GOOGLE_APPLICATION_CREDENTIALS,
+// ANTHROPIC_IDENTITY_TOKEN_FILE, OPENAI_IDENTITY_TOKEN_FILE,
+// MONGODB_ATLAS_IDENTITY_TOKEN_FILE) in every container bex runs for it:
+// instances, cron runs, the pre-deploy step and
 // the initial deploy hook (which copies the instance's template). SSH and
 // shell sessions exec into an instance and inherit both. bex-api mints the
 // Secret and keeps it fresh; the operator never sees a token. A release that
@@ -45,18 +47,24 @@ import (
 // managedOIDCVolumeName names the token directory's volume.
 const managedOIDCVolumeName = "bex-oidc"
 
-// managedOIDCGCPAnnotation carries, on a pod template that mounts the GCP
-// credential configuration, the Google Cloud inputs it was decided with
-// (JSON ManagedOIDCGCP), so a cancel that restores the template verbatim
-// restores the configuration bex-api writes for it too.
-const managedOIDCGCPAnnotation = "app.bex.co/managed-oidc-gcp"
+// managedOIDCGCPAnnotation and managedOIDCAtlasAnnotation carry, on a pod
+// template that mounts GCP's credential configuration or MongoDB Atlas's
+// token, the inputs it was decided with (JSON ManagedOIDCGCP and
+// ManagedOIDCAtlas), so a cancel that restores the template verbatim restores
+// what bex-api writes for it too: the configuration, and the audience each
+// token is minted for. A template that mounts neither carries neither.
+const (
+	managedOIDCGCPAnnotation   = "app.bex.co/managed-oidc-gcp"
+	managedOIDCAtlasAnnotation = "app.bex.co/managed-oidc-mongodb-atlas"
+)
 
 // oidcMounts is a release's Managed OIDC mounts: the providers whose files
-// its pods read and, when GCP is one of them, the inputs its credential
-// configuration is made of. The zero value mounts nothing.
+// its pods read and, for those whose audience the release fixes (GCP,
+// MongoDB Atlas), the inputs it recorded. The zero value mounts nothing.
 type oidcMounts struct {
 	providers []appv1alpha1.ManagedOIDCProvider
 	gcp       *appv1alpha1.ManagedOIDCGCP
+	atlas     *appv1alpha1.ManagedOIDCAtlas
 }
 
 // mountsOf is the mounts st decides.
@@ -65,10 +73,17 @@ func mountsOf(st *appv1alpha1.ManagedOIDCStatus) oidcMounts {
 	if slices.ContainsFunc(m.providers, isGCP) {
 		m.gcp = st.GCP
 	}
+	if slices.ContainsFunc(m.providers, isAtlas) {
+		m.atlas = st.MongoDBAtlas
+	}
 	return m
 }
 
 func isGCP(p appv1alpha1.ManagedOIDCProvider) bool { return p.Name == appv1alpha1.ManagedOIDCGCPName }
+
+func isAtlas(p appv1alpha1.ManagedOIDCProvider) bool {
+	return p.Name == appv1alpha1.ManagedOIDCMongoDBAtlasName
+}
 
 // managedOIDC is the Managed OIDC mounts of the release app is projecting.
 // A release decides once, when the operator first projects it, from view
@@ -86,7 +101,9 @@ func isGCP(p appv1alpha1.ManagedOIDCProvider) bool { return p.Name == appv1alpha
 // GCP_WORKLOAD_IDENTITY_PROVIDER also needs a value Google can take: one that
 // is not a provider's resource name (a project id where the number belongs)
 // leaves gcp out and records why in status.managedOIDC.gcp.refused, which the
-// deploy log names.
+// deploy log names. MONGODB_ATLAS_OIDC_AUDIENCE is the token's audience: an
+// empty, over-255-byte or reserved one leaves mongodb-atlas out and records
+// why in status.managedOIDC.mongodbAtlas.refused.
 func (r *AppReconciler) managedOIDC(ctx context.Context, app, view *appv1alpha1.App) (oidcMounts, error) {
 	gen := releaseGeneration(app)
 	if st := app.Status.ManagedOIDC; st != nil && st.Generation == gen {
@@ -124,8 +141,10 @@ func (r *AppReconciler) managedOIDC(ctx context.Context, app, view *appv1alpha1.
 
 // decideManagedOIDC is the decision of app's release gen from view, the
 // environment its workloads or build see: each provider whose
-// trigger view sets to a non-blank value, GCP's inputs, and whether the plan
-// label lets them be mounted.
+// trigger view sets to a non-blank value, GCP's and MongoDB Atlas's inputs,
+// and whether the plan label lets them be mounted. A blank
+// MONGODB_ATLAS_OIDC_AUDIENCE is a refused audience, not an unset trigger:
+// Render's troubleshooting asks for a value that is "nonempty" once trimmed.
 func (r *AppReconciler) decideManagedOIDC(ctx context.Context, app, view *appv1alpha1.App, gen int64) (*appv1alpha1.ManagedOIDCStatus, error) {
 	decision := &appv1alpha1.ManagedOIDCStatus{Generation: gen, RenderFileNames: true}
 	configured := r.configuredEnvReader(ctx, view)
@@ -134,21 +153,25 @@ func (r *AppReconciler) decideManagedOIDC(ctx context.Context, app, view *appv1a
 		if err != nil {
 			return nil, err
 		}
-		if !set || strings.TrimSpace(value) == "" {
+		if !set || (!isAtlas(p) && strings.TrimSpace(value) == "") {
 			continue
 		}
-		if isGCP(p) {
+		var refused string
+		switch {
+		case isGCP(p):
 			email, _, err := configured(appv1alpha1.GCPServiceAccountEmailEnv)
 			if err != nil {
 				return nil, err
 			}
 			gcp := appv1alpha1.NewManagedOIDCGCP(value, email)
-			decision.GCP = &gcp
-			if gcp.Refused != "" {
-				continue
-			}
+			decision.GCP, refused = &gcp, gcp.Refused
+		case isAtlas(p):
+			atlas := appv1alpha1.NewManagedOIDCAtlas(value)
+			decision.MongoDBAtlas, refused = &atlas, atlas.Refused
 		}
-		decision.Providers = append(decision.Providers, p.Name)
+		if refused == "" {
+			decision.Providers = append(decision.Providers, p.Name)
+		}
 	}
 	decision.PlanAllowed = app.Labels[appv1alpha1.LabelManagedOIDC] == appv1alpha1.ManagedOIDCEnabled
 	return decision, nil
@@ -165,6 +188,12 @@ func recordManagedOIDCOf(app *appv1alpha1.App, tmpl corev1.PodTemplateSpec) {
 		var gcp appv1alpha1.ManagedOIDCGCP
 		if json.Unmarshal([]byte(tmpl.Annotations[managedOIDCGCPAnnotation]), &gcp) == nil && gcp.WorkloadIdentityProvider != "" {
 			st.GCP = &gcp
+		}
+	}
+	if slices.Contains(names, appv1alpha1.ManagedOIDCMongoDBAtlasName) {
+		var atlas appv1alpha1.ManagedOIDCAtlas
+		if json.Unmarshal([]byte(tmpl.Annotations[managedOIDCAtlasAnnotation]), &atlas) == nil && atlas.Audience != "" {
+			st.MongoDBAtlas = &atlas
 		}
 	}
 	app.Status.ManagedOIDC = st
@@ -241,11 +270,12 @@ func withManagedOIDC(env []corev1.EnvVar, providers []appv1alpha1.ManagedOIDCPro
 }
 
 // withManagedOIDCPod adds m's token directory and file variables to tmpl's
-// app container (an instance's or a cron run's pod template), and the GCP
-// inputs annotation when it mounts GCP's credential configuration; a
-// template without it carries no such annotation.
+// app container (an instance's or a cron run's pod template), and the inputs
+// annotation of GCP and of MongoDB Atlas when it mounts their files; a
+// template without them carries no such annotation.
 func withManagedOIDCPod(tmpl *corev1.PodTemplateSpec, app *appv1alpha1.App, m oidcMounts) {
 	delete(tmpl.Annotations, managedOIDCGCPAnnotation)
+	delete(tmpl.Annotations, managedOIDCAtlasAnnotation)
 	vol, mount := managedOIDCVolume(app, m.providers)
 	if vol == nil {
 		return
@@ -260,10 +290,18 @@ func withManagedOIDCPod(tmpl *corev1.PodTemplateSpec, app *appv1alpha1.App, m oi
 	c.VolumeMounts = append(c.VolumeMounts, *mount)
 	spec.Volumes = append(spec.Volumes, *vol)
 	if m.gcp != nil {
-		inputs, _ := json.Marshal(m.gcp) // a struct of strings always encodes
-		if tmpl.Annotations == nil {
-			tmpl.Annotations = map[string]string{}
-		}
-		tmpl.Annotations[managedOIDCGCPAnnotation] = string(inputs)
+		annotateOIDCInputs(tmpl, managedOIDCGCPAnnotation, m.gcp)
 	}
+	if m.atlas != nil {
+		annotateOIDCInputs(tmpl, managedOIDCAtlasAnnotation, m.atlas)
+	}
+}
+
+// annotateOIDCInputs records a provider's inputs on tmpl under key.
+func annotateOIDCInputs(tmpl *corev1.PodTemplateSpec, key string, inputs any) {
+	encoded, _ := json.Marshal(inputs) // a struct of strings always encodes
+	if tmpl.Annotations == nil {
+		tmpl.Annotations = map[string]string{}
+	}
+	tmpl.Annotations[key] = string(encoded)
 }

@@ -68,7 +68,8 @@ type ManagedOIDCProvider struct {
 	// File is the token's Secret key and its file name under the mount.
 	File string
 	// Audience is the token's aud claim; empty when each release fixes its
-	// own (GCP: ManagedOIDCGCP.Audience).
+	// own (GCP: ManagedOIDCGCP.Audience; MongoDB Atlas:
+	// ManagedOIDCAtlas.Audience), which ManagedOIDCStatus.AudienceOf reads.
 	Audience string
 	// Config, when set, is the Secret key and file name of the credential
 	// configuration bex-api writes beside the token, which FileEnv names in
@@ -135,14 +136,21 @@ func (p ManagedOIDCProvider) Files() []string {
 //   - OpenAI: "Render detects the OPENAI_IDENTITY_PROVIDER_ID environment
 //     variable and automatically sets an additional environment variable
 //     named OPENAI_IDENTITY_TOKEN_FILE"; audience api.openai.com.
+//   - MongoDB Atlas: "Render detects MONGODB_ATLAS_OIDC_AUDIENCE and mounts
+//     a rotating JWT at /var/lib/render/oidc/mongodb-atlas.jwt. Render
+//     automatically sets an additional environment variable named
+//     MONGODB_ATLAS_IDENTITY_TOKEN_FILE to that file path"; the audience is
+//     the variable's own value (ManagedOIDCAtlas).
 //
-// The order is Render's ("AWS, GCP, Anthropic, OpenAI"). The entries are
-// literals: scripts/oidc-audience-verify.test.sh reads them.
+// The order is Render's ("AWS, GCP, Anthropic, OpenAI", then MongoDB Atlas,
+// added 2026-12-21). The entries are literals:
+// scripts/oidc-audience-verify.test.sh reads them.
 var ManagedOIDCProviders = []ManagedOIDCProvider{
 	{Name: "aws", Trigger: "AWS_ROLE_ARN", FileEnv: "AWS_WEB_IDENTITY_TOKEN_FILE", File: "aws.jwt", Audience: "sts.amazonaws.com"},
 	{Name: "gcp", Trigger: "GCP_WORKLOAD_IDENTITY_PROVIDER", FileEnv: "GOOGLE_APPLICATION_CREDENTIALS", File: "gcp.jwt", Config: "gcp-credentials.json"},
 	{Name: "anthropic", Trigger: "ANTHROPIC_FEDERATION_RULE_ID", FileEnv: "ANTHROPIC_IDENTITY_TOKEN_FILE", File: "anthropic.jwt", Audience: "api.anthropic.com"},
 	{Name: "openai", Trigger: "OPENAI_IDENTITY_PROVIDER_ID", FileEnv: "OPENAI_IDENTITY_TOKEN_FILE", File: "openai.jwt", Audience: "api.openai.com"},
+	{Name: "mongodb-atlas", Trigger: "MONGODB_ATLAS_OIDC_AUDIENCE", FileEnv: "MONGODB_ATLAS_IDENTITY_TOKEN_FILE", File: "mongodb-atlas.jwt"},
 }
 
 // ManagedOIDCProviderNamed returns the provider called name.
@@ -191,6 +199,27 @@ type ManagedOIDCStatus struct {
 	// then Providers leaves gcp out).
 	// +optional
 	GCP *ManagedOIDCGCP `json:"gcp,omitempty"`
+	// MongoDBAtlas is the release's MongoDB Atlas input, set when its
+	// environment sets MONGODB_ATLAS_OIDC_AUDIENCE, blank included: the
+	// audience the token is minted for, or why the value cannot be one
+	// (Refused, and then Providers leaves mongodb-atlas out).
+	// +optional
+	MongoDBAtlas *ManagedOIDCAtlas `json:"mongodbAtlas,omitempty"`
+}
+
+// AudienceOf is the aud claim of p's token for this release: p's own, or,
+// for a provider whose audience each release fixes, the one it recorded;
+// empty when it recorded none, which the signer refuses.
+func (s *ManagedOIDCStatus) AudienceOf(p ManagedOIDCProvider) string {
+	switch {
+	case p.Audience != "" || s == nil:
+		return p.Audience
+	case p.Name == ManagedOIDCGCPName && s.GCP != nil && s.GCP.WorkloadIdentityProvider != "":
+		return s.GCP.Audience()
+	case p.Name == ManagedOIDCMongoDBAtlasName && s.MongoDBAtlas != nil:
+		return s.MongoDBAtlas.Audience
+	}
+	return ""
 }
 
 // Mounted is the providers whose token files the release's pods read: none

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Tests for scripts/oidc-audience-verify.sh with kubectl, docker and curl
 # stubbed: a service with two or three providers passes, AWS beside GCP's
-# credential configuration included, and each failure the script exists to
-# catch (an STS taking another audience's token, a token with another
-# provider's audience, a file variable without its trigger, a writable file,
-# fewer than two providers, a GCP configuration naming another token file)
-# fails it. Its provider table must be the operator's (ManagedOIDCProviders).
+# credential configuration or MongoDB Atlas's chosen audience included, and
+# each failure the script exists to catch (an STS taking another audience's
+# token, a token with another provider's audience, a file variable without
+# its trigger, a writable file, fewer than two providers, a GCP configuration
+# naming another token file, an Atlas token for another audience, a refused
+# Atlas audience that mounts a file) fails it. Its provider table must be the
+# operator's (ManagedOIDCProviders).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -37,6 +39,16 @@ case "$TEST_MODE" in
   two | stray) set_triggers="AWS_ROLE_ARN ANTHROPIC_FEDERATION_RULE_ID" ;;
   one) set_triggers="AWS_ROLE_ARN" ;;
   gcp | gcpcfg) set_triggers="AWS_ROLE_ARN GCP_WORKLOAD_IDENTITY_PROVIDER" ;;
+  atlas | atlasaud) set_triggers="AWS_ROLE_ARN MONGODB_ATLAS_OIDC_AUDIENCE" ;;
+  atlasreserved | atlasmounted) set_triggers="AWS_ROLE_ARN ANTHROPIC_FEDERATION_RULE_ID MONGODB_ATLAS_OIDC_AUDIENCE" ;;
+esac
+# The service's MONGODB_ATLAS_OIDC_AUDIENCE, with Render's surrounding
+# whitespace, or a reserved one; the token's audience is the trimmed value,
+# or a stale one.
+atlas_value="  mongodb-atlas-prod  " atlas_token_aud=mongodb-atlas-prod
+case "$TEST_MODE" in
+  atlasreserved | atlasmounted) atlas_value="HTTPS://API.OpenAI.com/" ;;
+  atlasaud) atlas_token_aud=mongodb-atlas-staging ;;
 esac
 gcp_resource=projects/123456789012/locations/global/workloadIdentityPools/bex-pool/providers/bex-provider
 gcp_token_file=/var/lib/render/oidc/gcp.jwt
@@ -46,6 +58,7 @@ file_of() {
     AWS_WEB_IDENTITY_TOKEN_FILE) echo "AWS_ROLE_ARN aws.jwt sts.amazonaws.com" ;;
     ANTHROPIC_IDENTITY_TOKEN_FILE) echo "ANTHROPIC_FEDERATION_RULE_ID anthropic.jwt api.anthropic.com" ;;
     OPENAI_IDENTITY_TOKEN_FILE) echo "OPENAI_IDENTITY_PROVIDER_ID openai.jwt api.openai.com" ;;
+    MONGODB_ATLAS_IDENTITY_TOKEN_FILE) echo "MONGODB_ATLAS_OIDC_AUDIENCE mongodb-atlas.jwt $atlas_token_aud" ;;
   esac
 }
 case "$*" in
@@ -55,7 +68,7 @@ case "$*" in
   "-n $ws exec web-abc -c app -- sh -c "*)
     all="$*"
     snippet=${all#*sh -c }
-    var=$(grep -o '[A-Z_]*_\(ARN\|ID\|FILE\|PROVIDER\|CREDENTIALS\)' <<<"$snippet" | head -1)
+    var=$(grep -o '[A-Z_]*_\(ARN\|ID\|FILE\|PROVIDER\|CREDENTIALS\|AUDIENCE\)' <<<"$snippet" | head -1)
     case "$snippet" in
       'printf %s "${GOOGLE_APPLICATION_CREDENTIALS:-}"')
         [[ " $set_triggers " != *" GCP_WORKLOAD_IDENTITY_PROVIDER "* ]] || printf %s /var/lib/render/oidc/gcp-credentials.json ;;
@@ -65,9 +78,14 @@ case "$*" in
       'cat "/var/lib/render/oidc/gcp.jwt"') jwt "https://iam.googleapis.com/$gcp_resource" ;;
       'printf %s "${'*'_FILE:-}"')
         read -r trigger file _ <<<"$(file_of "$var")"
-        if [[ " $set_triggers " == *" $trigger "* ]] || { [ "$TEST_MODE" = stray ] && [ "$var" = OPENAI_IDENTITY_TOKEN_FILE ]; }; then
+        # A refused Atlas audience mounts nothing, unless the mode says it did.
+        if [ "$var" = MONGODB_ATLAS_IDENTITY_TOKEN_FILE ] && [ "$TEST_MODE" = atlasreserved ]; then
+          :
+        elif [[ " $set_triggers " == *" $trigger "* ]] || { [ "$TEST_MODE" = stray ] && [ "$var" = OPENAI_IDENTITY_TOKEN_FILE ]; }; then
           printf %s "/var/lib/render/oidc/$file"
         fi ;;
+      'printf %s "${MONGODB_ATLAS_OIDC_AUDIENCE:-}"')
+        [[ " $set_triggers " != *" MONGODB_ATLAS_OIDC_AUDIENCE "* ]] || printf %s "$atlas_value" ;;
       'printf %s "${'*)
         [[ " $set_triggers " != *" $var "* ]] || printf %s value ;;
       ': >>'*) [ "$TEST_MODE" = writable ] || { echo "Read-only file system" >&2; exit 1; } ;;
@@ -171,6 +189,24 @@ gcp_pass() {
 }
 check "GCP's token beside AWS's passes, for the audience its credential configuration names" gcp_pass
 check "a GCP configuration naming another token file fails" fails_with gcpcfg "gcp: GOOGLE_APPLICATION_CREDENTIALS is not an external_account configuration for /var/lib/render/oidc/gcp.jwt"
+# w41/m6: MongoDB Atlas's token is for the service's own trimmed
+# MONGODB_ATLAS_OIDC_AUDIENCE, and an STS trusting the issuer for that
+# audience takes it and refuses AWS's, each way round.
+atlas_pass() {
+  run atlas && grep -q "PASS: mongodb-atlas: MONGODB_ATLAS_OIDC_AUDIENCE is set and MONGODB_ATLAS_IDENTITY_TOKEN_FILE=/var/lib/render/oidc/mongodb-atlas.jwt" "$tmp/out" &&
+    grep -q "PASS: mongodb-atlas: the token is Render's for aud mongodb-atlas-prod$" "$tmp/out" &&
+    grep -q "STS for mongodb-atlas-prod refuses the aws token" "$tmp/out" && grep -q "STS for sts.amazonaws.com refuses the mongodb-atlas token" "$tmp/out" &&
+    grep -q "an STS for mongodb-atlas-prod issued credentials for the mongodb-atlas token" "$tmp/out" &&
+    lines "$tmp/docker-runs" 2 && lines "$tmp/exchanges" 4
+}
+check "MongoDB Atlas's token beside AWS's passes, for the audience the service chose" atlas_pass
+check "an Atlas token for another audience than the variable's fails" fails_with atlasaud "mongodb-atlas: the token's claims are not Render's for aud mongodb-atlas-prod"
+atlas_reserved_pass() {
+  run atlasreserved && grep -q "PASS: mongodb-atlas: MONGODB_ATLAS_OIDC_AUDIENCE is reserved (api.openai.com), and MONGODB_ATLAS_IDENTITY_TOKEN_FILE is not set" "$tmp/out" &&
+    lines "$tmp/docker-runs" 2
+}
+check "a reserved Atlas audience that mounts nothing passes, and has no relying party" atlas_reserved_pass
+check "a reserved Atlas audience that mounts a file fails" fails_with atlasmounted "mongodb-atlas: MONGODB_ATLAS_OIDC_AUDIENCE is reserved (api.openai.com), but MONGODB_ATLAS_IDENTITY_TOKEN_FILE"
 check "one provider is not enough" fails_with one "1 provider token(s) mounted"
 check "a malformed workspace id is a usage error" bash -c "! bash '$script' tea-abc '$srv' 2>/dev/null"
 
@@ -178,7 +214,8 @@ check "a malformed workspace id is a usage error" bash -c "! bash '$script' tea-
 # variable, file and audience, in ManagedOIDCProviders order.
 go_table=$(grep -o '{Name: "[^}]*}' "$repo_root/lego/types/v1alpha1/managed_oidc.go" |
   sed -E -e 's/\{Name: "([^"]*)", Trigger: "([^"]*)", FileEnv: "([^"]*)", File: "([^"]*)", Audience: "([^"]*)"\}/\1 \2 \3 \4 \5/' \
-    -e 's/\{Name: "([^"]*)", Trigger: "([^"]*)", FileEnv: "([^"]*)", File: "([^"]*)", Config: "([^"]*)"\}/\1 \2 \3 \4 - \5/')
+    -e 's/\{Name: "([^"]*)", Trigger: "([^"]*)", FileEnv: "([^"]*)", File: "([^"]*)", Config: "([^"]*)"\}/\1 \2 \3 \4 - \5/' \
+    -e 's/\{Name: "([^"]*)", Trigger: "([^"]*)", FileEnv: "([^"]*)", File: "([^"]*)"\}/\1 \2 \3 \4 =/')
 script_table=$(sed -n '/^providers="/,/"$/p' "$script" | sed -e 's/^providers="//' -e 's/"$//')
 same_table() { [ -n "$go_table" ] && [ "$go_table" = "$script_table" ]; }
 check "the provider table matches lego/types/v1alpha1/managed_oidc.go" same_table

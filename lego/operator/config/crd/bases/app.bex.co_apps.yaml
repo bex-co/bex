@@ -1321,6 +1321,24 @@ spec:
                       belongs to.
                     format: int64
                     type: integer
+                  mongodbAtlas:
+                    description: |-
+                      MongoDBAtlas is the release's MongoDB Atlas input, set when its
+                      environment sets MONGODB_ATLAS_OIDC_AUDIENCE, blank included: the
+                      audience the token is minted for, or why the value cannot be one
+                      (Refused, and then Providers leaves mongodb-atlas out).
+                    properties:
+                      audience:
+                        description: |-
+                          Audience is the trimmed MONGODB_ATLAS_OIDC_AUDIENCE, as written: the
+                          token's aud claim.
+                        type: string
+                      refused:
+                        description: |-
+                          Refused is why the variable cannot be an audience, as the deploy log
+                          says it. The release then mounts no MongoDB Atlas token.
+                        type: string
+                    type: object
                   planAllowed:
                     description: |-
                       PlanAllowed records that the App carried LabelManagedOIDC when the
@@ -2041,6 +2059,24 @@ spec:
                       belongs to.
                     format: int64
                     type: integer
+                  mongodbAtlas:
+                    description: |-
+                      MongoDBAtlas is the release's MongoDB Atlas input, set when its
+                      environment sets MONGODB_ATLAS_OIDC_AUDIENCE, blank included: the
+                      audience the token is minted for, or why the value cannot be one
+                      (Refused, and then Providers leaves mongodb-atlas out).
+                    properties:
+                      audience:
+                        description: |-
+                          Audience is the trimmed MONGODB_ATLAS_OIDC_AUDIENCE, as written: the
+                          token's aud claim.
+                        type: string
+                      refused:
+                        description: |-
+                          Refused is why the variable cannot be an audience, as the deploy log
+                          says it. The release then mounts no MongoDB Atlas token.
+                        type: string
+                    type: object
                   planAllowed:
                     description: |-
                       PlanAllowed records that the App carried LabelManagedOIDC when the

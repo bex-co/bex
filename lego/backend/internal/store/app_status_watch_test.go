@@ -571,10 +571,22 @@ func TestStatusWatchWakesTheMinterOnlyWhenAReleaseStartsMountingTokens(t *testin
 	next(func(a *appv1alpha1.App) {
 		a.Status.ManagedOIDC.GCP = &appv1alpha1.ManagedOIDCGCP{WorkloadIdentityProvider: "projects/1/locations/global/workloadIdentityPools/p/providers/served"}
 	})
+	// w41/m6: so does the MongoDB Atlas audience a restored template carries;
+	// the same audience again does not.
+	next(func(a *appv1alpha1.App) {
+		a.Status.ManagedOIDC.Providers = []string{"aws", "gcp", "mongodb-atlas"}
+		a.Status.ManagedOIDC.MongoDBAtlas = &appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-canceled"}
+	})
+	next(func(a *appv1alpha1.App) {
+		a.Status.ManagedOIDC.MongoDBAtlas = &appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-prod"}
+	})
+	next(func(a *appv1alpha1.App) {
+		a.Status.ManagedOIDC.MongoDBAtlas = &appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-prod"}
+	})
 	waitFor(t, "the projector's kicks", func() bool { return kicks.Load() >= 2 })
-	waitFor(t, "the minter's kicks", func() bool { return minter.Load() >= 4 })
+	waitFor(t, "the minter's kicks", func() bool { return minter.Load() >= 6 })
 	time.Sleep(50 * time.Millisecond)
-	if got := minter.Load(); got != 4 {
-		t.Fatalf("minter kicks = %d, want 4: release 2 starts mounting, release 3, GCP added, GCP inputs restored", got)
+	if got := minter.Load(); got != 6 {
+		t.Fatalf("minter kicks = %d, want 6: release 2 starts mounting, release 3, GCP added, GCP inputs restored, Atlas added, Atlas audience restored", got)
 	}
 }

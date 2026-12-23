@@ -266,9 +266,13 @@ func TestAServiceWithSeveralProvidersGetsOneTokenPerAudience(t *testing.T) {
 	m := NewMinter(cl, f.issuer)
 	m.Now = f.clock.Now
 	gcpInputs := appv1alpha1.ManagedOIDCGCP{WorkloadIdentityProvider: gcpProvider}
+	atlasInputs := appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-prod"}
 	audienceOf := func(p appv1alpha1.ManagedOIDCProvider) string {
-		if p.Name == appv1alpha1.ManagedOIDCGCPName {
+		switch p.Name {
+		case appv1alpha1.ManagedOIDCGCPName:
 			return gcpInputs.Audience()
+		case appv1alpha1.ManagedOIDCMongoDBAtlasName:
+			return atlasInputs.Audience
 		}
 		return p.Audience
 	}
@@ -280,6 +284,7 @@ func TestAServiceWithSeveralProvidersGetsOneTokenPerAudience(t *testing.T) {
 		}
 		cur.Status.ManagedOIDC.Providers = names
 		cur.Status.ManagedOIDC.GCP = &gcpInputs
+		cur.Status.ManagedOIDC.MongoDBAtlas = &atlasInputs
 		cur.Status.ManagedOIDC.Generation++
 		if err := cl.Status().Update(ctx, &cur); err != nil {
 			t.Fatal(err)
@@ -301,9 +306,9 @@ func TestAServiceWithSeveralProvidersGetsOneTokenPerAudience(t *testing.T) {
 	pass()
 	f.clock.advance(RefreshAfter / 2)
 	f.reload(t)
-	setProviders("aws", "gcp", "anthropic", "openai")
+	setProviders("aws", "gcp", "anthropic", "openai", "mongodb-atlas")
 	s := pass()
-	if got, want := keysOf(s), []string{"anthropic-token", "anthropic.jwt", "aws-token", "aws.jwt", "gcp-credentials-jwt.json", "gcp-credentials.json", "gcp-token", "gcp.jwt", "openai-token", "openai.jwt"}; !slices.Equal(got, want) {
+	if got, want := keysOf(s), []string{"anthropic-token", "anthropic.jwt", "aws-token", "aws.jwt", "gcp-credentials-jwt.json", "gcp-credentials.json", "gcp-token", "gcp.jwt", "mongodb-atlas-token", "mongodb-atlas.jwt", "openai-token", "openai.jwt"}; !slices.Equal(got, want) {
 		t.Fatalf("a provider added at a deploy: Secret keys = %v, want %v at once", got, want)
 	}
 
@@ -427,6 +432,174 @@ func TestAGCPReleaseGetsItsCredentialConfigurationBesideItsToken(t *testing.T) {
 	}
 	if after, _ := tokenSecret(t, cl, "web"); string(after.Data["gcp-token"]) != string(before.Data["gcp-token"]) {
 		t.Fatal("a release without GCP inputs changed the token the service reads")
+	}
+}
+
+// TestAMongoDBAtlasReleaseGetsATokenForItsOwnAudience (w41/m6, ADR116 D13):
+// the token at mongodb-atlas.jwt is for the audience the release recorded
+// from MONGODB_ATLAS_OIDC_AUDIENCE, with D3's other claims. A redeploy with
+// another audience is minted on the next pass, not when the token ages out;
+// a release whose audience was refused mints nothing, and one recorded
+// without an audience keeps the old token and fails the pass instead of
+// minting for nobody.
+func TestAMongoDBAtlasReleaseGetsATokenForItsOwnAudience(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	app := optedIn("web", srvA)
+	app.Status.ManagedOIDC.Providers = []string{"mongodb-atlas"}
+	app.Status.ManagedOIDC.RenderFileNames = true
+	app.Status.ManagedOIDC.MongoDBAtlas = &appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-prod"}
+	cl := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(app).WithStatusSubresource(app).Build()
+	m := NewMinter(cl, f.issuer)
+	m.Now = f.clock.Now
+	p, err := oidc.NewProvider(ctx, f.base+"/"+wsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(raw []byte, audience string) (*oidc.IDToken, error) {
+		return p.Verifier(&oidc.Config{ClientID: audience, SupportedSigningAlgs: []string{oidc.ES256}, Now: f.clock.Now}).Verify(ctx, string(raw))
+	}
+	pass := func() *corev1.Secret {
+		t.Helper()
+		f.reload(t)
+		if err := m.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+		s, ok := tokenSecret(t, cl, "web")
+		if !ok {
+			t.Fatal("no token Secret")
+		}
+		return s
+	}
+	redeploy := func(atlas *appv1alpha1.ManagedOIDCAtlas, providers ...string) {
+		t.Helper()
+		var cur appv1alpha1.App
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &cur); err != nil {
+			t.Fatal(err)
+		}
+		cur.Status.ManagedOIDC.Generation++
+		cur.Status.ManagedOIDC.Providers = providers
+		cur.Status.ManagedOIDC.MongoDBAtlas = atlas
+		if err := cl.Status().Update(ctx, &cur); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := pass()
+	if got := slices.Sorted(maps.Keys(s.Data)); !slices.Equal(got, []string{"mongodb-atlas-token", "mongodb-atlas.jwt"}) {
+		t.Fatalf("Secret keys = %v, want the token under mongodb-atlas.jwt and its legacy key", got)
+	}
+	if string(s.Data["mongodb-atlas-token"]) != string(s.Data["mongodb-atlas.jwt"]) {
+		t.Fatal("the legacy key must hold the same token")
+	}
+	idt, err := verify(s.Data["mongodb-atlas.jwt"], "mongodb-atlas-prod")
+	if err != nil {
+		t.Fatalf("the Atlas token does not verify for its audience: %v", err)
+	}
+	wantSub := "workspace:" + wsA + ":environment:" + evmA + ":service:" + srvA
+	if idt.Issuer != f.base+"/"+wsA || idt.Subject != wantSub || !slices.Equal(idt.Audience, []string{"mongodb-atlas-prod"}) || idt.Expiry.Sub(idt.IssuedAt) != time.Hour {
+		t.Fatalf("token iss %q sub %q aud %v life %v; want the workspace's issuer, %q, [mongodb-atlas-prod], 1h",
+			idt.Issuer, idt.Subject, idt.Audience, idt.Expiry.Sub(idt.IssuedAt), wantSub)
+	}
+	for _, other := range []string{"sts.amazonaws.com", "api.openai.com", "mongodb-atlas-staging"} {
+		if _, err := verify(s.Data["mongodb-atlas.jwt"], other); err == nil {
+			t.Errorf("the Atlas token verifies for %s", other)
+		}
+	}
+	first := issued(t, s)
+
+	// A redeploy with another audience, a minute later: minted at once.
+	f.clock.advance(time.Minute)
+	redeploy(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-staging"}, "mongodb-atlas")
+	s = pass()
+	if issued(t, s) == first {
+		t.Fatal("a new audience kept the old token until it aged out")
+	}
+	if _, err := verify(s.Data["mongodb-atlas.jwt"], "mongodb-atlas-staging"); err != nil {
+		t.Fatalf("the re-minted token does not verify for the new audience: %v", err)
+	}
+	if string(s.Data["mongodb-atlas-token"]) != string(s.Data["mongodb-atlas.jwt"]) {
+		t.Fatal("the legacy key kept the old audience's token")
+	}
+	second := issued(t, s)
+
+	// The same audience at the next deploy keeps the token while it is fresh.
+	f.clock.advance(time.Minute)
+	redeploy(&appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-staging"}, "mongodb-atlas")
+	if s = pass(); issued(t, s) != second {
+		t.Fatal("an unchanged audience was re-minted before RefreshAfter")
+	}
+
+	// Recorded without an audience: the pass fails and the file stays.
+	redeploy(nil, "mongodb-atlas")
+	f.reload(t)
+	if err := m.Pass(ctx); err == nil {
+		t.Fatal("a release that mounts MongoDB Atlas with no recorded audience passed without an error")
+	}
+	if after, _ := tokenSecret(t, cl, "web"); string(after.Data["mongodb-atlas.jwt"]) != string(s.Data["mongodb-atlas.jwt"]) {
+		t.Fatal("a release without an audience changed the token the service reads")
+	}
+}
+
+// A build's MongoDB Atlas token is for the audience its own decision
+// recorded, which may differ from the running release's: the build's
+// Secret and the release's each carry their own (D12, D13).
+func TestABuildsMongoDBAtlasTokenIsForTheBuildsAudience(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	app := optedIn("web", srvA)
+	app.Status.Phase = appv1alpha1.PhaseBuilding
+	app.Status.ManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 3, Providers: []string{"mongodb-atlas"}, PlanAllowed: true, RenderFileNames: true,
+		MongoDBAtlas: &appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-prod"}}
+	app.Status.BuildManagedOIDC = &appv1alpha1.ManagedOIDCStatus{Generation: 4, Providers: []string{"mongodb-atlas"}, PlanAllowed: true, RenderFileNames: true,
+		MongoDBAtlas: &appv1alpha1.ManagedOIDCAtlas{Audience: "mongodb-atlas-next"}}
+	cl := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(app).Build()
+	m := NewMinter(cl, f.issuer)
+	m.Now = f.clock.Now
+	if err := m.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var build corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: wsA, Name: appv1alpha1.ManagedOIDCBuildSecretName("web")}, &build); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(build.Data)); !slices.Equal(got, []string{"mongodb-atlas.jwt"}) {
+		t.Fatalf("build Secret keys = %v, want mongodb-atlas.jwt alone", got)
+	}
+	runtime, _ := tokenSecret(t, cl, "web")
+	p, err := oidc.NewProvider(ctx, f.base+"/"+wsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		token    []byte
+		audience string
+	}{
+		"build":   {build.Data["mongodb-atlas.jwt"], "mongodb-atlas-next"},
+		"runtime": {runtime.Data["mongodb-atlas.jwt"], "mongodb-atlas-prod"},
+	} {
+		if _, err := p.Verifier(&oidc.Config{ClientID: tc.audience, SupportedSigningAlgs: []string{oidc.ES256}, Now: f.clock.Now}).Verify(ctx, string(tc.token)); err != nil {
+			t.Errorf("the %s token does not verify for %s: %v", name, tc.audience, err)
+		}
+	}
+}
+
+// A release whose MONGODB_ATLAS_OIDC_AUDIENCE was refused records why and
+// leaves mongodb-atlas out of its providers: nothing is minted for it.
+func TestARefusedMongoDBAtlasAudienceMintsNothing(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	app := optedIn("web", srvA)
+	app.Status.ManagedOIDC.Providers = nil
+	app.Status.ManagedOIDC.MongoDBAtlas = &appv1alpha1.ManagedOIDCAtlas{Refused: "MONGODB_ATLAS_OIDC_AUDIENCE is empty, so no MongoDB Atlas identity token is mounted"}
+	cl := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(app).Build()
+	m := NewMinter(cl, f.issuer)
+	m.Now = f.clock.Now
+	if err := m.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tokenSecret(t, cl, "web"); ok {
+		t.Fatal("a refused audience got a token Secret")
 	}
 }
 

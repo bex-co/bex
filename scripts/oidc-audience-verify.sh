@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # oidc-audience-verify.sh — prove each Managed OIDC token a running service
 # holds is accepted only where its own provider's audience is expected
-# (docs/ADR116-managed-oidc.md D10, w2/m478 t003; GCP: D11, w2/m479).
+# (docs/ADR116-managed-oidc.md D10, w2/m478 t003; GCP: D11, w2/m479;
+# MongoDB Atlas: D13, w41/m6).
 #
 #   KUBECONFIG=<app cluster kubeconfig> bash scripts/oidc-audience-verify.sh <tea-…> <srv-…>
 #
 # The service must set the triggers of at least two providers (AWS_ROLE_ARN,
 # GCP_WORKLOAD_IDENTITY_PROVIDER, ANTHROPIC_FEDERATION_RULE_ID,
-# OPENAI_IDENTITY_PROVIDER_ID) in a Pro-or-higher workspace, be deployed
-# since, and run an image with sh and cat (as an SSH session needs).
+# OPENAI_IDENTITY_PROVIDER_ID, MONGODB_ATLAS_OIDC_AUDIENCE) in a Pro-or-higher
+# workspace, be deployed since, and run an image with sh and cat (as an SSH
+# session needs).
 #
 # 1. In a running instance, for every provider: when its trigger is set, its
 #    file variable names /var/lib/render/oidc/<file>, the file cannot be
@@ -18,7 +20,10 @@
 #    is not, the file variable is unset. Every token carries the same sub.
 #    GCP's variable names its credential configuration instead: an
 #    external_account file naming the token file and the provider's full
-#    resource name, whose https: form is the token's audience.
+#    resource name, whose https: form is the token's audience. MongoDB
+#    Atlas's audience is MONGODB_ATLAS_OIDC_AUDIENCE itself, trimmed; a value
+#    Render refuses (empty, over 255 bytes, or reserved for another provider)
+#    must leave MONGODB_ATLAS_IDENTITY_TOKEN_FILE unset.
 # 2. For each mounted provider, a MinIO STS trusting <issuer base>/<tea> for
 #    that provider's audience (scripts/lib/oidc-sts.sh) issues credentials for
 #    that provider's token and refuses every other provider's, so a token
@@ -51,14 +56,44 @@ issuer="$base/$workspace"
 namespace=${APP_NAMESPACE:-$workspace}
 
 # One line per provider: name, trigger, file variable, token file, audience
-# (- when the credential configuration fixes it), credential configuration.
-# The same table as ManagedOIDCProviders in
-# lego/types/v1alpha1/managed_oidc.go; scripts/oidc-audience-verify.test.sh
-# fails when the two drift.
+# (- when the credential configuration fixes it, = when it is the trigger's
+# own value), credential configuration. The same table as
+# ManagedOIDCProviders in lego/types/v1alpha1/managed_oidc.go;
+# scripts/oidc-audience-verify.test.sh fails when the two drift.
 providers="aws AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE aws.jwt sts.amazonaws.com
 gcp GCP_WORKLOAD_IDENTITY_PROVIDER GOOGLE_APPLICATION_CREDENTIALS gcp.jwt - gcp-credentials.json
 anthropic ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN_FILE anthropic.jwt api.anthropic.com
-openai OPENAI_IDENTITY_PROVIDER_ID OPENAI_IDENTITY_TOKEN_FILE openai.jwt api.openai.com"
+openai OPENAI_IDENTITY_PROVIDER_ID OPENAI_IDENTITY_TOKEN_FILE openai.jwt api.openai.com
+mongodb-atlas MONGODB_ATLAS_OIDC_AUDIENCE MONGODB_ATLAS_IDENTITY_TOKEN_FILE mongodb-atlas.jwt ="
+
+# trim prints $1 without its leading and trailing whitespace.
+trim() {
+  local v=$1
+  v=${v#"${v%%[![:space:]]*}"}
+  printf %s "${v%"${v##*[![:space:]]}"}"
+}
+
+# atlas_refusal prints why Render refuses $1, a trimmed
+# MONGODB_ATLAS_OIDC_AUDIENCE, and fails when it does not: empty, over 255
+# bytes, or reserved for another provider once lower-cased and stripped of
+# one http(s) scheme, a leading // and trailing slashes.
+atlas_refusal() {
+  local a=$1 n
+  if [ -z "$a" ]; then
+    echo "empty"
+  elif [ "$(printf %s "$a" | LC_ALL=C wc -c | tr -d ' ')" -gt 255 ]; then
+    echo "over 255 bytes"
+  else
+    n=$(printf %s "$a" | tr '[:upper:]' '[:lower:]')
+    case "$n" in https://*) n=${n#https://} ;; http://*) n=${n#http://} ;; esac
+    n=${n#//}
+    while [ "${n%/}" != "$n" ]; do n=${n%/}; done
+    case "$n" in
+      sts.amazonaws.com | api.anthropic.com | api.openai.com | iam.googleapis.com | iam.googleapis.com/*) echo "reserved ($n)" ;;
+      *) return 1 ;;
+    esac
+  fi
+}
 
 failures=0
 pass() { echo "PASS: $*"; }
@@ -93,6 +128,17 @@ while read -r name trigger file_env file audience config <&3; do
   fi
   set_to=$(in_pod "printf %s \"\${$trigger:-}\"")
   path=$(in_pod "printf %s \"\${$file_env:-}\"")
+  if [ "$audience" = "=" ]; then
+    audience=$(trim "$set_to")
+    if [ -n "$set_to" ] && refused=$(atlas_refusal "$audience"); then
+      if [ -z "$path" ]; then
+        pass "$name: $trigger is $refused, and $file_env is not set"
+      else
+        fail "$name: $trigger is $refused, but $file_env=$path"
+      fi
+      continue
+    fi
+  fi
   if [ -z "${set_to//[[:space:]]/}" ]; then
     if [ -z "$path" ]; then
       pass "$name: $trigger is not set, and neither is $file_env"

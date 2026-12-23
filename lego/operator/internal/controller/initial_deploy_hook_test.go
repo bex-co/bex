@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -491,6 +492,42 @@ func TestInitialDeployHookMountsTheServiceDisk(t *testing.T) {
 	for _, v := range step.Spec.Template.Spec.Volumes {
 		if v.PersistentVolumeClaim != nil {
 			t.Fatalf("the pre-deploy Job mounts the disk: %+v", v)
+		}
+	}
+}
+
+// docs/ADR116-managed-oidc.md D9, D13 (w41/m6): the hook copies the
+// instance's template, so it reads the release's Managed OIDC tokens where
+// the instance does, MongoDB Atlas's included, under the same variables.
+func TestInitialDeployHookReadsTheReleasesManagedOIDCTokens(t *testing.T) {
+	app := hookApp()
+	app.Labels = map[string]string{appv1alpha1.LabelManagedOIDC: appv1alpha1.ManagedOIDCEnabled}
+	app.Spec.Env = []appv1alpha1.EnvVar{{Name: "AWS_ROLE_ARN", Value: "arn:aws:iam::123456789012:role/seed"}, {Name: "MONGODB_ATLAS_OIDC_AUDIENCE", Value: "mongodb-atlas-prod"}}
+	r, cl, nn := lifecycleFixture(t, app)
+	goLive(t, r, cl, nn, 1)
+	hook, ok := storedJob(t, cl, hookJobKey(1))
+	if !ok {
+		t.Fatal("no hook Job")
+	}
+	pod := hook.Spec.Template.Spec
+	var items []corev1.KeyToPath
+	for _, v := range pod.Volumes {
+		if v.Name == managedOIDCVolumeName && v.Secret != nil && v.Secret.SecretName == appv1alpha1.ManagedOIDCSecretName("web") {
+			items = v.Secret.Items
+		}
+	}
+	if want := []corev1.KeyToPath{{Key: "aws.jwt", Path: "aws.jwt"}, {Key: "mongodb-atlas.jwt", Path: "mongodb-atlas.jwt"}}; !slices.Equal(items, want) {
+		t.Fatalf("hook token volume items = %v, want %v", items, want)
+	}
+	c := pod.Containers[0]
+	if !slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+		return m.Name == managedOIDCVolumeName && m.MountPath == appv1alpha1.ManagedOIDCMountPath && m.ReadOnly
+	}) {
+		t.Fatalf("hook mounts %v, want the read-only token directory", c.VolumeMounts)
+	}
+	for name, path := range map[string]string{"AWS_WEB_IDENTITY_TOKEN_FILE": "/var/lib/render/oidc/aws.jwt", "MONGODB_ATLAS_IDENTITY_TOKEN_FILE": "/var/lib/render/oidc/mongodb-atlas.jwt"} {
+		if !slices.Contains(c.Env, corev1.EnvVar{Name: name, Value: path}) {
+			t.Errorf("hook env lacks %s=%s", name, path)
 		}
 	}
 }

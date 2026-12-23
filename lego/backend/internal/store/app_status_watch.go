@@ -138,8 +138,9 @@ func (w *AppStatusWatch) watchOnce(ctx context.Context) error {
 }
 
 // kickManagedOIDC calls ManagedOIDCKick when app's release mounts tokens
-// for a generation, providers or GCP inputs (a cancel restores a served
-// release's within the same generation) the watch has not seen it mount, or
+// for a generation, providers, GCP inputs or MongoDB Atlas audience (a cancel
+// restores a served release's within the same generation) the watch has not
+// seen it mount, or
 // when its native build starts needing tokens (docs/ADR116-managed-oidc.md
 // D12): the build's preparer waits for them.
 func (w *AppStatusWatch) kickManagedOIDC(app *appv1alpha1.App) {
@@ -160,7 +161,7 @@ func (w *AppStatusWatch) kickManagedOIDC(app *appv1alpha1.App) {
 }
 
 // mountsKey identifies the tokens a decision mounts: none, or its
-// generation, providers and GCP inputs.
+// generation, providers, GCP inputs and MongoDB Atlas audience.
 func mountsKey(st *appv1alpha1.ManagedOIDCStatus) string {
 	mounted := st.Mounted()
 	if len(mounted) == 0 {
@@ -169,6 +170,9 @@ func mountsKey(st *appv1alpha1.ManagedOIDCStatus) string {
 	key := fmt.Sprintf("%d:%v", st.Generation, mounted)
 	if st.GCP != nil {
 		key += ":" + st.GCP.WorkloadIdentityProvider + ":" + st.GCP.ServiceAccountEmail
+	}
+	if st.MongoDBAtlas != nil {
+		key += fmt.Sprintf(":atlas %q", st.MongoDBAtlas.Audience)
 	}
 	return key
 }

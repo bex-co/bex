@@ -98,4 +98,51 @@ func TestManagedOIDCRefusalIsALineInTheDeployThatAskedForIt(t *testing.T) {
 	if want := "==> Managed OIDC requires a Pro workspace or higher: GCP_WORKLOAD_IDENTITY_PROVIDER is set, but no identity token is mounted"; !slices.Contains(got, want) {
 		t.Errorf("a Hobby release asking for GCP: log %q\nwant the line %q", got, want)
 	}
+
+	// w41/m6: a MONGODB_ATLAS_OIDC_AUDIENCE Render would refuse mints
+	// nothing, and the deploy names the variable and why: in a Pro workspace
+	// beside the providers it mounts, and below Pro after the plan line.
+	const notMounted = ", so no MongoDB Atlas identity token is mounted"
+	for value, line := range map[string]string{
+		"   ":                             "==> MONGODB_ATLAS_OIDC_AUDIENCE is empty" + notMounted,
+		strings.Repeat("a", 300):          "==> MONGODB_ATLAS_OIDC_AUDIENCE is 300 bytes long, more than the 255 an audience may have" + notMounted,
+		"HTTPS://API.OpenAI.com/":         "==> MONGODB_ATLAS_OIDC_AUDIENCE is reserved for OpenAI (api.openai.com)" + notMounted,
+		"//iam.googleapis.com/projects/1": "==> MONGODB_ATLAS_OIDC_AUDIENCE is reserved for Google Cloud (iam.googleapis.com and its /... namespace)" + notMounted,
+	} {
+		atlas := appv1alpha1.NewManagedOIDCAtlas(value)
+		got = read(&appv1alpha1.ManagedOIDCStatus{Generation: 2, Providers: []string{"aws"}, PlanAllowed: true, MongoDBAtlas: &atlas}, "dep-second")
+		want = []string{"==> Deploy queued", "==> Rolling out the current release", line, rendersLive}
+		if !slices.Equal(got, want) {
+			t.Errorf("a Pro release with MONGODB_ATLAS_OIDC_AUDIENCE=%q: log %q\nwant %q", value, got, want)
+		}
+		got = read(&appv1alpha1.ManagedOIDCStatus{Generation: 2, Providers: []string{"aws"}, MongoDBAtlas: &atlas}, "dep-second")
+		want = []string{"==> Deploy queued", "==> Rolling out the current release", refused, line, rendersLive}
+		if !slices.Equal(got, want) {
+			t.Errorf("a Hobby release with MONGODB_ATLAS_OIDC_AUDIENCE=%q: log %q\nwant %q", value, got, want)
+		}
+	}
+	// Both refusals of one release, GCP's first, as the providers mount.
+	atlas := appv1alpha1.NewManagedOIDCAtlas("sts.amazonaws.com")
+	got = read(&appv1alpha1.ManagedOIDCStatus{Generation: 2, PlanAllowed: true, GCP: &gcp, MongoDBAtlas: &atlas}, "dep-second")
+	want = []string{"==> Deploy queued", "==> Rolling out the current release", projectID,
+		"==> MONGODB_ATLAS_OIDC_AUDIENCE is reserved for AWS (sts.amazonaws.com)" + notMounted, rendersLive}
+	if !slices.Equal(got, want) {
+		t.Errorf("a release refused for GCP and Atlas: log %q\nwant %q", got, want)
+	}
+	// Below Pro, a good audience is named on the plan line, alone or beside
+	// AWS; mounted, it says nothing.
+	good := appv1alpha1.NewManagedOIDCAtlas("mongodb-atlas-prod")
+	for providers, want := range map[string]string{
+		"mongodb-atlas":     "==> Managed OIDC requires a Pro workspace or higher: MONGODB_ATLAS_OIDC_AUDIENCE is set, but no identity token is mounted",
+		"aws mongodb-atlas": "==> Managed OIDC requires a Pro workspace or higher: AWS_ROLE_ARN and MONGODB_ATLAS_OIDC_AUDIENCE are set, but no identity token is mounted",
+	} {
+		got := read(&appv1alpha1.ManagedOIDCStatus{Generation: 2, Providers: strings.Fields(providers), MongoDBAtlas: &good}, "dep-second")
+		if !slices.Contains(got, want) {
+			t.Errorf("a Hobby release asking for %s: log %q\nwant the line %q", providers, got, want)
+		}
+	}
+	got = read(&appv1alpha1.ManagedOIDCStatus{Generation: 2, Providers: []string{"mongodb-atlas"}, PlanAllowed: true, MongoDBAtlas: &good}, "dep-second")
+	if want := []string{"==> Deploy queued", "==> Rolling out the current release", rendersLive}; !slices.Equal(got, want) {
+		t.Errorf("a mounted Atlas audience: log %q\nwant %q", got, want)
+	}
 }

@@ -34,6 +34,9 @@ func TestManagedOIDCProvidersAreRendersVariables(t *testing.T) {
 		{"gcp", "GCP_WORKLOAD_IDENTITY_PROVIDER", "GOOGLE_APPLICATION_CREDENTIALS", ""},
 		{"anthropic", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_IDENTITY_TOKEN_FILE", "api.anthropic.com"},
 		{"openai", "OPENAI_IDENTITY_PROVIDER_ID", "OPENAI_IDENTITY_TOKEN_FILE", "api.openai.com"},
+		// Atlas's audience is each release's MONGODB_ATLAS_OIDC_AUDIENCE
+		// (ManagedOIDCAtlas.Audience).
+		{"mongodb-atlas", "MONGODB_ATLAS_OIDC_AUDIENCE", "MONGODB_ATLAS_IDENTITY_TOKEN_FILE", ""},
 	}
 	if len(ManagedOIDCProviders) != len(want) {
 		t.Fatalf("%d providers, want %d", len(ManagedOIDCProviders), len(want))
@@ -48,6 +51,9 @@ func TestManagedOIDCProvidersAreRendersVariables(t *testing.T) {
 		wantPath := p.Path()
 		if w.name == "gcp" {
 			wantPath = ManagedOIDCMountPath + "/gcp-credentials.json"
+		}
+		if w.name == "mongodb-atlas" && wantPath != "/var/lib/render/oidc/mongodb-atlas.jwt" {
+			t.Errorf("mongodb-atlas: token path %q, want Render's /var/lib/render/oidc/mongodb-atlas.jwt", wantPath)
 		}
 		if got := p.FileEnvPath(); got != wantPath {
 			t.Errorf("%s: %s = %q, want %q", p.Name, p.FileEnv, got, wantPath)
@@ -66,8 +72,8 @@ func TestManagedOIDCProvidersNeverShareATokenOrAFile(t *testing.T) {
 	seen := map[string]map[string]string{"name": {}, "trigger": {}, "file variable": {}, "file": {}, "audience": {}}
 	for _, p := range ManagedOIDCProviders {
 		fields := map[string]string{"name": p.Name, "trigger": p.Trigger, "file variable": p.FileEnv, "audience": p.Audience}
-		if p.Name == ManagedOIDCGCPName {
-			delete(fields, "audience") // each release's own (ManagedOIDCGCP)
+		if p.Name == ManagedOIDCGCPName || p.Name == ManagedOIDCMongoDBAtlasName {
+			delete(fields, "audience") // each release's own (ManagedOIDCGCP, ManagedOIDCAtlas)
 		}
 		for field, v := range fields {
 			if v == "" {
