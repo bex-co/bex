@@ -8,7 +8,7 @@
 
 ## Inbox
 
-- [ ] **008** — [A bex-api restart no longer makes the first bandwidth read of a service re-read the whole month](008.md) (~1h) ← found by w27/m1134 on production, 2026-12-23: 0.71 s at five days of history, growing about 0.15 s a day
+- [ ] **008** — **BLOCKED (pin must carry `6826b4e895`; then a `/loopx w27` run times the busiest service's first read on a new pod, on production, and closes it)** — [A bex-api restart no longer makes the first bandwidth read of a service re-read the whole month](blocked/008.md) (~1h) ← found by w27/m1134 on production, 2026-12-23: 0.71 s at five days of history, growing about 0.15 s a day. Shipped: the hours a replica reads are kept in bex-db, and a first read over them takes 0.007 s of production Prometheus's time from a local checkout
 - [ ] **009** — [Prometheus stops storing the Traefik and cAdvisor series nothing reads](009.md) (~1h) ← found by w27/m1135/t004 on production, 2026-12-23: about 23,900 of 79,900 active series
 
 ## Closed

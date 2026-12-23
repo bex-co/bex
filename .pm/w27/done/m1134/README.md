@@ -108,7 +108,7 @@ Both are inside their targets on the longest window there is.
 | 5, busiest service | Month to date: 0.71 s of Prometheus time on a replica's first read and 0.009 s later (under 1 s). 30-day chart: 0.64 s and 0.005 s (under 2 s), with w27/004's change live |
 | 6, billing | `queryEgressSourcesEvidence` last changed on 2026-11-17, before this milestone |
 
-**What this does not show.** Prometheus holds 5.2 days since its rebuild, not 30, so no read here covers a full window. A later read does not grow with the history, but a replica's first one does, by about 0.15 s a day for the busiest service. At that rate it passes 1 s within days and nears 4.5 s for a 31-day month, and the p95 may pass 0.5 s with it. [w27/008](../../008.md) owns that.
+**What this does not show.** Prometheus holds 5.2 days since its rebuild, not 30, so no read here covers a full window. A later read does not grow with the history, but a replica's first one does, by about 0.15 s a day for the busiest service. At that rate it passes 1 s within days and nears 4.5 s for a 31-day month, and the p95 may pass 0.5 s with it. [w27/008](../../blocked/008.md) owns that.
 
 ## Source + Goal linkage
 
