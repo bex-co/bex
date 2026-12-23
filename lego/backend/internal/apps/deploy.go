@@ -2347,10 +2347,10 @@ func uniqueMatching[T any](items []T, match func(*T) bool) (found *T, duplicate 
 // Blueprint path cannot drift from the create paths. Every stack apply
 // (deployParsedStack) and preflight (Blueprint create/sync) shares it. An
 // existing resource whose entry omits plan is judged on the plan the apply
-// keeps (stackAtKeptPlans, w33/006), read through snap. Custom domains past
+// keeps (stackAtKeptSettings, w33/006), read through snap. Custom domains past
 // the plan's allowance ask too (requireStackDomainPayment).
 func (s *Service) requireStackBilling(ctx context.Context, st parsedStack, snap *workspaceSnapshot, actions []BlueprintPlanAction) error {
-	kept, err := s.stackAtKeptPlans(ctx, st, snap)
+	kept, err := s.stackAtKeptSettings(ctx, st, snap)
 	if err != nil {
 		return err
 	}

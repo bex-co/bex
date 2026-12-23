@@ -36,8 +36,9 @@ import (
 // the paid default, omitted database plan ⇒ basic-256mb, omitted Key Value
 // plan ⇒ starter, omitted database storage ⇒ the plan's volume floor); the
 // parse has already written both datastore plan defaults into each spec.
-// Those are create defaults: callers pass stackAtKeptPlans, so an existing
-// resource whose entry omits plan is priced on the plan it keeps.
+// Those are create defaults: callers pass stackAtKeptSettings, so an existing
+// resource is priced with the plan, disk, scaling, storage, standby and
+// replicas it keeps where its entry omits them.
 // Static sites run no instance, so they carry no line; a persistent service
 // disk rides its service's line as a provisioned-storage figure (ADR082 D8).
 // Free tiers and runtime-dependent costs (cron, autoscaling, multi-instance)
@@ -102,30 +103,31 @@ func blueprintEstimatedPricing(st parsedStack) *pricing.MonthlyEstimate {
 	return &est
 }
 
-// stackAtKeptPlans is st with each entry that names an existing resource and
-// omits plan on that resource's own plan (w33/006). The parse writes each
-// kind's create default into a plan-less entry, but a sync or adopt keeps an
-// existing resource's plan when the file omits it, as Render "retains the
-// current compute plan for an existing service" (the plan row of
-// BlueprintServiceFieldPolicies, ApplyBlueprintDatabaseSpec,
-// ApplyBlueprintKeyValueSpec). The default is what a create costs, not what
-// this apply leaves running, so the estimate and the paid-intent gate both
-// read this stack. Existence is the apply's own lookup: the snapshot's
-// services by manifest name, a datastore by its unique display name. Only a
-// kind with a plan-less entry is listed; without a cluster client nothing
-// exists. st itself is not changed: the apply writes from the parse.
-func (s *Service) stackAtKeptPlans(ctx context.Context, st parsedStack, snap *workspaceSnapshot) (parsedStack, error) {
+// stackAtKeptSettings is st with each entry that names an existing resource on
+// that resource's own billed settings where the entry omits them: the plan
+// (w33/006), a service's disk, instance count and autoscaling, and a
+// Postgres's storage, standby and read replicas (w34-routine/339). The parse
+// writes each kind's create default, or nothing, into an omitted field, but a
+// sync or adopt keeps an existing resource's value, as Render "retains the
+// current compute plan for an existing service" (BlueprintServiceFieldPolicies,
+// ApplyBlueprintDatabaseSpec, ApplyBlueprintKeyValueSpec). The default is what
+// a create costs, not what this apply leaves running, so the estimate and the
+// paid-intent gate both read this stack. Existence is the apply's own lookup:
+// the snapshot's services by manifest name, a datastore by its unique display
+// name. Without a cluster client nothing exists. st itself is not changed: the
+// apply writes from the parse.
+func (s *Service) stackAtKeptSettings(ctx context.Context, st parsedStack, snap *workspaceSnapshot) (parsedStack, error) {
 	if s.Client == nil {
 		return st, nil
 	}
-	omitsPlan := func(fields map[string]BlueprintField) bool {
-		_, declared := fields["plan"]
+	omits := func(fields map[string]BlueprintField, name string) bool {
+		_, declared := fields[name]
 		return !declared
 	}
 	// A service with no field record is re-applied whole, plan included
-	// (applyBlueprintServiceSpec), so only a recorded omission keeps its plan.
-	keepsServicePlan := func(svc parsedService) bool { return svc.fields != nil && omitsPlan(svc.fields) }
-	if slices.ContainsFunc(st.services, keepsServicePlan) {
+	// (applyBlueprintServiceSpec), so only a recorded omission keeps a setting.
+	recorded := func(svc parsedService) bool { return svc.fields != nil }
+	if slices.ContainsFunc(st.services, recorded) {
 		services, err := snap.services(ctx)
 		if err != nil {
 			return parsedStack{}, err
@@ -133,15 +135,37 @@ func (s *Service) stackAtKeptPlans(ctx context.Context, st parsedStack, snap *wo
 		st.services = slices.Clone(st.services)
 		for i := range st.services {
 			svc := &st.services[i]
-			if live := services[svc.req.Name]; live != nil && keepsServicePlan(*svc) {
+			live := services[svc.req.Name]
+			if live == nil || !recorded(*svc) {
+				continue
+			}
+			if omits(svc.fields, "plan") {
 				// An untiered service runs on the catalog default, as
 				// normalizeTierOrPlan reads an empty plan.
 				svc.req.Plan = cmp.Or(live.Spec.Tier, tiers.Compute.Default().ID)
 			}
+			if omits(svc.fields, "disk") {
+				svc.req.Disk = serviceDiskView(live.Spec.Disk)
+			}
+			// numInstances leaves autoscaling as it is, and is not applied
+			// beside a scaling block (probeBlueprintServiceSpec).
+			if omits(svc.fields, "scaling") {
+				if kept := autoscalingView(live); kept.Enabled {
+					svc.req.Autoscaling = &SetAutoscalingRequest{
+						MinInstances:        kept.MinInstances,
+						MaxInstances:        kept.MaxInstances,
+						TargetCPUPercent:    kept.TargetCPUPercent,
+						TargetMemoryPercent: kept.TargetMemoryPercent,
+					}
+				}
+			}
+			if omits(svc.fields, "numInstances") || !omits(svc.fields, "scaling") {
+				svc.req.Replicas = live.Spec.Replicas
+			}
 		}
 	}
 	tenantID, scoped := s.Tenant(ctx)
-	if slices.ContainsFunc(st.databases, func(db parsedDatabase) bool { return omitsPlan(db.fields) }) {
+	if len(st.databases) > 0 {
 		databases, err := snap.databases(ctx)
 		if err != nil {
 			return parsedStack{}, err
@@ -149,15 +173,27 @@ func (s *Service) stackAtKeptPlans(ctx context.Context, st parsedStack, snap *wo
 		st.databases = slices.Clone(st.databases)
 		for i := range st.databases {
 			db := &st.databases[i]
-			if !omitsPlan(db.fields) {
+			live, _ := uniqueDatabaseByDisplayName(databases.Items, scoped, tenantID, db.name)
+			if live == nil {
 				continue
 			}
-			if live, _ := uniqueDatabaseByDisplayName(databases.Items, scoped, tenantID, db.name); live != nil {
+			if omits(db.fields, "plan") {
 				db.spec.Plan = cmp.Or(live.Spec.Plan, tiers.Postgres.Default().ID)
+			}
+			if omits(db.fields, "diskSizeGB") {
+				// Storage never shrinks, so a plan change keeps the
+				// allocated size and raises it only to the new plan's floor.
+				db.spec.StorageGB = postgres.DatabaseStorageBaseline(live, db.spec.Plan)
+			}
+			if omits(db.fields, "highAvailability") {
+				db.spec.HighAvailability = live.Spec.HighAvailability
+			}
+			if omits(db.fields, "readReplicas") {
+				db.spec.ReadReplicas = slices.Clone(live.Spec.ReadReplicas)
 			}
 		}
 	}
-	if slices.ContainsFunc(st.keyValues, func(kv parsedKeyValue) bool { return omitsPlan(kv.fields) }) {
+	if slices.ContainsFunc(st.keyValues, func(kv parsedKeyValue) bool { return omits(kv.fields, "plan") }) {
 		keyValues, err := snap.keyValues(ctx)
 		if err != nil {
 			return parsedStack{}, err
@@ -165,7 +201,7 @@ func (s *Service) stackAtKeptPlans(ctx context.Context, st parsedStack, snap *wo
 		st.keyValues = slices.Clone(st.keyValues)
 		for i := range st.keyValues {
 			kv := &st.keyValues[i]
-			if !omitsPlan(kv.fields) {
+			if !omits(kv.fields, "plan") {
 				continue
 			}
 			if live, _ := uniqueKeyValueByDisplayName(keyValues.Items, scoped, tenantID, kv.name); live != nil {

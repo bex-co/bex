@@ -161,7 +161,7 @@ func TestKeptPlansKeepTheGateAndTheEstimateInAgreement(t *testing.T) {
 					t.Fatalf("create: %v", err)
 				}
 				st := parseBlueprintStackForTest(t, tc.top+":\n"+tc.entry("kept", ""))
-				kept, err := svc.stackAtKeptPlans(ctx, st, svc.newWorkspaceSnapshot(ctx))
+				kept, err := svc.stackAtKeptSettings(ctx, st, svc.newWorkspaceSnapshot(ctx))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -172,7 +172,7 @@ func TestKeptPlansKeepTheGateAndTheEstimateInAgreement(t *testing.T) {
 				}
 				// The parsed stack the apply writes from is left as parsed.
 				if !stackHasPaidPlan(st) {
-					t.Fatalf("stackAtKeptPlans changed the parsed stack: %+v", st)
+					t.Fatalf("stackAtKeptSettings changed the parsed stack: %+v", st)
 				}
 			})
 		}
@@ -187,8 +187,8 @@ func TestAServiceWithNoFieldRecordIsPricedAsParsed(t *testing.T) {
 	svc, _ := newTenantService(fakeWorkspace{"identity-a": "tea-a"}, existing)
 	ctx := paidGateContext()
 	st := parsedStack{services: []parsedService{{req: CreateRequest{Name: "web", Type: appv1alpha1.TypeWebService}}}}
-	kept, err := svc.stackAtKeptPlans(ctx, st, svc.newWorkspaceSnapshot(ctx))
+	kept, err := svc.stackAtKeptSettings(ctx, st, svc.newWorkspaceSnapshot(ctx))
 	if err != nil || !stackHasPaidPlan(kept) {
-		t.Fatalf("stackAtKeptPlans = %+v, %v; want the parse's paid default", kept, err)
+		t.Fatalf("stackAtKeptSettings = %+v, %v; want the parse's paid default", kept, err)
 	}
 }

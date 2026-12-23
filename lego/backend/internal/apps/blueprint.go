@@ -1020,9 +1020,10 @@ func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, b
 			plan.SyncFalseVars = syncFalseVarsFromBlueprintIR(ir)
 			plan.RequiredManualEnvVars = requiredManualEnvVarsFromStack(st, plan.Actions)
 		}
-		// Priced as the apply leaves it: an existing resource whose entry
-		// omits plan on the plan it keeps (w33/006).
-		kept, err := s.stackAtKeptPlans(ctx, st, snap)
+		// Priced as the apply leaves it: an existing resource with the
+		// settings it keeps where its entry omits them (w33/006,
+		// w34-routine/339).
+		kept, err := s.stackAtKeptSettings(ctx, st, snap)
 		if err != nil {
 			return BlueprintValidation{}, err
 		}
