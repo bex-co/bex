@@ -214,7 +214,11 @@ func blockedReasonLabel(err error) string {
 	return blockedOther
 }
 
+// truncateReason bounds an error text stored in a Postgres text column, so
+// it drops NUL and invalid bytes first: the rune cut below repairs invalid
+// UTF-8 but keeps a NUL rune, which Postgres refuses.
 func truncateReason(text string) string {
+	text = core.BoundText(text, len(text))
 	runes := []rune(text)
 	if len(runes) <= maxBlockedReason {
 		return text

@@ -249,4 +249,9 @@ func TestBlockedReasonsAreBoundedOnARuneBoundary(t *testing.T) {
 	if got := truncateReason(long); len([]rune(got)) != maxBlockedReason || !strings.HasSuffix(got, "…") {
 		t.Fatalf("truncateReason kept %d runes", len([]rune(got)))
 	}
+	// The reason is stored in a Postgres text column: a NUL an upstream
+	// error carried would fail the drop/release write, so it drops here too.
+	if got := truncateReason("a\x00b"); got != "ab" || !core.ValidText(got) {
+		t.Fatalf("truncateReason = %q, want the NUL dropped", got)
+	}
 }

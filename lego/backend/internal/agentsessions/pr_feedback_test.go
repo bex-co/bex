@@ -691,3 +691,23 @@ func TestQuoteFeedbackQuotesEveryLine(t *testing.T) {
 		t.Fatalf("truncated to %d bytes", len(got))
 	}
 }
+
+// A queued feedback body and a takeover task land in Postgres text columns,
+// which refuse NUL and invalid UTF-8 (SQLSTATE 22021) and would fail the
+// whole insert — the feedback never queues and GitHub redelivers it. A
+// GitHub body arrives JSON-encoded, so a NUL in it survives decoding as a
+// NUL rune; the clip both stored texts share must drop it (and invalid
+// bytes) before bounding, as core.BoundText does (#584's rule).
+func TestStoredClipDropsNulAndInvalidUTF8(t *testing.T) {
+	if got := truncateFeedback("a\x00b\xffc"); got != "abc" {
+		t.Fatalf("truncateFeedback = %q, want the NUL and invalid byte dropped", got)
+	}
+	if got := clip("x\x00y", maxTakeoverTaskBytes); got != "xy" {
+		t.Fatalf("clip (takeover task) = %q, want the NUL dropped", got)
+	}
+	long := "é\x00" + strings.Repeat("é", maxFeedbackBodyBytes)
+	got := truncateFeedback(long)
+	if !core.ValidText(got) || !strings.HasSuffix(got, "[truncated]") {
+		t.Fatalf("long clipped body is not storable text with its marker: %q", got[:20])
+	}
+}
