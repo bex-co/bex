@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,7 +29,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -77,21 +77,16 @@ func TestReadReplicaLogsAreItsOwnOnEverySurface(t *testing.T) {
 		t.Fatalf("REST replica logs => %d %s", rec.Code, rec.Body.String())
 	}
 	assertOnlyEast(t, "REST", rec.Body.String())
-	labels := map[string]string{}
-	for _, label := range env.Logs[0].Labels {
-		labels[label.Name] = label.Value
-	}
-	if labels["resource"] != eastReplicaID || labels[LabelType] != LogTypeApp || labels[LabelInstance] != ids.ServiceInstanceID(eastReplicaID, eastReplicaPod) {
-		t.Fatalf("REST replica labels = %+v, want the replica's id and its own instance", labels)
+	// The replica's id names its lines, and no instance does, as on a
+	// Postgres's own (w6/345).
+	if want := []renderLabel{{"resource", eastReplicaID}, {LabelLevel, "info"}, {LabelType, LogTypeApp}}; !slices.Equal(env.Logs[0].Labels, want) {
+		t.Fatalf("REST replica labels = %+v, want %+v", env.Logs[0].Labels, want)
 	}
 
 	values := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+eastReplicaID+"&label=instance&startTime="+fixtureDay)
 	var got []string
-	if values.Code != http.StatusOK || json.Unmarshal(values.Body.Bytes(), &got) != nil {
-		t.Fatalf("REST replica instance values => %d %s", values.Code, values.Body.String())
-	}
-	if want := ids.ServiceInstanceID(eastReplicaID, eastReplicaPod); len(got) != 1 || got[0] != want {
-		t.Fatalf("replica instance values = %v, want [%s]", got, want)
+	if values.Code != http.StatusOK || json.Unmarshal(values.Body.Bytes(), &got) != nil || got == nil || len(got) != 0 {
+		t.Fatalf("REST replica instance values => %d %s, want []", values.Code, values.Body.String())
 	}
 
 	schema, err := gqlSchema(svc)

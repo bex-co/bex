@@ -403,7 +403,8 @@ func TestProjectRequestViewNegatesEveryRequestField(t *testing.T) {
 // A datastore read without the store, from its pods' process log, and an
 // App's pod-log read invert their level and instance matching for a negated
 // set: a line with no level passes a negated level, and a negated instance
-// that resolves to no pod excludes nothing.
+// that resolves to no pod excludes nothing, nor one of a Postgres's, whose
+// lines carry no instance (w6/345).
 func TestPodLogPathsInvertNegatedFilters(t *testing.T) {
 	svc := negationProject(t)
 	svc.History = nil
@@ -429,8 +430,14 @@ func TestPodLogPathsInvertNegatedFilters(t *testing.T) {
 			resource(id, func(l negationLine) bool { return l.level != "info" }); !slices.Equal(got, want) {
 			t.Errorf("%s level IS_NOT info = %q, want %q", id, got, want)
 		}
-		if got := read(LogQuery{App: id, Instance: []string{ids.ServiceInstanceID(id, pod)}, negated: []string{LabelInstance}}); len(got) != 0 {
-			t.Errorf("%s instance IS_NOT its only pod = %q, want nothing", id, got)
+		// A Postgres's lines carry no instance for a negated one to exclude
+		// (w6/345); a Key Value's name its only pod.
+		var want []string
+		if id == postgresID {
+			want = resource(id, func(negationLine) bool { return true })
+		}
+		if got := read(LogQuery{App: id, Instance: []string{ids.ServiceInstanceID(id, pod)}, negated: []string{LabelInstance}}); !slices.Equal(got, want) {
+			t.Errorf("%s instance IS_NOT its only pod = %q, want %q", id, got, want)
 		}
 		if got, want := read(LogQuery{App: id, Instance: []string{"srv-elsewhere-abcde"}, negated: []string{LabelInstance}}),
 			resource(id, func(negationLine) bool { return true }); !slices.Equal(got, want) {
@@ -465,7 +472,7 @@ func TestNegatedRequestFiltersRouteAsTheirSelectingForm(t *testing.T) {
 		if err != nil || !slices.Equal(routed.Types, []string{LogTypeRequest}) {
 			t.Errorf("negated %s tail = types %v, %v; want request lines", label, routed.Types, err)
 		}
-		if q.includesDatastore() {
+		if q.includesDatastore(postgresID) || q.includesDatastore(keyValueID) {
 			t.Errorf("a negated %s filter includes a datastore's lines", label)
 		}
 	}

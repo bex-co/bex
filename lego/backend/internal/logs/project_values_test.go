@@ -105,21 +105,22 @@ func instancesOf(resource string, pods ...string) []string {
 }
 
 // The DoD's core: one read lists the instances every resource of the view
-// produced (the web service's two, the cron job's and the Postgres's), each
-// carrying its resource's id, and none of a service outside the project.
+// produced (the web service's two and the cron job's), each carrying its
+// resource's id, and none of a service outside the project. A Postgres's
+// lines carry no instance, as Render's database lines do not (w6/345).
 func TestProjectInstanceValuesListEveryResourcesInstances(t *testing.T) {
 	svc, _, store := projectValuesFixture()
 	got, errs := runProjectValues(t, svc, context.Background(), `project:"prj-observed", label:"instance", type:"app"`)
 	if errs != nil {
 		t.Fatal(errs)
 	}
-	want := slices.Concat(instancesOf(projectWeb, "web-0", "web-1"), instancesOf(projectCron, "nightly-1"), instancesOf(postgresID, postgresID+"-1"))
+	want := slices.Concat(instancesOf(projectWeb, "web-0", "web-1"), instancesOf(projectCron, "nightly-1"))
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("instances = %v, want %v", got, want)
 	}
 	for _, v := range got {
-		if !strings.HasPrefix(v, projectWeb+"-") && !strings.HasPrefix(v, projectCron+"-") && !strings.HasPrefix(v, postgresID+"-") {
+		if !strings.HasPrefix(v, projectWeb+"-") && !strings.HasPrefix(v, projectCron+"-") {
 			t.Errorf("instance %q names no resource of the view", v)
 		}
 	}
@@ -139,7 +140,7 @@ func TestProjectValuesFollowTheViewsScope(t *testing.T) {
 		want []string
 	}{
 		{`project:"prj-observed", label:"instance", filterDocument:{filters: [{field: "ENVIRONMENT", operator: "IS", values: ["evm-c185th5c2rvvnhbfiltg"]}], version: 1}`,
-			slices.Concat(instancesOf(projectWeb, "web-0", "web-1"), instancesOf(postgresID, postgresID+"-1"))},
+			instancesOf(projectWeb, "web-0", "web-1")},
 		{`project:"prj-observed", label:"instance", filterDocument:{filters: [{field: "RESOURCE_TYPE", operator: "IS_NOT", values: ["SERVICE", "POSTGRES"]}], version: 1}`,
 			instancesOf(projectCron, "nightly-1")},
 		{`project:"prj-observed", label:"instance", type:"request"`, instancesOf(projectWeb, "web-0", "web-1")},
@@ -156,8 +157,8 @@ func TestProjectValuesFollowTheViewsScope(t *testing.T) {
 }
 
 // Every label the per-resource read discovers reads the same way across the
-// project (w3/084 reuses the read): a Postgres, whose lines carry only an
-// instance and a level, adds nothing to a service label rather than refusing
+// project (w3/084 reuses the read): a Postgres, whose lines carry only a
+// level and a type, adds nothing to a service label rather than refusing
 // the whole read. level and method answer Render's fixed lists, in its order,
 // asking the store of no resource (w6/344).
 func TestProjectValuesReadEveryDiscoverableLabel(t *testing.T) {
@@ -227,8 +228,8 @@ func TestProjectValuesNameNothingTheCallerCannotRead(t *testing.T) {
 	if errs != nil {
 		t.Fatalf("a resource that is gone failed the read: %v", errs)
 	}
-	if len(got) != 4 {
-		t.Fatalf("instances = %v, want the four of the resources still there", got)
+	if len(got) != 3 {
+		t.Fatalf("instances = %v, want the three of the resources still there", got)
 	}
 
 	svc.Base.Workspace = homeWorkspaceOnly{}

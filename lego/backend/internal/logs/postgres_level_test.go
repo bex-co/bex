@@ -158,10 +158,11 @@ func TestManagedPostgresLevelFilterGuards(t *testing.T) {
 
 // w6/344: a Postgres's level and method answer Render's fixed lists, read
 // from no store, as Render's database answers them whatever its lines carry.
-// A level filter still narrows the store read of another label, and an
-// unknown label is still refused.
+// Its instance answers none, from no store either: its lines carry none
+// (w6/345). A level filter still narrows the store read of another label, and
+// an unknown label is still refused.
 func TestManagedPostgresLevelValues(t *testing.T) {
-	f := newFakeLoki(`{"status":"success","data":["` + postgresID + `-1"]}`)
+	f := newFakeLoki(`{"status":"success","data":["app"]}`)
 	defer f.srv.Close()
 	svc := newService(nil, sampleDatabase(postgresID))
 	svc.LabelValues = NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
@@ -172,14 +173,17 @@ func TestManagedPostgresLevelValues(t *testing.T) {
 			t.Fatalf("%s values = %v, err=%v; want Render's %v", label, values, err, renderLists[label])
 		}
 	}
+	if values, err := svc.LogLabelValues(ctx, LabelInstance, LogQuery{App: postgresID}); err != nil || !slices.Equal(values, []string{}) {
+		t.Fatalf("instance values = %v, err=%v; want none", values, err)
+	}
 	if f.lastPath != "" {
-		t.Fatalf("level and method values read the store: %s", f.lastPath)
+		t.Fatalf("level, method and instance values read the store: %s", f.lastPath)
 	}
-	values, err := svc.LogLabelValues(ctx, LabelInstance, LogQuery{App: postgresID, Level: []string{"warning", "error"}})
-	if err != nil || !slices.Equal(values, instancesOf(postgresID, postgresID+"-1")) {
-		t.Fatalf("instance values = %v, err=%v", values, err)
+	values, err := svc.LogLabelValues(ctx, LabelType, LogQuery{App: postgresID, Level: []string{"warning", "error"}})
+	if err != nil || !slices.Equal(values, []string{LogTypeApp}) {
+		t.Fatalf("type values = %v, err=%v", values, err)
 	}
-	if f.lastPath != "/loki/api/v1/label/pod/values" || f.lastValues.Get("query") != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?", level=~"^(warning|warn|error)$"}` {
+	if f.lastPath != "/loki/api/v1/label/type/values" || f.lastValues.Get("query") != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?", level=~"^(warning|warn|error)$"}` {
 		t.Fatalf("label source = %s %v", f.lastPath, f.lastValues)
 	}
 	if _, err := svc.LogLabelValues(ctx, "bogus", LogQuery{App: postgresID}); !errors.Is(err, core.ErrBadRequest) {

@@ -378,11 +378,12 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 	cs := connectTestMCP(t, svc)
 	const window = "startTime=2026-07-05T00:00:00Z&endTime=2026-07-05T01:00:00Z"
 
+	// A Postgres's lines carry no instance (w6/345).
 	for _, ds := range []struct {
 		id        string
 		instances []string
 	}{
-		{postgresID, instancesOf(postgresID, postgresID+"-1")},
+		{postgresID, nil},
 		{keyValueID, instancesOf(keyValueID, keyValueID+"-0")},
 	} {
 		cases := []struct {
@@ -478,7 +479,8 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 // w22/076: Render documents every label for every resource, so a read of a
 // Key Value or a Postgres alone, or of the two together, answers no values for
 // a label their lines never carry (host, statusCode, a Key Value's type), on
-// REST, GraphQL and MCP alike. instance keeps its values, a Postgres's type is
+// REST, GraphQL and MCP alike. A Key Value's instance keeps its values, a
+// Postgres's lines carry none (w6/345), a Postgres's type is
 // Render's app whichever label its lines were stored under (w6/326), level and
 // method answer Render's fixed lists whatever the store holds (w6/344), and a
 // label outside Render's six is still a 400.
@@ -490,16 +492,15 @@ func TestDatastoreLabelValuesAnswerEveryRenderLabel(t *testing.T) {
 	}
 	cs := connectTestMCP(t, svc)
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
-	pgInstances := instancesOf(postgresID, postgresID+"-1")
 	kvInstances := instancesOf(keyValueID, keyValueID+"-0")
 	for _, tc := range []struct {
 		resources []string
 		want      map[string][]string
 	}{
-		{[]string{postgresID}, map[string][]string{LabelInstance: pgInstances, LabelType: {LogTypeApp}}},
+		{[]string{postgresID}, map[string][]string{LabelType: {LogTypeApp}}},
 		{[]string{keyValueID}, map[string][]string{LabelInstance: kvInstances}},
 		{[]string{postgresID, keyValueID}, map[string][]string{
-			LabelInstance: slices.Sorted(slices.Values(append(slices.Clone(pgInstances), kvInstances...))),
+			LabelInstance: kvInstances,
 			LabelType:     {LogTypeApp},
 		}},
 	} {

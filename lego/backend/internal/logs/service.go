@@ -1550,7 +1550,8 @@ func (s *Service) queryDatastoreLogs(ctx context.Context, q LogQuery) ([]LogEntr
 // Render matches each filter against a datastore line's labels, so a type
 // filter without app, a request filter (method, statusCode, host, path) or a
 // build filter answers an empty page and an idle tail on its reference
-// database, not a 400 (read 2026-12-22, w6/333).
+// database, not a 400 (read 2026-12-22, w6/333), and so does an instance
+// filter, since its lines carry none (read 2026-12-23, w6/345).
 func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bool) (tailTarget, error) {
 	requested := q.App
 	var target tailTarget
@@ -1631,7 +1632,12 @@ func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bo
 	if err := s.scopeToRetention(ctx, target.workspace, q, fromStore); err != nil {
 		return tailTarget{}, err
 	}
-	target.idle = !q.includesDatastore()
+	target.idle = !q.includesDatastore(requested)
+	if !slices.Contains(datastoreLogLabels(requested), LabelInstance) {
+		// An instance filter left here is a negated one, and a Postgres's
+		// lines carry no instance for it to exclude (w6/345).
+		q.Instance = nil
+	}
 	q.Types, q.sentTypes = nil, nil
 	return target, nil
 }
@@ -1854,18 +1860,21 @@ func checkLabel(label string, admitted []string) error {
 	return err
 }
 
-// datastoreLogLabels are the labels a managed datastore's lines carry: an
-// instance, and a level (a Postgres record's severity, a Valkey line's marker
-// — w5/m139), and on a Postgres its type, app (w6/326).
+// datastoreLogLabels are the labels a managed datastore's lines carry: a
+// level (a Postgres record's severity, a Valkey line's marker — w5/m139), on a
+// Postgres its type, app (w6/326), and on a Key Value its instance. Render
+// labels a database's lines resource, level and type alone (read 2026-12-23,
+// w6/345), so a Postgres's carry no instance (tagLogEntry); a Key Value keeps
+// its pod's until Render's can be read (the reference account has none).
 func datastoreLogLabels(resource string) []string {
 	if isPostgresResource(resource) {
-		return []string{LabelInstance, LabelLevel, LabelType}
+		return []string{LabelLevel, LabelType}
 	}
 	return []string{LabelInstance, LabelLevel}
 }
 
-// datastoreLogLabelValues discovers a managed datastore's instance values,
-// and a Postgres's type (datastoreLogLabels); level and method answer Render's
+// datastoreLogLabelValues discovers a Key Value's instance values and a
+// Postgres's type (datastoreLogLabels); level and method answer Render's
 // fixed lists (renderListedValues), as on every resource. Any other admitted
 // label has no values: Render documents every label for every resource, and a
 // datastore's lines carry no host or statusCode, nor a Key Value's a type a
@@ -3288,12 +3297,17 @@ func setLogEntryResource(entry *LogEntry, resource string) {
 }
 
 // tagLogEntry stamps entry with resource and its instance's public id, which
-// name gives for the line's pod.
+// name gives for the line's pod. A Postgres's line names no instance, as
+// Render's database lines do not (datastoreLogLabels, w6/345).
 func tagLogEntry(entry *LogEntry, resource string, name func(pod string) string) {
 	if entry.Labels == nil {
 		entry.Labels = map[string]string{}
 	}
 	entry.Labels["service"] = resource
+	if isPostgresResource(resource) {
+		delete(entry.Labels, LabelInstance)
+		return
+	}
 	if pod := entry.Labels[LabelInstance]; pod != "" {
 		entry.Labels[LabelInstance] = name(pod)
 	}

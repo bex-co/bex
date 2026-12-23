@@ -415,9 +415,11 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 			wantOnly: []string{"predeploy one"},
 		},
 		{
-			name:     "postgres slug matches primary only",
+			// w6/345: a Postgres's lines carry no instance, as Render's
+			// database lines do not, so no instance filter selects one.
+			name:     "postgres slug reads no line",
 			resource: pgRes, inst: []string{slugOf(pgRes, pubPG1)},
-			wantOnly: []string{"pg primary line"},
+			wantZero: true,
 		},
 		{
 			name:     "keyvalue slug matches primary only",
@@ -460,14 +462,14 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 			wantOnly: []string{"predeploy one"},
 		},
 		{
-			name:     "postgres star matches both pods",
+			name:     "postgres star reads no line",
 			resource: pgRes, inst: []string{"*"},
-			wantOnly: []string{"pg primary line", "pg replica line"},
+			wantZero: true,
 		},
 		{
-			name:     "postgres prefix wildcard matches primary only",
+			name:     "postgres prefix wildcard reads no line",
 			resource: pgRes, inst: []string{prefix(pgRes, pubPG1) + "*"},
-			wantOnly: []string{"pg primary line"},
+			wantZero: true,
 		},
 		{
 			name:     "keyvalue star matches both pods",
@@ -528,9 +530,10 @@ func TestNegatedInstancePatternFiltersInProjectView(t *testing.T) {
 		want    []string
 	}{
 		{
+			// A Postgres's lines carry no instance to exclude (w6/345).
 			name:    "star excludes every instance",
 			pattern: "*",
-			want:    nil,
+			want:    corpusKeys(func(l negationLine) bool { return l.resource == postgresID }),
 		},
 		{
 			name:    "wildcard on one service excludes all its pods only",

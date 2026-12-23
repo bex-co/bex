@@ -335,23 +335,31 @@ func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T
 			want: renderLevels,
 		},
 		{
-			name:     "postgres exact public instance filters instance",
+			// w6/345: a Postgres's lines carry no instance, as Render's
+			// database lines do not, so it lists none and an instance filter
+			// selects none of its lines.
+			name:     "postgres lists no instance",
+			resource: pgRes, label: LabelInstance,
+			want: []string{},
+		},
+		{
+			name:     "postgres exact public instance lists no instance",
 			resource: pgRes, label: LabelInstance, inst: []string{pubPG1},
-			want: []string{pubPG1},
+			want: []string{},
 		},
 		{
-			name:     "postgres regex filters instance",
-			resource: pgRes, label: LabelInstance, inst: []string{"/" + prefix(pgRes, pubPG2) + "/"},
-			want: []string{pubPG2},
-		},
-		{
-			name:     "postgres star wildcard returns both instances",
+			name:     "postgres star wildcard lists no instance",
 			resource: pgRes, label: LabelInstance, inst: []string{"*"},
-			want: sorted(pubPG1, pubPG2),
+			want: []string{},
 		},
 		{
-			name:     "postgres unknown instance returns empty",
-			resource: pgRes, label: LabelInstance, inst: []string{pgRes + "-nonexistent"},
+			name:     "postgres type under an exact public instance is empty",
+			resource: pgRes, label: LabelType, inst: []string{pubPG1},
+			want: []string{},
+		},
+		{
+			name:     "postgres type under a regex is empty",
+			resource: pgRes, label: LabelType, inst: []string{"/" + prefix(pgRes, pubPG2) + "/"},
 			want: []string{},
 		},
 		{
@@ -416,13 +424,30 @@ func TestDatastoreLogLabelValuesFallbackFiltersInstance(t *testing.T) {
 	svc.LabelValues = nil
 
 	ctx := context.Background()
+	// A Postgres's lines carry no instance (w6/345): it lists none whatever
+	// the filter, and its type is app under a negated instance alone.
+	for _, tc := range []struct {
+		name  string
+		label string
+		q     LogQuery
+		want  []string
+	}{
+		{"postgres lists no instance", LabelInstance, LogQuery{App: pgRes}, []string{}},
+		{"postgres lists no instance under its pod's public id", LabelInstance, LogQuery{App: pgRes, Instance: []string{ids.ServiceInstanceID(pgRes, pgPod1.Name)}}, []string{}},
+		{"postgres type under an instance is empty", LabelType, LogQuery{App: pgRes, Instance: []string{"*"}}, []string{}},
+		{"postgres type under a negated instance is app", LabelType, LogQuery{App: pgRes, Instance: []string{"*"}, negated: []string{LabelInstance}}, []string{LogTypeApp}},
+	} {
+		got, err := svc.LogLabelValues(ctx, tc.label, tc.q)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: LogLabelValues(%s) = %v, %v; want %v", tc.name, tc.label, got, err, tc.want)
+		}
+	}
 	for _, ds := range []struct {
 		name string
 		res  string
 		pod1 string
 		pod2 string
 	}{
-		{"postgres", pgRes, pgPod1.Name, pgPod2.Name},
 		{"keyvalue", kvRes, kvPod1.Name, kvPod2.Name},
 	} {
 		t.Run(ds.name, func(t *testing.T) {
@@ -518,9 +543,10 @@ func TestProjectLogLabelValuesWithInstanceAndNegatedInstance(t *testing.T) {
 			want: []string{pubWeb1},
 		},
 		{
-			name:  "IS exact postgres instance selects only the postgres pod",
+			// A Postgres's lines carry no instance (w6/345).
+			name:  "IS a postgres pod's public id selects nothing",
 			label: LabelInstance, doc: filterDoc("IS", pubPG),
-			want: []string{pubPG},
+			want: []string{},
 		},
 		{
 			name:  "IS wildcard on service selects all its pods",
@@ -535,17 +561,17 @@ func TestProjectLogLabelValuesWithInstanceAndNegatedInstance(t *testing.T) {
 		{
 			name:  "IS_NOT exact service instance excludes only that pod from instance values",
 			label: LabelInstance, doc: filterDoc("IS_NOT", pubWeb1),
-			want: sorted(pubWeb0, pubCron, pubPG),
+			want: sorted(pubWeb0, pubCron),
 		},
 		{
 			name:  "IS_NOT wildcard on service excludes both its pods only",
 			label: LabelInstance, doc: filterDoc("IS_NOT", projectWeb+"-*"),
-			want: sorted(pubCron, pubPG),
+			want: []string{pubCron},
 		},
 		{
 			name:  "IS_NOT unknown instance excludes nothing",
 			label: LabelInstance, doc: filterDoc("IS_NOT", projectWeb+"-nonexistent"),
-			want: sorted(pubWeb0, pubWeb1, pubCron, pubPG),
+			want: sorted(pubWeb0, pubWeb1, pubCron),
 		},
 		{
 			name:  "IS unknown instance returns empty",

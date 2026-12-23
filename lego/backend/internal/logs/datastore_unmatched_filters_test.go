@@ -72,15 +72,20 @@ func TestADatastoreAnswersAFilterItsLinesCannotMatchWithNoLine(t *testing.T) {
 	}
 	cs := connectTestMCP(t, svc)
 	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
-	for _, ds := range []struct{ id, line, pod string }{
-		{postgresID, "pg checkpoint", postgresID + "-1"},
-		{keyValueID, "kv ready", keyValueID + "-0"},
+	// The label each probes is one its lines carry: a Postgres's lines name no
+	// instance (w6/345), a Key Value's no type.
+	for _, ds := range []struct {
+		id, line, label string
+		values          []string
+	}{
+		{postgresID, "pg checkpoint", LabelType, []string{LogTypeApp}},
+		{keyValueID, "kv ready", LabelInstance, instancesOf(keyValueID, keyValueID+"-0")},
 	} {
 		for _, tc := range datastoreFilterCases {
 			name := ds.id + "?" + tc.filters.Encode()
-			wantLines, wantInstances := []string{}, []string{}
+			wantLines, wantValues := []string{}, []string{}
 			if tc.reads {
-				wantLines, wantInstances = []string{ds.line}, instancesOf(ds.id, ds.pod)
+				wantLines, wantValues = []string{ds.line}, ds.values
 			}
 			rest := url.Values{"resource": {ds.id}, "startTime": {start}, "endTime": {end}}
 			args := map[string]any{"resource": []string{ds.id}, "startTime": start, "endTime": end}
@@ -107,21 +112,21 @@ func TestADatastoreAnswersAFilterItsLinesCannotMatchWithNoLine(t *testing.T) {
 				t.Errorf("MCP %s = %q, want %q", name, got, wantLines)
 			}
 
-			rest.Set("label", LabelInstance)
+			rest.Set("label", ds.label)
 			rec = serveREST(svc, http.MethodGet, "/v1/logs/values?"+rest.Encode())
 			var values []string
-			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &values) != nil || !slices.Equal(values, wantInstances) {
-				t.Errorf("REST values %s => %d %s, want %q", name, rec.Code, rec.Body.String(), wantInstances)
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &values) != nil || !slices.Equal(values, wantValues) {
+				t.Errorf("REST values %s => %d %s, want %q", name, rec.Code, rec.Body.String(), wantValues)
 			}
-			args["label"] = LabelInstance
+			args["label"] = ds.label
 			res, err = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_log_label_values", Arguments: args})
 			if err != nil || res.IsError {
 				t.Fatalf("MCP values %s: err=%v res=%+v", name, err, res)
 			}
 			var mcpValues []string
 			rendertest.DecodeMCPText(t, res, &mcpValues)
-			if !slices.Equal(mcpValues, wantInstances) {
-				t.Errorf("MCP values %s = %q, want %q", name, mcpValues, wantInstances)
+			if !slices.Equal(mcpValues, wantValues) {
+				t.Errorf("MCP values %s = %q, want %q", name, mcpValues, wantValues)
 			}
 
 			if len(tc.filters["type"]) > 1 {
@@ -135,7 +140,7 @@ func TestADatastoreAnswersAFilterItsLinesCannotMatchWithNoLine(t *testing.T) {
 					gqlArgs += fmt.Sprintf(`, %s:[%q]`, k, v[0])
 				}
 			}
-			data := runQuery(t, schema, `{ logs(`+gqlArgs+`) { logs { message } } values: logLabelValues(`+gqlArgs+`, label:"instance") }`)
+			data := runQuery(t, schema, `{ logs(`+gqlArgs+`) { logs { message } } values: logLabelValues(`+gqlArgs+`, label:"`+ds.label+`") }`)
 			var gqlLines []string
 			for _, row := range data["logs"].(map[string]any)["logs"].([]any) {
 				gqlLines = append(gqlLines, row.(map[string]any)["message"].(string))
@@ -145,8 +150,8 @@ func TestADatastoreAnswersAFilterItsLinesCannotMatchWithNoLine(t *testing.T) {
 			}
 			raw, _ := json.Marshal(data["values"])
 			var gqlValues []string
-			if json.Unmarshal(raw, &gqlValues) != nil || !slices.Equal(gqlValues, wantInstances) {
-				t.Errorf("GraphQL values %s = %s, want %q", name, raw, wantInstances)
+			if json.Unmarshal(raw, &gqlValues) != nil || !slices.Equal(gqlValues, wantValues) {
+				t.Errorf("GraphQL values %s = %s, want %q", name, raw, wantValues)
 			}
 		}
 	}
