@@ -434,6 +434,9 @@ func (s *Service) workspaceGraphQLQuery() graphql.Fields {
 		// workspacePlanChangeEffects is the downgrade confirmation's list of
 		// what the plan change does to this workspace (w3/165).
 		"workspacePlanChangeEffects": s.planChangeEffectsField(),
+		// workspacePlans is every plan's comparison facts for the plan
+		// pages, derived from the enforcing tables (plan_catalog.go).
+		"workspacePlans": s.workspacePlansField(),
 		// firstServiceCreationCompleted is Render's query: whether the
 		// workspace has ever created a service, a Postgres or a Key Value. The
 		// create forms read it to tell a first resource (w1/m686).
