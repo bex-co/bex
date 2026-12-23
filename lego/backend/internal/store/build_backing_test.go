@@ -272,23 +272,11 @@ func TestDeployIsSettledWhenTheAppCRCannotBeObserved(t *testing.T) {
 		name   string
 		break_ func(t *testing.T, cl *interceptClient, app *appv1alpha1.App)
 	}{{
-		name: "App CR belongs to another control plane",
-		break_: func(t *testing.T, cl *interceptClient, app *appv1alpha1.App) {
-			app.Labels[ControlPlaneLabel] = "some-other-control-plane"
-			if err := cl.Update(context.Background(), app); err != nil {
-				t.Fatal(err)
-			}
-		},
+		name:   "App CR belongs to another control plane",
+		break_: giveToAnotherControlPlane,
 	}, {
-		name: "the App CR's spec update keeps failing",
-		break_: func(t *testing.T, cl *interceptClient, app *appv1alpha1.App) {
-			// Drive a spec change every pass, and reject every Update.
-			app.Spec.Port = 9999
-			if err := cl.Client.Update(context.Background(), app); err != nil {
-				t.Fatal(err)
-			}
-			cl.updateErr = errors.New("admission webhook rejected the update")
-		},
+		name:   "the App CR's spec update keeps failing",
+		break_: rejectSpecUpdates,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -345,6 +333,92 @@ func TestDeployIsSettledWhenTheAppCRCannotBeObserved(t *testing.T) {
 			}
 			if sent[0].FailureReason != closed.FailureReason {
 				t.Errorf("notified reason %q, want the row's own %q", sent[0].FailureReason, closed.FailureReason)
+			}
+		})
+	}
+}
+
+func giveToAnotherControlPlane(t *testing.T, cl *interceptClient, app *appv1alpha1.App) {
+	t.Helper()
+	app.Labels[ControlPlaneLabel] = "some-other-control-plane"
+	if err := cl.Update(context.Background(), app); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rejectSpecUpdates drives a spec change every pass, and rejects every Update.
+func rejectSpecUpdates(t *testing.T, cl *interceptClient, app *appv1alpha1.App) {
+	t.Helper()
+	app.Spec.Port = 9999
+	if err := cl.Client.Update(context.Background(), app); err != nil {
+		t.Fatal(err)
+	}
+	cl.updateErr = errors.New("admission webhook rejected the update")
+}
+
+// TestAbandonedSettleHonorsTheServiceNotificationSetting (w10/082): each way a
+// pass skips recordDeploy still sends the close under the service's own
+// notification setting when the pass read its App CR. Only a missing CR, which
+// is where the setting lives, sends the empty fields the notifier reads as
+// "default".
+func TestAbandonedSettleHonorsTheServiceNotificationSetting(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		break_          func(t *testing.T, cl *interceptClient, app *appv1alpha1.App)
+		creationPending bool
+		unreadCR        bool
+	}{{
+		name:            "create still pending",
+		break_:          func(*testing.T, *interceptClient, *appv1alpha1.App) {},
+		creationPending: true,
+	}, {
+		name:   "App CR belongs to another control plane",
+		break_: giveToAnotherControlPlane,
+	}, {
+		name:   "the App CR's spec update fails",
+		break_: rejectSpecUpdates,
+	}, {
+		name: "App CR missing from the list",
+		break_: func(t *testing.T, cl *interceptClient, app *appv1alpha1.App) {
+			if err := cl.Delete(context.Background(), app); err != nil {
+				t.Fatal(err)
+			}
+		},
+		unreadCR: true,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			rec, st, cl := newInterceptingReconciler(t)
+			ten, _ := st.CreateTenant(ctx, "acme", "free")
+			row, _ := st.CreateApp(ctx, App{TenantID: ten.ID, Name: "web", Image: "img:1", Port: 80, Replicas: 1, Tier: "free"})
+			if err := rec.ReconcileOnce(ctx); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			// Distinct values, so neither field can stand in for the other.
+			app := getApp(t, cl)
+			app.Spec.NotificationsToSend = appv1alpha1.NotificationsToSendNone
+			app.Spec.NotifyOnFail = "notify"
+			if err := cl.Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			tc.break_(t, cl, getApp(t, cl))
+			row = st.apps[row.ID]
+			row.CreationPending = tc.creationPending
+			st.apps[row.ID] = row
+
+			notifier := newFakeDeployNotifier()
+			rec.DeployNotifier = notifier
+			backdateDeploy(t, st, onlyDeploy(t, st, row.ID).ID, 24*time.Hour)
+			_ = rec.ReconcileOnce(ctx) // two of the skips report an error by design
+			notifier.awaitCall(t)
+
+			wantSend, wantOnFail := appv1alpha1.NotificationsToSendNone, "notify"
+			if tc.unreadCR {
+				wantSend, wantOnFail = "", ""
+			}
+			sent := notifier.snapshot()
+			if len(sent) != 1 || sent[0].NotificationsToSend != wantSend || sent[0].NotifyOnFail != wantOnFail {
+				t.Fatalf("notifications = %+v, want one with notificationsToSend %q and notifyOnFail %q", sent, wantSend, wantOnFail)
 			}
 		})
 	}

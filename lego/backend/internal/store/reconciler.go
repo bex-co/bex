@@ -1345,12 +1345,11 @@ func (r *Reconciler) settleAbandonedDeploys(ctx context.Context, d DesiredApp, o
 		}
 		// A failure the tenant is never told about is barely better than a row
 		// that never closes, so this close notifies on the same terms as
-		// recordDeploy's. The App CR is what carries the per-service override,
-		// and not being able to read it is why we are here — so the policy
-		// fields go out empty, which the notifier already reads as "default"
-		// (the value an App created before those fields existed carries).
+		// recordDeploy's, the per-service override the App CR carries
+		// included. Only a pass that read no CR leaves the policy fields
+		// empty, which the notifier reads as "default".
 		if ok && r.DeployNotifier != nil {
-			go r.DeployNotifier.NotifyDeploy(context.WithoutCancel(ctx), DeployNotification{
+			n := DeployNotification{
 				TenantID:      d.TenantID,
 				AppName:       d.Name,
 				Status:        status,
@@ -1359,7 +1358,12 @@ func (r *Reconciler) settleAbandonedDeploys(ctx context.Context, d DesiredApp, o
 				CommitSHA:     deploy.Commit,
 				RepoURL:       d.Repo,
 				FailureReason: reason,
-			})
+			}
+			if cur != nil {
+				n.NotifyOnFail = cur.Spec.NotifyOnFail
+				n.NotificationsToSend = cur.Spec.NotificationsToSend
+			}
+			go r.DeployNotifier.NotifyDeploy(context.WithoutCancel(ctx), n)
 		}
 	}
 }
