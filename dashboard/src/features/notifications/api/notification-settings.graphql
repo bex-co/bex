@@ -91,6 +91,12 @@ mutation UpdatePushNotificationSettings(
   }
 }
 
+query NotificationWebPushSubscriptions {
+  notificationWebPushSubscriptions {
+    browserId
+  }
+}
+
 mutation RegisterNotificationWebPushSubscription(
   $browserId: String!
   $endpoint: String!

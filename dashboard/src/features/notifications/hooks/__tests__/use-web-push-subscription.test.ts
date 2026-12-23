@@ -2,10 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 
 const mutate = vi.fn();
+const query = vi.fn();
+const client = { query };
 vi.mock("@apollo/client/react", () => ({
+  useApolloClient: () => client,
   useMutation: () => [mutate],
 }));
 
+import { memoryStorage } from "@/test/mocks/storage";
 import { useWebPushSubscription } from "@/features/notifications/hooks/use-web-push-subscription";
 
 const vapid =
@@ -63,11 +67,26 @@ function installPushEnv(opts: {
   return { subscribe, pushManager };
 }
 
+const ownBrowserId = "wp-own";
+
+function serverListsBrowsers(...browserIds: string[]) {
+  query.mockResolvedValue({
+    data: {
+      notificationWebPushSubscriptions: browserIds.map((browserId) => ({
+        browserId,
+      })),
+    },
+  });
+}
+
 beforeEach(() => {
+  query.mockReset();
+  serverListsBrowsers(ownBrowserId);
   mutate.mockReset();
   mutate.mockResolvedValue({});
-  window.localStorage.clear();
   vi.unstubAllGlobals();
+  vi.stubGlobal("localStorage", memoryStorage());
+  window.localStorage.setItem("bex.webpush.browserId", ownBrowserId);
 });
 
 describe("useWebPushSubscription", () => {
@@ -89,7 +108,27 @@ describe("useWebPushSubscription", () => {
     await waitFor(() => expect(result.current.status).toBe("denied"));
   });
 
+  const left = {
+    endpoint: "https://push.example/ep",
+    keys: { p256dh: "p256", auth: "auth" },
+  };
+
+  it("reads as off when the subscription is another account's", async () => {
+    installPushEnv({ permission: "granted", subscription: left });
+    serverListsBrowsers("wp-another-browser");
+    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
+    await waitFor(() => expect(result.current.status).toBe("prompt"));
+  });
+
+  it("goes by the browser when the server cannot say whose it is", async () => {
+    installPushEnv({ permission: "granted", subscription: left });
+    query.mockRejectedValue(new TypeError("Failed to fetch"));
+    const { result } = renderHook(() => useWebPushSubscription(vapid, true));
+    await waitFor(() => expect(result.current.status).toBe("subscribed"));
+  });
+
   it("registers a subscription with a wp- browser id", async () => {
+    window.localStorage.clear();
     installPushEnv({ permission: "default" });
     const { result } = renderHook(() => useWebPushSubscription(vapid, true));
     await waitFor(() => expect(result.current.status).toBe("prompt"));

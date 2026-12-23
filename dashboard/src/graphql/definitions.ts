@@ -253,6 +253,7 @@ export { MoveEnvironmentResourcesDocument, type MoveEnvironmentResourcesMutation
 export { MoveQueuedAgentSessionMessageDocument, type MoveQueuedAgentSessionMessageMutationVariables, type MoveQueuedAgentSessionMessageMutation } from "./documents/MoveQueuedAgentSessionMessageDocument";
 export { NotificationOverridesDocument, type NotificationOverridesQueryVariables, type NotificationOverridesQuery } from "./documents/NotificationOverridesDocument";
 export { NotificationSettingsDocument, type NotificationSettingsQueryVariables, type NotificationSettingsQuery } from "./documents/NotificationSettingsDocument";
+export { NotificationWebPushSubscriptionsDocument, type NotificationWebPushSubscriptionsQueryVariables, type NotificationWebPushSubscriptionsQuery } from "./documents/NotificationWebPushSubscriptionsDocument";
 export { OrganizationApiTokensDocument, type OrganizationApiTokensQueryVariables, type OrganizationApiTokensQuery } from "./documents/OrganizationApiTokensDocument";
 export { OrganizationDocument, type OrganizationQueryVariables, type OrganizationQuery } from "./documents/OrganizationDocument";
 export { OrganizationFieldsFragmentDoc, type OrganizationFieldsFragment } from "./documents/OrganizationFieldsFragmentDoc";

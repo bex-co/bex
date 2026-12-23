@@ -53,6 +53,36 @@ describe("endBrowserSession", () => {
     vi.stubGlobal("fetch", vi.fn());
   });
 
+  // The next person at this browser must not see this account's alerts.
+  it("drops the browser's push subscription, also when the session is already gone", async () => {
+    const unsubscribe = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal("PushManager", function PushManager() {});
+    vi.stubGlobal("Notification", {});
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        getRegistration: async () => ({
+          pushManager: { getSubscription: async () => ({ unsubscribe }) },
+        }),
+      },
+    });
+    try {
+      createBrowserLogoutFlow.mockRejectedValue({
+        response: new Response(null, { status: 401 }),
+      });
+      await endBrowserSession();
+      expect(unsubscribe).toHaveBeenCalledOnce();
+
+      // A sign-out that failed leaves the account, and its alerts, in place.
+      createBrowserLogoutFlow.mockRejectedValue(new TypeError("offline"));
+      await expect(endBrowserSession()).rejects.toThrow("offline");
+      expect(unsubscribe).toHaveBeenCalledOnce();
+    } finally {
+      Reflect.deleteProperty(navigator, "serviceWorker");
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reports the sign-out to bex-api before ending the Kratos session", async () => {
     createBrowserLogoutFlow.mockResolvedValue({
       logout_url: "https://auth.example/logout?token=abc",

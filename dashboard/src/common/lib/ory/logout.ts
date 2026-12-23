@@ -8,6 +8,7 @@ import { clearLoginBlocks } from "@/features/workspaces/lib/workspace-login-bloc
 import { forgetTwoFactorSetupDismissal } from "@/features/workspaces/lib/two-factor-setup-dismissal";
 import { forgetInviteDismissals } from "@/features/invites/invite-dismissal";
 import { forgetReauthDrafts } from "@/common/hooks/use-reauth-draft";
+import { dropBrowserPush } from "@/features/notifications/lib/browser-push";
 import { forgetSqlHistory } from "@/features/databases/lib/sql";
 import { announceSignOut } from "@/common/lib/ory/tab-account";
 
@@ -51,7 +52,9 @@ export async function clearBrowserAccountState(): Promise<void> {
   // And the browser's other tabs: each one still showing this account reloads
   // as signed out (tab-account.ts).
   announceSignOut();
-  await getClient().clearStore();
+  // And the browser alerts this account turned on: they would go on showing
+  // here, to whoever uses the browser next.
+  await Promise.all([dropBrowserPush(), getClient().clearStore()]);
 }
 
 /**

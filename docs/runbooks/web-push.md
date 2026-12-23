@@ -47,6 +47,8 @@ On `/notifications`:
 2. Under **Browser notifications**, choose **Enable in this browser**.
 3. Grant the permission prompt.
 
+Signing out of the dashboard, or deleting the account, drops the browser's subscription, so the browser shows no more of that account's alerts; bex-api prunes the row at the next delivery (§4). After signing back in, choose **Enable in this browser** again. A session that only expires drops nothing. The page shows alerts as on only when the subscription is the signed-in account's.
+
 Unsupported browsers, a denied permission, and a server without VAPID keys each show an explicit state instead of a silent toggle.
 
 ## 4. Delivery operations
