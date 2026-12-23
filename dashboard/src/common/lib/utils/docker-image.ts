@@ -63,11 +63,80 @@ function unsafeIPv4(host: string): boolean {
   });
 }
 
+function parseIPv6Hextets(
+  part: string,
+  allowIPv4Tail: boolean,
+): number[] | null {
+  if (part === "") return [];
+  const tokens = part.split(":");
+  const groups: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (allowIPv4Tail && i === tokens.length - 1 && token.includes(".")) {
+      const v4 = ipv4Value(token);
+      if (v4 === null) return null;
+      groups.push((v4 >>> 16) & 0xffff, v4 & 0xffff);
+      continue;
+    }
+    if (!/^[0-9a-f]{1,4}$/i.test(token)) return null;
+    groups.push(Number.parseInt(token, 16));
+  }
+  return groups;
+}
+
+function parseIPv6(host: string): number[] | null {
+  const halves = host.split("::");
+  if (halves.length > 2) return null;
+  if (halves.length === 1) {
+    const groups = parseIPv6Hextets(halves[0], true);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const head = parseIPv6Hextets(halves[0], false);
+  const tail = parseIPv6Hextets(halves[1], true);
+  if (!head || !tail) return null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...Array<number>(missing).fill(0), ...tail];
+}
+
+// netutil.UnsafeOriginIP for a bracketed IPv6 host, as
+// static-rule-validation.ts mirrors it for rewrite destinations: the
+// unspecified and loopback addresses, unique-local, link-local and
+// multicast, the IPv4-mapped range judged by the address it embeds, and
+// the special-purpose prefixes (NAT64, discard-only, Teredo,
+// documentation, 6to4) whose embedded or unroutable target the server
+// refuses wholesale. A host the parser cannot read is the grammar's
+// problem, not this check's.
 function unsafeIPv6(host: string): boolean {
-  const h = host.toLowerCase();
-  if (h === "::" || h === "::1") return true;
-  // fe80::/10 link-local, fc00::/7 unique-local, ff00::/8 multicast.
-  return /^fe[89ab]/.test(h) || /^f[cd]/.test(h) || h.startsWith("ff");
+  const g = parseIPv6(host);
+  if (g === null) return false;
+  const zero0to4 =
+    g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+  if (zero0to4 && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) {
+    return true;
+  }
+  if (zero0to4 && g[5] === 0xffff) {
+    return unsafeIPv4(
+      `${g[6] >> 8}.${g[6] & 0xff}.${g[7] >> 8}.${g[7] & 0xff}`,
+    );
+  }
+  if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
+  if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (
+    g[0] === 0x0064 &&
+    g[1] === 0xff9b &&
+    g[2] === 0 &&
+    g[3] === 0 &&
+    g[4] === 0 &&
+    g[5] === 0
+  ) {
+    return true; // 64:ff9b::/96 NAT64
+  }
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true; // 100::/64 discard
+  if (g[0] === 0x2001 && (g[1] === 0 || g[1] === 0x0db8)) return true; // Teredo, documentation
+  if (g[0] === 0x2002) return true; // 2002::/16 6to4
+  return false;
 }
 
 function unsafeRegistryHost(ref: string): boolean {
