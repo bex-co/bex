@@ -1115,7 +1115,11 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
     reported again only when another of our commits (a fix attempt) fails too.
     Red that began on someone else's commit is theirs: never reported here.
     Where the streak began is checked once per owned workflow, and once more
-    for an entry recorded before that check existed.
+    for an entry recorded before that check existed. A run that passed between
+    two calls ends the entry too, even when the workflow is red again by now,
+    as long as the listing still shows that pass. Once it has scrolled out, the
+    new streak looks like the old one and the entry is kept: a busy workflow's
+    own CI_WORKFLOW_RUNS reach back little further than the listing does.
     With MARK the reported runs are remembered, so the next call is quiet.
     """
     path = ci_state_path(workstream)
@@ -1154,6 +1158,12 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
                 owned.pop(workflow, None)  # green again
             continue
         entry = owned.get(workflow)
+        reported: list = []
+        if entry and len(streak) < len(settled) and entry.get("since") != streak[0].get("headSha"):
+            # It went green and red again between two calls: judge the new streak afresh.
+            reported = [r.get("databaseId") for r in streak if r.get("databaseId") in entry["reported"]]
+            owned.pop(workflow)
+            entry = None
         if not isinstance(entry, dict) or not entry.get("verified"):
             claim = entry.get("since") if isinstance(entry, dict) else None
             if claim is None and streak[0].get("headSha") not in ours:
@@ -1165,7 +1175,7 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
                 owned.pop(workflow, None)
                 continue  # it was already red before our push
             if not isinstance(entry, dict):
-                entry = owned[workflow] = {"since": start.get("headSha", ""), "reported": [], "at": now}
+                entry = owned[workflow] = {"since": start.get("headSha", ""), "reported": reported, "at": now}
             entry["verified"] = True
         fresh = [r for r in streak if r.get("headSha") in ours and r.get("databaseId") not in entry["reported"]]
         if fresh:

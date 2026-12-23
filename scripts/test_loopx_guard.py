@@ -1575,6 +1575,60 @@ class CITest(RemoteFixture):
         green = self.ci()
         self.assertEqual((green["own_failures"], green["still_red"]), ([], []))
 
+    def owned_red(self) -> list[dict]:
+        """A streak this loop began and `board` has reported; the runs so far."""
+        self.pushed(self.ours)
+        history = [self.run_on("references", self.theirs, "success"), self.run_on("references", self.ours, "failure")]
+        self.gh_says(*history)
+        self.assertEqual([f["attempt"] for f in self.ci()["own_failures"]], [1])
+        return history
+
+    def test_a_streak_someone_else_began_after_a_pass_is_not_ours(self) -> None:
+        history = self.owned_red()
+        ours_again = self.local_commit("cli/app.py", "print(2)\n")
+        self.pushed(ours_again)
+        # Green and red again between two calls: no call ever saw the pass as the newest verdict.
+        history += [
+            self.run_on("references", "e" * 40, "success"),
+            self.run_on("references", "f" * 40, "failure"),
+            self.run_on("references", ours_again, "failure"),
+        ]
+        self.gh_says(*history)
+        ci = self.ci()
+        self.assertEqual((ci["own_failures"], ci["still_red"]), ([], []))
+
+    def test_a_new_streak_of_our_own_after_a_pass_is_a_first_attempt(self) -> None:
+        history = self.owned_red()
+        ours_again = self.local_commit("cli/app.py", "print(2)\n")
+        self.pushed(ours_again)
+        history += [self.run_on("references", "e" * 40, "success"), self.run_on("references", ours_again, "failure")]
+        self.gh_says(*history)
+        failure = self.ci()["own_failures"][0]
+        self.assertEqual((failure["attempt"], failure["since"]), (1, ours_again[:9]))
+        self.assertEqual(self.ci()["own_failures"], [])  # reported once
+
+    def test_a_pass_that_finishes_late_does_not_report_a_known_failure_again(self) -> None:
+        history = self.owned_red()
+        slow = self.run_on("references", "e" * 40, None)
+        fix = self.local_commit("cli/app.py", "print(2)\n")
+        self.pushed(fix)
+        history += [slow, self.run_on("references", fix, "failure")]
+        self.gh_says(*history)
+        self.assertEqual([f["attempt"] for f in self.ci()["own_failures"]], [2])
+        slow.update(status="completed", conclusion="success")  # the streak now begins at the reported fix
+        self.gh_says(*history)
+        ci = self.ci()
+        self.assertEqual((ci["own_failures"], ci["still_red"]), ([], ["references"]))
+
+    def test_a_streak_whose_start_has_scrolled_out_stays_ours(self) -> None:
+        self.owned_red()
+        fix = self.local_commit("cli/app.py", "print(2)\n")
+        self.pushed(fix)
+        # The listing reaches back to neither the pass nor the run that began the streak.
+        self.gh_says(self.run_on("references", "f" * 40, "failure"), self.run_on("references", fix, "failure"))
+        failure = self.ci()["own_failures"][0]
+        self.assertEqual((failure["attempt"], failure["since"]), (2, self.ours[:9]))
+
     def test_only_push_triggered_runs_on_main_are_read(self) -> None:
         # deploy.yml also runs hourly on a schedule; that run's head says nothing about who broke it.
         self.pushed(self.ours)
