@@ -54,7 +54,8 @@ def git(*args, ok=(0,)):
 
 def names_by_file():
     """File name patterns each tracked file's code names, prose files but the skills' left out."""
-    pattern = r"\.(sh|py|mjs)\b|^[[:space:]]*(import|from) "
+    # No \b: git grep -E has none on macOS, where every new script then read as uncalled.
+    pattern = r"\.(sh|py|mjs)([^[:alnum:]_]|$)|^[[:space:]]*(import|from) "
     lines = git("grep", "-IzE", pattern, "--", ".", ":!.pm", ":!docs", ":!*.md", f":!{REGISTRY}",
                 f":!{SELF}", ok=(0, 1))
     lines += git("grep", "-IzE", pattern, "--", ":(glob).claude/skills/**/*.md", ok=(0, 1))
