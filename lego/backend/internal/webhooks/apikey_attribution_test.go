@@ -284,7 +284,8 @@ func TestAPIKeyWebhookFailureAndAutoDisableNotices(t *testing.T) {
 				Authz:       adminsChecker{adminSub: true, keyUUID: true},
 				KeyCreators: coretest.KeyCreators{keyUUID: adminSub},
 			},
-			Store: epStore,
+			Store:     epStore,
+			checkHost: admitAnyHost,
 		}
 		keyCtx := core.WithIdentity(context.Background(), core.Identity{
 			Subject: keyUUID, ClientID: keyUUID, Method: core.MethodOAuth2,

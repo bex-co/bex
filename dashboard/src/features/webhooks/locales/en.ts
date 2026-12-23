@@ -143,6 +143,12 @@ const enWebhooks: Record<string, TranslationEntry> = {
     message: "Enter an absolute HTTPS URL without embedded credentials.",
     description: "Field-local webhook URL validation",
   },
+  "webhooks.validation.urlPublic": {
+    message:
+      "Enter a URL that's reachable over the public internet. Private, loopback and link-local addresses can't receive webhooks.",
+    description:
+      "Server-coded refusal of a destination host that is not a public address (WEBHOOK_URL_INVALID, reason not_public)",
+  },
   "webhooks.validation.eventsRequired": {
     message: "Select at least one event.",
     description: "Field-local event selection validation",

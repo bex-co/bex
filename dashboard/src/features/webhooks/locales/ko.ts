@@ -143,6 +143,12 @@ const koWebhooks: Record<string, TranslationEntry> = {
     message: "자격 증명이 포함되지 않은 절대 HTTPS URL을 입력하세요.",
     description: "Field-local webhook URL validation",
   },
+  "webhooks.validation.urlPublic": {
+    message:
+      "공용 인터넷에서 접근할 수 있는 URL을 입력하세요. 사설, 루프백, 링크 로컬 주소는 웹훅을 받을 수 없습니다.",
+    description:
+      "Server-coded refusal of a destination host that is not a public address (WEBHOOK_URL_INVALID, reason not_public)",
+  },
   "webhooks.validation.eventsRequired": {
     message: "이벤트를 하나 이상 선택하세요.",
     description: "Field-local event selection validation",

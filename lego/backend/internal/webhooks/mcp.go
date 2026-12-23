@@ -41,7 +41,7 @@ type listEndpointsResult struct {
 
 type createEndpointArgs struct {
 	Name       string   `json:"name" jsonschema:"a unique non-empty name within the workspace"`
-	URL        string   `json:"url" jsonschema:"the absolute HTTPS destination bex POSTs signed event notifications to"`
+	URL        string   `json:"url" jsonschema:"the absolute HTTPS destination bex POSTs signed event notifications to; it must be reachable over the public internet"`
 	EventTypes []string `json:"eventTypes" jsonschema:"the event types to subscribe to, e.g. deploy_started, deploy_ended, service_suspended — list_webhook_endpoints returns the full vocabulary"`
 	Enabled    bool     `json:"enabled" jsonschema:"whether delivery starts enabled"`
 }
@@ -68,7 +68,7 @@ type resendDeliveryArgs struct {
 type updateEndpointArgs struct {
 	ID         string   `json:"id" jsonschema:"the webhook endpoint id (whk-…), as returned by list_webhook_endpoints"`
 	Name       *string  `json:"name,omitempty" jsonschema:"new non-empty display label; omit to keep the current value"`
-	URL        *string  `json:"url,omitempty" jsonschema:"new absolute HTTPS destination URL; omit to keep the current value"`
+	URL        *string  `json:"url,omitempty" jsonschema:"new absolute HTTPS destination URL, reachable over the public internet; omit to keep the current value"`
 	EventTypes []string `json:"eventTypes,omitempty" jsonschema:"new subscription list (replaces current); omit to keep the current value"`
 	Enabled    *bool    `json:"enabled,omitempty" jsonschema:"enable or disable the endpoint; omit to keep the current state"`
 }

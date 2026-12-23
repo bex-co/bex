@@ -140,6 +140,12 @@ const zhWebhooks: Record<string, TranslationEntry> = {
     message: "请输入不含嵌入凭据的绝对 HTTPS URL。",
     description: "Field-local webhook URL validation",
   },
+  "webhooks.validation.urlPublic": {
+    message:
+      "请输入可通过公共互联网访问的 URL。私有、环回和链路本地地址无法接收 Webhook。",
+    description:
+      "Server-coded refusal of a destination host that is not a public address (WEBHOOK_URL_INVALID, reason not_public)",
+  },
   "webhooks.validation.eventsRequired": {
     message: "请至少选择一个事件。",
     description: "Field-local event selection validation",

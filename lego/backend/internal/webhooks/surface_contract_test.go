@@ -534,3 +534,88 @@ func TestWebhookURLHostAndPortValidationAcrossSurfaces(t *testing.T) {
 		t.Fatalf("MCP create valid port = %+v, err=%v", mcpOK, err)
 	}
 }
+
+// A destination host that is, or resolves to, a non-public address is refused
+// at save with one 400 WEBHOOK_URL_INVALID (reason not_public) on REST,
+// GraphQL and MCP, create and update alike, and a public host still saves on
+// each: Render takes "a URL that's reachable over the public internet"
+// (render.com/docs/webhooks).
+func TestWebhookNonPublicHostRefusedAcrossSurfaces(t *testing.T) {
+	svc, st := newTestService()
+	ctx := context.Background()
+	schema := webhookGraphQLSchema(t, svc)
+	client := webhookMCPClient(t, ctx, svc)
+
+	existing, err := svc.Create(ctx, CreateRequest{
+		Name: "public", URL: "https://hooks.example.com/hook", EventTypes: []string{TypeDeployStarted}, Enabled: false,
+	})
+	if err != nil {
+		t.Fatalf("seed public endpoint: %v", err)
+	}
+	reason := fmt.Sprintf(`"reason":%q`, WebhookURLNotPublicReason)
+
+	for i, badURL := range []string{
+		"https://10.0.0.1/",
+		"https://[fd00::1]/hook",
+		"https://localhost:8443/hook",
+		"https://metadata.example.com/latest",
+	} {
+		restCreate := webhookREST(t, svc, http.MethodPost, "/v1/webhooks",
+			fmt.Sprintf(`{"ownerId":"default","name":"rest-bad-%d","url":%q,"enabled":false,"eventFilter":["deploy_started"]}`, i, badURL))
+		if restCreate.Code != http.StatusBadRequest || !strings.Contains(restCreate.Body.String(), WebhookURLInvalidCode) || !strings.Contains(restCreate.Body.String(), reason) {
+			t.Errorf("REST POST %q = %d %s, want 400 %s %s", badURL, restCreate.Code, restCreate.Body.String(), WebhookURLInvalidCode, reason)
+		}
+		restPatch := webhookREST(t, svc, http.MethodPatch, "/v1/webhooks/"+existing.ID, fmt.Sprintf(`{"url":%q}`, badURL))
+		if restPatch.Code != http.StatusBadRequest || !strings.Contains(restPatch.Body.String(), WebhookURLInvalidCode) || !strings.Contains(restPatch.Body.String(), reason) {
+			t.Errorf("REST PATCH %q = %d %s, want 400 %s %s", badURL, restPatch.Code, restPatch.Body.String(), WebhookURLInvalidCode, reason)
+		}
+
+		for _, mutation := range []string{
+			fmt.Sprintf(`mutation { createWebhookEndpoint(name:"gql-bad-%d", url:%q, eventTypes:["deploy_started"], enabled:false) { id } }`, i, badURL),
+			fmt.Sprintf(`mutation { updateWebhookEndpoint(id:%q, url:%q) { id } }`, existing.ID, badURL),
+		} {
+			res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: mutation})
+			if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != WebhookURLInvalidCode || res.Errors[0].Extensions["reason"] != WebhookURLNotPublicReason {
+				t.Errorf("GraphQL %s errors = %+v, want one %s with reason %s", mutation, res.Errors, WebhookURLInvalidCode, WebhookURLNotPublicReason)
+			}
+		}
+
+		for _, call := range []*mcp.CallToolParams{
+			{Name: "create_webhook_endpoint", Arguments: map[string]any{
+				"name": fmt.Sprintf("mcp-bad-%d", i), "url": badURL, "eventTypes": []string{TypeDeployStarted}, "enabled": false,
+			}},
+			{Name: "update_webhook_endpoint", Arguments: map[string]any{"id": existing.ID, "url": badURL}},
+		} {
+			res, err := client.CallTool(ctx, call)
+			if err != nil {
+				t.Fatalf("MCP %s %q: %v", call.Name, badURL, err)
+			}
+			content, _ := json.Marshal(res.Content)
+			if !res.IsError || !strings.Contains(string(content), WebhookURLInvalidCode) {
+				t.Errorf("MCP %s %q = %+v content=%s, want %s", call.Name, badURL, res, content, WebhookURLInvalidCode)
+			}
+		}
+	}
+	if len(st.rows) != 1 || st.rows[existing.ID].URL != "https://hooks.example.com/hook" {
+		t.Fatalf("after refusals the store holds %+v, want only the seed at its URL", st.rows)
+	}
+
+	// Public hosts still save on every surface.
+	if rec := webhookREST(t, svc, http.MethodPost, "/v1/webhooks",
+		`{"ownerId":"default","name":"rest-ok","url":"https://dual.example.com/rest","enabled":false,"eventFilter":["deploy_started"]}`); rec.Code != http.StatusCreated {
+		t.Errorf("REST POST public host = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if rec := webhookREST(t, svc, http.MethodPatch, "/v1/webhooks/"+existing.ID, `{"url":"https://hooks.example.com/rest-patched"}`); rec.Code != http.StatusOK {
+		t.Errorf("REST PATCH public host = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
+		RequestString: fmt.Sprintf(`mutation { updateWebhookEndpoint(id:%q, url:"https://93.184.215.14/gql") { id } }`, existing.ID)}); len(res.Errors) > 0 {
+		t.Errorf("GraphQL update public host errors = %+v", res.Errors)
+	}
+	res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "create_webhook_endpoint", Arguments: map[string]any{
+		"name": "mcp-ok", "url": "https://hooks.example.com/mcp", "eventTypes": []string{TypeDeployStarted}, "enabled": false,
+	}})
+	if err != nil || res.IsError {
+		t.Errorf("MCP create public host = %+v, err=%v", res, err)
+	}
+}

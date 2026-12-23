@@ -60,7 +60,8 @@ func webhookPGService(t *testing.T) (*Service, *store.PGStore, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), ten.ID) })
-	svc := &Service{Base: &core.Base{Namespace: "default", Workspace: coretest.Workspaces{ten.ID}}, Store: st}
+	// The delivery tests register loopback httptest receivers.
+	svc := &Service{Base: &core.Base{Namespace: "default", Workspace: coretest.Workspaces{ten.ID}}, Store: st, checkHost: admitAnyHost}
 	return svc, st, ten.ID
 }
 

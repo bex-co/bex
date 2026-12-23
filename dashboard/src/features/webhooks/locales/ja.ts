@@ -143,6 +143,12 @@ const jaWebhooks: Record<string, TranslationEntry> = {
     message: "認証情報を含まない、絶対 HTTPS URL を入力してください。",
     description: "Field-local webhook URL validation",
   },
+  "webhooks.validation.urlPublic": {
+    message:
+      "パブリックインターネットから到達できる URL を入力してください。プライベート、ループバック、リンクローカルのアドレスでは Webhook を受信できません。",
+    description:
+      "Server-coded refusal of a destination host that is not a public address (WEBHOOK_URL_INVALID, reason not_public)",
+  },
   "webhooks.validation.eventsRequired": {
     message: "イベントを 1 つ以上選択してください。",
     description: "Field-local event selection validation",

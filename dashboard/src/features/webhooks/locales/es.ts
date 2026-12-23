@@ -146,6 +146,12 @@ const esWebhooks: Record<string, TranslationEntry> = {
     message: "Introduce una URL HTTPS absoluta sin credenciales incrustadas.",
     description: "Field-local webhook URL validation",
   },
+  "webhooks.validation.urlPublic": {
+    message:
+      "Introduce una URL accesible desde internet. Las direcciones privadas, de loopback y de enlace local no pueden recibir webhooks.",
+    description:
+      "Server-coded refusal of a destination host that is not a public address (WEBHOOK_URL_INVALID, reason not_public)",
+  },
   "webhooks.validation.eventsRequired": {
     message: "Selecciona al menos un evento.",
     description: "Field-local event selection validation",

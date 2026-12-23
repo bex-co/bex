@@ -25,11 +25,12 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
-// The plan gate is judged after the pure request validation Create owes —
-// authorization, then the name, URL and event types, then the gate — so an
-// invalid create on Hobby answers its own 400 naming the field, never masked
-// by the WEBHOOK_PLAN_LIMIT refusal a valid create meets. A valid Hobby
-// create still meets the gate exactly once, before any endpoint is written.
+// The plan gate is judged after the request validation Create owes —
+// authorization, then the name, URL, event types and destination host, then
+// the gate — so an invalid create on Hobby answers its own 400 naming the
+// field, never masked by the WEBHOOK_PLAN_LIMIT refusal a valid create meets.
+// A valid Hobby create still meets the gate exactly once, before any endpoint
+// is written.
 func TestInvalidCreateMeetsNoPlanGate(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
 	valid := CreateRequest{OwnerID: "tea-a", Name: "hook", URL: "https://example.com/hook", EventTypes: []string{TypeDeployStarted}, Enabled: true}
@@ -41,6 +42,7 @@ func TestInvalidCreateMeetsNoPlanGate(t *testing.T) {
 	}{
 		{"empty name", CreateRequest{OwnerID: "tea-a", URL: valid.URL, EventTypes: valid.EventTypes, Enabled: true}, WebhookNameInvalidCode},
 		{"http url", CreateRequest{OwnerID: "tea-a", Name: valid.Name, URL: "http://example.com/hook", EventTypes: valid.EventTypes, Enabled: true}, WebhookURLInvalidCode},
+		{"private host", CreateRequest{OwnerID: "tea-a", Name: valid.Name, URL: "https://private.example.com/hook", EventTypes: valid.EventTypes, Enabled: true}, WebhookURLInvalidCode},
 		{"unknown event type", CreateRequest{OwnerID: "tea-a", Name: valid.Name, URL: valid.URL, EventTypes: []string{"bogus.event"}, Enabled: true}, WebhookEventFilterInvalidCode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

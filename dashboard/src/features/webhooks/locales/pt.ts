@@ -145,6 +145,12 @@ const ptWebhooks: Record<string, TranslationEntry> = {
     message: "Informe uma URL HTTPS absoluta sem credenciais embutidas.",
     description: "Field-local webhook URL validation",
   },
+  "webhooks.validation.urlPublic": {
+    message:
+      "Informe uma URL acessível pela internet pública. Endereços privados, de loopback e link-local não podem receber webhooks.",
+    description:
+      "Server-coded refusal of a destination host that is not a public address (WEBHOOK_URL_INVALID, reason not_public)",
+  },
   "webhooks.validation.eventsRequired": {
     message: "Selecione pelo menos um evento.",
     description: "Field-local event selection validation",

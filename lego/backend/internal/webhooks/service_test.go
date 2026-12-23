@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,7 +249,144 @@ func (f *fakeEndpointStore) QueueWebhookResend(_ context.Context, request store.
 
 func newTestService() (*Service, *fakeEndpointStore) {
 	st := newFakeEndpointStore()
-	return &Service{Base: &core.Base{Namespace: "default"}, Store: st}, st
+	return &Service{Base: &core.Base{Namespace: "default"}, Store: st, checkHost: testLookup.checkHost}, st
+}
+
+// admitAnyHost is a checkHost that saves every destination host, for the
+// delivery tests' loopback httptest receivers.
+func admitAnyHost(context.Context, string) error { return nil }
+
+// fakeLookup answers DNS from a table; a host it does not hold does not
+// resolve.
+type fakeLookup map[string][]net.IP
+
+func (f fakeLookup) lookup(_ context.Context, host string) ([]net.IP, error) {
+	if ips, ok := f[host]; ok {
+		return ips, nil
+	}
+	return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+}
+
+func (f fakeLookup) checkHost(ctx context.Context, host string) error {
+	return publicHost(ctx, host, f.lookup)
+}
+
+var testLookup = fakeLookup{
+	"hooks.example.com":     {net.ParseIP("93.184.215.14")},
+	"dual.example.com":      {net.ParseIP("93.184.215.14"), net.ParseIP("2606:4700::6810:84e5")},
+	"private.example.com":   {net.ParseIP("10.1.2.3")},
+	"mixed.example.com":     {net.ParseIP("93.184.215.14"), net.ParseIP("192.168.1.5")},
+	"metadata.example.com":  {net.ParseIP("169.254.169.254")},
+	"loopback6.example.com": {net.ParseIP("::1")},
+	"mapped.example.com":    {net.ParseIP("::ffff:127.0.0.1")},
+}
+
+// wantNotPublic fails unless err is the one refusal of a destination host
+// that is not a public address.
+func wantNotPublic(t *testing.T, what string, err error) {
+	t.Helper()
+	var coded *core.CodedError
+	if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != WebhookURLInvalidCode ||
+		coded.Params["field"] != "url" || coded.Params["reason"] != WebhookURLNotPublicReason {
+		t.Errorf("%s = %v, want 400 %s with reason %s", what, err, WebhookURLInvalidCode, WebhookURLNotPublicReason)
+	}
+}
+
+func TestPublicHostRefusesEveryNonPublicAddress(t *testing.T) {
+	ctx := context.Background()
+	for _, host := range []string{
+		// IP literals: loopback, private, link-local, unspecified, ULA,
+		// metadata, and a non-canonical loopback form.
+		"127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.0.10", "169.254.169.254",
+		"0.0.0.0", "100.64.0.1", "127.1", "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1",
+		// Names that can never be public.
+		"localhost", "bex-api", "hooks.internal", "api.default.svc.cluster.local", "printer.local",
+		// Names that resolve to a non-public address, any one of them.
+		"private.example.com", "mixed.example.com", "metadata.example.com",
+		"loopback6.example.com", "mapped.example.com",
+	} {
+		wantNotPublic(t, fmt.Sprintf("publicHost(%q)", host), publicHost(ctx, host, testLookup.lookup))
+	}
+
+	for _, host := range []string{
+		"hooks.example.com", "dual.example.com", "93.184.215.14", "2606:4700::1111",
+		// Nothing to judge: no address resolves now.
+		"unresolved.example.com",
+	} {
+		if err := publicHost(ctx, host, testLookup.lookup); err != nil {
+			t.Errorf("publicHost(%q) = %v, want saved", host, err)
+		}
+	}
+}
+
+func TestPublicHostLooksUpOnlyNamesAndBoundsTheLookup(t *testing.T) {
+	var looked []string
+	lookup := func(ctx context.Context, host string) ([]net.IP, error) {
+		looked = append(looked, host)
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > destinationLookupTimeout {
+			t.Errorf("lookup(%q) deadline = %v (set %v), want at most %v away", host, deadline, ok, destinationLookupTimeout)
+		}
+		return testLookup.lookup(ctx, host)
+	}
+	for _, host := range []string{"93.184.215.14", "10.0.0.1", "localhost", "hooks.example.com"} {
+		_ = publicHost(context.Background(), host, lookup)
+	}
+	if !slices.Equal(looked, []string{"hooks.example.com"}) {
+		t.Errorf("looked up %v, want only the name that needs it", looked)
+	}
+}
+
+// Render takes "a URL that's reachable over the public internet"
+// (render.com/docs/webhooks): create and update refuse any other host before
+// anything is written, and a public host still saves.
+func TestCreateAndUpdateRefuseANonPublicHost(t *testing.T) {
+	s, st := newTestService()
+	ctx := context.Background()
+	bad := []string{
+		"https://10.0.0.1/",
+		"https://127.0.0.1:8443/hook",
+		"https://[::1]/hook",
+		"https://169.254.169.254/latest/meta-data",
+		"https://localhost/hook",
+		"https://private.example.com/hook",
+	}
+	for i, u := range bad {
+		_, err := s.Create(ctx, CreateRequest{Name: fmt.Sprintf("bad-%d", i), URL: u, EventTypes: []string{TypeDeployStarted}})
+		wantNotPublic(t, fmt.Sprintf("Create(url=%q)", u), err)
+	}
+	if len(st.rows) != 0 {
+		t.Fatalf("refused creates stored %d endpoints, want 0", len(st.rows))
+	}
+
+	created, err := s.Create(ctx, CreateRequest{Name: "public", URL: "https://hooks.example.com/hook", EventTypes: []string{TypeDeployStarted}})
+	if err != nil {
+		t.Fatalf("Create(public host): %v", err)
+	}
+	for _, u := range bad {
+		_, err := s.Update(ctx, "", created.ID, UpdateRequest{URL: &u})
+		wantNotPublic(t, fmt.Sprintf("Update(url=%q)", u), err)
+	}
+	if got := st.rows[created.ID].URL; got != "https://hooks.example.com/hook" {
+		t.Fatalf("stored URL after refused updates = %q, want the original", got)
+	}
+	unresolved := "https://unresolved.example.com/hook"
+	if _, err := s.Update(ctx, "", created.ID, UpdateRequest{URL: &unresolved}); err != nil {
+		t.Fatalf("Update(url=%q): %v", unresolved, err)
+	}
+	if got := st.rows[created.ID].URL; got != unresolved {
+		t.Fatalf("stored URL = %q, want %q", got, unresolved)
+	}
+}
+
+// The production default (no checkHost) judges an IP literal or a name that
+// can never be public without a DNS lookup.
+func TestDefaultHostCheckRefusesALiteralPrivateHost(t *testing.T) {
+	s := &Service{Base: &core.Base{Namespace: "default"}, Store: newFakeEndpointStore()}
+	for _, u := range []string{"https://10.0.0.1/", "https://[fe80::1]/hook", "https://bex-api/hook"} {
+		_, err := s.Create(context.Background(), CreateRequest{Name: "x", URL: u, EventTypes: []string{TypeDeployStarted}})
+		wantNotPublic(t, fmt.Sprintf("Create(url=%q)", u), err)
+	}
 }
 
 // --- tests ---

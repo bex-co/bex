@@ -356,6 +356,60 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("says a destination must be reachable over the public internet when the server refuses its host", async () => {
+    const refusal = toWebhookMutationError(
+      new CombinedGraphQLErrors({
+        data: null,
+        errors: [
+          {
+            message: "server prose",
+            extensions: {
+              errorCode: "WEBHOOK_URL_INVALID",
+              field: "url",
+              reason: "not_public",
+            },
+          },
+        ],
+      }),
+    );
+    if (!(refusal instanceof WebhookMutationError)) throw refusal;
+    mutationError = refusal;
+    renderPage();
+    expect(
+      await screen.findByText(
+        "Enter a URL that's reachable over the public internet. Private, loopback and link-local addresses can't receive webhooks.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Destination URL")).toHaveFocus();
+    expect(
+      screen.queryByText(
+        "Enter an absolute HTTPS URL without embedded credentials.",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the HTTPS message for a malformed destination", async () => {
+    const refusal = toWebhookMutationError(
+      new CombinedGraphQLErrors({
+        data: null,
+        errors: [
+          {
+            message: "server prose",
+            extensions: { errorCode: "WEBHOOK_URL_INVALID", field: "url" },
+          },
+        ],
+      }),
+    );
+    if (!(refusal instanceof WebhookMutationError)) throw refusal;
+    mutationError = refusal;
+    renderPage();
+    expect(
+      await screen.findByText(
+        "Enter an absolute HTTPS URL without embedded credentials.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the field summary for a field refusal", async () => {
     mutationError = new WebhookMutationError(
       "WEBHOOK_NAME_CONFLICT",

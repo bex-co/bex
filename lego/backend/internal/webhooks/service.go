@@ -66,6 +66,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -75,6 +76,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/eventvocab"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/netutil"
 )
 
 // Render's webhook event types (the subset bex can emit truthfully), spelled
@@ -394,6 +396,10 @@ type Service struct {
 	Metrics *Metrics
 	// UserIDs names an endpoint's creator by usr- id (w9/m1017).
 	UserIDs core.UserIDLookup
+	// checkHost decides whether a destination host may be saved; nil is
+	// publicHost with the system resolver. Only this package's tests set it,
+	// to answer DNS themselves or to admit their loopback receivers.
+	checkHost func(ctx context.Context, host string) error
 }
 
 // nameCreators shows each endpoint's creator as the person's usr- id, in
@@ -662,17 +668,21 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (EndpointView, 
 	// Validation first: the name, URL and event types are pure functions of
 	// the request, so an invalid create refuses on its own merits before the
 	// plan gate a valid create meets below — on Hobby the caller reads which
-	// field was wrong, never the plan refusal in its place.
+	// field was wrong, never the plan refusal in its place. The destination
+	// host, which may need a DNS lookup, is judged after the pure checks.
 	name, err := normalizeName(req.Name)
 	if err != nil {
 		return EndpointView{}, err
 	}
-	dest, err := parseDestination(req.URL)
+	dest, host, err := parseDestination(req.URL)
 	if err != nil {
 		return EndpointView{}, err
 	}
 	types, err := normalizeEventTypes(req.EventTypes)
 	if err != nil {
+		return EndpointView{}, err
+	}
+	if err := s.destinationHost(ctx, host); err != nil {
 		return EndpointView{}, err
 	}
 	workspaceID := s.WorkspaceOrDefault(ctx)
@@ -1113,8 +1123,11 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, req UpdateRequ
 	}
 	var repointErr error
 	if req.URL != nil {
-		dest, err := parseDestination(*req.URL)
+		dest, host, err := parseDestination(*req.URL)
 		if err != nil {
+			return EndpointView{}, err
+		}
+		if err := s.destinationHost(ctx, host); err != nil {
 			return EndpointView{}, err
 		}
 		// A delegated caller can echo an unchanged URL. Check the credential
@@ -1158,28 +1171,86 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, req UpdateRequ
 }
 
 // parseDestination validates a destination URL: absolute HTTPS, with a host
-// and no userinfo. Returned trimmed — what the store keeps and the sender
-// POSTs to. URL userinfo is refused outright (round-13 #7, the repo-URL
-// invariant in store/api.go): a credential embedded in the URL would be stored
-// verbatim and echoed to every workspace viewer through the read verbs.
-func parseDestination(raw string) (string, error) {
+// and no userinfo. It returns the URL trimmed (what the store keeps and the
+// sender POSTs to) and its host, for destinationHost. URL userinfo is refused
+// outright (round-13 #7, the repo-URL invariant in store/api.go): a credential
+// embedded in the URL would be stored verbatim and echoed to every workspace
+// viewer through the read verbs.
+func parseDestination(raw string) (string, string, error) {
 	dest := strings.TrimSpace(raw)
 	u, err := url.Parse(dest)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || !core.ValidOptionalPort(u.Port()) {
-		return "", core.NewBadRequestError(WebhookURLInvalidCode,
+		return "", "", core.NewBadRequestError(WebhookURLInvalidCode,
 			"url must be an absolute HTTPS URL", map[string]any{"field": "url"})
 	}
 	if u.User != nil {
-		return "", core.NewBadRequestError(WebhookURLInvalidCode,
+		return "", "", core.NewBadRequestError(WebhookURLInvalidCode,
 			"url must not embed credentials in userinfo; provider tokens belong in the destination's own auth layer",
 			map[string]any{"field": "url"})
 	}
 	if len(dest) > store.MaxWebhookURLBytes {
-		return "", core.NewBadRequestError(WebhookURLInvalidCode,
+		return "", "", core.NewBadRequestError(WebhookURLInvalidCode,
 			fmt.Sprintf("url must be at most %d bytes", store.MaxWebhookURLBytes),
 			map[string]any{"field": "url", "limit": store.MaxWebhookURLBytes})
 	}
-	return dest, nil
+	return dest, u.Hostname(), nil
+}
+
+// WebhookURLNotPublicReason is the reason param of the WEBHOOK_URL_INVALID
+// refusal of a destination host that is not a public address, so a client can
+// tell it from a malformed URL.
+const WebhookURLNotPublicReason = "not_public"
+
+// destinationLookupTimeout bounds the DNS lookup a save makes of a
+// destination host.
+const destinationLookupTimeout = 3 * time.Second
+
+// destinationHost refuses to save a destination whose host is not a public
+// address: Render takes "a URL that's reachable over the public internet"
+// (render.com/docs/webhooks). See publicHost.
+func (s *Service) destinationHost(ctx context.Context, host string) error {
+	if s.checkHost != nil {
+		return s.checkHost(ctx, host)
+	}
+	return publicHost(ctx, host, systemLookup)
+}
+
+// publicHost refuses a host that is, or resolves to, a loopback, private,
+// link-local or otherwise non-public address, and a single-label or local,
+// internal or cluster-suffixed name (netutil.UnsafeOriginHost and
+// UnsafeOriginIP, the policy the delivery dialer applies at every send). A
+// name that does not resolve within destinationLookupTimeout is kept: no
+// address of it can be judged, and every send to it fails visibly in the
+// delivery history.
+func publicHost(ctx context.Context, host string, lookup func(context.Context, string) ([]net.IP, error)) error {
+	if netutil.UnsafeOriginHost(host) {
+		return errDestinationNotPublic()
+	}
+	if net.ParseIP(host) != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, destinationLookupTimeout)
+	defer cancel()
+	ips, err := lookup(ctx, host)
+	if err != nil {
+		return nil
+	}
+	for _, ip := range ips {
+		if netutil.UnsafeOriginIP(ip) {
+			return errDestinationNotPublic()
+		}
+	}
+	return nil
+}
+
+func systemLookup(ctx context.Context, host string) ([]net.IP, error) {
+	return net.DefaultResolver.LookupIP(ctx, "ip", host)
+}
+
+func errDestinationNotPublic() error {
+	return core.NewBadRequestError(WebhookURLInvalidCode,
+		"url must be reachable over the public internet; private, loopback, link-local and cluster-internal hosts are refused",
+		map[string]any{"field": "url", "reason": WebhookURLNotPublicReason})
 }
 
 // RedactedURL is the viewer-safe projection of a stored destination (round-13

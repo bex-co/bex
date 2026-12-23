@@ -143,6 +143,12 @@ const ruWebhooks: Record<string, TranslationEntry> = {
     message: "Введите абсолютный HTTPS-URL без встроенных учётных данных.",
     description: "Field-local webhook URL validation",
   },
+  "webhooks.validation.urlPublic": {
+    message:
+      "Введите URL, доступный из публичного интернета. Частные, loopback- и link-local-адреса не могут принимать вебхуки.",
+    description:
+      "Server-coded refusal of a destination host that is not a public address (WEBHOOK_URL_INVALID, reason not_public)",
+  },
   "webhooks.validation.eventsRequired": {
     message: "Выберите хотя бы одно событие.",
     description: "Field-local event selection validation",

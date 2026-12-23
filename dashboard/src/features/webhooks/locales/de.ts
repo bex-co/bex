@@ -145,6 +145,12 @@ const deWebhooks: Record<string, TranslationEntry> = {
     message: "Gib eine absolute HTTPS-URL ohne eingebettete Zugangsdaten ein.",
     description: "Field-local webhook URL validation",
   },
+  "webhooks.validation.urlPublic": {
+    message:
+      "Gib eine URL ein, die über das öffentliche Internet erreichbar ist. Private, Loopback- und Link-Local-Adressen können keine Webhooks empfangen.",
+    description:
+      "Server-coded refusal of a destination host that is not a public address (WEBHOOK_URL_INVALID, reason not_public)",
+  },
   "webhooks.validation.eventsRequired": {
     message: "Wähle mindestens ein Ereignis aus.",
     description: "Field-local event selection validation",

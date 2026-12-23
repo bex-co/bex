@@ -104,8 +104,9 @@ func TestAPIKeyWebhookCreatedByAndFailureNoticesPG(t *testing.T) {
 			Authz:       adminsChecker{adminSub: true, keyUUID: true},
 			KeyCreators: coretest.KeyCreators{keyUUID: adminSub},
 		},
-		Store:   st,
-		UserIDs: st,
+		Store:     st,
+		UserIDs:   st,
+		checkHost: admitAnyHost,
 	}
 	// The members list mints the Admin's user id; createdBy then reads it.
 	adminOwn, err := st.OwnerIDForSubject(ctx, adminSub)

@@ -13,6 +13,8 @@ export class WebhookMutationError extends Error {
     message: string,
     field: WebhookFormField,
     readonly planLimit?: { plan: string; limit: number },
+    /** The refusal's `reason` param, such as `not_public` for a URL. */
+    readonly reason?: string,
   ) {
     super(message);
     this.name = "WebhookMutationError";
@@ -86,6 +88,7 @@ export function toWebhookMutationError(error: unknown): unknown {
     if (code === null || !code.startsWith("WEBHOOK_")) continue;
     const plan = item.extensions?.["plan"];
     const limit = item.extensions?.["limit"];
+    const reason = item.extensions?.["reason"];
     return new WebhookMutationError(
       code,
       item.message,
@@ -98,6 +101,7 @@ export function toWebhookMutationError(error: unknown): unknown {
         limit > 0
         ? { plan, limit }
         : undefined,
+      typeof reason === "string" ? reason : undefined,
     );
   }
   return error;
@@ -105,7 +109,13 @@ export function toWebhookMutationError(error: unknown): unknown {
 
 export function webhookErrorMessageKey(error: unknown): string | null {
   const normalized = toWebhookMutationError(error);
-  return normalized instanceof WebhookMutationError
-    ? (metadataByCode[normalized.code]?.messageKey ?? null)
-    : null;
+  if (!(normalized instanceof WebhookMutationError)) return null;
+  // A well-formed HTTPS URL whose host is not a public address.
+  if (
+    normalized.code === "WEBHOOK_URL_INVALID" &&
+    normalized.reason === "not_public"
+  ) {
+    return "webhooks.validation.urlPublic";
+  }
+  return metadataByCode[normalized.code]?.messageKey ?? null;
 }
