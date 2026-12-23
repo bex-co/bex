@@ -1,4 +1,11 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import {
+  Component,
+  memo,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
 import rehypeRaw from "rehype-raw";
@@ -12,6 +19,10 @@ import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { CodeBlock } from "@/common/components/code-block";
 import { classifyHref } from "@/common/lib/external-url";
+import {
+  markdownFitsBudget,
+  markdownTreeFitsBudget,
+} from "@/common/lib/markdown-budget";
 import { ExternalLink } from "lucide-react";
 
 interface MarkdownRendererProps {
@@ -264,11 +275,21 @@ const processor = unified()
 const LONE_SURROGATE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
+// Text the renderer will not format: shown as written, line breaks kept.
+function PlainText({ text }: { text: string }) {
+  return <p className="my-3 whitespace-pre-wrap leading-relaxed">{text}</p>;
+}
+
 function renderMarkdown(text: string) {
   // The HTML parser takes only well-formed text, so each lone half shows as
   // U+FFFD, as a browser shows it (String.prototype.toWellFormed).
   const content = text.replace(LONE_SURROGATE, "\uFFFD");
-  return toJsxRuntime(processor.runSync(processor.parse(content), content), {
+  // Text that would take the parser too long, or a tree too large or deep to
+  // render, shows as plain text instead (markdown-budget.ts).
+  if (!markdownFitsBudget(content)) return <PlainText text={text} />;
+  const tree = processor.parse(content);
+  if (!markdownTreeFitsBudget(tree)) return <PlainText text={text} />;
+  return toJsxRuntime(processor.runSync(tree, content), {
     Fragment,
     jsx,
     jsxs,
@@ -276,6 +297,41 @@ function renderMarkdown(text: string) {
     ignoreInvalidStyle: true,
     passKeys: true,
   });
+}
+
+interface PlainOnErrorState {
+  failed: boolean;
+  text: string;
+}
+
+// A chunk whose formatting throws shows its text plainly; the rest of the
+// conversation keeps rendering. New text gets a fresh attempt.
+class PlainOnError extends Component<
+  { text: string; children: ReactNode },
+  PlainOnErrorState
+> {
+  state: PlainOnErrorState = { failed: false, text: this.props.text };
+
+  static getDerivedStateFromError(): Partial<PlainOnErrorState> {
+    return { failed: true };
+  }
+
+  static getDerivedStateFromProps(
+    props: { text: string },
+    state: PlainOnErrorState,
+  ): Partial<PlainOnErrorState> | null {
+    return props.text === state.text
+      ? null
+      : { failed: false, text: props.text };
+  }
+
+  render() {
+    return this.state.failed ? (
+      <PlainText text={this.props.text} />
+    ) : (
+      this.props.children
+    );
+  }
 }
 
 // Blank lines separate top-level paragraphs and tables, but can belong to
@@ -371,13 +427,14 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       className={`prose prose-sm dark:prose-invert max-w-full overflow-x-auto break-words ${className ?? ""}`}
     >
       {parts.map((part, index) => (
-        <MarkdownChunk
-          key={index}
-          content={part}
-          throttle={
-            streaming && index === last && part.length > STREAM_THROTTLE_CHARS
-          }
-        />
+        <PlainOnError key={index} text={part}>
+          <MarkdownChunk
+            content={part}
+            throttle={
+              streaming && index === last && part.length > STREAM_THROTTLE_CHARS
+            }
+          />
+        </PlainOnError>
       ))}
     </div>
   );

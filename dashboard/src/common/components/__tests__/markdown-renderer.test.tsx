@@ -10,15 +10,18 @@ vi.mock("@/common/components/code-block", () => ({
     code: string;
     language?: string;
     inline?: boolean;
-  }) => (
-    <span
-      data-testid="code-block"
-      data-language={language}
-      data-inline={inline}
-    >
-      {code}
-    </span>
-  ),
+  }) => {
+    if (code === "explode") throw new Error("code block failed");
+    return (
+      <span
+        data-testid="code-block"
+        data-language={language}
+        data-inline={inline}
+      >
+        {code}
+      </span>
+    );
+  },
 }));
 
 vi.mock("lucide-react", () => ({
@@ -319,5 +322,94 @@ describe("MarkdownRenderer reads text that is not well-formed UTF-16", () => {
   ])("renders raw HTML holding lone surrogate halves: %j", (content, text) => {
     const { container } = render(<MarkdownRenderer content={content} />);
     expect(container.textContent?.trim()).toBe(text);
+  });
+});
+
+describe("Markdown the renderer will not format", () => {
+  const repeat = (unit: string, chars: number) =>
+    unit.repeat(Math.floor(chars / unit.length));
+  const formatted = "ul,ol,li,blockquote,strong,em,a,img,table,h1,h2,code";
+
+  // Each takes today's parser seconds to minutes at this size, or overflows
+  // the stack; all stay under the 64,000-character cap.
+  it.each([
+    ["list markers nested on one line", "- ".repeat(30_000) + "a"],
+    ["emphasis runs", "*".repeat(30_000) + "a" + "*".repeat(30_000)],
+    ["a link and a stray bracket, repeated", repeat("[a](b) ]", 60_000)],
+    ["nested images", repeat("![a", 30_000) + repeat("](b)", 30_000)],
+    ["lazy continuation lines", "> a\n" + repeat("b\n", 60_000)],
+    ["nested raw HTML", repeat("<div>", 60_000)],
+    [
+      "a wide table header over short rows",
+      "|a".repeat(200) + "\n" + "|-".repeat(200) + "\n" + "x\n".repeat(900),
+    ],
+  ])(
+    "renders text over the budget as plain text, quickly: %s",
+    (_name, content) => {
+      const started = performance.now();
+      const { container } = render(<MarkdownRenderer content={content} />);
+      expect(performance.now() - started).toBeLessThan(5_000);
+      expect(container.querySelector(formatted)).toBeNull();
+      expect(container.textContent).toBe(content);
+    },
+  );
+
+  it("renders a 3,000-deep blockquote without throwing", () => {
+    const content = ">".repeat(3_000) + " deep";
+    const { container } = render(<MarkdownRenderer content={content} />);
+    expect(container.querySelector("blockquote")).toBeNull();
+    expect(container.textContent).toBe(content);
+  });
+
+  it("keeps the line breaks of plain text", () => {
+    const content = "- ".repeat(9) + "a\nsecond line";
+    const { container } = render(<MarkdownRenderer content={content} />);
+    const plain = container.querySelector("p");
+    expect(plain).toHaveClass("whitespace-pre-wrap");
+    expect(plain?.textContent).toBe(content);
+  });
+
+  it("still formats a 15,000-character agent message", () => {
+    const message =
+      "## Summary\n\nI changed **three files**; see [the PR](https://example.com/pr/1).\n\n" +
+      "- First item with `code`\n- Second item\n  - nested *item*\n\n" +
+      "```go\nfunc main() {\n\tfmt.Println(a[1:])\n}\n```\n\n" +
+      "| File | Lines |\n| --- | --- |\n| a.go | 12 |\n\n> A note.\n\n";
+    const content = repeat(message, 15_000);
+    const { container } = render(<MarkdownRenderer content={content} />);
+    const count = (selector: string) =>
+      container.querySelectorAll(selector).length;
+    const copies = Math.floor(15_000 / message.length);
+    expect(count("h2")).toBe(copies);
+    expect(count("strong")).toBe(copies);
+    expect(count("table")).toBe(copies);
+    expect(count("blockquote")).toBe(copies);
+    expect(count("li")).toBe(3 * copies);
+    expect(count("[data-testid='code-block'][data-inline='false']")).toBe(
+      copies,
+    );
+  });
+});
+
+describe("a chunk whose formatting throws", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows that chunk's text plainly and renders the others", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const content = "First **bold**\n\nThen `explode` here";
+    const { container, rerender } = render(
+      <MarkdownRenderer streaming content={content} />,
+    );
+    expect(screen.getByText("bold").tagName).toBe("STRONG");
+    expect(screen.getByText("Then `explode` here")).toBeInTheDocument();
+
+    // New text gets a fresh attempt.
+    rerender(
+      <MarkdownRenderer streaming content={"First **bold**\n\nThen `fine`"} />,
+    );
+    expect(screen.getByTestId("code-block")).toHaveTextContent("fine");
+    expect(container.textContent).not.toContain("explode");
   });
 });
