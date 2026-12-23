@@ -95,7 +95,7 @@ var emptyListCases = []emptyListCase{
 	{route: "GET /v1/metrics/memory-target", path: "/v1/metrics/memory-target?resource=web", withApp: true},
 	{route: "GET /v1/metrics/instance-count", path: "/v1/metrics/instance-count?resource=web", withApp: true},
 	{route: "GET /v1/metrics/http-requests", path: "/v1/metrics/http-requests?resource=web", withApp: true},
-	{route: "GET /v1/metrics/http-latency", path: "/v1/metrics/http-latency?resource=web", withApp: true},
+	{route: "GET /v1/metrics/http-latency", path: "/v1/metrics/http-latency?resource=web&quantile=0.95", withApp: true},
 	// A source with no traffic has no series (w6/300).
 	{route: "GET /v1/metrics/bandwidth-sources", path: "/v1/metrics/bandwidth-sources?resource=web", withApp: true},
 	{route: "GET /v1/metrics/active-connections", path: "/v1/metrics/active-connections?resource=pg1", withApp: true},

@@ -333,7 +333,7 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 		"/v1/metrics/memory-target?project=" + prjID,
 		"/v1/metrics/instance-count?project=" + prjID,
 		"/v1/metrics/http-requests?project=" + prjID,
-		"/v1/metrics/http-latency?project=" + prjID,
+		"/v1/metrics/http-latency?project=" + prjID + "&quantile=0.95",
 		"/v1/metrics/bandwidth?project=" + prjID,
 		"/v1/metrics/bandwidth-sources?project=" + prjID + "&startTime=" + start + "&endTime=" + end,
 		"/v1/metrics/disk-usage?project=" + prjID,

@@ -89,6 +89,9 @@ func TestRESTMetricsResolutionSecondsAcceptsRenderNumbers(t *testing.T) {
 	}
 	for seg, resource := range paths {
 		base := "/v1/metrics/" + seg + "?resource=" + resource + "&resolutionSeconds="
+		if seg == "http-latency" {
+			base = "/v1/metrics/" + seg + "?resource=" + resource + "&quantile=0.95&resolutionSeconds="
+		}
 		for spelling, whole := range map[string]string{"60.0": "60", "1e2": "100", "90.5": "91"} {
 			want, rec := serveREST(svc, base+whole), serveREST(svc, base+spelling)
 			if rec.Code != want.Code || rec.Body.String() != want.Body.String() {
@@ -103,9 +106,13 @@ func TestRESTMetricsResolutionSecondsAcceptsRenderNumbers(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"abc", "NaN", "1.5"} {
+	for bad, want := range map[string]string{
+		"abc": "invalid filter parameter: could not parse input abc for field quantile",
+		"NaN": "quantile must be a number between 0 and 1",
+		"1.5": "quantile must be a number between 0 and 1",
+	} {
 		rec := serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile="+bad)
-		if body := rec.Body.String(); rec.Code != http.StatusBadRequest || !strings.Contains(body, "quantile must be a number between 0 and 1") || strings.Contains(body, "strconv") {
+		if body := rec.Body.String(); rec.Code != http.StatusBadRequest || !strings.Contains(body, want) || strings.Contains(body, "strconv") {
 			t.Errorf("quantile=%s = %d %s; want the named 400", bad, rec.Code, body)
 		}
 	}

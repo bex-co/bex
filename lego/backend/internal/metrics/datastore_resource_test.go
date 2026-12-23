@@ -460,8 +460,8 @@ func TestActiveConnectionsGuardsRunAuthzThenValidation(t *testing.T) {
 	if _, err := allowedSvc.activeConnections(ctx, inverted, pgID); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("authorized inverted-window active-connections = %v, want ErrBadRequest", err)
 	}
-	// Authorization before kind validation: a denied caller naming a
-	// service-kind resource reads the authorization refusal, not the kind 400.
+	// Authorization before the kind: a denied caller naming a service-kind
+	// resource reads the authorization refusal, not its answer.
 	if _, err := svc.activeConnections(ctx, MetricQuery{}, srvID); errors.Is(err, core.ErrBadRequest) ||
 		(!errors.Is(err, core.ErrNotFound) && !errors.Is(err, core.ErrForbidden)) {
 		t.Errorf("denied service-kind active-connections = %v, want the authorization refusal (not ErrBadRequest)", err)
@@ -477,13 +477,17 @@ func TestActiveConnectionsGuardsRunAuthzThenValidation(t *testing.T) {
 		t.Errorf("denied active-connections reached the backend %d times, want 0", storeCalls)
 	}
 
-	// Controls on an authorized caller: the kind and percentage refusals
-	// stay 400s, and neither reaches a backend.
+	// Controls on an authorized caller: a service answers no series, as
+	// Render's answers it [] (w6/342), the percentage refusal stays a 400,
+	// and neither reaches a backend.
 	open := newService(nil, nil, sampleDatabase(pgID, false), sampleApp(srvID))
 	open.DBConnections = svc.DBConnections
 	open.KeyValueStats = svc.KeyValueStats
-	if _, err := open.activeConnections(context.Background(), MetricQuery{}, srvID); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("authorized service-kind active-connections = %v, want ErrBadRequest", err)
+	if series, err := open.activeConnections(context.Background(), MetricQuery{}, srvID); err != nil || len(series) != 0 {
+		t.Errorf("authorized service-kind active-connections = %v %v, want no series", series, err)
+	}
+	if _, err := open.activeConnections(context.Background(), inverted, srvID); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("authorized service-kind active-connections with an inverted window = %v, want ErrBadRequest", err)
 	}
 	if _, err := open.activeConnections(context.Background(), MetricQuery{Percentage: true}, pgID); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("authorized percentage active-connections = %v, want ErrBadRequest", err)

@@ -400,8 +400,9 @@ func TestActiveConnectionsAndDiskUsageByKind(t *testing.T) {
 	if series, errMsg := read("DISK_USAGE", project); errMsg != "" || keys(series) != pageNames("pg,kv,web") {
 		t.Errorf("project DISK_USAGE = %s %s, want web, the Postgres and the Key Value", keys(series), errMsg)
 	}
-	if _, errMsg := read("ACTIVE_CONNECTIONS", `{"field": "RESOURCE", "values": ["`+pageIDs["web"]+`"]}`); !strings.Contains(errMsg, "active connections need a Postgres") {
-		t.Errorf("ACTIVE_CONNECTIONS of a service: %q, want the named refusal", errMsg)
+	// A service has no connections, as Render's REST answers it [] (w6/342).
+	if series, errMsg := read("ACTIVE_CONNECTIONS", `{"field": "RESOURCE", "values": ["`+pageIDs["web"]+`"]}`); errMsg != "" || len(series) != 0 {
+		t.Errorf("ACTIVE_CONNECTIONS of a service = %+v %q, want no series", series, errMsg)
 	}
 	if series, errMsg := read("DISK_USAGE", `{"field": "RESOURCE", "values": ["`+pageIDs["cron"]+`"]}`); errMsg != "" || len(series) != 0 {
 		t.Errorf("DISK_USAGE of a service without a disk = %+v %q, want no series", series, errMsg)

@@ -949,7 +949,7 @@ func TestRESTHostPathFilters(t *testing.T) {
 	// The two request metrics serve the filter from Loki (200).
 	for _, seg := range []string{"http-requests", "http-latency"} {
 		for _, filter := range []string{"host=web.example.com", "path=%2Fapi"} {
-			if rec := serveREST(svc, "/v1/metrics/"+seg+"?resource=web&"+filter); rec.Code != 200 {
+			if rec := serveREST(svc, "/v1/metrics/"+seg+"?resource=web&quantile=0.95&"+filter); rec.Code != 200 {
 				t.Errorf("%s?%s: want 200 (Loki-served), got %d (%s)", seg, filter, rec.Code, rec.Body.String())
 			}
 		}
@@ -970,11 +970,11 @@ func TestRESTHostPathFilters(t *testing.T) {
 	// unfiltered 200 (only /metrics/http-requests declares the axis in
 	// Render's OpenAPI; see docs/render-artifacts/metrics-page.md).
 	for _, seg := range []string{"http-requests", "http-latency"} {
-		if rec := serveREST(svc, "/v1/metrics/"+seg+"?resource=web&statusCode=5xx"); rec.Code != 200 {
-			t.Errorf("%s?statusCode=5xx: want 200, got %d (%s)", seg, rec.Code, rec.Body.String())
+		if rec := serveREST(svc, "/v1/metrics/"+seg+"?resource=web&quantile=0.95&statusCode=500"); rec.Code != 200 {
+			t.Errorf("%s?statusCode=500: want 200, got %d (%s)", seg, rec.Code, rec.Body.String())
 		}
 	}
-	if rec := serveREST(svc, "/v1/metrics/bandwidth?resource=web&statusCode=5xx"); rec.Code != 400 ||
+	if rec := serveREST(svc, "/v1/metrics/bandwidth?resource=web&statusCode=500"); rec.Code != 400 ||
 		!strings.Contains(rec.Body.String(), "statusCode filters apply only") {
 		t.Errorf("bandwidth+statusCode: want a named 400, got %d (%s)", rec.Code, rec.Body.String())
 	}

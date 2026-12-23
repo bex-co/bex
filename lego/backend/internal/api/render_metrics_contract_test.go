@@ -29,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -229,6 +230,10 @@ func TestEveryRenderMetricsPathAndParameterHasAVerdict(t *testing.T) {
 				q.Set("endTime", renderMetricsParamSamples["endTime"])
 			default:
 				q.Set(name, renderMetricsParamSamples[name])
+			}
+			if path == "/metrics/http-latency" {
+				// Render's live read requires it (w6/342).
+				q.Set("quantile", renderMetricsParamSamples["quantile"])
 			}
 			target := "/v1" + path + "?" + q.Encode()
 			rec := do(t, h, http.MethodGet, target, testToken, "")
@@ -467,7 +472,11 @@ func TestRenderMetricsResolutionSecondsIsANumber(t *testing.T) {
 			resource = "dpg-c185th5c2rvvnhbfiltg"
 		}
 		for _, value := range []string{"60.0", "1e2", "90.5", "abc", "29"} {
-			target := "/v1" + path + "?" + url.Values{renderMetricsScope(item): {resource}, "resolutionSeconds": {value}}.Encode()
+			q := url.Values{renderMetricsScope(item): {resource}, "resolutionSeconds": {value}}
+			if path == "/metrics/http-latency" {
+				q.Set("quantile", renderMetricsParamSamples["quantile"])
+			}
+			target := "/v1" + path + "?" + q.Encode()
 			rec := do(t, h, http.MethodGet, target, testToken, "")
 			body := rec.Body.String()
 			if strings.Contains(body, "strconv") {
@@ -597,5 +606,185 @@ func TestRenderMetricsDatastoreMultiResourceAndInstanceConformance(t *testing.T)
 				t.Errorf("GET %s returned %d series, want %d (%s)", tc.target, len(series), tc.wantCount, rec.Body)
 			}
 		})
+	}
+}
+
+// w6/342: what Render's live /metrics reads answer, read 2026-12-22 on the
+// reference account's running web service, through the composed server. The
+// HTTP reads take one integer statusCode, which the pinned document does not
+// declare; http-latency requires its quantile; cpu and memory refuse an
+// instance id of no instance's shape; a service's active connections are [];
+// and a resource that exists nowhere answers `not found: <id>`. Each refusal
+// that holds for every resource answers before that resource's 404.
+func TestRenderMetricsReadsAnswerWhatRendersLiveReadAnswers(t *testing.T) {
+	const (
+		ws      = "tea-cli"
+		missing = "srv-c185th5c2rvvnhbfiltg"
+		past    = "&endTime=2020-01-01T00:00:00Z" // an hour back from now ends before it starts
+	)
+	webID := ids.New(ids.Service)
+	web := conformApp("web", webID)
+	web.Spec.Type = appv1alpha1.TypeWebService
+	web.Labels[core.LabelTenant] = ws
+	var statusCodes [][]string
+	h, srv := serverWith(t, &core.Base{
+		Client: fakeClient(web), Namespace: "default",
+		Workspace: fakeWorkspace{"client-1": ws}, Plans: proPlan(),
+	}, Deps{
+		APIKeys: newFakeKeyStore(),
+		RequestMetrics: func(_ context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+			statusCodes = append(statusCodes, req.StatusCodes)
+			return []metrics.MetricSeries{{Labels: map[string]string{}, Unit: "count", Points: []metrics.MetricPoint{{Timestamp: "2026-12-22T21:40:00Z", Value: 7}}}}, nil
+		},
+		ResourceMetricsRange: func(context.Context, metrics.ResourceMetricsRangeRequest) ([]metrics.MetricSeries, error) {
+			return []metrics.MetricSeries{{Labels: map[string]string{"instance": "web-6f7d9c-x2x7k"}, Unit: "cpu", Points: []metrics.MetricPoint{{Timestamp: "2026-12-22T21:40:00Z", Value: 0.2}}}}, nil
+		},
+	})
+	srv.Metrics.Projects = &round9Projects{workspace: ws}
+	read := func(query string) (int, string, string) {
+		t.Helper()
+		rec := do(t, h, http.MethodGet, "/v1/metrics/"+query, testToken, "")
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body.Message, strings.TrimSpace(rec.Body.String())
+	}
+
+	// statusCode reaches the read on both HTTP reads, as one code.
+	for _, query := range []string{
+		"http-requests?resource=" + webID + "&statusCode=200",
+		"http-latency?resource=" + webID + "&quantile=0.95&statusCode=0200",
+	} {
+		statusCodes = nil
+		if status, _, body := read(query); status != http.StatusOK || body == "[]" || len(statusCodes) != 1 || strings.Join(statusCodes[0], ",") != "200" {
+			t.Errorf("GET %s = %d %s, read %v; want 200 with the requests answered 200", query, status, body, statusCodes)
+		}
+	}
+	// A code no response carries matches nothing, with no read.
+	statusCodes = nil
+	if status, _, body := read("http-requests?resource=" + webID + "&statusCode=999"); status != http.StatusOK || body != "[]" || len(statusCodes) != 0 {
+		t.Errorf("GET http-requests statusCode=999 = %d %s, read %v; want 200 [] and no read", status, body, statusCodes)
+	}
+
+	// The refusals, in Render's words, each before a missing resource's 404
+	// and, but a missing quantile and an instance id, a missing project's.
+	const (
+		badCode     = "invalid filter parameter: could not parse input abc for field statusCode"
+		oneCode     = "field statusCode only accepts one value"
+		noQuantile  = "required parameter [quantile] not present"
+		badInstance = "invalid instance id: bogus"
+	)
+	for _, tc := range []struct {
+		query, want  string
+		afterProject bool
+	}{
+		{"http-requests?%s&statusCode=abc", badCode, false},
+		{"http-latency?%s&quantile=0.95&statusCode=abc&quantile=2", badCode, false},
+		{"http-requests?%s&statusCode=200&statusCode=404", oneCode, false},
+		{"http-requests?%s&statusCode=200,404", oneCode, false},
+		{"http-latency?%s&quantile=", "invalid filter parameter: could not parse input  for field quantile", false},
+		{"http-latency?%s&quantile=abc", "invalid filter parameter: could not parse input abc for field quantile", false},
+		// A value of other characters than an id's is not repeated (ADR006).
+		{"http-latency?%s&quantile=Sk-Live", "invalid filter parameter: could not parse input for field quantile", false},
+		{"http-requests?%s&statusCode=Sk-Live", "invalid filter parameter: could not parse input for field statusCode", false},
+		{"http-latency?%s", noQuantile, true},
+		{"http-latency?%s" + past, noQuantile, true},
+		{"cpu?%s&instance=bogus", badInstance, true},
+		{"memory?%s&instance=bogus" + past, badInstance, true},
+		{"cpu-limit?%s&instance=" + webID, "invalid instance id: " + webID, true},
+	} {
+		for _, scope := range []string{"resource=" + webID, "resource=" + missing, "project=prj-missing"} {
+			query := strings.Replace(tc.query, "%s", scope, 1)
+			status, msg, body := read(query)
+			if scope == "project=prj-missing" && tc.afterProject {
+				if status != http.StatusNotFound {
+					t.Errorf("GET %s = %d %s, want the project's 404 first", query, status, body)
+				}
+				continue
+			}
+			if status != http.StatusBadRequest || msg != tc.want {
+				t.Errorf("GET %s = %d %s, want 400 %q", query, status, body, tc.want)
+			}
+		}
+	}
+
+	// An instance id of no instance names nothing; one of a resource that
+	// exists nowhere answers that resource's 404 once the window holds.
+	for query, want := range map[string]struct {
+		status int
+		msg    string
+	}{
+		"cpu?resource=" + webID + "&instance=" + webID + "-abcde": {http.StatusOK, ""},
+		"cpu?resource=" + webID + "&instance=a-b-c":               {http.StatusNotFound, "not found: a-b"},
+		"cpu?resource=" + webID + "&instance=a-b-c" + past:        {http.StatusBadRequest, "end time must be after start time"},
+	} {
+		if status, msg, body := read(query); status != want.status || msg != want.msg || (status == http.StatusOK && body != "[]") {
+			t.Errorf("GET %s = %d %s, want %d %q", query, status, body, want.status, want.msg)
+		}
+	}
+
+	// A service has no active connections: [] once it is read and the
+	// window holds.
+	if status, _, body := read("active-connections?resource=" + webID); status != http.StatusOK || body != "[]" {
+		t.Errorf("GET active-connections of a service = %d %s, want 200 []", status, body)
+	}
+	if status, msg, body := read("active-connections?resource=" + webID + past); status != http.StatusBadRequest || msg != "end time must be after start time" {
+		t.Errorf("GET active-connections of a service with an empty window = %d %s, want the window's 400", status, body)
+	}
+
+	// A resource that exists nowhere answers `not found: <id>` on every read
+	// of the pinned document but filters/path, which answers `not found`, as
+	// does one named beside a resource that exists, or by a name.
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	walked := 0
+	for path := range contract.document.Paths.Map() {
+		item := contract.document.Paths.Find(path)
+		if !strings.HasPrefix(path, "/metrics/") {
+			continue
+		}
+		if _, omitted := renderOperationOmissions[item.Get.OperationID]; omitted {
+			continue
+		}
+		walked++
+		id := missing
+		if renderMetricsDatastorePaths[path] {
+			id = "dpg-c185th5c2rvvnhbfiltg"
+		}
+		query := strings.TrimPrefix(path, "/metrics/") + "?" + renderMetricsScope(item) + "=" + id
+		if path == "/metrics/http-latency" {
+			query += "&quantile=0.95"
+		}
+		want := "not found: " + id
+		if path == "/metrics/filters/path" {
+			want = "not found"
+		}
+		if status, msg, body := read(query); status != http.StatusNotFound || msg != want {
+			t.Errorf("GET %s = %d %s, want 404 %q", query, status, body, want)
+		}
+	}
+	if walked < 20 {
+		t.Fatalf("walked %d /metrics paths, want every one the pinned document lists", walked)
+	}
+	for query, want := range map[string]string{
+		"cpu?resource=" + webID + "&resource=" + missing:   "not found: " + missing,
+		"cpu?resource=bogus":                               "not found: bogus",
+		"active-connections?resource=" + missing:           "not found: " + missing,
+		"bandwidth?resource=red-c185th5c2rvvnhbfiltg":      "not found: red-c185th5c2rvvnhbfiltg",
+		"cpu?resource=" + url.QueryEscape("Not An Id"):     "not found",
+		"filters/application?resource=" + missing + past:   "end time must be after start time",
+		"http-latency?resource=" + missing + "&quantile=2": "quantile must be a number between 0 and 1",
+	} {
+		status, msg, body := read(query)
+		wantStatus := http.StatusNotFound
+		if !strings.HasPrefix(want, "not found") {
+			wantStatus = http.StatusBadRequest
+		}
+		if status != wantStatus || !strings.HasSuffix(msg, want) {
+			t.Errorf("GET %s = %d %s, want %d %q", query, status, body, wantStatus, want)
+		}
 	}
 }

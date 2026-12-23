@@ -183,6 +183,11 @@ type MetricQuery struct {
 	Quantiles   []float64
 	Percentage  bool     // cpu/memory as a fraction of the pod limit instead of absolute
 	StatusCodes []string // request filter: e.g. ["2xx"] | ["4xx", "500", "502"] | nil
+	// statusCodeMatchesNone marks REST's statusCode of a code no response
+	// carries, which Render's read takes and answers with no series
+	// (parseRESTStatusCode, w6/342): the read judges the rest and reads
+	// nothing.
+	statusCodeMatchesNone bool
 	// Host/Path carry Render's host/path request filters. Traefik's Prometheus
 	// counters (service- and router-level) carry no host or path axis — even with
 	// addRoutersLabels the router label is the router NAME, not the matched
@@ -794,6 +799,9 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	if err := s.requireRequestFilters(ctx, app.Labels[core.LabelTenant], q); err != nil {
 		return nil, err
 	}
+	if q.statusCodeMatchesNone {
+		return []MetricSeries{}, nil
+	}
 	// Nothing an App owns predates it: a service recreated under a deleted
 	// one's name charts from its own creation (w8/m124). The window stays as
 	// requested, because Prometheus evaluates at start+k*step: moving start to
@@ -863,7 +871,7 @@ func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
 	// Only the two request metrics have a per-request status axis
 	// (Prometheus `code` / Loki `status`). Any other metric must refuse the
 	// filter like the sibling host/path filters — never answer unfiltered.
-	if len(statusCodes) > 0 && q.Metric != MetricHTTPRequests && q.Metric != MetricHTTPLatency {
+	if (len(statusCodes) > 0 || q.statusCodeMatchesNone) && q.Metric != MetricHTTPRequests && q.Metric != MetricHTTPLatency {
 		return q, fmt.Errorf("%w: statusCode filters apply only to http_requests and http_latency", core.ErrBadRequest)
 	}
 	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
@@ -1944,7 +1952,7 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkInstanceResources(ctx, q.Instances, targets); err != nil {
+	if err := s.checkInstanceResources(ctx, q.Instances, targetResourceIDs(targets)); err != nil {
 		return nil, err
 	}
 
@@ -2008,50 +2016,9 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 	targets := make([]filterTarget, 0, len(resources))
 	seen := make(map[string]struct{}, len(resources))
 	for _, raw := range resources {
-		var t filterTarget
-		if core.IsDatastoreResource(raw) {
-			kind := datastoreKindFor(raw)
-			switch kind {
-			case DatastoreDatabase:
-				db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, postgresName(raw))
-				if err != nil {
-					return nil, err
-				}
-				pg, err := postgresTargetOf(db, raw)
-				if err != nil {
-					return nil, err
-				}
-				// name is the CNPG cluster whose instances are listed: the
-				// Postgres's own, or the read replica's (w6/m871).
-				t = filterTarget{
-					kind: DatastoreDatabase, namespace: db.Namespace, name: pg.cluster,
-					resourceID: pg.id, tenant: db.Labels[core.LabelTenant], db: db,
-				}
-			default:
-				kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, raw)
-				if err != nil {
-					return nil, err
-				}
-				if err := core.NotFoundIfDeleting(kv); err != nil {
-					return nil, err
-				}
-				t = filterTarget{
-					kind: DatastoreKeyValue, namespace: kv.Namespace, name: kv.Name,
-					resourceID: kv.Name, tenant: kv.Labels[core.LabelTenant],
-				}
-			}
-		} else {
-			app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, raw)
-			if err != nil {
-				return nil, err
-			}
-			t = filterTarget{
-				namespace: app.Namespace, name: app.Name,
-				resourceID: appResourceID(app, raw),
-				tenant:     app.Labels[core.LabelTenant],
-				notBefore:  core.CreatedAt(app),
-				app:        app,
-			}
+		t, err := s.authorizeFilterTarget(ctx, raw)
+		if err != nil {
+			return nil, namedNotFound(raw, err)
 		}
 		key := t.kind + ":" + t.namespace + "/" + t.name
 		if _, dup := seen[key]; dup {
@@ -2061,6 +2028,51 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 		targets = append(targets, t)
 	}
 	return targets, nil
+}
+
+// authorizeFilterTarget authorizes the caller on the resource raw names and
+// answers it as a filter discovery reads it.
+func (s *Service) authorizeFilterTarget(ctx context.Context, raw string) (filterTarget, error) {
+	if !core.IsDatastoreResource(raw) {
+		app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, raw)
+		if err != nil {
+			return filterTarget{}, err
+		}
+		return filterTarget{
+			namespace: app.Namespace, name: app.Name,
+			resourceID: appResourceID(app, raw),
+			tenant:     app.Labels[core.LabelTenant],
+			notBefore:  core.CreatedAt(app),
+			app:        app,
+		}, nil
+	}
+	if datastoreKindFor(raw) != DatastoreDatabase {
+		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, raw)
+		if err != nil {
+			return filterTarget{}, err
+		}
+		if err := core.NotFoundIfDeleting(kv); err != nil {
+			return filterTarget{}, err
+		}
+		return filterTarget{
+			kind: DatastoreKeyValue, namespace: kv.Namespace, name: kv.Name,
+			resourceID: kv.Name, tenant: kv.Labels[core.LabelTenant],
+		}, nil
+	}
+	db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, postgresName(raw))
+	if err != nil {
+		return filterTarget{}, err
+	}
+	pg, err := postgresTargetOf(db, raw)
+	if err != nil {
+		return filterTarget{}, err
+	}
+	// name is the CNPG cluster whose instances are listed: the Postgres's
+	// own, or the read replica's (w6/m871).
+	return filterTarget{
+		kind: DatastoreDatabase, namespace: db.Namespace, name: pg.cluster,
+		resourceID: pg.id, tenant: db.Labels[core.LabelTenant], db: db,
+	}, nil
 }
 
 // targetResourceIDs is the public id of each target.
@@ -2074,10 +2086,10 @@ func targetResourceIDs(targets []filterTarget) []string {
 
 // checkInstanceResources answers Render's 404 for an instance whose resource
 // the read does not name and the caller cannot read: Render looks up the
-// resource each instance id names after the window (w6/336). An instance of a
-// resource the caller can read but the read does not name keeps nothing.
-func (s *Service) checkInstanceResources(ctx context.Context, instances []string, targets []filterTarget) error {
-	named := targetResourceIDs(targets)
+// resource each instance id names after the window, on filters/application
+// and on cpu and memory (w6/336, w6/342). An instance of a resource the caller
+// can read but the read does not name keeps nothing.
+func (s *Service) checkInstanceResources(ctx context.Context, instances, named []string) error {
 	checked := map[string]bool{}
 	for _, id := range instances {
 		resource, ok := instanceIDResource(id, named)
@@ -2086,10 +2098,10 @@ func (s *Service) checkInstanceResources(ctx context.Context, instances []string
 		}
 		checked[resource] = true
 		// A name of other characters is no resource's, so it is not looked up.
-		if !instanceIDCharacters.MatchString(resource) {
+		if !idCharacters.MatchString(resource) {
 			return core.ErrNotFound
 		}
-		if _, err := s.authorizeFilterTargets(ctx, []string{resource}); err != nil {
+		if _, err := s.authorizeFilterTarget(ctx, resource); err != nil {
 			if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) || errors.Is(err, core.ErrBadRequest) {
 				return core.NotFoundSentence("not found: " + resource)
 			}

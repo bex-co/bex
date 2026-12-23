@@ -78,7 +78,7 @@ func TestRequestFiltersFollowThePlan(t *testing.T) {
 		"REST host beside codes": restRefusal("/v1/metrics/http-requests", "statusCode=500&host=web.onbex.co"),
 	}
 	open := map[string]refusal{
-		"REST statusCode":               restRefusal("/v1/metrics/http-requests", "statusCode=5xx"),
+		"REST statusCode":               restRefusal("/v1/metrics/http-requests", "statusCode=500"),
 		"REST aggregateBy statusCode":   restRefusal("/v1/metrics/http-requests", "aggregateBy=statusCode"),
 		"REST blank host and path":      restRefusal("/v1/metrics/http-requests", "host=&path="),
 		"GraphQL STATUS_CODE":           gqlRefusal(`{ metrics(query: {name: "HTTP_REQUESTS", filters: [%s, {field: "STATUS_CODE", values: ["500"]}]}) { series { unit } } }`),

@@ -457,15 +457,16 @@ func TestLokiHostBreakdownOnLoki(t *testing.T) {
 // either change the parsed query or be refused. A new argument without a probe
 // fails here until someone decides what it does.
 // TestRepeatedHostPathValuesAreKept is w4/401 + w34/010: Render ORs repeated
-// host, path, and statusCode values; both REST and GraphQL adapters must keep
-// every value in order rather than silently dropping past the first.
+// host and path values; both REST and GraphQL adapters must keep every value
+// in order rather than silently dropping past the first. GraphQL ORs repeated
+// status codes too, where Render's REST takes one (w6/342).
 func TestRepeatedHostPathValuesAreKept(t *testing.T) {
 	for _, tc := range []struct {
 		url       string
 		wantCodes []string
 	}{
-		{"/v1/metrics/http-requests?resource=web&path=/nf&path=/err&host=a.example.com&statusCode=4xx&statusCode=5xx", []string{"4xx", "5xx"}},
-		{"/v1/metrics/http-requests?resource=web&path=/err&path=/nf&host=a.example.com&statusCode=500&statusCode=502", []string{"500", "502"}},
+		{"/v1/metrics/http-requests?resource=web&path=/nf&path=/err&host=a.example.com&statusCode=500", []string{"500"}},
+		{"/v1/metrics/http-requests?resource=web&path=/err&path=/nf&host=a.example.com&statusCode=0502", []string{"502"}},
 	} {
 		_, q, err := parseMetricParams(httptest.NewRequest(http.MethodGet, tc.url, nil))
 		if err != nil {

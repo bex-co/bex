@@ -250,6 +250,8 @@ func TestQuantileListRangeRefusedOnEverySurface(t *testing.T) {
 
 // TestRESTLatencyQuantileRange is w4/480: a quantile outside [0, 1] is a 400
 // naming it, and an explicit 0 reaches the source as 0, not the p95 default.
+// Render's REST requires a quantile, and refuses an omitted or empty one
+// before reading (w6/342).
 func TestRESTLatencyQuantileRange(t *testing.T) {
 	var calls []float64
 	svc := newService(nil, echoQuantileSource(&calls), sampleApp("web"))
@@ -267,9 +269,18 @@ func TestRESTLatencyQuantileRange(t *testing.T) {
 		t.Errorf("source quantiles = %v, want [0]", calls)
 	}
 	calls = nil
-	_ = serveREST(svc, "/v1/metrics/http-latency?resource=web")
-	if len(calls) != 1 || calls[0] != defaultQuantile {
-		t.Errorf("omitted quantile reached the source as %v, want the default", calls)
+	for query, want := range map[string]string{
+		"":              "required parameter [quantile] not present",
+		"&quantile=":    "invalid filter parameter: could not parse input  for field quantile",
+		"&quantile=abc": "invalid filter parameter: could not parse input abc for field quantile",
+	} {
+		rec := serveREST(svc, "/v1/metrics/http-latency?resource=web"+query)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"`+want+`"`) {
+			t.Errorf("http-latency%s = %d %s, want 400 %q", query, rec.Code, rec.Body, want)
+		}
+	}
+	if len(calls) != 0 {
+		t.Errorf("refused quantiles reached the source as %v, want no read", calls)
 	}
 }
 

@@ -38,6 +38,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
 	"github.com/bex-co/bex/lego/backend/internal/events"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
+	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
@@ -451,9 +452,12 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	"get-cpu-target":     {"percentage": {}, "aggregateAllMethod": {}},
 	"get-memory-target":  {"percentage": {}, "aggregateAllMethod": {}},
 	"get-instance-count": {"percentage": {}, "aggregateAllMethod": {}},
-	"get-http-requests":  {"percentage": {}, "aggregateAllMethod": {}},
-	"get-http-latency":   {"percentage": {}, "aggregateAllMethod": {}},
-	"get-bandwidth":      {"percentage": {}, "aggregateAllMethod": {}},
+	// Render's live http-requests and http-latency take `statusCode`, which
+	// its document does not declare: one integer, the requests answered with
+	// it (read 2026-12-22, w6/342; metrics.parseRESTStatusCode).
+	"get-http-requests": {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}},
+	"get-http-latency":  {"percentage": {}, "aggregateAllMethod": {}, "statusCode": {}},
+	"get-bandwidth":     {"percentage": {}, "aggregateAllMethod": {}},
 	// Render's live filters/application takes `instance`, which its document
 	// does not declare, and lists only the instances it names (read
 	// 2026-12-22, w6/336).
@@ -1248,8 +1252,13 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		message := safeRenderValidationMessage(err)
 		field, constraint, value := renderValidationField(err)
-		if text, isPath := pathParams[field]; value == nil && isPath {
-			value = text // a path parameter's refused text
+		if value == nil {
+			// A path or query parameter's refused text.
+			if text, isPath := pathParams[field]; isPath {
+				value = text
+			} else if query := r.URL.Query(); query.Has(field) {
+				value = query.Get(field)
+			}
 		}
 		if override, ok := renderOperationRefusals[operationID][field]; ok && (override.constraint == "" || override.constraint == constraint) {
 			core.WriteErr(w, override.refuse(message, value))
@@ -1575,6 +1584,12 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 		"clearCache": refuseUnknownString(deploys.UnknownClearCacheError),
 	},
 	"trigger-build-source-build": {"clearCache": refuseUnknownString(deploys.UnknownClearCacheError)},
+	// A quantile that is not a number, an empty one included, is Render's
+	// live sentence (read 2026-12-22, w6/342).
+	"get-http-latency": {"quantile": {refuse: func(_ string, value any) error {
+		text, _ := value.(string)
+		return metrics.UnparsedInput("quantile", text)
+	}}},
 }
 
 var invalidPortRefusal = map[string]renderOperationRefusal{

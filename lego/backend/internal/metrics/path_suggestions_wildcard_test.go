@@ -595,7 +595,7 @@ func TestWildcardPathCrossSurfaceParity(t *testing.T) {
 	// Valid wildcard pattern across REST, GraphQL, and MCP for both http_requests and http_latency.
 	restSvc, restGot := newSurfaceSvc()
 	for _, seg := range []string{"http-requests", "http-latency"} {
-		if rec := serveREST(restSvc, "/v1/metrics/"+seg+"?resource=web&path=%2Fapi%2F*"); rec.Code != http.StatusOK {
+		if rec := serveREST(restSvc, "/v1/metrics/"+seg+"?resource=web&quantile=0.95&path=%2Fapi%2F*"); rec.Code != http.StatusOK {
 			t.Fatalf("REST %s: %d %s", seg, rec.Code, rec.Body)
 		}
 	}

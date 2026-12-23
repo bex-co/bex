@@ -551,13 +551,19 @@ func TestRESTDatastorePathsInferTheKindFromTheID(t *testing.T) {
 		}
 	}
 
-	// The kind refusal is judged after authorization, so it names an existing
-	// service (both srv- and crn-); an unknown id 404s instead (authz before validation).
+	// A service, srv- or crn-, has no connections: Render answers it []
+	// (read live 2026-12-22, w6/342), and an id that exists nowhere its
+	// `not found: <id>`.
 	for _, serviceID := range []string{"srv-c185th5c2rvvnhbfiltg", "crn-d0ibji4funbc73fd4h30"} {
 		svc := newService(nil, nil, sampleApp(serviceID))
 		rec := serveREST(svc, "/v1/metrics/active-connections?resource="+serviceID)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Postgres (dpg-) or Key Value (red-)") {
-			t.Errorf("active-connections on %s = %d %s, want a coded 400", serviceID, rec.Code, rec.Body)
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+			t.Errorf("active-connections on %s = %d %s, want 200 []", serviceID, rec.Code, rec.Body)
+		}
+		missing := serviceID[:4] + "zzzzzzzzzzzzzzzzzzzz"
+		rec = serveREST(svc, "/v1/metrics/active-connections?resource="+missing)
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"not found: `+missing+`"`) {
+			t.Errorf("active-connections on %s = %d %s, want 404 not found: <id>", missing, rec.Code, rec.Body)
 		}
 	}
 }
@@ -596,7 +602,11 @@ func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 			if seg == "memory" && id == kvID {
 				continue
 			}
-			rec := serveREST(svc, "/v1/metrics/"+seg+"?resource="+id)
+			path := "/v1/metrics/" + seg + "?resource=" + id
+			if seg == "http-latency" {
+				path += "&quantile=0.95" // Render's REST requires it (w6/342)
+			}
+			rec := serveREST(svc, path)
 			if seg == "bandwidth" {
 				if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not found: service: `+id+`"`) {
 					t.Errorf("bandwidth on %s = %d %s, want Render's 404 for an id that is not a service", id, rec.Code, rec.Body)
@@ -698,15 +708,17 @@ func TestMCPGetMetricsAcceptsRenderMetricTypes(t *testing.T) {
 		}
 	}
 
-	refused, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+	// Render's get_metrics reads a service's active connections through its
+	// REST read, which answers [] (w6/342).
+	none, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "get_metrics",
 		Arguments: map[string]any{"resourceId": "srv-c185th5c2rvvnhbfiltg", "metricTypes": []string{"active_connections"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text, _ := json.Marshal(refused.Content); !refused.IsError || !strings.Contains(string(text), "Postgres (dpg-) or Key Value (red-)") {
-		t.Errorf("active_connections on a service = %s, want the coded refusal naming the datastore kinds", text)
+	if resp := decodeGetMetrics(t, none); len(resp.Metrics) != 1 || resp.Metrics[0].Type != "active_connections" || resp.Metrics[0].Data == nil || len(resp.Metrics[0].Data) != 0 {
+		t.Errorf("active_connections on a service = %+v, want its entry with no series", resp)
 	}
 	if result := call("not_a_metric"); !result.IsError {
 		t.Error("an unknown metric type must still error")
@@ -837,9 +849,14 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 		t.Fatalf("KV memory pct mismatch: REST=%+v GraphQL=%+v MCP=%+v, want 50%%", restKV, gqlKV, mcpKV)
 	}
 
-	// 4. Unknown instance returns empty [] on all three surfaces (never broadening).
-	if rec := serveREST(svc, "/v1/metrics/cpu-limit?resource="+pgID+"&instance=nope"); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+	// 4. Unknown instance returns empty [] on all three surfaces (never
+	// broadening). REST refuses an id of no instance's shape, as Render's
+	// does (w6/342).
+	if rec := serveREST(svc, "/v1/metrics/cpu-limit?resource="+pgID+"&instance="+pgID+"-zzzzz"); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
 		t.Errorf("REST unknown instance on cpu-limit = %d %s, want 200 []", rec.Code, rec.Body)
+	}
+	if rec := serveREST(svc, "/v1/metrics/cpu-limit?resource="+pgID+"&instance=nope"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"invalid instance id: nope"`) {
+		t.Errorf("REST malformed instance on cpu-limit = %d %s, want Render's 400", rec.Code, rec.Body)
 	}
 	var gqlEmpty []struct{ Unit string }
 	decodeGraphQLSeries(t, svc,
@@ -901,10 +918,11 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 }
 
 // TestMultiValueStatusCodeFilteringAcrossSurfaces is w34/010: GraphQL
-// STATUS_CODE and REST repeated statusCode pass every value through and return
-// the ORed union across both Loki and Prometheus paths, reject any invalid
-// member with 400 before touching a backend, and leave single-value queries
-// unchanged.
+// STATUS_CODE passes every value through and returns the ORed union across
+// both Loki and Prometheus paths, rejects any invalid member with 400 before
+// touching a backend, and leaves single-value queries unchanged. REST takes
+// one integer, as Render's live read does, and refuses a class or a second
+// value in Render's sentences before touching a backend (w6/342).
 func TestMultiValueStatusCodeFilteringAcrossSurfaces(t *testing.T) {
 	samples := map[string]float64{"200": 10, "404": 3, "500": 2, "502": 4, "503": 1}
 	pointTS := fixedClock().Format(time.RFC3339)
@@ -952,31 +970,40 @@ func TestMultiValueStatusCodeFilteringAcrossSurfaces(t *testing.T) {
 				return &promCalls
 			}
 
+			const oneValue = "field statusCode only accepts one value"
 			for _, tc := range []struct {
-				name      string
-				restQuery string
-				gqlValues string
-				wantCodes []string
-				wantSum   float64
+				name        string
+				restQuery   string
+				restRefusal string
+				gqlValues   string
+				wantCodes   []string
+				wantSum     float64
 			}{
-				{"single class unchanged", "statusCode=5xx", `["5xx"]`, []string{"5xx"}, 7},
-				{"single exact unchanged", "statusCode=500", `["500"]`, []string{"500"}, 2},
-				{"multi class OR", "statusCode=4xx&statusCode=5xx", `["4xx", "5xx"]`, []string{"4xx", "5xx"}, 10},
-				{"multi exact OR", "statusCode=500&statusCode=502", `["500", "502"]`, []string{"500", "502"}, 6},
-				{"mixed class and exact OR", "statusCode=4xx&statusCode=500&statusCode=502", `["4xx", "500", "502"]`, []string{"4xx", "500", "502"}, 9},
+				{"single class unchanged", "statusCode=5xx", "invalid filter parameter: could not parse input 5xx for field statusCode", `["5xx"]`, []string{"5xx"}, 7},
+				{"single exact unchanged", "statusCode=500", "", `["500"]`, []string{"500"}, 2},
+				{"multi class OR", "statusCode=4xx&statusCode=5xx", oneValue, `["4xx", "5xx"]`, []string{"4xx", "5xx"}, 10},
+				{"multi exact OR", "statusCode=500&statusCode=502", oneValue, `["500", "502"]`, []string{"500", "502"}, 6},
+				{"mixed class and exact OR", "statusCode=4xx&statusCode=500&statusCode=502", oneValue, `["4xx", "500", "502"]`, []string{"4xx", "500", "502"}, 9},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					before := len(*lastCalls())
 					rec := serveREST(svc, "/v1/metrics/http-requests?resource=web&"+tc.restQuery)
-					if rec.Code != http.StatusOK {
-						t.Fatalf("REST %s = %d %s", tc.restQuery, rec.Code, rec.Body)
-					}
-					restSeries := seriesFrom(t, rec.Body.Bytes())
-					if len(restSeries) != 1 || len(restSeries[0].Values) != 1 || restSeries[0].Values[0].Value != tc.wantSum {
-						t.Fatalf("REST %s = %+v, want sum %v", tc.restQuery, restSeries, tc.wantSum)
-					}
-					calls := *lastCalls()
-					if got := calls[len(calls)-1].StatusCodes; !slices.Equal(got, tc.wantCodes) {
-						t.Errorf("REST passed StatusCodes=%v, want %v", got, tc.wantCodes)
+					if tc.restRefusal != "" {
+						if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"`+tc.restRefusal+`"`) || len(*lastCalls()) != before {
+							t.Errorf("REST %s = %d %s, want 400 %q before any read", tc.restQuery, rec.Code, rec.Body, tc.restRefusal)
+						}
+					} else {
+						if rec.Code != http.StatusOK {
+							t.Fatalf("REST %s = %d %s", tc.restQuery, rec.Code, rec.Body)
+						}
+						restSeries := seriesFrom(t, rec.Body.Bytes())
+						if len(restSeries) != 1 || len(restSeries[0].Values) != 1 || restSeries[0].Values[0].Value != tc.wantSum {
+							t.Fatalf("REST %s = %+v, want sum %v", tc.restQuery, restSeries, tc.wantSum)
+						}
+						calls := *lastCalls()
+						if got := calls[len(calls)-1].StatusCodes; !slices.Equal(got, tc.wantCodes) {
+							t.Errorf("REST passed StatusCodes=%v, want %v", got, tc.wantCodes)
+						}
 					}
 
 					var gqlSeries []struct {
@@ -988,11 +1015,38 @@ func TestMultiValueStatusCodeFilteringAcrossSurfaces(t *testing.T) {
 					if len(gqlSeries) != 1 || len(gqlSeries[0].Values) != 1 || gqlSeries[0].Values[0].Value != tc.wantSum {
 						t.Fatalf("GraphQL %s = %+v, want sum %v", tc.gqlValues, gqlSeries, tc.wantSum)
 					}
-					calls = *lastCalls()
+					calls := *lastCalls()
 					if got := calls[len(calls)-1].StatusCodes; !slices.Equal(got, tc.wantCodes) {
 						t.Errorf("GraphQL passed StatusCodes=%v, want %v", got, tc.wantCodes)
 					}
 				})
+			}
+
+			// REST reads a code with leading zeros as Render does, and one no
+			// response carries matches nothing: [] with no read.
+			before := len(*lastCalls())
+			if rec := serveREST(svc, "/v1/metrics/http-requests?resource=web&statusCode=0502"); rec.Code != http.StatusOK || seriesFrom(t, rec.Body.Bytes())[0].Values[0].Value != samples["502"] {
+				t.Errorf("REST statusCode=0502 = %d %s, want 502's count", rec.Code, rec.Body)
+			}
+			for _, code := range []string{"999", "-1", "0", "99"} {
+				rec := serveREST(svc, "/v1/metrics/http-requests?resource=web&statusCode="+code)
+				if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+					t.Errorf("REST statusCode=%s = %d %s, want 200 []", code, rec.Code, rec.Body)
+				}
+			}
+			if got := len(*lastCalls()) - before; got != 1 {
+				t.Errorf("REST reads = %d, want only statusCode=0502's", got)
+			}
+			for query, want := range map[string]string{
+				"statusCode=500,502": oneValue,
+				"statusCode=":        "invalid filter parameter: could not parse input  for field statusCode",
+				"statusCode=%2B200":  "invalid filter parameter: could not parse input for field statusCode",
+				"statusCode=2e2":     "invalid filter parameter: could not parse input 2e2 for field statusCode",
+			} {
+				rec := serveREST(svc, "/v1/metrics/http-requests?resource=web&"+query)
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"message":"`+want+`"`) {
+					t.Errorf("REST %s = %d %s, want 400 %q", query, rec.Code, rec.Body, want)
+				}
 			}
 
 			// Invalid member in a multi-value list must 400 without touching any backend.

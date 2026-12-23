@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -49,7 +50,7 @@ func TestMetricsRefusalsNeverEchoTheValue(t *testing.T) {
 		{"cpuUsageAggregationMethod", func() error { _, err := parseCPUAggregation("cpuUsageAggregationMethod", m); return err }},
 		{"aggregateHttpRequestCountsBy", func() error { _, err := requestGroupBy("aggregateHttpRequestCountsBy", m); return err }},
 		{"checkGroupBy", func() error { return checkGroupBy(MetricHTTPRequests, m) }},
-		{"active connections on a non-datastore", func() error { _, err := activeConnectionsMetric(DatastoreService, m); return err }},
+		{"active connections on an unknown kind", func() error { _, err := activeConnectionsMetric(m, m); return err }},
 		{"duplicate outputFilters", func() error { _, _, err := checkOutputFilters([]string{m, m}); return err }},
 		{"service metric", func() error { _, err := svc.Metrics(ctx, MetricQuery{App: "web", Metric: m}); return err }},
 		{"datastore kind", func() error {
@@ -94,6 +95,15 @@ func TestMetricsRefusalsNeverEchoTheValue(t *testing.T) {
 		// Render's `invalid instance id: <id>` repeats only an id's
 		// characters (w6/336).
 		{"instance id", func() error { return checkInstanceIDs([]string{m + "-x"}, nil) }},
+		// Render's `could not parse input <v>` does too (w6/342).
+		{"REST statusCode", func() error {
+			_, _, err := parseMetricParams(httptest.NewRequest(http.MethodGet, "/v1/metrics/http-requests?statusCode="+m, nil))
+			return err
+		}},
+		{"REST quantile", func() error {
+			_, _, err := parseMetricParams(httptest.NewRequest(http.MethodGet, "/v1/metrics/http-latency?quantile="+m, nil))
+			return err
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.call()
@@ -116,16 +126,19 @@ func TestMetricsRefusalsNeverEchoTheValue(t *testing.T) {
 }
 
 // The REST body of a datastore read names neither the kind nor the metric
-// sent, in its error, its message or anywhere else.
+// sent, in its error, its message or anywhere else, nor a resource named in
+// other than an id's characters (w6/342).
 func TestMetricsRESTRefusalsNeverEchoTheValue(t *testing.T) {
 	svc, _, _ := activityService(t, sampleDatabase("pg", false), diskService("disk-web"))
 	for _, path := range []string{
 		"/v1/metrics/disk-usage?resource=pg&kind=" + valueFreeMarker,
 		"/v1/metrics/active-connections?resource=pg&kind=" + valueFreeMarker,
+		"/v1/metrics/cpu?resource=" + valueFreeMarker,
+		"/v1/metrics/active-connections?resource=" + valueFreeMarker,
 	} {
 		rec := serveREST(svc, path)
-		if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), valueFreeMarker) {
-			t.Errorf("GET %s = %d %s, want a 400 that does not repeat the value", path, rec.Code, rec.Body)
+		if rec.Code/100 != 4 || strings.Contains(rec.Body.String(), valueFreeMarker) {
+			t.Errorf("GET %s = %d %s, want a refusal that does not repeat the value", path, rec.Code, rec.Body)
 		}
 	}
 }

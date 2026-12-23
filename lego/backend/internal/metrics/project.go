@@ -597,12 +597,13 @@ func (s *Service) namedResources(ctx context.Context, resolved savedsearch.Resol
 	}
 	if len(resolved.IDs) == 1 && !namesAService(resolved.IDs[0]) {
 		if _, err := s.authorizeProjectResource(ctx, resourceForID(resolved.IDs[0])); err != nil {
-			return nil, err
+			return nil, namedNotFound(resolved.IDs[0], err)
 		}
 		return resolved.IDs, nil
 	}
 	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
-		return s.authorizeProjectResource(ctx, resourceForID(id))
+		canonical, err := s.authorizeProjectResource(ctx, resourceForID(id))
+		return canonical, namedNotFound(id, err)
 	})
 }
 
@@ -628,13 +629,14 @@ func (s *Service) namedDatastoreResources(ctx context.Context, resolved savedsea
 	if len(resolved.IDs) == 1 {
 		kind := cmp.Or(baseKind, datastoreKindFor(resolved.IDs[0]))
 		if _, err := s.authorizeDatastoreResourceID(ctx, kind, resolved.IDs[0]); err != nil {
-			return nil, err
+			return nil, namedNotFound(resolved.IDs[0], err)
 		}
 		return resolved.IDs, nil
 	}
 	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
 		kind := cmp.Or(baseKind, datastoreKindFor(id))
-		return s.authorizeDatastoreResourceID(ctx, kind, id)
+		canonical, err := s.authorizeDatastoreResourceID(ctx, kind, id)
+		return canonical, namedNotFound(id, err)
 	})
 }
 

@@ -691,9 +691,11 @@ func TestRESTMultiResourceDatastoreMetrics(t *testing.T) {
 	if gotConn[pgA] != 11 || gotConn[kvC] != 22 || len(gotConn) != 2 {
 		t.Errorf("multi active-connections = %v, want {pgA:11, kvC:22}", gotConn)
 	}
-	// Invalid kind in active-connections fails closed with 400.
-	if rec := serveREST(svc, "/v1/metrics/active-connections?resource="+pgA+"&resource="+srv); rec.Code != http.StatusBadRequest {
-		t.Errorf("active-connections with service = %d %s, want 400", rec.Code, rec.Body)
+	// A service beside them adds no series, as Render's answers a service
+	// [] (w6/342).
+	rec = serveREST(svc, "/v1/metrics/active-connections?resource="+pgA+"&resource="+srv)
+	if gotConn := byResource(t, rec.Body.Bytes()); rec.Code != http.StatusOK || gotConn[pgA] != 11 || len(gotConn) != 1 {
+		t.Errorf("active-connections with service = %d %s, want pgA's series alone", rec.Code, rec.Body)
 	}
 
 	// Multi-resource replication-lag.
@@ -764,10 +766,11 @@ func TestRESTMultiResourceDatastoreMetrics(t *testing.T) {
 }
 
 // TestRESTActiveConnectionsAuthorizesBeforeKindRefusal: the
-// active-connections adapter judges authorization before the resource-kind
-// refusal, like the verb does for its filters. An unauthorized caller naming
-// a service-kind resource reads 403/404, never the kind 400 — otherwise the
-// 400/404 split tells an unauthorized caller whether an id names a service.
+// active-connections adapter judges authorization before it answers a
+// service, like the verb does for its filters. An unauthorized caller naming
+// a service-kind resource reads 403/404, never the service's empty answer —
+// otherwise the split tells an unauthorized caller whether an id names a
+// service.
 func TestRESTActiveConnectionsAuthorizesBeforeKindRefusal(t *testing.T) {
 	const srvID = "srv-eeeeeeeeeeeeeeeeeeee"
 	app := sampleApp(srvID)
@@ -789,12 +792,12 @@ func TestRESTActiveConnectionsAuthorizesBeforeKindRefusal(t *testing.T) {
 		t.Errorf("denied active-connections with service = %d %s, want 403 or 404", rec.Code, rec.Body)
 	}
 
-	// Control: an authorized caller still reads the kind 400 naming active
-	// connections.
+	// Control: an authorized caller reads no series, as Render answers a
+	// service [] (w6/342).
 	open := newService(nil, nil, app)
-	if rec := serveAs(open, "/v1/metrics/active-connections?resource="+srvID); rec.Code != http.StatusBadRequest ||
-		!strings.Contains(rec.Body.String(), "active connections need") {
-		t.Errorf("authorized active-connections with service = %d %s, want the kind 400", rec.Code, rec.Body)
+	if rec := serveAs(open, "/v1/metrics/active-connections?resource="+srvID); rec.Code != http.StatusOK ||
+		strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("authorized active-connections with service = %d %s, want 200 []", rec.Code, rec.Body)
 	}
 }
 

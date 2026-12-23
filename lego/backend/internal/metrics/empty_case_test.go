@@ -237,7 +237,7 @@ func TestEmptyScopeStillAnswersAValidRead(t *testing.T) {
 		"REST filters/http":               restRefusal("/v1/metrics/filters/http", "statusCode=5xx&host=example.com"),
 		"REST filters/path":               restRefusal("/v1/metrics/filters/path", "path=/api/*"),
 		"REST http-requests":              restRefusal("/v1/metrics/http-requests", "path=/api/*&host=example.com&statusCode=500"),
-		"REST cpu":                        restRefusal("/v1/metrics/cpu", "instance=web-1&aggregationMethod=MAX&percentage=true"),
+		"REST cpu":                        restRefusal("/v1/metrics/cpu", "instance=srv-c185th5c2rvvnhbfilt0-abcde&aggregationMethod=MAX&percentage=true"),
 		"REST disk":                       restRefusal("/v1/metrics/disk", "kind=service"),
 		"REST disk-usage":                 restRefusal("/v1/metrics/disk-usage", "startTime=1970-01-12T12:00:00Z"),
 		"GraphQL metricsFilters":          gqlRefusal(`{ metricsFilters(query: {type: "HTTP", filters: [%s, {field: "STATUS_CODE", values: ["5xx"]}], outputFilters: ["HOST", "STATUS_CODE"]}) { values { field } } }`),

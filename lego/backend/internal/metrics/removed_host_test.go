@@ -119,7 +119,7 @@ func TestRemovedHostsTrafficStaysInEveryReader(t *testing.T) {
 			restOK(t, svc, "/v1/metrics/http-requests?"+window)
 		},
 		"http-latency (Prometheus)": func(t *testing.T, svc *Service, window string) {
-			restOK(t, svc, "/v1/metrics/http-latency?"+window)
+			restOK(t, svc, "/v1/metrics/http-latency?quantile=0.95&"+window)
 		},
 	}
 	for _, subdomainOn := range []bool{true, false} {

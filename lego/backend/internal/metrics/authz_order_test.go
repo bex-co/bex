@@ -90,7 +90,7 @@ func TestRESTMetricsRefuseAnUnparsedParameterBeforeTheScope(t *testing.T) {
 	if rec, _ := serveDenied("/v1/metrics/cpu?project=prj-x"); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
 		t.Errorf("denied valid cpu read = %d %s, want 403 or 404", rec.Code, rec.Body)
 	}
-	if body := serveOpen("/v1/metrics/cpu?project=prj-x&quantile=abc").Body.String(); !strings.Contains(body, "quantile must be a number between 0 and 1") {
+	if body := serveOpen("/v1/metrics/cpu?project=prj-x&quantile=abc").Body.String(); !strings.Contains(body, "could not parse input abc for field quantile") {
 		t.Errorf("authorized bad quantile body = %q, want the quantile refusal", body)
 	}
 }

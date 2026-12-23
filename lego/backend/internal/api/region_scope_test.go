@@ -897,9 +897,10 @@ func TestDatastoreNamedResourcesRespectKindAndBareNames(t *testing.T) {
 		t.Fatalf("kind=bogus on services = %s, want the kinds named and not the value", w.Body.String())
 	}
 
-	// active-connections with two cross-region services => 400 active connections refusal.
-	w = conformDo(t, h, http.MethodGet, "/v1/metrics/active-connections?resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusBadRequest)
-	if !strings.Contains(w.Body.String(), "active connections need a Postgres (dpg-) or Key Value (red-) resource") {
-		t.Fatalf("active-connections on services = %s, want active connections refusal", w.Body.String())
+	// active-connections with two cross-region services => [], as Render
+	// answers a service's active connections (w6/342).
+	w = conformDo(t, h, http.MethodGet, "/v1/metrics/active-connections?resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusOK)
+	if strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatalf("active-connections on services = %s, want []", w.Body.String())
 	}
 }

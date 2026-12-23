@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 )
 
 // TestMetricsReadsJudgeTheirArgumentsBeforeTheResource pins the order of
@@ -80,7 +82,7 @@ func TestMetricsReadsJudgeTheirArgumentsBeforeTheResource(t *testing.T) {
 		{"/v1/metrics/cpu?resource=%s", emptyWindow, windowRefusal, false},
 		{"/v1/metrics/memory?resource=%s", "&startTime=1970-01-02T00:00:00Z&endTime=1970-01-01T00:00:00Z", windowRefusal, false},
 		{"/v1/metrics/http-latency?resource=%s&quantile=0.95", emptyWindow, windowRefusal, false},
-		{"/v1/metrics/http-latency?resource=%s", "&quantile=2", "quantile must be a number between 0 and 1", false},
+		{"/v1/metrics/http-latency?resource=%s&quantile=0.95", "&quantile=2", "quantile must be a number between 0 and 1", false},
 		{"/v1/metrics/http-requests?resource=%s", "&aggregateBy=bogus", "aggregateBy must be one of", false},
 		{"/v1/metrics/cpu?resource=%s", "&aggregationMethod=bogus", "aggregationMethod must be one of", false},
 		{"/v1/metrics/cpu?resource=%s", "&resolutionSeconds=1", "resolutionSeconds must be a number of at least 30", false},
@@ -222,5 +224,58 @@ func TestMetricsReadsJudgeTheirArgumentsBeforeTheResource(t *testing.T) {
 	deniedSvc, _ := makeSvc(true)
 	if got := callMCP(deniedSvc, map[string]any{"resourceId": ownSrv, "metricTypes": []string{"cpu_usage"}}); !strings.Contains(got, "forbidden") {
 		t.Errorf("control: denied get_metrics = %q, want forbidden", got)
+	}
+}
+
+// TestRESTNotFoundTellsNothingAboutAnotherWorkspace: REST answers a resource
+// that exists nowhere Render's `not found: <id>` (w6/330, w6/342), and a
+// resource that a workspace the request names does not hold the same answer,
+// byte for byte, on a service, a Postgres and a filter read, so the sentence
+// tells a caller nothing about the other workspace. GraphQL and MCP keep the
+// 404 as it was.
+func TestRESTNotFoundTellsNothingAboutAnotherWorkspace(t *testing.T) {
+	const (
+		otherSrv   = "srv-c185th5c2rvvnhbfilt9"
+		otherPG    = "dpg-c185th5c2rvvnhbfilt9"
+		missingSrv = "srv-c185th5c2rvvnhbfilt8"
+		missingPG  = "dpg-c185th5c2rvvnhbfilt8"
+	)
+	app := sampleApp("other-web")
+	app.Labels = map[string]string{core.LabelTenant: "tea-other", core.LabelAppID: otherSrv}
+	db := sampleDatabase(otherPG, false)
+	db.Labels = map[string]string{core.LabelTenant: "tea-other"}
+	svc := newService(nil, nil, app, db)
+	svc.Workspace = multiWorkspaceResolver{defaultTenant: "tea-mine", members: map[string]bool{"tea-mine": true, "tea-other": true}}
+	named := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession}), "tea-mine")
+	serve := func(path string) *httptest.ResponseRecorder {
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(named))
+		return rec
+	}
+	for _, path := range []string{
+		"/v1/metrics/cpu?resource=%s",
+		"/v1/metrics/http-latency?quantile=0.5&resource=%s",
+		"/v1/metrics/active-connections?resource=%s",
+		"/v1/metrics/filters/application?resource=%s",
+		"/v1/metrics/disk-usage?resource=%s",
+	} {
+		other, missing := otherSrv, missingSrv
+		if strings.Contains(path, "disk-usage") {
+			other, missing = otherPG, missingPG
+		}
+		held, absent := serve(fmt.Sprintf(path, other)), serve(fmt.Sprintf(path, missing))
+		if absent.Code != http.StatusNotFound || !strings.Contains(absent.Body.String(), `"message":"not found: `+missing+`"`) {
+			t.Errorf("GET %s = %d %s, want 404 not found: <id>", fmt.Sprintf(path, missing), absent.Code, absent.Body)
+		}
+		if held.Code != absent.Code || strings.ReplaceAll(held.Body.String(), other, missing) != absent.Body.String() {
+			t.Errorf("GET %s = %d %s, want the answer an id that exists nowhere reads: %d %s", fmt.Sprintf(path, other), held.Code, held.Body, absent.Code, absent.Body)
+		}
+	}
+
+	// GraphQL and MCP answer the 404 as before.
+	if _, err := svc.namedResources(named, savedsearch.ResolvedScope{IDs: []string{missingSrv}}); !errors.Is(err, core.ErrNotFound) || err.Error() != "not found" {
+		t.Errorf("namedResources(missing) = %v, want the plain 404", err)
 	}
 }

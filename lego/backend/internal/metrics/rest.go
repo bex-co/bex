@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -149,27 +150,33 @@ func datastoreKindFor(resource string) string {
 }
 
 // activeConnectionsMetric is Render's active-connections for a datastore kind:
-// Postgres backends, or Key Value clients. The refusal names the prefixes the
-// read accepts and not the resource sent (w22/m1214); resource stays in the
-// signature metricFor shares with the other datastore reads.
+// Postgres backends, or Key Value clients. A service, a cron job and a static
+// site included, has no connections to count: it names no metric, and its
+// read answers no series, as Render answers it `[]` (read live 2026-12-22,
+// w6/342). The refusal of any other kind names the prefixes the read accepts
+// and not the resource sent (w22/m1214); resource stays in the signature
+// metricFor shares with the other datastore reads.
 func activeConnectionsMetric(kind, _ string) (string, error) {
 	switch kind {
 	case DatastoreDatabase:
 		return MetricDBConnections, nil
 	case DatastoreKeyValue:
 		return MetricKVConnections, nil
+	case DatastoreService:
+		return "", nil
 	default:
 		return "", fmt.Errorf("%w: active connections need a Postgres (dpg-) or Key Value (red-) resource", core.ErrBadRequest)
 	}
 }
 
-// activeConnections reads Render's active_connections for one datastore
-// resource — the MCP get_metrics path, which names Render's metric type rather
+// activeConnections reads Render's active_connections for one resource — the
+// MCP get_metrics and GraphQL path, which names Render's metric type rather
 // than a REST route. Connection counts have no limit denominator, so
 // percentage is refused exactly as DatastoreMetrics refuses it for every
 // non cpu/memory metric; instance selection and replica aggregation apply to
 // the per-instance series identically to a service's, with unresolved
-// selectors narrowing to empty rather than broadening.
+// selectors narrowing to empty rather than broadening. A service answers no
+// series (activeConnectionsMetric).
 func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	kind := datastoreKindFor(resource)
 	// Authorization before window and kind/percentage validation, so a
@@ -191,6 +198,9 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 	q.Metric = renderActiveConnections
 	if _, err := checkMetricArgs(q); err != nil {
 		return nil, err
+	}
+	if metric == "" {
+		return nil, s.checkEmptyDatastoreRead(DatastoreMetricQuery{Kind: kind, Start: q.Start, End: q.End, Resolution: q.Resolution})
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: metric,
@@ -254,7 +264,7 @@ func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, res
 	if err != nil {
 		return nil, err
 	}
-	if len(statusCodes) > 0 {
+	if len(statusCodes) > 0 || q.statusCodeMatchesNone {
 		return nil, fmt.Errorf("%w: statusCode filters apply only to http_requests and http_latency", core.ErrBadRequest)
 	}
 	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
@@ -329,7 +339,7 @@ func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly 
 		named.Resources = scopeReq.Resources
 		return s.checkEmptyMetricsFilters(named)
 	}); refusal != nil {
-		core.WriteErr(w, refusal)
+		core.WriteErr(w, restNotFound(refusal))
 		return nil, false
 	}
 	q.Resources = resolved.IDs
@@ -467,9 +477,32 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 	}
 	_, q, parseErr := parseMetricParams(r)
 	q.Metric = metric
-	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error { return s.checkMetricNonPlanArgs(q) }); refusal != nil {
-		core.WriteErr(w, refusal)
+	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
+		if err := checkRESTMetricArgs(q, scopeReq.Resources); err != nil {
+			return err
+		}
+		return s.checkMetricNonPlanArgs(q)
+	}); refusal != nil {
+		core.WriteErr(w, restNotFound(refusal))
 		return
+	}
+	if err := checkRESTMetricArgs(q, slices.Concat(scopeReq.Resources, resolved.IDs)); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	// Render looks up the resource an instance id names once the window
+	// holds, on a read that names its resources, and answers 404 when it does
+	// not exist (read live 2026-12-22, w6/342), as filters/application does
+	// (w6/336).
+	if len(q.Instances) > 0 && instanceFilterSupported(metric) && !resolved.Scoped {
+		if err := s.checkMetricNonPlanArgs(q); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		if err := s.checkInstanceResources(core.WithAuditVerb(r.Context(), AuditVerbMetrics), q.Instances, resolved.IDs); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 	}
 	// The window cap lives in the shared service (Metrics); only the
 	// resource-array fan-out is adapter-shaped, so it is checked here.
@@ -556,7 +589,7 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error {
 		return s.checkEmptyDatastoreRead(emptyDatastoreRead(base, metricFor))
 	}); refusal != nil {
-		core.WriteErr(w, refusal)
+		core.WriteErr(w, restNotFound(refusal))
 		return
 	}
 	if err := checkFanOut(len(resolved.IDs), 1, 1); err != nil {
@@ -617,6 +650,16 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 			}
 			core.WriteErr(w, err)
 			return
+		}
+		if q.Metric == "" {
+			// A resource with no series to read (a service's active
+			// connections): named, so authorized above, it answers none
+			// once the read holds.
+			if err := s.checkEmptyDatastoreRead(q); err != nil {
+				core.WriteErr(w, err)
+				return
+			}
+			continue
 		}
 		series, err := s.DatastoreMetrics(r.Context(), q)
 		if err != nil {
@@ -709,10 +752,110 @@ func nonEmptyValues(values []string) []string {
 	return out
 }
 
+// errStatusCodeOneValue is Render's REST refusal of more than one statusCode,
+// repeated or comma-separated (read live 2026-12-22, w6/342).
+var errStatusCodeOneValue = core.BadRequestSentence("field statusCode only accepts one value")
+
+// errQuantileRequired is Render's REST http-latency refusal of a read with no
+// quantile (read live 2026-12-22, w6/342). MCP get_metrics reads 0.95 when its
+// httpLatencyQuantile is omitted, as Render's MCP server sends it
+// (pkg/metrics/repo.go), and GraphQL keeps that default.
+var errQuantileRequired = core.BadRequestSentence("required parameter [quantile] not present")
+
+// UnparsedInput is Render's REST refusal of a /metrics parameter whose value
+// does not parse (read live 2026-12-22, w6/342). It repeats the value only
+// when it is made of an id's characters (idCharacters, ADR006).
+func UnparsedInput(field, value string) error {
+	input := "input"
+	if idCharacters.MatchString(value) {
+		input += " " + value
+	}
+	return core.BadRequestSentence("invalid filter parameter: could not parse " + input + " for field " + field)
+}
+
+// parseRESTStatusCode reads statusCode as Render's live http-requests and
+// http-latency take it (read 2026-12-22, w6/342): one value, a base-10
+// integer, which Render judges before any other parameter. A code outside
+// 100-599, which no response carries, matches nothing (none).
+func parseRESTStatusCode(v url.Values) (codes []string, none bool, err error) {
+	values, ok := v["statusCode"]
+	if !ok {
+		return nil, false, nil
+	}
+	if len(values) > 1 || strings.Contains(values[0], ",") {
+		return nil, false, errStatusCodeOneValue
+	}
+	code, parseErr := strconv.ParseInt(values[0], 10, 64)
+	if parseErr != nil || strings.HasPrefix(values[0], "+") {
+		return nil, false, UnparsedInput("statusCode", values[0])
+	}
+	if code < 100 || code > 599 {
+		return nil, true, nil
+	}
+	return []string{strconv.FormatInt(code, 10)}, false, nil
+}
+
+// checkRESTMetricArgs refuses what Render's REST read judges once its
+// parameters parse and before its window (read live 2026-12-22, w6/342): an
+// instance id of no instance's shape, on a read that takes instances, and an
+// http-latency read with no quantile. A read naming resources alone judges
+// them before the resources' 404, and one naming a project or environment
+// after the scope's (argumentsBeforeResource).
+func checkRESTMetricArgs(q MetricQuery, resources []string) error {
+	if instanceFilterSupported(q.Metric) {
+		if err := checkInstanceIDs(q.Instances, resources); err != nil {
+			return err
+		}
+	}
+	if q.Metric == MetricHTTPLatency && len(q.Quantiles) == 0 {
+		return errQuantileRequired
+	}
+	return nil
+}
+
+// notFoundNamed is the 404 of a resource a /metrics read names, kept with the
+// name the read gave it. GraphQL and MCP answer the 404 as it is, and REST in
+// Render's sentence (restNotFound).
+type notFoundNamed struct {
+	name string
+	err  error
+}
+
+func (e *notFoundNamed) Error() string { return e.err.Error() }
+func (e *notFoundNamed) Unwrap() error { return e.err }
+
+// namedNotFound keeps name with err when err is a 404. GraphQL still finds a
+// wrapped CodedError's code (sanitizeGraphQLErrors, w5/m118).
+func namedNotFound(name string, err error) error {
+	if !errors.Is(err, core.ErrNotFound) {
+		return err
+	}
+	return &notFoundNamed{name: name, err: err}
+}
+
+// restNotFound is Render's REST answer to a resource a /metrics read names
+// that does not exist, 404 `not found: <id>`, on every read but filters/path,
+// which answers `not found` (read live 2026-12-22, w6/330, w6/342). Every 404
+// a named resource answers reads alike, one in no workspace and one a
+// workspace the request names does not hold, so the sentence tells a caller
+// nothing the status did not. It repeats the name only when it is made of an
+// id's characters (idCharacters, ADR006).
+func restNotFound(err error) error {
+	var named *notFoundNamed
+	if errors.As(err, &named) && idCharacters.MatchString(named.name) {
+		return core.NotFoundSentence("not found: " + named.name)
+	}
+	return err
+}
+
 // parseMetricParams maps Render's metrics query string onto a ScopeRequest + a
 // MetricQuery.
 func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, error) {
 	v := r.URL.Query()
+	statusCodes, statusNone, err := parseRESTStatusCode(v)
+	if err != nil {
+		return savedsearch.ScopeRequest{}, MetricQuery{}, err
+	}
 	groupBy, err := requestGroupBy("aggregateBy", v.Get("aggregateBy"))
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricQuery{}, err
@@ -723,8 +866,9 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 	}
 
 	q := MetricQuery{
-		CPUAggregation: cpuAgg,
-		StatusCodes:    nonEmptyValues(v["statusCode"]),
+		CPUAggregation:        cpuAgg,
+		StatusCodes:           statusCodes,
+		statusCodeMatchesNone: statusNone,
 		// host/path are parsed only so Metrics can refuse them (see MetricQuery.Hosts).
 		Hosts:      nonEmptyValues(v["host"]),
 		Paths:      nonEmptyValues(v["path"]),
@@ -742,14 +886,15 @@ func parseMetricParams(r *http.Request) (savedsearch.ScopeRequest, MetricQuery, 
 	// `quantile` may repeat: one value is the ordinary percentile pick, several
 	// are the percentile "All" overlay (w5/m56) — returned as one series per
 	// quantile, each carrying a `quantile` label. A lone value keeps the
-	// single-quantile path byte-identical.
+	// single-quantile path byte-identical. A value that does not parse, an
+	// empty one included, is refused in Render's sentence (w6/342).
 	for _, ql := range v["quantile"] {
-		if ql == "" {
-			continue
-		}
 		f, err := strconv.ParseFloat(ql, 64)
+		if err != nil {
+			return savedsearch.ScopeRequest{}, MetricQuery{}, UnparsedInput("quantile", ql)
+		}
 		// The negated range also refuses NaN.
-		if err != nil || !(f >= 0 && f <= 1) {
+		if !(f >= 0 && f <= 1) {
 			return savedsearch.ScopeRequest{}, MetricQuery{}, fmt.Errorf("%w: quantile must be a number between 0 and 1", core.ErrBadRequest)
 		}
 		q.Quantiles = append(q.Quantiles, f)

@@ -196,7 +196,7 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	now := s.Now()
 	q = q.normalized(now)
 	if refusal := argumentsBeforeResource(err, scopeReq, parseErr, func() error { return core.ValidateQueryRange(q.Start, q.End) }); refusal != nil {
-		core.WriteErr(w, refusal)
+		core.WriteErr(w, restNotFound(refusal))
 		return
 	}
 	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
@@ -322,7 +322,7 @@ func (s *Service) bandwidth(w http.ResponseWriter, r *http.Request) {
 		}
 		return s.checkMetricNonPlanArgs(read)
 	}); refusal != nil {
-		core.WriteErr(w, refusal)
+		core.WriteErr(w, restNotFound(refusal))
 		return
 	}
 	if err := checkFanOut(max(len(scopeReq.Resources), len(resolved.IDs)), 1, 1); err != nil {

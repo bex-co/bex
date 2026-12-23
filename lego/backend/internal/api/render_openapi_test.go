@@ -633,7 +633,11 @@ func TestMetricsPercentageQueryThroughComposedServer(t *testing.T) {
 		"/v1/metrics/http-latency":   http.StatusBadRequest,
 		"/v1/metrics/bandwidth":      http.StatusBadRequest,
 	} {
-		w := do(t, h, http.MethodGet, path+"?resource=srv-x&percentage=true&aggregateAllMethod=AVG", testToken, "")
+		query := path + "?resource=srv-x&percentage=true&aggregateAllMethod=AVG"
+		if path == "/v1/metrics/http-latency" {
+			query += "&quantile=0.95" // Render's REST requires it (w6/342)
+		}
+		w := do(t, h, http.MethodGet, query, testToken, "")
 		if w.Code != want || (want == http.StatusBadRequest && !strings.Contains(w.Body.String(), "percentage applies only to cpu and memory metrics")) {
 			t.Fatalf("%s percentage+aggregate = %d, want %d (gate passed): %s", path, w.Code, want, w.Body.String())
 		}
