@@ -57,6 +57,9 @@ forward_url="" forward_err=""
 forward() {
   local log="$pf_dir/${1##*/}.log" i port
   forward_url="" forward_err=""
+  # The background job opens $log itself, possibly after the first read below:
+  # create it here so that read never fails on a missing file.
+  : >"$log"
   kubectl -n monitoring port-forward "$1" ":$2" --request-timeout=20s >"$log" 2>&1 &
   pf_pids+=("$!")
   for i in $(seq 1 40); do
