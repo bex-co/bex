@@ -673,7 +673,12 @@ func quoteFeedback(text string) string {
 func truncateFeedback(text string) string { return clip(text, maxFeedbackBodyBytes) }
 
 // clip cuts text to at most limit bytes on a rune boundary and marks the cut.
+// Both stored texts it bounds (a feedback body, a takeover task) land in
+// Postgres text columns, which refuse NUL and invalid UTF-8, so the text is
+// made storable first — a GitHub body arrives JSON-encoded, and a NUL in it
+// survives decoding as a NUL rune.
 func clip(text string, limit int) string {
+	text = core.BoundText(text, len(text))
 	if len(text) <= limit {
 		return text
 	}
