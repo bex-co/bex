@@ -1109,6 +1109,30 @@ func (s *PGStore) EgressBytesByWorkspace(ctx context.Context, monthStart, now ti
 	return s.monthUsageByWorkspace(ctx, egressBytesByWorkspaceSQL, monthStart, now)
 }
 
+// EgressBytesForWorkspace is EgressBytesByWorkspace for one workspace: what
+// a manual resume asks before it brings a service back (w5/m929's bandwidth
+// twin, #593). The workspace predicate sits inside the aggregation, on the
+// same literal kind and quantity > 0 filter the sweep reads through, so
+// the partial index still applies and the read scans one workspace's rows
+// instead of every billable workspace's month. The zero MonthUsage (no
+// row) is a workspace that used none of kind this month, is excluded from
+// billing, or is unknown: the sweeper leaves each of them out too.
+func (s *PGStore) EgressBytesForWorkspace(ctx context.Context, workspaceID string, monthStart, now time.Time) (MonthUsage, error) {
+	rows, err := s.Pool.Query(ctx, egressBytesForWorkspaceSQL, monthStart, now, workspaceID)
+	if err != nil {
+		return MonthUsage{}, err
+	}
+	defer rows.Close()
+	var u MonthUsage
+	if !rows.Next() {
+		return MonthUsage{}, rows.Err()
+	}
+	if err := rows.Scan(&u.WorkspaceID, &u.Quantity, &u.CanPay, &u.SpendLimitCents); err != nil {
+		return MonthUsage{}, err
+	}
+	return u, nil
+}
+
 // monthUsageByWorkspace runs query, one meter's monthUsageByWorkspaceQuery,
 // for [monthStart, now).
 func (s *PGStore) monthUsageByWorkspace(ctx context.Context, query string, monthStart, now time.Time) ([]MonthUsage, error) {
@@ -1131,6 +1155,7 @@ func (s *PGStore) monthUsageByWorkspace(ctx context.Context, query string, month
 var (
 	buildSecondsByWorkspaceSQL = monthUsageByWorkspaceQuery(UsageKindBuildSeconds)
 	egressBytesByWorkspaceSQL  = monthUsageByWorkspaceQuery(UsageKindEgressBytes)
+	egressBytesForWorkspaceSQL = monthUsageForWorkspaceQuery(UsageKindEgressBytes)
 )
 
 // monthUsageByWorkspaceQuery sums each billable workspace's kind in
@@ -1146,9 +1171,24 @@ var (
 // per workspace comes before the joins, so they meet one row per workspace
 // instead of one per hour.
 func monthUsageByWorkspaceQuery(kind string) string {
+	return monthUsageQuery(kind, "")
+}
+
+// monthUsageForWorkspaceQuery is monthUsageByWorkspaceQuery for one
+// workspace ($3), the predicate inside the aggregation on both legs.
+func monthUsageForWorkspaceQuery(kind string) string {
+	return monthUsageQuery(kind, " AND h.workspace_id = $3")
+}
+
+func monthUsageQuery(kind, workspaceHourly string) string {
 	attack := ""
 	if kind == UsageKindEgressBytes {
 		attack = ` AND NOT ` + egressAttackWindowOver("h")
+	}
+	workspaceMonthly := ""
+	if workspaceHourly != "" {
+		workspaceMonthly = `
+				  AND workspace_id = $3`
 	}
 	return `
 		SELECT u.workspace_id, u.quantity,
@@ -1158,11 +1198,11 @@ func monthUsageByWorkspaceQuery(kind string) string {
 			FROM (
 				SELECT h.workspace_id, h.quantity FROM usage_hourly h
 				WHERE h.kind = '` + kind + `' AND h.quantity > 0
-				  AND h.window_start >= $1 AND h.window_start < $2` + attack + `
+				  AND h.window_start >= $1 AND h.window_start < $2` + attack + workspaceHourly + `
 				UNION ALL
 				SELECT workspace_id, quantity FROM usage_monthly
 				WHERE kind = '` + kind + `' AND quantity > 0
-				  AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date
+				  AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date` + workspaceMonthly + `
 			) r
 			GROUP BY workspace_id
 		) u
