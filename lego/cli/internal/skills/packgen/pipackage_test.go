@@ -27,8 +27,8 @@ import (
 	"testing"
 )
 
-// examplePiSource is the repository sync-plugins.yml publishes the package to.
-const examplePiSource = "https://github.com/bex-co/bex-pi-plugin"
+// examplePiSource is not piSourceURL, so a command the README keeps shows.
+const examplePiSource = "https://github.com/example/pi-package"
 
 // piPackageOfItsOwn writes the checkout's Pi package for source into a new
 // directory and returns it.
@@ -114,7 +114,7 @@ func TestPiPackageOfItsOwn(t *testing.T) {
 		}
 	}
 	repo, _ := json.Marshal(own["repository"])
-	if string(repo) != `{"type":"git","url":"git+https://github.com/bex-co/bex-pi-plugin.git"}` {
+	if string(repo) != `{"type":"git","url":"git+https://github.com/example/pi-package.git"}` {
 		t.Errorf("repository = %s, want the source", repo)
 	}
 	if own["homepage"] != examplePiSource+"#readme" {
@@ -132,7 +132,7 @@ func TestPiPackageOfItsOwn(t *testing.T) {
 		}
 	}
 	// What only a checkout of bex-co/bex can do, or only its clone costs.
-	for _, monorepo := range []string{"pi install " + repository + "\n", "pi remove " + repository + "\n", "hack/plugins", "npm run verify", "1 GB"} {
+	for _, monorepo := range []string{"pi install " + piSourceURL + "\n", "pi remove " + piSourceURL + "\n", "hack/plugins", "npm run verify"} {
 		if strings.Contains(readme, monorepo) {
 			t.Errorf("README still says %q", monorepo)
 		}
@@ -210,7 +210,7 @@ func TestPiPackageOfItsOwnRefuses(t *testing.T) {
 // shipping the monorepo's install steps to the package's users.
 func TestStandaloneReadmeNeedsItsSections(t *testing.T) {
 	for _, missing := range []string{"Install", "Development"} {
-		readme := "# bex for Pi\n\nIntro.\n\n## Install\n\n```bash\npi install " + repository + "\n```\n\n## Development\n\nnpm ci\n"
+		readme := "# bex for Pi\n\nIntro.\n\n## Install\n\n```bash\npi install " + piSourceURL + "\n```\n\n## Development\n\nnpm ci\n"
 		readme = strings.Replace(readme, "## "+missing+"\n", "## Other\n", 1)
 		if _, err := standaloneReadme(readme, examplePiSource); err == nil || !strings.Contains(err.Error(), "## "+missing) {
 			t.Errorf("README without %s: err = %v", missing, err)

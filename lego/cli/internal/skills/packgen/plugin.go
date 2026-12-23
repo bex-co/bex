@@ -511,8 +511,8 @@ func writePiManifest(root string) error {
 	}
 	pkg.Private = true
 	pkg.Repository, pkg.Homepage, pkg.Type, pkg.Engines = nil, "", "", nil
-	pkg.Description = "bex for the Pi coding agent: `pi install " + repository + "` loads " + PiDir +
-		"; the rest of the repository is not part of the package."
+	pkg.Description = "bex for the Pi coding agent, for installs from " + repository + ": it loads " + PiDir +
+		". Install it from " + piSourceURL + ", which holds only the package."
 	for _, list := range []*[]string{&pkg.Pi.Extensions, &pkg.Pi.Skills} {
 		for i, p := range *list {
 			(*list)[i] = "./" + path.Join(PiDir, p)

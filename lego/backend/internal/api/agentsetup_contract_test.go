@@ -40,8 +40,13 @@ import (
 // its source of truth rather than from a copy here.
 
 // bexRepository is where every bex plugin, marketplace and the skills CLI's
-// pack route live (w4/m631, w4/m745, w4/729).
+// pack route live (w4/m631, w4/m745, w4/729), the Pi package apart.
 const bexRepository = "bex-co/bex"
+
+// piRepository holds only bex's Pi package at its root, as Render's
+// render-oss/render-pi-plugin does: .github/workflows/sync-plugins.yml fills
+// it from plugins/pi/bex (w4/785).
+const piRepository = "bex-co/bex-pi-plugin"
 
 // renderContractFields is each Render setup contract's field list, in order,
 // read from render.com/agents/<tool>.md on 2026-12-02. bex's contracts keep
@@ -84,7 +89,7 @@ type agentSetupFacts struct {
 	claude        marketplace       // .claude-plugin/marketplace.json
 	codex         marketplace       // .agents/plugins/marketplace.json
 	cursor        marketplace       // .cursor-plugin/marketplace.json
-	piSkills      string            // the root package.json's pi.skills, the dir `pi install` loads
+	piSkills      string            // the Pi package's pi.skills, the dir `pi install` loads
 	skillsTools   map[string]bool   // `bex skills install --tool` values
 	openCodeMCP   map[string]any    // the MCP server entry OpenCode's installer merges (w4/789)
 	// repoFile says whether the repository has a file, given its path from
@@ -226,9 +231,9 @@ func loadAgentSetupFacts(t *testing.T, mux http.Handler) agentSetupFacts {
 			Skills []string `json:"skills"`
 		} `json:"pi"`
 	}
-	readRepoJSON(t, "../../../../package.json", &pkg)
+	readRepoJSON(t, "../../../../plugins/pi/bex/package.json", &pkg)
 	if len(pkg.Pi.Skills) != 1 {
-		t.Fatalf("the root package.json's pi.skills = %v, want one directory", pkg.Pi.Skills)
+		t.Fatalf("plugins/pi/bex/package.json's pi.skills = %v, want one directory", pkg.Pi.Skills)
 	}
 	f.piSkills = path.Clean(pkg.Pi.Skills[0])
 
@@ -340,8 +345,8 @@ func agentSetupProblems(docs map[string]string, f agentSetupFacts) []string {
 			}
 		}
 		for _, m := range piInstall.FindAllStringSubmatch(doc, -1) {
-			if m[1] != "https://github.com/"+bexRepository {
-				report(p, "installs Pi package %s, not https://github.com/%s", m[1], bexRepository)
+			if m[1] != "https://github.com/"+piRepository {
+				report(p, "installs Pi package %s, not https://github.com/%s", m[1], piRepository)
 			}
 		}
 		for _, m := range skillsAdd.FindAllStringSubmatch(doc, -1) {
@@ -412,7 +417,7 @@ func agentSetupProblems(docs map[string]string, f agentSetupFacts) []string {
 		report("/agents/opencode.md", "API key fallback config's mcp %v differs from the installer's mcp.bex %v (plugins/opencode/bex/assets/mcp.json)", fallback.MCP, f.openCodeMCP)
 	}
 	_, pi := parseSetupContract(docs["/agents/pi.md"])
-	if want := "~/.pi/agent/git/github.com/" + bexRepository + "/" + f.piSkills + "/"; pi["Skills directory"] != want {
+	if want := "~/.pi/agent/git/github.com/" + piRepository + "/" + f.piSkills + "/"; pi["Skills directory"] != want {
 		report("/agents/pi.md", "Skills directory %q, but `pi install` loads skills from %s", pi["Skills directory"], want)
 	}
 	return problems
@@ -476,8 +481,8 @@ func TestAgentSetupContractCheckCatchesDrift(t *testing.T) {
 		{"wrong Codex plugin", "/agents/codex.md", "codex plugin add bex@bex-plugins", "codex plugin add bexx@bex-plugins", "installs bexx@bex-plugins"},
 		{"wrong marketplace repository", "/agents/codex.md", "codex plugin marketplace add bex-co/bex", "codex plugin marketplace add bex-co/plugins", "adds marketplace bex-co/plugins"},
 		{"wrong Cursor plugin directory", "/agents/cursor.md", "plugins/cursor/bex ", "plugins/cursor/bex-cursor ", "copies plugins/cursor/bex-cursor"},
-		{"wrong Pi source", "/agents/pi.md", "pi install https://github.com/bex-co/bex", "pi install https://github.com/bex-co/pi-bex", "installs Pi package https://github.com/bex-co/pi-bex"},
-		{"wrong Pi skills directory", "/agents/pi.md", "/plugins/pi/bex/skills/", "/skills/", "Skills directory"},
+		{"wrong Pi source", "/agents/pi.md", "pi install https://github.com/bex-co/bex-pi-plugin", "pi install https://github.com/bex-co/bex", "installs Pi package https://github.com/bex-co/bex, not"},
+		{"wrong Pi skills directory", "/agents/pi.md", "/bex-pi-plugin/skills/", "/bex/plugins/pi/bex/skills/", "Skills directory"},
 		{"wrong skills source", "/agents/claude.md", "npx skills add bex-co/bex", "npx skills add bex-co/skills", "installs skills from bex-co/skills"},
 		{"unaccepted --tool", "/agents.md", "Use `bex skills install` only", "Use `bex skills install --tool pi` only", "--tool pi"},
 		{"client ID the plugin does not use", "/agents/cursor.md", "OAuth client ID: `cursor`", "OAuth client ID: `codex`", "its plugin signs in as \"cursor\""},

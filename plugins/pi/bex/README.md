@@ -7,10 +7,10 @@ Like Render's, it ships the skills and the MCP server, not the slash commands, s
 ## Install
 
 ```bash
-pi install https://github.com/bex-co/bex
+pi install https://github.com/bex-co/bex-pi-plugin
 ```
 
-Pi clones `bex-co/bex` and reads the repository's root `package.json`, which points at this directory. The repository is large (a full clone takes about a minute and 1 GB of disk), because Pi installs a git source whole. Pi installs the package's runtime dependencies, including its MCP adapter, so there is nothing else to install. Restart Pi so it loads the package's skills and MCP adapter.
+[`bex-co/bex-pi-plugin`](https://github.com/bex-co/bex-pi-plugin) holds only this package. Pi installs the package's runtime dependencies, including its MCP adapter, so there is nothing else to install. Restart Pi so it loads the package's skills and MCP adapter.
 
 ## What you get
 
@@ -36,8 +36,10 @@ Run `pi config` and disable this package's extension while leaving its skills en
 
 ```bash
 pi update --extensions
-pi remove https://github.com/bex-co/bex
+pi remove https://github.com/bex-co/bex-pi-plugin
 ```
+
+If you installed the package from `https://github.com/bex-co/bex`, run `pi remove https://github.com/bex-co/bex` before you install it from here. That source still updates, but it clones all of bex.
 
 ## Development
 
@@ -48,7 +50,7 @@ npm run verify   # typecheck + lint + tests
 
 `skills/` and `LICENSE` are generated, as is the repository's root `package.json`: edit the skills pack in `lego/cli/internal/skills/` or this `package.json`, then run `go run ./hack/plugins` from `lego/cli`. CI runs `npm run verify` in `cli-test.yml`.
 
-`go run ./hack/plugins -pi-package <empty dir> -pi-source <source>` from `lego/cli` writes this package as a source of its own holds it, a repository or an npm package that `pi install <source>` fetches instead of `bex-co/bex` (w4/785): the manifest, `src/`, `skills/`, `LICENSE` and this README with that source and without this section.
+Once those tests pass on `main`, `sync-plugins.yml` publishes the package to `bex-co/bex-pi-plugin` with `go run ./hack/plugins -pi-package <empty dir> -pi-source <source>`: the manifest, `src/`, `skills/`, `LICENSE` and this README without this section. A new `version` in `package.json` also gets a `v<version>` tag there, for pinned installs (`pi install https://github.com/bex-co/bex-pi-plugin@v1.0.0`). Raise it when you change the package.
 
 ## License
 

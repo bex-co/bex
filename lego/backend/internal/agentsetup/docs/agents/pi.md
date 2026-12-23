@@ -5,20 +5,20 @@
 ## Setup contract
 
 - Preferred setup method: bex Pi package
-- Preferred setup command: `pi install https://github.com/bex-co/bex`
+- Preferred setup command: `pi install https://github.com/bex-co/bex-pi-plugin`
 - MCP provided by: bex Pi package
 - Config file: `~/.pi/agent/settings.json`
 - Manual OAuth command: `/mcp-auth bex`
 - API key fallback command: `Set BEX_API_KEY before starting Pi`
 - API key environment variable: `BEX_API_KEY`
 - Skills supported: Yes
-- Skills command: `pi install https://github.com/bex-co/bex`
+- Skills command: `pi install https://github.com/bex-co/bex-pi-plugin`
 - Skills fallback command: `npx skills add bex-co/bex`
-- Skills directory: `~/.pi/agent/git/github.com/bex-co/bex/plugins/pi/bex/skills/`
+- Skills directory: `~/.pi/agent/git/github.com/bex-co/bex-pi-plugin/skills/`
 - Auth: OAuth
 - Restart required: Yes
 - Verify: `list_workspaces`
-- Fallback reference: [Full setup details](https://github.com/bex-co/bex/tree/main/plugins/pi/bex#auth)
+- Fallback reference: [Full setup details](https://github.com/bex-co/bex-pi-plugin#auth)
 
 ## Quick start
 
@@ -26,10 +26,8 @@
 
    ```shell
    npm install -g --ignore-scripts @earendil-works/pi-coding-agent
-   pi install https://github.com/bex-co/bex
+   pi install https://github.com/bex-co/bex-pi-plugin
    ```
-
-   Pi installs a git source whole, and `bex-co/bex` is a large repository: the first install clones about 1 GB.
 
 2. _Restart Pi_ so it loads the package's skills and MCP adapter.
 
@@ -45,13 +43,13 @@
 
 ## MCP and authentication
 
-- MCP install command: `pi install https://github.com/bex-co/bex`
+- MCP install command: `pi install https://github.com/bex-co/bex-pi-plugin`
 - MCP config file: `~/.pi/agent/settings.json`
 - OAuth: Supported
 
 The package owns its bex MCP connection, so Pi's generic `/mcp setup`, `/mcp enable`, and `/mcp disable` commands do not control it. It signs in with the public OAuth client ID `pi`. For CI or headless Linux without an unlocked credential store, set `BEX_API_KEY` before starting Pi instead of using OAuth.
 
-See the [MCP setup reference](https://raw.githubusercontent.com/bex-co/bex/main/docs/ADR025-connect-an-agent.md) for the full authentication reference and the [Pi package](https://github.com/bex-co/bex/tree/main/plugins/pi/bex) for update and removal instructions.
+See the [MCP setup reference](https://raw.githubusercontent.com/bex-co/bex/main/docs/ADR025-connect-an-agent.md) for the full authentication reference and the [Pi package](https://github.com/bex-co/bex-pi-plugin) for update and removal instructions.
 
 ## Example prompts
 

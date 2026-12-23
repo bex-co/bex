@@ -36,14 +36,17 @@ import (
 // bex-co/bex-pi-plugin. The tests and the tooling they need stay in PiDir, where CI
 // runs them.
 
+// piSourceURL is the source PiDir's README installs from.
+const piSourceURL = "https://github.com/bex-co/bex-pi-plugin"
+
 // piRuntime are PiDir's paths Pi loads, copied as they are.
 var piRuntime = []string{"src", "skills", "LICENSE"}
 
 var (
 	piGitSource = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 	piNPMSource = regexp.MustCompile(`^npm:((?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*)$`)
-	// piCommand is a README command line that names the monorepo source.
-	piCommand = regexp.MustCompile(`(?m)^(pi [a-z]+) ` + regexp.QuoteMeta(repository) + `$`)
+	// piCommand is a README command line that names piSourceURL.
+	piCommand = regexp.MustCompile(`(?m)^(pi [a-z]+) ` + regexp.QuoteMeta(piSourceURL) + `$`)
 )
 
 // GeneratePiPackage writes bex's Pi package into out as a source of its own
