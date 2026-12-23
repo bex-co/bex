@@ -70,9 +70,11 @@ check "GitLab pair only: only gitlab" test "$(ids "$gitlab")" = "gitlab"
 check "Bitbucket pair only: only bitbucket" test "$(ids "$bitbucket")" = "bitbucket"
 check "both pairs: github and google" test "$(ids "$both")" = "github,google"
 check "every pair: all four, in a stable order" test "$(ids "$all")" = "github,google,gitlab,bitbucket"
-check "google is Kratos's built-in google provider with openid email profile" \
-  test "$(q "$google" '.selfservice.methods.oidc.config.providers[0] | .provider + " " + (.scope | join(" ")) + " " + .client_id + " " + .client_secret')" \
-  = "google openid email profile google-id google-secret"
+check "google is a generic provider at Google's issuer with openid email profile" \
+  test "$(q "$google" '.selfservice.methods.oidc.config.providers[0] | .id + " " + .provider + " " + .issuer_url + " " + (.scope | join(" ")) + " " + .client_id + " " + .client_secret')" \
+  = "google generic https://accounts.google.com openid email profile google-id google-secret"
+check "no provider is of a type that signs in from a posted ID token (google, apple, netid)" \
+  test "$(q "$all" '[.selfservice.methods.oidc.config.providers[] | select(.provider == "google" or .provider == "apple" or .provider == "netid")] | length')" = "0"
 check "gitlab is Kratos's built-in gitlab provider (gitlab.com) with userinfo's scopes" \
   test "$(provider "$gitlab" gitlab | yq -r '.provider + " " + (.issuer_url // "gitlab.com") + " " + (.scope | join(" ")) + " " + .client_id + " " + .client_secret')" \
   = "gitlab gitlab.com openid email profile gitlab-id gitlab-secret"

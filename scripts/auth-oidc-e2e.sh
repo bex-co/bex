@@ -19,8 +19,9 @@
 # OIDC IdP registered under the provider ids `google` and `gitlab`
 # (KRATOS_OIDC_GOOGLE_ISSUER, KRATOS_OIDC_GITLAB_ISSUER) — neither can redirect
 # to localhost, and pinning the *mechanism* (not their servers) is what a local
-# check can prove. Kratos's built-in `provider: google` and `provider: gitlab`
-# differ only in where they fetch their endpoints and claims. Bitbucket is
+# check can prove. Production's `google` is the same generic provider at
+# accounts.google.com, and Kratos's built-in `provider: gitlab` differs only in
+# where it fetches its endpoints and claims. Bitbucket is
 # closer still: production's `bitbucket` IS a generic provider at Dex, so here
 # Dex runs production's own config (dex_bitbucket_config, the static client
 # Kratos signs in as and its callback) with only the bitbucket-cloud connector
@@ -556,6 +557,31 @@ providers = sorted(n['attributes'].get('value') for n in nodes if n['attributes'
 assert providers == ['github', 'google'], 'login flow provider nodes = %r, want github and google only' % providers
 print('  ✓ the login flow offers github and google only')
 "
+# Google signs in only through Google's redirect and Kratos's callback: an ID
+# token posted to a login flow is refused before any check of the token, and
+# the browser gets no session.
+python3 -I - "$KRATOS_PUB" <<'PY'
+import http.cookiejar, json, sys, urllib.error, urllib.parse, urllib.request
+kratos = sys.argv[1]
+browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+def call(url, form=None):
+    req = urllib.request.Request(url, headers={'Accept': 'application/json'},
+                                 data=urllib.parse.urlencode(form).encode() if form else None)
+    try:
+        with browser.open(req) as r:
+            return r.status, json.loads(r.read() or b'{}')
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b'{}')
+_, flow = call(kratos + '/self-service/login/browser')
+csrf = next(n['attributes']['value'] for n in flow['ui']['nodes'] if n['attributes'].get('name') == 'csrf_token')
+_, out = call(flow['ui']['action'], {'method': 'oidc', 'provider': 'google', 'csrf_token': csrf,
+                                     'id_token': 'e30.e30.e30', 'id_token_nonce': 'e2e'})
+reason = (out.get('error') or {}).get('reason', '')
+assert 'does not support id_token verification' in reason, 'posted ID token answer = %r' % reason
+code, _ = call(kratos + '/sessions/whoami')
+assert code == 401, 'an ID token posted to the flow signed the browser in (whoami %s)' % code
+print('  ✓ Google signs in only through its redirect: an ID token posted to the flow is refused, no session')
+PY
 
 echo
 echo "✓ w4/003 + w7/m465 + w7/m468 end-to-end: the auth-secrets.sh fragment on Kratos v26.2.0"

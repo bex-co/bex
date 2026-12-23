@@ -34,9 +34,9 @@
 #   moves the Stripe Customers that copy the account email to the new one.
 #
 # Test only (scripts/auth-oidc-e2e.sh's Dex stand-ins): KRATOS_OIDC_GOOGLE_ISSUER
-# and KRATOS_OIDC_GITLAB_ISSUER register `google` and `gitlab` as generic OIDC
-# providers at that issuer, because Kratos's built-in google provider always
-# talks to accounts.google.com and its gitlab provider calls GitLab's own
+# moves `google`, a generic OIDC provider, from accounts.google.com to that
+# issuer, and KRATOS_OIDC_GITLAB_ISSUER registers `gitlab` as one there,
+# because Kratos's built-in gitlab provider calls GitLab's own
 # /oauth/authorize, /oauth/token and /oauth/userinfo, which Dex does not serve.
 # Bitbucket needs no override: the e2e sets DEX_ISSUER_URL to its stand-in Dex.
 
@@ -71,8 +71,13 @@ kratos_oidc_fragment() {
     [ "$github" = 1 ] && kratos_oidc_provider github github "" GitHub \
       "$BEX_GITHUB_OIDC_CLIENT_ID" "$BEX_GITHUB_OIDC_CLIENT_SECRET" unverified user:email
     # Google's ID token carries email_verified for the account's address, so
-    # a Google sign-up needs no emailed code.
-    [ "$google" = 1 ] && kratos_oidc_provider google google "${KRATOS_OIDC_GOOGLE_ISSUER:-}" Google \
+    # a Google sign-up needs no emailed code. Google is a generic OIDC
+    # provider at Google's issuer, not Kratos's built-in `google` type: the
+    # same redirect, callback and claims, and a Google sign-in completes only
+    # through Google's redirect and Kratos's callback, never from an ID token
+    # posted straight to a flow (the built-in type's native-app sign-in, which
+    # no bex client uses).
+    [ "$google" = 1 ] && kratos_oidc_provider google generic "${KRATOS_OIDC_GOOGLE_ISSUER:-https://accounts.google.com}" Google \
       "$BEX_GOOGLE_OIDC_CLIENT_ID" "$BEX_GOOGLE_OIDC_CLIENT_SECRET" verified openid email profile
     # GitLab (gitlab.com): Kratos's built-in provider reads only GitLab's
     # /oauth/userinfo, which needs `openid` and carries email_verified with
