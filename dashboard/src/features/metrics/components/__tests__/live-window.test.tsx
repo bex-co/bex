@@ -228,6 +228,9 @@ const charts = () => [
 ];
 const skeletons = () =>
   document.querySelectorAll('[data-slot="skeleton"]').length;
+/** The charts Render's refresh overlay covers. */
+const overlays = () =>
+  document.querySelectorAll('[data-slot="chart-refetching"]').length;
 /** The windows of each root field the cache holds. */
 const cachedWindows = () =>
   Object.keys(
@@ -309,6 +312,19 @@ describe.each(Object.entries(PAGES))("a live %s Metrics page", (name, page) => {
     }
   });
 
+  it("dims each chart while a tick's read is on its way, and no longer", async () => {
+    mount(page());
+    await pass(LATENCY + 1);
+    const drawn = charts().length;
+    expect(overlays()).toBe(0);
+    for (let i = 0; i < 2; i++) {
+      await tick();
+      expect(overlays()).toBe(drawn);
+      await pass(LATENCY);
+      expect(overlays()).toBe(0);
+    }
+  });
+
   it("keeps the charts through a failed tick under a stale notice, until one succeeds", async () => {
     mount(page());
     await pass(LATENCY + 1);
@@ -376,7 +392,7 @@ it.each([
   expect(new Set(requests.map((r) => r.input.end)).size).toBeGreaterThan(1);
 });
 
-describe("another selection never shows the old one's charts", () => {
+describe("another selection", () => {
   const service = (
     serviceId: string,
     search: Parameters<typeof ServiceMetricsPage>[0]["search"],
@@ -392,27 +408,31 @@ describe("another selection never shows the old one's charts", () => {
   const BASE = { range: "30m" } as const;
 
   it.each([
-    ["range", "srv-1", { range: "1h" }],
+    ["range", { range: "1h" }],
     [
       "custom range",
-      "srv-1",
       {
         range: "custom",
         rangeStart: "2026-12-22T11:00:00.000Z",
         rangeEnd: "2026-12-22T11:30:00.000Z",
       },
     ],
-    ["resource", "srv-2", BASE],
-  ] as const)("a changed %s", async (_what, id, search) => {
-    const { rerender } = render(service("srv-1", BASE));
-    await pass(LATENCY + 1);
-    expect(charts().length).toBeGreaterThan(2);
-    rerender(service(id, search));
-    await pass(1);
-    expect(charts()).toHaveLength(0);
-    await pass(LATENCY);
-    expect(charts().length).toBeGreaterThan(2);
-  });
+  ] as const)(
+    "keeps every chart, dimmed, until a changed %s answers",
+    async (_what, search) => {
+      const { rerender } = render(service("srv-1", BASE));
+      await pass(LATENCY + 1);
+      const drawn = charts();
+      expect(drawn.length).toBeGreaterThan(2);
+      rerender(service("srv-1", search));
+      await pass(1);
+      expect(charts()).toEqual(drawn);
+      expect(overlays()).toBe(drawn.length);
+      await pass(LATENCY);
+      expect(charts()).toEqual(drawn);
+      expect(overlays()).toBe(0);
+    },
+  );
 
   it.each([
     ["status code filter", { s: "500" }],
@@ -420,16 +440,79 @@ describe("another selection never shows the old one's charts", () => {
     ["grouping", { r: "status_code" }],
     ["aggregation", { a: "max" }],
   ] as const)(
-    "a changed %s empties the charts it names",
+    "a changed %s dims only the charts it names",
     async (_what, patch) => {
       const { rerender } = render(service("srv-1", BASE));
       await pass(LATENCY + 1);
       const before = charts().length;
       rerender(service("srv-1", { ...BASE, ...patch }));
       await pass(1);
-      expect(charts().length).toBeLessThan(before);
+      expect(charts()).toHaveLength(before);
+      expect(overlays()).toBeGreaterThan(0);
+      expect(overlays()).toBeLessThan(before);
       await pass(LATENCY);
       expect(charts()).toHaveLength(before);
+      expect(overlays()).toBe(0);
     },
   );
+
+  it("never shows another resource's charts", async () => {
+    const { rerender } = render(service("srv-1", BASE));
+    await pass(LATENCY + 1);
+    rerender(service("srv-2", BASE));
+    await pass(1);
+    expect(charts()).toHaveLength(0);
+    await pass(LATENCY);
+    expect(charts().length).toBeGreaterThan(2);
+  });
+
+  it("never draws one unit's series on another's axis", async () => {
+    const panel = (percentage: boolean) => (
+      <ApolloProvider client={client}>
+        <DatastoreMetricsPanel
+          kind="database"
+          resource="dpg-1"
+          range={THIRTY_MINUTES}
+          onRangeChange={() => {}}
+          percentage={percentage}
+          onPercentageChange={() => {}}
+        />
+      </ApolloProvider>
+    );
+    const { rerender } = render(panel(false));
+    await pass(LATENCY + 1);
+    const before = charts().length;
+    rerender(panel(true));
+    await pass(1);
+    // CPU and Memory read again as shares; every other chart stays as it is.
+    expect(charts()).toHaveLength(before - 2);
+    await pass(LATENCY);
+    expect(charts()).toHaveLength(before);
+  });
+
+  it("whose read fails keeps the old charts and says so", async () => {
+    const { rerender } = render(service("srv-1", BASE));
+    await pass(LATENCY + 1);
+    const drawn = charts();
+    failure = new Error("offline");
+    rerender(service("srv-1", { range: "1h" }));
+    await pass(LATENCY + 1);
+    expect(charts()).toEqual(drawn);
+    expect(overlays()).toBe(0);
+    expect(
+      screen.getAllByText("Couldn't refresh. Showing the last loaded data.")
+        .length,
+    ).toBeGreaterThanOrEqual(drawn.length);
+  });
+
+  it("the log store cannot answer never shows unfiltered charts", async () => {
+    const { rerender } = render(service("srv-1", BASE));
+    await pass(LATENCY + 1);
+    const before = charts().length;
+    failure = codedGraphQLError("LOG_STORE_UNAVAILABLE");
+    rerender(service("srv-1", { ...BASE, h: "example.com" }));
+    await pass(LATENCY + 1);
+    // Total Requests and Response Times.
+    expect(charts()).toHaveLength(before - 2);
+  });
 });

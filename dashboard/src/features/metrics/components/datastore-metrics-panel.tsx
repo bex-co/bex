@@ -245,6 +245,7 @@ function mergeReads(...reads: UseMetricsResult[]): UseMetricsResult {
   return {
     series: reads.flatMap((r) => r.series),
     loading: reads.some((r) => r.loading),
+    refetching: reads.some((r) => r.refetching),
     unavailable: reads.some((r) => r.unavailable),
     storeUnavailable: reads.some((r) => r.storeUnavailable),
     throttled: reads.some((r) => r.throttled),
@@ -781,6 +782,7 @@ function DatastoreMetrics({
     ...replicationLag,
     series: [...replicationLag.series, ...applyLag.series],
     loading: replicationLag.loading || applyLag.loading,
+    refetching: replicationLag.refetching || applyLag.refetching,
     unavailable:
       (replicationLag.unavailable || applyLag.unavailable) &&
       replicationLag.series.length + applyLag.series.length === 0,

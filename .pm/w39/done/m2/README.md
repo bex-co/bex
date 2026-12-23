@@ -41,4 +41,4 @@
   - same charts, no skeleton, hover, markers and rows across two ticks on the three pages, another selection, a failed or refused tick, 20 ticks: `live-window.test.tsx`;
   - a shared window: `use-held-read.test.tsx`; bars: `svg-bar-chart.test.tsx`;
   - one request a tick with 450 events, late and expired events, the 2,000 cap: `sliding-events.test.ts`.
-- **Parity.** No REST, GraphQL or MCP change. Render's bundle keeps the chart too, under an overlay bex does not draw: [w39/001](../../001.md).
+- **Parity.** No REST, GraphQL or MCP change. Render's bundle keeps the chart too, under an overlay bex draws since [w39/001](../001.md).

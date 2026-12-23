@@ -1,3 +1,4 @@
+import { Loader2 } from "lucide-react";
 import { MetricUnavailable } from "@/features/metrics/components/metric-unavailable";
 import { MetricError } from "@/features/metrics/components/metric-error";
 import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";
@@ -9,6 +10,7 @@ import { EventLaneSlot } from "@/features/metrics/components/chart-event-markers
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { planFeatureRequired } from "@/common/lib/graphql-error";
+import { hasPoints } from "@/features/metrics/lib/series";
 
 interface MetricSectionProps {
   title: string;
@@ -59,7 +61,8 @@ export function MetricSection({
   // While the first fetch is in flight (no series yet), show a chart-shaped
   // shimmer at the chart's own responsive ratio — NOT the child chart, which would render
   // the "No data in range" empty state and read as broken data on the busiest
-  // detail tab (w9/m63 t002). A poll refetch over existing data keeps the chart.
+  // detail tab (w9/m63 t002). A refetch over existing data keeps the chart,
+  // under the overlay below while a new window or selection is read.
   const loadingEmpty = result.loading && result.series.length === 0;
   // A query that FAILED (not a recognized 503, not still loading) with no series
   // to show gets a distinct error card — before w9/m86 it fell through to the
@@ -79,15 +82,30 @@ export function MetricSection({
           : null;
   const planRefused =
     !!planFeature && planFeatureRequired(result.error, planFeature.feature);
+  const refetching = !!result.refetching && hasPoints(result.series);
   const chart = (
-    <>
+    <div className="relative" aria-busy={refetching}>
       {staleNotice && (
         <p role="status" className="text-muted-foreground mb-2 text-xs">
           {staleNotice}
         </p>
       )}
       {children}
-    </>
+      {/* Render's refresh overlay (w39/001): its page colour at half opacity
+          and a spinner. It is hidden from assistive technology, which would
+          otherwise hear every chart on every tick, and it lets the pointer
+          through, so a hovered point keeps its tooltip. */}
+      {refetching && (
+        <div
+          aria-hidden="true"
+          data-slot="chart-refetching"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+        >
+          <div className="bg-card absolute inset-0 opacity-50" />
+          <Loader2 className="text-muted-foreground relative size-6 animate-spin" />
+        </div>
+      )}
+    </div>
   );
   const body = planRefused ? (
     <MetricUnavailable message={planFeature.message} />

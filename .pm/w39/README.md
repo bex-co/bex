@@ -12,5 +12,5 @@
 
 ## Inbox
 
-- [ ] [001](001.md) — Render dims a Metrics chart while it refreshes and keeps the old one through a range or filter change; bex does neither ← w39/m2/t004 (2026-12-22)
+- [x] [001](done/001.md) — Metrics charts dim while they refresh and stay drawn through a range or filter change, as Render's do ← w39/m2/t004 (2026-12-22)
 - [ ] [002](002.md) — Two settings differ from Render's by name or by absence: a webhook's "Destination URL", and a workspace email ← w39/m4/t005 (2026-12-22)

@@ -234,8 +234,7 @@ describe("MetricSection plan refusal", () => {
 // section is loading, failed, empty or drawn, so no state change moves it.
 describe("MetricSection event lane", () => {
   const lanes = (container: HTMLElement) =>
-    container.querySelectorAll(":scope > div > .h-6").length +
-    container.querySelectorAll(":scope > div > div.relative > .h-6").length;
+    container.querySelectorAll(".h-6").length;
 
   it.each([
     ["loading", result({ loading: true }), null],
@@ -276,5 +275,26 @@ describe("MetricSection event lane", () => {
       </MetricSection>,
     );
     expect(lanes(container)).toBe(0);
+  });
+});
+
+describe("MetricSection refresh overlay (w39/001)", () => {
+  const overlay = (over: Partial<UseMetricsResult>) =>
+    render(
+      <MetricSection title="CPU" result={result(over)}>
+        {CHILD}
+      </MetricSection>,
+    ).container.querySelector('[data-slot="chart-refetching"]');
+
+  it("covers a drawn chart, silently and without taking the pointer", () => {
+    const drawn = overlay({ series: [aSeries], refetching: true });
+    expect(screen.getByTestId("chart")).toBeInTheDocument();
+    expect(drawn).toHaveAttribute("aria-hidden", "true");
+    expect(drawn).toHaveClass("pointer-events-none");
+  });
+
+  it("covers neither a settled chart nor one with nothing drawn", () => {
+    expect(overlay({ series: [aSeries] })).toBeNull();
+    expect(overlay({ refetching: true })).toBeNull();
   });
 });

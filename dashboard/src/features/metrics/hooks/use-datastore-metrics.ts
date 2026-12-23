@@ -77,9 +77,10 @@ export function useDatastoreMetrics(
     fetchPolicy: "cache-and-network",
     errorPolicy: "none",
   });
-  const { data, loading, error } = useHeldRead(query, {
+  const { data, loading, refetching, error } = useHeldRead(query, {
     field: "datastoreMetrics",
     input,
+    chart: [kind, resource, input.name, percentage],
     windowKey,
     skip,
   });
@@ -101,6 +102,7 @@ export function useDatastoreMetrics(
   return {
     series,
     loading,
+    refetching,
     unavailable,
     storeUnavailable,
     throttled,

@@ -81,7 +81,7 @@ export function useProjectChart(
     parameters:
       input.quantile != null ? [{ quantile: input.quantile }] : undefined,
   };
-  const { data, loading, error, answered } = useHeldRead(
+  const { data, loading, refetching, error, answered } = useHeldRead(
     useQuery(MetricsDocument, {
       variables: { query },
       skip: skipped,
@@ -91,7 +91,9 @@ export function useProjectChart(
     {
       field: "metrics",
       input: query,
+      chart: [scope.project, input.name],
       windowKey: window.windowKey,
+      dropFailedSelection: true,
       skip: skipped,
     },
   );
@@ -106,6 +108,7 @@ export function useProjectChart(
   return {
     series,
     loading,
+    refetching,
     unavailable,
     storeUnavailable: false,
     throttled,

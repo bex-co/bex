@@ -100,6 +100,9 @@ export interface UseMetricsResult {
   /** The selection has no answer yet; false while a live window's tick reads
    *  the next one behind the series shown (w39/m2). */
   loading: boolean;
+  /** The series are an earlier window's or selection's, and the next answer is
+   *  on its way (w39/001). */
+  refetching?: boolean;
   /** true when bex-api reported ErrMetricsUnavailable (no backend wired) and
    *  there is no earlier answer to show. */
   unavailable: boolean;
@@ -222,9 +225,10 @@ export function useMetrics(
     errorPolicy: "none",
     context: READ_ALONE,
   });
-  const { data, loading, error } = useHeldRead(query, {
+  const { data, loading, refetching, error } = useHeldRead(query, {
     field: "metrics",
     input,
+    chart: [resource, input.name, percentage],
     windowKey,
     skip,
   });
@@ -249,6 +253,7 @@ export function useMetrics(
   return {
     series,
     loading,
+    refetching,
     unavailable,
     storeUnavailable,
     throttled,

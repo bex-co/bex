@@ -200,4 +200,49 @@ describe("useProjectChart", () => {
     ]);
     expect(read(undefined, undefined)).toEqual([]);
   });
+
+  // Render's project page shows an error where its service pages keep the old
+  // chart (w39/001).
+  it("keeps the last answer while another filter is read, and drops it if that read fails", () => {
+    const answered = {
+      data: {
+        metrics: { series: [{ unit: "cpu", labels: [], values: [] }] },
+      },
+      loading: false,
+      error: undefined,
+    };
+    mockUseQuery.mockReturnValue(answered);
+    const { result, rerender } = renderHook(
+      ({ environmentId }: { environmentId?: string }) =>
+        useProjectChart(
+          { project: "prj-1", environmentId, resourceTypes: ["server"] },
+          LATENCY,
+          { ...WINDOW, windowKey: "12h" },
+        ),
+      { initialProps: {} },
+    );
+    expect(result.current).toMatchObject({ refetching: false, answered: true });
+
+    mockUseQuery.mockReturnValue({
+      data: undefined,
+      loading: true,
+      error: undefined,
+    });
+    rerender({ environmentId: "evm-prod" });
+    expect(result.current.series).toHaveLength(1);
+    expect(result.current).toMatchObject({
+      refetching: true,
+      loading: false,
+      answered: false,
+    });
+
+    mockUseQuery.mockReturnValue({
+      data: undefined,
+      loading: false,
+      error: new Error("offline"),
+    });
+    rerender({ environmentId: "evm-prod" });
+    expect(result.current.series).toEqual([]);
+    expect(result.current.error).toBeDefined();
+  });
 });
