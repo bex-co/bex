@@ -501,4 +501,5 @@ export { WorkspaceOrganizationLoginMethodsDocument, type WorkspaceOrganizationLo
 export { WorkspaceOverlappingDeployPolicyDocument, type WorkspaceOverlappingDeployPolicyQueryVariables, type WorkspaceOverlappingDeployPolicyQuery } from "./documents/WorkspaceOverlappingDeployPolicyDocument";
 export { WorkspacePlanChangeBlockersDocument, type WorkspacePlanChangeBlockersQueryVariables, type WorkspacePlanChangeBlockersQuery } from "./documents/WorkspacePlanChangeBlockersDocument";
 export { WorkspacePlanChangeEffectsDocument, type WorkspacePlanChangeEffectsQueryVariables, type WorkspacePlanChangeEffectsQuery } from "./documents/WorkspacePlanChangeEffectsDocument";
+export { WorkspacePlansDocument, type WorkspacePlansQueryVariables, type WorkspacePlansQuery } from "./documents/WorkspacePlansDocument";
 export { WorkspacesDocument, type WorkspacesQueryVariables, type WorkspacesQuery } from "./documents/WorkspacesDocument";

@@ -6,9 +6,6 @@ import {
 } from "@/common/hooks/use-translations";
 import type { PlanChangeEffect } from "@/features/workspaces/hooks/use-plan-change-effects";
 
-/** bex's metered custom-domain price above the included allowance (ADR030 §16). */
-const CUSTOM_DOMAIN_PRICE = "$0.175";
-
 /** How many resource names an effect lists inline before folding the rest
  *  into "and N others", matching Render's warning builder (`j([...list], 3)`). */
 const MAX_NAMED_ITEMS = 3;
@@ -27,7 +24,11 @@ interface EffectCopy {
   detail: string;
 }
 
-function effectCopy(effect: PlanChangeEffect, t: Translate): EffectCopy | null {
+function effectCopy(
+  effect: PlanChangeEffect,
+  t: Translate,
+  customDomainPrice: string,
+): EffectCopy | null {
   const from = effect.from ?? 0;
   const to = effect.to ?? 0;
   const count = effect.items.length;
@@ -149,12 +150,12 @@ function effectCopy(effect: PlanChangeEffect, t: Translate): EffectCopy | null {
                 count,
                 list,
                 to,
-                price: CUSTOM_DOMAIN_PRICE,
+                price: customDomainPrice,
               })
             : t("workspaces.planEffectCustomDomainsDetail", {
                 from,
                 to,
-                price: CUSTOM_DOMAIN_PRICE,
+                price: customDomainPrice,
               }),
       };
     case "agent_idle_timeout":
@@ -175,12 +176,19 @@ function effectCopy(effect: PlanChangeEffect, t: Translate): EffectCopy | null {
  */
 export function PlanChangeEffects({
   effects,
+  customDomainPrice,
 }: {
   effects: readonly PlanChangeEffect[];
+  /** The metered extra-domain price from bex-api's plan catalog, formatted
+   *  ("$0.175"); empty while the catalog is unknown. */
+  customDomainPrice: string;
 }) {
   const { t } = useTranslations();
   const rows = effects
-    .map((effect) => ({ kind: effect.kind, copy: effectCopy(effect, t) }))
+    .map((effect) => ({
+      kind: effect.kind,
+      copy: effectCopy(effect, t, customDomainPrice),
+    }))
     .filter(
       (row): row is { kind: string; copy: EffectCopy } => row.copy !== null,
     );
