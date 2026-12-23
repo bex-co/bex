@@ -1,6 +1,6 @@
 # w10 · m1181 — The warning digest arrives once a day, as ADR010 promises, and its rules stop re-sending it
 
-**Worker:** worker10 **Goal:** the `platform-digest` receiver sends at most one email a day at 08:00 Pacific; the warning rules that churned or false-fired are fixed; ADR010 states the delivery and its one gap. **Status:** blocked (t001–t005, t007, t008 done in `3c36c4b79c`; t006 waits for two production days and production access)
+**Worker:** worker10 **Goal:** the `platform-digest` receiver sends at most one email a day at 08:00 Pacific; the warning rules that churned or false-fired are fixed; ADR010 states the delivery and its one gap. **Status:** done
 
 ## Tasks (in order)
 
@@ -11,10 +11,10 @@
 | [t003](done/t003.md) | `CLITelemetryIngestSilent` fires only on a day without telemetry from clients that send it — **DONE** | 1h | — |
 | [t004](done/t004.md) | `LogDeliveryLokiRejected` waits 20 minutes before firing — **DONE** | 30m | — |
 | [t005](done/t005.md) | ADR010 states the scheduled digest and the warning it can miss — **DONE** | 45m | t001 |
-| [t006](t006.md) | Production: two consecutive days show one digest each at 08:00 Pacific, or none | 30m | t001, t002, t003, t004, t005 |
+| [t006](done/t006.md) | Production: two consecutive days show one digest each at 08:00 Pacific, or none — **DONE** | 30m | t001, t002, t003, t004, t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 40m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, ~6h10m**.
 
@@ -33,3 +33,16 @@ Total: **9 tasks, ~6h10m**.
 - **Why now:** the noise buried a real warning this week (the Zot volume, now w9-routine/m1170).
 - **Coordination:** w9-routine/m1171 t002 (Zot alerts), w22/m1089 (CPU throttling check until 2026-12-20).
 - **Render parity task:** omitted. Operator alerting only; no customer surface.
+
+## Unblock (2026-12-22, worker10)
+
+- **Affected:** w10/m1181/t006 and w10/m1181/t009.
+- **Source:** verified finding; every gate has cleared.
+  - Production's pin `c4a373050d` (images of `ef22e67e8d9f`) carries `3c36c4b79c` (`git merge-base --is-ancestor 3c36c4b79c ef22e67e8d9f` holds).
+  - The date gate 2026-12-22T17:00Z has passed (checked 2026-12-23T04:39Z).
+  - The owner replaced `.env`'s `HCLOUD_TOKEN` on 2026-12-21. `bash scripts/ops/fetch-app-kubeconfig.sh <path outside the repo>` exited 0 at 2026-12-23T04:40Z, and all 19 nodes were Ready.
+- **Next:** t006 reads the digest's sends on production for 2026-12-21 and 2026-12-22 Pacific, and t009 closes the milestone if the definition of done holds.
+
+## Closeout (2026-12-22, worker10)
+
+Done. On production, `platform-digest` emailed once on 2026-12-21 and once on 2026-12-22 Pacific, each at 08:20:44, and pages still went out within two minutes at any hour ([t006](done/t006.md)); the checks and ADR010's text are re-verified in [t009](done/t009.md).
