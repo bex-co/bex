@@ -88,12 +88,16 @@ ready. Run state stays in `.git/loopx/`, never on the public board.
 
 `/land` ends at the push and nobody reads CI for that commit afterwards, so
 the guard does: `outcome` records the commits a worker pushed, and `board` and
-`wait` ask `gh` whether one of those commits is where a workflow on main first
-went red. Only push-triggered runs are read: a scheduled run's head is
-whatever main was at the time, which says nothing about who broke it. Red
-that started on someone else's commit is not reported here; a worker meets it
-at ship time (`scripts/ship-gates.sh` names it). Without `gh` the check is
-skipped and says so.
+`wait` ask `gh` whether one of those commits may have turned a workflow on main
+red. That is any push since the workflow last passed with its tests run, up to
+the one it first failed on: a run between them that was cancelled, or that
+`scripts/suite_due.py` batched (it concludes success and tests nothing), leaves
+its push untested, so the failure is as likely to be its. The report names the
+range. Only push-triggered runs are read: a scheduled run's head is whatever
+main was at the time, which says nothing about who broke it. Red none of the
+loop's pushes can have caused is not reported here; a worker meets it at ship
+time (`scripts/ship-gates.sh` names it). Without `gh` the check is skipped and
+says so.
 
 A workstream can also be a private board: `<wN>` spelled `.internal/wN` (or
 one directory deeper, `.internal/<dir>/wN`) names a board under the gitignored
@@ -178,6 +182,7 @@ import sys
 import time
 
 import pm_gates
+import suite_due
 
 # A stop attempt that makes no progress may repeat; bound it rather than spin.
 MAX_BLOCKS_WITHOUT_PROGRESS = 25
@@ -213,8 +218,9 @@ ROUTINE_PAUSED_INTERVAL = 24 * 3600.0
 CI_WINDOW = 4 * 3600.0
 CI_RUNS = 400
 # A workflow that runs rarely can show a red streak with nothing before it in
-# that listing; its own history (this many runs) says where the streak began.
-CI_WORKFLOW_RUNS = 50
+# that listing; its own history (this many runs, one page of GitHub's API) says
+# where the streak began.
+CI_WORKFLOW_RUNS = 100
 # A completed run with one of these conclusions is no verdict; any other
 # conclusion but `success` is red (the same reading as scripts/ci-red-streak.sh).
 CI_NO_VERDICT = ("cancelled", "skipped", "neutral")
@@ -1054,6 +1060,19 @@ def ci_slug(workflow: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", workflow.lower()).strip("-")[:60] or "workflow"
 
 
+def gh_json(*args: str):
+    """What `gh ARGS` prints, parsed; None when `gh` is missing or fails."""
+    if not shutil.which("gh"):
+        return None
+    try:
+        done = subprocess.run(
+            ["gh", *args], cwd=project_dir(), capture_output=True, text=True, timeout=45, check=False
+        )
+        return json.loads(done.stdout) if done.returncode == 0 else None
+    except Exception:
+        return None
+
+
 def gh_runs(workflow: str | None = None) -> list | None:
     """Recent push-triggered workflow runs on main, oldest first; None when `gh` cannot say.
 
@@ -1062,20 +1081,9 @@ def gh_runs(workflow: str | None = None) -> list | None:
     GitHub's listing into a search that can answer with a page of only old
     runs (scripts/ship-gates.sh records the incident).
     """
-    if not shutil.which("gh"):
-        return None
     scope = ["--workflow", workflow, "--limit", str(CI_WORKFLOW_RUNS)] if workflow else ["--limit", str(CI_RUNS)]
-    try:
-        listed = subprocess.run(
-            [
-                "gh", "run", "list", *scope,
-                "--json", "databaseId,workflowName,headSha,headBranch,event,status,conclusion,createdAt,url",
-            ],
-            cwd=project_dir(), capture_output=True, text=True, timeout=45, check=False,
-        )
-        runs = json.loads(listed.stdout) if listed.returncode == 0 else None
-    except Exception:
-        return None
+    fields = "databaseId,workflowName,headSha,headBranch,event,status,conclusion,createdAt,url"
+    runs = gh_json("run", "list", *scope, "--json", fields)
     if not isinstance(runs, list):
         return None
     pushed = (r for r in runs if isinstance(r, dict) and r.get("headBranch") == "main" and r.get("event") == "push")
@@ -1086,40 +1094,68 @@ def has_verdict(run: dict) -> bool:
     return run.get("status") == "completed" and run.get("conclusion") not in CI_NO_VERDICT
 
 
-def streak_began(workflow: str, settled: list[dict], streak: list[dict]) -> dict | None:
-    """The run that began WORKFLOW's current red streak; None when `gh` cannot say.
+def is_red(run: dict) -> bool:
+    return has_verdict(run) and run.get("conclusion") != "success"
 
-    The repository-wide listing holds only the newest CI_RUNS runs. When no
-    success comes before the streak there, the streak may have begun long
-    before the listing does, so the workflow's own history decides.
+
+def ran_tests(run: dict) -> bool | None:
+    """Whether a passing RUN tested anything (`suite_due.tested`); None when `gh` cannot say."""
+    listed = gh_json("api", f"repos/{{owner}}/{{repo}}/actions/runs/{run.get('databaseId')}/jobs?per_page=100")
+    jobs = listed.get("jobs") if isinstance(listed, dict) else None
+    return suite_due.tested(jobs) if isinstance(jobs, list) else None
+
+
+def red_range(workflow: str, sequence: list[dict], first_red: dict) -> tuple[dict | None, list[dict]] | None:
+    """The runs whose pushes may have turned WORKFLOW red: (its last tested pass, the runs after it).
+
+    The runs end with the first red one since that pass, and leave out any still
+    going, which will answer for itself. SEQUENCE is the repository-wide listing's
+    runs of WORKFLOW, which holds only the newest CI_RUNS of all workflows: when
+    it shows no tested pass before FIRST_RED, the workflow's own history goes on
+    from there. The pass is None when that shows none either, and the whole
+    answer is None when `gh` cannot say.
     """
-    if len(streak) < len(settled):
-        return streak[0]
-    history = gh_runs(workflow)
-    if history is None:
-        return None
-    first = str(streak[0].get("createdAt", ""))
-    start = streak[0]
-    for run in reversed([r for r in history if has_verdict(r) and str(r.get("createdAt", "")) < first]):
+    runs = sequence[: sequence.index(first_red) + 1]
+    listed_from = str(sequence[0].get("createdAt", ""))
+    after: list[dict] = []
+    passed, history = None, None
+    while True:
+        if not runs:
+            if history is not None:
+                break  # no tested pass in reach
+            history = gh_runs(workflow)
+            if history is None:
+                return None
+            runs = [r for r in history if str(r.get("createdAt", "")) < listed_from]
+            continue
+        run = runs.pop()
         if run.get("conclusion") == "success":
-            break
-        start = run
-    return start
+            tested = ran_tests(run)
+            if tested is None:
+                return None
+            if tested:
+                passed = run
+                break
+        if run.get("status") == "completed":
+            after.insert(0, run)
+    return passed, after[: next(i for i, r in enumerate(after) if is_red(r)) + 1]
 
 
 def own_ci(workstream: str, mark: bool = False) -> dict:
-    """Workflows on main that one of this loop's pushes turned red.
+    """Workflows on main that one of this loop's pushes turned red, or may have.
 
-    A workflow is *ours* when the first failing run of its current red streak
-    is on a commit this loop pushed. It stays ours until a run passes, and is
-    reported again only when another of our commits (a fix attempt) fails too.
-    Red that began on someone else's commit is theirs: never reported here.
-    Where the streak began is checked once per owned workflow, and once more
-    for an entry recorded before that check existed. A run that passed between
-    two calls ends the entry too, even when the workflow is red again by now,
-    as long as the listing still shows that pass. Once it has scrolled out, the
-    new streak looks like the old one and the entry is kept: a busy workflow's
-    own CI_WORKFLOW_RUNS reach back little further than the listing does.
+    A workflow is *ours* when this loop pushed one of the commits `red_range`
+    names: the first failing run since the last tested pass, or a run between
+    the two that tested nothing. Every loop with a push in that range is told,
+    and each report names the whole range. It stays ours until a run passes, and
+    is reported again only when another of our commits (a fix attempt) fails too.
+    Red that none of our pushes can have caused is never reported here.
+    The range is read once per owned workflow, and once more for an entry
+    recorded before that check existed. A run that passed between two calls ends
+    the entry too, even when the workflow is red again by now, as long as the
+    listing still shows that pass. Once it has scrolled out, the new streak
+    looks like the old one and the entry is kept: a busy workflow's own
+    CI_WORKFLOW_RUNS reach back little further than the listing does.
     With MARK the reported runs are remembered, so the next call is quiet.
     """
     path = ci_state_path(workstream)
@@ -1143,7 +1179,7 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
     by_workflow: dict[str, list[dict]] = {}
     for run in runs:
         by_workflow.setdefault(str(run.get("workflowName", "")), []).append(run)
-    failures = []
+    failures, unread = [], []
     pending = 0
     for workflow, sequence in by_workflow.items():
         pending += sum(1 for r in sequence if r.get("status") != "completed" and r.get("headSha") in ours)
@@ -1166,24 +1202,39 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
             entry = None
         if not isinstance(entry, dict) or not entry.get("verified"):
             claim = entry.get("since") if isinstance(entry, dict) else None
-            if claim is None and streak[0].get("headSha") not in ours:
-                continue  # it went red on someone else's commit
-            start = streak_began(workflow, settled, streak)
-            if start is None:
-                continue  # gh cannot say where the streak began: ask again next time
-            if start.get("headSha") not in ((ours | {claim}) if claim else ours):
+            mine = (ours | {claim}) if claim else ours
+            by_then = sequence[: sequence.index(streak[0]) + 1]
+            if not claim and not any(r.get("headSha") in ours and r.get("status") == "completed" for r in by_then):
+                continue  # it went red before any push of ours had a result
+            found = red_range(workflow, sequence, streak[0])
+            if found is None:
+                unread.append(workflow)  # ask again next time
+                continue
+            passed, suspects = found
+            if not any(r.get("headSha") in mine for r in suspects):
                 owned.pop(workflow, None)
-                continue  # it was already red before our push
+                continue  # our pushes were tested and passed, or it was red before them
+            since = suspects[-1].get("headSha", "")
             if not isinstance(entry, dict):
-                entry = owned[workflow] = {"since": start.get("headSha", ""), "reported": reported, "at": now}
+                entry = owned[workflow] = {"since": since, "reported": reported, "at": now}
             entry["verified"] = True
+            entry["range"] = f"{passed.get('headSha', '')[:9]}..{since[:9]}" if passed else None
+            entry["pushes"] = [r.get("headSha", "")[:9] for r in suspects]
+            entry["ours"] = [r.get("headSha", "")[:9] for r in suspects if r.get("headSha") in mine]
         fresh = [r for r in streak if r.get("headSha") in ours and r.get("databaseId") not in entry["reported"]]
+        if not fresh and not entry["reported"]:
+            fresh = streak[:1]  # the red run is another loop's, and ours is before it in the range
         if fresh:
+            since = str(entry.get("since", ""))[:9]
             failures.append(
                 {
                     "workflow": workflow,
                     "label": f"ci:{ci_slug(workflow)}",
-                    "since": str(entry.get("since", ""))[:9],
+                    "since": since,
+                    # An entry an older guard recorded names no range.
+                    "range": entry.get("range"),
+                    "pushes": entry.get("pushes", [since]),
+                    "ours": entry.get("ours", [since]),
                     "run": fresh[-1].get("databaseId"),
                     "url": fresh[-1].get("url", ""),
                     "attempt": len(entry["reported"]) + 1,
@@ -1201,6 +1252,7 @@ def own_ci(workstream: str, mark: bool = False) -> dict:
         "still_red": sorted(owned),
         "pending": pending,
         "watch": bool(pending or recent),
+        **({"reason": f"gh could not read where {', '.join(unread)} went red; the next call asks again"} if unread else {}),
     }
 
 
@@ -1530,8 +1582,8 @@ def cmd_wait(workstream: str, options: dict[str, float]) -> None:
                 first = ci["own_failures"][0]
                 finish(
                     EXIT_CI,
-                    f"loopx wait: one of this loop's pushes turned CI red: {first['workflow']} "
-                    f"since {first['since']} ({first['url']}). Run `{PULL}`, then "
+                    f"loopx wait: one of this loop's pushes turned CI red, or may have: {first['workflow']} "
+                    f"since {first['since']}, range {first['range']} ({first['url']}). Run `{PULL}`, then "
                     f"`board {workstream}`, and fix it before anything else.",
                 )
             watch_ci = ci["watch"]

@@ -39,7 +39,7 @@ python3 scripts/loopx-guard.py board <wN>
 
 It prints the facts for this pick as JSON, read from the working tree. Do not read the workstream `README.md` or list its directories yourself: that costs thousands of tokens per pick and adds nothing.
 
-- `ci.own_failures`: workflows on `main` that one of this loop's pushes turned red. See [Own CI failures](#own-ci-failures). `ci.checked: false` means CI was not read (nothing pushed yet, or no working `gh`); carry its `reason` into your next report.
+- `ci.own_failures`: workflows on `main` that one of this loop's pushes turned red, or may have. See [Own CI failures](#own-ci-failures). `ci.checked: false` means CI was not read (nothing pushed yet, or no working `gh`); carry its `reason` into your next report.
 - `ready`: actionable items in pick order: milestones first, lowest number first, then inbox notes. A milestone is ready when one of its open tasks has every written `depends_on` done. Items a teammate filed here and has not committed yet are included.
 - `waiting`: milestones whose tasks all wait on unfinished work, with what each waits on. They need nothing from you. They become ready by themselves once that work is done, and the listener wakes for it.
 - `blocked.ready`: parked items whose checkable gate cleared with no board change (the `/pm` skill, **A gate that clears by itself has one checkable form**): the production pin `blocked.pin` contains every commit their ``pin must carry `<sha>` `` names, and their `date gate` has passed. They come before `ready`. `blocked.problems` names gates that can never clear as written (a commit that is not on `origin/main`); file one inbox note for them with `/pm add`. An item dispatched with a gate is not listed again until its line changes.
@@ -110,13 +110,13 @@ When an item is parked, keep going. Milestones that depend on it show up under `
 
 ## Own CI failures
 
-`/land` ends at the push. Its gate names a red `deploy` or test suite at the _next_ ship, but nothing reads CI for the commit a worker just pushed, and nothing reads it at all while the loop idles. The guard does: it records the commits of every verified worker and asks `gh` about them, on each `board` call and on each poll while listening. It reports a workflow only when the first failing push run of its current red streak is on one of this loop's commits. Red that began on someone else's commit is not listed here. A worker meets it at ship time and handles it under [`worker.md`](worker.md#main-is-red-fix-ci-first-then-resume): fix it if it can, ship either way, never wait.
+`/land` ends at the push. Its gate names a red `deploy` or test suite at the _next_ ship, but nothing reads CI for the commit a worker just pushed, and nothing reads it at all while the loop idles. The guard does: it records the commits of every verified worker and asks `gh` about them, on each `board` call and on each poll while listening. A cancelled run tests nothing, and neither does one that `scripts/suite_due.py` batched, although it concludes success. So from the first failure the guard goes back to the last run that passed with its tests run, and reports the workflow to every loop with a push in between. An entry's `range` is `<that pass>..<since>` (`null` when no such pass is in reach), `pushes` the head commit of each run in it, and `ours` those this loop pushed. Red that none of this loop's pushes can have caused is not listed here. A worker meets it at ship time and handles it under [`worker.md`](worker.md#main-is-red-fix-ci-first-then-resume): fix it if it can, ship either way, never wait.
 
 CI takes ten minutes to an hour, and the loop never waits for it. A failure therefore surfaces one or two items after the push that caused it. When `board` lists one, it comes before any board item:
 
 1. `dispatch <label>` with the entry's `label` (for example `ci:test-backend`), then launch a worker with this prompt:
 
-   > You are a `/loopx` CI-fix worker in this repository. Workflow `<workflow>` on `main` has been red since `<since>`, a commit this loop pushed: <url>. Read the "CI fix runs" section of `.claude/skills/loopx/worker.md` and follow it. End with the LOOPX-RESULT block.
+   > You are a `/loopx` CI-fix worker in this repository. Workflow `<workflow>` on `main` has been red since `<since>`: <url>. Any push since it last passed with its tests run may have broken it: `<pushes>` (range `<range>`), of which this loop pushed `<ours>`. Read the "CI fix runs" section of `.claude/skills/loopx/worker.md` and follow it. End with the LOOPX-RESULT block.
 
 2. Verify with `outcome <wN> <label> <sha>...`. The fix's commits are remembered like any other push, so the next `board` reports the workflow again, with `attempt: 2`, if the fix did not turn it green.
 3. After a second failed attempt, stop dispatching fixes for that workflow. File one inbox note with `/pm add <wN> …` that names the workflow, the run URL, and both attempts, ship it, and carry on. `ci.still_red` keeps listing the workflow until a push run passes.
@@ -186,7 +186,7 @@ When the board is drained and no routine is due:
 4. When it exits, run `git pull --rebase --autostash origin main` (never discard local or teammate changes; a conflict it cannot resolve is a hard stop), then:
    - `0`: new board work, or a parked item whose gate cleared. Go to step 1.
    - `5`: a routine is due. Go to step 1. Board work still comes first; if the board is drained, step 1 leads to **Routines**.
-   - `6`: one of this loop's pushes turned CI red. Go to step 1: `board` lists it first.
+   - `6`: one of this loop's pushes turned CI red, or may have. Go to step 1: `board` lists it first.
    - `3`: idle for 24 hours with no routine scheduled. Go to **Exit** (Done).
    - `4`: `git fetch` failed for two hours straight. Go to **Exit** (hard stop) and report the fetch failure.
    - `10`: the Codex chunk elapsed. Run it again.
@@ -214,7 +214,7 @@ When one of the three exits genuinely holds, clear the guard with `python3 scrip
 - **Orchestrate, don't implement.** The orchestrator picks, dispatches, verifies, records, and listens. Item bodies, code, triage evidence, board moves, and ships are the worker's. The exceptions are the fallback park in step 3 and Codex's inline run.
 - **Verify, don't trust.** An outcome counts only after `outcome` confirms it on `origin/main`.
 - **Facts come from the guard.** `board` says what is ready, waiting, changed, due, and red. Do not re-derive them by reading the board yourself, and do not second-guess `waiting`.
-- **Own red first.** A workflow this loop's push turned red is fixed before any board item. Red that someone else caused is met at ship time, where the worker fixes it if it can and ships either way. The loop never waits for CI.
+- **Own red first.** A workflow this loop's push turned red, or may have, is fixed before any board item. Red that only others can have caused is met at ship time, where the worker fixes it if it can and ships either way. The loop never waits for CI.
 - **Board, then routines, then listening.** Never run a routine while a board item is actionable, return to step 1 after every routine, and never run a routine that `board` did not return as `next`. Routines spend tokens on purpose; their interval and the daily budget (plus `when: changed` where opted in) are what bound that spending.
 - **Mark the wait, and launch once.** `dispatch` before launching any worker, and never launch a second worker for a label that is already in flight. A verified `outcome` or a recorded routine run clears the mark; `settle` is for the fallback park, a teammate's leftovers, and a launch that failed.
 - **Every item ends somewhere.** Shipped, `done/`, `blocked/`, deleted, or promoted. An item left open and untouched because it looked hard is not an outcome: it is a block, and it needs a written gate.

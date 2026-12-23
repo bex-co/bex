@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for scripts/suite_due.py: a batched push never hides a red suite."""
+"""Tests for scripts/suite_due.py: after a failure every push runs, and a batched run is no pass."""
 
 import contextlib
 import datetime as dt
@@ -41,6 +41,11 @@ class Due(unittest.TestCase):
     def test_a_batched_run_is_no_pass(self):
         self.assertTrue(self.due(run(3, 1), run(2, 10), run(1, 40), batched=(2, 3)), "batches must not chain")
         self.assertFalse(self.due(run(3, 1), run(1, 20), batched=(3,)))
+
+    def test_a_deploy_that_deployed_nothing_tested_nothing(self):
+        batched = [{"name": "changes", "conclusion": "success"}, {"name": "test-backend", "conclusion": "skipped"}]
+        self.assertFalse(suite_due.tested(batched))
+        self.assertTrue(suite_due.tested([*batched, {"name": "test-backend / unit", "conclusion": "failure"}]))
 
     def test_the_base_is_the_last_real_pass(self):
         runs = [run(4, 1, "failure"), run(3, 5), run(2, 10)]

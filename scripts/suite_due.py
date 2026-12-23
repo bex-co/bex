@@ -22,10 +22,18 @@ or `run=false` and `base=<the last commit the suite passed on main>`, the start
 of the range a run answers for, for $GITHUB_OUTPUT, and why on stderr.
 
 A push is batched (run=false) only while the suite's last verdict on main is a
-pass that ended less than MINUTES ago. So a batched run, which concludes
-success, never hides a red suite: after a failure every push runs. The next
-push past the interval tests everything before it, and deploy.yml runs every
-suite on the exact commit it ships. Anything this cannot read runs the suite.
+pass that ended less than MINUTES ago: after a failure in the suite's own
+workflow every push runs. The next push past the interval tests everything
+before it, and deploy.yml runs every suite on the exact commit it ships.
+Anything this cannot read runs the suite.
+
+A batched run still concludes success, and that says nothing about its push. The
+push may have broken the suite, which stays green until the next run in full;
+and when deploy.yml's own call finds the failure, the suite's workflow does not
+see it and goes on batching (deploy run 51329189798 failed on the backend, run
+51331500571 of the backend suite is a batched success after it). So a reader of
+these runs asks `tested` before it takes a success for a pass, as
+loopx-guard.py and ci-red-streak.sh do.
 """
 
 import argparse
@@ -34,7 +42,8 @@ import json
 import subprocess
 import sys
 
-GATE = "gate"
+# The job that decides whether a run does anything: `changes` is deploy.yml's.
+GATES = ("gate", "changes")
 NO_VERDICT = {"cancelled", "skipped", "neutral", None}
 
 
@@ -45,7 +54,7 @@ def api(path):
 
 def tested(jobs):
     """Whether a run got past its gate: a batched one skips every other job."""
-    return any(job["name"] != GATE and job["conclusion"] not in NO_VERDICT for job in jobs)
+    return any(job["name"] not in GATES and job["conclusion"] not in NO_VERDICT for job in jobs)
 
 
 def due(runs, jobs_of, now, minutes):

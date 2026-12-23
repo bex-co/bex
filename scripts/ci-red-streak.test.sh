@@ -192,11 +192,18 @@ mkdir -p "$stub"
 } >"$stub/runs.json"
 cat >"$stub/gh" <<'STUB'
 #!/usr/bin/env bash
-# Minimal `gh` for the fetch path: `workflow list [--jq F]` and
-# `run list [--workflow W] [--branch B] --limit N`.
+# Minimal `gh` for the fetch path: `workflow list [--jq F]`,
+# `run list [--workflow W] [--branch B] --limit N` and `api .../runs/ID/jobs`,
+# where a run whose id starts with 9 was batched: only its gate ran.
 set -euo pipefail
 runs="$(dirname "$0")/runs.json"
 case "$1 $2" in
+  "api "*"/runs/9"*"/jobs?per_page=100")
+    echo '{"jobs":[{"name":"gate","conclusion":"success"},{"name":"unit","conclusion":"skipped"}]}'
+    ;;
+  "api "*"/jobs?per_page=100")
+    echo '{"jobs":[{"name":"gate","conclusion":"success"},{"name":"unit","conclusion":"success"}]}'
+    ;;
   "workflow list")
     shift 2
     filter=.
@@ -247,6 +254,39 @@ if [ "$rc" != 1 ] || ! printf '%s' "$out" | grep -qF "**deploy** — 3 consecuti
 else
   echo "ok   [interleaved deploy streak]"
 fi
+
+# (p) "Last good" is the last pass that tested something. The passes just under
+# the streak are batched runs (scripts/suite_due.py): they conclude success and
+# test nothing, so the push that broke the suite may be one of theirs.
+batched="$tmp/batched"
+mkdir -p "$batched"
+cp "$stub/gh" "$batched/gh"
+rid() { # rid <run id> <conclusion> <sha> <day>
+  printf '{"databaseId":%s,"name":"deploy","conclusion":"%s","status":"completed","event":"push","headBranch":"main","headSha":"%s","createdAt":"2026-09-%02dT00:00","url":"https://x/%s"},' \
+    "$1" "$2" "$3" "$4" "$3"
+}
+red="$(rid 17 failure f3 9)$(rid 16 failure f2 8)$(rid 15 failure f1 7)"
+last_good() { # last_good <label> <runs> <want_exit> <want_substring>
+  local out rc
+  runs_json "$2" >"$batched/runs.json"
+  set +e
+  out="$(PATH="$batched:$PATH" GH_RETRY_DELAY=0 bash "$SCRIPT" 2>&1)"
+  rc=$?
+  set -e
+  if [ "$rc" != "$3" ] || ! printf '%s' "$out" | grep -qF "$4"; then
+    echo "FAIL [$1]: exit=$rc want=$3 with '$4'" >&2
+    echo "$out" | sed 's/^/    /' >&2
+    fails=$((fails + 1))
+  else
+    echo "ok   [$1]"
+  fi
+}
+last_good "last good skips batched passes" \
+  "$red$(rid 94 success b2 6)$(rid 13 cancelled c1 5)$(rid 92 success b1 4)$(rid 11 success p1 3)$(rid 10 success p0 2)" \
+  1 "Last good: \`p1\`. First failure: \`f1\`"
+last_good "only batched passes are no pass" "$red$(rid 94 success b2 6)" 1 "Never passed in the runs inspected"
+sed -i 's|^  "api "|  "api-off "|' "$batched/gh"
+last_good "unreadable jobs are unusable" "$red$(rid 11 success p1 3)" 2 "UNUSABLE: could not read the jobs of run 11"
 
 # (k) One transient `gh run list` failure is retried, not reported unusable
 # (run 42065334477: "could not list workflow runs").

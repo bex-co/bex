@@ -21,6 +21,11 @@
 # a cancelled run is not evidence of health, and treating it as success would
 # hide a streak that spans one.
 #
+# "Last good" is the newest pass that tested something. A suite that
+# scripts/suite_due.py batched, or a deploy with nothing to deploy, concludes
+# success with every job but its gate skipped: naming that run would clear the
+# pushes before it, which nothing has tested.
+#
 # Runs are grouped by workflow id, not by name. A push GitHub could not parse
 # the workflow file for fails with no jobs and is named after the file path
 # (every bex workflow declares `name:`, so only those runs carry a
@@ -45,6 +50,7 @@ set -euo pipefail
 
 THRESHOLD="${BEX_CI_STREAK_THRESHOLD:-3}"
 LIMIT="${BEX_CI_RUN_LIMIT:-30}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 unusable() { echo "UNUSABLE: $*" >&2; exit 2; }
 
@@ -58,7 +64,7 @@ else
   # One failed list call among ~45 made the whole check unusable (run
   # 42065334477, "could not list workflow runs"); retry each.
   # shellcheck source=ops/lib/gh-retry.sh
-  . "$(dirname "${BASH_SOURCE[0]}")/ops/lib/gh-retry.sh"
+  . "$here/ops/lib/gh-retry.sh"
   # Fetch per workflow, not one global window. A global `--limit 100` is the
   # newest 100 runs across every workflow — about six hours on a busy main —
   # so a deploy.yml streak whose failures were spread among supersession
@@ -77,7 +83,7 @@ else
     || unusable "could not list workflows"
   runs="$(for wf in $workflows; do
       gh_retry gh run list --workflow "$wf" --limit "$LIMIT" \
-        --json workflowDatabaseId,name,conclusion,status,event,headBranch,headSha,createdAt,url 2>/dev/null || exit 1
+        --json databaseId,workflowDatabaseId,name,conclusion,status,event,headBranch,headSha,createdAt,url 2>/dev/null || exit 1
     done | jq -s 'add // []')" \
     || unusable "could not list workflow runs"
 fi
@@ -85,10 +91,33 @@ fi
 echo "$runs" | jq -e 'type == "array"' >/dev/null 2>&1 \
   || unusable "run data is not a JSON array"
 
-# One row per workflow: streak, and the run that broke it. `last_good` is the
-# newest success under the streak — naming it is the whole point, because the
-# commit that turned a check red is the one that has to be looked at, and
-# finding it by hand is what made the gitops case take an afternoon.
+# last_tested <id>:<sha>,... — the first of these passes that tested something
+# (suite_due.py's `tested`), or "never". A fixture without run ids has no jobs
+# to read, so its passes count as they are.
+last_tested() {
+  local pass id jobs tested
+  for pass in ${1//,/ }; do
+    id="${pass%%:*}"
+    if [ -n "$id" ]; then
+      jobs="$(gh_retry gh api "repos/{owner}/{repo}/actions/runs/$id/jobs?per_page=100" 2>/dev/null)" \
+        || unusable "could not read the jobs of run $id"
+      tested="$(python3 -B -c 'import json, sys
+sys.path.insert(0, sys.argv[1])
+import suite_due
+print(suite_due.tested(json.load(sys.stdin)["jobs"]))' "$here" <<<"$jobs")" || unusable "could not judge the jobs of run $id"
+      [ "$tested" = True ] || continue
+    fi
+    echo "${pass#*:}"
+    return
+  done
+  echo never
+}
+
+# One row per workflow: streak, and the run that broke it. `passes` are the
+# successes under the streak, newest first, of which `last_tested` picks "Last
+# good" — naming it is the whole point, because the commit that turned a check
+# red is the one that has to be looked at, and finding it by hand is what made
+# the gitops case take an afternoon.
 report="$(echo "$runs" | jq -r --argjson threshold "$THRESHOLD" '
   def parse_failure: .name | startswith(".github/");
   [ .[]
@@ -131,13 +160,14 @@ report="$(echo "$runs" | jq -r --argjson threshold "$THRESHOLD" '
       . as $w
       | . + {
           first_failure: ($w.runs[$w.streak - 1] // null),
-          last_good: ($w.runs[$w.streak] // null)
+          passes: ([ $w.runs[$w.streak:][] | select(.conclusion == "success")
+                     | "\(.databaseId // ""):\(.headSha[0:9])" ] | join(","))
         }
     )
   | map(select(.streak >= $threshold))
   | sort_by(-.streak)
   | .[]
-  | "\(.name)\t\(.streak)\t\(.first_failure.headSha[0:9] // "?")\t\(.first_failure.createdAt[0:16] // "?")\t\(.last_good.headSha[0:9] // "never")\t\(.first_failure.url // "-")"
+  | "\(.name)\t\(.streak)\t\(.first_failure.headSha[0:9] // "?")\t\(.first_failure.createdAt[0:16] // "?")\t\(if .passes == "" then "-" else .passes end)\t\(.first_failure.url // "-")"
 ')"
 
 if [ -z "$report" ]; then
@@ -147,8 +177,9 @@ fi
 
 echo "Workflows failing persistently on main (threshold: $THRESHOLD consecutive runs):"
 echo
-while IFS=$'\t' read -r name streak first_sha first_at last_good url; do
+while IFS=$'\t' read -r name streak first_sha first_at passes url; do
   [ -n "$name" ] || continue
+  last_good="$(last_tested "${passes#-}")"
   echo "- **$name** — $streak consecutive failures"
   if [ "$last_good" = never ]; then
     echo "  Never passed in the runs inspected. The check may have shipped broken."
