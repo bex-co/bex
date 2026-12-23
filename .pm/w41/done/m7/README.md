@@ -1,6 +1,6 @@
 # w41 · m7 — Managed OIDC tokens carry Render's `jti`, `groups` and structured claims, so a provider rule written from Render's docs accepts bex's token
 
-**Worker:** worker41 **Goal:** every token bex-api signs carries, beside `iss`, `sub`, `aud`, `iat` and `exp`, the three standard-service `groups` (`workspace:<tea>`, `workspace:<tea>:environment:<evm-…|default>`, `workspace:<tea>:service:<srv-…|crn-…>`) and Render's `workspace_id`, `environment_id`, `service_id` and `is_preview: false`. A MongoDB Atlas Group Membership rule, a Google Cloud `group/…` principal set, an Anthropic `claims.is_preview == false` CEL condition and an OpenAI `is_preview` mapping, each written from render.com/docs/oidc, then accept a bex token. ADR116, ADR018 and the docs ledger say so. Render's `jti` (a UUID) waits for a token per instance ([amendment 2026-12-22](#amendment-2026-12-22-no-jti-while-instances-share-a-token), [w41/017](../../017.md)). **Status:** done (t001–t007 in `7b188475f9`; t008 walked production pin `93e023a28f2b` in `bex-canary` on 2026-12-23; t009 closed it)
+**Worker:** worker41 **Goal:** every token bex-api signs carries, beside `iss`, `sub`, `aud`, `iat` and `exp`, the three standard-service `groups` (`workspace:<tea>`, `workspace:<tea>:environment:<evm-…|default>`, `workspace:<tea>:service:<srv-…|crn-…>`) and Render's `workspace_id`, `environment_id`, `service_id` and `is_preview: false`. A MongoDB Atlas Group Membership rule, a Google Cloud `group/…` principal set, an Anthropic `claims.is_preview == false` CEL condition and an OpenAI `is_preview` mapping, each written from render.com/docs/oidc, then accept a bex token. ADR116, ADR018 and the docs ledger say so. Render's `jti` (a UUID) waits for a token per instance ([amendment 2026-12-22](#amendment-2026-12-22-no-jti-while-instances-share-a-token), [w41/017](../017.md)). **Status:** done (t001–t007 in `7b188475f9`; t008 walked production pin `93e023a28f2b` in `bex-canary` on 2026-12-23; t009 closed it)
 
 ## Tasks (in order)
 
@@ -69,7 +69,7 @@ Total: **9 tasks, about 4h25m**.
   - A `jti` would therefore make Anthropic refuse every instance's exchange but the first. That is the opposite of this milestone's goal, "an Anthropic `claims.is_preview == false` CEL condition … accept a bex token".
 - **Chosen behavior:** sign the ten claims without `jti`. No Render provider rule matches on `jti`, so every rule on Render's page accepts the token.
   - Render's OIDC daemon runs beside each container and signs its tokens itself ([build write-up](https://render.com/blog/how-we-built-render-oidc)), so each Render instance most likely holds its own `jti`. Render does not say.
-  - The remaining gap is that Anthropic's replay protection, and OpenAI's opt-in "Prevent assertion replay", never apply to a bex token. [w41/017](../../017.md) owns it: a token per instance, then the `jti`.
+  - The remaining gap is that Anthropic's replay protection, and OpenAI's opt-in "Prevent assertion replay", never apply to a bex token. [w41/017](../017.md) owns it: a token per instance, then the `jti`.
 - **Remaining gate:** t008's production walk, once production's pin carries `7b188475f9`.
 
 ## Unblock 2026-12-23: production's pin carries `7b188475f9`

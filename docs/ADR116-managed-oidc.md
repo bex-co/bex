@@ -70,7 +70,7 @@ AWS IAM matches the exact `sub` only.
 - Render's OIDC daemon runs beside each container and signs its tokens itself ([build write-up](https://render.com/blog/how-we-built-render-oidc)). So each Render instance most likely holds its own token. Render does not say.
 - AWS STS, Google STS and MongoDB Atlas document no replay check. OpenAI's "Prevent assertion replay" is off unless an administrator turns it on.
 
-[w41/017](../.pm/w41/017.md) gives each instance its own token and then signs `jti`. There is no `nbf`: Render documents none.
+[w41/m9](../.pm/w41/m9/README.md) gives each instance its own token and then signs `jti`. There is no `nbf`: Render documents none.
 
 The signer refuses a subject whose workspace, environment or service id is not well formed, and an empty audience.
 
