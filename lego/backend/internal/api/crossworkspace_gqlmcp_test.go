@@ -150,6 +150,7 @@ var callerScopedGQLFields = map[string]bool{
 	"Query.session": true,
 	// Global compute/plan catalogs — identical for every workspace, no resource.
 	"Query.instanceTypes":         true,
+	"Query.workspacePlans":        true, // the plan catalog (seats, gates, domain price): identical for every workspace, no resource argument
 	"Query.databaseInstanceTypes": true,
 	"Query.keyValueInstanceTypes": true,
 	"Query.defaultDataCenter":     true,

@@ -513,6 +513,7 @@ var classifiedOps = map[string]string{
 	"GQL Query.workspaceNonCompliantMembers":                                core.OpClassRead,
 	"GQL Query.workspacePlanChangeBlockers":                                 core.OpClassRead,
 	"GQL Query.workspacePlanChangeEffects":                                  core.OpClassRead,
+	"GQL Query.workspacePlans":                                              core.OpClassRead,
 	"GQL Query.workspaceSeatUsage":                                          core.OpClassRead,
 	"GQL Query.workspaces":                                                  core.OpClassRead,
 	"MCP accept_organization_invite":                                        core.OpClassMint,

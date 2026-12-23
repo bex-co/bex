@@ -11,7 +11,10 @@ import {
   upgradePlanTarget,
   validateUpdatePlanSearch,
 } from "@/features/workspaces/lib/update-plan";
-import { planComparisonRows } from "@/features/workspaces/lib/plan-comparison";
+import {
+  planComparisonRows,
+  type WorkspacePlanFacts,
+} from "@/features/workspaces/lib/plan-comparison";
 
 // Render's plan pages' URL grammar (w3/m708), read from its dashboard bundle's
 // billing-confirm-plan-utils (docs/render-artifacts/workspace-plan-change.md).
@@ -164,11 +167,63 @@ describe("the card a paid plan needs", () => {
 });
 
 describe("the confirmation's plan comparison", () => {
+  // The shape bex-api's `workspacePlans` catalog answers; the values are the
+  // backend test's (plan_catalog_test.go), the rendering is pinned here.
+  const facts = (
+    partial: Partial<WorkspacePlanFacts> & { id: string },
+  ): WorkspacePlanFacts => ({
+    maxMembers: null,
+    includedCustomDomains: null,
+    logRetentionDays: null,
+    keptBuilds: null,
+    environmentsPerProject: null,
+    requestLogs: null,
+    auditLogs: null,
+    organization: null,
+    customDomainPriceUsd: "0.175",
+    ...partial,
+  });
+  const catalog = new Map<string, WorkspacePlanFacts>([
+    [
+      "hobby",
+      facts({
+        id: "hobby",
+        maxMembers: 1,
+        includedCustomDomains: 2,
+        logRetentionDays: 7,
+        keptBuilds: 5,
+        environmentsPerProject: 2,
+      }),
+    ],
+    [
+      "pro",
+      facts({
+        id: "pro",
+        includedCustomDomains: 15,
+        logRetentionDays: 14,
+        keptBuilds: 15,
+        requestLogs: true,
+        auditLogs: true,
+      }),
+    ],
+    [
+      "scale",
+      facts({
+        id: "scale",
+        includedCustomDomains: 25,
+        logRetentionDays: 30,
+        keptBuilds: 30,
+        requestLogs: true,
+        auditLogs: true,
+        organization: true,
+      }),
+    ],
+  ]);
   const ids = (current: string, next: "hobby" | "pro" | "scale") =>
-    planComparisonRows(current, next).map((row) => row.id);
+    planComparisonRows(current, next, catalog).map((row) => row.id);
 
   it("sets every limit Pro to Hobby shrinks side by side, old against new", () => {
-    const rows = planComparisonRows("pro", "hobby");
+    const rows = planComparisonRows("pro", "hobby", catalog);
     expect(rows.map((row) => row.id)).toEqual([
       "justForMe",
       "includedDomains",
@@ -202,6 +257,7 @@ describe("the confirmation's plan comparison", () => {
   });
 
   it("compares nothing for a plan outside the catalog", () => {
-    expect(planComparisonRows("legacy", "pro")).toEqual([]);
+    expect(planComparisonRows("legacy", "pro", catalog)).toEqual([]);
+    expect(planComparisonRows("pro", "hobby", new Map())).toEqual([]);
   });
 });

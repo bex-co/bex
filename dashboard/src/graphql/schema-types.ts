@@ -5661,6 +5661,7 @@ export type Query = {
   workspaceNonCompliantMembers: Array<NonCompliantMember>;
   workspacePlanChangeBlockers: Array<WorkspacePlanChangeBlocker>;
   workspacePlanChangeEffects: Array<WorkspacePlanChangeEffect>;
+  workspacePlans: Array<WorkspacePlan>;
   workspaceSeatUsage: Maybe<WorkspaceSeatUsage>;
   workspaces: Maybe<Array<Maybe<Workspace>>>;
 };
@@ -8162,6 +8163,20 @@ export type WorkspaceOrganization = {
   primaryWorkspaceId: Scalars['String']['output'];
   requireGoogleLogin: Scalars['Boolean']['output'];
   requireTwoFactor: Scalars['Boolean']['output'];
+};
+
+export type WorkspacePlan = {
+  __typename: 'WorkspacePlan';
+  auditLogs: Maybe<Scalars['Boolean']['output']>;
+  customDomainPriceUsd: Maybe<Scalars['String']['output']>;
+  environmentsPerProject: Maybe<Scalars['Int']['output']>;
+  id: Scalars['String']['output'];
+  includedCustomDomains: Maybe<Scalars['Int']['output']>;
+  keptBuilds: Maybe<Scalars['Int']['output']>;
+  logRetentionDays: Maybe<Scalars['Int']['output']>;
+  maxMembers: Maybe<Scalars['Int']['output']>;
+  organization: Maybe<Scalars['Boolean']['output']>;
+  requestLogs: Maybe<Scalars['Boolean']['output']>;
 };
 
 export type WorkspacePlanChangeBlocker = {

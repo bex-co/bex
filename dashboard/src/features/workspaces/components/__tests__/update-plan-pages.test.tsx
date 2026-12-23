@@ -136,6 +136,76 @@ vi.mock("@/features/workspaces/hooks/use-plan-change-effects", () => ({
   },
 }));
 
+vi.mock("@/features/workspaces/hooks/use-workspace-plans", () => {
+  const facts = (partial: Record<string, unknown>) => ({
+    maxMembers: null,
+    includedCustomDomains: null,
+    logRetentionDays: null,
+    keptBuilds: null,
+    environmentsPerProject: null,
+    requestLogs: null,
+    auditLogs: null,
+    organization: null,
+    customDomainPriceUsd: "0.175",
+    ...partial,
+  });
+  const catalog = new Map([
+    [
+      "hobby",
+      facts({
+        id: "hobby",
+        maxMembers: 1,
+        includedCustomDomains: 2,
+        logRetentionDays: 7,
+        keptBuilds: 5,
+        environmentsPerProject: 2,
+      }),
+    ],
+    [
+      "pro",
+      facts({
+        id: "pro",
+        includedCustomDomains: 15,
+        logRetentionDays: 14,
+        keptBuilds: 15,
+        requestLogs: true,
+        auditLogs: true,
+      }),
+    ],
+    [
+      "scale",
+      facts({
+        id: "scale",
+        includedCustomDomains: 25,
+        logRetentionDays: 30,
+        keptBuilds: 30,
+        requestLogs: true,
+        auditLogs: true,
+        organization: true,
+      }),
+    ],
+    [
+      "enterprise",
+      facts({
+        id: "enterprise",
+        logRetentionDays: 30,
+        keptBuilds: 30,
+        requestLogs: true,
+        auditLogs: true,
+        organization: true,
+      }),
+    ],
+  ]);
+  return {
+    useWorkspacePlans: () => ({
+      catalog,
+      customDomainPrice: "$0.175",
+      loading: false,
+      failed: false,
+    }),
+  };
+});
+
 const mutate = vi.fn();
 vi.mock("@apollo/client/react", () => ({
   useMutation: () => [mutate],

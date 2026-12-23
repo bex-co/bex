@@ -818,6 +818,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.workspaceLimits":                                              {core.KeyWorkspaceSettings},
 	"GQL Query.workspacePlanChangeBlockers":                                  {core.KeyWorkspaceSettingsManage},
 	"GQL Query.workspacePlanChangeEffects":                                   {core.KeyWorkspaceSettingsManage},
+	"GQL Query.workspacePlans":                                               {core.KeyAnyGrant}, // the global plan catalog, like Query.instanceTypes
 	"GQL Query.workspaceLoginRequirementImpact":                              {core.KeyWorkspaceSettingsManage},
 	"GQL Query.workspaceMembers":                                             {core.KeyWorkspaceMembers},
 	"GQL Query.workspaceNonCompliantMembers":                                 {core.KeyWorkspaceSettingsManage},

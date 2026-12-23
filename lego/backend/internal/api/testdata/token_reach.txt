@@ -505,6 +505,7 @@ GQL Query.workspaceMembers = bex.read
 GQL Query.workspaceNonCompliantMembers = bex.read
 GQL Query.workspacePlanChangeBlockers = bex.read
 GQL Query.workspacePlanChangeEffects = bex.read
+GQL Query.workspacePlans = bex.read
 GQL Query.workspaceSeatUsage = bex.read
 GQL Query.workspaces = bex.read
 MCP accept_organization_invite = none

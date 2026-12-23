@@ -14,10 +14,22 @@ describe("parseSpendLimit", () => {
     ["0.25", 0.25],
     [".5", 0.5],
     ["100000", 100000],
+    ["0.000001", 0.000001],
+    ["0.0000005", 0.0000005],
   ])("accepts %s", (text, value) => {
     expect(parseSpendLimit(text)).toEqual({ ok: true, value });
   });
-  it.each(["0", "-1", "100000.01", "abc", "1e3", "1,5", "NaN"])(
+  it.each([
+    "0",
+    "-1",
+    "100000.01",
+    "abc",
+    "1e3",
+    "1,5",
+    "NaN",
+    "0.0000001",
+    "0.0000004",
+  ])(
     "rejects %s",
     (text) => {
       expect(parseSpendLimit(text)).toEqual({ ok: false });

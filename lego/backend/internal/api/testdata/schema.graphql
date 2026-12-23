@@ -3306,6 +3306,7 @@ type Query {
   workspaceNonCompliantMembers(requirement: LoginRequirement!, workspaceId: String!): [NonCompliantMember!]!
   workspacePlanChangeBlockers(id: String!, plan: String!): [WorkspacePlanChangeBlocker!]!
   workspacePlanChangeEffects(id: String!, plan: String!): [WorkspacePlanChangeEffect!]!
+  workspacePlans: [WorkspacePlan!]!
   workspaceSeatUsage(workspaceId: String!): WorkspaceSeatUsage
   workspaces(cursor: String, email: [String!], limit: Int, name: [String!]): [Workspace]
 }
@@ -4382,6 +4383,19 @@ type WorkspaceOrganization {
   primaryWorkspaceId: String!
   requireGoogleLogin: Boolean!
   requireTwoFactor: Boolean!
+}
+
+type WorkspacePlan {
+  auditLogs: Boolean
+  customDomainPriceUsd: String
+  environmentsPerProject: Int
+  id: String!
+  includedCustomDomains: Int
+  keptBuilds: Int
+  logRetentionDays: Int
+  maxMembers: Int
+  organization: Boolean
+  requestLogs: Boolean
 }
 
 type WorkspacePlanChangeBlocker {

@@ -182,6 +182,24 @@ query WorkspacePlanChangeBlockers($id: String!, $plan: String!) {
   }
 }
 
+# Every workspace plan's comparison facts, derived in bex-api from the
+# tables that enforce them: the plan pages render these instead of a
+# hand-kept copy (null means unlimited).
+query WorkspacePlans {
+  workspacePlans {
+    id
+    maxMembers
+    includedCustomDomains
+    logRetentionDays
+    keptBuilds
+    environmentsPerProject
+    requestLogs
+    auditLogs
+    organization
+    customDomainPriceUsd
+  }
+}
+
 # What moving the workspace to a lower plan changes for it (w3/165): the
 # downgrade confirmation's list before the typed sudo phrase.
 query WorkspacePlanChangeEffects($id: String!, $plan: String!) {

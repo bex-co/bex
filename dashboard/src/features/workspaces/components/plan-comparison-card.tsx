@@ -7,6 +7,7 @@ import { isDowngrade } from "@/features/workspaces/lib/update-plan";
 import {
   planComparisonRows,
   type PlanHighlight,
+  type WorkspacePlanFacts,
 } from "@/features/workspaces/lib/plan-comparison";
 import {
   workspacePlanEntry,
@@ -17,21 +18,24 @@ import {
  * Render's PlanComparisonCard (w3/m708), the confirmation's New plan summary:
  * the current plan beside the new one, each with its price and pitch, and the
  * highlights that differ, a trend arrow on the new side and a crossed-out line
- * for what the new plan does not have. bex's own numbers
- * (`lib/plan-comparison.ts`).
+ * for what the new plan does not have. The numbers are bex-api's
+ * (`workspacePlans`, via `lib/plan-comparison.ts`), never a local copy.
  */
 export function PlanComparisonCard({
   current,
   next,
+  catalog,
   pending = false,
 }: {
   current: string;
   next: WorkspacePlanId;
+  /** bex-api's plan facts by id; without them no highlight row is drawn. */
+  catalog?: ReadonlyMap<string, WorkspacePlanFacts>;
   /** The pending frame's copy: the same card with its words reserved. */
   pending?: boolean;
 }) {
   const { t } = useTranslations();
-  const rows = planComparisonRows(current, next);
+  const rows = catalog ? planComparisonRows(current, next, catalog) : [];
   const downgrade = isDowngrade(current, next);
   return (
     <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2">

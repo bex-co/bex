@@ -25,6 +25,7 @@ import {
   usePlanChangeEffects,
   type PlanChangeEffect,
 } from "@/features/workspaces/hooks/use-plan-change-effects";
+import { useWorkspacePlans } from "@/features/workspaces/hooks/use-workspace-plans";
 import {
   UpdatePlanConfirmBodySkeleton,
   UpdatePlanConfirmTitle,
@@ -78,6 +79,7 @@ export function UpdatePlanConfirmPage({
     currentWorkspace?.id,
     downgrade && (capabilities.loading || capabilities.canManage) ? plan : null,
   );
+  const plansQuery = useWorkspacePlans();
 
   const back = () =>
     void navigate({
@@ -136,7 +138,12 @@ export function UpdatePlanConfirmPage({
           id="update-plan-summary"
           title={t("workspaces.updatePlanSummaryTitle")}
         >
-          <PlanComparisonCard current={currentWorkspace.plan} next={plan} />
+          <PlanComparisonCard
+            current={currentWorkspace.plan}
+            next={plan}
+            catalog={plansQuery.catalog}
+            pending={plansQuery.loading}
+          />
           <WorkspaceBillingRow billing={billing} />
         </UpdatePlanSection>
         {downgrade ? (
@@ -147,7 +154,10 @@ export function UpdatePlanConfirmPage({
             {effectsQuery.loading ? (
               <PlanChangeEffectsSkeleton />
             ) : (
-              <PlanChangeEffects effects={listedEffects} />
+              <PlanChangeEffects
+                effects={listedEffects}
+                customDomainPrice={plansQuery.customDomainPrice}
+              />
             )}
             <SudoCommandField
               id="sudo-command"
