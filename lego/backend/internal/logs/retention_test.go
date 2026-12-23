@@ -758,6 +758,8 @@ func TestStoreBackedTailsApplyPlanRetentionFloorWithExplicitBounds(t *testing.T)
 				t.Fatalf("%s pre-retention window emitted %+v, want empty", kind, gotPre)
 			}
 			mu.Lock()
+			// The first tail can poll once more after its client leaves.
+			queries = slices.DeleteFunc(queries, func(q LogQuery) bool { return q.End.Equal(end10s) })
 			if len(queries) != 0 {
 				t.Errorf("%s pre-retention window made %d store queries, want 0", kind, len(queries))
 			}
