@@ -111,7 +111,9 @@ type EnvironmentPatchResult struct {
 //
 // The answer lists every variable and secret file the environment holds
 // after the save only to a caller that may read those names (namesShown);
-// any other learns only the names its patch wrote (w36/006).
+// any other learns only the names its patch wrote (w36/006). The variables
+// spec.Env holds, a Blueprint's among them, are listed for a caller the env
+// reads would list them to (w34-routine/340).
 func (s *Service) PatchEnvironment(ctx context.Context, service string, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
 	result, err := s.saveEnvironment(ctx, service, patch)
 	if err != nil || s.namesShown(ctx, service) {
@@ -128,6 +130,27 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 func (s *Service) namesShown(ctx context.Context, service string) bool {
 	granted, err := s.KeyGrantAllows(ctx, envValueKeyGrant(service))
 	return err == nil && granted
+}
+
+// environmentReadable reports whether the caller of a write on a may also read
+// a's variables, as the env reads decide: the relation, unaudited, and a scoped
+// API key's grant. A write's answer adds what only a read shows (the variables
+// spec.Env holds, the revision) for such a caller alone, so a write-only key or
+// OAuth token learns nothing more from it. A check that cannot be made is a no.
+func (s *Service) environmentReadable(ctx context.Context, a *appv1alpha1.App) bool {
+	return s.namesShown(ctx, core.AppPublicID(a)) && s.AuthorizeAppFresh(ctx, core.RelCanViewSensitive, a) == nil
+}
+
+// withSpecEnvKeys adds to keys the names of the variables a's spec.Env holds
+// and the env reads list, declared by a Blueprint or retained (mergeManifestEnv).
+func withSpecEnvKeys(keys []string, a *appv1alpha1.App) []string {
+	for _, item := range a.Spec.Env {
+		if specEnvVariable(item) {
+			keys = append(keys, item.Name)
+		}
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 // saveEnvironment is PatchEnvironment's save, answering every name.
@@ -214,6 +237,11 @@ func (s *Service) saveEnvironment(ctx context.Context, service string, patch Env
 		}
 	}
 	result, err := s.patchEnvironment(ctx, service, a, patch)
+	// a is the App as patched: a variable the save moved or deleted has left
+	// spec.Env, and what remains there is live beside the store's.
+	if err == nil && len(a.Spec.Env) > 0 && s.environmentReadable(ctx, a) {
+		result.EnvVarKeys = withSpecEnvKeys(result.EnvVarKeys, a)
+	}
 	if err == nil && suspended {
 		result.RolloutError = suspendedSaveMessage
 	}

@@ -718,9 +718,10 @@ func managedBy(owned map[string]bool, key string) string {
 }
 
 // SetEnvVars replaces a service's whole env set (Render's PUT semantics) and
-// returns the new set. Writing secrets is a manage-scope verb (RelCanCreate). The
-// values land in OpenBao (source of truth), are projected into the app's Secret,
-// and the pods roll so the new values take effect.
+// returns the new set at the revision it was stored as (writtenRevision).
+// Writing secrets is a manage-scope verb (RelCanCreate). The values land in
+// OpenBao (source of truth), are projected into the app's Secret, and the pods
+// roll so the new values take effect.
 func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarView) ([]EnvVarView, error) {
 	if err := s.requireUnstagedRolloutKeyGrant(ctx, nil); err != nil {
 		return nil, err
@@ -775,9 +776,17 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 	if err != nil {
 		return nil, err
 	}
+	// A whole-set replace also clears invalid-name debris from spec.Env, or
+	// `PUT []` answered [] while the list still showed it (w8/027).
+	edit := func(a *appv1alpha1.App) error {
+		dropSpecEnvNames(a, moved)
+		dropInvalidSpecEnv(a, func(string) bool { return true })
+		return nil
+	}
+	revision := s.writtenRevision(ctx, a, envWrite.version, edit)
 	invalid := dropInvalidSpecEnv(a.DeepCopy(), func(string) bool { return true })
 	if !envWrite.changed && len(held) > 0 && !invalid {
-		return envVarViews(env, "", declared), nil
+		return envVarViews(env, revision, declared), nil
 	}
 	unchanged, err := s.nothingToProject(ctx, a, envProjection, envWrite, stored)
 	if err != nil {
@@ -786,22 +795,33 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 	// Clearing invalid-name debris from spec.Env is a change of the App even when
 	// the store's map is as it was.
 	if unchanged && !invalid {
-		return envVarViews(env, "", declaredByBlueprint(a)), nil
+		return envVarViews(env, revision, declaredByBlueprint(a)), nil
 	}
 	original := a.DeepCopy()
-	// A whole-set replace also clears invalid-name debris from spec.Env, or
-	// `PUT []` answered [] while the list still showed it (w8/027).
-	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, stored, committedAt(envWrite.version), func(a *appv1alpha1.App) error {
-		dropSpecEnvNames(a, moved)
-		dropInvalidSpecEnv(a, func(string) bool { return true })
-		return nil
-	}); err != nil {
+	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, stored, committedAt(envWrite.version), edit); err != nil {
 		return nil, s.compensateEnvironment(ctx, envPatchTxn{service: service, originalApp: original, env: envWrite}, err)
 	}
 	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVars, envChanges(envWrite, moved, stored), false)
 	// The requested set contains the effective values, including variables
 	// that remain on spec.Env.
-	return envVarViews(env, "", declaredByBlueprint(a)), nil
+	return envVarViews(env, revision, declaredByBlueprint(a)), nil
+}
+
+// writtenRevision is the revision a variable write answers beside its values,
+// the one a read lists next: the store at version, and a's spec.Env as the
+// write read it with edit applied. A Blueprint sync that lands during the write
+// so leaves the answer stale, and a save checked against it is refused rather
+// than made over values the caller never saw. Empty, as on a store with no
+// versions, for a caller that may not read the environment.
+func (s *Service) writtenRevision(ctx context.Context, a *appv1alpha1.App, version uint64, edit func(*appv1alpha1.App) error) string {
+	if _, ok := s.Store.(core.VersionedSecretKV); !ok || !s.environmentReadable(ctx, a) {
+		return ""
+	}
+	after := a.DeepCopy()
+	if err := edit(after); err != nil {
+		return ""
+	}
+	return envToken{store: version, spec: specEnvDigest(after)}.String()
 }
 
 // resolveValue applies Render's value-or-generateValue oneOf to one env-var
@@ -821,7 +841,8 @@ func resolveValue(key string, write EnvVarWrite) (string, error) {
 
 // SetEnvVar adds or updates one variable (Render's PUT .../env-vars/{key}, body
 // {value} or {generateValue:true}), merging it into the existing set rather than
-// replacing it. Returns the bare {key,value}. Manage-scope verb.
+// replacing it. Returns the bare {key,value}, with the revision the write left
+// for a caller that may read it (writtenRevision). Manage-scope verb.
 func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvVarWrite) (EnvVarView, error) {
 	if err := s.requireUnstagedRolloutKeyGrant(ctx, nil); err != nil {
 		return EnvVarView{}, err
@@ -857,7 +878,12 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 	// declaration, the pre-write spec.Env is what still names it declared.
 	owned := declaredByBlueprint(a)
 	if held, ok := moved[key]; ok && owned[key] && held == value {
-		return EnvVarView{Key: key, Value: value, ManagedBy: core.ManagedByBlueprint}, nil
+		// Nothing to write; the store is read for the revision alone.
+		_, read, err := s.updateMapCAS(ctx, envPath(service), func(map[string]string) bool { return false })
+		if err != nil {
+			return EnvVarView{}, err
+		}
+		return EnvVarView{Key: key, Value: value, Revision: s.writtenRevision(ctx, a, read.version, movedEdit(nil)), ManagedBy: core.ManagedByBlueprint}, nil
 	}
 	// Round-11 #6: enforce the aggregate quota inside the CAS mutate so it is
 	// re-checked against the fresh map on every retry; a quota breach mutates
@@ -882,19 +908,20 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 	if quota != nil {
 		return EnvVarView{}, quota
 	}
+	view := EnvVarView{Key: key, Value: value, Revision: s.writtenRevision(ctx, a, envWrite.version, movedEdit(moved)), ManagedBy: managedBy(owned, key)}
 	unchanged, err := s.nothingToProject(ctx, a, envProjection, envWrite, env)
 	if err != nil {
 		return EnvVarView{}, err
 	}
 	if unchanged {
-		return EnvVarView{Key: key, Value: value, ManagedBy: managedBy(owned, key)}, nil
+		return view, nil
 	}
 	original := a.DeepCopy()
 	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, env, committedAt(envWrite.version), movedEdit(moved)); err != nil {
 		return EnvVarView{}, s.compensateEnvironment(ctx, envPatchTxn{service: service, originalApp: original, env: envWrite}, err)
 	}
 	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVar, envChanges(envWrite, moved, env), false)
-	return EnvVarView{Key: key, Value: value, ManagedBy: managedBy(owned, key)}, nil
+	return view, nil
 }
 
 // DeleteEnvVar removes one variable (Render's DELETE .../env-vars/{key}),
