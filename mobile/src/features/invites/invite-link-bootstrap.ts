@@ -6,6 +6,31 @@ import {
 
 export const VERIFIED_INVITE_ORIGIN = "https://dashboard.bex.co";
 export const VERIFIED_INVITE_PATH = "/invite";
+/** What an invite email links to: the token is the rest of the path. */
+export const VERIFIED_INVITE_PATH_PREFIXES: readonly (readonly [
+  prefix: string,
+  kind: InviteKind,
+])[] = [
+  ["/team-invite/", "workspace"],
+  ["/org-invite/", "organization"],
+];
+
+// Any scheme or host: verifiedInvite refuses the wrong ones, and none of them
+// may leave a token in the route.
+const emailedInviteAddress =
+  /^(?:https?:\/\/[^/]*\/+|(?:[a-z][a-z\d+.-]*:)?\/*)(?:team|org)-invite(?:\/|$)/i;
+
+function isEmailedInviteAddress(address: string): boolean {
+  return emailedInviteAddress.test(address.split(/[?#]/, 1)[0]);
+}
+
+/**
+ * The address the router opens for one the OS delivered. An emailed link opens
+ * the invite screen without its token, which the screen reads from the OS URL.
+ */
+export function inviteRouteAddress(address: string): string {
+  return isEmailedInviteAddress(address) ? VERIFIED_INVITE_PATH : address;
+}
 
 const parameterKinds = new Map<string, InviteKind>([
   ["invite", "workspace"],
@@ -35,8 +60,9 @@ function hasInviteParameter(url: URL): boolean {
 }
 
 /** Whether a verified-link candidate should be scrubbed even before parsing. */
-export function hasInviteLinkingParameter(linkingURL: unknown): boolean {
+export function isInviteLink(linkingURL: unknown): boolean {
   if (typeof linkingURL !== "string") return false;
+  if (isEmailedInviteAddress(linkingURL)) return true;
   try {
     return hasInviteParameter(new URL(linkingURL));
   } catch {
@@ -45,7 +71,8 @@ export function hasInviteLinkingParameter(linkingURL: unknown): boolean {
 }
 
 /**
- * Accept only the one OS-verified HTTPS handoff. Query links must byte-match
+ * Accept only the OS-verified HTTPS links. An emailed link is exactly its path
+ * and token, with no route parameter. On `/invite`, query links must byte-match
  * Expo Router's independently parsed route parameter; fragment links are read
  * directly from the OS URL because the router intentionally does not expose
  * fragments as route params.
@@ -55,6 +82,14 @@ export function verifiedInvite(
   parameters: InviteRouteParameters,
 ): PendingInvite | null {
   if (typeof linkingURL !== "string") return null;
+  for (const [prefix, kind] of VERIFIED_INVITE_PATH_PREFIXES) {
+    const base = `${VERIFIED_INVITE_ORIGIN}${prefix}`;
+    if (linkingURL.startsWith(base)) {
+      return hasInviteRouteParameter(parameters)
+        ? null
+        : parsePendingInvite({ kind, token: linkingURL.slice(base.length) });
+    }
+  }
   let url: URL;
   try {
     url = new URL(linkingURL);

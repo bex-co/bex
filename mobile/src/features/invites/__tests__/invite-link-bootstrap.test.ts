@@ -1,6 +1,7 @@
 import {
   bootstrapInviteLink,
-  hasInviteLinkingParameter,
+  inviteRouteAddress,
+  isInviteLink,
   verifiedInvite,
 } from "../invite-link-bootstrap";
 
@@ -58,9 +59,7 @@ describe("invite link bootstrap", () => {
       }),
     ).toEqual(organization);
     expect(
-      hasInviteLinkingParameter(
-        `https://dashboard.bex.co/invite#org-invite=${token}`,
-      ),
+      isInviteLink(`https://dashboard.bex.co/invite#org-invite=${token}`),
     ).toBe(true);
     // One link names one invite, and the router must agree on which.
     for (const [url, parameters] of [
@@ -78,21 +77,73 @@ describe("invite link bootstrap", () => {
     }
   });
 
+  it("reads an emailed link's invite from its path", () => {
+    for (const [path, kind] of [
+      ["team-invite", "workspace"],
+      ["org-invite", "organization"],
+    ] as const) {
+      const link = `https://dashboard.bex.co/${path}/${token}`;
+      expect(verifiedInvite(link, {})).toEqual({ kind, token });
+      expect(isInviteLink(link)).toBe(true);
+      for (const url of [
+        `http://dashboard.bex.co/${path}/${token}`,
+        `bex://${path}/${token}`,
+        `co.bex.mobile:/${path}/${token}`,
+        `https://dashboard.bex.co.evil/${path}/${token}`,
+        `https://dashboard.bex.co:444/${path}/${token}`,
+        `https://user@dashboard.bex.co/${path}/${token}`,
+        `https://dashboard.bex.co/${path}/`,
+        `https://dashboard.bex.co/${path}/${token}/`,
+        `https://dashboard.bex.co/${path}/${token}/members`,
+        `https://dashboard.bex.co/${path}/${token}?utm=x`,
+        `https://dashboard.bex.co/${path}/${token}#invite=${token}`,
+        `https://dashboard.bex.co/${path}/${token.toUpperCase()}`,
+        `https://dashboard.bex.co/${path}/${token.slice(1)}`,
+        `https://dashboard.bex.co/${path}/${token}0`,
+      ]) {
+        expect(verifiedInvite(url, {})).toBe(null);
+        // Still an invite link, so the screen says it is not valid.
+        expect(isInviteLink(url)).toBe(true);
+      }
+      expect(verifiedInvite(link, { invite: token })).toBe(null);
+    }
+  });
+
+  it("opens an emailed link on the invite screen without its token", () => {
+    for (const address of [
+      `https://dashboard.bex.co/team-invite/${token}`,
+      `https://dashboard.bex.co/org-invite/${token}`,
+      `https://dashboard.bex.co/org-invite/${token}?utm=x#y`,
+      `bex://team-invite/${token}`,
+      `bex:///team-invite/${token}`,
+      `co.bex.mobile:/org-invite/${token}`,
+      `/team-invite/${token}`,
+    ]) {
+      expect(inviteRouteAddress(address)).toBe("/invite");
+    }
+    // Every other address is the router's own business.
+    for (const address of [
+      `https://dashboard.bex.co/invite#invite=${token}`,
+      "co.bex.mobile:/oauth2redirect?code=c&state=s",
+      "bex://services/team-invite/logs",
+      "bex://team-invites",
+      "/",
+      "",
+    ]) {
+      expect(inviteRouteAddress(address)).toBe(address);
+      expect(isInviteLink(address)).toBe(address.includes("#invite="));
+    }
+  });
+
   it("detects query and fragment candidates before route parsing", () => {
     expect(
-      hasInviteLinkingParameter(
-        `https://dashboard.bex.co/invite?invite=${token}`,
-      ),
+      isInviteLink(`https://dashboard.bex.co/invite?invite=${token}`),
     ).toBe(true);
     expect(
-      hasInviteLinkingParameter(
-        `https://dashboard.bex.co/invite#invite=${token}`,
-      ),
+      isInviteLink(`https://dashboard.bex.co/invite#invite=${token}`),
     ).toBe(true);
-    expect(
-      hasInviteLinkingParameter("https://dashboard.bex.co/invite#safe"),
-    ).toBe(false);
-    expect(hasInviteLinkingParameter(null)).toBe(false);
+    expect(isInviteLink("https://dashboard.bex.co/invite#safe")).toBe(false);
+    expect(isInviteLink(null)).toBe(false);
   });
 
   it("scrubs the visible route before unresolved secure storage", async () => {

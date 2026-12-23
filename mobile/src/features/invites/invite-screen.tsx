@@ -13,8 +13,8 @@ import { useInvite } from "./invite-provider";
 import { inviteFailureKey, type InviteFlowState } from "./invite-controller";
 import {
   bootstrapInviteLink,
-  hasInviteLinkingParameter,
   hasInviteRouteParameter,
+  isInviteLink,
   verifiedInvite,
   type InviteRouteParameters,
 } from "./invite-link-bootstrap";
@@ -44,10 +44,7 @@ export function InviteScreen() {
       invite: workspaceParam,
       "org-invite": organizationParam,
     };
-    if (
-      !hasInviteRouteParameter(parameters) &&
-      !hasInviteLinkingParameter(linkingURL)
-    ) {
+    if (!hasInviteRouteParameter(parameters) && !isInviteLink(linkingURL)) {
       captured.current = undefined;
       return;
     }

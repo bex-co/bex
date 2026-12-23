@@ -4,6 +4,7 @@ import { Kind, parse } from "graphql";
 import {
   VERIFIED_INVITE_ORIGIN,
   VERIFIED_INVITE_PATH,
+  VERIFIED_INVITE_PATH_PREFIXES,
 } from "../invite-link-bootstrap";
 
 describe("mobile invite operation", () => {
@@ -71,20 +72,17 @@ describe("mobile invite operation", () => {
     expect(config.expo.ios.associatedDomains).toEqual([
       `applinks:${origin.host}`,
     ]);
-    expect(
-      config.expo.android.intentFilters.filter((filter) =>
-        JSON.stringify(filter).includes(`"path":"${VERIFIED_INVITE_PATH}"`),
-      ),
-    ).toEqual([
+    const source = { scheme: origin.protocol.slice(0, -1), host: origin.host };
+    expect(config.expo.android.intentFilters).toEqual([
       {
         action: "VIEW",
         autoVerify: true,
         data: [
-          {
-            scheme: origin.protocol.slice(0, -1),
-            host: origin.host,
-            path: VERIFIED_INVITE_PATH,
-          },
+          { ...source, path: VERIFIED_INVITE_PATH },
+          ...VERIFIED_INVITE_PATH_PREFIXES.map(([pathPrefix]) => ({
+            ...source,
+            pathPrefix,
+          })),
         ],
         category: ["BROWSABLE", "DEFAULT"],
       },

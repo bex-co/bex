@@ -38,6 +38,7 @@ const allowedRoutes = [
   "(app)/services/[serviceId].tsx",
   "(app)/services/[serviceId]/logs.tsx",
   "(app)/sessions/[sessionId].tsx",
+  "+native-intent.ts",
   "+not-found.tsx",
   "_layout.tsx",
   "index.tsx",

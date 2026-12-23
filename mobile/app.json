@@ -36,6 +36,16 @@
               "scheme": "https",
               "host": "dashboard.bex.co",
               "path": "/invite"
+            },
+            {
+              "scheme": "https",
+              "host": "dashboard.bex.co",
+              "pathPrefix": "/team-invite/"
+            },
+            {
+              "scheme": "https",
+              "host": "dashboard.bex.co",
+              "pathPrefix": "/org-invite/"
             }
           ],
           "category": ["BROWSABLE", "DEFAULT"]

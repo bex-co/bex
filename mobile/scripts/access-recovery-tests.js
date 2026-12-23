@@ -4605,6 +4605,13 @@ test("an invalid invite link says so, and the waiting invite is one step away", 
       await f.update(() => React.createElement(InviteScreen));
       assert.deepEqual(captured, [{ kind: "workspace", token }]);
       assert.ok(treeText(f.root).includes(translate("invite.readyBody")));
+
+      // So is an emailed link, whose token only the OS URL carries.
+      url = `https://dashboard.bex.co/org-invite/${token}`;
+      const { redirectSystemPath } = require("../app/+native-intent");
+      assert.equal(redirectSystemPath({ path: url, initial: true }), "/invite");
+      await f.update(() => React.createElement(InviteScreen));
+      assert.deepEqual(captured.slice(1), [{ kind: "organization", token }]);
     } finally {
       await f.close();
     }

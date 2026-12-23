@@ -1,8 +1,9 @@
 # m8 verified invite-link qualification
 
 This gate must pass before claiming that
-`https://dashboard.bex.co/invite?invite=<token>` opens the signed bex mobile app.
-Simulator routing and valid JSON association files are useful smoke evidence,
+`https://dashboard.bex.co/team-invite/<token>`, `/org-invite/<token>` (the links
+invite emails carry) or `/invite#invite=<token>` (links sent before them) opens
+the signed bex mobile app. Simulator routing and valid JSON association files are useful smoke evidence,
 but neither proves the OS-to-signing-identity trust chain.
 
 ## Signing-identity gate
@@ -43,8 +44,11 @@ curl --fail --silent --show-error --dump-header /tmp/assetlinks.headers \
 
 Require HTTP 200, `Content-Type: application/json`, no redirect, the exact
 `TEAMID.co.bex.mobile` / `co.bex.mobile` identities, and only the exact
-`/invite` path. Validate both bodies with a JSON parser. The public certificate
-fingerprints may be compared to the release artifacts, but redact unrelated
+`/invite` path, plus `/team-invite/*` and `/org-invite/*` once they are claimed.
+Claim those two only after a release with `mobile/app/+native-intent.ts` is what
+people run: the Apple document applies to every installed version at once, and
+an older one opens them on a missing screen. Validate both bodies with a JSON
+parser. The public certificate fingerprints may be compared to the release artifacts, but redact unrelated
 headers and do not include an invite token in these requests or evidence.
 
 The pre-implementation production check on 2026-08-02 returned the dashboard
@@ -61,6 +65,8 @@ do not satisfy this gate.
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | App installed, valid `/invite?invite=<token>`           | The OS opens `co.bex.mobile`; after auth restoration, the app shows the explicit acceptance flow without leaving the bearer token in the visible URL.    |
 | App installed, valid `/invite#org-invite=<token>`       | The same flow, titled as an organization invitation; accepting joins the organization, not a workspace.                                                  |
+| App installed, emailed `/team-invite/<token>`           | The app opens the workspace invitation; the token is in no visible URL.                                                                                  |
+| App installed, emailed `/org-invite/<token>`            | The app opens the organization invitation; accepting joins the organization.                                                                             |
 | Signed in with another email                            | Accepting reports that the invite was sent to a different address; nothing is joined.                                                                    |
 | App absent                                              | The same HTTPS URL opens the dashboard invitation fallback and supports sign-up/sign-in.                                                                 |
 | Wrong path, subpath, HTTP, or custom scheme             | It does not enter the production invite flow. An invite already waiting stays, one button away.                                                          |

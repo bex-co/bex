@@ -18,11 +18,11 @@ describe("mobile configuration", () => {
     expect(packageJson.version).toBe(appConfig.expo.version);
   });
 
-  it("claims only the verified production invite URL", () => {
+  it("claims only the verified production invite URLs", () => {
     expect(appConfig.expo.ios.associatedDomains).toEqual([
       "applinks:dashboard.bex.co",
     ]);
-    // Only the invite deep link is a claimed HTTPS app link. The OAuth callback
+    // Only the invite deep links are claimed HTTPS app links. The OAuth callback
     // deliberately uses the private-use custom scheme (see config.ts / ADR012),
     // so it is NOT an https intent filter here.
     expect(appConfig.expo.android.intentFilters).toEqual([
@@ -35,6 +35,16 @@ describe("mobile configuration", () => {
             host: "dashboard.bex.co",
             path: "/invite",
           },
+          {
+            scheme: "https",
+            host: "dashboard.bex.co",
+            pathPrefix: "/team-invite/",
+          },
+          {
+            scheme: "https",
+            host: "dashboard.bex.co",
+            pathPrefix: "/org-invite/",
+          },
         ],
         category: ["BROWSABLE", "DEFAULT"],
       },
@@ -46,7 +56,6 @@ describe("mobile configuration", () => {
     });
     expect(association).not.toContain("http:");
     expect(association).not.toContain("bex:");
-    expect(association).not.toContain("pathPrefix");
     expect(association).not.toContain("*");
   });
 });
