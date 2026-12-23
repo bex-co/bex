@@ -161,7 +161,7 @@ jobs:
       - name: trigger paths cover the files the tests read
         if: github.workflow == 'test (operator)'
         run: python3 -B scripts/ci_test_inputs.py .github/workflows/operator-test.yml
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/operator/go.mod
           # Hosted runners start empty: restore the module + build caches
@@ -249,7 +249,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.pm/
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/operator/go.mod
           # Hosted runners start empty: restore the module + build caches
@@ -304,7 +304,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.pm/
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/operator/go.mod
           # Hosted runners start empty: restore the module + build caches
