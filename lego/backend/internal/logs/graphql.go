@@ -201,55 +201,39 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbQueryLogs))
-				if useView {
-					workspace, all, err := s.loadProjectLogResources(ctx, scopeReq.Project)
-					if err != nil {
-						return nil, err
-					}
-					jq, err := logQueryFromArgs(p.Args)
-					if err != nil {
-						return nil, err
-					}
-					jq.Deploy, _ = p.Args["deployId"].(string)
-					if n, ok := p.Args["limit"].(int); ok {
-						if err := core.CheckLimitRange(int64(n), maxRESTLogLimit); err != nil {
-							return nil, err
+				// The scope resolves (and authorizes) before the filters are
+				// judged, so an unauthorized caller reads the scope's refusal
+				// instead of an argument's 400.
+				resolved, q, err := s.openLogRead(ctx, logRead{
+					scope:   scopeReq,
+					filters: q,
+					view:    useView,
+					arguments: func() (LogQuery, error) {
+						q, err := logQueryFromArgs(p.Args)
+						if err != nil {
+							return q, err
 						}
-						jq.Limit = int64(n)
-					}
-					if err := s.graphQLWindow(&jq); err != nil {
-						return nil, err
-					}
-					page, resources, err := s.queryLoadedProjectLogPage(ctx, workspace, all, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], jq)
+						q.Deploy, _ = p.Args["deployId"].(string)
+						if n, ok := p.Args["limit"].(int); ok {
+							if err := core.CheckLimitRange(int64(n), maxRESTLogLimit); err != nil {
+								return q, err
+							}
+							q.Limit = int64(n)
+						}
+						return q, s.graphQLWindow(&q)
+					},
+				})
+				if err != nil {
+					return nil, err
+				}
+				if useView {
+					page, resources, err := s.queryLoadedProjectLogPage(ctx, resolved.WorkspaceID, resolved.Resources, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], q)
 					if err != nil {
 						return nil, err
 					}
 					out := logListResult(page)
 					out["resources"] = resources
 					return out, nil
-				}
-				// The scope resolves (and authorizes) before the filters are
-				// judged, so an unauthorized caller reads the scope's refusal
-				// instead of an argument's 400.
-				resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
-				if err != nil {
-					return nil, err
-				}
-				jq, err := logQueryFromArgs(p.Args)
-				if err != nil {
-					return nil, err
-				}
-				jq.Deploy, _ = p.Args["deployId"].(string)
-				if n, ok := p.Args["limit"].(int); ok {
-					if err := core.CheckLimitRange(int64(n), maxRESTLogLimit); err != nil {
-						return nil, err
-					}
-					jq.Limit = int64(n)
-				}
-				jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
-				q = jq
-				if err := s.graphQLWindow(&q); err != nil {
-					return nil, err
 				}
 				if scopeReq.Project != "" {
 					if err := s.checkSandboxShape(ctx, resolved.IDs, q); err != nil {
@@ -302,35 +286,26 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				label := gqlutil.Str(p.Args, "label")
 				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbLogLabelValues))
-				if useView {
-					workspace, all, err := s.loadProjectLogResources(ctx, scopeReq.Project)
-					if err != nil {
-						return nil, err
-					}
-					jq, err := logQueryFromArgs(p.Args)
-					if err != nil {
-						return nil, err
-					}
-					if err := s.graphQLWindow(&jq); err != nil {
-						return nil, err
-					}
-					return s.queryLoadedProjectLabelValues(ctx, workspace, all, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], label, jq)
-				}
 				// The scope resolves (and authorizes) before the filters are
 				// judged, so an unauthorized caller reads the scope's refusal
 				// instead of an argument's 400.
-				resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
+				resolved, q, err := s.openLogRead(ctx, logRead{
+					scope:   scopeReq,
+					filters: q,
+					view:    useView,
+					arguments: func() (LogQuery, error) {
+						q, err := logQueryFromArgs(p.Args)
+						if err != nil {
+							return q, err
+						}
+						return q, s.graphQLWindow(&q)
+					},
+				})
 				if err != nil {
 					return nil, err
 				}
-				jq, err := logQueryFromArgs(p.Args)
-				if err != nil {
-					return nil, err
-				}
-				jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
-				q = jq
-				if err := s.graphQLWindow(&q); err != nil {
-					return nil, err
+				if useView {
+					return s.queryLoadedProjectLabelValues(ctx, resolved.WorkspaceID, resolved.Resources, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], label, q)
 				}
 				if scopeReq.Project != "" {
 					if err := checkLabel(label, projectDiscoverableLabels); err != nil {

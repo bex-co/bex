@@ -173,45 +173,36 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// The scope resolves (and authorizes) before the filters are judged,
 		// so an unauthorized caller reads the scope's refusal instead of an
 		// argument's 400.
-		q := in.scopeQuery()
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
-		resolved, err := s.resolveLogScope(ctx, in.scope(), &q, nil)
+		resolved, q, err := s.openLogRead(ctx, logRead{
+			scope:   in.scope(),
+			filters: in.scopeQuery(),
+			arguments: func() (LogQuery, error) {
+				q, err := in.query()
+				if err != nil {
+					return q, err
+				}
+				// BEX_MAX_QUERY_HOURS bounds this surface too (w9/004), and an
+				// absent startTime reads the last seven days (w6/350) — the
+				// same renderWindow REST's logsQuery/logsValues call, and
+				// GraphQL's resolvers through graphQLWindow, so no adapter
+				// lets a caller scan the store unbounded.
+				if err := s.renderWindow(&q); err != nil {
+					return q, err
+				}
+				if in.Limit != nil {
+					if *in.Limit < 1 || *in.Limit > maxLogLimit {
+						return q, core.BadRequestSentence(fmt.Sprintf("invalid limit %d: must be between 1 and %d", *in.Limit, maxLogLimit))
+					}
+					q.Limit = *in.Limit
+				}
+				return q, nil
+			},
+		})
 		if err != nil {
 			return nil, renderLogList{}, err
 		}
-		jq, err := in.query()
-		if err != nil {
-			return nil, renderLogList{}, err
-		}
-		// BEX_MAX_QUERY_HOURS bounds this surface too (w9/004), and an absent
-		// startTime reads the last seven days (w6/350) — the same renderWindow
-		// REST's logsQuery/logsValues call, and GraphQL's resolvers through
-		// graphQLWindow, so no adapter lets a caller scan the store unbounded.
-		if err := s.renderWindow(&jq); err != nil {
-			return nil, renderLogList{}, err
-		}
-		if in.Limit != nil {
-			if *in.Limit < 1 || *in.Limit > maxLogLimit {
-				return nil, renderLogList{}, core.BadRequestSentence(fmt.Sprintf("invalid limit %d: must be between 1 and %d", *in.Limit, maxLogLimit))
-			}
-			jq.Limit = *in.Limit
-		}
-		jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
-		q = jq
-		if err := s.checkSandboxShape(ctx, resolved.IDs, q); err != nil {
-			return nil, renderLogList{}, err
-		}
-		if len(resolved.IDs) == 0 {
-			if err := q.validate(); err != nil {
-				return nil, renderLogList{}, err
-			}
-			n := q.normalized()
-			page := logPage{Entries: []LogEntry{}}
-			page.NextStartTime, page.NextEndTime = pageCursors(nil, n.Since, n.End, n.Direction)
-			return nil, toRenderLogList(page), nil
-		}
-
-		page, err := s.queryLogPage(ctx, resolved.IDs, q)
+		page, err := s.readLogPage(ctx, resolved.IDs, q)
 		if err != nil {
 			return nil, renderLogList{}, err
 		}
@@ -239,21 +230,21 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		// The scope resolves (and authorizes) before the filters are judged,
 		// as in list_logs.
-		q := in.scopeQuery()
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbLogLabelValues))
-		resolved, err := s.resolveLogScope(ctx, in.scope(), &q, nil)
+		resolved, q, err := s.openLogRead(ctx, logRead{
+			scope:   in.scope(),
+			filters: in.scopeQuery(),
+			arguments: func() (LogQuery, error) {
+				q, err := in.query()
+				if err != nil {
+					return q, err
+				}
+				return q, s.renderWindow(&q)
+			},
+		})
 		if err != nil {
 			return nil, nil, err
 		}
-		jq, err := in.query()
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := s.renderWindow(&jq); err != nil {
-			return nil, nil, err
-		}
-		jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
-		q = jq
 		all, err := s.queryLogLabelValues(ctx, resolved, in.Label, q)
 		if err != nil {
 			return nil, nil, err

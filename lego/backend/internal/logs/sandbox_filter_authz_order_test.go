@@ -32,11 +32,31 @@ import (
 // named resource BEFORE judging the sandbox-only filters (the `sandbox`
 // filter and the sandbox log type), and a job's label values authorize before
 // judging the label — so a caller who may not read the resource reads the
-// authz refusal, never the argument's 400 (the same ordering the scoped and
-// multi-resource reads pin in list_authz_order_test.go, and the premise its
-// single-resource split states: authorization lives in the per-resource
-// verb, which authorizes before its own validate). An authorized caller
-// still reads each refusal's 400, unchanged.
+// authz refusal, never the argument's 400. The adapters' own order lives in
+// openLogRead and testdata/refusals.golden pins it; these verbs judge the
+// sandbox filters after it, where the table does not reach. An authorized
+// caller still reads each refusal's 400, unchanged.
+
+// deniedLogsService serves pod logs for web and web2 behind a checker that
+// refuses every relation, with a project scope that refuses every listing:
+// the unauthorized caller for these cells.
+func deniedLogsService() *Service {
+	svc := newService(map[string][]string{
+		"web-1": {"2026-07-05T00:00:01Z first boot ok"},
+	}, sampleApp("web"), sampleApp("web2"), podFor("web", "web-1"))
+	svc.Base.Authz = denyLogChecker{}
+	svc.Projects = &fakeProject{err: core.ErrForbidden}
+	return svc
+}
+
+func serveLogsREST(svc *Service, path string) *httptest.ResponseRecorder {
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "session"})
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+	return rec
+}
 
 func wantAuthzRefusal(t *testing.T, what string, err error) {
 	t.Helper()

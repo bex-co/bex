@@ -54,8 +54,8 @@ var wsUpgrader = websocket.Upgrader{}
 
 // RegisterREST mounts the logs query, label-value discovery, and live-tail routes.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/logs", s.logsQuery)
-	mux.HandleFunc("GET /v1/logs/values", s.logsValues)
+	mux.HandleFunc("GET /v1/logs", core.HandleJSON(http.StatusOK, s.logsQuery))
+	mux.HandleFunc("GET /v1/logs/values", core.HandleJSON(http.StatusOK, s.logsValues))
 	mux.HandleFunc("GET /v1/logs/subscribe", s.logsSubscribe)
 }
 
@@ -239,107 +239,72 @@ func CheckRESTLabel(v url.Values) error {
 // logsValues serves GET /v1/logs/values — Render's filter-value discovery: the
 // values one label takes among the logs the same filter set selects. Render
 // returns a bare JSON string array, and so does bex.
-func (s *Service) logsValues(w http.ResponseWriter, r *http.Request) {
+func (s *Service) logsValues(r *http.Request) (any, error) {
 	v := r.URL.Query()
-	// The scope resolves (and authorizes) before the filters are judged, so
-	// an unauthorized caller reads the scope's refusal instead of an
-	// argument's 400; an authorized caller's 400s come from the same parse
-	// below, unchanged.
-	scopeReq := scopeRequestFromValues(v)
-	q := scopeQueryFromValues(v)
 	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbLogLabelValues), v.Get("ownerId")))
-	resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
+	resolved, q, err := s.openLogRead(ctx, logRead{
+		scope:   scopeRequestFromValues(v),
+		filters: scopeQueryFromValues(v),
+		arguments: func() (LogQuery, error) {
+			q, err := s.restLogQuery(r)
+			if err != nil {
+				return q, err
+			}
+			// The REST gate has judged the label before every other
+			// parameter, as Render does (api.judgeLogLabel); a caller the
+			// gate does not front reads the same refusal once the scope is
+			// authorized.
+			return q, CheckRESTLabel(v)
+		},
+	})
 	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	_, judged, err := parseLogParams(r)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
-	q = judged
-	if err := s.renderWindow(&q); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	// The REST gate has judged the label before every other parameter, as
-	// Render does (api.judgeLogLabel); a caller the gate does not front
-	// reads the same refusal once the scope is authorized.
-	if err := CheckRESTLabel(v); err != nil {
-		core.WriteErr(w, err)
-		return
+		return nil, err
 	}
 	label := restLabel(v)
-
 	all, err := s.queryLogLabelValues(ctx, resolved, label, q)
 	if err != nil {
-		core.WriteErr(w, err)
-		return
+		return nil, err
 	}
 	// Every value, whatever `limit` says: the gate still refuses a limit
 	// outside 1 to 100, but Render's answer is not a page. Its cron job
 	// answered 10,051 instances under `limit=1`, and a web service 15 status
 	// codes under `limit=1` (read live 2026-12-23, w6/352).
-	core.WriteJSON(w, http.StatusOK, all)
+	return all, nil
+}
+
+// restLogQuery is the query a REST read takes, judged: its parameters, then
+// its window (renderWindow).
+func (s *Service) restLogQuery(r *http.Request) (LogQuery, error) {
+	_, q, err := parseLogParams(r)
+	if err != nil {
+		return q, err
+	}
+	return q, s.renderWindow(&q)
 }
 
 // logsQuery serves GET /v1/logs — a historical query across App, managed
 // Postgres, Key Value, or a whole project/environment, matching Render's
 // resource/project/environment/region contract.
-func (s *Service) logsQuery(w http.ResponseWriter, r *http.Request) {
+func (s *Service) logsQuery(r *http.Request) (any, error) {
 	v := r.URL.Query()
-	// The scope resolves (and authorizes) before the filters are judged, so
-	// an unauthorized caller reads the scope's refusal instead of an
-	// argument's 400; an authorized caller's 400s come from the same parse
-	// below, unchanged.
-	scopeReq := scopeRequestFromValues(v)
-	q := scopeQueryFromValues(v)
-
 	// Render's `resource` / `project` resolve to a bounded set of resource ids;
 	// queryLogPage merges each resource's lines, then sorts and caps. QueryLogs
 	// gets the query as parsed: normalizing here first would coerce an invalid
 	// `direction` to the default before the verb could refuse it.
 	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbQueryLogs), v.Get("ownerId")))
-	resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
+	resolved, q, err := s.openLogRead(ctx, logRead{
+		scope:     scopeRequestFromValues(v),
+		filters:   scopeQueryFromValues(v),
+		arguments: func() (LogQuery, error) { return s.restLogQuery(r) },
+	})
 	if err != nil {
-		core.WriteErr(w, err)
-		return
+		return nil, err
 	}
-	_, judged, err := parseLogParams(r)
+	page, err := s.readLogPage(ctx, resolved.IDs, q)
 	if err != nil {
-		core.WriteErr(w, err)
-		return
+		return nil, err
 	}
-	judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
-	q = judged
-	if err := s.renderWindow(&q); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-
-	if err := s.checkSandboxShape(ctx, resolved.IDs, q); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	if len(resolved.IDs) == 0 {
-		if err := q.validate(); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		n := q.normalized()
-		page := logPage{Entries: []LogEntry{}}
-		page.NextStartTime, page.NextEndTime = pageCursors(nil, n.Since, n.End, n.Direction)
-		core.WriteJSON(w, http.StatusOK, toRenderLogList(page))
-		return
-	}
-	page, err := s.queryLogPage(ctx, resolved.IDs, q)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	core.WriteJSON(w, http.StatusOK, toRenderLogList(page))
+	return toRenderLogList(page), nil
 }
 
 // logsSubscribe serves GET /v1/logs/subscribe — a live tail of every
@@ -375,46 +340,43 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	// judged, as in logsQuery and logsValues, so an unauthorized caller reads
 	// the authz refusal instead of an argument's 400.
 	scopeReq := scopeRequestFromValues(v)
-	q := scopeQueryFromValues(v)
 	admissionCtx := core.WithRequestMemo(baseCtx)
-	resolved, err := s.resolveLogScope(admissionCtx, scopeReq, &q, nil)
+	resolved, q, err := s.openLogRead(admissionCtx, logRead{
+		scope:   scopeReq,
+		filters: scopeQueryFromValues(v),
+		arguments: func() (LogQuery, error) {
+			_, q, err := parseLogParams(r)
+			if err != nil {
+				return q, err
+			}
+			// Resume where this client's previous connection stopped. A browser
+			// EventSource reconnects on its own — invisibly to the page — and replays
+			// the last `id:` we emitted as Last-Event-ID; honoring it is what keeps a
+			// reconnect from re-reading the pod's whole log from offset 0 (w6/m93).
+			//
+			// An explicit startTime is the window's LOWER bound, not a competing cursor:
+			// the browser now sends it on every connect (w6/m111), so it rides along on
+			// the invisible reconnects too. Take the LATER of the two — the resume never
+			// re-reads below the caller's window, and a window never re-reads what the
+			// tail already delivered. With no startTime (a CLI/NDJSON client) the resume
+			// is the only bound, and on the WebSocket transport with neither the tail
+			// begins when it opens (followLogs, w8/288); with a startTime and no resume
+			// (the first connect) the window is the bound.
+			//
+			// The caller's own window is judged first, as Render's subscribe judges
+			// it before the upgrade (w6/338); a resume is a line's timestamp, never
+			// the caller's, so it is not.
+			if err := checkRenderWindow(q.Since, q.End, time.Now()); err != nil {
+				return q, err
+			}
+			resumeTail(r, &q)
+			// Refuse invalid bounds before writing streaming headers or
+			// upgrading to WebSocket; FollowLogs' validation would otherwise
+			// run after HTTP 200/101.
+			return q, q.validate()
+		},
+	})
 	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	_, judged, err := parseLogParams(r)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
-	q = judged
-
-	// Resume where this client's previous connection stopped. A browser
-	// EventSource reconnects on its own — invisibly to the page — and replays
-	// the last `id:` we emitted as Last-Event-ID; honoring it is what keeps a
-	// reconnect from re-reading the pod's whole log from offset 0 (w6/m93).
-	//
-	// An explicit startTime is the window's LOWER bound, not a competing cursor:
-	// the browser now sends it on every connect (w6/m111), so it rides along on
-	// the invisible reconnects too. Take the LATER of the two — the resume never
-	// re-reads below the caller's window, and a window never re-reads what the
-	// tail already delivered. With no startTime (a CLI/NDJSON client) the resume
-	// is the only bound, and on the WebSocket transport with neither the tail
-	// begins when it opens (followLogs, w8/288); with a startTime and no resume
-	// (the first connect) the window is the bound.
-	//
-	// The caller's own window is judged first, as Render's subscribe judges
-	// it before the upgrade (w6/338); a resume is a line's timestamp, never
-	// the caller's, so it is not.
-	if err := checkRenderWindow(q.Since, q.End, time.Now()); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	resumeTail(r, &q)
-	// Refuse invalid bounds before writing streaming headers or upgrading to
-	// WebSocket; FollowLogs' validation would otherwise run after HTTP 200/101.
-	if err := q.validate(); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -598,39 +560,37 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := core.WithRequestMemo(r.Context())
-	workspace, all, err := s.loadProjectLogResources(ctx, v.Get("project"))
+	var view projectView
+	loaded, q, err := s.openLogRead(ctx, logRead{
+		scope: savedsearch.ScopeRequest{Project: v.Get("project")},
+		view:  true,
+		arguments: func() (LogQuery, error) {
+			_, q, err := parseLogParams(r)
+			if err != nil {
+				return q, err
+			}
+			var rawDoc any
+			if raw := v.Get("filterDocument"); raw != "" {
+				if err := json.Unmarshal([]byte(raw), &rawDoc); err != nil {
+					// encoding/json's error quotes the input (w22/m1214).
+					return q, fmt.Errorf("%w: filterDocument is not JSON", core.ErrBadRequest)
+				}
+			}
+			if view, err = newProjectView(v.Get("project"), v.Get("region"), rawDoc, &q); err != nil {
+				return q, err
+			}
+			if err := checkRenderWindow(q.Since, q.End, time.Now()); err != nil {
+				return q, err
+			}
+			resumeTail(r, &q)
+			return q, q.validate()
+		},
+	})
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	_, q, err := parseLogParams(r)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	var rawDoc any
-	if raw := v.Get("filterDocument"); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &rawDoc); err != nil {
-			// encoding/json's error quotes the input (w22/m1214).
-			core.WriteErr(w, fmt.Errorf("%w: filterDocument is not JSON", core.ErrBadRequest))
-			return
-		}
-	}
-	view, err := newProjectView(v.Get("project"), v.Get("region"), rawDoc, &q)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	if err := checkRenderWindow(q.Since, q.End, time.Now()); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	resumeTail(r, &q)
-	if err := q.validate(); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	workspace, resources, err := s.scopeProjectView(ctx, workspace, all, view, nil)
+	workspace, resources, err := s.scopeProjectView(ctx, loaded.WorkspaceID, loaded.Resources, view, nil)
 	if err != nil {
 		core.WriteErr(w, err)
 		return

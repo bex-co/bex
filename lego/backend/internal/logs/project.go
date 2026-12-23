@@ -616,8 +616,7 @@ func (s *Service) followProject(ctx context.Context, v projectView, q LogQuery, 
 
 func (s *Service) followProjectScope(ctx context.Context, req savedsearch.ScopeRequest, q LogQuery, initial []savedsearch.Resource, emit func(LogEntry) error, heartbeat func() error) error {
 	return s.followDynamicScope(ctx, q, initial, func(ctx context.Context, followed map[string]bool) ([]savedsearch.Resource, error) {
-		qCopy := q
-		resolved, err := s.resolveLogScope(ctx, req, &qCopy, followed)
+		resolved, _, err := s.openLogRead(ctx, logRead{scope: req, filters: q, followed: followed})
 		return resolved.Resources, err
 	}, emit, heartbeat)
 }

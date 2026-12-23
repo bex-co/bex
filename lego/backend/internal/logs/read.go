@@ -1,0 +1,81 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package logs
+
+import (
+	"context"
+
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
+)
+
+// logRead is one logs read as an adapter hands it to openLogRead: the scope
+// it names, the filters its scope reads, and how it judges its arguments. An
+// adapter decodes its request into one and reads the scope and query
+// openLogRead answers; it never resolves a scope itself (w22/m1218).
+type logRead struct {
+	// scope is the project, environment, region and resources the read
+	// names.
+	scope savedsearch.ScopeRequest
+	// filters is what the scope reads of the read's filters: the types and
+	// resource types its Keep and the request-log plan gate judge
+	// (scopeQueryFromValues and its GraphQL and MCP twins).
+	filters LogQuery
+	// view reads a project's log view: every resource its project lists
+	// for one (loadProjectLogResources), which the read scopes itself
+	// (scopeProjectView).
+	view bool
+	// followed is the resources a live tail already follows, when it
+	// resolves its scope again (resolveLogScope).
+	followed map[string]bool
+	// arguments judges the read's arguments once its scope holds and answers
+	// the query it reads; nil reads filters.
+	arguments func() (LogQuery, error)
+}
+
+// openLogRead is the one place a logs read, on REST, GraphQL and MCP alike,
+// resolves its scope, authorizes it and judges its arguments: the scope
+// refuses first, so a caller who may not read it never reads an argument's
+// 400 (w34-routine/188). It answers the scope to read and the query, with
+// what a scope that is not a view makes of it (LogQuery.projectScope,
+// mixedResources); a view's query is its own (newProjectView).
+func (s *Service) openLogRead(ctx context.Context, read logRead) (savedsearch.ResolvedScope, LogQuery, error) {
+	var (
+		resolved savedsearch.ResolvedScope
+		err      error
+	)
+	scoped := read.filters
+	if read.view {
+		resolved.Scoped = true
+		resolved.WorkspaceID, resolved.Resources, err = s.loadProjectLogResources(ctx, read.scope.Project)
+	} else {
+		resolved, err = s.resolveLogScope(ctx, read.scope, &scoped, read.followed)
+	}
+	if err != nil {
+		return savedsearch.ResolvedScope{}, LogQuery{}, err
+	}
+	if read.arguments == nil {
+		return resolved, scoped, nil
+	}
+	q, err := read.arguments()
+	if err != nil {
+		return savedsearch.ResolvedScope{}, LogQuery{}, err
+	}
+	if !read.view {
+		q.mixedResources, q.projectScope = scoped.mixedResources, scoped.projectScope
+	}
+	return resolved, q, nil
+}

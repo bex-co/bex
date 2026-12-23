@@ -1,6 +1,6 @@
 # w22 · m1218 — A logs or metrics read resolves its scope, authorizes, judges its arguments and reads in one place for REST, GraphQL and MCP
 
-**Worker:** worker22 **Goal:** changing which refusal a logs or metrics read answers first is one edit, not one per surface. **Status:** todo (t001–t003 done)
+**Worker:** worker22 **Goal:** changing which refusal a logs or metrics read answers first is one edit, not one per surface. **Status:** todo (t001–t006 done)
 
 ## Tasks (in order)
 
@@ -9,9 +9,9 @@
 | [t001](done/t001.md) | Pin what each surface refuses today, and in which order — **DONE** | 60m | w22/125, w6/342, w6/346, w6/348, w6/350 |
 | [t002](done/t002.md) | One read flow in `metrics`, used by REST — **DONE** | 90m | t001 |
 | [t003](done/t003.md) | `metrics` GraphQL and MCP use the flow — **DONE** | 75m | t002 |
-| [t004](t004.md) | One read flow in `logs`, used by REST | 90m | t001 |
-| [t005](t005.md) | `logs` GraphQL and MCP use the flow | 60m | t004 |
-| [t006](t006.md) | Keep the adapters out of scope resolution, and delete the order tests the table replaces | 40m | t003, t005 |
+| [t004](done/t004.md) | One read flow in `logs`, used by REST — **DONE** | 90m | t001 |
+| [t005](done/t005.md) | `logs` GraphQL and MCP use the flow — **DONE** | 60m | t004 |
+| [t006](done/t006.md) | Keep the adapters out of scope resolution, and delete the order tests the table replaces — **DONE** | 40m | t003, t005 |
 | [t007](t007.md) | Render parity | 25m | t006 |
 | [t008](t008.md) | Simplify | 15m | t007 |
 | [t009](t009.md) | Test coverage | 30m | t007 |
