@@ -66,7 +66,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	suspend, isProtected := core.RestrictedDecision("suspend", operate, protected, admin)
 	resume, _ := core.RestrictedDecision("resume", operate, protected, admin)
 	suspendPre, resumePre := core.LifecyclePreconditions(kv.Spec.Suspended, kv.Spec.Suspended, isProtected, resume, func() string {
-		return s.BillingPreconditionFor(ctx, kv.Labels[core.LabelTenant])
+		return core.BillingPrecondition(s.RequireResumeBilling(ctx, kv.Labels[core.LabelTenant], core.PaidPlan(kv.Spec.Plan)))
 	})
 	credentialsBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyKeyValueConnection)
 	credentials, _ := core.RestrictedDecision(core.VerbViewCredentials, credentialsBase, protected, admin)

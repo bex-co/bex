@@ -27,6 +27,7 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import type { BillingReadiness } from "../hooks/use-billing-onboarding";
+import { useCardWait } from "../hooks/use-card-wait";
 import { BillingStatusAlerts } from "./billing-lifecycle-alert";
 
 interface BillingOnboardingViewProps {
@@ -95,9 +96,11 @@ export function BillingOnboardingView({
   billingReason: billingReasonProp,
 }: BillingOnboardingViewProps) {
   const { t } = useTranslations();
+  const cardWait = useCardWait(readiness);
   const billingReason =
     billingReasonProp ??
-    (canManageBilling ? undefined : t("capabilities.reasonCanManageBilling"));
+    (canManageBilling ? cardWait : t("capabilities.reasonCanManageBilling"));
+  const canAddCard = canManageBilling && !cardWait;
   return (
     <Card>
       <CardHeader>
@@ -153,7 +156,7 @@ export function BillingOnboardingView({
               update={{
                 onUpdatePayment: onCheckout,
                 busy: checkoutBusy,
-                canManageBilling,
+                canManageBilling: canAddCard,
                 reason: billingReason,
               }}
             />
@@ -161,7 +164,7 @@ export function BillingOnboardingView({
               <PermissionTooltip reason={billingReason}>
                 <Button
                   loading={checkoutBusy}
-                  disabled={!canManageBilling}
+                  disabled={!canAddCard}
                   onClick={onCheckout}
                 >
                   {readiness.paymentMethodReady
@@ -182,7 +185,7 @@ export function BillingOnboardingView({
                   variant="outline"
                   loading={portalBusy}
                   disabled={
-                    !canManageBilling ||
+                    !canAddCard ||
                     !readiness.customerReady ||
                     !readiness.subscriptionReady
                   }

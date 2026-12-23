@@ -76,6 +76,7 @@ function readiness(
     paymentMethodRequired: true,
     paymentMethodOnboardingRequired: true,
     paymentMethodRejection: "",
+    paymentMethodLockedUntil: "",
     lifecycle: {
       status: "healthy",
       reason: "",

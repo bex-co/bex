@@ -163,7 +163,7 @@ describe("DeleteWorkspaceCard — unpaid balance (ADR091 D10.4)", () => {
     expect(screen.getByText("Unpaid balance")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "This workspace has an unpaid balance of $3.00. Pay the invoice, then delete it again.",
+        "This workspace has an unpaid balance of $3.00. Pay the invoice, then try again.",
       ),
     ).toBeInTheDocument();
     const pay = screen.getByRole("link", { name: /Pay invoice/ });
@@ -187,7 +187,7 @@ describe("DeleteWorkspaceCard — unpaid balance (ADR091 D10.4)", () => {
 
     expect(
       screen.getByText(
-        "This workspace has an unpaid balance. Pay the invoice, then delete it again.",
+        "This workspace has an unpaid balance. Pay the invoice, then try again.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Pay invoice/ })).toBeNull();

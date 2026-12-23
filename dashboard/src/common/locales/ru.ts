@@ -1096,15 +1096,15 @@ const ruCommon: Record<string, TranslationEntry> = {
   },
   "common.billingSettlingDescription": {
     message:
-      "bex списывает плату за итоговое использование перед удалением. Это может занять минуту или две; попытка повторяется автоматически, поэтому не закрывайте эту страницу.",
+      "bex сначала списывает плату за итоговое использование. Это может занять минуту или две; попытка повторяется автоматически, поэтому не закрывайте эту страницу.",
     description:
-      "Body while a deletion waits for the final usage to be charged (BILLING_SETTLING)",
+      "Body while a deletion, or the removal of the workspace's card, waits for the final usage to be charged (BILLING_SETTLING)",
   },
   "common.billingSettlingTimeout": {
     message:
-      "Итоговое использование всё ещё обрабатывается. Повторите удаление через несколько минут.",
+      "Итоговое использование всё ещё обрабатывается. Повторите попытку через несколько минут.",
     description:
-      "Deletion error after BILLING_SETTLING retries ran out (about three minutes)",
+      "Error after BILLING_SETTLING retries ran out (about three minutes)",
   },
   "common.balanceDueTitle": {
     message: "Неоплаченный баланс",
@@ -1113,13 +1113,15 @@ const ruCommon: Record<string, TranslationEntry> = {
   },
   "common.balanceDueAmount": {
     message:
-      "В этом рабочем пространстве есть неоплаченный баланс: {amount}. Оплатите счёт и повторите удаление.",
-    description: "Balance-due deletion refusal with the amount",
+      "В этом рабочем пространстве есть неоплаченный баланс: {amount}. Оплатите счёт и повторите попытку.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, with the amount",
   },
   "common.balanceDue": {
     message:
-      "В этом рабочем пространстве есть неоплаченный баланс. Оплатите счёт и повторите удаление.",
-    description: "Balance-due deletion refusal without an amount",
+      "В этом рабочем пространстве есть неоплаченный баланс. Оплатите счёт и повторите попытку.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, without an amount",
   },
   "common.balanceDueNamedAmount": {
     message:

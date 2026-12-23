@@ -36,6 +36,12 @@ type PaymentEligibility struct {
 	Removed  bool
 	Excluded bool
 	Comped   bool
+	// Removing is true while a removal of the workspace's card is in progress
+	// (BeginPaymentMethodRemoval): nothing paid may start meanwhile.
+	Removing bool
+	// LockedUntil is when a payment method can be added again after the
+	// customer removed theirs (RecordPaymentMethodRemoval); nil once it passes.
+	LockedUntil *time.Time
 	// Rejection is why the last card offered was refused at binding (ADR091
 	// D10.5–D10.6), "" when none is pending. It never affects AllowsPaidIntent:
 	// a workspace that already holds a card keeps it.
@@ -43,8 +49,11 @@ type PaymentEligibility struct {
 }
 
 func (p PaymentEligibility) AllowsPaidIntent() bool {
-	return (p.Bound && !p.Removed) || p.Excluded || p.Comped
+	return (p.Bound && !p.Removed && !p.Removing) || p.Exempt()
 }
+
+// Exempt reports a workspace that is never charged, by operator decision.
+func (p PaymentEligibility) Exempt() bool { return p.Excluded || p.Comped }
 
 // RemovalRefusesPaidIntent reports a workspace refused because its payment
 // method was removed, as opposed to one that never added any: Render's
@@ -56,13 +65,17 @@ func (p PaymentEligibility) RemovalRefusesPaidIntent() bool {
 // SetPaymentMethodBound stamps the marker monotonically. Replayed Stripe
 // webhooks retain the first successful bind timestamp, so the operation is
 // idempotent and never moves the enforcement snapshot backwards or forwards.
-// It also ends a recorded removal and refusal: a card is on file again.
+// It also ends a recorded removal and refusal: a card is on file again. A card
+// the customer removed stays removed until its wait ends
+// (RecordPaymentMethodRemoval): a bind that raced the removal is of a card
+// already detached.
 func (s *PGStore) SetPaymentMethodBound(ctx context.Context, workspaceID string, at time.Time) error {
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE billing_provider_mappings
 		SET payment_method_bound_at = COALESCE(payment_method_bound_at, $2),
 		    payment_method_rejection = NULL,
-		    payment_method_removed_at = NULL,
+		    payment_method_removed_at = CASE WHEN payment_method_locked_until > now() THEN payment_method_removed_at END,
+		    payment_method_locked_until = CASE WHEN payment_method_locked_until > now() THEN payment_method_locked_until END,
 		    updated_at = now()
 		WHERE workspace_id = $1`, workspaceID, at.UTC())
 	if err != nil {
@@ -79,15 +92,20 @@ func (s *PGStore) SetPaymentMethodBound(ctx context.Context, workspaceID string,
 // payment_method_removed_at (the first observation is kept), present clears it.
 // The bind marker is untouched, so usage already incurred still bills. A
 // workspace that never bound a method is left alone: it has none to remove, and
-// only a verified Checkout binds its first.
+// only a verified Checkout binds its first. Present is ignored while a removal
+// runs and until the wait after it ends: it may have been read from Stripe
+// before the card was detached.
 func (s *PGStore) SetPaymentMethodPresent(ctx context.Context, workspaceID string, present bool, at time.Time) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE billing_provider_mappings
 		SET payment_method_removed_at = CASE WHEN $2 THEN NULL ELSE $3::timestamptz END,
+		    payment_method_locked_until = CASE WHEN $2 THEN NULL ELSE payment_method_locked_until END,
 		    updated_at = now()
 		WHERE workspace_id = $1
 		  AND payment_method_bound_at IS NOT NULL
-		  AND (payment_method_removed_at IS NULL) <> $2`, workspaceID, present, at.UTC())
+		  AND (payment_method_removed_at IS NULL) <> $2
+		  AND NOT ($2 AND (COALESCE(payment_method_removing_until > now(), false)
+		                   OR COALESCE(payment_method_locked_until > now(), false)))`, workspaceID, present, at.UTC())
 	return err
 }
 
@@ -128,10 +146,13 @@ func (s *PGStore) PaymentEligibility(ctx context.Context, workspaceID string) (P
 	var rejection *string
 	err := s.Pool.QueryRow(ctx, `
 		SELECT m.payment_method_bound_at IS NOT NULL, m.payment_method_removed_at IS NOT NULL,
-		       t.billing_excluded, t.billing_comped, m.payment_method_rejection
+		       t.billing_excluded, t.billing_comped, m.payment_method_rejection,
+		       COALESCE(m.payment_method_removing_until > now(), false),
+		       CASE WHEN m.payment_method_locked_until > now() THEN m.payment_method_locked_until END
 		FROM tenants t
 		LEFT JOIN billing_provider_mappings m ON m.workspace_id = t.id
-		WHERE t.id = $1`, workspaceID).Scan(&eligibility.Bound, &eligibility.Removed, &eligibility.Excluded, &eligibility.Comped, &rejection)
+		WHERE t.id = $1`, workspaceID).Scan(&eligibility.Bound, &eligibility.Removed, &eligibility.Excluded, &eligibility.Comped, &rejection,
+		&eligibility.Removing, &eligibility.LockedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PaymentEligibility{}, ErrNotFound
 	}
@@ -206,7 +227,8 @@ const sealedPendingUsage = `u.billing_export_state = 'pending'
 // (docs/ADR040-billing-metronome.md §4). A row qualifies when its window is
 // final (sealed per UsageSeal, i.e. past the rewrite horizon), not below
 // the billing floor (window_start >= floor), still un-emitted, and its
-// workspace is not billing_excluded. Oldest first, so batches ship in order and
+// workspace is not billing_excluded and has not removed its card
+// (RecordPaymentMethodRemoval withholds its rows). Oldest first, so batches ship in order and
 // the loop makes forward progress. The JOIN filters excluded tenants at the
 // source: an excluded workspace's rows are never even considered for export.
 func (s *PGStore) SelectUnemittedUsage(ctx context.Context, floor time.Time, seal UsageSeal, limit int, requirePaymentMethod bool) ([]HourlyRow, error) {
@@ -242,6 +264,7 @@ func (s *PGStore) selectPendingUsage(ctx context.Context, workspaceID string, fl
 		  AND ($8 = '' OR u.workspace_id = $8)
 		  AND t.billing_excluded = false
 		  AND ($4 = false OR t.billing_comped OR m.payment_method_bound_at IS NOT NULL)
+		  AND (t.billing_comped OR m.payment_method_locked_until IS NULL)
 		ORDER BY u.window_start
 		LIMIT $3`,
 		floor, seal.Before, limit, requirePaymentMethod, nonNil(seal.FastKinds), seal.FastBefore, nonNil(seal.HoldKinds), workspaceID,
@@ -539,7 +562,8 @@ const billingExportStatsSQL = `
 		       COALESCE(EXTRACT(EPOCH FROM ($3 - min(p.oldest))), 0),
 		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='permanent_reject'),
 		       (SELECT count(*) FROM billing_export_issues WHERE resolved_at IS NULL AND issue_kind='stamp_ambiguity'),
-		       count(*) FILTER (WHERE $4 AND NOT t.billing_comped AND m.payment_method_bound_at IS NULL)
+		       count(*) FILTER (WHERE NOT t.billing_comped
+		                          AND (($4 AND m.payment_method_bound_at IS NULL) OR m.payment_method_locked_until IS NOT NULL))
 		FROM (SELECT u.workspace_id, count(*) AS pending, min(u.window_start) AS oldest
 		      FROM usage_hourly u
 		      WHERE ` + sealedPendingUsage + `

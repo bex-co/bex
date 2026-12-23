@@ -27,18 +27,19 @@ import (
 // The billing gates a function can take (core.Base, ADR040 §7):
 // RequireBillingMutation refuses while enforcement or recovery is active (409
 // BILLING_ENFORCED); RequireBillingFor adds the payment-method check for paid
-// intent; the plan gates price a plan first; CheckBillingMutationAllowed is the
+// intent, and RequireResumeBilling for the Resume of a paid resource; the plan gates price a plan first; CheckBillingMutationAllowed is the
 // store read under them all, which no verb calls directly.
 const (
 	bgMutation  = "RequireBillingMutation"
 	bgFor       = "RequireBillingFor"
+	bgResume    = "RequireResumeBilling"
 	bgPlan      = "RequirePlanBilling"
 	bgFreePlan  = "RequireFreePlanBilling"
 	bgPayment   = "RequirePaymentMethod"
 	bgCheckRead = "CheckBillingMutationAllowed"
 )
 
-var billingGates = []string{bgMutation, bgFor, bgPlan, bgFreePlan, bgPayment, bgCheckRead}
+var billingGates = []string{bgMutation, bgFor, bgResume, bgPlan, bgFreePlan, bgPayment, bgCheckRead}
 
 // billingGateCensus is every function outside core and billing (the gates and
 // the billing engine themselves) that refers to a billing gate, by
@@ -68,6 +69,7 @@ var billingGateCensus = map[string][]string{
 	"apps.DomainVerificationWorker.billingHolds": {bgMutation},
 	"apps.GitWebhook.prepareCheckedPush":         {bgMutation},
 	"apps.GitWebhook.redeployCandidates":         {bgMutation},
+	"apps.Service.ActionCapabilities":            {bgPayment},
 	"apps.Service.AddDisk":                       {bgPlan},
 	"apps.Service.CreateBuildSource":             {bgMutation},
 	"apps.Service.RestoreDiskSnapshot":           {bgMutation},
@@ -84,7 +86,7 @@ var billingGateCensus = map[string][]string{
 	"apps.Service.requireCacheBilling":           {bgMutation},
 	"apps.Service.requireNewDomainsPayment":      {bgPayment},
 	"apps.Service.requireStackBilling":           {bgFor},
-	"apps.Service.resumeLifts":                   {bgMutation},
+	"apps.Service.resumeLifts":                   {bgMutation, bgPayment},
 	"apps.Service.rollouts":                      {bgMutation},
 	"apps.Service.scale":                         {bgMutation},
 	"rollout.Tracker.enforceBilling":             {bgMutation},
@@ -112,7 +114,8 @@ var billingGateCensus = map[string][]string{
 	"keyvalue.Service.CreateKeyValue":           {bgPlan},
 	"keyvalue.Service.EnableInternalAuth":       {bgMutation},
 	"keyvalue.Service.setPlan":                  {bgPlan},
-	"keyvalue.Service.setSuspended":             {bgMutation},
+	"keyvalue.Service.ActionCapabilities":       {bgResume},
+	"keyvalue.Service.setSuspended":             {bgResume},
 	"keyvalue.Service.updateKeyValue":           {bgMutation, bgPlan},
 	"postgres.Service.CreateExport":             {bgMutation},
 	"postgres.Service.CreatePostgres":           {bgPlan},
@@ -121,12 +124,13 @@ var billingGateCensus = map[string][]string{
 	"postgres.Service.Restart":                  {bgMutation},
 	"postgres.Service.checkUpdateFields":        {bgMutation},
 	"postgres.Service.requirePlanChangeBilling": {bgFreePlan, bgPlan},
-	"postgres.Service.setSuspended":             {bgMutation},
+	"postgres.Service.ActionCapabilities":       {bgResume},
+	"postgres.Service.setSuspended":             {bgResume},
 	"sandbox.Service.CreateSnapshot":            {bgFor},
 	"sandbox.Service.ImportImage":               {bgFor},
-	"sandbox.Service.lifecycle":                 {bgMutation},
+	"sandbox.Service.lifecycle":                 {bgResume},
 	"sandbox.Service.requireCreateGates":        {bgMutation, bgPayment},
-	"sandbox.Service.resumeForActivity":         {bgMutation},
+	"sandbox.Service.resumeForActivity":         {bgResume},
 	"members.Service.inviteAddresses":           {bgFor},
 	"workspaces.Service.changeOrganizationPlan": {bgPlan},
 	"workspaces.Service.changePlan":             {bgPlan},

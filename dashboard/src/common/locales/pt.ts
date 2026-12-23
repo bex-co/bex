@@ -1075,15 +1075,15 @@ const ptCommon: Record<string, TranslationEntry> = {
   },
   "common.billingSettlingDescription": {
     message:
-      "O bex está cobrando o uso final antes de excluir. Isso pode levar um ou dois minutos; ele tenta novamente de forma automática, então mantenha esta página aberta.",
+      "O bex está cobrando primeiro o uso final. Isso pode levar um ou dois minutos; ele tenta novamente de forma automática, então mantenha esta página aberta.",
     description:
-      "Body while a deletion waits for the final usage to be charged (BILLING_SETTLING)",
+      "Body while a deletion, or the removal of the workspace's card, waits for the final usage to be charged (BILLING_SETTLING)",
   },
   "common.billingSettlingTimeout": {
     message:
-      "O uso final ainda está sendo processado. Tente excluir novamente em alguns minutos.",
+      "O uso final ainda está sendo processado. Tente novamente em alguns minutos.",
     description:
-      "Deletion error after BILLING_SETTLING retries ran out (about three minutes)",
+      "Error after BILLING_SETTLING retries ran out (about three minutes)",
   },
   "common.balanceDueTitle": {
     message: "Saldo em aberto",
@@ -1092,13 +1092,15 @@ const ptCommon: Record<string, TranslationEntry> = {
   },
   "common.balanceDueAmount": {
     message:
-      "Este workspace tem um saldo em aberto de {amount}. Pague a fatura e depois exclua-o novamente.",
-    description: "Balance-due deletion refusal with the amount",
+      "Este workspace tem um saldo em aberto de {amount}. Pague a fatura e depois tente novamente.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, with the amount",
   },
   "common.balanceDue": {
     message:
-      "Este workspace tem um saldo em aberto. Pague a fatura e depois exclua-o novamente.",
-    description: "Balance-due deletion refusal without an amount",
+      "Este workspace tem um saldo em aberto. Pague a fatura e depois tente novamente.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, without an amount",
   },
   "common.balanceDueNamedAmount": {
     message:

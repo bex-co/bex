@@ -20,7 +20,7 @@ Total: **9 tasks, ~6h20m**.
 
 ## Resuming
 
-1. First weigh again whether suspension is still needed. The rules were settled before w10/085 found that Stripe's portal refuses to remove the last card under an active Subscription, and [w10/m1209](../../m1209/README.md) (from w10/086) adds a removal of bex's own that refuses while paid resources run. Write the answer here before applying the stash.
+1. First weigh again whether suspension is still needed. The rules were settled before w10/085 found that Stripe's portal refuses to remove the last card under an active Subscription, and [w10/m1209](../m1209/README.md) (from w10/086) adds a removal of bex's own that refuses while paid resources run. Write the answer here before applying the stash.
 2. Do t001. Its count goes here, with no ids.
 3. Apply the stash `loopx/w10/m1208` (`git stash apply`, then drop it once shipped). Its migration is `0442_payment_method_holds`: renumber it if `main` has taken 0442.
 4. Finish t006 to t009. `make lint` now refuses a function only tests call (w22/m1219), and it has not run on this code. Neither has the ship gate.

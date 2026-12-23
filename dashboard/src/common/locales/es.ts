@@ -1076,15 +1076,15 @@ const esCommon: Record<string, TranslationEntry> = {
   },
   "common.billingSettlingDescription": {
     message:
-      "bex está cobrando el uso final antes de eliminar. Esto puede tardar uno o dos minutos; se reintenta automáticamente, así que mantén esta página abierta.",
+      "bex está cobrando primero el uso final. Esto puede tardar uno o dos minutos; se reintenta automáticamente, así que mantén esta página abierta.",
     description:
-      "Body while a deletion waits for the final usage to be charged (BILLING_SETTLING)",
+      "Body while a deletion, or the removal of the workspace's card, waits for the final usage to be charged (BILLING_SETTLING)",
   },
   "common.billingSettlingTimeout": {
     message:
-      "El uso final todavía se está procesando. Intenta eliminar de nuevo en unos minutos.",
+      "El uso final todavía se está procesando. Inténtalo de nuevo en unos minutos.",
     description:
-      "Deletion error after BILLING_SETTLING retries ran out (about three minutes)",
+      "Error after BILLING_SETTLING retries ran out (about three minutes)",
   },
   "common.balanceDueTitle": {
     message: "Saldo pendiente",
@@ -1093,13 +1093,15 @@ const esCommon: Record<string, TranslationEntry> = {
   },
   "common.balanceDueAmount": {
     message:
-      "Este espacio de trabajo tiene un saldo pendiente de {amount}. Paga la factura y vuelve a eliminarlo.",
-    description: "Balance-due deletion refusal with the amount",
+      "Este espacio de trabajo tiene un saldo pendiente de {amount}. Paga la factura y vuelve a intentarlo.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, with the amount",
   },
   "common.balanceDue": {
     message:
-      "Este espacio de trabajo tiene un saldo pendiente. Paga la factura y vuelve a eliminarlo.",
-    description: "Balance-due deletion refusal without an amount",
+      "Este espacio de trabajo tiene un saldo pendiente. Paga la factura y vuelve a intentarlo.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, without an amount",
   },
   "common.balanceDueNamedAmount": {
     message:

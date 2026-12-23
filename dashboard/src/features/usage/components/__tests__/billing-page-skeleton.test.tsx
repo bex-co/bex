@@ -92,6 +92,7 @@ const READINESS: BillingReadiness = {
   paymentMethodRequired: false,
   paymentMethodOnboardingRequired: false,
   paymentMethodRejection: "",
+  paymentMethodLockedUntil: "",
   lifecycle: {
     status: "healthy",
     reason: "",

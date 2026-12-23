@@ -1012,14 +1012,14 @@ const zhCommon: Record<string, TranslationEntry> = {
   },
   "common.billingSettlingDescription": {
     message:
-      "bex 正在删除前结算最终用量，这可能需要一两分钟。系统会自动重试，请保持此页面打开。",
+      "bex 正在先结算最终用量，这可能需要一两分钟。系统会自动重试，请保持此页面打开。",
     description:
-      "Body while a deletion waits for the final usage to be charged (BILLING_SETTLING)",
+      "Body while a deletion, or the removal of the workspace's card, waits for the final usage to be charged (BILLING_SETTLING)",
   },
   "common.billingSettlingTimeout": {
-    message: "最终用量仍在处理中。请过几分钟后再次删除。",
+    message: "最终用量仍在处理中。请过几分钟后重试。",
     description:
-      "Deletion error after BILLING_SETTLING retries ran out (about three minutes)",
+      "Error after BILLING_SETTLING retries ran out (about three minutes)",
   },
   "common.balanceDueTitle": {
     message: "存在未付余额",
@@ -1027,12 +1027,14 @@ const zhCommon: Record<string, TranslationEntry> = {
       "Title of the alert when a deletion is refused because the workspace has an unpaid balance (BILLING_BALANCE_DUE)",
   },
   "common.balanceDueAmount": {
-    message: "此工作区有 {amount} 的未付余额。请先支付账单，然后重新删除。",
-    description: "Balance-due deletion refusal with the amount",
+    message: "此工作区有 {amount} 的未付余额。请先支付账单，然后重试。",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, with the amount",
   },
   "common.balanceDue": {
-    message: "此工作区有未付余额。请先支付账单，然后重新删除。",
-    description: "Balance-due deletion refusal without an amount",
+    message: "此工作区有未付余额。请先支付账单，然后重试。",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, without an amount",
   },
   "common.balanceDueNamedAmount": {
     message:

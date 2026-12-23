@@ -2819,6 +2819,7 @@ export type Mutation = {
   removeOrganizationMember: Maybe<Scalars['Boolean']['output']>;
   removeSlackAuth: Scalars['Boolean']['output'];
   removeWorkspaceMember: Maybe<Scalars['String']['output']>;
+  removeWorkspacePaymentMethod: Maybe<WorkspaceBillingReadiness>;
   renameDatabase: Maybe<Database>;
   renameEnvGroup: Maybe<EnvGroup>;
   renameEnvironment: Maybe<Environment>;
@@ -3941,6 +3942,11 @@ export type MutationRemoveSlackAuthArgs = {
 
 export type MutationRemoveWorkspaceMemberArgs = {
   userId?: InputMaybe<Scalars['String']['input']>;
+  workspaceId: Scalars['String']['input'];
+};
+
+
+export type MutationRemoveWorkspacePaymentMethodArgs = {
   workspaceId: Scalars['String']['input'];
 };
 
@@ -8086,6 +8092,7 @@ export type WorkspaceBillingReadiness = {
   mode: Maybe<Scalars['String']['output']>;
   paymentMethodBrand: Maybe<Scalars['String']['output']>;
   paymentMethodLast4: Maybe<Scalars['String']['output']>;
+  paymentMethodLockedUntil: Maybe<Scalars['String']['output']>;
   paymentMethodOnboardingRequired: Maybe<Scalars['Boolean']['output']>;
   paymentMethodReady: Maybe<Scalars['Boolean']['output']>;
   paymentMethodRejection: Maybe<PaymentMethodRejection>;

@@ -288,6 +288,7 @@ export { RegistryCredentialDocument, type RegistryCredentialQueryVariables, type
 export { RegistryCredentialsDocument, type RegistryCredentialsQueryVariables, type RegistryCredentialsQuery } from "./documents/RegistryCredentialsDocument";
 export { RegistryCredentialsWithCreatorsDocument, type RegistryCredentialsWithCreatorsQueryVariables, type RegistryCredentialsWithCreatorsQuery } from "./documents/RegistryCredentialsWithCreatorsDocument";
 export { RemoveOrganizationMemberDocument, type RemoveOrganizationMemberMutationVariables, type RemoveOrganizationMemberMutation } from "./documents/RemoveOrganizationMemberDocument";
+export { RemovePaymentMethodDocument, type RemovePaymentMethodMutationVariables, type RemovePaymentMethodMutation } from "./documents/RemovePaymentMethodDocument";
 export { RemoveSlackAuthDocument, type RemoveSlackAuthMutationVariables, type RemoveSlackAuthMutation } from "./documents/RemoveSlackAuthDocument";
 export { RemoveWorkspaceMemberDocument, type RemoveWorkspaceMemberMutationVariables, type RemoveWorkspaceMemberMutation } from "./documents/RemoveWorkspaceMemberDocument";
 export { RenameDatabaseDocument, type RenameDatabaseMutationVariables, type RenameDatabaseMutation } from "./documents/RenameDatabaseDocument";

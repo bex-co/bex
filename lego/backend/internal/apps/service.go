@@ -7821,6 +7821,13 @@ func (s *Service) resumeLifts(ctx context.Context, a *appv1alpha1.App, api bool)
 			return nil, err
 		}
 	}
+	// Last, so a spent allowance still names itself. The workspace of a paid
+	// service may have removed its card since the service was suspended.
+	if core.PaidService(a) {
+		if err := s.RequirePaymentMethod(ctx, a.Labels[core.LabelTenant]); err != nil {
+			return nil, err
+		}
+	}
 	return lifted, nil
 }
 

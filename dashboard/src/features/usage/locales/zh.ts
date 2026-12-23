@@ -460,6 +460,95 @@ const zhUsage: Record<string, TranslationEntry> = {
     message: "未添加付款方式",
     description: "Shown when the workspace has no payment method",
   },
+  "usage.paymentMethodRemove": {
+    message: "移除银行卡",
+    description:
+      "Button that opens the Remove card dialog, and its submit (Render's Remove Card, w10/m1209)",
+  },
+  "usage.paymentMethodRemoveCharges": {
+    message: "尚未结算的用量会先从此卡扣款，随后移除所有已保存的付款方式。",
+    description:
+      "Remove card dialog: unbilled usage is paid with the card before it goes",
+  },
+  "usage.paymentMethodRemoveWait": {
+    message: "{date}起可以重新添加银行卡。",
+    description:
+      "Remove card dialog: when a card can be added again; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveConfirm": {
+    message: "我了解移除银行卡后，在{date}之后才能重新创建或恢复付费服务和功能",
+    description:
+      "Render's checkbox sentence that arms Remove card; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveInUse": {
+    message:
+      "工作区中有运行中的付费服务时，必须保留有效的银行卡。要移除银行卡，请先降级、暂停或删除付费服务。",
+    description:
+      "Render's refusal while something in the workspace is still billed",
+  },
+  "usage.paymentMethodRemoveInUsePlan": {
+    message: "要移除银行卡，请先将此工作区更改为 Hobby 套餐。",
+    description:
+      "Refusal to remove the card while the workspace's plan is all it pays for",
+  },
+  "usage.paymentMethodRemoveInUseStorage": {
+    message:
+      "磁盘、Postgres 数据库和 Key Value 实例即使已暂停也需要银行卡，请改为删除它们。",
+    description:
+      "Note under the refusal when a disk, a Postgres database or a Key Value instance causes it, which suspending does not lift",
+  },
+  "usage.paymentMethodRemoveError": {
+    message: "无法移除银行卡，请重试。",
+    description: "Fallback error when the card could not be removed",
+  },
+  "usage.paymentMethodRemoved": {
+    message: "银行卡已移除。{date}起可以添加新卡。",
+    description:
+      "Toast after the card was removed; {date} is when another can be added",
+  },
+  "usage.paymentMethodLocked": {
+    message: "此工作区的银行卡已移除。{date}起可以添加付款方式。",
+    description:
+      "Alert, and tooltip of the disabled Add payment method button, after the workspace removed its card; {date} is when another can be added",
+  },
+  "usage.billedKind.service": {
+    message: "服务",
+    description:
+      "Kind of a billed resource that keeps the card on file: a paid service",
+  },
+  "usage.billedKind.disk": {
+    message: "磁盘",
+    description: "Kind of a billed resource: a service's persistent disk",
+  },
+  "usage.billedKind.postgres": {
+    message: "Postgres",
+    description: "Kind of a billed resource: a Postgres database",
+  },
+  "usage.billedKind.key_value": {
+    message: "Key Value",
+    description: "Kind of a billed resource: a Key Value instance",
+  },
+  "usage.billedKind.custom_domains": {
+    message: "自定义域名",
+    description:
+      "Kind of a billed resource: custom domains above the plan's included number",
+  },
+  "usage.billedKind.workspace_plan": {
+    message: "工作区套餐",
+    description: "Kind of a billed resource: a workspace plan above Hobby",
+  },
+  "usage.billedKind.sandbox": {
+    message: "沙箱",
+    description: "Kind of a billed resource: a running sandbox",
+  },
+  "usage.billedKind.sandbox_snapshot": {
+    message: "沙箱快照",
+    description: "Kind of a billed resource: the stored image of a sandbox",
+  },
+  "usage.billedKind.agent_session": {
+    message: "智能体会话",
+    description: "Kind of a billed resource: an active agent session",
+  },
   "usage.billingEmailTitle": {
     message: "账单邮箱",
     description:

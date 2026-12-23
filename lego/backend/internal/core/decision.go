@@ -283,14 +283,15 @@ func DecideAction(action string, d Decision, precondition string) ActionDecision
 	return ad
 }
 
-// BillingPrecondition classifies a RequireBillingMutation outcome for a
-// capability projection: nil is ready, the dunning refusal is billing_blocked,
-// and anything else is unavailable — blocked, never silently waived.
+// BillingPrecondition classifies a RequireBillingMutation or
+// RequireResumeBilling outcome for a capability projection: nil is ready, the
+// dunning and missing-payment-method refusals are billing_blocked, and
+// anything else is unavailable — blocked, never silently waived.
 func BillingPrecondition(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, ErrBillingEnforced):
+	case errors.Is(err, ErrBillingEnforced), errors.Is(err, ErrPaymentRequired):
 		return PrecondBillingBlocked
 	default:
 		return PrecondUnavailable

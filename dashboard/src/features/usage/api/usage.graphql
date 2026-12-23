@@ -230,6 +230,9 @@ query BillingReadiness($workspaceId: String!) {
     # Why the last card offered was refused at binding (ADR091 D10.5–D10.6):
     # PREPAID_CARD or UNPAID_BALANCE; null when none is pending.
     paymentMethodRejection
+    # When a card can be added again after the workspace removed its own; null
+    # when one can be added now (w10/m1209).
+    paymentMethodLockedUntil
     lifecycle {
       status
       reason
@@ -253,6 +256,16 @@ query BillingReadiness($workspaceId: String!) {
       taxBehavior
       registrationCount
     }
+  }
+}
+
+# Removes the workspace's cards after charging its unbilled usage. Refused with
+# PAYMENT_METHOD_IN_USE (extensions.resources), BILLING_BALANCE_DUE, or the
+# retryable BILLING_SETTLING (w10/m1209).
+mutation RemovePaymentMethod($workspaceId: String!) {
+  removeWorkspacePaymentMethod(workspaceId: $workspaceId) {
+    workspaceId
+    paymentMethodLockedUntil
   }
 }
 

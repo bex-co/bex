@@ -299,7 +299,7 @@ describe("AccountDeletionCard", () => {
       expect(screen.queryByText("Finalizing final usage…")).toBeNull();
       expect(
         screen.getByText(
-          "The final usage is still being processed. Try deleting again in a few minutes.",
+          "The final usage is still being processed. Try again in a few minutes.",
         ),
       ).toBeInTheDocument();
       expect(

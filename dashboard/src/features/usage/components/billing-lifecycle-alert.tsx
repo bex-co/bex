@@ -1,10 +1,16 @@
-import { CreditCard, ExternalLink, TriangleAlert } from "lucide-react";
+import {
+  CalendarClock,
+  CreditCard,
+  ExternalLink,
+  TriangleAlert,
+} from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { safeHttpHref } from "@/common/lib/external-url";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import { useCardWait } from "../hooks/use-card-wait";
 import type { BillingReadiness } from "../hooks/use-billing-onboarding";
 import { PaymentMethodRejectionAlert } from "./payment-method-rejection-alert";
 
@@ -106,8 +112,9 @@ function LifecycleAlert({
 }
 
 /**
- * The billing alerts both payment cards show: a card refused at binding
- * (ADR091 D10.5–D10.6), then the billing lifecycle, which carries Pay Now and
+ * The billing alerts both payment cards show: the wait after the workspace
+ * removed its card (w10/m1209), a card refused at binding (ADR091
+ * D10.5–D10.6), then the billing lifecycle, which carries Pay Now and
  * `update` while an invoice is overdue.
  */
 export function BillingStatusAlerts({
@@ -117,8 +124,15 @@ export function BillingStatusAlerts({
   readiness: BillingReadiness;
   update: BillingUpdatePaymentAction;
 }) {
+  const cardWait = useCardWait(readiness);
   return (
     <>
+      {cardWait ? (
+        <Alert data-testid="card-wait-alert">
+          <CalendarClock aria-hidden="true" />
+          <AlertDescription>{cardWait}</AlertDescription>
+        </Alert>
+      ) : null}
       <PaymentMethodRejectionAlert reason={readiness.paymentMethodRejection} />
       <LifecycleAlert readiness={readiness} update={update} />
     </>

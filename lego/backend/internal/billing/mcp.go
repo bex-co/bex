@@ -84,7 +84,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_billing_readiness",
 		Title:       "Get billing readiness",
-		Description: "Get Stripe Billing onboarding readiness, including test/live mode, Customer/Subscription/payment-method state, the billing lifecycle (grace, enforcement, recovery) with the overdue invoice and its hosted payment page (lifecycle.overdueInvoice) while one is owed, whether the paid-intent gate is on (paymentMethodRequired), whether this workspace must bind a payment method before any resource use (paymentMethodOnboardingRequired — the sign-up wall, `all` gate mode), whether paid creates, plan upgrades and invites are refused because the payment method was removed (paymentMethodRemoved — until one is added again), and fail-closed tax configuration. Requires the Admin, Developer or Billing role, as Render's View billing details does. bex extension over Render's MCP.",
+		Description: "Get Stripe Billing onboarding readiness, including test/live mode, Customer/Subscription/payment-method state, the billing lifecycle (grace, enforcement, recovery) with the overdue invoice and its hosted payment page (lifecycle.overdueInvoice) while one is owed, whether the paid-intent gate is on (paymentMethodRequired), whether this workspace must bind a payment method before any resource use (paymentMethodOnboardingRequired — the sign-up wall, `all` gate mode), whether paid creates, plan upgrades and invites are refused because the payment method was removed (paymentMethodRemoved — until one is added again), when one can be added again after the workspace removed its own (paymentMethodLockedUntil), and fail-closed tax configuration. Requires the Admin, Developer or Billing role, as Render's View billing details does. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, Readiness, error) {
 		out, err := s.Status(ctx, core.NamedWorkspace(ctx))
 		return nil, out, err
@@ -105,6 +105,16 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Create a short-lived Stripe Customer Portal URL scoped to the workspace's Customer. Requires the billing role or workspace admin and a trusted dashboard return URL.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in billingPortalArgs) (*mcp.CallToolResult, HostedSession, error) {
 		out, err := s.Portal(ctx, core.NamedWorkspace(ctx), PortalRequest{ReturnURL: in.ReturnURL})
+		return nil, out, err
+	})
+
+	mcputil.AddTool(srv, &mcp.Tool{
+		Name:        "remove_payment_method",
+		Title:       "Remove payment method",
+		Description: "Remove the workspace's payment method. Its unbilled usage is charged to it first. Then paid resources cannot be created, upgraded or resumed, and no payment method can be added again until the 1st of the next month (paymentMethodLockedUntil), so confirm with the user first. Refused with PAYMENT_METHOD_IN_USE while something in the workspace is billed, naming it; with BILLING_BALANCE_DUE and a payment link when the charge failed; and with BILLING_SETTLING while the usage is still counted: retry that one in a minute. Requires the billing role or workspace admin. bex extension over Render's MCP.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(true)},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, Readiness, error) {
+		out, err := s.RemovePaymentMethod(ctx, core.NamedWorkspace(ctx))
 		return nil, out, err
 	})
 }

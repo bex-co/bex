@@ -237,6 +237,7 @@ const ZH_SAME_AS_EN = new Set<string>([
   "projects.typeKeyValue",
   "logs.viewResourceTypeKeyValue",
   "usage.categoryKeyValue",
+  "usage.billedKind.key_value",
   "usage.billingMode",
   "agentSessions.agent.muse",
   "agentSessions.agent.deepseek",

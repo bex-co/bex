@@ -156,7 +156,7 @@ describe("useDeleteWorkspace", () => {
       expect(mutate).toHaveBeenCalledTimes(13);
       expect(result.current.settling).toBe(false);
       expect(result.current.error).toBe(
-        "The final usage is still being processed. Try deleting again in a few minutes.",
+        "The final usage is still being processed. Try again in a few minutes.",
       );
     });
   });

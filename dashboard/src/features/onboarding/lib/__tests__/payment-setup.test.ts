@@ -19,6 +19,7 @@ function readiness(onboardingRequired: boolean): BillingReadiness {
     paymentMethodRequired: true,
     paymentMethodOnboardingRequired: onboardingRequired,
     paymentMethodRejection: "",
+    paymentMethodLockedUntil: "",
     lifecycle: {
       status: "healthy",
       reason: "",

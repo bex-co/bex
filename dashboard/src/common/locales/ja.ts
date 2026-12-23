@@ -1030,15 +1030,14 @@ const jaCommon: Record<string, TranslationEntry> = {
   },
   "common.billingSettlingDescription": {
     message:
-      "bex は削除の前に最終使用量を請求しています。1～2 分かかることがあります。自動的に再試行されるので、このページを開いたままにしてください。",
+      "bex は先に最終使用量を請求しています。1～2 分かかることがあります。自動的に再試行されるので、このページを開いたままにしてください。",
     description:
-      "Body while a deletion waits for the final usage to be charged (BILLING_SETTLING)",
+      "Body while a deletion, or the removal of the workspace's card, waits for the final usage to be charged (BILLING_SETTLING)",
   },
   "common.billingSettlingTimeout": {
-    message:
-      "最終使用量はまだ処理中です。数分後にもう一度削除をお試しください。",
+    message: "最終使用量はまだ処理中です。数分後にもう一度お試しください。",
     description:
-      "Deletion error after BILLING_SETTLING retries ran out (about three minutes)",
+      "Error after BILLING_SETTLING retries ran out (about three minutes)",
   },
   "common.balanceDueTitle": {
     message: "未払い残高",
@@ -1047,13 +1046,15 @@ const jaCommon: Record<string, TranslationEntry> = {
   },
   "common.balanceDueAmount": {
     message:
-      "このワークスペースには {amount} の未払い残高があります。請求書をお支払いのうえ、もう一度削除してください。",
-    description: "Balance-due deletion refusal with the amount",
+      "このワークスペースには {amount} の未払い残高があります。請求書をお支払いのうえ、もう一度お試しください。",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, with the amount",
   },
   "common.balanceDue": {
     message:
-      "このワークスペースには未払い残高があります。請求書をお支払いのうえ、もう一度削除してください。",
-    description: "Balance-due deletion refusal without an amount",
+      "このワークスペースには未払い残高があります。請求書をお支払いのうえ、もう一度お試しください。",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, without an amount",
   },
   "common.balanceDueNamedAmount": {
     message:

@@ -12,6 +12,8 @@
 | No card can be added again until the 1st of the next month; the customer confirms "I understand that removing my card means that I cannot create / restore my paid services and features until after" that date. | `Billing-*.js` |
 | Paid use needs "a current, valid payment method on file with Render at all times". Suspension is named only for an unpaid invoice or a failed payment, with no period. | [render.com/terms](https://render.com/terms) |
 
+**bex** has the same removal since 2026-12-23 ([ADR046 § 7](../ADR046-payment-onboarding-and-paid-gating.md#7-card-lifecycle-drift-is-dunnings-job), w10/m1209). It shows Render's refusal after the customer submits; Render shows it when the dialog opens.
+
 ## The banner of a service it suspended
 
 `Payment Method Removed` is a suspender of its own. The service banner checks it after the unpaid invoice, the monthly quota, the free usage limit, high egress and a crash loop, and before the user's own suspension. It is the inline, informative banner:
@@ -27,4 +29,4 @@
 - The portal's **Payment methods** setting is one switch, "Let customers update their payment methods". The page that describes it names no rule about the last card ([configure the portal](https://docs.stripe.com/customer-management/configure-portal)).
 - **The portal refuses to remove the last card under an active Subscription** (found for w10/085, 2026-12-23). Stripe's [portal FAQ](https://support.stripe.com/questions/billing-customer-portal): "If your customer has an active subscription the portal requires them to maintain at least one payment method for that subscription to charge. If they’d like to change their payment method, they’ll need to add a new one before deleting the existing one." bex opens the portal only for a workspace that has a Subscription, and keeps that Subscription whether or not anything paid runs. The FAQ does not say what a `past_due` Subscription does.
 - A removal sends `payment_method.detached`, and `customer.updated` when it was the default ([integrate the portal](https://docs.stripe.com/customer-management/integrate-customer-portal)).
-- **Not checked in test mode:** the FAQ's refusal, and a `past_due` Subscription's. It needs a test-mode key for bex's Stripe account (`rk_test_…`, or a Stripe CLI login), and this checkout has neither.
+- **Not checked in test mode:** the FAQ's refusal, and a `past_due` Subscription's. It needs a test-mode key for bex's Stripe account (`rk_test_…`, or a Stripe CLI login), and this checkout has neither. [w10/m1209/t005](../../.pm/w10/blocked/m1209/t005.md) runs both checks once there is one.

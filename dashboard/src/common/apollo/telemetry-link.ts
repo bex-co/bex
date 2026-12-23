@@ -81,6 +81,7 @@ export const MUTATION_EVENTS: Readonly<Record<string, MutationEvent>> = {
     after: rememberCheckout,
   },
   CreateBillingPortalSession: { event: "billing_portal_opened" },
+  RemovePaymentMethod: { event: "payment_method_removed" },
   CreateWorkspace: { event: "workspace_created", params: plan },
   FinalizeWorkspaceCreation: { event: "workspace_created" },
   ChangeWorkspacePlan: { event: "workspace_plan_changed", params: plan },

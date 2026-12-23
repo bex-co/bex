@@ -25,6 +25,7 @@ export type TelemetryEvent =
   | "add_payment_info"
   | "checkout_cancelled"
   | "billing_portal_opened"
+  | "payment_method_removed"
   | "workspace_created"
   | "git_connect_started"
   | "ssh_gate_shown"

@@ -1027,7 +1027,7 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 		return s.view(kv), nil
 	}
 	if !suspended {
-		if err := s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]); err != nil {
+		if err := s.RequireResumeBilling(ctx, kv.Labels[core.LabelTenant], core.PaidPlan(kv.Spec.Plan)); err != nil {
 			return KeyValueView{}, err
 		}
 	}

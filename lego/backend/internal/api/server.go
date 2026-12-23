@@ -858,6 +858,9 @@ type Deps struct {
 	// takes the card refusal at binding from (ADR091 D10.5–D10.6); nil
 	// reports none.
 	BillingEligibility billing.PaymentEligibilityStore
+	// BillingRemoval removes a workspace's payment method (w10/m1209); nil
+	// answers 503, as Billing does.
+	BillingRemoval *billing.PaymentMethodRemoval
 	// BillingInfo reads and writes the company name, address and tax ID on
 	// the workspace's Stripe Customer (w6/m628); nil answers 503, as Billing
 	// does.
@@ -1309,7 +1312,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		envGroupApplier = envGroupsSvc
 		envGroupExport = envGroupsSvc
 	}
-	billingSvc := &billing.Service{Base: base, Provider: d.Billing, State: d.BillingState, Eligibility: d.BillingEligibility, Info: d.BillingInfo}
+	billingSvc := &billing.Service{Base: base, Provider: d.Billing, State: d.BillingState, Eligibility: d.BillingEligibility, Removal: d.BillingRemoval, Info: d.BillingInfo}
 	var environmentEnvGroups environments.EnvGroupIndex
 	if d.Secrets != nil {
 		environmentEnvGroups = envGroupsSvc

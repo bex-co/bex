@@ -84,6 +84,7 @@ vi.mock("@/features/usage/hooks/use-billing-onboarding", () => ({
         paymentMethodLast4: "4242",
         paymentMethodOnboardingRequired: false,
         paymentMethodRejection: "",
+        paymentMethodLockedUntil: "",
         lifecycle: {
           status: "healthy",
           reason: "",

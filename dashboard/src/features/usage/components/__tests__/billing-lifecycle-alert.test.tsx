@@ -44,6 +44,7 @@ function readinessIn(
     paymentMethodRequired: false,
     paymentMethodOnboardingRequired: false,
     paymentMethodRejection: "",
+    paymentMethodLockedUntil: "",
     lifecycle: {
       status,
       reason: "payment_failed",

@@ -1026,15 +1026,15 @@ const koCommon: Record<string, TranslationEntry> = {
   },
   "common.billingSettlingDescription": {
     message:
-      "bex가 삭제 전에 최종 사용량을 청구하고 있습니다. 1~2분 정도 걸릴 수 있으며 자동으로 재시도되니 이 페이지를 열어 두세요.",
+      "bex가 먼저 최종 사용량을 청구하고 있습니다. 1~2분 정도 걸릴 수 있으며 자동으로 재시도되니 이 페이지를 열어 두세요.",
     description:
-      "Body while a deletion waits for the final usage to be charged (BILLING_SETTLING)",
+      "Body while a deletion, or the removal of the workspace's card, waits for the final usage to be charged (BILLING_SETTLING)",
   },
   "common.billingSettlingTimeout": {
     message:
-      "최종 사용량을 아직 처리하는 중입니다. 몇 분 후에 다시 삭제해 보세요.",
+      "최종 사용량을 아직 처리하는 중입니다. 몇 분 후에 다시 시도해 보세요.",
     description:
-      "Deletion error after BILLING_SETTLING retries ran out (about three minutes)",
+      "Error after BILLING_SETTLING retries ran out (about three minutes)",
   },
   "common.balanceDueTitle": {
     message: "미결제 잔액",
@@ -1043,13 +1043,15 @@ const koCommon: Record<string, TranslationEntry> = {
   },
   "common.balanceDueAmount": {
     message:
-      "이 워크스페이스에 미결제 잔액이 있습니다({amount}). 청구서를 결제한 후 다시 삭제하세요.",
-    description: "Balance-due deletion refusal with the amount",
+      "이 워크스페이스에 미결제 잔액이 있습니다({amount}). 청구서를 결제한 후 다시 시도하세요.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, with the amount",
   },
   "common.balanceDue": {
     message:
-      "이 워크스페이스에 미결제 잔액이 있습니다. 청구서를 결제한 후 다시 삭제하세요.",
-    description: "Balance-due deletion refusal without an amount",
+      "이 워크스페이스에 미결제 잔액이 있습니다. 청구서를 결제한 후 다시 시도하세요.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, without an amount",
   },
   "common.balanceDueNamedAmount": {
     message:

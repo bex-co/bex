@@ -53,6 +53,7 @@ GQL Mutation.createAgentSessionShellSession | create: the fields exist but have 
 GQL Mutation.createAgentSkill | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createApiKey | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createBillingCheckoutSession | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
+GQL Mutation.removeWorkspacePaymentMethod | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.createBillingPortalSession | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createBlueprint | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createBuildSource | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
@@ -280,6 +281,7 @@ MCP create_agent_session | create: the fields exist but have no earlier value to
 MCP create_agent_skill | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 MCP create_api_key | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 MCP create_billing_checkout_session | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
+MCP remove_payment_method | delete or revoke: removes a resource and takes no field to compare
 MCP create_billing_portal_session | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 MCP create_blueprint | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 MCP create_build_source | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
@@ -469,6 +471,7 @@ REST DELETE /v1/shared-filesystems/{sharedFilesystemId} | delete or revoke: remo
 REST DELETE /v1/ssh-keys/{id} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/users | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/webhooks/{id} | delete or revoke: removes a resource and takes no field to compare
+REST DELETE /v1/workspaces/{workspaceId}/billing/payment-method | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/workspaces/{workspaceId}/invites/{inviteId} | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/workspaces/{workspaceId}/members/me | delete or revoke: removes a resource and takes no field to compare
 REST DELETE /v1/workspaces/{workspaceId}/members/{userId} | delete or revoke: removes a resource and takes no field to compare

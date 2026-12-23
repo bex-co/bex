@@ -466,6 +466,98 @@ const enUsage: Record<string, TranslationEntry> = {
     message: "No payment method",
     description: "Shown when the workspace has no payment method",
   },
+  "usage.paymentMethodRemove": {
+    message: "Remove card",
+    description:
+      "Button that opens the Remove card dialog, and its submit (Render's Remove Card, w10/m1209)",
+  },
+  "usage.paymentMethodRemoveCharges": {
+    message:
+      "Any unbilled usage is charged to this card first. Every payment method on file is then removed.",
+    description:
+      "Remove card dialog: unbilled usage is paid with the card before it goes",
+  },
+  "usage.paymentMethodRemoveWait": {
+    message: "You can add a card again from {date}.",
+    description:
+      "Remove card dialog: when a card can be added again; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveConfirm": {
+    message:
+      "I understand that removing my card means that I cannot create / restore my paid services and features until after {date}",
+    description:
+      "Render's checkbox sentence that arms Remove card; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveInUse": {
+    message:
+      "You must have a valid card while there is an active, paid service in your workspace. To remove your card, you must downgrade, suspend, or delete your paid services.",
+    description:
+      "Render's refusal while something in the workspace is still billed",
+  },
+  "usage.paymentMethodRemoveInUsePlan": {
+    message: "To remove your card, change this workspace to the Hobby plan.",
+    description:
+      "Refusal to remove the card while the workspace's plan is all it pays for",
+  },
+  "usage.paymentMethodRemoveInUseStorage": {
+    message:
+      "A disk, a Postgres database and a Key Value instance need the card even while suspended: delete them instead.",
+    description:
+      "Note under the refusal when a disk, a Postgres database or a Key Value instance causes it, which suspending does not lift",
+  },
+  "usage.paymentMethodRemoveError": {
+    message: "Could not remove the card. Try again.",
+    description: "Fallback error when the card could not be removed",
+  },
+  "usage.paymentMethodRemoved": {
+    message: "Card removed. You can add another from {date}.",
+    description:
+      "Toast after the card was removed; {date} is when another can be added",
+  },
+  "usage.paymentMethodLocked": {
+    message:
+      "This workspace’s card was removed. You can add a payment method from {date}.",
+    description:
+      "Alert, and tooltip of the disabled Add payment method button, after the workspace removed its card; {date} is when another can be added",
+  },
+  "usage.billedKind.service": {
+    message: "Service",
+    description:
+      "Kind of a billed resource that keeps the card on file: a paid service",
+  },
+  "usage.billedKind.disk": {
+    message: "Disk",
+    description: "Kind of a billed resource: a service's persistent disk",
+  },
+  "usage.billedKind.postgres": {
+    message: "Postgres",
+    description: "Kind of a billed resource: a Postgres database",
+  },
+  "usage.billedKind.key_value": {
+    message: "Key Value",
+    description: "Kind of a billed resource: a Key Value instance",
+  },
+  "usage.billedKind.custom_domains": {
+    message: "Custom domains",
+    description:
+      "Kind of a billed resource: custom domains above the plan's included number",
+  },
+  "usage.billedKind.workspace_plan": {
+    message: "Workspace plan",
+    description: "Kind of a billed resource: a workspace plan above Hobby",
+  },
+  "usage.billedKind.sandbox": {
+    message: "Sandbox",
+    description: "Kind of a billed resource: a running sandbox",
+  },
+  "usage.billedKind.sandbox_snapshot": {
+    message: "Sandbox snapshot",
+    description: "Kind of a billed resource: the stored image of a sandbox",
+  },
+  "usage.billedKind.agent_session": {
+    message: "Agent session",
+    description: "Kind of a billed resource: an active agent session",
+  },
   "usage.billingEmailTitle": {
     message: "Billing email",
     description:

@@ -476,6 +476,99 @@ const esUsage: Record<string, TranslationEntry> = {
     message: "Sin método de pago",
     description: "Shown when the workspace has no payment method",
   },
+  "usage.paymentMethodRemove": {
+    message: "Eliminar tarjeta",
+    description:
+      "Button that opens the Remove card dialog, and its submit (Render's Remove Card, w10/m1209)",
+  },
+  "usage.paymentMethodRemoveCharges": {
+    message:
+      "El uso aún no facturado se cobra primero a esta tarjeta. Después se eliminan todos los métodos de pago guardados.",
+    description:
+      "Remove card dialog: unbilled usage is paid with the card before it goes",
+  },
+  "usage.paymentMethodRemoveWait": {
+    message: "Podrás volver a añadir una tarjeta a partir del {date}.",
+    description:
+      "Remove card dialog: when a card can be added again; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveConfirm": {
+    message:
+      "Entiendo que, si elimino mi tarjeta, no podré crear ni restaurar mis servicios y funciones de pago hasta después del {date}",
+    description:
+      "Render's checkbox sentence that arms Remove card; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveInUse": {
+    message:
+      "Debes tener una tarjeta válida mientras haya un servicio de pago activo en tu espacio de trabajo. Para eliminar tu tarjeta, debes bajar de plan, suspender o eliminar tus servicios de pago.",
+    description:
+      "Render's refusal while something in the workspace is still billed",
+  },
+  "usage.paymentMethodRemoveInUsePlan": {
+    message:
+      "Para eliminar tu tarjeta, cambia este espacio de trabajo al plan Hobby.",
+    description:
+      "Refusal to remove the card while the workspace's plan is all it pays for",
+  },
+  "usage.paymentMethodRemoveInUseStorage": {
+    message:
+      "Un disco, una base de datos Postgres y una instancia de Key Value necesitan la tarjeta incluso suspendidos: elimínalos.",
+    description:
+      "Note under the refusal when a disk, a Postgres database or a Key Value instance causes it, which suspending does not lift",
+  },
+  "usage.paymentMethodRemoveError": {
+    message: "No se pudo eliminar la tarjeta. Inténtalo de nuevo.",
+    description: "Fallback error when the card could not be removed",
+  },
+  "usage.paymentMethodRemoved": {
+    message: "Tarjeta eliminada. Podrás añadir otra a partir del {date}.",
+    description:
+      "Toast after the card was removed; {date} is when another can be added",
+  },
+  "usage.paymentMethodLocked": {
+    message:
+      "La tarjeta de este espacio de trabajo se eliminó. Podrás añadir un método de pago a partir del {date}.",
+    description:
+      "Alert, and tooltip of the disabled Add payment method button, after the workspace removed its card; {date} is when another can be added",
+  },
+  "usage.billedKind.service": {
+    message: "Servicio",
+    description:
+      "Kind of a billed resource that keeps the card on file: a paid service",
+  },
+  "usage.billedKind.disk": {
+    message: "Disco",
+    description: "Kind of a billed resource: a service's persistent disk",
+  },
+  "usage.billedKind.postgres": {
+    message: "Postgres",
+    description: "Kind of a billed resource: a Postgres database",
+  },
+  "usage.billedKind.key_value": {
+    message: "Key Value",
+    description: "Kind of a billed resource: a Key Value instance",
+  },
+  "usage.billedKind.custom_domains": {
+    message: "Dominios personalizados",
+    description:
+      "Kind of a billed resource: custom domains above the plan's included number",
+  },
+  "usage.billedKind.workspace_plan": {
+    message: "Plan del espacio de trabajo",
+    description: "Kind of a billed resource: a workspace plan above Hobby",
+  },
+  "usage.billedKind.sandbox": {
+    message: "Sandbox",
+    description: "Kind of a billed resource: a running sandbox",
+  },
+  "usage.billedKind.sandbox_snapshot": {
+    message: "Instantánea de sandbox",
+    description: "Kind of a billed resource: the stored image of a sandbox",
+  },
+  "usage.billedKind.agent_session": {
+    message: "Sesión de agente",
+    description: "Kind of a billed resource: an active agent session",
+  },
   "usage.billingEmailTitle": {
     message: "Correo de facturación",
     description:

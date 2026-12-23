@@ -14,6 +14,7 @@ const longDateTimeUtc = perLanguage({
   timeZone: "UTC",
 });
 const longDate = perLanguage({ dateStyle: "long" });
+const longDateUtc = perLanguage({ dateStyle: "long", timeZone: "UTC" });
 
 /**
  * Format a timestamp as the dashboard's standard full date + time, local time:
@@ -114,6 +115,19 @@ export const formatDateLong = (
   if (lang === "en") return format(date, "MMMM d, yyyy");
   if (lang === "zh") return format(date, "yyyy年M月d日");
   return longDate(lang).format(date);
+};
+
+/**
+ * `formatDateLong` in UTC, for a calendar day the server decides in UTC (the
+ * 1st of a billing month): the same day in every zone, so safe to render on
+ * the server too.
+ */
+export const formatDateLongUtc = (
+  dateString: string | null | undefined,
+  language?: string,
+): string | null => {
+  const date = parseDate(dateString);
+  return date ? longDateUtc(dashboardLanguage(language)).format(date) : null;
 };
 
 /** Whether `value` is an instant `formatDateTime` can read. */

@@ -1056,15 +1056,15 @@ const deCommon: Record<string, TranslationEntry> = {
   },
   "common.billingSettlingDescription": {
     message:
-      "bex rechnet die abschließende Nutzung ab, bevor gelöscht wird. Das kann ein oder zwei Minuten dauern; es wird automatisch erneut versucht, lass diese Seite also geöffnet.",
+      "bex rechnet zuerst die abschließende Nutzung ab. Das kann ein oder zwei Minuten dauern; es wird automatisch erneut versucht, lass diese Seite also geöffnet.",
     description:
-      "Body while a deletion waits for the final usage to be charged (BILLING_SETTLING)",
+      "Body while a deletion, or the removal of the workspace's card, waits for the final usage to be charged (BILLING_SETTLING)",
   },
   "common.billingSettlingTimeout": {
     message:
-      "Die abschließende Nutzung wird noch verarbeitet. Versuche das Löschen in einigen Minuten erneut.",
+      "Die abschließende Nutzung wird noch verarbeitet. Versuche es in einigen Minuten erneut.",
     description:
-      "Deletion error after BILLING_SETTLING retries ran out (about three minutes)",
+      "Error after BILLING_SETTLING retries ran out (about three minutes)",
   },
   "common.balanceDueTitle": {
     message: "Offener Betrag",
@@ -1073,13 +1073,15 @@ const deCommon: Record<string, TranslationEntry> = {
   },
   "common.balanceDueAmount": {
     message:
-      "Dieser Workspace hat einen offenen Betrag von {amount}. Bezahle die Rechnung und lösche ihn dann erneut.",
-    description: "Balance-due deletion refusal with the amount",
+      "Dieser Workspace hat einen offenen Betrag von {amount}. Bezahle die Rechnung und versuche es dann erneut.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, with the amount",
   },
   "common.balanceDue": {
     message:
-      "Dieser Workspace hat einen offenen Betrag. Bezahle die Rechnung und lösche ihn dann erneut.",
-    description: "Balance-due deletion refusal without an amount",
+      "Dieser Workspace hat einen offenen Betrag. Bezahle die Rechnung und versuche es dann erneut.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, without an amount",
   },
   "common.balanceDueNamedAmount": {
     message:

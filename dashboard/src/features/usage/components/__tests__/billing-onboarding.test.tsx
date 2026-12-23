@@ -28,6 +28,7 @@ const baseReadiness = {
   paymentMethodRequired: false,
   paymentMethodOnboardingRequired: false,
   paymentMethodRejection: "" as const,
+  paymentMethodLockedUntil: "",
   lifecycle: {
     status: "healthy",
     reason: "",

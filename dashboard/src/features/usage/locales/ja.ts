@@ -472,6 +472,99 @@ const jaUsage: Record<string, TranslationEntry> = {
     message: "お支払い方法がありません",
     description: "Shown when the workspace has no payment method",
   },
+  "usage.paymentMethodRemove": {
+    message: "カードを削除",
+    description:
+      "Button that opens the Remove card dialog, and its submit (Render's Remove Card, w10/m1209)",
+  },
+  "usage.paymentMethodRemoveCharges": {
+    message:
+      "未請求の使用量は先にこのカードへ請求されます。その後、登録済みのお支払い方法はすべて削除されます。",
+    description:
+      "Remove card dialog: unbilled usage is paid with the card before it goes",
+  },
+  "usage.paymentMethodRemoveWait": {
+    message: "{date} から再びカードを追加できます。",
+    description:
+      "Remove card dialog: when a card can be added again; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveConfirm": {
+    message:
+      "カードを削除すると、{date} を過ぎるまで有料のサービスと機能を作成・復元できないことを理解しました",
+    description:
+      "Render's checkbox sentence that arms Remove card; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveInUse": {
+    message:
+      "ワークスペースに稼働中の有料サービスがある間は、有効なカードが必要です。カードを削除するには、有料サービスをダウングレード、一時停止、または削除してください。",
+    description:
+      "Render's refusal while something in the workspace is still billed",
+  },
+  "usage.paymentMethodRemoveInUsePlan": {
+    message:
+      "カードを削除するには、このワークスペースを Hobby プランに変更してください。",
+    description:
+      "Refusal to remove the card while the workspace's plan is all it pays for",
+  },
+  "usage.paymentMethodRemoveInUseStorage": {
+    message:
+      "ディスク、Postgres データベース、Key Value インスタンスは、一時停止中でもカードが必要です。代わりに削除してください。",
+    description:
+      "Note under the refusal when a disk, a Postgres database or a Key Value instance causes it, which suspending does not lift",
+  },
+  "usage.paymentMethodRemoveError": {
+    message: "カードを削除できませんでした。もう一度お試しください。",
+    description: "Fallback error when the card could not be removed",
+  },
+  "usage.paymentMethodRemoved": {
+    message: "カードを削除しました。{date} から別のカードを追加できます。",
+    description:
+      "Toast after the card was removed; {date} is when another can be added",
+  },
+  "usage.paymentMethodLocked": {
+    message:
+      "このワークスペースのカードは削除されました。{date} からお支払い方法を追加できます。",
+    description:
+      "Alert, and tooltip of the disabled Add payment method button, after the workspace removed its card; {date} is when another can be added",
+  },
+  "usage.billedKind.service": {
+    message: "サービス",
+    description:
+      "Kind of a billed resource that keeps the card on file: a paid service",
+  },
+  "usage.billedKind.disk": {
+    message: "ディスク",
+    description: "Kind of a billed resource: a service's persistent disk",
+  },
+  "usage.billedKind.postgres": {
+    message: "Postgres",
+    description: "Kind of a billed resource: a Postgres database",
+  },
+  "usage.billedKind.key_value": {
+    message: "Key Value",
+    description: "Kind of a billed resource: a Key Value instance",
+  },
+  "usage.billedKind.custom_domains": {
+    message: "カスタムドメイン",
+    description:
+      "Kind of a billed resource: custom domains above the plan's included number",
+  },
+  "usage.billedKind.workspace_plan": {
+    message: "ワークスペースプラン",
+    description: "Kind of a billed resource: a workspace plan above Hobby",
+  },
+  "usage.billedKind.sandbox": {
+    message: "サンドボックス",
+    description: "Kind of a billed resource: a running sandbox",
+  },
+  "usage.billedKind.sandbox_snapshot": {
+    message: "サンドボックスのスナップショット",
+    description: "Kind of a billed resource: the stored image of a sandbox",
+  },
+  "usage.billedKind.agent_session": {
+    message: "エージェントセッション",
+    description: "Kind of a billed resource: an active agent session",
+  },
   "usage.billingEmailTitle": {
     message: "請求先メールアドレス",
     description:

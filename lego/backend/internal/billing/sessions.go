@@ -277,6 +277,9 @@ func (c *StripeClient) CompleteCheckoutSession(ctx context.Context, eventSession
 	if err != nil {
 		return err
 	}
+	if refused, err := c.refuseLockedCard(ctx, checkout.workspaceID, paymentMethod.ID); err != nil || refused {
+		return err
+	}
 	// ADR091 D10.5–D10.6: a refused card is detached and never bound; the
 	// event is acknowledged, since a retry could never bind it.
 	reason, err := c.cardRejection(ctx, paymentMethod)

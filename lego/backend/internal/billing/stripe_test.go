@@ -140,6 +140,11 @@ type billingStateStoreFake struct {
 	settling           map[string]time.Time
 	present            []bool
 	presentErr         error
+	eligibility        store.PaymentEligibility
+}
+
+func (f *billingStateStoreFake) PaymentEligibility(context.Context, string) (store.PaymentEligibility, error) {
+	return f.eligibility, nil
 }
 
 func (f *billingStateStoreFake) SetPaymentMethodPresent(_ context.Context, _ string, present bool, _ time.Time) error {

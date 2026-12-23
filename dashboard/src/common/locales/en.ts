@@ -1045,15 +1045,15 @@ const enCommon: Record<string, TranslationEntry> = {
   },
   "common.billingSettlingDescription": {
     message:
-      "bex is charging the final usage before deleting. This can take a minute or two; it retries automatically, so keep this page open.",
+      "bex is charging the final usage first. This can take a minute or two; it retries automatically, so keep this page open.",
     description:
-      "Body while a deletion waits for the final usage to be charged (BILLING_SETTLING)",
+      "Body while a deletion, or the removal of the workspace's card, waits for the final usage to be charged (BILLING_SETTLING)",
   },
   "common.billingSettlingTimeout": {
     message:
-      "The final usage is still being processed. Try deleting again in a few minutes.",
+      "The final usage is still being processed. Try again in a few minutes.",
     description:
-      "Deletion error after BILLING_SETTLING retries ran out (about three minutes)",
+      "Error after BILLING_SETTLING retries ran out (about three minutes)",
   },
   "common.balanceDueTitle": {
     message: "Unpaid balance",
@@ -1062,13 +1062,15 @@ const enCommon: Record<string, TranslationEntry> = {
   },
   "common.balanceDueAmount": {
     message:
-      "This workspace has an unpaid balance of {amount}. Pay the invoice, then delete it again.",
-    description: "Balance-due deletion refusal with the amount",
+      "This workspace has an unpaid balance of {amount}. Pay the invoice, then try again.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, with the amount",
   },
   "common.balanceDue": {
     message:
-      "This workspace has an unpaid balance. Pay the invoice, then delete it again.",
-    description: "Balance-due deletion refusal without an amount",
+      "This workspace has an unpaid balance. Pay the invoice, then try again.",
+    description:
+      "Balance-due refusal of a workspace's deletion, or of removing its card, without an amount",
   },
   "common.balanceDueNamedAmount": {
     message:

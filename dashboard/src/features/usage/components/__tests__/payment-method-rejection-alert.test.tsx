@@ -61,9 +61,7 @@ describe("PaymentMethodRejectionAlert (ADR091 D10.5–D10.6)", () => {
       screen.getByText("不接受预付卡；请添加信用卡或借记卡。"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "此工作区有 $3.00 的未付余额。请先支付账单，然后重新删除。",
-      ),
+      screen.getByText("此工作区有 $3.00 的未付余额。请先支付账单，然后重试。"),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /支付账单/ })).toHaveAttribute(
       "target",

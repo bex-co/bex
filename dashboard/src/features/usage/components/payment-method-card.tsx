@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { ReactNode } from "react";
 import { CreditCard, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import { Badge } from "@/common/components/ui/badge";
@@ -31,7 +32,9 @@ import {
   type BillingReadiness,
   type UseBillingOnboardingResult,
 } from "../hooks/use-billing-onboarding";
+import { useCardWait } from "../hooks/use-card-wait";
 import { BillingStatusAlerts } from "./billing-lifecycle-alert";
+import { RemoveCard } from "./remove-card";
 
 /**
  * The payment method on file, plus the two hosted actions that change it.
@@ -78,6 +81,8 @@ export interface PaymentMethodCardViewProps {
   canManageBilling: boolean;
   /** Disable-with-reason copy (role denial or grant recovery). */
   billingReason?: string;
+  /** Remove card, shown beside the other actions while a card is on file. */
+  removeCard?: ReactNode;
   /** Heading element for the card title; defaults to "h2" for top-level /billing. */
   titleAs?: "h2" | "h3" | "div";
 }
@@ -91,12 +96,15 @@ export function PaymentMethodCardView({
   onPortal,
   canManageBilling,
   billingReason,
+  removeCard,
   titleAs = "h2",
 }: PaymentMethodCardViewProps) {
   const { t } = useTranslations();
+  const cardWait = useCardWait(readiness);
   const reason =
     billingReason ??
-    (canManageBilling ? undefined : t("capabilities.reasonCanManageBilling"));
+    (canManageBilling ? cardWait : t("capabilities.reasonCanManageBilling"));
+  const canAddCard = canManageBilling && !cardWait;
   const testMode = readiness?.mode === "test";
   const brand = brandLabel(readiness?.paymentMethodBrand ?? "");
   const last4 = readiness?.paymentMethodLast4 ?? "";
@@ -142,7 +150,7 @@ export function PaymentMethodCardView({
               update={{
                 onUpdatePayment: onCheckout,
                 busy: checkoutBusy,
-                canManageBilling,
+                canManageBilling: canAddCard,
                 reason,
               }}
             />
@@ -150,7 +158,7 @@ export function PaymentMethodCardView({
               <PermissionTooltip reason={reason}>
                 <Button
                   loading={checkoutBusy}
-                  disabled={!canManageBilling}
+                  disabled={!canAddCard}
                   onClick={onCheckout}
                   variant={readiness.paymentMethodReady ? "outline" : "default"}
                 >
@@ -164,7 +172,7 @@ export function PaymentMethodCardView({
                   variant="outline"
                   loading={portalBusy}
                   disabled={
-                    !canManageBilling ||
+                    !canAddCard ||
                     !readiness.customerReady ||
                     !readiness.subscriptionReady
                   }
@@ -173,6 +181,7 @@ export function PaymentMethodCardView({
                   {t("usage.billingOpenPortal")}
                 </Button>
               </PermissionTooltip>
+              {readiness.paymentMethodReady ? removeCard : null}
             </div>
             <p className="text-xs text-muted-foreground">
               {t("usage.billingHostedNote")}
@@ -185,21 +194,25 @@ export function PaymentMethodCardView({
 }
 
 export function PaymentMethodCard() {
-  return <PaymentMethodCardFor billing={useBillingOnboarding()} />;
+  return <PaymentMethodCardFor billing={useBillingOnboarding()} removable />;
 }
 
 /** The card over a billing state its page already holds (Render's plan pages,
  *  whose Stripe sessions come back to the plan page; w3/m708). */
 export function PaymentMethodCardFor({
   billing: state,
+  removable = false,
   titleAs,
 }: {
   billing: UseBillingOnboardingResult;
+  /** Offers Remove card: the Billing page only, as on Render. */
+  removable?: boolean;
   titleAs?: "h2" | "h3" | "div";
 }) {
   const { t } = useTranslations();
   const capabilities = useCapabilities();
   const reasonKey = capabilities.reasonKey("can_manage_billing");
+  const reason = reasonKey ? t(reasonKey) : undefined;
   return (
     <PaymentMethodCardView
       readiness={state.readiness}
@@ -209,7 +222,20 @@ export function PaymentMethodCardFor({
       onCheckout={() => void state.openCheckout()}
       onPortal={() => void state.openPortal()}
       canManageBilling={capabilities.canManageBilling}
-      billingReason={reasonKey ? t(reasonKey) : undefined}
+      billingReason={reason}
+      removeCard={
+        removable && state.readiness ? (
+          <RemoveCard
+            workspaceId={state.readiness.workspaceId}
+            reason={
+              capabilities.canManageBilling
+                ? undefined
+                : (reason ?? t("capabilities.reasonCanManageBilling"))
+            }
+            onRemoved={() => void state.refetch()}
+          />
+        ) : undefined
+      }
       titleAs={titleAs}
     />
   );

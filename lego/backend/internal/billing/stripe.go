@@ -204,6 +204,9 @@ type BillingStateStore interface {
 	// MarkBillingSettling excuses the workspace's Subscription past_due until
 	// until; settle before delete calls it before its anchor reset.
 	MarkBillingSettling(ctx context.Context, workspaceID string, until time.Time) error
+	// PaymentEligibilityStore tells the webhooks a card the customer removed
+	// through bex from one Stripe lost, and when one can be added again.
+	PaymentEligibilityStore
 }
 
 // compile-time check: the Stripe sink satisfies the emitter's Ingester seam,

@@ -724,11 +724,12 @@ func NewPaymentRequiredError() *CodedError {
 
 // CodeBillingBalanceDue refuses an operation while the workspace owes an
 // unpaid balance (ADR091 D10.3–D10.4): the agent-model mint, and workspace and
-// account deletion when settling the unbilled usage failed to charge.
+// account deletion and the card's removal when settling the unbilled usage
+// failed to charge.
 const CodeBillingBalanceDue = "BILLING_BALANCE_DUE"
 
-// BalanceDue describes the unpaid invoice a BILLING_BALANCE_DUE deletion
-// refusal points at. HostedInvoiceURL is Stripe's hosted payment page for it.
+// BalanceDue describes the unpaid invoice a BILLING_BALANCE_DUE refusal points
+// at. HostedInvoiceURL is Stripe's hosted payment page for it.
 type BalanceDue struct {
 	WorkspaceID      string
 	InvoiceID        string
@@ -737,34 +738,73 @@ type BalanceDue struct {
 	Currency         string
 }
 
-// NewBillingBalanceDueError is the one deletion refusal for an unpaid balance
-// (ADR091 D10.4, ADR086): a 409, because deleting is valid but the workspace's
-// unpaid balance makes it unsafe. REST carries the params in its body, GraphQL
-// in extensions, and MCP reads the payment link in the message.
+// NewBillingBalanceDueError is the one refusal of a deletion or a card's
+// removal for an unpaid balance (ADR091 D10.4, ADR086): a 409, because the
+// action is valid but the workspace's unpaid balance makes it unsafe. REST
+// carries the params in its body, GraphQL in extensions, and MCP reads the
+// payment link in the message.
 func NewBillingBalanceDueError(due BalanceDue) *CodedError {
 	params := map[string]any{"workspaceId": due.WorkspaceID, "amountDueCents": due.AmountDueCents, "currency": due.Currency}
 	if due.InvoiceID != "" {
 		params["invoiceId"] = due.InvoiceID
 	}
-	msg := "this workspace has an unpaid balance; pay the outstanding invoice, then retry the deletion"
+	msg := "this workspace has an unpaid balance; pay the outstanding invoice, then try again"
 	if due.HostedInvoiceURL != "" {
 		params["hostedInvoiceUrl"] = due.HostedInvoiceURL
-		msg = "this workspace has an unpaid balance; pay the outstanding invoice at " + due.HostedInvoiceURL + ", then retry the deletion"
+		msg = "this workspace has an unpaid balance; pay the outstanding invoice at " + due.HostedInvoiceURL + ", then try again"
 	}
 	return NewConflictError(CodeBillingBalanceDue, msg, params)
 }
 
-// CodeBillingSettling refuses a deletion whose final usage Stripe has not
-// finished aggregating yet (ADR091 D10.4): retryable, nothing was charged or
-// torn down.
+// CodeBillingSettling refuses a deletion or a card's removal whose final usage
+// Stripe has not finished aggregating yet (ADR091 D10.4): retryable, nothing
+// was charged, torn down or detached.
 const CodeBillingSettling = "BILLING_SETTLING"
 
-// NewBillingSettlingError is the retryable 503 a deletion returns while the
+// NewBillingSettlingError is the retryable 503 a settle returns while the
 // usage it just exported is still being aggregated by Stripe.
 func NewBillingSettlingError(workspaceID string) *CodedError {
 	return NewUnavailableError(CodeBillingSettling,
-		"Final usage is still being processed; try deleting again in a minute",
+		"Final usage is still being processed; try again in a minute",
 		map[string]any{"workspaceId": workspaceID})
+}
+
+// PaymentMethodDate is how a refusal writes the day a card can be added again.
+func PaymentMethodDate(at time.Time) string { return at.UTC().Format("January 2, 2006") }
+
+// NewPaymentRequiredUntilError is NewPaymentRequiredError for a workspace that
+// removed its card and cannot add one before until (ADR046 § 7): the same code,
+// but no Checkout to offer.
+func NewPaymentRequiredUntilError(until time.Time) *CodedError {
+	return &CodedError{
+		Code:     PaymentRequiredCode,
+		Params:   map[string]any{"paymentMethodLockedUntil": until.UTC().Format(time.RFC3339)},
+		sentinel: ErrPaymentRequired,
+		msg: "Payment information is required for paid plans. This workspace's payment method was removed, and a new one can be added from " +
+			PaymentMethodDate(until) + ".",
+	}
+}
+
+// CodePaymentMethodLocked refuses adding a payment method before the wait that
+// follows removing one is over.
+const CodePaymentMethodLocked = "PAYMENT_METHOD_LOCKED"
+
+// NewPaymentMethodLockedError is the refusal of a Checkout or a billing portal
+// session until a payment method can be added again.
+func NewPaymentMethodLockedError(until time.Time) *CodedError {
+	return NewConflictError(CodePaymentMethodLocked,
+		"This workspace's payment method was removed; a new one can be added from "+PaymentMethodDate(until),
+		map[string]any{"paymentMethodLockedUntil": until.UTC().Format(time.RFC3339)})
+}
+
+// CodePaymentMethodRemovalInProgress refuses a second removal, and adding a
+// card, while a removal of the workspace's card runs.
+const CodePaymentMethodRemovalInProgress = "PAYMENT_METHOD_REMOVAL_IN_PROGRESS"
+
+// NewPaymentMethodRemovalInProgressError is that refusal; it clears by itself.
+func NewPaymentMethodRemovalInProgressError() *CodedError {
+	return NewConflictError(CodePaymentMethodRemovalInProgress,
+		"This workspace's payment method is being removed; try again in a minute", nil)
 }
 
 type settledBalanceKey struct{}

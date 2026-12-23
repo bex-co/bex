@@ -105,7 +105,14 @@ func (c *StripeClient) RecordPortalPaymentMethodChange(ctx context.Context, even
 	if !found || current != customer.ID {
 		return nil
 	}
-	if c.audit != nil {
+	// A removal through bex audited itself, by the member who asked for it.
+	audited := false
+	if customerDefaultPaymentMethod(&snapshot) == "" {
+		if audited, err = c.removedThroughBex(ctx, workspaceID); err != nil {
+			return err
+		}
+	}
+	if c.audit != nil && !audited {
 		caller, method := portalOpener(snapshot.Metadata, time.Unix(event.Created, 0))
 		if err := c.auditPaymentMethodChange(ctx, ids.Derive(ids.Audit, "customer-updated", event.ID), workspaceID, caller, method); err != nil {
 			return err

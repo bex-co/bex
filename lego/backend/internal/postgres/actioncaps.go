@@ -97,7 +97,9 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 			restartPre = billing()
 		}
 	}
-	suspendPre, resumePre := core.LifecyclePreconditions(d.Spec.Suspended, d.Spec.Suspended, isProtected, resume, billing)
+	suspendPre, resumePre := core.LifecyclePreconditions(d.Spec.Suspended, d.Spec.Suspended, isProtected, resume, func() string {
+		return core.BillingPrecondition(s.RequireResumeBilling(ctx, d.Labels[core.LabelTenant], core.PaidPlan(d.Spec.Plan)))
+	})
 	if recoveryFailed {
 		suspendPre, resumePre = core.PrecondRecoveryFailed, core.PrecondRecoveryFailed
 	}

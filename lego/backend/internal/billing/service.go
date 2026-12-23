@@ -65,6 +65,10 @@ type Readiness struct {
 	// False for a workspace that never added one, and wherever paid intent
 	// passes (the gate off, or an excluded or comped workspace).
 	PaymentMethodRemoved bool `json:"paymentMethodRemoved"`
+	// PaymentMethodLockedUntil is when a payment method can be added again after
+	// the workspace removed its own (RFC 3339): the 1st of the next month, as on
+	// Render. Empty when one can be added now.
+	PaymentMethodLockedUntil string `json:"paymentMethodLockedUntil,omitempty"`
 	// PaymentMethodRejection is why the last card offered was refused at
 	// binding (ADR091 D10.5–D10.6): "prepaid_card" or "unpaid_balance"; empty
 	// when none is pending. Cleared once a card binds.
@@ -140,6 +144,9 @@ type Service struct {
 	// Eligibility is the payment-eligibility read, which also carries the
 	// card refusal at binding (ADR091 D10.5–D10.6); nil reports none.
 	Eligibility PaymentEligibilityStore
+	// Removal takes the workspace's card off bex (w10/m1209); nil answers
+	// ErrBillingUnavailable.
+	Removal *PaymentMethodRemoval
 	// Info reads and writes billing info on the workspace's Stripe Customer
 	// (w6/m628); nil answers ErrBillingUnavailable.
 	Info BillingInfoProvider
@@ -188,6 +195,13 @@ func (s *Service) Status(ctx context.Context, workspaceID string) (Readiness, er
 			return Readiness{}, core.HideCause(core.ErrBillingUnavailable, fmt.Errorf("payment eligibility: %w", err))
 		}
 		status.PaymentMethodRejection = eligibility.Rejection
+		if eligibility.LockedUntil != nil {
+			status.PaymentMethodLockedUntil = eligibility.LockedUntil.UTC().Format(time.RFC3339)
+		}
+		if eligibility.Removing {
+			// Refused for the seconds a removal takes, which is not sign-up.
+			status.PaymentMethodOnboardingRequired = false
+		}
 		if s.Payment != nil && eligibility.RemovalRefusesPaidIntent() {
 			status.PaymentMethodRemoved = true
 			status.PaymentMethodOnboardingRequired = false
@@ -259,6 +273,9 @@ func (s *Service) Checkout(ctx context.Context, workspaceID string, req Checkout
 	if err := s.AuthorizeFresh(ctx, core.RelCanManageBilling); err != nil {
 		return HostedSession{}, err
 	}
+	if err := s.cardLocked(ctx, tenantID); err != nil {
+		return HostedSession{}, err
+	}
 	session, err := s.Provider.CreateCheckoutSession(ctx, tenantID, req)
 	if err != nil {
 		return HostedSession{}, classifyProviderError(err)
@@ -274,6 +291,9 @@ func (s *Service) Portal(ctx context.Context, workspaceID string, req PortalRequ
 	// codex round-8 #8: same class as Checkout — the Portal Session is a durable
 	// financial surface, re-asserted uncached.
 	if err := s.AuthorizeFresh(ctx, core.RelCanManageBilling); err != nil {
+		return HostedSession{}, err
+	}
+	if err := s.cardLocked(ctx, tenantID); err != nil {
 		return HostedSession{}, err
 	}
 	session, err := s.Provider.CreatePortalSession(ctx, tenantID, req)

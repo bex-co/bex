@@ -216,7 +216,7 @@ func (e *Emitter) ExportWorkspace(ctx context.Context, usage SettleUsageStore, w
 		}
 		if done := e.emitRows(ctx, rows, now, map[string]bool{workspaceID: true}); done < len(rows) {
 			e.Metrics.Operation("settle_export", "error")
-			return fmt.Errorf("exported %d of %d pending usage rows; retry the deletion", done, len(rows))
+			return fmt.Errorf("exported %d of %d pending usage rows; try again", done, len(rows))
 		}
 		e.Metrics.Operation("settle_export", "success")
 		if len(rows) < limit {
@@ -616,7 +616,7 @@ func (c *StripeClient) chargeInvoices(ctx context.Context, workspaceID string, i
 	}
 	if due != nil {
 		c.metrics.Operation("settle_charge", "declined")
-		log.Printf("billing: settle before delete of %s refused: invoice %s is unpaid", workspaceID, due.InvoiceID)
+		log.Printf("billing: settle of %s refused: invoice %s is unpaid", workspaceID, due.InvoiceID)
 		return core.NewBillingBalanceDueError(*due)
 	}
 	c.metrics.Operation("settle_charge", "success")

@@ -61,6 +61,11 @@ var billingReadinessGQLType = graphql.NewObject(graphql.ObjectConfig{
 			return r.PaymentMethodOnboardingRequired
 		}),
 		"paymentMethodRemoved": gqlutil.BoolField(func(r Readiness) any { return r.PaymentMethodRemoved }),
+		"paymentMethodLockedUntil": &graphql.Field{
+			Type:        graphql.String,
+			Description: "When a payment method can be added again after the workspace removed its own (RFC 3339); null when one can be added now.",
+			Resolve:     gqlutil.OptionalStrField(func(r Readiness) any { return r.PaymentMethodLockedUntil }).Resolve,
+		},
 		"paymentMethodRejection": gqlutil.Typed(paymentMethodRejectionGQLEnum, func(r Readiness) any {
 			if r.PaymentMethodRejection == "" {
 				return nil
@@ -224,6 +229,14 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.Checkout(p.Context, gqlutil.Str(p.Args, "workspaceId"), CheckoutRequest{SuccessURL: gqlutil.Str(p.Args, "successUrl"), CancelURL: gqlutil.Str(p.Args, "cancelUrl")})
+			},
+		},
+		"removeWorkspacePaymentMethod": &graphql.Field{
+			Type:        billingReadinessGQLType,
+			Description: "Remove the workspace's payment method, after charging its unbilled usage to it. Refused with PAYMENT_METHOD_IN_USE while something in the workspace is billed (extensions.resources names it), BILLING_BALANCE_DUE when the charge failed, and the retryable BILLING_SETTLING while the usage is still counted. No payment method can be added again until paymentMethodLockedUntil.",
+			Args:        billingWorkspaceArg(),
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.RemovePaymentMethod(p.Context, gqlutil.Str(p.Args, "workspaceId"))
 			},
 		},
 		// setWorkspaceBillingInfo replaces the billing info every later

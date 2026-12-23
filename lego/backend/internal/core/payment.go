@@ -35,6 +35,18 @@ func FreeWebService(serviceType, plan string) bool {
 	return !PaidPlan(plan) && (serviceType == "" || serviceType == appv1alpha1.TypeWebService)
 }
 
+// PaidServicePlan reports a service of serviceType that bills while it runs on
+// plan: every one but a static site and a Free web service.
+func PaidServicePlan(serviceType, plan string) bool {
+	return serviceType != appv1alpha1.TypeStaticSite && !FreeWebService(serviceType, plan)
+}
+
+// PaidService reports a service that bills while it runs, on the plan its
+// instances run or on the one its next deploy, or a resume, applies.
+func PaidService(a *appv1alpha1.App) bool {
+	return PaidServicePlan(a.Spec.Type, a.RunningTier()) || PaidServicePlan(a.Spec.Type, a.Spec.Tier)
+}
+
 // DefaultPaidComputeTier is the cheapest paid rung of the compute ladder — the
 // catalog is ordered smallest-first, so the first non-free id is the tier a
 // plan-less service falls to (starter, Render's 0.5c-512mb). The catalog-default

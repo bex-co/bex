@@ -92,6 +92,8 @@ var savedPlanReads = map[string]savedPlanRead{
 	"apps.blueprintKeptTier":                 {1, "an entry that leaves out plan keeps the saved plan its sync's deploy applies (w5/m931)"},
 	"apps.Service.checkStackMaintenanceMode": {2, "a service whose saved plan is already Free keeps a Maintenance Mode page URL stored before the rule (w5/m931)"},
 
+	"core.PaidService": {1, "a service bills, and needs a card to resume, while its saved or its running plan is paid (w10/m1209)"},
+
 	// Not product code.
 	"rendertest.Stamped": {2, "a test fixture gets the plan bex-api's create saves when none is asked for"},
 }

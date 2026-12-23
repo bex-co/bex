@@ -1086,8 +1086,9 @@ const freeInstanceUsageRows = `
 			  AND quantity > 0 AND month = ($1::timestamptz AT TIME ZONE 'UTC')::date`
 
 // MonthUsage is one workspace's month-to-date quantity of a metered kind and
-// whether it can buy more than its plan includes: a payment method, or comped
-// (the outbox read's selectPendingUsage applies the same rule).
+// whether it can buy more than its plan includes: a payment method the customer
+// has not removed (RecordPaymentMethodRemoval), or comped (the outbox read's
+// selectPendingUsage applies the same rule).
 type MonthUsage struct {
 	WorkspaceID string
 	Quantity    int64
@@ -1192,7 +1193,7 @@ func monthUsageQuery(kind, workspaceHourly string) string {
 	}
 	return `
 		SELECT u.workspace_id, u.quantity,
-		       (t.billing_comped OR m.payment_method_bound_at IS NOT NULL), t.pipeline_spend_limit_cents
+		       (t.billing_comped OR (m.payment_method_bound_at IS NOT NULL AND m.payment_method_locked_until IS NULL)), t.pipeline_spend_limit_cents
 		FROM (
 			SELECT workspace_id, SUM(quantity)::bigint AS quantity
 			FROM (

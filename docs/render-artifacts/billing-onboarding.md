@@ -22,9 +22,9 @@ The API-first expansion is intentional under ADR008, not a claim that Render exp
 
 ## Cross-surface evidence
 
-- REST: `GET /v1/workspaces/{workspaceId}/billing`, `POST …/checkout-session`, `POST …/portal-session`.
-- GraphQL: `workspaceBillingReadiness`, `createBillingCheckoutSession`, `createBillingPortalSession`.
-- MCP: `get_billing_readiness`, `create_billing_checkout_session`, `create_billing_portal_session`.
+- REST: `GET /v1/workspaces/{workspaceId}/billing`, `POST …/checkout-session`, `POST …/portal-session`, `DELETE …/payment-method` (w10/m1209).
+- GraphQL: `workspaceBillingReadiness`, `createBillingCheckoutSession`, `createBillingPortalSession`, `removeWorkspacePaymentMethod`.
+- MCP: `get_billing_readiness`, `create_billing_checkout_session`, `create_billing_portal_session`, `remove_payment_method`.
 - Dashboard: Usage → Billing setup, using the GraphQL operations and existing Kratos HttpOnly session.
 - `internal/billing/service_test.go` drives all three adapters against one readiness value and verifies authorization before provider access.
 

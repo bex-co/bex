@@ -2561,6 +2561,7 @@ type Mutation {
   removeOrganizationMember(organizationId: String!, userId: String): Boolean
   removeSlackAuth(ownerId: String): Boolean!
   removeWorkspaceMember(userId: String, workspaceId: String!): String
+  removeWorkspacePaymentMethod(workspaceId: String!): WorkspaceBillingReadiness
   renameDatabase(confirm: String, dryRun: Boolean, id: String!, name: String!): Database
   renameEnvGroup(confirm: String, id: String!, name: String!): EnvGroup
   renameEnvironment(confirm: String, id: String!, name: String!): Environment
@@ -4313,6 +4314,7 @@ type WorkspaceBillingReadiness {
   mode: String
   paymentMethodBrand: String
   paymentMethodLast4: String
+  paymentMethodLockedUntil: String
   paymentMethodOnboardingRequired: Boolean
   paymentMethodReady: Boolean
   paymentMethodRejection: PaymentMethodRejection

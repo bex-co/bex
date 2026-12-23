@@ -1537,7 +1537,9 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 		}
 		// ADR091 D10.4: workspace and account deletion settle the workspace's
 		// unbilled usage first and refuse on a declined charge.
-		deps.WorkspaceSettler = &billing.Settler{Emitter: emitter, Usage: st, Invoices: stripeClient}
+		settler := &billing.Settler{Emitter: emitter, Usage: st, Invoices: stripeClient}
+		deps.WorkspaceSettler = settler
+		deps.BillingRemoval = &billing.PaymentMethodRemoval{Store: st, Stripe: stripeClient, Settler: settler}
 		var lifecycle *billing.Lifecycle
 		if cfg.StripeDunningEnabled {
 			// The mode threads through so webhook events from the other mode

@@ -853,6 +853,17 @@ func (b *Base) RequireBillingFor(ctx context.Context, workspaceID string, paidIn
 	return b.RequireBillingMutation(ctx, workspaceID)
 }
 
+// RequireResumeBilling is the gate a Resume runs: every resume is refused while
+// dunning enforcement is active, and one of a paid resource also needs a
+// payment method, as Render restores no paid service of a workspace that
+// removed its card (ADR046 § 7).
+func (b *Base) RequireResumeBilling(ctx context.Context, workspaceID string, paid bool) error {
+	if err := b.RequireBillingMutation(ctx, workspaceID); err != nil || !paid {
+		return err
+	}
+	return b.RequirePaymentMethod(ctx, workspaceID)
+}
+
 // Now returns the (injectable) current time.
 func (b *Base) Now() time.Time {
 	if b.Clock != nil {

@@ -114,7 +114,7 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 		return s.view(d), nil
 	}
 	if !suspended {
-		if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
+		if err := s.RequireResumeBilling(ctx, d.Labels[core.LabelTenant], core.PaidPlan(d.Spec.Plan)); err != nil {
 			return PostgresView{}, err
 		}
 		if freeExpired(d) {

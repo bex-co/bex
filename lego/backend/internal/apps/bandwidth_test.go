@@ -25,6 +25,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -76,6 +77,7 @@ func TestBandwidthSuspensionRules(t *testing.T) {
 
 	// Last month's suspension never blocks a resume.
 	stale := sampleApp("old")
+	stale.Spec.Type, stale.Spec.Tier = appv1alpha1.TypeWebService, "free"
 	stale.Spec.Suspended = true
 	stale.Annotations = map[string]string{core.AnnotBandwidthSuspended: "2020-01"}
 	old, _ := newService(nil, stale)
@@ -138,6 +140,8 @@ func TestAResumeReadsTheBandwidthMeter(t *testing.T) {
 		t.Helper()
 		a := managedApp("web", "srv-1")
 		a.Labels[core.LabelTenant] = "tea-a"
+		// Free: a paid one would need a card to resume whatever the meter reads.
+		a.Spec.Type, a.Spec.Tier = appv1alpha1.TypeWebService, "free"
 		a.Spec.Suspended = true
 		a.Annotations = annotations
 		svc, cl := newService(&recordingStore{}, a)

@@ -147,6 +147,7 @@ var refusedAfterAuthorization = []struct{ verb, rest, graphql, mcp string }{
 // ("deferred inline by …"), or the test that proves its refusal records no
 // success row where this sweep's fixture cannot reach it.
 var heldElsewhere = map[string]string{
+	"billing.RemovePaymentMethod":           "deferred inline: AuditPaymentMethodRemoval records it once the card is detached",
 	"postgres.Failover":                     "deferred inline by 64a85fcee8 (w36/m843)",
 	"postgres.Suspend":                      "deferred inline by 64a85fcee8 (w36/m843)",
 	"postgres.Resume":                       "deferred inline by 64a85fcee8 (w36/m843)",

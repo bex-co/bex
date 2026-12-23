@@ -2370,7 +2370,7 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 		// Generic retained sandboxes and agent-session sandboxes share this
 		// trusted seam; the billing decision must be made immediately before the
 		// provider resume, not only in an outer REST/GraphQL adapter.
-		if err := s.RequireBillingMutation(ctx, ws); err != nil {
+		if err := s.RequireResumeBilling(ctx, ws, true); err != nil {
 			return err
 		}
 		// A resume needs a free slot in the sandbox's group, like the implicit one

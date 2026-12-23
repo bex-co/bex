@@ -467,6 +467,99 @@ const koUsage: Record<string, TranslationEntry> = {
     message: "결제 수단 없음",
     description: "Shown when the workspace has no payment method",
   },
+  "usage.paymentMethodRemove": {
+    message: "카드 제거",
+    description:
+      "Button that opens the Remove card dialog, and its submit (Render's Remove Card, w10/m1209)",
+  },
+  "usage.paymentMethodRemoveCharges": {
+    message:
+      "아직 청구되지 않은 사용량이 먼저 이 카드로 청구됩니다. 그런 다음 등록된 모든 결제 수단이 제거됩니다.",
+    description:
+      "Remove card dialog: unbilled usage is paid with the card before it goes",
+  },
+  "usage.paymentMethodRemoveWait": {
+    message: "{date}부터 카드를 다시 추가할 수 있습니다.",
+    description:
+      "Remove card dialog: when a card can be added again; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveConfirm": {
+    message:
+      "카드를 제거하면 {date} 이후까지 유료 서비스와 기능을 만들거나 복원할 수 없음을 이해합니다",
+    description:
+      "Render's checkbox sentence that arms Remove card; {date} is the 1st of the next month",
+  },
+  "usage.paymentMethodRemoveInUse": {
+    message:
+      "워크스페이스에 활성 상태의 유료 서비스가 있는 동안에는 유효한 카드가 있어야 합니다. 카드를 제거하려면 유료 서비스를 다운그레이드하거나 일시 중지하거나 삭제해야 합니다.",
+    description:
+      "Render's refusal while something in the workspace is still billed",
+  },
+  "usage.paymentMethodRemoveInUsePlan": {
+    message: "카드를 제거하려면 이 워크스페이스를 Hobby 플랜으로 변경하세요.",
+    description:
+      "Refusal to remove the card while the workspace's plan is all it pays for",
+  },
+  "usage.paymentMethodRemoveInUseStorage": {
+    message:
+      "디스크, Postgres 데이터베이스, Key Value 인스턴스는 일시 중지된 상태에서도 카드가 필요합니다. 대신 삭제하세요.",
+    description:
+      "Note under the refusal when a disk, a Postgres database or a Key Value instance causes it, which suspending does not lift",
+  },
+  "usage.paymentMethodRemoveError": {
+    message: "카드를 제거하지 못했습니다. 다시 시도하세요.",
+    description: "Fallback error when the card could not be removed",
+  },
+  "usage.paymentMethodRemoved": {
+    message:
+      "카드가 제거되었습니다. {date}부터 다른 카드를 추가할 수 있습니다.",
+    description:
+      "Toast after the card was removed; {date} is when another can be added",
+  },
+  "usage.paymentMethodLocked": {
+    message:
+      "이 워크스페이스의 카드가 제거되었습니다. {date}부터 결제 수단을 추가할 수 있습니다.",
+    description:
+      "Alert, and tooltip of the disabled Add payment method button, after the workspace removed its card; {date} is when another can be added",
+  },
+  "usage.billedKind.service": {
+    message: "서비스",
+    description:
+      "Kind of a billed resource that keeps the card on file: a paid service",
+  },
+  "usage.billedKind.disk": {
+    message: "디스크",
+    description: "Kind of a billed resource: a service's persistent disk",
+  },
+  "usage.billedKind.postgres": {
+    message: "Postgres",
+    description: "Kind of a billed resource: a Postgres database",
+  },
+  "usage.billedKind.key_value": {
+    message: "Key Value",
+    description: "Kind of a billed resource: a Key Value instance",
+  },
+  "usage.billedKind.custom_domains": {
+    message: "사용자 지정 도메인",
+    description:
+      "Kind of a billed resource: custom domains above the plan's included number",
+  },
+  "usage.billedKind.workspace_plan": {
+    message: "워크스페이스 플랜",
+    description: "Kind of a billed resource: a workspace plan above Hobby",
+  },
+  "usage.billedKind.sandbox": {
+    message: "샌드박스",
+    description: "Kind of a billed resource: a running sandbox",
+  },
+  "usage.billedKind.sandbox_snapshot": {
+    message: "샌드박스 스냅샷",
+    description: "Kind of a billed resource: the stored image of a sandbox",
+  },
+  "usage.billedKind.agent_session": {
+    message: "에이전트 세션",
+    description: "Kind of a billed resource: an active agent session",
+  },
   "usage.billingEmailTitle": {
     message: "청구 이메일",
     description:

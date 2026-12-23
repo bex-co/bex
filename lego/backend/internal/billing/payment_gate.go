@@ -50,5 +50,8 @@ func (g *PaymentGate) RequirePaymentMethod(ctx context.Context, workspaceID stri
 	if eligibility.AllowsPaidIntent() {
 		return nil
 	}
+	if eligibility.LockedUntil != nil {
+		return core.NewPaymentRequiredUntilError(*eligibility.LockedUntil)
+	}
 	return core.NewPaymentRequiredError()
 }

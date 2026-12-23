@@ -47,6 +47,16 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 		core.WriteJSON(w, http.StatusCreated, session)
 	})
+	// Remove the card (w10/m1209). Render's public API has no such route; its
+	// dashboard's Remove Card does this.
+	mux.HandleFunc("DELETE /v1/workspaces/{workspaceId}/billing/payment-method", func(w http.ResponseWriter, r *http.Request) {
+		status, err := s.RemovePaymentMethod(r.Context(), r.PathValue("workspaceId"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		core.WriteJSON(w, http.StatusOK, status)
+	})
 	// Billing info (w6/m628): the company name, address and VAT or tax ID
 	// every later invoice carries. PUT replaces all three.
 	mux.HandleFunc("GET /v1/workspaces/{workspaceId}/billing/info", func(w http.ResponseWriter, r *http.Request) {

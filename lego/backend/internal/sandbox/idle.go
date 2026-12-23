@@ -362,7 +362,7 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 // replica is already resuming it. Like the explicit verb, it stamps the
 // resume and restarts the runtime timeout (beforeResume, afterResume).
 func (s *Service) resumeForActivity(ctx context.Context, key, ws string, raw osSandbox) error {
-	if err := s.RequireBillingMutation(ctx, ws); err != nil {
+	if err := s.RequireResumeBilling(ctx, ws, true); err != nil {
 		return err
 	}
 	// The implicit resume needs a free slot in the sandbox's group, exactly as the

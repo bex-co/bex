@@ -58,6 +58,9 @@ export interface BillingReadiness {
    *  a PaymentMethodRejection ("PREPAID_CARD", "UNPAID_BALANCE"), or "" when
    *  none is pending. */
   paymentMethodRejection: PaymentMethodRejection | "";
+  /** When a payment method can be added again after the workspace removed its
+   *  own (RFC 3339, the 1st of the next month); "" when one can be added now. */
+  paymentMethodLockedUntil: string;
   lifecycle: BillingLifecycle;
   tax: BillingTaxReadiness;
 }
@@ -162,6 +165,7 @@ export function useBillingOnboarding({
       paymentMethodOnboardingRequired:
         raw.paymentMethodOnboardingRequired ?? false,
       paymentMethodRejection: raw.paymentMethodRejection ?? "",
+      paymentMethodLockedUntil: raw.paymentMethodLockedUntil ?? "",
       lifecycle: {
         status: raw.lifecycle?.status ?? "healthy",
         reason: raw.lifecycle?.reason ?? "",

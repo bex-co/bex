@@ -149,6 +149,8 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 			}
 		} else if s.requireHighEgressLifted(a) != nil {
 			resumePre = core.PrecondHighEgress
+		} else if core.PaidService(a) {
+			resumePre = core.BillingPrecondition(s.RequirePaymentMethod(ctx, a.Labels[core.LabelTenant]))
 		}
 	}
 	create := keyGrant(s.CanDecisionOn(ctx, core.RelCanCreate, workspace), core.KeyServicesManage)
