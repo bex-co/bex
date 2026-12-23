@@ -32,12 +32,6 @@ import {
 } from "@/features/metrics/lib/chart-events";
 
 /**
- * How many events Render's Metrics event timeline loads at most (`Ae` in
- * `events-loaded-tracking-*.js`, shared by services and datastores).
- */
-export const MAX_EVENT_TIMELINE_EVENTS = 2000;
-
-/**
  * How many rows the list mounts at first, and adds each time the reader
  * nears its end (w36/m1150): 2,000 rows of buttons is a slow mount and a
  * slow re-render on every poll, and a reader seldom scrolls past the first.
@@ -90,7 +84,7 @@ export function EventTimelinePanel({
   markers: readonly ChartEventMarker[];
   /** Nothing is read yet: the panel shows Render's skeleton. */
   loading: boolean;
-  /** The event read failed with no loaded events to show. */
+  /** The last event read failed; the markers are the ones loaded before. */
   error?: boolean;
   /** Epoch ms of the oldest loaded event while older ones are unread. */
   loadedFrom?: number;
@@ -251,8 +245,16 @@ export function EventTimelinePanel({
           >
             {ordered.length > 0 ? (
               <>
+                {error && (
+                  <p
+                    role="status"
+                    className="px-4 py-2 text-xs text-muted-foreground"
+                  >
+                    {t("metrics.refreshStale")}
+                  </p>
+                )}
                 {days.map((day) => (
-                  <div key={day[0].time}>
+                  <div key={new Date(day[0].time).toDateString()}>
                     <h4 className="sticky top-0 z-[1] border-b bg-background px-4 py-2 text-sm font-medium">
                       {formatDateLong(
                         new Date(day[0].time).toISOString(),

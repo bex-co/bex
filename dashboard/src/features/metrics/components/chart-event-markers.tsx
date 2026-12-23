@@ -39,6 +39,12 @@ export function EventLaneSlot() {
   return <div className="h-6" aria-hidden="true" />;
 }
 
+/** A cluster by its first event, not its x, which a live window moves on every
+ *  tick (w39/m2). */
+function clusterKey(cluster: MarkerCluster): string {
+  return cluster.markers[0].id;
+}
+
 /** Vertical dashed line per event cluster — rendered inside the chart SVG. */
 export const ChartEventLines = memo(function ChartEventLines({
   clusters,
@@ -52,7 +58,7 @@ export const ChartEventLines = memo(function ChartEventLines({
     <g>
       {clusters.map((c) => (
         <line
-          key={c.x}
+          key={clusterKey(c)}
           x1={c.x}
           x2={c.x}
           y1={PAD.top}
@@ -112,7 +118,7 @@ export const ChartEventStrip = memo(function ChartEventStrip({
   width: number;
 }) {
   const { t, i18n } = useTranslations();
-  const [active, setActive] = useState<number | null>(null);
+  const [active, setActive] = useState<string | null>(null);
   const zoom = useChartZoom();
   const selection = useChartEventSelection();
   const selectedTime = selection?.selectedTime;
@@ -130,7 +136,8 @@ export const ChartEventStrip = memo(function ChartEventStrip({
           : t("metrics.databaseEventMarkersLabel")
       }
     >
-      {clusters.map((cluster, i) => {
+      {clusters.map((cluster) => {
+        const key = clusterKey(cluster);
         const single = cluster.markers.length === 1 ? cluster.markers[0] : null;
         const count = cluster.markers.length;
         const zoomsHere = !single && zoom != null;
@@ -146,8 +153,8 @@ export const ChartEventStrip = memo(function ChartEventStrip({
         const focusProps = {
           className:
             "block rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          onFocus: () => setActive(i),
-          onBlur: () => setActive((cur) => (cur === i ? null : cur)),
+          onFocus: () => setActive(key),
+          onBlur: () => setActive((cur) => (cur === key ? null : cur)),
         };
         const badge = (
           <span
@@ -168,12 +175,14 @@ export const ChartEventStrip = memo(function ChartEventStrip({
             : null;
         return (
           <div
-            key={cluster.x}
+            key={key}
             role="listitem"
             className="absolute top-0 -translate-x-1/2"
             style={{ left: `${(cluster.x / width) * 100}%` }}
-            onPointerEnter={() => setActive(i)}
-            onPointerLeave={() => setActive((cur) => (cur === i ? null : cur))}
+            onPointerEnter={() => setActive(key)}
+            onPointerLeave={() =>
+              setActive((cur) => (cur === key ? null : cur))
+            }
           >
             {zoomsHere ? (
               <button
@@ -211,7 +220,7 @@ export const ChartEventStrip = memo(function ChartEventStrip({
                 {badge}
               </span>
             )}
-            {active === i && (
+            {active === key && (
               <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 w-max max-w-64 -translate-x-1/2 rounded-md border bg-popover px-2 py-1.5 text-xs shadow-sm">
                 {cluster.markers.map((marker) => (
                   <div key={marker.id} className="flex items-center gap-1.5">

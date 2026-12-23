@@ -11,7 +11,6 @@ const eventsState: {
   loadedFrom: number | undefined;
   error: Error | undefined;
 } = { events: [], loading: false, loadedFrom: undefined, error: undefined };
-const useEventsSpy = vi.fn();
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
   const actual =
@@ -20,12 +19,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   return { ...actual, Link: PlainLink };
 });
 
-vi.mock("../../hooks/use-service-events", () => ({
-  useServiceEvents: (serviceId: string, options: Record<string, unknown>) => {
-    useEventsSpy(serviceId, options);
-    return { ...eventsState, refetch: vi.fn() };
-  },
-}));
 vi.mock("@/features/metrics/hooks/use-selected-deploy", () => ({
   useSelectedDeploy: () => ({ state: "idle" }),
 }));
@@ -60,14 +53,14 @@ beforeEach(() => {
   eventsState.loading = false;
   eventsState.loadedFrom = undefined;
   eventsState.error = undefined;
-  useEventsSpy.mockReset();
 });
 
 describe("EventTimeline", () => {
-  it("reuses the shared service-events read with Render's 2,000 cap and shows a range-aware empty state and emptyStateEnd", async () => {
+  it("shows a range-aware empty state and emptyStateEnd", async () => {
     const onReset = vi.fn();
     render(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
@@ -81,13 +74,6 @@ describe("EventTimeline", () => {
       />,
     );
 
-    expect(useEventsSpy).toHaveBeenCalledWith("srv-web", {
-      limit: 100,
-      startTime: "2026-07-15T09:00:00Z",
-      endTime: "2026-07-15T10:00:00Z",
-      autoPaginate: true,
-      maxEvents: 2000,
-    });
     expect(screen.getByRole("status")).toHaveTextContent("No events");
     expect(screen.getByRole("status")).toHaveTextContent(
       "It’s been quiet for last 12 hours.",
@@ -109,6 +95,7 @@ describe("EventTimeline", () => {
     ];
     render(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         startTime="2026-07-14T00:00:00Z"
         endTime="2026-07-15T10:00:00Z"
@@ -136,6 +123,7 @@ describe("EventTimeline", () => {
     eventsState.loading = true;
     const { rerender } = render(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
@@ -150,6 +138,7 @@ describe("EventTimeline", () => {
     eventsState.error = new Error("boom");
     rerender(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
@@ -167,6 +156,7 @@ describe("EventTimeline", () => {
     eventsState.loadedFrom = Date.parse("2026-07-15T09:30:00Z");
     rerender(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
@@ -184,6 +174,7 @@ describe("EventTimeline", () => {
     eventsState.loadedFrom = Date.parse("2026-07-15T11:30:00Z");
     rerender(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
@@ -201,6 +192,7 @@ describe("EventTimeline", () => {
     const onHoverTime = vi.fn();
     render(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
@@ -243,6 +235,7 @@ describe("EventTimeline", () => {
     ];
     render(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         viewerEmail="me@example.com"
         startTime="2026-07-15T09:00:00Z"
@@ -306,6 +299,7 @@ describe("EventTimeline", () => {
     ];
     render(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
@@ -369,6 +363,7 @@ describe("EventTimeline", () => {
     ];
     render(
       <EventTimeline
+        feed={eventsState}
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
@@ -417,6 +412,7 @@ describe("EventTimeline's selected event", () => {
       <>
         <input aria-label="Search" />
         <EventTimeline
+          feed={eventsState}
           serviceId="srv-web"
           startTime={at("09:00")}
           endTime={at("10:00")}

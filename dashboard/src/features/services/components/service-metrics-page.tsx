@@ -65,12 +65,11 @@ import {
   eventTimelineFrameClass,
   useMetricsEventTimeline,
 } from "@/features/metrics/hooks/use-event-timeline-state";
-import { MAX_EVENT_TIMELINE_EVENTS } from "@/features/metrics/components/event-timeline-panel";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { formatTimeWindow } from "@/common/lib/format";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { EventTimeline } from "@/features/events/components/event-timeline";
-import { useServiceEvents } from "@/features/events/hooks/use-service-events";
+import { useServiceWindowEvents } from "@/features/events/hooks/use-service-window-events";
 import { useServer } from "@/features/services/hooks/use-server";
 import {
   isCron,
@@ -317,26 +316,14 @@ function ServiceMetricsCharts({
   // Chart event markers and timeline feed (Render parity, w37/m1064, w37/020):
   // one bounded 2,000-event read narrowed to the picked event types feeds both
   // every chart's markers and the side timeline panel.
-  const eventsFeed = useServiceEvents(serviceId, {
-    limit: 100,
+  const eventsFeed = useServiceWindowEvents(serviceId, {
     startTime: window.startTime,
     endTime: window.endTime,
+    windowKey: window.windowKey,
     type: eventTypeFilter,
     skip: noEventTypes,
-    autoPaginate: true,
-    maxEvents: MAX_EVENT_TIMELINE_EVENTS,
   });
-  const {
-    events,
-    loading: eventsLoading,
-    loadingMore: eventsLoadingMore,
-    hasMore: eventsHaveMore,
-    settled: eventsSettledProp,
-    error: eventsError,
-  } = eventsFeed;
-  const eventsSettled =
-    eventsSettledProp ??
-    (!eventsLoading && !eventsLoadingMore && !eventsHaveMore && !eventsError);
+  const { events, settled: eventsSettled } = eventsFeed;
   const markers = useMemo(
     () =>
       toChartEventMarkers(

@@ -715,6 +715,11 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "Cold-load state when a metrics read was shed (RATE_LIMITED / AUTH_OVERLOADED) with no cached series — transient, not 'metrics unavailable' (w4/m100)",
   },
+  "metrics.refreshStale": {
+    message: "Не удалось обновить. Показаны последние загруженные данные.",
+    description:
+      "Notice over a Metrics chart or the event timeline when a live refresh failed and the data already loaded stays on screen (w39/m2)",
+  },
   "metrics.chartStaleThrottled": {
     message:
       "Показаны кешированные данные — обновление после краткого ограничения",

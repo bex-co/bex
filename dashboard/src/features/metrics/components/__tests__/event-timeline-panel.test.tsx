@@ -5,8 +5,8 @@ import { useState } from "react";
 import {
   EVENT_TIMELINE_ROWS,
   EventTimelinePanel,
-  MAX_EVENT_TIMELINE_EVENTS,
 } from "../event-timeline-panel";
+import { MAX_EVENT_TIMELINE_EVENTS } from "@/features/metrics/lib/sliding-events";
 import type { ChartEventMarker } from "@/features/metrics/lib/chart-events";
 
 // w36/m1150: a Metrics page's timeline holds up to 2,000 events but mounts

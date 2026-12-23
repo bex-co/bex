@@ -131,84 +131,6 @@ describe("useServiceEvents", () => {
     );
   });
 
-  it("caps auto-pagination at maxEvents and reports loadedFrom and settled", async () => {
-    const first = [
-      event("evt-1", "c-1", "2026-07-18T00:03:00Z"),
-      event("evt-2", "c-2", "2026-07-18T00:02:00Z"),
-    ];
-    const second = [
-      event("evt-3", "c-3", "2026-07-18T00:01:00Z"),
-      event("evt-4", "c-4", "2026-07-18T00:00:30Z"),
-    ];
-    let data = { serviceEvents: first };
-    const fetchMore = vi.fn(
-      async ({
-        updateQuery,
-      }: {
-        updateQuery: (
-          previous: typeof data,
-          input: { fetchMoreResult: typeof data },
-        ) => typeof data;
-      }) => {
-        data = updateQuery(data, {
-          fetchMoreResult: { serviceEvents: second },
-        });
-        return { data: { serviceEvents: second } };
-      },
-    );
-    mockUseQuery.mockImplementation(() => ({
-      data,
-      loading: false,
-      error: undefined,
-      fetchMore,
-      refetch: vi.fn(),
-    }));
-
-    const { result, rerender } = renderHook(() =>
-      useServiceEvents("srv-web", {
-        limit: 2,
-        ...range,
-        autoPaginate: true,
-        maxEvents: 3,
-      }),
-    );
-    await waitFor(() => expect(fetchMore).toHaveBeenCalledTimes(1));
-    rerender();
-
-    await waitFor(() => expect(result.current.settled).toBe(true));
-    // Capped at 3 newest events; stops paging even though page 2 was full.
-    expect(result.current.events.map((item) => item.id)).toEqual([
-      "evt-1",
-      "evt-2",
-      "evt-3",
-    ]);
-    expect(fetchMore).toHaveBeenCalledTimes(1);
-    expect(result.current.loadedFrom).toBe(Date.parse("2026-07-18T00:01:00Z"));
-  });
-
-  it("leaves loadedFrom undefined and marks settled when the window exhausts under maxEvents", async () => {
-    const only = [event("evt-1", "c-1", "2026-07-18T00:03:00Z")];
-    mockUseQuery.mockReturnValue({
-      data: { serviceEvents: only },
-      loading: false,
-      error: undefined,
-      fetchMore: vi.fn(),
-      refetch: vi.fn(),
-    });
-
-    const { result } = renderHook(() =>
-      useServiceEvents("srv-web", {
-        limit: 100,
-        ...range,
-        autoPaginate: true,
-        maxEvents: 2000,
-      }),
-    );
-
-    await waitFor(() => expect(result.current.settled).toBe(true));
-    expect(result.current.loadedFrom).toBeUndefined();
-  });
-
   it("forwards a type filter to initial reads and fetchMore pages", async () => {
     const first = [event("evt-1", "c-1"), event("evt-2", "c-2")];
     const second = [event("evt-3", "c-3")];
@@ -268,7 +190,7 @@ describe("useServiceEvents", () => {
     );
   });
 
-  it("skips the query and settles empty when skip is true", () => {
+  it("skips the query and shows nothing when skip is true", () => {
     const fetchMore = vi.fn();
     mockUseQuery.mockReturnValue({
       data: { serviceEvents: [event("stale")] },
@@ -283,8 +205,6 @@ describe("useServiceEvents", () => {
         limit: 100,
         ...range,
         skip: true,
-        autoPaginate: true,
-        maxEvents: 2000,
       }),
     );
 
@@ -296,9 +216,7 @@ describe("useServiceEvents", () => {
     expect(result.current.events).toEqual([]);
     expect(result.current.loading).toBe(false);
     expect(result.current.hasMore).toBe(false);
-    expect(result.current.loadedFrom).toBeUndefined();
     expect(result.current.error).toBeUndefined();
-    expect(result.current.settled).toBe(true);
     expect(fetchMore).not.toHaveBeenCalled();
   });
 });

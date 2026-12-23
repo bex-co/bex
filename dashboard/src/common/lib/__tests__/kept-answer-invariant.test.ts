@@ -27,7 +27,7 @@ const EXEMPT: Record<string, string> = {
   "features/logs/hooks/use-build-log-window.ts LogsDocument":
     "a failed read replaces the log lines on purpose, as Render's does (w4/830)",
   "features/metrics/hooks/use-metrics.ts MetricsDocument":
-    "a live window's bounds move the variables, so the chart must keep its series across queries (w39/m2)",
+    "keeps its series with useHeldRead, across the window's moving variables (w39/m2)",
   "features/metrics/hooks/use-datastore-metrics.ts DatastoreMetricsDocument":
     "as use-metrics.ts (w39/m2)",
   "features/services/hooks/use-service-instances.ts ServiceInstancesDocument":

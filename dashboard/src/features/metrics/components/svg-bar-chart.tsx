@@ -332,7 +332,7 @@ function layoutBars(
     const time = formatTime(frame.time);
     let yCursor = baseline;
     return {
-      key: frame.time + i,
+      key: frame.time,
       time,
       ariaLabel: label(frame.total, time),
       selectable:

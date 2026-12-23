@@ -472,9 +472,11 @@ function DatastoreMetrics({
     loading: eventsLoading,
     settled: eventsSettled,
     loadedFrom,
+    error: eventsError,
   } = useDatabaseEvents(resource, {
     startTime: live.startTime,
     endTime: live.endTime,
+    windowKey: live.windowKey,
     include,
     skip: !isDatabase || noTypes,
   });
@@ -1204,6 +1206,7 @@ function DatastoreMetrics({
                 <EventTimelinePanel
                   markers={markers ?? []}
                   loading={eventsLoading}
+                  error={Boolean(eventsError)}
                   loadedFrom={loadedFrom}
                   quiet={t(`metrics.eventTimelineQuiet.${range.id}`)}
                   emptyStateEnd={

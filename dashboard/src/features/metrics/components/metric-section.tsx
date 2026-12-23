@@ -65,17 +65,25 @@ export function MetricSection({
   // to show gets a distinct error card — before w9/m86 it fell through to the
   // child chart's "No data in range" empty state, indistinguishable from a
   // genuinely empty window (the conflation that hid the w5/m71 bug for months).
-  // A refetch error over existing data keeps the chart, mirroring loadingEmpty.
+  // A refetch error over existing data keeps the chart, mirroring loadingEmpty,
+  // and says so (w39/m2).
   const errorEmpty = !!result.error && result.series.length === 0;
   const throttledEmpty = result.throttled && result.series.length === 0;
-  const throttledStale = result.throttled && result.series.length > 0;
+  const staleNotice =
+    result.series.length === 0
+      ? null
+      : result.throttled
+        ? t("metrics.chartStaleThrottled")
+        : result.error
+          ? t("metrics.refreshStale")
+          : null;
   const planRefused =
     !!planFeature && planFeatureRequired(result.error, planFeature.feature);
   const chart = (
     <>
-      {throttledStale && (
+      {staleNotice && (
         <p role="status" className="text-muted-foreground mb-2 text-xs">
-          {t("metrics.chartStaleThrottled")}
+          {staleNotice}
         </p>
       )}
       {children}

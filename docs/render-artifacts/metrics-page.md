@@ -704,3 +704,16 @@ Read from the same public bundle as the section above (`metrics-nvF-N9iM.js`, `S
 - **The recorded series.** Each request step is whole minutes, so an unfiltered read of any range takes its whole buckets from the recorded request-log series ([ADR010 § Recorded request-log series](../ADR010-observability.md#recorded-request-log-series-w22m1206-2026-12-20)) and its two edge buckets from Loki. At a day's step the edges are up to a day of lines each, where the 84-minute step read up to 84 minutes.
 
 Tests: `routes/__tests__/services.$serviceId.metrics.test.tsx` pins the steps each card reads at for every preset, custom ranges, `ares` and `rres`, and the search contract. `metrics-url-sync.test.tsx` follows a link's `ares` through the real cards and a range change. `lib/__tests__/range.test.ts` pins `metricsResolutions`' thresholds. `requestlog_recorded_test.go` pins that each request step, up to a 30-day window at a day's step, reads the recorded series and only its edges from Loki.
+
+## What a live refresh does to a chart (w39/m2, 2026-12-22)
+
+Read without sign-in from Render's public dashboard bundle on 2026-12-22 (entry `index-DNaoEKxd.js`; `metrics-nvF-N9iM.js`, sha256 `30ed0737f81d…`; `ProjectMetrics-Bb5ZL441.js`, `04c21b52e8a2…`; `DatabaseMetrics-VmHJ6Ncq.js`). The hashes change with every Render deploy, so find the chunks by name. Nothing here was seen on a live page.
+
+- **Render keeps the chart.** Its chart frame (`cr`) draws the chart whenever its data has a point. While a newer read is on its way (`refetching`) it lays an overlay (`ir`) over it: the page colour at half opacity with a spinner. The spinner stands alone only while there is no data yet.
+- **Another selection.** The read hook under `cr` (`eo`) keeps the last data until the next answer whatever changed, so a new range or filter shows the old chart under that overlay. Picking the Application card's aggregation empties it first (`no`). A project's page does the same with Apollo's `previousData`.
+- **A failed refresh.** `eo` keeps the data, and `cr` looks at the error only when there is nothing to draw, so the old chart stays and nothing says it is old. A project's page drops the data and shows "An error occurred".
+- **Events.** A Postgres page reads from its newest event on each refresh, and skips it while the tab is hidden.
+- **bex.** `useHeldRead` (`dashboard/src/features/metrics/hooks/use-held-read.ts`) keeps a chart across a tick on the service, Postgres, Key Value and project pages and on the Scaling and Disk pages' Recent Metrics. `slidingEvents` (`lib/sliding-events.ts`) keeps the markers and the timeline, and reads from the newest event less five minutes, with the whole window again every tenth tick.
+- **Not matched** ([w39/001](../../.pm/w39/001.md)). bex draws no overlay on a tick. Another selection shows the loading frame, never the old selection's data. A failed refresh says "Couldn't refresh. Showing the last loaded data." over the chart or the timeline, on a project's page too.
+
+Tests: `components/__tests__/live-window.test.tsx` mounts the three pages over a real Apollo client. `lib/__tests__/sliding-events.test.ts` pins the event reads, and `hooks/__tests__/use-held-read.test.tsx` a window two charts share.

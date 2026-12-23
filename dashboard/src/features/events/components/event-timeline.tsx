@@ -3,23 +3,19 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import type { ServiceView } from "@/features/services/types";
-import {
-  useServiceEvents,
-  type ServiceEventView,
-  type UseServiceEventsResult,
-} from "@/features/events/hooks/use-service-events";
+import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
 import {
   EventTimelinePanel,
-  MAX_EVENT_TIMELINE_EVENTS,
   type EventTimelineDetails,
 } from "@/features/metrics/components/event-timeline-panel";
 import { serviceEventDetails } from "@/features/metrics/components/service-event-details";
 import { useSelectedDeploy } from "@/features/metrics/hooks/use-selected-deploy";
 import { toChartEventMarkers } from "@/features/metrics/lib/chart-events";
+import type { EventsRead } from "@/features/metrics/lib/sliding-events";
 import type { RangeSelection } from "@/features/metrics/lib/range";
 
 export type EventTimelineFeed = Pick<
-  UseServiceEventsResult,
+  EventsRead<ServiceEventView>,
   "events" | "loading" | "loadedFrom" | "error"
 >;
 
@@ -33,8 +29,8 @@ export interface EventTimelineProps {
   endTime: string;
   /** Active range id for Render's quiet empty-state wording ("last 12 hours"). */
   rangeId?: RangeSelection["id"];
-  /** Pre-fetched feed from the host page; fetched directly when omitted. */
-  feed?: EventTimelineFeed;
+  /** The host page's read, which also marks its charts. */
+  feed: EventTimelineFeed;
   /** Shown under the empty state (e.g. Render's "Reset filters" when no type is picked). */
   emptyStateEnd?: ReactNode;
   /** Epoch ms of the page's selected event, if one is selected. */
@@ -54,25 +50,7 @@ export interface EventTimelineProps {
  * events marking the charts) and supplies Render's per-type actions and
  * details via `serviceEventDetails`.
  */
-export function EventTimeline(props: EventTimelineProps) {
-  if (props.feed) {
-    return <ServiceEventTimeline {...props} feed={props.feed} />;
-  }
-  return <FetchingEventTimeline {...props} />;
-}
-
-function FetchingEventTimeline(props: Omit<EventTimelineProps, "feed">) {
-  const feed = useServiceEvents(props.serviceId, {
-    limit: 100,
-    startTime: props.startTime,
-    endTime: props.endTime,
-    autoPaginate: true,
-    maxEvents: MAX_EVENT_TIMELINE_EVENTS,
-  });
-  return <ServiceEventTimeline {...props} feed={feed} />;
-}
-
-function ServiceEventTimeline({
+export function EventTimeline({
   serviceId,
   service,
   viewerEmail = null,
@@ -86,7 +64,7 @@ function ServiceEventTimeline({
   onHoverTime,
   overlay = false,
   onClose,
-}: Omit<EventTimelineProps, "feed"> & { feed: EventTimelineFeed }) {
+}: EventTimelineProps) {
   const { t, i18n } = useTranslations();
   const base = useServiceBase();
   const { byID } = useInstanceTypes();

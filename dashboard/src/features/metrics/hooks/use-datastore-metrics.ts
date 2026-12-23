@@ -13,6 +13,7 @@ import {
   type DatastoreMetricId,
   type ChartSeries,
 } from "@/features/metrics/types";
+import { useHeldRead } from "@/features/metrics/hooks/use-held-read";
 import {
   isMetricsUnavailable,
   toChartSeries,
@@ -38,6 +39,7 @@ export function useDatastoreMetrics(
     | "startTime"
     | "endTime"
     | "resolutionSeconds"
+    | "windowKey"
     | "pollIntervalMs"
     | "percentage"
   > & {
@@ -50,37 +52,44 @@ export function useDatastoreMetrics(
     startTime,
     endTime,
     resolutionSeconds,
+    windowKey,
     percentage,
     skip = false,
   } = opts;
 
-  const { data, loading, error } = useQuery(DatastoreMetricsDocument, {
-    variables: {
-      query: {
-        kind,
-        resource,
-        name: RENDER_DATASTORE_METRIC_NAMES[metric],
-        start: startTime,
-        end: endTime,
-        resolution: resolutionSeconds,
-        // CPU and the Memory lines as a share of their limits: the panel's
-        // Percentage tab (w6/m871). Left out otherwise, so a Total read and
-        // every other metric keep their cache keys.
-        ...(percentage ? { percentage: true } : {}),
-      },
-    },
+  const input = {
+    kind,
+    resource,
+    name: RENDER_DATASTORE_METRIC_NAMES[metric],
+    start: startTime,
+    end: endTime,
+    resolution: resolutionSeconds,
+    // CPU and the Memory lines as a share of their limits: the panel's
+    // Percentage tab (w6/m871). Left out otherwise, so a Total read and
+    // every other metric keep their cache keys.
+    ...(percentage ? { percentage: true } : {}),
+  };
+  const query = useQuery(DatastoreMetricsDocument, {
+    variables: { query: input },
     skip,
     pollInterval: pollIntervalMs,
     skipPollAttempt: skipPollWhenHidden,
     fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
+    errorPolicy: "none",
+  });
+  const { data, loading, error } = useHeldRead(query, {
+    field: "datastoreMetrics",
+    input,
+    windowKey,
+    skip,
   });
 
-  const unavailable = isMetricsUnavailable(error);
+  const unavailable = data === undefined && isMetricsUnavailable(error);
   // Lock-Delayed Queries' count and seconds are read from Postgres log lines
   // (w7/m430, w2/104), so they answer LOG_STORE_UNAVAILABLE on a deployment
   // without the log store.
-  const storeUnavailable = !unavailable && isLogStoreUnavailable(error);
+  const storeUnavailable =
+    data === undefined && !unavailable && isLogStoreUnavailable(error);
   const throttled =
     !unavailable && !storeUnavailable && isThrottledError(error);
 

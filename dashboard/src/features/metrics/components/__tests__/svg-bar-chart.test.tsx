@@ -45,6 +45,21 @@ describe("SvgBarChart", () => {
     expect(screen.getByLabelText(/^2 at/)).toBeInTheDocument();
   });
 
+  it("keeps a time's bar when the window slides past the first one (w39/m2)", () => {
+    const { rerender } = render(<SvgBarChart unit="count" series={single()} />);
+    const last = screen.getByLabelText(/^2 at/);
+    rerender(
+      <SvgBarChart
+        unit="count"
+        series={single([
+          ...POINTS.slice(1),
+          { timestamp: "2026-07-06T09:01:30Z", value: 3 },
+        ])}
+      />,
+    );
+    expect(screen.getByLabelText(/^2 at/)).toBe(last);
+  });
+
   it("renders the empty state when there are no points", () => {
     render(<SvgBarChart unit="count" series={single([])} />);
     expect(screen.getByText("No data in range")).toBeInTheDocument();

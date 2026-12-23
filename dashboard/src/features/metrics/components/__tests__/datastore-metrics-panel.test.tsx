@@ -1870,6 +1870,7 @@ describe("DatastoreMetricsPanel event markers", () => {
     expect(mockUseDatabaseEvents).toHaveBeenLastCalledWith("dpg-abc", {
       startTime: RANGE.startTime,
       endTime: RANGE.endTime,
+      windowKey: `custom:${RANGE.startTime}:${RANGE.endTime}`,
       include: undefined,
       skip: false,
     });

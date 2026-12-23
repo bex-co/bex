@@ -28,7 +28,7 @@ afterEach(() => {
 describe("Metrics selected range clock", () => {
   it("moves both relative bounds every 15 seconds so later events enter the window", () => {
     const { result, unmount } = renderHook(() => useLiveRange(relative));
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       startTime: "2026-10-02T11:30:00.000Z",
       endTime: "2026-10-02T12:00:00.000Z",
       resolutionSeconds: 15,
@@ -38,7 +38,7 @@ describe("Metrics selected range clock", () => {
     act(() => vi.advanceTimersByTime(14_999));
     expect(result.current.endTime).toBe("2026-10-02T12:00:00.000Z");
     act(() => vi.advanceTimersByTime(1));
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       startTime: "2026-10-02T11:30:15.000Z",
       endTime: "2026-10-02T12:00:15.000Z",
       resolutionSeconds: 15,
@@ -48,6 +48,26 @@ describe("Metrics selected range clock", () => {
     expect(vi.getTimerCount()).toBe(1);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("names the selection by its range, not the moment it slid to (w39/m2)", () => {
+    const { result, rerender } = renderHook(
+      ({ range }: { range: RangeSelection }) => useLiveRange(range),
+      { initialProps: { range: relative as RangeSelection } },
+    );
+    const opened = result.current.windowKey;
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(result.current.windowKey).toBe(opened);
+    const seen = new Set([opened]);
+    for (const range of [
+      last12h,
+      absolute,
+      { ...absolute, endTime: "2026-10-01T10:29:00.000Z" },
+    ]) {
+      rerender({ range });
+      seen.add(result.current.windowKey);
+    }
+    expect(seen.size).toBe(4);
   });
 
   it("keeps a custom absolute window fixed without scheduling refreshes", () => {
@@ -71,7 +91,7 @@ describe("Metrics selected range clock", () => {
     rerender({ range: absolute });
     expect(vi.getTimerCount()).toBe(0);
     act(() => vi.advanceTimersByTime(30_000));
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       startTime: absolute.startTime,
       endTime: absolute.endTime,
       resolutionSeconds: absolute.resolutionSeconds,
@@ -99,7 +119,7 @@ describe("Metrics selected range clock", () => {
     // No render after the selection may expose the mount clock: the first
     // query is built from the first bounds a consumer sees.
     expect(seen).not.toContain("2026-10-02T12:00:00.000Z");
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       startTime: "2026-10-02T00:01:30.000Z",
       endTime: "2026-10-02T12:01:30.000Z",
       resolutionSeconds: last12h.resolutionSeconds,
@@ -125,7 +145,7 @@ describe("Metrics selected range clock", () => {
     act(() => vi.advanceTimersByTime(128_000));
     expect(result.current.endTime).toBe("2026-10-02T12:00:00.000Z");
     rerender({ range: relative });
-    expect(result.current).toEqual({
+    expect(result.current).toMatchObject({
       startTime: "2026-10-02T11:32:08.000Z",
       endTime: "2026-10-02T12:02:08.000Z",
       resolutionSeconds: 15,

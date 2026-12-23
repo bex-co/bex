@@ -304,20 +304,8 @@ export function ProjectMetricsView({ scope }: ProjectMetricsViewProps) {
         !result.throttled &&
         !hasPoints(result.series),
     );
-  const fresh = refusal ?? (settledEmpty ? "no_data" : undefined);
-  // While the window's tick reads the same choices again, the page keeps the
-  // state it last settled on rather than flashing the charts' loading frames
-  // over it.
-  const selection = JSON.stringify([choices, environmentId]);
-  const [held, setHeld] = useState<{
-    selection: string;
-    state: typeof fresh;
-  }>();
-  if (settled && (held?.selection !== selection || held.state !== fresh)) {
-    setHeld({ selection, state: fresh });
-  }
-  const shownState =
-    !settled && held?.selection === selection ? (fresh ?? held.state) : fresh;
+  // Each chart holds its answer through a live window's tick, so this does too.
+  const shownState = refusal ?? (settledEmpty ? "no_data" : undefined);
 
   const lineChart = (title: string, result: UseMetricsResult) => (
     <ProjectChart title={title} result={result} names={names} />

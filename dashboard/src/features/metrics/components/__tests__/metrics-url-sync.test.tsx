@@ -25,7 +25,7 @@ import { useMetricsFilterValues } from "@/features/metrics/hooks/use-metrics-fil
 import { useMonthToDateBandwidth } from "@/features/metrics/hooks/use-month-to-date-bandwidth";
 import { useLogLabelValues } from "@/features/logs/hooks/use-log-label-values";
 import { useServiceInstances } from "@/features/services/hooks/use-service-instances";
-import { useServiceEvents } from "@/features/events/hooks/use-service-events";
+import { useServiceWindowEvents } from "@/features/events/hooks/use-service-window-events";
 import { SERVICE_METRICS_EVENT_TYPE_IDS } from "@/features/metrics/lib/service-event-types";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -71,8 +71,8 @@ vi.mock("@/features/services/hooks/use-service-instances", () => ({
     refetch: vi.fn(),
   })),
 }));
-vi.mock("@/features/events/hooks/use-service-events", () => ({
-  useServiceEvents: vi.fn(() => ({ events: [] })),
+vi.mock("@/features/events/hooks/use-service-window-events", () => ({
+  useServiceWindowEvents: vi.fn(() => ({ events: [] })),
 }));
 vi.mock("@/features/metrics/hooks/use-selected-deploy", () => ({
   useSelectedDeploy: vi.fn(() => ({ state: "idle" })),
@@ -206,7 +206,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       answered: true,
       refetch: vi.fn(),
     });
-    vi.mocked(useServiceEvents).mockReturnValue({
+    vi.mocked(useServiceWindowEvents).mockReturnValue({
       events: [],
       loading: false,
       loadingMore: false,
@@ -595,7 +595,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
     });
 
     it("zooms to an event cluster's window from its count badge", async () => {
-      vi.mocked(useServiceEvents).mockReturnValue({
+      vi.mocked(useServiceWindowEvents).mockReturnValue({
         events: [
           { id: "evt-1", type: "deploy_started", timestamp: AT("12:20:00") },
           {
@@ -647,7 +647,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       ];
 
       beforeEach(() => {
-        vi.mocked(useServiceEvents).mockReturnValue({
+        vi.mocked(useServiceWindowEvents).mockReturnValue({
           events: EVENTS,
           loading: false,
           loadingMore: false,
@@ -824,7 +824,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       });
     });
 
-    // w37/020: Render's service events picker narrows the shared useServiceEvents
+    // w37/020: Render's service events picker narrows the shared useServiceWindowEvents
     // read (so chart markers and timeline show the same picked types), starts on
     // Render's four default types, syncs non-default picks into `?et=` without a
     // history entry, and offers "Reset filters" in the timeline when none is picked.
@@ -852,7 +852,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       beforeEach(() => {
         // Simulate server-side `type` + `skip` filtering so chart markers and
         // timeline reflect the exact read ServiceMetricsCharts asks for.
-        vi.mocked(useServiceEvents).mockImplementation((_id, opts) => {
+        vi.mocked(useServiceWindowEvents).mockImplementation((_id, opts) => {
           const allowed = opts.type ? new Set(opts.type.split(",")) : null;
           const filtered = opts.skip
             ? []
@@ -884,7 +884,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
           await screen.findByRole("button", { name: "Filter events 4" }),
         ).toBeVisible();
         expect(searchOf(router).et).toBeUndefined();
-        expect(useServiceEvents).toHaveBeenLastCalledWith(
+        expect(useServiceWindowEvents).toHaveBeenLastCalledWith(
           "srv-1",
           expect.objectContaining({
             type: "deploy_ended,deploy_started,disk_snapshot_restored,server_failed",
@@ -955,7 +955,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
         expect(
           screen.getByRole("button", { name: "Filter events 0" }),
         ).toBeVisible();
-        expect(useServiceEvents).toHaveBeenLastCalledWith(
+        expect(useServiceWindowEvents).toHaveBeenLastCalledWith(
           "srv-1",
           expect.objectContaining({ skip: true, type: undefined }),
         );
@@ -994,7 +994,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
           ).toBeVisible(),
         );
         expect(searchOf(router).et).toBeUndefined();
-        expect(useServiceEvents).toHaveBeenLastCalledWith(
+        expect(useServiceWindowEvents).toHaveBeenLastCalledWith(
           "srv-1",
           expect.objectContaining({
             type: "deploy_ended,deploy_started,disk_snapshot_restored,server_failed",
@@ -1019,7 +1019,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
         expect(
           await screen.findByRole("button", { name: "Filter events 2" }),
         ).toBeVisible();
-        expect(useServiceEvents).toHaveBeenLastCalledWith(
+        expect(useServiceWindowEvents).toHaveBeenLastCalledWith(
           "srv-1",
           expect.objectContaining({
             type: "plan_changed,server_failed",
@@ -1068,7 +1068,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
             screen.getByRole("button", { name: "Filter events 1" }),
           ).toBeVisible(),
         );
-        expect(useServiceEvents).toHaveBeenLastCalledWith(
+        expect(useServiceWindowEvents).toHaveBeenLastCalledWith(
           "srv-1",
           expect.objectContaining({ skip: true }),
         );
@@ -1095,7 +1095,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       });
 
       it("titles a service's suspend and resume chart markers and timeline by actor and viewer (w37/032)", async () => {
-        vi.mocked(useServiceEvents).mockReturnValue({
+        vi.mocked(useServiceWindowEvents).mockReturnValue({
           events: [
             {
               id: "evt-sus-you",

@@ -8,6 +8,7 @@ import {
   isMetricsUnavailable,
   toChartSeries,
 } from "@/features/metrics/lib/graphql-series";
+import { useHeldRead } from "@/features/metrics/hooks/use-held-read";
 import type { ProjectResourceType } from "@/features/metrics/lib/project-metrics";
 import type { UseMetricsResult } from "./use-metrics";
 
@@ -39,7 +40,8 @@ export interface ProjectChartScope {
 
 /** A chart's read: `useMetrics`' shape, and whether its read has answered
  *  (or was never sent), which a chart still waiting on its first answer has
- *  not, even before Apollo reports it loading. */
+ *  not, even before Apollo reports it loading. It stays answered through a
+ *  live window's ticks. */
 export interface ProjectChartResult extends UseMetricsResult {
   answered: boolean;
 }
@@ -56,38 +58,45 @@ export interface ProjectChartResult extends UseMetricsResult {
 export function useProjectChart(
   scope: ProjectChartScope,
   input: ProjectChartInput,
-  window: { startTime?: string; endTime?: string },
+  window: { startTime?: string; endTime?: string; windowKey?: string },
   { skip = false }: { skip?: boolean } = {},
 ): ProjectChartResult {
   const types = scope.resourceTypes;
   const skipped = skip || types.length === 0;
-  const { data, loading, error } = useQuery(MetricsDocument, {
-    variables: {
-      query: {
-        filters: [
-          { field: "PROJECT", values: [scope.project] },
-          ...(scope.environmentId
-            ? [{ field: "ENVIRONMENT", values: [scope.environmentId] }]
-            : []),
-          { field: "RESOURCE_TYPE", values: [...types] },
-        ],
-        filterDocument: scope.filterDocument,
-        name: input.name,
-        start: window.startTime,
-        end: window.endTime,
-        resolution: input.resolution,
-        aggregationMethod: input.aggregationMethod,
-        aggregateBy: input.aggregateBy,
-        parameters:
-          input.quantile != null ? [{ quantile: input.quantile }] : undefined,
-      },
+  const query = {
+    filters: [
+      { field: "PROJECT", values: [scope.project] },
+      ...(scope.environmentId
+        ? [{ field: "ENVIRONMENT", values: [scope.environmentId] }]
+        : []),
+      { field: "RESOURCE_TYPE", values: [...types] },
+    ],
+    filterDocument: scope.filterDocument,
+    name: input.name,
+    start: window.startTime,
+    end: window.endTime,
+    resolution: input.resolution,
+    aggregationMethod: input.aggregationMethod,
+    aggregateBy: input.aggregateBy,
+    parameters:
+      input.quantile != null ? [{ quantile: input.quantile }] : undefined,
+  };
+  const { data, loading, error, answered } = useHeldRead(
+    useQuery(MetricsDocument, {
+      variables: { query },
+      skip: skipped,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "none",
+    }),
+    {
+      field: "metrics",
+      input: query,
+      windowKey: window.windowKey,
+      skip: skipped,
     },
-    skip: skipped,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-  });
+  );
 
-  const unavailable = isMetricsUnavailable(error);
+  const unavailable = data === undefined && isMetricsUnavailable(error);
   const throttled = !unavailable && isThrottledError(error);
   const series: ChartSeries[] = useMemo(
     () => toChartSeries(data?.metrics?.series),
@@ -102,7 +111,6 @@ export function useProjectChart(
     throttled,
     error: unavailable || throttled ? undefined : error,
     degradedSources,
-    answered:
-      skipped || (!loading && (data !== undefined || error !== undefined)),
+    answered,
   };
 }

@@ -20,7 +20,7 @@ import {
 } from "@/features/metrics/lib/metrics-search";
 import type { ServiceView } from "@/features/services/types";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
-import { useServiceEvents } from "@/features/events/hooks/use-service-events";
+import { useServiceWindowEvents } from "@/features/events/hooks/use-service-window-events";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   ACTIVITY_REASON,
@@ -117,8 +117,8 @@ vi.mock("@/features/metrics/components/metrics-filters", () => ({
 vi.mock("@/features/events/components/event-timeline", () => ({
   EventTimeline: () => <p>timeline</p>,
 }));
-vi.mock("@/features/events/hooks/use-service-events", () => ({
-  useServiceEvents: vi.fn(() => ({ events: [] })),
+vi.mock("@/features/events/hooks/use-service-window-events", () => ({
+  useServiceWindowEvents: vi.fn(() => ({ events: [] })),
 }));
 
 const serverState: UseServerResult = {
@@ -135,7 +135,7 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 beforeEach(() => {
   serverState.service = null;
   serverState.loading = false;
-  vi.mocked(useServiceEvents).mockClear();
+  vi.mocked(useServiceWindowEvents).mockClear();
 });
 
 // w9/m621: Render's role table gives the Billing role no "View service
@@ -158,7 +158,7 @@ describe("ServiceMetricsPage per role (w9/m621)", () => {
     for (const part of ["filters", "application card", "network card"]) {
       expect(screen.queryByText(part)).not.toBeInTheDocument();
     }
-    expect(useServiceEvents).not.toHaveBeenCalled();
+    expect(useServiceWindowEvents).not.toHaveBeenCalled();
   });
 
   it("a Viewer reads the charts and their event markers", () => {
@@ -170,7 +170,10 @@ describe("ServiceMetricsPage per role (w9/m621)", () => {
     expect(screen.getByText("application card")).toBeInTheDocument();
     expect(screen.getByText("network card")).toBeInTheDocument();
     expect(screen.queryByText(ACTIVITY_REASON)).not.toBeInTheDocument();
-    expect(useServiceEvents).toHaveBeenCalledWith("srv-1", expect.anything());
+    expect(useServiceWindowEvents).toHaveBeenCalledWith(
+      "srv-1",
+      expect.anything(),
+    );
   });
 });
 
@@ -354,7 +357,7 @@ describe("ServiceMetricsPage for a cron job (w3/103)", () => {
     const network = screen.getByText("network card");
     expect(network).toHaveAttribute("data-serves-requests", "false");
     expect(network).toHaveAttribute("data-markers", "no");
-    expect(useServiceEvents).not.toHaveBeenCalled();
+    expect(useServiceWindowEvents).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -377,7 +380,10 @@ describe("ServiceMetricsPage for a cron job (w3/103)", () => {
       const network = screen.getByText("network card");
       expect(network).toHaveAttribute("data-serves-requests", servesRequests);
       expect(network).toHaveAttribute("data-markers", "yes");
-      expect(useServiceEvents).toHaveBeenCalledWith("srv-1", expect.anything());
+      expect(useServiceWindowEvents).toHaveBeenCalledWith(
+        "srv-1",
+        expect.anything(),
+      );
     },
   );
 

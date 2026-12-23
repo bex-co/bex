@@ -814,7 +814,7 @@ describe("ProjectMetricsView's choices", () => {
     ).toBeInTheDocument();
   });
 
-  it("says no metrics yet once every chart answered with nothing, and keeps saying it while the window's tick reads again", async () => {
+  it("says no metrics yet once every chart answered with nothing", async () => {
     const user = userEvent.setup();
     answer = () => result();
     const scope = stored({ display: { aggregationMethod: "MAX" } });
@@ -827,12 +827,8 @@ describe("ProjectMetricsView's choices", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
 
-    // The same choices read again: no flash of loading charts.
     answer = (_types, name) =>
       name === "CPU" ? result({ loading: true }) : result();
-    rerender(<ProjectMetricsView scope={scope} />);
-    expect(screen.getByText("No metrics yet")).toBeInTheDocument();
-
     // Reset filters is a new choice: its charts draw while they read.
     await user.click(screen.getByRole("button", { name: "Reset filters" }));
     expect(sentFor("CPU")[0].input.aggregationMethod).toBe("NONE");
@@ -863,19 +859,13 @@ describe("ProjectMetricsView's choices", () => {
     expect(screen.getByText("No metrics yet")).toBeInTheDocument();
   });
 
-  it("keeps a refusal up while the window's tick reads again", () => {
+  it("shows a refusal in place of the charts, and the charts once they answer", () => {
     answer = (_types, name) =>
       name === "CPU" ? refused("too_many_resources") : undefined;
     const { rerender } = renderView();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "This project has too many resources",
     );
-    answer = () => result({ loading: true });
-    rerender(<ProjectMetricsView scope={SCOPE} />);
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "This project has too many resources",
-    );
-    // Answered with points: the charts again.
     answer = () => undefined;
     rerender(<ProjectMetricsView scope={SCOPE} />);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

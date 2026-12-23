@@ -11,6 +11,7 @@ import {
   type MetricId,
   type ChartSeries,
 } from "@/features/metrics/types";
+import { useHeldRead } from "@/features/metrics/hooks/use-held-read";
 import {
   degradedSourcesOf,
   isMetricsUnavailable,
@@ -22,6 +23,8 @@ export interface UseMetricsOptions {
   startTime?: string;
   endTime?: string;
   resolutionSeconds?: number;
+  /** `useLiveRange`'s: what the window is, whichever moment it has slid to. */
+  windowKey?: string;
   quantile?: number;
   /**
    * Several http_latency percentiles to read together — the percentile "All"
@@ -94,8 +97,11 @@ export interface UseMetricsOptions {
 
 export interface UseMetricsResult {
   series: ChartSeries[];
+  /** The selection has no answer yet; false while a live window's tick reads
+   *  the next one behind the series shown (w39/m2). */
   loading: boolean;
-  /** true when bex-api reported ErrMetricsUnavailable (no backend wired). */
+  /** true when bex-api reported ErrMetricsUnavailable (no backend wired) and
+   *  there is no earlier answer to show. */
   unavailable: boolean;
   /**
    * true when a host/path-filtered request read hit a deployment with no durable
@@ -109,7 +115,8 @@ export interface UseMetricsResult {
    * Distinct from unavailable — transient, retryable (w4/m100).
    */
   throttled: boolean;
-  /** Any other error (network, auth, ...). */
+  /** Any other error (network, auth, ...). The series beside it, if any, are
+   *  the last ones read. */
   error: Error | undefined;
   /**
    * Egress sources whose health product failed inside the window — bex-api's
@@ -155,6 +162,7 @@ export function useMetrics(
     startTime,
     endTime,
     resolutionSeconds,
+    windowKey,
     quantile,
     quantiles,
     aggregateMax,
@@ -169,54 +177,59 @@ export function useMetrics(
     skip = false,
   } = opts;
 
-  const { data, loading, error } = useQuery(MetricsDocument, {
-    variables: {
-      query: {
-        filters: [
-          { field: "RESOURCE", values: [resource] },
-          ...listFilter("STATUS_CODE", statusCodes),
-          ...listFilter("HOST", hosts),
-          ...listFilter("PATH", paths),
-          ...listFilter("INSTANCE", instances),
-        ],
-        name:
-          byTrafficType && metric === "bandwidth"
-            ? "ENRICHED_BANDWIDTH"
-            : RENDER_METRIC_NAMES[metric],
-        start: startTime,
-        end: endTime,
-        resolution: resolutionSeconds,
-        // Several quantiles => the percentile "All" overlay (one series each);
-        // otherwise the single picked percentile. Render's `parameters` is a list.
-        parameters:
-          quantiles && quantiles.length > 0
-            ? quantiles.map((q) => ({ quantile: q }))
-            : quantile != null
-              ? [{ quantile }]
-              : undefined,
-        aggregateBy:
-          groupBy === "status"
-            ? ["STATUS_CODE"]
-            : groupBy === "method"
-              ? ["METHOD"]
-              : groupBy === "host"
-                ? ["HOST"]
-                : undefined,
-        aggregateAllMethod:
-          aggregateMethod ?? (aggregateMax ? "MAX" : undefined),
-        percentage: percentage ?? undefined,
-      },
-    },
+  const input = {
+    filters: [
+      { field: "RESOURCE", values: [resource] },
+      ...listFilter("STATUS_CODE", statusCodes),
+      ...listFilter("HOST", hosts),
+      ...listFilter("PATH", paths),
+      ...listFilter("INSTANCE", instances),
+    ],
+    name:
+      byTrafficType && metric === "bandwidth"
+        ? "ENRICHED_BANDWIDTH"
+        : RENDER_METRIC_NAMES[metric],
+    start: startTime,
+    end: endTime,
+    resolution: resolutionSeconds,
+    // Several quantiles => the percentile "All" overlay (one series each);
+    // otherwise the single picked percentile. Render's `parameters` is a list.
+    parameters:
+      quantiles && quantiles.length > 0
+        ? quantiles.map((q) => ({ quantile: q }))
+        : quantile != null
+          ? [{ quantile }]
+          : undefined,
+    aggregateBy:
+      groupBy === "status"
+        ? ["STATUS_CODE"]
+        : groupBy === "method"
+          ? ["METHOD"]
+          : groupBy === "host"
+            ? ["HOST"]
+            : undefined,
+    aggregateAllMethod: aggregateMethod ?? (aggregateMax ? "MAX" : undefined),
+    percentage: percentage ?? undefined,
+  };
+  const query = useQuery(MetricsDocument, {
+    variables: { query: input },
     skip,
     pollInterval: pollIntervalMs,
     skipPollAttempt: skipPollWhenHidden,
     fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
+    errorPolicy: "none",
     context: READ_ALONE.has(metric) ? { unbatched: true } : undefined,
   });
+  const { data, loading, error } = useHeldRead(query, {
+    field: "metrics",
+    input,
+    windowKey,
+    skip,
+  });
 
-  const unavailable = isMetricsUnavailable(error);
-  const storeUnavailable = !unavailable && isLogStoreUnavailable(error);
+  const unavailable = data === undefined && isMetricsUnavailable(error);
+  const storeUnavailable =
+    data === undefined && !unavailable && isLogStoreUnavailable(error);
   const throttled =
     !unavailable && !storeUnavailable && isThrottledError(error);
 

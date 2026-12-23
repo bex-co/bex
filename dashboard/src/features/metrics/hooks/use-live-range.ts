@@ -23,6 +23,10 @@ import {
  * rather than at the mount or the last tick. Leaving for a custom range and
  * coming back to the same preset is a new selection too.
  *
+ * `windowKey` names the selection: it stays the same while the window slides,
+ * and two different ranges never share one, so a reader can tell a tick from a
+ * new range (`useHeldRead`, w39/m2).
+ *
  * A changed `resetKey` is a new selection too (w4/306), so a caller whose query
  * changes under the same preset reads up to that change, not the last tick. A
  * custom range ignores it: its bounds never read the clock.
@@ -62,7 +66,8 @@ export function useLiveRange(
       startTime: range.startTime,
       endTime: range.endTime,
       resolutionSeconds: range.resolutionSeconds,
+      windowKey: `custom:${range.startTime}:${range.endTime}`,
     };
   }
-  return resolveRange(range, now);
+  return { ...resolveRange(range, now), windowKey: selection };
 }

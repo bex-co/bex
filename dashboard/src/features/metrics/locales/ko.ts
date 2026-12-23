@@ -624,6 +624,11 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Cold-load state when a metrics read was shed (RATE_LIMITED / AUTH_OVERLOADED) with no cached series — transient, not 'metrics unavailable' (w4/m100)",
   },
+  "metrics.refreshStale": {
+    message: "새로 고치지 못했습니다. 마지막으로 불러온 데이터를 표시합니다.",
+    description:
+      "Notice over a Metrics chart or the event timeline when a live refresh failed and the data already loaded stays on screen (w39/m2)",
+  },
   "metrics.chartStaleThrottled": {
     message: "캐시된 데이터를 표시 중 — 일시적인 제한 후 새로 고치는 중입니다",
     description:

@@ -269,22 +269,6 @@ describe("live service events", () => {
     expect(f.result.current.events.map((e) => e.id)).toEqual(["a1", "a2"]);
     f.client.stop();
   });
-  it("keeps explicit Metrics windows fixed and auto-paginates without a second timer", async () => {
-    const f = fixture({ live: false, autoPaginate: true });
-    await tick();
-    await tick();
-    await tick();
-    expect(f.result.current.events).toHaveLength(4);
-    const count = f.requests.length;
-    await tick(60_000);
-    expect(f.requests).toHaveLength(count);
-    expect(
-      f.requests.every(
-        (r) => r.startTime === bounds.startTime && r.endTime === bounds.endTime,
-      ),
-    ).toBe(true);
-    f.client.stop();
-  });
   it("recovers an initial failed query with current bounds and usable history", async () => {
     const f = fixture({}, true);
     await tick();

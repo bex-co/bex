@@ -685,6 +685,11 @@ const esMetrics: Record<string, TranslationEntry> = {
     description:
       "Cold-load state when a metrics read was shed (RATE_LIMITED / AUTH_OVERLOADED) with no cached series — transient, not 'metrics unavailable' (w4/m100)",
   },
+  "metrics.refreshStale": {
+    message: "No se pudo actualizar. Se muestran los últimos datos cargados.",
+    description:
+      "Notice over a Metrics chart or the event timeline when a live refresh failed and the data already loaded stays on screen (w39/m2)",
+  },
   "metrics.chartStaleThrottled": {
     message:
       "Mostrando datos en caché; se actualizarán tras una breve limitación",
