@@ -60,7 +60,7 @@ Total: **12 tasks, about 7h35m**.
     - [ADR116 D8](../../../../docs/ADR116-managed-oidc.md#d8--no-new-surface) says bex adds no dashboard field for OIDC "as Render has none". A banner is not a field, but D8's "the only tenant-facing surface" sentence needs amending.
     - ADR018's Managed OIDC row ([identity-workspaces-account.md](../../../../docs/ADR018/identity-workspaces-account.md)) is ✖ in every cell.
   - **No setup page:** bex.co/docs has no OIDC page (`/docs/platform/oidc` and `/docs/oidc` answered 404 on 2026-11-26).
-    - That site is built from the private repository `bex-co/eden-cms-v2`, which a worker may push to only with the user's permission. [w4/730](../../../w4/730.md) and [w21/008](../../../w21/blocked/008.md) wait on the same permission.
+    - That site is built from the private repository `bex-co/eden-cms-v2`, which a worker may push to only with the user's permission. [w4/730](../../../w4/done/730.md) and [w21/008](../../../w21/blocked/008.md) wait on the same permission.
     - The only setup text bex has is [`examples/oidc-ai/README.md`](../../../../examples/oidc-ai/README.md), for Anthropic and OpenAI.
   - **The editors:** the service, env group and build source editors share `EnvironmentEditor` (`dashboard/src/features/services/components/service-environment-editor.tsx:367`, `dashboard/src/features/env-groups/components/env-group-editors.tsx:35`, `dashboard/src/features/build-sources/components/build-source-environment-tab.tsx:110`).
   - **The build source:** w2/m480 kept build sources (`bds-…`) out of Managed OIDC, so the build source's tab must not recommend it. Record that exclusion in ADR018.
