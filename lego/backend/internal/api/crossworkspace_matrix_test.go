@@ -129,9 +129,10 @@ var callerScopedVerbs = map[string]bool{
 	// Global compute/plan catalogs — the same ladder for every workspace, no
 	// resource and no workspace in the signature (Authorize(can_view/can_create)
 	// against the caller's own workspace, then a static tier list).
-	"apps.Service.InstanceTypes":     true,
-	"postgres.Service.InstanceTypes": true,
-	"keyvalue.Service.InstanceTypes": true,
+	"apps.Service.InstanceTypes":        true,
+	"workspaces.Service.WorkspacePlans": true, // the global plan catalog; takes no workspace argument (Authorize against the caller's own workspace, then the static plan ladder)
+	"postgres.Service.InstanceTypes":    true,
+	"keyvalue.Service.InstanceTypes":    true,
 	// Whoami — returns the CALLER's own identity (email/name); the only workspace
 	// it touches is the caller's own, to fill a missing email.
 	"workspaces.Service.CurrentUser": true,
