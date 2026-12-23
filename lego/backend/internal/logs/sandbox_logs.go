@@ -99,10 +99,13 @@ func isSandboxGroupResource(resource string) bool {
 // sandboxFilters pins a sandbox read's contract: time range, direction,
 // text, level, limit and `sandbox`. A sandbox line has no instance, request
 // fields or build, and its one type is `sandbox`; each is refused by name,
-// never ignored.
+// never ignored, and so is a type that names no line.
 func (q LogQuery) sandboxFilters() error {
 	if len(q.Instance) > 0 || q.Deploy != "" || len(q.Build) > 0 || len(q.requestFilters()) > 0 {
 		return fmt.Errorf("%w: sandbox logs support the text, time range, direction, level, limit and sandbox filters", core.ErrBadRequest)
+	}
+	if q.noType {
+		return fmt.Errorf("%w: a sandbox group's logs are of type %s", core.ErrBadRequest, LogTypeSandbox)
 	}
 	for _, t := range q.Types {
 		if t != LogTypeSandbox {

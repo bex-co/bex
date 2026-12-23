@@ -68,9 +68,6 @@ func TestLogFilterRefusalsDoNotRepeatTheValue(t *testing.T) {
 			}
 		})
 	}
-	if _, err := NormalizeTypes([]string{"app", valueFreeMarker}); !errors.Is(err, core.ErrBadRequest) || strings.Contains(err.Error(), valueFreeMarker) {
-		t.Errorf("NormalizeTypes = %v, want a 400 without the value", err)
-	}
 	// compileLevelFilter refuses with the same sentence should the combined
 	// pattern ever fail where each value compiled.
 	if err := regexRefusal("level", errors.New(valueFreeMarker)); !errors.Is(err, core.ErrBadRequest) || strings.Contains(err.Error(), valueFreeMarker) {
@@ -78,14 +75,14 @@ func TestLogFilterRefusalsDoNotRepeatTheValue(t *testing.T) {
 	}
 }
 
-// The same refusals reach REST, GraphQL and MCP without the value.
+// The same refusals reach REST, GraphQL and MCP without the value. A `type`
+// value is never refused there: one that names no line reads none (w6/346).
 func TestLogFilterRefusalsAreValueFreeOnEverySurface(t *testing.T) {
 	svc := newService(map[string][]string{"web-1": {"2026-07-05T00:00:01Z x"}}, sampleApp("web"), podFor("web", "web-1"))
 	regex := "/[" + valueFreeMarker + "/"
 	for name, query := range map[string]url.Values{
 		"text":     {"text": {regex}},
 		"path":     {"path": {regex}},
-		"type":     {"type": {valueFreeMarker}},
 		"textMode": {"textMode": {valueFreeMarker}},
 	} {
 		query.Set("resource", "web")
@@ -104,7 +101,6 @@ func TestLogFilterRefusalsAreValueFreeOnEverySurface(t *testing.T) {
 	for name, args := range map[string]string{
 		"text":     `text: "` + regex + `"`,
 		"host":     `host: ["` + regex + `"]`,
-		"type":     `type: "` + valueFreeMarker + `"`,
 		"textMode": `textMode: "` + valueFreeMarker + `"`,
 	} {
 		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
@@ -118,7 +114,6 @@ func TestLogFilterRefusalsAreValueFreeOnEverySurface(t *testing.T) {
 	cs := mcpLogsClient(t, svc)
 	for name, args := range map[string]map[string]any{
 		"text": {"text": []string{regex}},
-		"type": {"type": []string{valueFreeMarker}},
 	} {
 		args["resource"] = []string{"web"}
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: args})

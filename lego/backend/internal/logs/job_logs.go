@@ -75,7 +75,7 @@ func (s *Service) authorizeJobOwner(ctx context.Context, jobID string) (*appv1al
 // scopeToJob points q at jobID's lines in app's streams, and reports whether
 // q can match any: a job writes only app lines, from its one pod.
 func (q *LogQuery) scopeToJob(app *appv1alpha1.App, jobID string) bool {
-	if len(q.Types) > 0 && !slices.Contains(q.Types, LogTypeApp) {
+	if q.noType || (len(q.Types) > 0 && !slices.Contains(q.Types, LogTypeApp)) {
 		return false
 	}
 	if q.Deploy != "" || len(q.Build) > 0 || len(q.requestFilters()) > 0 {

@@ -419,15 +419,14 @@ func logListResult(page logPage) map[string]any {
 }
 
 // scopeQueryFromArgs maps the GraphQL filter args resolveLogScope's Keep and
-// sandbox checks read, without judging them: types use the alias/"all"
-// mapping with an unrecognized value narrowing nothing (the strict judgment
-// runs after the scope authorizes), and the window stays unset. Keep the
-// filter copies in sync with logQueryFromArgs.
+// sandbox checks read, without judging them: types are the canonical ones
+// sent (NormalizeTypes), and the window stays unset. Keep the filter copies
+// in sync with logQueryFromArgs.
 func scopeQueryFromArgs(args map[string]any) LogQuery {
 	resource, _ := args["resource"].(string)
 	q := LogQuery{App: strings.TrimSpace(resource)} // trimmed, as REST and MCP read it (w37/m923)
 	if t, ok := args["type"].(string); ok {
-		q.Types = scopeQueryTypes([]string{t})
+		q.Types = NormalizeTypes([]string{t})
 	}
 	// Deploy rides alongside only where the caller sets it (the logs
 	// resolver, before its resolve — Keep reads it); the values resolver
@@ -450,17 +449,16 @@ func scopeQueryFromArgs(args map[string]any) LogQuery {
 	return q
 }
 
-// logQueryFromArgs maps the GraphQL filter args onto a LogQuery. An unknown type
-// or direction errors (naming the field) rather than widening the query silently —
+// logQueryFromArgs maps the GraphQL filter args onto a LogQuery: a type is
+// matched as sent, as REST's is (setTypes), and an unknown direction errors
+// (naming the field) in the verb rather than widening the query silently —
 // the same contract the REST adapter enforces. The historical resolvers call it
 // after the scope resolves (and authorizes); the project-view branch calls it
 // first, as before.
 func logQueryFromArgs(args map[string]any) (LogQuery, error) {
 	q := scopeQueryFromArgs(args)
 	if t, ok := args["type"].(string); ok {
-		if err := q.setTypes([]string{t}, []string{q.App}); err != nil {
-			return LogQuery{}, err
-		}
+		q.setTypes([]string{t}, []string{q.App})
 	}
 	since, end, err := core.ParseTimeWindowArg(gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime"))
 	if err != nil {

@@ -127,19 +127,6 @@ func TestPreDeployLogsReadFromAppNamespace(t *testing.T) {
 	}
 }
 
-func TestNormalizeTypesAcceptsPreDeploy(t *testing.T) {
-	got, err := NormalizeTypes([]string{"predeploy"})
-	if err != nil {
-		t.Fatalf("NormalizeTypes: %v", err)
-	}
-	if len(got) != 1 || got[0] != LogTypePreDeploy {
-		t.Errorf("NormalizeTypes([predeploy]) = %v, want [predeploy]", got)
-	}
-	if _, err := NormalizeTypes([]string{"bogus"}); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("unknown type should be core.ErrBadRequest, got %v", err)
-	}
-}
-
 // TestLiveSubscribableRejectsProducerlessTypes pins codex #3: a subscription
 // with no live producer for some part of what it asks — predeploy (a Job-pod
 // read, not a tail), or a filter the requested type's lines cannot carry — must

@@ -1183,9 +1183,8 @@ func scopeRequestFromValues(v url.Values) savedsearch.ScopeRequest {
 
 // scopeQueryFromValues is parseLogQuery's filters without its judgments, for
 // the same pre-authorization resolve: every filter slice rides along raw (its
-// patterns are vetted by LogQuery.validate, after the resolve), and types use
-// the alias/"all" mapping with an unrecognized value narrowing nothing (the
-// strict judgment runs after the scope authorizes). The window and limit stay
+// patterns are vetted by LogQuery.validate, after the resolve), and types are
+// the canonical ones sent (NormalizeTypes). The window and limit stay
 // unset — parseLogQuery judges them after the resolve. Keep the filter copies
 // in sync with parseLogQuery.
 func scopeQueryFromValues(v url.Values) LogQuery {
@@ -1201,7 +1200,7 @@ func scopeQueryFromValues(v url.Values) LogQuery {
 		Build:      v["build"],
 		Sandbox:    v["sandbox"],
 		Direction:  v.Get("direction"), // vetted by LogQuery.validate
-		Types:      scopeQueryTypes(v["type"]),
+		Types:      NormalizeTypes(v["type"]),
 	}
 }
 
@@ -1221,14 +1220,11 @@ func refuseUnsupportedLogFilters(v url.Values) error {
 // scope resolves (and authorizes); the live tails call it first, as before.
 func parseLogQuery(v url.Values) (LogQuery, error) {
 	// `direction` values are vetted by the verb (LogQuery.validate), so the
-	// three surfaces refuse identically; setTypes only maps the `app` alias
-	// and the "all" widening, which is adapter-shaped work.
+	// three surfaces refuse identically.
 	q := scopeQueryFromValues(v)
-	err := q.setTypes(v["type"], v["resource"])
-	if err != nil {
-		return LogQuery{}, err
-	}
+	q.setTypes(v["type"], v["resource"])
 
+	var err error
 	q.Since, q.End, err = core.ParseTimeWindowArg(core.QueryArg(v, "startTime"), core.QueryArg(v, "endTime"))
 	if err != nil {
 		return LogQuery{}, err

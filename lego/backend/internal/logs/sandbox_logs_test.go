@@ -682,10 +682,11 @@ func TestSandboxGroupLogRefusalsMatchAnUnknownIDOnEverySurface(t *testing.T) {
 	same("another workspace's group", ask(foreignGroup, ""), unknownGroup, foreignGroup, unknownSbg)
 	same("another workspace's group, with a sandbox", ask(foreignGroup, sbxMine), ask(unknownSbg, sbxMine), foreignGroup, unknownSbg)
 
-	// Filters a sandbox line cannot carry are 400s naming the contract, and the
-	// sandbox service is never asked: they read the same for any group.
+	// Filters a sandbox line cannot carry are 400s naming the contract, a
+	// type that names no line among them (w6/346), and the sandbox service is
+	// never asked: they read the same for any group.
 	before, _ := sandboxes.callCount()
-	for _, filter := range []string{"statusCode=500", "instance=x", "type=app", "build=dep-d4b2c0j5lhkc73a1b2c0", "path=/x"} {
+	for _, filter := range []string{"statusCode=500", "instance=x", "type=app", "type=bogus", "type=all", "build=dep-d4b2c0j5lhkc73a1b2c0", "path=/x"} {
 		for _, group := range []string{sbxGroup, unknownSbg} {
 			rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+group+"&"+filter)
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "sandbox") {

@@ -67,8 +67,8 @@ func TestRequestLogsFollowThePlan(t *testing.T) {
 	}
 }
 
-// w8/m138 t012: on Hobby an untyped (or type=all) store read must not select
-// request streams, and label discovery must not offer request-only values.
+// w8/m138 t012: on Hobby an untyped store read must not select request
+// streams, and label discovery must not offer request-only values.
 // Before the fix lokiTypeMatcher returned the app+request union for an empty
 // Types before consulting noRequest. Pro keeps the union byte-for-byte.
 // method answers Render's fixed list on every plan, whatever the store holds
@@ -76,10 +76,6 @@ func TestRequestLogsFollowThePlan(t *testing.T) {
 func TestHobbyAllTypesReadExcludesRequestStreams(t *testing.T) {
 	app := sampleApp("web")
 	app.Labels = map[string]string{core.LabelTenant: "tea-a"}
-	allTypes, err := NormalizeTypes([]string{"all"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	cases := map[string]struct {
 		matcher    string
 		types      []string
@@ -106,14 +102,12 @@ func TestHobbyAllTypesReadExcludesRequestStreams(t *testing.T) {
 				}[label], nil
 			}
 			ctx := context.Background()
-			for _, q := range []LogQuery{{App: "web"}, {App: "web", Types: allTypes}} {
-				selector = ""
-				if _, err := svc.QueryLogs(ctx, q); err != nil {
-					t.Fatalf("query: %v", err)
-				}
-				if !strings.Contains(selector, want.matcher) || (plan == "hobby" && strings.Contains(selector, "container=~")) {
-					t.Fatalf("selector %s: want %s", selector, want.matcher)
-				}
+			selector = ""
+			if _, err := svc.QueryLogs(ctx, LogQuery{App: "web"}); err != nil {
+				t.Fatalf("query: %v", err)
+			}
+			if !strings.Contains(selector, want.matcher) || (plan == "hobby" && strings.Contains(selector, "container=~")) {
+				t.Fatalf("selector %s: want %s", selector, want.matcher)
 			}
 			selector = ""
 			if _, err := svc.Logs(ctx, "web", 10); err != nil || !strings.Contains(selector, want.matcher) {

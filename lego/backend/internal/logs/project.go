@@ -89,6 +89,10 @@ func newProjectView(project, region string, rawDoc any, q *LogQuery) (projectVie
 	}
 	v := projectView{project: project, region: region, viewType: savedsearch.TypeApplicationLogs}
 	switch {
+	case q.noType:
+		// The type names the view, so one that names no view is refused as
+		// type=build is.
+		return projectView{}, fmt.Errorf("%w: a project log view reads type=%s or type=%s", core.ErrBadRequest, LogTypeApp, LogTypeRequest)
 	case len(q.Types) == 0 || slices.Equal(q.Types, []string{LogTypeApp}):
 		q.Types = []string{LogTypeApp}
 	case slices.Equal(q.Types, []string{LogTypeRequest}):
@@ -230,8 +234,8 @@ func (s *Service) filterReadableLogResources(ctx context.Context, workspace stri
 // includesDatastore reports whether the managed datastore id (Postgres or Key
 // Value) can contribute lines to q, in a read of its own (datastoreTarget) or a
 // project-scoped or mixed service+datastore read: datastores emit process logs
-// only (matching `app` or untyped reads, by the types as sent when setTypes
-// kept them) and carry no request, build, or deploy labels, and a Postgres's
+// only (matching `app` or untyped reads, never types that name no line) and
+// carry no request, build, or deploy labels, and a Postgres's
 // lines no instance (datastoreLogLabels), so an instance filter selects none
 // of them while a negated one excludes none (w6/345).
 func (q LogQuery) includesDatastore(id string) bool {
@@ -241,11 +245,7 @@ func (q LogQuery) includesDatastore(id string) bool {
 	if len(q.Instance) > 0 && !q.negates(LabelInstance) && !slices.Contains(datastoreLogLabels(id), LabelInstance) {
 		return false
 	}
-	types := q.Types
-	if q.sentTypes != nil {
-		types = q.sentTypes
-	}
-	return len(types) == 0 || slices.Contains(types, LogTypeApp)
+	return !q.noType && (len(q.Types) == 0 || slices.Contains(q.Types, LogTypeApp))
 }
 
 // hasMixedLogResources reports whether resources mixes at least one service
@@ -419,7 +419,7 @@ func (q LogQuery) forResource(id string) LogQuery {
 		q.sandboxResolved = true
 	}
 	if (q.projectScope || q.mixedResources) && core.IsDatastoreResource(id) && q.includesDatastore(id) {
-		q.Types, q.sentTypes = nil, nil
+		q.Types = nil
 	}
 	return q
 }

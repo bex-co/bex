@@ -130,12 +130,15 @@ func TestJobLogsReadTheJobsLinesByItsID(t *testing.T) {
 		t.Errorf("service selector = %s", selector)
 	}
 
-	// Only app lines: a build or request read of a job matches nothing.
-	reads = nil
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/logs?resource="+jobLogID+"&type=build&startTime=2026-12-11T09:00:00Z", nil).WithContext(ctx))
-	if rec.Code != http.StatusOK || len(reads) != 0 || !strings.Contains(rec.Body.String(), `"logs":[]`) {
-		t.Fatalf("a job's build lines = %d %s (reads %d)", rec.Code, rec.Body.String(), len(reads))
+	// Only app lines: a build or request read of a job matches nothing, and
+	// neither does a type that names no line (w6/346).
+	for _, types := range []string{"type=build", "type=bogus", "type=all"} {
+		reads = nil
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/logs?resource="+jobLogID+"&"+types+"&startTime=2026-12-11T09:00:00Z", nil).WithContext(ctx))
+		if rec.Code != http.StatusOK || len(reads) != 0 || !strings.Contains(rec.Body.String(), `"logs":[]`) {
+			t.Fatalf("a job's %s lines = %d %s (reads %d)", types, rec.Code, rec.Body.String(), len(reads))
+		}
 	}
 }
 

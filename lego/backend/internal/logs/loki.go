@@ -564,12 +564,11 @@ func excludeJobsMatcher(jobs []string) string {
 // removed the three build-plus-other branches here.
 func lokiTypeMatcher(q LogQuery) string {
 	if len(q.Types) == 0 {
-		// No explicit type filter (an absent `type`, or `type=all`, both of which
-		// NormalizeTypes collapses to nil): the backward-compat union of app +
-		// request the default Render client sees. Build is deliberately NOT in
-		// this union — it is a distinct source validate() requires be requested
-		// on its own (`type=build`), so `type=all` does not widen to it (w6/m131:
-		// the prior comment wrongly claimed `type=all` included build).
+		// No type filter (an absent `type`; one naming no line never reaches
+		// the store, w6/346): the backward-compat union of app + request the
+		// default Render client sees. Build is deliberately NOT in this union —
+		// it is a distinct source read when asked for (`type=build`), so an
+		// untyped read does not widen to it (w6/m131).
 		// A plan without HTTP request logs (Hobby, w8/m138 t012) narrows the
 		// union to app streams, so omitting `type` cannot bypass the gate.
 		if !q.wants(LogTypeRequest) {

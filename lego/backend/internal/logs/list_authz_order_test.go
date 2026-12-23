@@ -73,12 +73,12 @@ func TestRESTLogsAuthorizeBeforeJudgingFilter(t *testing.T) {
 		"/v1/logs?project=prj-observed&limit=abc",
 		"/v1/logs?project=prj-observed&limit=-1",
 		"/v1/logs?project=prj-observed&startTime=yesterday",
-		"/v1/logs?project=prj-observed&type=bogus",
+		"/v1/logs?project=prj-observed&direction=bogus",
 		"/v1/logs?project=prj-observed&taskRun=xyz",
 		"/v1/logs?project=prj-observed&startTime=2026-12-12T00:00:01Z&endTime=2026-12-11T00:00:00Z",
 		"/v1/logs?resource=web&resource=web2&limit=abc",
 		"/v1/logs?resource=web&resource=web2&startTime=yesterday",
-		"/v1/logs?resource=web&resource=web2&type=bogus",
+		"/v1/logs?resource=web&resource=web2&direction=bogus",
 		"/v1/logs/values?project=prj-observed&label=host&limit=abc",
 		"/v1/logs/values?project=prj-observed&label=host&startTime=yesterday",
 	}
@@ -171,7 +171,7 @@ func TestGraphQLLogsAuthorizeBeforeJudgingFilter(t *testing.T) {
 	}
 	for _, q := range []string{
 		`{ logs(project:"prj-observed", environment:"evm-1", limit: -1) { logs { message } } }`,
-		`{ logs(project:"prj-observed", environment:"evm-1", type: "bogus") { logs { message } } }`,
+		`{ logs(project:"prj-observed", environment:"evm-1", direction: "bogus") { logs { message } } }`,
 		`{ logs(project:"prj-observed", environment:"evm-1", startTime: "yesterday") { logs { message } } }`,
 	} {
 		if msg := denied(q); msg != valid {
@@ -226,7 +226,7 @@ func TestMCPListLogsAuthorizeBeforeJudgingFilter(t *testing.T) {
 	}
 	for _, args := range []map[string]any{
 		{"project": "prj-observed", "limit": -1},
-		{"project": "prj-observed", "type": []string{"bogus"}},
+		{"project": "prj-observed", "level": []string{"/(/"}},
 		{"project": "prj-observed", "startTime": "yesterday"},
 	} {
 		if msg := denied(args); msg != validScoped {
@@ -305,11 +305,11 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 	// explicit resource across /v1/logs, /v1/logs/values, and /v1/logs/subscribe.
 	allowedSvc, _ := makeSvc(false)
 	for _, path := range []string{
-		"/v1/logs?ownerId=" + foreignWS + "&resource=" + missingSrv + "&type=bogus",
+		"/v1/logs?ownerId=" + foreignWS + "&resource=" + missingSrv + "&direction=bogus",
 		"/v1/logs?ownerId=" + foreignWS + "&resource=" + ownSrv + "&startTime=bogus",
-		"/v1/logs/values?ownerId=" + foreignWS + "&resource=" + missingSrv + "&label=level&type=bogus",
-		"/v1/logs/values?ownerId=" + foreignWS + "&resource=" + ownSrv + "&label=&type=bogus",
-		"/v1/logs/subscribe?ownerId=" + foreignWS + "&resource=" + missingSrv + "&type=bogus",
+		"/v1/logs/values?ownerId=" + foreignWS + "&resource=" + missingSrv + "&label=level&direction=bogus",
+		"/v1/logs/values?ownerId=" + foreignWS + "&resource=" + ownSrv + "&label=&direction=bogus",
+		"/v1/logs/subscribe?ownerId=" + foreignWS + "&resource=" + missingSrv + "&direction=bogus",
 		"/v1/logs/subscribe?ownerId=" + foreignWS + "&resource=" + ownSrv + "&startTime=bogus",
 	} {
 		if rec := serveRESTAs(allowedSvc, path); rec.Code != http.StatusForbidden {
@@ -317,13 +317,13 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 		}
 	}
 	for _, path := range []string{
-		"/v1/logs?resource=" + missingSrv + "&type=bogus",
+		"/v1/logs?resource=" + missingSrv + "&direction=bogus",
 		"/v1/logs?resource=" + missingSrv + "&startTime=bogus",
 		"/v1/logs?resource=" + missingSrv + "&taskRun=xyz",
-		"/v1/logs?resource=" + missingDB + "&type=bogus",
-		"/v1/logs/values?resource=" + missingSrv + "&label=level&type=bogus",
+		"/v1/logs?resource=" + missingDB + "&direction=bogus",
+		"/v1/logs/values?resource=" + missingSrv + "&label=level&direction=bogus",
 		"/v1/logs/values?resource=" + missingSrv + "&label=&startTime=bogus",
-		"/v1/logs/subscribe?resource=" + missingSrv + "&type=bogus",
+		"/v1/logs/subscribe?resource=" + missingSrv + "&direction=bogus",
 		"/v1/logs/subscribe?resource=" + missingSrv + "&startTime=2026-12-12T00:00:01Z&endTime=2026-12-11T00:00:00Z",
 	} {
 		if rec := serveRESTAs(allowedSvc, path); rec.Code != http.StatusNotFound {
@@ -338,12 +338,12 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 		path      string
 		wantAudit string
 	}{
-		{"/v1/logs?resource=" + ownSrv + "&type=bogus", "denied " + AuditVerbQueryLogs},
+		{"/v1/logs?resource=" + ownSrv + "&direction=bogus", "denied " + AuditVerbQueryLogs},
 		{"/v1/logs?resource=" + ownSrv + "&startTime=bogus", "denied " + AuditVerbQueryLogs},
-		{"/v1/logs/values?resource=" + ownSrv + "&label=level&type=bogus", "denied " + AuditVerbLogLabelValues},
-		{"/v1/logs/subscribe?resource=" + ownSrv + "&type=bogus", "denied " + AuditVerbFollowLogs},
-		{"/v1/logs/subscribe?project=" + deniedProject + "&type=bogus", ""},
-		{"/v1/logs/subscribe?project=" + deniedProject + "&filterDocument=not-json&type=bogus", ""},
+		{"/v1/logs/values?resource=" + ownSrv + "&label=level&direction=bogus", "denied " + AuditVerbLogLabelValues},
+		{"/v1/logs/subscribe?resource=" + ownSrv + "&direction=bogus", "denied " + AuditVerbFollowLogs},
+		{"/v1/logs/subscribe?project=" + deniedProject + "&direction=bogus", ""},
+		{"/v1/logs/subscribe?project=" + deniedProject + "&filterDocument=not-json&direction=bogus", ""},
 	} {
 		deniedSvc, rows := makeSvc(true)
 		rec := serveRESTAs(deniedSvc, tc.path)
@@ -373,9 +373,9 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 	}
 
 	for _, q := range []string{
-		`{ logs(resource: "` + missingSrv + `", type: "bogus") { hasMore } }`,
+		`{ logs(resource: "` + missingSrv + `", direction: "bogus") { hasMore } }`,
 		`{ logs(resource: "` + missingSrv + `", startTime: "bogus", limit: -1) { hasMore } }`,
-		`{ logLabelValues(resource: "` + missingSrv + `", label: "level", type: "bogus") }`,
+		`{ logLabelValues(resource: "` + missingSrv + `", label: "level", direction: "bogus") }`,
 		`{ logLabelValues(resource: "` + missingSrv + `", label: "level", startTime: "bogus") }`,
 	} {
 		if msg := execGQL(allowedSvc, q); !strings.Contains(msg, "not found") {
@@ -386,11 +386,11 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 		query     string
 		wantAudit string
 	}{
-		{`{ logs(resource: "` + ownSrv + `", type: "bogus") { hasMore } }`, "denied " + AuditVerbQueryLogs},
-		{`{ logs(project: "` + deniedProject + `", type: "bogus") { hasMore } }`, ""},
-		{`{ logs(project: "` + deniedProject + `", filterDocument: {version: 99, filters: []}, type: "bogus") { hasMore } }`, ""},
-		{`{ logLabelValues(resource: "` + ownSrv + `", label: "level", type: "bogus") }`, "denied " + AuditVerbLogLabelValues},
-		{`{ logLabelValues(project: "` + deniedProject + `", label: "bogus", type: "bogus") }`, ""},
+		{`{ logs(resource: "` + ownSrv + `", direction: "bogus") { hasMore } }`, "denied " + AuditVerbQueryLogs},
+		{`{ logs(project: "` + deniedProject + `", direction: "bogus") { hasMore } }`, ""},
+		{`{ logs(project: "` + deniedProject + `", filterDocument: {version: 99, filters: []}, direction: "bogus") { hasMore } }`, ""},
+		{`{ logLabelValues(resource: "` + ownSrv + `", label: "level", direction: "bogus") }`, "denied " + AuditVerbLogLabelValues},
+		{`{ logLabelValues(project: "` + deniedProject + `", label: "bogus", direction: "bogus") }`, ""},
 		{`{ logLabelValues(project: "` + deniedProject + `", filterDocument: {version: 99, filters: []}, label: "level", startTime: "bogus") }`, ""},
 	} {
 		deniedSvc, rows := makeSvc(true)
@@ -439,9 +439,9 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 		tool string
 		args map[string]any
 	}{
-		{"list_logs", map[string]any{"resource": []string{missingSrv}, "type": []string{"bogus"}}},
+		{"list_logs", map[string]any{"resource": []string{missingSrv}, "level": []string{"/(/"}}},
 		{"list_logs", map[string]any{"resource": []string{missingSrv}, "startTime": "bogus", "limit": -1}},
-		{"list_log_label_values", map[string]any{"resource": []string{missingSrv}, "label": "level", "type": []string{"bogus"}}},
+		{"list_log_label_values", map[string]any{"resource": []string{missingSrv}, "label": "level", "level": []string{"/(/"}}},
 		{"list_log_label_values", map[string]any{"resource": []string{missingSrv}, "label": "level", "startTime": "bogus"}},
 	} {
 		if got := callMCP(allowedSvc, tc.tool, tc.args); !strings.Contains(got, "not found") {
@@ -453,8 +453,8 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 		args      map[string]any
 		wantAudit string
 	}{
-		{"list_logs", map[string]any{"resource": []string{ownSrv}, "type": []string{"bogus"}}, "denied " + AuditVerbQueryLogs},
-		{"list_log_label_values", map[string]any{"resource": []string{ownSrv}, "label": "level", "type": []string{"bogus"}}, "denied " + AuditVerbLogLabelValues},
+		{"list_logs", map[string]any{"resource": []string{ownSrv}, "level": []string{"/(/"}}, "denied " + AuditVerbQueryLogs},
+		{"list_log_label_values", map[string]any{"resource": []string{ownSrv}, "label": "level", "level": []string{"/(/"}}, "denied " + AuditVerbLogLabelValues},
 	} {
 		deniedSvc, rows := makeSvc(true)
 		if got := callMCP(deniedSvc, tc.tool, tc.args); !strings.Contains(got, "forbidden") {
@@ -467,9 +467,9 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 
 	// 5. Controls: authorized caller on real resource/project still gets 400.
 	for _, path := range []string{
-		"/v1/logs?resource=" + ownSrv + "&type=bogus",
-		"/v1/logs/values?resource=" + ownSrv + "&label=level&type=bogus",
-		"/v1/logs/subscribe?resource=" + ownSrv + "&type=bogus",
+		"/v1/logs?resource=" + ownSrv + "&direction=bogus",
+		"/v1/logs/values?resource=" + ownSrv + "&label=level&direction=bogus",
+		"/v1/logs/subscribe?resource=" + ownSrv + "&direction=bogus",
 		"/v1/logs/subscribe?project=" + ownProject + "&filterDocument=not-json",
 	} {
 		if rec := serveRESTAs(allowedSvc, path); rec.Code != http.StatusBadRequest {
@@ -477,10 +477,10 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 		}
 	}
 	for _, q := range []string{
-		`{ logs(resource: "` + ownSrv + `", type: "bogus") { hasMore } }`,
-		`{ logs(project: "` + ownProject + `", type: "bogus") { hasMore } }`,
-		`{ logLabelValues(resource: "` + ownSrv + `", label: "level", type: "bogus") }`,
-		`{ logLabelValues(project: "` + ownProject + `", label: "level", type: "bogus") }`,
+		`{ logs(resource: "` + ownSrv + `", direction: "bogus") { hasMore } }`,
+		`{ logs(project: "` + ownProject + `", direction: "bogus") { hasMore } }`,
+		`{ logLabelValues(resource: "` + ownSrv + `", label: "level", direction: "bogus") }`,
+		`{ logLabelValues(project: "` + ownProject + `", label: "level", direction: "bogus") }`,
 	} {
 		if msg := execGQL(allowedSvc, q); !strings.Contains(msg, "bad request") {
 			t.Errorf("authorized control GQL %s = %q, want bad request", q, msg)
@@ -490,8 +490,8 @@ func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.
 		tool string
 		args map[string]any
 	}{
-		{"list_logs", map[string]any{"resource": []string{ownSrv}, "type": []string{"bogus"}}},
-		{"list_log_label_values", map[string]any{"resource": []string{ownSrv}, "label": "level", "type": []string{"bogus"}}},
+		{"list_logs", map[string]any{"resource": []string{ownSrv}, "level": []string{"/(/"}}},
+		{"list_log_label_values", map[string]any{"resource": []string{ownSrv}, "label": "level", "level": []string{"/(/"}}},
 	} {
 		if got := callMCP(allowedSvc, tc.tool, tc.args); !strings.Contains(got, "bad request") {
 			t.Errorf("authorized control MCP %s(%v) = %q, want bad request", tc.tool, tc.args, got)

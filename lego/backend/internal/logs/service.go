@@ -46,8 +46,8 @@ import (
 // output; `request` is Traefik's access log, shipped and labelled by the
 // log-shipper (deploy/gitops/base/log-shipper.yaml) and served from the durable
 // store. `build` history is store-backed, while the SSE tail follows the active
-// build pod directly in BEX_BUILD_NAMESPACE.
-// `application` is accepted as an input alias for `app`.
+// build pod directly in BEX_BUILD_NAMESPACE. Any other value names no line
+// (NormalizeTypes).
 const (
 	LogTypeApp     = "app"
 	LogTypeRequest = "request"
@@ -61,10 +61,6 @@ const (
 	// runs as a Job of the same plane (w33/m435), so both sources carry its
 	// output too: its pod is named predeploy-<service>-gen-<n>-hook-<suffix>.
 	LogTypePreDeploy = "predeploy"
-
-	// logTypeApplicationAlias is the long spelling of LogTypeApp that bex's own
-	// surfaces have always accepted.
-	logTypeApplicationAlias = "application"
 )
 
 // ErrBuildNotRunning terminates a type=build SSE subscription when there is no
@@ -381,12 +377,13 @@ type LogQuery struct {
 	// AuthorizeKeyValue. Adapters use Render's single `resource` field (stored
 	// in App on input); callers cannot set this selector directly.
 	KeyValue string
-	Types    []string // empty == all types; values: app | request | build
-	// sentTypes are the `type` values a read naming managed datastores alone
-	// was sent, unjudged (setTypes): a datastore matches them as Render does
-	// (includesDatastore), and Types stays empty.
-	sentTypes []string
-	Search    []string // `text` terms, OR within the filter: case-insensitive literals, `*` wildcards, or `/…/` RE2 (filterpattern.go)
+	Types    []string // empty == all types, unless noType; values: app | request | build | predeploy | sandbox
+	// noType says the `type` values sent name none of the read's lines
+	// (setTypes): Render matches each value against a line's type, so the
+	// read answers an empty page, no label value and an idle tail (w6/346).
+	// Types is then empty.
+	noType bool
+	Search []string // `text` terms, OR within the filter: case-insensitive literals, `*` wildcards, or `/…/` RE2 (filterpattern.go)
 	// TextMode picks what Search compares against: TextModeRaw ("" — the
 	// default) the stored message bytes, TextModeDisplay the terminal-display
 	// text a log row shows (displayText). A Bex extension; see display.go.
@@ -645,9 +642,9 @@ func (q LogQuery) readFrom() time.Time {
 }
 
 // wants reports whether the query asks for a log type. An empty Types means "all
-// types", so it wants every one of them.
+// types", so it wants every one of them, unless the types sent name none.
 func (q LogQuery) wants(t string) bool {
-	if q.noRequest && t == LogTypeRequest {
+	if q.noType || (q.noRequest && t == LogTypeRequest) {
 		return false
 	}
 	if len(q.Types) == 0 {
@@ -729,7 +726,9 @@ func (q LogQuery) liveSubscribable() (LogQuery, error) {
 	// A datastore tail reads its pods' process log and applies the level
 	// filter per line (compileLevelFilter); a filter its lines cannot match
 	// leaves it open and idle (datastoreTarget), as Render's does.
-	if core.IsDatastoreResource(q.App) {
+	// So does a tail whose types name no line (followLogs), as Render's does
+	// (w6/346).
+	if core.IsDatastoreResource(q.App) || q.noType {
 		return q, nil
 	}
 	// A build filter follows build lines alone, the only lines with a build.
@@ -794,7 +793,11 @@ func scopeToBuildSource(app *appv1alpha1.App, q *LogQuery) (isBuildSource, empty
 
 // scopeAppLogRead excludes request lines where the resource cannot produce
 // them, before the workspace plan decides whether it permits access to them.
+// Types that name no line leave nothing to read (w6/346).
 func scopeAppLogRead(app *appv1alpha1.App, q *LogQuery) (isBuildSource, empty bool) {
+	if q.noType {
+		return false, true
+	}
 	if dropStaticSiteRequests(app, q) && (len(q.requestFilters()) > 0 ||
 		(len(q.Types) > 0 && !slices.ContainsFunc(q.Types, q.wants))) {
 		return false, true
@@ -1081,90 +1084,46 @@ func (q LogQuery) capToLimit(entries []LogEntry) []LogEntry {
 	return entries[start:]
 }
 
-// NormalizeTypes maps Render's repeatable `type` filter onto the canonical set
-// (app/request/build/predeploy/sandbox), accepting the `application` alias and
-// treating "all" as "every type". An unrecognized value is reported so the adapter
-// can refuse it (REST 400) instead of silently widening the query. Shared by all
-// three surfaces. Every element is validated regardless of order: "" and "all"
-// never short-circuit the scan, so ["all", "bogus"] and ["bogus", "all"] refuse
-// alike (418). An empty token beside explicit types is ignored — it neither
-// widens the query to every type nor discards the explicit selection — while an
-// empty-only filter still means every type, as a lone "" always has.
-// Pre-deploy logs are requested on their own (LogQuery.validate's rule, enforced
-// here so label-value discovery and the tails, which share this helper, refuse
-// identically): predeploy beside "all", "", or any other canonical type is a bad
-// request. Sandbox has no such rule here — its exclusivity is resource-dependent
-// (sandboxFilters / refuseSandboxFilters), so a sandbox type rides through.
-func NormalizeTypes(types []string) ([]string, error) {
-	var out []string
-	sawAll, sawEmpty := false, false
-	for _, t := range types {
-		switch t {
-		case "":
-			sawEmpty = true
-		case "all":
-			sawAll = true
-		case LogTypeApp, logTypeApplicationAlias:
-			out = append(out, LogTypeApp)
-		case LogTypeRequest:
-			out = append(out, LogTypeRequest)
-		case LogTypeBuild:
-			out = append(out, LogTypeBuild)
-		case LogTypePreDeploy:
-			out = append(out, LogTypePreDeploy)
-		case LogTypeSandbox:
-			out = append(out, LogTypeSandbox)
-		default:
-			return nil, errUnknownLogType
-		}
-	}
-	out = slices.Compact(slices.Sorted(slices.Values(out)))
-	if slices.Contains(out, LogTypePreDeploy) && (sawAll || sawEmpty || len(out) > 1) {
-		return nil, fmt.Errorf("%w: log type %q must be requested on its own", core.ErrBadRequest, LogTypePreDeploy)
-	}
-	if sawAll {
-		return nil, nil // one "all" means all — no narrowing
-	}
-	return out, nil
-}
-
-// setTypes judges the `type` values sent with a read of resources
-// (NormalizeTypes), for the three surfaces' parse alike. A read naming
-// managed datastores alone keeps them as sent instead: Render matches each
-// value against a datastore line's type, so on its reference database
-// `type=all`, `type=bogus` and `type=application` answer an empty page and
-// `type=app&type=bogus` the lines, where NormalizeTypes reads all as every
-// type and refuses bogus (read 2026-12-22, w6/333).
-func (q *LogQuery) setTypes(sent, resources []string) error {
-	if len(resources) > 0 && !slices.ContainsFunc(resources, func(id string) bool { return !core.IsDatastoreResource(id) }) {
-		q.Types, q.sentTypes = nil, sent
+// NormalizeTypes reads Render's repeatable `type` filter as Render matches it:
+// each value against a line's type, exactly as sent. It answers the canonical
+// types among the values (app/request/build/predeploy/sandbox), sorted and
+// once each. Any other value names no line and is dropped: `all`,
+// `application`, an empty value, a different case and an unknown word select
+// nothing, so `type=all` alone reads no line and `type=app&type=bogus` reads
+// the app lines (Render's reference web service, 2026-12-23, w6/346). Shared
+// by the three surfaces' parse (setTypes) and their pre-authorization scope.
+func NormalizeTypes(types []string) []string {
+	out := slices.DeleteFunc(slices.Clone(types), func(t string) bool { return !slices.Contains(logTypes, t) })
+	if len(out) == 0 {
 		return nil
 	}
-	types, err := NormalizeTypes(sent)
-	q.Types = types
-	return err
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// setTypes sets the `type` values sent with a read of resources, for the
+// three surfaces' parse alike: Types takes the canonical ones
+// (NormalizeTypes), and a filter that names none of the read's lines sets
+// noType. A managed datastore's lines are of type app alone, so a read naming
+// datastores alone selects them by a list naming app, as Render's reference
+// database does (w6/333), and judges no other value: `type=predeploy&type=app`
+// reads its lines.
+func (q *LogQuery) setTypes(sent, resources []string) {
+	if len(resources) > 0 && !slices.ContainsFunc(resources, func(id string) bool { return !core.IsDatastoreResource(id) }) {
+		q.Types, q.noType = nil, len(sent) > 0 && !slices.Contains(sent, LogTypeApp)
+		return
+	}
+	q.Types = NormalizeTypes(sent)
+	q.noType = len(sent) > 0 && len(q.Types) == 0
 }
 
 // logTypes are the canonical log types, in the order a refusal names them.
 var logTypes = []string{LogTypeApp, LogTypeRequest, LogTypeBuild, LogTypePreDeploy, LogTypeSandbox}
 
-// errUnknownLogType is the 400 for a `type` value outside logTypes: it names
-// the vocabulary, never the value sent (w34-routine/429, w22/m1214).
+// errUnknownLogType refuses a Go caller's type outside logTypes, which the
+// surfaces' parse never passes on (NormalizeTypes): it names the vocabulary,
+// never the value (w34-routine/429, w22/m1214).
 var errUnknownLogType = fmt.Errorf("%w: type must be one of %s", core.ErrBadRequest, strings.Join(logTypes, "|"))
-
-// scopeQueryTypes maps raw `type` filter values for a pre-authorization scope
-// resolution (resolveLogScope's Keep and sandbox checks): Render's alias and
-// "all" mapping applies, while an unrecognized value narrows nothing — the
-// strict judgment runs after the scope authorizes and refuses it there, so an
-// unauthorized caller never reads the argument's 400. On valid input this is
-// exactly NormalizeTypes, so an authorized resolution keeps the same set.
-func scopeQueryTypes(raw []string) []string {
-	types, err := NormalizeTypes(raw)
-	if err != nil {
-		return nil
-	}
-	return types
-}
 
 // localTextSearch reports whether Loki must return raw candidate lines and let
 // Go apply the final text matcher. Loki's regexp simplifier can turn some
@@ -1638,7 +1597,7 @@ func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bo
 		// lines carry no instance for it to exclude (w6/345).
 		q.Instance = nil
 	}
-	q.Types, q.sentTypes = nil, nil
+	q.Types = nil
 	return target, nil
 }
 
@@ -2066,6 +2025,12 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	}
 	ctx, stopWatchdog := core.WithRevalidation(ctx, s.revalidateInterval(), s.withKeyGrant(target.revalidate))
 	defer stopWatchdog()
+	if q.noType {
+		// Types that name no line: the tail follows nothing and stays open on
+		// its keepalives under the watchdog, as Render's does (w6/346).
+		target.idle = true
+		return s.followPods(ctx, q, selectors, target, nil, emit, heartbeat)
+	}
 	if len(q.Types) == 1 && q.Types[0] == LogTypeBuild {
 		if q.renderStream {
 			return s.followBuilds(ctx, q, selectors, resource, newProgressContext(app), emit, heartbeat)

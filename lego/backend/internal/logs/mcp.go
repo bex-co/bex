@@ -79,15 +79,14 @@ type listLogLabelValuesArgs struct {
 }
 
 // scopeQuery maps the shared filters resolveLogScope's Keep and sandbox
-// checks read, without judging them: types use the alias/"all" mapping with
-// an unrecognized value narrowing nothing (the strict judgment runs after the
-// scope authorizes), and the window stays unset. Keep the filter copies in
+// checks read, without judging them: types are the canonical ones sent
+// (NormalizeTypes), and the window stays unset. Keep the filter copies in
 // sync with query. App stays unset — the caller loops over Resource.
 func (f logFilters) scopeQuery() LogQuery {
 	// Direction is vetted by the verb (LogQuery.validate) — one refusal, three
 	// surfaces.
 	return LogQuery{
-		Types:      scopeQueryTypes(f.Type),
+		Types:      NormalizeTypes(f.Type),
 		Search:     f.Text,
 		TextMode:   f.TextMode,
 		Level:      f.Level,
@@ -108,10 +107,8 @@ func (f logFilters) scopeQuery() LogQuery {
 // The tools call it after the scope resolves (and authorizes).
 func (f logFilters) query() (LogQuery, error) {
 	q := f.scopeQuery()
-	err := q.setTypes(f.Type, f.Resource)
-	if err != nil {
-		return LogQuery{}, err
-	}
+	q.setTypes(f.Type, f.Resource)
+	var err error
 	if q.Since, err = core.ParseTimeArgAs("startTime", f.StartTime, renderLogTimeRefusal); err != nil {
 		return LogQuery{}, err
 	}
