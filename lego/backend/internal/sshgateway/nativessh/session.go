@@ -105,6 +105,10 @@ type channelObserver struct {
 	fingerprint string
 }
 
+// errSessionUnused is the end of a session channel whose client closed it, or
+// left, before it asked for a shell, a command or a subsystem.
+var errSessionUnused = errors.New("the client closed its session before it requested anything")
+
 // serveSession serves one session channel against target. A channel held
 // for a waking session (pending non-nil, w10/m597) runs its command against
 // the target pending resolves once the sandbox is up; a wait that ended
@@ -147,7 +151,7 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 			return ctx.Err()
 		case request, ok := <-requests:
 			if !ok {
-				return nil
+				return errSessionUnused
 			}
 			switch request.Type {
 			case "pty-req":

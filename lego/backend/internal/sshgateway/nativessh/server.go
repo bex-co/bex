@@ -832,21 +832,24 @@ func (s *Server) serveService(lifetime, sessionCtx context.Context, channels <-c
 			if live.Err() != nil {
 				return liveEnded(), nil
 			}
+			// A session channel closed unused says nothing about the
+			// instance, and its client may still open a forward.
+			failed := end.err != nil && !errors.Is(end.err, errSessionUnused)
 			if end.session {
 				session = sessionEnded
 				result = "completed"
 				if end.err != nil {
 					result = "failed"
-					if forwards == 0 {
-						return result, end.err
-					}
+				}
+				if failed && forwards == 0 {
+					return result, end.err
 				}
 			} else {
 				forwards--
 			}
 			// A channel that failed or was killed may mean its instance
 			// stopped: check now rather than at the next tick.
-			if end.err != nil || end.abnormal {
+			if failed || end.abnormal {
 				if _, err := s.reauthorize(live, subject, fingerprint, connUser, sticky); definiteRefusal(err) {
 					return "revoked", nil
 				}
@@ -857,10 +860,26 @@ func (s *Server) serveService(lifetime, sessionCtx context.Context, channels <-c
 			continue
 		case channel, ok := <-channels:
 			if !ok {
-				if session == sessionOpen {
-					result = "failed" // the client left while its session ran, as before
+				if session != sessionOpen {
+					return result, nil
 				}
-				return result, nil
+				if live.Err() != nil {
+					return liveEnded(), nil
+				}
+				// The client is gone. It may have left on its program's exit
+				// status, before this loop took the session's end, so the
+				// session says how it ended (w1/310). A program still running
+				// is stopped first, so this waits no longer than the deferred
+				// wg.Wait would.
+				stopLive()
+				end := <-ended
+				for !end.session {
+					end = <-ended
+				}
+				if end.err != nil {
+					return "failed", nil
+				}
+				return "completed", nil
 			}
 			newChannel = channel
 		}
