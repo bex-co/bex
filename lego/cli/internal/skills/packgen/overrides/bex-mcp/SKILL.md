@@ -2,7 +2,7 @@
 name: bex-mcp
 description: >-
   Connects and configures the bex MCP server for AI coding tools—setup per
-  tool (Claude Code, Cursor, Codex), authentication, workspace selection,
+  tool (Claude Code, Cursor, Codex, VS Code, Zed), authentication, workspace selection,
   capability discovery, and troubleshooting. Use when MCP is not configured, list_services()
   fails, the user asks about bex MCP setup, or an action skill needs MCP
   but it's not connected yet.
@@ -15,7 +15,7 @@ license: MIT
 compatibility: bex MCP server (hosted at api.bex.co/mcp)
 metadata:
   author: bex
-  version: "1.1.0"
+  version: "1.2.0"
   category: operations
 ---
 
@@ -104,6 +104,46 @@ For a headless Codex, or for CI, send a bex API key (see `references/bex-access.
 ```shell
 codex mcp add bex --url https://api.bex.co/mcp --bearer-token-env-var BEX_API_KEY
 ```
+
+### VS Code
+
+VS Code signs in with bex's public client ID `vscode`. Add this to `.vscode/mcp.json` in the workspace, or to the user `mcp.json`:
+
+```json
+{
+  "servers": {
+    "bex": {
+      "type": "http",
+      "url": "https://api.bex.co/mcp",
+      "oauth": {
+        "clientId": "vscode"
+      }
+    }
+  }
+}
+```
+
+Start the server from **MCP: List Servers** and choose **Allow** when VS Code asks to authenticate; the bex dashboard login opens in a browser, and no API key is needed. Verify with `list_services()`.
+
+### Zed
+
+Zed signs in with bex's public client ID `zed`. Add this to Zed's `settings.json`:
+
+```json
+{
+  "context_servers": {
+    "bex": {
+      "url": "https://api.bex.co/mcp",
+      "oauth": {
+        "client_id": "zed",
+        "client_secret": ""
+      }
+    }
+  }
+}
+```
+
+Keep the empty `client_secret`: the client is public and has no secret, but Zed asks for one when the key is missing. Then select **Authenticate** for bex in Settings → AI → MCP Servers, which opens the bex dashboard login in a browser. Verify with `list_services()`.
 
 ### Other clients
 

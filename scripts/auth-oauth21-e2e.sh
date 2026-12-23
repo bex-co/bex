@@ -49,6 +49,12 @@
 # bex-api runs production's audience rule (BEX_OAUTH_REQUIRE_AUDIENCE=1), so a
 # token without the resource as its audience fails at /mcp.
 #
+# Since w4/m629: leg agent/vscode-zed signs in as VS Code 1.151.1 and Zed 1.33.0
+# do with bex's own ids `vscode` and `zed`: VS Code on http://127.0.0.1:<port>/
+# and on https://vscode.dev/redirect, which asks the member every time because it
+# hands the code to a vscode:// URL; Zed on http://127.0.0.1:<port>/callback,
+# asking for no offline_access and still refreshing.
+#
 # Leg extra/native: a public client whose callback is a loopback port or a
 # private-use scheme is asked about on every authorization, the platform's own
 # bex-desktop and bex-mobile and a remembered claude approval included, and
@@ -57,7 +63,9 @@
 # Hydra runs with production's two client settings (hydra.values.yaml): the
 # public registration endpoint is off and outgoing calls reach public addresses
 # only. Leg 6 checks both, and the script's own test clients are created through
-# the admin API, as the operator creates every OAuth client.
+# the admin API, as the operator creates every OAuth client. Hydra also has
+# production's refresh grace period: VS Code refreshes once per request it has in
+# flight.
 #
 # Since w7/m426: a leg after the test user exists proves an API key is a bearer
 # token against a real Hydra (docs/ADR012-auth.md §8e). A signed-in person mints
@@ -185,6 +193,7 @@ docker run -d --name "$HYDRA" --network "$NET" --network-alias hydra \
   -e URLS_DEVICE_SUCCESS=$DASH/auth/device/success \
   -e OIDC_DYNAMIC_CLIENT_REGISTRATION_ENABLED=false \
   -e CLIENTS_HTTP_DISALLOW_PRIVATE_IP_RANGES=true \
+  -e OAUTH2_GRANT_REFRESH_TOKEN_ROTATION_GRACE_PERIOD=60s \
   -e SECRETS_SYSTEM=e2e-only-system-secret-32-chars-x \
   "$HYDRA_IMAGE" serve all --dev >/dev/null
 wait_http "$HYDRA_ADM/health/ready"
@@ -586,7 +595,7 @@ curl -sf -X POST -H 'Content-Type: application/json' -d '{
 }' "$KRATOS_ADM/admin/identities" >/dev/null
 echo "  ✓ $TRUSTED_CLIENT trusted, identity created"
 
-echo "-> agent/seed Render's client ids via scripts/ops/auth-bootstrap-client.sh (w4/m743 t002)..."
+echo "-> agent/seed the agents' client ids via scripts/ops/auth-bootstrap-client.sh (w4/m743 t002, w4/m629)..."
 # Every secret is set, so the script never reads .env.
 HYDRA_ADMIN_URL=$HYDRA_ADM BEX_OAUTH_RESOURCE="$RESOURCE" \
   BEX_BOOTSTRAP_CLIENT_SECRET=e2e-only-bootstrap-secret \
@@ -594,7 +603,7 @@ HYDRA_ADMIN_URL=$HYDRA_ADM BEX_OAUTH_RESOURCE="$RESOURCE" \
   BEX_OPENSTATUS_OAUTH_CLIENT_SECRET=e2e-only-openstatus-secret \
   bash scripts/ops/auth-bootstrap-client.sh >"$TMP/bootstrap.log" 2>&1 ||
   { echo "error: seeding the platform clients failed: $(tail -3 "$TMP/bootstrap.log")" >&2; exit 1; }
-for client in claude codex cursor pi; do
+for client in claude codex cursor pi vscode zed; do
   curl -sf "$HYDRA_ADM/admin/clients/$client" | python3 -c "
 import sys, json
 c = json.load(sys.stdin)
@@ -603,7 +612,7 @@ assert c['token_endpoint_auth_method'] == 'none', c
 assert c['skip_consent'] is False, c
 " || { echo "error: $client is not a public, consented client of $RESOURCE" >&2; exit 1; }
 done
-echo "  ✓ claude, codex, cursor and pi are public PKCE clients of $RESOURCE, with consent shown"
+echo "  ✓ claude, codex, cursor, pi, vscode and zed are public PKCE clients of $RESOURCE, with consent shown"
 
 # agent_authorize <client> <redirect> <scope> <state> <jar> [extra] -> final url
 # on stdout: the authorize request a Render-id client builds (no `audience`),
@@ -630,11 +639,11 @@ agent_token() {
 }
 token_field() { python3 -c "import json; print(json.load(open('$TMP/agent-token.json'))['$1'])"; }
 
-# assert_agent_token <access token> <what>: Hydra introspects it as bound to
+# assert_agent_token <access token> <what> [mcp url]: Hydra introspects it as bound to
 # the resource with every bex.* capability, and an MCP list_workspaces call
 # answers 200 with a result (no 401, no insufficient_token_scope).
 assert_agent_token() {
-  local status
+  local status url="${3:-$RESOURCE}"
   curl -sf -X POST --data-urlencode "token=$1" "$HYDRA_ADM/admin/oauth2/introspect" | python3 -c "
 import sys, json
 t = json.load(sys.stdin)
@@ -644,10 +653,10 @@ assert {'bex.read', 'bex.write', 'bex.sensitive', 'bex.cloud_agents'} <= set(t.g
 " || { echo "error: $2: the token is not bound to $RESOURCE with every bex.* capability" >&2; return 1; }
   status="$(curl -s -o "$TMP/agent-mcp.out" -w '%{http_code}' -H "Authorization: Bearer $1" \
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -H "Mcp-Session-Id: $(bex_mcp_session curl -H "Authorization: Bearer $1" "$RESOURCE")" \
-    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}' "$RESOURCE")"
+    -H "Mcp-Session-Id: $(bex_mcp_session curl -H "Authorization: Bearer $1" "$url")" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}' "$url")"
   [ "$status" = "200" ] && ! grep -q '"isError":true' "$TMP/agent-mcp.out" ||
-    { echo "error: $2: /mcp list_workspaces answered $status: $(head -c 300 "$TMP/agent-mcp.out")" >&2; return 1; }
+    { echo "error: $2: $url list_workspaces answered $status: $(head -c 300 "$TMP/agent-mcp.out")" >&2; return 1; }
 }
 
 # agent_refresh <client> -> a new access token in $TMP/agent-token.json, after
@@ -702,21 +711,32 @@ agent_refresh codex
 assert_agent_token "$(token_field access_token)" "codex after a refresh"
 echo "  ✓ consent lists bex.* -> token bound to $RESOURCE -> /mcp 200 -> refresh -> /mcp 200"
 
-echo "-> agent/cursor and agent/pi with their registered callbacks..."
+echo "-> agent/cursor, agent/pi and agent/vscode-zed with each client's own callback and scopes..."
+CAPABILITIES="bex.read+bex.write+bex.sensitive+bex.cloud_agents"
 JAR_FIXED="$TMP/fixed.jar"
-for target in "cursor cursor://anysphere.cursor-mcp/oauth/callback" "pi http://127.0.0.1:$(loopback_port)/callback"; do
-  read -r client redirect <<<"$target"
-  final="$(agent_authorize "$client" "$redirect" "bex.read+bex.write+bex.sensitive+bex.cloud_agents+offline_access" \
-    "state-fixed-$client" "$JAR_FIXED" "&resource=$RESOURCE")"
-  expect_at "$DASH/auth/consent" "$final" "$client's authorize did not reach the consent page"
+VSCODE_WEB=https://vscode.dev/redirect # never fetched: follow stops at the callback
+# Zed asks for no offline_access; the consent page lists it all the same.
+for target in "cursor cursor://anysphere.cursor-mcp/oauth/callback $CAPABILITIES+offline_access Cursor" \
+  "pi http://127.0.0.1:$(loopback_port)/callback $CAPABILITIES+offline_access Pi" \
+  "vscode http://127.0.0.1:$(loopback_port)/ $CAPABILITIES+offline_access VS.Code" \
+  "vscode $VSCODE_WEB $CAPABILITIES+offline_access VS.Code" \
+  "zed http://127.0.0.1:$(loopback_port)/callback $CAPABILITIES Zed"; do
+  read -r client redirect scope name <<<"$target"
+  final="$(agent_authorize "$client" "$redirect" "$scope" "state-fixed-$client" "$JAR_FIXED" "&resource=$RESOURCE")"
+  expect_at "$DASH/auth/consent" "$final" "$client's authorize to $redirect did not reach the consent page"
+  grep -q "$name" "$TMP/page.html" || { echo "error: the consent page does not name $name" >&2; exit 1; }
+  grep -q 'offline_access' "$TMP/page.html" || { echo "error: $client's consent page does not list offline_access" >&2; exit 1; }
   final="$(consent_decide approve "$JAR_FIXED" "$redirect")"
   expect_at "$redirect" "$final" "approve did not reach $client's callback"
   agent_token "$final" "$client" "$redirect"
   assert_agent_token "$(token_field access_token)" "$client"
   agent_refresh "$client"
   assert_agent_token "$(token_field access_token)" "$client after a refresh"
+  assert_agent_token "$(token_field access_token)" "$client" "$RESOURCE/cloud-agents"
 done
-echo "  ✓ cursor and pi: consent -> token -> /mcp 200 -> refresh -> /mcp 200"
+final="$(agent_authorize vscode "$VSCODE_WEB" "$CAPABILITIES+offline_access" state-vscode-again "$JAR_FIXED" "&resource=$RESOURCE")"
+expect_at "$DASH/auth/consent" "$final" "a remembered approval on $VSCODE_WEB was accepted without the member"
+echo "  ✓ cursor, pi, vscode (loopback and vscode.dev) and zed: consent -> token -> /mcp 200 -> refresh -> /mcp and /mcp/cloud-agents 200; vscode.dev asks again"
 
 echo "-> agent/refusals: another server's resource, an unregistered callback path..."
 # The browser is signed in and claude's consent is not remembered for this

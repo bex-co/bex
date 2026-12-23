@@ -3,7 +3,8 @@
 Render's MCP server has no registration: Claude Code, Codex, Cursor and Pi sign
 in with the fixed public client ids `claude`, `codex`, `cursor` and `pi`. The
 script seeds the same ids into Hydra with the redirect URIs Render accepts, so
-each Render command works with bex's URL. These tests run the real script
+each Render command works with bex's URL, and bex's own ids `vscode` and `zed`
+with the redirect URIs those clients send (w4/m629). These tests run the real script
 against an in-process fake of Hydra's admin client API and pin what it stores:
 a changed redirect URI, audience, consent flag or Codex callback id would break
 a client's sign-in on production, and each one fails a test here.
@@ -23,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "ops" / "auth-bootstrap-client.sh"
 PRODUCTION_RESOURCE = "https://api.bex.co/mcp"
-AGENT_IDS = ("claude", "codex", "cursor", "pi")
+AGENT_IDS = ("claude", "codex", "cursor", "pi", "vscode", "zed")
 AGENT_SCOPE = {"openid", "offline_access", "offline", "bex.read", "bex.write", "bex.sensitive", "bex.cloud_agents"}
 
 
@@ -49,6 +50,8 @@ def expected_redirects(resource):
             "cursor://anysphere.cursor-mcp/oauth/callback",
         ],
         "pi": ["http://127.0.0.1/callback", "http://localhost/callback"],
+        "vscode": ["http://127.0.0.1/", "https://vscode.dev/redirect"],
+        "zed": ["http://127.0.0.1/callback"],
     }
 
 
@@ -136,7 +139,7 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
             env["BEX_OAUTH_RESOURCE"] = resource
         return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
 
-    def test_each_agent_client_is_a_consented_public_client_with_renders_redirects(self):
+    def test_each_agent_client_is_a_consented_public_client_with_its_redirects(self):
         fake = self.fake()
         result = self.run_script(fake, PRODUCTION_RESOURCE)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -199,7 +202,7 @@ class AuthBootstrapAgentClientsTest(unittest.TestCase):
 
     def test_no_agent_client_is_a_platform_or_trusted_client(self):
         # The w1/m67 F1 empty-audience exemption and the consent skip reach
-        # only the operator's registries; Render's ids are in neither.
+        # only the operator's registries; the agents' ids are in neither.
         sources = {
             ROOT / "lego/operator/config/api/deployment.yaml": ("BEX_OAUTH_PLATFORM_CLIENTS",),
             ROOT / "dashboard/deploy/deployment.yaml": ("OAUTH_PLATFORM_CLIENTS", "OAUTH_TRUSTED_CLIENTS"),

@@ -308,18 +308,26 @@ function platformClient(consent: OAuth2ConsentRequest): boolean {
 }
 
 /**
- * Render's fixed public client ids for coding agents (w4/m743,
+ * The fixed public client ids for coding agents (w4/m743,
  * docs/ADR012-auth.md §7). Render's MCP authorization server offers no
  * registration: Claude Code, claude.ai, Codex, Cursor and Pi sign in with one
- * of these. scripts/ops/auth-bootstrap-client.sh seeds each as a public PKCE
- * client whose `audience` lists bex's MCP resource, with the consent page
+ * of these. `vscode` and `zed` are bex's own ids for two clients Render gives
+ * none (w4/m629). scripts/ops/auth-bootstrap-client.sh seeds each as a public
+ * PKCE client whose `audience` lists bex's MCP resource, with the consent page
  * shown. Only the operator creates OAuth clients, so nobody else can take one
  * of these ids.
  */
-const RENDER_AGENT_CLIENTS = new Set(["claude", "codex", "cursor", "pi"]);
+const AGENT_CLIENTS = new Set([
+  "claude",
+  "codex",
+  "cursor",
+  "pi",
+  "vscode",
+  "zed",
+]);
 
-function renderAgentClient(consent: OAuth2ConsentRequest): boolean {
-  return RENDER_AGENT_CLIENTS.has(consent.client?.client_id ?? "");
+function agentClient(consent: OAuth2ConsentRequest): boolean {
+  return AGENT_CLIENTS.has(consent.client?.client_id ?? "");
 }
 
 /** What a consent grants. Both entry points, every gate and the accept read
@@ -347,7 +355,7 @@ function requestedResources(consent: OAuth2ConsentRequest): string[] | null {
 }
 
 /**
- * The audience a Render-id client is granted (w4/m743 t003): bex's MCP
+ * The audience an agent client is granted (w4/m743 t003): bex's MCP
  * resource, the single entry of the client's registered `audience` list
  * (BEX_OAUTH_RESOURCE). Hydra re-checks a granted audience against that list
  * at refresh, so it is also the only one that refreshes. Render requires
@@ -357,7 +365,7 @@ function requestedResources(consent: OAuth2ConsentRequest): string[] | null {
  * `resource`, or more than one, is `invalid_target`. A client whose list is
  * not exactly one resource was not seeded by bex and is refused the same way.
  */
-function renderAgentAudience(consent: OAuth2ConsentRequest): string[] | null {
+function agentAudience(consent: OAuth2ConsentRequest): string[] | null {
   const registered = consent.client?.audience ?? [];
   const resource = registered.length === 1 ? registered[0] : "";
   const resources = requestedResources(consent);
@@ -374,7 +382,7 @@ function renderAgentAudience(consent: OAuth2ConsentRequest): string[] | null {
 }
 
 /**
- * The scopes a Render-id client is granted (w4/m743 t004). Claude Code and
+ * The scopes an agent client is granted (w4/m743 t004). Claude Code and
  * Cursor ask for every capability the protected-resource metadata advertises,
  * plus offline_access. Codex 0.163.0 asks for the authorization server's
  * scopes_supported instead (offline_access offline openid), which names no
@@ -382,27 +390,38 @@ function renderAgentAudience(consent: OAuth2ConsentRequest): string[] | null {
  * token works, so a request naming no capability is granted the four the
  * resource advertises, and offline_access too when it named no scope at all,
  * so it can refresh. The consent page lists exactly this grant. A request
- * that names a capability keeps its own narrower choice.
+ * that names a capability keeps its own narrower choice, except that Zed, which
+ * never asks for offline_access (1.33.0, w4/m629), is granted it: without a
+ * refresh token its sign-in would end with the 15-minute access token.
  */
-function renderAgentScopes(requested: readonly string[]): string[] {
-  const kept = grantableScopes(requested, false);
-  if (hasGranularCapability(kept)) return kept;
-  return [...(kept.length > 0 ? kept : ["offline_access"]), ...GRANULAR_SCOPES];
+function agentScopes(consent: OAuth2ConsentRequest): string[] {
+  const kept = grantableScopes(consent.requested_scope ?? [], false);
+  if (!hasGranularCapability(kept)) {
+    return [
+      ...(kept.length > 0 ? kept : ["offline_access"]),
+      ...GRANULAR_SCOPES,
+    ];
+  }
+  return consent.client?.client_id === "zed"
+    ? [...new Set([...kept, "offline_access"])]
+    : kept;
 }
 
 function consentGrant(consent: OAuth2ConsentRequest): GrantDecision {
-  const requestedScope = consent.requested_scope ?? [];
-  if (!renderAgentClient(consent)) {
+  if (!agentClient(consent)) {
     return {
       grant: {
-        scope: grantableScopes(requestedScope, platformClient(consent)),
+        scope: grantableScopes(
+          consent.requested_scope ?? [],
+          platformClient(consent),
+        ),
         audience: consent.requested_access_token_audience ?? [],
       },
     };
   }
-  const audience = renderAgentAudience(consent);
+  const audience = agentAudience(consent);
   if (!audience) return { invalidTarget: true };
-  return { grant: { scope: renderAgentScopes(requestedScope), audience } };
+  return { grant: { scope: agentScopes(consent), audience } };
 }
 
 /** An API audience needs a granular capability (w8/m27). Checked on the
@@ -428,14 +447,20 @@ function authorizeURL(consent: OAuth2ConsentRequest): URL | undefined {
   }
 }
 
+/** VS Code's web redirect (w4/m629): it hands the code on to the `vscode://`
+ * URL that the request's `state` names, so it is a private-use callback behind
+ * an https address. */
+const VSCODE_WEB_REDIRECT = "https://vscode.dev/redirect";
+
 /**
  * Whether the client's identity is assured, which an accept without the member
  * needs (RFC 6749 §10.2, RFC 8252 §8.6): an RFC 8628 device login, whose
  * Authorize click on the device page came first; a confidential client, which
- * redeems its code only with its secret; or a code sent to an https redirect.
- * A public client's loopback or private-use redirect does not identify the
- * client, so its consent is the member's to give on every authorization, the
- * platform's own clients and a consent Hydra remembers included.
+ * redeems its code only with its secret; or a code sent to an https redirect
+ * that keeps it. A public client's loopback or private-use redirect does not
+ * identify the client, so its consent is the member's to give on every
+ * authorization, the platform's own clients and a consent Hydra remembers
+ * included.
  */
 function clientIdentityAssured(consent: OAuth2ConsentRequest): boolean {
   const authorize = authorizeURL(consent);
@@ -443,7 +468,11 @@ function clientIdentityAssured(consent: OAuth2ConsentRequest): boolean {
   if (authorize.pathname === DEVICE_VERIFY_PATH) return true;
   const method = consent.client?.token_endpoint_auth_method;
   if (method && method !== "none") return true;
-  return consentRedirect(consent)?.protocol === "https:";
+  const redirect = consentRedirect(consent);
+  return (
+    redirect?.protocol === "https:" &&
+    `${redirect.origin}${redirect.pathname}` !== VSCODE_WEB_REDIRECT
+  );
 }
 
 /** A consent accepted with no page: trusted, and to a client whose identity is
@@ -888,7 +917,7 @@ export async function handleConsent(
     return { errorCode: "pkce_required" };
   }
 
-  // RFC 8707 (w4/m743 t003): a Render-id client asking for another server's
+  // RFC 8707 (w4/m743 t003): an agent client asking for another server's
   // resource is answered at its own redirect, as Render's server does.
   const granted = consentGrant(consent);
   if ("invalidTarget" in granted) {
@@ -1009,9 +1038,9 @@ export async function handleConsent(
     // renders inert text instead of a hostile link (round-21 finding 5).
     clientUri: safeHttpHref(consent.client?.client_uri),
     redirectOrigin: consentRedirectOrigin(consent),
-    // A Render-id client's page lists what it will be granted (w4/m743 t004),
+    // An agent client's page lists what it will be granted (w4/m743 t004),
     // which can be more than it asked for.
-    scopes: renderAgentClient(consent)
+    scopes: agentClient(consent)
       ? grant.scope
       : (consent.requested_scope ?? []),
     audiences: grant.audience,

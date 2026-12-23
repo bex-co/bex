@@ -3,7 +3,8 @@
 # secretless public client hard-coded by the official Render CLI, the secretless
 # first-party `bex-desktop` editor client (Zed), the secretless first-party
 # `bex-mobile` native client, Render's public agent client ids `claude`,
-# `codex`, `cursor` and `pi` (w4/m743), the confidential `bex-obs` Grafana client
+# `codex`, `cursor` and `pi` (w4/m743), bex's own ids `vscode` and `zed` for two
+# more agent clients (w4/m629), the confidential `bex-obs` Grafana client
 # (docs/ADR088-platform-observability-ui.md §3), and the confidential
 # `bex-openstatus` client (self-hosted openstatus at openstatus.onbex.co). None
 # is a tenant-created API key. Idempotent: re-running resets every client to
@@ -348,6 +349,17 @@ provision_agent_client cursor "Cursor" \
   cursor://anysphere.cursor-mcp/oauth/callback
 provision_agent_client pi "Pi" \
   http://127.0.0.1/callback http://localhost/callback
+
+# ---- bex's own ids for clients Render gives none (w4/m629) ----
+# VS Code and Zed each take a configured client id, and Render has no id for
+# them. The redirects are the ones their sources build (VS Code 1.151.1, Zed
+# 1.33.0): VS Code listens on http://127.0.0.1:<port>/ (33418 when free) and
+# falls back to https://vscode.dev/redirect, which a remote window always uses;
+# Zed listens on http://127.0.0.1:<random>/callback.
+provision_agent_client vscode "VS Code" \
+  http://127.0.0.1/ https://vscode.dev/redirect
+provision_agent_client zed "Zed" \
+  http://127.0.0.1/callback
 
 # ---- First-party sign-in clients (ops-gated relying parties) ----
 # Each signs in against the platform issuer as one more first-party client

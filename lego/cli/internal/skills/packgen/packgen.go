@@ -217,6 +217,9 @@ var filePatches = map[string][]rule{
 		r(`(?m)^## Auto-Deploy and PR Previews$`, "## Auto-Deploy"),
 		r(`- \*\*PR previews\*\* are configured under [^\n]*`, "- bex has no pull request previews or preview environments: leave a Blueprint's `previews` settings out."),
 		r(`- \*\*Wildcard\*\* domains \(e\.g\. `+"`"+`\*\.example\.com`+"`"+`\) are supported when configured and verified\.`, "- "+noWildcardDomains),
+		// A service's port is set only through PORT (w1/m1203).
+		r(`bex sets it for you; the \*\*default is often `+"`10000`"+`\*\* and you can change the configured value in the service \*\*Settings\*\* in the Dashboard\.`,
+			"bex sets it to **`10000`** by default; to serve on another port, set a `PORT` environment variable on the service. A service has no separate port setting: the API and the MCP tools refuse a `port` field, as Render's API has none."),
 	},
 	"render-web-services/references/custom-domains.md": {
 		r(`(?s)(## Wildcard domains\n\n).*?\n(\n## TLS certificates)`, "${1}"+noWildcardDomains+"\n$2"),

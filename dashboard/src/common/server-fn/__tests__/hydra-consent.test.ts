@@ -2172,7 +2172,7 @@ describe("sign-in stamp (w7/m465)", () => {
   });
 });
 
-describe("Render's client ids (w4/m743)", () => {
+describe("the coding agents' client ids (w4/m743, w4/m629)", () => {
   const RESOURCE = "https://api.bex.co/mcp";
   const ALL_CAPABILITIES = [
     "bex.read",
@@ -2186,7 +2186,7 @@ describe("Render's client ids (w4/m743)", () => {
     csrf_token: csrf(),
   };
 
-  /** A consent as Hydra hands it over for a seeded Render-id client: no
+  /** A consent as Hydra hands it over for a seeded agent client: no
    * `audience` parameter (no real client sends one), RFC 8707 `resource` in
    * the authorize URL, and the client's registered audience list. */
   function agentConsent(
@@ -2196,6 +2196,7 @@ describe("Render's client ids (w4/m743)", () => {
       scope?: string[];
       audience?: string[];
       skip?: boolean;
+      redirect?: string;
     } = {},
   ) {
     const clientId = opts.clientId ?? "claude";
@@ -2206,7 +2207,7 @@ describe("Render's client ids (w4/m743)", () => {
     authorize.searchParams.set("code_challenge_method", "S256");
     authorize.searchParams.set(
       "redirect_uri",
-      "http://localhost:54321/callback",
+      opts.redirect ?? "http://localhost:54321/callback",
     );
     for (const r of opts.resources ?? [RESOURCE]) {
       authorize.searchParams.append("resource", r);
@@ -2225,7 +2226,7 @@ describe("Render's client ids (w4/m743)", () => {
     });
   }
 
-  it.each(["claude", "codex", "cursor", "pi"])(
+  it.each(["claude", "codex", "cursor", "pi", "vscode", "zed"])(
     "grants %s the MCP resource it names as the token's audience (t003)",
     async (clientId) => {
       const calls = mockUpstreams({
@@ -2307,7 +2308,7 @@ describe("Render's client ids (w4/m743)", () => {
     ["no registered audience", []],
     ["two registered audiences", [RESOURCE, "https://other.example"]],
   ])(
-    "refuses a Render id with %s: it was not seeded by bex",
+    "refuses an agent id with %s: it was not seeded by bex",
     async (_, audience) => {
       const calls = mockUpstreams({
         lookupBody: agentConsent({ audience }),
@@ -2399,6 +2400,42 @@ describe("Render's client ids (w4/m743)", () => {
       "bex.read",
     ]);
   });
+
+  it("grants Zed offline_access, which it never asks for, and lists it on the page (w4/m629)", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({ clientId: "zed", scope: ALL_CAPABILITIES }),
+    });
+    const granted = [...ALL_CAPABILITIES, "offline_access"];
+
+    const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+    expect(view).toMatchObject({ scopes: granted });
+
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_scope).toEqual(granted);
+  });
+
+  it("adds offline_access to no other client's own choice of capabilities", async () => {
+    const calls = mockUpstreams({
+      lookupBody: agentConsent({ clientId: "vscode", scope: ["bex.read"] }),
+    });
+    await handleConsentDecision(decisionReq(approve));
+    expect(acceptBody(calls).grant_scope).toEqual(["bex.read"]);
+  });
+
+  it.each([
+    "https://vscode.dev/redirect",
+    "https://vscode.dev/redirect?windowId=1",
+  ])(
+    "asks again for a remembered consent to %s, which hands the code to vscode:// (w4/m629)",
+    async (redirect) => {
+      const calls = mockUpstreams({
+        lookupBody: agentConsent({ clientId: "vscode", skip: true, redirect }),
+      });
+      const view = await handleConsent(req(`?consent_challenge=${CHALLENGE}`));
+      expect(view).toMatchObject({ clientId: "vscode", remembered: false });
+      expect(accepts(calls)).toHaveLength(0);
+    },
+  );
 
   it("never grants these clients the bex.api platform alias", async () => {
     const calls = mockUpstreams({

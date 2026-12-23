@@ -296,10 +296,9 @@ func TestMCPSkillSignsCodexInAsCodex(t *testing.T) {
 }
 
 // Every client id the skill tells an agent host to sign in with is seeded by
-// scripts/ops/auth-bootstrap-client.sh: consent denies unknown ids, so an id the
-// seed does not hold cannot sign in. The extraction must keep finding all
-// four seeded agent ids, or it pins nothing; pi is seeded but package-owned
-// (its agentsetup contract names the id), so the skill need not instruct it.
+// scripts/ops/auth-bootstrap-client.sh: Hydra refuses unknown ids, so an id the
+// seed does not hold cannot sign in. The skill names every seeded agent id but
+// pi, which bex's Pi package sets (its agentsetup contract names the id).
 func TestMCPSkillClientIDsAreSeeded(t *testing.T) {
 	script, err := os.ReadFile("../../../../../scripts/ops/auth-bootstrap-client.sh")
 	if err != nil {
@@ -309,13 +308,13 @@ func TestMCPSkillClientIDsAreSeeded(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?m)^provision_agent_client ([a-z0-9-]+)`).FindAllStringSubmatch(string(script), -1) {
 		seeded[m[1]] = true
 	}
-	for _, want := range []string{"claude", "codex", "cursor", "pi"} {
+	for _, want := range []string{"claude", "codex", "cursor", "pi", "vscode", "zed"} {
 		if !seeded[want] {
 			t.Errorf("seed script no longer provisions agent client %q (found %v)", want, seeded)
 		}
 	}
-	if len(seeded) != 4 {
-		t.Errorf("seed script provisions %d agent clients, want 4 %v: review the skill's OAuth sections", len(seeded), seeded)
+	if len(seeded) != 6 {
+		t.Errorf("seed script provisions %d agent clients, want 6 %v: review the skill's OAuth sections", len(seeded), seeded)
 	}
 	_, out, keep, err := Rewrite("render-mcp/SKILL.md", []byte("<!-- shared:render-access -->\n<!-- /shared:render-access -->\n"))
 	if err != nil || !keep {
@@ -331,19 +330,30 @@ func TestMCPSkillClientIDsAreSeeded(t *testing.T) {
 	for _, m := range regexp.MustCompile(`--oauth-client-id ([a-z]+)`).FindAllStringSubmatch(skill, -1) {
 		used[m[1]] = true
 	}
-	for _, m := range regexp.MustCompile(`"CLIENT_ID": "([a-z]+)"`).FindAllStringSubmatch(skill, -1) {
+	for _, m := range regexp.MustCompile(`(?i)"client_?id": "([a-z]+)"`).FindAllStringSubmatch(skill, -1) {
 		used[m[1]] = true
 	}
-	for _, m := range regexp.MustCompile(`"client_id": "([a-z]+)"`).FindAllStringSubmatch(skill, -1) {
-		used[m[1]] = true
-	}
-	if len(used) == 0 {
-		t.Fatalf("the skill names no OAuth client id at all")
+	for id := range seeded {
+		if id != "pi" && !used[id] {
+			t.Errorf("the skill signs no host in as the seeded id %q", id)
+		}
 	}
 	for id := range used {
 		if !seeded[id] {
-			t.Errorf("the skill signs a host in as %q, which the seed script does not provision: consent will deny it", id)
+			t.Errorf("the skill signs a host in as %q, which the seed script does not provision: Hydra will refuse it", id)
 		}
+	}
+}
+
+// Zed 1.33.0 opens no browser for a client id whose client_secret key is
+// missing (w4/m629), so the skill's Zed setup carries it, empty.
+func TestMCPSkillGivesZedAnEmptyClientSecret(t *testing.T) {
+	_, out, keep, err := Rewrite("render-mcp/SKILL.md", []byte("<!-- shared:render-access -->\n<!-- /shared:render-access -->\n"))
+	if err != nil || !keep {
+		t.Fatalf("Rewrite = %v, %v", keep, err)
+	}
+	if !regexp.MustCompile(`"client_id": "zed",\s+"client_secret": ""`).Match(out) {
+		t.Errorf("the skill's Zed setup has no empty client_secret:\n%s", out)
 	}
 }
 
