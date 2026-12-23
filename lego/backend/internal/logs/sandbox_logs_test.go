@@ -478,7 +478,8 @@ func TestSandboxGroupLogsReadTheResolvedSandboxesOnly(t *testing.T) {
 		t.Errorf("level=unknown reads %v", got)
 	}
 
-	// Label values: the caller's sandbox's levels and its one type.
+	// Label values: Render's levels (w6/344) and the caller's sandbox's one
+	// type.
 	values := func(label string) []string {
 		rec := f.serve(httptest.NewRequest(http.MethodGet, "/v1/logs/values?resource="+sbxGroup+"&label="+label+"&"+f.window, nil))
 		var got []string
@@ -487,8 +488,8 @@ func TestSandboxGroupLogsReadTheResolvedSandboxesOnly(t *testing.T) {
 		}
 		return got
 	}
-	if got := values("level"); !slices.Equal(got, []string{"error", "info", "unknown"}) {
-		t.Errorf("level values = %v, want the caller's sandbox's (not the hidden one's warning)", got)
+	if got := values("level"); !slices.Equal(got, renderLevels) {
+		t.Errorf("level values = %v, want Render's %v", got, renderLevels)
 	}
 	if got := values("type"); !slices.Equal(got, []string{"sandbox"}) {
 		t.Errorf("type values = %v", got)
@@ -2385,12 +2386,15 @@ func TestMultiGroupSandboxLogsWithLoki(t *testing.T) {
 	if got := sandboxPageMessages(page); !slices.Equal(got, wantMsgs) || page.HasMore {
 		t.Fatalf("Loki combined history = %v (hasMore=%v), want %v", got, page.HasMore, wantMsgs)
 	}
-	// Label values cover only the selected members' levels.
-	valRec := serveREST(svc, http.MethodGet, fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=level&%s",
-		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, win))
-	var levels []string
-	if valRec.Code != http.StatusOK || json.Unmarshal(valRec.Body.Bytes(), &levels) != nil || !slices.Equal(levels, []string{"critical", "debug", "error", "info"}) {
-		t.Errorf("Loki combined level values = %d %s, want [critical debug error info]", valRec.Code, valRec.Body)
+	// Label values: the selected members' one type, and Render's levels
+	// (w6/344).
+	for label, want := range map[string][]string{"type": {"sandbox"}, "level": renderLevels} {
+		valRec := serveREST(svc, http.MethodGet, fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=%s&%s",
+			sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, label, win))
+		var got []string
+		if valRec.Code != http.StatusOK || json.Unmarshal(valRec.Body.Bytes(), &got) != nil || !slices.Equal(got, want) {
+			t.Errorf("Loki combined %s values = %d %s, want %v", label, valRec.Code, valRec.Body, want)
+		}
 	}
 	// Walk forward with limit=2 across Loki.
 	var walked []string

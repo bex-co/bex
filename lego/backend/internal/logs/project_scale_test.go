@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -39,9 +40,10 @@ import (
 
 // On the pinned Loki (BEX_TEST_LOKI_URL), a project view of 100 web services
 // (w4/m886, Render's cap) reads its newest page, a text search and its
-// instance and level values across all of them, each well inside the 18 s
+// instance values across all of them, each well inside the 18 s
 // scan budget a single resource's read has (lokiScanBudget). Each service
-// logged 30 app lines and 10 request lines in the last hour.
+// logged 30 app lines and 10 request lines in the last hour. Its level
+// values are Render's list, read from no store (w6/344).
 func TestProjectViewOfAHundredResourcesOnThePinnedLoki(t *testing.T) {
 	base := os.Getenv("BEX_TEST_LOKI_URL")
 	if base == "" {
@@ -167,13 +169,15 @@ func TestProjectViewOfAHundredResourcesOnThePinnedLoki(t *testing.T) {
 		}
 		return nil
 	})
+	// Level answers Render's list without reading the store (w6/344).
 	timed("level values", func() error {
+		sent := requests.n.Load()
 		values, err := svc.queryProjectLabelValues(ctx, "prj-observed", "", nil, LabelLevel, window)
 		if err != nil {
 			return err
 		}
-		if strings.Join(values, ",") != "error,info" {
-			return fmt.Errorf("levels %v, want error and info", values)
+		if !slices.Equal(values, renderLevels) || requests.n.Load() != sent {
+			return fmt.Errorf("levels %v after %d Loki requests, want Render's %v after none", values, requests.n.Load()-sent, renderLevels)
 		}
 		return nil
 	})
