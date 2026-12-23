@@ -685,6 +685,9 @@ func (s *Service) acquireSubscriptionWorkspaceWithAdmission(streamCtx, admission
 		if err != nil {
 			return "", err
 		}
+		// A request filter matches none of a datastore's lines (w6/333), so
+		// the plan's request-log gate is not its tail's.
+		skipsRequest = core.IsDatastoreResource(q.App)
 		if app, ok := owner.(*appv1alpha1.App); ok {
 			skipsRequest = app.Spec.Type == appv1alpha1.TypeStaticSite || core.IsBuildSource(app)
 			if !skipsRequest && s.History == nil {
@@ -1141,21 +1144,20 @@ func refuseUnsupportedLogFilters(v url.Values) error {
 	return nil
 }
 
-// parseLogQuery is parseLogParams without the resources: every filter, the
-// window, direction and limit. The caller refuses the unsupported filters
+// parseLogQuery is parseLogParams without the scope: every filter, the
+// window, direction and limit (`resource` only tells setTypes a read of
+// datastores alone). The caller refuses the unsupported filters
 // first (refuseUnsupportedLogFilters). The historical reads call it after the
 // scope resolves (and authorizes); the live tails call it first, as before.
 func parseLogQuery(v url.Values) (LogQuery, error) {
 	// `direction` values are vetted by the verb (LogQuery.validate), so the
-	// three surfaces refuse identically; NormalizeTypes only maps the `app`
-	// alias and the "all" widening, which is adapter-shaped work.
+	// three surfaces refuse identically; setTypes only maps the `app` alias
+	// and the "all" widening, which is adapter-shaped work.
 	q := scopeQueryFromValues(v)
-
-	types, err := NormalizeTypes(v["type"])
+	err := q.setTypes(v["type"], v["resource"])
 	if err != nil {
 		return LogQuery{}, err
 	}
-	q.Types = types
 
 	q.Since, q.End, err = core.ParseTimeWindowArg(core.QueryArg(v, "startTime"), core.QueryArg(v, "endTime"))
 	if err != nil {

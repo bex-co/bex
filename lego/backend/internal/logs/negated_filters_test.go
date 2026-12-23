@@ -456,8 +456,8 @@ func withFilter(q LogQuery, label string, values ...string) LogQuery {
 	return q
 }
 
-// A negated request filter routes and refuses as its selecting form does:
-// it follows request lines alone, and a datastore refuses it.
+// A negated request filter routes as its selecting form does: it follows
+// request lines alone, and it includes no datastore's lines.
 func TestNegatedRequestFiltersRouteAsTheirSelectingForm(t *testing.T) {
 	for _, label := range []string{LabelMethod, LabelStatusCode, LabelHost, LabelPath} {
 		q := withFilter(LogQuery{App: "web", negated: []string{label}}, label, "x")
@@ -465,9 +465,8 @@ func TestNegatedRequestFiltersRouteAsTheirSelectingForm(t *testing.T) {
 		if err != nil || !slices.Equal(routed.Types, []string{LogTypeRequest}) {
 			t.Errorf("negated %s tail = types %v, %v; want request lines", label, routed.Types, err)
 		}
-		q.App = postgresID
-		if err := q.datastoreFilters(postgresID); err == nil {
-			t.Errorf("a Postgres read took a negated %s filter", label)
+		if q.includesDatastore() {
+			t.Errorf("a negated %s filter includes a datastore's lines", label)
 		}
 	}
 }

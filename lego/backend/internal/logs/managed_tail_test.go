@@ -134,8 +134,9 @@ func TestSubscribeTailsManagedDatastores(t *testing.T) {
 
 // A datastore tail is refused exactly as its historical read is, before any
 // streaming header or WebSocket 101: a caller the datastore's workspace denies
-// gets 403, and an HTTP filter on a datastore gets the named 400 — the pinned
-// CLI reads a closed socket as a finished tail (w8/083).
+// gets 403 — the pinned CLI reads a closed socket as a finished tail (w8/083).
+// A filter its lines cannot match is no refusal: the tail stays open, idle
+// (w6/333, TestADatastoreTailOfAFilterItsLinesCannotMatchStaysOpenAndIdle).
 func TestSubscribeRefusesManagedTailsBeforeStreaming(t *testing.T) {
 	for _, tc := range []struct {
 		query  string
@@ -144,10 +145,8 @@ func TestSubscribeRefusesManagedTailsBeforeStreaming(t *testing.T) {
 	}{
 		{"resource=" + postgresID, true, http.StatusForbidden},
 		{"resource=" + keyValueID, true, http.StatusForbidden},
-		{"resource=" + keyValueID + "&method=GET", false, http.StatusBadRequest},
-		{"resource=" + postgresID + "&resource=" + keyValueID + "&method=GET", false, http.StatusBadRequest},
-		{"resource=" + postgresID + "&type=request", false, http.StatusBadRequest},
-		{"resource=" + keyValueID + "&type=app", false, http.StatusBadRequest},
+		{"resource=" + postgresID + "&type=request", true, http.StatusForbidden},
+		{"resource=" + keyValueID + "&method=GET", true, http.StatusForbidden},
 	} {
 		for _, accept := range []string{"text/event-stream", ""} {
 			svc := newManagedTailService()

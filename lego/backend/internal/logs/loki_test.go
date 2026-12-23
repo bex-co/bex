@@ -756,10 +756,11 @@ func TestManagedPostgresHistoryIsDatabaseScoped(t *testing.T) {
 		}
 	}
 
-	// Service/request-only filters are rejected rather than ignored or allowed
-	// to widen the datastore selector.
-	if _, err := svc.QueryLogs(context.Background(), LogQuery{App: postgresID, Method: []string{"GET"}}); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("Postgres method filter => ErrBadRequest, got %v", err)
+	// A request filter reads none of its lines, as on Render (w6/333), and
+	// never widens the datastore selector: the store is not read at all.
+	f.lastValues = nil
+	if entries, err := svc.QueryLogs(context.Background(), LogQuery{App: postgresID, Method: []string{"GET"}}); err != nil || len(entries) != 0 || f.lastValues != nil {
+		t.Fatalf("Postgres method filter = %+v, %v (store read %v), want no line", entries, err, f.lastValues)
 	}
 }
 

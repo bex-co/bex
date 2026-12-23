@@ -131,16 +131,21 @@ func TestManagedPostgresLevelFilterGuards(t *testing.T) {
 					return nil, nil
 				}
 			}
+			// A filter no line carries reads none, without reaching history,
+			// as Render's database answers it (w6/333).
 			for _, q := range []LogQuery{
 				{Types: []string{LogTypeBuild}}, {Types: []string{LogTypeRequest}},
 				{Host: []string{"db.example"}}, {StatusCode: []string{"500"}},
 				{Method: []string{"GET"}}, {Path: []string{"/"}},
-				{Level: []string{string([]byte{0xff})}}, // Invalid UTF-8 must never panic in regexp compilation.
 			} {
 				q.App = postgresID
-				if _, err := svc.QueryLogs(context.Background(), q); !errors.Is(err, core.ErrBadRequest) {
-					t.Errorf("query %+v: %v, want bad request", q, err)
+				if entries, err := svc.QueryLogs(context.Background(), q); err != nil || len(entries) != 0 {
+					t.Errorf("query %+v: %+v, %v, want no line", q, entries, err)
 				}
+			}
+			// Invalid UTF-8 must never panic in regexp compilation.
+			if _, err := svc.QueryLogs(context.Background(), LogQuery{App: postgresID, Level: []string{string([]byte{0xff})}}); !errors.Is(err, core.ErrBadRequest) {
+				t.Errorf("invalid level: %v, want bad request", err)
 			}
 			// Authorization precedes both filter validation and compilation.
 			svc.Base.Authz = denyLogChecker{}

@@ -611,11 +611,6 @@ func TestManagedPostgresLogsAcrossRESTGraphQLAndMCP(t *testing.T) {
 	if len(mcpList.Logs) != 1 || !slices.Contains(mcpList.Logs[0].Labels, renderLabel{Name: LabelType, Value: LogTypeApp}) {
 		t.Fatalf("MCP Postgres labels = %+v", mcpList.Logs)
 	}
-
-	// A type filter that cannot name a Postgres's lines is still refused.
-	if rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+postgresID+"&type=request&startTime="+fixtureDay); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "type=app") {
-		t.Fatalf("REST Postgres type=request => %d %s, want the named 400", rec.Code, rec.Body.String())
-	}
 }
 
 func TestManagedPostgresLogsRejectAnotherWorkspaceOnEveryAdapter(t *testing.T) {

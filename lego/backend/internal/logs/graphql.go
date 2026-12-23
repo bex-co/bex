@@ -459,11 +459,9 @@ func scopeQueryFromArgs(args map[string]any) LogQuery {
 func logQueryFromArgs(args map[string]any) (LogQuery, error) {
 	q := scopeQueryFromArgs(args)
 	if t, ok := args["type"].(string); ok {
-		types, err := NormalizeTypes([]string{t})
-		if err != nil {
+		if err := q.setTypes([]string{t}, []string{q.App}); err != nil {
 			return LogQuery{}, err
 		}
-		q.Types = types
 	}
 	since, end, err := core.ParseTimeWindowArg(gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime"))
 	if err != nil {

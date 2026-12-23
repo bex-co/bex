@@ -205,8 +205,9 @@ func renderLogMessages(list renderLogList) []string {
 }
 
 // w32/107: mixed service + datastore explicit log reads honor type, request,
-// and build filters without failing with 400 or leaking datastore lines, while
-// single-datastore and datastore-only reads keep datastoreFilters's 400 refusal.
+// and build filters without failing with 400 or leaking datastore lines, and
+// single-datastore and datastore-only reads answer such a filter with no line,
+// as Render's do (w6/333).
 func TestMixedResourceHistoryQueriesRESTAndMCP(t *testing.T) {
 	svc, _ := newMixedResourceService()
 	cs := connectTestMCP(t, svc)
@@ -348,26 +349,29 @@ func TestMixedResourceHistoryQueriesRESTAndMCP(t *testing.T) {
 		}
 	}
 
-	// Single-datastore and datastore-only controls keep their 400 refusal; a
-	// Postgres takes type=app alone, the type its lines carry (w6/326).
-	for _, query := range []string{
-		"resource=" + postgresID + "&type=request",
-		"resource=" + keyValueID + "&type=app",
-		"resource=" + keyValueID + "&statusCode=200",
-		"resource=" + postgresID + "&build=dep-1",
-		"resource=" + postgresID + "&resource=" + keyValueID + "&statusCode=200",
-		"resource=" + postgresID + "&resource=" + keyValueID + "&type=app",
+	// Single-datastore and datastore-only reads take type=app, as a mixed one
+	// does, and answer a filter no datastore line carries with no line.
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"resource=" + postgresID + "&type=request", []string{}},
+		{"resource=" + keyValueID + "&type=app", []string{"kv ready"}},
+		{"resource=" + keyValueID + "&statusCode=200", []string{}},
+		{"resource=" + postgresID + "&build=dep-1", []string{}},
+		{"resource=" + postgresID + "&resource=" + keyValueID + "&statusCode=200", []string{}},
+		{"resource=" + postgresID + "&resource=" + keyValueID + "&type=app", []string{"kv ready", "pg checkpoint"}},
 	} {
-		rec := serveREST(svc, http.MethodGet, "/v1/logs?"+query+"&"+window)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("control REST %s => %d %s, want 400", query, rec.Code, rec.Body.String())
+		got := renderLogMessages(decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?"+tc.query+"&"+window)))
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("control REST %s = %q, want %q", tc.query, got, tc.want)
 		}
 	}
 }
 
 // w32/107: mixed service + datastore label-value discovery skips datastores for
 // service-only labels and non-datastore filters, includes them on type=app, and
-// keeps single-datastore 400 refusals.
+// keeps the unknown label's 400.
 func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 	svc, _ := newMixedResourceService()
 	cs := connectTestMCP(t, svc)
@@ -458,15 +462,9 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 		}
 	}
 
-	// A single datastore's refused filter and an unknown label keep 400.
-	for _, query := range []string{
-		"resource=" + keyValueID + "&label=level&type=app",
-		"resource=" + keyValueID + "&resource=web&label=bogus",
-	} {
-		rec := serveREST(svc, http.MethodGet, "/v1/logs/values?"+query+"&"+window)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("control REST values %s => %d %s, want 400", query, rec.Code, rec.Body.String())
-		}
+	// An unknown label keeps its 400.
+	if rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+keyValueID+"&resource=web&label=bogus&"+window); rec.Code != http.StatusBadRequest {
+		t.Errorf("control REST values label=bogus => %d %s, want 400", rec.Code, rec.Body.String())
 	}
 }
 
@@ -548,7 +546,7 @@ func TestDatastoreLabelValuesAnswerEveryRenderLabel(t *testing.T) {
 
 // w32/107: mixed service + datastore live tails (WS and SSE) stream both on
 // type=app, stream the service alone on request/build filters without burning
-// a slot on the skipped datastore, and keep single-datastore 400 refusals.
+// a slot on the skipped datastore, and keep their own 400 and 503 refusals.
 func TestMixedResourceSubscribeWSAndSSE(t *testing.T) {
 	t.Run("type=app streams both service and datastore over SSE and WS", func(t *testing.T) {
 		for _, ds := range []struct {
@@ -657,7 +655,7 @@ func TestMixedResourceSubscribeWSAndSSE(t *testing.T) {
 		}
 	})
 
-	t.Run("incompatible app filter, missing store, and single-datastore controls still refuse pre-upgrade", func(t *testing.T) {
+	t.Run("incompatible app filter and missing store still refuse pre-upgrade", func(t *testing.T) {
 		for _, tc := range []struct {
 			query      string
 			wantStatus int
@@ -665,9 +663,6 @@ func TestMixedResourceSubscribeWSAndSSE(t *testing.T) {
 			{"resource=web&resource=" + keyValueID + "&type=app&statusCode=200", http.StatusBadRequest},
 			{"resource=web&resource=" + keyValueID + "&type=predeploy", http.StatusBadRequest},
 			{"resource=web&resource=" + keyValueID + "&method=GET", http.StatusServiceUnavailable},
-			{"resource=" + keyValueID + "&type=app", http.StatusBadRequest},
-			{"resource=" + keyValueID + "&statusCode=200", http.StatusBadRequest},
-			{"resource=" + postgresID + "&resource=" + keyValueID + "&type=request", http.StatusBadRequest},
 		} {
 			svc := newManagedTailService() // no History wired -> request-only returns 503
 			mux := http.NewServeMux()
@@ -901,14 +896,14 @@ func TestProjectScopedQueriesFilterDatastoresByQuery(t *testing.T) {
 		}
 	}
 
-	// Explicit single datastore narrowed under a project still refuses with 400.
+	// Explicit single datastore narrowed under a project answers no line, as
+	// its own read does (w6/333).
 	for _, q := range []string{
 		"project=prj-observed&resource=" + keyValueID + "&statusCode=200",
 		"project=prj-observed&resource=" + keyValueID + "&type=request",
 	} {
-		rec := serveREST(svc, http.MethodGet, "/v1/logs?"+q+"&"+window)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("control REST %s => %d %s, want 400", q, rec.Code, rec.Body.String())
+		if got := renderLogMessages(decodeLogList(t, serveREST(svc, http.MethodGet, "/v1/logs?"+q+"&"+window))); len(got) != 0 {
+			t.Errorf("control REST %s = %q, want no line", q, got)
 		}
 	}
 

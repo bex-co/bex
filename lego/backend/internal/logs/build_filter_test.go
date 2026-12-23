@@ -303,13 +303,6 @@ func TestRESTListLogsTakesTheBuildFilterAndLabelsTheBuild(t *testing.T) {
 	}
 }
 
-// A datastore has no builds: its read refuses the filter, as it refuses a type.
-func TestADatastoreReadRefusesTheBuildFilter(t *testing.T) {
-	if err := (LogQuery{Build: []string{"dep-second"}}).datastoreFilters(postgresID); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("a datastore build filter = %v, want a 400", err)
-	}
-}
-
 func TestTheLiveTailRefusesABuildFilterOverOtherTypes(t *testing.T) {
 	for _, types := range [][]string{{LogTypeApp}, {LogTypeRequest}} {
 		_, err := LogQuery{App: "web", Types: types, Build: []string{"dep-second"}}.liveSubscribable()

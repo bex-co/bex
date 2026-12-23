@@ -353,7 +353,11 @@ type LogQuery struct {
 	// in App on input); callers cannot set this selector directly.
 	KeyValue string
 	Types    []string // empty == all types; values: app | request | build
-	Search   []string // `text` terms, OR within the filter: case-insensitive literals, `*` wildcards, or `/…/` RE2 (filterpattern.go)
+	// sentTypes are the `type` values a read naming managed datastores alone
+	// was sent, unjudged (setTypes): a datastore matches them as Render does
+	// (includesDatastore), and Types stays empty.
+	sentTypes []string
+	Search    []string // `text` terms, OR within the filter: case-insensitive literals, `*` wildcards, or `/…/` RE2 (filterpattern.go)
 	// TextMode picks what Search compares against: TextModeRaw ("" — the
 	// default) the stored message bytes, TextModeDisplay the terminal-display
 	// text a log row shows (displayText). A Bex extension; see display.go.
@@ -466,7 +470,7 @@ type LogQuery struct {
 	// q.Types in forResource) and is authorized then skipped when the query
 	// asks only for service-specific types, request/build/deploy filters, or
 	// service-only labels. Single-datastore and datastore-only reads leave
-	// this false so datastoreFilters keeps its 400 refusal.
+	// this false: such a filter reads none of their lines (datastoreTarget).
 	mixedResources bool
 	// renderStream marks the tail of Render's own transport, the WebSocket
 	// subscription the pinned Render CLI opens (w8/m159). Render's subscribe
@@ -694,9 +698,10 @@ func (q LogQuery) liveSubscribable() (LogQuery, error) {
 		return q, err
 	}
 	// A datastore tail reads its pods' process log and applies the level
-	// filter per line (compileLevelFilter), so its own contract decides.
+	// filter per line (compileLevelFilter); a filter its lines cannot match
+	// leaves it open and idle (datastoreTarget), as Render's does.
 	if core.IsDatastoreResource(q.App) {
-		return q, q.datastoreFilters(q.App)
+		return q, nil
 	}
 	// A build filter follows build lines alone, the only lines with a build.
 	if !q.narrowToBuilds() {
@@ -1094,6 +1099,23 @@ func NormalizeTypes(types []string) ([]string, error) {
 	return out, nil
 }
 
+// setTypes judges the `type` values sent with a read of resources
+// (NormalizeTypes), for the three surfaces' parse alike. A read naming
+// managed datastores alone keeps them as sent instead: Render matches each
+// value against a datastore line's type, so on its reference database
+// `type=all`, `type=bogus` and `type=application` answer an empty page and
+// `type=app&type=bogus` the lines, where NormalizeTypes reads all as every
+// type and refuses bogus (read 2026-12-22, w6/333).
+func (q *LogQuery) setTypes(sent, resources []string) error {
+	if len(resources) > 0 && !slices.ContainsFunc(resources, func(id string) bool { return !core.IsDatastoreResource(id) }) {
+		q.Types, q.sentTypes = nil, sent
+		return nil
+	}
+	types, err := NormalizeTypes(sent)
+	q.Types = types
+	return err
+}
+
 // logTypes are the canonical log types, in the order a refusal names them.
 var logTypes = []string{LogTypeApp, LogTypeRequest, LogTypeBuild, LogTypePreDeploy, LogTypeSandbox}
 
@@ -1471,6 +1493,9 @@ func (s *Service) queryDatastoreLogs(ctx context.Context, q LogQuery) ([]LogEntr
 	if s.History == nil && s.PodLogs == nil {
 		return nil, core.ErrLogsUnavailable
 	}
+	if target.idle {
+		return []LogEntry{}, nil
+	}
 	q = q.normalized()
 	pods, err := target.list(ctx)
 	if err != nil {
@@ -1491,8 +1516,12 @@ func (s *Service) queryDatastoreLogs(ctx context.Context, q LogQuery) ([]LogEntr
 // datastoreTarget is the opening every managed-datastore read shares —
 // history, label discovery and the live tail (w5/m139): authorize the `dpg-` or
 // `red-` resource for can_view_logs, point q at the datastore's own streams,
-// and validate q against the datastore contract. The target it answers says
-// where the datastore's process log lives and how to follow it.
+// and validate q. The target it answers says where the datastore's process log
+// lives and how to follow it, and whether q can match a line of it at all:
+// Render matches each filter against a datastore line's labels, so a type
+// filter without app, a request filter (method, statusCode, host, path) or a
+// build filter answers an empty page and an idle tail on its reference
+// database, not a 400 (read 2026-12-22, w6/333).
 func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bool) (tailTarget, error) {
 	requested := q.App
 	var target tailTarget
@@ -1573,10 +1602,9 @@ func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bo
 	if err := s.scopeToRetention(ctx, target.workspace, q, fromStore); err != nil {
 		return tailTarget{}, err
 	}
-	if readsPostgresLines(requested, q.Types) {
-		q.Types = nil
-	}
-	return target, q.datastoreFilters(requested)
+	target.idle = !q.includesDatastore()
+	q.Types, q.sentTypes = nil, nil
+	return target, nil
 }
 
 // labelHistory attributes a durable-history read to the requested resource,
@@ -1642,30 +1670,6 @@ func logResourceCtx(ctx context.Context, resource string) context.Context {
 		return core.WithBuildSources(ctx)
 	}
 	return ctx
-}
-
-// datastoreFilters pins the supported managed-datastore contract: time range,
-// direction, text search, level, limit, and instance, and on a Postgres a type
-// filter naming app (readsPostgresLines). HTTP request/build filters are
-// service concepts; refusing them is safer than silently dropping them.
-// resource names the datastore family in the refusal.
-func (q LogQuery) datastoreFilters(resource string) error {
-	typed := len(q.Types) > 0 && !readsPostgresLines(resource, q.Types)
-	if typed || q.Deploy != "" || len(q.Build) > 0 || len(q.requestFilters()) > 0 {
-		if isPostgresResource(resource) {
-			return fmt.Errorf("%w: managed Postgres logs support text, time range, direction, level, limit, instance, and type=%s filters", core.ErrBadRequest, LogTypeApp)
-		}
-		return fmt.Errorf("%w: managed Key Value logs support text, time range, direction, level, limit, and instance filters", core.ErrBadRequest)
-	}
-	return nil
-}
-
-// readsPostgresLines reports whether a type filter on resource reads a
-// Postgres's lines: every one carries type app, as Render labels each line of
-// a database's Logs (w6/326), so a filter naming app reads them all, as no
-// type filter does.
-func readsPostgresLines(resource string, types []string) bool {
-	return isPostgresResource(resource) && slices.Contains(types, LogTypeApp)
 }
 
 // compileLevelFilter turns a query's level filter into the line-level matcher
@@ -1827,9 +1831,9 @@ func datastoreLogLabels(resource string) []string {
 // values, and a Postgres's type (datastoreLogLabels); only the store indexes
 // the level. Any other admitted label has no values: Render documents every
 // label for every resource, and a datastore's lines carry no host, method or
-// statusCode, nor a Key Value's a type its read can filter by (its type filter
-// is a 400), so a datastore-only read answers [] rather than refusing
-// (w22/076).
+// statusCode, nor a Key Value's a type a filter names (they read keyvalue), so
+// a datastore-only read answers [] rather than refusing (w22/076), as one
+// whose filters match none of its lines does (w6/333).
 func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
 	// Store-read values, or pod names, which carry no time.
 	target, err := s.datastoreTarget(ctx, &q, true)
@@ -1839,7 +1843,7 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 	if err := checkLabel(label, admitted); err != nil {
 		return nil, err
 	}
-	if !slices.Contains(datastoreLogLabels(target.resource), label) {
+	if target.idle || !slices.Contains(datastoreLogLabels(target.resource), label) {
 		return []string{}, nil
 	}
 	if s.LabelValues != nil {
@@ -2486,6 +2490,9 @@ type tailTarget struct {
 	relist     time.Duration
 	// pollRequests adds the store poll's request lines: an App's edge traffic.
 	pollRequests bool
+	// idle says the query matches none of a datastore's lines: a read answers
+	// none and a tail follows no pod (datastoreTarget).
+	idle bool
 }
 
 // followPods is the pod tail's producer loop. It attaches a follow to every
@@ -2557,8 +2564,8 @@ func (s *Service) followPods(ctx context.Context, q LogQuery, selectors []string
 		}
 	}
 	// A request-only subscription follows no pods: its only producer is the
-	// store poll below.
-	tailPods := !target.pollRequests || q.wants(LogTypeApp)
+	// store poll below. An idle one follows nothing and keeps its keepalives.
+	tailPods := !target.idle && (!target.pollRequests || q.wants(LogTypeApp))
 	if tailPods {
 		attach(pods)
 	}

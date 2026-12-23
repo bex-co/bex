@@ -228,14 +228,19 @@ func (s *Service) filterReadableLogResources(ctx context.Context, workspace stri
 }
 
 // includesDatastore reports whether a managed datastore (Postgres or Key Value)
-// can contribute lines to q in a project-scoped or mixed service+datastore
-// read: datastores emit process logs only (matching `app` or untyped reads) and
-// carry no request, build, or deploy labels.
+// can contribute lines to q, in a read of its own (datastoreTarget) or a
+// project-scoped or mixed service+datastore read: datastores emit process logs
+// only (matching `app` or untyped reads, by the types as sent when setTypes
+// kept them) and carry no request, build, or deploy labels.
 func (q LogQuery) includesDatastore() bool {
 	if len(q.requestFilters()) > 0 || len(q.Build) > 0 || q.Deploy != "" {
 		return false
 	}
-	return len(q.Types) == 0 || slices.Contains(q.Types, LogTypeApp)
+	types := q.Types
+	if q.sentTypes != nil {
+		types = q.sentTypes
+	}
+	return len(types) == 0 || slices.Contains(types, LogTypeApp)
 }
 
 // hasMixedLogResources reports whether resources mixes at least one service
@@ -256,9 +261,9 @@ func hasMixedLogResources(resources []string) bool {
 }
 
 // skipDatastoreForQuery reports whether id is a managed datastore that should
-// be authorized and skipped for q rather than run through datastoreFilters.
-// Single-datastore and datastore-only reads never skip, preserving
-// datastoreFilters's 400 refusal.
+// be authorized and skipped for q in a project-scoped or mixed read.
+// Single-datastore and datastore-only reads never skip: the datastore's own
+// read answers no line (datastoreTarget).
 func (q LogQuery) skipDatastoreForQuery(id string) bool {
 	return (q.mixedResources || q.projectScope) && core.IsDatastoreResource(id) && !q.includesDatastore()
 }
@@ -409,7 +414,7 @@ func (q LogQuery) forResource(id string) LogQuery {
 		q.sandboxResolved = true
 	}
 	if (q.projectScope || q.mixedResources) && core.IsDatastoreResource(id) && q.includesDatastore() {
-		q.Types = nil
+		q.Types, q.sentTypes = nil, nil
 	}
 	return q
 }

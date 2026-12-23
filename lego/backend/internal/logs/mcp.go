@@ -108,11 +108,10 @@ func (f logFilters) scopeQuery() LogQuery {
 // The tools call it after the scope resolves (and authorizes).
 func (f logFilters) query() (LogQuery, error) {
 	q := f.scopeQuery()
-	types, err := NormalizeTypes(f.Type)
+	err := q.setTypes(f.Type, f.Resource)
 	if err != nil {
 		return LogQuery{}, err
 	}
-	q.Types = types
 	if q.Since, err = core.ParseTimeArgAs("startTime", f.StartTime, renderLogTimeRefusal); err != nil {
 		return LogQuery{}, err
 	}
