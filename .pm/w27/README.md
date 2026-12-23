@@ -8,7 +8,6 @@
 
 ## Inbox
 
-- [ ] **004** — **BLOCKED (pin must carry `a8a3812b1f`. Then read the busiest service's 30-day and 29-day charts through bex-api: close if the 30-day one takes no longer and `TestChartOnRecordedHours` times its later read under 0.05 s of Prometheus time)** — [The 30-day Outbound Bandwidth chart reads every sample in its window again on every poll](blocked/004.md) (~1h; `8b6924be51` keeps each ended hour's points, but on production, 2026-12-23, a plan's longest chart still read its whole window: a median of 0.48 s in bex-api, against 0.065 s for 29 days. `a8a3812b1f` fixes that; from a checkout against production's Prometheus a later read takes 0.008 s) ← found by w27/m1134/t004 on production, 2026-12-21
 - [ ] **005** — [One OpenBao login that hangs no longer queues every other secret read behind it](005.md) (~45m) ← found by w27/001, 2026-12-21
 - [ ] **007** — [A deploy names the registry credential that pulled its image](007.md) (~1h30m, minor) ← same brainstorm, item 5
 - [ ] **008** — [A bex-api restart no longer makes the first bandwidth read of a service re-read the whole month](008.md) (~1h) ← found by w27/m1134 on production, 2026-12-23: 0.71 s at five days of history, growing about 0.15 s a day
@@ -16,6 +15,7 @@
 
 ## Closed
 
+- [x] **004** — [The 30-day Outbound Bandwidth chart reads every sample in its window again on every poll](done/004.md) (~1h) ← found by w27/m1134/t004 on production, 2026-12-21 — **DONE 2026-12-23** (`8b6924be51`, `a8a3812b1f`): on production a later read of the busiest service's 30-day chart takes what a 29-day one does, a median of 0.08 s in bex-api (0.48 s before), and 0.0075 s of Prometheus time; a replica's first read still grows with the history (w27/008)
 - [x] **m1136** — [A Google Artifact or ECR credential needs no host, as on Render](done/m1136/README.md) (11 tasks) ← from `/pm-brainstorm one aspect of render parity for w27`, 2026-12-23, item 3 — **DONE 2026-12-23**: one credential serves every account, region and location of its registry, in image services and Dockerfile builds, and its token goes to no other host. A real private ECR or Google pull is still unproven (w7/m873)
 - [x] **006** — [An ECR credential entered as Render instructs can pull](done/006.md) (~60m) ← from `/pm-brainstorm one aspect of render parity for w27`, 2026-12-23, item 1 — **DONE 2026-12-23**: bex signs in to an ECR host as `AWS` whatever username is stored, and names the credential when ECR refuses it; a pull of a real private ECR image needs an AWS account and is not verified
 - [x] **m1134** — [Month-to-date bandwidth and the Outbound Bandwidth chart read each completed hour from Prometheus once](done/m1134/README.md) (7 tasks) ← from `/pm-brainstorm analyze performance optimizations for telemetry`, 2026-12-14, item 2 — **DONE 2026-12-23** (`0d34442c68`): the figures are the old queries' on three services, and `monthToDateBandwidth` has a p95 of 0.42 s over 48 hours on production (2.4 s before); a replica's first read still grows with the month (w27/008)

@@ -72,7 +72,7 @@ Both are inside their targets on the longest window there is.
 | 30-day chart, later | 0.062 s | 0.101 s | 0.174 s |
 
 - A later month-to-date read does not grow, which is what the milestone set out to do.
-- The chart does: its health is kept, but its range query still reads every sample in the window. At the third day's rate, 30 days come to about 2.2 s here and twice that on Skylake, past the 2 s target. [w27/004](../../blocked/004.md) keeps its ended hours too.
+- The chart does: its health is kept, but its range query still reads every sample in the window. At the third day's rate, 30 days come to about 2.2 s here and twice that on Skylake, past the 2 s target. [w27/004](../004.md) keeps its ended hours too.
 - A replica's first read of a service grows as well, once after each bex-api restart.
 
 **GraphQL p95 so far.** Before the rollout, on this short history: 17 calls, p50 0.24 s, p95 1.2 s, 16 of them within 0.5 s. Since it, the only calls are this session's 19 (07:57Z to 07:59Z, none over 0.5 s).
