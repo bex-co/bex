@@ -84,7 +84,7 @@ func TestShareFileHandlerAuthenticatesTheEnvelope(t *testing.T) {
 		"swapped envelope": {now, func(r *http.Request) {
 			r.Header.Set(ShareFileEnvelopeHeader, base64.RawURLEncoding.EncodeToString(otherRaw))
 		}, http.StatusUnauthorized},
-		// The bare-body MAC the other verbs use does not verify here.
+		// A signature over the bare envelope names no verb.
 		"undomained MAC": {now, func(r *http.Request) {
 			raw, _ := json.Marshal(validEnvelope())
 			signHeaders(r.Header, []byte("s"), raw, now)
@@ -131,8 +131,8 @@ func TestShareFileHandlerDecodesOnlyAShareEnvelope(t *testing.T) {
 }
 
 // A captured share envelope carries every model mint field, but can never mint
-// the workspace's model key: its MAC is domain-separated, and even a request
-// signed over the bare envelope is refused for carrying a verb kind.
+// the workspace's model key: its MAC is domain-separated, and even one signed
+// for the model mint is refused for carrying a verb kind.
 func TestAShareEnvelopeCannotMintTheModelKey(t *testing.T) {
 	secret := []byte("s")
 	now := time.Now()
@@ -143,8 +143,8 @@ func TestAShareEnvelopeCannotMintTheModelKey(t *testing.T) {
 	minter := &ModelMinter{Keys: modelKeysFor("sk-ant-api03-REAL"), Sessions: fakeSessions{session: modelSession("https://api.anthropic.com/v1")}, Audit: &auditRecorder{}}
 	handler := &ModelHandler{Secret: secret, Minter: minter, Now: func() time.Time { return now }}
 	for name, signed := range map[string][]byte{
-		"replayed share signature":   shareFileMACInput(raw),
-		"bare-body signature (kind)": raw,
+		"replayed share signature":  shareFileMACInput(raw),
+		"signed for the model mint": kindMACInput(modelCredentialKind, raw),
 	} {
 		t.Run(name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, InternalModelMintPath, bytes.NewReader(raw))

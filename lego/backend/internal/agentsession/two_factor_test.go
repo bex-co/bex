@@ -228,7 +228,7 @@ func postTwoFactor(t *testing.T, handler http.Handler, secret []byte, body any, 
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, signedMintRequest(t, secret, raw, now)())
+	handler.ServeHTTP(rec, signedMintRequest(t, secret, twoFactorKind, raw, now)())
 	return rec
 }
 
@@ -273,7 +273,7 @@ func TestTwoFactorVerbAuthentication(t *testing.T) {
 	}
 	t.Run("replay of the identical signed request", func(t *testing.T) {
 		raw, _ := json.Marshal(body)
-		makeReq := signedMintRequest(t, secret, raw, now)
+		makeReq := signedMintRequest(t, secret, twoFactorKind, raw, now)
 		first := httptest.NewRecorder()
 		handler.ServeHTTP(first, makeReq())
 		if first.Code != http.StatusOK {

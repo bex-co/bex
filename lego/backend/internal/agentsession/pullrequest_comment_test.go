@@ -199,7 +199,7 @@ func TestPullRequestCommentHandlerAndClientRoundTrip(t *testing.T) {
 	envelope := commentRequest("Fixed.")
 	envelope.Kind, envelope.Nonce = PullRequestCommentKind, newNonce()
 	raw, _ := json.Marshal(envelope)
-	// A bare-body (PR-verb) signature does not verify under this verb's domain.
+	// A signature over the bare body names no verb.
 	if r := postSigned(t, client.URL, secret, raw, raw); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("bare-body MAC status = %d, want 401", r.StatusCode)
 	}

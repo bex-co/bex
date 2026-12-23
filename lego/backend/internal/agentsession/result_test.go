@@ -79,7 +79,7 @@ func TestResultHandlerAuthenticatesTheEnvelope(t *testing.T) {
 			*r = *r.Clone(r.Context())
 			r.Body = nopCloser{bytes.NewReader(swapped)}
 		}, http.StatusUnauthorized},
-		// The bare-body MAC the other verbs use does not verify here.
+		// A signature over the bare envelope names no verb.
 		"undomained MAC": {now, func(r *http.Request) { signHeaders(r.Header, []byte("s"), raw, now) }, http.StatusUnauthorized},
 	}
 	for name, tc := range cases {
@@ -129,7 +129,7 @@ func TestAResultEnvelopeCannotMintTheModelKey(t *testing.T) {
 	raw, _ := json.Marshal(validResultEnvelope())
 	minter := &ModelMinter{Keys: modelKeysFor("sk-ant-api03-REAL"), Sessions: fakeSessions{session: modelSession("https://api.anthropic.com/v1")}, Audit: &auditRecorder{}}
 	handler := &ModelHandler{Secret: secret, Minter: minter, Now: func() time.Time { return now }}
-	for name, signed := range map[string][]byte{"replayed result signature": resultMACInput(raw), "bare-body signature (kind)": raw} {
+	for name, signed := range map[string][]byte{"replayed result signature": resultMACInput(raw), "signed for the model mint": kindMACInput(modelCredentialKind, raw)} {
 		t.Run(name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, InternalModelMintPath, bytes.NewReader(raw))
 			signHeaders(request.Header, secret, signed, now)

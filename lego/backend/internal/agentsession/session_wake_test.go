@@ -224,7 +224,7 @@ func TestSessionWakeIsSignedForItsOwnDomainAndRunsOnce(t *testing.T) {
 		return rec.Code
 	}
 	if code := post(body, now); code != http.StatusUnauthorized {
-		t.Fatalf("a bare-body signature (another verb's domain) = %d, want 401", code)
+		t.Fatalf("a signature over the bare body = %d, want 401", code)
 	}
 	if code := post(kindMACInput(SpawnKind, body), now); code != http.StatusUnauthorized {
 		t.Fatalf("the spawn verb's domain = %d, want 401", code)

@@ -76,10 +76,8 @@ const (
 )
 
 // shareFileMACDomain prefixes the MAC input of a share envelope, so no share
-// signature can verify as another verb's (whose MAC covers the bare body), even
-// though the envelope carries the same session fields as a model mint request.
-// The original verbs keep their wire format unchanged across the separately
-// deployed gateway and bex-api.
+// signature can verify as another verb's, even though the envelope carries the
+// same session fields as a model mint request.
 var shareFileMACDomain = []byte(ShareFileKind + "\n")
 
 func shareFileMACInput(envelope []byte) []byte {

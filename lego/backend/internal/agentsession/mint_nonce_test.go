@@ -52,11 +52,11 @@ func (f *fakeNonceClaimer) ClaimShellNonce(_ context.Context, nonce string, _ ti
 	return true, nil
 }
 
-// signedMintRequest builds a validly-signed internal mint request for the given
-// body, so tests can replay the identical bytes an on-path attacker would.
-func signedMintRequest(t *testing.T, secret, body []byte, now time.Time) func() *http.Request {
+// signedMintRequest builds an internal request for the given body, signed in
+// kind, so tests can replay the identical bytes an on-path attacker would.
+func signedMintRequest(t *testing.T, secret []byte, kind string, body []byte, now time.Time) func() *http.Request {
 	t.Helper()
-	ts, sig := Sign(secret, body, now)
+	ts, sig := Sign(secret, kindMACInput(kind, body), now)
 	return func() *http.Request {
 		hr := httptest.NewRequest(http.MethodPost, InternalMintPath, bytes.NewReader(body))
 		hr.Header.Set(TimestampHeader, ts)
@@ -82,7 +82,7 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 		claimer := &fakeNonceClaimer{}
 		mint, calls := newMint()
 		body, _ := json.Marshal(MintRequest{SessionID: "ags-1", Nonce: newNonce()})
-		makeReq := signedMintRequest(t, secret, body, now)
+		makeReq := signedMintRequest(t, secret, gitCredentialKind, body, now)
 
 		rec1 := httptest.NewRecorder()
 		serveSignedMint(rec1, makeReq(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
@@ -106,7 +106,7 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			body, _ := json.Marshal(MintRequest{SessionID: "ags-1", Nonce: newNonce()})
 			rec := httptest.NewRecorder()
-			serveSignedMint(rec, signedMintRequest(t, secret, body, now)(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
+			serveSignedMint(rec, signedMintRequest(t, secret, gitCredentialKind, body, now)(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("call %d code = %d, want 200", i, rec.Code)
 			}
@@ -121,7 +121,7 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 		mint, calls := newMint()
 		body, _ := json.Marshal(MintRequest{SessionID: "ags-1"}) // no nonce
 		rec := httptest.NewRecorder()
-		serveSignedMint(rec, signedMintRequest(t, secret, body, now)(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
+		serveSignedMint(rec, signedMintRequest(t, secret, gitCredentialKind, body, now)(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("absent-nonce code = %d, want 401", rec.Code)
 		}
@@ -135,7 +135,7 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 		mint, calls := newMint()
 		body, _ := json.Marshal(MintRequest{SessionID: "ags-1", Nonce: newNonce()})
 		rec := httptest.NewRecorder()
-		serveSignedMint(rec, signedMintRequest(t, secret, body, now)(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
+		serveSignedMint(rec, signedMintRequest(t, secret, gitCredentialKind, body, now)(), secret, gitCredentialKind, now, claimer, nonceOf, mint)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("store-error code = %d, want 401", rec.Code)
 		}
@@ -147,7 +147,7 @@ func TestServeSignedMintNonceReplayGuard(t *testing.T) {
 	t.Run("nil claimer keeps prior behavior (no nonce enforcement)", func(t *testing.T) {
 		mint, calls := newMint()
 		body, _ := json.Marshal(MintRequest{SessionID: "ags-1", Nonce: newNonce()})
-		makeReq := signedMintRequest(t, secret, body, now)
+		makeReq := signedMintRequest(t, secret, gitCredentialKind, body, now)
 
 		rec1 := httptest.NewRecorder()
 		serveSignedMint(rec1, makeReq(), secret, gitCredentialKind, now, nil, nonceOf, mint)

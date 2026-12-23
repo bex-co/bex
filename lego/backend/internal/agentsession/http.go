@@ -120,7 +120,7 @@ func serveSignedMint[Req, Resp any](w http.ResponseWriter, r *http.Request, secr
 }
 
 // readSignedRequest is the verification half of every signed gateway→bex-api
-// verb: it bounds the body, checks the HMAC for the verb's kind (verifyVerb)
+// verb: it bounds the body, checks the HMAC in the verb's kind (kindMACInput)
 // within the clock skew, decodes Req, and claims its body-bound nonce once. On
 // any failure it writes the response itself and reports false.
 func readSignedRequest[Req any](w http.ResponseWriter, r *http.Request, secret []byte, kind string, now time.Time, claimer NonceClaimer, maxBody int64, nonceOf func(Req) string) (Req, bool) {
@@ -130,7 +130,7 @@ func readSignedRequest[Req any](w http.ResponseWriter, r *http.Request, secret [
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return req, false
 	}
-	if err := verifyVerb(secret, kind, body, r.Header.Get(TimestampHeader), r.Header.Get(SignatureHeader), now, mintClockSkew); err != nil {
+	if err := Verify(secret, kindMACInput(kind, body), r.Header.Get(TimestampHeader), r.Header.Get(SignatureHeader), now, mintClockSkew); err != nil {
 		http.Error(w, "invalid signature", http.StatusUnauthorized)
 		return req, false
 	}

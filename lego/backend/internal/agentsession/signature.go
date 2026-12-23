@@ -82,13 +82,3 @@ func Verify(secret, body []byte, timestamp, signature string, now time.Time, max
 	}
 	return nil
 }
-
-// verifyVerb is Verify for a verb whose body names no kind: the signature
-// covers the body in kind's domain, or the bare body, which is what a gateway
-// that does not yet sign the kind sends.
-func verifyVerb(secret []byte, kind string, body []byte, timestamp, signature string, now time.Time, maxSkew time.Duration) error {
-	if Verify(secret, kindMACInput(kind, body), timestamp, signature, now, maxSkew) == nil {
-		return nil
-	}
-	return Verify(secret, body, timestamp, signature, now, maxSkew)
-}

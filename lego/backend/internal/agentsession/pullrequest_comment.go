@@ -43,8 +43,8 @@ const (
 	InternalPullRequestCommentPath = "/v1/agent-session-pull-request-comments"
 
 	// PullRequestCommentKind tags the envelope, and its MAC domain, as this
-	// verb's: a PR-verb signature (bare body) never verifies here, and this
-	// envelope's "kind" is refused by every bare-body verb.
+	// verb's: another verb's signature never verifies here, and this
+	// envelope's "kind" is refused by every verb whose body names none.
 	PullRequestCommentKind = "pull-request-comment"
 
 	// MaxPullRequestCommentBytes is the PR body's bound: GitHub's 65,536 limit

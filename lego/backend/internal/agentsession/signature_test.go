@@ -163,8 +163,8 @@ func TestEverySignedVerbHasItsOwnKind(t *testing.T) {
 	}
 }
 
-// A verb whose body names no kind verifies a signature made for its own kind
-// and one over the bare body, and none made for another verb.
+// A verb whose body names no kind verifies a signature made for its own kind,
+// and neither one over the bare body nor one made for another verb.
 func TestVerbVerifiesOnlyItsOwnKind(t *testing.T) {
 	secret := []byte("exec-secret")
 	body := []byte(`{"nonce":"n"}`)
@@ -184,8 +184,8 @@ func TestVerbVerifiesOnlyItsOwnKind(t *testing.T) {
 				}
 				return probe.asked
 			}
-			if !verified(body) {
-				t.Error("refused a signature over the bare body")
+			if verified(body) {
+				t.Error("verified a signature over the bare body")
 			}
 			for otherPath, other := range signedVerbs {
 				if got, want := verified(kindMACInput(other.kind, body)), otherPath == path; got != want {

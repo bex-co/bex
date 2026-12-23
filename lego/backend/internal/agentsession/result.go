@@ -59,8 +59,7 @@ const (
 	AuditVerbResult = "agentsessions.SubmitResult"
 )
 
-// resultMACDomain separates this verb's signatures from every other verb's,
-// whose MAC covers the bare body or another domain.
+// resultMACDomain separates this verb's signatures from every other verb's.
 var resultMACDomain = []byte(ResultKind + "\n")
 
 func resultMACInput(envelope []byte) []byte {

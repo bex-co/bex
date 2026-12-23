@@ -40,4 +40,11 @@ deploy/gitops/
 - ⬜ Push to a git remote, set `repoURL` in `bootstrap/local.yaml` (+ components), then `kubectl apply -f bootstrap/local.yaml`.
 - ⬜ Containerize the Go control plane → fill in `base/bex.yaml`.
 
+## Rolling the platform back
+
+A production rollback is a commit on `main` that puts the earlier digests back: revert the newest `chore(deploy): pin platform images to <sha>` commits, and Argo CD rolls the pods. Do not use `kubectl set image` or `kubectl rollout undo`: `selfHeal` undoes them. The next deploy pins `main`'s images again, so revert the faulty change on `main` too.
+
+- **bex-api and `bex-ssh-gateway` go back together.** They share the `controller` pin in [`base/bex.yaml`](base/bex.yaml), so a revert moves both. Never hold one of them at another version.
+- **Past `1c41354e87` a rollback has a short gap.** bex-api accepts internal calls only from a gateway built with that commit or later; the first production pin that carries it is `593bfa5cea` (`93e023a28f2b`). An older gateway rolls first and bex-api after it (sync wave 1), and until bex-api is back too, agent Git, model and pull request calls and new SSH logins are refused. Nothing needs repair afterwards. If bex-api does not come up on the older image, the refusals last: pin a digest that carries the commit. Going back no further than that pin has no gap.
+
 Secrets via **SOPS** / **sealed-secrets** (never plaintext).

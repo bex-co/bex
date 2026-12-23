@@ -29,8 +29,8 @@ import (
 // The kind-tagged PR-side verbs (the comment verb of ADR047 D11, and the
 // mark-ready and merge verbs of w10/m538) share one shape on the signed
 // gateway→bex-api hop: the envelope names its verb in "kind", and the HMAC
-// covers it behind that kind's MAC domain, so a signature made for one verb,
-// or for a bare-body verb, never verifies as another.
+// covers it behind that kind's MAC domain, so a signature made for one verb
+// never verifies as another.
 
 // kindMACInput is the MAC input of a kind-tagged envelope.
 func kindMACInput(kind string, envelope []byte) []byte {
