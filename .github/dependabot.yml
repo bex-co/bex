@@ -1,14 +1,19 @@
-# Dependabot config (w7/m65). Keeps two dependency surfaces fresh with automated
-# PRs: the SHA-pinned GitHub Actions (t001), the dashboard's npm tree, the
-# mobile release's locked eas-cli (tools/eas), and the four Go modules under
-# lego/. Go used to rely on the m62 govulncheck gate alone,
-# which reports but does not block deploys: reachable golang.org/x/net advisories
-# sat red on main for six days with no PR (w1/m174), so Go now gets the same
-# security lane as the other ecosystems.
+# Dependabot config (w7/m65). Keeps every dependency tree with an advisory
+# feed fresh with automated PRs: the SHA-pinned GitHub Actions, the dashboard's
+# npm tree, the mobile app (mobile/yarn.lock), the mobile release's locked
+# eas-cli (tools/eas), the Pi and OpenCode plugins, the Node tools of the
+# native base image (deploy/native-base), the four Go modules under lego/ and
+# the render-v1 seccomp generator. Go used to rely on the govulncheck gate
+# alone, which reports but does not block deploys: reachable golang.org/x/net
+# advisories sat red on main for six days with no PR (w1/m174), so Go now gets
+# the same security lane as the other ecosystems. A tree with a lockfile and no
+# entry here raises alerts that never get a PR (w37/m1142), so a new one gets
+# an entry; github-actions-validate.test.sh pins the list.
 #
-# Triage boundary: reviewing and merging the PRs Dependabot opens is w1/006's
-# lane (sub-hour alert triage), per the w7 README "Not in w7 (deliberate)" note —
-# this file only provides the config that produces them.
+# Owner: the repository's maintainer reviews and merges these PRs. A group PR
+# that goes red, or a critical or high alert no PR clears, becomes a board item
+# (`/pm add`), and `/loopx` lands it with its fixes, as w37/m1142 did for the
+# 2026-12-22 batch. Dismissing an alert is the maintainer's call alone.
 #
 # Cadence policy: two speeds, and only two, because a package-ecosystem +
 # directory pair may appear only once in this file — there is no way to give
@@ -65,6 +70,22 @@ updates:
       default-days: 30
       # Majors wait a full quarter's worth of other people's bug reports.
       semver-major-days: 90
+    # Exact pins that move only on purpose, so the quarterly group PR stays
+    # green (w37/m1142/t002):
+    ignore:
+      # Render's own bundle words schedules with cronstrue 2.x; 3.x reads
+      # `0 */2 * * *` differently (docs/render-artifacts/cron-dashboard.md).
+      - dependency-name: "cronstrue"
+      # The search ranking Render's bundle ships (docs/render-artifacts/).
+      - dependency-name: "fuzzysort"
+      # Must be the copy @ory/elements-react pins, or Ory's portaled toasts
+      # lose their intl context (cb8fc797a8). It moves with Ory Elements.
+      - dependency-name: "react-intl"
+      # Ory Elements 1.5 draws a re-login whose address is a text input as the
+      # e-mail form instead of the method choice; w37/048 adopts it with the
+      # re-login screen checked in a browser, and drops this entry.
+      - dependency-name: "@ory/elements-react"
+        versions: [">= 1.3.0"]
     groups:
       # Everything in one quarterly PR, majors included. Splitting majors into
       # their own PRs (the pre-2026-08 config) produced exactly the standing
@@ -79,7 +100,9 @@ updates:
 
   # The mobile store release's eas-cli (tools/eas/package-lock.json, installed
   # with `npm ci` by mobile-release.yml). Same cadence as the dashboard; a bump
-  # must stay within mobile/eas.json's `cli.version`.
+  # must stay within mobile/eas.json's `cli.version`. eas-cli pins its
+  # dependencies exactly, so package.json's `overrides` carry the security
+  # releases within each major it uses; drop one once eas-cli ships it.
   - package-ecosystem: "npm"
     directory: "/tools/eas"
     schedule:
@@ -116,6 +139,85 @@ updates:
         patterns:
           - "*"
 
+  # The mobile app (mobile/yarn.lock, yarn 1). Expo SDK packages move together:
+  # a quarterly PR that bumps one SDK package without the rest is closed in
+  # favor of `npx expo install --fix`, as an SDK upgrade is.
+  - package-ecosystem: "npm"
+    directory: "/mobile"
+    schedule:
+      interval: "quarterly"
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 30
+      semver-major-days: 90
+    groups:
+      mobile:
+        patterns:
+          - "*"
+      mobile-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # The Pi plugin's tests and dev tools (plugins/pi/bex/package-lock.json).
+  # pi-mcp-adapter is its one runtime dependency: `pi install` resolves it on
+  # the user's machine, so a fix there also reaches users through its range.
+  - package-ecosystem: "npm"
+    directory: "/plugins/pi/bex"
+    schedule:
+      interval: "quarterly"
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 30
+      semver-major-days: 90
+    groups:
+      pi-plugin:
+        patterns:
+          - "*"
+      pi-plugin-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # The OpenCode plugin's type and test tools (plugins/opencode/bex), all
+  # devDependencies: OpenCode supplies @opencode-ai/plugin at run time.
+  - package-ecosystem: "npm"
+    directory: "/plugins/opencode/bex"
+    schedule:
+      interval: "quarterly"
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 30
+      semver-major-days: 90
+    groups:
+      opencode-plugin:
+        patterns:
+          - "*"
+      opencode-plugin-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # TypeScript and Webpack in the native base image every native build runs
+  # (deploy/native-base/package-lock.json, `npm ci` in its Dockerfile). A bump
+  # reaches builds only after the image is rebuilt, qualified and adopted.
+  - package-ecosystem: "npm"
+    directory: "/deploy/native-base"
+    schedule:
+      interval: "quarterly"
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 30
+      semver-major-days: 90
+    groups:
+      native-node-tools:
+        patterns:
+          - "*"
+      native-node-tools-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
   - package-ecosystem: "gomod"
     # Each platform module builds standalone (GOWORK=off), so each needs its own
     # go.mod and go.sum bumped; one group keeps them in a single PR.
@@ -136,11 +238,42 @@ updates:
       # flags of every usage and help page (w6/324). It moves with the pin
       # (lego/cli/UPSTREAM_RENDER_CLI.md), never ahead of it.
       - dependency-name: "github.com/spf13/pflag"
+      # go-sdk v1.9.0 changes what bex's MCP server accepts and sends (an
+      # integer argument sent as 1.0 is refused, uncoded errors answer -32603),
+      # so lego/backend/go.mod holds it at v1.8.0 until w37/047 adapts bex and
+      # drops this entry.
+      - dependency-name: "github.com/modelcontextprotocol/go-sdk"
+        versions: [">= 1.9.0"]
     groups:
       go:
         patterns:
           - "*"
       go-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # The generator of deploy/gitops/base/seccomp/bex-render-v1.json. It calls
+  # containerd's contrib/seccomp DefaultProfile and nothing else of containerd,
+  # so containerd's version is the profile's source: it moves only with a
+  # reviewed regeneration of the profile (v2.3.7 changes its socket(2) rules),
+  # never on its own. The other modules get the usual PRs.
+  - package-ecosystem: "gomod"
+    directories:
+      - "/scripts/seccomp-render-v1"
+    schedule:
+      interval: "quarterly"
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 30
+      semver-major-days: 90
+    ignore:
+      - dependency-name: "github.com/containerd/containerd/v2"
+    groups:
+      seccomp-generator:
+        patterns:
+          - "*"
+      seccomp-generator-security:
         applies-to: security-updates
         patterns:
           - "*"

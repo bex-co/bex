@@ -3,6 +3,25 @@
   "private": true,
   "description": "eas-cli for the mobile store release, locked by package-lock.json and installed with npm ci",
   "dependencies": {
-    "eas-cli": "24.11.0"
+    "eas-cli": "24.14.0"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.1",
+    "joi": "^17.13.9",
+    "minimatch@5": "^5.1.8",
+    "nanoid@3": "^3.3.18",
+    "node-forge": "^1.4.4",
+    "semver@7": "^7.8.6",
+    "tar": "~7.5.24",
+    "ws": "^8.23.0",
+    "ajv@8": "^8.18.0",
+    "glob@13": "^13.0.7",
+    "yaml": "^2.8.3",
+    "@babel/core": {
+      "semver": "^6.3.2"
+    },
+    "@babel/helper-compilation-targets": {
+      "semver": "^6.3.2"
+    }
   }
 }

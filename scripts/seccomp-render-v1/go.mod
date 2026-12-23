@@ -3,7 +3,7 @@ module bex/scripts/seccomp-render-v1
 go 1.26.8
 
 require (
-	github.com/containerd/containerd/v2 v2.3.6
+	github.com/containerd/containerd/v2 v2.3.6 // held: v2.3.7 rewrites the profile's socket(2) rules; it moves with a reviewed regeneration (w37/m1142/t005)
 	github.com/opencontainers/runtime-spec v1.3.0
 )
 

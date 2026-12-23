@@ -614,11 +614,14 @@ dependabot="$root/.github/dependabot.yml"
 # own Dependabot directory; one missing means its advisories never get a PR
 # (w1/m174: reachable x/net advisories sat red for six days with none).
 go_dirs="$(yq -N '[.updates[] | select(."package-ecosystem" == "gomod") | .directories[]] | sort | join(",")' "$dependabot" 2>/dev/null || true)"
-# The locked eas-cli and expo-mcp (tools/) get their bumps as PRs like the dashboard.
+# Every npm tree gets its bumps as PRs like the dashboard: the mobile app, the
+# locked eas-cli and expo-mcp (tools/), both plugins and the native base
+# image's Node tools. A tree left out raised alerts that never got a PR
+# (w37/m1142); so did the seccomp generator's Go module.
 npm_dirs="$(yq -N '[.updates[] | select(."package-ecosystem" == "npm") | .directory] | sort | join(",")' "$dependabot" 2>/dev/null || true)"
 if grep -q 'package-ecosystem: *"\?github-actions' "$dependabot" 2>/dev/null \
-  && [ "$npm_dirs" = "/dashboard,/tools/eas,/tools/expo-mcp" ] \
-  && [ "$go_dirs" = "/lego/backend,/lego/cli,/lego/operator,/lego/types" ]; then
+  && [ "$npm_dirs" = "/dashboard,/deploy/native-base,/mobile,/plugins/opencode/bex,/plugins/pi/bex,/tools/eas,/tools/expo-mcp" ] \
+  && [ "$go_dirs" = "/lego/backend,/lego/cli,/lego/operator,/lego/types,/scripts/seccomp-render-v1" ]; then
   echo "ok: dependabot.yml declares github-actions, every npm tree and every lego/ Go module"
 else
   echo "FAIL: .github/dependabot.yml missing github-actions, an npm tree, or a lego/ Go module (npm directories: '$npm_dirs', gomod directories: '$go_dirs')" >&2

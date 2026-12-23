@@ -96,7 +96,9 @@ cannot regenerate an expired or outgrown provisioning profile.
 
 The same build runs from a logged-in checkout. eas-cli is not a `mobile/`
 dependency: it lives in `tools/eas/`, whose `package-lock.json` locks it at
-exactly `24.11.0` with its whole dependency graph. Install it with `npm ci`,
+exactly `24.14.0` with its whole dependency graph. eas-cli pins its own
+dependencies exactly, so `package.json`'s `overrides` lift them to their
+security releases within the majors eas-cli uses. Install it with `npm ci`,
 never `npx eas-cli@…`, which resolves a fresh graph each time. From `mobile/`:
 
 ```bash
