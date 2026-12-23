@@ -2037,9 +2037,10 @@ func (r *AppReconciler) resolveBuiltDigest(ctx context.Context, app *appv1alpha1
 // must too: with IfNotPresent a kubelet that already holds the image starts it
 // without presenting the pod's pull credentials to the registry, so any
 // workspace naming another workspace's private image@sha256 on a shared node
-// would run it (w4/426; Kubernetes re-verifies cached images only behind the
-// alpha KubeletEnsureSecretPulledImages gate, off in v1.34). Always costs a
-// manifest check per container start; layers stay cached.
+// would run it (w4/426). KubeletEnsureSecretPulledImages, on by default since
+// v1.35, does not replace this: image GC deletes the records it relies on
+// (docs/ADR022-tenant-isolation.md, Node image cache). Always costs a manifest
+// check per container start; layers stay cached.
 const tenantImagePullPolicy = corev1.PullAlways
 
 // directStaticPublish reports whether the App takes the no-build static publish
