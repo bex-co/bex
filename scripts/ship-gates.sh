@@ -130,8 +130,12 @@
 #      the merge base. Blocks: 24 of references.yml's last 25 red runs failed
 #      here, often on a .pm-only push that closed a row's last owner (w1/307).
 #      An error the merge base has too only warns: a red main never blocks.
+#  25. The push adds a script under scripts/ that nothing runs and
+#      scripts/manual-scripts.txt does not list (scripts/script_callers.py).
+#      Blocks: a one-off is not committed, and a script nobody runs rots unseen
+#      (user decision 2026-12-23). scripts.yml checks the whole list.
 #
-# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22 and 24 and the gofmt check run in a detached worktree at HEAD,
+# Gates 2, 3, 5, 6, 14, 15, 19, 20, 22, 24 and 25 and the gofmt check run in a detached worktree at HEAD,
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
@@ -664,6 +668,8 @@ prepare_tree
 DOCS_LINKS_ROOT="$PWD" bash scripts/docs-links-validate.sh >&2
 # Gate 20: credential-holding jobs run scripts only from scripts/ops/.
 python3 -B scripts/ops_boundary_guard.py >&2
+# Gate 25: every script this push adds is run by something or registered.
+python3 -B scripts/script_callers.py --base "$base" >&2
 
 # Gate 24: every divergence and ledger row that had a live owner at the merge
 # base still has one. Each side is judged by its own copy of the checks, as

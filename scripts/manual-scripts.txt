@@ -1,0 +1,76 @@
+# Scripts a person runs by hand: nothing in CI, a skill or the code runs them.
+#
+#   <review by> <script> <when to run it>
+#
+# scripts/script_callers.py fails CI for a script that nothing runs and no line
+# here names, and for a line past its date. At review, delete the script if
+# nobody needs it; otherwise run it, fix it, and set a date within a year. A
+# one-off does not belong here: do not commit it. What a listed script calls
+# needs no line.
+
+# Known to be out of date, or finished work: fix or delete first.
+2027-01-31 scripts/auth-mfa-e2e.sh After a Kratos bump or an MFA change; its login predates require_verified_address
+2027-01-31 scripts/postgres-create-cli-smoke.sh After a Postgres naming or Render CLI change, on a dev-N; expects the names before 2026-12-21
+2027-01-31 scripts/postgres-export-verify.sh After an export or signed-URL change; its MinIO image can no longer be pulled
+2027-01-31 scripts/registry-migration-readiness.sh Before ADR055 phase 4, which ran on 2026-10-29
+2027-01-31 scripts/up.sh To bring up the first local substrate (Zot and OpenSandbox), older than dev-env.sh
+2027-01-31 scripts/verify-elastic.sh After an autoscaler or scheduler change; looks in the wrong namespace for production
+
+# Acceptance checks on real components.
+2027-02-28 scripts/auth-e2e.sh After a bex-api bearer or Hydra client change
+2027-02-28 scripts/auth-oauth21-e2e.sh After a Hydra or Kratos bump, or a consent change
+2027-02-28 scripts/auth-obs-e2e.sh After a change to the obs.bex.co consent gate or its OAuth client
+2027-02-28 scripts/auth-oidc-e2e.sh After a Kratos or Dex bump, or a social-login change
+2027-02-28 scripts/auth-oidc-verify.sh After a social-login provider's credentials change in production
+2027-02-28 scripts/auth-tenant-e2e.sh After an OpenFGA model or tenancy change
+2027-02-28 scripts/render-cli-auth-e2e.sh After a Render CLI bump or a device-login change
+2027-03-31 scripts/alerts-verify.sh After an Alertmanager or receiver change
+2027-03-31 scripts/bao-verify.sh After an OpenBao bump or an init/unseal change
+2027-03-31 scripts/cli-logs-verify.sh After a log shipper, Loki or edge change, or a Render CLI bump
+2027-03-31 scripts/events-verify.sh After a change to the service events feed
+2027-03-31 scripts/keyvalue-rename-cli-smoke.sh After a Key Value rename change or a Render CLI bump
+2027-03-31 scripts/log-shipper-kind-replay.py After a log shipper change that could lose a fast-exit job's lines
+2027-03-31 scripts/logs-verify.sh After a Loki or log shipper change
+2027-03-31 scripts/postgres-rename-cli-smoke.sh After a Postgres rename change or a Render CLI bump
+2027-03-31 scripts/secrets-verify.sh After a change to env vars, OpenBao or their materialized Secret
+2027-03-31 scripts/webhooks-verify.sh After an outbound webhook change
+2027-04-30 scripts/delete-audit.sh After a change to what deleting a service or datastore cleans up
+2027-04-30 scripts/oidc-audience-verify.sh After a Managed OIDC audience change
+2027-04-30 scripts/oidc-aws-verify.sh After a Managed OIDC token or refresh change
+2027-04-30 scripts/oidc-issuer-verify.sh After a Managed OIDC issuer or key change
+2027-04-30 scripts/ssh-verify.sh After an SSH gateway or edge change
+2027-04-30 scripts/verify-build-isolation.sh After a change to the untrusted build boundary
+2027-04-30 scripts/verify-per-app-registry-isolation.sh After a registry auth or pull-policy change
+2027-04-30 scripts/verify-registry-auth.sh After a Zot auth, credential or network-policy change
+2027-04-30 scripts/verify-sandbox-pause-resume-live.sh After an OpenSandbox controller, runsc or snapshot change
+2027-05-31 scripts/sandbox-probe.sh To compare sandbox substrates while ADR105 is undecided
+2027-05-31 scripts/verify-zot-gc.py On each Zot bump, with the new image as its argument
+2027-05-31 scripts/verify-zot-retention.py On each Zot bump or retention rule change
+
+# Drills on a disposable cluster.
+2027-05-31 scripts/control-plane-roll-drill.sh Before a control-plane roll or handoff change ships
+2027-05-31 scripts/node-loss-drill.sh After a node fence or failover change
+2027-05-31 scripts/tenant-roll-drill.sh Before a tenant roll or drain guard change ships
+
+# Operator tools.
+2027-06-30 scripts/alerts-unowned.sh In the w9-routine alert triage
+2027-06-30 scripts/capi-metal-host-vswitch.sh When a bare-metal sandbox host joins
+2027-06-30 scripts/capi-template-drift.sh Before and after a machine template edit
+2027-06-30 scripts/metal-robot-firewall.sh When a bare-metal sandbox host joins
+2027-06-30 scripts/rule_test_inventory.py To compare the alert-rule tests' assertions before and after moving them
+2027-06-30 scripts/seccomp-render-v1/generate.sh When the seccomp profile or containerd's default changes
+2027-07-31 scripts/cli-analytics-bootstrap.sh When scripts/cli-analytics.sql changes
+2027-07-31 scripts/datastore-dns-cloudflare.sh When the datastore edge address changes
+2027-07-31 scripts/product-analytics-bootstrap.sh When scripts/product-analytics.sql changes
+2027-07-31 scripts/ssh-activate.sh Before the production SSH host changes, with --check
+
+# Install or rotate a credential kept out of Git.
+2027-08-31 scripts/github-app-secret.sh On a rebuild or a rotation of the GitHub App key
+2027-08-31 scripts/obs-secrets.sh On a rebuild or a rotation of the observability credentials
+2027-08-31 scripts/push-secret.sh On a rebuild or a rotation of the Expo push token
+2027-08-31 scripts/sandbox-exec-secret.sh On a rebuild or a rotation of the sandbox exec key
+2027-09-30 scripts/seal-secret.sh To seal a platform credential for Git
+2027-09-30 scripts/slack-app-secret.sh On a rebuild or a rotation of the Slack app secret
+2027-09-30 scripts/snapshot-registry-secrets.sh On a rebuild or a rotation of the snapshot push credential
+2027-09-30 scripts/ssh-host-key-secret.sh On a rebuild of the app-SSH gateway's host key
+2027-09-30 scripts/webpush-secret.sh On a rebuild or a rotation of the Web Push keypair

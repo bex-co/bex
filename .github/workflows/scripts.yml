@@ -256,6 +256,11 @@ jobs:
           scripts/ops/bex-cli-release-notes.sh scripts/ops/bex-cli-release-notes.test.sh
           scripts/ops/deploy-canary.sh
           scripts/funnel-counters.sh
+      # A script nothing runs rots unseen: it is deleted, or registered with a
+      # review date in scripts/manual-scripts.txt.
+      - name: Every script has a caller or a review date
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/script_callers.py
       # Every test under scripts/ that no other job runs, each in its own log
       # group; scripts/run_tests.py lists the ones other jobs run and why. It
       # runs after a failed check or install too, so one red step above still

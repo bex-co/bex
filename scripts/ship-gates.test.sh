@@ -150,7 +150,8 @@ done
 # reads every workflow through ops_boundary_guard.py.
 mkdir -p "$repo/scripts/ops"
 cp "$root/scripts/ops/deploy_latency.py" "$repo/scripts/ops/"
-cp "$root/scripts/ops_boundary_guard.py" "$repo/scripts/"
+cp "$root/scripts/ops_boundary_guard.py" "$root/scripts/script_callers.py" "$repo/scripts/"
+: >"$repo/scripts/manual-scripts.txt"
 # Gate 18 reads every workflow secret against this mirror; gate 16 skips what
 # the real .prettierignore skips (.pm/).
 cp "$root/.env.example" "$root/.prettierignore" "$repo/"
@@ -394,6 +395,14 @@ commit over-script-budget
 if gate HEAD~1; then fail "code added to scripts/ over its budget must block the push"; fi
 grep -q "script-budget: scripts/ holds" "$tmp/err" || fail "the script budget gate did not say why: $(cat "$tmp/err")"
 git -C "$repo" reset -q --hard HEAD~1
+echo 'true' >"$repo/scripts/zz.sh"
+commit uncalled-script
+if gate HEAD~1; then fail "a new script nothing runs must block the push"; fi
+grep -q "scripts/zz.sh: nothing runs it" "$tmp/err" || fail "the uncalled-script gate did not name the file: $(cat "$tmp/err")"
+echo '2099-01-01 scripts/zz.sh By hand' >"$repo/scripts/manual-scripts.txt"
+commit registered-script
+gate HEAD~2 || fail "a registered script was refused: $(cat "$tmp/err")"
+git -C "$repo" reset -q --hard HEAD~2
 echo 'export {}' >"$repo/dashboard/x.ts"
 commit dash
 rm -f "$tmp/yarn.log"
