@@ -7,6 +7,7 @@ import {
   passwordSetupPath,
   passwordSetupRequired,
   rememberOAuthContinue,
+  signedInByRecovery,
   takeOAuthContinue,
 } from "../password-setup";
 
@@ -40,6 +41,27 @@ describe("passwordSetupRequired", () => {
     ["no session", null, false],
   ])("a session signed in with %s: %s", (_what, session, required) => {
     expect(passwordSetupRequired(session)).toBe(required);
+  });
+});
+
+describe("signedInByRecovery", () => {
+  it.each([
+    ["an account recovery", signedInWith(["code_recovery"]), true],
+    [
+      "a recovery and a second factor",
+      signedInWith(["code_recovery"], ["totp", "aal2"]),
+      true,
+    ],
+    [
+      "a recovery, then a password",
+      signedInWith(["code_recovery"], ["password"]),
+      false,
+    ],
+    ["the emailed sign-up code", signedInWith(["code"]), false],
+    ["a password", signedInWith(["password"]), false],
+    ["no session", null, false],
+  ])("a session signed in with %s: %s", (_what, session, recovered) => {
+    expect(signedInByRecovery(session)).toBe(recovered);
   });
 });
 

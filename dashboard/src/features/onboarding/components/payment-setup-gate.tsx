@@ -13,11 +13,17 @@
 // limitations under the License.
 
 import { useQuery } from "@apollo/client/react";
+import { useLocation } from "@tanstack/react-router";
+import { useRootContext } from "@/common/hooks/use-root-context";
 import { BillingReadinessDocument } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { signedInByRecovery } from "../lib/password-setup";
 import { paymentSetupGateBlocks, paymentSetupPath } from "../lib/payment-setup";
 import { useWallRedirect } from "../hooks/use-wall-redirect";
+
+/** Account Settings, by both names a finished recovery can land on. */
+const ACCOUNT_SETTINGS_PATHS = ["/settings", "/auth/reset-password"];
 
 /**
  * The payment wall's backstop for every chrome (authenticated, in-app) route
@@ -43,9 +49,18 @@ import { useWallRedirect } from "../hooks/use-wall-redirect";
  * A billing manager in a workspace that still needs a card waits one
  * capability round trip longer for the redirect; while capabilities are
  * checking or unavailable, the page renders, as the gate always fails open.
+ *
+ * Someone "forgot password" just signed in keeps Account Settings, where they
+ * choose the new password (ADR012 §11), with or without a card. Every other
+ * page still sends them to the wall.
  */
 export function PaymentSetupGate({ children }: { children: React.ReactNode }) {
   const { currentWorkspaceId } = useWorkspace();
+  const { session } = useRootContext();
+  const onAccountSettings = useLocation({
+    select: ({ pathname }) => ACCOUNT_SETTINGS_PATHS.includes(pathname),
+  });
+  const choosingPassword = onAccountSettings && signedInByRecovery(session);
   const capabilities = useCapabilities();
   const billingForbidden =
     capabilities.loaded && !capabilities.canManageBilling;
@@ -58,11 +73,13 @@ export function PaymentSetupGate({ children }: { children: React.ReactNode }) {
     fetchPolicy: "cache-first",
     errorPolicy: "all",
   });
-  const blocked = paymentSetupGateBlocks({
-    onboardingRequired:
-      data?.workspaceBillingReadiness?.paymentMethodOnboardingRequired,
-    billingForbidden,
-  });
+  const blocked =
+    !choosingPassword &&
+    paymentSetupGateBlocks({
+      onboardingRequired:
+        data?.workspaceBillingReadiness?.paymentMethodOnboardingRequired,
+      billingForbidden,
+    });
 
   useWallRedirect(blocked, paymentSetupPath);
 

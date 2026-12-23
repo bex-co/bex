@@ -36,12 +36,31 @@ export function passwordSetupPath(next?: string | null): string {
 export function passwordSetupRequired(
   session: Session | null | undefined,
 ): boolean {
+  return signedInOnlyBy(session, "code");
+}
+
+/**
+ * Whether "forgot password" signed this session in and the person has not
+ * signed in any other way since. They came to choose a password in Account
+ * Settings.
+ */
+export function signedInByRecovery(
+  session: Session | null | undefined,
+): boolean {
+  return signedInOnlyBy(session, "code_recovery");
+}
+
+/** Whether `method` is the only first factor Kratos records on the session. */
+function signedInOnlyBy(
+  session: Session | null | undefined,
+  method: string,
+): boolean {
   const firstFactors = (session?.authentication_methods ?? []).filter(
     ({ aal }) => aal !== "aal2",
   );
   return (
     firstFactors.length > 0 &&
-    firstFactors.every(({ method }) => method === "code")
+    firstFactors.every((factor) => factor.method === method)
   );
 }
 

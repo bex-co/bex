@@ -6,6 +6,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
+import type { Session } from "@ory/client-fetch";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
@@ -39,14 +40,22 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
 
 const permissiveCapabilities = mockCapabilities();
 
-function renderGate(initialPath = "/") {
+const signedInBy = (method: string) =>
+  ({
+    authentication_methods: [{ method, aal: "aal1" }],
+  }) as unknown as Session;
+
+function renderGate(
+  initialPath = "/",
+  { route = "/", session = null as Session | null } = {},
+) {
   // The gate reads the browser location (not the memory router's) for `next`,
   // the same way the login bounce does.
   window.history.replaceState({}, "", initialPath);
   const rootRoute = createRootRoute();
   const appRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: "/",
+    path: route,
     component: () => (
       <PaymentSetupGate>
         <p>App content</p>
@@ -63,8 +72,8 @@ function renderGate(initialPath = "/") {
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([appRoute, wallRoute]),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
-    context: { client: {} as never, session: null },
+    history: createMemoryHistory({ initialEntries: [route] }),
+    context: { client: {} as never, session },
   });
   return { ...render(<RouterProvider router={router} />), router };
 }
@@ -91,6 +100,41 @@ describe("PaymentSetupGate", () => {
     });
     expect(await screen.findByText("Payment wall")).toBeInTheDocument();
     expect(screen.queryByText("App content")).not.toBeInTheDocument();
+  });
+
+  // "Forgot password" ends on Account Settings, where the new password is
+  // chosen: an account with no card yet has to reach it too.
+  it.each(["/settings", "/auth/reset-password"])(
+    "leaves %s to someone account recovery just signed in",
+    async (route) => {
+      query.data = {
+        workspaceBillingReadiness: { paymentMethodOnboardingRequired: true },
+      };
+      const { router } = renderGate(route, {
+        route,
+        session: signedInBy("code_recovery"),
+      });
+      expect(await screen.findByText("App content")).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(route);
+    },
+  );
+
+  it.each([
+    ["any other page, after a recovery", "/services", "code_recovery"],
+    ["Account Settings, after a password sign-in", "/settings", "password"],
+    ["Account Settings, after a provider sign-in", "/settings", "oidc"],
+  ])("still sends %s to the wall", async (_what, route, method) => {
+    query.data = {
+      workspaceBillingReadiness: { paymentMethodOnboardingRequired: true },
+    };
+    const { router } = renderGate(route, {
+      route,
+      session: signedInBy(method),
+    });
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/setup/payment"),
+    );
+    expect(router.state.location.search).toEqual({ next: route });
   });
 
   it("renders the app when the server says a create would pass", async () => {
