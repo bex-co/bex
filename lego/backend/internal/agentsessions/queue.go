@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -173,21 +174,46 @@ func queuedMessagesOf(rows []store.QueuedAgentMessage) []QueuedMessage {
 	return out
 }
 
-// queueRequestHash digests what an idempotency key was first used for, so the
-// same key with another message is refused.
-func queueRequestHash(prompt string, req queuedRequest) string {
-	body, _ := json.Marshal(struct {
-		Prompt  string        `json:"p"`
-		Request queuedRequest `json:"r"`
-	}{prompt, req})
+// steerRequestHash digests what an idempotency key was first used for, so the
+// same key with another message is refused (ADR047 D12). It covers the
+// normalized request, as idempotencyOf does for a create: the order of
+// egressAllowlist and secretNames and an outputRequired that spells out its
+// default change nothing, and inline secrets count by name, never by value.
+//
+// The keys and their order are those of a stored queuedRequest, and a required
+// output is left out, so a retry still matches a digest recorded before this
+// encoding, unless the old one held what it now normalizes.
+func steerRequestHash(prompt string, req SteerRequest, output store.AgentTurnOutput) (string, error) {
+	type request struct {
+		EgressAllowlist []string          `json:"egressAllowlist,omitempty"`
+		AttachmentIDs   []string          `json:"attachmentIds,omitempty"`
+		OutputSchema    json.RawMessage   `json:"outputSchema,omitempty"`
+		OutputRequired  *bool             `json:"outputRequired,omitempty"`
+		SecretNames     []string          `json:"secretNames,omitempty"`
+		Skills          []SkillInvocation `json:"skills,omitempty"`
+		Model           string            `json:"model,omitempty"`
+	}
+	r := request{EgressAllowlist: slices.Sorted(slices.Values(req.EgressAllowlist)), AttachmentIDs: req.AttachmentIDs, OutputSchema: output.Schema,
+		SecretNames: secretNamesOf(req.SessionSecretsInput), Skills: req.Skills, Model: req.Model}
+	if len(output.Schema) > 0 && !output.Required {
+		r.OutputRequired = &output.Required
+	}
+	body, err := json.Marshal(struct {
+		Prompt  string  `json:"p"`
+		Request request `json:"r"`
+	}{prompt, r})
+	if err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // enqueueSteer queues a validated steer behind the session's turn and the
 // messages already waiting. The returned View is the session as it stands,
-// with Queued set to the message.
-func (s *Service) enqueueSteer(ctx context.Context, record store.AgentSession, req SteerRequest) (View, error) {
+// with Queued set to the message. keyHash is the steerRequestHash of a keyed
+// send, empty for a keyless one.
+func (s *Service) enqueueSteer(ctx context.Context, record store.AgentSession, req SteerRequest, keyHash string) (View, error) {
 	if len(req.Secrets) > 0 {
 		return View{}, core.NewConflictError(codeQueueInlineSecrets,
 			"a message that carries inline secrets cannot wait in the queue: their values are never stored. Send it when the session is idle, or name workspace secrets in secretNames",
@@ -200,17 +226,15 @@ func (s *Service) enqueueSteer(ctx context.Context, record store.AgentSession, r
 	if author == "" {
 		return View{}, core.ErrForbidden
 	}
-	stored := queuedRequestOf(req)
-	request, err := json.Marshal(stored)
+	request, err := json.Marshal(queuedRequestOf(req))
 	if err != nil {
 		return View{}, err
 	}
 	prompt := strings.TrimSpace(req.Prompt)
-	hash := queueRequestHash(prompt, stored)
 	row, _, err := s.Queue.EnqueueAgentSessionMessage(ctx, store.QueuedAgentMessage{SessionID: record.ID, Author: author, Prompt: prompt, Request: request,
-		IdempotencyKey: req.IdempotencyKey, RequestHash: hash}, maxQueuedMessages)
+		IdempotencyKey: req.IdempotencyKey, RequestHash: keyHash}, maxQueuedMessages)
 	// A direct send may have started a turn under this key since the caller looked.
-	if view, done, replayErr := s.replayOnKeyUsed(ctx, record, req.IdempotencyKey, hash, err); done {
+	if view, done, replayErr := s.replayOnKeyUsed(ctx, record, req.IdempotencyKey, keyHash, err); done {
 		return view, replayErr
 	}
 	if err != nil {

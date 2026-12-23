@@ -78,6 +78,76 @@ func TestARetriedKeyedSendThatStartedATurnStartsNoSecond(t *testing.T) {
 	}
 }
 
+// ADR047 D12, w34-routine/374: a direct send's inline secrets are part of what
+// its key covers, by name: added, dropped or renamed they are another message,
+// and no value reaches the digest.
+func TestAKeyedSendCoversItsInlineSecretNames(t *testing.T) {
+	e := newQueueEnv(t)
+	e.settle(t, e.id)
+	send := func(key string, secrets ...SecretInput) (View, error) {
+		return e.svc.Steer(caller("alice"), SteerRequest{SessionID: e.id, Prompt: "deploy", IdempotencyKey: key,
+			SessionSecretsInput: SessionSecretsInput{Secrets: secrets}})
+	}
+	if first, err := send("k-inline", SecretInput{Name: "A", Value: "v1"}); err != nil || first.Queued != nil || first.Turns != 2 {
+		t.Fatalf("the first send = %+v, %v; want a started turn 2", first, err)
+	}
+	for _, value := range []string{"v1", "rotated"} {
+		if retry, err := send("k-inline", SecretInput{Name: "A", Value: value}); err != nil || retry.Queued != nil || retry.Turns != 2 {
+			t.Fatalf("the retry = %+v, %v; want the turn the first send started", retry, err)
+		}
+	}
+	for name, secrets := range map[string][]SecretInput{
+		"dropped": nil,
+		"renamed": {{Name: "B", Value: "v1"}},
+		"added":   {{Name: "A", Value: "v1"}, {Name: "B", Value: "v2"}},
+	} {
+		if _, err := send("k-inline", secrets...); !isCode(err, codeIdempotencyKeyReused) {
+			t.Fatalf("a key reused with an inline secret %s = %v, want %s", name, err, codeIdempotencyKeyReused)
+		}
+	}
+
+	// A message queued without secrets is not the answer to one that has some.
+	if queued, err := send("k-queued"); err != nil || queued.Queued == nil {
+		t.Fatalf("a send behind the running turn = %+v, %v; want it queued", queued, err)
+	}
+	if _, err := send("k-queued", SecretInput{Name: "A", Value: "v1"}); !isCode(err, codeIdempotencyKeyReused) {
+		t.Fatalf("a queued message's key reused with an inline secret = %v, want %s", err, codeIdempotencyKeyReused)
+	}
+	if turns, queued := e.prompts(t, e.id), e.pending(t); len(turns) != 2 || len(queued) != 1 {
+		t.Fatalf("the refused reuses changed something: turns %v, queued %v", turns, queued)
+	}
+}
+
+// A retry that says the same thing another way is the same message: the order
+// of egressAllowlist and secretNames, and outputRequired's default spelled out.
+func TestAKeyedSendIgnoresHowTheSameRequestIsSpelled(t *testing.T) {
+	e := newQueueEnv(t)
+	request := func() SteerRequest {
+		return SteerRequest{SessionID: e.id, Prompt: "report", IdempotencyKey: "k-spelled",
+			EgressAllowlist: []string{"b.example.com", "a.example.com"}, OutputSchema: map[string]any{"type": "object"},
+			SessionSecretsInput: SessionSecretsInput{SecretNames: []string{"TWO", "ONE"}}}
+	}
+	first, err := e.svc.Steer(caller("alice"), request())
+	if err != nil || first.Queued == nil {
+		t.Fatalf("the first send = %+v, %v; want it queued", first, err)
+	}
+	yes, no := true, false
+	same := request()
+	same.EgressAllowlist, same.SecretNames, same.OutputRequired = []string{"a.example.com", "b.example.com"}, []string{"ONE", "TWO"}, &yes
+	retry, err := e.svc.Steer(caller("alice"), same)
+	if err != nil || retry.Queued == nil || retry.Queued.ID != first.Queued.ID {
+		t.Fatalf("the same request spelled another way = %+v, %v; want message %s", retry.Queued, err, first.Queued.ID)
+	}
+	optional := request()
+	optional.OutputRequired = &no
+	if _, err := e.svc.Steer(caller("alice"), optional); !isCode(err, codeIdempotencyKeyReused) {
+		t.Fatalf("a key reused with an optional output = %v, want %s", err, codeIdempotencyKeyReused)
+	}
+	if got := e.pending(t); len(got) != 1 {
+		t.Fatalf("the retries queued a duplicate: %v", got)
+	}
+}
+
 // The first attempt queued, was dispatched and the queue drained: the retry
 // returns the delivered message and starts nothing.
 func TestARetriedKeyedSendThatQueuedReturnsItsMessageInEveryState(t *testing.T) {

@@ -2303,7 +2303,9 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	// started or the message it queued, in whatever state that is now.
 	keyHash := ""
 	if canQueue && req.IdempotencyKey != "" {
-		keyHash = queueRequestHash(prompt, queuedRequestOf(req))
+		if keyHash, err = steerRequestHash(prompt, req, output); err != nil {
+			return View{}, err
+		}
 		if view, replayed, err := s.replaySteer(ctx, record, req.IdempotencyKey, keyHash); replayed || err != nil {
 			return view, err
 		}
@@ -2325,7 +2327,7 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 			if req.mode == steerYields {
 				return View{}, errTurnInFlight(record.Phase)
 			}
-			return s.enqueueSteer(ctx, record, req)
+			return s.enqueueSteer(ctx, record, req, keyHash)
 		}
 	} else if inFlight {
 		return View{}, errTurnInFlight(record.Phase)
@@ -2425,7 +2427,7 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	}
 	if errors.Is(err, store.ErrAgentSessionTurnState) && canQueue && req.mode == steerQueues {
 		// A turn started between the read and the write: queue behind it.
-		return s.enqueueSteer(ctx, record, req)
+		return s.enqueueSteer(ctx, record, req, keyHash)
 	}
 	if err != nil {
 		return View{}, mapStoreError(record.ID, mapAttachmentError(err))

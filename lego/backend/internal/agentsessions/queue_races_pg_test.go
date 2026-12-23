@@ -62,7 +62,7 @@ func TestAMessageQueuedAsTheTurnSettlesIsDispatchedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.settle(t, e.id) // the turn settles before the message reaches the queue
-	view, err := e.svc.enqueueSteer(caller("alice"), stale, SteerRequest{SessionID: e.id, Prompt: "lands as it settles"})
+	view, err := e.svc.enqueueSteer(caller("alice"), stale, SteerRequest{SessionID: e.id, Prompt: "lands as it settles"}, "")
 	if err != nil || view.Queued == nil {
 		t.Fatalf("enqueue = %+v, %v", view, err)
 	}
