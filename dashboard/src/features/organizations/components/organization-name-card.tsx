@@ -6,6 +6,7 @@ import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { LabelError } from "@/common/components/label-error";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import {
   MAX_LABEL_LENGTH,
   isInvalidLabel,
@@ -39,6 +40,11 @@ export function OrganizationNameCard({
   const value = draft ?? name;
   const invalid = isInvalidLabel(value);
   const unchanged = value.trim() === name;
+  useUnsavedFieldWarning(
+    !unchanged && !saving,
+    t("organizations.fieldName"),
+    inputId,
+  );
 
   async function submit() {
     if (!canRename || saving || unchanged || !isValidLabel(value)) return;

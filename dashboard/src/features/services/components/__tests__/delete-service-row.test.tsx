@@ -191,7 +191,11 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
     );
 
     expect(remove).toHaveBeenCalledWith("web", "web", undefined);
-    expect(mockNavigate).toHaveBeenCalledWith({ to: "/", replace: true });
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/",
+      replace: true,
+      ignoreBlocker: true,
+    });
   });
 
   it("builds the phrase from Render's type words and the service name (bare name is not enough)", async () => {
@@ -285,6 +289,7 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
       to: "/project/$projectId",
       params: { projectId: "prj-1" },
       replace: true,
+      ignoreBlocker: true,
     });
   });
 
@@ -352,6 +357,10 @@ describe("DeleteServiceRow — sudo type-to-confirm danger zone (w5/m14)", () =>
       "web",
       "sudo delete service web",
     );
-    expect(mockNavigate).toHaveBeenCalledWith({ to: "/", replace: true });
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/",
+      replace: true,
+      ignoreBlocker: true,
+    });
   });
 });

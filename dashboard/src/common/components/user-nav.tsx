@@ -10,6 +10,7 @@ import {
   Globe,
   Check,
 } from "lucide-react";
+import { toast } from "sonner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -103,7 +104,7 @@ export function UserNav() {
     // `switchLanguage` registers the lazy catalog before changing, so a
     // first-ever switch to a non-default language actually renders it instead of
     // the English fallback with `i18n.language` already moved (w6/m103 Bug A).
-    void switchLanguage(lang);
+    switchLanguage(lang).catch(() => toast.error(t("common.loadErrorRetry")));
   };
 
   const identity = session?.identity;

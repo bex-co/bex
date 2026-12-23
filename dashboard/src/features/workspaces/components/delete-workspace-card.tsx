@@ -73,14 +73,16 @@ export function DeleteWorkspaceCard({ workspace }: DeleteWorkspaceCardProps) {
     if (!ok) return;
     const fallback = workspaces.find((w) => w.id !== workspace.id);
     void refetch();
+    // An edit to a workspace that is gone has nothing left to keep.
     if (fallback) {
       setCurrentWorkspaceId(fallback.id);
-      void navigate({ to: "/", replace: true });
+      void navigate({ to: "/", replace: true, ignoreBlocker: true });
     } else {
       void navigate({
         to: "/new/workspace",
         search: { attempt: undefined },
         replace: true,
+        ignoreBlocker: true,
       });
     }
   }

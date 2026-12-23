@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import i18n from "@/i18n/init";
 import { LANGUAGE_NAMES, SUPPORTED_LANGUAGES, persistLanguage } from "@/i18n";
 import { LanguageSwitcher } from "../language-switcher";
@@ -84,5 +85,24 @@ describe("LanguageSwitcher", () => {
     expect(i18n.hasResourceBundle("de", "translation")).toBe(true);
     expect(i18n.t("common.cancel")).toBe("Abbrechen");
     expect(persistLanguage).toHaveBeenCalledWith("de");
+  });
+
+  it("says so when the language's catalog will not load, and keeps the page", async () => {
+    const error = vi.spyOn(toast, "error");
+    vi.spyOn(i18n, "hasResourceBundle").mockReturnValue(false);
+    vi.spyOn(i18n, "addResourceBundle").mockImplementation(() => {
+      throw new TypeError("Failed to fetch dynamically imported module: x");
+    });
+    const user = userEvent.setup();
+    render(<LanguageSwitcher />);
+    await user.click(screen.getByRole("button", { name: "Change language" }));
+    await user.click(screen.getByRole("menuitem", { name: "Deutsch" }));
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith(
+        "Something went wrong while loading. Refresh the page to try again.",
+      ),
+    );
+    expect(i18n.language).toBe("en");
+    vi.restoreAllMocks();
   });
 });

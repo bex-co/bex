@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import { cn } from "@/common/lib/utils/utils";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
@@ -31,6 +32,11 @@ export function RegistryCredentialRow({
   const [draft, setDraft] = useState(current);
   const { setRegistryCredential, busy } = useRegistryCredential();
   const changed = draft !== current;
+  useUnsavedFieldWarning(
+    changed && !busy,
+    t("services.createRegistryCredentialLabel"),
+    "service-registry-credential",
+  );
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
 

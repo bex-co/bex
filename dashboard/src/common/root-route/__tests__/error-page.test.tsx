@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import {
   Outlet,
   RouterProvider,
@@ -8,6 +14,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PRELOAD_RELOAD_KEY } from "@/common/lib/preload-error-reload";
 import ErrorPage from "../error-page";
 
 describe("route error retry", () => {
@@ -81,12 +88,15 @@ function renderFailing(thrown: unknown, asRootError = false) {
 describe("route error retry after a bundle update", () => {
   const reload = vi.fn();
   beforeEach(() => {
+    // This build has had its one unasked reload, unless a test says otherwise.
+    sessionStorage.setItem(PRELOAD_RELOAD_KEY, "dev");
     // React and the router report the intentional boundary failure.
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal("location", { ...window.location, reload });
   });
   afterEach(() => {
+    sessionStorage.clear();
     reload.mockReset();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -105,6 +115,20 @@ describe("route error retry after a bundle update", () => {
     expect(reload).toHaveBeenCalledOnce();
     expect(beforeLoad).toHaveBeenCalledOnce();
     expect(router.state.location.href).toBe(href);
+  });
+
+  // The page is already gone, so nothing typed on it is lost (w39/m4).
+  it("reloads by itself, once per build", async () => {
+    sessionStorage.clear();
+    const message =
+      "Failed to fetch dynamically imported module: /_assets/x.js";
+    renderFailing(new TypeError(message));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    cleanup();
+
+    renderFailing(new TypeError(message));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("does the same from the root route's error registration", async () => {

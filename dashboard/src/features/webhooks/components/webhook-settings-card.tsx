@@ -15,6 +15,7 @@ import { Switch } from "@/common/components/ui/switch";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import { disabledReasonText } from "@/features/webhooks/lib/disabled-reason";
 import { editablePickerEventTypes } from "@/features/webhooks/event-catalog";
 import { WebhookEventPickerField } from "@/features/webhooks/components/webhook-event-picker-field";
@@ -151,9 +152,24 @@ export function WebhookSettingsCard({
   );
   const targetEventTypes = allEvents ? [] : [...checked];
 
+  const nameChanged = name !== endpoint.name;
+  const urlChanged = url !== endpoint.url;
+  // Render asks before leaving an edited Name or Endpoint URL, not after a
+  // change to Subscribed Events (w39/m4).
+  useUnsavedFieldWarning(
+    nameChanged && !saving,
+    t("webhooks.fieldName"),
+    "webhook-settings-name",
+  );
+  useUnsavedFieldWarning(
+    urlChanged && !saving,
+    t("webhooks.fieldUrl"),
+    "webhook-settings-url",
+  );
+
   const dirty =
-    name !== endpoint.name ||
-    url !== endpoint.url ||
+    nameChanged ||
+    urlChanged ||
     !sameSet(new Set(targetEventTypes), endpoint.eventTypes);
   const catalogReady = !typesLoading && !typesError && eventTypes.length > 0;
   const canSave = dirty && catalogReady && canManage && !saving;
@@ -173,8 +189,8 @@ export function WebhookSettingsCard({
     // Send only what changed — the backend's Update keeps omitted fields
     // (service.Update's merge), same semantics as REST PATCH.
     const accepted = await update(endpoint.id, {
-      ...(name !== endpoint.name ? { name: name.trim() } : {}),
-      ...(url !== endpoint.url ? { url: url.trim() } : {}),
+      ...(nameChanged ? { name: name.trim() } : {}),
+      ...(urlChanged ? { url: url.trim() } : {}),
       ...(!sameSet(new Set(targetEventTypes), endpoint.eventTypes)
         ? { eventTypes: targetEventTypes }
         : {}),
@@ -188,7 +204,10 @@ export function WebhookSettingsCard({
 
   async function handleDelete() {
     const ok = await remove(endpoint.id, endpoint.name);
-    if (ok) await navigate({ to: "/webhooks", replace: true });
+    // An edit to a webhook that is gone has nothing left to keep.
+    if (ok) {
+      await navigate({ to: "/webhooks", replace: true, ignoreBlocker: true });
+    }
   }
 
   return (

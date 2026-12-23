@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServiceShellCardsSkeleton } from "@/common/components/route-skeletons";
 import { WebShellTerminal } from "@/features/services/components/web-shell-terminal";
@@ -39,6 +39,8 @@ const h = vi.hoisted(() => {
     }),
   );
   return {
+    /** Whether xterm.js fails to load. */
+    loads: { fail: false },
     term,
     writes,
     typeInto: (d: string) => dataCb(d),
@@ -52,8 +54,13 @@ const h = vi.hoisted(() => {
 const { createShellSession, ShellUnavailableError } = h;
 
 vi.mock("@xterm/xterm", () => ({
-  Terminal: function Terminal() {
-    return h.term;
+  get Terminal() {
+    if (h.loads.fail) {
+      throw new TypeError("Failed to fetch dynamically imported module: x");
+    }
+    return function Terminal() {
+      return h.term;
+    };
   },
 }));
 vi.mock("@xterm/addon-unicode11", () => ({
@@ -167,6 +174,7 @@ async function live() {
 let visibility: DocumentVisibilityState = "visible";
 
 beforeEach(() => {
+  h.loads.fail = false;
   vi.useFakeTimers();
   FakeWebSocket.instances = [];
   h.writes.length = 0;
@@ -188,6 +196,26 @@ afterEach(() => {
 });
 
 describe("WebShellTerminal", () => {
+  // w39/m4: xterm.js's chunk went with an older deploy. The page used to
+  // reload for it; left alone, the box said "Connecting…" for good.
+  it("says the terminal did not load, and Start a new shell loads it again", async () => {
+    h.loads.fail = true;
+    render(<WebShellTerminal serviceId="srv-x" />);
+    await advance();
+    expect(bar()).toHaveTextContent(
+      "Something went wrong while loading. Refresh the page to try again.",
+    );
+    expect(starting()).toBeNull();
+    expect(createShellSession).not.toHaveBeenCalled();
+
+    h.loads.fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Start a new shell" }));
+    await advance();
+    await live();
+    expect(createShellSession).toHaveBeenCalledOnce();
+    expect(bar()).toBeNull();
+  });
+
   it("mints a ticket and opens the gateway WebSocket carrying it in a subprotocol, never the URL", async () => {
     render(<WebShellTerminal serviceId="srv-x" />);
     await advance();

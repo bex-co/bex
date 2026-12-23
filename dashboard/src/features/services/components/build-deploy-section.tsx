@@ -22,6 +22,7 @@ import {
   useTranslations,
   type Translate,
 } from "@/common/hooks/use-translations";
+import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { autoDeployHintKey } from "@/features/services/lib/auto-deploy";
@@ -551,6 +552,11 @@ function BuildFilterEditor({
     if (draftJson === baselineJson) setDraft(current);
   }
   const dirty = draftJson !== currentJson;
+  useUnsavedFieldWarning(
+    dirty && !busy,
+    t("services.buildFilterLabel"),
+    "build-filters",
+  );
   // A pattern the server would refuse holds Save, and is marked in its row.
   const patternError = (value: string) => {
     const reason = buildFilterPatternError(value);
@@ -571,7 +577,7 @@ function BuildFilterEditor({
   }
 
   return (
-    <div className="space-y-4">
+    <div id="build-filters" className="space-y-4">
       <div>
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           {t("services.buildFilterLabel")}

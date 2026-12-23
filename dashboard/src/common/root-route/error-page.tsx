@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { Home, ArrowLeft, AlertTriangle } from "lucide-react";
 import { Button } from "@/common/components/ui/button.tsx";
@@ -9,6 +10,10 @@ import {
 } from "@/common/lib/document-head";
 import { reportRouteError } from "@/common/lib/report-route-error";
 import { setDocumentStatus } from "@/common/lib/document-status";
+import {
+  isStaleChunkError,
+  reloadOncePerBuild,
+} from "@/common/lib/preload-error-reload";
 import { isUnavailableError } from "@/common/lib/unavailable-error";
 import { invalidateSessionCache } from "@/common/server-fn/session";
 
@@ -16,21 +21,6 @@ import { invalidateSessionCache } from "@/common/server-fn/session";
 function messageOf(error: unknown): string | undefined {
   const message = (error as { message?: unknown } | null)?.message;
   return typeof message === "string" ? message : undefined;
-}
-
-/**
- * A route chunk from an older deploy is gone, so retrying in this document
- * re-imports the same dead URL; only a fresh document recovers (w4/269).
- * Matches only the Chrome/Firefox/Safari module-load messages, so a data
- * request's "Failed to fetch" keeps the in-place retry.
- */
-function isStaleChunkError(error: unknown): boolean {
-  const message = messageOf(error) ?? "";
-  return (
-    message.startsWith("Failed to fetch dynamically imported module") ||
-    message.startsWith("error loading dynamically imported module") ||
-    message.startsWith("Importing a module script failed")
-  );
 }
 
 /**
@@ -46,6 +36,14 @@ export default function ErrorPage({ error, reset }: ErrorComponentProps) {
   const unavailable = isUnavailableError(error);
   if (unavailable) setDocumentStatus(503);
   void reportRouteError(error, unavailable ? 503 : 500);
+
+  // A chunk from an older deploy is gone, so retrying in this document
+  // re-imports the same dead URL; only a fresh document recovers (w4/269). The
+  // page is already lost here, so the first one per build is fetched unasked.
+  const staleChunk = isStaleChunkError(error);
+  useEffect(() => {
+    if (staleChunk) reloadOncePerBuild();
+  }, [staleChunk]);
 
   const handleGoBack = () => {
     window.history.back();
@@ -112,9 +110,7 @@ export default function ErrorPage({ error, reset }: ErrorComponentProps) {
             <Button
               variant={unavailable ? "default" : "outline"}
               size="lg"
-              onClick={() =>
-                isStaleChunkError(error) ? window.location.reload() : retry()
-              }
+              onClick={() => (staleChunk ? window.location.reload() : retry())}
               className="min-w-[140px]"
             >
               {t("common.tryAgain")}

@@ -26,6 +26,7 @@ import {
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import { isValidEmail } from "@/common/lib/utils/email";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -58,6 +59,12 @@ export function BillingEmailCardView({ workspaceId }: { workspaceId: string }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const valid = isValidEmail(draft);
+  // Named by the card, as Render's row is, not by the dialog's own label.
+  useUnsavedFieldWarning(
+    open && !saving && draft.trim() !== (billingEmail?.email ?? ""),
+    t("usage.billingEmailTitle"),
+    "billing-email-address",
+  );
 
   if (!billingEmail && (loading || !workspaceId)) {
     return <BillingEmailCardSkeleton />;

@@ -31,7 +31,12 @@ const FIELDS = [
 function renderSettings({
   onSave = async () => true,
   history = createMemoryHistory({ initialEntries: ["/settings"] }),
-}: { onSave?: Save; history?: RouterHistory } = {}) {
+  loadEvents,
+}: {
+  onSave?: Save;
+  history?: RouterHistory;
+  loadEvents?: () => Promise<void>;
+} = {}) {
   const root = createRootRoute({
     component: () => (
       <UnsavedChangesProvider>
@@ -59,6 +64,7 @@ function renderSettings({
   const events = createRoute({
     getParentRoute: () => root,
     path: "/events",
+    loader: loadEvents,
     component: () => <h1>Events</h1>,
   });
   const router = createRouter({
@@ -268,6 +274,36 @@ describe("Discard unsaved changes? (w3/118)", () => {
     await user.keyboard("{Escape}"); // the row's own Cancel
     expect(input).toHaveValue("api");
     expect(unload()).toBe(true);
+    history.destroy();
+  });
+
+  // w39/m4: a destination whose chunk is gone reloads as a new document while
+  // the edited row is still on screen.
+  it("does not ask through beforeunload after Discard, and does for a later edit", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/settings");
+    const history = createBrowserHistory();
+    let arrive = () => {};
+    const router = renderSettings({
+      history,
+      loadEvents: () => new Promise<void>((resolve) => (arrive = resolve)),
+    });
+    const unload = () =>
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+
+    await edit(user, "Name", "web");
+    await go(router, "/events");
+    await user.click(
+      within(await dialog()).getByRole("button", { name: "Discard" }),
+    );
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("web");
+    expect(unload()).toBe(true);
+
+    arrive();
+    await screen.findByRole("heading", { name: "Events" });
+    await go(router, "/settings");
+    await edit(user, "Name", "web");
+    expect(unload()).toBe(false);
     history.destroy();
   });
 

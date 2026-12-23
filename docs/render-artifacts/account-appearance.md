@@ -13,6 +13,7 @@ Read without signing in, on 2026-11-20, from Render's public dashboard bundle (`
 - `Logs-kRP_JevQ.js`, `Dropdown-D1gIrxMU.js`, `OverflowMenuItem-BCKAanA3.js`: how the log explorer, its dropdowns and its menus take a theme.
 - Re-read on 2026-11-25 for w3-routine/097: `RowInput-vO6wbvrA.js`, `UserSettings-ZjtY3qzf.js` and `useUnsavedChangesWarning-DVhBkOwh.js`, whose provider `index-BPMVVQol.js` mounts at the app's root.
 - Re-read on 2026-11-27 for w3-routine/118 from `index-D5V4ZgbE.js`: `useUnsavedChangesWarning-CWnYFoGn.js` and `RowInput-TR9ESeRp.js`. A `RowInput` registers under its label while `editing && isDirty && !isSubmitting`. The provider holds a client navigation only when the `pathname` changes, names the registered fields `the A field`, `the A and B fields` or `the A, B, and C fields` in bold, and goes on by itself when a held navigation's rows have all unregistered. **Keep editing** and the modal's close reset the blocker and focus the first registered field (`document.getElementById(id)`); **Discard** (`kind: critical`) proceeds. `beforeunload` is prevented while any field is registered.
+- Read on 2026-12-22 for w39/m4 from `index-DNaoEKxd.js` (every chunk it names, about 1,030): which fields call `useUnsavedChangesWarning`. Only `RowInput`, `FieldWithLabel` and the entry chunk do; the table is [Which fields ask before they are left](#which-fields-ask-before-they-are-left).
 
 ## Render's behaviour
 
@@ -33,6 +34,35 @@ The account settings list Profile, **Appearance**, Account Security, Stripe, CLI
 3. **High Contrast Mode**: a row headed **High Contrast Mode** with the description _"Increase the visibility of interactive elements."_ and a toggle labelled **Enabled** or **Disabled** after its state. Turning it on writes the current setting's twin, off writes its base, both through the account menu's writer (`updateUserThemeSetting`). The toggle is disabled while the Dashboard Theme row is being edited, and while it is off on a theme with no twin (`currentThemeSupportsHighContrast` is false; every theme Render offers has one).
 
 The two theme rows in detail (w3-routine/097): before Edit, a row's select shows the saved value read-only, and the ghost **Edit** (a pencil and the word) sits under it on the right. Edit opens the select and puts a secondary **Cancel** and a primary **Save changes** in Edit's place. Save changes is off until the pick differs from the saved value, and reads **Saving**, spinning, while the account answers; Cancel is off meanwhile. A save that fails keeps the row open. While a row is open with an unsaved pick, the root provider blocks a navigation to another path with **Discard unsaved changes?** (_"You've edited the … field but haven't saved your changes. If you leave now, your changes will be lost."_, **Keep editing** and **Discard**), and a reload gets the browser's `beforeunload` prompt.
+
+### Which fields ask before they are left
+
+Render's root provider asks only about a field that registers itself (`useUnsavedChangesWarning`), and it registers while it is being edited, differs from the saved value and is not saving. bex guards the same fields (w39/m4), pinned by `dashboard/src/common/providers/__tests__/unsaved-fields.test.tsx`. "Chunk" is where Render registers the field.
+
+| Field | Render | bex | Render's evidence, and how bex differs |
+| --- | --- | --- | --- |
+| Webhook Name | asks | asks | entry, `RowInput` |
+| Webhook Endpoint URL | asks | asks | entry, `RowInput`. bex's page and dialog say **Destination URL** |
+| Webhook Subscribed Events | no | no | entry: a plain row with a picker, which registers nothing |
+| Build source Name, Branch | asks | asks | entry |
+| Build source Build Command, Dockerfile Path, Docker Build Context Directory, Root Directory | asks | asks | entry: `unsavedChanges:{id,label,dirty}` with ids `buildCommand`, `dockerfilePath`, `baseDir`, `artifactSourceRootDir` |
+| Build source Registry Credential (Docker build) | asks | asks | entry, id `artifactSourceRegistryCredentialId` |
+| Build source Build Filters | asks | asks | `FieldWithLabel`, id `build_filters`, the service's component |
+| Build source repository, runtime, image and the image's credential | no | no | Render edits them in dialogs that register nothing; bex has them on the same form |
+| Service Registry Credential | asks | asks since w39/m4 | entry, id `registryCredentialId` |
+| Service Build Filters | asks | asks since w39/m4 | `FieldWithLabel`, id `build_filters` |
+| Service Name, Branch, Root Directory, commands, Dockerfile Path, Publish Directory | asks | asked already | bex's `EditableFieldRow` registers |
+| Workspace name | asks | asks since w39/m4 | `WorkspaceSettings`, `RowInput` |
+| Workspace email | asks | no such field | `WorkspaceSettings`, `RowInput` |
+| Organization name | asks | asks since w39/m4 | `Settings`, `RowInput` |
+| Billing email | asks | asks since w39/m4 | `Billing`, `RowInput`. bex edits it in a dialog, so only leaving with it open (the browser's Back) asks |
+| Autoscaling, manual scaling | no | no | not among the hook's callers |
+| Project and environment Name, Cross-Environment cards | no | no | entry passes `unsavedChanges: void 0` for Project Name; the environment's cards register nothing |
+| Billing info dialog | no | no | not among the hook's callers |
+| New service, new Blueprint | no | no | the new-service `RowInput`s are `inputOnly`, which registers nothing |
+| New and edited automation | no counterpart found | no | — |
+
+Before w39/m4 none of the rows marked "since w39/m4", nor the webhook and build source settings, asked in bex: none called the hook, directly or through a wrapper. bex's rows on those pages are always open, with no **Edit** step, so a field registers as soon as its value differs. Deleting the webhook, build source, service or workspace that an edited field belongs to leaves without asking.
 
 ### High Contrast's twins
 

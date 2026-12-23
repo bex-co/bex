@@ -21,6 +21,7 @@ import {
   AlertDescription,
 } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import { LocalDate } from "@/common/components/local-time";
 import { useRenameWorkspace } from "@/features/workspaces/hooks/use-rename-workspace";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
@@ -77,7 +78,13 @@ export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
   // Render's freeform name; bex-api applies the same rule (w3/m246).
   const nameValid = isValidLabel(name);
   const showNameError = name.length > 0 && !nameValid;
-  const canSave = nameValid && name.trim() !== workspace.name && !busy;
+  const nameChanged = name.trim() !== workspace.name;
+  const canSave = nameValid && nameChanged && !busy;
+  useUnsavedFieldWarning(
+    nameChanged && !busy,
+    t("workspaces.fieldName"),
+    "workspace-settings-name",
+  );
 
   async function handleSave() {
     if (!canSave) return;

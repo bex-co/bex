@@ -27,6 +27,8 @@ const h = vi.hoisted(() => {
     rows: 30,
   };
   return {
+    /** Whether xterm.js fails to load. */
+    loads: { fail: false },
     term,
     typeInto: (d: string) => dataCb(d),
     createTerminal: vi.fn(async (_id: string) => ({
@@ -41,8 +43,13 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@xterm/xterm", () => ({
-  Terminal: function Terminal() {
-    return h.term;
+  get Terminal() {
+    if (h.loads.fail) {
+      throw new TypeError("Failed to fetch dynamically imported module: x");
+    }
+    return function Terminal() {
+      return h.term;
+    };
   },
 }));
 vi.mock("@xterm/addon-unicode11", () => ({
@@ -154,6 +161,7 @@ async function socket() {
 }
 
 beforeEach(() => {
+  h.loads.fail = false;
   FakeWebSocket.instances = [];
   h.capabilities = { terminalEnabled: true };
   h.createTerminal.mockReset();
@@ -171,6 +179,23 @@ afterEach(() => {
 });
 
 describe("SessionTerminalSheet", () => {
+  // w39/m4: xterm.js's chunk went with an older deploy.
+  it("says the terminal did not load, and Reconnect loads it again", async () => {
+    h.loads.fail = true;
+    await openTerminal(session({ phase: "running" }));
+    expect(
+      await screen.findByText(
+        "Something went wrong while loading. Refresh the page to try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(h.createTerminal).not.toHaveBeenCalled();
+
+    h.loads.fail = false;
+    await userEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+    await socket();
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+  });
+
   it("is offered only where the deployment serves the browser terminal", () => {
     h.capabilities = { terminalEnabled: false };
     const { rerender } = render(<SessionTerminalButton session={session()} />);

@@ -14,6 +14,8 @@ import { GlobalSearch } from "../global-search";
 // drive the real parent + lazy dialog + Radix/cmdk; the resource hooks are
 // mocked only as data sources.
 const navigate = vi.hoisted(() => vi.fn());
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
 // The dialog is a lazy chunk (a dynamic import plus Radix/cmdk mounting), so on
 // a loaded CI host the default 1s wait for it to appear was flaky; every wait
 // here is for that mount, never a negative-timing assertion.
@@ -80,6 +82,43 @@ function expectUnfiltered() {
 
 beforeEach(() => {
   navigate.mockReset();
+  toastError.mockReset();
+});
+
+// w39/m4: the dialog's chunk went with an older deploy. Its failure used to
+// reload the page, or take it to the error page, with what was typed on it.
+describe("GlobalSearch when its dialog will not load", () => {
+  it("says so on hover never, on opening once, and opens once it can", async () => {
+    const chunk = vi.fn(() => {
+      throw new TypeError("Failed to fetch dynamically imported module: x");
+    });
+    vi.resetModules();
+    vi.doMock("../global-search-dialog", chunk);
+    const { GlobalSearch } = await import("../global-search");
+    try {
+      render(<GlobalSearch />);
+      const button = screen.getByRole("button", { name: "Search" });
+      fireEvent.pointerEnter(button);
+      await waitFor(() => expect(chunk).toHaveBeenCalled());
+      expect(toastError).not.toHaveBeenCalled();
+
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledExactlyOnceWith(
+          "Something went wrong while loading. Refresh the page to try again.",
+        ),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(button).toBeInTheDocument();
+
+      vi.doUnmock("../global-search-dialog");
+      vi.resetModules();
+      fireEvent.click(button);
+      expect(await screen.findByRole("combobox")).toBeInTheDocument();
+    } finally {
+      vi.doUnmock("../global-search-dialog");
+    }
+  });
 });
 
 describe("GlobalSearch close/reopen", () => {

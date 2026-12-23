@@ -1,4 +1,5 @@
 import { Check, Globe } from "lucide-react";
+import { toast } from "sonner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,7 +27,7 @@ export function LanguageSwitcher() {
   const handleSelect = (lang: SupportedLanguage) => {
     persistLanguage(lang);
     // Register the lazy catalog before switching (w9/m60 t003, w6/m103 Bug A).
-    void switchLanguage(lang);
+    switchLanguage(lang).catch(() => toast.error(t("common.loadErrorRetry")));
   };
 
   return (

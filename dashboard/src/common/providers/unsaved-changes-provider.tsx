@@ -44,9 +44,13 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
     ({ current, next }) => held && current.pathname !== next.pathname,
     [held],
   );
+  // Once Discard is pressed the browser has nothing left to ask: the page being
+  // opened may have to load as a new document (its chunk went with an older
+  // deploy) while the edited rows are still mounted (w39/m4).
+  const discarded = useRef(false);
   const blocker = useBlocker({
     shouldBlockFn,
-    enableBeforeUnload: held,
+    enableBeforeUnload: () => held && !discarded.current,
     withResolver: true,
   });
 
@@ -63,6 +67,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
   }, [blocker, held]);
 
   const register = useCallback((id: string, field: UnsavedField) => {
+    discarded.current = false;
     setFields((current) => new Map(current).set(id, field));
   }, []);
   const unregister = useCallback((id: string) => {
@@ -119,6 +124,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
         returnFocusRef={focusTarget}
         onConfirm={() => {
           discarding.current = true;
+          discarded.current = true;
           focusTarget.current = null;
           blocker.proceed?.();
         }}

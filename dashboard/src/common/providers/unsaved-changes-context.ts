@@ -1,4 +1,10 @@
-import { createContext, useContext, useEffect, useId } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+} from "react";
 import type { Translate } from "@/common/hooks/use-translations";
 import { conjunctionList } from "@/common/lib/format/language";
 
@@ -42,6 +48,27 @@ export function useUnsavedChangesWarning(
     registry.register(id, { label, target });
     return () => registry.unregister(id);
   }, [registry, when, id, label, target]);
+}
+
+/**
+ * `useUnsavedChangesWarning` for a control known by its element id, as Render
+ * finds it. An id on a group (Build Filters' lists) focuses the group's first
+ * enabled control.
+ */
+export function useUnsavedFieldWarning(
+  when: boolean,
+  label: string,
+  elementId: string,
+) {
+  const target = useCallback(() => {
+    const element = document.getElementById(elementId);
+    return element?.matches("input, button")
+      ? element
+      : (element?.querySelector<HTMLElement>(
+          "input:not(:disabled), button:not(:disabled)",
+        ) ?? null);
+  }, [elementId]);
+  useUnsavedChangesWarning(when, label, target);
 }
 
 /**

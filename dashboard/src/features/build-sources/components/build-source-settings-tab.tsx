@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useUnsavedFieldWarning } from "@/common/providers/unsaved-changes-context";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { dataCenterLabel } from "@/common/lib/data-center";
 import { isValidDockerImageRef } from "@/common/lib/utils/docker-image";
@@ -88,6 +89,10 @@ function initialDraft(source: BuildSourceView) {
     imageRegistryCredentialId: source.image?.registryCredentialId ?? "",
   };
 }
+
+/** What a save would send of a field: text trimmed, a list row by row. */
+const comparable = (value: string | string[]) =>
+  typeof value === "string" ? value.trim() : JSON.stringify(value);
 
 /**
  * Settings & Safe Delete tab (`/build-sources/$buildSourceId/settings`,
@@ -161,32 +166,10 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
       (p) => p.trim() !== "" && buildFilterPatternError(p) !== null,
     );
 
-  const dirty = useMemo(() => {
-    const base = initialDraft(source);
-    if (draft.name.trim() !== base.name.trim()) return true;
-    if (isGit) {
-      return (
-        draft.repoUrl.trim() !== base.repoUrl.trim() ||
-        draft.branch.trim() !== base.branch.trim() ||
-        draft.runtime !== base.runtime ||
-        draft.buildCommand.trim() !== base.buildCommand.trim() ||
-        draft.rootDir.trim() !== base.rootDir.trim() ||
-        draft.dockerfilePath.trim() !== base.dockerfilePath.trim() ||
-        draft.dockerContext.trim() !== base.dockerContext.trim() ||
-        draft.gitRegistryCredentialId.trim() !==
-          base.gitRegistryCredentialId.trim() ||
-        JSON.stringify(draft.buildFilterPaths) !==
-          JSON.stringify(base.buildFilterPaths) ||
-        JSON.stringify(draft.buildFilterIgnored) !==
-          JSON.stringify(base.buildFilterIgnored)
-      );
-    }
-    return (
-      draft.imageUrl.trim() !== base.imageUrl.trim() ||
-      draft.imageRegistryCredentialId.trim() !==
-        base.imageRegistryCredentialId.trim()
-    );
-  }, [draft, isGit, source]);
+  const saved = initialDraft(source);
+  const edited = (field: keyof typeof draft) =>
+    comparable(draft[field]) !== comparable(saved[field]);
+  const dirty = (Object.keys(saved) as (keyof typeof draft)[]).some(edited);
 
   // Render looks a branch up before it saves one (w2/m863): a branch, or the
   // repository it names, that this save changes.
@@ -200,6 +183,51 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
       : null;
   const branchCheck = useBranchCheck(branchTarget);
   const branchError = branchCheck.error;
+
+  // The fields Render asks about before the page is left (w39/m4): not the
+  // repository, the runtime or an image, which it edits in dialogs of its own.
+  const unsaved = (field: keyof typeof draft) =>
+    !saving && !branchCheck.checking && edited(field);
+  useUnsavedFieldWarning(
+    unsaved("name"),
+    t("buildSources.fieldName"),
+    "bds-settings-name",
+  );
+  useUnsavedFieldWarning(
+    unsaved("branch"),
+    t("buildSources.fieldBranch"),
+    "bds-settings-branch",
+  );
+  useUnsavedFieldWarning(
+    isGit && !isDocker && unsaved("buildCommand"),
+    t("services.createFieldBuildCommand"),
+    "bds-settings-build-command",
+  );
+  useUnsavedFieldWarning(
+    isDocker && unsaved("dockerfilePath"),
+    t("services.dockerfilePathLabel"),
+    "bds-settings-dockerfile",
+  );
+  useUnsavedFieldWarning(
+    isDocker && unsaved("dockerContext"),
+    t("services.dockerContextLabel"),
+    "bds-settings-docker-context",
+  );
+  useUnsavedFieldWarning(
+    isDocker && unsaved("gitRegistryCredentialId"),
+    t("services.createRegistryCredentialLabel"),
+    "bds-settings-git-registry",
+  );
+  useUnsavedFieldWarning(
+    unsaved("rootDir"),
+    t("services.createFieldRootDir"),
+    "bds-settings-root-dir",
+  );
+  useUnsavedFieldWarning(
+    unsaved("buildFilterPaths") || unsaved("buildFilterIgnored"),
+    t("services.buildFilterLabel"),
+    "bds-settings-build-filters",
+  );
 
   const valid =
     isValidLabel(draft.name) &&
@@ -320,7 +348,12 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
     const deleted = await remove(source.id, source.name);
     if (!deleted) return;
     setDeleteOpen(false);
-    void navigate({ to: "/build-sources", replace: true });
+    // An edit to a build source that is gone has nothing left to keep.
+    void navigate({
+      to: "/build-sources",
+      replace: true,
+      ignoreBlocker: true,
+    });
   }
 
   const buildCommandPlaceholder = isNativeRuntime(draft.runtime)
@@ -609,7 +642,10 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
                   ) : null}
                 </div>
 
-                <div className="space-y-3 border-t pt-4">
+                <div
+                  id="bds-settings-build-filters"
+                  className="space-y-3 border-t pt-4"
+                >
                   <div>
                     <p className="text-sm font-medium">
                       {t("services.buildFilterLabel")}

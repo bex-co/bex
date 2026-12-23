@@ -3,6 +3,7 @@ import {
   Suspense,
   useLayoutEffect,
   useState,
+  type ComponentType,
   type ReactNode,
 } from "react";
 import { ChevronDown, ChevronUp, ScrollText } from "lucide-react";
@@ -22,7 +23,12 @@ import type { LogRange } from "@/features/logs/lib/log-range";
 import { IdWithCopy } from "./parts";
 import { TimelineEventRow } from "./event-row";
 
-const BashCommand = lazy(() => import("./bash-command"));
+// Uncoloured, as while it loads, when the highlighter will not load.
+const BashCommand = lazy<ComponentType<{ text: string }>>(() =>
+  import("./bash-command").catch(() => ({
+    default: ({ text }) => text,
+  })),
+);
 
 type ExecutionEventRow = Extract<
   SandboxEventRow,

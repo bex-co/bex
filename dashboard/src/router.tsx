@@ -23,10 +23,6 @@ export type { RouterContext } from "@/common/types/router-context";
 let preloadErrorReloadInstalled = false;
 
 export function getRouter() {
-  if (typeof window !== "undefined" && !preloadErrorReloadInstalled) {
-    preloadErrorReloadInstalled = true;
-    installPreloadErrorReload();
-  }
   const client = getClient();
   const router = createTanStackRouter({
     routeTree,
@@ -36,7 +32,8 @@ export function getRouter() {
     // "intent" preloads a link's chunk + loader on hover; the (default) 30s
     // preloadStaleTime lets the actual click reuse that result instead of
     // re-running it (the previous explicit `0` discarded every preload, so
-    // each detail navigation ran its title query twice).
+    // each detail navigation ran its title query twice). A preload whose chunk
+    // is gone changes nothing on the page (`installPreloadErrorReload`).
     defaultPreload: "intent",
     defaultErrorComponent: ErrorPage,
     defaultNotFoundComponent: NotFoundPage,
@@ -112,6 +109,10 @@ export function getRouter() {
     },
   });
 
+  if (typeof window !== "undefined" && !preloadErrorReloadInstalled) {
+    preloadErrorReloadInstalled = true;
+    installPreloadErrorReload(router);
+  }
   installRouterTelemetry(router);
   installPageScrollReset(router);
   // A tab showing an account the browser is no longer signed in as reloads as

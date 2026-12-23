@@ -45,12 +45,7 @@ import { restartStartingClock } from "@/common/lib/shell-starting-clock";
 import { cn } from "@/common/lib/utils/utils.ts";
 
 type Status =
-  | "connecting"
-  | "starting"
-  | "connected"
-  | "closed"
-  | "ended"
-  | "error";
+  "connecting" | "starting" | "connected" | "closed" | "ended" | "error";
 
 type CopyKey = Parameters<Translate>[0];
 
@@ -252,7 +247,15 @@ export function ShellTerminal({
     };
 
     void (async () => {
-      const open = await loadTerminal();
+      let open: Awaited<ReturnType<typeof loadTerminal>>;
+      try {
+        open = await loadTerminal();
+      } catch {
+        if (cancelled) return;
+        setStatus("error");
+        setDetail(t("common.loadErrorRetry"));
+        return;
+      }
       if (cancelled || !containerRef.current) return;
       const opened = open(containerRef.current);
       term = opened.term;
@@ -573,7 +576,13 @@ export function ReconnectingShellTerminal({
 
   // As ShellTerminal's: a change to the effect's inputs opens a new session,
   // so the view starts over. Keep this list in step with its dependencies.
-  const [session, setSession] = useState({ mint, copy, ephemeral, t, language });
+  const [session, setSession] = useState({
+    mint,
+    copy,
+    ephemeral,
+    t,
+    language,
+  });
   if (
     session.mint !== mint ||
     session.copy !== copy ||
@@ -795,7 +804,16 @@ export function ReconnectingShellTerminal({
     }
 
     restart.current = () => {
-      if (cancelled || !term) return;
+      if (cancelled) return;
+      if (!term) {
+        // xterm.js itself did not load: ask for it again.
+        if (!over) return;
+        over = null;
+        starting = true;
+        setView(STARTED);
+        void start();
+        return;
+      }
       over = null;
       tries = 0;
       stopWaiting();
@@ -808,8 +826,14 @@ export function ReconnectingShellTerminal({
       term?.focus();
     };
 
-    void (async () => {
-      const open = await loadTerminal();
+    async function start() {
+      let open: Awaited<ReturnType<typeof loadTerminal>>;
+      try {
+        open = await loadTerminal();
+      } catch {
+        if (!cancelled) finish(t("common.loadErrorRetry"), "critical");
+        return;
+      }
       const container = containerRef.current;
       if (cancelled || !container) return;
       // Render's terminal hides its cursor before it first draws.
@@ -839,7 +863,8 @@ export function ReconnectingShellTerminal({
       observer.observe(container);
       document.addEventListener("visibilitychange", onVisibility);
       void connect();
-    })();
+    }
+    void start();
 
     return () => {
       cancelled = true;

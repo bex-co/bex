@@ -80,14 +80,16 @@ export function DeleteServiceRow({ service }: DeleteServiceRowProps) {
       return;
     }
     setOpen(false);
+    // An edit to a service that is gone has nothing left to keep.
     void navigate(
       service.projectId
         ? {
             to: "/project/$projectId",
             params: { projectId: service.projectId },
             replace: true,
+            ignoreBlocker: true,
           }
-        : { to: "/", replace: true },
+        : { to: "/", replace: true, ignoreBlocker: true },
     );
   }
 

@@ -1,27 +1,29 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
 import { useIsMac } from "@/common/hooks/use-is-mac";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { createPreloadable } from "@/common/lib/preloadable";
 
-const loadGlobalSearchDialog = () =>
-  import("./global-search-dialog").then((m) => ({
-    default: m.GlobalSearchDialog,
-  }));
-
-const GlobalSearchDialog = lazy(loadGlobalSearchDialog);
+const dialogChunk = createPreloadable(() =>
+  import("./global-search-dialog").then((m) => m.GlobalSearchDialog),
+);
+type GlobalSearchDialog = NonNullable<ReturnType<typeof dialogChunk.read>>;
 
 /**
  * Workspace-wide command search, opened from any dashboard page or with
  * Cmd/Ctrl+K. The cmdk dialog (and its resource hooks) load only after the
  * first open (or hover/focus prefetch), keeping the persistent topbar free of
  * that weight on every chrome page. Once mounted, the dialog stays mounted so
- * cmdk's close animation is not cut by unmount-on-close.
+ * cmdk's close animation is not cut by unmount-on-close. A dialog that will
+ * not load (its chunk went with an older deploy) says so and leaves the page,
+ * and what was typed on it, alone (w39/m4).
  */
 export function GlobalSearch() {
   const { t } = useTranslations();
   const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const [Dialog, setDialog] = useState<GlobalSearchDialog | null>(null);
   // "Ctrl K" through the server render and hydration, which cannot know the
   // platform (a mismatch there was React #418 on every page, as this lives in
   // the persistent header); the Mac glyph from the next render.
@@ -51,26 +53,37 @@ export function GlobalSearch() {
     target?.focus();
   }
 
+  const mountDialog = useCallback(() => {
+    dialogChunk.preload().then(
+      (loaded) => setDialog(() => loaded),
+      () => {
+        setOpen(false);
+        toast.error(t("common.loadErrorRetry"));
+      },
+    );
+  }, [t]);
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         if (!isOpen.current) rememberOpener();
-        setMounted(true);
+        mountDialog();
         setOpen((value) => !value);
       }
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [mountDialog]);
 
   function prefetchDialog() {
-    void loadGlobalSearchDialog();
+    // Opening it asks again, and reports.
+    dialogChunk.preload().catch(() => {});
   }
 
   function openDialog() {
     rememberOpener();
-    setMounted(true);
+    mountDialog();
     setOpen(true);
   }
 
@@ -100,14 +113,8 @@ export function GlobalSearch() {
           {isMac ? "⌘ K" : "Ctrl K"}
         </kbd>
       </Button>
-      {mounted ? (
-        <Suspense fallback={null}>
-          <GlobalSearchDialog
-            open={open}
-            onOpenChange={setOpen}
-            returnFocus={returnFocus}
-          />
-        </Suspense>
+      {Dialog ? (
+        <Dialog open={open} onOpenChange={setOpen} returnFocus={returnFocus} />
       ) : null}
     </>
   );
