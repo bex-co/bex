@@ -550,15 +550,13 @@ if [[ "$WITHOUT_REDIRECT" == 1 ]]; then
   k delete ciliumclusterwidenetworkpolicy sandbox-credential-broker-redirect --ignore-not-found >/dev/null
 fi
 
-# The allow-all redirect names sandbox-tcp-443, the listener that reads
-# nothing first (w8-routine/m987). The repository's redirect still names
-# sandbox-https until production runs a broker that reads the host of a
-# connection naming an address; the matrix runs the redirect it takes next.
+# The repository's Envoy config and, unless WITHOUT_REDIRECT=1, its allow-all
+# redirect to sandbox-tcp-443, the listener that reads nothing first
+# (w8-routine/m987).
 redirect_docs() {
   manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideEnvoyConfig sandbox-credential-broker
   if [[ "$WITHOUT_REDIRECT" != 1 ]]; then
-    manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideNetworkPolicy sandbox-credential-broker-redirect \
-      | sed 's/^\(            name: \)sandbox-https$/\1sandbox-tcp-443/'
+    manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideNetworkPolicy sandbox-credential-broker-redirect
   fi
 }
 

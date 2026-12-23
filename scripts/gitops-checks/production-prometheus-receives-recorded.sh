@@ -445,9 +445,10 @@ if [ -f "$EGRESS" ]; then
 
   # The transparent entry's redirect (w4/m1208, ADR122 D6 item 8): only an
   # allow-all group sandbox, never deny-all or an agent session, has exactly
-  # its world TCP 443 handed to the broker's listener, over allow-all's own
-  # CIDR set; the listener tunnels to :8087 from the node's Cilium address with
-  # the Pod's address and original destination, which the broker requires.
+  # its world TCP 443 handed to the broker's sandbox-tcp-443 listener, which
+  # reads nothing first (w8-routine/m987), over allow-all's own CIDR set; the
+  # listener tunnels to :8087 from the node's Cilium address with the Pod's
+  # address and original destination, which the broker requires.
   BROKER="deploy/gitops/base/sandbox-credential-broker.yaml"
   echo "==> $BROKER redirects only an allow-all group sandbox's TCP 443 to the broker (w4/m1208)"
   grep -qE '^  - sandbox-credential-broker\.yaml( |$)' deploy/gitops/base/kustomization.yaml \
@@ -468,7 +469,7 @@ if [ -f "$EGRESS" ]; then
        .spec.egress[0].toPorts[0].listener.name,
        (.spec | keys | sort | join(","))] | join("|")' \
     "$BROKER" | tr -d '\n')"
-  [ "$redirect_shape" = "sandbox|allow-all|2|bex.co/agent-session:DoesNotExist,bex.co/sandbox-group:Exists|1|toCIDRSet,toPorts|1|listener,ports|TCP/443|CiliumClusterwideEnvoyConfig|sandbox-credential-broker|sandbox-https|egress,endpointSelector" ] \
+  [ "$redirect_shape" = "sandbox|allow-all|2|bex.co/agent-session:DoesNotExist,bex.co/sandbox-group:Exists|1|toCIDRSet,toPorts|1|listener,ports|TCP/443|CiliumClusterwideEnvoyConfig|sandbox-credential-broker|sandbox-tcp-443|egress,endpointSelector" ] \
     || { echo "FAIL: sandbox-credential-broker-redirect shape drifted: '$redirect_shape'" >&2; fail=1; }
   redirect_cidrs="$(yq -N -o=json -I=0 \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-credential-broker-redirect") |
