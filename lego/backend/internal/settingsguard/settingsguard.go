@@ -15,12 +15,12 @@ limitations under the License.
 */
 
 // Package settingsguard is the Kratos settings-flow web hook of a workspace's
-// Google-login requirement (w7/m465, docs/ADR012-auth.md §9b) and of the
-// verified email that linking a sign-in provider needs. Render: while
-// a member belongs to a workspace that enforces Google login, they "can't
-// change their Render account's associated email address" and "can't
-// disconnect" their Google account; "First, leave any such workspaces."
-// Disconnecting any other provider stays allowed (w7/085).
+// Google-login requirement (w7/m465, docs/ADR012-auth.md §9b), of the verified
+// email that linking a sign-in provider needs, and of the account email, which
+// does not change. Render: while a member belongs to a workspace that enforces
+// Google login, they "can't disconnect" their Google account; "First, leave
+// any such workspaces." Disconnecting any other provider stays allowed
+// (w7/085).
 //
 // The change happens in Kratos's own settings flow, which any client can call,
 // so hiding a control in the dashboard is not enough. Kratos runs a
@@ -40,10 +40,11 @@ limitations under the License.
 // workspace gate then refuses that member, because no linked Google account
 // matches their email.
 //
-// The guard also keeps one rule for every account, whatever its workspaces: a
-// provider is linked only to an account whose email is verified
-// (.pm/DO_NOT_DO.md #AUTH-UPSTREAM's one exception, ADR012 §9b). Unlinking
-// needs no verified email.
+// The guard also keeps two rules for every account, whatever its workspaces
+// (.pm/DO_NOT_DO.md #AUTH-UPSTREAM's exceptions, ADR012 §9b). A provider is
+// linked only to an account whose email is verified; unlinking needs no
+// verified email. And the account email stays as it is until Kratos can confirm
+// a new address before the switch (w7/111); the rest of the profile saves.
 //
 // Like the identity-claims verb it is mounted only on bex-api's
 // cluster-internal listener and authenticated by a static bearer
@@ -176,9 +177,12 @@ func fromKratos(r *http.Request, token string) bool {
 
 // decide returns the refusal for this change, or nil to let it through.
 func (h *Handler) decide(ctx context.Context, method string, req request) (*kratosMessages, error) {
+	if method == "profile" {
+		return h.decideProfile(ctx, req)
+	}
 	isLink := onPath(req.RequestURL, oidcCallbackPath)
 	// Only a request that is plainly an unlink skips the verified-email rule.
-	if method == "oidc" && (isLink || !onPath(req.RequestURL, settingsPath)) {
+	if isLink || !onPath(req.RequestURL, settingsPath) {
 		_, verified, err := h.Identities.EmailVerification(ctx, req.IdentityID)
 		if err != nil {
 			return nil, err
@@ -188,7 +192,7 @@ func (h *Handler) decide(ctx context.Context, method string, req request) (*krat
 				"Verify your email address before you connect another way to sign in.", nil), nil
 		}
 	}
-	if method == "oidc" && (isLink || (req.Unlink != "" && req.Unlink != googleProvider)) {
+	if isLink || (req.Unlink != "" && req.Unlink != googleProvider) {
 		// Linking an account, or unlinking one that is not Google, leaves the
 		// Google account the requirement reads.
 		return nil, nil
@@ -197,19 +201,27 @@ func (h *Handler) decide(ctx context.Context, method string, req request) (*krat
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
-	email, googleLinked, found, err := h.Identities.SettingsFacts(ctx, req.IdentityID)
-	if err != nil || !found {
+	_, googleLinked, found, err := h.Identities.SettingsFacts(ctx, req.IdentityID)
+	if err != nil || !found || !googleLinked {
 		return nil, err
 	}
-	switch {
-	case method == "profile" && !strings.EqualFold(strings.TrimSpace(req.Email), email):
+	// An unlink of Google, or one that does not say which provider it removes
+	// and so may be Google's (ADR012 §9b).
+	return refuse("#/", MessageUnlinkRefused,
+		"You can't disconnect your Google account while you belong to a workspace that requires Google login. Leave these workspaces first: "+strings.Join(names, ", ")+".", names), nil
+}
+
+// decideProfile lets a profile change through only when it keeps the stored
+// email exactly as it is. An identity Kratos does not know has no email to
+// keep, so its change is refused.
+func (h *Handler) decideProfile(ctx context.Context, req request) (*kratosMessages, error) {
+	email, _, found, err := h.Identities.SettingsFacts(ctx, req.IdentityID)
+	if err != nil {
+		return nil, err
+	}
+	if !found || req.Email != email {
 		return refuse("#/traits/email", MessageEmailChangeRefused,
-			"You can't change your email address while you belong to a workspace that requires Google login. Leave these workspaces first: "+strings.Join(names, ", ")+".", names), nil
-	case method == "oidc" && googleLinked:
-		// An unlink of Google, or one that does not say which provider it
-		// removes and so may be Google's (ADR012 §9b).
-		return refuse("#/", MessageUnlinkRefused,
-			"You can't disconnect your Google account while you belong to a workspace that requires Google login. Leave these workspaces first: "+strings.Join(names, ", ")+".", names), nil
+			"Your email address can't be changed at the moment.", nil), nil
 	}
 	return nil, nil
 }

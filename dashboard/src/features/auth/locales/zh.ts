@@ -627,11 +627,10 @@ const zhAuth: Record<string, TranslationEntry> = {
     description:
       "Login and sign-up: the divider between the email form and the social sign-in buttons below it, as Render's Or continue with",
   },
-  "auth.settingsGuardEmailChangeRefused": {
-    message:
-      "你属于要求使用 Google 登录的工作区，因此无法更改邮箱地址。请先离开这些工作区：{workspaces}。",
+  "auth.emailChangeOff": {
+    message: "目前无法更改邮箱地址。",
     description:
-      "Account settings refusal of an email change (Kratos message 4100001) while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465)",
+      "Account settings: the line under the read-only email field, and the refusal of a request to change it (Kratos message 4100001)",
   },
   "auth.settingsGuardUnlinkRefused": {
     message:

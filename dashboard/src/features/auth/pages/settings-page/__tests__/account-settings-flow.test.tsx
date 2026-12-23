@@ -60,6 +60,7 @@ function settingsFlow(): SettingsFlow {
       nodes: [
         input("default", "csrf_token", "hidden", "csrf-1"),
         input("profile", "traits.email", "email", "person@acme.example"),
+        input("profile", "traits.name", "text", "Pat"),
         input("profile", "method", "submit", "profile"),
         input("oidc", "link", "submit", "gitlab", "GitLab"),
         input("oidc", "unlink", "submit", "github", "GitHub"),
@@ -117,6 +118,36 @@ describe("the account settings flow names the provider an unlink removes", () =>
       });
     },
   );
+});
+
+describe("the account email in the settings flow", () => {
+  it("is shown read-only with the reason", async () => {
+    render(<AccountSettingsFlow flow={settingsFlow()} />);
+
+    const email = await screen.findByTestId("ory/form/node/input/traits.email");
+    expect(email).toHaveValue("person@acme.example");
+    expect(email).toHaveAttribute("readonly");
+    expect(email).toHaveAccessibleDescription(
+      "Your email address can't be changed at the moment.",
+    );
+    expect(
+      screen.getByTestId("ory/form/node/input/traits.name"),
+    ).not.toHaveAttribute("readonly");
+  });
+
+  it("is sent unchanged when the name is saved", async () => {
+    render(<AccountSettingsFlow flow={settingsFlow()} />);
+
+    const name = await screen.findByTestId("ory/form/node/input/traits.name");
+    fireEvent.change(name, { target: { value: "Sam" } });
+    fireEvent.submit(name.closest("form")!);
+
+    await waitFor(() => expect(submits).toHaveLength(1));
+    expect(submits[0]).toMatchObject({
+      method: "profile",
+      traits: { email: "person@acme.example", name: "Sam" },
+    });
+  });
 });
 
 describe("settingsTransientPayload", () => {

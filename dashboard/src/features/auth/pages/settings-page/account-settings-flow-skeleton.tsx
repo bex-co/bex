@@ -38,7 +38,10 @@ export function AccountSettingsFlowSkeleton() {
         footerButton={t("orySettings.save")}
         lastChildFooter
       >
-        <FlowField label={t("auth.profileEmailLabel")} />
+        <FlowField
+          label={t("auth.profileEmailLabel")}
+          hint={t("auth.emailChangeOff")}
+        />
         <FlowField label={t("auth.profileNameLabel")} />
       </FlowCard>
       <FlowCard
@@ -176,9 +179,11 @@ function FlowCard({
 /** A labelled input: the label's line, then the h-9 input Ory caps at 488 px. */
 function FlowField({
   label,
+  hint,
   inputClassName,
 }: {
   label: string;
+  hint?: string;
   inputClassName?: string;
 }) {
   return (
@@ -187,6 +192,11 @@ function FlowField({
         <ReservedText>{label}</ReservedText>
       </span>
       <Skeleton className={cn("h-9 w-full max-w-[488px]", inputClassName)} />
+      {hint ? (
+        <span className="relative w-fit max-w-full text-sm leading-normal">
+          <ReservedText>{hint}</ReservedText>
+        </span>
+      ) : null}
     </div>
   );
 }

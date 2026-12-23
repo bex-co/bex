@@ -638,11 +638,10 @@ const koAuth: Record<string, TranslationEntry> = {
     description:
       "Login and sign-up: the divider between the email form and the social sign-in buttons below it, as Render's Or continue with",
   },
-  "auth.settingsGuardEmailChangeRefused": {
-    message:
-      "Google 로그인을 요구하는 워크스페이스에 속해 있는 동안에는 이메일 주소를 변경할 수 없습니다. 먼저 다음 워크스페이스에서 나가세요: {workspaces}.",
+  "auth.emailChangeOff": {
+    message: "현재 이메일 주소를 변경할 수 없습니다.",
     description:
-      "Account settings refusal of an email change (Kratos message 4100001) while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465)",
+      "Account settings: the line under the read-only email field, and the refusal of a request to change it (Kratos message 4100001)",
   },
   "auth.settingsGuardUnlinkRefused": {
     message:

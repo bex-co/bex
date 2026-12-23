@@ -749,9 +749,9 @@ The credential operations are enabled by Render’s `sandbox_brokered_credential
 | `organizationsForUserWithAvatars` | query | matched | ADR018 § Identity, workspaces & account: Avatars: an account's and a workspace's (upload image · change monogram · reset to default) (`w1/m648`, `avatarDownload` on the organization's workspaces) |
 | `provisionAPIToken` | mutation | matched | ADR018 § Identity, workspaces & account: API-key management (create · list · revoke · metadata); fine-grained keys (`w9-routine/m496`) |
 | `ProvisionScopedApiToken` | mutation | matched | ADR018 § Identity, workspaces & account: API-key management (create · list · revoke · metadata); fine-grained keys (`w9-routine/m496`) |
-| `requestEmailReset` | mutation | matched | ADR018 § Identity, workspaces & account: Email recovery / verification |
+| `requestEmailReset` | mutation | gap | An account cannot change its email for now (user decision 2026-12-23): `w7/111` (parked on the Kratos release that confirms a new address first) |
 | `resendEmailVerification` | mutation | matched | ADR018 § Identity, workspaces & account: Email recovery / verification |
-| `resetEmail` | mutation | matched | ADR018 § Identity, workspaces & account: Email recovery / verification |
+| `resetEmail` | mutation | gap | An account cannot change its email for now (user decision 2026-12-23): `w7/111` (parked on the Kratos release that confirms a new address first) |
 | `resetPassword` | mutation | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings (password set and change in `/settings`) |
 | `resetPasswordConfirm` | mutation | matched | ADR018 § Identity, workspaces & account: Login · sessions · account settings (password set and change in `/settings`) |
 | `revokeAPIToken` | mutation | matched | ADR018 § Identity, workspaces & account: API-key management (create · list · revoke · metadata); fine-grained keys (`w9-routine/m496`) |

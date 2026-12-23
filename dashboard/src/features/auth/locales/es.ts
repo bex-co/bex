@@ -655,11 +655,11 @@ const esAuth: Record<string, TranslationEntry> = {
     description:
       "Login and sign-up: the divider between the email form and the social sign-in buttons below it, as Render's Or continue with",
   },
-  "auth.settingsGuardEmailChangeRefused": {
+  "auth.emailChangeOff": {
     message:
-      "No puedes cambiar tu dirección de correo electrónico mientras pertenezcas a un espacio de trabajo que exige iniciar sesión con Google. Sal primero de estos espacios de trabajo: {workspaces}.",
+      "De momento no es posible cambiar tu dirección de correo electrónico.",
     description:
-      "Account settings refusal of an email change (Kratos message 4100001) while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465)",
+      "Account settings: the line under the read-only email field, and the refusal of a request to change it (Kratos message 4100001)",
   },
   "auth.settingsGuardUnlinkRefused": {
     message:
@@ -668,7 +668,8 @@ const esAuth: Record<string, TranslationEntry> = {
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
   "auth.settingsGuardLinkUnverified": {
-    message: "Verifica tu dirección de correo electrónico antes de conectar otra forma de iniciar sesión.",
+    message:
+      "Verifica tu dirección de correo electrónico antes de conectar otra forma de iniciar sesión.",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
   },

@@ -99,51 +99,74 @@ func hook(t *testing.T, h http.Handler, method string, body any, bearer string) 
 	return rec.Code, out
 }
 
-// Render: a member of a workspace that enforces Google login "can't change
-// their Render account's associated email address" and "can't disconnect"
+// Render: a member of a workspace that enforces Google login "can't disconnect"
 // Google; any other provider they disconnect freely (w7/085), and a member of
-// none changes all of it freely.
-func TestTheGuardRefusesOnlyWhatRenderRefuses(t *testing.T) {
+// none disconnects any of them freely.
+func TestTheGuardRefusesOnlyTheUnlinkRenderRefuses(t *testing.T) {
 	for name, tc := range map[string]struct {
-		method string
-		body   request
-		want   int // 0 = allowed; else the refusal's message id
+		body    request
+		refused bool
 	}{
-		"email change in an enforcing workspace":                    {method: "profile", body: request{IdentityID: enforcedMember, Email: "personal@gmail.com", RequestURL: settingsPost}, want: MessageEmailChangeRefused},
-		"email change differing only in case":                       {method: "profile", body: request{IdentityID: enforcedMember, Email: "Person@Acme.example", RequestURL: settingsPost}},
-		"a name change keeps the email":                             {method: "profile", body: request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost}},
-		"an email change naming an unlink is still an email change": {method: "profile", body: request{IdentityID: enforcedMember, Email: "personal@gmail.com", RequestURL: settingsPost, Unlink: "github"}, want: MessageEmailChangeRefused},
-		"a Google unlink in an enforcing workspace":                 {method: "oidc", body: request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost, Unlink: "google"}, want: MessageUnlinkRefused},
-		"an unlink naming no provider in an enforcing workspace":    {method: "oidc", body: request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost}, want: MessageUnlinkRefused},
-		"a GitHub unlink in an enforcing workspace":                 {method: "oidc", body: request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost, Unlink: "github"}},
-		"a GitLab unlink in an enforcing workspace":                 {method: "oidc", body: request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost, Unlink: "gitlab"}},
-		"a link in an enforcing workspace":                          {method: "oidc", body: request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: githubCallback}},
-		"email change in no enforcing workspace":                    {method: "profile", body: request{IdentityID: freeMember, Email: "else@acme.example", RequestURL: settingsPost}},
-		"a Google unlink in no enforcing workspace":                 {method: "oidc", body: request{IdentityID: freeMember, Email: "free@acme.example", RequestURL: settingsPost, Unlink: "google"}},
-		"an unlink naming no provider in no enforcing workspace":    {method: "oidc", body: request{IdentityID: freeMember, Email: "free@acme.example", RequestURL: settingsPost}},
-		"an identity Kratos does not know is not blocked":           {method: "profile", body: request{IdentityID: "unknown", Email: "x@acme.example", RequestURL: settingsPost}},
+		"a Google unlink in an enforcing workspace":              {request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost, Unlink: "google"}, true},
+		"an unlink naming no provider in an enforcing workspace": {request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost}, true},
+		"a GitHub unlink in an enforcing workspace":              {request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost, Unlink: "github"}, false},
+		"a GitLab unlink in an enforcing workspace":              {request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost, Unlink: "gitlab"}, false},
+		"a link in an enforcing workspace":                       {request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: githubCallback}, false},
+		"a Google unlink in no enforcing workspace":              {request{IdentityID: freeMember, Email: "free@acme.example", RequestURL: settingsPost, Unlink: "google"}, false},
+		"an unlink naming no provider in no enforcing workspace": {request{IdentityID: freeMember, Email: "free@acme.example", RequestURL: settingsPost}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newHandler()
-			if tc.body.IdentityID == "unknown" {
-				h.Workspaces = fakeWorkspaces{names: map[string][]string{"unknown": {"Acme"}}}
-			}
-			status, out := hook(t, h, tc.method, tc.body, token)
-			if tc.want == 0 {
+			status, out := hook(t, newHandler(), "oidc", tc.body, token)
+			if !tc.refused {
 				if status != http.StatusOK || len(out.Messages) != 0 {
 					t.Fatalf("hook = %d %+v, want 200 with no message", status, out)
 				}
 				return
 			}
-			if status != http.StatusForbidden || len(out.Messages) != 1 || len(out.Messages[0].Messages) != 1 {
+			if status != http.StatusForbidden || len(out.Messages) != 1 || out.Messages[0].InstancePtr != "#/" || len(out.Messages[0].Messages) != 1 {
 				t.Fatalf("hook = %d %+v, want 403 with one message", status, out)
 			}
 			msg := out.Messages[0].Messages[0]
-			if msg.ID != tc.want || msg.Type != "error" || !bytes.Contains([]byte(msg.Text), []byte("Acme, Acme Staging")) {
-				t.Fatalf("message = %+v, want id %d naming the workspaces", msg, tc.want)
+			if msg.ID != MessageUnlinkRefused || msg.Type != "error" || !bytes.Contains([]byte(msg.Text), []byte("Acme, Acme Staging")) {
+				t.Fatalf("message = %+v, want id %d naming the workspaces", msg, MessageUnlinkRefused)
 			}
 			if names, _ := msg.Context["workspaces"].([]any); len(names) != 2 {
 				t.Fatalf("context = %v, want the two workspace names", msg.Context)
+			}
+		})
+	}
+}
+
+// No account changes its own email, verified or not, whatever its workspaces;
+// a profile change that keeps the email as it is saves.
+func TestTheAccountEmailDoesNotChange(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body    request
+		refused bool
+	}{
+		"a verified account's email change":                {request{IdentityID: freeMember, Email: "else@acme.example", RequestURL: settingsPost}, true},
+		"an unverified account's email change":             {request{IdentityID: unverifiedUser, Email: "else@acme.example", RequestURL: settingsPost}, true},
+		"an email change in a workspace that needs Google": {request{IdentityID: enforcedMember, Email: "personal@gmail.com", RequestURL: settingsPost}, true},
+		"an email change that names an unlink":             {request{IdentityID: freeMember, Email: "else@acme.example", RequestURL: settingsPost, Unlink: "github"}, true},
+		"an email change on the callback path":             {request{IdentityID: freeMember, Email: "else@acme.example", RequestURL: githubCallback}, true},
+		"an email change differing only in case":           {request{IdentityID: freeMember, Email: "Free@acme.example", RequestURL: settingsPost}, true},
+		"a profile without an email":                       {request{IdentityID: freeMember, RequestURL: settingsPost}, true},
+		"an identity Kratos does not know":                 {request{IdentityID: "unknown", Email: "x@acme.example", RequestURL: settingsPost}, true},
+		"a verified account's name change":                 {request{IdentityID: freeMember, Email: "free@acme.example", RequestURL: settingsPost}, false},
+		"an unverified account's name change":              {request{IdentityID: unverifiedUser, Email: "new@acme.example", RequestURL: settingsPost}, false},
+		"a name change in a workspace that needs Google":   {request{IdentityID: enforcedMember, Email: "person@acme.example", RequestURL: settingsPost}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, out := hook(t, newHandler(), "profile", tc.body, token)
+			if !tc.refused {
+				if status != http.StatusOK || len(out.Messages) != 0 {
+					t.Fatalf("hook = %d %+v, want 200 with no message", status, out)
+				}
+				return
+			}
+			if status != http.StatusForbidden || len(out.Messages) != 1 || out.Messages[0].InstancePtr != "#/traits/email" ||
+				len(out.Messages[0].Messages) != 1 || out.Messages[0].Messages[0].ID != MessageEmailChangeRefused {
+				t.Fatalf("hook = %d %+v, want 403 with message %d on the email field", status, out, MessageEmailChangeRefused)
 			}
 		})
 	}
@@ -184,16 +207,6 @@ func TestLinkingAProviderNeedsAVerifiedEmail(t *testing.T) {
 	}
 }
 
-// The email refusal sits on the email field; the unlink one on the form.
-func TestTheRefusalPointsAtWhatItRefuses(t *testing.T) {
-	h := newHandler()
-	_, email := hook(t, h, "profile", request{IdentityID: enforcedMember, Email: "other@acme.example", RequestURL: settingsPost}, token)
-	_, unlink := hook(t, h, "oidc", request{IdentityID: enforcedMember, RequestURL: settingsPost}, token)
-	if email.Messages[0].InstancePtr != "#/traits/email" || unlink.Messages[0].InstancePtr != "#/" {
-		t.Fatalf("pointers = %q, %q", email.Messages[0].InstancePtr, unlink.Messages[0].InstancePtr)
-	}
-}
-
 // Only Kratos holds the bearer, and a hook the guard cannot answer refuses:
 // Kratos fails its flow on any non-2xx without messages.
 func TestTheGuardFailsClosed(t *testing.T) {
@@ -204,15 +217,14 @@ func TestTheGuardFailsClosed(t *testing.T) {
 	if status, _ := hook(t, newHandler(), "profile", body, "wrong"); status != http.StatusUnauthorized {
 		t.Fatalf("wrong bearer = %d, want 401", status)
 	}
-	for name, h := range map[string]*Handler{
-		"store down":  {Token: token, Workspaces: fakeWorkspaces{err: errors.New("db down")}, Identities: newHandler().Identities},
-		"kratos down": {Token: token, Workspaces: newHandler().Workspaces, Identities: fakeIdentities{err: errors.New("kratos down")}},
-	} {
-		if status, _ := hook(t, h, "profile", body, token); status != http.StatusServiceUnavailable {
-			t.Fatalf("%s = %d, want 503", name, status)
-		}
+	storeDown := &Handler{Token: token, Workspaces: fakeWorkspaces{err: errors.New("db down")}, Identities: newHandler().Identities}
+	if status, _ := hook(t, storeDown, "oidc", request{IdentityID: enforcedMember, RequestURL: settingsPost}, token); status != http.StatusServiceUnavailable {
+		t.Fatalf("an unlink with the store down = %d, want 503", status)
 	}
 	down := &Handler{Token: token, Workspaces: newHandler().Workspaces, Identities: fakeIdentities{err: errors.New("kratos down")}}
+	if status, _ := hook(t, down, "profile", body, token); status != http.StatusServiceUnavailable {
+		t.Fatalf("a profile change with kratos down = %d, want 503", status)
+	}
 	if status, _ := hook(t, down, "oidc", request{IdentityID: freeMember, RequestURL: githubCallback}, token); status != http.StatusServiceUnavailable {
 		t.Fatalf("a link with kratos down = %d, want 503", status)
 	}

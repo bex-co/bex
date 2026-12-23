@@ -650,11 +650,10 @@ const jaAuth: Record<string, TranslationEntry> = {
     description:
       "Login and sign-up: the divider between the email form and the social sign-in buttons below it, as Render's Or continue with",
   },
-  "auth.settingsGuardEmailChangeRefused": {
-    message:
-      "Google ログインが必須のワークスペースに所属している間は、メールアドレスを変更できません。先に次のワークスペースから退出してください: {workspaces}。",
+  "auth.emailChangeOff": {
+    message: "現在、メールアドレスは変更できません。",
     description:
-      "Account settings refusal of an email change (Kratos message 4100001) while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465)",
+      "Account settings: the line under the read-only email field, and the refusal of a request to change it (Kratos message 4100001)",
   },
   "auth.settingsGuardUnlinkRefused": {
     message:
@@ -663,7 +662,8 @@ const jaAuth: Record<string, TranslationEntry> = {
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
   "auth.settingsGuardLinkUnverified": {
-    message: "別のログイン方法を連携する前に、メールアドレスを確認してください。",
+    message:
+      "別のログイン方法を連携する前に、メールアドレスを確認してください。",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
   },

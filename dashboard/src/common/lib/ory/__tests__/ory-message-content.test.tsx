@@ -23,16 +23,16 @@ vi.mock("sonner", () => ({ toast: { dismiss: vi.fn() } }));
 const EMAIL_REFUSED: UiText = {
   id: 4100001,
   type: "error",
-  text: "You can't change your email address while you belong to a workspace that requires Google login. Leave these workspaces first: Acme, Beta.",
-  context: { workspaces: ["Acme", "Beta"] },
+  text: "Your email address can't be changed at the moment.",
+  context: {},
 };
 
 /** ...and for an unlink: a flow-level message, which the settings flow toasts. */
 const UNLINK_REFUSED: UiText = {
   id: 4100002,
   type: "error",
-  text: "You can't disconnect your Google account while you belong to a workspace that requires Google login. Leave these workspaces first: Acme.",
-  context: { workspaces: ["Acme"] },
+  text: "You can't disconnect your Google account while you belong to a workspace that requires Google login. Leave these workspaces first: Acme, Beta.",
+  context: { workspaces: ["Acme", "Beta"] },
 };
 
 // The settings flow's own overrides, which the page passes to Ory's
@@ -63,12 +63,12 @@ afterEach(async () => {
 // translation for the guard's refusals and would show its English text in
 // every language.
 describe("the settings guard's refusals in account settings (w7/m465)", () => {
-  it("words the email-change refusal under the field, naming the workspaces to leave", () => {
+  it("words the email-change refusal under the field", () => {
     inOry(<Content message={EMAIL_REFUSED} />);
 
     const message = screen.getByTestId("ory/message/4100001");
     expect(message).toHaveTextContent(
-      "You can't change your email address while you belong to a workspace that requires Google login. Leave these workspaces first: Acme and Beta.",
+      "Your email address can't be changed at the moment.",
     );
     // Ory's own error styling, as its default message has.
     expect(message).toHaveClass(
@@ -83,7 +83,7 @@ describe("the settings guard's refusals in account settings (w7/m465)", () => {
     const toast = screen.getByTestId("ory/message/4100002");
     expect(toast).toHaveTextContent("Could not update settings");
     expect(toast).toHaveTextContent(
-      "You can't disconnect your Google account while you belong to a workspace that requires Google login. Leave these workspaces first: Acme.",
+      "You can't disconnect your Google account while you belong to a workspace that requires Google login. Leave these workspaces first: Acme and Beta.",
     );
   });
 
@@ -92,14 +92,14 @@ describe("the settings guard's refusals in account settings (w7/m465)", () => {
     await i18n.changeLanguage("de");
     const { unmount } = inOry(<Content message={EMAIL_REFUSED} />, "de");
     expect(screen.getByTestId("ory/message/4100001")).toHaveTextContent(
-      "Du kannst deine E-Mail-Adresse nicht ändern, solange du zu einem Workspace gehörst, der die Google-Anmeldung erfordert. Verlasse zuerst diese Workspaces: Acme und Beta.",
+      "Deine E-Mail-Adresse kann derzeit nicht geändert werden.",
     );
     unmount();
 
     await i18n.changeLanguage("zh");
     inOry(<Toast id="t1" message={UNLINK_REFUSED} />, "zh");
     expect(screen.getByTestId("ory/message/4100002")).toHaveTextContent(
-      "你属于要求使用 Google 登录的工作区，因此无法断开你的 Google 账号。请先离开这些工作区：Acme。",
+      "你属于要求使用 Google 登录的工作区，因此无法断开你的 Google 账号。请先离开这些工作区：Acme和Beta。",
     );
   });
 
@@ -124,9 +124,9 @@ describe("the settings guard's refusals in account settings (w7/m465)", () => {
   });
 
   it("keeps the server's text for a refusal that names no workspace", () => {
-    inOry(<Content message={{ ...EMAIL_REFUSED, context: {} }} />);
-    expect(screen.getByTestId("ory/message/4100001")).toHaveTextContent(
-      EMAIL_REFUSED.text,
+    inOry(<Content message={{ ...UNLINK_REFUSED, context: {} }} />);
+    expect(screen.getByTestId("ory/message/4100002")).toHaveTextContent(
+      UNLINK_REFUSED.text,
     );
   });
 

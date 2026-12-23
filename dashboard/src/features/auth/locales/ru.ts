@@ -648,11 +648,10 @@ const ruAuth: Record<string, TranslationEntry> = {
     description:
       "Login and sign-up: the divider between the email form and the social sign-in buttons below it, as Render's Or continue with",
   },
-  "auth.settingsGuardEmailChangeRefused": {
-    message:
-      "Вы не можете изменить адрес электронной почты, пока состоите в рабочем пространстве, где требуется вход через Google. Сначала покиньте эти рабочие пространства: {workspaces}.",
+  "auth.emailChangeOff": {
+    message: "Сейчас изменить адрес электронной почты нельзя.",
     description:
-      "Account settings refusal of an email change (Kratos message 4100001) while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465)",
+      "Account settings: the line under the read-only email field, and the refusal of a request to change it (Kratos message 4100001)",
   },
   "auth.settingsGuardUnlinkRefused": {
     message:
@@ -661,7 +660,8 @@ const ruAuth: Record<string, TranslationEntry> = {
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
   "auth.settingsGuardLinkUnverified": {
-    message: "Подтвердите адрес электронной почты, прежде чем подключать другой способ входа.",
+    message:
+      "Подтвердите адрес электронной почты, прежде чем подключать другой способ входа.",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
   },

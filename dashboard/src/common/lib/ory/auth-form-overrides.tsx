@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type {
   OryFlowComponentOverrides,
   OryFormRootProps,
@@ -267,27 +267,58 @@ function AuthFormRoot({
   );
 }
 
+/** Ory's own Settings input caps its width the same way. */
+const settingsInputClassName = cn(textInputClassName, "max-w-[488px]");
+
 /**
  * The Settings flow's inputs: its password field is the same localized,
- * unique-id toggle as sign-in's (w4/587), while every other node keeps Ory's
- * own input, without sign-in's email and required behaviour.
+ * unique-id toggle as sign-in's (w4/587), its email is shown but not editable,
+ * and every other node keeps Ory's own input, without sign-in's email and
+ * required behaviour.
  */
 function SettingsNodeInput(props: OryNodeInputProps) {
   const { inputProps } = props;
   if (inputProps.type === "password") {
     return <UniqueIdPasswordInput {...props} />;
   }
+  if (inputProps.name === "traits.email") {
+    return <SettingsEmailInput {...props} />;
+  }
   return (
     <input
       data-testid={`ory/form/node/input/${inputProps.name}`}
       {...inputProps}
       className={
-        inputProps.type === "hidden"
-          ? undefined
-          : // Ory's own Settings input caps its width the same way.
-            cn(textInputClassName, "max-w-[488px]")
+        inputProps.type === "hidden" ? undefined : settingsInputClassName
       }
     />
+  );
+}
+
+/**
+ * The account email, read-only: bex-api's settings guard refuses a changed one
+ * until Kratos can confirm a new address before the switch (w7/111). It stays a
+ * field of the form, because Kratos saves the profile's traits together.
+ */
+function SettingsEmailInput({ inputProps }: OryNodeInputProps) {
+  const { t } = useTranslations();
+  const hintId = useId();
+  return (
+    <>
+      <input
+        data-testid={`ory/form/node/input/${inputProps.name}`}
+        {...inputProps}
+        readOnly
+        aria-describedby={hintId}
+        className={settingsInputClassName}
+      />
+      <p
+        id={hintId}
+        className="text-sm leading-normal text-interface-foreground-default-tertiary"
+      >
+        {t("auth.emailChangeOff")}
+      </p>
+    </>
   );
 }
 

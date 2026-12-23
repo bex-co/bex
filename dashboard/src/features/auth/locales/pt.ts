@@ -645,11 +645,10 @@ const ptAuth: Record<string, TranslationEntry> = {
     description:
       "Login and sign-up: the divider between the email form and the social sign-in buttons below it, as Render's Or continue with",
   },
-  "auth.settingsGuardEmailChangeRefused": {
-    message:
-      "Você não pode alterar seu endereço de e-mail enquanto pertencer a um workspace que exige login com Google. Saia primeiro destes workspaces: {workspaces}.",
+  "auth.emailChangeOff": {
+    message: "No momento, não é possível alterar seu endereço de e-mail.",
     description:
-      "Account settings refusal of an email change (Kratos message 4100001) while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465)",
+      "Account settings: the line under the read-only email field, and the refusal of a request to change it (Kratos message 4100001)",
   },
   "auth.settingsGuardUnlinkRefused": {
     message:
@@ -658,7 +657,8 @@ const ptAuth: Record<string, TranslationEntry> = {
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
   "auth.settingsGuardLinkUnverified": {
-    message: "Verifique seu endereço de e-mail antes de conectar outra forma de fazer login.",
+    message:
+      "Verifique seu endereço de e-mail antes de conectar outra forma de fazer login.",
     description:
       "Account settings refusal of linking GitHub, Google or another sign-in provider while the account's email address is unverified (Kratos message 4100004)",
   },
