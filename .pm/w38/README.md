@@ -12,4 +12,5 @@
 
 ## Inbox
 
+- [ ] **002** — [Keep new edge connections working while Traefik rolls](002.md) (~1h) ← the production rolls of 2026-12-22 and 2026-12-23: the load balancer can keep sending connections to a node with no edge pod
 - [x] **001** — [Exclude one-off job and ephemeral shell pods from service live log tail / pod-log fallback, and silence `native-init`'s `==> Running '/bex-ssh idle'` banner](done/001.md) (~45m) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 5; verified at `dcfaac9296`)
