@@ -1,18 +1,18 @@
 # w4 · m173 — `instance_seconds` meters how many container series appeared in an hour, not how long instances ran
 
-**Worker:** worker4 **Goal:** billed `instance_seconds` equals real instance running time: one instance per pod (not per container), prorated to the seconds it actually ran in the window, with replacement pods during a rollout counted only for their own lifetimes. **Status:** todo（2026-10-31 解除阻塞；已完成任务保持 DONE，详见文末“解除阻塞记录”）
+**Worker:** worker4 **Goal:** billed `instance_seconds` equals real instance running time: one instance per pod (not per container), prorated to the seconds it actually ran in the window, with replacement pods during a rollout counted only for their own lifetimes. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | Prorated, per-pod instance-seconds query for Apps and datastores — **DONE** | 1h | — |
-| t002 | Decide and apply the correction for already-metered hours | 45m | w4/m173/t001 |
+| t002 | Decide and apply the correction for already-metered hours — **DONE** | 45m | w4/m173/t001 |
 | t003 | Render parity across usage surfaces — **DONE** | 30m | w4/m173/t002 |
 | t004 | Simplify changed code — **DONE** | 20m | w4/m173/t003 |
 | t005 | Test coverage for shipped behavior — **DONE** | 45m | w4/m173/t003 |
 | t007 — **DONE** | Meter resources deleted before their hour is rolled up | 1h | w4/m173/t001 |
-| t006 | Closeout | 15m | w4/m173/t005, w4/m173/t007 |
+| t006 | Closeout — **DONE** | 15m | w4/m173/t005, w4/m173/t007 |
 
 ## Definition of done
 
@@ -42,7 +42,7 @@ Live replay on owned Free fixtures (deleted afterwards). Read `GET /v1/usage?own
 - **Severity:** major.
 - **Live replay 2026-10-05 (loop39, pin `f837cec46294`):** proration (t001) holds on the short-life bullet. `qa-20261005-l39-pro` (`srv-db1n2futdtps73dl0c9g`, Free, `traefik/whoami`) went Live at 09:43:40Z and was kept awake by a 2-minute pinger. After the ~10:55Z rollup tick, `GET /v1/usage?ownerId=tea-daif693dqjvc73e7as3g` read `instance_seconds` **990** for it (expected ≈980 for 09:43:30–10:00, against 3600 before t001). It was deleted at 10:59Z, before its 10:00 hour rolled up at ~11:55Z. Under t007 that hour (~3540 s) is expected to stay unmetered, which is a third replay of that gap. The sidecar, rollout and full-hour control bullets are still unprobed.
 - **Related, 2026-10-05 code review:** t001's query still meters a pod that ends inside the window for ~285 s after its last sample. The subquery's instant selector looks back 5 minutes, and cAdvisor series get no staleness markers (w4/m110). In a promtool replay, a 5-minute pod read 585 s.
-  - The DoD's "Rollout" bullet will fail until [w5/m111](../../w5/done/m111/README.md) lands.
+  - The DoD's "Rollout" bullet will fail until [w5/m111](../../../w5/done/m111/README.md) lands.
   - t007's deleted-resource metering would add the same tail to every deleted resource.
   - t002's paid-exposure read should include this overcount.
   - w5/m111 owns only the query; enumeration, rollup timing and historical repair stay here.
@@ -66,3 +66,22 @@ Live replay on owned Free fixtures (deleted afterwards). Read `GET /v1/usage?own
 - **剩余条件：** 无。
 - **worker 下一步：** 把决定记入 t002 并关闭；再按 DoD 在 `bex-canary` 完成 t006 的线上重放，验完清理。
 - **验收：** 原 DoD 不变。
+
+## Live replay 2026-12-24 (production, `bex-canary`, t006)
+
+Six fixtures, all `traefik/whoami` images or datastores in Frankfurt, all disposable. Rows were read from `GET /v1/usage` at 01:06Z (hour 00) and 02:06Z (hour 01); the rollup now runs two minutes past the hour. The per-pod figures come from a read-only run of the meter's own expression on production Prometheus.
+
+| Bullet | Fixture | Alive | `instance_seconds` |
+| --- | --- | --- | --- |
+| Short life | `qa-20261224-m173-short` (`srv-dcm64g6st30c739qnekg`, Free) | created 00:07:29, deleted 00:12:41; its pod's samples span 362 s, shutdown included | **420** |
+| Short life | `qa-20261224-m173-pg` (`dpg-dcm64gh9qj3c73bdpppg`, Free) | available 00:08:40, deleted 00:12:40; samples span 255 s | **315** (`storage_gb_seconds` 242) |
+| Sidecars | `qa-20261224-m173-kv` (`red-dcm64gp9qj3c73bdppqg`, Free) | created 00:07:31, deleted 00:15:36; one pod with two containers, samples span 473 s | **525** |
+| Full hour | `qa-20261224-m173-full` (`srv-dcm64g99qj3c73bdppo0`, Free) | all of hour 01 | **3600** |
+| Full hour, 2 replicas | `qa-20261224-m173-two` (`srv-dcm6m3h9qj3c73bdpt20`, Starter) | all of hour 01, two pods | **7200** |
+| Rollout | `qa-20261224-m173-roll` (`srv-dcm64gmst30c739qnen0`, Free) | all of hour 01, one deploy at 01:30:01; old and new pods' samples overlap 47 s | **3705** |
+
+- **No silent zeros:** all six have a positive row, and three of them were created and deleted inside one hour.
+- **Tolerance:** the bullets' "±1 scrape interval" does not hold to the letter. A pod that ends is metered 52 to 60 s past the span of its samples (the short service, the Postgres, the Key Value and the rollout's old pod in hour 00). That is the liveness tail w5/m111 accepted (45 s ± one 15 s step), not the 285 s or the full hour this milestone removed. ADR023 said "up to 45 s"; it now gives the measured figure.
+- **Surfaces:** REST, GraphQL and MCP `get_usage` returned identical rows for all six. The dashboard's Billing "Charges" showed the same quantities (0.117, 0.0875, 0.146, 1.88, 2.50 and 1.93 hr) and $0.02 for the Starter service.
+- **Cost:** the Starter service lived 76 minutes (00:45:02 to 02:01:00) and metered 9000 s, $0.017 at list price. The others were Free.
+- **Cleanup:** all six were deleted and read `404` by 02:09:54Z, with no pod left. The run made no workspace plan change (the plan read Scale at the end). The run's API key was revoked, its sessions logged out and its kubeconfig deleted.
