@@ -18,10 +18,12 @@ package staticpublish
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -47,6 +49,9 @@ func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
 		return 1
 	}
 	if c.variants != "" {
+		if c.variantsRunning != "" && !awaitStep(ctx, c.variantsRunning, stepStartWait) {
+			_, _ = fmt.Fprintf(stderr, "static-publish: the variants step did not start within %s\n", stepStartWait)
+		}
 		// The site is published whatever happens to its variants: a file
 		// without one is served identity.
 		if _, err := s.syncDir(ctx, c.variants, identity.StaticVariantPrefix(c.prefix), false, stderr); err != nil {
@@ -57,6 +62,68 @@ func upload(ctx context.Context, s *store, c config, stderr io.Writer) int {
 		return 2
 	}
 	return 0
+}
+
+// stepStartWait bounds the wait for the variants step's lock to appear. The
+// kubelet starts that step before the upload, so a lock still absent then
+// means the step is not running, and the upload stores what the variants
+// volume holds. Once the lock exists, the wait for its end is the Job's
+// deadline: the pod cannot finish before the step does anyway.
+var stepStartWait = time.Minute
+
+// stepPoll is how often awaitStep looks at the lock.
+const stepPoll = 10 * time.Millisecond
+
+// awaitStep waits until the file at path exists and no process holds it
+// locked, which is when the variants step has ended, however it ended (a
+// kill releases the lock too). It reports false if the file did not appear
+// within start, or ctx ended first.
+func awaitStep(ctx context.Context, path string, start time.Duration) bool {
+	absent := time.Now().Add(start)
+	tick := time.NewTicker(stepPoll)
+	defer tick.Stop()
+	for {
+		switch stepState(path) {
+		case stepEnded:
+			return true
+		case stepAbsent:
+			if time.Now().After(absent) {
+				return false
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
+}
+
+type step int
+
+const (
+	stepAbsent step = iota
+	stepRunning
+	stepEnded
+)
+
+// stepState reads the variants step's lock at path. The file sits in the
+// step's own volume, so it is opened without following a link or waiting on
+// a FIFO, and a file that cannot be watched reads as ended rather than hold
+// the upload.
+func stepState(path string) step {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return stepAbsent
+	}
+	if err != nil {
+		return stepEnded
+	}
+	defer func() { _ = f.Close() }()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		return stepRunning
+	}
+	return stepEnded
 }
 
 // localFile is a regular file to store, by its slash-separated path under

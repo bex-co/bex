@@ -26,6 +26,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/publish"
 )
@@ -193,6 +194,114 @@ func TestUploadRemovesTheManifestFirstAndStoresItLast(t *testing.T) {
 	}
 	if len(variantPuts) != 3 || variantPuts[2] != "PUT "+manifestKey {
 		t.Errorf("variant uploads = %q, want the variants, then the manifest once", variantPuts)
+	}
+}
+
+// holdStep stands in for the variants step beside the upload: it holds the
+// file at path locked, as cmd/static-variants does while it runs, until the
+// returned func ends the step.
+func holdStep(t *testing.T, path string) (end func()) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return func() { _ = f.Close() }
+}
+
+// Beside the variants step (w37/045), the upload stores the site while the
+// step runs, and its variants and manifest only once the step has released
+// its lock, whatever the step left: a step killed before its manifest leaves
+// its finished variants stored and no manifest, so the revision is served as
+// one published before manifests.
+func TestUploadStoresTheVariantsOnceTheStepBesideItEnds(t *testing.T) {
+	for name, left := range map[string]map[string]string{
+		"the step ending":       {"br/app.js": "B", "gzip/app.js": "G", "manifest.gz": "M"},
+		"the step killed early": {"br/app.js": "B"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, server := newFakeStore(t)
+			store.seed(variantPrefix+"br/stale.js", "", []byte("an earlier attempt's"))
+			site := writeTree(t, map[string]string{"index.html": "ok", "app.js": "x()"})
+			volume := t.TempDir()
+			tree, running := filepath.Join(volume, "encoded"), filepath.Join(volume, "running")
+			if err := os.Mkdir(tree, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			end := holdStep(t, running)
+			type result struct {
+				code int
+				said string
+			}
+			done := make(chan result, 1)
+			go func() {
+				code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site, "-variants", tree, "-variants-running", running)
+				done <- result{code, said}
+			}()
+			for deadline := time.Now().Add(10 * time.Second); len(store.keys(sitePrefix)) < 2; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("the site was not stored while the step ran: %q", store.requests())
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+			select {
+			case r := <-done:
+				t.Fatalf("the upload ended (%d, %s) while the step held its lock", r.code, r.said)
+			default:
+			}
+			if got := store.keys(variantPrefix); !slices.Equal(got, []string{variantPrefix + "br/stale.js"}) {
+				t.Fatalf("variant keys while the step ran = %q, want only the earlier attempt's", got)
+			}
+			for rel, body := range left {
+				p := filepath.Join(tree, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			end()
+			r := <-done
+			if r.code != 0 || r.said != "" {
+				t.Fatalf("upload = %d, %q; want 0 and nothing printed", r.code, r.said)
+			}
+			want := make([]string, 0, len(left))
+			for rel := range left {
+				want = append(want, variantPrefix+rel)
+			}
+			slices.Sort(want)
+			if got := store.keys(variantPrefix); !slices.Equal(got, want) {
+				t.Fatalf("variant keys = %q, want what the step left, %q", got, want)
+			}
+		})
+	}
+}
+
+// A variants step that never takes its lock (it never started) holds the
+// upload only stepStartWait, and the upload then stores what the step's
+// volume holds.
+func TestUploadDoesNotWaitOnAVariantsStepThatNeverStarted(t *testing.T) {
+	defer func(wait time.Duration) { stepStartWait = wait }(stepStartWait)
+	stepStartWait = 100 * time.Millisecond
+	store, server := newFakeStore(t)
+	site := writeTree(t, map[string]string{"index.html": "ok"})
+	tree := t.TempDir()
+	began := time.Now()
+	code, said := runPublish(t, server.URL, "upload", "-prefix", sitePrefix, "-site", site, "-variants", tree,
+		"-variants-running", filepath.Join(t.TempDir(), "running"))
+	if code != 0 || !strings.Contains(said, "did not start") {
+		t.Fatalf("upload = %d, %q; want 0, naming the step that did not start", code, said)
+	}
+	if waited := time.Since(began); waited < stepStartWait || waited > 5*time.Second {
+		t.Errorf("the upload waited %s, want about %s", waited, stepStartWait)
+	}
+	if got := store.keys(sitePrefix); !slices.Equal(got, []string{sitePrefix + "index.html"}) {
+		t.Errorf("site keys = %q", got)
 	}
 }
 
@@ -469,11 +578,16 @@ func TestThePublishJobsStepsRunAgainstTheStore(t *testing.T) {
 	}
 	site := writeTree(t, map[string]string{"index.html": "v3"})
 	variants := writeTree(t, map[string]string{"manifest.gz": "M3"})
-	upload := publish.PublishJob(o).Spec.Template.Spec.Containers[0]
-	if upload.Command[0] != publish.PublishBinary {
+	// The variants step beside the upload has ended: its lock is free.
+	running := filepath.Join(t.TempDir(), "running")
+	holdStep(t, running)()
+	containers := publish.PublishJob(o).Spec.Template.Spec.Containers
+	upload := containers[len(containers)-1]
+	if upload.Name != "upload" || upload.Command[0] != publish.PublishBinary {
 		t.Fatalf("upload runs %q", upload.Command)
 	}
-	args := retarget(upload.Command[1:], map[string]string{"https://s3.example.invalid": server.URL, "/out": site, "/variants/encoded": variants})
+	args := retarget(upload.Command[1:], map[string]string{"https://s3.example.invalid": server.URL, "/out": site,
+		"/variants/encoded": variants, "/variants/running": running})
 	var said bytes.Buffer
 	if code := run(context.Background(), args, func(k string) string { return testEnv[k] }, &said); code != 0 {
 		t.Fatalf("upload step = %d, %s", code, said.String())

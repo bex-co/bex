@@ -1244,6 +1244,44 @@ func TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision(t *testing.T) {
 		}
 	})
 
+	// With bex's image the variants step runs beside the upload (w37/045):
+	// the revision is stored once both have exited 0. A step killed while
+	// the upload stored the site and exited 0 fails the publish under its
+	// own name once the Job fails.
+	variants := func(code int32) corev1.ContainerStatus {
+		return corev1.ContainerStatus{Name: variantsStep, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code}}}
+	}
+	for name, tc := range map[string]struct {
+		variants corev1.ContainerStatus
+		want     Phase
+	}{
+		"the upload and the variants step beside it exited 0": {variants(0), PhaseSucceeded},
+		"the upload exited 0, the variants step still running": {corev1.ContainerStatus{Name: variantsStep,
+			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}, PhasePublishing},
+		"the upload exited 0, the variants step killed": {variants(137), PhasePublishing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := testOptions()
+			o.HelperImage = "bex:pinned"
+			o, cl, job := dispatch(t, o)
+			// The kubelet lists a pod's container statuses by name.
+			addPod(t, cl, job, "attempt", "uid-publish-job", nil, upload(0), tc.variants)
+			if got := phase(t, o).Phase; got != tc.want {
+				t.Fatalf("phase = %q, want %q", got, tc.want)
+			}
+			if tc.variants.State.Terminated == nil || tc.variants.State.Terminated.ExitCode == 0 {
+				return
+			}
+			job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}}
+			if err := cl.Status().Update(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			if obs := phase(t, o); obs.Phase != PhaseFailed || obs.UserError || !strings.HasPrefix(obs.Message, variantsStep+": ") {
+				t.Errorf("once the Job failed = %+v, want failed under the variants step's name", obs)
+			}
+		})
+	}
+
 	t.Run("a restore's one step copying the retained publication", func(t *testing.T) {
 		o := testOptions()
 		o.Image, o.PublishPath, o.SourcePrefix, o.HelperImage = "", "", "mysite/rev-2/", "bex:pinned"

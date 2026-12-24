@@ -34,7 +34,16 @@ limitations under the License.
 // not UTF-8, more files than its bound), gets no manifest, and is served as
 // a revision published before it.
 //
-// Usage: static-variants -site <dir> -out <dir> -staging <dir> [-max-bytes N] [-max-duration D]
+// Usage: static-variants -site <dir> -out <dir> -staging <dir> [-running <file>] [-max-bytes N] [-max-duration D]
+//
+// The step runs in a container of its own beside the publish pod's upload,
+// not before it (w37/045): the kubelet takes about a second to start each
+// step of a pod after the one before it ends. The upload stores the site
+// meanwhile and the variants once this step has ended. With -running it
+// holds that file locked for as long as it runs, so the upload learns its
+// end however it ends, killed included: the file appears under its name
+// only once locked, and the kernel releases the lock when the process
+// exits.
 //
 // The staged site is tenant output: only regular files are read, through an
 // os.Root over -site, so no symlink is followed out of it, and the upload's
@@ -46,8 +55,9 @@ limitations under the License.
 // with several large files is not encoded one at a time (w37/m1138); the
 // budgets are shared. It never fails the publish. A file it cannot read, and
 // every file once its byte or time budget is spent, has no variant and is
-// served identity; it always exits 0. It prints nothing unless the variants stopped early:
-// Render's build log says nothing about compression, nor about a manifest.
+// served identity; it always exits 0. It prints nothing unless the variants
+// stopped early or -running could not be held: Render's build log says
+// nothing about compression, nor about a manifest.
 package main
 
 import (
@@ -60,6 +70,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
@@ -85,6 +96,7 @@ func variants(args []string, stderr io.Writer) {
 	staging := flags.String("staging", "", "directory a variant is written in until it is complete, outside -out")
 	maxBytes := flags.Int64("max-bytes", 512<<20, "variant bytes to write in all")
 	maxDuration := flags.Duration("max-duration", 2*time.Minute, "time to spend encoding")
+	running := flags.String("running", "", "a file, outside -out, the step holds locked until it ends")
 	if err := flags.Parse(args); err != nil {
 		return
 	}
@@ -92,10 +104,42 @@ func variants(args []string, stderr io.Writer) {
 		_, _ = fmt.Fprintln(stderr, "static-variants: -site, -out and -staging are required")
 		return
 	}
+	if *running != "" {
+		// Without the lock the upload waits for the step to start, then
+		// stores what this run has left by then.
+		release, err := hold(*running)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "static-variants: %v\n", err)
+		} else {
+			defer release()
+		}
+	}
 	b := &budget{left: *maxBytes, deadline: time.Now().Add(*maxDuration)}
 	if err := run(*site, *out, *staging, b); err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-variants: stopped: %v\n", err)
 	}
+}
+
+// hold creates the file at path locked exclusively, under its name only once
+// locked, and keeps it locked until release is called or the process ends.
+func hold(path string) (release func(), err error) {
+	f, err := os.CreateTemp(filepath.Dir(path), ".running-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(f.Name())
+		}
+	}()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
 }
 
 var (

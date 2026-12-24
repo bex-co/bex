@@ -119,12 +119,14 @@ func TestBuildPodPushedPassesOnlyThePushsSuccess(t *testing.T) {
 	}
 }
 
+// publishPod is a publish pod with bex's image: the site staged by an init
+// container, then the variants step beside the upload (w37/045).
 func publishPod(statuses ...corev1.ContainerStatus) *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "bex-build", Labels: planeLabels(publish.Component)},
 		Spec: corev1.PodSpec{
-			InitContainers: []corev1.Container{{Name: "extract"}, {Name: "variants"}},
-			Containers:     []corev1.Container{{Name: "upload"}},
+			InitContainers: []corev1.Container{{Name: "extract"}},
+			Containers:     []corev1.Container{{Name: "variants"}, {Name: "upload"}},
 		},
 		Status: corev1.PodStatus{ContainerStatuses: statuses},
 	}
@@ -132,18 +134,26 @@ func publishPod(statuses ...corev1.ContainerStatus) *corev1.Pod {
 
 // A publish succeeds when its last step exits 0, 2-3 s before the kubelet has
 // torn its pod down and the Job reads Complete, so that exit is what wakes the
-// App (w37/045). Its steps on the way there, and a failed upload, do not.
+// App (w37/045). Its steps on the way there, and a failed upload, do not. The
+// upload stores the variants once their step has ended, so it exits last; the
+// two exits may reach the API in one status update.
 func TestPlanePodDonePassesAPublishsLastStepExiting0(t *testing.T) {
 	running := corev1.ContainerStatus{Name: "upload", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	encoding := corev1.ContainerStatus{Name: "variants", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	encoded := exited("variants", 0)
 	for name, tc := range map[string]struct {
 		old, cur *corev1.Pod
 		want     bool
 	}{
-		"the upload exiting 0":            {publishPod(running), publishPod(exited("upload", 0)), true},
-		"the upload starting":             {publishPod(), publishPod(running), false},
-		"the upload failing":              {publishPod(running), publishPod(exited("upload", 1)), false},
-		"the pod's teardown after it":     {publishPod(exited("upload", 0)), publishPod(exited("upload", 0)), false},
-		"a build pod's step named upload": {pushingBuildPod(), pushingBuildPod(exited("upload", 0)), false},
+		"the upload exiting 0":                 {publishPod(running, encoded), publishPod(exited("upload", 0), encoded), true},
+		"both steps' exits in one update":      {publishPod(running, encoding), publishPod(exited("upload", 0), encoded), true},
+		"the upload starting":                  {publishPod(), publishPod(running, encoding), false},
+		"the variants step exiting 0":          {publishPod(running, encoding), publishPod(running, encoded), false},
+		"the upload exiting, the step running": {publishPod(running, encoding), publishPod(exited("upload", 0), encoding), false},
+		"the variants step killed":             {publishPod(running, encoding), publishPod(exited("upload", 0), exited("variants", 137)), false},
+		"the upload failing":                   {publishPod(running, encoded), publishPod(exited("upload", 1), encoded), false},
+		"the pod's teardown after it":          {publishPod(exited("upload", 0), encoded), publishPod(exited("upload", 0), encoded), false},
+		"a build pod's step named upload":      {pushingBuildPod(), pushingBuildPod(exited("upload", 0)), false},
 	} {
 		if got := planePodDone.Update(event.UpdateEvent{ObjectOld: tc.old, ObjectNew: tc.cur}); got != tc.want {
 			t.Errorf("%s: wakes = %t, want %t", name, got, tc.want)

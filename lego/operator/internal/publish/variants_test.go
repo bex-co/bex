@@ -36,18 +36,24 @@ func variantsJob(o Options) corev1.PodSpec {
 }
 
 // Every staging source mode stages the site, then runs the variants step from
-// bex's own image over it, then uploads: the step reads the staged site and
-// writes only its own volume. A retained copy stages nothing (restorePod).
-func TestEverySourceModeRunsTheVariantsStepAfterStaging(t *testing.T) {
+// bex's own image over it beside the upload, not before it: the kubelet
+// starts a pod's next step about a second after the one before it ends
+// (w37/045). The step reads the staged site and writes only its own volume,
+// and starts first. The upload waits on the lock the step holds while it
+// runs. A retained copy stages nothing (restorePod).
+func TestEverySourceModeRunsTheVariantsStepBesideTheUpload(t *testing.T) {
 	clone := testOptions()
 	clone.Image, clone.Repo = "", "https://github.com/bex-co/site"
 	for name, o := range map[string]Options{"extract": testOptions(), "clone": clone} {
 		t.Run(name, func(t *testing.T) {
 			pod := variantsJob(o)
-			if len(pod.InitContainers) != 2 || pod.InitContainers[0].Name != name || pod.InitContainers[1].Name != variantsStep {
-				t.Fatalf("init containers = %v, want %s then %s", containerNames(pod.InitContainers), name, variantsStep)
+			if len(pod.InitContainers) != 1 || pod.InitContainers[0].Name != name {
+				t.Fatalf("init containers = %v, want %s alone", containerNames(pod.InitContainers), name)
 			}
-			step := pod.InitContainers[1]
+			if got := containerNames(pod.Containers); !slices.Equal(got, []string{variantsStep, "upload"}) {
+				t.Fatalf("containers = %v, want %s, then upload", got, variantsStep)
+			}
+			step := pod.Containers[0]
 			if step.Image != testHelperImage || step.Command[0] != VariantsBinary {
 				t.Errorf("variants step runs %s %v, want bex's image's %s", step.Image, step.Command, VariantsBinary)
 			}
@@ -72,16 +78,19 @@ func TestEverySourceModeRunsTheVariantsStepAfterStaging(t *testing.T) {
 			}
 			args := strings.Join(step.Command, " ")
 			for _, want := range []string{
-				"-site " + outMount, "-out " + variantsTree, "-staging " + variantsStaging,
+				"-site " + outMount, "-out " + variantsTree, "-staging " + variantsStaging, "-running " + variantsRunning,
 				"-max-bytes " + strconv.Itoa(variantsMaxBytes), "-max-duration " + variantsTimeout.String(),
 			} {
 				if !strings.Contains(args, want) {
 					t.Errorf("variants step command %q lacks %q", args, want)
 				}
 			}
-			upload := pod.Containers[0]
+			if strings.HasPrefix(variantsRunning, variantsTree+"/") || strings.HasPrefix(variantsRunning, variantsStaging+"/") {
+				t.Errorf("the step's lock %s must sit outside the tree the upload stores", variantsRunning)
+			}
+			upload := pod.Containers[1]
 			if want := []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", "bex-static",
-				"-prefix", "mysite/rev-3/", "-site", outMount, "-variants", variantsTree}; upload.Image != testHelperImage ||
+				"-prefix", "mysite/rev-3/", "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning}; upload.Image != testHelperImage ||
 				!slices.Equal(upload.Command, want) || len(upload.Args) != 0 {
 				t.Errorf("upload runs %s %q %q, want bex's image's %q", upload.Image, upload.Command, upload.Args, want)
 			}
@@ -109,7 +118,7 @@ func TestTheVariantsStepIsBoundedInSpaceAndTime(t *testing.T) {
 		t.Fatalf("variants volume = %+v, want an emptyDir bounded above the %d-byte budget", volume, variantsMaxBytes)
 	}
 	before := plain.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceEphemeralStorage]
-	after := pod.Containers[0].Resources.Limits[corev1.ResourceEphemeralStorage]
+	after := uploadOf(t, pod).Resources.Limits[corev1.ResourceEphemeralStorage]
 	before.Add(*volume.SizeLimit)
 	if after.Cmp(before) != 0 {
 		t.Errorf("upload ephemeral-storage limit = %s, want %s (the site's limit plus the variants volume)", after.String(), before.String())
@@ -118,7 +127,7 @@ func TestTheVariantsStepIsBoundedInSpaceAndTime(t *testing.T) {
 		t.Errorf("growing the upload's limit changed the shared limit to %s", got.String())
 	}
 	// A core for each of the step's encoders, its request unchanged.
-	step := pod.InitContainers[1].Resources
+	step := pod.Containers[0].Resources
 	if lim, req := step.Limits[corev1.ResourceCPU], step.Requests[corev1.ResourceCPU]; lim.Cmp(resource.MustParse("2")) != 0 ||
 		req.Cmp(modestResources().Requests[corev1.ResourceCPU]) != 0 {
 		t.Errorf("variants step CPU = request %s, limit %s; want the modest request and 2 cores", req.String(), lim.String())
@@ -162,7 +171,9 @@ func TestTheVariantsStepSatisfiesTheBuildJobShapePolicy(t *testing.T) {
 }
 
 // A variants step that dies (OOM, a node problem) names its step, as a
-// platform fault.
+// platform fault. Beside the upload it dies while the upload stores the site
+// and exits 0, so its pod never reads as stored
+// (TestAPublishSucceedsOnceAPodOfItsJobStoredTheRevision).
 func TestAFailedVariantsStepNamesItself(t *testing.T) {
 	obs := failedPublishObservation(t, variantsStep, 137, "")
 	if obs.UserError || !strings.Contains(obs.Message, "compressed copies") || !strings.Contains(obs.Message, "platform fault") {
@@ -178,7 +189,7 @@ func TestAFailedVariantsStepNamesItself(t *testing.T) {
 // arguments is cmd/static-publish's TestThePublishJobsStepsRunAgainstTheStore.
 func TestTheUploadRunsBexsUploaderAsAWSCLIRan(t *testing.T) {
 	o := testOptions()
-	upload := variantsJob(o).Containers[0]
+	upload := uploadOf(t, variantsJob(o))
 	if len(upload.EnvFrom) != 1 || upload.EnvFrom[0].SecretRef.Name != o.Store.Secret {
 		t.Fatalf("upload envFrom = %+v, want the publish credential", upload.EnvFrom)
 	}
@@ -200,6 +211,18 @@ func TestTheUploadRunsBexsUploaderAsAWSCLIRan(t *testing.T) {
 	if upload.TerminationMessagePolicy == corev1.TerminationMessageFallbackToLogsOnError {
 		t.Error("upload carries the credential and must not echo its logs")
 	}
+}
+
+// uploadOf is pod's upload container.
+func uploadOf(t *testing.T, pod corev1.PodSpec) corev1.Container {
+	t.Helper()
+	for _, c := range pod.Containers {
+		if c.Name == "upload" {
+			return c
+		}
+	}
+	t.Fatalf("no upload container in %v", containerNames(pod.Containers))
+	return corev1.Container{}
 }
 
 func containerNames(cs []corev1.Container) []string {

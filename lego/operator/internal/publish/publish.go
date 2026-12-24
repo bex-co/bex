@@ -95,9 +95,12 @@ const (
 	variantsVolume = "variants"
 	variantsMount  = "/variants"
 	// variantsTree holds the finished variants, laid out as
-	// staticserver.VariantPath; variantsStaging holds the one being written.
+	// staticserver.VariantPath; variantsStaging holds the one being written;
+	// variantsRunning is the file the step holds locked while it runs, which
+	// the upload beside it waits on.
 	variantsTree    = variantsMount + "/encoded"
 	variantsStaging = variantsMount + "/partial"
+	variantsRunning = variantsMount + "/running"
 	// VariantsBinary is the step's entrypoint in bex's image (lego/Dockerfile).
 	VariantsBinary = "/static-variants"
 	// PublishBinary is the store step's entrypoint in bex's image
@@ -739,12 +742,13 @@ func validate(o Options) error {
 // initContainer "extract" runs the built image and copies PublishPath's contents
 // into a shared emptyDir (PublishPath is passed via env, never interpolated into
 // the shell string, so a hostile spec.publishPath can't inject). With
-// o.HelperImage set, initContainer "variants" then writes the large
-// compressible files' variants into a second emptyDir, and container "upload"
-// runs bex's PublishBinary, which stores the site under <appID>/<revision>/,
+// o.HelperImage set, container "variants" then writes the large compressible
+// files' variants into a second emptyDir while container "upload" runs bex's
+// PublishBinary beside it, which stores the site under <appID>/<revision>/,
 // removing any other key there (the revision prefix is exclusively this
-// publish's, so that only prunes a re-publish of the same revision), then the
-// variants beside it. Without it, "upload" runs aws-cli's sync of the site with
+// publish's, so that only prunes a re-publish of the same revision), then,
+// once the variants step has ended, the variants beside it. Without it,
+// "upload" runs aws-cli's sync of the site with
 // --delete. A retained copy with o.HelperImage is one step, which copies the
 // publication in the store (restorePod). The S3 credentials come from the
 // Store.Secret via envFrom; the endpoint/bucket are explicit args from
@@ -834,7 +838,7 @@ func PublishJob(o Options) *batchv1.Job {
 }
 
 // stagedPod is the publish pod that stages the site into the shared emptyDir
-// with stage, then stores it: with o.HelperImage, after the variants step,
+// with stage, then stores it: with o.HelperImage, beside the variants step,
 // through bex's PublishBinary, else through aws-cli's sync.
 func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage corev1.Container, pullSecrets []corev1.LocalObjectReference) corev1.PodSpec {
 	upload := corev1.Container{
@@ -865,19 +869,29 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(publishEmptyDirLimit)}},
 		}},
 		InitContainers: []corev1.Container{stage},
+		Containers:     []corev1.Container{upload},
 	}
 	if o.HelperImage != "" {
-		addVariantsStep(&podSpec, &upload, o)
+		addVariantsStep(&podSpec, o)
 	}
-	podSpec.Containers = []corev1.Container{upload}
 	return podSpec
 }
 
-// addVariantsStep adds the variants step after the staging step and makes
+// addVariantsStep adds the variants step beside the upload and makes the
 // upload bex's PublishBinary, which stores the site, then the variants beside
 // the revision, with every other key under either removed; a failure to store
 // the variants leaves the site published: a file with no variant is served
 // identity.
+//
+// The step is the pod's first container, not an init container after the
+// staging step (w37/045): the kubelet starts a pod's next step about a second
+// after the one before it ends, and a cached redeploy of a small site spent
+// one such second on each of its three steps. The upload stores the site
+// while the step encodes, and the variants once the step has released
+// variantsRunning, which it holds locked while it runs. The step stays a
+// container of its own, so the encoding of the tenant's files never runs
+// beside the store credential, and a step killed mid-way still fails the
+// pod under its own name (stepFailureFallback).
 //
 // The revision's manifest (identity.StaticManifestKey, w37/m1137) is removed
 // before the site is stored, and stored after every variant. The static
@@ -886,16 +900,27 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 // attempts) must not outlive a variants upload that fails: then the revision
 // has none, and is served as one published before manifests. A removal that
 // fails fails the attempt, as the site's own upload would.
-func addVariantsStep(pod *corev1.PodSpec, upload *corev1.Container, o Options) {
+func addVariantsStep(pod *corev1.PodSpec, o Options) {
 	pod.Volumes = append(pod.Volumes, corev1.Volume{
 		Name:         variantsVolume,
 		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(variantsEmptyDirLimit)}},
 	})
-	pod.InitContainers = append(pod.InitContainers, corev1.Container{
+	upload := &pod.Containers[0]
+	upload.Image = o.HelperImage
+	upload.Command = []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket,
+		"-prefix", o.Prefix(), "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning}
+	upload.Args = nil
+	upload.SecurityContext = uploadSecurityContext()
+	upload.VolumeMounts = append(upload.VolumeMounts, corev1.VolumeMount{Name: variantsVolume, MountPath: variantsMount, ReadOnly: true})
+	limit := upload.Resources.Limits[corev1.ResourceEphemeralStorage]
+	limit.Add(resource.MustParse(variantsEmptyDirLimit))
+	upload.Resources.Limits[corev1.ResourceEphemeralStorage] = limit
+	// First, so the kubelet starts it before the upload looks for its lock.
+	pod.Containers = append([]corev1.Container{{
 		Name:  variantsStep,
 		Image: o.HelperImage,
 		Command: []string{
-			VariantsBinary, "-site", outMount, "-out", variantsTree, "-staging", variantsStaging,
+			VariantsBinary, "-site", outMount, "-out", variantsTree, "-staging", variantsStaging, "-running", variantsRunning,
 			"-max-bytes", strconv.Itoa(variantsMaxBytes), "-max-duration", variantsTimeout.String(),
 		},
 		VolumeMounts: []corev1.VolumeMount{
@@ -912,16 +937,7 @@ func addVariantsStep(pod *corev1.PodSpec, upload *corev1.Container, o Options) {
 			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 		},
 		Resources: variantsResources(),
-	})
-	upload.Image = o.HelperImage
-	upload.Command = []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket,
-		"-prefix", o.Prefix(), "-site", outMount, "-variants", variantsTree}
-	upload.Args = nil
-	upload.SecurityContext = uploadSecurityContext()
-	upload.VolumeMounts = append(upload.VolumeMounts, corev1.VolumeMount{Name: variantsVolume, MountPath: variantsMount, ReadOnly: true})
-	limit := upload.Resources.Limits[corev1.ResourceEphemeralStorage]
-	limit.Add(resource.MustParse(variantsEmptyDirLimit))
-	upload.Resources.Limits[corev1.ResourceEphemeralStorage] = limit
+	}}, pod.Containers...)
 }
 
 // restorePod copies a retained publication into the revision in the store

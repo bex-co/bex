@@ -478,3 +478,78 @@ func TestTheStepNeverFailsThePublish(t *testing.T) {
 		t.Fatalf("output directory = %v, %v; want it to exist", info, err)
 	}
 }
+
+// The step holds -running locked from the moment the file appears until
+// every variant and the manifest are in place: the upload beside it stores
+// them once the lock is free (w37/045). A lock the step cannot take stops
+// nothing.
+func TestTheStepHoldsItsLockUntilItsOutputIsInPlace(t *testing.T) {
+	d := newDirs(t)
+	running := filepath.Join(filepath.Dir(d.out), "running")
+	if err := os.MkdirAll(filepath.Dir(running), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, d.site, "a.json", compressible(threshold+1))
+	done := make(chan string, 1)
+	go func() { done <- d.runStep(t, "-running", running) }()
+	held := false
+	for watching := true; watching; {
+		select {
+		case printed := <-done:
+			if printed != "" {
+				t.Errorf("the step printed %q, want nothing", printed)
+			}
+			watching = false
+		default:
+			switch lockState(t, running) {
+			case "held":
+				held = true
+			case "free":
+				// Released: everything the upload stores is already there.
+				if got := d.written(t); len(got) != len(staticserver.VariantCodings) || d.manifest(t) == nil {
+					t.Fatalf("the lock was free with variants %q and manifest %v, want both variants and the manifest",
+						got, d.manifest(t))
+				}
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if !held {
+		t.Error("the step never held its lock while it ran")
+	}
+	if got := lockState(t, running); got != "free" {
+		t.Errorf("after the step the lock is %s, want free", got)
+	}
+
+	t.Run("a lock it cannot take", func(t *testing.T) {
+		d := newDirs(t)
+		writeFile(t, d.site, "a.json", compressible(threshold+1))
+		unlockable := filepath.Join(t.TempDir(), "no", "such", "running")
+		if printed := d.runStep(t, "-running", unlockable); !strings.Contains(printed, "static-variants: ") {
+			t.Errorf("the step printed %q, want the lock's failure", printed)
+		}
+		if got := d.written(t); len(got) != len(staticserver.VariantCodings) || d.manifest(t) == nil {
+			t.Errorf("variants %q, manifest %v; want both written as without the lock", got, d.manifest(t))
+		}
+	})
+}
+
+// lockState is "absent", "held" or "free": whether the file at path exists
+// and another open file holds it locked.
+func lockState(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "absent"
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		return "held"
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return "free"
+}
