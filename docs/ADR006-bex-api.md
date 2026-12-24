@@ -160,7 +160,7 @@ Services, Postgres, Key Values and workspaces share one name rule, `appv1alpha1.
 **Refusals a client branches on carry codes (w5/m128, w5/m130).** The dashboard decides what to show from these refusals, so each carries a stable code on GraphQL (`extensions`), MCP (the `CODE: ` prefix) and bex-native REST routes (`code`, `params`). Render's REST operations carry only Render's codes (below, w8-routine/411). Render CLI users read the messages, so they are unchanged, except that a coded refusal drops the sentinel prefix every coded error drops (`bad request: `, `conflict: `):
 
 - 503s for a dependency the deployment never wired:
-  - `LOGS_UNAVAILABLE`: no pod-log source;
+  - `LOGS_UNAVAILABLE`: no pod-log source. Also the one refusal here for an outage: a log store that is wired but cannot be read (w4/864, [ADR010](ADR010-observability.md));
   - `LOG_STORE_UNAVAILABLE`: request logs, build-log history, structured log filters or label discovery without the durable store;
   - `METRICS_UNAVAILABLE`: no metrics backend. Bandwidth and static-site request metrics also need the App's Traefik routers. When that lookup fails, the fault is the platform's, not a missing backend: the answer is `internal error` (500 on REST, `INTERNAL` on GraphQL) and the cause is logged. An App without public hosts reads zero (w5/112);
   - `SECRETS_UNAVAILABLE`;

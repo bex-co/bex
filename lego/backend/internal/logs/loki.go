@@ -22,7 +22,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -31,6 +34,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/time/rate"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -297,6 +302,15 @@ func textScanPage(q LogQuery, page []LogEntry, forward bool, next time.Time) (ma
 var errLogSearchTimeout = core.NewUnavailableError(core.CodeQueryTimeout,
 	"log search timed out before it covered any of the time range; narrow the range or search a more specific term", nil)
 
+// errLogHistoryDown is every history read's answer while the log store cannot be
+// read. No read falls back to the pods' own buffers (PodLogs): they lack the
+// lines from before a restart, those of replaced pods and every request line,
+// and a page has no field that says so. The code is ErrLogsUnavailable's,
+// Render's own `logs_unavailable`, not ErrLogStoreUnavailable's, which tells
+// the reader this deployment has no store.
+var errLogHistoryDown = core.NewUnavailableError("LOGS_UNAVAILABLE",
+	"log history is temporarily unavailable; try again in a few minutes", nil)
+
 func sortedEntries(entries []LogEntry) []LogEntry {
 	sort.SliceStable(entries, func(i, j int) bool { return core.TimestampLess(entries[i].Timestamp, entries[j].Timestamp) })
 	return entries
@@ -355,16 +369,44 @@ func lokiGet(ctx context.Context, hc *http.Client, u string, out any) error {
 	}
 	resp, err := hc.Do(httpReq)
 	if err != nil {
-		return err
+		return lokiDown(ctx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("loki: status %d", resp.StatusCode)
+		err := fmt.Errorf("loki: status %d", resp.StatusCode)
+		if resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests {
+			return lokiDown(ctx, err)
+		}
+		// Any other status refuses the query bex-api built: a bug here, which
+		// waiting does not mend.
+		return err
 	}
 	if err := core.DecodeUpstreamJSON(resp.Body, out); err != nil {
+		var broken net.Error
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &broken) {
+			return lokiDown(ctx, err) // the connection was lost mid-answer
+		}
 		return fmt.Errorf("decode loki response: %w", err)
 	}
 	return nil
+}
+
+// lokiDownLog bounds the outage's log lines: every open tail polls the store.
+var lokiDownLog = rate.Sometimes{Interval: 10 * time.Second}
+
+// lokiDown answers errLogHistoryDown for a store that could not be read, and
+// logs why. A read its own ctx ended keeps that error: the caller left, or the
+// scan's budget ran out (scanLokiWindow).
+func lokiDown(ctx context.Context, cause error) error {
+	if ctx.Err() != nil {
+		return cause
+	}
+	var request *url.Error
+	if errors.As(cause, &request) {
+		cause = request.Err // without the URL, which holds the caller's search
+	}
+	lokiDownLog.Do(func() { log.Printf("logs: the log store cannot be read: %v", cause) })
+	return errLogHistoryDown
 }
 
 // lokiLabelFor translates a domain label name (DiscoverableLabels — Render's
