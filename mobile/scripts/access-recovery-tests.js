@@ -52,6 +52,8 @@ const notificationRouter = {
   push: (route) => routes.push(route),
   replace: (route) => routes.push(route),
 };
+const noContainer = { getRootState: () => undefined, addListener: () => {} };
+let container = noContainer;
 const adapters = {
   "react-native": {
     Platform: { OS: "ios", select: (values) => values.ios ?? values.default },
@@ -101,6 +103,7 @@ const adapters = {
         : true,
     router: { replace: (route) => routes.push(route) },
     useRouter: () => notificationRouter,
+    useNavigationContainerRef: () => container,
     useNavigation: () => ({ setParams: () => undefined }),
     useLocalSearchParams: () =>
       React.useContext(navigation.NavigationRouteContext)?.params ?? {},
@@ -4224,7 +4227,7 @@ async function openLayout(answers, coldLink, Drawer = React.Fragment) {
     workspace = useWorkspace();
     return h(Drawer, null, children);
   };
-  adapters["expo-router"].useNavigationContainerRef = () => ref;
+  container = ref;
   const root = createRoot();
   await React.act(async () =>
     root.render(
@@ -4282,6 +4285,7 @@ async function openLayout(answers, coldLink, Drawer = React.Fragment) {
     switchTo: (id) => React.act(async () => workspace.switchWorkspace(id)),
     close: async () => {
       await React.act(async () => root.unmount());
+      container = noContainer;
       client.stop();
     },
   };
@@ -5097,7 +5101,7 @@ test("a page opens in front of Settings and the drawer, whether a link or an ale
   }
 });
 
-test("a page that opens closes neither a confirmation that is sending nor a task in the session composer", async () => {
+test("a page that opens closes a confirmation and a session composer, unless one is sending or holds a task", async () => {
   for (const how of ["link", "tap"]) {
     tabs = () => h(SessionsListScreen);
     const app = await openDrawerLayout({
@@ -5105,10 +5109,29 @@ test("a page that opens closes neither a confirmation that is sending nor a task
       MobileAgentSessionCapabilities: agentSetup,
       MobileAgentRepos: () => ({ repos: [] }),
     });
-    try {
+    const task = () => inputs(app).find((node) => node.props.multiline);
+    const compose = async () => {
       await app.pressRow(translate("agentSessions.composer.new"));
       await app.answer();
-      const task = () => inputs(app).find((node) => node.props.multiline);
+      assert.ok(task());
+    };
+    try {
+      await compose();
+      await app[how]("/services/srv-a");
+      await app.answer();
+      assert.equal(modals(app), 0, how);
+
+      await app.link("/");
+      await compose();
+      await app.pressRow(translate("agentSessions.composer.repo"));
+      await app[how]("/services/srv-a");
+      await app.answer();
+      assert.equal(modals(app), 2, how);
+      const [, list] = app.root.container.queryAll(
+        (node) => node.type === "Modal",
+      );
+      await React.act(async () => list.props.onRequestClose());
+
       await React.act(async () => task().props.onChangeText("fix the test"));
       await app[how]("/services/srv-a");
       await app.answer();
@@ -5116,8 +5139,15 @@ test("a page that opens closes neither a confirmation that is sending nor a task
       assert.equal(task()?.props.value, "fix the test", how);
       await app.pressRow(translate("agentSessions.composer.close"));
 
-      await confirmAction(app, "restartService");
+      await press(app, label("restartService"));
       assert.equal(modals(app), 1);
+      await app[how]("/databases/dpg-a");
+      await app.answer();
+      assert.equal(modals(app), 0, how);
+
+      await app.link("/services/srv-a");
+      await app.answer();
+      await confirmAction(app, "restartService");
       await app[how]("/databases/dpg-a");
       assert.equal(modals(app), 1, how);
       assert.ok(app.text().includes(translate("safeActions.pending")), how);

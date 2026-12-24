@@ -12,7 +12,7 @@ Run this release gate against a disposable, non-production workspace on one phys
 
 - From Status, Activity, Sessions, and Alerts, open the drawer with the header menu button; from a nested service/database/key-value/session detail route, open it with a left-edge swipe. Confirm the same single drawer instance appears everywhere and tabs/deep links keep their route and scroll state.
 - Close via: tapping the visible content sliver (backdrop), a leftward swipe, the header button target again after reopening, and Android hardware back. Confirm back closes the drawer before it would navigate away, and no invisible catcher keeps eating taps after an interrupted close.
-- With the drawer open, and again with Settings open, open a link (`bex:///services/<id>`) and tap an alert: the page is in front and both are closed, also when that page was already behind them. A confirmation and the session composer stay open, with the typed task, and the page is behind them.
+- With the drawer open, and again with Settings, an unsent confirmation and an empty session composer, open a link (`bex:///services/<id>`) and tap an alert: the page is in front and the rest is closed, also when that page was already behind it. A composer with a typed task stays, and so does a confirmation that is sending.
 - Rapidly repeat open/close and interrupt the animation mid-slide; confirm it always settles fully open or fully closed with the backdrop state matching.
 
 ## Workspace switching

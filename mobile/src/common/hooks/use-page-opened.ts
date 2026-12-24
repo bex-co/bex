@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useNavigationContainerRef } from "expo-router";
 
 type Screens = {
@@ -20,13 +20,15 @@ function inFront(screens: Screens | undefined): string {
  */
 export function usePageOpened(onOpened: () => void): void {
   const navigation = useNavigationContainerRef();
+  const latest = useRef(onOpened);
+  latest.current = onOpened;
   useEffect(() => {
     let shown = inFront(navigation.getRootState());
     return navigation.addListener("state", () => {
       const before = shown;
       shown = inFront(navigation.getRootState());
       const nested = shown.startsWith(before) || before.startsWith(shown);
-      if (shown === before || !nested) onOpened();
+      if (shown === before || !nested) latest.current();
     });
-  }, [navigation, onOpened]);
+  }, [navigation]);
 }

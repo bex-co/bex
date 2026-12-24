@@ -9,6 +9,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { CARD_INSET, Label } from "@/components/label";
 import { Modal } from "@/components/modal";
 import { Text } from "@/components/text";
+import { usePageOpened } from "@/common/hooks/use-page-opened";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
 import type { ColorTheme } from "@/types/theme-props";
 import type { SafeActionIntent } from "./model";
@@ -98,6 +99,8 @@ const stylesFor = (theme: ColorTheme) =>
  * Confirmation is visibly and structurally bound to action and target, and
  * names the workspace. The text scrolls when it does not fit, so large text
  * never puts a button out of reach.
+ * A page that opens cancels it unless it is sending: its own page is then
+ * covered and no longer checks the action, so it could not be confirmed.
  * All copy is supplied by the feature through translations.
  */
 export function SafeActionConfirmationDialog({
@@ -117,6 +120,9 @@ export function SafeActionConfirmationDialog({
 }: SafeActionConfirmationDialogProps) {
   const theme = useTheme().colorTheme;
   const styles = stylesFor(theme);
+  usePageOpened(() => {
+    if (intent && !pending) onCancel();
+  });
   if (!intent) return null;
 
   return (

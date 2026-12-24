@@ -35,6 +35,7 @@ import {
   useForegroundPollInterval,
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
+import { usePageOpened } from "@/common/hooks/use-page-opened";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useShortWindow } from "@/common/hooks/window-fit";
 import { useAccessReturn } from "@/features/capabilities/use-access-return";
@@ -150,6 +151,10 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
   const [repoFreq, setRepoFreq] = useState<RepoFrequency>({});
   const set = (patch: Partial<ComposerFields>) =>
     setFields((prev) => ({ ...prev, ...patch }));
+  // iOS cannot take down a modal together with the list that is open on it.
+  usePageOpened(() => {
+    if (!fields.prompt && openPicker === null) onClose();
+  });
 
   const repoList = useMemo(
     () =>
