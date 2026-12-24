@@ -38,6 +38,26 @@ grep -Fq 'PASS pty marker ready' "$tmp/tty.out" || fail "ready marker was not re
 grep -Fq 'PASS pty marker done' "$tmp/tty.out" || fail "done marker was not reported"
 grep -Fq 'PASS pty child-exit status=0' "$tmp/tty.out" || fail "zero exit was not reported"
 
+# A terminal answers a cursor position query, as the official CLI's TUI makes
+# at start: unanswered, it waits 5 s each run. Asked twice, once split across
+# two writes, each within half a second.
+python3 "$runner" --timeout 5 --expect answered=PTY_CURSOR_ANSWERED -- \
+  python3 -c '
+import os, select, sys, time, tty
+tty.setraw(0)
+for parts in ((b"\x1b[6n",), (b"\x1b[", b"6n")):
+    for part in parts:
+        os.write(1, part)
+        time.sleep(0.1)
+    reply, deadline = b"", time.monotonic() + 0.5
+    while not reply.endswith(b"R") and select.select([0], [], [], max(0, deadline - time.monotonic()))[0]:
+        reply += os.read(0, 16)
+    assert reply == b"\x1b[1;1R", reply
+assert not select.select([0], [], [], 0.3)[0], "a query was answered twice"
+os.write(1, b"PTY_CURSOR_ANSWERED\r\n")
+' >"$tmp/cursor.out" 2>&1 || fail "the cursor position query was not answered: $(tr '\n' ' ' <"$tmp/cursor.out")"
+grep -Fq 'PASS pty marker answered' "$tmp/cursor.out" || fail "cursor answer marker was not reported"
+
 set +e
 python3 "$runner" --timeout 5 -- \
   python3 -c 'raise SystemExit(23)' >"$tmp/exit.out" 2>&1

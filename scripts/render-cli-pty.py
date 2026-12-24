@@ -20,6 +20,11 @@ from dataclasses import dataclass
 
 
 NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
+# A terminal answers a cursor position query (DSR, ESC [ 6 n) with ESC [ row ; col R. The official
+# CLI's TUI asks for one after its background-colour query at start, and without an answer waits
+# termenv's 5-second timeout: 5 s each run, 65 s of the pgcli suite's 72 (w37/m1143).
+CURSOR_QUERY = b"\x1b[6n"
+CURSOR_REPORT = b"\x1b[1;1R"
 
 
 @dataclass(frozen=True)
@@ -161,6 +166,7 @@ def run(args: argparse.Namespace, expectations: list[Expectation]) -> int:
         exit_deadline_set = False
         pending = 0
         retained = bytearray()
+        tail = b""  # the end of the last read, so a query split across two reads is still answered
         child_status: int | None = None
         eof = False
 
@@ -193,7 +199,11 @@ def run(args: argparse.Namespace, expectations: list[Expectation]) -> int:
                         chunk = b""
                     if not chunk:
                         eof = True
-                    elif pending < len(expectations):
+                    seen = tail + chunk
+                    tail = seen[-(len(CURSOR_QUERY) - 1):]  # too short to hold a whole query
+                    for _ in range(seen.count(CURSOR_QUERY)):
+                        os.write(master_fd, CURSOR_REPORT)
+                    if chunk and pending < len(expectations):
                         retained.extend(chunk)
                         while pending < len(expectations):
                             expectation = expectations[pending]

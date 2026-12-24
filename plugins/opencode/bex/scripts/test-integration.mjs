@@ -113,6 +113,11 @@ function environment(base, configDir, log) {
     OPENCODE_DISABLE_AUTOCOMPACT: "1",
     OPENCODE_DISABLE_LSP_DOWNLOAD: "1",
     OPENCODE_AUTH_CONTENT: "{}",
+    // OpenCode installs @opencode-ai/plugin into each config directory with
+    // npm's Arborist, which audits by default: working out which published
+    // versions of the plugin and its SDK the advisories reach costs OpenCode's
+    // runtime 40 s or more of CPU per directory, for a report nothing reads.
+    npm_config_audit: "false",
     PATH: `${join(root, "bin")}:${process.env.PATH}`,
     BEX_PLUGIN_TEST_LOG: log,
     // A stand-in, never sent: the bex server stays disabled.
@@ -202,11 +207,15 @@ async function exercise(modelPort) {
     let ready = false
     for (let attempt = 0; attempt < 120; attempt++) {
       assert.equal(server.exitCode, null, `OpenCode exited: ${serverOutput.slice(-2000)}`)
-      try {
-        await api("/global/health")
-        ready = true
-        break
-      } catch {}
+      // OpenCode leaves a request it accepts before it prints this line
+      // unanswered until the request times out.
+      if (serverOutput.includes("opencode server listening on")) {
+        try {
+          await api("/global/health")
+          ready = true
+          break
+        } catch {}
+      }
       await new Promise((done) => setTimeout(done, 250))
     }
     assert(ready, "OpenCode did not start")
