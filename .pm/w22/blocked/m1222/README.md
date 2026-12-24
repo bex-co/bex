@@ -1,6 +1,6 @@
 # w22 · m1222 — A service's CPU and memory charts draw within 0.5 s of their Metrics sections, on a hard load and on an in-app navigation
 
-**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** blocked (t001, t003, t004 and t005 done in `df10545dc0` and `4dd61dfe6e`; t002 half built and waiting on the user's decision about CPU and memory values; t006 timed pin `c021b2d71208` on 2026-12-23: points 2 and 3's percentages hold, point 1 does not, and [w22/128](../../128.md) carries what is left)
+**Worker:** worker22 **Goal:** the CPU and memory charts on a service's Metrics page draw within 0.5 s of their sections appearing, from a host about 0.26 s from bex-api, where they draw 0.55 to 1.06 s after them. **Status:** blocked (t001, t003, t004 and t005 done in `df10545dc0` and `4dd61dfe6e`; t002 half built and waiting on the user's decision about CPU and memory values; t006 timed pin `c021b2d71208` on 2026-12-23: points 2 and 3's percentages hold, point 1 does not, and [w22/m1223](../../m1223/README.md) (promoted from [w22/128](../../done/128.md)) carries what is left)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | bex-api: a percentage read sends its usage and limit queries to Prometheus at once — **DONE** | 30m | — |
 | [t004](done/t004.md) | bex-api: a metrics read finds its service without a cluster-wide List of Apps on every read — **DONE** | 1h30 | — |
 | [t005](done/t005.md) | Dashboard: on an in-app navigation, the chart reads leave with the click, not after the pending skeleton's minimum hold — **DONE** | 1h30 | — |
-| [t006](t006.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, and no shed (timed once on 2026-12-23; times again after w22/128) | 45m | t002, t003, t004, t005 |
+| [t006](t006.md) | Production: 5 hard loads and 5 in-app navigations with w22/118's method, and no shed (timed once on 2026-12-23; times again after w22/m1223) | 45m | t002, t003, t004, t005 |
 | [t007](t007.md) | Render parity | 30m | t006 |
 | [t008](t008.md) | Simplify | 15m | t007 |
 | [t009](t009.md) | Test coverage | 40m | t007 |
@@ -137,7 +137,7 @@ Measured from the host w22/118 used, about 0.2 to 0.3 s from bex-api: Cloudflare
   - Point 1: **not met.** CPU drew 0.64 to 0.82 s after its section on every hard load and 0.33 to 0.77 s in-app; Memory 0.42 to 0.79 s.
   - Point 2: **met.**
   - Point 3: **met for both percentages and, at one instance, for memory; not for CPU** (18.0 KB). That waits on the user's decision in t002. REST, GraphQL and MCP were not compared here: t007 repeats that comparison.
-  - What is left for point 1 is bex-api's time in the burst, mostly the per-read whoami and the List of Apps. It is filed as [w22/128](../../128.md), and t006 times again once production carries it.
+  - What is left for point 1 is bex-api's time in the burst, mostly the per-read whoami and the List of Apps. It is filed as [w22/128](../../done/128.md), promoted to [w22/m1223](../../m1223/README.md), and t006 times again once production carries it.
 
 ## Source + Goal linkage
 
