@@ -673,8 +673,12 @@ func TestRESTLogsTypeAndErrors(t *testing.T) {
 	if serveREST(svc, "GET", "/v1/logs").Code != 400 {
 		t.Error("missing resource => 400")
 	}
-	if serveREST(svc, "GET", "/v1/logs?resource=nope").Code != 404 {
-		t.Error("unknown app => 404")
+	// One that names nothing, in Render's words (w6/382).
+	if rec := serveREST(svc, "GET", "/v1/logs?resource=srv-d00000000000000000a0"); rec.Code != 404 || !strings.Contains(rec.Body.String(), "not found: service: srv-d00000000000000000a0") {
+		t.Errorf("unknown service => %d %s, want 404 not found: service", rec.Code, rec.Body.String())
+	}
+	if rec := serveREST(svc, "GET", "/v1/logs?resource=nope"); rec.Code != 400 || !strings.Contains(rec.Body.String(), "unknown resource type for logs: nope") {
+		t.Errorf("unknown name => %d %s, want 400 unknown resource type", rec.Code, rec.Body.String())
 	}
 	// A type that names no line is an empty page, without the store too, as
 	// on Render (w6/346).
@@ -2516,7 +2520,7 @@ func TestSubscribeRefusesWhenAnyResourceIsUnknown(t *testing.T) {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	rec := httptest.NewRecorder()
-	serveSubscribe(t, mux, rec, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&resource=ghost", nil))
+	serveSubscribe(t, mux, rec, httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?resource=web&resource=srv-d00000000000000000a0", nil))
 	if rec.Code != 404 || strings.Contains(rec.Body.String(), "from web") {
 		t.Errorf("subscribe with an unknown second resource = %d %q, want 404 before streaming", rec.Code, rec.Body.String())
 	}

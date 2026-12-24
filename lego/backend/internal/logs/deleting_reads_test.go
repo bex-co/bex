@@ -65,12 +65,14 @@ func TestDeletingResourcesHaveNoLogs(t *testing.T) {
 		}
 		return serveREST(svc, http.MethodGet, path+"?"+q.Encode()).Code
 	}
-	for _, resource := range []string{"gone", postgresID, keyValueID} {
-		if code := get("/v1/logs", resource, nil); code != http.StatusNotFound {
-			t.Errorf("GET /v1/logs for deleting %s = %d, want 404", resource, code)
-		}
-		if code := get("/v1/logs/values", resource, url.Values{"label": {"instance"}}); code != http.StatusNotFound {
-			t.Errorf("GET /v1/logs/values for deleting %s = %d, want 404", resource, code)
+	// Each reads as one of its form that never existed: a service's name as
+	// a name that names nothing, which REST answers with Render's 400 for a
+	// name (w6/382), and a datastore's id as a 404.
+	for resource, never := range map[string]string{"gone": "never-was", postgresID: "dpg-d00000000000000000a0", keyValueID: "red-d00000000000000000a0"} {
+		for path, extra := range map[string]url.Values{"/v1/logs": nil, "/v1/logs/values": {"label": {"instance"}}} {
+			if code, want := get(path, resource, extra), get(path, never, extra); code != want || code < http.StatusBadRequest {
+				t.Errorf("GET %s for deleting %s = %d, want %d as for %s", path, resource, code, want, never)
+			}
 		}
 		if _, err := svc.LogRetention(context.Background(), resource); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("LogRetention for deleting %s = %v, want ErrNotFound", resource, err)

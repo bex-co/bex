@@ -684,32 +684,40 @@ func TestSandboxGroupLogRefusalsMatchAnUnknownIDOnEverySurface(t *testing.T) {
 		}
 	}
 	same("another member's sandbox", ask(sbxGroup, sbxHidden), unknownSandbox, sbxHidden, sbxUnknown)
+	// REST answers an unknown group in Render's words (w6/382), GraphQL and
+	// MCP in bex's.
 	unknownGroup := ask(unknownSbg, "")
-	if r := unknownGroup["REST logs"]; r.status != http.StatusNotFound || !strings.Contains(r.body, "SANDBOX_GROUP_NOT_FOUND") {
-		t.Fatalf("an unknown group = %+v, want SANDBOX_GROUP_NOT_FOUND", r)
+	for _, surface := range []string{"REST logs", "REST values", "REST subscribe"} {
+		if r := unknownGroup[surface]; r.status != http.StatusNotFound || !strings.Contains(r.body, `"message":"not found"`) {
+			t.Fatalf("an unknown group on %s = %+v, want 404 not found", surface, r)
+		}
+	}
+	if r := unknownGroup["GQL logs"]; !strings.Contains(r.body, "sandbox group not found") {
+		t.Fatalf("an unknown group on GraphQL = %+v, want sandbox group not found", r)
 	}
 	const foreignGroup = "sbg-d4b2c0j5lhkc73a1b2h0"
 	same("another workspace's group", ask(foreignGroup, ""), unknownGroup, foreignGroup, unknownSbg)
 	same("another workspace's group, with a sandbox", ask(foreignGroup, sbxMine), ask(unknownSbg, sbxMine), foreignGroup, unknownSbg)
 
 	// Filters a sandbox line cannot carry are 400s naming the contract, a
-	// type that names no line among them (w6/346), and the sandbox service is
-	// never asked: they read the same for any group.
-	before, _ := sandboxes.callCount()
+	// type that names no line among them (w6/346), and no group's sandboxes
+	// are listed. A group it cannot find answers first, as Render's /logs
+	// answers it (read live 2026-12-24, w6/382).
+	_, before, _ := sandboxes.splitCallCounts()
 	for _, filter := range []string{"statusCode=500", "instance=srv-x-abcde", "type=app", "type=bogus", "type=all", "build=dep-d4b2c0j5lhkc73a1b2c0", "path=/x"} {
-		for _, group := range []string{sbxGroup, unknownSbg} {
-			rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+group+"&"+filter)
-			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "sandbox") {
-				t.Errorf("%s on %s = %d %s, want a named 400", filter, group, rec.Code, rec.Body)
-			}
+		if rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+sbxGroup+"&"+filter); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "sandbox") {
+			t.Errorf("%s on %s = %d %s, want a named 400", filter, sbxGroup, rec.Code, rec.Body)
+		}
+		if rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+unknownSbg+"&"+filter); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"message":"not found"`) {
+			t.Errorf("%s on %s = %d %s, want the group's 404", filter, unknownSbg, rec.Code, rec.Body)
 		}
 	}
 	// A sandbox group read beside a service is refused, as is too wide a read.
 	if rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+sbxGroup+"&resource=web"); rec.Code != http.StatusBadRequest {
 		t.Errorf("a group beside a service = %d %s", rec.Code, rec.Body)
 	}
-	if after, _ := sandboxes.callCount(); after != before {
-		t.Errorf("the sandbox service was asked %d times for requests refused by their filters", after-before)
+	if _, after, _ := sandboxes.splitCallCounts(); after != before {
+		t.Errorf("a group's sandboxes were listed %d times for requests refused by their filters", after-before)
 	}
 	many := make([]string, maxLogResources+1)
 	for i := range many {
@@ -2255,14 +2263,15 @@ func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T)
 		}
 	}
 
-	// Unknown second group fails before reads/slots/upgrade.
+	// Unknown second group fails before reads/slots/upgrade, in Render's
+	// words (w6/382).
 	store.resetCounts()
 	slots.reset()
 	for _, transport := range []string{"ndjson", "sse", "ws"} {
 		st, _, body := subscribeRefusal(t, srv.URL, transport,
 			fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&sandbox=%s", sbxGroup, unknownSbg, sbxOneSel))
-		if st != http.StatusNotFound || !strings.Contains(body, "SANDBOX_GROUP_NOT_FOUND") {
-			t.Errorf("%s unknown second group = %d %s, want 404 SANDBOX_GROUP_NOT_FOUND", transport, st, body)
+		if st != http.StatusNotFound || !strings.Contains(body, `"message":"not found"`) {
+			t.Errorf("%s unknown second group = %d %s, want 404 not found", transport, st, body)
 		}
 	}
 	if acq, _ := slots.counts(); acq != 0 {
@@ -2288,12 +2297,13 @@ func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T)
 		t.Errorf("w2/m1010 no-group sandbox filter = %s, want named 400", noGroupBody)
 	}
 
-	// Invalid sandbox filter on multi-group fails 400 without calling Sandboxes;
-	// missing key grant fails 403 ahead of filter/sandbox checks without calling Sandboxes.
+	// Invalid sandbox filter on multi-group fails 400 once each group is
+	// found, without listing a group's sandboxes; missing key grant fails 403
+	// ahead of filter/sandbox checks without calling Sandboxes.
 	sandboxes.resetCounts()
 	_, _ = getJSON(fmt.Sprintf("/v1/logs?resource=%s&resource=%s&sandbox=%s&type=app&%s", sbxGroup, sbxGroup2, sbxOneSel, winQuery), http.StatusBadRequest)
-	if calls, _ := sandboxes.callCount(); calls != 0 {
-		t.Errorf("invalid sandbox filter called Sandboxes %d times, want 0", calls)
+	if _, listings, _ := sandboxes.splitCallCounts(); listings != 0 {
+		t.Errorf("invalid sandbox filter listed sandboxes %d times, want 0", listings)
 	}
 	grants.set(core.KeyGrantFromEntries([]string{"monitoring:read"}))
 	sandboxes.resetCounts()

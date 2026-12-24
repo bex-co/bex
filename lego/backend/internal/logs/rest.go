@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -275,29 +276,64 @@ func (s *Service) restLogQuery(r *http.Request) (LogQuery, error) {
 // exists nowhere `not found: project <id> not found`; and an environment of
 // another project or of none `not found: environment: <id>`. Every such
 // refusal reads alike, so the sentence tells a caller nothing the status did
-// not, and a scope the caller may not view still answers 403. Each repeats
-// the id only when it is made of an id's characters (core.IDCharacters,
-// ADR006), where Render repeats any value. GraphQL and MCP answer
-// savedsearch's refusal as it is.
+// not, and a scope the caller may not view still answers 403. A resource
+// named with no project that they cannot find answers restNamedRefusal. Each
+// repeats the id only when it is made of an id's characters
+// (core.IDCharacters, ADR006), where Render repeats any value. GraphQL and
+// MCP answer savedsearch's refusal as it is.
 func restScopeRefusal(err error) error {
+	var named *namedResourceNotFound
+	if errors.As(err, &named) {
+		return restNamedRefusal(named.resource)
+	}
 	var scope *savedsearch.ScopeNotFound
 	if !errors.As(err, &scope) {
 		return savedsearch.RESTUnknownRegion(err)
 	}
-	id := func(sep string) string {
-		if core.IDCharacters.MatchString(scope.ID) {
-			return sep + scope.ID
-		}
-		return ""
-	}
 	switch scope.Kind {
 	case "project":
-		return core.NotFoundSentence("not found: project" + id(" ") + " not found")
+		return core.NotFoundSentence("not found: project" + repeatedID(" ", scope.ID) + " not found")
 	case "environment":
-		return core.NotFoundSentence("not found: environment" + id(": "))
+		return core.NotFoundSentence("not found: environment" + repeatedID(": ", scope.ID))
 	default:
-		return core.NotFoundSentence("not found" + id(": "))
+		return core.NotFoundSentence("not found" + repeatedID(": ", scope.ID))
 	}
+}
+
+// renderLogKindPrefixes are the prefixes Render's /logs reads look a named
+// resource up by besides a service's: a Postgres, a Key Value, a one-off job,
+// a sandbox group and a workflow.
+var renderLogKindPrefixes = []string{"dpg", "red", "job", "sbg", "wfl"}
+
+// restNamedRefusal is Render's REST answer on its three log reads to a
+// resource named with no project that they cannot find (read live
+// 2026-12-24, w6/382). Render reads the kind from the value's first letters,
+// in the order the resources are named: one starting `srv` or `crn` is
+// looked up as a service, 404 `not found: service: <value>`; one starting
+// `dpg`, `red`, `job`, `sbg` or `wfl` is 404 `not found`; and any other, a
+// name or an id of another kind, is 400 `unknown resource type for logs:
+// <value>`. bex also reads a service by its name and a build source by its
+// bds- id (ADR018 § Logs); one it cannot find answers what Render answers
+// for its first letters. A resource of a workspace the caller may not read
+// answers as one that exists nowhere.
+func restNamedRefusal(resource string) error {
+	hasPrefix := func(prefix string) bool { return strings.HasPrefix(resource, prefix) }
+	switch {
+	case hasPrefix("srv") || hasPrefix("crn"):
+		return core.NotFoundSentence("not found: service" + repeatedID(": ", resource))
+	case slices.ContainsFunc(renderLogKindPrefixes, hasPrefix):
+		return core.NotFoundSentence("not found")
+	}
+	return core.BadRequestSentence("unknown resource type for logs" + repeatedID(": ", resource))
+}
+
+// repeatedID is sep and id, when id is made of an id's characters
+// (core.IDCharacters, ADR006), and nothing otherwise.
+func repeatedID(sep, id string) string {
+	if core.IDCharacters.MatchString(id) {
+		return sep + id
+	}
+	return ""
 }
 
 // logsQuery serves GET /v1/logs — a historical query across App, managed

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -360,14 +361,53 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 	return resolved, nil
 }
 
+// namedResourceNotFound is a read's refusal of a resource it names with no
+// project as one it cannot find: absent, deleting, or held by a workspace
+// the caller may not read, which read alike. It keeps the value as sent,
+// which REST's log reads answer in Render's words (restNamedRefusal); every
+// other surface answers err as it is.
+type namedResourceNotFound struct {
+	resource string
+	err      error
+}
+
+func (e *namedResourceNotFound) Error() string { return e.err.Error() }
+func (e *namedResourceNotFound) Unwrap() error { return e.err }
+
+// authorizeNamed authorizes one resource a read names with no project: a
+// sandbox group through Sandboxes, which answers a group the caller cannot
+// reach as one that does not exist, and any other through its owner
+// (authorizeLogOwner). A not-found keeps the resource (namedResourceNotFound).
+func (s *Service) authorizeNamed(ctx context.Context, resource string) (client.Object, error) {
+	var (
+		owner client.Object
+		err   error
+	)
+	if isSandboxGroupResource(resource) {
+		// Without a sandbox service the read answers ErrSandboxesUnavailable
+		// once it opens the group (sandboxTarget).
+		if s.Sandboxes != nil {
+			_, err = s.Sandboxes.SandboxLogWorkspace(ctx, resource)
+		}
+	} else {
+		owner, err = s.authorizeLogOwner(ctx, resource)
+	}
+	if errors.Is(err, core.ErrNotFound) {
+		return nil, &namedResourceNotFound{resource: resource, err: err}
+	}
+	return owner, err
+}
+
 // resolveNamedResources authorizes the resources a read names with no project
 // before any adapter validates caller-supplied filters or time bounds, and
 // deduplicates multi-resource reads by canonical id (savedsearch.ResolveNamed)
 // so a service named by its srv- id and by its name is read once, its tail
 // takes one slot, and a `limit` holds (w37/m923). A single non-sandbox
-// resource is authorized in place and kept as named. A sandbox group's read
-// enforces the sandbox key grant (and any explicit named workspace) without
-// querying Sandboxes before sandbox-contract filter checks run.
+// resource is authorized in place and kept as named. A read naming a sandbox
+// group enforces the sandbox key grant (and any explicit named workspace)
+// first, then authorizes each resource in the order named without listing a
+// group's sandboxes, so a group it cannot find answers before the read's
+// filters, as Render's /logs reads answer it (read live 2026-12-24, w6/382).
 func (s *Service) resolveNamedResources(ctx context.Context, resources []string) ([]string, error) {
 	if len(resources) == 0 {
 		return resources, nil
@@ -384,16 +424,21 @@ func (s *Service) resolveNamedResources(ctx context.Context, resources []string)
 				return nil, err
 			}
 		}
+		for _, resource := range savedsearch.Distinct(resources) {
+			if _, err := s.authorizeNamed(ctx, resource); err != nil {
+				return nil, err
+			}
+		}
 		return resources, nil
 	}
 	if len(resources) == 1 {
-		if _, err := s.authorizeLogOwner(ctx, resources[0]); err != nil {
+		if _, err := s.authorizeNamed(ctx, resources[0]); err != nil {
 			return nil, err
 		}
 		return resources, nil
 	}
 	return savedsearch.ResolveNamed(ctx, resources, func(ctx context.Context, id string) (string, error) {
-		owner, err := s.authorizeLogOwner(ctx, id)
+		owner, err := s.authorizeNamed(ctx, id)
 		if err != nil {
 			return "", err
 		}

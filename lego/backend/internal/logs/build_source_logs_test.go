@@ -498,10 +498,12 @@ func TestBuildSourceLogsHistoryLabelValuesAndCrossSurface(t *testing.T) {
 			t.Errorf("bds type=%s = %d %s, want 200 empty", lt, rec.Code, rec.Body)
 		}
 	}
+	// Either is a name that names nothing, which REST answers in Render's
+	// words (w6/382).
 	for _, nonID := range []string{"mono-builds", carrier.Name} {
 		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource="+nonID+"&startTime="+startStr+"&endTime="+endStr)
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("GET /v1/logs?resource=%s = %d %s, want 404 (carrier only addressable by explicit bds- id)", nonID, rec.Code, rec.Body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown resource type for logs") {
+			t.Errorf("GET /v1/logs?resource=%s = %d %s, want 400 unknown resource type (carrier only addressable by explicit bds- id)", nonID, rec.Code, rec.Body)
 		}
 	}
 
