@@ -1182,12 +1182,23 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// step fails: the group's values are already written.
 	ctx, deployed := withBlueprintDeploys(ctx)
 	rolls, groupMoves, err := s.applyStackEnvGroups(ctx, st.envGroups, envGroupRenames, assignments, &res)
+	// Each service as its own write left it, by manifest name.
+	serviceApps := make(map[string]*appv1alpha1.App, len(st.services))
 	defer func() {
 		for _, roll := range rolls {
 			if rollErr := roll(context.WithoutCancel(ctx), deployed); rollErr != nil && err == nil {
 				err = rollErr
 			}
 		}
+		if err != nil {
+			return
+		}
+		if len(rolls) > 0 {
+			snap.forget() // a roll writes after the stamp read the workspace
+		} else if snap.serviceMap == nil && !st.linksEnvGroups() {
+			return // no Blueprint's stamp listed the Apps again, and no link changed a view
+		}
+		s.readBackStackServices(ctx, st, snap, serviceApps, res.Services)
 	}()
 	if err != nil {
 		return res, err
@@ -1241,7 +1252,6 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// Keep the plan's snapshot for existing targets. A later apply pass can
 	// see a new PORT or a promotion before we record the first port, but
 	// discovery must use the same snapshot as the consumer's literal.
-	serviceApps := make(map[string]*appv1alpha1.App, len(st.services))
 	lookupTarget := func(target string) *appv1alpha1.App {
 		if app := appsByName[target]; app != nil {
 			return app
@@ -1294,6 +1304,45 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 		return res, err
 	}
 	return res, nil
+}
+
+// linksEnvGroups reports whether a declared service names a fromGroup group.
+func (st parsedStack) linksEnvGroups() bool {
+	return slices.ContainsFunc(st.services, func(svc parsedService) bool { return len(svc.groupLinks) > 0 })
+}
+
+// readBackStackServices answers each declared service as the finished apply
+// left it. The apply takes a service's view when it writes the spec, and
+// links it to its env groups, seeds its variables, resolves its forward
+// references and rolls its changed groups afterwards, so that view named the
+// links from before the sync (w34-routine/566).
+//
+// What only the create knows stays: the deploy it opened, and the port a
+// literal PORT selects while the operator has yet to record one. Every write
+// has landed by now, so a failed read keeps the views the writes gave and
+// never fails the apply.
+func (s *Service) readBackStackServices(ctx context.Context, st parsedStack, snap *workspaceSnapshot, written map[string]*appv1alpha1.App, views []AppView) {
+	if len(st.services) == 0 {
+		return
+	}
+	live, err := snap.services(ctx)
+	if err != nil {
+		log.Printf("blueprint: answering services as first written, reading them back failed: %v", err)
+		return
+	}
+	for i, svc := range st.services {
+		app := live[svc.req.Name]
+		if app == nil {
+			continue
+		}
+		if first := written[svc.req.Name]; first != nil && app.Status.EnvPort == 0 && app.Status.ActiveRevision == "" {
+			app = app.DeepCopy()
+			app.Status.EnvPort = first.Status.EnvPort
+		}
+		deployID := views[i].LatestDeployID
+		views[i] = s.view(app)
+		views[i].LatestDeployID = deployID
+	}
 }
 
 // envGroupMove is an applied env group's deferred environment assignment,

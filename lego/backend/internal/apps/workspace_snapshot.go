@@ -37,10 +37,12 @@ import (
 // lookups (w5/124, w5/132). bex-api's client is uncached, so each list is an
 // API-server round trip returning every resource of that kind in the
 // workspace. A kind is listed on first use. A read after a write lists for
-// itself, since a snapshot would miss the CRs the write created. The one reader
-// that follows writes is a Blueprint create's resources view: the ownership
-// stamp, the apply's last write, re-reads the workspace through the apply's
-// snapshot (forget), and the view reads what it listed (w5/141).
+// itself, since a snapshot would miss the CRs the write created. Two readers
+// follow the writes: the services an apply answers (readBackStackServices,
+// w34-routine/566) and a Blueprint create's resources view (w5/141). The
+// ownership stamp, the apply's last write but for the env-group rolls,
+// re-reads the workspace through the apply's snapshot (forget), and both read
+// what it listed. After a roll they list it again.
 //
 // A resource whose deletion Kubernetes has accepted (a DeletionTimestamp, kept
 // alive only by its finalizer's teardown) is not listed: every by-id read

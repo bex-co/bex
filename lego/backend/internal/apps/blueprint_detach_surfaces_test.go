@@ -22,9 +22,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/graphql-go/graphql"
@@ -186,7 +190,7 @@ func syncBlueprintOnSurface(t *testing.T, svc *Service, surface, bpID, manifest 
 			t.Fatal(err)
 		}
 	case "GraphQL":
-		query := fmt.Sprintf(`mutation {syncBlueprint(id:%q,ownerId:%q,bexYaml:%q){detachedResources{id name type}}}`, bpID, connOwner, manifest)
+		query := fmt.Sprintf(`mutation {syncBlueprint(id:%q,ownerId:%q,bexYaml:%q){services{id linkedEnvGroupIds} detachedResources{id name type}}}`, bpID, connOwner, manifest)
 		response := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ownershipCtx(), RequestString: query})
 		if len(response.Errors) > 0 {
 			t.Fatal(response.Errors)
@@ -288,6 +292,13 @@ func readServiceOnSurface(t *testing.T, svc *Service, surface, id string) map[st
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
+	case "GraphQL":
+		query := fmt.Sprintf(`{service(id:%q){id linkedEnvGroupIds}}`, id)
+		response := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ownershipCtx(), RequestString: query})
+		if len(response.Errors) > 0 {
+			t.Fatal(response.Errors)
+		}
+		got = response.Data.(map[string]any)["service"].(map[string]any)
 	case "MCP":
 		var refused bool
 		got, refused = detachSurfaceMCP(t, svc)("get_service", map[string]any{"serviceId": id})
@@ -298,6 +309,18 @@ func readServiceOnSurface(t *testing.T, svc *Service, surface, id string) map[st
 		t.Fatalf("unknown surface %q", surface)
 	}
 	return got
+}
+
+// assertAnswersRead checks that every field of applied, a service an apply
+// answered, is in the surface's own read of that service with the same value.
+func assertAnswersRead(t *testing.T, svc *Service, surface string, applied map[string]any) {
+	t.Helper()
+	read := readServiceOnSurface(t, svc, surface, applied["id"].(string))
+	for field, value := range applied {
+		if want, ok := read[field]; !ok || !reflect.DeepEqual(value, want) {
+			t.Errorf("%s: the apply answers %s = %v, the read %v (present %t)", applied["id"], field, value, want, ok)
+		}
+	}
 }
 
 // assertStackAnswersReads checks a stack that applied serviceObjectManifest:
@@ -312,12 +335,7 @@ func assertStackAnswersReads(t *testing.T, svc *Service, surface string, stack m
 	}
 	for _, row := range services {
 		applied := row.(map[string]any)
-		read := readServiceOnSurface(t, svc, surface, applied["id"].(string))
-		for field, value := range applied {
-			if want, ok := read[field]; !ok || !reflect.DeepEqual(value, want) {
-				t.Errorf("%s: the apply answers %s = %v, the read %v (present %t)", applied["name"], field, value, want, ok)
-			}
-		}
+		assertAnswersRead(t, svc, surface, applied)
 		if applied["suspended"] != "not_suspended" || applied["serviceDetails"] == nil {
 			t.Errorf("%s = %v, want Render's service object", applied["name"], applied)
 		}
@@ -347,5 +365,115 @@ func TestBlueprintDeployAnswersTheServiceObjectReadsAnswer(t *testing.T) {
 			svc, _ := connectionService(t)
 			assertStackAnswersReads(t, svc, surface, deployBlueprintOnSurface(t, svc, surface, serviceObjectManifest))
 		})
+	}
+}
+
+// unlinkedEnvGroupResources is groupedEnvGroupResources before web links shared.
+var unlinkedEnvGroupResources = strings.Replace(groupedEnvGroupResources, "    envVars:\n      - fromGroup: shared\n", "", 1)
+
+// assertAnswersLink checks that the stack's one service is linked to the group
+// gid and reads as the surface's own read answers it.
+func assertAnswersLink(t *testing.T, svc *Service, surface string, stack map[string]any, gid string) {
+	t.Helper()
+	services, _ := stack["services"].([]any)
+	if len(services) != 1 {
+		t.Fatalf("services = %v, want web", stack["services"])
+	}
+	applied := services[0].(map[string]any)
+	if got := applied["linkedEnvGroupIds"]; !reflect.DeepEqual(got, []any{gid}) {
+		t.Errorf("the apply answers linkedEnvGroupIds = %v, want [%s]", got, gid)
+	}
+	assertAnswersRead(t, svc, surface, applied)
+}
+
+// w34-routine/566: an apply links an existing service to its groups, and any
+// service to a group the sync moves, after it wrote the service.
+func TestBlueprintSyncAnswersTheEnvGroupsItLinks(t *testing.T) {
+	for _, tc := range []struct{ name, before, environment string }{
+		{"a service that existed", unlinkedEnvGroupResources, "staging"},
+		{"a service that existed, to a group the sync moves", unlinkedEnvGroupResources, "production"},
+		{"a service the sync creates, to a group it moves", sharedGroupOnly, "production"},
+	} {
+		for _, surface := range []string{"REST", "GraphQL", "MCP"} {
+			t.Run(tc.name+"/"+surface, func(t *testing.T) {
+				svc, groups, _, ctx, bpID := groupedBlueprint(t, groupedResources(tc.before, "shop", "staging"))
+				svc.Workspace = fakeWorkspace{"user-a": "tea-a", "id-a": "tea-a"}
+				manifest := groupedResources(groupedEnvGroupResources, "shop", tc.environment)
+				result := syncBlueprintOnSurface(t, svc, surface, bpID, manifest)
+				stack, nested := result["stack"].(map[string]any)
+				if !nested {
+					stack = result // GraphQL answers the stack's kinds beside blueprint
+				}
+				assertAnswersLink(t, svc, surface, stack, onlyGroup(t, groups, ctx).ID)
+			})
+		}
+	}
+}
+
+// w34-routine/566: a sync that changes a group's values rolls the services
+// linked to it after every other write. The roll's release puts a service's
+// groups in creation order (w4/m355), and the answer names that order.
+func TestBlueprintSyncAnswersTheServiceItsGroupRolls(t *testing.T) {
+	resources := strings.Replace(groupedEnvGroupResources, "envVarGroups:\n", "envVarGroups:\n  - name: first\n    envVars:\n      - {key: MODE, value: live}\n", 1) + "      - fromGroup: first\n"
+	svc, groups, _, ctx, bpID := groupedBlueprint(t, groupedResources(resources, "shop", "staging"))
+	ids, err := groups.GroupIDsByName(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := []string{ids["first"], ids["shared"]}
+	web := getTenantApp(t, svc.Client, "tea-a", "web")
+	web.Spec.EnvFromSecrets = []string{ids["shared"] + "-env", ids["first"] + "-env"} // linked before w4/m355
+	// Only a managed service's roll mints a release.
+	web.Labels[store.LabelAppID], web.Labels[store.LabelManagedBy] = core.AppPublicID(web), store.ManagedByValue
+	if err := svc.Client.Update(ctx, web); err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(resources, "value: info", "value: debug", 1)
+	result, err := svc.SyncBlueprint(ctx, bpID, "tea-a", groupedResources(changed, "shop", "staging"), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := svc.Get(ctx, result.Stack.Services[0].ID)
+	if err != nil || !slices.Equal(read.LinkedEnvGroupIDs, created) {
+		t.Fatalf("after the roll web reads groups %v, %v; want creation order %v", read.LinkedEnvGroupIDs, err, created)
+	}
+	if got := result.Stack.Services[0].LinkedEnvGroupIDs; !slices.Equal(got, created) {
+		t.Errorf("the sync answers groups %v, want %v as the read does", got, created)
+	}
+}
+
+// w34-routine/566: a deploy no Blueprint owns stamps nothing, and answers the
+// links it made all the same.
+func TestBlueprintDeployAnswersTheEnvGroupsItLinks(t *testing.T) {
+	for _, surface := range []string{"REST", "MCP"} {
+		t.Run(surface, func(t *testing.T) {
+			svc, _ := connectionService(t)
+			groups := &envgroups.Service{Base: svc.Base, Store: newMemKV(), Groups: envgroupstest.New()}
+			svc.EnvGroups, svc.EnvGroupWritesOwed = groups, envgroups.GroupWritesOwed(groups)
+			deployBlueprintOnSurface(t, svc, surface, unlinkedEnvGroupResources)
+			stack := deployBlueprintOnSurface(t, svc, surface, groupedEnvGroupResources)
+			assertAnswersLink(t, svc, surface, stack, onlyGroup(t, groups, ownershipCtx()).ID)
+		})
+	}
+}
+
+// The operator has not run when a create answers, so the answer names the port
+// a literal PORT selects and the deploy the create opened. Neither is on the
+// App an apply reads back.
+func TestBlueprintDeployAnswersWhatOnlyTheCreateKnows(t *testing.T) {
+	svc, _, _, ctx := managedStackService(t, &recordingStore{})
+	res, err := svc.DeployStack(ctx, DeployRequest{Manifest: `services:
+  - name: web
+    type: web
+    runtime: docker
+    repo: https://github.com/acme/web
+    envVars:
+      - {key: PORT, value: "8085"}
+`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if web := res.Services[0]; web.Port != 8085 || web.LatestDeployID == "" {
+		t.Errorf("the deploy answers port %d and latestDeployId %q, want 8085 and the first deploy", web.Port, web.LatestDeployID)
 	}
 }
