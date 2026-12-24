@@ -507,6 +507,30 @@ func TestMCPNestedArgumentsStateTheirLimits(t *testing.T) {
 		"create_api_key":              {"permissions.grants[].level": levels},
 		"update_api_key_permissions":  {"permissions.grants[].level": levels},
 	}
+	requireArgumentsState(t, want)
+}
+
+// TestMCPArgumentsStateWhatTheyReach holds the descriptions of arguments whose
+// effect goes past what their name suggests, where an agent that has only the
+// description causes an outage or gets the opposite of what it asked for
+// (w34-routine/585): an environment's inbound IP rules also decide who reaches
+// its websites, and a webhook's empty eventTypes subscribes to everything.
+func TestMCPArgumentsStateWhatTheyReach(t *testing.T) {
+	rules := []string{"web services", "static sites", "Postgres", "Key Value", "[] blocks every visitor to its websites and every external datastore connection"}
+	events := []string{"an empty list means every event type", "set enabled to false"}
+	requireArgumentsState(t, map[string]map[string][]string{
+		"create_environment":      {"ipAllowList": rules},
+		"update_environment":      {"ipAllowList": rules},
+		"create_webhook_endpoint": {"eventTypes": events},
+		"update_webhook_endpoint": {"eventTypes": events},
+	})
+}
+
+// requireArgumentsState fails unless every argument path of every /mcp tool in
+// want is listed with a description containing each of its strings. It empties
+// want as it goes.
+func requireArgumentsState(t *testing.T, want map[string]map[string][]string) {
+	t.Helper()
 	walkListedInputSchemas(t, func(endpoint, tool string, schema map[string]any) {
 		if endpoint != "/mcp" {
 			return
