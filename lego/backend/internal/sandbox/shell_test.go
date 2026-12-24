@@ -88,7 +88,7 @@ func TestShellAccessAnswersTheMintsGate(t *testing.T) {
 		t.Fatalf("a member's access = %+v, want ALLOWED", got)
 	}
 	f.svc.Authz = sensitiveDenyChecker{}
-	if got := f.svc.shellAccess(callerCtx(), g); got != deniedShell || got.Message != "You don't have permission to open a shell in this sandbox." {
+	if got := f.svc.shellAccess(callerCtx(), g); got.PermissionLevel != PermissionDenyRole || got.Message == nil || *got.Message != "You don't have permission to open a shell in this sandbox." {
 		t.Fatalf("a member without can_view_sensitive = %+v, want Render's denial", got)
 	}
 	if !slices.Equal(sshgateway.SandboxShellKeyActions, []core.KeyAction{core.KeySandboxesExec}) {

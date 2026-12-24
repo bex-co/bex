@@ -76,6 +76,7 @@ GQL Mutation.createSSHKey | create: the fields exist but have no earlier value t
 GQL Mutation.createSandbox | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createSandboxGroup | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createSandboxGroupCredential | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
+GQL Mutation.createSandboxShellSession | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createSandboxSnapshot | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createSavedSearch | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createService | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written

@@ -105,18 +105,18 @@ const (
 )
 
 // shellDeniedMessage is Render's drawer's refusal of a shell to a member who
-// may not open one.
-const shellDeniedMessage = "You don't have permission to open a shell in this sandbox."
+// may not open one; a variable, so a denial's message can point at it.
+var shellDeniedMessage = "You don't have permission to open a shell in this sandbox."
 
 // ShellPermission is Render's permission result: its level, and the message
 // a denial shows.
 type ShellPermission struct {
-	PermissionLevel string `json:"permissionLevel"`
-	Message         string `json:"message,omitempty"`
+	PermissionLevel string  `json:"permissionLevel"`
+	Message         *string `json:"message"`
 }
 
 // deniedShell is the level and message of a caller who may not open a shell.
-var deniedShell = ShellPermission{PermissionLevel: PermissionDenyRole, Message: shellDeniedMessage}
+var deniedShell = ShellPermission{PermissionLevel: PermissionDenyRole, Message: &shellDeniedMessage}
 
 // shellAccess is SandboxGroup.permissions.accessShell: whether the caller may
 // open a shell in the group's sandboxes, the gate CreateShellSession runs
@@ -150,12 +150,7 @@ var permissionResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "PermissionResult",
 	Fields: graphql.Fields{
 		"permissionLevel": gqlutil.Typed(graphql.NewNonNull(permissionLevelGQLEnum), func(p ShellPermission) any { return p.PermissionLevel }),
-		"message": gqlutil.StrField(func(p ShellPermission) any {
-			if p.Message == "" {
-				return nil
-			}
-			return p.Message
-		}),
+		"message":         gqlutil.StrField(func(p ShellPermission) any { return p.Message }),
 	},
 })
 
