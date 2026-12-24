@@ -62,12 +62,18 @@ type postgresArgs struct {
 	PostgresID string `json:"postgresId" jsonschema:"the immutable postgres id, as returned by list_postgres_instances"`
 }
 
-// suspendPostgresArgs carries the protected-environment confirmation phrase. It
-// is shared by the tools whose verb a protected environment guards — suspend,
-// and since w4/m127 failover — rather than advertised on every tool.
+// suspendPostgresArgs keeps the confirm argument older clients still send
+// (w8/187) on suspend_postgres instead of advertising it on every tool.
 type suspendPostgresArgs struct {
 	PostgresID string `json:"postgresId" jsonschema:"the immutable postgres id, as returned by list_postgres_instances"`
 	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
+}
+
+// failoverPostgresArgs is failover_postgres's input. Unlike a suspend, a
+// failover is open to a non-Admin in a protected environment (w8/187).
+type failoverPostgresArgs struct {
+	PostgresID string `json:"postgresId" jsonschema:"the immutable postgres id, as returned by list_postgres_instances"`
+	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
 }
 
 // createPostgresArgs mirrors the create body the REST/GraphQL surfaces accept
@@ -326,8 +332,8 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "failover_postgres",
 		Title:       "Fail over Postgres instance",
-		Description: "Trigger a planned failover (CNPG switchover) on an HA-enabled managed Postgres database. Promotes a standby to primary, dropping the current primary's connections. Mirrors Render's POST /postgres/{id}/failover. A database in a PROTECTED environment requires the exact confirmation phrase the refusal names.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendPostgresArgs) (*mcp.CallToolResult, struct {
+		Description: "Trigger a planned failover (CNPG switchover) on an HA-enabled managed Postgres database. Promotes a standby to primary, dropping the current primary's connections. Mirrors Render's POST /postgres/{id}/failover. A protected environment does not restrict it: anyone who may operate the database may fail it over, and no confirm phrase is needed.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in failoverPostgresArgs) (*mcp.CallToolResult, struct {
 		Accepted bool `json:"accepted"`
 	}, error) {
 		err := s.Failover(core.WithConfirm(ctx, in.Confirm), in.PostgresID)
@@ -471,9 +477,8 @@ type updatePostgresArgs struct {
 	IPAllowList            *[]core.IPAllowListEntry `json:"ipAllowList,omitempty" jsonschema:"replaces the external-endpoint CIDR allowlist with these {cidrBlock, description} entries; [] disables external connections, a nonempty list enables matching sources, omission preserves intent; an explicit public value wins"`
 	IPAllowListCidrs       *[]string                `json:"ipAllowListCidrs,omitempty" jsonschema:"the plain-CIDR-string form of ipAllowList, for callers with no descriptions to keep; setting both to conflicting values is rejected"`
 	ParameterOverrides     *map[string]string       `json:"parameterOverrides,omitempty" jsonschema:"no longer supported and refused if present (Render retired the field): set session defaults with SQL instead, as the database owner over a regular connection (query_render_postgres is read-only) — ALTER DATABASE <name> SET <parameter> = <value> or ALTER ROLE <role> SET <parameter> = <value>"`
-	// Confirm is the protected-environment phrase a rename or a version upgrade
-	// needs on a member of a protected environment (w4/m127).
-	Confirm string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
+	// Confirm is ignored: older clients still send it (w8/187).
+	Confirm string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment, where only a workspace Admin may change public or the IP allowlist"`
 	Public  *bool  `json:"public,omitempty" jsonschema:"expose (true) or withdraw (false) the external TLS endpoint; overrides publication inferred from ipAllowList in the same call. public:true with [] deliberately enables external access without resource-level IP restrictions; environment rules still apply"`
 	// ReadReplicas is REST's postgresPATCHInput.readReplicas (w5/m138).
 	ReadReplicas *[]ReadReplicaInput `json:"readReplicas,omitempty" jsonschema:"replaces the named read replica set with these {name} entries; [] removes every replica, omission leaves them unchanged"`

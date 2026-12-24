@@ -115,9 +115,9 @@ type updateKeyValueArgs struct {
 	PersistenceMode  *string                  `json:"persistenceMode,omitempty" jsonschema:"the durability setting: journal_snapshot (AOF + RDB, durable), snapshot (RDB only), or off (in-memory cache, lost on restart); underscore or hyphen forms both accepted. Changing it RESTARTS the store (unavailable for up to a minute), and a switch to or from off deletes every key"`
 	IPAllowList      *[]core.IPAllowListEntry `json:"ipAllowList,omitempty" jsonschema:"replaces the external-endpoint CIDR allowlist with these {cidrBlock, description} entries; [] disables external connections, a nonempty list enables matching sources, omission preserves intent; an explicit public value wins"`
 	IPAllowListCidrs *[]string                `json:"ipAllowListCidrs,omitempty" jsonschema:"the plain-CIDR-string form of ipAllowList, for callers with no descriptions to keep; setting both to conflicting values is rejected"`
-	// Confirm is the protected-environment phrase a durability, eviction or
-	// rename change needs on a member of a protected environment (w4/m127).
-	Confirm string `json:"confirm,omitempty" jsonschema:"exact confirmation phrase returned when a protected environment blocks a durability, eviction or rename change, or when a first enable of external access would restart a persistence-off store"`
+	// Confirm answers requireRestartConfirmation (w4/m233). No change in a
+	// protected environment asks for a phrase (w8/187).
+	Confirm string `json:"confirm,omitempty" jsonschema:"exact confirmation phrase returned by a KEY_VALUE_RESTART_CONFIRMATION_REQUIRED refusal, when a first enable of external access would restart a persistence-off store and delete every key; no other change asks for one"`
 	Public  *bool  `json:"public,omitempty" jsonschema:"expose (true) or withdraw (false) the external TLS endpoint; overrides publication inferred from ipAllowList in the same call. public:true with [] deliberately enables external access without resource-level IP restrictions; environment rules still apply"`
 	DryRun  bool   `json:"dryRun,omitempty" jsonschema:"if true, validate and preview without any writes"`
 }
@@ -231,7 +231,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			IPAllowListCidrs: in.IPAllowListCidrs,
 			Public:           in.Public,
 		}
-		// The protected-environment phrase reaches the dry-run too: it is the
+		// The restart confirmation phrase reaches the dry-run too: it is the
 		// real call stopped before its first write (w5/m116).
 		ctx = core.WithConfirm(ctx, in.Confirm)
 		update := s.UpdateKeyValue

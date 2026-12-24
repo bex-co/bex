@@ -102,20 +102,30 @@ func TestMCPSchemasHaveNoLeakedTagDirectives(t *testing.T) {
 
 func leakedTagDirectives(node any, path string) []string {
 	var found []string
-	switch n := node.(type) {
-	case map[string]any:
-		if desc, ok := n["description"].(string); ok && leakedTagDirectiveRe.MatchString(desc) {
+	walkDescriptions(node, path, func(path, desc string) {
+		if leakedTagDirectiveRe.MatchString(desc) {
 			found = append(found, path+"/description="+desc)
 		}
+	})
+	return found
+}
+
+// walkDescriptions visits every description in a schema tree with the path of
+// the node that carries it.
+func walkDescriptions(node any, path string, visit func(path, desc string)) {
+	switch n := node.(type) {
+	case map[string]any:
+		if desc, ok := n["description"].(string); ok {
+			visit(path, desc)
+		}
 		for key, child := range n {
-			found = append(found, leakedTagDirectives(child, path+"/"+key)...)
+			walkDescriptions(child, path+"/"+key, visit)
 		}
 	case []any:
 		for _, child := range n {
-			found = append(found, leakedTagDirectives(child, path)...)
+			walkDescriptions(child, path, visit)
 		}
 	}
-	return found
 }
 
 func TestLeakedTagDirectivesDetection(t *testing.T) {
@@ -138,6 +148,66 @@ func TestLeakedTagDirectivesDetection(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("leakedTagDirectives = %v, want %v", got, want)
+	}
+}
+
+// A protected environment asks nobody for a confirmation phrase (w8/187): it
+// refuses a non-Admin with PROTECTED_ENVIRONMENT_ADMIN_REQUIRED. A sentence that
+// names both must therefore say that no phrase is needed, or that confirm is
+// ignored.
+var (
+	protectedPhraseRe = regexp.MustCompile(`(?i)\bprotected\b.*\b(?:phrase|confirm\w*)\b|\b(?:phrase|confirm\w*)\b.*\bprotected\b`)
+	noPhraseNeededRe  = regexp.MustCompile(`(?i)\bno (?:confirm(?:ation)? )?phrase\b|\bconfirm is accepted for compatibility and ignored\b`)
+)
+
+// protectedPhraseRequests returns the sentences of text that ask for a
+// confirmation phrase in a protected environment.
+func protectedPhraseRequests(text string) []string {
+	var found []string
+	for sentence := range strings.SplitSeq(text, ". ") {
+		if protectedPhraseRe.MatchString(sentence) && !noPhraseNeededRe.MatchString(sentence) {
+			found = append(found, sentence)
+		}
+	}
+	return found
+}
+
+// TestMCPToolsAskForNoPhraseInAProtectedEnvironment guards w34-routine/562:
+// four tools kept describing the phrase after w8/187 retired it, two of them
+// beside a confirm argument that said it was ignored.
+func TestMCPToolsAskForNoPhraseInAProtectedEnvironment(t *testing.T) {
+	check := func(tool, where, text string) {
+		for _, sentence := range protectedPhraseRequests(text) {
+			t.Errorf("%s: %s asks for a confirmation phrase in a protected environment, which asks for none: %q", tool, where, sentence)
+		}
+	}
+	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
+		check(tool.Name, "description", tool.Description)
+	}
+	walkBexToolSchemas(t, func(tool, side string, tree any) {
+		walkDescriptions(tree, side, func(path, desc string) { check(tool, path, desc) })
+	})
+}
+
+func TestProtectedPhraseRequestDetection(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		asks bool
+	}{
+		// The four texts w34-routine/562 found.
+		{"Returns the services. A change to an EXISTING service that belongs to a protectedStatus=protected Environment (w6/m19) requires confirm — retry with the phrase from the error message. bex extension.", true},
+		{"A database in a PROTECTED environment requires the exact confirmation phrase the refusal names.", true},
+		{"exact confirmation phrase returned when a protected environment blocks a durability, eviction or rename change", true},
+		{"exact confirmation phrase returned by a protected-environment error when the sync overrides an existing service", true},
+
+		{"In a protectedStatus=protected Environment only a workspace Admin may delete (w8/187); no confirm phrase is needed.", false},
+		{"In a protectedStatus=protected environment only a workspace Admin may suspend; confirm is accepted for compatibility and ignored.", false},
+		{"Confirm with the user before you delete it. In a protected environment only a workspace Admin may.", false},
+		{"exact confirmation phrase returned by a KEY_VALUE_RESTART_CONFIRMATION_REQUIRED refusal", false},
+	} {
+		if got := protectedPhraseRequests(tc.text); (len(got) > 0) != tc.asks {
+			t.Errorf("protectedPhraseRequests(%q) = %q, want asks=%v", tc.text, got, tc.asks)
+		}
 	}
 }
 

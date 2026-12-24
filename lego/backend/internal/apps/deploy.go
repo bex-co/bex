@@ -174,12 +174,10 @@ type DeployRequest struct {
 	// apply, whose creates deployParsedStack previews before its first write
 	// (refuseStackCreates); nil when the caller previewed them itself.
 	currentActions []BlueprintPlanAction
-	// Confirm, when set, arms a direct-deploy-override on an EXISTING member
-	// service of a protectedStatus=protected Environment (w6/m19,
-	// apps/protection.go's requireUnprotected) — the phrase
-	// ProtectedConfirmation("deploy", name) for the specific service being
-	// overridden. Irrelevant (never checked) for a brand-new service or an
-	// unprotected one.
+	// Confirm is the takeover phrase (BlueprintTakeoverConfirmation) that moves
+	// a resource another Blueprint manages to the one being applied. An apply
+	// with no Blueprint ignores it, and a protected environment asks for no
+	// phrase (w8/187).
 	Confirm string
 }
 

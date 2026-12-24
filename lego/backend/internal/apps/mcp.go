@@ -171,7 +171,7 @@ type updateServiceArgs struct {
 	IPAllowList             *[]core.IPAllowListEntry `json:"ipAllowList,omitempty" jsonschema:"replaces the inbound allowlist for a web service or static site with these {cidrBlock, description} entries; [] blocks every public request, and Render's default rule {cidrBlock: 0.0.0.0/0, description: everywhere} allows all again"`
 	IPAllowListCidrs        *[]string                `json:"ipAllowListCidrs,omitempty" jsonschema:"the plain-CIDR-string form of ipAllowList, for callers with no descriptions to keep; setting both to conflicting values is rejected"`
 	Autoscaling             *autoscalingArg          `json:"autoscaling,omitempty" jsonschema:"enable or update autoscaling: the operator holds the target utilization by moving replicas within [minInstances, maxInstances]. Needs a paid compute plan and a Pro workspace plan or higher (PLAN_FEATURE_REQUIRED below Pro). Use disable_autoscaling to turn it off"`
-	Confirm                 string                   `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
+	Confirm                 string                   `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment, where only a workspace Admin may change maintenanceMode or the IP allowlist"`
 
 	// PreviewNotificationsEnabled is the rest of Render's per-service
 	// notification override (w9/112), beside notificationsToSend.
@@ -746,7 +746,7 @@ type deployArgs struct {
 	Repo    string `json:"repo,omitempty" jsonschema:"git repository URL to deploy (overrides the repo in bexYaml, if any)"`
 	Branch  string `json:"branch,omitempty" jsonschema:"branch to deploy (overrides the branch in bexYaml, if any)"`
 	BexYAML string `json:"bexYaml" jsonschema:"the project's render.yaml Blueprint manifest. May declare a whole stack: services: (web/worker/cron) + databases:, wired by fromDatabase env references. One call converges all of it; validation is all-or-nothing; re-applying an unchanged file is a no-op"`
-	Confirm string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
+	Confirm string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
 }
 
 // renderStack is the deploy tool's result for a multi-resource render.yaml: the
@@ -789,7 +789,7 @@ type listBlueprintsArgs struct {
 type syncBlueprintArgs struct {
 	ID       string `json:"id" jsonschema:"the blueprint id (exs-…, or the legacy blp-…), as returned by list_blueprints or a prior deploy call"`
 	BexYAML  string `json:"bexYaml,omitempty" jsonschema:"optional updated render.yaml content to store and apply; omit to pull from Git (or re-apply the stored manifest when the Blueprint has no repo). Mutually exclusive with commitId"`
-	Confirm  string `json:"confirm,omitempty" jsonschema:"exact confirmation phrase returned by a protected-environment error when the sync overrides an existing service"`
+	Confirm  string `json:"confirm,omitempty" jsonschema:"exact confirmation phrase returned by a BLUEPRINT_RESOURCE_CONFLICT refusal (takeover blueprint exs-…): it takes over the resources in this file that the named Blueprint manages, so this Blueprint manages them from then on"`
 	CommitID string `json:"commitId,omitempty" jsonschema:"optional immutable commit SHA from preview_blueprint.commitId — when set, sync applies that revision and never re-resolves the branch tip; omit to resolve HEAD (default / auto-sync semantics)"`
 	Path     string `json:"path,omitempty" jsonschema:"required with commitId: the Blueprint path that was reviewed (must still match the Blueprint's configured path)"`
 	Repo     string `json:"repo,omitempty" jsonschema:"optional with commitId: the repo URL that was reviewed (must CanonicalRepo-match the Blueprint)"`
@@ -1263,7 +1263,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "deploy",
 		Title:       "Deploy Blueprint stack",
-		Description: "Deploy a project from a git repo and render.yaml content in one call. A Blueprint may declare a whole stack — several services (web/worker/cron) plus managed databases, wired by fromDatabase env references — and one call converges all of it, databases first. Validation is all-or-nothing: one invalid entry rejects the whole deploy. Re-applying unchanged content is an idempotent no-op (changed services redeploy, unchanged ones don't). Returns the services (poll each to a live url via get_service) and databases (poll via get_postgres). A change to an EXISTING service that belongs to a protectedStatus=protected Environment (w6/m19) requires confirm — retry with the phrase from the error message. bex extension (pillar 4, deploy-from-chat at stack scale).",
+		Description: "Deploy a project from a git repo and render.yaml content in one call. A Blueprint may declare a whole stack — several services (web/worker/cron) plus managed databases, wired by fromDatabase env references — and one call converges all of it, databases first. Validation is all-or-nothing: one invalid entry rejects the whole deploy. Re-applying unchanged content is an idempotent no-op (changed services redeploy, unchanged ones don't). Returns the services (poll each to a live url via get_service) and databases (poll via get_postgres). In a protectedStatus=protected Environment only a workspace Admin may create or move a resource, or change environment variables, maintenance mode or inbound IP rules (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED); other changes to an existing service need no Admin, and no confirm phrase is needed. bex extension (pillar 4, deploy-from-chat at stack scale).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deployArgs) (*mcp.CallToolResult, renderStack, error) {
 		res, err := s.DeployStack(ctx, DeployRequest{Repo: in.Repo, Branch: in.Branch, Manifest: in.BexYAML, Confirm: in.Confirm})
 		if err != nil {

@@ -23,8 +23,10 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// ProtectedConfirmation is the exact phrase required to perform verb on a Key
-// Value instance in a protected Environment.
+// ProtectedConfirmation is the exact phrase that confirms verb on a Key Value
+// instance. Only "clear" is asked for, by the restart that empties a store with
+// persistence off (requireRestartConfirmation); a protected environment asks
+// for none (w8/187).
 func ProtectedConfirmation(verb, name string) string {
 	return "sudo " + verb + " key value " + name
 }

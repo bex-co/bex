@@ -77,15 +77,15 @@ type triggerDeployArgs struct {
 	// ClearCache is a boolean on Render's MCP server (w5/m145); bex also keeps
 	// accepting its REST clear|do_not_clear spelling.
 	ClearCache any    `json:"clearCache,omitempty" jsonschema:"true clears the build cache (Render's MCP boolean); the REST strings clear and do_not_clear are also accepted. With the build cache on, as it is in every bex workspace, clearing deletes the service's cached build layers, rebuilds without them, and caches the fresh build for later deploys."`
-	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
+	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
 }
 
 // rollbackDeployArgs is rollback_deploy's input: getDeployArgs plus the
-// protected-environment confirmation (w4/m176).
+// confirm argument older clients still send (w8/187).
 type rollbackDeployArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
 	DeployID  string `json:"deployId" jsonschema:"the deploy id (dep-…), as returned by list_deploys"`
-	Confirm   string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
+	Confirm   string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: no phrase is needed in a protected environment"`
 }
 
 type serviceArgs struct {
