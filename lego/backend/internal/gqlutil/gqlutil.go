@@ -593,9 +593,9 @@ func OwnerScoped(p graphql.ResolveParams) context.Context {
 }
 
 // StringList coerces a `[String]` argument value ([]any from graphql-go) into
-// []string, skipping non-string entries. Nil or absent => nil. Shared by the
-// CIDR-allowlist arguments (setDatabaseIpAllowList, setKeyValueIpAllowList,
-// create seeds).
+// []string. Nil or absent => nil. Every item is a string: graphql-go refuses
+// any other value, and the API refuses a null item before a resolver runs
+// (nullListItemErrors in internal/api), so a replaced list never loses one.
 func StringList(arg any) []string {
 	raw, ok := arg.([]any)
 	if !ok {

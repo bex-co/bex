@@ -56,9 +56,7 @@ func (s *Server) runGraphQLOn(ctx context.Context, schema graphql.Schema, body g
 		result = &graphql.Result{Errors: gqlerrors.FormatErrors(parseErr)}
 	} else if v := graphql.ValidateDocument(&schema, doc, rules); !v.IsValid {
 		result = &graphql.Result{Errors: v.Errors}
-	} else if errs := booleanVariableErrors(schema, selectGraphQLOperation(operationDefinitions(doc), body.OperationName), body.Variables); len(errs) > 0 {
-		result = &graphql.Result{Errors: errs}
-	} else if errs := nullPartialUpdateErrors(doc, selectGraphQLOperation(operationDefinitions(doc), body.OperationName), body.Variables); len(errs) > 0 {
+	} else if errs := graphqlArgumentErrors(schema, doc, body); len(errs) > 0 {
 		result = &graphql.Result{Errors: errs}
 	} else {
 		result = graphql.Execute(graphql.ExecuteParams{
@@ -75,6 +73,19 @@ func (s *Server) runGraphQLOn(ctx context.Context, schema graphql.Schema, body g
 	return result
 }
 
+// graphqlArgumentErrors refuses the argument values graphql-go's validation
+// admits and a resolver would misread, one check at a time.
+func graphqlArgumentErrors(schema graphql.Schema, doc *ast.Document, body graphqlRequestBody) []gqlerrors.FormattedError {
+	op := selectGraphQLOperation(operationDefinitions(doc), body.OperationName)
+	if errs := booleanVariableErrors(schema, op, body.Variables); len(errs) > 0 {
+		return errs
+	}
+	if errs := nullPartialUpdateErrors(doc, op, body.Variables); len(errs) > 0 {
+		return errs
+	}
+	return nullListItemErrors(schema, doc, op, body.Variables)
+}
+
 // operationDefinitions is the document's operations, in order.
 func operationDefinitions(doc *ast.Document) []*ast.OperationDefinition {
 	var ops []*ast.OperationDefinition
@@ -84,6 +95,17 @@ func operationDefinitions(doc *ast.Document) []*ast.OperationDefinition {
 		}
 	}
 	return ops
+}
+
+// fragmentDefinitions is the document's named fragments, by name.
+func fragmentDefinitions(doc *ast.Document) map[string]*ast.FragmentDefinition {
+	fragments := map[string]*ast.FragmentDefinition{}
+	for _, def := range doc.Definitions {
+		if f, ok := def.(*ast.FragmentDefinition); ok && f.Name != nil {
+			fragments[f.Name.Value] = f
+		}
+	}
+	return fragments
 }
 
 // graphqlPartialUpdateArgs names, for each partial-update mutation, the
@@ -123,12 +145,7 @@ func nullPartialUpdateErrors(doc *ast.Document, op *ast.OperationDefinition, var
 	if op == nil || op.Operation != ast.OperationTypeMutation {
 		return nil
 	}
-	fragments := map[string]*ast.FragmentDefinition{}
-	for _, def := range doc.Definitions {
-		if f, ok := def.(*ast.FragmentDefinition); ok && f.Name != nil {
-			fragments[f.Name.Value] = f
-		}
-	}
+	fragments := fragmentDefinitions(doc)
 	var errs []gqlerrors.FormattedError
 	visited := map[string]bool{}
 	var walk func(set *ast.SelectionSet)
