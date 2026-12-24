@@ -583,6 +583,29 @@ func TestFailureTailKeepsTheEnd(t *testing.T) {
 	}
 }
 
+// The tail lands in the Build condition's message, which bex-api copies onto
+// the deploy row's failure_reason text column: Postgres refuses NUL and
+// invalid UTF-8 there (SQLSTATE 22021), so a build whose output carried
+// either would never close its row. The tail must make the storable cut
+// under the cap and over it alike (core.BoundText's rule in bex-api).
+func TestFailureTailDropsNulAndInvalidUTF8(t *testing.T) {
+	for name, in := range map[string]string{
+		"under the cap": "boom\x00\xff\uFFFD end",
+		"over the cap":  strings.Repeat("x", failureTailBytes+10) + "\x00\xfftail",
+	} {
+		got := failureTail(in)
+		if strings.ContainsRune(got, 0) {
+			t.Errorf("%s: tail carries NUL: %q", name, got)
+		}
+		if got != strings.ToValidUTF8(got, "") {
+			t.Errorf("%s: tail is not valid UTF-8: %q", name, got)
+		}
+	}
+	if got := failureTail("boom\x00end"); got != "boomend" {
+		t.Errorf("tail = %q, want the NUL dropped", got)
+	}
+}
+
 func TestBuildCreatesJobWhenAbsentAndReportsNonTerminal(t *testing.T) {
 	// No pre-seeded Job: EnsureBuild creates it and returns immediately (ADR060
 	// §D1 non-blocking — no wait loop). The fresh Job has no pod, so it reports a

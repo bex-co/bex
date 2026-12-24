@@ -104,6 +104,18 @@ func TestPGStallReasonTimesThePortScan(t *testing.T) {
 	if since, until := scan(); !since.Equal(*first) || !until.Equal(*end) {
 		t.Fatalf("after the scan: scan = (%v, %v), want (%v, %v) kept", since, until, first, end)
 	}
+
+	// A diagnosis quoting a condition message with NUL or invalid UTF-8
+	// must still store: stall_reason is a text column, and the write drops
+	// the unstorable bytes instead of failing every pass.
+	stall("bad\x00reason\xff")
+	d, err := st.GetDeploy(ctx, app.ID, app.FirstDeployID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.StallReason != "badreason" {
+		t.Fatalf("stall reason = %q, want the NUL and invalid byte dropped", d.StallReason)
+	}
 }
 
 // w8/388: the first finding a running scan reports is recorded with its

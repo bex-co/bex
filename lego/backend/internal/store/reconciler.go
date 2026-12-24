@@ -1685,7 +1685,18 @@ func deployStartedAt(cur *appv1alpha1.App, open Deploy, status string) *time.Tim
 // operator's durable status.preDeploy verdict first, for the same two reasons
 // (w1/m149); rollout failures keep reading the matching generation's Ready
 // condition.
+// deployCloseFailureReason is deployCloseFailureReasonFrom made storable:
+// the reason is written to the deploys.failure_reason text column, which
+// Postgres refuses to hold NUL or invalid UTF-8 (SQLSTATE 22021) — and a
+// condition message quoting a container's output can carry either, which
+// would fail the transition every pass and leave the row open forever.
+// BoundText with the message's own length drops only those bytes.
 func deployCloseFailureReason(cur *appv1alpha1.App, open Deploy, status string, matchesObservedRelease bool) (string, string) {
+	msg, code := deployCloseFailureReasonFrom(cur, open, status, matchesObservedRelease)
+	return core.BoundText(msg, len(msg)), code
+}
+
+func deployCloseFailureReasonFrom(cur *appv1alpha1.App, open Deploy, status string, matchesObservedRelease bool) (string, string) {
 	switch {
 	case status == DeployBuildFailed:
 		if msg, _ := recordedBuildFailure(cur, open.Generation); msg != "" {

@@ -88,9 +88,13 @@ func TestPGDeployQueuedWaitsKeepEachWaitOnceWhileQueued(t *testing.T) {
 	}
 	add(kv)
 	add(db)
+	// A wait message quoting a condition message with NUL or invalid UTF-8
+	// must still store: queued_waits is jsonb, which refuses both.
+	bad := DeployQueuedWait{Reason: appv1alpha1.ReasonServicePending, Message: "badwait"}
+	add(DeployQueuedWait{Reason: appv1alpha1.ReasonServicePending, Message: "bad\x00wait\xff"})
 	got := read()
-	if !slices.Equal(got.QueuedWaits, []DeployQueuedWait{db, kv}) {
-		t.Fatalf("queued waits = %+v, want [%+v %+v]", got.QueuedWaits, db, kv)
+	if !slices.Equal(got.QueuedWaits, []DeployQueuedWait{db, kv, bad}) {
+		t.Fatalf("queued waits = %+v, want [%+v %+v %+v]", got.QueuedWaits, db, kv, bad)
 	}
 	if !got.UpdatedAt.Equal(before.UpdatedAt) {
 		t.Errorf("a wait moved updated_at from %v to %v", before.UpdatedAt, got.UpdatedAt)
@@ -100,7 +104,7 @@ func TestPGDeployQueuedWaitsKeepEachWaitOnceWhileQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	add(DeployQueuedWait{Reason: appv1alpha1.ReasonServicePending, Message: "Waiting for linked service srv-x to go live"})
-	if got := read(); got.Status != DeployUpdateInProgress || !slices.Equal(got.QueuedWaits, []DeployQueuedWait{db, kv}) {
-		t.Fatalf("after the start: status %q waits %+v, want update_in_progress keeping [%+v %+v]", got.Status, got.QueuedWaits, db, kv)
+	if got := read(); got.Status != DeployUpdateInProgress || !slices.Equal(got.QueuedWaits, []DeployQueuedWait{db, kv, bad}) {
+		t.Fatalf("after the start: status %q waits %+v, want update_in_progress keeping [%+v %+v %+v]", got.Status, got.QueuedWaits, db, kv, bad)
 	}
 }
