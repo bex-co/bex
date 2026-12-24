@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -176,6 +177,74 @@ func TestTheCarrierHoldsWhatExtractCopiesFromTheWholeImage(t *testing.T) {
 	}
 }
 
+// A socket in the publish directory reaches extract as a FIFO of the same
+// name (w8-routine/497). BuildKit's COPY --from writes a socket as an empty
+// regular file, which the upload published as an empty object, and keeps a
+// FIFO, which the upload leaves out and names as not a regular file
+// (staticpublish's TestUploadLeavesOutWhatHoldsNothingToStoreAndListsIt).
+// The build's own FIFO and every other entry are copied as they are, and a
+// name a shell would split or read as an option is replaced whole.
+func TestTheCarrierStagesASocketAsAFIFO(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash unavailable")
+	}
+	o := carrierOptions("pub")
+	end, carried := nativeStaticCarrier(o)
+	if !carried {
+		t.Fatal("publish path pub kept the whole image")
+	}
+	tmp := t.TempDir()
+	workdir, out := filepath.Join(tmp, "whole"), filepath.Join(tmp, "out")
+	pub := filepath.Join(workdir, "pub")
+	writeFile(t, filepath.Join(pub, "index.html"), "i")
+	writeFile(t, filepath.Join(pub, "sub", "page.html"), "p")
+	sockets := []string{"qa2.sock", "sub/qa3.sock", "sub/-x 'q' \"d\" $HOME\n*.sock"}
+	for _, rel := range sockets {
+		bindSocket(t, filepath.Join(pub, filepath.FromSlash(rel)))
+	}
+	if err := syscall.Mkfifo(filepath.Join(pub, "sub", "qa4.fifo"), 0o644); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	cmd := exec.Command("bash", "-c", strings.ReplaceAll(stagingScript(t, end), nativeStaticOutDir, out))
+	cmd.Dir = workdir
+	if said, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("staging: %v\n%s", err, said)
+	}
+	carrierWorkdir := out + nativeSourceDir(o)
+	must(t, os.MkdirAll(carrierWorkdir, 0o755))
+	want, _ := extractFrom(t, workdir, "pub")
+	for _, rel := range sockets {
+		i := slices.Index(want, "s "+rel)
+		if i < 0 {
+			t.Fatalf("the whole image's extract holds no socket %q: %q", rel, want)
+		}
+		want[i] = "p " + rel
+	}
+	if !slices.Contains(want, "p sub/qa4.fifo") || !slices.Contains(want, "f index.html i") {
+		t.Fatalf("the whole image's extract = %q, want the FIFO and index.html", want)
+	}
+	if got, _ := extractFrom(t, carrierWorkdir, "pub"); !slices.Equal(got, want) {
+		t.Fatalf("extract from the carrier = %q, want the whole image's with each socket a FIFO, %q", got, want)
+	}
+}
+
+// bindSocket leaves a Unix socket at path, as a server a build started and
+// did not stop does. A socket's address holds at most 108 bytes, so it binds
+// in a short directory and is moved into place.
+func bindSocket(t *testing.T, path string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sock")
+	must(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	must(t, err)
+	defer func() { _ = syscall.Close(fd) }()
+	short := filepath.Join(dir, "s")
+	must(t, syscall.Bind(fd, &syscall.SockaddrUnix{Name: short}))
+	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must(t, os.Rename(short, path))
+}
+
 // stagingScript is the shell the carrier's exec-form staging step runs.
 func stagingScript(t *testing.T, end string) string {
 	t.Helper()
@@ -189,7 +258,7 @@ func stagingScript(t *testing.T, end string) string {
 }
 
 // extractFrom runs extract in workdir and lists what it copied: each entry's
-// type, path, and its bytes or link target.
+// type, path, and a file's bytes or a link's target.
 func extractFrom(t *testing.T, workdir, publishPath string) ([]string, int) {
 	t.Helper()
 	out := t.TempDir()
@@ -215,6 +284,10 @@ func extractFrom(t *testing.T, workdir, publishPath string) ([]string, int) {
 			tree = append(tree, "l "+rel+" -> "+target)
 		case info.IsDir():
 			tree = append(tree, "d "+rel)
+		case info.Mode()&os.ModeNamedPipe != 0:
+			tree = append(tree, "p "+rel)
+		case info.Mode()&os.ModeSocket != 0:
+			tree = append(tree, "s "+rel)
 		default:
 			b, _ := os.ReadFile(p)
 			tree = append(tree, "f "+rel+" "+string(b))

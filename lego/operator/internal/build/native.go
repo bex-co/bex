@@ -638,6 +638,12 @@ const (
 // real and ".." is lexical. A publish directory that does not exist stages
 // nothing, so extract still fails in Render's sentence for it. The path rides
 // in an exec-form RUN, so no character of it reaches the Dockerfile parser.
+//
+// A socket in the staged copy becomes a FIFO of the same name
+// (nativeStaticSocketsAsFIFOs, w8-routine/497): BuildKit's COPY --from writes
+// a socket as an empty regular file, which the upload would publish, and
+// keeps a FIFO, which the upload leaves out and names as not a regular file,
+// as it does the socket.
 func nativeStaticCarrier(o Options) (end string, carried bool) {
 	dirs, ok := nativeStaticCarriedDirs(o)
 	if !ok {
@@ -652,12 +658,17 @@ func nativeStaticCarrier(o Options) (end string, carried bool) {
 		made[i] = shellSingleQuote(nativeStaticOutDir + dir)
 	}
 	script := "mkdir -p " + nativeStaticOutDir + " && if [ -d " + shellSingleQuote(src) + " ]; then mkdir -p " +
-		strings.Join(made, " ") + " && cp -a " + shellSingleQuote(src+"/.") + " " + made[len(made)-1] + "/; fi"
+		strings.Join(made, " ") + " && cp -a " + shellSingleQuote(src+"/.") + " " + made[len(made)-1] + "/ && " + nativeStaticSocketsAsFIFOs + "; fi"
 	return "RUN " + shellJSON(script) + "\n" +
 		"FROM " + nativePreparerImage + "\n" +
 		"WORKDIR " + nativeSourceDir(o) + "\n" +
 		"COPY --from=" + nativeStaticBuildStage + " " + nativeStaticOutDir + "/ /\n", true
 }
+
+// nativeStaticSocketsAsFIFOs replaces each socket under nativeStaticOutDir
+// with a FIFO of the same name. find passes every path whole, so no name is
+// split or read as an option.
+const nativeStaticSocketsAsFIFOs = "find " + nativeStaticOutDir + ` -type s -exec sh -c 'for f do rm -f "$f" && mkfifo "$f" || exit; done' bex-sockets {} +`
 
 // nativeStaticCarriedDirs is every directory a static site's publish path
 // names from the image's working directory, as a lexical walk where ".."
