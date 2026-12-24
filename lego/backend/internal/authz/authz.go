@@ -75,11 +75,23 @@ func (o *openfgaChecker) Check(ctx context.Context, subject, relation, object st
 	if allowed, ok := o.cache.Get(key); ok {
 		return allowed, nil // only positives are ever put
 	}
+	return o.checkMissed(ctx, key, subject, relation, object)
+}
+
+// checkMissed is Check past its cache miss: it joins the identical check in
+// flight, or starts one.
+func (o *openfgaChecker) checkMissed(ctx context.Context, key, subject, relation, object string) (bool, error) {
 	// The epoch is part of the coalescing key: a Check that starts after a
 	// revoke completed must not join a call issued before it, whose answer
 	// predates the revoke and would be handed back as this caller's decision.
 	epoch := o.revokeGeneration()
 	v, err, _ := o.group.Do(strconv.FormatUint(epoch, 10)+"\x00"+key, func() (any, error) {
+		// An identical check may have cached its positive and left the group
+		// since this caller's miss. A revoke evicts what it invalidates, so a
+		// hit here is as current as a hit in Check.
+		if allowed, ok := o.cache.Get(key); ok {
+			return allowed, nil
+		}
 		allowed, err := o.checkUpstream(ctx, subject, relation, object)
 		if err == nil && allowed {
 			o.cachePositive(key, epoch)

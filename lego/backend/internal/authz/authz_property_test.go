@@ -222,6 +222,52 @@ func TestConcurrentIdenticalChecksCoalesceIntoOneUpstreamCall(t *testing.T) {
 	}
 }
 
+// TestCheckPausedAfterItsMissUsesTheAnswerCachedMeanwhile forces the order the
+// test above meets only now and then: a check misses the cache and is paused
+// until an identical one has cached its answer and left the group. It must use
+// that answer, unless a revoke has evicted it in between.
+func TestCheckPausedAfterItsMissUsesTheAnswerCachedMeanwhile(t *testing.T) {
+	const subject = "user:a"
+	object := core.WorkspaceObject("tea-a")
+	key := subject + "\x00" + core.RelCanView + "\x00" + object
+
+	for _, tc := range []struct {
+		name       string
+		revoke     bool
+		wantOK     bool
+		wantChecks int
+	}{
+		{name: "answer still cached", wantOK: true, wantChecks: 1},
+		{name: "answer revoked", revoke: true, wantOK: false, wantChecks: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &fgaStub{answer: allowAll}
+			chk := newStubChecker(t, stub)
+			ctx := context.Background()
+
+			if ok, err := chk.Check(ctx, subject, core.RelCanView, object); err != nil || !ok {
+				t.Fatalf("check during the pause = %v/%v", ok, err)
+			}
+			if _, ok := chk.cache.Get(key); !ok {
+				t.Fatal("the check during the pause did not cache its positive under key")
+			}
+			if tc.revoke {
+				if err := chk.RevokeWorkspaceMember(ctx, "tea-a", subject, "developer"); err != nil {
+					t.Fatalf("revoke: %v", err)
+				}
+				stub.setAnswer(denyAll)
+			}
+
+			if ok, err := chk.checkMissed(ctx, key, subject, core.RelCanView, object); err != nil || ok != tc.wantOK {
+				t.Fatalf("resumed check = %v/%v, want %v", ok, err, tc.wantOK)
+			}
+			if got := stub.checkCount(); got != tc.wantChecks {
+				t.Fatalf("upstream checks = %d, want %d", got, tc.wantChecks)
+			}
+		})
+	}
+}
+
 func TestConcurrentDistinctChecksDoNotCoalesce(t *testing.T) {
 	stub := &fgaStub{answer: allowAll}
 	chk := newStubChecker(t, stub)
