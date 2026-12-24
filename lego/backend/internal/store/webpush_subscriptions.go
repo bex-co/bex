@@ -58,6 +58,10 @@ type WebPushSubscription struct {
 // It never serves two members: registering it revokes any other's, in every
 // workspace. The digest lock orders registrations of one endpoint, because no
 // index can hold that rule.
+//
+// created_at starts the stretch the browser may be alerted for: registering a
+// revoked browser again (a sign-in after a sign-out) restarts it, so nothing
+// from the time between is shown, and refreshing an active one keeps it.
 func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubscription) (WebPushSubscription, error) {
 	digest := pushTokenDigest("webpush", sub.Endpoint)
 	tx, err := s.Pool.Begin(ctx)
@@ -111,6 +115,8 @@ func (s *PGStore) UpsertWebPushSubscription(ctx context.Context, sub WebPushSubs
 			auth = EXCLUDED.auth,
 			endpoint_digest = EXCLUDED.endpoint_digest,
 			preference_id = EXCLUDED.preference_id,
+			created_at = CASE WHEN webpush_subscriptions.revoked_at IS NULL
+				THEN webpush_subscriptions.created_at ELSE now() END,
 			revoked_at = NULL,
 			updated_at = now(),
 			last_registered_at = now()

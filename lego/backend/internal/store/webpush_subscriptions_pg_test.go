@@ -181,3 +181,39 @@ func TestPGStoreWebPushBrowserInSeveralWorkspaces(t *testing.T) {
 		t.Fatalf("a revoked browser is still active in %v", got)
 	}
 }
+
+// Alerts are for what happens while the browser is registered: signing in
+// again starts a new stretch, and a refresh keeps the one it has.
+func TestPGStoreWebPushRegistrationStretch(t *testing.T) {
+	st, _ := byIDRoutingStore(t)
+	ctx := context.Background()
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	alice := "webpush-stretch-" + stamp
+	tenant, err := st.CreateWorkspace(ctx, "webpush-stretch-"+stamp, PlanHobby, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
+	register := func() WebPushSubscription {
+		t.Helper()
+		sub, err := st.UpsertWebPushSubscription(ctx, WebPushSubscription{
+			TenantID: tenant.ID, Subject: alice, BrowserID: "wp-alice",
+			Endpoint: "https://push.example.com/stretch-" + stamp, P256dh: "BNpg", Auth: "authsecret16bytes",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sub
+	}
+	first := register()
+	if refreshed := register(); !refreshed.CreatedAt.Equal(first.CreatedAt) {
+		t.Errorf("a refresh moved created_at from %v to %v", first.CreatedAt, refreshed.CreatedAt)
+	}
+	if ok, err := st.RevokeWebPushSubscription(ctx, tenant.ID, alice, "wp-alice"); err != nil || !ok {
+		t.Fatalf("revoke = %v, %v", ok, err)
+	}
+	again := register()
+	if !again.CreatedAt.After(first.CreatedAt) || !again.CreatedAt.Equal(again.LastRegisteredAt) {
+		t.Errorf("registering again: created_at = %v, first %v, registered %v", again.CreatedAt, first.CreatedAt, again.LastRegisteredAt)
+	}
+}

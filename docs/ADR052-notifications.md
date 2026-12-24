@@ -77,6 +77,8 @@ Three adjacent email streams share the mailer but are **not** part of this polic
 
 A browser has one push subscription, so one endpoint, and it can be registered in several of its member's workspaces, once in each (2026-12-23). An endpoint still serves one member: registering it for another revokes the first member's registrations in every workspace. The dashboard's **Enable in this browser** covers the selected workspace, and its Mobile push panel shows and saves the member's policy in that workspace, the one that filters its alerts (2026-12-24).
 
+A web push has no receipt, so its completion closes the delivery at once: it sets `accepted_at` with `delivered_at`, and the claim skips accepted rows. Migration 0452 closed the rows delivered before it, and its trigger closes one that an older bex-api completes during a rolling update (2026-12-24). A browser is alerted only for what happens while it is registered: registering it again after a sign-out restarts its `createdAt`, and an event from before that is not sent to it.
+
 ### D5 — Honest disabled states, everywhere
 
 Every dependency is optional and degrades loudly-or-quietly but never wrongly: store nil ⇒ settings/webhook verbs 503 (`ErrEventsUnavailable`/`ErrWebhooksUnavailable`); mailer nil (either `BEX_SMTP_*` unset) ⇒ email paths no-op with a log line; Expo Secret absent ⇒ no Expo transport is constructed and `pushNotificationsAvailable=false`; VAPID Secret absent ⇒ no web-push transport and `webPushAvailable=false` (distinct from Expo so native stays byte-identical). The dashboard renders explicit “not configured” copy rather than a silently dead toggle. `BEX_WEBHOOK_BACKOFF` compresses the retry schedule for verification only.

@@ -367,3 +367,176 @@ func TestPGStorePushDeliveryQueue(t *testing.T) {
 		t.Fatalf("failed batch moved cursor to %v, err %v", at, err)
 	}
 }
+
+// completeAsBeforeMigration0452 is CompletePushDelivery's statement in the
+// bex-api that can still run beside this one during a rolling update.
+const completeAsBeforeMigration0452 = `
+	UPDATE push_deliveries
+	SET delivered_at = $6, last_attempted_at = $6, attempt_count = attempt_count + 1,
+	    claimed_until = NULL
+	WHERE tenant_id = $1 AND subject = $2 AND device_id = $3
+	  AND source_event_key = $4 AND claimed_until = $5
+	  AND accepted_at IS NULL AND failed_at IS NULL AND delivered_at IS NULL`
+
+func TestPGStoreCompletedPushDeliveryIsNeverClaimedAgain(t *testing.T) {
+	st, pool := byIDRoutingStore(t)
+	ctx := context.Background()
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	subject := "push-complete-" + stamp
+	tenant, err := st.CreateWorkspace(ctx, "push-complete-"+stamp, PlanHobby, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
+	if _, err := st.UpsertWebPushSubscription(ctx, WebPushSubscription{
+		TenantID: tenant.ID, Subject: subject, BrowserID: "wp-browser",
+		Endpoint: "https://push.example.com/complete-" + stamp, P256dh: "BNpg", Auth: "authsecret16bytes",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertDevicePushSubscription(ctx, DevicePushSubscription{
+		TenantID: tenant.ID, Subject: subject, DeviceID: "phone", SessionID: "session",
+		Provider: "expo", Platform: "ios", Token: "ExponentPushToken[complete-" + stamp + "]",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	enqueue := func(t *testing.T, source string) {
+		t.Helper()
+		n := validPushNotificationForTest(tenant.ID, subject, ids.New(ids.Service), now)
+		n.SourceEventKey = source
+		n.EventID = ids.Derive(ids.Event, tenant.ID, subject, source)
+		if err := st.EnqueuePushNotifications(ctx, []PushNotificationBatchItem{
+			{Notification: n, DeviceIDs: []string{"wp-browser", "phone"}},
+		}, now, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func(t *testing.T, at time.Time) []DuePushDelivery {
+		t.Helper()
+		due, err := st.ClaimDuePushDeliveries(ctx, at, at.Add(time.Minute), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return due
+	}
+	wantClosed := func(t *testing.T) {
+		t.Helper()
+		later := now.Add(24 * time.Hour)
+		if due := claim(t, later); len(due) != 0 {
+			t.Errorf("claimed %d completed deliveries again", len(due))
+		}
+		if due, err := st.ClaimDuePushReceipts(ctx, later, later.Add(time.Minute), 10); err != nil || len(due) != 0 {
+			t.Errorf("receipt claims = %d, %v, want none", len(due), err)
+		}
+	}
+
+	t.Run("completed by this version", func(t *testing.T) {
+		// Without the trigger, which would hide a completion that forgets
+		// accepted_at.
+		if _, err := pool.Exec(ctx, `ALTER TABLE push_deliveries DISABLE TRIGGER push_deliveries_close_delivered`); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := pool.Exec(ctx, `ALTER TABLE push_deliveries ENABLE TRIGGER push_deliveries_close_delivered`); err != nil {
+				t.Error(err)
+			}
+		}()
+		before, err := st.PushDeliveryStats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enqueue(t, "this-version")
+		due := claim(t, now)
+		if len(due) != 2 {
+			t.Fatalf("claimed %d deliveries, want 2", len(due))
+		}
+		for _, d := range due {
+			if done, err := st.CompletePushDelivery(ctx, d, now); err != nil || !done {
+				t.Fatalf("complete %s = %v, %v", d.DeviceID, done, err)
+			}
+		}
+		wantClosed(t)
+		after, err := st.PushDeliveryStats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Pending != before.Pending || after.Terminal != before.Terminal+2 {
+			t.Errorf("stats went from %+v to %+v, want two more terminal rows only", before, after)
+		}
+	})
+
+	t.Run("completed by an older version beside this one", func(t *testing.T) {
+		enqueue(t, "older-version")
+		due := claim(t, now)
+		if len(due) != 2 {
+			t.Fatalf("claimed %d deliveries, want 2", len(due))
+		}
+		for _, d := range due {
+			if _, err := pool.Exec(ctx, completeAsBeforeMigration0452,
+				d.TenantID, d.Subject, d.DeviceID, d.SourceEventKey, d.ClaimedUntil, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		wantClosed(t)
+	})
+
+	t.Run("completed before the migration", func(t *testing.T) {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		run := func(file string) {
+			t.Helper()
+			sql, err := migrationsFS.ReadFile("migrations/" + file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(ctx, string(sql)); err != nil {
+				t.Fatalf("%s: %v", file, err)
+			}
+		}
+		run("0452_push_delivery_closed.down.sql")
+		if _, err := tx.Exec(ctx, `UPDATE push_deliveries SET accepted_at = NULL WHERE tenant_id = $1`, tenant.ID); err != nil {
+			t.Fatal(err)
+		}
+		run("0452_push_delivery_closed.up.sql")
+		var closed int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM push_deliveries
+			WHERE tenant_id = $1 AND accepted_at = delivered_at`, tenant.ID).Scan(&closed); err != nil {
+			t.Fatal(err)
+		}
+		if closed != 4 {
+			t.Errorf("the migration closed %d of 4 delivered rows", closed)
+		}
+	})
+
+	t.Run("a sent phone delivery still waits for its receipt", func(t *testing.T) {
+		enqueue(t, "phone-receipt")
+		for _, d := range claim(t, now) {
+			if d.DeviceID != "phone" {
+				continue
+			}
+			if ok, err := st.AcceptPushDelivery(ctx, d, "ticket", now, now.Add(15*time.Minute)); err != nil || !ok {
+				t.Fatalf("accept = %v, %v", ok, err)
+			}
+		}
+		at := now.Add(15 * time.Minute)
+		due, err := st.ClaimDuePushReceipts(ctx, at, at.Add(time.Minute), 10)
+		if err != nil || len(due) != 1 {
+			t.Fatalf("receipt claims = %d, %v, want 1", len(due), err)
+		}
+		if ok, err := st.RecordPushReceipt(ctx, due[0], "", at, at, true, false, false); err != nil || !ok {
+			t.Fatalf("receipt = %v, %v", ok, err)
+		}
+		var acceptedAt time.Time
+		if err := pool.QueryRow(ctx, `SELECT accepted_at FROM push_deliveries
+			WHERE tenant_id = $1 AND device_id = 'phone' AND source_event_key = 'phone-receipt'`, tenant.ID).Scan(&acceptedAt); err != nil {
+			t.Fatal(err)
+		}
+		if !acceptedAt.Equal(now) {
+			t.Errorf("accepted_at = %v after the receipt, want the send's %v", acceptedAt, now)
+		}
+	})
+}

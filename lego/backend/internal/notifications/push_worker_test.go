@@ -294,9 +294,10 @@ func (f *fakePushWorkerStore) CompletePushDelivery(_ context.Context, due store.
 		return false, nil
 	}
 	delivery.delivered = true
+	delivery.accepted = true
+	delivery.acceptedAt = &at
 	delivery.attemptCount++
 	delivery.claimedUntil = time.Time{}
-	_ = at
 	return true, nil
 }
 
@@ -1165,13 +1166,17 @@ func TestPushWorkerWebPushCompletesWithoutReceipt(t *testing.T) {
 	queue.deliveries[pushDeliveryKey(n.TenantID, n.Subject, "wp-browser", n.SourceEventKey)] =
 		&fakePushQueueDelivery{notification: n, deviceID: "wp-browser"}
 	sender := &fakePushSender{}
-	worker := &PushWorker{Store: queue, Sender: sender, Clock: func() time.Time { return now }}
-	if err := worker.RunOnce(context.Background()); err != nil {
-		t.Fatal(err)
+	receipts := &fakePushReceiptChecker{}
+	worker := &PushWorker{Store: queue, Sender: sender, Receipts: receipts, Clock: func() time.Time { return now }}
+	for range 4 {
+		if err := worker.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(pushReceiptDelay)
 	}
 	d := queue.deliveries[pushDeliveryKey(n.TenantID, n.Subject, "wp-browser", n.SourceEventKey)]
-	if d == nil || !d.delivered || d.accepted {
-		t.Fatalf("webpush delivery = %+v, want delivered without receipt acceptance", d)
+	if d == nil || !d.delivered || len(receipts.calls) != 0 {
+		t.Fatalf("webpush delivery = %+v, receipt polls = %v, want delivered without one", d, receipts.calls)
 	}
 	if len(sender.snapshot()) != 1 {
 		t.Fatalf("sends = %d, want 1", len(sender.snapshot()))

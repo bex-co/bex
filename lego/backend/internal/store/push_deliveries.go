@@ -418,15 +418,17 @@ func (s *PGStore) AcceptPushDelivery(ctx context.Context, delivery DuePushDelive
 	return result.RowsAffected() == 1, nil
 }
 
-// CompletePushDelivery marks a Web Push send delivered without a receipt poll.
+// CompletePushDelivery closes a delivery no receipt will settle: a Web Push
+// send, or one dropped for the member's role. It sets accepted_at as well,
+// which is what keeps a closed row from being claimed and sent again.
 func (s *PGStore) CompletePushDelivery(ctx context.Context, delivery DuePushDelivery, at time.Time) (bool, error) {
 	if at.IsZero() {
 		return false, fmt.Errorf("complete push delivery: %w", ErrInvalid)
 	}
 	result, err := s.Pool.Exec(ctx, `
 		UPDATE push_deliveries
-		SET delivered_at = $6, last_attempted_at = $6, attempt_count = attempt_count + 1,
-		    claimed_until = NULL
+		SET delivered_at = $6, accepted_at = $6, last_attempted_at = $6,
+		    attempt_count = attempt_count + 1, claimed_until = NULL
 		WHERE tenant_id = $1 AND subject = $2 AND device_id = $3
 		  AND source_event_key = $4 AND claimed_until = $5
 		  AND accepted_at IS NULL AND failed_at IS NULL AND delivered_at IS NULL`,
