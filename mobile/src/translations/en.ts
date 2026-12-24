@@ -499,6 +499,8 @@ export const en = {
         "This protected resource needs an extra confirmation before this action can run.",
       suspended:
         "Unavailable while the resource is suspended. Resume it first.",
+      alreadySuspended:
+        "This resource is already suspended, so there is nothing to suspend.",
       noActiveDeploy: "There is no active deploy to cancel right now.",
       noActiveRun: "There is no active run to cancel right now.",
       noEligibleRollbackTarget:

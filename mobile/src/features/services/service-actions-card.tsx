@@ -118,7 +118,7 @@ export const ServiceActionsCard = forwardRef<
         : decide(action);
     const presentation = presentAction(decision);
     return presentation.kind === "blocked"
-      ? t(blockedReasonKey(presentation.precondition))
+      ? t(blockedReasonKey(presentation.precondition, action))
       : undefined;
   };
   const serviceRef = useRef(service);
@@ -423,7 +423,9 @@ export const ServiceActionsCard = forwardRef<
       <SafeActionPanel
         key={service.id}
         options={options}
-        emptyMessage={ready ? undefined : t(blockedReasonKey("unavailable"))}
+        emptyMessage={
+          ready ? undefined : t("resourceActions.blocked.unavailable")
+        }
       />
     </DashboardCard>
   );

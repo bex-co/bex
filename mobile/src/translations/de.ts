@@ -508,6 +508,8 @@ export const de = {
         "Diese geschützte Ressource braucht eine zusätzliche Bestätigung, bevor diese Aktion ausgeführt werden kann.",
       suspended:
         "Nicht verfügbar, solange die Ressource pausiert ist. Setze sie zuerst fort.",
+      alreadySuspended:
+        "Diese Ressource ist bereits pausiert, es gibt also nichts zu pausieren.",
       noActiveDeploy: "Derzeit gibt es kein aktives Deployment zum Abbrechen.",
       noActiveRun: "Derzeit gibt es keine aktive Ausführung zum Abbrechen.",
       noEligibleRollbackTarget:

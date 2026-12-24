@@ -59,7 +59,7 @@ describe("mobile metric snapshots", () => {
       },
     ]);
     expect(snapshot.degradedSources).toEqual(["websocket", "direct"]);
-    expect(formatMetricValue(snapshot.unit, snapshot.current ?? 0, t)).toBe(
+    expect(formatMetricValue(snapshot.unit, snapshot.current, t, "en")).toBe(
       "1.0 KiB",
     );
   });
@@ -94,13 +94,43 @@ describe("mobile metric snapshots", () => {
     }
   });
 
-  it("names the CPU unit in the chosen language", () => {
-    expect(formatMetricValue("cpu", 0.05, t)).toBe("0.050 cores");
-    expect(formatMetricValue("cpu", 0.05, translator("ru"))).toBe("0.050 ядер");
+  const shown = (
+    language: keyof typeof CATALOGS,
+    unit: string,
+    value: number,
+  ) =>
+    // A percent sign's space does not break the line.
+    formatMetricValue(unit, value, translator(language), language).replace(
+      /\u00a0/g,
+      " ",
+    );
+
+  it("writes every unit the chosen language's way", () => {
+    for (const [unit, value, en, de, ru] of [
+      ["cpu", 0.05, "0.050 cores", "0,050 Kerne", "0,050 ядер"],
+      ["cpu", 0, "0.000 cores", "0,000 Kerne", "0,000 ядер"],
+      ["bytes", 1_536, "1.5 KiB", "1,5 KiB", "1,5 KiB"],
+      ["bytes", 512, "512 B", "512 B", "512 B"],
+      ["MB", 0.5, "512.0 KiB", "512,0 KiB", "512,0 KiB"],
+      ["percentage", 42.25, "42.3%", "42,3 %", "42,3 %"],
+      ["seconds", 1.5, "1,500 ms", "1.500 ms", "1 500 ms"],
+      ["count", 12_345, "12,345", "12.345", "12 345"],
+      ["", 1.25, "1.25", "1,25", "1,25"],
+    ] as const) {
+      expect(shown("en", unit, value)).toBe(en);
+      expect(shown("de", unit, value)).toBe(de);
+      expect(shown("ru", unit, value)).toBe(ru);
+    }
   });
 
-  it("formats the GraphQL MB bandwidth unit", () => {
-    expect(formatMetricValue("MB", 0.5, t)).toBe("512.0 KiB");
+  it("never shows a use above zero as zero", () => {
+    expect(shown("en", "cpu", 0.0002)).toBe("<0.001 cores");
+    expect(shown("de", "cpu", 0.0002)).toBe("<0,001 Kerne");
+    expect(shown("ru", "cpu", 0.0002)).toBe("<0,001 ядер");
+    expect(shown("en", "cpu", 0.001)).toBe("0.001 cores");
+    expect(shown("de", "percentage", 0.04)).toBe("<0,1 %");
+    expect(shown("en", "percentage", 0.1)).toBe("0.1%");
+    expect(shown("en", "bytes", 0.2)).toBe("<1 B");
   });
 
   it("selects the newest real observation across sparse snapshots", () => {

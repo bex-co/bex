@@ -11,7 +11,6 @@ import {
 } from "@/components/safe-action";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
-import { blockedReasonKey } from "@/features/capabilities/resource-actions";
 import { space, useTheme } from "@/common/theme";
 import { OverviewCard, type OverviewDetail } from "./overview-card";
 
@@ -83,7 +82,7 @@ export function DatastoreDetailLayout({
                   options={options}
                   emptyMessage={
                     actionsUnavailable
-                      ? t(blockedReasonKey("unavailable"))
+                      ? t("resourceActions.blocked.unavailable")
                       : undefined
                   }
                 />

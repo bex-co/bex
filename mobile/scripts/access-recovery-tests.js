@@ -2139,6 +2139,192 @@ test("a datastore action's result survives the options changing under it", async
   }
 });
 
+test("a suspended datastore's suspend row says it already is, in every language", async () => {
+  for (const [screen, props, read, field, typename, reads, rows, suffix] of [
+    [
+      PostgresDetailScreen,
+      { databaseId: "dpg-a" },
+      "MobilePostgresLifecycle",
+      "database",
+      "Database",
+      "MobileDatabaseActions",
+      "databaseActions",
+      "Database",
+    ],
+    [
+      KeyValueDetailScreen,
+      { keyValueId: "red-a" },
+      "MobileKeyValueLifecycle",
+      "keyValue",
+      "KeyValue",
+      "MobileKeyValueActions",
+      "keyValueActions",
+      "KeyValue",
+    ],
+  ])
+    for (const language of Object.keys(translations)) {
+      const f = await fixture();
+      try {
+        locale = language;
+        await f.reply("MobileWorkspaces", workspaceData());
+        await f.reply("MobileViewerCapabilities", capabilityData());
+        await f.update(() => React.createElement(screen, props));
+        await replyNotification(f, read, {
+          [field]: {
+            __typename: typename,
+            id: Object.values(props)[0],
+            ownerId: "tea-a",
+            name: "orders",
+            status: "suspended",
+            suspended: "suspended",
+            version: "17",
+            plan: "free",
+            region: "fsn1",
+            updatedAt: "2026-12-21T00:00:00Z",
+          },
+        });
+        await replyNotification(f, reads, { [rows]: lifecycleRows(true) });
+        const sentence = translate("resourceActions.blocked.alreadySuspended");
+        const suspend = action(f, label(`suspend${suffix}`));
+        assert.equal(
+          suspend.props.accessibilityLabel,
+          `${label(`suspend${suffix}`)}. ${sentence}`,
+        );
+        assert.equal(suspend.props.disabled, true);
+        assert.ok(treeText(f.root).includes(sentence), language);
+        // A restart does wait for a resume.
+        if (typename === "Database")
+          assert.equal(
+            action(f, label("restartDatabase")).props.accessibilityLabel,
+            `${label("restartDatabase")}. ${translate("resourceActions.blocked.suspended")}`,
+          );
+      } finally {
+        await f.close();
+      }
+    }
+});
+
+test("metric numbers on every card follow the chosen language", async () => {
+  const {
+    MetricSnapshots,
+  } = require("../src/features/metrics/metric-snapshots");
+  const {
+    PostgresInsightsCard,
+  } = require("../src/features/postgres/postgres-insights-card");
+  const {
+    KeyValueInsightsCard,
+  } = require("../src/features/keyvalue/keyvalue-insights-card");
+  const series = (unit, value) => [
+    {
+      __typename: "MetricSeries",
+      unit,
+      labels: [],
+      values: [
+        { __typename: "MetricValue", time: "2026-12-21T00:00:00Z", value },
+      ],
+    },
+  ];
+  const f = await fixture();
+  try {
+    locale = "de";
+    await f.reply("MobileWorkspaces", workspaceData());
+    const access = capabilityData();
+    access.viewerCapabilities.grants.push({
+      action: "can_view_activity",
+      outcome: "allowed",
+      reason: null,
+    });
+    await f.reply("MobileViewerCapabilities", access);
+    await f.update(() =>
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(MetricSnapshots, { resourceId: "srv-a" }),
+        React.createElement(PostgresInsightsCard, {
+          databaseId: "dpg-a",
+          status: "available",
+          suspended: "not_suspended",
+        }),
+        React.createElement(KeyValueInsightsCard, {
+          resourceId: "red-a",
+          status: "available",
+          suspended: "not_suspended",
+        }),
+      ),
+    );
+    for (const [metric, unit, value] of [
+      ["CPU", "cpu", 0.0002],
+      ["MEMORY", "bytes", 1.5 * 1024 ** 2],
+      ["BANDWIDTH", "MB", 2.5],
+    ]) {
+      const request = pendingReads(f, "MobileMetricSnapshot").find(
+        (candidate) => candidate.operation.variables.name === metric,
+      );
+      assert.ok(request, metric);
+      f.requests.splice(f.requests.indexOf(request), 1);
+      await React.act(async () => {
+        request.observer.next({
+          data: {
+            metrics: {
+              __typename: "MetricsResult",
+              series: series(unit, value),
+            },
+          },
+        });
+        request.observer.complete();
+      });
+    }
+    await replyNotification(f, "MobilePostgresCapacity", {
+      disk: series("bytes", 3.5 * 1024 ** 2),
+      capacity: series("bytes", 4.5 * 1024 ** 3),
+      connections: series("count", 1_234),
+    });
+    await replyNotification(f, "MobilePostgresSizes", {
+      databaseSizes: {
+        __typename: "DatabaseSizes",
+        database: { __typename: "DatabaseSize", sizePretty: "7798 kB" },
+        tables: [],
+      },
+    });
+    await replyNotification(f, "MobilePostgresTableScans", {
+      databaseTableScans: [
+        {
+          __typename: "DatabaseTableScan",
+          schema: "public",
+          name: "orders",
+          seqScans: 12_345,
+          indexScans: 23_456,
+          deadRows: 34_567,
+        },
+      ],
+    });
+    await replyNotification(f, "MobileKeyValueInsights", {
+      disk: series("bytes", 5.5 * 1024 ** 2),
+      diskCapacity: series("bytes", 11 * 1024 ** 2),
+      memory: series("bytes", 6.5 * 1024 ** 2),
+      connections: series("count", 2_345),
+    });
+    const text = treeText(f.root);
+    for (const shown of [
+      "<0,001 Kerne",
+      "1,5 MiB",
+      "2,5 MiB",
+      "3,5 MiB",
+      "4,5 GiB",
+      "1.234",
+      "12.345",
+      "23.456",
+      "34.567",
+      "5,5 MiB / 11,0 MiB (50,0\u00a0%)",
+      "6,5 MiB",
+      "2.345",
+    ])
+      assert.ok(text.includes(shown), `${shown} in ${text}`);
+  } finally {
+    await f.close();
+  }
+});
+
 test("a deploy started elsewhere offers Cancel, and its result outlives the option", async () => {
   const f = await openService(["tea-a"], ["can_view_activity"]);
   const deploy = (id, status) => ({

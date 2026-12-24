@@ -512,6 +512,8 @@ export const es = {
         "Este recurso protegido necesita una confirmación adicional antes de poder ejecutar esta acción.",
       suspended:
         "No disponible mientras el recurso está suspendido. Reanúdalo primero.",
+      alreadySuspended:
+        "Este recurso ya está suspendido, así que no hay nada que suspender.",
       noActiveDeploy:
         "Ahora mismo no hay ningún despliegue activo que cancelar.",
       noActiveRun: "Ahora mismo no hay ninguna ejecución activa que cancelar.",

@@ -145,8 +145,8 @@ export const CronRunsCard = forwardRef<
     decision: typeof runDecision,
   ): string | undefined => {
     const presentation = presentAction(decision);
-    return presentation.kind === "blocked"
-      ? t(blockedReasonKey(presentation.precondition))
+    return decision && presentation.kind === "blocked"
+      ? t(blockedReasonKey(presentation.precondition, decision.action))
       : undefined;
   };
   // Confirm-time gate reads, mirroring the service card: the run closures

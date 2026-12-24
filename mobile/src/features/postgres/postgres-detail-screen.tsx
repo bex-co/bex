@@ -190,7 +190,7 @@ function PostgresDetail({
             if (presentation.kind === "hidden") return [];
             const blocked =
               presentation.kind === "blocked"
-                ? t(blockedReasonKey(presentation.precondition))
+                ? t(blockedReasonKey(presentation.precondition, action))
                 : undefined;
             return [
               {

@@ -61,7 +61,7 @@ function MetricSnapshotRow({
   metric: MetricName;
   title: string;
 }) {
-  const { t } = useTranslations();
+  const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   const largeText = useLargeText();
   const access = useHeldAccess("can_view_activity");
@@ -88,7 +88,7 @@ function MetricSnapshotRow({
     () => adaptMetricSeries(data?.metrics?.series),
     [data],
   );
-  const value = formatMetricValue(snapshot.unit, snapshot.current, t);
+  const value = formatMetricValue(snapshot.unit, snapshot.current, t, language);
   const unavailable = error?.message.includes("metrics source not configured");
   const accessibility = t("metrics.accessibilitySummary", {
     metric: title,

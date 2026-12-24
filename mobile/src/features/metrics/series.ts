@@ -88,27 +88,46 @@ export function formatMetricValue(
   unit: string,
   value: number | null,
   t: Translate,
+  language: string,
 ): string {
   if (value === null) return "—";
   switch (unit) {
     case "cpu":
-      return t("metrics.cores", { value: value.toFixed(3) });
+      return t("metrics.cores", { value: formatDecimal(value, 3, language) });
     case "MB":
-      return formatBytes(value * 1024 * 1024);
+      return formatBytes(value * 1024 * 1024, language);
     case "bytes":
-      return formatBytes(value);
+      return formatBytes(value, language);
     case "percentage":
-      return `${value.toFixed(1)}%`;
+      return formatDecimal(value / 100, 1, language, "percent");
     case "seconds":
-      return `${Math.round(value * 1_000)} ms`;
+      return `${formatDecimal(value * 1_000, 0, language)} ms`;
     case "count":
-      return value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+      return value.toLocaleString(language, { maximumFractionDigits: 1 });
     default:
-      return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+      return value.toLocaleString(language, { maximumFractionDigits: 2 });
   }
 }
 
-function formatBytes(value: number): string {
+/** Always `digits` decimals, written the language's way. What is above zero but
+ * too small for them reads "<0.001", never "0.000". */
+function formatDecimal(
+  value: number,
+  digits: number,
+  language: string,
+  style: "decimal" | "percent" = "decimal",
+): string {
+  const smallest = 10 ** -(style === "percent" ? digits + 2 : digits);
+  const below = value > 0 && value < smallest;
+  const shown = (below ? smallest : value).toLocaleString(language, {
+    style,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return below ? `<${shown}` : shown;
+}
+
+function formatBytes(value: number, language: string): string {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let shown = value;
   let index = 0;
@@ -116,5 +135,5 @@ function formatBytes(value: number): string {
     shown /= 1024;
     index += 1;
   }
-  return `${shown.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+  return `${formatDecimal(shown, index === 0 ? 0 : 1, language)} ${units[index]}`;
 }

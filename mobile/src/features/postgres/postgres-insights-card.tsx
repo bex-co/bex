@@ -59,7 +59,7 @@ export const PostgresInsightsCard = forwardRef<
     suspended: boolean | string | null | undefined;
   }
 >(function PostgresInsightsCard({ databaseId, status, suspended }, ref) {
-  const { t } = useTranslations();
+  const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   // The disk and connection figures are metrics, Render's "View service
   // metrics" (w9/m621): requested and shown only once the capability read
@@ -158,6 +158,8 @@ export const PostgresInsightsCard = forwardRef<
     ? mergePostgresInsightState(capacityState, sizesState)
     : sizesState;
   const tablesState = mergePostgresInsightState(sizesState, scansState);
+  const counter = (value: number | null) =>
+    formatMetricValue("count", value, t, language);
 
   return (
     <DashboardCard title={t("postgresInsights.title")}>
@@ -182,7 +184,7 @@ export const PostgresInsightsCard = forwardRef<
           <>
             <InsightRow
               label={t("postgresInsights.diskUsed")}
-              value={formatMetricValue(disk.unit, disk.current, t)}
+              value={formatMetricValue(disk.unit, disk.current, t, language)}
             />
             <InsightRow
               label={t("postgresInsights.diskCapacity")}
@@ -190,6 +192,7 @@ export const PostgresInsightsCard = forwardRef<
                 diskCapacity.unit,
                 diskCapacity.current,
                 t,
+                language,
               )}
             />
             <InsightRow
@@ -198,6 +201,7 @@ export const PostgresInsightsCard = forwardRef<
                 connections.unit,
                 connections.current,
                 t,
+                language,
               )}
             />
           </>
@@ -226,9 +230,9 @@ export const PostgresInsightsCard = forwardRef<
               >
                 {t("postgresInsights.tableSummary", {
                   size: table.sizePretty ?? "—",
-                  sequential: formatCounter(table.seqScans),
-                  index: formatCounter(table.indexScans),
-                  dead: formatCounter(table.deadRows),
+                  sequential: counter(table.seqScans),
+                  index: counter(table.indexScans),
+                  dead: counter(table.deadRows),
                 })}
               </Text>
             </View>
@@ -361,10 +365,6 @@ function timestampMilliseconds(timestamp: string | null): number | null {
   if (!timestamp) return null;
   const milliseconds = Date.parse(timestamp);
   return Number.isFinite(milliseconds) ? milliseconds : null;
-}
-
-function formatCounter(value: number | null): string {
-  return value == null ? "—" : value.toLocaleString();
 }
 
 const styles = StyleSheet.create({

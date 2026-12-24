@@ -492,6 +492,8 @@ export const ko = {
         "이 작업을 실행하려면 이 보호된 리소스에 대한 추가 확인이 필요합니다.",
       suspended:
         "리소스가 일시 중지된 동안에는 사용할 수 없습니다. 먼저 재개하세요.",
+      alreadySuspended:
+        "이 리소스는 이미 일시 중지되어 있으므로 일시 중지할 항목이 없습니다.",
       noActiveDeploy: "지금 취소할 진행 중인 배포가 없습니다.",
       noActiveRun: "지금 취소할 진행 중인 실행이 없습니다.",
       noEligibleRollbackTarget: "롤백 대상이 될 수 있는 이전 배포가 없습니다.",

@@ -496,6 +496,8 @@ export const ja = {
       protectedConfirmation:
         "この保護されたリソースでこの操作を実行するには、追加の確認が必要です。",
       suspended: "リソースの一時停止中は利用できません。先に再開してください。",
+      alreadySuspended:
+        "このリソースはすでに一時停止中のため、一時停止するものはありません。",
       noActiveDeploy: "現在、キャンセルできる実行中のデプロイはありません。",
       noActiveRun: "現在、キャンセルできる実行中の実行はありません。",
       noEligibleRollbackTarget:

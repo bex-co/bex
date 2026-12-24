@@ -41,7 +41,7 @@ export const KeyValueInsightsCard = forwardRef<
     suspended: boolean | string | null | undefined;
   }
 >(function KeyValueInsightsCard({ resourceId, status, suspended }, ref) {
-  const { t } = useTranslations();
+  const { t, language } = useTranslations();
   const theme = useTheme().colorTheme;
   const pollInterval = useForegroundPollInterval();
   // Storage, memory and connections are metrics, Render's "View service
@@ -136,7 +136,7 @@ export const KeyValueInsightsCard = forwardRef<
             title={t("keyValueInsights.storage")}
             snapshot={snapshot.disk}
             failure={storageFailure}
-            value={storageValue(snapshot, t)}
+            value={storageValue(snapshot, t, language)}
             freshnessAt={newestMetricTimestamp([
               snapshot.disk,
               snapshot.diskCapacity,
@@ -148,7 +148,7 @@ export const KeyValueInsightsCard = forwardRef<
             title={t("keyValueInsights.memory")}
             snapshot={snapshot.memory}
             failure={keyValueMetricFailure(query.error, "memory")}
-            value={metricValue(snapshot.memory, t)}
+            value={metricValue(snapshot.memory, t, language)}
             freshnessAt={newestMetricTimestamp([snapshot.memory])}
             loading={query.loading && !data}
           />
@@ -156,7 +156,7 @@ export const KeyValueInsightsCard = forwardRef<
             title={t("keyValueInsights.connections")}
             snapshot={snapshot.connections}
             failure={keyValueMetricFailure(query.error, "connections")}
-            value={metricValue(snapshot.connections, t)}
+            value={metricValue(snapshot.connections, t, language)}
             freshnessAt={newestMetricTimestamp([snapshot.connections])}
             loading={query.loading && !data}
           />
@@ -252,16 +252,18 @@ function InsightRow({
 function metricValue(
   snapshot: { unit: string; current: number | null },
   t: Translate,
+  language: string,
 ): string {
-  return formatMetricValue(snapshot.unit, snapshot.current, t);
+  return formatMetricValue(snapshot.unit, snapshot.current, t, language);
 }
 
 function storageValue(
   snapshot: ReturnType<typeof buildKeyValueInsightSnapshot>,
   t: Translate,
+  language: string,
 ): string {
-  const used = metricValue(snapshot.disk, t);
-  const capacity = metricValue(snapshot.diskCapacity, t);
+  const used = metricValue(snapshot.disk, t, language);
+  const capacity = metricValue(snapshot.diskCapacity, t, language);
   if (snapshot.disk.current == null && snapshot.diskCapacity.current == null) {
     return "—";
   }
@@ -269,7 +271,7 @@ function storageValue(
   const percent =
     snapshot.diskUsedPercent == null
       ? ""
-      : ` (${snapshot.diskUsedPercent.toFixed(1)}%)`;
+      : ` (${formatMetricValue("percentage", snapshot.diskUsedPercent, t, language)})`;
   return `${used} / ${capacity}${percent}`;
 }
 

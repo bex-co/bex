@@ -481,6 +481,7 @@ export const zh = {
     blocked: {
       protectedConfirmation: "此受保护资源需要额外确认后才能执行该操作。",
       suspended: "资源已暂停时不可用，请先恢复。",
+      alreadySuspended: "该资源已暂停，无需再次暂停。",
       noActiveDeploy: "当前没有可取消的进行中部署。",
       noActiveRun: "当前没有可取消的进行中任务。",
       noEligibleRollbackTarget: "没有符合条件的历史部署可供回滚。",

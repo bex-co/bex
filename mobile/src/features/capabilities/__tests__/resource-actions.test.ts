@@ -126,7 +126,7 @@ describe("resource-action policy (w6/m141/t001)", () => {
       "unavailable",
       "",
     ] as const) {
-      expect(blockedReasonKey(precondition)).toContain(
+      expect(blockedReasonKey(precondition, "restart")).toContain(
         "resourceActions.blocked.",
       );
     }
@@ -158,13 +158,15 @@ describe("resource-action policy (w6/m141/t001)", () => {
     expect(presentAction(decide(state, "suspend")).kind).toBe("ready");
   });
 
-  it("keeps the specific resume and restart blocks the server projects", () => {
+  it("keeps the specific lifecycle blocks the server projects", () => {
     // serverActions projects not_suspended and the allowance gates
     // (free hours, bandwidth, high egress) on resume and no_running_instance
     // on restart; databaseActions adds expired. Each must survive
     // normalization with its own copy key, never collapse to unavailable.
     const cases = [
       ["resume", "not_suspended", "resourceActions.blocked.notSuspended"],
+      ["suspend", "suspended", "resourceActions.blocked.alreadySuspended"],
+      ["restart", "suspended", "resourceActions.blocked.suspended"],
       ["resume", "expired", "resourceActions.blocked.expired"],
       ["restart", "recovery_failed", "resourceActions.blocked.recoveryFailed"],
       [
@@ -191,10 +193,10 @@ describe("resource-action policy (w6/m141/t001)", () => {
       const presentation = presentAction(decision);
       expect(presentation.kind).toBe("blocked");
       if (presentation.kind === "blocked") {
-        expect(blockedReasonKey(presentation.precondition)).toBe(key);
+        expect(blockedReasonKey(presentation.precondition, action)).toBe(key);
       }
     }
-    expect(blockedReasonKey("paid_plan_required")).toBe(
+    expect(blockedReasonKey("paid_plan_required", "restart")).toBe(
       "resourceActions.blocked.paidPlanRequired",
     );
   });
@@ -225,9 +227,9 @@ describe("resource-action policy (w6/m141/t001)", () => {
       expect(presentation.kind).toBe("blocked");
       if (presentation.kind === "blocked") {
         expect(presentation.precondition).toBe(precondition);
-        expect(blockedReasonKey(presentation.precondition)).toContain(
-          "resourceActions.blocked.",
-        );
+        expect(
+          blockedReasonKey(presentation.precondition, "restart"),
+        ).toContain("resourceActions.blocked.");
       }
     }
   });

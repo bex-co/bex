@@ -472,17 +472,21 @@ export function presentAction(
   return { kind: "blocked", precondition: decision.precondition };
 }
 
-// blockedReasonKey maps a blocking precondition to its bilingual copy key.
+// blockedReasonKey maps what blocks an action to its copy key. "suspended"
+// reads differently on suspend itself: there is nothing to resume first.
 // Unknown codes can never reach here (normalized to "unavailable"), so the
 // default is unreachable-but-closed rather than load-bearing.
 export function blockedReasonKey(
   precondition: ResourceActionDecision["precondition"],
+  action: ResourceActionId,
 ): string {
   switch (precondition) {
     case "protected_confirmation_required":
       return "resourceActions.blocked.protectedConfirmation";
     case "suspended":
-      return "resourceActions.blocked.suspended";
+      return action === "suspend"
+        ? "resourceActions.blocked.alreadySuspended"
+        : "resourceActions.blocked.suspended";
     case "not_suspended":
       return "resourceActions.blocked.notSuspended";
     case "no_active_deploy":
