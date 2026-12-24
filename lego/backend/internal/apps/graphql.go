@@ -2720,13 +2720,13 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"repo":     gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				reviewed := optionalReviewedBlueprintSource(
-					gqlutil.Str(p.Args, "repo"),
-					gqlutil.Str(p.Args, "path"),
-					gqlutil.Str(p.Args, "commitId"),
-				)
-				res, err := s.SyncBlueprint(p.Context, p.Args["id"].(string),
-					gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "bexYaml"), gqlutil.Str(p.Args, "confirm"), reviewed)
+				res, err := s.syncBlueprintAsSent(p.Context, p.Args["id"].(string), gqlutil.Str(p.Args, "ownerId"), sentBlueprintSync{
+					BexYAML:  gqlutil.StrPtr(p.Args, "bexYaml"),
+					CommitID: gqlutil.StrPtr(p.Args, "commitId"),
+					Path:     gqlutil.StrPtr(p.Args, "path"),
+					Repo:     gqlutil.StrPtr(p.Args, "repo"),
+					Confirm:  gqlutil.Str(p.Args, "confirm"),
+				})
 				if err != nil {
 					return nil, err
 				}

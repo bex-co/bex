@@ -856,6 +856,13 @@ var authorizeFirstRows = []authorizeFirstRow{
 	{op: "GQL Query.metrics", note: "w22/125", call: graphQLRow(`query { metrics(query: {name: "cpu", filters: [{field: "RESOURCE", values: ["srv-d0000000000000000000"]}], start: "not a time"}) { __typename } }`)},
 	{op: "GQL Query.metricsFilters", note: "w22/125", call: graphQLRow(`query { metricsFilters(query: {filters: [{field: "RESOURCE", values: ["srv-d0000000000000000000"]}], outputFilters: ["instance"], start: "not a time"}) { __typename } }`)},
 	{op: "REST POST /v1/blueprints/validate", note: "w22/125", call: restRow(http.MethodPost, "/v1/blueprints/validate", `{"ownerId": "{ws}", "bexYaml": "services: ["}`)},
+	// w34-routine/572: a blank pin is refused, after the caller's access.
+	{op: "REST POST /v1/blueprints/{id}/approve", note: "w34-routine/572", call: restRow(http.MethodPost, "/v1/blueprints/"+missingBlueprint+"/approve?ownerId={ws}", `{"syncId": ""}`)},
+	{op: "GQL Mutation.approveBlueprint", note: "w34-routine/572", call: graphQLRow(`mutation { approveBlueprint(id: "` + missingBlueprint + `", syncId: "") { id } }`)},
+	{op: "MCP approve_blueprint", note: "w34-routine/572", call: mcpRow("approve_blueprint", `{"blueprintId": "`+missingBlueprint+`", "syncId": ""}`)},
+	{op: "REST POST /v1/blueprints/{id}/sync", note: "w34-routine/572", call: restRow(http.MethodPost, "/v1/blueprints/"+missingBlueprint+"/sync", `{"ownerId": "{ws}", "commitId": ""}`)},
+	{op: "GQL Mutation.syncBlueprint", note: "w34-routine/572", call: graphQLRow(`mutation { syncBlueprint(id: "` + missingBlueprint + `", commitId: "") { __typename } }`)},
+	{op: "MCP sync_blueprint", note: "w34-routine/572", call: mcpRow("sync_blueprint", `{"id": "`+missingBlueprint+`", "commitId": ""}`)},
 	// The API-key half of w34-routine/233 needs a deployment that scopes keys:
 	// apikeys' TestPermissionsUpdateFindsTheKeyBeforeJudgingTheGrant.
 

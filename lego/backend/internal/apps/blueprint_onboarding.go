@@ -704,6 +704,17 @@ func (s *Service) ApproveBlueprint(ctx context.Context, bpID, ownerID, planned s
 	}, nil
 }
 
+// approveBlueprintAsSent is ApproveBlueprint for the adapters, with syncID as
+// the caller sent it. A blank one names no plan, and read as left out it would
+// approve whichever is newest, so it is refused (w34-routine/572).
+func (s *Service) approveBlueprintAsSent(ctx context.Context, bpID, ownerID string, syncID *string, supplied []ManualEnvVar) (ApprovedSync, error) {
+	if err := s.refuseOnceAuthorized(ctx, "apps.ApproveBlueprint", bpID, ownerID,
+		blankArgument(syncID, "syncId must name the plan that was reviewed; leave it out to approve the newest plan")); err != nil {
+		return ApprovedSync{}, err
+	}
+	return s.ApproveBlueprint(ctx, bpID, ownerID, derefString(syncID), supplied)
+}
+
 // errNoChangesToApprove refuses approving a Blueprint whose newest plan found
 // no changes. No sync is pending, so it names none.
 func errNoChangesToApprove() error {
@@ -945,7 +956,7 @@ func (s *Service) onboardingGraphQLMutations() graphql.Fields {
 						supplied = append(supplied, v)
 					}
 				}
-				return s.ApproveBlueprint(p.Context, p.Args["id"].(string), gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "syncId"), supplied)
+				return s.approveBlueprintAsSent(p.Context, p.Args["id"].(string), gqlutil.Str(p.Args, "ownerId"), gqlutil.StrPtr(p.Args, "syncId"), supplied)
 			},
 		},
 	}
@@ -1052,7 +1063,7 @@ func ManualEnvVarsRefusal(raw json.RawMessage) (string, bool) {
 type approveBlueprintArgs struct {
 	BlueprintID   string                 `json:"blueprintId" jsonschema:"The Blueprint ID (exs-…, or the legacy blp-…). Use the Blueprint ID, not a sync ID."`
 	ManualEnvVars []suppliedManualEnvVar `json:"manualEnvVars,omitempty" jsonschema:"Values for the environment variables listed in sync.requiredManualEnvVars: {serviceType, serviceName, key, value}."`
-	SyncID        string                 `json:"syncId,omitempty" jsonschema:"The sync.id of the plan the user reviewed. Pass it: approval is refused if another plan has replaced it since. A bex extension."`
+	SyncID        *string                `json:"syncId,omitempty" jsonschema:"The sync.id of the plan the user reviewed. Pass it: approval is refused if another plan has replaced it since. An empty value is refused: without it, whichever plan is newest is approved. A bex extension."`
 }
 
 // supplied is approve_blueprint's manualEnvVars as ApproveBlueprint takes
@@ -1396,7 +1407,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, ApprovedSync{}, err
 		}
-		res, err := s.ApproveBlueprint(ctx, bpID, core.NamedWorkspace(ctx), in.SyncID, supplied)
+		res, err := s.approveBlueprintAsSent(ctx, bpID, core.NamedWorkspace(ctx), in.SyncID, supplied)
 		return nil, res, err
 	}, func(in approveBlueprintArgs) error {
 		if _, err := mcpBlueprintID(in.BlueprintID); err != nil {

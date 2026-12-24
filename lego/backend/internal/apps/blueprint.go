@@ -189,13 +189,50 @@ type ReviewedBlueprintSource struct {
 	plannedActions []BlueprintPlanAction
 }
 
-// optionalReviewedBlueprintSource builds the pin from adapter fields; nil when
-// every field is empty (omit-precondition / old clients).
-func optionalReviewedBlueprintSource(repo, path, commitID string) *ReviewedBlueprintSource {
-	if commitID == "" && repo == "" && path == "" {
+// sentBlueprintSync is a sync's optional arguments as a REST, GraphQL or MCP
+// caller sent them: nil is one left out, which a blank one is not.
+type sentBlueprintSync struct {
+	BexYAML, CommitID, Path, Repo *string
+	Confirm                       string
+}
+
+// syncBlueprintAsSent is SyncBlueprint for the adapters. A blank file or pin is
+// what a caller whose variable is empty sends: read as left out, it would apply
+// the branch's newest commit, which nobody reviewed, so it is refused
+// (w34-routine/572).
+func (s *Service) syncBlueprintAsSent(ctx context.Context, bpID, ownerID string, in sentBlueprintSync) (SyncBlueprintResult, error) {
+	if err := s.refuseOnceAuthorized(ctx, "apps.SyncBlueprint", bpID, ownerID, cmp.Or(
+		blankArgument(in.CommitID, "commitId must name the commit that was reviewed; leave it out to sync the branch's newest commit"),
+		blankArgument(in.Path, "path must name the Blueprint file that was reviewed at commitId; leave both out to sync the branch's newest commit"),
+		blankArgument(in.Repo, "repo must name the repository that was reviewed; leave it out to sync from the Blueprint's own"),
+		blankArgument(in.BexYAML, "bexYaml must hold the Blueprint file to apply; leave it out to sync the Blueprint's own source"),
+	)); err != nil {
+		return SyncBlueprintResult{}, err
+	}
+	return s.SyncBlueprint(ctx, bpID, ownerID, derefString(in.BexYAML), in.Confirm,
+		&ReviewedBlueprintSource{Repo: derefString(in.Repo), Path: derefString(in.Path), CommitID: derefString(in.CommitID)})
+}
+
+// blankArgument refuses an argument that was sent and is blank: blankSetting
+// for a refusal in bex's words rather than upstream's.
+func blankArgument(v *string, refusal string) error {
+	if v == nil || strings.TrimSpace(*v) != "" {
 		return nil
 	}
-	return &ReviewedBlueprintSource{Repo: repo, Path: path, CommitID: commitID}
+	return fmt.Errorf("%w: %s", core.ErrBadRequest, refusal)
+}
+
+// refuseOnceAuthorized answers refusal, if any, to a caller who may run the
+// write verb on Blueprint bpID; any other caller reads the access refusal. The
+// refused call wrote nothing, so it records no allowed row.
+func (s *Service) refuseOnceAuthorized(ctx context.Context, verb, bpID, ownerID string, refusal error) error {
+	if refusal == nil {
+		return nil
+	}
+	if _, _, err := s.blueprintScopeAs(core.WithDeferredAllowedWriteAudit(ctx), verb, core.RelCanCreate, bpID, ownerID); err != nil {
+		return err
+	}
+	return refusal
 }
 
 // matchReviewedBlueprintSource rejects incomplete pins and settings that
@@ -2301,7 +2338,8 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		}
 	}
 	now := s.Now().UTC()
-	// Empty reviewed struct is treated as omitted (compat with zero values).
+	// An empty reviewed source is no pin: the adapters send one when the caller
+	// left every field out (syncBlueprintAsSent).
 	if reviewed != nil && reviewed.CommitID == "" && reviewed.Repo == "" && reviewed.Path == "" {
 		reviewed = nil
 	}

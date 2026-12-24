@@ -2007,12 +2007,12 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 			ManualEnvVars []ManualEnvVar `json:"manualEnvVars"`
 			// SyncID binds the approval to the plan the caller reviewed (bex
 			// extension, w5/m384).
-			SyncID string `json:"syncId"`
+			SyncID *string `json:"syncId"`
 		}
 		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 		}
-		return s.ApproveBlueprint(r.Context(), r.PathValue("id"), r.URL.Query().Get("ownerId"), body.SyncID, body.ManualEnvVars)
+		return s.approveBlueprintAsSent(r.Context(), r.PathValue("id"), r.URL.Query().Get("ownerId"), body.SyncID, body.ManualEnvVars)
 	}))
 	mux.HandleFunc("GET /v1/blueprints/{id}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		v, err := s.GetBlueprintByID(r.Context(), r.PathValue("id"), r.URL.Query().Get("ownerId"))
@@ -2147,19 +2147,19 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("POST /v1/blueprints/{id}/sync", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		var body struct {
-			BexYAML  string `json:"bexYaml"`
-			OwnerID  string `json:"ownerId"`
-			Confirm  string `json:"confirm"`
-			Repo     string `json:"repo"`
-			Path     string `json:"path"`
-			CommitID string `json:"commitId"`
+			BexYAML  *string `json:"bexYaml"`
+			OwnerID  string  `json:"ownerId"`
+			Confirm  string  `json:"confirm"`
+			Repo     *string `json:"repo"`
+			Path     *string `json:"path"`
+			CommitID *string `json:"commitId"`
 		}
 		// An empty body syncs the blueprint as stored; a malformed one is a 400.
 		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%w: %s", core.ErrBadRequest, err)
 		}
-		reviewed := optionalReviewedBlueprintSource(body.Repo, body.Path, body.CommitID)
-		res, err := s.SyncBlueprint(r.Context(), r.PathValue("id"), body.OwnerID, body.BexYAML, body.Confirm, reviewed)
+		res, err := s.syncBlueprintAsSent(r.Context(), r.PathValue("id"), body.OwnerID, sentBlueprintSync{
+			BexYAML: body.BexYAML, CommitID: body.CommitID, Path: body.Path, Repo: body.Repo, Confirm: body.Confirm})
 		if err != nil {
 			return nil, err
 		}

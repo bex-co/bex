@@ -52,24 +52,30 @@ func TestApproveRefusalsRepeatNoCallerText(t *testing.T) {
 	session := blueprintMCPSession(t, svc, ctx)
 
 	// Each surface's refusal as one string: REST's body, GraphQL's message
-	// and extensions, MCP's text.
+	// and extensions, MCP's text. "" sends no syncId.
 	refusals := func(syncID string, entries []map[string]any) map[string]string {
 		t.Helper()
-		body, _ := json.Marshal(map[string]any{"syncId": syncID, "manualEnvVars": entries})
+		sent := map[string]any{"manualEnvVars": entries}
+		variables := map[string]any{"id": bpID}
+		args := map[string]any{"blueprintId": bpID}
+		if syncID != "" {
+			sent["syncId"], variables["syncId"], args["syncId"] = syncID, syncID, syncID
+		}
+		body, _ := json.Marshal(sent)
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/"+bpID+"/approve?ownerId=tea-a", strings.NewReader(string(body))).WithContext(ctx))
 		vars := []any{}
 		for _, e := range entries {
 			vars = append(vars, e)
 		}
-		out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, VariableValues: map[string]any{"id": bpID, "syncId": syncID, "vars": vars},
+		variables["vars"] = vars
+		out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, VariableValues: variables,
 			RequestString: `mutation($id:String!, $syncId:String, $vars:[BlueprintManualEnvVarInput]) { approveBlueprint(id:$id, ownerId:"tea-a", syncId:$syncId, manualEnvVars:$vars) { id } }`})
 		gql := "approved"
 		if len(out.Errors) > 0 {
 			ext, _ := json.Marshal(out.Errors[0].Extensions)
 			gql = out.Errors[0].Message + " " + string(ext)
 		}
-		args := map[string]any{"blueprintId": bpID, "syncId": syncID}
 		if len(entries) > 0 {
 			args["manualEnvVars"] = entries
 		}
