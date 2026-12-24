@@ -130,7 +130,7 @@ func (f *fakeAutomations) UpdateAgentAutomation(_ context.Context, in store.Agen
 		}
 	}
 	cur.Name, cur.Enabled, cur.Triggers, cur.Template, cur.NextFireAt = in.Name, in.Enabled, in.Triggers, in.Template, in.NextFireAt
-	cur.NotifyEmail, cur.App = in.NotifyEmail, in.App
+	cur.NotifyEmail, cur.NotifyIncludeFinalResponse, cur.App = in.NotifyEmail, in.NotifyIncludeFinalResponse, in.App
 	if in.OverlapPolicy != "" {
 		cur.OverlapPolicy = in.OverlapPolicy
 	}
@@ -900,7 +900,7 @@ func exerciseAutomationNoOpUpdate(t *testing.T, build func() (*Service, Automati
 			Enabled: ptr(true),
 		},
 		"identical notifications": {
-			Notifications: &AutomationNotifications{Email: store.AutomationNotifyOnFailure},
+			Notifications: &AutomationNotificationsInput{Email: store.AutomationNotifyOnFailure},
 		},
 		"identical overlapPolicy": {
 			OverlapPolicy: str(automationOverlapSkip),
@@ -925,7 +925,7 @@ func exerciseAutomationNoOpUpdate(t *testing.T, build func() (*Service, Automati
 		"full identical round-trip with matching ifVersion": {
 			Name:          str("noop-weekly"),
 			Enabled:       ptr(true),
-			Notifications: &AutomationNotifications{Email: store.AutomationNotifyOnFailure},
+			Notifications: &AutomationNotificationsInput{Email: store.AutomationNotifyOnFailure},
 			OverlapPolicy: str(automationOverlapSkip),
 			Triggers:      created.Triggers,
 			Template:      &created.Template,
@@ -966,7 +966,7 @@ func exerciseAutomationNoOpUpdate(t *testing.T, build func() (*Service, Automati
 	// 4. Invalid inputs are still rejected even on partial/empty-like patches.
 	for label, patch := range map[string]AgentAutomationInput{
 		"bad name":          {Name: str("Bad Name")},
-		"bad notifications": {Notifications: &AutomationNotifications{Email: "sometimes"}},
+		"bad notifications": {Notifications: &AutomationNotificationsInput{Email: "sometimes"}},
 		"bad overlapPolicy": {OverlapPolicy: str("queue")},
 		"empty triggers":    {Triggers: []AutomationTrigger{}},
 	} {

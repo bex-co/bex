@@ -215,6 +215,92 @@ func TestAutomationNotificationsAcrossSurfaces(t *testing.T) {
 	}
 }
 
+// notifications.includeFinalResponse (ADR101 D7, Devin's
+// include_final_response) reads and writes the same way on REST, GraphQL and
+// MCP: false by default, kept by an update that omits it (with or without the
+// rest of notifications), and refused the same way when it is not a boolean or
+// comes without the email setting.
+func TestAutomationIncludeFinalResponseAcrossSurfaces(t *testing.T) {
+	a := newAutomationAdapters(t)
+	includeOf := func(view map[string]any) any {
+		n, _ := view["notifications"].(map[string]any)
+		return n["includeFinalResponse"]
+	}
+	path := func(id string) string { return "/v1/agent-automations/" + id + "?ownerId=tea-a" }
+	status, created := a.rest(http.MethodPost, "/v1/agent-automations?ownerId=tea-a", automationBody("nightly"), "dev")
+	if status != http.StatusCreated || includeOf(created) != false {
+		t.Fatalf("REST create default = %d %v, want includeFinalResponse false", status, created)
+	}
+	id := created["id"].(string)
+	if _, got := a.gql(fmt.Sprintf(`{ agentAutomation(ownerId: "tea-a", id: %q) { notifications { email includeFinalResponse } } }`, id), "dev"); got != "" {
+		t.Fatalf("GraphQL read code = %q", got)
+	}
+	if got, text := a.mcp("get_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev"); text != "" || includeOf(got) != false {
+		t.Fatalf("MCP default = %v %q", got, text)
+	}
+
+	on := map[string]any{"notifications": map[string]any{"email": "on_success", "includeFinalResponse": true}}
+	if status, body := a.rest(http.MethodPatch, path(id), on, "dev"); status != http.StatusOK || includeOf(body) != true {
+		t.Fatalf("REST turn on = %d %v", status, body)
+	}
+	for name, patch := range map[string]map[string]any{
+		"notifications without it": {"notifications": map[string]any{"email": "always"}},
+		"no notifications":         {"name": "nightly-two"},
+	} {
+		if status, body := a.rest(http.MethodPatch, path(id), patch, "dev"); status != http.StatusOK || includeOf(body) != true {
+			t.Fatalf("an update with %s changed it: %d %v", name, status, body)
+		}
+	}
+	data, code := a.gql(fmt.Sprintf(`mutation { updateAgentAutomation(ownerId: "tea-a", id: %q, input: {notifications: {email: "always", includeFinalResponse: false}}) { notifications { email includeFinalResponse } } }`, id), "dev")
+	if code != "" || includeOf(data["updateAgentAutomation"].(map[string]any)) != false {
+		t.Fatalf("GraphQL turn off = %v %q", data, code)
+	}
+	data, code = a.gql(fmt.Sprintf(`mutation { updateAgentAutomation(ownerId: "tea-a", id: %q, input: {notifications: {email: "never", includeFinalResponse: true}}) { notifications { email includeFinalResponse } } }`, id), "dev")
+	if code != "" || includeOf(data["updateAgentAutomation"].(map[string]any)) != true {
+		t.Fatalf("GraphQL turn on = %v %q", data, code)
+	}
+	if got, text := a.mcp("update_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id,
+		"notifications": map[string]any{"email": "on_failure"}}, "dev"); text != "" || includeOf(got) != true {
+		t.Fatalf("MCP update without it = %v %q", got, text)
+	}
+	if status, got := a.rest(http.MethodGet, path(id), nil, "dev"); status != http.StatusOK || includeOf(got) != true {
+		t.Fatalf("REST read back = %d %v", status, got)
+	}
+	created2, text := a.mcp("create_agent_automation", withOwner(map[string]any{
+		"name": "with-response", "triggers": automationBody("x")["triggers"], "template": automationBody("x")["template"],
+		"notifications": map[string]any{"email": "always", "includeFinalResponse": true}}), "dev")
+	if text != "" || includeOf(created2) != true {
+		t.Fatalf("MCP create with it = %v %q", created2, text)
+	}
+	data, code = a.gql(`mutation { createAgentAutomation(ownerId: "tea-a", input: {name: "gql-default", triggers: [{type: "schedule", schedule: {frequency: "day", at: "09:00", timezone: "Europe/Berlin"}}], template: {task: "t", repo: "bex-co/example", agentConfig: {agent: "codex", model: "gpt-5"}}, notifications: {email: "always"}}) { notifications { includeFinalResponse } } }`, "dev")
+	if code != "" || includeOf(data["createAgentAutomation"].(map[string]any)) != false {
+		t.Fatalf("GraphQL create without it = %v %q", data, code)
+	}
+
+	// Not a boolean, or without the email setting it sits beside: refused, and
+	// nothing changes.
+	notBool := map[string]any{"notifications": map[string]any{"email": "always", "includeFinalResponse": "yes"}}
+	if status, body := a.rest(http.MethodPatch, path(id), notBool, "dev"); status != http.StatusBadRequest || body["code"] != CodeAutomationInvalid {
+		t.Fatalf("REST non-boolean = %d %v", status, body)
+	}
+	if _, text := a.mcp("update_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id,
+		"notifications": map[string]any{"email": "always", "includeFinalResponse": "yes"}}, "dev"); !strings.Contains(text, "includeFinalResponse") {
+		t.Fatalf("MCP non-boolean = %q", text)
+	}
+	alone := map[string]any{"notifications": map[string]any{"includeFinalResponse": false}}
+	if status, body := a.rest(http.MethodPatch, path(id), alone, "dev"); status != http.StatusBadRequest ||
+		body["code"] != CodeAutomationInvalid || !strings.Contains(fmt.Sprint(body), "notifications.email") {
+		t.Fatalf("REST without email = %d %v", status, body)
+	}
+	if _, text := a.mcp("update_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id,
+		"notifications": map[string]any{"includeFinalResponse": false}}, "dev"); !strings.Contains(text, "email") {
+		t.Fatalf("MCP without email = %q", text)
+	}
+	if status, got := a.rest(http.MethodGet, path(id), nil, "dev"); status != http.StatusOK || includeOf(got) != true {
+		t.Fatalf("a refused update changed it: %d %v", status, got)
+	}
+}
+
 // The overlap policy (ADR101 D6) is part of the writable definition on REST,
 // GraphQL and MCP, so an automation read back can be written back unchanged
 // (w10/020): skip by default, accepted when sent, kept by an update that omits

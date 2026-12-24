@@ -20,9 +20,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -137,7 +139,7 @@ func TestAutomationEmailWorkerMailsTheCreatorPerSetting(t *testing.T) {
 func TestAutomationRunEmailNamesTheStreakAndTheSessionFailure(t *testing.T) {
 	n := runNotice(store.AutomationNotifyOnFailure, store.AutomationRunResultFailed, store.AutomationRunStarted, 3)
 	n.SessionFailureReason = "the turn ran out of time"
-	subject, msg := automationRunEmail(n, resourcemeta.Config{})
+	subject, msg := automationRunEmail(n, resourcemeta.Config{}, nil)
 	body := msg.Text()
 	if subject != "[bex] Automation rt-fix-logic-bugs's run failed" ||
 		!strings.Contains(body, "The agent session started by automation rt-fix-logic-bugs at 2026-11-12 08:00 UTC failed: the turn ran out of time") ||
@@ -151,12 +153,12 @@ func TestAutomationRunEmailNamesTheStreakAndTheSessionFailure(t *testing.T) {
 		t.Fatalf("on_failure mail promises a success email it will never send:\n%s", body)
 	}
 	always := runNotice(store.AutomationNotifyAlways, store.AutomationRunResultFailed, store.AutomationRunStarted, 3)
-	if _, msg := automationRunEmail(always, resourcemeta.Config{}); !strings.Contains(msg.Text(), "again after it next succeeds") {
+	if _, msg := automationRunEmail(always, resourcemeta.Config{}, nil); !strings.Contains(msg.Text(), "again after it next succeeds") {
 		t.Fatalf("always mail does not promise the success email its setting sends:\n%s", msg.Text())
 	}
 	denied := runNotice(store.AutomationNotifyAlways, store.AutomationRunResultFailed, store.AutomationRunDenied, 1)
 	denied.Run.Error = "the connected app that set up this automation was disconnected"
-	if _, msg := automationRunEmail(denied, resourcemeta.Config{}); !strings.Contains(msg.Text(), "could not run at") || !strings.Contains(msg.Text(), denied.Run.Error) {
+	if _, msg := automationRunEmail(denied, resourcemeta.Config{}, nil); !strings.Contains(msg.Text(), "could not run at") || !strings.Contains(msg.Text(), denied.Run.Error) {
 		t.Fatalf("denied mail = %s", msg.Text())
 	}
 }
@@ -171,7 +173,7 @@ func TestAutomationRunEmailNeverCarriesAProvidersHTMLPage(t *testing.T) {
 	} {
 		n := runNotice(store.AutomationNotifyOnFailure, store.AutomationRunResultFailed, store.AutomationRunStarted, 1)
 		n.SessionFailureReason = reason
-		_, msg := automationRunEmail(n, resourcemeta.Config{})
+		_, msg := automationRunEmail(n, resourcemeta.Config{}, nil)
 		if text := msg.Text(); !strings.Contains(text, want) || strings.Contains(text, "<") {
 			t.Errorf("text = %s\nwant it to hold %q and no markup", text, want)
 		}
@@ -258,5 +260,122 @@ func TestAutomationEmailWorkerDropsWhatItCannotMailInTime(t *testing.T) {
 	st.err = errors.New("db down")
 	if err := w.RunOnce(context.Background()); err == nil {
 		t.Fatal("a failed claim was not reported")
+	}
+}
+
+// fakeFinalResponses answers each session's final response, recording what
+// was asked.
+type fakeFinalResponses struct {
+	texts map[string]string
+	err   error
+	asked []string
+}
+
+func (f *fakeFinalResponses) AutomationFinalResponse(_ context.Context, a store.AgentAutomation, sessionID string) (string, error) {
+	f.asked = append(f.asked, a.ID+" "+sessionID)
+	return f.texts[sessionID], f.err
+}
+
+// Devin's include_final_response: off by default, and when on only a run-end
+// email (a run whose session completed or failed) quotes the session's final
+// agent response. A canceled run, a run that started no session and an
+// automation that did not ask quote nothing, and their response is not read.
+func TestAutomationEmailWorkerQuotesTheFinalResponseOnlyWhenAsked(t *testing.T) {
+	notice := func(id, setting, result, outcome string, include bool) store.AutomationRunNotice {
+		n := runNotice(setting, result, outcome, 1)
+		n.Automation.ID, n.Automation.Name, n.Automation.NotifyIncludeFinalResponse = id, id, include
+		if n.Run.SessionID != "" {
+			n.Run.SessionID = "ags-" + id
+		}
+		return n
+	}
+	st := &fakeNoticeStore{runs: []store.AutomationRunNotice{
+		notice("succeeded-on", store.AutomationNotifyAlways, store.AutomationRunResultSucceeded, store.AutomationRunStarted, true),
+		notice("failed-on", store.AutomationNotifyAlways, store.AutomationRunResultFailed, store.AutomationRunStarted, true),
+		notice("succeeded-off", store.AutomationNotifyAlways, store.AutomationRunResultSucceeded, store.AutomationRunStarted, false),
+		notice("canceled-on", store.AutomationNotifyAlways, store.AutomationRunResultCanceled, store.AutomationRunStarted, true),
+		notice("nosession-on", store.AutomationNotifyAlways, store.AutomationRunResultFailed, store.AutomationRunFailedCreate, true),
+	}}
+	responses := &fakeFinalResponses{texts: map[string]string{
+		"ags-succeeded-on":  "Opened PR #12 bumping 3 dependencies.",
+		"ags-failed-on":     "The test suite failed on node 22.",
+		"ags-succeeded-off": "never quoted",
+		"ags-canceled-on":   "never quoted",
+	}}
+	mailer := &fakeMailer{}
+	w := &AutomationEmailWorker{Store: st, FinalResponses: responses, Mailer: mailer, Identities: fakeIdentities{"alice": "creator@example.com"},
+		Clock: func() time.Time { return noticeFiredAt.Add(time.Hour) }}
+	if err := w.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"succeeded-on ags-succeeded-on", "failed-on ags-failed-on"}; !slices.Equal(responses.asked, want) {
+		t.Fatalf("read the final response of %v, want only %v", responses.asked, want)
+	}
+	if len(mailer.sent) != 5 {
+		t.Fatalf("sent %d mails, want 5", len(mailer.sent))
+	}
+	for i, quoted := range []string{"Opened PR #12 bumping 3 dependencies.", "The test suite failed on node 22.", "", "", ""} {
+		mail := mailer.sent[i]
+		if mail.to != "creator@example.com" {
+			t.Errorf("mail %d went to someone other than the creator", i)
+		}
+		if got := strings.Contains(mail.body, "The agent's final response:"); got != (quoted != "") ||
+			(quoted != "" && !strings.Contains(mail.body, "The agent's final response:\n\n"+quoted)) {
+			t.Errorf("mail %d (%s) quotes the response = %v, want %q:\n%s", i, mail.subject, got, quoted, mail.body)
+		}
+		if strings.Contains(mail.body, "never quoted") {
+			t.Errorf("mail %d quotes a response it was not asked to:\n%s", i, mail.body)
+		}
+	}
+
+	// A response that cannot be read still sends the run's email, saying the
+	// response is not available.
+	responses.err = errors.New("forbidden")
+	st.runs = []store.AutomationRunNotice{notice("succeeded-on", store.AutomationNotifyAlways, store.AutomationRunResultSucceeded, store.AutomationRunStarted, true)}
+	mailer.sent = nil
+	if err := w.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(mailer.sent) != 1 || strings.Contains(mailer.sent[0].body, "Opened PR") ||
+		!strings.Contains(mailer.sent[0].body, "The agent's final response is not available to include here") {
+		t.Fatalf("unreadable response mail = %+v", mailer.sent)
+	}
+
+	// An email that cannot be sent reads no response.
+	responses.asked = nil
+	st.runs = []store.AutomationRunNotice{notice("succeeded-on", store.AutomationNotifyAlways, store.AutomationRunResultSucceeded, store.AutomationRunStarted, true)}
+	if err := (&AutomationEmailWorker{Store: st, FinalResponses: responses, Clock: w.Clock}).RunOnce(context.Background()); err != nil || len(responses.asked) != 0 {
+		t.Fatalf("without mail: err=%v, read %v", err, responses.asked)
+	}
+}
+
+// The quoted response is bounded like the session outcome's summary, says it
+// was shortened, and is text the HTML body escapes.
+func TestFinalResponseIsBoundedAndEscaped(t *testing.T) {
+	n := runNotice(store.AutomationNotifyOnSuccess, store.AutomationRunResultSucceeded, store.AutomationRunStarted, 0)
+	long := "First finding.\n\n" + strings.Repeat("x", 9000) + "\n\nLast finding."
+	_, msg := automationRunEmail(n, resourcemeta.Config{}, finalResponseParagraphs(long))
+	quoted := strings.Join(msg.Paragraphs[2:len(msg.Paragraphs)-1], "\n\n")
+	if !strings.HasPrefix(quoted, "First finding.") || !strings.HasSuffix(quoted, "Last finding.") ||
+		!strings.Contains(quoted, "[bex: 5031 chars clipped]") || utf8.RuneCountInString(quoted) > maxFinalResponseChars+40 {
+		t.Fatalf("quoted %d chars:\n%.300s", utf8.RuneCountInString(quoted), quoted)
+	}
+	if last := msg.Paragraphs[len(msg.Paragraphs)-1]; last != "The response was shortened in the middle; the session has all of it." {
+		t.Fatalf("last paragraph = %q", last)
+	}
+	short := "All green."
+	if _, msg := automationRunEmail(n, resourcemeta.Config{}, finalResponseParagraphs(short)); strings.Contains(msg.Text(), "shortened") {
+		t.Fatalf("a short response says it was shortened:\n%s", msg.Text())
+	}
+
+	markup := "Fixed <script>alert(1)</script> & <b>bold</b> claims.\nSecond line."
+	_, msg = automationRunEmail(n, resourcemeta.Config{}, finalResponseParagraphs(markup))
+	if !strings.Contains(msg.Text(), markup) {
+		t.Fatalf("the text body does not carry the response as written:\n%s", msg.Text())
+	}
+	html := msg.HTML()
+	if strings.Contains(html, "<script>") || strings.Contains(html, "<b>bold") ||
+		!strings.Contains(html, "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &lt;b&gt;bold&lt;/b&gt;") {
+		t.Fatalf("the HTML body does not escape the response:\n%s", html)
 	}
 }

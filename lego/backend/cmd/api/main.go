@@ -2473,6 +2473,9 @@ func startDeliveryWorkers(ctx context.Context, cfg *Config, srv *api.Server, st 
 		if n := srv.Notifications; n != nil {
 			w.Mailer, w.Identities, w.DashboardBaseURL = n.Mailer, n.Identities, n.DashboardBaseURL
 		}
+		if srv.AgentSessions != nil {
+			w.FinalResponses = agentsessions.AutomationFinalResponses{Service: srv.AgentSessions}
+		}
 		go w.Run(ctx)
 	}
 	// Native push (ADR048 D2): only an explicitly configured, startup-validated

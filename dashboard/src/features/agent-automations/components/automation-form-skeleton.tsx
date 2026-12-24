@@ -1,4 +1,5 @@
 import { Button } from "@/common/components/ui/button";
+import { SwitchSkeleton } from "@/common/components/create-form";
 import { Label } from "@/common/components/ui/label";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -6,6 +7,7 @@ import { AutomationSubPageFrame } from "@/features/agent-automations/components/
 import {
   FormField,
   FormSection,
+  SwitchField,
 } from "@/features/agent-automations/components/form-field";
 
 /** A ready control's box as a bar: label and help are the real copy. */
@@ -152,6 +154,13 @@ export function AutomationFormSkeleton({ mode }: { mode: "create" | "edit" }) {
                 {INPUT}
               </FormField>
             </div>
+            <SwitchField
+              id="sk-final-response"
+              label={t("agentAutomations.field.includeFinalResponse")}
+              help={t("agentAutomations.help.includeFinalResponse")}
+            >
+              <SwitchSkeleton />
+            </SwitchField>
             <div className="space-y-1.5">
               <Label>{t("agentAutomations.field.secrets")}</Label>
               <div className="flex flex-wrap items-center gap-2">

@@ -377,3 +377,70 @@ func TestAgentAutomationNotificationsMigrationRoundTrip(t *testing.T) {
 	exec(read("0236_agent_automation_notifications.down.sql"))
 	exec(read("0236_agent_automation_notifications.up.sql"))
 }
+
+// notify_include_final_response (ADR101 D7, Devin's include_final_response) is
+// false unless set, round-trips through create and update, and reaches the
+// email worker on the claimed notice.
+func TestPGAutomationNotifyIncludeFinalResponseIsStored(t *testing.T) {
+	f := newNoticeFixture(t, "automation-final-response")
+	ctx := context.Background()
+	if f.a.NotifyIncludeFinalResponse {
+		t.Fatal("a new automation includes the final response by default")
+	}
+	row := f.a
+	row.NotifyIncludeFinalResponse = true
+	updated, err := f.s.UpdateAgentAutomation(ctx, row, row.Version)
+	if err != nil || !updated.NotifyIncludeFinalResponse || updated.NotifyEmail != AutomationNotifyOnFailure {
+		t.Fatalf("update = %+v err=%v", updated, err)
+	}
+	if got, err := f.s.GetAgentAutomation(ctx, f.a.ID); err != nil || !got.NotifyIncludeFinalResponse {
+		t.Fatalf("read back = %+v err=%v", got, err)
+	}
+	f.settle(AutomationRunStarted, "completed")
+	if got := f.claim(); len(got) != 1 || !got[0].Automation.NotifyIncludeFinalResponse {
+		t.Fatalf("claimed notice = %+v, want the automation's setting on it", got)
+	}
+	updated.NotifyIncludeFinalResponse = false
+	if off, err := f.s.UpdateAgentAutomation(ctx, updated, updated.Version); err != nil || off.NotifyIncludeFinalResponse {
+		t.Fatalf("turn off = %+v err=%v", off, err)
+	}
+	created := newAutomation(f.ws, "with-response", nil)
+	created.NotifyIncludeFinalResponse = true
+	if got, err := f.s.CreateAgentAutomation(ctx, created); err != nil || !got.NotifyIncludeFinalResponse {
+		t.Fatalf("create with it = %+v err=%v", got, err)
+	}
+}
+
+// Migration 0447 adds the column with false for every existing automation, and
+// its down migration removes it.
+func TestAgentAutomationFinalResponseMigrationRoundTrip(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	f := newNoticeFixture(t, "automation-final-response-migration")
+	ctx := context.Background()
+	row := f.a
+	row.NotifyIncludeFinalResponse = true
+	if _, err := f.s.UpdateAgentAutomation(ctx, row, row.Version); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, name := range []string{"0447_agent_automation_final_response.down.sql", "0447_agent_automation_final_response.up.sql"} {
+		raw, err := migrationsFS.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, string(raw)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	var include bool
+	if err := tx.QueryRow(ctx, `SELECT notify_include_final_response FROM agent_automations WHERE id=$1`, f.a.ID).Scan(&include); err != nil || include {
+		t.Fatalf("after the migration an existing automation includes the final response = %v err=%v, want false", include, err)
+	}
+}

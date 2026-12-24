@@ -635,6 +635,29 @@ const ptAgentAutomations: Record<string, TranslationEntry> = {
       "Quais execuções enviam e-mail para você. Uma pausa da plataforma sempre envia.",
     description: "Email notifications field help",
   },
+  "agentAutomations.field.includeFinalResponse": {
+    message: "Incluir a resposta final do agente no e-mail",
+    description:
+      "Switch label: the run-end email quotes the session's final agent response",
+  },
+  "agentAutomations.help.includeFinalResponse": {
+    message:
+      "Adiciona a última mensagem do agente ao e-mail após uma execução concluída ou com falha. Respostas longas são encurtadas.",
+    description: "Final response switch help",
+  },
+  "agentAutomations.row.finalResponse": {
+    message: "Resposta final no e-mail",
+    description:
+      "Settings row label: whether run-end emails quote the final agent response",
+  },
+  "agentAutomations.finalResponse.included": {
+    message: "Incluída",
+    description: "Final response row value: run-end emails quote it",
+  },
+  "agentAutomations.finalResponse.notIncluded": {
+    message: "Não incluída",
+    description: "Final response row value: run-end emails do not quote it",
+  },
   "agentAutomations.help.secrets": {
     message:
       "Segredos do workspace que o agente recebe como variáveis de ambiente. Adicione-os nas configurações do workspace.",

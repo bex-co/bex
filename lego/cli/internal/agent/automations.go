@@ -75,10 +75,12 @@ type automation struct {
 	Version             int                     `json:"version"`
 }
 
-// automationNotifications is when a run emails the creator: one of
-// notifyEmailValues.
+// automationNotifications is when a run emails the creator (one of
+// notifyEmailValues) and whether a run-end email includes the session's final
+// agent response.
 type automationNotifications struct {
-	Email string `json:"email"`
+	Email                string `json:"email"`
+	IncludeFinalResponse bool   `json:"includeFinalResponse"`
 }
 
 type automationTrigger struct {
@@ -370,7 +372,9 @@ func automationCreateCommand(d deps) *cobra.Command {
 			"Give exactly one of --every, --once or --cron. --timezone defaults to\n" +
 			"this machine's time zone. A template on the platform model needs\n" +
 			"--max-spend; the API refuses one without. Without --notify-email the\n" +
-			"creator is emailed when a run fails (on_failure).\n\n" + automationGitHubCLIHelp,
+			"creator is emailed when a run fails (on_failure). --notify-final-response\n" +
+			"adds the session's final agent response to the email after a run that\n" +
+			"completed or failed.\n\n" + automationGitHubCLIHelp,
 		Example: "  bex agent automations create --name nightly-deps --every week --on mon --at 03:00 \\\n" +
 			"    --repo acme/api --max-spend 5 --secret NPM_TOKEN \"Update dependencies and open a draft PR\"",
 		RunE: func(c *cobra.Command, args []string) error {
@@ -396,8 +400,14 @@ func automationCreateCommand(d deps) *cobra.Command {
 			if disabled {
 				body["enabled"] = false
 			}
-			if email != "" {
-				body["notifications"] = map[string]any{"email": email}
+			if include := notifyFinalResponse(c); email != "" || include != nil {
+				// The API reads notifications.email in every notifications
+				// object, so --notify-final-response alone sends its default.
+				notifications := map[string]any{"email": firstNonEmpty(email, defaultNotifyEmail)}
+				if include != nil {
+					notifications["includeFinalResponse"] = *include
+				}
+				body["notifications"] = notifications
 			}
 			a, cancel, err := d.startWorkspace(c)
 			if err != nil {
@@ -414,6 +424,7 @@ func automationCreateCommand(d deps) *cobra.Command {
 	c.Flags().StringVar(&name, "name", "", "automation name: lowercase letters, digits and hyphens, at most 64")
 	c.Flags().BoolVar(&disabled, "disabled", false, "create it paused")
 	bindNotifyEmail(c)
+	bindNotifyFinalResponse(c)
 	sched.bind(c)
 	tpl.bind(c)
 	return c
@@ -443,9 +454,10 @@ func automationUpdateCommand(d deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			include := notifyFinalResponse(c)
 			ref, task := args[0], args[1:]
 			renaming := c.Flags().Changed("name")
-			if !renaming && !sched.changed() && !tpl.changed() && len(task) == 0 && email == "" {
+			if !renaming && !sched.changed() && !tpl.changed() && len(task) == 0 && email == "" && include == nil {
 				return usageError("nothing to update: give a flag or a new task")
 			}
 			a, cancel, err := d.startWorkspace(c)
@@ -480,10 +492,15 @@ func automationUpdateCommand(d deps) *cobra.Command {
 				}
 				patch["template"] = template
 			}
-			if email != "" {
+			if email != "" || include != nil {
 				// Kept whole like the template: any other setting stays.
 				notifications := cloneMap(stored["notifications"])
-				notifications["email"] = email
+				if email != "" {
+					notifications["email"] = email
+				}
+				if include != nil {
+					notifications["includeFinalResponse"] = *include
+				}
 				patch["notifications"] = notifications
 			}
 			raw, err = a.patchAutomation(ref, stored["version"], patch)
@@ -495,6 +512,7 @@ func automationUpdateCommand(d deps) *cobra.Command {
 	}
 	c.Flags().StringVar(&name, "name", "", "rename the automation")
 	bindNotifyEmail(c)
+	bindNotifyFinalResponse(c)
 	sched.bind(c)
 	tpl.bind(c)
 	return c
@@ -654,7 +672,11 @@ func writeAutomation(w io.Writer, a automation) {
 	}
 	tw.row("Secrets", strings.Join(t.SecretNames, ", "))
 	tw.row("Task", clip(firstLine(t.Task), 80))
-	tw.row("Notify email", a.Notifications.Email)
+	notify := a.Notifications.Email
+	if a.Notifications.IncludeFinalResponse {
+		notify += ", with the agent's final response"
+	}
+	tw.row("Notify email", notify)
 	tw.row("Created by", a.CreatedBy)
 	tw.row("Version", strconv.Itoa(a.Version))
 	_ = tw.Flush()

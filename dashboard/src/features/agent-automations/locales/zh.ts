@@ -620,6 +620,29 @@ const zhAgentAutomations: Record<string, TranslationEntry> = {
     message: "哪些运行会给你发邮件。平台暂停此自动化时总会发送。",
     description: "Email notifications field help",
   },
+  "agentAutomations.field.includeFinalResponse": {
+    message: "在邮件中附上智能体的最终回复",
+    description:
+      "Switch label: the run-end email quotes the session's final agent response",
+  },
+  "agentAutomations.help.includeFinalResponse": {
+    message:
+      "在运行完成或失败后的邮件中附上智能体的最后一条消息。过长的回复会被截短。",
+    description: "Final response switch help",
+  },
+  "agentAutomations.row.finalResponse": {
+    message: "邮件附带最终回复",
+    description:
+      "Settings row label: whether run-end emails quote the final agent response",
+  },
+  "agentAutomations.finalResponse.included": {
+    message: "包含",
+    description: "Final response row value: run-end emails quote it",
+  },
+  "agentAutomations.finalResponse.notIncluded": {
+    message: "不包含",
+    description: "Final response row value: run-end emails do not quote it",
+  },
   "agentAutomations.help.secrets": {
     message: "智能体以环境变量形式获得的工作区密钥。请在工作区设置中添加。",
     description: "Secrets field help",

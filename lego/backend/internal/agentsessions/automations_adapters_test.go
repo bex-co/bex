@@ -457,6 +457,7 @@ func TestAutomationGraphQLTypesMirrorTheJSONViews(t *testing.T) {
 		{AutomationSchedule{}, automationScheduleGQLType},
 		{AutomationTemplate{}, automationTemplateGQLType},
 		{AutomationAgentConfig{}, automationAgentConfigGQLType},
+		{AutomationNotifications{}, automationNotificationsGQLType},
 		{AgentAutomationRun{}, agentAutomationRunGQLType},
 		{AgentAutomationRunList{}, agentAutomationRunListGQLType},
 	} {
@@ -472,7 +473,7 @@ func TestAutomationGraphQLTypesMirrorTheJSONViews(t *testing.T) {
 	}{
 		{AgentAutomationInput{}, agentAutomationGQLInput},
 		{AutomationTemplate{}, automationTemplateGQLInput},
-		{AutomationNotifications{}, automationNotificationsGQLInput},
+		{AutomationNotificationsInput{}, automationNotificationsGQLInput},
 	} {
 		if got, want := slices.Sorted(maps.Keys(tc.gql.Fields())), jsonKeys(tc.input); !slices.Equal(got, want) {
 			t.Errorf("%s: GraphQL input fields %v, JSON fields %v", tc.gql.Name(), got, want)

@@ -638,6 +638,54 @@ func TestAutomationNotifyEmailFlag(t *testing.T) {
 	}
 }
 
+// --notify-final-response sets notifications.includeFinalResponse (ADR101
+// D7): a create sends it beside the email setting it needs (the API's default
+// when --notify-email is not given), an update keeps every other setting, get
+// shows it, and without the flag nothing is sent.
+func TestAutomationNotifyFinalResponseFlag(t *testing.T) {
+	f := newFakeAutomations(t)
+	if _, stderr, code := run(t, f.deps(), "automations", "create", "--name", "triage", "--every", "day", "--at", "09:00",
+		"--max-spend", "1", "--notify-final-response", "task"); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got := asJSON(t, f.calls(http.MethodPost)[0].body["notifications"]); got != `{"email":"on_failure","includeFinalResponse":true}` {
+		t.Fatalf("notifications %s, want the flag beside the default email setting", got)
+	}
+	stdout, _, _ := run(t, f.deps(), "-o", "text", "automations", "get", "triage")
+	if !regexp.MustCompile(`(?m)^Notify email\s+on_failure, with the agent's final response$`).MatchString(stdout) {
+		t.Fatalf("get does not show the final response setting:\n%s", stdout)
+	}
+	if _, stderr, code := run(t, f.deps(), "automations", "create", "--name", "both", "--every", "day", "--at", "09:00",
+		"--max-spend", "1", "--notify-email", "always", "--notify-final-response=false", "task"); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got := asJSON(t, f.calls(http.MethodPost)[1].body["notifications"]); got != `{"email":"always","includeFinalResponse":false}` {
+		t.Fatalf("notifications %s, want both flags", got)
+	}
+
+	f.find("triage")["notifications"] = map[string]any{"email": "on_success", "includeFinalResponse": true, "push": true}
+	if _, stderr, code := run(t, f.deps(), "automations", "update", "triage", "--notify-final-response=false"); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	patch := f.calls(http.MethodPatch)[0].body
+	if got := asJSON(t, patch["notifications"]); got != `{"email":"on_success","includeFinalResponse":false,"push":true}` {
+		t.Fatalf("notifications %s: want the flag's value, every other setting kept", got)
+	}
+	if patch["template"] != nil || patch["triggers"] != nil || patch["name"] != nil {
+		t.Fatalf("a notifications-only update resent more: %v", patch)
+	}
+	stdout, _, _ = run(t, f.deps(), "-o", "text", "automations", "get", "triage")
+	if !regexp.MustCompile(`(?m)^Notify email\s+on_success$`).MatchString(stdout) {
+		t.Fatalf("get still shows the final response after it was turned off:\n%s", stdout)
+	}
+	if _, stderr, code := run(t, f.deps(), "automations", "update", "triage", "--notify-email", "never"); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got := asJSON(t, f.calls(http.MethodPatch)[1].body["notifications"]); got != `{"email":"never","includeFinalResponse":false,"push":true}` {
+		t.Fatalf("an update without --notify-final-response changed it: %s", got)
+	}
+}
+
 func TestAutomationNotifyEmailRefusesAnUnknownValue(t *testing.T) {
 	for _, args := range [][]string{
 		{"create", "--name", "x", "--every", "day", "--at", "09:00", "--notify-email", "sometimes", "task"},
@@ -1115,7 +1163,7 @@ func TestAutomationContractFixtureDecodes(t *testing.T) {
 	s := firstSchedule(a)
 	if a.ID == "" || a.Name == "" || a.Version != 7 || a.PausedReason == "" || a.NextFireAt == nil || a.LastSessionID == "" || s == nil ||
 		s.Timezone == "" || s.At == "" || len(s.Weekdays) != 1 || s.EndsAt == nil || a.Template.MaxSpendUSD == nil || a.Template.AgentConfig.Agent == "" ||
-		a.Template.AgentConfig.GitHubCLI == nil || *a.Template.AgentConfig.GitHubCLI || a.Notifications.Email == "" {
+		a.Template.AgentConfig.GitHubCLI == nil || *a.Template.AgentConfig.GitHubCLI || a.Notifications.Email == "" || !a.Notifications.IncludeFinalResponse {
 		t.Fatalf("automation fields lost: %+v", a)
 	}
 	if golden.AutomationList.NextCursor == "" || golden.RunList.NextCursor == "" {

@@ -637,6 +637,29 @@ const deAgentAutomations: Record<string, TranslationEntry> = {
       "Bei welchen Läufen du eine E-Mail bekommst. Bei einer Pausierung durch die Plattform immer.",
     description: "Email notifications field help",
   },
+  "agentAutomations.field.includeFinalResponse": {
+    message: "Die letzte Antwort des Agenten in die E-Mail aufnehmen",
+    description:
+      "Switch label: the run-end email quotes the session's final agent response",
+  },
+  "agentAutomations.help.includeFinalResponse": {
+    message:
+      "Fügt der E-Mail nach einem abgeschlossenen oder fehlgeschlagenen Lauf die letzte Nachricht des Agenten hinzu. Lange Antworten werden gekürzt.",
+    description: "Final response switch help",
+  },
+  "agentAutomations.row.finalResponse": {
+    message: "Letzte Antwort in E-Mail",
+    description:
+      "Settings row label: whether run-end emails quote the final agent response",
+  },
+  "agentAutomations.finalResponse.included": {
+    message: "Enthalten",
+    description: "Final response row value: run-end emails quote it",
+  },
+  "agentAutomations.finalResponse.notIncluded": {
+    message: "Nicht enthalten",
+    description: "Final response row value: run-end emails do not quote it",
+  },
   "agentAutomations.help.secrets": {
     message:
       "Workspace-Secrets, die der Agent als Umgebungsvariablen erhält. Füge sie in den Workspace-Einstellungen hinzu.",

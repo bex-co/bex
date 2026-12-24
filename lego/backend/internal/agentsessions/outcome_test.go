@@ -1,7 +1,9 @@
 package agentsessions
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -92,6 +95,46 @@ func TestOutcomeSummaryClipsHeadAndTail(t *testing.T) {
 	}
 	if !strings.Contains(s, "[bex: 7000 chars clipped]") || strings.Contains(s, "M") {
 		t.Fatalf("summary not clipped in the middle: %q", s[2000:2100])
+	}
+}
+
+// An automation's run-end email quotes the session's final agent response
+// (ADR101 D7) as the automation's creator reads it: the latest completed
+// turn's final text, unclipped (the email bounds it), and nothing once the
+// creator may no longer read the session or for a session of another
+// workspace.
+func TestAutomationFinalResponseReadsAsTheCreator(t *testing.T) {
+	svc, st, fga, _ := fixture()
+	id := seedSession(st, fga, func(r *store.AgentSession) { r.Phase, r.Turns = PhaseCompleted, 2 })
+	long := strings.Repeat("F", 5000)
+	seedCompletedTurn(st, id, 1, `{"type":"text","text":"turn one answer"}`)
+	seedCompletedTurn(st, id, 2, `{"type":"text","text":"early thought"}`, `{"type":"text","text":"`+long+`"}`, `{"type":"dynamic-tool","toolName":"bash"}`)
+	automation := store.AgentAutomation{ID: "aut-c185th5c2rvvnhbfiltg", WorkspaceID: "tea-a", CreatedBy: "alice"}
+	read := AutomationFinalResponses{Service: svc}
+
+	got, err := read.AutomationFinalResponse(context.Background(), automation, id)
+	if err != nil || got != long {
+		t.Fatalf("final response = %d chars, err %v; want turn 2's final text, unclipped", len(got), err)
+	}
+
+	quiet := seedSession(st, fga, func(r *store.AgentSession) { r.Phase, r.Turns = PhaseFailed, 1 })
+	if got, err := read.AutomationFinalResponse(context.Background(), automation, quiet); err != nil || got != "" {
+		t.Fatalf("a session with no completed turn = %q, %v; want none", got, err)
+	}
+
+	other := automation
+	other.WorkspaceID = "tea-b"
+	fga.members["alice"] = "tea-b"
+	if got, err := read.AutomationFinalResponse(context.Background(), other, id); err == nil || got != "" {
+		t.Fatalf("another workspace's session = %q, %v; want a refusal", got, err)
+	}
+	delete(fga.members, "alice")
+	if got, err := read.AutomationFinalResponse(context.Background(), automation, id); !errors.Is(err, core.ErrForbidden) || got != "" {
+		t.Fatalf("a creator who left = %q, %v; want ErrForbidden", got, err)
+	}
+	automation.CreatedBy = ""
+	if _, err := read.AutomationFinalResponse(context.Background(), automation, id); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("no creator = %v; want ErrForbidden", err)
 	}
 }
 

@@ -97,6 +97,21 @@ function setup(onSave = vi.fn(async () => undefined)) {
   return { user, onSave };
 }
 
+function renderEditOf(stored: ReturnType<typeof automation>) {
+  const user = userEvent.setup();
+  const onSave = vi.fn(async () => undefined);
+  render(
+    <AutomationForm
+      mode="edit"
+      initial={valuesFromAutomation(stored)}
+      version={stored.version}
+      onSave={onSave}
+      cancelTo={{ to: "/automations/$automationId", id: stored.id }}
+    />,
+  );
+  return { user, onSave };
+}
+
 // Pasted, not typed: one input event per field instead of a re-render of the
 // whole form per keystroke, which under a loaded parallel run pushed these
 // tests past the 10 s timeout.
@@ -208,7 +223,7 @@ describe("AutomationForm", () => {
         secretNames: ["TOKEN"],
         skills: [],
       },
-      notifications: { email: "on_failure" },
+      notifications: { email: "on_failure", includeFinalResponse: false },
     });
   });
 
@@ -226,28 +241,22 @@ describe("AutomationForm", () => {
 
     await waitFor(() =>
       expect(onSave).toHaveBeenCalledWith(
-        expect.objectContaining({ notifications: { email: "on_success" } }),
+        expect.objectContaining({
+          notifications: { email: "on_success", includeFinalResponse: false },
+        }),
       ),
     );
   });
 
   it("an edit form opens on the stored email setting and saves it back", async () => {
-    const user = userEvent.setup();
-    const onSave = vi.fn(async () => undefined);
-    const stored = automation({
-      notifications: {
-        __typename: "AgentAutomationNotifications",
-        email: "never",
-      },
-    });
-    render(
-      <AutomationForm
-        mode="edit"
-        initial={valuesFromAutomation(stored)}
-        version={stored.version}
-        onSave={onSave}
-        cancelTo={{ to: "/automations/$automationId", id: stored.id }}
-      />,
+    const { user, onSave } = renderEditOf(
+      automation({
+        notifications: {
+          __typename: "AgentAutomationNotifications",
+          email: "never",
+          includeFinalResponse: false,
+        },
+      }),
     );
     expect(
       screen.getByRole("combobox", { name: "Email notifications" }),
@@ -257,7 +266,57 @@ describe("AutomationForm", () => {
     await waitFor(() =>
       expect(onSave).toHaveBeenCalledWith(
         expect.objectContaining({
-          notifications: { email: "never" },
+          notifications: { email: "never", includeFinalResponse: false },
+          ifVersion: 1,
+        }),
+      ),
+    );
+  });
+
+  it("leaves the final response out by default and saves it once switched on (ADR101 D7)", async () => {
+    const { user, onSave } = setup();
+    await fillValid(user);
+    const toggle = screen.getByRole("switch", {
+      name: "Include the agent's final response in the email",
+    });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(
+      "Adds the agent's last message to the email after a run that finished or failed. Long responses are shortened.",
+    );
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Create automation" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          notifications: { email: "on_failure", includeFinalResponse: true },
+        }),
+      ),
+    );
+  });
+
+  it("an edit form opens on a stored final response setting and can turn it off", async () => {
+    const { user, onSave } = renderEditOf(
+      automation({
+        notifications: {
+          __typename: "AgentAutomationNotifications",
+          email: "always",
+          includeFinalResponse: true,
+        },
+      }),
+    );
+    const toggle = screen.getByRole("switch", {
+      name: "Include the agent's final response in the email",
+    });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          notifications: { email: "always", includeFinalResponse: false },
           ifVersion: 1,
         }),
       ),

@@ -121,6 +121,9 @@ var automationNotificationsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"email": &graphql.Field{Type: graphql.NewNonNull(graphql.String),
 			Description: "always, on_failure, on_success or never: which run outcomes email the creator.",
 			Resolve:     gqlutil.Field(func(v AutomationNotifications) any { return v.Email })},
+		"includeFinalResponse": &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean),
+			Description: "Whether a run-end email (a run whose session completed or failed) includes the session's final agent response.",
+			Resolve:     gqlutil.Field(func(v AutomationNotifications) any { return v.IncludeFinalResponse })},
 	},
 })
 
@@ -262,6 +265,8 @@ var automationNotificationsGQLInput = graphql.NewInputObject(graphql.InputObject
 	Fields: graphql.InputObjectConfigFieldMap{
 		"email": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String),
 			Description: "always, on_failure (the default), on_success or never."},
+		"includeFinalResponse": &graphql.InputObjectFieldConfig{Type: graphql.Boolean,
+			Description: "Include the session's final agent response in run-end emails. Default false on create; omitted on update keeps the stored value."},
 	},
 })
 
@@ -276,7 +281,7 @@ var agentAutomationGQLInput = graphql.NewInputObject(graphql.InputObjectConfig{
 		"overlapPolicy": &graphql.InputObjectFieldConfig{Type: graphql.String,
 			Description: "skip (the default and the only policy so far): a fire while the previous run's session is still active is recorded skipped_overlap."},
 		"notifications": &graphql.InputObjectFieldConfig{Type: automationNotificationsGQLInput,
-			Description: "Which run outcomes email the creator; on create the default is {email: on_failure}."},
+			Description: "Which run outcomes email the creator and whether a run-end email includes the agent's final response; on create the default is {email: on_failure, includeFinalResponse: false}."},
 		"ifVersion": &graphql.InputObjectFieldConfig{Type: graphql.Int, Description: "Update only: refuse unless the automation is still at this version."},
 	},
 })

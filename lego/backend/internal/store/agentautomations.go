@@ -46,6 +46,10 @@ type AgentAutomation struct {
 	// NotifyEmail is which run outcomes email the creator (w9/m343):
 	// AutomationNotify*. Empty on a write means the default, on_failure.
 	NotifyEmail string
+	// NotifyIncludeFinalResponse puts the session's final agent response in
+	// the run-end email (ADR101 D7, Devin's include_final_response); false by
+	// default.
+	NotifyIncludeFinalResponse bool
 	// NotifyFailureStreak counts consecutive failed runs for the email
 	// backoff; the notice claim maintains it.
 	NotifyFailureStreak int
@@ -164,7 +168,7 @@ var (
 
 const agentAutomationColumns = `id, workspace_id, name, enabled, created_by, triggers, template, overlap_policy,
 	next_fire_at, last_fire_at, coalesce(last_session_id, ''), coalesce(paused_reason, ''),
-	consecutive_failures, notify_email, notify_failure_streak, paused_at, pause_notified_at,
+	consecutive_failures, notify_email, notify_include_final_response, notify_failure_streak, paused_at, pause_notified_at,
 	app_subject, app_client_id, app_authorized_at, version, created_at, updated_at`
 
 const agentAutomationRunColumns = `automation_id, fire_at, outcome, coalesce(session_id, ''), missed_ticks, error,
@@ -176,7 +180,7 @@ func scanAgentAutomation(row pgx.Row) (AgentAutomation, error) {
 	var appAuthorizedAt *time.Time
 	err := row.Scan(&a.ID, &a.WorkspaceID, &a.Name, &a.Enabled, &a.CreatedBy, &a.Triggers, &a.Template,
 		&a.OverlapPolicy, &a.NextFireAt, &a.LastFireAt, &a.LastSessionID, &a.PausedReason,
-		&a.ConsecutiveFailures, &a.NotifyEmail, &a.NotifyFailureStreak, &a.PausedAt, &a.PauseNotifiedAt,
+		&a.ConsecutiveFailures, &a.NotifyEmail, &a.NotifyIncludeFinalResponse, &a.NotifyFailureStreak, &a.PausedAt, &a.PauseNotifiedAt,
 		&appSubject, &appClientID, &appAuthorizedAt, &a.Version, &a.CreatedAt, &a.UpdatedAt)
 	if err == nil && appClientID != nil {
 		a.App = &AutomationApp{Subject: *appSubject, ClientID: *appClientID, AuthorizedAt: *appAuthorizedAt}
@@ -223,12 +227,13 @@ func (s *PGStore) CreateAgentAutomation(ctx context.Context, in AgentAutomation)
 	appSubject, appClientID, appAuthorizedAt := in.App.columns()
 	out, err := scanAgentAutomation(s.Pool.QueryRow(ctx, `
 		INSERT INTO agent_automations (id, workspace_id, name, enabled, created_by, triggers, template,
-			overlap_policy, next_fire_at, paused_reason, notify_email, app_subject, app_client_id, app_authorized_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), $11, $12, $13, $14)
+			overlap_policy, next_fire_at, paused_reason, notify_email, notify_include_final_response,
+			app_subject, app_client_id, app_authorized_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), $11, $12, $13, $14, $15)
 		RETURNING `+agentAutomationColumns,
 		in.ID, in.WorkspaceID, in.Name, in.Enabled, in.CreatedBy, orEmptyJSON(in.Triggers, "[]"),
 		orEmptyJSON(in.Template, "{}"), policy, in.NextFireAt, in.PausedReason, cmp.Or(in.NotifyEmail, AutomationNotifyOnFailure),
-		appSubject, appClientID, appAuthorizedAt))
+		in.NotifyIncludeFinalResponse, appSubject, appClientID, appAuthorizedAt))
 	if err != nil {
 		return AgentAutomation{}, classify("agent automation", err)
 	}
@@ -299,7 +304,7 @@ func clampLimit(limit int) int {
 }
 
 // UpdateAgentAutomation replaces an automation's editable fields (name,
-// enabled, triggers, template, overlap policy, email setting, next fire time) when its
+// enabled, triggers, template, overlap policy, email settings, next fire time) when its
 // version is still ifVersion, and bumps the version. A stale version is
 // ErrAgentAutomationVersion, a missing row ErrNotFound and a taken name
 // ErrConflict. A non-empty CreatedBy replaces the creator (take-over, ADR101 D4),
@@ -315,13 +320,13 @@ func (s *PGStore) UpdateAgentAutomation(ctx context.Context, in AgentAutomation,
 		UPDATE agent_automations
 		SET name=$3, enabled=$4, triggers=$5, template=$6, overlap_policy=$7, next_fire_at=$8,
 		    created_by=COALESCE(NULLIF($10, ''), created_by), notify_email=$11,
-		    app_subject=$12, app_client_id=$13, app_authorized_at=$14,
+		    app_subject=$12, app_client_id=$13, app_authorized_at=$14, notify_include_final_response=$15,
 		    version=version+1, updated_at=now()
 		WHERE id=$1 AND version=$2 AND workspace_id=$9
 		RETURNING `+agentAutomationColumns,
 		in.ID, ifVersion, in.Name, in.Enabled, orEmptyJSON(in.Triggers, "[]"), orEmptyJSON(in.Template, "{}"),
 		policy, in.NextFireAt, in.WorkspaceID, in.CreatedBy, in.NotifyEmail,
-		appSubject, appClientID, appAuthorizedAt))
+		appSubject, appClientID, appAuthorizedAt, in.NotifyIncludeFinalResponse))
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
 		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_automations WHERE id=$1 AND workspace_id=$2)`,

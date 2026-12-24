@@ -101,7 +101,7 @@ describe("toAutomationInput", () => {
         secretNames: ["API_KEY", "TOKEN"],
         skills: [{ name: "run-tests", arguments: "fast" }, { name: "lint" }],
       },
-      notifications: { email: "on_failure" },
+      notifications: { email: "on_failure", includeFinalResponse: false },
     });
   });
 
@@ -109,7 +109,16 @@ describe("toAutomationInput", () => {
     expect(emptyFormValues().emailNotifications).toBe("on_failure");
     expect(
       toAutomationInput(valid({ emailNotifications: "never" })).notifications,
-    ).toEqual({ email: "never" });
+    ).toEqual({ email: "never", includeFinalResponse: false });
+  });
+
+  it("leaves the final response out of emails unless switched on (ADR101 D7)", () => {
+    expect(emptyFormValues().includeFinalResponse).toBe(false);
+    expect(
+      toAutomationInput(
+        valid({ emailNotifications: "always", includeFinalResponse: true }),
+      ).notifications,
+    ).toEqual({ email: "always", includeFinalResponse: true });
   });
 
   it("sends a blank repo as null and a blank spend limit as null", () => {
@@ -183,6 +192,7 @@ describe("toAutomationInput", () => {
       notifications: {
         __typename: "AgentAutomationNotifications",
         email: "on_success",
+        includeFinalResponse: true,
       },
       nextFireAt: null,
       lastFireAt: null,
@@ -200,8 +210,12 @@ describe("toAutomationInput", () => {
     expect(values.spendLimit).toBe("2.5");
     expect(values.schedule.weekdays).toEqual(["mon", "wed"]);
     expect(values.emailNotifications).toBe("on_success");
+    expect(values.includeFinalResponse).toBe(true);
     const input = toAutomationInput(values, { ifVersion: 3 });
-    expect(input.notifications).toEqual({ email: "on_success" });
+    expect(input.notifications).toEqual({
+      email: "on_success",
+      includeFinalResponse: true,
+    });
     expect(input.template).toMatchObject({
       branch: "bex-agent/fixed",
       title: "Weekly",

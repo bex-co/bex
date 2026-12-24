@@ -23,8 +23,10 @@ import (
 	"log"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/agenttranscript"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/email"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -44,6 +46,9 @@ const (
 	automationEmailPollInterval = 15 * time.Second
 	automationEmailBatch        = 50
 	automationEmailMaxAge       = 24 * time.Hour
+	// maxFinalResponseChars bounds the final response an email quotes, as
+	// the session outcome's summary is bounded (ADR094 D7).
+	maxFinalResponseChars = 4000
 )
 
 // AutomationNoticeStore is the durable seam; *store.PGStore satisfies it.
@@ -52,11 +57,21 @@ type AutomationNoticeStore interface {
 	ClaimAutomationPauseNotices(ctx context.Context, now time.Time, limit int) ([]store.AgentAutomation, error)
 }
 
+// AutomationFinalResponseReader reads the final agent response of the session
+// an automation's run started, as the automation's creator;
+// agentsessions.AutomationFinalResponses satisfies it.
+type AutomationFinalResponseReader interface {
+	AutomationFinalResponse(ctx context.Context, a store.AgentAutomation, sessionID string) (string, error)
+}
+
 // AutomationEmailWorker mails an automation's creator about its runs and its
 // platform pauses. Without SMTP or an identity lookup it still claims notices,
 // so the backlog cannot build up and be mailed in bulk once mail is configured.
+// Without FinalResponses an email that should quote the final response says
+// it is not available.
 type AutomationEmailWorker struct {
 	Store            AutomationNoticeStore
+	FinalResponses   AutomationFinalResponseReader
 	Mailer           Mailer
 	Identities       EmailLookup
 	DashboardBaseURL string
@@ -106,7 +121,7 @@ func (w *AutomationEmailWorker) RunOnce(ctx context.Context) error {
 			!automationRunMailDue(n.Automation.NotifyEmail, n.Result, n.Automation.NotifyFailureStreak) {
 			continue
 		}
-		subject, msg := automationRunEmail(n, links)
+		subject, msg := automationRunEmail(n, links, w.finalResponse(ctx, n))
 		due = append(due, automationMail{n.Automation, "run " + n.Result, subject, msg})
 	}
 	pauses, err := w.Store.ClaimAutomationPauseNotices(ctx, now, automationEmailBatch)
@@ -122,6 +137,30 @@ func (w *AutomationEmailWorker) RunOnce(ctx context.Context) error {
 	}
 	w.mailCreators(ctx, due)
 	return nil
+}
+
+// finalResponse is the paragraphs a run's email quotes its session's final
+// agent response in (Devin's include_final_response), nil when it quotes
+// none: only an automation that asks for it, and only a run-end email, one
+// for a run whose session completed or failed (Devin's end_success and
+// failed). A canceled run, a run that started no session and an email that
+// cannot be sent read nothing. A response that cannot be read, or that the
+// creator may no longer read, is quoted as not available.
+func (w *AutomationEmailWorker) finalResponse(ctx context.Context, n store.AutomationRunNotice) []string {
+	if !n.Automation.NotifyIncludeFinalResponse || n.Run.SessionID == "" ||
+		(n.Result != store.AutomationRunResultSucceeded && n.Result != store.AutomationRunResultFailed) ||
+		w.Mailer == nil || w.Identities == nil {
+		return nil
+	}
+	text := ""
+	if w.FinalResponses != nil {
+		if read, err := w.FinalResponses.AutomationFinalResponse(ctx, n.Automation, n.Run.SessionID); err != nil {
+			log.Printf("notifications: automation %s run final response not read: %v", n.Automation.ID, err)
+		} else {
+			text = read
+		}
+	}
+	return finalResponseParagraphs(text)
 }
 
 // mailCreators sends each notice to its automation's creator, resolving every
@@ -193,7 +232,9 @@ const (
 	agentSessionsDashboardRoute = "agents"
 )
 
-func automationRunEmail(n store.AutomationRunNotice, links resourcemeta.Config) (string, email.Message) {
+// automationRunEmail is a run's email; finalResponse is the paragraphs that
+// quote the session's final agent response (AutomationEmailWorker.finalResponse).
+func automationRunEmail(n store.AutomationRunNotice, links resourcemeta.Config, finalResponse []string) (string, email.Message) {
 	a, run := n.Automation, n.Run
 	fired := run.FireAt.UTC().Format("2006-01-02 15:04 UTC")
 	var title, paragraph string
@@ -227,6 +268,7 @@ func automationRunEmail(n store.AutomationRunNotice, links resourcemeta.Config) 
 			"It has failed %d runs in a row. While it keeps failing, bex emails after the 1st, 3rd and 9th failure and so on, %s",
 			a.NotifyFailureStreak, tail))
 	}
+	msg.Paragraphs = append(msg.Paragraphs, finalResponse...)
 	if url := links.DashboardURL(agentSessionsDashboardRoute, run.SessionID); url != "" {
 		msg.CTA = &email.CTA{Lead: "See what the agent did", Label: "Open the session", URL: url}
 	} else if url := links.DashboardURL(automationsDashboardRoute, a.ID); url != "" {
@@ -234,6 +276,29 @@ func automationRunEmail(n store.AutomationRunNotice, links resourcemeta.Config) 
 	}
 	msg.Footer = []string{"You get this email because of the automation's email notification setting. Change it on the automation's page."}
 	return "[bex] " + title, msg
+}
+
+// finalResponseParagraphs quotes a final agent response as the email's own
+// paragraphs, split at blank lines, which the email builder escapes in HTML. A
+// response over maxFinalResponseChars keeps its head and tail around the
+// marker the session outcome's summary uses, and says so.
+func finalResponseParagraphs(text string) []string {
+	quoted := agenttranscript.ClipHeadTail(text, maxFinalResponseChars)
+	shortened := quoted != text
+	quoted = strings.TrimSpace(strings.ReplaceAll(quoted, "\r\n", "\n"))
+	if quoted == "" {
+		return []string{"The agent's final response is not available to include here; the session shows everything it did."}
+	}
+	out := []string{"The agent's final response:"}
+	for _, p := range strings.Split(quoted, "\n\n") {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, strings.Trim(p, "\n"))
+		}
+	}
+	if shortened {
+		out = append(out, "The response was shortened in the middle; the session has all of it.")
+	}
+	return out
 }
 
 // htmlPage finds where a provider's HTML error page begins in a failure

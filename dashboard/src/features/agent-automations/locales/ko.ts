@@ -631,6 +631,29 @@ const koAgentAutomations: Record<string, TranslationEntry> = {
       "어떤 실행에 대해 이메일을 받을지 선택합니다. 플랫폼에 의한 일시 중지는 항상 이메일로 알려드립니다.",
     description: "Email notifications field help",
   },
+  "agentAutomations.field.includeFinalResponse": {
+    message: "에이전트의 최종 응답을 이메일에 포함",
+    description:
+      "Switch label: the run-end email quotes the session's final agent response",
+  },
+  "agentAutomations.help.includeFinalResponse": {
+    message:
+      "완료되거나 실패한 실행의 이메일에 에이전트의 마지막 메시지를 추가합니다. 긴 응답은 줄여서 보냅니다.",
+    description: "Final response switch help",
+  },
+  "agentAutomations.row.finalResponse": {
+    message: "이메일의 최종 응답",
+    description:
+      "Settings row label: whether run-end emails quote the final agent response",
+  },
+  "agentAutomations.finalResponse.included": {
+    message: "포함",
+    description: "Final response row value: run-end emails quote it",
+  },
+  "agentAutomations.finalResponse.notIncluded": {
+    message: "포함 안 함",
+    description: "Final response row value: run-end emails do not quote it",
+  },
   "agentAutomations.help.secrets": {
     message:
       "에이전트가 환경 변수로 받는 워크스페이스 시크릿입니다. 워크스페이스 설정에서 추가하세요.",

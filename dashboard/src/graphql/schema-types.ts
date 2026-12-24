@@ -162,10 +162,12 @@ export type AgentAutomationList = {
 export type AgentAutomationNotifications = {
   __typename: 'AgentAutomationNotifications';
   email: Scalars['String']['output'];
+  includeFinalResponse: Scalars['Boolean']['output'];
 };
 
 export type AgentAutomationNotificationsInput = {
   email: Scalars['String']['input'];
+  includeFinalResponse?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 export type AgentAutomationRun = {

@@ -188,8 +188,20 @@ func invalidAutomationTimestamp(data []byte) error {
 // (w9/m343, Devin's Email notification action). Email is always, on_failure
 // (the default, as Devin's scheduled sessions), on_success or never. A
 // platform auto-pause is always notified, whatever it says.
+// IncludeFinalResponse is Devin's include_final_response: a run-end email (a
+// run whose session completed or failed) quotes the session's final agent
+// response.
 type AutomationNotifications struct {
-	Email string `json:"email" jsonschema:"always, on_failure (default), on_success or never: which run outcomes email the automation's creator"`
+	Email                string `json:"email" jsonschema:"always, on_failure (default), on_success or never: which run outcomes email the automation's creator"`
+	IncludeFinalResponse bool   `json:"includeFinalResponse" jsonschema:"whether a run-end email (a run whose session completed or failed) includes the session's final agent response"`
+}
+
+// AutomationNotificationsInput writes AutomationNotifications. Email is
+// required; IncludeFinalResponse may be omitted, which on create is false and
+// on update keeps the stored value.
+type AutomationNotificationsInput struct {
+	Email                string `json:"email" jsonschema:"always, on_failure (default), on_success or never: which run outcomes email the automation's creator"`
+	IncludeFinalResponse *bool  `json:"includeFinalResponse,omitempty" jsonschema:"include the session's final agent response in run-end emails (a run whose session completed or failed); default false, and an update that omits it keeps the stored value"`
 }
 
 // AgentAutomation is an automation as every surface shows it.
@@ -233,10 +245,10 @@ type AgentAutomationInput struct {
 	// still active (ADR101 D6). skip is the default and, until queue and allow
 	// ship, the only policy; on update an omitted value keeps the stored one.
 	OverlapPolicy *string `json:"overlapPolicy,omitempty" jsonschema:"skip (the default and the only policy so far): a fire while the previous run's session is still active is recorded skipped_overlap and starts nothing"`
-	// Notifications on create defaults to email on_failure; on update an
-	// omitted value keeps the stored one.
-	Notifications *AutomationNotifications `json:"notifications,omitempty" jsonschema:"which run outcomes email the creator; default {email: on_failure}"`
-	IfVersion     *int                     `json:"ifVersion,omitempty" jsonschema:"update only: refuse with AGENT_AUTOMATION_CONFLICT unless the automation is still at this version"`
+	// Notifications on create defaults to email on_failure without the final
+	// response; on update an omitted value keeps the stored one.
+	Notifications *AutomationNotificationsInput `json:"notifications,omitempty" jsonschema:"which run outcomes email the creator and whether a run-end email includes the agent's final response; default {email: on_failure, includeFinalResponse: false}"`
+	IfVersion     *int                          `json:"ifVersion,omitempty" jsonschema:"update only: refuse with AGENT_AUTOMATION_CONFLICT unless the automation is still at this version"`
 }
 
 // AutomationStore is the agent_automations table.
@@ -295,7 +307,7 @@ func isAutomationID(ref string) bool {
 
 // applyAutomationNotifications validates a requested notification setting
 // onto row; nil keeps row's.
-func applyAutomationNotifications(row *store.AgentAutomation, n *AutomationNotifications) error {
+func applyAutomationNotifications(row *store.AgentAutomation, n *AutomationNotificationsInput) error {
 	if n == nil {
 		return nil
 	}
@@ -303,6 +315,9 @@ func applyAutomationNotifications(row *store.AgentAutomation, n *AutomationNotif
 		return automationInvalid("notifications.email", "notifications.email must be one of "+strings.Join(store.AutomationNotifyEmails, ", "))
 	}
 	row.NotifyEmail = n.Email
+	if n.IncludeFinalResponse != nil {
+		row.NotifyIncludeFinalResponse = *n.IncludeFinalResponse
+	}
 	return nil
 }
 
@@ -323,8 +338,8 @@ func applyAutomationOverlap(row *store.AgentAutomation, policy *string) error {
 func automationView(row store.AgentAutomation) (AgentAutomation, error) {
 	out := AgentAutomation{
 		ID: row.ID, OwnerID: row.WorkspaceID, Name: row.Name, Enabled: row.Enabled, CreatedBy: row.CreatedBy,
-		OverlapPolicy: row.OverlapPolicy, Notifications: AutomationNotifications{Email: row.NotifyEmail},
-		NextFireAt: row.NextFireAt, LastFireAt: row.LastFireAt,
+		OverlapPolicy: row.OverlapPolicy, NextFireAt: row.NextFireAt, LastFireAt: row.LastFireAt,
+		Notifications: AutomationNotifications{Email: row.NotifyEmail, IncludeFinalResponse: row.NotifyIncludeFinalResponse},
 		LastSessionID: row.LastSessionID, PausedReason: row.PausedReason, ConsecutiveFailures: row.ConsecutiveFailures,
 		Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
@@ -596,6 +611,7 @@ func automationScalarUnchanged(before, after store.AgentAutomation) bool {
 		after.Enabled == before.Enabled &&
 		after.CreatedBy == before.CreatedBy &&
 		after.NotifyEmail == before.NotifyEmail &&
+		after.NotifyIncludeFinalResponse == before.NotifyIncludeFinalResponse &&
 		after.OverlapPolicy == before.OverlapPolicy &&
 		sameOptionalTime(before.NextFireAt, after.NextFireAt)
 }

@@ -50,6 +50,7 @@ export function automation(over: Partial<AutomationView> = {}): AutomationView {
     notifications: {
       __typename: "AgentAutomationNotifications",
       email: "on_failure",
+      includeFinalResponse: false,
     },
     nextFireAt: "2099-01-01T08:00:00Z",
     lastFireAt: null,

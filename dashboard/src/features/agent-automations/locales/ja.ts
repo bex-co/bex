@@ -634,6 +634,29 @@ const jaAgentAutomations: Record<string, TranslationEntry> = {
       "メールを受け取る実行の条件です。プラットフォームによる一時停止は常に通知されます。",
     description: "Email notifications field help",
   },
+  "agentAutomations.field.includeFinalResponse": {
+    message: "エージェントの最終応答をメールに含める",
+    description:
+      "Switch label: the run-end email quotes the session's final agent response",
+  },
+  "agentAutomations.help.includeFinalResponse": {
+    message:
+      "完了または失敗した実行のメールに、エージェントの最後のメッセージを追加します。長い応答は短縮されます。",
+    description: "Final response switch help",
+  },
+  "agentAutomations.row.finalResponse": {
+    message: "メールの最終応答",
+    description:
+      "Settings row label: whether run-end emails quote the final agent response",
+  },
+  "agentAutomations.finalResponse.included": {
+    message: "含める",
+    description: "Final response row value: run-end emails quote it",
+  },
+  "agentAutomations.finalResponse.notIncluded": {
+    message: "含めない",
+    description: "Final response row value: run-end emails do not quote it",
+  },
   "agentAutomations.help.secrets": {
     message:
       "エージェントが環境変数として受け取るワークスペースのシークレットです。ワークスペース設定で追加してください。",

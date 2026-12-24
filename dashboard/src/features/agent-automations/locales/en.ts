@@ -633,6 +633,29 @@ const enAgentAutomations: Record<string, TranslationEntry> = {
     message: "Which runs email you. A platform pause always does.",
     description: "Email notifications field help",
   },
+  "agentAutomations.field.includeFinalResponse": {
+    message: "Include the agent's final response in the email",
+    description:
+      "Switch label: the run-end email quotes the session's final agent response",
+  },
+  "agentAutomations.help.includeFinalResponse": {
+    message:
+      "Adds the agent's last message to the email after a run that finished or failed. Long responses are shortened.",
+    description: "Final response switch help",
+  },
+  "agentAutomations.row.finalResponse": {
+    message: "Final response in email",
+    description:
+      "Settings row label: whether run-end emails quote the final agent response",
+  },
+  "agentAutomations.finalResponse.included": {
+    message: "Included",
+    description: "Final response row value: run-end emails quote it",
+  },
+  "agentAutomations.finalResponse.notIncluded": {
+    message: "Not included",
+    description: "Final response row value: run-end emails do not quote it",
+  },
   "agentAutomations.help.secrets": {
     message:
       "Workspace secrets the agent gets as environment variables. Add them in Workspace settings.",

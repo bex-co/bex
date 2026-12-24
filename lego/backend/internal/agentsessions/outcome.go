@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/bex-co/bex/lego/backend/internal/agenttranscript"
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -107,6 +108,12 @@ func (s *Service) outcomeCost(ctx context.Context, sessionID string) *Cost {
 }
 
 func (s *Service) outcomeSummary(ctx context.Context, sessionID string, turn int) string {
+	return agenttranscript.ClipHeadTail(s.finalText(ctx, sessionID, turn), maxOutcomeSummaryChars)
+}
+
+// finalText is a turn's final assistant text, unclipped: "" when the turn
+// ended without text or the read fails.
+func (s *Service) finalText(ctx context.Context, sessionID string, turn int) string {
 	items, err := s.Store.AgentSessionTurnTail(ctx, sessionID, turn, outcomeTailBytesLimit, outcomeTailItems)
 	if err != nil {
 		log.Printf("agent-session outcome: read turn tail session=%s: %v", sessionID, err)
@@ -118,7 +125,7 @@ func (s *Service) outcomeSummary(ctx context.Context, sessionID string, turn int
 			Text string `json:"text"`
 		}
 		if json.Unmarshal(item.Part, &part) == nil && part.Type == "text" && part.Text != "" {
-			return agenttranscript.ClipHeadTail(part.Text, maxOutcomeSummaryChars)
+			return part.Text
 		}
 	}
 	return ""
@@ -174,4 +181,44 @@ func (o TurnOutcomes) AgentSessionTurnOutcome(ctx context.Context, sessionID str
 	}
 	raw, err := json.Marshal(out)
 	return state, raw, err
+}
+
+// AutomationFinalResponses is the automation email worker's read of a run's
+// final agent response (ADR101 D7, Devin's include_final_response). Like
+// TurnOutcomes it is a separate type, not a Service verb: the platform mails
+// the automation's creator, and no caller asked.
+type AutomationFinalResponses struct{ Service *Service }
+
+// AutomationFinalResponse is the final assistant text of the latest completed
+// turn of the session a's run started, unclipped: the text `bex agent get`
+// shows as the outcome summary. It reads as a's creator, through the check a
+// session read runs (agentsessions.Get), so a creator who can no longer read
+// the session is refused (core.ErrForbidden) and a session outside a's
+// workspace is not found. "" when the session left no text. Session secrets
+// are already gone from it: the driver scrubs them before it publishes a part
+// (ADR098 D6).
+func (r AutomationFinalResponses) AutomationFinalResponse(ctx context.Context, a store.AgentAutomation, sessionID string) (string, error) {
+	s := r.Service
+	if a.CreatedBy == "" {
+		return "", core.ErrForbidden
+	}
+	id, err := s.backgroundIdentity(ctx, a.CreatedBy)
+	if err != nil {
+		return "", err
+	}
+	if !s.enabled() {
+		return "", core.ErrAgentSessionsUnavailable
+	}
+	// The named workspace makes the check refuse a session that is missing or
+	// not a's, so the row need not be read again.
+	ctx = core.WithWorkspace(core.WithIdentity(ctx, id), a.WorkspaceID)
+	if err := s.authorizeSessionAs(ctx, "agentsessions.Get", core.RelCanOperate, sessionID); err != nil {
+		return "", err
+	}
+	// No current turn: only the latest completed one is read.
+	turn := s.outcomeTurns(ctx, sessionID, -1)
+	if turn.latest < 0 {
+		return "", nil
+	}
+	return s.finalText(ctx, sessionID, turn.latest), nil
 }

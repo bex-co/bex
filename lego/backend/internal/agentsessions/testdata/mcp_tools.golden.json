@@ -2088,7 +2088,7 @@
       "readOnlyHint": false,
       "title": "Create agent automation"
     },
-    "description": "Add an agent automation: a name, exactly one schedule trigger and a session template (task, repo, agentConfig, and maxSpendUSD when the model is platform-metered). Every fire starts a session as you. notifications.email (always, on_failure by default, on_success or never) says which run outcomes email you; a platform auto-pause always does. At most 50 per workspace. template.agentConfig.githubCli binds its sessions' gh: omitted inherits the workspace's automations default, false turns gh off, true (workspace admins only, never under a mandatory off: AGENT_AUTOMATION_GITHUB_CLI_LOCKED) turns it on; its sessions read it live.",
+    "description": "Add an agent automation: a name, exactly one schedule trigger and a session template (task, repo, agentConfig, and maxSpendUSD when the model is platform-metered). Every fire starts a session as you. notifications.email (always, on_failure by default, on_success or never) says which run outcomes email you; a platform auto-pause always does. notifications.includeFinalResponse (default false) adds the session's final agent response to an email for a run whose session completed or failed. At most 50 per workspace. template.agentConfig.githubCli binds its sessions' gh: omitted inherits the workspace's automations default, false turns gh off, true (workspace admins only, never under a mandatory off: AGENT_AUTOMATION_GITHUB_CLI_LOCKED) turns it on; its sessions read it live.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -2106,11 +2106,15 @@
         },
         "notifications": {
           "additionalProperties": false,
-          "description": "which run outcomes email the creator; default {email: on_failure}",
+          "description": "which run outcomes email the creator and whether a run-end email includes the agent's final response; default {email: on_failure, includeFinalResponse: false}",
           "properties": {
             "email": {
               "description": "always, on_failure (default), on_success or never: which run outcomes email the automation's creator",
               "type": "string"
+            },
+            "includeFinalResponse": {
+              "description": "include the session's final agent response in run-end emails (a run whose session completed or failed); default false, and an update that omits it keeps the stored value",
+              "type": "boolean"
             }
           },
           "required": [
@@ -2320,10 +2324,15 @@
             "email": {
               "description": "always, on_failure (default), on_success or never: which run outcomes email the automation's creator",
               "type": "string"
+            },
+            "includeFinalResponse": {
+              "description": "whether a run-end email (a run whose session completed or failed) includes the session's final agent response",
+              "type": "boolean"
             }
           },
           "required": [
-            "email"
+            "email",
+            "includeFinalResponse"
           ],
           "type": "object"
         },
@@ -3982,10 +3991,15 @@
             "email": {
               "description": "always, on_failure (default), on_success or never: which run outcomes email the automation's creator",
               "type": "string"
+            },
+            "includeFinalResponse": {
+              "description": "whether a run-end email (a run whose session completed or failed) includes the session's final agent response",
+              "type": "boolean"
             }
           },
           "required": [
-            "email"
+            "email",
+            "includeFinalResponse"
           ],
           "type": "object"
         },
@@ -7583,10 +7597,15 @@
                   "email": {
                     "description": "always, on_failure (default), on_success or never: which run outcomes email the automation's creator",
                     "type": "string"
+                  },
+                  "includeFinalResponse": {
+                    "description": "whether a run-end email (a run whose session completed or failed) includes the session's final agent response",
+                    "type": "boolean"
                   }
                 },
                 "required": [
-                  "email"
+                  "email",
+                  "includeFinalResponse"
                 ],
                 "type": "object"
               },
@@ -9654,10 +9673,15 @@
             "email": {
               "description": "always, on_failure (default), on_success or never: which run outcomes email the automation's creator",
               "type": "string"
+            },
+            "includeFinalResponse": {
+              "description": "whether a run-end email (a run whose session completed or failed) includes the session's final agent response",
+              "type": "boolean"
             }
           },
           "required": [
-            "email"
+            "email",
+            "includeFinalResponse"
           ],
           "type": "object"
         },
@@ -9951,10 +9975,15 @@
             "email": {
               "description": "always, on_failure (default), on_success or never: which run outcomes email the automation's creator",
               "type": "string"
+            },
+            "includeFinalResponse": {
+              "description": "whether a run-end email (a run whose session completed or failed) includes the session's final agent response",
+              "type": "boolean"
             }
           },
           "required": [
-            "email"
+            "email",
+            "includeFinalResponse"
           ],
           "type": "object"
         },
@@ -14197,10 +14226,15 @@
             "email": {
               "description": "always, on_failure (default), on_success or never: which run outcomes email the automation's creator",
               "type": "string"
+            },
+            "includeFinalResponse": {
+              "description": "whether a run-end email (a run whose session completed or failed) includes the session's final agent response",
+              "type": "boolean"
             }
           },
           "required": [
-            "email"
+            "email",
+            "includeFinalResponse"
           ],
           "type": "object"
         },
@@ -15105,11 +15139,15 @@
         },
         "notifications": {
           "additionalProperties": false,
-          "description": "which run outcomes email the creator; default {email: on_failure}",
+          "description": "which run outcomes email the creator and whether a run-end email includes the agent's final response; default {email: on_failure, includeFinalResponse: false}",
           "properties": {
             "email": {
               "description": "always, on_failure (default), on_success or never: which run outcomes email the automation's creator",
               "type": "string"
+            },
+            "includeFinalResponse": {
+              "description": "include the session's final agent response in run-end emails (a run whose session completed or failed); default false, and an update that omits it keeps the stored value",
+              "type": "boolean"
             }
           },
           "required": [
@@ -15322,10 +15360,15 @@
             "email": {
               "description": "always, on_failure (default), on_success or never: which run outcomes email the automation's creator",
               "type": "string"
+            },
+            "includeFinalResponse": {
+              "description": "whether a run-end email (a run whose session completed or failed) includes the session's final agent response",
+              "type": "boolean"
             }
           },
           "required": [
-            "email"
+            "email",
+            "includeFinalResponse"
           ],
           "type": "object"
         },

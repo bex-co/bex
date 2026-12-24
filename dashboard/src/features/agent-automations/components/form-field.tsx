@@ -41,6 +41,35 @@ export function FormField({
   );
 }
 
+/**
+ * A switch with its label beside it and its help under it, laid out the same
+ * way by the ready form and its skeleton. The switch references the help with
+ * `describedBy(id, { hasError: false, hasHelp: true })`.
+ */
+export function SwitchField({
+  id,
+  label,
+  help,
+  children,
+}: {
+  id: string;
+  label: ReactNode;
+  help: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-3">
+        {children}
+        <Label htmlFor={id}>{label}</Label>
+      </div>
+      <p id={`${id}-help`} className="text-muted-foreground text-xs">
+        {help}
+      </p>
+    </div>
+  );
+}
+
 /** A titled group of fields: a fieldset with a visible legend. */
 export function FormSection({
   title,

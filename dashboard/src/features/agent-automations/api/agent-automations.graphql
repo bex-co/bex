@@ -49,6 +49,7 @@ fragment AgentAutomationFields on AgentAutomation {
   }
   notifications {
     email
+    includeFinalResponse
   }
   nextFireAt
   lastFireAt

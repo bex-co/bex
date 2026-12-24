@@ -635,6 +635,29 @@ const ruAgentAutomations: Record<string, TranslationEntry> = {
       "О каких запусках вам приходят письма. О приостановке платформой — всегда.",
     description: "Email notifications field help",
   },
+  "agentAutomations.field.includeFinalResponse": {
+    message: "Включать итоговый ответ агента в письмо",
+    description:
+      "Switch label: the run-end email quotes the session's final agent response",
+  },
+  "agentAutomations.help.includeFinalResponse": {
+    message:
+      "Добавляет последнее сообщение агента в письмо после завершённого или неудачного запуска. Длинные ответы сокращаются.",
+    description: "Final response switch help",
+  },
+  "agentAutomations.row.finalResponse": {
+    message: "Итоговый ответ в письме",
+    description:
+      "Settings row label: whether run-end emails quote the final agent response",
+  },
+  "agentAutomations.finalResponse.included": {
+    message: "Включён",
+    description: "Final response row value: run-end emails quote it",
+  },
+  "agentAutomations.finalResponse.notIncluded": {
+    message: "Не включён",
+    description: "Final response row value: run-end emails do not quote it",
+  },
   "agentAutomations.help.secrets": {
     message:
       "Секреты рабочего пространства, которые агент получает как переменные окружения. Добавьте их в настройках рабочего пространства.",

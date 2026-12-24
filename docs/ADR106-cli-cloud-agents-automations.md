@@ -199,6 +199,7 @@ The command group maps one-to-one onto ADR101 D8 and adds two client-side verbs,
   - Flags a template cannot carry are refused with exit 2 and a reason: `--attach`, `--secret-from-env`, `--idempotency-key`, `--parent`. `--secret-from-env` points to `bex agent secrets set`.
   - The **schedule flags** build the one `schedule` trigger (see [the spec](#bex-agent-automations)). `--timezone` defaults to the machine's IANA zone, from `TZ` or the `/etc/localtime` link, and the CLI prints the zone it used. This matches the dashboard's default from the browser. If no IANA name can be found, the command exits 2 and asks for `--timezone`. The API still never guesses.
   - **`--notify-email always|on_failure|on_success|never`** sets `notifications.email`, which run outcomes email the creator (w9-routine/m343). Any other value exits 2 before a request is sent. Without the flag the request leaves `notifications` out: `create` gets the API's default `on_failure`, and `update` keeps the stored setting.
+  - **`--notify-final-response`** (`=false` to turn it off) sets `notifications.includeFinalResponse`, whether the email after a run that completed or failed includes the session's final agent response ([ADR101](ADR101-agent-automations.md) D7, Devin's `include_final_response`). The API reads it beside the email setting, so a `create` with this flag and no `--notify-email` sends the default `on_failure` with it; an `update` keeps the stored email setting. Without the flag `create` gets the API's default (off) and `update` keeps the stored value. `get` shows it in the `Notify email` row (`on_failure, with the agent's final response`).
 - **Updates are read-modify-write with optimistic concurrency.** `update` reads the automation, merges the flags into `triggers`, `template` and `notifications` (the API replaces each of them whole) and sends `PATCH` with `ifVersion` set to the version it read. A concurrent edit answers `409 AGENT_AUTOMATION_CONFLICT`, which the CLI reports with "re-run to apply on top of the newer version". It never retries silently.
 - **`run` (run now)** answers with the settled run.
   - With `--wait` or `--follow`, the CLI then waits on the run's session and exits by its state.
@@ -395,8 +396,8 @@ bex agent pickup  [<session>] [--remote origin] [--stash] [--wait [--timeout D]]
 ```
 bex agent automations list    [--mine] [--limit N] [--cursor C]
 bex agent automations get     <automation>
-bex agent automations create  --name NAME <schedule flags> <template flags> [--disabled] [--notify-email WHEN] (<task…> | -f FILE)
-bex agent automations update  <automation> [--name NAME] [<schedule flags>] [<template flags>] [--notify-email WHEN] [<task…> | -f FILE]
+bex agent automations create  --name NAME <schedule flags> <template flags> [--disabled] [--notify-email WHEN] [--notify-final-response] (<task…> | -f FILE)
+bex agent automations update  <automation> [--name NAME] [<schedule flags>] [<template flags>] [--notify-email WHEN] [--notify-final-response[=false]] [<task…> | -f FILE]
 bex agent automations delete  <automation> [--confirm]
 bex agent automations pause   <automation>
 bex agent automations resume  <automation>

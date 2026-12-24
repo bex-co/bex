@@ -60,9 +60,13 @@ describe("AutomationSettingsCard spend limit", () => {
   });
 });
 
-function withEmail(email: string) {
+function withEmail(email: string, includeFinalResponse = false) {
   return automation({
-    notifications: { __typename: "AgentAutomationNotifications", email },
+    notifications: {
+      __typename: "AgentAutomationNotifications",
+      email,
+      includeFinalResponse,
+    },
   });
 }
 
@@ -96,6 +100,31 @@ describe("AutomationSettingsCard email notifications", () => {
   it("shows a value this dashboard does not know as itself", () => {
     render(<AutomationSettingsCard automation={withEmail("weekly_digest")} />);
     expect(rowValue("Email notifications")).toHaveTextContent("weekly_digest");
+  });
+});
+
+// ADR101 D7: whether run-end emails quote the agent's final response.
+describe("AutomationSettingsCard final response", () => {
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it.each([
+    [false, "Not included"],
+    [true, "Included"],
+  ])("shows %s as %s", (include, text) => {
+    render(
+      <AutomationSettingsCard automation={withEmail("always", include)} />,
+    );
+    expect(rowValue("Final response in email")).toHaveTextContent(
+      new RegExp(`^${text}$`),
+    );
+  });
+
+  it("shows the setting in Chinese", async () => {
+    await i18n.changeLanguage("zh");
+    render(<AutomationSettingsCard automation={withEmail("always", true)} />);
+    expect(rowValue("邮件附带最终回复")).toHaveTextContent(/^包含$/);
   });
 });
 

@@ -14,6 +14,7 @@ import { Button } from "@/common/components/ui/button";
 import { Combobox } from "@/common/components/ui/combobox";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
+import { Switch } from "@/common/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -50,6 +51,7 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import {
   FormField,
   FormSection,
+  SwitchField,
 } from "@/features/agent-automations/components/form-field";
 import { describedBy } from "@/features/agent-automations/lib/aria";
 import {
@@ -533,6 +535,25 @@ export function AutomationForm({
             </Select>
           </FormField>
         </div>
+
+        <SwitchField
+          id={id("final-response")}
+          label={t("agentAutomations.field.includeFinalResponse")}
+          help={t("agentAutomations.help.includeFinalResponse")}
+        >
+          <Switch
+            id={id("final-response")}
+            checked={values.includeFinalResponse}
+            onCheckedChange={(includeFinalResponse) =>
+              change({ includeFinalResponse })
+            }
+            disabled={saving}
+            aria-describedby={describedBy(id("final-response"), {
+              hasError: false,
+              hasHelp: true,
+            })}
+          />
+        </SwitchField>
 
         <div className="space-y-1.5">
           <Label id={id("secrets-label")}>

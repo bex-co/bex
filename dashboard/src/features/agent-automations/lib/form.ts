@@ -76,6 +76,11 @@ export interface AutomationFormValues {
   /** Which run outcomes email the creator (w9/m343). */
   emailNotifications: EmailNotification;
   /**
+   * Whether a run-end email quotes the session's final agent response
+   * (ADR101 D7, Devin's include_final_response); off by default.
+   */
+  includeFinalResponse: boolean;
+  /**
    * Template fields the form does not edit but must not drop on an update
    * (the template is replaced whole): branch, title, tags, output contract,
    * egress.
@@ -100,6 +105,7 @@ export function emptyFormValues(timezone?: string): AutomationFormValues {
     skills: [],
     schedule: defaultScheduleDraft(timezone),
     emailNotifications: DEFAULT_EMAIL_NOTIFICATION,
+    includeFinalResponse: false,
     carried: {},
   };
 }
@@ -134,6 +140,7 @@ export function valuesFromAutomation(
     emailNotifications: isEmailNotification(automation.notifications.email)
       ? automation.notifications.email
       : DEFAULT_EMAIL_NOTIFICATION,
+    includeFinalResponse: automation.notifications.includeFinalResponse,
     carried: {
       branch: tpl.branch ?? undefined,
       title: tpl.title ?? undefined,
@@ -219,7 +226,10 @@ export function toAutomationInput(
       { type: "schedule", schedule: draftToScheduleInput(values.schedule) },
     ],
     template,
-    notifications: { email: values.emailNotifications },
+    notifications: {
+      email: values.emailNotifications,
+      includeFinalResponse: values.includeFinalResponse,
+    },
     ...(options.ifVersion != null ? { ifVersion: options.ifVersion } : {}),
   };
 }
@@ -263,8 +273,8 @@ function targetForField(
     return { target: "schedule" };
   const sub = SCHEDULE_FIELDS[bare];
   if (sub) return { target: "schedule", scheduleField: sub };
-  // notifications.email: the email setting is the form's only notification
-  // setting (w9/m343).
+  // notifications.*: every notification refusal shows on the email setting
+  // (w9/m343); the final response switch beside it has no error line.
   if (field === "notifications" || field.startsWith("notifications.")) {
     return { target: "emailNotifications" };
   }

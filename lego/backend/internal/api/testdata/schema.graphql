@@ -139,10 +139,12 @@ type AgentAutomationList {
 
 type AgentAutomationNotifications {
   email: String!
+  includeFinalResponse: Boolean!
 }
 
 input AgentAutomationNotificationsInput {
   email: String!
+  includeFinalResponse: Boolean
 }
 
 type AgentAutomationRun {

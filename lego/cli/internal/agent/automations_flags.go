@@ -245,11 +245,13 @@ const notifyEmailFlag = "notify-email"
 
 // notifyEmailValues are the run outcomes that email an automation's creator
 // (notifications.email, w9/m343). The API defaults a new automation to
-// on_failure.
+// defaultNotifyEmail.
 var notifyEmailValues = []string{"always", "on_failure", "on_success", "never"}
 
+const defaultNotifyEmail = "on_failure"
+
 func bindNotifyEmail(c *cobra.Command) {
-	c.Flags().String(notifyEmailFlag, "", "email the creator after a run: "+strings.Join(notifyEmailValues, ", ")+" (default on create: on_failure)")
+	c.Flags().String(notifyEmailFlag, "", "email the creator after a run: "+strings.Join(notifyEmailValues, ", ")+" (default on create: "+defaultNotifyEmail+")")
 }
 
 // notifyEmail is --notify-email, checked before anything is sent; "" when
@@ -264,6 +266,23 @@ func notifyEmail(c *cobra.Command) (string, error) {
 		return "", usageError("--%s must be one of %s, not %q", notifyEmailFlag, strings.Join(notifyEmailValues, ", "), value)
 	}
 	return email, nil
+}
+
+const notifyFinalResponseFlag = "notify-final-response"
+
+func bindNotifyFinalResponse(c *cobra.Command) {
+	c.Flags().Bool(notifyFinalResponseFlag, false, "include the session's final agent response in the email after a run that completed or failed (default on create: false)")
+}
+
+// notifyFinalResponse is --notify-final-response, nil when the flag was not
+// given, so the request leaves notifications.includeFinalResponse to the API.
+// --notify-final-response=false turns it off.
+func notifyFinalResponse(c *cobra.Command) *bool {
+	if !c.Flags().Changed(notifyFinalResponseFlag) {
+		return nil
+	}
+	value, _ := c.Flags().GetBool(notifyFinalResponseFlag)
+	return &value
 }
 
 // sessionOnly are flags of a single session that a recurring template

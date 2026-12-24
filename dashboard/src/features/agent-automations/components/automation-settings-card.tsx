@@ -32,6 +32,7 @@ const ROW_LABELS = [
   "githubCli",
   "spendLimit",
   "emailNotifications",
+  "finalResponse",
   "secrets",
   "skills",
 ] as const;
@@ -113,6 +114,11 @@ export function AutomationSettingsCard({
             automation.notifications.email,
             t,
           ),
+          finalResponse: t(
+            automation.notifications.includeFinalResponse
+              ? "agentAutomations.finalResponse.included"
+              : "agentAutomations.finalResponse.notIncluded",
+          ),
           secrets: tpl.secretNames?.length
             ? tpl.secretNames.join(", ")
             : t("agentAutomations.none"),
@@ -131,6 +137,7 @@ export function AutomationSettingsCard({
           githubCli: bar,
           spendLimit: bar,
           emailNotifications: bar,
+          finalResponse: bar,
           secrets: bar,
           skills: bar,
         };
