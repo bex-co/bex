@@ -1576,8 +1576,8 @@ rm -f "$tmp/go-resolve.log"
 tc_gate "$tmp/tc-gh:$no_node_path" HEAD~1 || fail "ship-gates did not resolve go from ~/.local/toolchains/go/bin: $(cat "$tmp/err")"
 grep -qxF "toolchain-go env GOROOT" "$tmp/go-resolve.log" || fail "expected go from ~/.local/toolchains/go/bin: $(cat "$tmp/go-resolve.log" 2>/dev/null)"
 
-# --detach and --status (w2/133): the run's state and exit status come from a
-# status file, never from a pipeline.
+# --detach, --status (w2/133) and --wait (w36/044): the run's state and exit
+# status come from a status file, never from a pipeline.
 sg() { PATH="$tmp:$PATH" bash "$root/scripts/ship-gates.sh" "$@" >"$tmp/out" 2>"$tmp/err"; }
 status_is() { # <want exit> <want state>
   local rc=0
@@ -1585,12 +1585,14 @@ status_is() { # <want exit> <want state>
   [ "$rc" = "$1" ] || fail "--status exited $rc, want $1: $(cat "$tmp/out" "$tmp/err")"
   grep -qx "state=$2" "$tmp/out" || fail "--status: want state=$2: $(cat "$tmp/out")"
 }
-wait_state() { # <state>
-  for _ in $(seq 1 600); do
-    grep -qx "state=$1" "$BEX_SHIP_GATES_STATUS_FILE" 2>/dev/null && return 0
-    sleep 0.1
-  done
-  fail "detached run never reached state=$1: $(cat "$BEX_SHIP_GATES_STATUS_FILE" "$tmp/detach/gates.log" 2>&1)"
+wait_is() { # <seconds> <want exit> <want state>: --wait answers as --status does
+  local rc=0
+  sg --wait "$1" || rc=$?
+  [ "$rc" = "$2" ] || fail "--wait $1 exited $rc, want $2: $(cat "$tmp/out" "$tmp/err")"
+  grep -q "^state=$3" "$tmp/out" || fail "--wait $1: want state=$3: $(cat "$tmp/out")"
+  cp "$tmp/out" "$tmp/waited"
+  sg --status || true
+  cmp -s "$tmp/out" "$tmp/waited" || fail "--wait $1 and --status print different things: $(cat "$tmp/waited" "$tmp/out")"
 }
 rm -f "$BEX_SHIP_GATES_STATUS_FILE" # earlier foreground runs recorded theirs
 rc=0
@@ -1598,8 +1600,16 @@ sg --status || rc=$?
 [ "$rc" = 3 ] || fail "--status with no run recorded: want exit 3, got $rc"
 sg --status HEAD && fail "--status with a base ref must be a usage error"
 sg --detach && fail "--detach without a base ref must be a usage error"
+wait_is 60 3 none
+for bad in "--wait" "--wait soon" "--wait -5" "--wait 5 HEAD" "--detach --wait 5 HEAD"; do
+  rc=0
+  # shellcheck disable=SC2086 # one argument per word
+  sg $bad || rc=$?
+  [ "$rc" = 2 ] && grep -q '^usage:' "$tmp/err" && [ ! -s "$tmp/out" ] \
+    || fail "$bad must be a usage error with no state on stdout, got exit $rc: $(cat "$tmp/out" "$tmp/err")"
+done
 
-# running: a gh that takes a few seconds holds the run open.
+# running: a gh that takes several seconds holds the run open.
 stub "[$(r success completed 10)]"
 cat >"$tmp/gh" <<STUB
 #!/bin/sh
@@ -1608,7 +1618,7 @@ cat >"$tmp/gh" <<STUB
 python3 -B -c 'import signal
 if signal.getsignal(signal.SIGHUP) == signal.SIG_IGN:
     open("$tmp/ignored-hup", "w").close()'
-sleep 4
+sleep 8
 cat "$tmp/runs.json"
 STUB
 chmod +x "$tmp/gh"
@@ -1622,12 +1632,15 @@ tree_sha=$(git -C "$root" rev-parse 'HEAD^{tree}')
 grep -qx "head=$head_sha" "$tmp/out" && grep -qx "tree=$tree_sha" "$tmp/out" || fail "status lacks head/tree: $(cat "$tmp/out")"
 grep -qx "log=$tmp/detach/gates.log" "$tmp/out" || fail "status lacks the log path: $(cat "$tmp/out")"
 status_is 2 running
+wait_is 0 2 running
+wait_is 1 2 running
 rc=0
 sg --detach HEAD || rc=$?
 [ "$rc" = 3 ] || fail "a second --detach while running: want exit 3, got $rc"
 # The detached gate survives a hangup without changing what the tests see.
 kill -HUP "$(sed -n 's/^pid=//p' "$BEX_SHIP_GATES_STATUS_FILE")"
-wait_state passed
+wait_is 120 0 passed # it returns when the run ends, not after the two minutes
+[ "$(($(date +%s) - $(sed -n 's/^finished=//p' "$tmp/waited")))" -lt 60 ] || fail "--wait slept on after the run had ended"
 [ ! -f "$tmp/ignored-hup" ] || fail "detached commands inherited ignored SIGHUP"
 status_is 0 passed
 grep -qx "exit=0" "$tmp/out" || fail "passed status lacks exit=0: $(cat "$tmp/out")"
@@ -1635,16 +1648,36 @@ grep -qx "exit=0" "$tmp/out" || fail "passed status lacks exit=0: $(cat "$tmp/ou
 sed -i.bak "s/^tree=.*/tree=0000000000000000000000000000000000000000/" "$BEX_SHIP_GATES_STATUS_FILE"
 status_is 1 passed
 grep -q "^stale:" "$tmp/out" || fail "a stale pass must say so: $(cat "$tmp/out")"
+wait_is 60 1 passed
 # failed: a base ref that does not exist fails the gate; the exit status is kept.
 stub "[$(r success completed 10)]"
 sg --detach no-such-ref || fail "--detach itself must succeed even when the gate fails: $(cat "$tmp/out" "$tmp/err")"
-wait_state failed
+wait_is 120 1 failed
 status_is 1 failed
 grep -qx "exit=[1-9][0-9]*" "$tmp/out" || fail "failed status lacks the exit status: $(cat "$tmp/out")"
 # a run killed before it could record its end is reported failed, exit 255.
 sed -i.bak -e "s/^state=.*/state=running/" -e "s/^pid=.*/pid=999999/" "$BEX_SHIP_GATES_STATUS_FILE"
 status_is 1 failed
 grep -qx "exit=255" "$tmp/out" || fail "a dead run must report exit=255: $(cat "$tmp/out")"
+sed -i.bak -e "s/^state=.*/state=running/" -e "s/^pid=.*/pid=999999/" "$BEX_SHIP_GATES_STATUS_FILE"
+wait_is 60 1 failed
+grep -qx "exit=255" "$tmp/out" || fail "--wait on a dead run must report exit=255: $(cat "$tmp/out")"
+# a run that records its pass and ends between the two reads has passed: this
+# sed records it when the pid is asked for.
+real_sed=$(command -v sed)
+mkdir -p "$tmp/late-pass"
+cat >"$tmp/late-pass/sed" <<STUB
+#!/bin/sh
+case "\$*" in *'^pid='*) "$real_sed" -i.bak -e 's/^state=running/state=passed/' "$BEX_SHIP_GATES_STATUS_FILE" ;; esac
+exec "$real_sed" "\$@"
+STUB
+chmod +x "$tmp/late-pass/sed"
+for late in "--status" "--wait 60"; do
+  sed -i.bak -e "s/^state=.*/state=running/" -e "s/^pid=.*/pid=999999/" -e "s/^tree=.*/tree=$tree_sha/" "$BEX_SHIP_GATES_STATUS_FILE"
+  # shellcheck disable=SC2086 # one argument per word
+  PATH="$tmp/late-pass:$PATH" bash "$root/scripts/ship-gates.sh" $late >"$tmp/out" 2>"$tmp/err" \
+    || fail "$late called a pass recorded between its reads a failure: $(cat "$tmp/out" "$tmp/err")"
+done
 # a foreground run records its verdict too, for the pre-push hook (w2/134).
 rm -f "$BEX_SHIP_GATES_STATUS_FILE"
 stub "[$(r success completed 10)]"

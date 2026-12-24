@@ -203,7 +203,12 @@ from typing import NamedTuple
 import pm_gates
 import suite_due
 
+# The limits below marked (w36/044) were compared on 2026-12-24 with the loops
+# run since 2026-11-16 on Claude Opus 5.5 and 5.6, and kept. A worker's time
+# leaves out pauses of over 30 minutes, such as a machine that slept.
+
 # A stop attempt that makes no progress may repeat; bound it rather than spin.
+# No session was refused more than 5 stops (w36/044).
 MAX_BLOCKS_WITHOUT_PROGRESS = 25
 # A mark untouched this long belongs to a session that ended without SessionEnd
 # (a crash, or a harness such as Codex that has no SessionEnd hook). A live loop
@@ -212,6 +217,8 @@ MAX_BLOCKS_WITHOUT_PROGRESS = 25
 STALE_SECONDS = 26 * 3600.0
 
 # `wait` defaults: 2 min first poll, doubling, capped at 30 min, 24 h idle limit.
+# Of 29 listens that board work ended, 2 had run for over 12 h, the longest
+# 20.5 h, and listening makes no model request (w36/044).
 WAIT_MIN = 120.0
 WAIT_MAX = 1800.0
 WAIT_GIVE_UP = 24 * 3600.0
@@ -221,8 +228,10 @@ WAIT_FETCH_GIVE_UP = 2 * 3600.0
 EXIT_WORK, EXIT_GAVE_UP, EXIT_FETCH, EXIT_ROUTINE, EXIT_CI, EXIT_CHUNK, EXIT_BUSY = 0, 3, 4, 5, 6, 10, 11
 
 # A board item's worker marked in flight longer than this is presumed lost.
+# The longest of 866 worked for 8.9 h (w36/044).
 INFLIGHT_MAX = 12 * 3600.0
 # A routine or CI-fix worker has no board signal, so only this timer ends its mark.
+# The longest of 155 worked for 1.4 h (w36/044).
 INFLIGHT_UNTRACKED_MAX = 3 * 3600.0
 # Once an item has left the open tree, its worker has this long to finish shipping.
 # A detached `ship-gates.sh` run that is still alive extends it (w2/133), since a
@@ -266,6 +275,8 @@ CI_WATCH_PAUSE = 300.0
 # A red workflow that has not run again for this long is no longer tracked.
 CI_OWNED_MAX = 7 * 24 * 3600.0
 # Routines: runs allowed per rolling 24 h, and the cap for a backed-off interval.
+# On 2026-12-24 nothing used either, so neither could be measured (w36/044):
+# each busy list sets a budget of its own, and no row is `when: changed`.
 ROUTINE_BUDGET = 4
 ROUTINE_MAX_INTERVAL = 14 * 24 * 3600.0
 # A routine row's name: its identity in run state and in `routine-done`.
@@ -2266,9 +2277,9 @@ def pushcheck_refusal(local: str, remote: str) -> str | None:
     facts = gate_status()
     state = facts.get("state", "none")
     how = (
-        "run `bash scripts/ship-gates.sh --detach origin/main`, poll `bash scripts/ship-gates.sh --status` "
-        "until it exits 0, then push again (a foreground `bash scripts/ship-gates.sh origin/main` records "
-        "the same verdict)"
+        "run `bash scripts/ship-gates.sh --detach origin/main`, then `bash scripts/ship-gates.sh --wait 540` "
+        "(exit 2 is still running: wait again) until it exits 0, then push again (a foreground "
+        "`bash scripts/ship-gates.sh origin/main` records the same verdict)"
     )
     if state == "passed" and facts.get("base") not in GATE_BASES:
         return f"the recorded pass was for base {facts.get('base')!r}, not origin/main, so it proves nothing about a push to main: {how}"
@@ -2277,7 +2288,7 @@ def pushcheck_refusal(local: str, remote: str) -> str | None:
     if state == "passed":
         return f"the recorded pass is for tree {facts.get('tree')}, but the push is tree {tree} (HEAD moved or was rebased since): {how}"
     if state == "running":
-        return "a gate run is still in progress: poll `bash scripts/ship-gates.sh --status` until it leaves `running`, then push again"
+        return "a gate run is still in progress: run `bash scripts/ship-gates.sh --wait 540`, again while it exits 2, then push again"
     if state == "failed":
         return f"the last gate run failed (exit={facts.get('exit', '?')}; log {facts.get('log') or 'on the terminal'}): fix what it names, then {how}"
     return f"no gate run is recorded for this repository: {how}"

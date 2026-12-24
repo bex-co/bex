@@ -2476,7 +2476,9 @@ class PushcheckTest(RemoteFixture):
         return f"refs/heads/main {self.git(self.repo, 'rev-parse', local).strip()} refs/heads/main {remote}\n"
 
     def test_refuses_with_no_status_file(self) -> None:
-        self.assertIn("no gate run is recorded", self.refused())
+        refusal = self.refused()
+        self.assertIn("no gate run is recorded", refusal)
+        self.assertIn("ship-gates.sh --wait ", refusal)
 
     def test_refuses_a_failed_run(self) -> None:
         self.record("failed", exit_code="1")
@@ -2488,7 +2490,9 @@ class PushcheckTest(RemoteFixture):
         sleeper = subprocess.Popen(["sleep", "30"])
         self.addCleanup(lambda: (sleeper.kill(), sleeper.wait()))
         self.status.write_text(self.status.read_text().replace("pid=1\n", f"pid={sleeper.pid}\n"))
-        self.assertIn("in progress", self.refused())
+        refusal = self.refused()
+        self.assertIn("in progress", refusal)
+        self.assertIn("ship-gates.sh --wait ", refusal)
 
     def test_refuses_a_pass_for_another_tree(self) -> None:
         self.record(tree="0" * 40)

@@ -181,6 +181,7 @@
 #   bash scripts/ship-gates.sh [--fixes-red-main] <base-ref>   # e.g. origin/main
 #   bash scripts/ship-gates.sh --detach [--fixes-red-main] <base-ref>
 #   bash scripts/ship-gates.sh --status
+#   bash scripts/ship-gates.sh --wait SECONDS
 #
 # --detach (w2/133): a gate can outlast a caller's foreground limit (Bash caps
 # one at 10 minutes), so --detach starts the same run in the background, prints
@@ -193,6 +194,11 @@
 #   2  state=running
 #   3  no detached run has been recorded for this repository
 # Read the verdict from this exit status, never from a pipeline's.
+# --wait SECONDS (w36/044) is a --status that first waits, up to SECONDS, for
+# the run to leave state=running. It prints what --status prints then and exits
+# the same way, so exit 2 means still running: wait again. With no live run it
+# returns at once. Bad usage also exits 2, with the usage on stderr and no
+# state= line.
 #
 # Status file: <dir>/<repo id>.status, where <dir> is $BEX_SHIP_GATES_STATUS_DIR
 # or ${XDG_CACHE_HOME:-$HOME/.cache}/bex-ship-gates and <repo id> is the first 8
@@ -224,24 +230,32 @@ set -euo pipefail
 fixes_red_main=0
 detach=0
 status_only=0
+wait_for="" # seconds; set by --wait only
 base=""
 child_args=()
-for arg in "$@"; do
+usage_bad=0
+while [ $# -gt 0 ]; do
+  arg=$1
+  shift
   case "$arg" in
     --fixes-red-main) fixes_red_main=1; child_args+=("$arg") ;;
     --detach) detach=1 ;;
     --status) status_only=1 ;;
+    --wait)
+      status_only=1 wait_for=${1:-}
+      [ $# = 0 ] || shift
+      case "$wait_for" in "" | *[!0-9]* | ???????*) usage_bad=1 ;; esac
+      ;;
     *) base=$arg; child_args+=("$arg") ;;
   esac
 done
-usage_bad=0
 if [ "$status_only" = 1 ]; then
   [ "$detach" = 0 ] && [ "$fixes_red_main" = 0 ] && [ -z "$base" ] || usage_bad=1
 else
   [ -n "$base" ] || usage_bad=1
 fi
 if [ "$usage_bad" = 1 ]; then
-  echo "usage: $0 [--detach] [--fixes-red-main] <base-ref> | $0 --status" >&2
+  echo "usage: $0 [--detach] [--fixes-red-main] <base-ref> | $0 --status | $0 --wait SECONDS" >&2
   exit 2
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -252,6 +266,7 @@ status_dir=${BEX_SHIP_GATES_STATUS_DIR:-"${XDG_CACHE_HOME:-$HOME/.cache}/bex-shi
 status_file=${BEX_SHIP_GATES_STATUS_FILE:-"$status_dir/$(printf '%s' "$status_common" | shasum | cut -c1-8).status"}
 status_get() { sed -n "s/^$1=//p" "$status_file" 2>/dev/null | head -n 1; }
 status_pid_alive() { [ -n "$1" ] && [ "$1" -gt 0 ] 2>/dev/null && kill -0 "$1" 2>/dev/null; }
+status_live() { [ "$(status_get state)" = running ] && status_pid_alive "$(status_get pid)"; }
 status_write() { # state finished [exit] — writes the file from the st_* variables
   local tmp
   tmp=$(mktemp "$(dirname "$status_file")/.status.XXXXXX")
@@ -268,12 +283,17 @@ if [ "$status_only" = 1 ]; then
     echo "state=none (no detached ship-gates run recorded for this repository)"
     exit 3
   }
-  state=$(status_get state)
-  if [ "$state" = running ] && ! status_pid_alive "$(status_get pid)"; then
+  if [ -n "$wait_for" ]; then
+    wait_until=$((SECONDS + 10#$wait_for))
+    while status_live && [ "$SECONDS" -lt "$wait_until" ]; do sleep 1; done
+  fi
+  # A run records its verdict just before its process ends, so the state is read
+  # again once the process is gone: only a killed run still says running.
+  if ! status_live && [ "$(status_get state)" = running ]; then
     status_load
     status_write failed "$(date +%s)" 255
-    state=failed
   fi
+  state=$(status_get state)
   cat "$status_file"
   case "$state" in
     running) exit 2 ;;
@@ -284,7 +304,7 @@ if [ "$status_only" = 1 ]; then
 fi
 if [ "$detach" = 1 ]; then
   mkdir -p "$(dirname "$status_file")"
-  if [ -f "$status_file" ] && [ "$(status_get state)" = running ] && status_pid_alive "$(status_get pid)"; then
+  if status_live; then
     echo "ship-gates: a detached run is already running (pid $(status_get pid)); poll it with --status" >&2
     cat "$status_file"
     exit 3
@@ -331,7 +351,7 @@ fi
 # detached child, whose wrapper writes the verdict.
 status_finish() { :; }
 if [ -z "${BEX_SHIP_GATES_DETACHED:-}" ] && mkdir -p "$(dirname "$status_file")" 2>/dev/null \
-  && ! { [ -f "$status_file" ] && [ "$(status_get state)" = running ] && status_pid_alive "$(status_get pid)"; }; then
+  && ! status_live; then
   st_run="$$-$(date +%s)" st_pid=$$ st_head=$(git rev-parse HEAD) st_tree=$(git rev-parse 'HEAD^{tree}')
   st_base=$base st_started=$(date +%s) st_log=""
   status_write running "" 2>/dev/null || true

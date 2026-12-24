@@ -12,7 +12,7 @@ Take the pages in `$ARGUMENTS`, judge each one the way a Webby Awards juror and 
 Parse `$ARGUMENTS`:
 
 - one or more pages — full URLs (`https://dashboard.bex.co/services/<id>/deploys`) or dashboard paths (`/services/<id>/deploys`). No page given: ask which pages, then continue.
-- `--max-rounds N` — cap on redesign rounds per run. **Default 6.**
+- `--max-rounds N` — cap on redesign rounds per run. **Default 6**, chosen by hand: on 2026-12-24 no run was on record to measure the rounds a page needs (w36/044).
 
 ## Phase 0 — Preflight
 

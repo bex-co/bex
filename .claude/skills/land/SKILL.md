@@ -99,14 +99,14 @@ Exhaust repository evidence and reasonable repairs before escalating. Escalate o
 
 ## Step 5 — Run the pre-push gates once
 
-A cold backend suite outlasts Bash's 10-minute foreground limit, so start the gate detached and poll it every few minutes until it leaves `state=running`:
+A cold backend suite outlasts Bash's 10-minute foreground limit, so start the gate detached and wait for it, with Bash's timeout at its 10-minute maximum:
 
 ```bash
 bash scripts/ship-gates.sh --detach origin/main
-bash scripts/ship-gates.sh --status
+bash scripts/ship-gates.sh --wait 540
 ```
 
-`--status` exits 0 for a pass on the current `HEAD`'s tree, 1 for a failure or a pass for another tree, 2 while running. Read the verdict from that exit status or its `state=` and `exit=` lines, never from a pipeline such as `| tail`, whose exit status is the pipe's. A run on the same `HEAD` always runs fresh, which is how a flake is retried; after a fix commit, a suite whose inputs the fix left identical is reused and the backend reruns only the packages it reaches.
+`--wait 540` returns when the run ends, or after 540 seconds. It exits 0 for a pass on the current `HEAD`'s tree, 1 for a failure or a pass for another tree, 2 while running: then run it again. `--status` answers the same without waiting; do not poll with it, since each ask is a full model request. If this session moves long commands to the background by itself, use a shorter wait, such as `--wait 110`. Read the verdict from that exit status or its `state=` and `exit=` lines, never from a pipeline such as `| tail`, whose exit status is the pipe's. A run on the same `HEAD` always runs fresh, which is how a flake is retried; after a fix commit, a suite whose inputs the fix left identical is reused and the backend reruns only the packages it reaches.
 
 They report main's CI status and gate this push's own code. The code gates run in a detached worktree at `HEAD`, so uncommitted or in-progress edits neither break nor rescue the commit being pushed (the first run in a checkout builds that worktree from scratch):
 
