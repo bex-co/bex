@@ -21,10 +21,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
+	"net"
+	"os"
+	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -267,4 +274,466 @@ func TestPGLogSubscriptionSlotsCapsRenewalReleaseAndExpiry(t *testing.T) {
 	if err := st.AcquireLogSubscriptionSlot(ctx, afterTTL, prefix+"s7", "sub-x", "tea-9", ttl, 2, 2, 3); !errors.Is(err, ErrLogSubscriptionLimit) {
 		t.Fatalf("3rd global with renewed s5 + s6 = %v, want ErrLogSubscriptionLimit", err)
 	}
+}
+
+// referenceRow and referenceTake are PGStore.TakeRateLimitBuckets as it was
+// before w22/129, a Go transaction, over rows held in memory: the reference
+// bex_take_rate_limit_buckets must match. Its token counts may differ from
+// Postgres's in the last bits (Go fuses a multiply and an add on arm64), never
+// by the 1e-9 tokens a decision leaves to rounding.
+type referenceRow struct {
+	tokens               float64
+	updatedAt, expiresAt time.Time
+}
+
+func referenceTake(rows map[string]referenceRow, now time.Time, n int, specs []core.RateLimitBucketSpec) ([]core.RateLimitBucketState, time.Duration) {
+	type lockedBucket struct {
+		tokens    float64
+		updatedAt time.Time
+		idle      time.Duration
+	}
+	locked := map[string]*lockedBucket{}
+	before := make([]float64, len(specs))
+	after := make([]float64, len(specs))
+	refused := false
+	var wait time.Duration
+	order := sortedSpecIndices(specs)
+	for _, idx := range order {
+		spec := specs[idx]
+		lb, seen := locked[spec.Key]
+		if !seen {
+			row, ok := rows[spec.Key]
+			if !ok {
+				row = referenceRow{tokens: float64(spec.Burst), updatedAt: now}
+			}
+			lb = &lockedBucket{
+				tokens:    refillRateLimitTokens(row.tokens, row.updatedAt, now, spec),
+				updatedAt: row.updatedAt,
+				idle:      bucketIdle(spec),
+			}
+			locked[spec.Key] = lb
+		} else {
+			lb.idle = max(lb.idle, bucketIdle(spec))
+			lb.tokens = min(lb.tokens, float64(spec.Burst))
+		}
+		before[idx] = lb.tokens
+		need := 0
+		if n > 0 {
+			need = min(n, spec.Burst)
+		}
+		if lb.tokens+rateLimitFloatEpsilon < float64(need) {
+			refused = true
+			wait = max(wait, durationForDeficit(float64(need)-lb.tokens, spec.RPS))
+			after[idx] = lb.tokens
+			continue
+		}
+		lb.tokens = max(0, lb.tokens-float64(need))
+		after[idx] = lb.tokens
+	}
+	states := make([]core.RateLimitBucketState, len(specs))
+	for i, spec := range specs {
+		tokens := after[i]
+		if refused {
+			tokens = before[i]
+		}
+		states[i] = core.RateLimitBucketState{Tokens: tokens, RPS: spec.RPS, Burst: spec.Burst}
+	}
+	if refused {
+		return states, wait
+	}
+	for key, lb := range locked {
+		next := now
+		if lb.updatedAt.After(next) {
+			next = lb.updatedAt
+		}
+		rows[key] = referenceRow{tokens: lb.tokens, updatedAt: next, expiresAt: next.Add(lb.idle)}
+	}
+	return states, 0
+}
+
+// w22/129: one call of bex_take_rate_limit_buckets admits and refuses exactly
+// what the Go transaction it replaced did, and waits and stores the same, over
+// random runs of
+// single and multi-bucket takes: refills, charges of 0 to more than a burst,
+// a key charged twice in one take, and clocks that step back as another
+// replica's can.
+func TestPGRateLimitTakeMatchesTheTransactionItReplaced(t *testing.T) {
+	st := newReplayTestStore(t)
+	prefix := fmt.Sprintf("rl-ref-%d:", time.Now().UnixNano())
+	cleanRateLimitTables(t, st, prefix)
+	ctx := context.Background()
+
+	pool := []core.RateLimitBucketSpec{
+		{Key: prefix + "caller", RPS: 400.0 / 60.0, Burst: 6, Idle: 10 * time.Minute},
+		{Key: prefix + "workspace", RPS: 1.0 / 6.0, Burst: 4, Idle: 10 * time.Minute},
+		{Key: prefix + "render-row", RPS: 10.0 / 60.0, Burst: 10},
+		{Key: prefix + "Upper", RPS: 3, Burst: 2, Idle: time.Minute},
+		// The caller's key with a narrower burst: a take naming both charges
+		// one row twice.
+		{Key: prefix + "caller", RPS: 400.0 / 60.0, Burst: 3, Idle: 20 * time.Minute},
+	}
+	charges := []int{0, 1, 1, 1, 1, 2, 3, 50}
+	rng := rand.New(rand.NewPCG(129, 1223))
+	rows := map[string]referenceRow{}
+	now := time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC)
+	admitted, refused := 0, 0
+	for step := range 600 {
+		switch r := rng.IntN(20); {
+		case r < 12:
+			now = now.Add(time.Duration(rng.IntN(1_500_000)) * time.Microsecond)
+		case r < 14:
+			now = now.Add(-time.Duration(rng.IntN(400_000)) * time.Microsecond)
+		case r < 15:
+			// A prune of one idle row: the next take of it starts full.
+			key := pool[rng.IntN(len(pool))].Key
+			delete(rows, key)
+			if _, err := st.Pool.Exec(ctx, `DELETE FROM rate_limit_buckets WHERE bucket_key = $1`, key); err != nil {
+				t.Fatalf("step %d: prune %s: %v", step, key, err)
+			}
+		}
+		specs := make([]core.RateLimitBucketSpec, 1+rng.IntN(3))
+		for i := range specs {
+			specs[i] = pool[rng.IntN(len(pool))]
+		}
+		n := charges[rng.IntN(len(charges))]
+
+		wantStates, wantWait := referenceTake(rows, now, n, specs)
+		gotStates, gotWait, err := st.TakeRateLimitBuckets(ctx, now, n, specs)
+		if err != nil {
+			t.Fatalf("step %d: take: %v", step, err)
+		}
+		if (gotWait == 0) != (wantWait == 0) || (gotWait-wantWait).Abs() > time.Microsecond {
+			t.Fatalf("step %d: take %d of %v at %v: wait %v, want %v", step, n, specs, now, gotWait, wantWait)
+		}
+		for i := range specs {
+			got, want := gotStates[i], wantStates[i]
+			if got.RPS != want.RPS || got.Burst != want.Burst || math.Abs(got.Tokens-want.Tokens) > 1e-9 {
+				t.Fatalf("step %d: take %d of %v at %v: state %d = %+v, want %+v", step, n, specs, now, i, got, want)
+			}
+		}
+		if wantWait == 0 {
+			admitted++
+		} else {
+			refused++
+		}
+
+		stored := map[string]referenceRow{}
+		got, err := st.Pool.Query(ctx, `SELECT bucket_key, tokens, updated_at, expires_at FROM rate_limit_buckets WHERE bucket_key LIKE $1`, prefix+"%")
+		if err != nil {
+			t.Fatalf("step %d: read rows: %v", step, err)
+		}
+		for got.Next() {
+			var key string
+			var row referenceRow
+			if err := got.Scan(&key, &row.tokens, &row.updatedAt, &row.expiresAt); err != nil {
+				t.Fatalf("step %d: scan row: %v", step, err)
+			}
+			stored[key] = row
+		}
+		if err := got.Err(); err != nil {
+			t.Fatalf("step %d: rows: %v", step, err)
+		}
+		if len(stored) != len(rows) {
+			t.Fatalf("step %d: %d rows stored, want %d", step, len(stored), len(rows))
+		}
+		for key, want := range rows {
+			row := stored[key]
+			if math.Abs(row.tokens-want.tokens) > 1e-9 || !row.updatedAt.Equal(want.updatedAt) || !row.expiresAt.Equal(want.expiresAt) {
+				t.Fatalf("step %d: row %s = %+v, want %+v", step, key, row, want)
+			}
+		}
+	}
+	if admitted < 100 || refused < 100 {
+		t.Fatalf("the run admitted %d takes and refused %d; want at least 100 of each", admitted, refused)
+	}
+}
+
+// A refused take writes nothing, as the rolled-back transaction did: not even
+// the row of a bucket it found missing.
+func TestPGRateLimitRefusedTakeCreatesNoRow(t *testing.T) {
+	st := newReplayTestStore(t)
+	prefix := fmt.Sprintf("rl-norow-%d:", time.Now().UnixNano())
+	cleanRateLimitTables(t, st, prefix)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC)
+
+	spent := core.RateLimitBucketSpec{Key: prefix + "spent", RPS: 1.0 / 60.0, Burst: 1, Idle: time.Minute}
+	fresh := core.RateLimitBucketSpec{Key: prefix + "fresh", RPS: 1, Burst: 5, Idle: time.Minute}
+	if _, wait, err := st.TakeRateLimitBuckets(ctx, now, 1, []core.RateLimitBucketSpec{spent}); err != nil || wait != 0 {
+		t.Fatalf("spend the narrow bucket: wait=%v err=%v", wait, err)
+	}
+	states, wait, err := st.TakeRateLimitBuckets(ctx, now, 1, []core.RateLimitBucketSpec{fresh, spent})
+	if err != nil {
+		t.Fatalf("take: %v", err)
+	}
+	if wait != time.Minute || states[0].Tokens != 5 || states[1].Tokens != 0 {
+		t.Fatalf("take = %+v, wait %v; want a refusal for 1m0s reporting 5 and 0 tokens", states, wait)
+	}
+	var rows int
+	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM rate_limit_buckets WHERE bucket_key = $1`, fresh.Key).Scan(&rows); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("the refused take left %d rows for the bucket it found missing, want 0", rows)
+	}
+}
+
+// A refill that floating point leaves a hair under a whole token still pays
+// for one: 49 seconds at 1/49 token a second sums to 0.9999999999999999.
+func TestPGRateLimitRefillAHairUnderATokenPays(t *testing.T) {
+	st := newReplayTestStore(t)
+	prefix := fmt.Sprintf("rl-hair-%d:", time.Now().UnixNano())
+	cleanRateLimitTables(t, st, prefix)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC)
+
+	spec := core.RateLimitBucketSpec{Key: prefix + "slow", RPS: 1.0 / 49.0, Burst: 1, Idle: time.Hour}
+	if _, wait, err := st.TakeRateLimitBuckets(ctx, now, 1, []core.RateLimitBucketSpec{spec}); err != nil || wait != 0 {
+		t.Fatalf("first take: wait=%v err=%v", wait, err)
+	}
+	if refill := 49 * spec.RPS; refill >= 1 {
+		t.Fatalf("49 * 1/49 = %v; the test needs it under 1", refill)
+	}
+	if _, wait, err := st.TakeRateLimitBuckets(ctx, now.Add(49*time.Second), 1, []core.RateLimitBucketSpec{spec}); err != nil || wait != 0 {
+		t.Fatalf("take 49s later: wait=%v err=%v, want admitted", wait, err)
+	}
+}
+
+// Under concurrency every take pays all of its buckets or none of them: two
+// callers race for their shared workspace's tokens, and the workspace admits
+// exactly its burst while each refused take leaves its caller's bucket
+// untouched.
+func TestPGRateLimitConcurrentCallersShareAWorkspaceAllOrNothing(t *testing.T) {
+	st := newReplayTestStore(t)
+	prefix := fmt.Sprintf("rl-share-%d:", time.Now().UnixNano())
+	cleanRateLimitTables(t, st, prefix)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC)
+
+	const perCaller = 15
+	callers := []core.RateLimitBucketSpec{
+		{Key: prefix + "caller:a", RPS: 1.0 / 60.0, Burst: perCaller, Idle: time.Minute},
+		{Key: prefix + "caller:b", RPS: 1.0 / 60.0, Burst: perCaller, Idle: time.Minute},
+	}
+	workspace := core.RateLimitBucketSpec{Key: prefix + "workspace", RPS: 1.0 / 60.0, Burst: 12, Idle: time.Minute}
+
+	var admittedA, admittedB, refusals atomic.Int64
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make(chan error, 2*perCaller)
+	for i := range 2 * perCaller {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			caller := callers[i%2]
+			<-start
+			states, wait, err := st.TakeRateLimitBuckets(ctx, now, 1, []core.RateLimitBucketSpec{caller, workspace})
+			switch {
+			case err != nil:
+				errs <- err
+			case wait == 0 && i%2 == 0:
+				admittedA.Add(1)
+			case wait == 0:
+				admittedB.Add(1)
+			default:
+				refusals.Add(1)
+				if wait != time.Minute || states[1].Tokens != 0 {
+					errs <- fmt.Errorf("refusal: wait %v, workspace tokens %v; want 1m0s and 0", wait, states[1].Tokens)
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if got := admittedA.Load() + admittedB.Load(); got != int64(workspace.Burst) {
+		t.Fatalf("admitted %d takes, want the workspace's burst of %d", got, workspace.Burst)
+	}
+	if got := refusals.Load(); got != 2*perCaller-int64(workspace.Burst) {
+		t.Fatalf("refused %d takes, want %d", got, 2*perCaller-workspace.Burst)
+	}
+	for i, admitted := range []int64{admittedA.Load(), admittedB.Load()} {
+		peek, err := st.PeekRateLimitBucket(ctx, now, callers[i])
+		if err != nil {
+			t.Fatalf("peek caller %d: %v", i, err)
+		}
+		if want := float64(int64(callers[i].Burst) - admitted); peek.Tokens != want {
+			t.Fatalf("caller %d has %v tokens after %d admitted takes, want %v", i, peek.Tokens, admitted, want)
+		}
+	}
+	peek, err := st.PeekRateLimitBucket(ctx, now, workspace)
+	if err != nil {
+		t.Fatalf("peek workspace: %v", err)
+	}
+	if peek.Tokens != 0 {
+		t.Fatalf("workspace has %v tokens, want 0", peek.Tokens)
+	}
+}
+
+// w22/129: a Metrics page sends its burst of 15 requests at once, all from one
+// user in one workspace, so every take locks the same two rows. Behind a
+// network whose round trip is rtt, a take that held a row across a round trip
+// would make the burst's last take wait 14 of those holds; holding the rows
+// only inside Postgres, every take returns within two round trips.
+func TestPGRateLimitBurstHoldsNoRowAcrossARoundTrip(t *testing.T) {
+	direct := newReplayTestStore(t)
+	prefix := fmt.Sprintf("rl-burst-%d:", time.Now().UnixNano())
+	cleanRateLimitTables(t, direct, prefix)
+	ctx := context.Background()
+
+	const delay = 25 * time.Millisecond // each way
+	const rtt = 2 * delay
+	const burst = 15
+	cfg, err := pgxpool.ParseConfig(os.Getenv("BEX_TEST_DB_URI"))
+	if err != nil {
+		t.Fatalf("parse BEX_TEST_DB_URI: %v", err)
+	}
+	upstream := net.JoinHostPort(cfg.ConnConfig.Host, strconv.Itoa(int(cfg.ConnConfig.Port)))
+	host, port, err := net.SplitHostPort(startDelayingProxy(t, upstream, delay))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Host, cfg.ConnConfig.Port = host, uint16(p)
+	for _, fallback := range cfg.ConnConfig.Fallbacks {
+		fallback.Host, fallback.Port = host, uint16(p)
+	}
+	cfg.MaxConns = burst
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("pool through the proxy: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	st := NewPGStore(pool)
+
+	now := time.Date(2026, 12, 24, 4, 57, 7, 0, time.UTC)
+	takeAll := func(specs func(i int) []core.RateLimitBucketSpec) []time.Duration {
+		took := make([]time.Duration, burst)
+		errs := make(chan error, burst)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range burst {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				began := time.Now()
+				_, wait, err := st.TakeRateLimitBuckets(ctx, now, 1, specs(i))
+				took[i] = time.Since(began)
+				if err != nil {
+					errs <- err
+				} else if wait != 0 {
+					errs <- fmt.Errorf("take %d refused, wait %v", i, wait)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatal(err)
+		}
+		return took
+	}
+
+	// Open every connection and prepare the take on it, on rows nobody
+	// shares, so the burst below spends no round trip on either.
+	for range 3 {
+		takeAll(func(i int) []core.RateLimitBucketSpec {
+			return []core.RateLimitBucketSpec{{Key: fmt.Sprintf("%swarm:%d", prefix, i), RPS: 1, Burst: 100}}
+		})
+	}
+
+	caller := core.RateLimitBucketSpec{Key: prefix + "general:caller:id:qa", RPS: 400.0 / 60.0, Burst: 400, Idle: 10 * time.Minute}
+	workspace := core.RateLimitBucketSpec{Key: prefix + "general:workspace:workspace:tea-qa", RPS: 400.0 / 60.0, Burst: 400, Idle: 10 * time.Minute}
+	took := takeAll(func(int) []core.RateLimitBucketSpec {
+		return []core.RateLimitBucketSpec{caller, workspace}
+	})
+	slowest := slices.Max(took)
+	t.Logf("the burst's takes returned after %v", took)
+	if slowest >= 2*rtt {
+		t.Fatalf("the burst's slowest take returned after %v, %.1f round trips of %v; want under 2: %v", slowest, float64(slowest)/float64(rtt), rtt, took)
+	}
+	peek, err := st.PeekRateLimitBucket(ctx, now, workspace)
+	if err != nil {
+		t.Fatalf("peek workspace: %v", err)
+	}
+	if peek.Tokens != float64(workspace.Burst-burst) {
+		t.Fatalf("workspace has %v tokens after the burst, want %d", peek.Tokens, workspace.Burst-burst)
+	}
+}
+
+// startDelayingProxy forwards each connection to upstream and holds every
+// chunk it reads, either way, for delay before writing it on: a network whose
+// round trip is twice delay. It returns its address.
+func startDelayingProxy(t *testing.T, upstream string, delay time.Duration) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("proxy listen: %v", err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+	go func() {
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			server, err := net.Dial("tcp", upstream)
+			if err != nil {
+				_ = client.Close()
+				continue
+			}
+			mu.Lock()
+			conns = append(conns, client, server)
+			mu.Unlock()
+			go forwardDelayed(server, client, delay)
+			go forwardDelayed(client, server, delay)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func forwardDelayed(dst, src net.Conn, delay time.Duration) {
+	type chunk struct {
+		due  time.Time
+		data []byte
+	}
+	chunks := make(chan chunk, 1024)
+	go func() {
+		defer close(chunks)
+		for {
+			buf := make([]byte, 64<<10)
+			n, err := src.Read(buf)
+			if n > 0 {
+				chunks <- chunk{due: time.Now().Add(delay), data: buf[:n]}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	for c := range chunks {
+		time.Sleep(time.Until(c.due))
+		if _, err := dst.Write(c.data); err != nil {
+			break
+		}
+	}
+	_ = dst.Close()
+	_ = src.Close()
 }

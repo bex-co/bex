@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -73,149 +74,63 @@ func durationForDeficit(deficit, rps float64) time.Duration {
 	return d
 }
 
-// TakeRateLimitBuckets atomically refills and charges every spec in one
-// transaction, locking rows in sorted bucket_key order to prevent deadlocks.
-// If any bucket cannot supply min(n, burst) tokens, the transaction rolls back
-// so no earlier bucket loses a token, and wait reports how long until the
-// tightest failing bucket can serve the request.
+// TakeRateLimitBuckets atomically refills and charges every spec, or none: if
+// any bucket cannot supply min(n, burst) tokens, nothing is written, and wait
+// reports how long until the tightest failing bucket can serve the request.
+//
+// It is one call of bex_take_rate_limit_buckets (migration 0449), which locks
+// the rows in sorted bucket_key order, charges them and releases them inside
+// Postgres, in one round trip that commits without waiting for its WAL flush:
+// every request of a page's burst takes the same user's and workspace's rows,
+// so no row may stay locked across a client round trip (w22/129).
 func (s *PGStore) TakeRateLimitBuckets(ctx context.Context, now time.Time, n int, specs []core.RateLimitBucketSpec) ([]core.RateLimitBucketState, time.Duration, error) {
 	if len(specs) == 0 {
 		return nil, 0, nil
 	}
-	order := sortedSpecIndices(specs)
+	keys := make([]string, len(specs))
+	rates := make([]float64, len(specs))
+	bursts := make([]int, len(specs))
+	needs := make([]int, len(specs))
+	idles := make([]int64, len(specs))
+	for i, spec := range specs {
+		keys[i] = spec.Key
+		rates[i] = spec.RPS
+		bursts[i] = spec.Burst
+		if n > 0 {
+			needs[i] = min(n, spec.Burst)
+		}
+		idles[i] = bucketIdle(spec).Microseconds()
+	}
 
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
+	var before, after []float64
+	var admitted bool
+	if err := s.Pool.QueryRow(ctx, `
+		SELECT tokens_before, tokens_after, admitted
+		FROM bex_take_rate_limit_buckets($1, $2, $3, $4, $5, $6)`,
+		keys, rates, bursts, needs, idles, now).Scan(&before, &after, &admitted); err != nil {
 		return nil, 0, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	type lockedBucket struct {
-		key       string
-		tokens    float64
-		updatedAt time.Time
-		idle      time.Duration
-	}
-	locked := make(map[string]*lockedBucket, len(specs))
-	tokensBefore := make([]float64, len(specs))
-	tokensAfter := make([]float64, len(specs))
-
-	refused := false
-	var maxWait time.Duration
-
-	for _, idx := range order {
-		spec := specs[idx]
-		lb, seen := locked[spec.Key]
-		if !seen {
-			storedTokens, storedUpdatedAt, err := lockOrInitRateLimitBucket(ctx, tx, now, spec)
-			if err != nil {
-				return nil, 0, err
-			}
-			lb = &lockedBucket{
-				key:       spec.Key,
-				tokens:    refillRateLimitTokens(storedTokens, storedUpdatedAt, now, spec),
-				updatedAt: storedUpdatedAt,
-				idle:      bucketIdle(spec),
-			}
-			locked[spec.Key] = lb
-		} else {
-			if idle := bucketIdle(spec); idle > lb.idle {
-				lb.idle = idle
-			}
-			if lb.tokens > float64(spec.Burst) {
-				lb.tokens = float64(spec.Burst)
-			}
-		}
-
-		tokensBefore[idx] = lb.tokens
-		need := 0
-		if n > 0 {
-			need = min(n, spec.Burst)
-		}
-		if lb.tokens+rateLimitFloatEpsilon < float64(need) {
-			refused = true
-			if w := durationForDeficit(float64(need)-lb.tokens, spec.RPS); w > maxWait {
-				maxWait = w
-			}
-			tokensAfter[idx] = lb.tokens
-			continue
-		}
-		lb.tokens = max(0, lb.tokens-float64(need))
-		tokensAfter[idx] = lb.tokens
+	if len(before) != len(specs) || len(after) != len(specs) {
+		return nil, 0, fmt.Errorf("bex_take_rate_limit_buckets: %d and %d states for %d buckets", len(before), len(after), len(specs))
 	}
 
 	states := make([]core.RateLimitBucketState, len(specs))
-	if refused {
-		for i, spec := range specs {
-			states[i] = core.RateLimitBucketState{
-				Tokens: tokensBefore[i],
-				RPS:    spec.RPS,
-				Burst:  spec.Burst,
+	var wait time.Duration
+	for i, spec := range specs {
+		tokens := after[i]
+		if !admitted {
+			tokens = before[i]
+			if before[i]+rateLimitFloatEpsilon < float64(needs[i]) {
+				wait = max(wait, durationForDeficit(float64(needs[i])-before[i], spec.RPS))
 			}
 		}
-		return states, maxWait, nil
+		states[i] = core.RateLimitBucketState{Tokens: tokens, RPS: spec.RPS, Burst: spec.Burst}
 	}
-
-	// Persist each distinct bucket in sorted key order.
-	var prevKey string
-	for i, idx := range order {
-		key := specs[idx].Key
-		if i > 0 && key == prevKey {
-			continue
-		}
-		prevKey = key
-		lb := locked[key]
-		nextUpdated := now
-		if lb.updatedAt.After(nextUpdated) {
-			nextUpdated = lb.updatedAt
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE rate_limit_buckets
-			SET tokens = $2, updated_at = $3, expires_at = $4
-			WHERE bucket_key = $1`,
-			key, lb.tokens, nextUpdated, nextUpdated.Add(lb.idle)); err != nil {
-			return nil, 0, err
-		}
+	if !admitted {
+		// A refusal always waits: the call wrote nothing for this request.
+		wait = max(wait, time.Nanosecond)
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, 0, err
-	}
-
-	for i, spec := range specs {
-		states[i] = core.RateLimitBucketState{
-			Tokens: tokensAfter[i],
-			RPS:    spec.RPS,
-			Burst:  spec.Burst,
-		}
-	}
-	return states, 0, nil
-}
-
-func lockOrInitRateLimitBucket(ctx context.Context, tx pgx.Tx, now time.Time, spec core.RateLimitBucketSpec) (float64, time.Time, error) {
-	idle := bucketIdle(spec)
-	for range 2 {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO rate_limit_buckets (bucket_key, tokens, updated_at, expires_at)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (bucket_key) DO NOTHING`,
-			spec.Key, float64(spec.Burst), now, now.Add(idle)); err != nil {
-			return 0, time.Time{}, err
-		}
-		var tokens float64
-		var updatedAt time.Time
-		err := tx.QueryRow(ctx, `
-			SELECT tokens, updated_at
-			FROM rate_limit_buckets
-			WHERE bucket_key = $1
-			FOR UPDATE`, spec.Key).Scan(&tokens, &updatedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			// Concurrent PruneRateLimitBuckets deleted the row between INSERT and SELECT.
-			continue
-		}
-		return tokens, updatedAt, err
-	}
-	return 0, time.Time{}, pgx.ErrNoRows
+	return states, wait, nil
 }
 
 // RefundRateLimitBuckets atomically returns n tokens (capped at each bucket's

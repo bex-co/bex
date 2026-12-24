@@ -20,10 +20,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -327,6 +330,90 @@ func TestSharedMultiBucketRefusalMCPAndGraphQLBatchPG(t *testing.T) {
 	}
 	if u2State.Tokens != 5 {
 		t.Fatalf("u2 caller bucket after workspace refusal = %v tokens, want 5 (untouched)", u2State.Tokens)
+	}
+}
+
+// w22/129: a page's burst from one user in one workspace, sent at once to two
+// replicas sharing Postgres, is admitted exactly up to the general budget's
+// burst, each admitted request with a RateLimit-Remaining of its own from
+// burst-1 down to 0, and every other request refused with the 429 a request
+// sent alone after them meets.
+func TestSharedBurstAcrossTwoReplicasAdmitsExactlyTheBurstPG(t *testing.T) {
+	_, _, st := ownerGuardPG(t)
+	namespace := fmt.Sprintf("test-burst-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = st.Pool.Exec(context.Background(), `DELETE FROM rate_limit_buckets WHERE bucket_key LIKE $1`, namespace+":%")
+	})
+	now := time.Date(2026, 12, 24, 4, 57, 7, 0, time.UTC)
+	const burst = 12
+	replica := func() http.Handler {
+		rl := NewRateLimiter(60, burst)
+		rl.Workspace = fakeRateWorkspace{"u1": "tea-burst"}
+		rl.SetSharedStore(st, namespace)
+		rl.now = func() time.Time { return now }
+		return rl.Middleware(ok200)
+	}
+	replicas := []http.Handler{replica(), replica()}
+	send := func(i int) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		replicas[i%2].ServeHTTP(rec, reqWith(http.MethodPost, "/graphql", core.Identity{Subject: "u1", Method: core.MethodSession}))
+		return rec
+	}
+
+	const sent = 30
+	recs := make([]*httptest.ResponseRecorder, sent)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range sent {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			recs[i] = send(i)
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	alone := send(sent)
+	if alone.Code != http.StatusTooManyRequests {
+		t.Fatalf("a request after the burst = %d, want 429", alone.Code)
+	}
+	var remaining []int
+	for i, rec := range recs {
+		switch rec.Code {
+		case http.StatusOK:
+			if rec.Header().Get("RateLimit-Limit") != strconv.Itoa(burst) {
+				t.Fatalf("admitted request %d: RateLimit-Limit %q, want %d", i, rec.Header().Get("RateLimit-Limit"), burst)
+			}
+			n, err := strconv.Atoi(rec.Header().Get("RateLimit-Remaining"))
+			if err != nil {
+				t.Fatalf("admitted request %d: RateLimit-Remaining %q", i, rec.Header().Get("RateLimit-Remaining"))
+			}
+			remaining = append(remaining, n)
+		case http.StatusTooManyRequests:
+			for _, h := range []string{"Retry-After", "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"} {
+				if rec.Header().Get(h) != alone.Header().Get(h) {
+					t.Fatalf("refused request %d: %s %q, want %q as the request sent alone", i, h, rec.Header().Get(h), alone.Header().Get(h))
+				}
+			}
+			if rec.Body.String() != alone.Body.String() {
+				t.Fatalf("refused request %d: body %s, want %s", i, rec.Body.String(), alone.Body.String())
+			}
+		default:
+			t.Fatalf("request %d = %d, want 200 or 429", i, rec.Code)
+		}
+	}
+	slices.Sort(remaining)
+	want := make([]int, burst)
+	for i := range want {
+		want[i] = i
+	}
+	if !slices.Equal(remaining, want) {
+		t.Fatalf("the admitted requests' RateLimit-Remaining = %v, want each of %v once", remaining, want)
+	}
+	if got := alone.Header().Get("Retry-After"); got != "1" || alone.Header().Get("RateLimit-Remaining") != "0" {
+		t.Fatalf("the refusal: Retry-After %q, RateLimit-Remaining %q; want 1 and 0", got, alone.Header().Get("RateLimit-Remaining"))
 	}
 }
 
