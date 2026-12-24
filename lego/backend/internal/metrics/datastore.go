@@ -536,166 +536,18 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	return s.datastoreMetrics(ctx, q, false)
 }
 
-//nolint:gocyclo // until w22/m1218 moves this read onto one scope, authorization and argument flow; w22/m1220/t004 then splits it and drops this line
 func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, capWindow bool) ([]MetricSeries, error) {
-	// pg is a Postgres read's target: the Postgres or one of its read
-	// replicas (w6/m871). Zero for every other kind.
-	var pg postgresTarget
-	// Prometheus series are namespace-labeled, so every request below must carry
-	// the datastore's OWN namespace (ADR043 D8). Querying the shared one for a
-	// migrated datastore returns an empty series rather than an error — the same
-	// silent-empty failure the App-side metrics path already had to fix.
-	var namespace string
-	// The same silent-empty class applies to the RESOURCE half of the matchers
-	// (w5/m71): the caller's raw input only AUTHORIZES the read — every matcher
-	// below is built from the resolved CR's metadata.name, so the identity the
-	// query authorizes is the identity it measures. `var` (not := q.Resource)
-	// keeps that structural: a branch that forgets the assignment measures "".
-	var resource string
-	// resourceID is the canonical public identifier stamped onto every returned
-	// series' `resource` label and used to derive public `instance` IDs
-	// (db.Name / kv.Name for datastores, appResourceID for a service's disk).
-	var resourceID string
-	// logicalDiskGB is the datastore's billed/provisioned disk size (GB), resolved
-	// from the CR the same way Details "Storage" is, so disk_capacity matches it
-	// instead of the physical PVC floor. Set per kind alongside namespace/resource.
-	var logicalDiskGB int32
-	// kvInMemory is true for an in-memory Key Value (Free since w4/m726): it
-	// has no PVC (disk reads answer empty without querying Prometheus) and its
-	// memory limit is its 25 MiB plan RAM, not the 64 MiB container (w5/m855).
-	var kvInMemory bool
-	var kvInMemoryLimitBytes int64
-	// container is the datastore's own container, for its resource series.
-	var container string
-	// workspaceID is the resource's own workspace, whose plan floors the read
-	// (w7/m427).
-	var workspaceID string
-	// notBefore drops a same-named earlier service's pods from its disk I/O,
-	// as it does from the service's CPU and memory (w8/m124).
-	var notBefore time.Time
-	// noDisk is a service without a disk, which has nothing to read.
-	var noDisk bool
-	switch q.Kind {
-	case DatastoreDatabase:
-		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, postgresName(q.Resource))
-		if err != nil {
-			return nil, err
-		}
-		if pg, err = postgresTargetOf(db, q.Resource); err != nil {
-			return nil, err
-		}
-		if capWindow {
-			if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-				return nil, err
-			}
-		}
-		namespace = db.Namespace
-		// One CNPG cluster: the Postgres's own, or the read replica's its id
-		// names (w6/m871).
-		resource = pg.cluster
-		resourceID = pg.id
-		workspaceID = db.Labels[core.LabelTenant]
-		container = postgresContainer
-		logicalDiskGB = tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, db.Status.AllocatedStorageGB)
-		if q.Metric == MetricKVMemory || q.Metric == MetricKVConnections {
-			return nil, fmt.Errorf("%w: metric %q is key-value-only, not valid for a database resource", core.ErrBadRequest, q.Metric)
-		}
-	case DatastoreKeyValue:
-		kv, err := s.AuthorizeKeyValueAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, q.Resource)
-		if err != nil {
-			return nil, err
-		}
-		if err := core.NotFoundIfDeleting(kv); err != nil {
-			return nil, err
-		}
-		if capWindow {
-			if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-				return nil, err
-			}
-		}
-		namespace = kv.Namespace
-		resource = kv.Name
-		resourceID = kv.Name
-		workspaceID = kv.Labels[core.LabelTenant]
-		container = keyValueContainer
-		logicalDiskGB = tiers.Valkey.EffectiveStorageGB(kv.Spec.Plan, kv.Spec.StorageGB, kv.Status.AllocatedStorageGB)
-		if logicalDiskGB == 0 {
-			kvInMemory = true
-			kvInMemoryLimitBytes = keyValuePlanMemoryBytes[tiers.Valkey.Resolve(kv.Spec.Plan).ID]
-		}
-		// A Key Value's memory is its dataset's used memory (redis_exporter),
-		// the series its Memory chart has always shown (w8/061).
-		if q.Metric == MetricMemory {
-			q.Metric = MetricKVMemory
-		}
-		// Render's Key Value Metrics page has Disk Activity and none of the
-		// database-activity graphs.
-		if isPostgresOnlyMetric(q.Metric) {
-			return nil, fmt.Errorf("%w: metric %q is Postgres-only, not valid for a key-value resource", core.ErrBadRequest, q.Metric)
-		}
-		if q.Metric == MetricDiskOperations {
-			return nil, fmt.Errorf("%w: metric %q is not valid for a key-value resource; its disk graph is disk_activity", core.ErrBadRequest, q.Metric)
-		}
-	case DatastoreService:
-		// A service disk is read against the SERVICE — the App CR is the
-		// resource that owns the claim, so can_view_activity on the app is the
-		// whole authorization story (there is no separate disk object in the
-		// cluster to gate on).
-		app, err := s.AuthorizeAppAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, q.Resource)
-		if err != nil {
-			return nil, err
-		}
-		if capWindow {
-			if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-				return nil, err
-			}
-		}
-		namespace = app.Namespace
-		resource = app.Name
-		resourceID = appResourceID(app, q.Resource)
-		workspaceID = app.Labels[core.LabelTenant]
-		notBefore = core.CreatedAt(app)
-		// Every other datastore metric describes a datastore process. A
-		// service has none — its cpu/memory/instances live on the App-metrics
-		// verb — so anything but its disk's series is a caller error, named
-		// rather than silently answered with an empty series.
-		switch q.Metric {
-		case MetricDisk, MetricDiskCapacity, MetricDiskActivity, MetricDiskOperations:
-		default:
-			return nil, fmt.Errorf("%w: %s is not valid for a service resource; only disk, disk_capacity, disk_activity and disk_operations are", core.ErrBadRequest, metricNamed(q.Metric))
-		}
-		// A service without a disk has no claim to measure: it answers empty
-		// below, once the query itself is valid (w34-routine/153).
-		noDisk = app.Spec.Disk == nil
-		// A service disk shares the datastore split: its logical/billed size is
-		// spec.disk.sizeGB — the size the user asked for, grow-only by the CRD's
-		// own rule and never grown by the platform — while its PVC sits on the
-		// fixed Hetzner floor. Report the requested size, matching the Disk tab
-		// and the meter (w8/215). status.disk.allocatedSizeGB is deliberately not
-		// consulted: an operator before w8/215 folded the physical 10 GB volume
-		// into it, so a 1 GB disk created then would read 10 GB.
-		if app.Spec.Disk != nil {
-			logicalDiskGB = app.Spec.Disk.SizeGB
-		}
-	default:
-		// An unknown kind names no resource to authorize against (there is no
-		// AuthorizeDatabase/AuthorizeKeyValue call to make) — fall back to a
-		// bare Authorize against the caller's own workspace so a malformed
-		// request still 403s before revealing the kind was invalid.
-		if err := s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity); err != nil {
-			return nil, err
-		}
-		return nil, errUnknownDatastoreKind
+	t, err := s.openDatastoreTarget(ctx, &q, capWindow)
+	if err != nil {
+		return nil, err
 	}
-
 	q = q.normalized(s.Now())
-	var err error
 	if q.Resolution, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
 		return nil, err
 	}
 	if !isDatastoreMetric(q.Metric) {
 		// The resource named is the one authorized above, by its own id.
-		return nil, fmt.Errorf("%w: %s %w %s %s", core.ErrBadRequest, metricNamed(q.Metric), errDatastoreMetricInapplicable, datastoreNoun(q.Kind), resourceID)
+		return nil, fmt.Errorf("%w: %s %w %s %s", core.ErrBadRequest, metricNamed(q.Metric), errDatastoreMetricInapplicable, datastoreNoun(q.Kind), t.resourceID)
 	}
 	limitMetric, canPercentage := datastoreLimitMetric(q.Metric)
 	if q.Percentage && !canPercentage {
@@ -705,163 +557,44 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 	// with no disk (the Disk tab asks for the graph before it knows whether
 	// one exists, so its absence is an empty series, not a 4xx) and a window
 	// the plan keeps nothing of (w34-routine/153).
-	if noDisk {
+	if t.noDisk {
 		return nil, nil
 	}
 	// The workspace plan's window floors the read, as it does Metrics (w7/m427).
-	start, kept, err := s.withinRetention(ctx, workspaceID, q.Start, q.End, q.Resolution)
+	start, kept, err := s.withinRetention(ctx, t.workspaceID, q.Start, q.End, q.Resolution)
 	if err != nil || !kept {
 		return nil, err
 	}
 	q.Start = start
-
-	// A percentage's limit read goes out with its usage read, as a service's
-	// does (resourceMetricRange, w22/m1222/t003).
-	var limits *pendingRead[[]MetricSeries]
-	if q.Percentage && (!kvInMemory || limitMetric != MetricMemoryLimit) {
-		limits = startRead(ctx, func(ctx context.Context) ([]MetricSeries, error) {
-			return s.readDatastoreResource(ctx, DatastoreResourceRequest{
-				Kind: q.Kind, Namespace: namespace, Resource: resource, Container: container, Metric: limitMetric,
-				Start: q.Start, End: q.End, Resolution: q.Resolution,
-			})
-		})
-		defer limits.abandon()
-	}
-	var series []MetricSeries
-	switch q.Metric {
-	case MetricDiskCapacity:
+	if q.Metric == MetricDiskCapacity {
 		// Logical/billed capacity — the size the plan provisions and the user is
 		// billed for, NOT kubelet_volume_stats_capacity_bytes (the physical PVC,
 		// a fixed Hetzner floor that made an 81%-full 1 GB database read 8% full).
 		// Config-shaped, so it needs no Prometheus source; the ops-side
 		// PersistentVolumeFillingUp alert keeps evaluating the physical series.
-		return logicalDiskCapacitySeries(resourceID, logicalDiskGB, s.Now()), nil
-	case MetricDisk:
-		// An in-memory Key Value has no PVC; answer empty without querying
-		// Prometheus, matching a diskless service (w5/m855).
-		if kvInMemory {
-			return nil, nil
-		}
-		// Disk USED stays kubelet-backed — it was always accurate; only the
-		// capacity denominator was wrong.
-		if s.DiskUsage == nil {
-			return nil, core.ErrMetricsUnavailable
-		}
-		series, err = s.DiskUsage(ctx, DiskUsageRequest{
-			Namespace:  namespace,
-			Resource:   resource,
-			PVCPattern: pvcPattern(q.Kind, resource),
-			Start:      q.Start,
-			End:        q.End,
-			Resolution: q.Resolution,
-		})
-	case MetricDBConnections:
-		if s.DBConnections == nil {
-			return nil, core.ErrMetricsUnavailable
-		}
-		series, err = s.DBConnections(ctx, DBConnectionsRequest{
-			Namespace: namespace, Cluster: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
-		})
-	case MetricDatabaseSize, MetricDatabaseIndexesSize, MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit,
-		MetricDatabaseReplicationSlotActive, MetricDatabaseReplicationSlotLag, MetricDatabaseReplicationSlotRetainedWAL, MetricDatabaseLoad:
-		if pg.replica != "" && isPostgresSlotMetric(q.Metric) {
-			return nil, nil
-		}
-		if s.PostgresGauges == nil {
-			return nil, core.ErrMetricsUnavailable
-		}
-		series, err = s.PostgresGauges(ctx, PostgresGaugeRequest{
-			Namespace: namespace, Cluster: resource, ReadReplica: pg.replica != "", Metric: q.Metric,
-			Start: q.Start, End: q.End, Resolution: q.Resolution,
-		})
-	case MetricReplicationLag, MetricReplicationApplyLag:
-		// Read replicas only, as Render's chart (w6/m871): a Postgres without
-		// one answers empty (nil) rather than querying Prometheus, and the HA
-		// standby, which shares the primary's cluster, has no line.
-		replicas := pg.lagReplicas()
-		if len(replicas) == 0 {
-			return nil, nil
-		}
-		if s.ReplicationLag == nil {
-			return nil, core.ErrMetricsUnavailable
-		}
-		request := ReplicationLagRequest{
-			Namespace: namespace, Clusters: slices.Sorted(maps.Keys(replicas)), Start: q.Start, End: q.End, Resolution: q.Resolution,
-		}
-		if q.Metric == MetricReplicationApplyLag {
-			request.Primary = pg.db.Name
-		}
-		series, err = s.ReplicationLag(ctx, request)
-		labelReplicas(series, replicas)
-	case MetricKVMemory, MetricKVConnections:
-		if s.KeyValueStats == nil {
-			return nil, core.ErrMetricsUnavailable
-		}
-		if q.Percentage && !kvInMemory && s.DatastoreResource == nil {
-			return nil, core.ErrMetricsUnavailable
-		}
-		dimension := "memory"
-		if q.Metric == MetricKVConnections {
-			dimension = "connections"
-		}
-		series, err = s.KeyValueStats(ctx, KeyValueStatsRequest{
-			Namespace: namespace, Resource: resource, Dimension: dimension,
-			Start: q.Start, End: q.End, Resolution: q.Resolution,
-		})
-	case MetricNetworkActivity, MetricTransactionVolume, MetricDiskActivity, MetricDiskOperations:
-		if kvInMemory && q.Metric == MetricDiskActivity {
-			return nil, nil
-		}
-		if s.DatastoreActivity == nil {
-			return nil, core.ErrMetricsUnavailable
-		}
-		series, err = s.DatastoreActivity(ctx, DatastoreActivityRequest{
-			Kind: q.Kind, Namespace: namespace, Resource: resource, NotBefore: notBefore, Metric: q.Metric,
-			Start: q.Start, End: q.End, Resolution: q.Resolution,
-		})
-	case MetricBandwidth:
-		// The egress its public proxy served, read from the counter billing
-		// meters (egressquery.Datastore), on the request source's bandwidth
-		// read, so the chart and the bill agree (w6/m868). A read replica's
-		// is its own, and a Postgres's counts its replicas', as its bill does
-		// (w6/261).
-		if s.RequestMetrics == nil {
-			return nil, core.ErrMetricsUnavailable
-		}
-		series, err = s.RequestMetrics(ctx, RequestMetricsRequest{
-			Namespace: namespace, App: resource, AppID: resourceID, DatastoreKind: egressKindOf(q.Kind),
-			Metric: MetricBandwidth, Start: q.Start, End: q.End, Resolution: q.Resolution,
-		})
-		for i := range series {
-			series[i].Unit = unitBytes
-		}
-	case MetricLockDelayedQueries, MetricLockDelayedSeconds:
-		// Read from log lines, so they need the log store as a host or path
-		// filter does (w5/m58), and say so rather than reading as zero.
-		if s.LockWaits == nil {
-			return nil, core.ErrLogStoreUnavailable
-		}
-		series, err = s.LockWaits(ctx, LockWaitsRequest{
-			Namespace: namespace, Database: resource, Metric: q.Metric, Start: q.Start, End: q.End, Resolution: q.Resolution,
-		})
-	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit, MetricMemoryRSS, MetricMemoryCache:
-		if kvInMemory && q.Metric == MetricMemoryLimit {
-			series = logicalMemoryLimitSeries(resource, kvInMemoryLimitBytes, s.Now())
-		} else {
-			series, err = s.readDatastoreResource(ctx, DatastoreResourceRequest{
-				Kind: q.Kind, Namespace: namespace, Resource: resource, Container: container, Metric: q.Metric,
-				Start: q.Start, End: q.End, Resolution: q.Resolution,
-				CPUAggregation: cpuAggregationFor(q.Metric, q.CPUAggregation),
-			})
-		}
+		return logicalDiskCapacitySeries(t.resourceID, t.logicalDiskGB, s.Now()), nil
 	}
+
+	// A percentage's limit read goes out with its usage read, as a service's
+	// does (resourceMetricRange, w22/m1222/t003).
+	var limits *pendingRead[[]MetricSeries]
+	if q.Percentage && (!t.kvInMemory || limitMetric != MetricMemoryLimit) {
+		limits = startRead(ctx, func(ctx context.Context) ([]MetricSeries, error) {
+			return s.readDatastoreResource(ctx, DatastoreResourceRequest{
+				Kind: q.Kind, Namespace: t.namespace, Resource: t.resource, Container: t.container, Metric: limitMetric,
+				Start: q.Start, End: q.End, Resolution: q.Resolution,
+			})
+		})
+		defer limits.abandon()
+	}
+	series, err := s.readDatastoreSeries(ctx, q, t)
 	if err != nil {
 		return nil, err
 	}
 	if q.Percentage && len(series) > 0 {
 		var limitLookup func(pod, ts string) (float64, bool)
 		if limits == nil {
-			limit := float64(kvInMemoryLimitBytes)
+			limit := float64(t.kvInMemoryLimitBytes)
 			limitLookup = func(_, _ string) (float64, bool) { return limit, limit > 0 }
 		} else {
 			limitSeries, limitErr := limits.wait()
@@ -875,10 +608,336 @@ func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, 
 		series = normalizeUsageToPercentage(series, limitLookup)
 	}
 	if !unlabeledPostgresGauge(q.Metric) {
-		setLabelOnEach(series, LabelResource, resourceID)
-		projectInstanceLabels(resourceID, series)
+		setLabelOnEach(series, LabelResource, t.resourceID)
+		projectInstanceLabels(t.resourceID, series)
 	}
 	return series, nil
+}
+
+// datastoreTarget is what a datastore metrics read measures, resolved from
+// the resource it authorized.
+type datastoreTarget struct {
+	// pg is a Postgres read's target: the Postgres or one of its read
+	// replicas (w6/m871). Zero for every other kind.
+	pg postgresTarget
+	// namespace is the datastore's OWN namespace, which every request must
+	// carry because Prometheus series are namespace-labeled (ADR043 D8).
+	// Querying the shared one for a migrated datastore returns an empty series
+	// rather than an error — the same silent-empty failure the App-side
+	// metrics path already had to fix.
+	namespace string
+	// resource is the resolved CR's metadata.name, which every matcher is
+	// built from: the same silent-empty class applies to the RESOURCE half of
+	// the matchers (w5/m71). The caller's raw input only AUTHORIZES the read,
+	// so the identity the query authorizes is the identity it measures, and a
+	// target that forgets to set it measures "".
+	resource string
+	// resourceID is the canonical public identifier stamped onto every returned
+	// series' `resource` label and used to derive public `instance` IDs
+	// (db.Name / kv.Name for datastores, appResourceID for a service's disk).
+	resourceID string
+	// logicalDiskGB is the datastore's billed/provisioned disk size (GB), resolved
+	// from the CR the same way Details "Storage" is, so disk_capacity matches it
+	// instead of the physical PVC floor.
+	logicalDiskGB int32
+	// kvInMemory is true for an in-memory Key Value (Free since w4/m726): it
+	// has no PVC (disk reads answer empty without querying Prometheus) and its
+	// memory limit is its 25 MiB plan RAM, not the 64 MiB container (w5/m855).
+	kvInMemory           bool
+	kvInMemoryLimitBytes int64
+	// container is the datastore's own container, for its resource series.
+	container string
+	// workspaceID is the resource's own workspace, whose plan floors the read
+	// (w7/m427).
+	workspaceID string
+	// notBefore drops a same-named earlier service's pods from its disk I/O,
+	// as it does from the service's CPU and memory (w8/m124).
+	notBefore time.Time
+	// noDisk is a service without a disk, which has nothing to read.
+	noDisk bool
+}
+
+// openDatastoreTarget authorizes the resource q names as q.Kind and resolves
+// what a read of it measures, then caps q's window when capWindow is set and
+// sets q.Metric to what that kind measures for it, or refuses a metric the
+// kind does not have (datastoreKindMetric).
+func (s *Service) openDatastoreTarget(ctx context.Context, q *DatastoreMetricQuery, capWindow bool) (datastoreTarget, error) {
+	var (
+		t   datastoreTarget
+		err error
+	)
+	switch q.Kind {
+	case DatastoreDatabase:
+		t, err = s.databaseTarget(ctx, q.Resource)
+	case DatastoreKeyValue:
+		t, err = s.keyValueTarget(ctx, q.Resource)
+	case DatastoreService:
+		t, err = s.serviceDiskTarget(ctx, q.Resource)
+	default:
+		// An unknown kind names no resource to authorize against (there is no
+		// AuthorizeDatabase/AuthorizeKeyValue call to make) — fall back to a
+		// bare Authorize against the caller's own workspace so a malformed
+		// request still 403s before revealing the kind was invalid.
+		if err = s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity); err == nil {
+			err = errUnknownDatastoreKind
+		}
+	}
+	if err != nil {
+		return datastoreTarget{}, err
+	}
+	if capWindow {
+		if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+			return datastoreTarget{}, err
+		}
+	}
+	if q.Metric, err = datastoreKindMetric(q.Kind, q.Metric); err != nil {
+		return datastoreTarget{}, err
+	}
+	return t, nil
+}
+
+// databaseTarget authorizes the Postgres resource names, or the Postgres
+// whose read replica it names, and measures one CNPG cluster: the
+// Postgres's own, or the read replica's its id names (w6/m871).
+func (s *Service) databaseTarget(ctx context.Context, resource string) (datastoreTarget, error) {
+	db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, postgresName(resource))
+	if err != nil {
+		return datastoreTarget{}, err
+	}
+	pg, err := postgresTargetOf(db, resource)
+	if err != nil {
+		return datastoreTarget{}, err
+	}
+	return datastoreTarget{
+		pg:            pg,
+		namespace:     db.Namespace,
+		resource:      pg.cluster,
+		resourceID:    pg.id,
+		workspaceID:   db.Labels[core.LabelTenant],
+		container:     postgresContainer,
+		logicalDiskGB: tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, db.Status.AllocatedStorageGB),
+	}, nil
+}
+
+// keyValueTarget authorizes the Key Value resource names; a deleting one is
+// absent.
+func (s *Service) keyValueTarget(ctx context.Context, resource string) (datastoreTarget, error) {
+	kv, err := s.AuthorizeKeyValueAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
+	if err != nil {
+		return datastoreTarget{}, err
+	}
+	if err := core.NotFoundIfDeleting(kv); err != nil {
+		return datastoreTarget{}, err
+	}
+	t := datastoreTarget{
+		namespace:     kv.Namespace,
+		resource:      kv.Name,
+		resourceID:    kv.Name,
+		workspaceID:   kv.Labels[core.LabelTenant],
+		container:     keyValueContainer,
+		logicalDiskGB: tiers.Valkey.EffectiveStorageGB(kv.Spec.Plan, kv.Spec.StorageGB, kv.Status.AllocatedStorageGB),
+	}
+	if t.logicalDiskGB == 0 {
+		t.kvInMemory = true
+		t.kvInMemoryLimitBytes = keyValuePlanMemoryBytes[tiers.Valkey.Resolve(kv.Spec.Plan).ID]
+	}
+	return t, nil
+}
+
+// serviceDiskTarget authorizes the service whose disk resource names. A
+// service disk is read against the SERVICE — the App CR is the resource that
+// owns the claim, so can_view_activity on the app is the whole authorization
+// story (there is no separate disk object in the cluster to gate on).
+func (s *Service) serviceDiskTarget(ctx context.Context, resource string) (datastoreTarget, error) {
+	app, err := s.AuthorizeAppAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
+	if err != nil {
+		return datastoreTarget{}, err
+	}
+	t := datastoreTarget{
+		namespace:   app.Namespace,
+		resource:    app.Name,
+		resourceID:  appResourceID(app, resource),
+		workspaceID: app.Labels[core.LabelTenant],
+		notBefore:   core.CreatedAt(app),
+		noDisk:      app.Spec.Disk == nil,
+	}
+	// A service disk shares the datastore split: its logical/billed size is
+	// spec.disk.sizeGB — the size the user asked for, grow-only by the CRD's
+	// own rule and never grown by the platform — while its PVC sits on the
+	// fixed Hetzner floor. Report the requested size, matching the Disk tab
+	// and the meter (w8/215). status.disk.allocatedSizeGB is deliberately not
+	// consulted: an operator before w8/215 folded the physical 10 GB volume
+	// into it, so a 1 GB disk created then would read 10 GB.
+	if app.Spec.Disk != nil {
+		t.logicalDiskGB = app.Spec.Disk.SizeGB
+	}
+	return t, nil
+}
+
+// datastoreKindMetric is the metric a read of kind measures when asked for
+// metric, or the refusal of a metric kind does not have.
+func datastoreKindMetric(kind, metric string) (string, error) {
+	switch kind {
+	case DatastoreDatabase:
+		if metric == MetricKVMemory || metric == MetricKVConnections {
+			return "", fmt.Errorf("%w: metric %q is key-value-only, not valid for a database resource", core.ErrBadRequest, metric)
+		}
+	case DatastoreKeyValue:
+		// A Key Value's memory is its dataset's used memory (redis_exporter),
+		// the series its Memory chart has always shown (w8/061).
+		if metric == MetricMemory {
+			return MetricKVMemory, nil
+		}
+		// Render's Key Value Metrics page has Disk Activity and none of the
+		// database-activity graphs.
+		if isPostgresOnlyMetric(metric) {
+			return "", fmt.Errorf("%w: metric %q is Postgres-only, not valid for a key-value resource", core.ErrBadRequest, metric)
+		}
+		if metric == MetricDiskOperations {
+			return "", fmt.Errorf("%w: metric %q is not valid for a key-value resource; its disk graph is disk_activity", core.ErrBadRequest, metric)
+		}
+	case DatastoreService:
+		// Every other datastore metric describes a datastore process. A
+		// service has none — its cpu/memory/instances live on the App-metrics
+		// verb — so anything but its disk's series is a caller error, named
+		// rather than silently answered with an empty series.
+		switch metric {
+		case MetricDisk, MetricDiskCapacity, MetricDiskActivity, MetricDiskOperations:
+		default:
+			return "", fmt.Errorf("%w: %s is not valid for a service resource; only disk, disk_capacity, disk_activity and disk_operations are", core.ErrBadRequest, metricNamed(metric))
+		}
+	}
+	return metric, nil
+}
+
+// readDatastoreSeries reads metric q.Metric of t from its source, as
+// datastoreMetrics hands it a valid query in the plan's window. A source
+// that is not configured answers core.ErrMetricsUnavailable (lock waits,
+// read from logs, core.ErrLogStoreUnavailable), and a read with nothing to
+// measure answers no series without querying.
+func (s *Service) readDatastoreSeries(ctx context.Context, q DatastoreMetricQuery, t datastoreTarget) ([]MetricSeries, error) {
+	switch q.Metric {
+	case MetricDisk:
+		// An in-memory Key Value has no PVC; answer empty without querying
+		// Prometheus, matching a diskless service (w5/m855).
+		if t.kvInMemory {
+			return nil, nil
+		}
+		// Disk USED stays kubelet-backed — it was always accurate; only the
+		// capacity denominator was wrong.
+		if s.DiskUsage == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		return s.DiskUsage(ctx, DiskUsageRequest{
+			Namespace:  t.namespace,
+			Resource:   t.resource,
+			PVCPattern: pvcPattern(q.Kind, t.resource),
+			Start:      q.Start,
+			End:        q.End,
+			Resolution: q.Resolution,
+		})
+	case MetricDBConnections:
+		if s.DBConnections == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		return s.DBConnections(ctx, DBConnectionsRequest{
+			Namespace: t.namespace, Cluster: t.resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
+		})
+	case MetricDatabaseSize, MetricDatabaseIndexesSize, MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit,
+		MetricDatabaseReplicationSlotActive, MetricDatabaseReplicationSlotLag, MetricDatabaseReplicationSlotRetainedWAL, MetricDatabaseLoad:
+		if t.pg.replica != "" && isPostgresSlotMetric(q.Metric) {
+			return nil, nil
+		}
+		if s.PostgresGauges == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		return s.PostgresGauges(ctx, PostgresGaugeRequest{
+			Namespace: t.namespace, Cluster: t.resource, ReadReplica: t.pg.replica != "", Metric: q.Metric,
+			Start: q.Start, End: q.End, Resolution: q.Resolution,
+		})
+	case MetricReplicationLag, MetricReplicationApplyLag:
+		// Read replicas only, as Render's chart (w6/m871): a Postgres without
+		// one answers empty (nil) rather than querying Prometheus, and the HA
+		// standby, which shares the primary's cluster, has no line.
+		replicas := t.pg.lagReplicas()
+		if len(replicas) == 0 {
+			return nil, nil
+		}
+		if s.ReplicationLag == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		request := ReplicationLagRequest{
+			Namespace: t.namespace, Clusters: slices.Sorted(maps.Keys(replicas)), Start: q.Start, End: q.End, Resolution: q.Resolution,
+		}
+		if q.Metric == MetricReplicationApplyLag {
+			request.Primary = t.pg.db.Name
+		}
+		series, err := s.ReplicationLag(ctx, request)
+		labelReplicas(series, replicas)
+		return series, err
+	case MetricKVMemory, MetricKVConnections:
+		if s.KeyValueStats == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		if q.Percentage && !t.kvInMemory && s.DatastoreResource == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		dimension := "memory"
+		if q.Metric == MetricKVConnections {
+			dimension = "connections"
+		}
+		return s.KeyValueStats(ctx, KeyValueStatsRequest{
+			Namespace: t.namespace, Resource: t.resource, Dimension: dimension,
+			Start: q.Start, End: q.End, Resolution: q.Resolution,
+		})
+	case MetricNetworkActivity, MetricTransactionVolume, MetricDiskActivity, MetricDiskOperations:
+		if t.kvInMemory && q.Metric == MetricDiskActivity {
+			return nil, nil
+		}
+		if s.DatastoreActivity == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		return s.DatastoreActivity(ctx, DatastoreActivityRequest{
+			Kind: q.Kind, Namespace: t.namespace, Resource: t.resource, NotBefore: t.notBefore, Metric: q.Metric,
+			Start: q.Start, End: q.End, Resolution: q.Resolution,
+		})
+	case MetricBandwidth:
+		// The egress its public proxy served, read from the counter billing
+		// meters (egressquery.Datastore), on the request source's bandwidth
+		// read, so the chart and the bill agree (w6/m868). A read replica's
+		// is its own, and a Postgres's counts its replicas', as its bill does
+		// (w6/261).
+		if s.RequestMetrics == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		series, err := s.RequestMetrics(ctx, RequestMetricsRequest{
+			Namespace: t.namespace, App: t.resource, AppID: t.resourceID, DatastoreKind: egressKindOf(q.Kind),
+			Metric: MetricBandwidth, Start: q.Start, End: q.End, Resolution: q.Resolution,
+		})
+		for i := range series {
+			series[i].Unit = unitBytes
+		}
+		return series, err
+	case MetricLockDelayedQueries, MetricLockDelayedSeconds:
+		// Read from log lines, so they need the log store as a host or path
+		// filter does (w5/m58), and say so rather than reading as zero.
+		if s.LockWaits == nil {
+			return nil, core.ErrLogStoreUnavailable
+		}
+		return s.LockWaits(ctx, LockWaitsRequest{
+			Namespace: t.namespace, Database: t.resource, Metric: q.Metric, Start: q.Start, End: q.End, Resolution: q.Resolution,
+		})
+	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit, MetricMemoryRSS, MetricMemoryCache:
+		if t.kvInMemory && q.Metric == MetricMemoryLimit {
+			return logicalMemoryLimitSeries(t.resource, t.kvInMemoryLimitBytes, s.Now()), nil
+		}
+		return s.readDatastoreResource(ctx, DatastoreResourceRequest{
+			Kind: q.Kind, Namespace: t.namespace, Resource: t.resource, Container: t.container, Metric: q.Metric,
+			Start: q.Start, End: q.End, Resolution: q.Resolution,
+			CPUAggregation: cpuAggregationFor(q.Metric, q.CPUAggregation),
+		})
+	}
+	return nil, nil
 }
 
 // postgresTarget is what a metrics read of a Postgres's id, or of one of its

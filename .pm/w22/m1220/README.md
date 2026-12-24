@@ -1,6 +1,6 @@
 # w22 · m1220 — The backend refuses a new function above cyclomatic complexity 60
 
-**Worker:** worker22 **Goal:** `make lint` stops the backend's largest functions from growing, as it already does in the operator. **Status:** blocked (t001–t003 and t005–t007 done; t004 half done)
+**Worker:** worker22 **Goal:** `make lint` stops the backend's largest functions from growing, as it already does in the operator. **Status:** todo (t001–t007 done)
 
 ## Tasks (in order)
 
@@ -9,7 +9,7 @@
 | [t001](done/t001.md) | Split `events` `view` (82) and `toRenderEvent` (69) — **DONE** | 75m | — |
 | [t002](done/t002.md) | Split `loadConfig` (99) and `cmd/api`'s `main` (87) — **DONE** | 75m | — |
 | [t003](done/t003.md) | Split `probeBlueprintServiceSpec` (78) — **DONE** | 45m | — |
-| [t004](t004.md) | Split `datastoreMetrics` (70) and `recordDeploy` (67) | 75m | w22/m1218 |
+| [t004](done/t004.md) | Split `datastoreMetrics` (70) and `recordDeploy` (67) — **DONE** | 75m | w22/m1218 |
 | [t005](done/t005.md) | Turn on `gocyclo` at 60 — **DONE** | 20m | t001, t002, t003, t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
@@ -42,3 +42,7 @@ Total: **8 tasks, ~5h45m**.
 - **Done:** six of the seven splits (`view` 82 → 4, `toRenderEvent` 69 → 3, `loadConfig` 99 → 15, `main` 87 → 55, `probeBlueprintServiceSpec` 78 → 6, `recordDeploy` 67 → 23), with no test file changed, and gocyclo on at 60 in `lego/backend/.golangci.yml`: a new backend function above 60 already fails `make lint`.
 - **Deviation:** the linter went on before w22/m1220/t004 finished, so `datastoreMetrics` (70) carries a third, temporary `//nolint:gocyclo` naming that task. The definition of done's two exceptions hold once t004 drops it.
 - **Gate:** w22/m1218 closes first. It moves the metrics reads, `datastoreMetrics` among them, onto one scope, authorization and argument flow, so splitting it now would be undone there. Then t004 splits what is still above 60 and deletes the temporary line, and t008 closes the milestone.
+
+## Decisions
+
+- **2026-12-23, unblocked (verified finding):** w22/m1218 is closed on `origin/main` (`.pm/w22/done/m1218/`; `67c062ebfc`, `d074ddb2d1`, `c08b4ac648`, `c52f49721a`), and every metrics read now opens its scope through `openMetricRead` (`lego/backend/internal/metrics/read.go`). t004's only gate is cleared; no other gate remains. w22/m1218 left `datastoreMetrics`'s body as it was: the flow opens the scope before it, and it still authorizes the one resource it reads and judges which metrics that kind has. Re-measured at `ad72a45a64` without its `//nolint:gocyclo`, it is at 72, two above the 70 measured before, from the limit read w22/m1222 starts beside the usage read (`df10545dc0`). Next: t004 splits it to 60 or below and deletes that line, then t008 closes the milestone.
