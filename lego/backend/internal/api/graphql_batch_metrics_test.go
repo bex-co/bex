@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/graphql-go/graphql"
@@ -91,38 +92,41 @@ func postGraphQL(h http.Handler, body string) *httptest.ResponseRecorder {
 // member, a batch led by a 1 ms `user` credited `user` with its 0.3 s
 // neighbours, which is how the 7-day table ranked `user` first (w22/m1090).
 // Each member is now its own observation, under its own operation, of its own
-// time.
+// time. The clock is synctest's: on a loaded machine the 100 ms member took
+// 247 ms and 962 ms of real time, which reads as a neighbour's.
 func TestGraphQLBatchMembersAreTimedUnderTheirOwnOperations(t *testing.T) {
-	srv, reg := timedServer(t, map[string]time.Duration{
-		"user":                      0,
-		"workspaces":                100 * time.Millisecond,
-		"workspaceBillingReadiness": 200 * time.Millisecond,
+	synctest.Test(t, func(t *testing.T) {
+		srv, reg := timedServer(t, map[string]time.Duration{
+			"user":                      0,
+			"workspaces":                100 * time.Millisecond,
+			"workspaceBillingReadiness": 200 * time.Millisecond,
+		})
+		rec := postGraphQL(srv.graphqlHandler(), graphqlBatch(`{ user }`, `{ workspaces }`, `{ workspaceBillingReadiness }`))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("batch = %d %s", rec.Code, rec.Body)
+		}
+		got := observedGraphQL(t, reg)
+		if len(got) != 3 {
+			t.Fatalf("series = %v, want one per member", got)
+		}
+		for _, tc := range []struct {
+			operation string
+			min, max  time.Duration
+		}{
+			{"user", 0, 100 * time.Millisecond},
+			{"workspaces", 100 * time.Millisecond, 200 * time.Millisecond},
+			{"workspaceBillingReadiness", 200 * time.Millisecond, 300 * time.Millisecond},
+		} {
+			s, ok := got[tc.operation+"/"+gqlTypeQuery+"/"+gqlOutcomeOK]
+			if !ok || s.count != 1 {
+				t.Errorf("%s: series %+v (all: %v), want one ok observation", tc.operation, s, got)
+				continue
+			}
+			if s.sum < tc.min || s.sum >= tc.max {
+				t.Errorf("%s took %v, want its own time in [%v, %v)", tc.operation, s.sum, tc.min, tc.max)
+			}
+		}
 	})
-	rec := postGraphQL(srv.graphqlHandler(), graphqlBatch(`{ user }`, `{ workspaces }`, `{ workspaceBillingReadiness }`))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("batch = %d %s", rec.Code, rec.Body)
-	}
-	got := observedGraphQL(t, reg)
-	if len(got) != 3 {
-		t.Fatalf("series = %v, want one per member", got)
-	}
-	for _, tc := range []struct {
-		operation string
-		min, max  time.Duration
-	}{
-		{"user", 0, 100 * time.Millisecond},
-		{"workspaces", 100 * time.Millisecond, 200 * time.Millisecond},
-		{"workspaceBillingReadiness", 200 * time.Millisecond, 300 * time.Millisecond},
-	} {
-		s, ok := got[tc.operation+"/"+gqlTypeQuery+"/"+gqlOutcomeOK]
-		if !ok || s.count != 1 {
-			t.Errorf("%s: series %+v (all: %v), want one ok observation", tc.operation, s, got)
-			continue
-		}
-		if s.sum < tc.min || s.sum >= tc.max {
-			t.Errorf("%s took %v, want its own time in [%v, %v)", tc.operation, s.sum, tc.min, tc.max)
-		}
-	}
 }
 
 // A single operation is one observation, timed from the start of the request,
