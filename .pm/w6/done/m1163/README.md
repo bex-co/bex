@@ -51,7 +51,7 @@ Done. Each definition-of-done item holds:
 - `TestATypelessLogReadCarriesTheDeploysBuildLinesAsRendersDoes` (`lego/backend/internal/api`) pins it through the composed server and fails with t001's or t002's change reverted.
 - [ADR018 logs.md](../../../../docs/ADR018/logs.md) records the read, the rule and bex's answer in place of "Unverified against Render: whether its type-less history read includes build"; ADR010 follows.
 
-Left, each owned: a service's `bld-` build id ([w6/379](../../379.md)), and a deploy's platform lines, which still carry the deploy as `build` and are stored as build lines ([w6/377](../377.md)). Verified by tests, the logs package against a pinned Loki 3.6.7, and the Alloy pipeline in Docker; not walked on dev-6 or production.
+Left, each owned: a service's `bld-` build id ([w6/379](../379.md)), and a deploy's platform lines, which still carry the deploy as `build` and are stored as build lines ([w6/377](../377.md)). Verified by tests, the logs package against a pinned Loki 3.6.7, and the Alloy pipeline in Docker; not walked on dev-6 or production.
 
 ## Source + Goal linkage
 
