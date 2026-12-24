@@ -55,6 +55,9 @@ RUN grep -qx "opensandbox-server==${OPENSANDBOX_SERVER_VERSION}" /tmp/opensandbo
 # - w8-routine/m986: one sandbox mounts shared filesystems read-only and
 #   read-write together: the claim's pod volume is read-only only when every
 #   mount of it is, and each mount keeps its own readOnly.
+# - w8-routine/m989: a resume carries the BatchSandbox's bex.co/sandbox-https
+#   label into the Pod template, so the resumed Pod's TCP 443 reaches the
+#   credential broker exactly when bex-api's stamp ahead of the resume says so.
 COPY patches/server-execd-installer-bex-exec.py /tmp/server-execd-installer-bex-exec.py
 RUN python3 /tmp/server-execd-installer-bex-exec.py \
     && rm /tmp/server-execd-installer-bex-exec.py
@@ -73,6 +76,9 @@ RUN python3 /tmp/server-sandbox-docker.py \
 COPY patches/server-shared-claim-read-only.py /tmp/server-shared-claim-read-only.py
 RUN python3 /tmp/server-shared-claim-read-only.py \
     && rm /tmp/server-shared-claim-read-only.py
+COPY patches/server-resume-template-labels.py /tmp/server-resume-template-labels.py
+RUN python3 /tmp/server-resume-template-labels.py \
+    && rm /tmp/server-resume-template-labels.py
 
 # Run as non-root; the server binds a high port and needs no privileges.
 RUN useradd --create-home --uid 10001 opensandbox

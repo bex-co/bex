@@ -379,8 +379,9 @@ func TestOpensElementReadsTheKernelsDump(t *testing.T) {
 
 // The sandboxes summed are exactly those the credential broker redirect and
 // a group allow-list policy send to the broker: a sandbox Pod in a sandbox
-// group. Outside a group an allow-list sandbox's HTTPS is already tracked
-// from its own address, so it is never summed; an agent session and a
+// group, unless bex-api stamped its 443 direct (w8-routine/m989), which the
+// redirect skips. Outside a group an allow-list sandbox's HTTPS is already
+// tracked from its own address, so it is never summed; an agent session and a
 // deny-all sandbox have no budget.
 func TestDesiredPodResourcesListsGroupSandboxes(t *testing.T) {
 	const sbx = "tea-ws-sandbox"
@@ -399,6 +400,8 @@ func TestDesiredPodResourcesListsGroupSandboxes(t *testing.T) {
 		capPod("deny", sbx, labels(appv1alpha1.SandboxEgressDenyAll, group, "sbg-1"), "10.244.0.4"),
 		capPod("agent", sbx, labels(appv1alpha1.SandboxEgressAllowAll, group, "sbg-1", PodLabelAgentSession, "ses-1"), "10.244.0.5"),
 		capPod("web", "tea-ws", map[string]string{PodLabelApp: "web", PodLabelAppID: "srv-web", group: "sbg-1"}, "10.244.0.6"),
+		capPod("direct", sbx, labels(appv1alpha1.SandboxEgressAllowAll, group, "sbg-2", appv1alpha1.LabelSandboxHTTPS, appv1alpha1.SandboxHTTPSDirect), "10.244.0.7"),
+		capPod("brokered", sbx, labels(appv1alpha1.SandboxEgressAllowAll, group, "sbg-1", appv1alpha1.LabelSandboxHTTPS, appv1alpha1.SandboxHTTPSBrokered), "10.244.0.8"),
 	}
 	got, err := desiredPodResources(pods)
 	if err != nil {
@@ -407,6 +410,7 @@ func TestDesiredPodResourcesListsGroupSandboxes(t *testing.T) {
 	want := []groupSandbox{
 		{addrs: []netip.Addr{netip.MustParseAddr("10.244.0.1"), netip.MustParseAddr("fd00::1")}, cap: ConnCapSandboxAllowAll},
 		{addrs: []netip.Addr{netip.MustParseAddr("10.244.0.2")}, cap: ConnCapSandboxAllowList},
+		{addrs: []netip.Addr{netip.MustParseAddr("10.244.0.8")}, cap: ConnCapSandboxAllowAll},
 	}
 	if !slices.EqualFunc(got.groups, want, func(a, b groupSandbox) bool { return a.cap == b.cap && slices.Equal(a.addrs, b.addrs) }) {
 		t.Fatalf("groups = %v, want %v", got.groups, want)

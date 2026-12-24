@@ -70,6 +70,7 @@ func main() {
 	caKey := flag.String("ca-key", "", "Sandbox Broker CA key (PEM)")
 	lookupURL := flag.String("lookup-url", "", "the broker lookup route")
 	namespaces := flag.String("namespaces", "", "comma-separated sandbox namespaces")
+	idleTimeout := flag.Duration("idle-timeout", 0, "how long a relayed connection may stay quiet both ways (0: the broker's default, as BEX_SANDBOX_BROKER_IDLE_TIMEOUT)")
 	flag.Parse()
 
 	config, err := rest.InClusterConfig()
@@ -101,6 +102,7 @@ func main() {
 		Nodes:        &sshgateway.KubeNodeAddrs{Client: clientset},
 		Interceptors: &sandboxbroker.KubeCiliumInternalAddrs{REST: clientset.Discovery().RESTClient()},
 		Metrics:      metrics,
+		IdleTimeout:  *idleTimeout,
 	}
 	serve := func(addr string, handler http.Handler) {
 		server := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}

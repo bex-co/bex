@@ -122,6 +122,17 @@ const (
 	// group sandbox's brokered 443 and its other ports to one outbound
 	// connection budget (w41/m10).
 	LabelSandboxGroup = "bex.co/sandbox-group"
+	// LabelSandboxHTTPS says where an allow-all group sandbox's world TCP 443
+	// goes (w8-routine/m989): SandboxHTTPSDirect when its group had no brokered
+	// credential as the Pod started, so it leaves directly as every other port
+	// does, else SandboxHTTPSBrokered. Stamped by bex-api at create, snapshot
+	// restore and resume, the only times a Pod starts, which is when Render's
+	// sandbox reloads its credential configuration; the credential broker
+	// redirect leaves a direct Pod out, and the operator's egress meter keeps
+	// it out of a group's joint budget. A Pod without it reaches the broker.
+	LabelSandboxHTTPS    = "bex.co/sandbox-https"
+	SandboxHTTPSDirect   = "direct"
+	SandboxHTTPSBrokered = "brokered"
 	// LabelSandboxEgress names a /v1/sandboxes sandbox's network policy
 	// posture: Render's networkPolicy default, SandboxEgressAllowAll,
 	// SandboxEgressAllowList or SandboxEgressDenyAll. Stamped by bex-api at

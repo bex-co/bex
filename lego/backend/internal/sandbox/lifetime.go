@@ -219,10 +219,16 @@ func (s *Service) afterSuspend(ctx context.Context, raw osSandbox) {
 // the call, so the reconcile never reads a resumed sandbox's timeout from an
 // older start, and ensures the immutable bex.co/sandbox-group label is present
 // (w2/m535) even for sandboxes suspended before it was stamped at create.
-// A sandbox that mounts a shared filesystem has its directory made on the
-// store first (w6/m888 t005): the resumed pod mounts it again from the
-// BatchSandbox's spec. A failed stamp or store call refuses the resume.
-func (s *Service) beforeResume(ctx context.Context, key string, raw osSandbox, groupID string) error {
+// It also stamps where an allow-all group sandbox's TCP 443 goes from now on
+// (sandboxHTTPS, w8-routine/m989), which bex's OpenSandbox server carries into
+// the Pod template the resume starts the Pod from
+// (deploy/opensandbox/patches/server-resume-template-labels.py): a sandbox
+// started before its group's first credential gets it now, as Render's
+// "suspend and resume" does. A sandbox that mounts a shared filesystem has its
+// directory made on the store first (w6/m888 t005): the resumed pod mounts it
+// again from the BatchSandbox's spec. A failed stamp, credential read or store
+// call refuses the resume.
+func (s *Service) beforeResume(ctx context.Context, key, ws string, raw osSandbox, groupID string) error {
 	if !idleTracked(raw) || mapOpenSandboxStatus(raw.Status.State) != StatusSuspended {
 		return nil
 	}
@@ -230,8 +236,17 @@ func (s *Service) beforeResume(ctx context.Context, key string, raw osSandbox, g
 		return err
 	}
 	patch := map[string]string{metadataResumedAt: stampMetadataTime(s.Now())}
-	if raw.Metadata[metadataSandboxGroup] == "" && groupID != "" {
+	group := raw.Metadata[metadataSandboxGroup]
+	if group == "" && groupID != "" {
+		group = groupID
 		patch[metadataSandboxGroup] = groupID
+	}
+	https, err := s.sandboxHTTPS(ctx, ws, group, NetworkPolicyDefault(raw.Metadata[metadataEgress]))
+	if err != nil {
+		return err
+	}
+	if https != "" {
+		patch[metadataHTTPS] = https
 	}
 	if err := s.Client.PatchMetadata(ctx, key, raw.ID, patch); err != nil {
 		return fmt.Errorf("stamp sandbox resume: %w", err)

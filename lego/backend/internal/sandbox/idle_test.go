@@ -384,6 +384,7 @@ func (f *fakeOpenSandbox) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"id":%q,"sandboxId":%q,"name":%q,"status":{"state":"Creating"}}`, id, parts[0], body.Name)
 	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "resume":
 		f.calls = append(f.calls, "resume "+parts[0])
+		f.writes = append(f.writes, "resume "+parts[0])
 		var named struct {
 			Image struct {
 				URI string `json:"uri"`

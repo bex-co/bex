@@ -334,6 +334,55 @@ func TestSandboxGroupCredentialsLifecyclePG(t *testing.T) {
 	}
 }
 
+// A group's allow-all sandboxes reach the credential broker while it has any
+// credential, a disabled one included (w8-routine/m989): the answer is the
+// group's own, in its own workspace, and ends with its last credential.
+func TestSandboxGroupHasCredentialsPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sb-has-creds").ID
+	other := lifecycleTenant(t, st, "sb-has-creds-other").ID
+	g, err := st.CreateSandboxGroup(ctx, ws, "has-creds", SandboxGroupRegion, "", 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gEmpty, err := st.CreateSandboxGroup(ctx, ws, "has-creds-empty", SandboxGroupRegion, "", 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(ws, group string) bool {
+		t.Helper()
+		got, err := st.SandboxGroupHasCredentials(ctx, ws, group)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if has(ws, g.ID) {
+		t.Fatal("a group with no credential has credentials")
+	}
+	disabled := SandboxCredentialConfig{
+		Domain:    "api.example.com",
+		Enabled:   false,
+		Injection: SandboxCredentialInjection{Type: "header", Name: "Authorization"},
+	}
+	if _, _, err := st.CreateSandboxGroupCredential(ctx, ws, g.ID, "off", makeCredPrepare(disabled, "sec-off", "usr-a")); err != nil {
+		t.Fatal(err)
+	}
+	if !has(ws, g.ID) {
+		t.Fatal("a group whose only credential is disabled has none")
+	}
+	if has(ws, gEmpty.ID) || has(other, g.ID) {
+		t.Fatal("another group, or the group read from another workspace, has the group's credential")
+	}
+	if _, deleted, err := st.DeleteSandboxGroupCredential(ctx, ws, g.ID, "off", nil); err != nil || !deleted {
+		t.Fatalf("delete = %v, %v", deleted, err)
+	}
+	if has(ws, g.ID) {
+		t.Fatal("a group whose last credential was deleted still has credentials")
+	}
+}
+
 func TestSandboxGroupCredentialsMigrationDownUpPG(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {

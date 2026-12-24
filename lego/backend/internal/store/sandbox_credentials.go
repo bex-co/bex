@@ -522,6 +522,20 @@ func (s *PGStore) ListSandboxGroupCredentials(ctx context.Context, workspaceID, 
 	return out, rows.Err()
 }
 
+// SandboxGroupHasCredentials reports whether a sandbox group has any
+// credential, enabled or disabled, which is whether its allow-all sandboxes'
+// TCP 443 reaches the credential broker when they start (w8-routine/m989). It
+// reads no secret reference.
+func (s *PGStore) SandboxGroupHasCredentials(ctx context.Context, workspaceID, groupID string) (bool, error) {
+	var exists bool
+	err := s.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM sandbox_group_credentials
+			WHERE workspace_id = $1 AND sandbox_group_id = $2
+		)`, workspaceID, groupID).Scan(&exists)
+	return exists, err
+}
+
 // GetSandboxGroupCredential returns one credential in a sandbox group or
 // ErrNotFound.
 func (s *PGStore) GetSandboxGroupCredential(ctx context.Context, workspaceID, groupID, credID string) (SandboxCredential, error) {

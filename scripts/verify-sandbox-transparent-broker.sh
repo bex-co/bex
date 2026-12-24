@@ -51,15 +51,29 @@
 #      same with the other port first; and with BEX_EGRESS_JOINT_BUDGET=off
 #      the other port opens 4,096 beside the 2,048 brokered;
 #   8. with the redirect removed, step 2's request reaches the destination
-#      directly with no credential: the check fails without the redirect.
+#      directly with no credential: the check fails without the redirect;
+#   9. run before step 8, which removes the redirect: an allow-all sandbox
+#      bex-api stamped bex.co/sandbox-https: direct, because its group had
+#      no credential as it started (w8-routine/m989), meets 443 as any
+#      other port: a connect to an address that never
+#      answers fails, so `curl --resolve <host>:443:<dead>,<live>` answers
+#      from the live one; a keep-alive connection quiet past the broker's
+#      idle bound answers a second request; and the credentialed host gets no
+#      header and serves its own certificate, as Render's sandbox started
+#      before its group's first credential does. Step 2's sandbox, unstamped
+#      in the same group, keeps its credential and meets the broker's bounds
+#      on the same probes, so they are real; the egress meter leaves the
+#      stamped sandbox out of the group's joint budget (step 7).
 #
 # The control-plane node plays the internet on 8.8.8.8 (the credentialed host)
 # and 8.8.4.4 (a host with no credential) with an HTTPS echo, and on 9.9.9.9
 # with a server that speaks first, as SSH does, on 443 and OTHER_PORT; CoreDNS
-# answers both names. No third-party service is used. WITHOUT_REDIRECT=1
-# leaves the 443 listener rule out (the redirect policy, and the allow-list
-# policy's listener), so step 2 fails. KEEP_CLUSTER=1 keeps the cluster,
-# REUSE_CLUSTER=1 reuses it.
+# answers both names, and 192.0.2.1 is routed nowhere. No third-party service
+# is used. WITHOUT_REDIRECT=1 leaves the 443 listener rule out (the redirect
+# policy, and the allow-list policy's listener), so step 2 fails.
+# REDIRECT_IGNORES_STAMP=1 applies the redirect without its
+# bex.co/sandbox-https expression, so step 9's checks of the stamped sandbox
+# fail. KEEP_CLUSTER=1 keeps the cluster, REUSE_CLUSTER=1 reuses it.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -68,6 +82,7 @@ CONTEXT="kind-${CLUSTER_NAME}"
 KEEP_CLUSTER=${KEEP_CLUSTER:-0}
 REUSE_CLUSTER=${REUSE_CLUSTER:-0}
 WITHOUT_REDIRECT=${WITHOUT_REDIRECT:-0}
+REDIRECT_IGNORES_STAMP=${REDIRECT_IGNORES_STAMP:-0}
 BROKER_IMAGE="bex/sandbox-broker-matrix:m1208"
 FIXTURE_IMAGE="bex/sandbox-broker-fixture:m1208"
 CLIENT_IMAGE="bex/sandbox-broker-client:m1208"
@@ -84,11 +99,20 @@ SBX_ALL=sbx-0123456789abcdefgh01
 SBX_LIST=sbx-0123456789abcdefgh02
 SBX_DENY=sbx-0123456789abcdefgh03
 SBX_FOREIGN=sbx-0123456789abcdefgh04
+# Step 9's sandbox: allow-all in GROUP, stamped direct as bex-api stamps a
+# sandbox that started before its group's first credential (w8-routine/m989).
+SBX_DIRECT=sbx-0123456789abcdefgh05
 CRED_HOST=credentialed.example.com
 CRED_IP=8.8.8.8
 PLAIN_HOST=plain.example.com
 PLAIN_IP=8.8.4.4
 BANNER_IP=9.9.9.9
+# An address no route answers: a SYN to it is dropped on both nodes.
+DEAD_IP=192.0.2.1
+# Step 9 runs the broker with this idle bound, so a quiet connection through
+# it is cut in seconds; until then it keeps its default of 5 minutes.
+BROKER_IDLE=10s
+IDLE_WAIT=15
 OTHER_PORT=2222
 # A burst may pass the joint budget by what it opens in one of the meter's
 # ticks (ADR022 § Outbound connection caps); w41/m8's matrix allows 5% past a
@@ -241,6 +265,9 @@ for ip in "$CRED_IP" "$PLAIN_IP" "$BANNER_IP"; do
     docker exec "$node" ip route replace "${ip}/32" via "$CP_IP" dev eth0
   done
 done
+for node in "$SANDBOX_NODE" "$BROKER_NODE"; do
+  docker exec "$node" ip route replace blackhole "${DEAD_IP}/32"
+done
 
 # CoreDNS answers the two "internet" names, as a public resolver would.
 k -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' >"$WORK/Corefile"
@@ -304,6 +331,7 @@ def answer(sandbox, policy):
             "networkPolicy": policy, "credentials": credentials, "versionStamp": "matrix"}
 json.dump({
     "${SBX_ALL}": answer("${SBX_ALL}", {"default": "allow-all"}),
+    "${SBX_DIRECT}": answer("${SBX_DIRECT}", {"default": "allow-all"}),
     "${SBX_LIST}": answer("${SBX_LIST}", {"default": "allow-list", "rules": [{"domain": "${CRED_HOST}", "protocol": "https"}]}),
     "${SBX_DENY}": answer("${SBX_DENY}", {"default": "deny-all"}),
 }, open(sys.argv[1], "w"))
@@ -347,8 +375,10 @@ PY
 #   hold <host> <count> <tls|banner>  hold count connections, then try one more
 #   joint <host> <port1> <n1> <port2> <n2> <burst> <free> <hold> <slack>
 #                                     one budget across two ports (step 7)
+#   idle <host> <seconds> <path>      a request, that long quiet, then a second
+#                                     request on the same connection (step 9)
 cat >"$WORK/probe.py" <<'PY'
-import asyncio, json, resource, socket, ssl, sys, time
+import asyncio, http.client, json, resource, socket, ssl, sys, time
 mode, args = sys.argv[1], sys.argv[2:]
 CA = "/ca/bundle.pem"
 
@@ -533,6 +563,30 @@ async def joint(host, port1, n1, port2, n2, burst, free, hold_seconds, slack):
     return out
 
 
+def idle(host, seconds, path):
+    # One keep-alive HTTPS connection: a request, then nothing sent either
+    # way for seconds, then a second request on the same socket.
+    out = {"first": None, "second": None, "same_socket": False}
+    conn = http.client.HTTPSConnection(host, 443, timeout=10, context=context())
+    try:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        response.read()
+        out["first"] = response.status
+        port = conn.sock.getsockname()[1]
+        time.sleep(float(seconds))
+        conn.request("GET", path)
+        response = conn.getresponse()
+        response.read()
+        out["second"] = response.status
+        out["same_socket"] = conn.sock is not None and conn.sock.getsockname()[1] == port
+    except Exception as err:
+        out["error"] = repr(err)
+    finally:
+        conn.close()
+    return out
+
+
 if mode == "banner":
     print(json.dumps(banner(*args)))
 elif mode == "late-tls":
@@ -541,6 +595,8 @@ elif mode == "hold":
     print(json.dumps(asyncio.run(hold(*args))))
 elif mode == "joint":
     print(json.dumps(asyncio.run(joint(*args))))
+elif mode == "idle":
+    print(json.dumps(idle(*args)))
 else:
     sys.exit(f"unknown mode {mode}")
 PY
@@ -553,9 +609,20 @@ fi
 # The repository's Envoy config and, unless WITHOUT_REDIRECT=1, its allow-all
 # redirect to sandbox-tcp-443, the listener that reads nothing first
 # (w8-routine/m987).
+# REDIRECT_IGNORES_STAMP=1 drops the redirect's bex.co/sandbox-https
+# expression, so it takes the stamped sandbox too (step 9 fails).
 redirect_docs() {
   manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideEnvoyConfig sandbox-credential-broker
-  if [[ "$WITHOUT_REDIRECT" != 1 ]]; then
+  if [[ "$WITHOUT_REDIRECT" == 1 ]]; then
+    return
+  fi
+  if [[ "$REDIRECT_IGNORES_STAMP" == 1 ]]; then
+    manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideNetworkPolicy sandbox-credential-broker-redirect \
+      | python3 -I -c '
+import re, sys
+doc, n = re.subn(r"(?m)^      - key: bex\.co/sandbox-https\n(?:        .*\n)+", "", sys.stdin.read())
+sys.exit("the redirect has no bex.co/sandbox-https expression to drop") if n != 1 else print(doc, end="")'
+  else
     manifest_doc "$ROOT/deploy/gitops/base/sandbox-credential-broker.yaml" CiliumClusterwideNetworkPolicy sandbox-credential-broker-redirect
   fi
 }
@@ -627,6 +694,8 @@ k -n default create secret tls echo-tls --cert="$WORK/echo/tls.crt" --key="$WORK
 k -n "$NS" create configmap matrix-ca --from-file=bundle.pem="$WORK/bundle.pem" >/dev/null
 k -n "$NS" create configmap matrix-client --from-file=client.py="$WORK/client.py" --from-file=probe.py="$WORK/probe.py" >/dev/null
 
+# sandbox_pod <name> <sandbox id> <egress> [<bex.co/sandbox-https>]: a sandbox
+# Pod in GROUP, labelled as bex-api's create labels it.
 sandbox_pod() {
   cat <<YAML
 ---
@@ -642,6 +711,9 @@ metadata:
     bex.co/sandbox-group: ${GROUP}
     bex.co/sandbox-id: $2
     bex.co/workspace: ${WORKSPACE}
+YAML
+  [[ -z "${4:-}" ]] || printf '    bex.co/sandbox-https: %s\n' "$4"
+  cat <<YAML
 spec:
   nodeName: ${SANDBOX_NODE}
   terminationGracePeriodSeconds: 0
@@ -663,6 +735,43 @@ spec:
 YAML
 }
 
+# broker_pod <idle timeout>: the broker, its idle bound 0 for its default.
+broker_pod() {
+  cat <<YAML
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: broker
+  namespace: bex-system
+  labels: {sandbox-broker-matrix: broker, app.kubernetes.io/name: bex-ssh-gateway}
+spec:
+  serviceAccountName: bex-ssh-gateway
+  nodeName: ${BROKER_NODE}
+  containers:
+    - name: broker
+      image: ${BROKER_IMAGE}
+      imagePullPolicy: IfNotPresent
+      args:
+        - -ca-cert=/broker-ca/ca.crt
+        - -ca-key=/broker-ca/ca.key
+        - -lookup-url=http://sandbox-broker-lookup.bex-system.svc:8091/internal/sandbox-broker/lookup
+        - -namespaces=${NS}
+        - -idle-timeout=$1
+      env:
+        - {name: MATRIX_LOOKUP_SECRET, value: matrix}
+        # The broker's own connection to the credentialed host trusts the echo.
+        - {name: SSL_CERT_FILE, value: /echo-ca/ca.crt}
+      volumeMounts:
+        - {name: broker-ca, mountPath: /broker-ca}
+        - {name: echo-ca, mountPath: /echo-ca}
+  volumes:
+    - {name: broker-ca, secret: {secretName: broker-ca}}
+    - {name: echo-ca, configMap: {name: echo-ca}}
+YAML
+}
+
+broker_pod 0 | k apply -f - >/dev/null
 k apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
@@ -713,35 +822,6 @@ spec:
   ports: [{name: lookup, port: 8091}]
 ---
 apiVersion: v1
-kind: Pod
-metadata:
-  name: broker
-  namespace: bex-system
-  labels: {sandbox-broker-matrix: broker, app.kubernetes.io/name: bex-ssh-gateway}
-spec:
-  serviceAccountName: bex-ssh-gateway
-  nodeName: ${BROKER_NODE}
-  containers:
-    - name: broker
-      image: ${BROKER_IMAGE}
-      imagePullPolicy: IfNotPresent
-      args:
-        - -ca-cert=/broker-ca/ca.crt
-        - -ca-key=/broker-ca/ca.key
-        - -lookup-url=http://sandbox-broker-lookup.bex-system.svc:8091/internal/sandbox-broker/lookup
-        - -namespaces=${NS}
-      env:
-        - {name: MATRIX_LOOKUP_SECRET, value: matrix}
-        # The broker's own connection to the credentialed host trusts the echo.
-        - {name: SSL_CERT_FILE, value: /echo-ca/ca.crt}
-      volumeMounts:
-        - {name: broker-ca, mountPath: /broker-ca}
-        - {name: echo-ca, mountPath: /echo-ca}
-  volumes:
-    - {name: broker-ca, secret: {secretName: broker-ca}}
-    - {name: echo-ca, configMap: {name: echo-ca}}
----
-apiVersion: v1
 kind: Service
 metadata: {name: bex-ssh-gateway, namespace: bex-system}
 spec:
@@ -788,6 +868,7 @@ printf 'ok: bex-api-sandbox-egress admits bex-api'"'"'s allow-list policy for a 
   sandbox_pod sbx-all "$SBX_ALL" allow-all
   sandbox_pod sbx-list "$SBX_LIST" allow-list
   sandbox_pod sbx-deny "$SBX_DENY" deny-all
+  sandbox_pod sbx-direct "$SBX_DIRECT" allow-all direct
 } | k apply -f - >/dev/null
 k -n "$NS" wait pod -l sandbox-broker-matrix=client --for=condition=Ready --timeout=3m >/dev/null
 k -n bex-system wait pod -l sandbox-broker-matrix --for=condition=Ready --timeout=3m >/dev/null
@@ -879,6 +960,13 @@ for _ in $(seq 1 60); do
 done
 docker exec "$SANDBOX_NODE" nft list set inet bex_egress_conn_cap groups4 | grep -q elements \
   || fail "step 7: the egress meter never listed the group sandboxes"
+# A sandbox stamped direct is not redirected, so Envoy holds none of its
+# connections and its own cap counts them all (w8-routine/m989).
+DIRECT_IP=$(k -n "$NS" get pod sbx-direct -o jsonpath='{.status.podIP}')
+if docker exec "$SANDBOX_NODE" nft list set inet bex_egress_conn_cap groups4 | grep -qw "$DIRECT_IP"; then
+  fail "step 7: the egress meter put the sandbox stamped direct (${DIRECT_IP}) in the joint budget"
+fi
+printf 'ok: step 7: the egress meter leaves the sandbox stamped direct out of the joint budget\n'
 
 # joint_check <description> <check> <joint args...>: run the joint probe in
 # sbx-all; while it holds the budget, another source on the sandbox node
@@ -929,6 +1017,48 @@ k -n system rollout status daemonset/egress-meter --timeout=3m >/dev/null
 sleep 5
 joint_check "step 7: with BEX_EGRESS_JOINT_BUDGET=off the same sandbox opens 4,096 on ${OTHER_PORT} beside its 2,048 brokered" \
   "r['first'] == 2048 and r['second'] == 4096 and r['passed'] == 0 and r['echo'] == 6144" 443 2048 "$OTHER_PORT" 4096 0 0 0 1
+
+# Step 9 (w8-routine/m989): the sandbox stamped direct, started before its
+# group's first credential, meets 443 as every other port, while step 2's
+# sandbox in the same group meets the broker on the same probes. The broker
+# restarts with a short idle bound first, so a quiet connection through it is
+# cut within the probe's wait. Every check runs, and each failure is named:
+# with REDIRECT_IGNORES_STAMP=1 the three of the stamped sandbox fail.
+k -n bex-system delete pod broker --wait=true >/dev/null
+broker_pod "$BROKER_IDLE" | k apply -f - >/dev/null
+k -n bex-system wait pod/broker --for=condition=Ready --timeout=3m >/dev/null
+expect_until 60 "step 9: step 2's sandbox still gets its credential from the restarted broker" \
+  sbx-all python "https://${CRED_HOST}/anything/h/1" "$INJECTED_HEADER and $BROKER_ISSUER"
+step9_failed=()
+# step9 <description> <pod> <python check> <command...>: one check whose JSON
+# or curl output the check reads (as r), recorded instead of ending the run.
+step9() {
+  local description=$1 pod=$2 check=$3 got
+  shift 3
+  got=$(in_sandbox "$pod" "$@" 2>"$WORK/step9.err" || true)
+  if [[ "$(field "$got" "$check" 2>/dev/null)" == True ]]; then
+    printf 'ok: step 9: %s\n' "$description"
+  else
+    printf 'not ok: step 9: %s: got %s %s\n' "$description" "$got" "$(cat "$WORK/step9.err")" >&2
+    step9_failed+=("$description")
+  fi
+}
+# The client tries each --resolve address in turn, the first with half of
+# the connect timeout; curl prints its JSON write-out.
+FALLBACK=(curl -sS --noproxy '*' --cacert /ca/bundle.pem --connect-timeout 4 --max-time 12 -o /dev/null
+  -w '{"code": "%{http_code}", "ip": "%{remote_ip}"}' --resolve "${PLAIN_HOST}:443:${DEAD_IP},${PLAIN_IP}"
+  "https://${PLAIN_HOST}/anything/h/1")
+step9 "the stamped sandbox's connect to an address that never answers fails, and curl answers from the next" \
+  sbx-direct "r['code'] == '200' and r['ip'] == '${PLAIN_IP}'" "${FALLBACK[@]}"
+step9 "step 2's sandbox has the dead address's connect accepted by the redirect, so curl tries no other" \
+  sbx-all "r['code'] != '200'" "${FALLBACK[@]}"
+step9 "the stamped sandbox's connection quiet for ${IDLE_WAIT} s answers a second request" \
+  sbx-direct "r['first'] == 200 and r['second'] == 200 and r['same_socket']" python3 /matrix/probe.py idle "$PLAIN_HOST" "$IDLE_WAIT" /anything/h/1
+step9 "step 2's sandbox's connection quiet for ${IDLE_WAIT} s is cut at the broker's ${BROKER_IDLE} idle bound" \
+  sbx-all "r['first'] == 200 and r['second'] is None" python3 /matrix/probe.py idle "$PLAIN_HOST" "$IDLE_WAIT" /anything/h/1
+step9 "the stamped sandbox's request to the credentialed host gets no header and the host's own certificate" \
+  sbx-direct "$NO_HEADER and $ECHO_ISSUER" python3 /matrix/client.py python "https://${CRED_HOST}/anything/h/1"
+((${#step9_failed[@]} == 0)) || fail "step 9: ${#step9_failed[@]} check(s) failed: $(printf '%s; ' "${step9_failed[@]}")"
 
 # Step 8: without the redirect, step 2's request goes straight to the host and
 # gets no credential, so step 2 fails without it.

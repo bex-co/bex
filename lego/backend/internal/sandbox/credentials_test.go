@@ -312,6 +312,11 @@ func (m *memCredStore) ListSandboxGroupCredentials(_ context.Context, workspaceI
 	return out, nil
 }
 
+func (m *memCredStore) SandboxGroupHasCredentials(ctx context.Context, workspaceID, groupID string) (bool, error) {
+	creds, err := m.ListSandboxGroupCredentials(ctx, workspaceID, groupID)
+	return len(creds) > 0, err
+}
+
 func (m *memCredStore) GetSandboxGroupCredential(_ context.Context, workspaceID, groupID, credID string) (store.SandboxCredential, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

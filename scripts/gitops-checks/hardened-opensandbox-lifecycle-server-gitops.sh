@@ -436,6 +436,8 @@ for required_guard in \
   "object.metadata.?labels['bex.co/sandbox-group'].orValue('').matches('^sbg-[0-9a-v]{20}\$')" \
   "object.metadata.?labels['bex.co/agent-session'].orValue('') == ''" \
   "object.metadata.?labels['bex.co/sandbox-group'].orValue('') == oldObject.metadata.?labels['bex.co/sandbox-group'].orValue('')" \
+  "object.metadata.?labels['bex.co/sandbox-https'].orValue('') in ['', 'direct', 'brokered']" \
+  "object.metadata.?labels['bex.co/sandbox-https'].orValue('') == oldObject.metadata.?labels['bex.co/sandbox-https'].orValue('')" \
   "object.metadata.?labels['bex.co/sandbox-id'].orValue('') == oldObject.metadata.?labels['bex.co/sandbox-id'].orValue('')" \
   "object.metadata.?labels['bex.co/workspace'].orValue('') == oldObject.metadata.?labels['bex.co/workspace'].orValue('')" \
   "object.metadata.?labels['bex.co/agent-session'].orValue('') == oldObject.metadata.?labels['bex.co/agent-session'].orValue('')" \

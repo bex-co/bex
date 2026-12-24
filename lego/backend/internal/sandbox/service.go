@@ -81,6 +81,9 @@ const (
 	metadataPublicID     = appv1alpha1.LabelSandboxID
 	metadataSandboxGroup = sessionegress.SandboxGroupLabel
 	metadataAgentSession = agentsession.LabelSession
+	// metadataHTTPS says whether an allow-all group sandbox's TCP 443 reaches
+	// the credential broker (sandboxHTTPS).
+	metadataHTTPS = appv1alpha1.LabelSandboxHTTPS
 	// metadataSourceImage carries the immutable origin identifier when a
 	// sandbox starts from an imported image (`sbb-…`) or a snapshot (`snp-…`),
 	// so suspend/resume commits (`snap-gen<N>`) overwriting raw.Image.URI never
@@ -2379,7 +2382,7 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 		if groupID, undoAdmission, err = s.admitResume(ctx, key, ws, raw); err != nil {
 			return err
 		}
-		if err := s.beforeResume(ctx, key, raw, groupID); err != nil {
+		if err := s.beforeResume(ctx, key, ws, raw, groupID); err != nil {
 			undoAdmission()
 			return err
 		}

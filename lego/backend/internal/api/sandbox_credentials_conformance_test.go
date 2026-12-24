@@ -115,6 +115,11 @@ func (m *conformSandboxCredStore) ListSandboxGroupCredentialSecretRefs(context.C
 	return nil, nil
 }
 
+func (m *conformSandboxCredStore) SandboxGroupHasCredentials(ctx context.Context, ws, gid string) (bool, error) {
+	creds, err := m.ListSandboxGroupCredentials(ctx, ws, gid)
+	return len(creds) > 0, err
+}
+
 func (m *conformSandboxCredStore) ListSandboxGroupCredentials(_ context.Context, ws, gid string) ([]store.SandboxCredential, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

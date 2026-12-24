@@ -373,7 +373,7 @@ func (s *Service) resumeForActivity(ctx context.Context, key, ws string, raw osS
 	}
 	s.observeLifecycle(ctx, ws, raw)
 	phaseAt := s.Now()
-	if err := s.beforeResume(ctx, key, raw, groupID); err != nil {
+	if err := s.beforeResume(ctx, key, ws, raw, groupID); err != nil {
 		undoAdmission()
 		return err
 	}

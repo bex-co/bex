@@ -1,14 +1,14 @@
 # w8-routine · m989 — An `allow-all` sandbox started while its group has no brokered credential reaches port 443 directly, as on Render
 
-**Worker:** worker8 **Goal:** a group sandbox whose group had no brokered credential when its Pod started leaves the credential broker's redirect, so its TCP 443 leaves directly, as every other port does. A connect to an unreachable first address then fails and the client tries the next one. A connection idle for minutes stays open. A sandbox in a group with a credential is still injected as today, and a sandbox started before its group's first credential gets it after a suspend and resume, which is what Render's FAQ tells its users to do. **Status:** todo
+**Worker:** worker8 **Goal:** a group sandbox whose group had no brokered credential when its Pod started leaves the credential broker's redirect, so its TCP 443 leaves directly, as every other port does. A connect to an unreachable first address then fails and the client tries the next one. A connection idle for minutes stays open. A sandbox in a group with a credential is still injected as today, and a sandbox started before its group's first credential gets it after a suspend and resume, which is what Render's FAQ tells its users to do. **Status:** todo (t001–t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | bex stamps a group sandbox's Pod as direct when its group has no credential at create, at snapshot restore and at resume, and drops the stamp at a resume once the group has one | 1h30m | — |
-| [t002](t002.md) | The redirect leaves a stamped sandbox out, and kind shows its 443 falls back and stays open while a credentialed group's sandbox is still injected | 1h15m | t001 |
-| [t003](t003.md) | ADR122, ADR042, ADR022 and the docs ledger say which group sandboxes' 443 reaches the broker, and when a new credential reaches a running sandbox | 30m | t002 |
+| [t001](done/t001.md) | bex stamps a group sandbox's Pod as direct when its group has no credential at create, at snapshot restore and at resume, and drops the stamp at a resume once the group has one — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | The redirect leaves a stamped sandbox out, and kind shows its 443 falls back and stays open while a credentialed group's sandbox is still injected — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | ADR122, ADR042, ADR022 and the docs ledger say which group sandboxes' 443 reaches the broker, and when a new credential reaches a running sandbox — **DONE** | 30m | t002 |
 | [t004](t004.md) | Production walk: fallback and idle on 443 in an uncredentialed group, injection in a credentialed one, and the first credential after a suspend and resume | 45m | t003 |
 | [t005](t005.md) | Render parity | 20m | t004 |
 | [t006](t006.md) | Simplify | 15m | t005 |

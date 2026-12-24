@@ -1245,7 +1245,8 @@ func buildSandboxBroker(getenv func(string) string, execSecret string, clientset
 		// The transparent entry (w4/m1208): a connection's peer must be the
 		// Cilium internal address of the node running the Pod it names
 		// (cluster-wide list on CiliumNodes in bex-ssh-apps-rbac.yaml). It
-		// carries every group sandbox's TCP 443, so it has caps of its own.
+		// carries the TCP 443 of every group sandbox the redirect takes, so
+		// it has caps of its own.
 		Interceptors:       &sandboxbroker.KubeCiliumInternalAddrs{REST: clientset.Discovery().RESTClient()},
 		TransparentLimits:  sshgateway.NewSessionLimiter(intEnv("BEX_SANDBOX_BROKER_TRANSPARENT_MAX_CONNS", sandboxbroker.DefaultTransparentMaxConns), max(podCaps.AllowAll, podCaps.AllowList)),
 		TransparentPodCaps: podCaps,
