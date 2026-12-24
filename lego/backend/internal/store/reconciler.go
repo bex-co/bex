@@ -3901,8 +3901,8 @@ func ManagedAppID(labels map[string]string) string {
 }
 
 // stampLabels ensures cur carries the projection's labels (managed-by, app-id,
-// tenant-id, public name) and its GitHub repository id annotation, returning
-// whether any changed. Called on both
+// tenant-id, public name), its GitHub repository id annotation and an update
+// time, returning whether any changed. Called on both
 // Create and Update so a LabelTenant value change (name → id) converges on the
 // next resync — and, for any App still on its pre-w4/m19 bare object name,
 // this is what backfills LabelServiceName without ever renaming the object
@@ -3959,6 +3959,13 @@ func stampLabels(cur *appv1alpha1.App, d DesiredApp, identity string, managedOID
 	// The repository's GitHub id the push webhook matches by (w10/m490). An
 	// annotation, so stamping it bumps no generation.
 	if core.SetGitHubRepoID(cur, d.GitHubRepoID) {
+		changed = true
+	}
+	// An App created from its row (a rebuilt cluster) has lost the update time
+	// bex-api stamped on the old one, so it takes the row's. One that has a
+	// time keeps it: bex-api moves it on every write (w34-routine/584).
+	if cur.Annotations[resourcemeta.UpdatedAtAnnotation] == "" && !d.ChangedAt.IsZero() {
+		resourcemeta.Touch(cur, d.ChangedAt)
 		changed = true
 	}
 	return changed

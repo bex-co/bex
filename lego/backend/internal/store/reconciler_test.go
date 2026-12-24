@@ -3366,7 +3366,8 @@ func TestReconcileFirstDeploySurvivesResync(t *testing.T) {
 	// bex-api's create path writes the CR before the projector ever sees the
 	// row, so the projector's first pass is an UPDATE, not a create — which is
 	// the pass whose write bumped the generation. Land the CR first.
-	if err := cl.Create(ctx, rec.projectApp(ctx, DesiredApp{App: row, TenantName: ten.Name})); err != nil {
+	// It carries the update time every bex-api write stamps.
+	if err := cl.Create(ctx, rec.projectApp(ctx, DesiredApp{App: row, TenantName: ten.Name, ChangedAt: row.CreatedAt})); err != nil {
 		t.Fatalf("seed created CR: %v", err)
 	}
 	if err := rec.ReconcileOnce(ctx); err != nil {

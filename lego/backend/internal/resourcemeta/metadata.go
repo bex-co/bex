@@ -37,9 +37,8 @@ import (
 )
 
 // UpdatedAtAnnotation records the last successful bex-api resource mutation.
-// Kubernetes managedFields supply reconciliation/update times for changes made
-// by other writers; this annotation makes the API's own write response
-// immediately authoritative without waiting for a controller round trip.
+// The API's own write response reads it without waiting for a controller round
+// trip, and no platform write moves it.
 const UpdatedAtAnnotation = "app.bex.co/updated-at"
 
 // AnnotCheckedDeployReceipt keeps a checked release's handoff authoritative
@@ -323,47 +322,30 @@ func Touch(obj metav1.Object, now time.Time) {
 	obj.SetAnnotations(annotations)
 }
 
-// UpdatedAt returns the resource's last API mutation time (ADR006):
-// the app.bex.co/updated-at annotation Touch stamps on every API write is
-// authoritative when present — later reads return it unchanged until the
-// next write. The operator's status-subresource writes also land in
-// managedFields with fresh times, so they must never move updatedAt: a
-// crash loop is not an update (w4/373).
+// UpdatedAt returns the resource's last API mutation time (ADR006): the
+// app.bex.co/updated-at annotation Touch stamps on every API write, which later
+// reads return unchanged until the next write.
 //
-// Legacy objects without the annotation fall back to managed-field times,
-// still ignoring subresource: status entries — a status change is never an
-// update. An object with neither source returns empty instead of copying
-// creationTimestamp into a fake update time.
+// An object without the annotation reads its creation time (core.CreatedAt),
+// never a managedFields time: the operator's last-active stamp, a label or a
+// maintenance patch moves those, and none is an update (w4/373,
+// w34-routine/584). The store projector gives a managed App that lost its
+// annotation one from its row (stampLabels). An object not yet written has
+// neither time and returns empty.
 //
-// It is never earlier than the object's creation (core.CreatedAt): a create
-// stamps bex-api's nanosecond clock before the write, and the API server keeps
-// creation to the whole second, so the two can cross (w4/579). A restored CR's
-// fresh creationTimestamp does not count as an update (w8-routine/467).
+// It is never earlier than the object's creation: a create stamps bex-api's
+// nanosecond clock before the write, and the API server keeps creation to the
+// whole second, so the two can cross (w4/579). A restored CR's fresh
+// creationTimestamp does not count as an update (w8-routine/467).
 func UpdatedAt(obj metav1.Object) string {
+	updated := core.CreatedAt(obj)
 	if raw := obj.GetAnnotations()[UpdatedAtAnnotation]; raw != "" {
-		if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-			return notBeforeCreation(obj, parsed)
+		if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil && parsed.After(updated) {
+			updated = parsed
 		}
 	}
-	var latest time.Time
-	for _, field := range obj.GetManagedFields() {
-		if field.Subresource == "status" {
-			continue
-		}
-		if field.Time != nil && field.Time.After(latest) {
-			latest = field.Time.Time
-		}
-	}
-	if latest.IsZero() {
+	if updated.IsZero() {
 		return ""
 	}
-	return notBeforeCreation(obj, latest)
-}
-
-// notBeforeCreation formats t, or obj's creation when t is earlier.
-func notBeforeCreation(obj metav1.Object, t time.Time) string {
-	if created := core.CreatedAt(obj); t.Before(created) {
-		t = created
-	}
-	return t.UTC().Format(time.RFC3339Nano)
+	return updated.UTC().Format(time.RFC3339Nano)
 }

@@ -71,8 +71,8 @@ const (
 var Allowlist = map[string][]Divergence{
 	// Services: a partial serviceDetails, checked field by field against the
 	// union member the service's type selects. Owner, region, dashboard link
-	// and updatedAt are not entries: the fake API server stamps managedFields
-	// (Stamped), and a server lacking a metadata source is excused by its
+	// and updatedAt are not entries: the fake API server stamps
+	// creationTimestamp (Stamped), and a server lacking a metadata source is excused by its
 	// Source list (Wrap, Unallowed), not here. url is a web service or static
 	// site with no public URL; a private service reads its address as url,
 	// `<slug>:10000` before its image is read (w9/104), and an image service

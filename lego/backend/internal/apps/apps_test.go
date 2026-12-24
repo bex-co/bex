@@ -2144,9 +2144,9 @@ func TestRESTListTimeWindowExcludes(t *testing.T) {
 		query string
 		want  []string
 	}{
-		// "unstamped" has no updated-at annotation, so its updatedAt is the
-		// managedFields time a real API server records, here the fake server's
-		// creation epoch (2023-11-14, rendertest.Stamped); it is placed by that.
+		// "unstamped" has no updated-at annotation, so its updatedAt is its
+		// creation time, here the fake server's creation epoch (2023-11-14,
+		// rendertest.Stamped); it is placed by that.
 		// The no-source passthrough is TestRESTListTimeFilters' unstamped client.
 		{"?updatedBefore=2026-06-01T00:00:00Z", []string{"old", "unstamped"}},
 		{"?updatedAfter=2026-06-01T00:00:00Z", []string{"new"}},

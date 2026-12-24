@@ -792,6 +792,10 @@ type DesiredApp struct {
 	// starts consistent with the environments fan-out. Update-path syncs stay
 	// fan-out-owned: this field is deliberately NOT in applyOwnedSpec.
 	EnvironmentIPAllowList []string
+	// ChangedAt is when the service last changed: its row's last write or its
+	// newest deploy, whichever is later. The projector gives it to an App that
+	// records no update time of its own (stampLabels).
+	ChangedAt time.Time
 }
 
 // Store is the persistence boundary. The API writes through it, the reconciler
@@ -2537,7 +2541,9 @@ func (s *PGStore) ListDesiredApps(ctx context.Context) ([]DesiredApp, error) {
 	// projector (re)creates, keeping the fallback-create path consistent with
 	// the environments fan-out.
 	rows, err := s.Pool.Query(ctx,
-		`SELECT `+appColumns+`, t.name, e.ip_allow_list, a.source_revision, t.overlapping_deploy_policy, t.plan FROM apps a JOIN tenants t ON t.id = a.tenant_id
+		`SELECT `+appColumns+`, t.name, e.ip_allow_list, a.source_revision, t.overlapping_deploy_policy, t.plan,
+		        GREATEST(a.updated_at, (SELECT max(d.created_at) FROM deploys d WHERE d.app_id = a.id))
+		 FROM apps a JOIN tenants t ON t.id = a.tenant_id
 		 LEFT JOIN environments e ON e.id = a.environment_id ORDER BY a.created_at`)
 	if err != nil {
 		return nil, err
@@ -2551,7 +2557,7 @@ func (s *PGStore) ListDesiredApps(ctx context.Context) ([]DesiredApp, error) {
 		err := rows.Scan(&d.ID, &d.TenantID, &d.Name, &d.Slug, &d.Type, &d.Repo, &d.Image,
 			&d.RegistryCredentialID, &d.Branch, &d.Port, &d.Replicas, &d.Tier, &d.IdleTTLSeconds, &d.Suspended,
 			&d.ProjectID, &d.EnvironmentID, &d.CreatedAt, &d.ContainerPolicy, &d.PortMode, &d.CreationPending, &d.DisplayName,
-			&d.BuildSourceID, &d.BuildSourceImage, &d.ScopeProjectID, &d.ObjectName, &d.GitHubRepoID, &d.TenantName, &envRules, &d.SourceRevision, &d.OverlappingDeployPolicy, &d.TenantPlan)
+			&d.BuildSourceID, &d.BuildSourceImage, &d.ScopeProjectID, &d.ObjectName, &d.GitHubRepoID, &d.TenantName, &envRules, &d.SourceRevision, &d.OverlappingDeployPolicy, &d.TenantPlan, &d.ChangedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -3199,10 +3205,11 @@ func (s *PGStore) ReplaceAppRegistryCredential(ctx context.Context, id, repo, im
 // matching an empty type is the whole safety story: it makes the write
 // idempotent, race-free between concurrent projector passes, and incapable of
 // changing a type the create path already recorded (spec.type is immutable, so
-// a disagreement would be corruption, not an update).
+// a disagreement would be corruption, not an update). It leaves updated_at
+// alone: healing a row is not a change to the service (DesiredApp.ChangedAt).
 func (s *PGStore) BackfillAppType(ctx context.Context, id, serviceType string) (bool, error) {
 	tag, err := s.Pool.Exec(ctx,
-		`UPDATE apps SET type = $2, updated_at = now() WHERE id = $1 AND type = ''`,
+		`UPDATE apps SET type = $2 WHERE id = $1 AND type = ''`,
 		id, serviceType)
 	if err != nil {
 		return false, classify("app", err)

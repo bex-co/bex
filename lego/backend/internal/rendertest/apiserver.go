@@ -78,10 +78,8 @@ func stamp(obj client.Object) {
 		obj.SetCreationTimestamp(created)
 	}
 	// A real API server records the writer of every stored object in
-	// managedFields, and bex reads an unannotated object's updatedAt from
-	// there (resourcemeta.UpdatedAt). The fake client records none, so without
-	// this an unstamped fixture omits the updatedAt Render requires, which
-	// production never does.
+	// managedFields, which is how a KubectlApplied fixture differs from a
+	// bex-api one here. The fake client records none.
 	if len(obj.GetManagedFields()) == 0 {
 		setManager(obj, bexAPIManager, created)
 	}

@@ -60,57 +60,45 @@ func TestConfigAndTimestampOmissionRules(t *testing.T) {
 
 	obj := &metav1.PartialObjectMetadata{}
 	obj.SetCreationTimestamp(metav1.NewTime(time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)))
-	if got := UpdatedAt(obj); got != "" {
-		t.Fatalf("legacy timestamp copied creation time: %q", got)
+	if got := UpdatedAt(obj); got != "2026-07-15T12:00:00Z" {
+		t.Fatalf("an object nobody has changed = %q, want its creation time", got)
+	}
+	if got := UpdatedAt(&metav1.PartialObjectMetadata{}); got != "" {
+		t.Fatalf("an object not yet written = %q, want no update time", got)
 	}
 	Touch(obj, time.Date(2026, 7, 15, 13, 0, 0, 123, time.UTC))
 	if got := UpdatedAt(obj); got != "2026-07-15T13:00:00.000000123Z" {
 		t.Fatalf("touched timestamp = %q", got)
 	}
-	managed := metav1.NewTime(time.Date(2026, 7, 15, 14, 0, 0, 0, time.UTC))
-	obj.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "operator", Time: &managed}})
-	// w4/373: with the annotation present it is authoritative — a later
-	// managed-field time (a reconciler write) must not move updatedAt.
-	if got := UpdatedAt(obj); got != "2026-07-15T13:00:00.000000123Z" {
-		t.Fatalf("annotation must win over managed fields: %q", got)
-	}
 }
 
-func TestUpdatedAtIgnoresStatusSubresourceWrites(t *testing.T) {
+// w4/373, w34-routine/584: only a bex-api mutation moves updatedAt. The
+// operator's status and last-active writes, a label and a maintenance patch
+// leave newer managedFields times behind, on an object that carries the
+// annotation and on one that lost it.
+func TestUpdatedAtIgnoresPlatformWrites(t *testing.T) {
 	at := func(hour int) *metav1.Time {
 		ts := metav1.NewTime(time.Date(2026, 7, 15, hour, 0, 0, 0, time.UTC))
 		return &ts
 	}
-
-	// Annotated object + a NEWER status-subresource entry (the operator's
-	// crash-loop status writes): updatedAt stays the annotation (w4/373).
 	annotated := &metav1.PartialObjectMetadata{}
-	Touch(annotated, time.Date(2026, 7, 15, 13, 0, 0, 0, time.UTC))
-	annotated.SetManagedFields([]metav1.ManagedFieldsEntry{
-		{Manager: "bex-controller", Subresource: "status", Time: at(15)},
-	})
-	if got := UpdatedAt(annotated); got != "2026-07-15T13:00:00Z" {
-		t.Fatalf("status write moved updatedAt: %q", got)
-	}
-
-	// Legacy object, no annotation: the main-resource entry counts, the
-	// status entry does not.
-	legacy := &metav1.PartialObjectMetadata{}
-	legacy.SetManagedFields([]metav1.ManagedFieldsEntry{
-		{Manager: "kubectl", Time: at(12)},
-		{Manager: "bex-controller", Subresource: "status", Time: at(15)},
-	})
-	if got := UpdatedAt(legacy); got != "2026-07-15T12:00:00Z" {
-		t.Fatalf("legacy fallback = %q, want the main-resource time", got)
-	}
-
-	// Legacy object with only a status entry: no update time at all.
-	statusOnly := &metav1.PartialObjectMetadata{}
-	statusOnly.SetManagedFields([]metav1.ManagedFieldsEntry{
-		{Manager: "bex-controller", Subresource: "status", Time: at(15)},
-	})
-	if got := UpdatedAt(statusOnly); got != "" {
-		t.Fatalf("status-only object updatedAt = %q, want empty", got)
+	Touch(annotated, at(13).Time)
+	unannotated := &metav1.PartialObjectMetadata{}
+	for name, tc := range map[string]struct {
+		obj  *metav1.PartialObjectMetadata
+		want string
+	}{
+		"annotated reads its annotation":      {annotated, "2026-07-15T13:00:00Z"},
+		"unannotated reads its creation time": {unannotated, "2026-07-15T12:00:00Z"},
+	} {
+		tc.obj.SetCreationTimestamp(*at(12))
+		tc.obj.SetManagedFields([]metav1.ManagedFieldsEntry{
+			{Manager: "kubectl-patch", Time: at(14)},
+			{Manager: "bex-controller", Subresource: "status", Time: at(15)},
+		})
+		if got := UpdatedAt(tc.obj); got != tc.want {
+			t.Errorf("%s: updatedAt = %q, want %q", name, got, tc.want)
+		}
 	}
 }
 
@@ -133,13 +121,6 @@ func TestUpdatedAtIsNeverBeforeCreation(t *testing.T) {
 		if got := UpdatedAt(obj); got != tc.want {
 			t.Errorf("%s: updatedAt = %q, want %q", name, got, tc.want)
 		}
-	}
-	legacy := &metav1.PartialObjectMetadata{}
-	legacy.SetCreationTimestamp(created)
-	early := metav1.NewTime(created.Add(-time.Second))
-	legacy.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "bex-api", Time: &early}})
-	if got := UpdatedAt(legacy); got != "2026-11-03T08:56:38Z" {
-		t.Errorf("legacy managed-field time before creation = %q, want the creationTimestamp", got)
 	}
 }
 

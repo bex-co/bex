@@ -4492,4 +4492,14 @@ func TestPGAppServiceTypeRoundTrip(t *testing.T) {
 	if after.Type != appv1alpha1.TypeBackgroundWorker {
 		t.Errorf("legacy type = %q after backfill, want background_worker", after.Type)
 	}
+	// Healing the row is bex's own write: the service has not changed.
+	desired, err = s.ListDesiredApps(ctx)
+	if err != nil {
+		t.Fatalf("list desired after backfill: %v", err)
+	}
+	for _, d := range desired {
+		if before := byID[d.ID].ChangedAt; d.ID == legacy.ID && !d.ChangedAt.Equal(before) {
+			t.Errorf("backfill moved the row's last change %v -> %v", before, d.ChangedAt)
+		}
+	}
 }
