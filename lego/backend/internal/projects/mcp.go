@@ -155,6 +155,9 @@ func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (st
 	if err != nil {
 		return "", err
 	}
+	if err := core.CheckCursorShape(in.Cursor); err != nil {
+		return "", err
+	}
 	limit, limitSet, err := core.ZeroEveryRow.OptionalPageLimit(in.Limit)
 	if err != nil {
 		return "", err

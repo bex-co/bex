@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -305,14 +304,6 @@ func InvalidSnapshotNameError(field string) error {
 		fmt.Sprintf("a snapshot name must be 1 to %d characters with no NUL, and must not start with %s-",
 			maxSnapshotName, ids.SandboxSnapshot.Prefix()),
 		map[string]any{"field": field, "maxLength": maxSnapshotName})
-}
-
-// ValidateSnapshotListQuery is the part of Render's list-sandbox-snapshots
-// request check the generic OpenAPI gate cannot make: a cursor is a
-// well-formed `snp-` id. The gate reads the workspace first (RequireOwnerID),
-// as on the group list.
-func ValidateSnapshotListQuery(q url.Values) error {
-	return validateListCursor(q, ids.SandboxSnapshot)
 }
 
 func snapshotNotFound(id string) error {
@@ -688,9 +679,7 @@ func (s *Service) listSnapshotsFetched(ctx context.Context, group store.SandboxG
 	// cursor naming no snapshot this list reads (deleted and expired ones are
 	// not read) is refused rather than answered as an empty page.
 	if after != "" && !slices.ContainsFunc(out, func(sn Snapshot) bool { return sn.ID == after }) {
-		return nil, "", core.NewBadRequestError(CodeInvalidCursor,
-			fmt.Sprintf("%q names no snapshot of this group; a cursor is the last snapshot id of a page this list issued", after),
-			map[string]any{"field": "cursor"})
+		return nil, "", InvalidCursorError(after)
 	}
 	page, next := core.PageNext(out, after, core.PageLimitOrDefault(limit), func(sn Snapshot) string { return sn.ID })
 	return page, next, nil

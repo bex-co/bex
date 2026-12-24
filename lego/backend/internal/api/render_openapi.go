@@ -1470,8 +1470,13 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if len(owners) != 1 || owners[0] != owner {
-			r = withOwnerID(r, validationRequest, owner)
+			r = withQueryValue(r, validationRequest, "ownerId", owner)
 		}
+	}
+	r, cursor := judgeRenderCursor(operationID, r, validationRequest)
+	if cursor.refusal != nil && renderTimeFiltersParse(route, r.URL.Query()) {
+		core.WriteErr(w, cursor.refusal)
+		return
 	}
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
 	admitBexEventTypes(operationID, validationRequest)
@@ -1487,13 +1492,6 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	if ownerRefusal != nil && logQueryConverts(operationID, validationRequest.URL.Query()) {
 		core.WriteErr(w, ownerRefusal)
 		return
-	}
-
-	if check := sandboxListQueryChecks[operationID]; check != nil {
-		if err := check(r.URL.Query()); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
 	}
 
 	// Clone copied the original Body interface. kin consumes and restores the
@@ -1551,8 +1549,17 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, ownerRefusal)
 		return
 	}
+	if cursor.refusal != nil {
+		core.WriteErr(w, cursor.refusal)
+		return
+	}
 
-	v.next.ServeHTTP(w, r.WithContext(core.WithStrictJSONDecoding(r.Context())))
+	r = r.WithContext(core.WithStrictJSONDecoding(r.Context()))
+	if cursor.listed() {
+		cursor.serveListCursors(v.next, w, r)
+		return
+	}
+	v.next.ServeHTTP(w, r)
 }
 
 // renderOperation resolves the Render operation a request that bex's REST mux
@@ -1962,27 +1969,6 @@ func renderLimitMaximum(operationID string) int64 {
 // for the document and the handler (withOwnerID).
 var renderSandboxListOwners = map[string]bool{
 	"list-sandboxes": true, "list-sandbox-groups": true, "list-sandbox-snapshots": true,
-}
-
-// withOwnerID leaves owner as the request's only ownerId, on the request the
-// handler reads and on the validation clone.
-func withOwnerID(r, validationRequest *http.Request, owner string) *http.Request {
-	r = withoutQuery(r, validationRequest, []string{"ownerId"})
-	query := "ownerId=" + url.QueryEscape(owner)
-	if r.URL.RawQuery != "" {
-		query = r.URL.RawQuery + "&" + query
-	}
-	r.URL.RawQuery = query
-	validationRequest.URL.RawQuery = query
-	return r
-}
-
-// sandboxListQueryChecks are the list requests' own checks the schema gate
-// cannot make (a malformed cursor), run before it.
-var sandboxListQueryChecks = map[string]func(url.Values) error{
-	"list-sandbox-groups":    sandbox.ValidateGroupListQuery,
-	"list-sandbox-builds":    sandbox.ValidateBuildListQuery,
-	"list-sandbox-snapshots": sandbox.ValidateSnapshotListQuery,
 }
 
 // renderValidationField is the parameter or top-level body field a request

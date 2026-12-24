@@ -729,6 +729,9 @@ func StatusValid(s string) bool {
 // (core.ZeroFirstThousand). See core.ErrLimitNotPositive for why these lists
 // reject rather than clamp.
 func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBefore, startedAfter, finishedBefore, finishedAfter *string, cursor string, limit int) (ListFilter, error) {
+	if err := core.CheckCursorShape(cursor); err != nil {
+		return ListFilter{}, err
+	}
 	if limit < 0 {
 		return ListFilter{}, core.ErrLimitNotPositive
 	}

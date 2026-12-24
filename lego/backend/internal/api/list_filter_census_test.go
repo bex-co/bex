@@ -412,7 +412,7 @@ func (e *censusEnv) twin(op string) listTwin {
 		}
 		return out
 	}
-	tw.rest = sub(tw.rest)
+	tw.rest, tw.op = sub(tw.rest), op
 	tw.gqlFixed, tw.mcpFixed = swap(tw.gqlFixed), swap(tw.mcpFixed)
 	if tw.restFixed != nil {
 		fixed := map[string]string{}
@@ -541,7 +541,9 @@ func filterCases(op string, declared map[string]bool) []filterCase {
 				filterCase{name + " malformed", [][2]string{{name, "yesterday"}}, true},
 				filterCase{name + " empty", [][2]string{{name, ""}}, true})
 		case name == "cursor":
-			cases = append(cases, filterCase{"cursor malformed", [][2]string{{"cursor", "!!not-a-cursor"}}, false})
+			// A cursor no list issued: Render refuses it (w6/m1165), and so
+			// does every surface, each in REST's sentence.
+			cases = append(cases, filterCase{"cursor malformed", [][2]string{{"cursor", "!!not-a-cursor"}}, true})
 		case declared[name]:
 			cases = append(cases, filterCase{name + " unknown value", [][2]string{{name, "not_a_value"}}, true})
 		}
@@ -567,6 +569,27 @@ func filterCases(op string, declared map[string]bool) []filterCase {
 	return cases
 }
 
+// issuedMark marks a cursor case value as a list's own cursor: REST is sent
+// the cursor its gate issues for it (renderCursors), GraphQL and MCP, which
+// page on the bare one, the value itself.
+const issuedMark = "issued:"
+
+// restCursorValue is a case value as REST is sent it.
+func restCursorValue(tw listTwin, name, value string) string {
+	if inner, ok := strings.CutPrefix(value, issuedMark); ok && name == "cursor" {
+		return issuedCursor(tw.op, inner)
+	}
+	return value
+}
+
+// bareCursorValue is a case value as GraphQL and MCP are sent it.
+func bareCursorValue(name, value string) string {
+	if inner, ok := strings.CutPrefix(value, issuedMark); ok && name == "cursor" {
+		return inner
+	}
+	return value
+}
+
 // typed is a case value as a GraphQL or MCP argument: limit is a number there.
 func typed(name, value string) any {
 	if name == "limit" {
@@ -586,7 +609,7 @@ func (e *censusEnv) surfacesOf(tw listTwin, tc filterCase) map[string]answer {
 		q.Set(k, v)
 	}
 	for _, p := range tc.params {
-		q.Set(p[0], p[1])
+		q.Set(p[0], restCursorValue(tw, p[0], p[1]))
 	}
 	answers := map[string]answer{"REST": e.rest(tw.rest, q)}
 	if field := e.schema.QueryType().Fields()[tw.graphql]; field != nil {
@@ -606,7 +629,7 @@ func (e *censusEnv) surfacesOf(tw listTwin, tc filterCase) map[string]answer {
 		ok := true
 		for _, p := range tc.params {
 			ok = ok && have[p[0]]
-			args[p[0]] = typed(p[0], p[1])
+			args[p[0]] = typed(p[0], bareCursorValue(p[0], p[1]))
 		}
 		if ok {
 			answers["GraphQL "+tw.graphql] = e.graphql(tw.graphql, args)
@@ -628,7 +651,7 @@ func (e *censusEnv) surfacesOf(tw listTwin, tc filterCase) map[string]answer {
 		ok := true
 		for _, p := range tc.params {
 			ok = ok && e.mcpArgs[tool][p[0]]
-			args[p[0]] = e.mcpValue(tool, p[0], p[1])
+			args[p[0]] = e.mcpValue(tool, p[0], bareCursorValue(p[0], p[1]))
 		}
 		if ok {
 			answers["MCP "+tool] = e.mcp(tool, args)
@@ -858,7 +881,7 @@ var validCases = map[string][]validCase{
 	"list-sandbox-groups": {
 		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
 		{"everything", map[string][]string{"limit": {"100"}}, 2},
-		{"the page after the first", map[string][]string{"cursor": {"sbg-first"}}, 1},
+		{"the page after the first", map[string][]string{"cursor": {issuedMark + "sbg-first"}}, 1},
 	},
 	"list-webhooks": {
 		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
@@ -1017,6 +1040,11 @@ func (e *censusEnv) rowsOf(tw listTwin, vc validCase, surface string) (ids []str
 		for _, v := range vs {
 			for placeholder, id := range e.fixture {
 				v = strings.ReplaceAll(v, placeholder, id)
+			}
+			if surface == "REST" || surface == "REST repeated" {
+				v = restCursorValue(tw, k, v)
+			} else {
+				v = bareCursorValue(k, v)
 			}
 			params[k] = append(params[k], v)
 		}
@@ -1313,7 +1341,7 @@ func TestListCursorFromAnotherWorkspaceMeansTheSameOnEverySurface(t *testing.T) 
 	for _, op := range slices.Sorted(maps.Keys(foreign)) {
 		t.Run(op, func(t *testing.T) {
 			env.t = t
-			answers := env.surfacesOf(env.twin(op), filterCase{"foreign cursor", [][2]string{{"cursor", foreign[op]}}, false})
+			answers := env.surfacesOf(env.twin(op), filterCase{"foreign cursor", [][2]string{{"cursor", issuedMark + foreign[op]}}, false})
 			if len(answers) < 2 {
 				t.Fatalf("only %v answered", slices.Sorted(maps.Keys(answers)))
 			}
@@ -1322,7 +1350,7 @@ func TestListCursorFromAnotherWorkspaceMeansTheSameOnEverySurface(t *testing.T) 
 			}
 			// A surface that accepts it lists the same rows as REST, and never the
 			// other workspace's row.
-			tw, vc := env.twin(op), validCase{name: "foreign cursor", params: map[string][]string{"cursor": {foreign[op]}}}
+			tw, vc := env.twin(op), validCase{name: "foreign cursor", params: map[string][]string{"cursor": {issuedMark + foreign[op]}}}
 			want, refused := env.rowsOf(tw, vc, "REST")
 			if answers["REST"].refused != (refused != "") {
 				t.Fatalf("REST answered %s but rowsOf refused %q", answers["REST"], refused)

@@ -185,6 +185,10 @@ func filterCredentialViews(args map[string]any, views []CredentialView) ([]Crede
 	if err != nil {
 		return nil, err
 	}
+	cursor, cursorSet := args["cursor"].(string)
+	if err := core.CheckCursorShape(cursor); err != nil {
+		return nil, err
+	}
 	limit, limitSet, err := gqlutil.PageLimitRange(args, core.ZeroEveryRow)
 	if err != nil {
 		return nil, err
@@ -192,7 +196,6 @@ func filterCredentialViews(args map[string]any, views []CredentialView) ([]Crede
 	if !limitSet {
 		limit = core.DefaultPageLimit
 	}
-	cursor, cursorSet := args["cursor"].(string)
 	views = core.Filter(views, func(v CredentialView) bool {
 		return (len(types) == 0 || slices.Contains(types, v.Registry)) &&
 			(len(usernames) == 0 || slices.Contains(usernames, v.Username)) &&

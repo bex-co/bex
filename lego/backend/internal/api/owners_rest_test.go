@@ -234,7 +234,7 @@ func TestOwnersREST_ListGetMembers(t *testing.T) {
 		t.Fatalf("GET /v1/owners = %+v, want 2", list)
 	}
 	for _, o := range list {
-		if o.Owner.Type != "team" || o.Cursor != o.Owner.ID {
+		if o.Owner.Type != "team" || innerCursor(o.Cursor) != o.Owner.ID {
 			t.Errorf("owner entry malshaped: %+v", o)
 		}
 	}

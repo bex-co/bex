@@ -17,8 +17,10 @@ limitations under the License.
 package core
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base32"
 	"encoding/base64"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -73,18 +75,130 @@ func DecodeKeysetCursor(cursor string) (KeysetCursor, error) {
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
-		return KeysetCursor{}, fmt.Errorf("%w: malformed cursor", ErrBadRequest)
+		return KeysetCursor{}, InvalidCursorError(cursor)
 	}
 	at, key, ok := strings.Cut(string(raw), cursorSep)
 	if !ok {
-		return KeysetCursor{}, fmt.Errorf("%w: malformed cursor", ErrBadRequest)
+		return KeysetCursor{}, InvalidCursorError(cursor)
 	}
 	t, err := time.Parse(time.RFC3339Nano, at)
 	// A key with a NUL or invalid UTF-8 was never one of ours, and binding it
 	// as Postgres text is a 22021 fault: base64 carries it past the API's
 	// query-text check.
 	if err != nil || !ValidText(key) {
-		return KeysetCursor{}, fmt.Errorf("%w: malformed cursor", ErrBadRequest)
+		return KeysetCursor{}, InvalidCursorError(cursor)
 	}
 	return KeysetCursor{At: t, Key: key}, nil
+}
+
+// InvalidCursorSentence is Render's refusal of a cursor its list never issued
+// (read live 2026-12-24, w6/m1165): `invalid cursor: "zzz"`, the value
+// between plain quotes. bex repeats it only when it is made of an id's
+// characters (IDCharacters, ADR006 § A refusal names the field), and says
+// `invalid cursor` otherwise.
+func InvalidCursorSentence(cursor string) string { return invalidCursorSentence(cursor, ": ") }
+
+// SandboxInvalidCursorSentence is the sandbox group, build and snapshot lists'
+// InvalidCursorSentence, with no colon: `invalid cursor "zzz"`.
+func SandboxInvalidCursorSentence(cursor string) string { return invalidCursorSentence(cursor, " ") }
+
+func invalidCursorSentence(cursor, sep string) string {
+	if IDCharacters.MatchString(cursor) {
+		return "invalid cursor" + sep + `"` + cursor + `"`
+	}
+	return "invalid cursor"
+}
+
+// InvalidCursorError is InvalidCursorSentence as a 400, with no "bad
+// request: " before it.
+func InvalidCursorError(cursor string) error {
+	return BadRequestSentence(InvalidCursorSentence(cursor))
+}
+
+// CheckCursorShape refuses, in REST's sentence (InvalidCursorSentence), a
+// cursor no GraphQL or MCP list could have issued: one made of characters
+// none of their cursors has (an id's, a Secret key's, a domain name's and a
+// keyset's base64url), or longer than any. Those surfaces page on the row's
+// own cursor, which they hand the dashboard, the mobile app and agents bare,
+// so a value of the right characters naming no row still reads the empty
+// tail there (w6/m1165).
+func CheckCursorShape(cursor string) error {
+	if len(cursor) > 512 {
+		return InvalidCursorError(cursor)
+	}
+	for i := range len(cursor) {
+		switch c := cursor[i]; {
+		case '0' <= c && c <= '9', 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', c == '.', c == '_', c == '*', c == '-':
+		default:
+			return InvalidCursorError(cursor)
+		}
+	}
+	return nil
+}
+
+// CursorFamily names the kind of row a REST list cursor positions on: one per
+// Render list, or per pair of lists that read the same rows (Key Value and
+// its /redis spelling, an owner's and an organization's audit logs). A
+// cursor issued for one family and sent to another list is that list's
+// foreign cursor, which Render answers list by list (api.renderCursors).
+// The values are written into issued cursors, so a family keeps its number.
+type CursorFamily byte
+
+// The REST list cursor (w6/m1165). Render's cursors are opaque and checked:
+// it refuses junk, a bare id and a cursor with one character changed alike
+// with `invalid cursor: "<v>"`. bex's lists page on their own cursors (an
+// id, an env var's key, a domain name or a keyset), so the REST gate issues
+// each of them wrapped in this envelope and takes back only what opens:
+//
+//	base32hex-lower( check[8] | family[1] | the list's own cursor )
+//
+// The check is the first 8 bytes of a SHA-256 over the family and the inner
+// cursor, as Render's eight checked bytes are. It is not a secret: a made-up
+// envelope only hands a handler a cursor it already had to judge, so the
+// check makes a mistyped or cut cursor fail and nothing more. The alphabet is
+// bex's id alphabet, inside IDCharacters, so the refusal of a changed cursor
+// up to 64 characters (an id's envelope is 53 or 55) repeats it as Render's
+// does; a keyset's envelope is longer and refused without the value.
+var listCursorEncoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
+
+const listCursorCheckLen = 8
+
+func listCursorCheck(family CursorFamily, inner string) []byte {
+	const domain = "bex list cursor\x00"
+	msg := make([]byte, 0, len(domain)+1+len(inner))
+	msg = append(append(append(msg, domain...), byte(family)), inner...)
+	sum := sha256.Sum256(msg)
+	return sum[:listCursorCheckLen]
+}
+
+// IssueListCursor wraps a list's own cursor in the envelope its REST answer
+// carries. An empty inner cursor stays empty.
+func IssueListCursor(family CursorFamily, inner string) string {
+	if inner == "" {
+		return ""
+	}
+	buf := make([]byte, 0, listCursorCheckLen+1+len(inner))
+	buf = append(buf, listCursorCheck(family, inner)...)
+	buf = append(buf, byte(family))
+	buf = append(buf, inner...)
+	return listCursorEncoding.EncodeToString(buf)
+}
+
+// OpenListCursor reads back an envelope IssueListCursor wrote: the family it
+// was issued for and the list's own cursor. ok is false for anything else,
+// one character changed, cut short or spelled in another case included. `=`
+// padding is ignored, as Render pages a cursor with padding added.
+func OpenListCursor(cursor string) (family CursorFamily, inner string, ok bool) {
+	text := strings.TrimRight(cursor, "=")
+	raw, err := listCursorEncoding.DecodeString(text)
+	// The decoder skips newlines and the unused bits of the last character:
+	// only the one spelling IssueListCursor writes opens.
+	if err != nil || len(raw) <= listCursorCheckLen+1 || listCursorEncoding.EncodeToString(raw) != text {
+		return 0, "", false
+	}
+	family, inner = CursorFamily(raw[listCursorCheckLen]), string(raw[listCursorCheckLen+1:])
+	if subtle.ConstantTimeCompare(raw[:listCursorCheckLen], listCursorCheck(family, inner)) != 1 || !ValidText(inner) {
+		return 0, "", false
+	}
+	return family, inner, true
 }

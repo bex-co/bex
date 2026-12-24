@@ -680,6 +680,9 @@ func (s *Service) listEnvVarsPageFetched(ctx context.Context, a *appv1alpha1.App
 // carried it verbatim, so fixing one and not the other would silently give a
 // service's env vars and its secret files different paging.
 func applyPageLimits[T any](items []T, after string, limit int, cursorOf func(T) string) ([]T, error) {
+	if err := core.CheckCursorShape(after); err != nil {
+		return nil, err
+	}
 	if limit == 0 && after == "" {
 		return items, nil
 	}

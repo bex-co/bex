@@ -23,7 +23,6 @@ import (
 	"log"
 	"math"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -256,36 +255,24 @@ func validateGroupID(id string) error {
 		map[string]any{"field": "sandboxGroupId"})
 }
 
-// ValidateGroupListQuery is the part of Render's list-sandbox-groups request
-// check the generic OpenAPI gate cannot make: a cursor is a well-formed `sbg-`
-// id (the list's cursor is the last group's id). A well-formed cursor naming
-// no group is an empty page, Render's end of list. The gate reads the
-// workspace first (RequireOwnerID), and the `limit` bounds are its own schema
-// check, which answers invalid_limit.
-func ValidateGroupListQuery(q url.Values) error {
-	return validateListCursor(q, ids.SandboxGroup)
-}
-
-// validateListCursor is checkListCursor over every cursor a query names.
-func validateListCursor(q url.Values, kind ids.Kind) error {
-	for _, cursor := range q["cursor"] {
-		if err := checkListCursor(cursor, kind); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // checkListCursor refuses a cursor that is not a well-formed id of the kind
 // the list pages on (a list's cursor is its last item's id); none starts at
-// the head. The list verbs run it, so REST, GraphQL and MCP refuse alike.
+// the head. The list verbs run it, so GraphQL and MCP refuse as REST's gate
+// does (api.renderCursors), in Render's sentence.
 func checkListCursor(cursor string, kind ids.Kind) error {
 	if got, ok := ids.KindOf(cursor); cursor != "" && (!ok || got != kind) {
-		return core.NewBadRequestError(CodeInvalidCursor,
-			fmt.Sprintf("cursor is not one this list issued; they look like %s-…", kind.Prefix()),
-			map[string]any{"field": "cursor"})
+		return InvalidCursorError(cursor)
 	}
 	return nil
+}
+
+// InvalidCursorError is how Render's sandbox group list and a group's builds
+// and snapshots refuse a cursor they did not issue, junk, a bare group id and
+// another list's cursor alike (read live 2026-12-24, w6/m1165): `invalid
+// cursor "<v>"` with invalid_cursor. The value is repeated only when it is
+// made of an id's characters (core.IDCharacters, ADR006).
+func InvalidCursorError(cursor string) error {
+	return core.NewBadRequestError(CodeInvalidCursor, core.SandboxInvalidCursorSentence(cursor), map[string]any{"field": "cursor"})
 }
 
 // validateGroupName is the group name rule: Render documents only that a name is

@@ -355,7 +355,7 @@ func TestBlueprintIDRoutesPassTheRenderOpenAPIGate(t *testing.T) {
 		}
 		// The sync answers as Render's exe- spelling of its stored bsr- key
 		// (w2/m288), so the whole body, sync id included, matches the schema.
-		if want := ids.BlueprintSyncPublicID(fixture.syncs[0].ID); len(out) != 1 || out[0].Sync.ID != want || out[0].Cursor != want {
+		if want := ids.BlueprintSyncPublicID(fixture.syncs[0].ID); len(out) != 1 || out[0].Sync.ID != want || innerCursor(out[0].Cursor) != want {
 			t.Errorf("syncs = %+v, want the one run recorded for this blueprint as %s, with its cursor", out, want)
 		}
 		if problems := loadRenderSpec(t).validate("list-blueprint-syncs", rec.Body.Bytes()); len(problems) > 0 {
@@ -373,7 +373,7 @@ func TestBlueprintIDRoutesPassTheRenderOpenAPIGate(t *testing.T) {
 		var rows []struct {
 			Cursor string `json:"cursor"`
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0].Cursor != ids.BlueprintPublicID(mine) {
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || len(rows) != 1 || innerCursor(rows[0].Cursor) != ids.BlueprintPublicID(mine) {
 			t.Fatalf("GET /v1/blueprints = %s, want only the approved %s, not the pending %s", rec.Body, ids.BlueprintPublicID(mine), ids.BlueprintPublicID(pending))
 		}
 		if problems := loadRenderSpec(t).validate("list-blueprints", rec.Body.Bytes()); len(problems) > 0 {

@@ -94,6 +94,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, environmentsResult{}, err
 		}
+		if err := core.CheckCursorShape(in.Cursor); err != nil {
+			return nil, environmentsResult{}, err
+		}
 		limit, limitSet, err := core.ZeroEveryRow.OptionalPageLimit(in.Limit)
 		if err != nil {
 			return nil, environmentsResult{}, err

@@ -41,6 +41,8 @@ type listTwin struct {
 	restFixed map[string]string
 	gqlFixed  map[string]any
 	mcpFixed  map[string]any
+	// op is the REST operation, which censusEnv.twin fills in.
+	op string
 }
 
 const (

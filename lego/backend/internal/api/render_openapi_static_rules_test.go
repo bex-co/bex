@@ -110,7 +110,7 @@ func TestStaticRuleEndpointsMatchRenderContract(t *testing.T) {
 		}
 		return items
 	}
-	if listed := listRoutes(""); len(listed) != 3 || listed[1].Route.ID != first[1].ID || listed[1].Cursor != first[1].ID {
+	if listed := listRoutes(""); len(listed) != 3 || listed[1].Route.ID != first[1].ID || innerCursor(listed[1].Cursor) != first[1].ID {
 		t.Fatalf("list-routes = %+v, want the PUT's ids as route ids and cursors", listed)
 	}
 
@@ -121,7 +121,7 @@ func TestStaticRuleEndpointsMatchRenderContract(t *testing.T) {
 	if listed := listRoutes("?source=/app/*&destination=/index.html"); len(listed) != 1 || listed[0].Route.ID != first[0].ID {
 		t.Fatalf("source+destination filter = %+v, want only the rewrite", listed)
 	}
-	if listed := listRoutes("?limit=1&cursor=" + first[0].ID); len(listed) != 1 || listed[0].Route.ID != first[1].ID {
+	if listed := listRoutes("?limit=1&cursor=" + issuedCursor("list-routes", first[0].ID)); len(listed) != 1 || listed[0].Route.ID != first[1].ID {
 		t.Fatalf("page after %s = %+v, want the priority-1 rule", first[0].ID, listed)
 	}
 
@@ -143,7 +143,7 @@ func TestStaticRuleEndpointsMatchRenderContract(t *testing.T) {
 		Header struct{ ID, Path, Name, Value string }
 		Cursor string
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &hdrs); err != nil || len(hdrs) != 1 || hdrs[0].Header.Path != "/*.css" || hdrs[0].Cursor != hdrs[0].Header.ID || hdrs[0].Header.ID == "" {
+	if err := json.Unmarshal(w.Body.Bytes(), &hdrs); err != nil || len(hdrs) != 1 || hdrs[0].Header.Path != "/*.css" || innerCursor(hdrs[0].Cursor) != hdrs[0].Header.ID || hdrs[0].Header.ID == "" {
 		t.Fatalf("list-headers?name=Cache-Control = %s, want the one css rule with cursor = id", w.Body.String())
 	}
 	// w33/m1111: HTTP header names match case-insensitively per RFC 9110 §5.1.

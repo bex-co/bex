@@ -150,11 +150,8 @@ const directionNeverRefused = "any direction but forward reads newest-first, as 
 // listMarkerUnreached is every list parameter no surface judged when sent the
 // marker, keyed "<operation> | <parameter>", with why.
 var listMarkerUnreached = map[string]string{
-	"list-organization-audit-logs | cursor":    notWired,
 	"list-organization-audit-logs | direction": directionNeverRefused,
-	"list-owner-audit-logs | cursor":           notWired,
 	"list-owner-audit-logs | direction":        directionNeverRefused,
-	"list-resource-log-streams | cursor":       notWired,
 	"list-resource-log-streams | logStreamId":  notWired,
 	"list-resource-log-streams | ownerId":      notWired,
 	"list-resource-log-streams | resourceId":   notWired,

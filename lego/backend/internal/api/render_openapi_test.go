@@ -1150,10 +1150,11 @@ func TestSandboxListQueryExtensionsPassTheGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for query, want := range map[string]int{
-		"?ownerId=tea-a&name=my%20agent":       http.StatusOK,
-		"?ownerId=tea-a&cursor=sbx-1&limit=20": http.StatusOK,
-		"?ownerId=tea-a&nonsense=1":            http.StatusOK,
-		"?ownerId=tea-a&limit=0&nonsense=1":    http.StatusBadRequest,
+		"?ownerId=tea-a&name=my%20agent": http.StatusOK,
+		"?ownerId=tea-a&cursor=" + issuedCursor("list-sandboxes", "sbx-1") + "&limit=20": http.StatusOK,
+		"?ownerId=tea-a&cursor=sbx-1&limit=20":                                           http.StatusBadRequest,
+		"?ownerId=tea-a&nonsense=1":                                                      http.StatusOK,
+		"?ownerId=tea-a&limit=0&nonsense=1":                                              http.StatusBadRequest,
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sandboxes"+query, nil))

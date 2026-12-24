@@ -17,6 +17,7 @@ limitations under the License.
 package core
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -60,6 +61,32 @@ func FuzzDecodeKeysetCursor(f *testing.F) {
 		}
 		if !again.At.Equal(decoded.At) || again.Key != decoded.Key {
 			t.Fatalf("cursor keyset did not round-trip: %+v -> %+v", decoded, again)
+		}
+	})
+}
+
+// FuzzOpenListCursor drives the REST list cursor envelope with arbitrary
+// client-supplied strings. It must never panic, and what it opens must be
+// what IssueListCursor wrote: the same envelope, up to `=` padding, carrying
+// bindable text.
+func FuzzOpenListCursor(f *testing.F) {
+	f.Add("")
+	f.Add("zzz")
+	f.Add("!!not-a-cursor")
+	f.Add("srv-d0000000000000000000")
+	f.Add(IssueListCursor(1, "srv-d0000000000000000000"))
+	f.Add(IssueListCursor(5, EncodeKeysetCursor(seedCursorTime, "evt-000000000000000000000")))
+	f.Add(IssueListCursor(3, "FOO_BAR") + "==")
+	f.Fuzz(func(t *testing.T, cursor string) {
+		family, inner, ok := OpenListCursor(cursor)
+		if !ok {
+			return
+		}
+		if !ValidText(inner) || inner == "" {
+			t.Fatalf("opened %q to an unbindable or empty cursor %q", cursor, inner)
+		}
+		if again := IssueListCursor(family, inner); again != strings.TrimRight(cursor, "=") {
+			t.Fatalf("opened %q, which IssueListCursor writes as %q", cursor, again)
 		}
 	})
 }

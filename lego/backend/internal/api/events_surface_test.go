@@ -228,7 +228,7 @@ func TestEventSurfaceParity(t *testing.T) {
 	for i, r := range rest {
 		g := gqlList[i].(map[string]any)
 		if r.Event.ID != g["id"] || r.Event.Type != g["type"] ||
-			r.Event.Timestamp != g["timestamp"] || r.Event.ServiceID != g["serviceId"] || r.Cursor != g["cursor"] {
+			r.Event.Timestamp != g["timestamp"] || r.Event.ServiceID != g["serviceId"] || innerCursor(r.Cursor) != g["cursor"] {
 			t.Errorf("event %d diverges REST vs GraphQL: %+v vs %+v", i, r.Event, g)
 		}
 	}
@@ -243,7 +243,7 @@ func TestEventSurfaceParity(t *testing.T) {
 	}
 	for i, r := range rest {
 		if m := mcpEvents[i]; r.Event.ID != m.Event.ID || r.Event.Type != m.Event.Type ||
-			r.Event.Timestamp != m.Event.Timestamp || r.Cursor != m.Cursor {
+			r.Event.Timestamp != m.Event.Timestamp || innerCursor(r.Cursor) != m.Cursor {
 			t.Errorf("event %d diverges REST vs MCP: %+v vs %+v", i, r.Event, m.Event)
 		}
 	}

@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -95,6 +96,28 @@ func TestKeysetCursorScopingPG(t *testing.T) {
 			got, err := st.ListDeploys(ctx, appA1.ID, DeployFilter{Cursor: foreign, Limit: 10})
 			if err != nil || len(got) != 0 {
 				t.Errorf("%s cursor %s returned %d rows (err %v), want empty page", name, foreign, len(got), err)
+			}
+		}
+		// The position a REST cursor carries looks no row up: another
+		// service's deploy's (created_at, id) pages from it, as on Render
+		// (w6/m1165), and one between two deploys starts after it.
+		for name, tc := range map[string]struct {
+			at   time.Time
+			id   string
+			want []string
+		}{
+			"another service's deploy": {t3, dAOtherSvc.ID, []string{dA2.ID, dA1.ID}},
+			"this service's newest":    {t2, dA2.ID, []string{dA1.ID}},
+			"between the two":          {t1.Add(time.Minute), "dep-any", []string{dA1.ID}},
+			"before the oldest":        {t0, "dep-any", nil},
+		} {
+			got, err := st.ListDeploys(ctx, appA1.ID, DeployFilter{After: core.KeysetCursor{At: tc.at, Key: tc.id}, Cursor: dB.ID, Limit: 10})
+			var gotIDs []string
+			for _, d := range got {
+				gotIDs = append(gotIDs, d.ID)
+			}
+			if err != nil || !slices.Equal(gotIDs, tc.want) {
+				t.Errorf("%s: position (%s, %s) = %v (err %v), want %v", name, tc.at, tc.id, gotIDs, err, tc.want)
 			}
 		}
 	})

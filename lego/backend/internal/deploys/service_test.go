@@ -429,6 +429,9 @@ func (f *fakeStore) ListDeploys(_ context.Context, appID string, filter store.De
 			break
 		}
 	}
+	if !filter.After.At.IsZero() {
+		cursorRow, filter.Cursor = &store.Deploy{CreatedAt: filter.After.At, ID: filter.After.Key}, filter.After.Key
+	}
 	var out []store.Deploy
 	for _, d := range f.byApp[appID] {
 		if len(filter.Statuses) > 0 && !slices.Contains(filter.Statuses, d.Status) {

@@ -555,7 +555,10 @@ type ListFilter struct {
 	FinishedBefore time.Time
 	FinishedAfter  time.Time
 	Cursor         string
-	Limit          int
+	// After is the position a REST cursor carries, which another service's
+	// deploy cursor names too (w6/m1165); Cursor is a deploy of this service.
+	After core.KeysetCursor
+	Limit int
 }
 
 // FilterOf builds a ListFilter from the params in the string form every
@@ -571,6 +574,11 @@ type ListFilter struct {
 // and every status is one of Render's: a status outside them would answer an
 // empty list as if no deploy had it (w37/m978).
 func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, updatedAfter, finishedBefore, finishedAfter *string, cursor string, limit int) (ListFilter, error) {
+	// A cursor no list issued is judged before the status and the limit, as
+	// REST's gate judges it (w6/m1165).
+	if err := core.CheckCursorShape(cursor); err != nil {
+		return ListFilter{}, err
+	}
 	if err := core.ZeroFirstThousand.CheckPageLimit(limit); err != nil {
 		return ListFilter{}, err
 	}
@@ -639,6 +647,7 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, filter Li
 		FinishedBefore: filter.FinishedBefore,
 		FinishedAfter:  filter.FinishedAfter,
 		Cursor:         filter.Cursor,
+		After:          filter.After,
 		Limit:          filter.Limit,
 	})
 	if err != nil {

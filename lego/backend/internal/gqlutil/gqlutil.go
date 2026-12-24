@@ -526,7 +526,8 @@ func IntPtr(args map[string]any, key string) *int {
 // core.DefaultPageLimit, refuses a supplied one outside [1, core.MaxPageLimit]
 // as REST's limit gate does (w2/m1012), and hands the window to
 // core.StablePage. cursorOf yields each item's opaque cursor, and zero is the
-// page an explicit zero limit reads (core.ZeroLimit).
+// page an explicit zero limit reads (core.ZeroLimit). A cursor no list could
+// have issued is refused in REST's sentence (core.CheckCursorShape).
 //
 // The `requested` flag StablePage takes is deliberately `cursorSet || limitSet`
 // rather than a constant: a caller that named NEITHER argument gets the whole
@@ -540,6 +541,9 @@ func IntPtr(args map[string]any, key string) *int {
 // without anything failing.
 func Page[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string) ([]T, error) {
 	cursor, cursorSet := p.Args["cursor"].(string)
+	if err := core.CheckCursorShape(cursor); err != nil {
+		return nil, err
+	}
 	limit, limitSet, err := PageLimitRange(p.Args, zero)
 	if err != nil {
 		return nil, err
@@ -571,6 +575,9 @@ func PageByID[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cu
 // every item.
 func PageInOrder[T any](p graphql.ResolveParams, zero core.ZeroLimit, items []T, cursorOf func(T) string) ([]T, error) {
 	cursor, cursorSet := p.Args["cursor"].(string)
+	if err := core.CheckCursorShape(cursor); err != nil {
+		return nil, err
+	}
 	limit, limitSet, err := PageLimitRange(p.Args, zero)
 	if err != nil {
 		return nil, err

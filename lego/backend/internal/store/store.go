@@ -4093,7 +4093,11 @@ type DeployFilter struct {
 	FinishedBefore time.Time
 	FinishedAfter  time.Time
 	Cursor         string
-	Limit          int
+	// After is a position to resume strictly after, which a REST cursor
+	// carries (w6/m1165): another service's deploy is one, as on Render, and
+	// no row is looked up for it. Cursor is ignored beside it.
+	After core.KeysetCursor
+	Limit int
 }
 
 // clampPageLimit is the store's page-size invariant for the history lists
@@ -4572,7 +4576,13 @@ func (s *PGStore) ListDeploys(ctx context.Context, appID string, filter DeployFi
 		args = append(args, filter.FinishedBefore)
 		query += fmt.Sprintf(" AND finished_at < $%d", len(args))
 	}
-	query, args = pageKeyset(query, args, "deploys", "created_at", "app_id = $1", filter.Cursor, clampHistoryLimit(filter.Limit), false)
+	cursor := filter.Cursor
+	if !filter.After.At.IsZero() {
+		args = append(args, filter.After.At, filter.After.Key)
+		query += fmt.Sprintf(" AND (created_at, id) < ($%d, $%d)", len(args)-1, len(args))
+		cursor = ""
+	}
+	query, args = pageKeyset(query, args, "deploys", "created_at", "app_id = $1", cursor, clampHistoryLimit(filter.Limit), false)
 	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err

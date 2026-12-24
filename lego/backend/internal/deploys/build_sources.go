@@ -563,6 +563,9 @@ func (s *Service) ListBuilds(ctx context.Context, id, cursor string, limit int) 
 // (buildSourceAppAs) so an unauthorized caller reads the authz refusal
 // before the limit is judged.
 func (s *Service) listBuildsFetched(ctx context.Context, carrier *appv1alpha1.App, cursor string, limit int) ([]BuildView, error) {
+	if err := core.CheckCursorShape(cursor); err != nil {
+		return nil, err
+	}
 	deploys, err := s.listFetched(ctx, carrier, ListFilter{Cursor: cursor, Limit: limit})
 	if err != nil {
 		return nil, err

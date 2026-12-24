@@ -169,8 +169,10 @@ func toRenderDeploy(d DeployView) renderDeploy {
 }
 
 // deployWithCursor is Render's deploy list-item envelope ({deploy, cursor}) —
-// the same shape services/env-vars use. The deploy id is a stable, opaque
-// cursor.
+// the same shape services/env-vars use. The cursor is the deploy's keyset,
+// its creation time and id, which the REST gate issues opaque
+// (api.renderCursors): another service's deploy cursor pages a service's
+// deploys from its position, as Render's does, with no row looked up for it.
 type deployWithCursor struct {
 	Deploy renderDeploy `json:"deploy"`
 	Cursor string       `json:"cursor"`
@@ -179,7 +181,7 @@ type deployWithCursor struct {
 func toDeployList(deploys []DeployView) []deployWithCursor {
 	out := make([]deployWithCursor, 0, len(deploys))
 	for _, d := range deploys {
-		out = append(out, deployWithCursor{Deploy: toRenderDeploy(d), Cursor: d.ID})
+		out = append(out, deployWithCursor{Deploy: toRenderDeploy(d), Cursor: core.EncodeKeysetCursor(d.CreatedAt, d.ID)})
 	}
 	return out
 }
@@ -198,13 +200,26 @@ func filterFromQuery(q url.Values) (ListFilter, error) {
 	if err != nil {
 		return ListFilter{}, err
 	}
-	return FilterOf(
+	// The REST cursor is a deploy's keyset (toDeployList); a deploy id, which
+	// a request that skipped the gate may send, pages as GraphQL's does.
+	cursor, after := q.Get("cursor"), core.KeysetCursor{}
+	if cursor != "" {
+		if keyset, err := core.DecodeKeysetCursor(cursor); err == nil {
+			cursor, after = "", keyset
+		}
+	}
+	f, err := FilterOf(
 		q["status"],
 		core.QueryArg(q, "createdBefore"), core.QueryArg(q, "createdAfter"),
 		core.QueryArg(q, "updatedBefore"), core.QueryArg(q, "updatedAfter"),
 		core.QueryArg(q, "finishedBefore"), core.QueryArg(q, "finishedAfter"),
-		q.Get("cursor"), limit,
+		cursor, limit,
 	)
+	if err != nil {
+		return ListFilter{}, err
+	}
+	f.After = after
+	return f, nil
 }
 
 // RegisterREST adds the Render-shaped deploy-history endpoints. Store

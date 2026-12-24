@@ -1,33 +1,33 @@
 # w6 · m1165 — A REST list refuses a cursor it never issued as Render's does: `invalid cursor: "<v>"`
 
-**Worker:** worker6 **Goal:** every list answers a `cursor` it could not have issued as Render's does: 400 `invalid cursor: "<v>"`, judged where Render judges it, and a cursor another list issued with that Render list's own answer. GraphQL and MCP refuse the same value in the same sentence, and every cursor bex issues keeps paging. **Status:** todo
+**Worker:** worker6 **Goal:** every list answers a `cursor` it could not have issued as Render's does: 400 `invalid cursor: "<v>"`, judged where Render judges it, and a cursor another list issued with that Render list's own answer. GraphQL and MCP refuse the same value in the same sentence, and every cursor bex issues keeps paging. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Every REST list issues an opaque cursor, and the gate refuses one no list issued with `invalid cursor: "<v>"`, in Render's order | 2h30m | — |
-| [t002](t002.md) | A cursor another list issued answers as Render's list answers it, and another parent's cursor pages from its position | 2h | t001 |
-| [t003](t003.md) | GraphQL and MCP refuse a cursor their list never issued in REST's sentence | 1h30m | t001 |
-| [t004](t004.md) | The sandbox lists answer Render's cursor sentences | 45m | t001 |
-| [t005](t005.md) | Render parity | 45m | t002, t003, t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t001](done/t001.md) | Every REST list issues an opaque cursor, and the gate refuses one no list issued with `invalid cursor: "<v>"`, in Render's order — **DONE** | 2h30m | — |
+| [t002](done/t002.md) | A cursor another list issued answers as Render's list answers it, and another parent's cursor pages from its position — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | GraphQL and MCP refuse a cursor their list never issued in REST's sentence — **DONE** | 1h30m | t001 |
+| [t004](done/t004.md) | The sandbox lists answer Render's cursor sentences — **DONE** | 45m | t001 |
+| [t005](done/t005.md) | Render parity — **DONE** | 45m | t002, t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 Total: **8 tasks, about 8h45m**.
 
 ## Definition of done
 
 - Every pinned list operation that declares `cursor` and that bex serves has one recorded answer (t001's table), and a test fails on one that has none.
-- Through the composed server, each of those lists outside the sandbox family answers a cursor no bex list issued with 400 `invalid cursor: "<v>"`. That covers junk (`zzz`, `!!not-a-cursor`), a bare id, an env var's key, a domain name, and a cursor bex issued with one character changed or cut short. The value is repeated only when it is made of `core.IDCharacters` ([ADR006](../../../docs/ADR006-bex-api.md) § A refusal names the field), and the sentence is `invalid cursor` otherwise. A blank `?cursor=` is absent, and only the first `cursor` counts.
+- Through the composed server, each of those lists outside the sandbox family answers a cursor no bex list issued with 400 `invalid cursor: "<v>"`. That covers junk (`zzz`, `!!not-a-cursor`), a bare id, an env var's key, a domain name, and a cursor bex issued with one character changed or cut short. The value is repeated only when it is made of `core.IDCharacters` ([ADR006](../../../../docs/ADR006-bex-api.md) § A refusal names the field), and the sentence is `invalid cursor` otherwise. A blank `?cursor=` is absent, and only the first `cursor` counts.
 - The cursor is judged after an undeclared parameter and a time filter that does not parse, and before an enum filter, `ownerId`, `limit` and the lookup of the list's parent, as the read below gives.
 - A cursor bex issued for another list answers with t002's recorded answer for the list it is sent to: `not found`, the named `not found: <kind>: <id>`, `[]` or `invalid cursor`. A cursor a service's deploys or events issued for another service pages from its position.
 - GraphQL and MCP answer a value none of their lists issues with REST's sentence. The census `TestListFiltersMeanTheSameOnEverySurface` refuses its `cursor malformed` case on every surface.
 - The sandbox and execution lists answer `invalid cursor: "<v>"` with no code, and `invalid cursor` for another list's cursor. The sandbox group, build and snapshot lists answer `invalid cursor "<v>"` with `code: invalid_cursor`.
 - Every cursor bex issues still pages on REST, through the pinned Render CLI and `bex` among others, and on GraphQL and MCP, where the dashboard, the mobile app and agents read them.
 - A test through the composed server pins each answer and fails with its change reverted.
-- [ADR018 api-contract.md](../../../docs/ADR018/api-contract.md) records the read and the rule in a row of its own. The sandbox lists' row in [render-operation-omissions.md](../../../docs/ADR018/render-operation-omissions.md) no longer lists the malformed cursor as open.
+- [ADR018 api-contract.md](../../../../docs/ADR018/api-contract.md) records the read and the rule in a row of its own. The sandbox lists' row in [render-operation-omissions.md](../../../../docs/ADR018/render-operation-omissions.md) no longer lists the malformed cursor as open.
 
 ## Render's answers, as the promoting worker read them
 
@@ -70,7 +70,7 @@ Read 2026-12-24, live and read-only, with the reference account's Render CLI log
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w6/376](../done/376.md), filed by the w6/361 worker on 2026-12-23. `/loopx w6` promoted it on 2026-12-24 after the read above. Render refuses every cursor it did not issue, a bare id included, and answers another list's cursor list by list. bex's cursors are ids, keys, names and keysets, three of them refused in their own words and the rest paged from. Matching Render takes an opaque cursor on about 35 REST lists, the cross-list answers, their GraphQL and MCP twins and the sandbox family's sentences: more than one task.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). bex-api's REST surface is Render's API ([ADR006](../../../docs/ADR006-bex-api.md)). A client that pages with a stale or foreign cursor reads a refusal on Render and an empty or wrong page on bex, which looks like the end of the list.
+- **Source:** inbox note [w6/376](../376.md), filed by the w6/361 worker on 2026-12-23. `/loopx w6` promoted it on 2026-12-24 after the read above. Render refuses every cursor it did not issue, a bare id included, and answers another list's cursor list by list. bex's cursors are ids, keys, names and keysets, three of them refused in their own words and the rest paged from. Matching Render takes an opaque cursor on about 35 REST lists, the cross-list answers, their GraphQL and MCP twins and the sandbox family's sentences: more than one task.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). bex-api's REST surface is Render's API ([ADR006](../../../../docs/ADR006-bex-api.md)). A client that pages with a stale or foreign cursor reads a refusal on Render and an empty or wrong page on bex, which looks like the end of the list.
 - **Expected outcome:** a client written against Render's API (the Render CLI, an SDK, Terraform, a script) gets the same answer from bex for a cursor bex never issued as from Render. The cursors bex issues keep paging on every surface.
 - **Why now:** w6/361 and w6/m1164 put `limit` in Render's words and left the cursor, which Render judges before the limit, as the last refusal of a list's paging that bex does not match. Render parity is included because the change touches REST, GraphQL and MCP. The dashboard and the mobile app only echo the cursors they are given, which t005 checks.

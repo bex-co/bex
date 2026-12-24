@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -136,8 +137,21 @@ func TestRESTListFiltersAndPaginates(t *testing.T) {
 		t.Fatalf("status+limit: code=%d body=%s", rec.Code, rec.Body)
 	}
 	list := decodeList(t, rec)
-	if len(list) != 1 || list[0].Deploy.ID != "dep-3" || list[0].Cursor != "dep-3" {
+	if len(list) != 1 || list[0].Deploy.ID != "dep-3" {
 		t.Fatalf("status=live&limit=1 = %+v, want the newest live deploy dep-3", list)
+	}
+	// The cursor carries the deploy's keyset, which the REST gate issues opaque.
+	if at, err := core.DecodeKeysetCursor(list[0].Cursor); err != nil || at.Key != "dep-3" || at.At.Format(time.RFC3339) != list[0].Deploy.CreatedAt {
+		t.Fatalf("cursor %q = %+v (%v), want dep-3's keyset", list[0].Cursor, at, err)
+	}
+	// Another service's deploy cursor pages from its position, as on Render;
+	// a deploy id still pages.
+	other := url.QueryEscape(core.EncodeKeysetCursor(time.Date(2026, 7, 1, 0, 1, 30, 0, time.UTC), "dep-elsewhere"))
+	if from := decodeList(t, get("/v1/services/web/deploys?cursor="+other)); len(from) != 2 || from[0].Deploy.ID != "dep-2" {
+		t.Fatalf("another service's cursor = %+v, want the deploys from its position, dep-2 and dep-1", from)
+	}
+	if byID := decodeList(t, get("/v1/services/web/deploys?status=live&cursor=dep-3")); len(byID) != 1 || byID[0].Deploy.ID != "dep-1" {
+		t.Fatalf("a deploy id cursor = %+v, want dep-1", byID)
 	}
 
 	// The item cursor resumes the SAME filtered listing on the next call.

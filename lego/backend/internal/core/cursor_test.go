@@ -1,0 +1,82 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package core
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestListCursorOpensOnlyWhatWasIssued pins the envelope against Render's
+// read of 2026-12-24 (w6/m1165): what a list issued opens to the family and
+// cursor it carries, `=` padding added included, and junk, a bare id, a key,
+// and an issued cursor with one character changed, cut short or spelled in
+// capitals do not.
+func TestListCursorOpensOnlyWhatWasIssued(t *testing.T) {
+	const id = "srv-d0000000000000000000"
+	issued := IssueListCursor(1, id)
+	if !IDCharacters.MatchString(issued) || len(issued) != 53 {
+		t.Fatalf("an id's cursor %q (%d characters) is not made of an id's characters within 64", issued, len(issued))
+	}
+	for _, ok := range []string{issued, issued + "=", issued + "===="} {
+		if family, inner, opened := OpenListCursor(ok); !opened || family != 1 || inner != id {
+			t.Errorf("OpenListCursor(%q) = %d %q %v, want 1 %q true", ok, family, inner, opened, id)
+		}
+	}
+	changed := func(i int) string {
+		b := []byte(issued)
+		if b[i] == '0' {
+			b[i] = '1'
+		} else {
+			b[i] = '0'
+		}
+		return string(b)
+	}
+	for name, bad := range map[string]string{
+		"empty": "", "junk": "zzz", "punctuation": "!!not-a-cursor", "a bare id": id, "a key": "FOO_BAR",
+		"a domain": "www.example.com", "the first character changed": changed(0), "the middle changed": changed(20),
+		"the last character changed": changed(len(issued) - 1), "cut short by one": issued[:len(issued)-1],
+		"cut short by a byte": issued[:len(issued)-2], "capitals": strings.ToUpper(issued), "a newline inside": issued[:10] + "\n" + issued[10:],
+		"an empty cursor's envelope": listCursorEncoding.EncodeToString(append(listCursorCheck(1, ""), 1)),
+	} {
+		if family, inner, opened := OpenListCursor(bad); opened {
+			t.Errorf("%s: OpenListCursor(%q) opened to %d %q", name, bad, family, inner)
+		}
+	}
+	if IssueListCursor(1, "") != "" {
+		t.Error("an empty cursor is issued as something")
+	}
+	if family, _, _ := OpenListCursor(IssueListCursor(2, id)); family != 2 {
+		t.Errorf("a cursor issued for family 2 opened to family %d", family)
+	}
+}
+
+// TestInvalidCursorRepeatsOnlyAnIDsCharacters is ADR006's rule for the
+// refusal's value.
+func TestInvalidCursorRepeatsOnlyAnIDsCharacters(t *testing.T) {
+	for cursor, want := range map[string]string{
+		"zzz":                      `invalid cursor: "zzz"`,
+		"srv-d0000000000000000000": `invalid cursor: "srv-d0000000000000000000"`,
+		"!!not-a-cursor":           "invalid cursor",
+		"FOO_BAR":                  "invalid cursor",
+		strings.Repeat("a", 65):    "invalid cursor",
+	} {
+		if got := InvalidCursorSentence(cursor); got != want {
+			t.Errorf("InvalidCursorSentence(%q) = %q, want %q", cursor, got, want)
+		}
+	}
+}

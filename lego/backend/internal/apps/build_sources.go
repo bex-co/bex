@@ -647,6 +647,9 @@ func (s *Service) listBuildSourcesPageRaw(ctx context.Context, ownerID string, n
 	if err := s.AuthorizeAs(ctx, "apps.ListBuildSources", core.RelCanView); err != nil {
 		return nil, err
 	}
+	if err := core.CheckCursorShape(after); err != nil {
+		return nil, err
+	}
 	limit, err := parseLimit()
 	if err != nil {
 		return nil, err

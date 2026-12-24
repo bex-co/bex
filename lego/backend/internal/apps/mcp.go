@@ -1499,6 +1499,9 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
+		if err := core.CheckCursorShape(in.Cursor); err != nil {
+			return nil, domainListResult{}, err
+		}
 		limit, err := core.ZeroEveryRow.PageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, domainListResult{}, err

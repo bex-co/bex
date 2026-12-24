@@ -461,6 +461,9 @@ type Filter struct {
 // That is w3/m8's rule, "nothing accepted is ignored", applied to the time
 // bounds.
 func FilterOf(startTime, endTime, direction, cursor string, limit int) (Filter, error) {
+	if err := core.CheckCursorShape(cursor); err != nil {
+		return Filter{}, err
+	}
 	f := Filter{Direction: direction, Cursor: cursor, Limit: limit}
 	var err error
 	if f.Since, err = core.ParseTime("startTime", startTime); err != nil {

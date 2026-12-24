@@ -63,7 +63,7 @@ func TestSandboxCallsPassTheRenderGate(t *testing.T) {
 		// Render's execution history (w32/m298), with and without bex's
 		// optional ownerId.
 		{http.MethodGet, "/v1/sandboxes/" + sbx + "/execs?limit=5", ""},
-		{http.MethodGet, "/v1/sandboxes/" + sbx + "/execs?ownerId=tea-a&cursor=" + ids.New(ids.SandboxExecution), ""},
+		{http.MethodGet, "/v1/sandboxes/" + sbx + "/execs?ownerId=tea-a&cursor=" + issuedCursor("list-sandbox-executions", ids.New(ids.SandboxExecution)), ""},
 		{http.MethodGet, "/v1/sandboxes/" + sbx + "/execs/" + ids.New(ids.SandboxExecution), ""},
 		{http.MethodGet, "/v1/sandboxes/" + sbx + "/execs/" + ids.New(ids.SandboxExecution) + "?ownerId=tea-a", ""},
 		// Render's stop-sandbox-execution (w3/m749) takes no body.

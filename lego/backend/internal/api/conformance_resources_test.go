@@ -902,7 +902,7 @@ func (s *conformMutableDeployStore) LatestDeployCommit(context.Context, string) 
 
 // ListDeploys filters and pages as the PG store does: the statuses and the
 // created and updated windows, newest first, an exclusive keyset cursor on
-// (created_at, id), a limit.
+// (created_at, id) or the position a REST cursor carries, a limit.
 func (s *conformMutableDeployStore) ListDeploys(_ context.Context, appID string, f store.DeployFilter) ([]store.Deploy, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -911,7 +911,10 @@ func (s *conformMutableDeployStore) ListDeploys(_ context.Context, appID string,
 		return -cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
 	})
 	var at *store.Deploy
-	if f.Cursor != "" {
+	switch {
+	case !f.After.At.IsZero():
+		at = &store.Deploy{CreatedAt: f.After.At, ID: f.After.Key}
+	case f.Cursor != "":
 		if i := slices.IndexFunc(out, func(d store.Deploy) bool { return d.ID == f.Cursor }); i >= 0 {
 			at = &out[i]
 		} else {
