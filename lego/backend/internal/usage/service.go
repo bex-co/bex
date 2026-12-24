@@ -846,6 +846,17 @@ func (s *Service) RunWithIntervals(ctx context.Context, offset, compact time.Dur
 // window inside that limit, and re-metering an already-compacted window would
 // double-count against the additive monthly upsert. Rows the clamp defers are
 // compacted by a later pass once they age out of the catch-up range.
+//
+// The boundary is also clamped to the start of the month containing the
+// billing emitter's floor (billing.BackfillHorizon behind now): the emitter
+// may still export any row at or above its floor, and CompactUsage folds by
+// window alone, pending rows included. Folding a month that still holds an
+// exportable row would delete that row before it ships and drop it from its
+// month's allowance count (UsageBefore, the outbox read and settle all read
+// hourly rows only) — the usage summary would still total correctly from the
+// union, but the bill would not. Every month before the floor's month is
+// below the floor whatever the emitter's epoch, so the clamp is safe; at the
+// default retention the hot window already sits behind it and it never binds.
 func (s *Service) compact(ctx context.Context) {
 	months := s.RetentionMonths
 	if months < 1 {
@@ -855,6 +866,9 @@ func (s *Service) compact(ctx context.Context) {
 	before := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1-months, 0)
 	if clamp := now.Add(-catchupLimit); before.After(clamp) {
 		before = clamp
+	}
+	if floorMonth := store.MonthStartUTC(now.Add(-billing.BackfillHorizon)); before.After(floorMonth) {
+		before = floorMonth
 	}
 	// A deleted resource retired before the catch-up window can no longer be
 	// metered (w4/m173). Pruned here because compaction runs with or without

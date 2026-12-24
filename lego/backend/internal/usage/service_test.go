@@ -1364,8 +1364,13 @@ func TestCompactBoundaryDefaultRetention(t *testing.T) {
 func TestCompactBoundaryClampedToCatchupLimit(t *testing.T) {
 	// Retention 1 month with the clock just past a month boundary: the hot
 	// window alone would compact everything before July 1, but the rollup's
-	// catch-up can rewrite any window in the last 48 h — the boundary must be
-	// clamped to now-48h so re-metered windows are never double-counted.
+	// catch-up can rewrite any window in the last 48 h — the boundary must
+	// stay at or behind now-48h so re-metered windows are never
+	// double-counted. The emitter-floor clamp (see
+	// TestCompactBoundaryStaysBehindEmitterFloor) binds earlier still here:
+	// the month containing now-34d starts 2026-05-01, which is the boundary.
+	// It satisfies the catch-up clamp it supersedes (2026-05-01 is behind
+	// now-48h), so no rewritable window is ever folded.
 	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	st := newMemUsageStore()
 	svc := &Service{
@@ -1380,9 +1385,45 @@ func TestCompactBoundaryClampedToCatchupLimit(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("expected 1 CompactUsage call, got %d", len(calls))
 	}
-	want := now.Add(-catchupLimit) // 2026-06-29 12:00, not 2026-07-01 00:00
+	want := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	if !calls[0].Equal(want) {
 		t.Errorf("boundary: want clamp %v, got %v", want, calls[0])
+	}
+	if calls[0].After(now.Add(-catchupLimit)) {
+		t.Errorf("boundary %v is inside the catch-up window (after %v)", calls[0], now.Add(-catchupLimit))
+	}
+}
+
+func TestCompactBoundaryStaysBehindEmitterFloor(t *testing.T) {
+	// Retention below the default, clock 2026-04-01: the hot window alone
+	// would compact everything before March (retention 2) or before
+	// now-48h (retention 1), folding February rows the billing emitter may
+	// still export — its floor is now-34d (billing.BackfillHorizon), so
+	// February is exportable until late March. CompactUsage folds by
+	// window alone, pending rows included, and the outbox read,
+	// UsageBefore and settle read hourly rows only: folding February
+	// would delete a still-pending row before it ships and drop it from
+	// its month's allowance count. The boundary must stay at the start of
+	// the month containing the floor (2026-02-01), so no month holding a
+	// still-exportable row is ever folded.
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	want := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	for _, retention := range []int{1, 2} {
+		st := newMemUsageStore()
+		svc := &Service{
+			Base:            &core.Base{Clock: clockAt(now)},
+			Store:           st,
+			RetentionMonths: retention,
+		}
+		svc.compact(context.Background())
+		calls := st.compactCalls()
+		if len(calls) != 1 {
+			t.Fatalf("retention %d: expected 1 CompactUsage call, got %d", retention, len(calls))
+		}
+		if !calls[0].Equal(want) {
+			t.Errorf("retention %d: boundary: want %v (start of the emitter floor's month), got %v",
+				retention, want, calls[0])
+		}
 	}
 }
 
