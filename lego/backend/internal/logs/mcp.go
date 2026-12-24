@@ -73,6 +73,10 @@ type listLogsArgs struct {
 // filters plus the label to enumerate. Every filter narrows the values as it
 // narrows list_logs' lines, the line filters (text/path/host) included
 // (w4/m883, docs/ADR010-observability.md § REST surface).
+//
+// The schema checks label's type alone: Render's handler forwards it to
+// /logs/values unchecked, which takes the thirteen labels checkLabel takes
+// (w6/368). tools/list still advertises Render's six (api.mcpForwardedEnums).
 type listLogLabelValuesArgs struct {
 	logFilters
 	Label string `json:"label" jsonschema:"the label to list values for: host|instance|level|method|statusCode|type"`
@@ -132,6 +136,14 @@ var mcpLogDirections = []string{DirectionBackward, DirectionForward}
 // only: REST and GraphQL keep savedsearch's refusal, which names the project
 // scope.
 var errNoLogResource = core.BadRequestSentence("required parameter not present: resource")
+
+// renderRelayedRefusal is a refusal of the REST read Render's MCP handler
+// forwards a call to, as the handler relays it: client.ErrorFromResponse's
+// `received response code 400: <message>` (render-mcp-server
+// pkg/client/client.go at the pin; read live 2026-12-24, w6/368).
+func renderRelayedRefusal(err error) error {
+	return core.BadRequestSentence("received response code 400: " + err.Error())
+}
 
 // namesNoResource reports a call that names neither a non-blank resource nor
 // the project scope bex reads in its place.
@@ -222,12 +234,21 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"level and method list every value they can take, for every resource, as Render's do.",
 		InputSchema: mcputil.InputSchema[listLogLabelValuesArgs](
 			mcputil.PropEnum("direction", mcpLogDirections...),
-			mcputil.PropEnum("label", DiscoverableLabels...),
 			mcputil.PropEnum("textMode", TextModeRaw, TextModeDisplay),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogLabelValuesArgs) (*mcp.CallToolResult, any, error) {
 		if in.namesNoResource() {
 			return nil, nil, errNoLogResource
+		}
+		// Render's handler parses the time bounds, then forwards the label
+		// to /logs/values, which refuses one it does not take before the
+		// scope and the window, and relays that refusal (read live
+		// 2026-12-24, w6/368).
+		if err := checkLabel(in.Label); err != nil {
+			if _, parseErr := in.query(); parseErr != nil {
+				return nil, nil, parseErr
+			}
+			return nil, nil, renderRelayedRefusal(err)
 		}
 		// The scope resolves (and authorizes) before the filters are judged,
 		// as in list_logs.

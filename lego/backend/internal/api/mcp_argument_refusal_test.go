@@ -220,12 +220,15 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"workspaceId number", "list_services", map[string]any{"workspaceId": 1}, "parameter workspaceId is not of expected type: string"},
 		{"workspaceId null", "get_service", map[string]any{"serviceId": "web", "workspaceId": nil}, "parameter workspaceId is not of expected type: string"},
 		{"workspaceId blank", "list_services", map[string]any{"workspaceId": ""}, "workspaceId cannot be empty"},
+		// Render forwards list_log_label_values' label to its REST read,
+		// whose refusal its handler relays (read live 2026-12-24, w6/368):
+		// the schema takes any string, and bex's handler answers the same.
+		{"forwarded label", "list_log_label_values", map[string]any{"label": "region", "resource": []string{"web"}}, "received response code 400: invalid label: region"},
 		// Render has no sentence for these, so the SDK's text stays, with
 		// the value redacted: a runtime Render forwards to its REST API
 		// (w5/210), a limit only bex's integer schema refuses, a bex-only
 		// argument and a bex-only tool.
 		{"forwarded enum", "create_web_service", map[string]any{"name": "w", "runtime": "cobol"}, `validating "arguments": validating root: validating /properties/runtime: enum: the value is not allowed`},
-		{"forwarded label", "list_log_label_values", map[string]any{"label": "region", "resource": []string{"web"}}, `validating "arguments": validating root: validating /properties/label: enum: the value is not allowed`},
 		{"bex narrower", "list_deploys", map[string]any{"serviceId": "web", "limit": 1.5}, `validating "arguments": validating root: validating /properties/limit: type: the value has type "number", want "integer"`},
 		{"bex argument", "create_web_service", map[string]any{"name": "w", "runtime": "image", "image": "nginx", "dryRun": "yes"}, `validating "arguments": validating root: validating /properties/dryRun: type: the value has type "string", want "boolean"`},
 		{"bex tool missing", "get_agent_session", map[string]any{}, `validating "arguments": validating root: required: missing properties: ["id"]`},
@@ -338,7 +341,6 @@ func TestRenderArgumentRefusalWithNoWorkspace(t *testing.T) {
 		{"create_key_value", `{}`, root + `required: missing properties: ["plan", "name"]`, "required parameter not present: name"},
 		// list_log_label_values' resource is read after the workspace, so a
 		// call without it answers label's refusals, and otherwise the sentence.
-		{"list_log_label_values", `{"label":"color"}`, root + `validating /properties/label: enum: "color" not in [...]`, "no workspace"},
 		{"list_log_label_values", `{}`, root + `required: missing properties: ["label"]`, "required parameter not present: label"},
 		{"list_log_label_values", `{"label":"level"}`, root + `required: missing properties: ["resource"]`, "no workspace"},
 		// get_metrics' resourceId is read first, as are its stand-ins.

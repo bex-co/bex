@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -1198,10 +1199,50 @@ func listedTool(tool *mcp.Tool) *mcp.Tool {
 
 // listedInputSchema is the input schema tools/list shows for tool.
 func listedInputSchema(tool *mcp.Tool) any {
+	schema := withForwardedEnums(tool)
 	if _, callerScoped := mcpCallerScopedTools[tool.Name]; callerScoped {
+		return schema
+	}
+	return workspaceInputSchema(schema)
+}
+
+// mcpForwardedEnums names, per tool sharing Render's name, the arguments
+// Render's server advertises an enum for and forwards to its REST API
+// unchecked, which takes more values than the enum lists. bex's tool takes
+// what that API takes, so the schema the SDK checks a call against declares
+// no enum for them, and tools/list shows the pin's, as Render's does:
+// list_log_label_values' label reaches /logs/values, which takes thirteen
+// labels (w6/368).
+var mcpForwardedEnums = map[string][]string{"list_log_label_values": {"label"}}
+
+// withForwardedEnums is tool's input schema with the pin's enum on each of
+// its mcpForwardedEnums arguments.
+func withForwardedEnums(tool *mcp.Tool) any {
+	args := mcpForwardedEnums[tool.Name]
+	schema, ok := tool.InputSchema.(*jsonschema.Schema)
+	if len(args) == 0 || !ok {
 		return tool.InputSchema
 	}
-	return workspaceInputSchema(tool.InputSchema)
+	pin, err := renderMCPPin()
+	if err != nil {
+		return tool.InputSchema
+	}
+	up, ok := pin.Tool(tool.Name)
+	if !ok {
+		return tool.InputSchema
+	}
+	listed := *schema
+	listed.Properties = maps.Clone(schema.Properties)
+	for _, arg := range args {
+		prop, enum := listed.Properties[arg], up.ArgTypes[arg].Enum
+		if prop == nil || len(enum) == 0 {
+			continue
+		}
+		withEnum := *prop
+		listed.Properties[arg] = &withEnum
+		mcputil.PropEnum(arg, enum...)(&listed)
+	}
+	return &listed
 }
 
 // encodedSchema encodes a schema the way the SDK's JSON-RPC layer encodes a

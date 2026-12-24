@@ -242,9 +242,6 @@ func TestAnEmptyInstanceReadsTheLinesThatNameNone(t *testing.T) {
 			{"database type", postgresID, LabelType, []string{}},
 			{"database resource", postgresID, LabelResource, []string{}},
 		} {
-			if surface == "MCP" && !slices.Contains(DiscoverableLabels, tc.label) {
-				continue // Render's tool lists six labels, build and resource not among them
-			}
 			if got := fx.values(t, surface, tc.resource, tc.label, empty); !slices.Equal(got, tc.want) {
 				t.Errorf("%s values %s instance=\"\" = %q, want %q", surface, tc.name, got, tc.want)
 			}

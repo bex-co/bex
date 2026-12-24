@@ -71,9 +71,10 @@ var renderGoTypes = map[string]string{"string": "string", "number": "float64", "
 // outside its argument's enum, keyed tool.argument; false falls back to the
 // SDK text. Only sentences Render's MCP handler writes itself belong here: an
 // argument Render forwards to its REST API unchecked (region, runtime,
-// autoDeploy, maxmemoryPolicy, persistenceMode, list_log_label_values' label)
-// is refused there, as `received response code 400: <message>`, in words this
-// pin does not record (w5/210).
+// autoDeploy, maxmemoryPolicy, persistenceMode) is refused there, as
+// `received response code 400: <message>`, in words this pin does not record
+// (w5/210). list_log_label_values' label, whose REST refusal was read, takes
+// any string and its handler relays that refusal (mcpForwardedEnums, w6/368).
 var renderEnumRefusals = map[string]func(value string) (string, bool){
 	// pkg/blueprint/tools.go validateCreateBlueprintParams.
 	"create_blueprint.existingResources": func(string) (string, bool) {

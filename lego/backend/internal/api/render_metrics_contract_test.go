@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -38,6 +39,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -1495,7 +1497,9 @@ func TestRenderMetricsScopeInstanceAndBreakdownAnswerRendersLiveRead(t *testing.
 // the read, build the builds of its build lines (none for type=app or
 // type=request), and path, text, task, taskRun and sandbox list nothing, on a
 // web service with request lines too. GraphQL's read of one resource answers
-// the same, and an unknown label in REST's sentence.
+// the same, and an unknown label in REST's sentence. MCP list_log_label_values
+// answers the same too, and an unknown label in the sentence Render's handler
+// relays from REST (w6/368).
 func TestRenderLogValuesListTheSevenLabels(t *testing.T) {
 	at := currentHour()
 	const ws, web, quiet, dep, failed = "tea-a", "srv-1", "srv-2", "dep-1", "dep-2"
@@ -1563,7 +1567,7 @@ func TestRenderLogValuesListTheSevenLabels(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"streams","result":[%s]}}`, strings.Join(streams, ","))
 	}))
 	t.Cleanup(loki.Close)
-	h, _ := serverWith(t, &core.Base{
+	h, srv := serverWith(t, &core.Base{
 		Client: fakeClient(webApp, quietApp), Namespace: "default", Authz: &fakeChecker{allow: true},
 	}, Deps{
 		DeployStore:    deploys,
@@ -1571,6 +1575,29 @@ func TestRenderLogValuesListTheSevenLabels(t *testing.T) {
 		LogLabelValues: logs.NewLokiLabelValuesSource(loki.URL, loki.Client()),
 	})
 	window := url.Values{"startTime": {at.Add(-10 * time.Minute).Format(time.RFC3339)}, "endTime": {at.Format(time.RFC3339)}}
+	cs := mcpSessionAs(t, srv, "alice")
+	// tools/list advertises Render's six, and listing them first leaves
+	// the calls below free to name any label.
+	listed, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == "list_log_label_values" })
+	if i < 0 {
+		t.Fatal("tools/list has no list_log_label_values")
+	}
+	raw, _ := json.Marshal(listed.Tools[i].InputSchema)
+	if want := `"enum":["host","instance","level","method","statusCode","type"]`; !strings.Contains(string(raw), want) {
+		t.Errorf("tools/list list_log_label_values schema = %s, want label %s", raw, want)
+	}
+	labelValues := func(args map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_log_label_values", Arguments: args})
+		if err != nil {
+			t.Fatalf("MCP list_log_label_values %v: %v", args, err)
+		}
+		return res
+	}
 
 	for _, tc := range []struct {
 		label, filters string
@@ -1608,6 +1635,19 @@ func TestRenderLogValuesListTheSevenLabels(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil || got == nil || !slices.Equal(got, tc.want) {
 			t.Errorf("REST label=%s %s %v = %d %s, want %q", tc.label, tc.filters, tc.resources, rec.Code, rec.Body, tc.want)
 		}
+		// Render's tool advertises six labels and forwards any other to this
+		// read, so it answers the same values.
+		mcpArgs := map[string]any{"label": tc.label, "resource": tc.resources, "startTime": window.Get("startTime"), "endTime": window.Get("endTime")}
+		for _, filter := range []string{"type", "build", "level"} {
+			if v := q.Get(filter); v != "" {
+				mcpArgs[filter] = []string{v}
+			}
+		}
+		res := labelValues(mcpArgs)
+		var mcpGot []string
+		if text := rendertest.MCPText(t, res); res.IsError || json.Unmarshal([]byte(text), &mcpGot) != nil || mcpGot == nil || !slices.Equal(mcpGot, tc.want) {
+			t.Errorf("MCP label=%s %s %v = %s, want %q", tc.label, tc.filters, tc.resources, text, tc.want)
+		}
 		if len(tc.resources) > 1 {
 			continue // GraphQL logLabelValues names one resource.
 		}
@@ -1640,5 +1680,34 @@ func TestRenderLogValuesListTheSevenLabels(t *testing.T) {
 	rec := do(t, h, http.MethodPost, "/graphql", testToken, string(body))
 	if !strings.Contains(rec.Body.String(), `"message":"invalid label: bogus"`) {
 		t.Errorf("GraphQL label=bogus = %s, want REST's invalid label: bogus", rec.Body)
+	}
+
+	// Render's MCP handler relays REST's refusal of a label it does not
+	// take, after its own time parsing and direction check and before the
+	// scope and the window (read live 2026-12-24 on the reference account's
+	// web service, w6/368). A label of other characters than an id's is not
+	// repeated, as on REST (ADR006).
+	const relayed = "received response code 400: "
+	parseRefusal := `parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": cannot parse "yesterday" as "2006"`
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"label": "bogus"}, relayed + "invalid label: bogus"},
+		{map[string]any{"label": "region"}, relayed + "invalid label: region"},
+		{map[string]any{"label": ""}, relayed + "label is required"},
+		{map[string]any{"label": "Level"}, relayed + "invalid label"},
+		{map[string]any{"label": "bogus", "resource": []string{"srv-missing"}}, relayed + "invalid label: bogus"},
+		{map[string]any{"label": "bogus", "startTime": at.AddDate(0, 0, -40).Format(time.RFC3339)}, relayed + "invalid label: bogus"},
+		{map[string]any{"label": "bogus", "startTime": "yesterday"}, parseRefusal},
+		{map[string]any{"label": "bogus", "resource": []string{"srv-missing"}, "startTime": "yesterday"}, parseRefusal},
+		{map[string]any{"label": "bogus", "direction": "sideways"}, `invalid direction "sideways": must be one of: backward, forward`},
+	} {
+		if _, named := tc.args["resource"]; !named {
+			tc.args["resource"] = []string{web}
+		}
+		if res := labelValues(tc.args); !res.IsError || rendertest.MCPText(t, res) != tc.want {
+			t.Errorf("MCP %v = isError %v %q, want %q", tc.args, res.IsError, rendertest.MCPText(t, res), tc.want)
+		}
 	}
 }

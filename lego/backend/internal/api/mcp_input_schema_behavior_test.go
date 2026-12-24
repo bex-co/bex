@@ -222,7 +222,6 @@ func TestMCPComposedInputSchemaValidation(t *testing.T) {
 			want string
 		}{
 			{"list_logs", map[string]any{"resource": []string{"web"}, "direction": "sideways"}, `invalid direction "sideways": must be one of: backward, forward`},
-			{"list_log_label_values", map[string]any{"resource": []string{"web"}, "label": "bogus"}, `validating "arguments": validating root: validating /properties/label: enum: the value is not allowed`},
 			{"get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "cpuUsageAggregationMethod": "P99"}, "invalid cpuUsageAggregationMethod: P99. Must be one of: AVG, MAX, MIN"},
 			{"create_blueprint", map[string]any{"repoUrl": "https://github.com/acme/app", "existingResources": "overwrite"}, "existingResources must be adopt or create_new"},
 			{"create_key_value", map[string]any{"name": "kv-bad", "persistenceMode": "aof"}, `validating "arguments": validating root: validating /properties/persistenceMode: enum: the value is not allowed`},
