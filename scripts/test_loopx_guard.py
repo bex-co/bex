@@ -941,6 +941,44 @@ class InflightTest(GuardFixture):
         self.assertIn("settled w2/m53", self.run_guard("settle", session=A).stdout)
         self.assertEqual(self.stop(A)["decision"], "block")
 
+    def test_starting_the_same_loop_again_keeps_its_running_worker(self) -> None:
+        # A resumed or compacted session runs the preconditions again. Without
+        # the mark the hook asks for a second worker for the same item.
+        self.run_guard("start", "w2", session=A)
+        (self.repo / "teammate.txt").write_text("a foreign edit\n")
+        self.run_guard("dispatch", "w2/m53", session=A)
+        before = self.mark(A)
+        again = self.run_guard("start", "w2", "--no-routines", session=A)
+        self.assertIn("w2/m53 is still in flight", again.stdout)
+        after = self.mark(A)
+        self.assertEqual(after["inflight"]["label"], "w2/m53")
+        self.assertEqual(after["inflight"]["since"], before["inflight"]["since"])
+        self.assertEqual(after["baseline"], before["baseline"])
+        self.assertFalse(after["routines"], "the new start's limits apply")
+        self.assertEqual(self.stop(A), {})
+
+    def test_starting_again_drops_a_worker_that_is_over_or_another_loops(self) -> None:
+        self.run_guard("start", "w2", session=A)
+        self.run_guard("dispatch", "w2/m53", session=A)
+        state = self.mark(A)
+        state["inflight"]["since"] = time.time() - 13 * 3600
+        self.save_mark(A, state)
+        self.assertNotIn("still in flight", self.run_guard("start", "w2", session=A).stdout)
+        self.assertNotIn("inflight", self.mark(A))
+        self.run_guard("dispatch", "w2/m53", session=A)
+        self.assertNotIn("still in flight", self.run_guard("start", "w5", session=A).stdout)
+        self.assertNotIn("inflight", self.mark(A))
+
+    def test_a_mark_that_ran_out_never_asks_for_a_second_worker(self) -> None:
+        self.run_guard("start", "w2", session=A)
+        self.run_guard("dispatch", "routine:sweep", session=A)
+        state = self.mark(A)
+        state["inflight"]["since"] = time.time() - 4 * 3600
+        self.save_mark(A, state)
+        reason = self.stop(A)["reason"]
+        self.assertIn("If it is still running, only mark it again (`python3 scripts/loopx-guard.py dispatch routine:sweep`)", reason)
+        self.assertNotIn("or dispatch again", reason)
+
     def test_inflight_belongs_to_the_dispatching_session(self) -> None:
         self.run_guard("start", "w2", session=A)
         self.run_guard("start", "w5", session=B)

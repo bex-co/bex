@@ -125,7 +125,9 @@ Modes:
     loopx-guard.py start <wN> [--no-listen] [--from N] [--no-routines]
                                 arm a loop for the calling Claude Code session,
                                 limited to items numbered N and up, or to board
-                                work (--no-listen implies --no-routines)
+                                work (--no-listen implies --no-routines).
+                                Started again while its worker runs, it keeps
+                                that worker's mark
     loopx-guard.py end          disarm the calling session's loop (a genuine Exit)
     loopx-guard.py board <wN>   the facts for the next pick (JSON): own CI
                                 failures, ready and waiting items, parked
@@ -1492,6 +1494,7 @@ def cmd_start(workstream: str, listen: bool, limits: Limits) -> None:
             "without a SessionEnd hook (Codex, Antigravity) leaves its mark behind when "
             f"it ends; once you know one has ended, clear its mark with {' or '.join(clears)}."
         )
+    worker = running_worker(read_json(path), workstream)
     write_json(
         path,
         {
@@ -1502,8 +1505,14 @@ def cmd_start(workstream: str, listen: bool, limits: Limits) -> None:
             "routines": limits.routines,
             "blocks": 0,
             "remaining": None,
+            **worker,
         },
     )
+    if worker:
+        print(
+            f"loopx guard: the worker for {worker['inflight']['label']} is still in flight from before this "
+            "start. End the turn and wait for it; run `settle` first if you know it has ended."
+        )
     mode = "listens when drained" if listen else "ends when drained (--no-listen)"
     if str(limits):
         mode += f"; it takes {limits}"
@@ -1514,6 +1523,21 @@ def cmd_start(workstream: str, listen: bool, limits: Limits) -> None:
             f"loopx guard armed for {workstream} (session {path.stem}; {mode}; "
             "no Stop hook outside Claude Code — follow the skill's exit rules)"
         )
+
+
+def running_worker(state: dict, workstream: str) -> dict:
+    """The in-flight mark and baseline in STATE while the worker they are for still runs.
+
+    A loop can be started again in the session that already runs it (a resumed
+    or compacted conversation, a repeated `/loopx`). Dropping the mark then
+    would have the Stop hook ask for a second worker beside the first.
+    """
+    inflight = state.get("inflight")
+    if state.get("workstream") != workstream or not isinstance(inflight, dict) or not inflight.get("label"):
+        return {}
+    if inflight_verdict(inflight, dirty_at_dispatch(state, inflight["label"])) != "running":
+        return {}
+    return {key: state[key] for key in ("inflight", "baseline") if key in state}
 
 
 def cmd_end() -> None:
@@ -1932,7 +1956,9 @@ def cmd_hook() -> None:
         else:
             note = (
                 f"The in-flight mark for {label} ran out without a finished outcome. Check "
-                "on that worker before anything else: verify with `outcome`, or dispatch again. "
+                "on that worker before anything else. If it is still running, only mark it again "
+                f"(`python3 scripts/loopx-guard.py dispatch {label}`) and end the turn; if it has "
+                "ended, verify it with `outcome`. "
             )
 
     listen = state.get("listen", True) is not False
@@ -2105,7 +2131,8 @@ def private_leaks(local: str, remote: str) -> list[str]:
         public = public_items(local)
         public_ids = {item for _, item in public}
         labels = [f"{ws}/{item}" for ws, items in boards.items() for item in items if (ws, item) not in public]
-        # A milestone id is unique across workstreams, so one alone names it too.
+        # Milestones are numbered per workstream, so one alone names a private
+        # item only while no public workstream has that number.
         bare = [item for items in boards.values() for item in items if MILESTONE_NAME.fullmatch(item) and item not in public_ids]
         patterns += [rf"\b{re.escape(name)}\b" for name in sorted({*labels, *bare})]
     leak = re.compile("|".join(patterns))
