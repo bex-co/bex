@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -2589,12 +2590,24 @@ func BoundHealthCheckFailure(message string) string {
 	return boundUTF8(message, HealthCheckFailureMaxLength)
 }
 
-// boundUTF8 is s cut to max bytes on a character boundary.
+// boundUTF8 is s as a text row can store it (valid UTF-8, no NUL), cut to
+// max bytes on a character boundary. The unstorable bytes drop before the
+// cut at any length: a text under the cap kept them, and a text over it
+// kept the NUL, so a health-check result or eviction message quoting one
+// failed its fact's insert (SQLSTATE 22021) on every pass.
 func boundUTF8(s string, max int) string {
+	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "")
 	if len(s) <= max {
 		return s
 	}
-	return strings.ToValidUTF8(s[:max], "")
+	cut := max
+	if cut < 0 {
+		cut = 0
+	}
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // HealthCheckFailureStatus is what the failing health check of one of the
