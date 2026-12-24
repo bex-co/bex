@@ -397,7 +397,7 @@ func (s *Service) handleSetIPAllowList(w http.ResponseWriter, r *http.Request) {
 	// The restart phrase a first enable needs on a Persistence Off store.
 	ctx := core.WithConfirm(r.Context(), r.URL.Query().Get("confirm"))
 	kv, err := s.SetIPAllowList(ctx, r.PathValue("id"), core.AllowListFromCIDRs(req.CIDRs))
-	s.respondKeyValue(w, r, http.StatusOK, kv, err)
+	s.respondKeyValue(w, r, http.StatusOK, kv, core.SetAllowListArgs.Refusal(err, nil))
 }
 
 // handleKeyValueLogs is GET /v1/key-value/{id}/logs (w3/m30). Raw filter

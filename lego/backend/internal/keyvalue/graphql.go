@@ -236,9 +236,9 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"dryRun": gqlutil.Arg(graphql.Boolean),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				allowList := core.AllowListOrCIDRs(
-					gqlutil.AllowList(p.Args["ipAllowListEntries"]), gqlutil.StringList(p.Args["ipAllowList"]))
-				return s.CreateKeyValue(p.Context, CreateKeyValueRequest{
+				entries := gqlutil.AllowList(p.Args["ipAllowListEntries"])
+				allowList := core.AllowListOrCIDRs(entries, gqlutil.StringList(p.Args["ipAllowList"]))
+				kv, err := s.CreateKeyValue(p.Context, CreateKeyValueRequest{
 					Name:            p.Args["name"].(string),
 					OwnerID:         gqlutil.Str(p.Args, "ownerId"),
 					EnvironmentID:   gqlutil.Str(p.Args, "environmentId"),
@@ -251,6 +251,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					IPAllowList:     allowList,
 					DryRun:          gqlutil.Bool(p.Args, "dryRun"),
 				})
+				return kv, core.FieldAllowListArgs.Refusal(err, entries)
 			},
 		},
 		"deleteKeyValue": &graphql.Field{
@@ -322,11 +323,13 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"confirm": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				entries, err := core.RequiredAllowListOrCIDRs(gqlutil.AllowList(p.Args["entries"]), gqlutil.StringList(p.Args["cidrs"]))
+				entries := gqlutil.AllowList(p.Args["entries"])
+				allowList, err := core.RequiredAllowListOrCIDRs(entries, gqlutil.StringList(p.Args["cidrs"]))
 				if err != nil {
 					return nil, s.refuseIPAllowList(p.Context, p.Args["id"].(string), err)
 				}
-				return s.SetIPAllowList(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["id"].(string), entries)
+				kv, err := s.SetIPAllowList(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["id"].(string), allowList)
+				return kv, core.SetAllowListArgs.Refusal(err, entries)
 			},
 		},
 	}

@@ -214,12 +214,13 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"ipAllowListEntries":      gqlutil.Arg(graphql.NewList(graphql.NewNonNull(gqlutil.IPAllowEntryInputType))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.Update(p.Context, p.Args["id"].(string), EnvironmentPatch{
+				e, err := s.Update(p.Context, p.Args["id"].(string), EnvironmentPatch{
 					Name:                    gqlutil.StrPtr(p.Args, "name"),
 					ProtectedStatus:         gqlutil.StrPtr(p.Args, "protectedStatus"),
 					NetworkIsolationEnabled: gqlutil.BoolPtr(p.Args, "networkIsolationEnabled"),
 					IPAllowList:             allowListPtr(p),
 				})
+				return e, core.FieldAllowListArgs.Refusal(err, gqlutil.AllowList(p.Args["ipAllowListEntries"]))
 			},
 		},
 		"deleteEnvironment": &graphql.Field{
@@ -311,8 +312,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"ipAllowListEntries": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(gqlutil.IPAllowEntryInputType))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				entries := core.AllowListOrCIDRs(gqlutil.AllowList(p.Args["ipAllowListEntries"]), gqlutil.StringList(p.Args["ipAllowList"]))
-				return s.SetACL(p.Context, p.Args["id"].(string), p.Args["protectedStatus"].(string), p.Args["networkIsolationEnabled"].(bool), entries)
+				entries := gqlutil.AllowList(p.Args["ipAllowListEntries"])
+				e, err := s.SetACL(p.Context, p.Args["id"].(string), p.Args["protectedStatus"].(string), p.Args["networkIsolationEnabled"].(bool),
+					core.AllowListOrCIDRs(entries, gqlutil.StringList(p.Args["ipAllowList"])))
+				return e, core.FieldAllowListArgs.Refusal(err, entries)
 			},
 		},
 	}

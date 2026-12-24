@@ -749,9 +749,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				replicas := readReplicaArgs(p.Args)
+				entries := gqlutil.AllowList(p.Args["ipAllowListEntries"])
 				public, allowList := CreateExposure(gqlutil.BoolPtr(p.Args, "public"), core.ProvidedAllowListOrCIDRs(
-					gqlutil.AllowList(p.Args["ipAllowListEntries"]), gqlutil.StringList(p.Args["ipAllowList"])))
-				return s.CreatePostgres(p.Context, CreatePostgresRequest{
+					entries, gqlutil.StringList(p.Args["ipAllowList"])))
+				pg, err := s.CreatePostgres(p.Context, CreatePostgresRequest{
 					Name:                   p.Args["name"].(string),
 					OwnerID:                gqlutil.Str(p.Args, "ownerId"),
 					EnvironmentID:          gqlutil.Str(p.Args, "environmentId"),
@@ -771,6 +772,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					DatadogSite:            gqlutil.StrPtr(p.Args, "datadogSite"),
 					DryRun:                 gqlutil.Bool(p.Args, "dryRun"),
 				})
+				return pg, core.FieldAllowListArgs.Refusal(err, entries)
 			},
 		},
 		"deleteDatabase": &graphql.Field{
@@ -970,11 +972,13 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"entries": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(gqlutil.IPAllowEntryInputType))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				entries, err := core.RequiredAllowListOrCIDRs(gqlutil.AllowList(p.Args["entries"]), gqlutil.StringList(p.Args["cidrs"]))
+				entries := gqlutil.AllowList(p.Args["entries"])
+				allowList, err := core.RequiredAllowListOrCIDRs(entries, gqlutil.StringList(p.Args["cidrs"]))
 				if err != nil {
 					return nil, s.refuseIPAllowList(p.Context, p.Args["id"].(string), err)
 				}
-				return s.SetIPAllowList(p.Context, p.Args["id"].(string), entries)
+				pg, err := s.SetIPAllowList(p.Context, p.Args["id"].(string), allowList)
+				return pg, core.SetAllowListArgs.Refusal(err, entries)
 			},
 		},
 		"createDatabaseUser": gqlutil.ArgMutation(databaseUserWithPasswordGQLType, "name", s.CreateUser),

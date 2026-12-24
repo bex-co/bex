@@ -96,6 +96,38 @@ func TestValidateAllowListNamesTheBadEntry(t *testing.T) {
 	}
 }
 
+// AllowListArgs.Refusal restates ValidateAllowList's refusal, whatever wraps
+// it, under the argument the call sent, and passes every other answer through
+// (w34-routine/574).
+func TestAllowListRefusalNamesTheArgumentSent(t *testing.T) {
+	bad := []IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}, {CIDRBlock: "not-a-cidr"}}
+	const notCIDR = " is not a valid CIDR block, such as 203.0.113.0/24"
+	tooMany := make([]IPAllowListEntry, MaxAllowListEntries+1)
+	for _, tc := range []struct {
+		name    string
+		err     error
+		entries []IPAllowListEntry
+		want    string
+	}{
+		{"entries", ValidateAllowList(bad), bad, "bad request: entries[1].cidrBlock" + notCIDR},
+		{"cidrs", ValidateAllowList(bad), nil, "bad request: cidrs[1]" + notCIDR},
+		{"too many entries", ValidateAllowList(tooMany), tooMany, "bad request: entries has 1001 entries; the limit is 1000"},
+		{"too many cidrs", ValidateAllowList(tooMany), nil, "bad request: cidrs has 1001 entries; the limit is 1000"},
+	} {
+		got := SetAllowListArgs.Refusal(tc.err, tc.entries)
+		if got == nil || got.Error() != tc.want || !errors.Is(got, ErrBadRequest) {
+			t.Errorf("%s = %v, want the bad request %q", tc.name, got, tc.want)
+		}
+	}
+	other := BadEntry("readReplicas", 0, "needs a name")
+	if got := SetAllowListArgs.Refusal(other, bad); got != other {
+		t.Errorf("another refusal = %v, want it unchanged", got)
+	}
+	if got := SetAllowListArgs.Refusal(nil, bad); got != nil {
+		t.Errorf("no refusal = %v, want nil", got)
+	}
+}
+
 // round-21 finding 8: the write validator must reject any CIDR the SNI proxies'
 // enforcement parser (netip.ParsePrefix) rejects. net.ParseCIDR accepted a
 // zero-padded prefix length like "10.0.0.0/024" that netip.ParsePrefix refuses,
@@ -144,26 +176,30 @@ func TestValidateAllowListRejectsExcessCardinality(t *testing.T) {
 
 func TestResolveAllowListInputs(t *testing.T) {
 	entries := []IPAllowListEntry{{CIDRBlock: "203.0.113.0/24", Description: "office"}}
-	got, err := ResolveAllowListInputs(entries, true, nil, false)
+	got, err := ResolveAllowListInputs(FieldAllowListArgs, entries, true, nil, false)
 	if err != nil || !reflect.DeepEqual(got, entries) {
 		t.Fatalf("structured only = %+v, %v", got, err)
 	}
-	got, err = ResolveAllowListInputs(nil, false, []string{"192.0.2.0/24"}, true)
+	got, err = ResolveAllowListInputs(FieldAllowListArgs, nil, false, []string{"192.0.2.0/24"}, true)
 	if err != nil || !reflect.DeepEqual(got, []IPAllowListEntry{{CIDRBlock: "192.0.2.0/24"}}) {
 		t.Fatalf("legacy only = %+v, %v", got, err)
 	}
 	got, err = ResolveAllowListInputs(
-		[]IPAllowListEntry{{CIDRBlock: "192.0.2.0/24"}}, true,
+		FieldAllowListArgs, []IPAllowListEntry{{CIDRBlock: "192.0.2.0/24"}}, true,
 		[]string{"192.0.2.0/24"}, true,
 	)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("equivalent dual inputs = %+v, %v", got, err)
 	}
-	_, err = ResolveAllowListInputs(entries, true, []string{"203.0.113.0/24"}, true)
+	_, err = ResolveAllowListInputs(FieldAllowListArgs, entries, true, []string{"203.0.113.0/24"}, true)
 	if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "ipAllowList and ipAllowListEntries are set to conflicting values") {
 		t.Fatalf("description-dropping dual input must conflict with ipAllowList/ipAllowListEntries, got %v", err)
 	}
-	got, err = ResolveAllowListInputs([]IPAllowListEntry{}, true, nil, false)
+	_, err = ResolveAllowListInputs(SetAllowListArgs, entries, true, []string{"203.0.113.0/24"}, true)
+	if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "cidrs and entries are set to conflicting values") {
+		t.Fatalf("a dual input is refused under the arguments the call sent, got %v", err)
+	}
+	got, err = ResolveAllowListInputs(FieldAllowListArgs, []IPAllowListEntry{}, true, nil, false)
 	if err != nil || got == nil || len(got) != 0 {
 		t.Fatalf("explicit structured clear = %#v, %v", got, err)
 	}
@@ -227,7 +263,7 @@ func TestServiceAllowListSaveAndRead(t *testing.T) {
 // An adapter that was sent an empty list hands on an empty list, never nil:
 // nil is the omitted field, and on a service the two differ (w8/m157).
 func TestResolveAllowListInputsKeepsAnEmptyListApartFromAnOmittedOne(t *testing.T) {
-	if got, err := ResolveAllowListInputs(nil, false, nil, false); err != nil || got != nil {
+	if got, err := ResolveAllowListInputs(FieldAllowListArgs, nil, false, nil, false); err != nil || got != nil {
 		t.Errorf("omitted = %#v, %v; want nil", got, err)
 	}
 	for name, got := range map[string][]IPAllowListEntry{
@@ -243,7 +279,7 @@ func TestResolveAllowListInputsKeepsAnEmptyListApartFromAnOmittedOne(t *testing.
 
 func mustResolve(t *testing.T, entries []IPAllowListEntry, entriesSet bool, cidrs []string, cidrsSet bool) []IPAllowListEntry {
 	t.Helper()
-	got, err := ResolveAllowListInputs(entries, entriesSet, cidrs, cidrsSet)
+	got, err := ResolveAllowListInputs(FieldAllowListArgs, entries, entriesSet, cidrs, cidrsSet)
 	if err != nil {
 		t.Fatal(err)
 	}

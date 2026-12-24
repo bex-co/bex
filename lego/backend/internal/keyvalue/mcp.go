@@ -180,7 +180,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			PersistenceMode: in.PersistenceMode,
 			DryRun:          in.DryRun,
 		})
-		return s.mcpKeyValue(ctx, v, err)
+		return s.mcpKeyValue(ctx, v, core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

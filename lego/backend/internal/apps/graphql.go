@@ -981,7 +981,7 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 	}
 	_, entriesSet := args["ipAllowListEntries"]
 	_, cidrsSet := args["ipAllowList"]
-	allowList, err := serviceAllowListInputs(
+	allowList, err := serviceAllowListInputs(core.FieldAllowListArgs,
 		gqlutil.AllowList(args["ipAllowListEntries"]), entriesSet,
 		gqlutil.StringList(args["ipAllowList"]), cidrsSet,
 	)
@@ -2085,7 +2085,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.Create(p.Context, req)
+				v, err := s.Create(p.Context, req)
+				return v, core.FieldAllowListArgs.Refusal(err, gqlutil.AllowList(p.Args["ipAllowListEntries"]))
 			},
 		},
 		// deleteService: delete a service (the delete half of the lifecycle).
@@ -2578,14 +2579,14 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				if !entriesSet && !cidrsSet {
 					return nil, fmt.Errorf("%w: setServiceIpAllowList needs entries or cidrs; an empty list blocks all inbound traffic and the rule 0.0.0.0/0 allows all", core.ErrBadRequest)
 				}
-				entries, err := serviceAllowListInputs(
-					gqlutil.AllowList(p.Args["entries"]), entriesSet,
-					gqlutil.StringList(p.Args["cidrs"]), cidrsSet,
-				)
+				entries := gqlutil.AllowList(p.Args["entries"])
+				allowList, err := serviceAllowListInputs(core.SetAllowListArgs, entries, entriesSet,
+					gqlutil.StringList(p.Args["cidrs"]), cidrsSet)
 				if err != nil {
 					return nil, err
 				}
-				return s.SetIPAllowList(p.Context, p.Args["id"].(string), entries)
+				v, err := s.SetIPAllowList(p.Context, p.Args["id"].(string), allowList)
+				return v, core.SetAllowListArgs.Refusal(err, entries)
 			},
 		},
 		// Static-site edge-rule mutations: replace the whole routes/headers list

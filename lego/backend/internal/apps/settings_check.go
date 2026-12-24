@@ -1084,7 +1084,7 @@ func (s *Service) checkSourcePatch(ctx context.Context, a *appv1alpha1.App, patc
 // flat CIDR form reads ["0.0.0.0/0"] for a service nobody restricted and
 // cannot carry descriptions, so writing back what it read is Render's default
 // rule (core.ServiceAllowListFromCIDRs), not a rule saved as written (w8/284).
-func serviceAllowListInputs(entries []core.IPAllowListEntry, entriesSet bool, cidrs []string, cidrsSet bool) ([]core.IPAllowListEntry, error) {
+func serviceAllowListInputs(args core.AllowListArgs, entries []core.IPAllowListEntry, entriesSet bool, cidrs []string, cidrsSet bool) ([]core.IPAllowListEntry, error) {
 	if cidrsSet {
 		flat := core.ProvidedAllowList(core.ServiceAllowListFromCIDRs(cidrs))
 		// Alone, or beside the entries it was read with.
@@ -1092,7 +1092,7 @@ func serviceAllowListInputs(entries []core.IPAllowListEntry, entriesSet bool, ci
 			return flat, nil
 		}
 	}
-	return core.ResolveAllowListInputs(entries, entriesSet, cidrs, cidrsSet)
+	return core.ResolveAllowListInputs(args, entries, entriesSet, cidrs, cidrsSet)
 }
 
 // serviceAllowListPatch is serviceAllowListInputs in update_service's pointer

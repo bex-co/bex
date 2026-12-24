@@ -248,7 +248,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			DryRun:                 in.DryRun,
 		})
 		if err != nil {
-			return nil, renderPostgres{}, err
+			return nil, renderPostgres{}, core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries)
 		}
 		return nil, s.renderOnePostgres(ctx, v), nil
 	})

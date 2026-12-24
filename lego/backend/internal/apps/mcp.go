@@ -568,7 +568,7 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 	if err != nil {
 		return CreateRequest{}, err
 	}
-	allowList, err := serviceAllowListInputs(a.IPAllowListEntries, a.IPAllowListEntries != nil, a.IPAllowList, a.IPAllowList != nil)
+	allowList, err := serviceAllowListInputs(core.FieldAllowListArgs, a.IPAllowListEntries, a.IPAllowListEntries != nil, a.IPAllowList, a.IPAllowList != nil)
 	if err != nil {
 		return CreateRequest{}, err
 	}
@@ -929,7 +929,7 @@ func (a createStaticSiteArgs) createRequest(ctx context.Context) (CreateRequest,
 	if err := checkMCPRootDir(a.RootDir); err != nil {
 		return CreateRequest{}, err
 	}
-	allowList, err := serviceAllowListInputs(a.IPAllowListEntries, a.IPAllowListEntries != nil, a.IPAllowList, a.IPAllowList != nil)
+	allowList, err := serviceAllowListInputs(core.FieldAllowListArgs, a.IPAllowListEntries, a.IPAllowListEntries != nil, a.IPAllowList, a.IPAllowList != nil)
 	if err != nil {
 		return CreateRequest{}, err
 	}
@@ -1143,7 +1143,8 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
 		}
-		return s.createdServiceResult(ctx)(s.Create(ctx, req))
+		v, err := s.Create(ctx, req)
+		return s.createdServiceResult(ctx)(v, core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))
 	}, createWebServiceArgs.checkRuntime, createWebServiceArgs.checkNativeCommands, createWebServiceArgs.checkHealthCheckPath)
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -1190,7 +1191,8 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
 		}
-		return s.createdServiceResult(ctx)(s.Create(ctx, req))
+		v, err := s.Create(ctx, req)
+		return s.createdServiceResult(ctx)(v, core.FieldAllowListArgs.Refusal(err, in.IPAllowListEntries))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

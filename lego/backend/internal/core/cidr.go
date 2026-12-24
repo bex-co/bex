@@ -17,6 +17,7 @@ limitations under the License.
 package core
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -40,14 +41,65 @@ import (
 // field is the argument the caller sent the list as, which a refusal names.
 func ValidateCIDRs(field string, cidrs []string) error {
 	if len(cidrs) > MaxAllowListEntries {
-		return fmt.Errorf("%w: %s has %d entries; the limit is %d", ErrBadRequest, field, len(cidrs), MaxAllowListEntries)
+		return &allowListError{field: field, tooMany: len(cidrs)}
 	}
 	for i, c := range cidrs {
 		if _, err := netip.ParsePrefix(c); err != nil {
-			return BadEntry(field, i, "is not a valid CIDR block, such as 203.0.113.0/24")
+			return &allowListError{field: field, index: i}
 		}
 	}
 	return nil
+}
+
+// allowListError is ValidateCIDRs' refusal, a bad request. It keeps what is
+// wrong apart from the argument it names, so an adapter can restate a
+// service's refusal under the argument the call sent (AllowListArgs.Refusal).
+type allowListError struct {
+	field   string // the argument the list was sent as
+	member  string // ".cidrBlock" when that argument's entries are objects
+	index   int    // the entry that is no CIDR block
+	tooMany int    // the list's length when that is what is wrong, else 0
+}
+
+func (e *allowListError) Error() string {
+	if e.tooMany > 0 {
+		return fmt.Sprintf("%v: %s has %d entries; the limit is %d", ErrBadRequest, e.field, e.tooMany, MaxAllowListEntries)
+	}
+	return fmt.Sprintf("%v: %s[%d]%s is not a valid CIDR block, such as 203.0.113.0/24", ErrBadRequest, e.field, e.index, e.member)
+}
+
+func (e *allowListError) Unwrap() error { return ErrBadRequest }
+
+// AllowListArgs names the two arguments a write takes one rule set in: Entries,
+// {cidrBlock, description} objects, and CIDRs, plain strings. Entries wins when
+// both are sent (AllowListOrCIDRs).
+type AllowListArgs struct{ Entries, CIDRs string }
+
+var (
+	// FieldAllowListArgs is the pair where the list is one setting among
+	// several: the GraphQL and MCP creates and the environment mutations.
+	FieldAllowListArgs = AllowListArgs{Entries: "ipAllowListEntries", CIDRs: "ipAllowList"}
+	// SetAllowListArgs is the pair of a write whose one job is to replace the
+	// list: the set*IpAllowList mutations and REST's PUT …/ip-allow-list.
+	SetAllowListArgs = AllowListArgs{Entries: "entries", CIDRs: "cidrs"}
+)
+
+// Refusal restates err under the argument the call sent the rule set in, when
+// err is ValidateAllowList's, which says ipAllowList whatever the call sent
+// (w34-routine/574). Every other error, and nil, is returned as it is. An
+// adapter passes it what the service answered, so the access check still comes
+// before any judgment of the list.
+func (a AllowListArgs) Refusal(err error, entries []IPAllowListEntry) error {
+	var bad *allowListError
+	if !errors.As(err, &bad) {
+		return err
+	}
+	named := *bad
+	named.field, named.member = a.CIDRs, ""
+	if entries != nil {
+		named.field, named.member = a.Entries, ".cidrBlock"
+	}
+	return &named
 }
 
 // IPAllowListEntry is Render's ipAllowList wire shape (components.schemas
@@ -229,11 +281,11 @@ func RequiredAllowListOrCIDRs(entries []IPAllowListEntry, cidrs []string) ([]IPA
 }
 
 // ResolveAllowListInputs resolves adapters that expose both the structured
-// and legacy flat forms. One provided form is used directly; equivalent dual
-// inputs are accepted; conflicting dual inputs are a bad request rather than
-// silently dropping descriptions or CIDRs.
-func ResolveAllowListInputs(entries []IPAllowListEntry, entriesSet bool, cidrs []string, cidrsSet bool) ([]IPAllowListEntry, error) {
-	return resolveAllowListInputs(entries, entriesSet, cidrs, cidrsSet, "ipAllowList", "ipAllowListEntries")
+// and legacy flat forms, named args. One provided form is used directly;
+// equivalent dual inputs are accepted; conflicting dual inputs are a bad
+// request rather than silently dropping descriptions or CIDRs.
+func ResolveAllowListInputs(args AllowListArgs, entries []IPAllowListEntry, entriesSet bool, cidrs []string, cidrsSet bool) ([]IPAllowListEntry, error) {
+	return resolveAllowListInputs(entries, entriesSet, cidrs, cidrsSet, args.CIDRs, args.Entries)
 }
 
 func resolveAllowListInputs(entries []IPAllowListEntry, entriesSet bool, cidrs []string, cidrsSet bool, firstField, secondField string) ([]IPAllowListEntry, error) {

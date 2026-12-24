@@ -387,7 +387,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return
 		}
 		pg, err := s.SetIPAllowList(r.Context(), r.PathValue("id"), core.AllowListFromCIDRs(req.CIDRs))
-		s.respondPostgres(w, r, http.StatusOK, pg, err)
+		s.respondPostgres(w, r, http.StatusOK, pg, core.SetAllowListArgs.Refusal(err, nil))
 	})
 	mux.HandleFunc("GET "+base+"/{id}/users", core.HandleByID(s.ListUsers))
 	mux.HandleFunc("GET "+base+"/{id}/credentials", core.HandleByID(s.ListCredentials))

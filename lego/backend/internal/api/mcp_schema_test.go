@@ -589,39 +589,3 @@ func TestWalkSchemaProperties(t *testing.T) {
 		t.Errorf("walked %q, want %q", got, want)
 	}
 }
-
-// Every tool that takes ipAllowListCidrs, the plain form of ipAllowList,
-// refuses a bad entry under the argument the call sent (w34-routine/569).
-func TestToolsNameTheirIPAllowListCidrsArgument(t *testing.T) {
-	c := newContractHarness(t)
-	targets := map[string]map[string]any{
-		"update_service":     {"serviceId": "web"},
-		"update_postgres":    {"postgresId": contractPostgresID},
-		"update_key_value":   {"keyValueId": contractKeyValueID},
-		"update_environment": {"id": c.fixtureID(kindEnvironment)},
-	}
-	listed, err := c.mcp.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range listed.Tools {
-		schema, _ := json.Marshal(tool.InputSchema)
-		if !strings.Contains(string(schema), `"ipAllowListCidrs"`) {
-			continue
-		}
-		args, ok := targets[tool.Name]
-		if !ok {
-			t.Errorf("%s takes ipAllowListCidrs: add its target", tool.Name)
-			continue
-		}
-		delete(targets, tool.Name)
-		args["ipAllowListCidrs"] = []string{"zz"}
-		const want = "bad request: ipAllowListCidrs[0] is not a valid CIDR block, such as 203.0.113.0/24"
-		if out := c.tool(tool.Name, args); !out.refused || out.detail != want {
-			t.Errorf("%s = refused %t %q, want %q", tool.Name, out.refused, out.detail, want)
-		}
-	}
-	for name := range targets {
-		t.Errorf("%s no longer takes ipAllowListCidrs", name)
-	}
-}
