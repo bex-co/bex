@@ -253,12 +253,15 @@ func effectiveBackupServerName(d *appv1alpha1.Database) string {
 }
 
 // RecoveryInfo returns the recovery window + backup list for a managed Postgres.
-// A no-backup plan returns {enabled:false} rather than an error.
+// A no-backup plan returns {enabled:false} rather than an error. The recovery
+// state is the primary's, shared by its replicas: a replica id resolves to
+// its primary, as ListExports and the other replica-addressed reads do.
 func (s *Service) RecoveryInfo(ctx context.Context, name string) (RecoveryInfoView, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
+	target, err := s.resolveLiveTarget(ctx, core.RelCanView, name)
 	if err != nil {
 		return RecoveryInfoView{}, err
 	}
+	d := target.db
 	info := RecoveryInfoView{Enabled: d.Status.BackupsEnabled, Backups: []BackupView{}}
 	if !info.Enabled {
 		return info, nil
