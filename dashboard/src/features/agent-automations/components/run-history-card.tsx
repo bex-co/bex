@@ -156,9 +156,9 @@ export function RunHistoryCard({
 }
 
 /**
- * A run's error, or, for a started run whose session's sandbox did not start,
- * why (w10/m497): the run itself did not fail, so it carries no error of its
- * own.
+ * A run's error, or, for a started run whose session's sandbox did not start
+ * (w10/m497) or whose turn ended on a limit (w36/040), why: the run itself did
+ * not fail, so it carries no error of its own.
  */
 function RunError({
   error,
@@ -169,11 +169,11 @@ function RunError({
 }) {
   const { t } = useTranslations();
   if (error) return <span className="text-destructive">{error}</span>;
-  if (status?.kind !== "did_not_start") return "—";
+  if (!status || status.kind === "waiting") return "—";
   return (
     <span
       className="text-destructive"
-      data-testid="run-start-cause"
+      data-testid="run-session-cause"
       data-cause={status.cause}
     >
       {t(`agentSessions.failureCause.${status.cause}`)}

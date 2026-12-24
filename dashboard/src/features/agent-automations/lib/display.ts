@@ -3,11 +3,15 @@
 // tests share one decision.
 
 import {
-  parseSandboxStartFailureCause,
+  parseFailureCause,
   SANDBOX_CAPACITY,
   sandboxStartFailureCause,
+  turnLimitCause,
 } from "@/features/agent-sessions/lib/mapper";
-import type { SandboxStartFailureCause } from "@/features/agent-sessions/types";
+import type {
+  SandboxStartFailureCause,
+  TurnLimitCause,
+} from "@/features/agent-sessions/types";
 
 export type OutcomeBadgeVariant =
   "success" | "secondary" | "outline" | "destructive";
@@ -56,11 +60,13 @@ export function outcomeDisplay(outcome: string): OutcomeDisplay & {
  * Where a started run's session stands when that, not the run's outcome, is
  * the news (ADR047 § w10/m497): it waits for a sandbox machine, so the run is
  * queued, not dropped; or its sandbox did not start for a cause on bex's side
- * (`SANDBOX_START_FAILED`), which is not a broken template (`failed_create`).
+ * (`SANDBOX_START_FAILED`), which is not a broken template (`failed_create`);
+ * or its turn ended on a limit (w36/040), so its work is cut short.
  */
 export type RunSessionStatus =
   | { kind: "waiting" }
-  | { kind: "did_not_start"; cause: SandboxStartFailureCause };
+  | { kind: "did_not_start"; cause: SandboxStartFailureCause }
+  | { kind: "limit_reached"; cause: TurnLimitCause };
 
 export function runSessionStatus(run: {
   outcome: string;
@@ -76,16 +82,17 @@ export function runSessionStatus(run: {
   if (session.state === "working" && session.waitingFor === SANDBOX_CAPACITY) {
     return { kind: "waiting" };
   }
-  // The session page's own rule; a failed state is the failed phase.
-  const cause =
-    session.state === "failed"
-      ? sandboxStartFailureCause({
-          phase: "failed",
-          failureReasonCode: session.failureReasonCode ?? null,
-          failureCause: parseSandboxStartFailureCause(session.failureCause),
-        })
-      : null;
-  return cause ? { kind: "did_not_start", cause } : null;
+  if (session.state !== "failed") return null;
+  // The session page's own rules; a failed state is the failed phase.
+  const view = {
+    phase: "failed",
+    failureReasonCode: session.failureReasonCode ?? null,
+    failureCause: parseFailureCause(session.failureCause),
+  } as const;
+  const startCause = sandboxStartFailureCause(view);
+  if (startCause) return { kind: "did_not_start", cause: startCause };
+  const limit = turnLimitCause(view);
+  return limit ? { kind: "limit_reached", cause: limit } : null;
 }
 
 /** The platform's pause reasons (ADR101 D3, D4): badge text and detail explanation. */

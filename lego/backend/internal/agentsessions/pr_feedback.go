@@ -46,7 +46,9 @@ const (
 	feedbackBatch        = 20
 	// maxCIAutoSteers stops automatic CI steers after this many turns in a
 	// row that delivered only CI failures (ADR047 D11), against a runaway
-	// fix loop; any other turn in between restarts the count.
+	// fix loop; any other turn in between restarts the count. By 2026-12-24
+	// three of 108 runs of such turns had reached it and none had gone on to
+	// be refused a fourth (ADR047 § w36/040).
 	maxCIAutoSteers = 3
 	// maxFeedbackBodyBytes bounds one queued item (the column holds 60,000).
 	maxFeedbackBodyBytes = 20000

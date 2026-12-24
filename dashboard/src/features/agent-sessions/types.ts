@@ -133,6 +133,22 @@ export const SANDBOX_START_FAILURE_CAUSES = [
 export type SandboxStartFailureCause =
   (typeof SANDBOX_START_FAILURE_CAUSES)[number];
 
+/**
+ * The limit a turn ended on, beside `AGENT_SESSION_TURN_LIMIT_REACHED` (ADR047
+ * § w36/040): bex's bound on the turn, on a stretch without progress or on one
+ * tool call, or the model's output limit or the agent's limit of model
+ * requests.
+ */
+export const TURN_LIMIT_CAUSES = [
+  "turn_timeout",
+  "no_progress",
+  "tool_call_timeout",
+  "max_tokens",
+  "max_turn_requests",
+] as const;
+
+export type TurnLimitCause = (typeof TURN_LIMIT_CAUSES)[number];
+
 /** How a turn's sandbox was obtained (backend Delivery* constants). */
 export type AgentSessionDeliveryMode = "resume" | "redispatch";
 
@@ -308,10 +324,11 @@ export interface AgentSessionView {
    */
   failureReasonCode: string | null;
   /**
-   * Why a failed start failed, beside `SANDBOX_START_FAILED` only (w10/m497);
-   * null otherwise, and for a cause this dashboard does not know.
+   * Why a failed start failed, beside `SANDBOX_START_FAILED` (w10/m497), or
+   * the limit a turn ended on (w36/040); null otherwise, and for a cause this
+   * dashboard does not know.
    */
-  failureCause: SandboxStartFailureCause | null;
+  failureCause: SandboxStartFailureCause | TurnLimitCause | null;
   /**
    * What the turn waits for before it can start (w10/m497): a sandbox machine,
    * while the pool has no room. The phase stays creating or redispatching and

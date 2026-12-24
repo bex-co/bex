@@ -896,7 +896,8 @@ func (p *parser) agentSessions(cfg *Config) {
 	// 4h-hang bug this fixes).
 	cfg.AgentTurnTimeout = p.defaultedDuration("BEX_AGENT_TURN_TIMEOUT", 30*time.Minute)
 	// A turn fails once it has made no progress this long (the ceiling above
-	// stays), and one tool call may pause that clock only so long.
+	// stays), and one tool call may pause that clock only so long. How far real
+	// turns stay from the three bounds: ADR047 § w36/040, measured 2026-12-24.
 	cfg.AgentTurnIdleTimeout = p.defaultedDuration("BEX_AGENT_TURN_IDLE_TIMEOUT", 30*time.Minute)
 	cfg.AgentToolCallTimeout = p.defaultedDuration("BEX_AGENT_TOOL_CALL_TIMEOUT", 2*time.Hour)
 	// The Completer's retry window for transient status-read failures (a node

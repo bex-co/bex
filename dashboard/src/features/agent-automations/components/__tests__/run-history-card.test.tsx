@@ -157,6 +157,15 @@ describe("RunHistoryCard", () => {
             sessionId: "ags-ok",
             session: session({ state: "succeeded" }),
           }),
+          run({
+            fireAt: "2026-11-07T08:59:00Z",
+            sessionId: "ags-limit",
+            session: session({
+              state: "failed",
+              failureReasonCode: "AGENT_SESSION_TURN_LIMIT_REACHED",
+              failureCause: "turn_timeout",
+            }),
+          }),
         ])}
       />,
     );
@@ -169,11 +178,11 @@ describe("RunHistoryCard", () => {
     expect(
       within(rows[0]).getByRole("link", { name: "Open session" }),
     ).toHaveAttribute("href", "/agents/ags-wait");
-    expect(within(rows[0]).queryByTestId("run-start-cause")).toBeNull();
+    expect(within(rows[0]).queryByTestId("run-session-cause")).toBeNull();
 
     expect(badge(1)).toHaveTextContent("Didn't start");
     expect(badge(1)).toHaveAttribute("data-run-session", "did_not_start");
-    expect(within(rows[1]).getByTestId("run-start-cause")).toHaveTextContent(
+    expect(within(rows[1]).getByTestId("run-session-cause")).toHaveTextContent(
       "No sandbox machine had room",
     );
 
@@ -186,6 +195,12 @@ describe("RunHistoryCard", () => {
     // A session that started reads as the run's outcome alone.
     expect(badge(3)).toHaveTextContent("Started");
     expect(badge(3)).not.toHaveAttribute("data-run-session");
+
+    // One whose turn ended on a limit started, and its error names the limit.
+    expect(badge(4)).toHaveTextContent("Started");
+    expect(within(rows[4]).getByTestId("run-session-cause")).toHaveTextContent(
+      "The turn ran for as long as one may",
+    );
   });
 
   it("pages with a cursor button only while more runs exist", async () => {

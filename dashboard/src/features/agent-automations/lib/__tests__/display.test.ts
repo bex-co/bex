@@ -71,6 +71,23 @@ describe("runSessionStatus", () => {
     expect(failed("solar_flare")).toMatchObject({ cause: "unknown" });
   });
 
+  it("reads a started run whose turn ended on a limit as limit-reached, with the limit", () => {
+    const failed = (failureCause: string | null) =>
+      runSessionStatus({
+        outcome: "started",
+        session: session({
+          state: "failed",
+          failureReasonCode: "AGENT_SESSION_TURN_LIMIT_REACHED",
+          failureCause,
+        }),
+      });
+    expect(failed("turn_timeout")).toEqual({
+      kind: "limit_reached",
+      cause: "turn_timeout",
+    });
+    expect(failed("solar_flare")).toBeNull();
+  });
+
   it("is nothing for any other run or session", () => {
     // A broken template never started a session.
     expect(

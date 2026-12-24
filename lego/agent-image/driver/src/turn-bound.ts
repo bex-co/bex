@@ -15,6 +15,7 @@
  */
 
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
+import { TurnLimitError } from "./errors.js";
 
 export interface TurnBoundOptions {
   // idleMs: how long the turn may make no progress (BEX_AGENT_TURN_IDLE_TIMEOUT_MS).
@@ -25,7 +26,14 @@ export interface TurnBoundOptions {
   // ceilingMs: the hard wall-clock bound (BEX_AGENT_TURN_TIMEOUT_MS).
   ceilingMs: number;
   // onExpire runs once, with the error the turn fails with.
-  onExpire: (error: Error) => void;
+  onExpire: (error: TurnLimitError) => void;
+}
+
+// shortDuration prints a limit in its largest whole unit: 4h, 30m, 200ms.
+function shortDuration(ms: number): string {
+  if (ms % 3_600_000 === 0) return `${ms / 3_600_000}h`;
+  if (ms % 60_000 === 0) return `${ms / 60_000}m`;
+  return ms % 1_000 === 0 ? `${ms / 1_000}s` : `${ms}ms`;
 }
 
 // TurnBound is one turn's limits. The turn fails when it stops making
@@ -41,13 +49,18 @@ export interface TurnBoundOptions {
 // while the commands it started use the CPU they hold the idle clock, for at
 // most toolCallMs past the agent's last progress.
 //
+// Measured on 2026-12-24 (ADR047 § w36/040): with Muse Spark 1.3, Muse Ember
+// 1.1 and DeepSeek V4.1 Flash no model exchange lasted over 17 minutes, so no
+// silent thinking came near idleMs. The current Claude models had too few turns
+// to say.
+//
 // Progress only stamps a time; the idle timer re-arms itself for the
 // remaining quiet time when it fires, so a streaming turn costs no timer
 // churn per chunk.
 export class TurnBound {
   readonly #idleMs: number;
   readonly #toolCallMs: number;
-  readonly #onExpire: (error: Error) => void;
+  readonly #onExpire: (error: TurnLimitError) => void;
   readonly #ceilingTimer: ReturnType<typeof setTimeout>;
   // Running tool calls by id, with when each started.
   readonly #toolCalls = new Map<string, number>();
@@ -63,7 +76,13 @@ export class TurnBound {
     this.#onExpire = options.onExpire;
     this.#lastProgress = Date.now();
     this.#ceilingTimer = setTimeout(
-      () => this.#expire(new Error(`ACP turn exceeded ${options.ceilingMs}ms`)),
+      () =>
+        this.#expire(
+          new TurnLimitError(
+            "turn_timeout",
+            `The turn was stopped at its ${shortDuration(options.ceilingMs)} time limit`,
+          ),
+        ),
       options.ceilingMs,
     );
     this.#armIdle(this.#idleMs);
@@ -139,7 +158,10 @@ export class TurnBound {
         Date.now() - Math.max(this.#lastProgress, this.#lastActivity);
       if (quietMs >= this.#idleMs) {
         this.#expire(
-          new Error(`ACP turn made no progress for ${this.#idleMs}ms`),
+          new TurnLimitError(
+            "no_progress",
+            `The turn was stopped because the agent made no progress for ${shortDuration(this.#idleMs)}`,
+          ),
         );
         return;
       }
@@ -156,13 +178,16 @@ export class TurnBound {
     this.#toolTimer = setTimeout(
       () =>
         this.#expire(
-          new Error(`ACP tool call ran longer than ${this.#toolCallMs}ms`),
+          new TurnLimitError(
+            "tool_call_timeout",
+            `The turn was stopped because one tool call ran longer than ${shortDuration(this.#toolCallMs)}`,
+          ),
         ),
       Math.max(0, oldest + this.#toolCallMs - Date.now()),
     );
   }
 
-  #expire(error: Error): void {
+  #expire(error: TurnLimitError): void {
     if (this.#stopped) return;
     this.stop();
     this.#onExpire(error);

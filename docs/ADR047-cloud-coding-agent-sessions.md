@@ -708,6 +708,37 @@ On 2026-12-14 four scheduled runs failed while the model provider answered 503, 
 - **Where users meet it.** The automation email and the dashboard's callout show the sentence, and on an automation's session the callout adds that the next scheduled run happens as usual. Both leave an HTML page out of any other reason, which covers sessions that failed before this.
 - **A request the model declines fails the turn (w36/m1151, 2026-12-23).** ACP ends such a prompt with the stop reason `refusal`, not an error, and the reply is empty or cut short; the driver used to record the turn as completed. It now fails the turn with "The model declined this request, so the turn stopped. Rephrase it, or run it in a new session on another model.", sends no delivery or result reminder to the model that declined, and records what the checkout still held, as for any failed turn. The provider's explanation, when it gives one, is in the transcript. There is no code for it.
 
+### w36/040 — a turn that ends on a limit says so, and the limits measured (2026-12-24)
+
+A turn that ran into one of bex's limits read as any other failure ("ACP turn exceeded 14400000ms"), and one whose model or agent stopped at a limit of its own read as completed. Devin gives a session that stopped for a limit its own typed reason (`status_detail`: `inactivity`, `usage_limit_exceeded`, … in [its v3 API](https://docs.devin.ai/api-reference/v3/sessions/get-organizations-session), read 2026-12-24). bex now does the same with `failureReasonCode: AGENT_SESSION_TURN_LIMIT_REACHED`, on REST, GraphQL, MCP, `bex agent` and the dashboard.
+
+| `failureCause` | The turn ended because | Value |
+| --- | --- | --- |
+| `turn_timeout` | it ran up to its ceiling | `BEX_AGENT_TURN_TIMEOUT`: 4 h in production, 30 min by default |
+| `no_progress` | the agent made no progress for that long | `BEX_AGENT_TURN_IDLE_TIMEOUT`: 30 min |
+| `tool_call_timeout` | one tool call ran longer than that | `BEX_AGENT_TOOL_CALL_TIMEOUT`: 2 h |
+| `max_tokens` | the model's reply was cut short at its output limit (ACP's stop reason) | the model's or the agent's own |
+| `max_turn_requests` | the agent stopped at its own limit of model requests (ACP's stop reason) | the agent's own; bex sets none |
+
+- **A cut-short prompt fails the turn.** `max_tokens` and `max_turn_requests` arrive as a normal answer. The driver still sends the result and delivery reminders, so the work so far is pushed, and then fails the turn, even when the agent answers a reminder normally: what the turn set out to do was cut short. A pull request it opened stays on the session.
+- **The sentence** names the limit and its value and says to send a message to continue or to wait for the automation's next run. The dashboard's callout is headed "Turn stopped at a limit" and names the limit in the viewer's language, as an automation's run history does.
+- **The code is the sandbox's own word,** like a setup failure's: it says how that sandbox's own turn ended, and nothing is decided by it. bex-api takes only the five causes above and drops any other word.
+
+**What the limits meet in practice.** Read on 2026-12-24 from the turns bex's own workspaces ran since the ceiling was raised on 2026-11-11, from `agent_session_turns` and `agent_model_usage_events` alone. An exchange is one model request, so a stretch of thinking, empty or not, is never longer than one; the time between two is mostly the agent's tools.
+
+| Model | Turns | Median turn | p99 | Longest | Longest exchange | Longest time between two |
+| --- | --- | --- | --- | --- | --- | --- |
+| Muse Spark 1.3 | 872 | 11 min | 64 min | 141 min | 4 min | 5 min |
+| Muse Ember 1.1 | 260 | 8 min | 24 min | 30 min | 16 min | 10 min |
+| DeepSeek V4.1 Flash, on Claude Code | 82 | 18 min | 159 min | 215 min | 16 min | 14 min |
+| Claude Sonnet 5.5 | 15 | 1 min | 5 min | 5 min | 32 s | 12 s |
+| Claude Opus 5.5 | 1 | 12 s | – | 12 s | 3 s | – |
+
+- **bex's three bounds stay as they are.** No turn has reached the 4 h ceiling, and none of the sessions whose last turn failed did so on a bound. The one no-progress failure known since then, on 2026-11-18, stopped an agent that was working, and w10/016 (above) fixed that. Nothing shows a bound too low, and only a hang would show one too high.
+- **CI-failure turns in a row (D11's limit of 3):** of 108 runs of such turns, 99 ended after one, 6 after two and 3 after three, and none was refused a fourth. The limit stays.
+- **Not stored before this:** which limit ended a turn, once a later turn of the same session replaced the sentence; ACP's stop reasons; and the time of each ACP update (a transcript row carries the time bex-api read it), so the longest gap between two updates cannot be read. Two exchanges, both DeepSeek's, ended at exactly 32,000 output tokens, and in both the turn went on for over an hour.
+- **The current Claude models have too few turns to set a value by.** Their longest stretch of empty thinking, and which effort level costs least per finished task, need paid runs, which wait for a budget (w36/040).
+
 ## Alternatives considered
 
 - **Per-request ("premium requests") billing** — rejected; retired by its inventor effective 2026-06-01 (four stale premium-request claims were refuted 0-3/1-2 in verification; any source describing multipliers as current is outdated).

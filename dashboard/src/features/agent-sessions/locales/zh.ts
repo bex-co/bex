@@ -521,6 +521,31 @@ const zhAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Failed-start cause line — the sandbox did not start for a cause on bex's side that bex-api could not name (w10/m497)",
   },
+  "agentSessions.failureCause.turn_timeout": {
+    message: "本轮已达到最长运行时间",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the turn ran up to its wall-clock ceiling (w36/040)",
+  },
+  "agentSessions.failureCause.no_progress": {
+    message: "智能体不再有进展",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — no update from the agent for as long as a turn may go without one (w36/040)",
+  },
+  "agentSessions.failureCause.tool_call_timeout": {
+    message: "一次工具调用耗时过长",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — one tool call ran longer than one may (w36/040)",
+  },
+  "agentSessions.failureCause.max_tokens": {
+    message: "模型的回复达到输出上限",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the model cut its reply short at its output limit (w36/040)",
+  },
+  "agentSessions.failureCause.max_turn_requests": {
+    message: "智能体达到模型请求次数上限",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the agent stopped at its own limit of model requests in one turn (w36/040)",
+  },
   "agentSessions.provisioning": {
     message: "正在启动沙箱…",
     description:
@@ -1620,6 +1645,11 @@ const zhAgentSessions: Record<string, TranslationEntry> = {
     message: "该自动化的下一次定时运行会照常进行。",
     description:
       "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
+  "agentSessions.failureLimitTitle": {
+    message: "本轮因达到上限而停止",
+    description:
+      "Failure callout heading when the turn ended on one of its limits, not on a fault (AGENT_SESSION_TURN_LIMIT_REACHED, w36/040)",
   },
   "agentSessions.failureSetupTitle": {
     message: "仓库设置失败",

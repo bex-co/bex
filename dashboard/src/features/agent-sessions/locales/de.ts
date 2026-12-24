@@ -523,6 +523,31 @@ const deAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Failed-start cause line — the sandbox did not start for a cause on bex's side that bex-api could not name (w10/m497)",
   },
+  "agentSessions.failureCause.turn_timeout": {
+    message: "Der Durchgang hat die maximale Laufzeit erreicht",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the turn ran up to its wall-clock ceiling (w36/040)",
+  },
+  "agentSessions.failureCause.no_progress": {
+    message: "Der Agent machte keinen Fortschritt mehr",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — no update from the agent for as long as a turn may go without one (w36/040)",
+  },
+  "agentSessions.failureCause.tool_call_timeout": {
+    message: "Ein Tool-Aufruf dauerte zu lange",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — one tool call ran longer than one may (w36/040)",
+  },
+  "agentSessions.failureCause.max_tokens": {
+    message: "Die Antwort des Modells hat ihr Ausgabelimit erreicht",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the model cut its reply short at its output limit (w36/040)",
+  },
+  "agentSessions.failureCause.max_turn_requests": {
+    message: "Der Agent hat sein Limit an Modellanfragen erreicht",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the agent stopped at its own limit of model requests in one turn (w36/040)",
+  },
   "agentSessions.provisioning": {
     message: "Sandbox wird gestartet…",
     description:
@@ -1727,6 +1752,11 @@ const deAgentSessions: Record<string, TranslationEntry> = {
       "Der nächste geplante Lauf der Automatisierung findet wie gewohnt statt.",
     description:
       "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
+  "agentSessions.failureLimitTitle": {
+    message: "Durchgang an einem Limit beendet",
+    description:
+      "Failure callout heading when the turn ended on one of its limits, not on a fault (AGENT_SESSION_TURN_LIMIT_REACHED, w36/040)",
   },
   "agentSessions.failureSetupTitle": {
     message: "Repository-Setup fehlgeschlagen",

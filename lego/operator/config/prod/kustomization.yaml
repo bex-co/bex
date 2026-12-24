@@ -304,7 +304,8 @@ patches:
       # routine room to finish. It is only the ceiling: a turn that stops
       # making progress fails at the inactivity bound
       # (BEX_AGENT_TURN_IDLE_TIMEOUT, default 30m), and one hung tool call at
-      # BEX_AGENT_TOOL_CALL_TIMEOUT (default 2h).
+      # BEX_AGENT_TOOL_CALL_TIMEOUT (default 2h). The longest turn since, on
+      # DeepSeek V4.1 Flash, took 3h35m (ADR047 § w36/040, 2026-12-24).
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:

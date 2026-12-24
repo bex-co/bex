@@ -151,6 +151,32 @@ test("a turn the model refuses fails by name, with no nudge", async () => {
   assert.equal(status.git.dirty, true);
 });
 
+// ACP answers a prompt cut short at the model's output limit, or at the agent's
+// limit of model requests, as it answers a finished one. The nudge still goes
+// out, so the work so far is delivered, but the turn is not a success.
+for (const [limit, sentence] of [
+  ["max_tokens", /^The model's reply reached its output limit/],
+  ["max_turn_requests", /^The agent reached its limit of model requests/],
+] as const) {
+  test(`a turn cut short at ${limit} delivers its work and fails by that name`, async () => {
+    const { config, remote, promptsLog } =
+      await repoSession("dirty-then-deliver");
+    config.agentEnv.ACP_FIXTURE_STOP_REASON = limit;
+    await assert.rejects(
+      runHeadlessTurn(config, childEnv(config), new UIMessageStreamHub()),
+      { message: sentence },
+    );
+    assert.equal((await promptsSent(promptsLog)).length, 2, "one nudge");
+    const status = JSON.parse(await readFile(config.statusPath, "utf8"));
+    assert.equal(status.state, "failed");
+    assert.match(status.error, sentence);
+    assert.equal(status.code, "AGENT_SESSION_TURN_LIMIT_REACHED");
+    assert.equal(status.cause, limit);
+    assert.equal(status.git.dirty, false);
+    assert.equal(status.git.remoteHead, remoteBranch(remote));
+  });
+}
+
 test("an agent that ignores the nudge ends succeeded with git.dirty and no driver commit", async () => {
   const { config, remote, baseOid, promptsLog } = await repoSession("dirty");
   const result = await runHeadlessTurn(

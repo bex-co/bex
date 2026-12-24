@@ -21,7 +21,9 @@ import {
   isSandboxCapacityFailure,
   isModelProviderFailure,
   isRepoSetupFailure,
+  isTurnLimitFailure,
   sandboxStartFailureCause,
+  turnLimitCause,
 } from "@/features/agent-sessions/lib/mapper";
 import type { AgentSessionView } from "@/features/agent-sessions/types";
 import { REPO_ENVIRONMENTS_ANCHOR } from "@/features/agent-environment/lib/repo-environments";
@@ -53,7 +55,8 @@ export interface FailureCalloutProps {
  * reason: the pool, the image, the runtime, the quota or the platform. It is
  * never a plan limit, so it offers no upgrade. A model provider's failure
  * (w9/m1195) shows the recorded sentence and, on an automation's session, says
- * that the schedule goes on.
+ * that the schedule goes on. A turn that ended on a limit (w36/040) says so in
+ * its heading and names the limit above the recorded sentence.
  * Retry rides the same fast, accept-then-provision path, so the button releases
  * as soon as the new turn is accepted; the header refetch then surfaces the
  * redispatching phase.
@@ -71,7 +74,8 @@ export function FailureCallout({ session, onRetried }: FailureCalloutProps) {
   // case). Any other failure keeps the recorded reason + Retry.
   const capacity = isSandboxCapacityFailure(session);
   const setupFailed = isRepoSetupFailure(session);
-  const startCause = sandboxStartFailureCause(session);
+  const atLimit = isTurnLimitFailure(session);
+  const cause = sandboxStartFailureCause(session) ?? turnLimitCause(session);
   // The model mint's typed refusals (ADR091 D5, D10.3) read in the user's
   // language rather than as the server's English sentence.
   const spendKey = SPEND_FAILURE_KEYS[session.failureReasonCode ?? ""];
@@ -118,16 +122,18 @@ export function FailureCallout({ session, onRetried }: FailureCalloutProps) {
           ? t("agentSessions.capacityFailureTitle")
           : setupFailed
             ? t("agentSessions.failureSetupTitle")
-            : t("agentSessions.failureTitle")}
+            : atLimit
+              ? t("agentSessions.failureLimitTitle")
+              : t("agentSessions.failureTitle")}
       </AlertTitle>
       <AlertDescription className="flex flex-col items-start gap-2">
-        {startCause ? (
+        {cause ? (
           <span
             className="font-medium"
             data-testid="failure-cause"
-            data-cause={startCause}
+            data-cause={cause}
           >
-            {t(`agentSessions.failureCause.${startCause}`)}
+            {t(`agentSessions.failureCause.${cause}`)}
           </span>
         ) : null}
         <span>{reason}</span>

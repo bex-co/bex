@@ -412,7 +412,8 @@ type View struct {
 	// FailureCause is what caused the failure: beside SANDBOX_START_FAILED,
 	// pool_full, image_pull, runtime, quota or unknown (ADR047 § w10/m497);
 	// beside a model provider's failure, its status (http_503) or rate_limited
-	// (w9/m1195). Empty beside any other code.
+	// (w9/m1195); beside AGENT_SESSION_TURN_LIMIT_REACHED, the limit the turn
+	// ended on (turnLimitCauses). Empty beside any other code.
 	FailureCause string     `json:"failureCause,omitempty"`
 	CreatedAt    time.Time  `json:"createdAt"`
 	UpdatedAt    time.Time  `json:"updatedAt"`

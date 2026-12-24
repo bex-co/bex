@@ -236,9 +236,9 @@ type AgentSession struct {
 	// failure write clears it.
 	FailureReasonCode string
 	// FailureCause is the cause beside a code that has one: SANDBOX_START_FAILED
-	// (pool_full, image_pull, runtime, quota or unknown; ADR047 § w10/m497) or
-	// a model provider's failure (http_<status> or rate_limited, w9/m1195);
-	// empty otherwise. Written with the code, cleared with it.
+	// (pool_full, image_pull, runtime, quota or unknown; ADR047 § w10/m497), a
+	// model provider's failure (http_<status> or rate_limited, w9/m1195) or a
+	// turn's limit (w36/040); empty otherwise. Written with the code, cleared with it.
 	FailureCause string
 	// SandboxWaitSince is when the current turn's dispatch began waiting for
 	// room on the sandbox pool; nil when it is not waiting. Only

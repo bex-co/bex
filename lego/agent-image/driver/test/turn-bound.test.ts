@@ -20,6 +20,7 @@ import test, { type TestContext } from "node:test";
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { loadConfig, maxTurnTimeoutMs } from "../src/config.js";
 import { runHeadlessTurn } from "../src/session.js";
+import type { TurnLimitError } from "../src/errors.js";
 import { UIMessageStreamHub } from "../src/stream-hub.js";
 import { TurnBound } from "../src/turn-bound.js";
 import { childEnv, tempConfig } from "./helpers.js";
@@ -58,7 +59,7 @@ function boundUnderFakeTimers(
   }> = {},
 ) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
-  const expired: Error[] = [];
+  const expired: TurnLimitError[] = [];
   const bound = new TurnBound({
     idleMs,
     toolCallMs,
@@ -85,7 +86,11 @@ test("a silent agent fails at the idle bound", (t) => {
   assert.deepEqual(expired, []);
   t.mock.timers.tick(1);
   assert.equal(expired.length, 1);
-  assert.match(expired[0].message, /ACP turn made no progress for 1800000ms/);
+  assert.match(
+    expired[0].message,
+    /the agent made no progress for 30m; send a message/,
+  );
+  assert.equal(expired[0].limit, "no_progress");
 });
 
 test("the idle bound counts from the last progress, not from the start", (t) => {
@@ -127,7 +132,11 @@ test("a hung tool call fails at the tool-call cap, not the ceiling", (t) => {
   assert.deepEqual(expired, [], "the cap counted from the last update");
   t.mock.timers.tick(1);
   assert.equal(expired.length, 1);
-  assert.match(expired[0].message, /ACP tool call ran longer than 10800000ms/);
+  assert.match(
+    expired[0].message,
+    /one tool call ran longer than 3h; send a message/,
+  );
+  assert.equal(expired[0].limit, "tool_call_timeout");
 });
 
 test("the cap applies to each tool call from its own start", (t) => {
@@ -161,7 +170,10 @@ test("commands using the CPU hold the idle clock, and it runs again once they st
   assert.deepEqual(expired, []);
   t.mock.timers.tick(1);
   assert.equal(expired.length, 1);
-  assert.match(expired[0].message, /ACP turn made no progress for 1800000ms/);
+  assert.match(
+    expired[0].message,
+    /the agent made no progress for 30m; send a message/,
+  );
 });
 
 test("commands using the CPU hold the clock at most the tool-call cap past the agent's last progress", (t) => {
@@ -200,7 +212,11 @@ test("the ceiling still fires on a turn that keeps making progress", (t) => {
   assert.deepEqual(expired, []);
   t.mock.timers.tick(minute);
   assert.equal(expired.length, 1);
-  assert.match(expired[0].message, /ACP turn exceeded 3600000ms/);
+  assert.match(
+    expired[0].message,
+    /stopped at its 1h time limit; send a message/,
+  );
+  assert.equal(expired[0].limit, "turn_timeout");
   t.mock.timers.tick(2 * idleMs);
   assert.equal(expired.length, 1, "a bound expired twice");
 });
@@ -213,7 +229,7 @@ test("the ceiling still fires during a tool call", (t) => {
   bound.update(toolCall("in_progress"));
   t.mock.timers.tick(60 * minute);
   assert.equal(expired.length, 1);
-  assert.match(expired[0].message, /exceeded/);
+  assert.match(expired[0].message, /time limit/);
 });
 
 test("a stopped bound never expires", (t) => {
@@ -271,12 +287,14 @@ test("a turn whose agent goes silent fails at the idle bound, not the ceiling", 
   const started = Date.now();
   await assert.rejects(
     runHeadlessTurn(config, childEnv(config), new UIMessageStreamHub()),
-    /ACP turn made no progress for 200ms/,
+    /the agent made no progress for 200ms/,
   );
   assert.ok(Date.now() - started < 10_000, "the turn waited for the ceiling");
   const status = JSON.parse(await readFile(config.statusPath, "utf8"));
   assert.equal(status.state, "failed");
   assert.match(status.error, /made no progress/);
+  assert.equal(status.code, "AGENT_SESSION_TURN_LIMIT_REACHED");
+  assert.equal(status.cause, "no_progress");
 });
 
 // The fixture agent waits on a background command with no tool call open and
@@ -323,7 +341,7 @@ test(
       runHeadlessTurn(config, childEnv(config), new UIMessageStreamHub(), {
         activityIntervalMs: 100,
       }),
-      /ACP turn made no progress for 500ms/,
+      /the agent made no progress for 500ms/,
     );
     assert.ok(Date.now() - started < 10_000, "an idle command held the turn");
   },

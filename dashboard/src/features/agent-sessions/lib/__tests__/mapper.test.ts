@@ -6,6 +6,7 @@ import {
   formatDurationShort,
   isSandboxCapacityFailure,
   sandboxStartFailureCause,
+  turnLimitCause,
   SANDBOX_CAPACITY_LIMIT,
   SANDBOX_START_FAILED,
   isSteerablePhase,
@@ -22,6 +23,7 @@ import type {
 import {
   AGENT_SESSION_PR_STATES,
   SANDBOX_START_FAILURE_CAUSES,
+  TURN_LIMIT_CAUSES,
   TURN_RETENTION_LOST_REASONS,
   TURN_RETENTION_STATES,
   type AgentSessionPhase,
@@ -518,6 +520,39 @@ describe("waiting for a sandbox machine and a start failure's cause", () => {
         }),
       ),
     ).toBeNull();
+  });
+
+  it("names the limit a turn ended on, and nothing for any other failure or limit", () => {
+    const limitOf = (over: Partial<Parameters<typeof wire>[0]>) =>
+      turnLimitCause(
+        toAgentSessionView(
+          wire({
+            phase: "failed",
+            failureReasonCode: "AGENT_SESSION_TURN_LIMIT_REACHED",
+            ...over,
+          }),
+        ),
+      );
+    for (const cause of TURN_LIMIT_CAUSES) {
+      expect(limitOf({ failureCause: cause })).toBe(cause);
+    }
+    expect(limitOf({ failureCause: "solar_flare" })).toBeNull();
+    expect(
+      limitOf({
+        failureReasonCode: SANDBOX_START_FAILED,
+        failureCause: "turn_timeout",
+      }),
+    ).toBeNull();
+    // Nor is a limit a reason a sandbox did not start.
+    expect(
+      sandboxStartFailureCause(
+        agentSessionView({
+          phase: "failed",
+          failureReasonCode: SANDBOX_START_FAILED,
+          failureCause: "turn_timeout",
+        }),
+      ),
+    ).toBe("unknown");
   });
 
   it("is never a capacity failure, so it offers no upgrade", () => {

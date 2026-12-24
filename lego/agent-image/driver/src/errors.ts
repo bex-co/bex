@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { StopReason } from "@agentclientprotocol/sdk/unstable";
 import { asRecord } from "./timestamp.js";
 
 // describeError is the driver's ONE way to turn a thrown value into the text
@@ -37,6 +38,54 @@ const maxDescriptionLength = 2000;
 export const MODEL_PROVIDER_UNAVAILABLE_CODE =
   "AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE";
 export const MODEL_RATE_LIMITED_CODE = "AGENT_SESSION_MODEL_RATE_LIMITED";
+
+// The way on for a turn that failed for no fault of its task.
+const orNextRun = "or wait for the next run if an automation started it";
+
+// The failure code of a turn that ended on one of its limits. The cause says
+// which (w36/040): bex's own bounds (turn-bound.ts), or the limit the agent
+// ended its prompt on (ACP's stop reasons, in ACP's words).
+export const TURN_LIMIT_REACHED_CODE = "AGENT_SESSION_TURN_LIMIT_REACHED";
+
+export type TurnLimit =
+  | "turn_timeout"
+  | "no_progress"
+  | "tool_call_timeout"
+  | "max_tokens"
+  | "max_turn_requests";
+
+export class TurnLimitError extends Error {
+  readonly code = TURN_LIMIT_REACHED_CODE;
+  readonly limit: TurnLimit;
+
+  // what: which limit ended the turn, as a clause; the way on is appended.
+  constructor(limit: TurnLimit, what: string) {
+    super(`${what}; send a message to continue, ${orNextRun}.`);
+    this.limit = limit;
+  }
+}
+
+// stopReasonLimit is the limit an answered prompt ended on, undefined when the
+// agent finished. The adapter reports these as a normal answer, and the reply
+// or the work behind it is cut short.
+export function stopReasonLimit(
+  stopReason: StopReason,
+): TurnLimitError | undefined {
+  switch (stopReason) {
+    case "max_tokens":
+      return new TurnLimitError(
+        stopReason,
+        "The model's reply reached its output limit and was cut short",
+      );
+    case "max_turn_requests":
+      return new TurnLimitError(
+        stopReason,
+        "The agent reached its limit of model requests for one turn",
+      );
+    default:
+      return undefined;
+  }
+}
 
 export interface ModelProviderFailure {
   code: string;
@@ -100,19 +149,18 @@ export function modelProviderFailure(
   const status = Number(providerStatus.exec(text)?.[1] ?? 0);
   const attempts = Number(providerAttempts.exec(text)?.[1] ?? 0);
   const tried = attempts > 1 ? ` after ${attempts} attempts` : "";
-  const next = "or wait for the next run if an automation started it";
   if (status === 429) {
     return {
       code: MODEL_RATE_LIMITED_CODE,
       cause: "rate_limited",
-      message: `The model provider's rate limit was reached (429)${tried}; retry the session in a few minutes, ${next}.`,
+      message: `The model provider's rate limit was reached (429)${tried}; retry the session in a few minutes, ${orNextRun}.`,
     };
   }
   if (status < 500 && !(status === 0 && reported.retryable)) return undefined;
   return {
     code: MODEL_PROVIDER_UNAVAILABLE_CODE,
     ...(status ? { cause: `http_${status}` } : {}),
-    message: `The model provider was unavailable${status ? ` (${status})` : ""}${tried}; retry the session, ${next}.`,
+    message: `The model provider was unavailable${status ? ` (${status})` : ""}${tried}; retry the session, ${orNextRun}.`,
   };
 }
 

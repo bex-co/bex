@@ -40,15 +40,31 @@ const (
 	failureCauseRateLimited = "rate_limited"
 )
 
+// FailureCodeTurnLimitReached is the failureReasonCode of a turn that ended on
+// one of its limits rather than on a fault (w36/040); its failureCause says
+// which. The driver names both (lego/agent-image/driver/src/errors.ts).
+const FailureCodeTurnLimitReached = "AGENT_SESSION_TURN_LIMIT_REACHED"
+
+// turnLimitCauses are the failureCause values of FailureCodeTurnLimitReached:
+// bex's own bounds (TurnTimeout, TurnIdleTimeout, ToolCallTimeout), then the
+// ACP stop reasons of a prompt that was cut short.
+var turnLimitCauses = []string{"turn_timeout", "no_progress", "tool_call_timeout", "max_tokens", "max_turn_requests"}
+
 // believedFailure is the code and cause to record for a failed turn. The
-// status file is the sandbox's own word, so a setup failure is the only code
-// taken from it alone (ADR109 D5). A model-provider failure is recorded only
-// when the model proxy saw the provider answer that way during the turn; any
-// other code is dropped and the reason stands alone.
+// status file is the sandbox's own word, so it alone sets only the codes that
+// say how its own turn went: a setup failure (ADR109 D5) and a limit, whose
+// cause is one of turnLimitCauses or none. A model-provider failure is recorded
+// only when the model proxy saw the provider answer that way during the turn;
+// any other code is dropped and the reason stands alone.
 func (c *Completer) believedFailure(ctx context.Context, record store.AgentSession, report statusReport) (code, cause string, err error) {
 	switch report.Code {
 	case FailureCodeSetupFailed:
 		return FailureCodeSetupFailed, "", nil
+	case FailureCodeTurnLimitReached:
+		if slices.Contains(turnLimitCauses, report.Cause) {
+			cause = report.Cause
+		}
+		return FailureCodeTurnLimitReached, cause, nil
 	case FailureCodeModelProviderUnavailable, FailureCodeModelRateLimited:
 	default:
 		return "", "", nil

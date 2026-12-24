@@ -497,6 +497,46 @@ describe("FailureCallout", () => {
       ).toBeInTheDocument();
     });
 
+    // w36/040: a turn that ended on a limit is told apart from a fault.
+    it.each([
+      ["turn_timeout", "The turn ran for as long as one may"],
+      ["no_progress", "The agent stopped making progress"],
+      ["tool_call_timeout", "One tool call ran too long"],
+      ["max_tokens", "The model's reply reached its output limit"],
+      ["max_turn_requests", "The agent reached its limit of model requests"],
+    ] as const)(
+      "says the turn stopped at a limit, and which (%s), over its sentence",
+      (cause, line) => {
+        render(
+          <FailureCallout
+            session={view("failed", {
+              failureReason: "the recorded sentence",
+              failureReasonCode: "AGENT_SESSION_TURN_LIMIT_REACHED",
+              failureCause: cause,
+            })}
+          />,
+        );
+        expect(screen.getByText("Turn stopped at a limit")).toBeInTheDocument();
+        expect(screen.queryByText("Session failed")).toBeNull();
+        expect(screen.getByTestId("failure-cause")).toHaveTextContent(line);
+        expect(screen.getByText("the recorded sentence")).toBeInTheDocument();
+      },
+    );
+
+    it("keeps the limit heading for a limit this build does not know", () => {
+      render(
+        <FailureCallout
+          session={view("failed", {
+            failureReason: "the recorded sentence",
+            failureReasonCode: "AGENT_SESSION_TURN_LIMIT_REACHED",
+          })}
+        />,
+      );
+      expect(screen.getByText("Turn stopped at a limit")).toBeInTheDocument();
+      expect(screen.queryByTestId("failure-cause")).toBeNull();
+      expect(screen.getByText("the recorded sentence")).toBeInTheDocument();
+    });
+
     it("names the cause in the viewer's language", async () => {
       await i18n.changeLanguage("zh");
       try {

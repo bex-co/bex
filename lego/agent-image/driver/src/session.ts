@@ -38,6 +38,8 @@ import {
   describeError,
   describeRawError,
   modelProviderFailure,
+  stopReasonLimit,
+  TurnLimitError,
 } from "./errors.js";
 import { writeJsonAtomic } from "./fs-util.js";
 import type { AgentDriverConfig } from "./config.js";
@@ -401,6 +403,10 @@ export async function runHeadlessTurn(
       const mapper = createUpdateMapper();
       const stream = createUIMessageStream({
         execute: async ({ writer }) => {
+          // The first prompt that ended on a limit. The reminders below still
+          // go out, so the work so far is delivered, but the turn is not a
+          // success: what it set out to do was cut short (w36/040).
+          let cutShort: TurnLimitError | undefined;
           // Every prompt is progress when sent and when answered.
           const sendPrompt = async (
             ...args: Parameters<SessionProvider["prompt"]>
@@ -415,6 +421,7 @@ export async function runHeadlessTurn(
               if (response.stopReason === "refusal") {
                 throw new Error(modelRefusedMessage);
               }
+              cutShort ??= stopReasonLimit(response.stopReason);
               return response;
             } finally {
               bound.promptSettled();
@@ -525,6 +532,7 @@ export async function runHeadlessTurn(
               delivery = { ...facts, undelivered: reasons };
             }
             for (const chunk of mapper.flush()) writer.write(chunk);
+            if (cutShort) throw cutShort;
             writer.write({ type: "finish" });
           } catch (error) {
             turnError = error;
@@ -604,6 +612,9 @@ export async function runHeadlessTurn(
       state: "failed",
       error: redactor.redactString(describeError(terminalError)),
       ...(error instanceof RepoSetupError ? { code: error.code } : {}),
+      ...(error instanceof TurnLimitError
+        ? { code: error.code, cause: error.limit }
+        : {}),
       ...(providerFailure
         ? { code: providerFailure.code, cause: providerFailure.cause }
         : {}),

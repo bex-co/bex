@@ -519,6 +519,31 @@ const jaAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Failed-start cause line — the sandbox did not start for a cause on bex's side that bex-api could not name (w10/m497)",
   },
+  "agentSessions.failureCause.turn_timeout": {
+    message: "ターンが最長実行時間に達しました",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the turn ran up to its wall-clock ceiling (w36/040)",
+  },
+  "agentSessions.failureCause.no_progress": {
+    message: "エージェントの処理が進まなくなりました",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — no update from the agent for as long as a turn may go without one (w36/040)",
+  },
+  "agentSessions.failureCause.tool_call_timeout": {
+    message: "1 回のツール呼び出しに時間がかかりすぎました",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — one tool call ran longer than one may (w36/040)",
+  },
+  "agentSessions.failureCause.max_tokens": {
+    message: "モデルの応答が出力の上限に達しました",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the model cut its reply short at its output limit (w36/040)",
+  },
+  "agentSessions.failureCause.max_turn_requests": {
+    message: "エージェントがモデルへのリクエスト数の上限に達しました",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the agent stopped at its own limit of model requests in one turn (w36/040)",
+  },
   "agentSessions.provisioning": {
     message: "サンドボックスを起動しています…",
     description:
@@ -1634,6 +1659,11 @@ const jaAgentSessions: Record<string, TranslationEntry> = {
     message: "オートメーションの次回のスケジュール実行は通常どおり行われます。",
     description:
       "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
+  "agentSessions.failureLimitTitle": {
+    message: "ターンが上限で停止しました",
+    description:
+      "Failure callout heading when the turn ended on one of its limits, not on a fault (AGENT_SESSION_TURN_LIMIT_REACHED, w36/040)",
   },
   "agentSessions.failureSetupTitle": {
     message: "リポジトリのセットアップに失敗しました",

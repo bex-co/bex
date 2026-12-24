@@ -12,6 +12,7 @@ import type {
 import {
   parseAgentSessionPrState,
   SANDBOX_START_FAILURE_CAUSES,
+  TURN_LIMIT_CAUSES,
   TURN_RETENTION_LOST_REASONS,
   TURN_RETENTION_STATES,
   type AgentSessionConfigView,
@@ -24,6 +25,7 @@ import {
   type QueuedMessageView,
   type SandboxStartFailureCause,
   type SteerResult,
+  type TurnLimitCause,
   type TurnEndView,
   type TurnRetentionView,
 } from "@/features/agent-sessions/types";
@@ -70,11 +72,13 @@ export function parseAgentSessionWaitingFor(
     : null;
 }
 
-/** A start-failure cause this build knows, or null (a newer bex-api's word). */
-export function parseSandboxStartFailureCause(
+const FAILURE_CAUSES = [...SANDBOX_START_FAILURE_CAUSES, ...TURN_LIMIT_CAUSES];
+
+/** A failure cause this build knows, or null (a newer bex-api's word). */
+export function parseFailureCause(
   value: string | null | undefined,
-): SandboxStartFailureCause | null {
-  return SANDBOX_START_FAILURE_CAUSES.find((cause) => cause === value) ?? null;
+): AgentSessionView["failureCause"] {
+  return FAILURE_CAUSES.find((cause) => cause === value) ?? null;
 }
 
 // Both projections use the same lifecycle and row defaults. The embedded
@@ -153,7 +157,7 @@ export function toAgentSessionView(
       (wire.deliveryMode as AgentSessionDeliveryMode | null) ?? null,
     failureReason: wire.failureReason ?? null,
     failureReasonCode: wire.failureReasonCode ?? null,
-    failureCause: parseSandboxStartFailureCause(wire.failureCause),
+    failureCause: parseFailureCause(wire.failureCause),
     waitingFor,
     waitingSince: waitingFor ? (wire.waitingSince ?? null) : null,
     deliveryNote: wire.deliveryNote || null,
@@ -537,9 +541,39 @@ export function isSandboxCapacityFailure(
 export function sandboxStartFailureCause(
   view: Pick<AgentSessionView, "phase" | "failureReasonCode" | "failureCause">,
 ): SandboxStartFailureCause | null {
-  if (view.phase !== "failed") return null;
-  return view.failureReasonCode === SANDBOX_START_FAILED
-    ? (view.failureCause ?? "unknown")
+  if (
+    view.phase !== "failed" ||
+    view.failureReasonCode !== SANDBOX_START_FAILED
+  ) {
+    return null;
+  }
+  return (
+    SANDBOX_START_FAILURE_CAUSES.find((cause) => cause === view.failureCause) ??
+    "unknown"
+  );
+}
+
+/** bex-api's code for a turn that ended on one of its limits (w36/040). */
+const TURN_LIMIT_REACHED = "AGENT_SESSION_TURN_LIMIT_REACHED";
+
+/** True when a failed session's turn ended on a limit rather than a fault. */
+export function isTurnLimitFailure(
+  view: Pick<AgentSessionView, "phase" | "failureReasonCode">,
+): boolean {
+  return (
+    view.phase === "failed" && view.failureReasonCode === TURN_LIMIT_REACHED
+  );
+}
+
+/**
+ * The limit a failed session's turn ended on; null for every other failure and
+ * for a limit this build does not know.
+ */
+export function turnLimitCause(
+  view: Pick<AgentSessionView, "phase" | "failureReasonCode" | "failureCause">,
+): TurnLimitCause | null {
+  return isTurnLimitFailure(view)
+    ? (TURN_LIMIT_CAUSES.find((cause) => cause === view.failureCause) ?? null)
     : null;
 }
 

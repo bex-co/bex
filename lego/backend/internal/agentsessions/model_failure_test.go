@@ -21,6 +21,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -72,6 +76,8 @@ func TestCompleterBelievesAProviderFailureOnlyWhenTheProxySawIt(t *testing.T) {
 		"an outage is not a 429":            {limited, "rate_limited", map[int][]int{1: {503}}, "", ""},
 		"a code only bex-api sets":          {"AGENT_MODEL_SPEND_CAP_REACHED", "http_503", map[int][]int{1: {503}}, "", ""},
 		"setup needs no proxy and no cause": {FailureCodeSetupFailed, "http_503", nil, FailureCodeSetupFailed, ""},
+		"a limit needs no proxy":            {FailureCodeTurnLimitReached, "turn_timeout", nil, FailureCodeTurnLimitReached, "turn_timeout"},
+		"a limit bex-api does not know":     {FailureCodeTurnLimitReached, "<b>free text</b>", nil, FailureCodeTurnLimitReached, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, row := failTurn(t, tc.code, tc.cause, tc.seen)
@@ -84,7 +90,43 @@ func TestCompleterBelievesAProviderFailureOnlyWhenTheProxySawIt(t *testing.T) {
 
 // REST, GraphQL and MCP serve the same sentence, code and cause.
 func TestEverySurfaceServesAProviderFailure(t *testing.T) {
-	svc, row := failTurn(t, FailureCodeModelProviderUnavailable, "http_503", map[int][]int{1: {503}})
+	testEverySurfaceServesAFailure(t, FailureCodeModelProviderUnavailable, "http_503", map[int][]int{1: {503}})
+}
+
+// A turn that ended on a limit is told apart from any other failure, limit by
+// limit (w36/040).
+func TestEverySurfaceServesATurnLimit(t *testing.T) {
+	for _, limit := range turnLimitCauses {
+		t.Run(limit, func(t *testing.T) { testEverySurfaceServesAFailure(t, FailureCodeTurnLimitReached, limit, nil) })
+	}
+}
+
+// The driver names a limit in its own list. One bex-api does not know would
+// lose its cause.
+func TestTurnLimitCausesMatchTheDrivers(t *testing.T) {
+	source, err := os.ReadFile("../../../agent-image/driver/src/errors.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(source), `TURN_LIMIT_REACHED_CODE = "`+FailureCodeTurnLimitReached+`"`) {
+		t.Errorf("errors.ts does not send %s", FailureCodeTurnLimitReached)
+	}
+	union := regexp.MustCompile(`export type TurnLimit =([^;]+);`).FindSubmatch(source)
+	if union == nil {
+		t.Fatal("errors.ts has no TurnLimit type")
+	}
+	var driver []string
+	for _, name := range regexp.MustCompile(`"(\w+)"`).FindAllSubmatch(union[1], -1) {
+		driver = append(driver, string(name[1]))
+	}
+	if !slices.Equal(driver, turnLimitCauses) {
+		t.Errorf("driver limits = %v, bex-api knows %v", driver, turnLimitCauses)
+	}
+}
+
+func testEverySurfaceServesAFailure(t *testing.T, code, cause string, seen map[int][]int) {
+	t.Helper()
+	svc, row := failTurn(t, code, cause, seen)
 	id := row.ID
 	ctx := caller("alice")
 	check := func(surface string, raw []byte) {
@@ -93,7 +135,7 @@ func TestEverySurfaceServesAProviderFailure(t *testing.T) {
 		if err := json.Unmarshal(raw, &view); err != nil {
 			t.Fatal(err)
 		}
-		if view.FailureReason != providerSentence || view.FailureReasonCode != FailureCodeModelProviderUnavailable || view.FailureCause != "http_503" {
+		if view.FailureReason != providerSentence || view.FailureReasonCode != code || view.FailureCause != cause {
 			t.Errorf("%s = %+v", surface, view)
 		}
 	}

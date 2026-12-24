@@ -519,6 +519,31 @@ const ruAgentSessions: Record<string, TranslationEntry> = {
     description:
       "Failed-start cause line — the sandbox did not start for a cause on bex's side that bex-api could not name (w10/m497)",
   },
+  "agentSessions.failureCause.turn_timeout": {
+    message: "Ход достиг максимальной длительности",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the turn ran up to its wall-clock ceiling (w36/040)",
+  },
+  "agentSessions.failureCause.no_progress": {
+    message: "Агент перестал продвигаться",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — no update from the agent for as long as a turn may go without one (w36/040)",
+  },
+  "agentSessions.failureCause.tool_call_timeout": {
+    message: "Один вызов инструмента выполнялся слишком долго",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — one tool call ran longer than one may (w36/040)",
+  },
+  "agentSessions.failureCause.max_tokens": {
+    message: "Ответ модели достиг лимита вывода",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the model cut its reply short at its output limit (w36/040)",
+  },
+  "agentSessions.failureCause.max_turn_requests": {
+    message: "Агент достиг лимита запросов к модели",
+    description:
+      "Turn-limit cause line (session callout, automation runs) — the agent stopped at its own limit of model requests in one turn (w36/040)",
+  },
   "agentSessions.provisioning": {
     message: "Запуск песочницы…",
     description:
@@ -1836,6 +1861,11 @@ const ruAgentSessions: Record<string, TranslationEntry> = {
       "Следующий запуск автоматизации по расписанию состоится как обычно.",
     description:
       "Failure callout line on an automation's session whose model provider failed (AGENT_SESSION_MODEL_PROVIDER_UNAVAILABLE, AGENT_SESSION_MODEL_RATE_LIMITED)",
+  },
+  "agentSessions.failureLimitTitle": {
+    message: "Ход остановлен по достижении лимита",
+    description:
+      "Failure callout heading when the turn ended on one of its limits, not on a fault (AGENT_SESSION_TURN_LIMIT_REACHED, w36/040)",
   },
   "agentSessions.failureSetupTitle": {
     message: "Не удалось настроить репозиторий",

@@ -519,7 +519,7 @@ test("agent initialize stall is bounded by the turn timeout", async () => {
   });
   await assert.rejects(
     runHeadlessTurn(config, childEnv(config), new UIMessageStreamHub()),
-    /turn exceeded|connect timed out/,
+    /time limit|connect timed out/,
   );
   const status = JSON.parse(await readFile(config.statusPath, "utf8"));
   assert.equal(status.state, "failed");
