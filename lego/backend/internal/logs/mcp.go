@@ -119,7 +119,7 @@ func (f logFilters) scopeQuery() LogQuery {
 		Build:      f.Build,
 		Sandbox:    f.Sandbox,
 		Direction:  f.Direction,
-	}
+	}.withBlankValuesRead()
 }
 
 // query resolves the shared filters into a LogQuery (App unset — the caller loops

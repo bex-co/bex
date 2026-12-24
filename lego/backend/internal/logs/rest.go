@@ -1252,8 +1252,9 @@ func scopeRequestFromValues(v url.Values) savedsearch.ScopeRequest {
 }
 
 // scopeQueryFromValues is parseLogQuery's filters without its judgments, for
-// the same pre-authorization resolve: every filter slice rides along raw (its
-// patterns are vetted by LogQuery.validate, after the resolve), and types are
+// the same pre-authorization resolve: every filter slice rides along as sent,
+// its blank values read as Render reads them (withBlankValuesRead), its
+// patterns vetted by LogQuery.validate after the resolve, and types are
 // the canonical ones sent (NormalizeTypes). The window and limit stay
 // unset — parseLogQuery judges them after the resolve. Keep the filter copies
 // in sync with parseLogQuery.
@@ -1271,12 +1272,15 @@ func scopeQueryFromValues(v url.Values) LogQuery {
 		Sandbox:    v["sandbox"],
 		Direction:  lastValue(v["direction"]),
 		Types:      NormalizeTypes(v["type"]),
-	}
+	}.withBlankValuesRead()
 }
 
+// refuseUnsupportedLogFilters refuses a task or task run filter that names
+// one. A blank value names none, and Render reads a filter of blank values as
+// though it were absent (read live 2026-12-24, w6/383).
 func refuseUnsupportedLogFilters(v url.Values) error {
 	for _, f := range unsupportedLogFilters {
-		if v.Has(f.name) {
+		if len(nonBlank(v[f.name])) > 0 {
 			return fmt.Errorf("%w: log filter %q is not supported: %s", core.ErrBadRequest, f.name, f.reason)
 		}
 	}

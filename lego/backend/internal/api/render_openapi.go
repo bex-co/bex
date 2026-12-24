@@ -167,14 +167,24 @@ var renderOpenQueryCompatibility = map[string][]string{
 
 // renderEmptyQueryCompatibility names query parameters whose live Render API
 // takes an empty value, which the pinned document does not allow
-// (allowEmptyValue). Render's log reads take `instance=` and read the lines
-// that name no instance: a service's request lines and its platform lines, a
-// deploy's rollout and a cron job's runs (read live 2026-12-24, w6/363,
-// w6/m1166; logs.namesNoInstance).
+// (allowEmptyValue). Render's three log reads take a blank value of every
+// array filter, alone and beside another (read live 2026-12-24, w6/363,
+// w6/369, w6/383), and the handler gives each its reading: `instance=` reads
+// the lines that name no instance (logs.namesNoInstance), `build=` those that
+// name no build, `type=` none, a blank `resource` is dropped from the scope,
+// and every other filter's blank reads as though it were absent
+// (logs.LogQuery.withBlankValuesRead).
 var renderEmptyQueryCompatibility = map[string][]string{
-	"list-logs":        {"instance"},
-	"list-logs-values": {"instance"},
-	"subscribe-logs":   {"instance"},
+	"list-logs":        renderLogArrayFilters,
+	"list-logs-values": renderLogArrayFilters,
+	"subscribe-logs":   renderLogArrayFilters,
+}
+
+// renderLogArrayFilters are the array query parameters Render's three log
+// reads declare.
+var renderLogArrayFilters = []string{
+	"resource", "instance", "host", "statusCode", "method", "task", "taskRun",
+	"sandbox", "build", "level", "type", "text", "path",
 }
 
 // renderLiveQueryRefusals names query parameters the pinned document declares
@@ -626,15 +636,14 @@ func judgeLogLabel(operationID string, validationRequest *http.Request) error {
 	return refusal
 }
 
-// admitLogReadValues leaves to a log read's handler two values the document
-// refuses and Render's three log reads judge after the scope (read live
-// 2026-12-24, w6/369). A zero limit: /logs and /logs/values refuse it once
-// the project, environment and resources they cannot find have answered, and
+// admitLogReadValues leaves to a log read's handler a zero limit, which the
+// document refuses and Render's three log reads judge after the scope (read
+// live 2026-12-24, w6/369): /logs and /logs/values refuse it once the
+// project, environment and resources they cannot find have answered, and
 // before a region none of the scope's resources are in, and the tail takes
-// one. A blank resource, which the scope drops (savedsearch.ScopeRequest.
-// Trimmed): one beside a project reads the project's lines, and one alone
-// names nothing. The gate still refuses a negative or too large limit, which
-// does not convert (w6/361).
+// one. The gate still refuses a negative or too large limit, which does not
+// convert (w6/361). A blank filter value is the document's to admit
+// (renderEmptyQueryCompatibility).
 func admitLogReadValues(operationID string, r, validationRequest *http.Request) *http.Request {
 	if !renderLogReads[operationID] {
 		return r
@@ -647,11 +656,6 @@ func admitLogReadValues(operationID string, r, validationRequest *http.Request) 
 				validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, []string{"limit"})
 			}
 		}
-	}
-	query := validationRequest.URL.Query()
-	if resources := query["resource"]; slices.Contains(resources, "") {
-		query["resource"] = slices.DeleteFunc(resources, func(v string) bool { return v == "" })
-		validationRequest.URL.RawQuery = query.Encode()
 	}
 	return r
 }

@@ -458,6 +458,10 @@ type LogQuery struct {
 	// keep, OR within the filter. Only build lines carry a build (LabelBuild),
 	// so it narrows a read to them (narrowToBuilds).
 	Build []string
+	// noBuild says the `build` values sent were all blank, which reads the
+	// lines that name no build: none of an App's build lines
+	// (withBlankValuesRead, scopeToBuildLines). Build is then empty.
+	noBuild bool
 	// Sandbox is Render's `sandbox` filter (w1/m757): sandboxes of the
 	// sandbox group resource(s) whose output to read. It is the caller's input:
 	// sandboxTarget / resolveSandboxSelection resolves it, and only what that
@@ -1179,6 +1183,37 @@ func (q *LogQuery) setTypes(sent, resources []string) {
 	}
 	q.Types = NormalizeTypes(sent)
 	q.noType = len(sent) > 0 && len(q.Types) == 0
+}
+
+// withBlankValuesRead gives a blank value of q's filters Render's reading,
+// for the three surfaces' parse alike (read live 2026-12-24 on the reference
+// account's web service, w6/383). A blank text, level, host, statusCode,
+// method, path or sandbox value selects nothing of its own: alone it reads
+// as though the filter were absent, and beside another value as that value
+// alone. A build filter of blank values reads the lines that name no build
+// (noBuild), and a blank beside a build id the id alone, as an instance
+// filter reads its blanks (namesNoInstance). A blank type names no line
+// (setTypes).
+func (q LogQuery) withBlankValuesRead() LogQuery {
+	for _, values := range []*[]string{&q.Search, &q.Level, &q.Host, &q.StatusCode, &q.Method, &q.Path, &q.Sandbox} {
+		*values = nonBlank(*values)
+	}
+	if len(q.Build) > 0 {
+		q.Build = nonBlank(q.Build)
+		q.noBuild = len(q.Build) == 0
+	}
+	return q
+}
+
+// nonBlank is values without the blank ones, nil when none is left.
+func nonBlank(values []string) []string {
+	if !slices.Contains(values, "") {
+		return values
+	}
+	if out := slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == "" }); len(out) > 0 {
+		return out
+	}
+	return nil
 }
 
 // logTypes are the canonical log types, in the order a refusal names them.

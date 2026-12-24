@@ -168,13 +168,15 @@ func (q *LogQuery) narrowToBuilds() bool {
 // instance or request filter reads none of them, and a negated one excludes
 // none: a read of build lines alone that a positive instance filter leaves
 // nothing of reads as types that name no line (an empty page, no value, an
-// idle tail), and one beside other types reads the others. Run after the
-// workspace plan, whose request-log rule judges the types the caller sent.
+// idle tail), and one beside other types reads the others. A build filter of
+// blank values (noBuild), which reads the lines that name no build, reads
+// none of them alike. Run after the workspace plan, whose request-log rule
+// judges the types the caller sent.
 func (q *LogQuery) scopeToBuildLines(fromStore bool) (empty bool) {
-	positiveInstance := len(q.Instance) > 0 && !q.negates(LabelInstance)
+	excludesBuild := q.noBuild || len(q.Instance) > 0 && !q.negates(LabelInstance)
 	if len(q.Types) == 0 {
 		positiveRequest := slices.ContainsFunc(q.requestFilters(), func(label string) bool { return !q.negates(label) })
-		if fromStore && !positiveInstance && !positiveRequest {
+		if fromStore && !excludesBuild && !positiveRequest {
 			q.Types = []string{LogTypeApp, LogTypeBuild, LogTypeRequest}
 		}
 		return false
@@ -182,7 +184,7 @@ func (q *LogQuery) scopeToBuildLines(fromStore bool) (empty bool) {
 	if !q.includesBuild() {
 		return false
 	}
-	if positiveInstance {
+	if excludesBuild {
 		q.Types = withoutBuild(q.Types)
 		q.noType = len(q.Types) == 0
 		return q.noType

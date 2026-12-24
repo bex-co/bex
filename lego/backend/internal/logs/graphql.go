@@ -426,7 +426,7 @@ func scopeQueryFromArgs(args map[string]any) LogQuery {
 	q.Path = gqlutil.StringList(args["path"])
 	q.Build = gqlutil.StringList(args["build"])
 	q.Sandbox = gqlutil.StringList(args["sandbox"])
-	return q
+	return q.withBlankValuesRead()
 }
 
 // logQueryFromArgs maps the GraphQL filter args onto a LogQuery: a type is

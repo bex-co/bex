@@ -513,11 +513,16 @@ func listHandlerQueryReads(t *testing.T, cache map[string]*parsedPkg, root listH
 			}
 			// Range loops that check query presence or read via getter:
 			//  - `for _, key := range []string{"updatedBefore", ...} { q.Has(key) }`
-			//  - `for _, f := range unsupportedLogFilters { v.Has(f.name) }`
+			//  - `for _, f := range unsupportedLogFilters { nonBlank(v[f.name]) }`
 			//  - `for field, dst := range map[string]*time.Time{"createdBefore": ...} { get(field) }`
 			if loop, ok := n.(*ast.RangeStmt); ok {
 				checksQuery := false
 				ast.Inspect(loop.Body, func(inner ast.Node) bool {
+					if index, ok := inner.(*ast.IndexExpr); ok {
+						if q, ok := index.X.(*ast.Ident); ok && localQVars[q.Name] {
+							checksQuery = true
+						}
+					}
 					c, ok := inner.(*ast.CallExpr)
 					if !ok {
 						return true
