@@ -20,6 +20,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -68,8 +69,13 @@ func capturingHistory(ns *string) LogHistorySource {
 	}
 }
 
+// capturingLabelValues records the namespace each label read targets; a
+// discovery reads its days at once (readByDay).
 func capturingLabelValues(ns *string) LogLabelValuesSource {
+	var mu sync.Mutex
 	return func(_ context.Context, namespace, _ string, _ LogQuery) ([]string, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		*ns = namespace
 		return nil, nil
 	}

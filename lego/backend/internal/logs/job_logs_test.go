@@ -446,11 +446,14 @@ func TestServiceLogsExcludeComponentJobPods(t *testing.T) {
 		svc := newService(podLines, app.DeepCopy(), instPod.DeepCopy(), jobPod.DeepCopy(), shellPod.DeepCopy())
 		svc.Base.Workspace = homeWorkspaceOnly{}
 		var queries []LogQuery
+		var mu sync.Mutex // a discovery reads its days at once (readByDay)
 		svc.LabelValues = func(_ context.Context, _ string, label string, q LogQuery) ([]string, error) {
 			// type is a store-backed label (level answers Render's fixed
 			// list without a read, w6/344): its read carries the resolved
 			// instance filter.
 			if label == LabelType {
+				mu.Lock()
+				defer mu.Unlock()
 				queries = append(queries, q)
 				return []string{LogTypeApp}, nil
 			}
@@ -467,11 +470,13 @@ func TestServiceLogsExcludeComponentJobPods(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("LogLabelValues(job instance): %v", err)
 		}
-		if len(queries) != 1 {
-			t.Fatalf("LabelValues queries = %d, want 1", len(queries))
+		if len(queries) == 0 {
+			t.Fatal("LabelValues queries = 0, want a read of each day")
 		}
-		if !slices.Equal(queries[0].Instance, []string{noSuchInstance}) {
-			t.Fatalf("resolved job instance filter = %v, want [%s] (job pod must not resolve)", queries[0].Instance, noSuchInstance)
+		for _, q := range queries {
+			if !slices.Equal(q.Instance, []string{noSuchInstance}) {
+				t.Fatalf("resolved job instance filter = %v, want [%s] (job pod must not resolve)", q.Instance, noSuchInstance)
+			}
 		}
 
 		queries = nil
@@ -482,11 +487,13 @@ func TestServiceLogsExcludeComponentJobPods(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("LogLabelValues(*): %v", err)
 		}
-		if len(queries) != 1 {
-			t.Fatalf("LabelValues(*) queries = %d, want 1", len(queries))
+		if len(queries) == 0 {
+			t.Fatal("LabelValues(*) queries = 0, want a read of each day")
 		}
-		if !slices.Equal(queries[0].Instance, []string{instPod.Name}) {
-			t.Fatalf("resolved wildcard instance filter = %v, want [%s]", queries[0].Instance, instPod.Name)
+		for _, q := range queries {
+			if !slices.Equal(q.Instance, []string{instPod.Name}) {
+				t.Fatalf("resolved wildcard instance filter = %v, want [%s]", q.Instance, instPod.Name)
+			}
 		}
 	})
 

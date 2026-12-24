@@ -323,7 +323,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					if err := q.validate(); err != nil {
 						return nil, err
 					}
-					values := []string{}
+					var values []labelValue
 					for _, r := range resolved.Resources {
 						if q.skipDatastoreForLabelValues(r.ID, label) {
 							continue
@@ -337,7 +337,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 						}
 						values = append(values, got...)
 					}
-					return mergedLabelValues(label, values), nil
+					return orderedValues(label, values), nil
 				}
 				if err := s.checkSandboxShape(ctx, []string{q.App}, q); err != nil {
 					return nil, err

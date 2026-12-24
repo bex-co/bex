@@ -108,8 +108,10 @@ const ALL = "all";
 const STATUS_CLASSES = ["2xx", "3xx", "4xx", "5xx"];
 
 // mergeOptions keeps the static fallbacks first (a stable, familiar order) then
-// appends discovered values not already listed, sorted — the same shape the
-// metrics filter bar builds its Status Code list with.
+// appends discovered values not already listed, in the answer's order, as
+// Render's pickers list its logValues (its log-filters chunk lists them as
+// they come, w6/m1162): instances by the day each first logged, oldest first,
+// and status codes sorted, as the answer gives them.
 //
 // w6/m131/t003: when discovery has ANSWERED and the answer is "none", the
 // fallbacks are dropped. A filter value the store says this App has never
@@ -127,7 +129,7 @@ function mergeOptions(
   discovery: LogLabelDiscovery,
 ): string[] {
   if (discovery.resolved && discovery.values.length === 0) return [];
-  const extra = discovery.values.filter((v) => !fallback.includes(v)).sort();
+  const extra = discovery.values.filter((v) => !fallback.includes(v));
   return [...fallback, ...extra];
 }
 

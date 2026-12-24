@@ -334,8 +334,12 @@ func labelsAgreeWithLogs(t *testing.T, svc *Service, q LogQuery, tag string, off
 	if err != nil {
 		t.Fatalf("%s: QueryLogs(%+v): %v", tag, q, err)
 	}
+	discover := func(label string) ([]string, error) {
+		values, err := svc.labelValues(ctx, label, q, projectDiscoverableLabels)
+		return orderedValues(label, values), err
+	}
 	for label, want := range renderLists {
-		if got, err := svc.labelValues(ctx, label, q, projectDiscoverableLabels); err != nil || !slices.Equal(got, want) {
+		if got, err := discover(label); err != nil || !slices.Equal(got, want) {
 			t.Errorf("%s: %s values = %v, %v; want Render's list %v", tag, label, got, err, want)
 		}
 	}
@@ -347,13 +351,11 @@ func labelsAgreeWithLogs(t *testing.T, svc *Service, q LogQuery, tag string, off
 			}
 		}
 		slices.Sort(want)
-		got, err := svc.labelValues(ctx, label, q, projectDiscoverableLabels)
+		got, err := discover(label)
 		if err != nil {
 			t.Fatalf("%s: %s values of %+v: %v", tag, label, q, err)
 		}
-		if got == nil {
-			got = []string{}
-		}
+		slices.Sort(got) // the set; its order is value_order's
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: %s values = %v, but /logs returned lines carrying %v\nquery text=%q mode=%q path=%v host=%v status=%v types=%v",
 				tag, label, got, want, q.Search, q.TextMode, q.Path, q.Host, q.StatusCode, q.Types)

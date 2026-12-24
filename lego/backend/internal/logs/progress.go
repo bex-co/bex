@@ -2039,9 +2039,11 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 // LogLabelValues on a type=build (or build-filtered) read discovers the
 // synthetic instances QueryLogs emits and translateInstanceFilter resolves
 // (w32/105) and their type; a level's values are Render's fixed list
-// (renderListedValues). Best-effort: a DeployProgress error adds nothing so
-// Loki discovery still works.
-func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource string, pc progressContext, label string) []string {
+// (renderListedValues). Each value is placed at its first kept line
+// (labelValue), so one read of the deploys serves every day of a day-ordered
+// discovery. Best-effort: a DeployProgress error adds nothing so Loki
+// discovery still works.
+func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource string, pc progressContext, label string) []labelValue {
 	q, narrates := q.narrating()
 	if s.DeployProgress == nil || !slices.Contains(q.Types, LogTypeBuild) || !narrates {
 		return nil
@@ -2060,7 +2062,7 @@ func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource 
 	window := LogQuery{Since: start, End: end, Search: q.Search, TextMode: q.TextMode, textMatchers: q.textMatchers,
 		Level: q.Level, levelFilter: q.levelFilter, negated: q.negated}
 	isBS := pc.isBuildSource()
-	var out []string
+	var out []labelValue
 	for i, d := range rows {
 		if d.ID == "" {
 			continue
@@ -2076,11 +2078,12 @@ func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource 
 		rowLines = s.closeAfterBuild(ctx, q, pc, d, rowLines, earned)
 		for _, e := range rowLines {
 			if v := e.Labels[label]; v != "" && window.keepProgressLine(d, e, earned[logID(e)]) {
-				out = append(out, v)
+				at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+				out = append(out, labelValue{value: v, day: utcDay(at), at: at})
 			}
 		}
 	}
-	return slices.Compact(slices.Sorted(slices.Values(out)))
+	return firstPlacings(out)
 }
 
 // progressFollower tracks which platform lines a live build tail has already

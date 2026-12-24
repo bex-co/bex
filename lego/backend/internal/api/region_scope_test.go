@@ -243,7 +243,9 @@ func TestProjectScopeReadsEveryRegionAndRegionStillFilters(t *testing.T) {
 // multiple_regions: every resource runs in bex's one data center (ADR128).
 func TestProjectViewReadsEveryRegionUnlessItNamesOne(t *testing.T) {
 	const ws = "tea-region427"
-	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	// Inside the Pro plan's 14 days, which the reads floor at on the wall
+	// clock (applyWorkspacePlan).
+	now := time.Now().UTC().Truncate(time.Hour)
 	start := now.Add(-time.Hour).Format(time.RFC3339)
 	end := now.Format(time.RFC3339)
 	prjID := ids.New(ids.Project)

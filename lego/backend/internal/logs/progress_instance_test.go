@@ -110,13 +110,15 @@ func newProgressInstanceFixture(t *testing.T) progressInstanceFixture {
 			LiveURLs:   []string{"https://web.onbex.co"},
 		},
 		{
+			// The day before the window's: an instance discovery lists the
+			// whole UTC days its window touches (w6/m1162), and no more.
 			ID:         "dep-ancient",
 			Generation: 1,
 			Status:     "deactivated",
 			Image:      "docker.io/library/nginx:1.26-alpine",
-			CreatedAt:  base.Add(-2 * time.Hour),
-			StartedAt:  base.Add(-2*time.Hour + 5*time.Second),
-			FinishedAt: base.Add(-2*time.Hour + 15*time.Second),
+			CreatedAt:  base.Add(-26 * time.Hour),
+			StartedAt:  base.Add(-26*time.Hour + 5*time.Second),
+			FinishedAt: base.Add(-26*time.Hour + 15*time.Second),
 		},
 	}
 

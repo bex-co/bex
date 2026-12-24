@@ -134,7 +134,9 @@ func (s *Service) queryJobLogs(ctx context.Context, q LogQuery) ([]LogEntry, err
 	return labelHistory(entries, err, jobID)
 }
 
-func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuery, fromLines []string) ([]string, error) {
+// jobLogLabelValues discovers a one-off job's values, its pod and its type by
+// day (labelValue).
+func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuery, fromLines []string) ([]labelValue, error) {
 	jobID := q.App
 	app, err := s.authorizeJobOwner(ctx, jobID)
 	if err != nil {
@@ -150,22 +152,18 @@ func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuer
 	if err != nil {
 		return nil, err
 	}
-	if listed, isListed := listedValues(label); isListed {
-		return listed, nil
+	if _, isListed := listedValues(label); isListed {
+		return nil, nil // orderedValues answers its fixed list
 	}
 	if !ok || !slices.Contains(fromLines, label) {
 		// A job runs no build, and its lines carry no task, sandbox or text
 		// (labelValues).
-		return []string{}, nil
+		return nil, nil
 	}
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
 	}
-	values, err := s.LabelValues(ctx, app.Namespace, label, q.normalized())
-	if err != nil {
-		return nil, err
-	}
-	return slices.Compact(slices.Sorted(slices.Values(values))), nil
+	return s.readValues(ctx, app.Namespace, label, q.valuesQuery())
 }
 
 // followJobLogs tails a job's lines from the store, as a sandbox group's are

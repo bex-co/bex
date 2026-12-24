@@ -201,7 +201,7 @@ func (f *frontendLoki) handle(w http.ResponseWriter, r *http.Request) {
 				seen := map[string]struct{}{}
 				data := []string{}
 				for _, s := range f.streams {
-					if len(s.within(start, end)) == 0 || !s.matches(q) {
+					if !s.onIndexDays(start, end) || !s.matches(q) {
 						continue
 					}
 					if val := s.labels[labelName]; val != "" {
@@ -345,6 +345,21 @@ func (s fakeStream) within(start, end int64) []int64 {
 		}
 	}
 	return out
+}
+
+// onIndexDays reports whether the stream has a line on a UTC day [start, end)
+// touches. Loki's index has a 24-hour period, so a label read lists the
+// streams of the whole days it touches, whatever part of them it covers (read
+// on production's Loki 2026-12-24, w6/m1162).
+func (s fakeStream) onIndexDays(start, end int64) bool {
+	return slices.ContainsFunc(s.stamps, func(ns int64) bool { return onIndexDay(ns, start, end) })
+}
+
+// onIndexDay reports whether the instant ns falls on a UTC day [start, end)
+// touches.
+func onIndexDay(ns, start, end int64) bool {
+	d := utcDay(time.Unix(0, ns))
+	return !d.Before(utcDay(time.Unix(0, start))) && !d.After(utcDay(time.Unix(0, end-1)))
 }
 
 // matches applies a query's stream selector: every matcher, as Loki

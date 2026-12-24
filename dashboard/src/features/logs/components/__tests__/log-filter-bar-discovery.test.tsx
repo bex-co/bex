@@ -221,6 +221,34 @@ describe("LogFilterBar label reads (w22/m1131)", () => {
     expect(commonValues()).toEqual(["web.onbex.co"]);
   });
 
+  // w6/m1162: Render's pickers list logValues as the answer gives them, and
+  // its answer lists instances by the day each first logged, oldest first.
+  it("lists the instances in the answer's order, not sorted", async () => {
+    const instances = ["web-zq3x1", "web-a07kd", "web-m5bbe"];
+    const { client } = transport({ instance: [instances] });
+    mount(client);
+    await tick(0);
+    await typeChip("instance");
+    // Each listed by its slug, as the chip shows it.
+    expect(commonValues()).toEqual(["zq3x1", "a07kd", "m5bbe"]);
+  });
+
+  it("lists the status classes first, then the codes as the answer sorts them", async () => {
+    const { client } = transport({ statusCode: [["200", "304", "503"]] });
+    mount(client);
+    await tick(0);
+    await typeChip("status_code");
+    expect(commonValues()).toEqual([
+      "2xx",
+      "3xx",
+      "4xx",
+      "5xx",
+      "200",
+      "304",
+      "503",
+    ]);
+  });
+
   // A status code, as a method did before discovery answered Render's fixed
   // method list (w6/344).
   it("offers a status code first seen after load on the next poll (w4/178)", async () => {

@@ -429,10 +429,11 @@ func (q LogQuery) forResource(id string) LogQuery {
 	return q
 }
 
-// queryLogLabelValues discovers the distinct sorted values of label across
-// resolved's resources, shared by REST /v1/logs/values and MCP
-// list_log_label_values so sandbox partitioning, datastore skipping, and
-// scope-error handling stay identical on both surfaces.
+// queryLogLabelValues discovers the values of label across resolved's
+// resources, merged day by day (orderedValues), shared by REST
+// /v1/logs/values and MCP list_log_label_values so sandbox partitioning,
+// datastore skipping, and scope-error handling stay identical on both
+// surfaces.
 func (s *Service) queryLogLabelValues(ctx context.Context, resolved savedsearch.ResolvedScope, label string, q LogQuery) ([]string, error) {
 	if err := s.checkSandboxShape(ctx, resolved.IDs, q); err != nil {
 		return nil, err
@@ -449,7 +450,7 @@ func (s *Service) queryLogLabelValues(ctx context.Context, resolved savedsearch.
 	if err != nil {
 		return nil, err
 	}
-	all := []string{}
+	var all []labelValue
 	for _, res := range resources {
 		if q.skipDatastoreForLabelValues(res, label) {
 			if !resolved.Scoped {
@@ -459,7 +460,7 @@ func (s *Service) queryLogLabelValues(ctx context.Context, resolved savedsearch.
 			}
 			continue
 		}
-		values, err := s.LogLabelValues(ctx, label, q.forResource(res))
+		values, err := s.labelValues(ctx, label, q.forResource(res), DiscoverableLabels)
 		if err != nil {
 			if resolved.Scoped && (errors.Is(err, core.ErrForbidden) || errors.Is(err, core.ErrNotFound)) {
 				continue
@@ -468,7 +469,7 @@ func (s *Service) queryLogLabelValues(ctx context.Context, resolved savedsearch.
 		}
 		all = append(all, values...)
 	}
-	return mergedLabelValues(label, all), nil
+	return orderedValues(label, all), nil
 }
 
 // queryLoadedProjectLogPage reads one page of a project view, and the
@@ -516,7 +517,8 @@ const AuditVerbLogLabelValues = "logs.LogLabelValues"
 // from the lines, and the other labels as REST does (labelValues).
 // A datastore, whose lines carry only an instance, a level and a Postgres's
 // type, adds nothing to another label, and a resource that refuses or is gone
-// by its read adds nothing either.
+// by its read adds nothing either. The resources' values merge day by day
+// (orderedValues).
 func (s *Service) queryLoadedProjectLabelValues(ctx context.Context, workspace string, all []savedsearch.Resource, project, region string, rawDoc any, label string, q LogQuery) ([]string, error) {
 	ctx = core.WithAuditVerb(ctx, AuditVerbLogLabelValues)
 	if err := checkLabel(label); err != nil {
@@ -533,7 +535,7 @@ func (s *Service) queryLoadedProjectLabelValues(ctx context.Context, workspace s
 	if err != nil {
 		return nil, err
 	}
-	reads := make([][]string, len(resources))
+	reads := make([][]labelValue, len(resources))
 	errs := make([]error, len(resources))
 	var g errgroup.Group
 	g.SetLimit(maxConcurrentLogReads)
@@ -547,7 +549,7 @@ func (s *Service) queryLoadedProjectLabelValues(ctx context.Context, workspace s
 		})
 	}
 	_ = g.Wait()
-	values := []string{}
+	var values []labelValue
 	for i, err := range errs {
 		switch {
 		case err == nil:
@@ -557,7 +559,7 @@ func (s *Service) queryLoadedProjectLabelValues(ctx context.Context, workspace s
 			return nil, err
 		}
 	}
-	return mergedLabelValues(label, values), nil
+	return orderedValues(label, values), nil
 }
 
 func resourceIDs(rs []savedsearch.Resource) []string {

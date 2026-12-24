@@ -118,6 +118,9 @@ func (s *Service) resolveWindow(q *LogQuery, check func(start, end, now time.Tim
 		q.Since = defaultWindowStart(now)
 	}
 	q.Since = core.CapQueryStart(s.MaxQueryHours, now, q.Since, q.End)
+	// Where the cap would clamp the oldest start: a discovery that reads the
+	// whole first day of its window (wholeDays) still stops there.
+	q.capFloor = core.CapQueryStart(s.MaxQueryHours, now, time.Unix(0, 0), q.End)
 	return nil
 }
 

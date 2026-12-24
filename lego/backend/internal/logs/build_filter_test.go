@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -354,8 +355,11 @@ func TestTheLiveBuildTailFollowsTheNamedBuild(t *testing.T) {
 
 func TestLabelValuesTakeTheBuildFilter(t *testing.T) {
 	var got LogQuery
+	var mu sync.Mutex // a discovery reads its days at once (readByDay)
 	svc := buildFilterService(&got)
 	svc.LabelValues = func(_ context.Context, _, _ string, q LogQuery) ([]string, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		got = q
 		return []string{"x"}, nil
 	}

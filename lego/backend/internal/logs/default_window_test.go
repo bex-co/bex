@@ -73,8 +73,9 @@ func minutesOld(t *testing.T, now time.Time, stamp string) int {
 func ageLabel(minutes int) string { return fmt.Sprintf("m%05d", minutes) }
 
 // ageLabelLoki answers Loki's label-values API with one value per fixture
-// line inside the requested [start, end), named by its age (ageLabel), so a
-// discovery shows exactly which lines the window reached.
+// line on a UTC day the requested [start, end) touches, as Loki's 24-hour
+// index lists them (onIndexDay), named by its age (ageLabel), so a discovery
+// shows exactly which days the window reached.
 func ageLabelLoki(t *testing.T, now time.Time) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +83,7 @@ func ageLabelLoki(t *testing.T, now time.Time) *httptest.Server {
 		end, _ := strconv.ParseInt(r.URL.Query().Get("end"), 10, 64)
 		values := []string{}
 		for _, age := range defaultWindowAges {
-			if ns := now.Add(-age).UnixNano(); ns >= start && ns < end {
+			if onIndexDay(now.Add(-age).UnixNano(), start, end) {
 				values = append(values, ageLabel(int(age/time.Minute)))
 			}
 		}
@@ -240,10 +241,16 @@ func TestEveryRenderSurfaceReadsTheLastWeekWithoutAStart(t *testing.T) {
 		want := agesSince(endAge)
 		checkLastWeek(t, now, readWithoutAStart(t, svc, end), want)
 
+		// A type read lists the whole UTC days its week touches (w6/m1162):
+		// from the midnight that begins the day seven days back to the end
+		// of its last day.
 		var wantValues []string
-		for _, age := range want {
-			wantValues = append(wantValues, ageLabel(age))
+		for _, age := range defaultWindowAges {
+			if d := utcDay(now.Add(-age)); !d.Before(utcDay(now.Add(-week))) && !d.After(utcDay(now.Add(-endAge))) {
+				wantValues = append(wantValues, ageLabel(int(age/time.Minute)))
+			}
 		}
+		slices.Sort(wantValues)
 		for surface, got := range valuesWithoutAStart(t, svc, end) {
 			slices.Sort(got)
 			if !slices.Equal(got, wantValues) {

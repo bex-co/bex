@@ -389,8 +389,8 @@ func (s *Service) querySandboxLogs(ctx context.Context, q LogQuery) ([]LogEntry,
 // resolves, as sandboxTarget judges the filters, so an unsupported label
 // reads the same 400 whether the group exists or not (w34-routine/452); the
 // refusal of one of Render's six names the labels a group carries, never the
-// one sent.
-func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
+// one sent. Its type values come by day (labelValue), its sandboxes sorted.
+func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q LogQuery) ([]labelValue, error) {
 	if err := s.requireSandboxLogsGrant(ctx); err != nil {
 		return nil, err
 	}
@@ -404,20 +404,16 @@ func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q Log
 	if err != nil {
 		return nil, err
 	}
-	if listed, ok := listedValues(label); ok {
-		return listed, nil
+	if _, ok := listedValues(label); ok {
+		return nil, nil // orderedValues answers its fixed list
 	}
 	if len(q.sandboxes) == 0 || (label != LabelType && label != LabelSandbox) {
-		return []string{}, nil
+		return nil, nil
 	}
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
 	}
-	values, err := s.LabelValues(ctx, target.namespace, label, q.normalized())
-	if err != nil {
-		return nil, err
-	}
-	return slices.Compact(slices.Sorted(slices.Values(values))), nil
+	return s.readValues(ctx, target.namespace, label, q.valuesQuery())
 }
 
 const (

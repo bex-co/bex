@@ -1,21 +1,21 @@
 # w6 · m1162 — `/logs/values` lists instance, type and build values day by day, oldest first, over whole UTC days, as Render's do
 
-**Worker:** worker6 **Goal:** a client or picker that shows Render's order shows the same order on bex: `instance`, `type` and `build` values come by the UTC day of their first line, oldest day first, with each day's values sorted (a cron job's runs in the order they started), over the whole UTC days the window touches; `statusCode` stays sorted over the window's lines. **Status:** todo
+**Worker:** worker6 **Goal:** a client or picker that shows Render's order shows the same order on bex: `instance`, `type` and `build` values come by the UTC day of their first line, oldest day first, with each day's values sorted (a cron job's runs in the order they started), over the whole UTC days the window touches; `statusCode` stays sorted over the window's lines. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | An App's `instance`, `type` and `build` values come day by day, oldest first | 1h30m | — |
-| [t002](t002.md) | Those values cover the whole UTC days the window touches | 45m | t001 |
-| [t003](t003.md) | A line-filtered read orders its values the same way | 30m | t001 |
-| [t004](t004.md) | Job, datastore and sandbox-group reads order their values the same way | 45m | t001 |
-| [t005](t005.md) | Several resources and a project merge their values day by day on REST, GraphQL and MCP | 45m | t001, t004 |
-| [t006](t006.md) | The dashboard's Instance and Status code pickers keep the answer's order | 45m | t005 |
-| [t007](t007.md) | Render parity | 45m | t002, t003, t005, t006 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 45m | t007 |
-| [t010](t010.md) | Closeout | 10m | t008, t009 |
+| [t001](done/t001.md) | An App's `instance`, `type` and `build` values come day by day, oldest first — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Those values cover the whole UTC days the window touches — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | A line-filtered read orders its values the same way — **DONE** | 30m | t001 |
+| [t004](done/t004.md) | Job, datastore and sandbox-group reads order their values the same way — **DONE** | 45m | t001 |
+| [t005](done/t005.md) | Several resources and a project merge their values day by day on REST, GraphQL and MCP — **DONE** | 45m | t001, t004 |
+| [t006](done/t006.md) | The dashboard's Instance and Status code pickers keep the answer's order — **DONE** | 45m | t005 |
+| [t007](done/t007.md) | Render parity — **DONE** | 45m | t002, t003, t005, t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t008, t009 |
 
 Total: **10 tasks, about 7h**.
 
@@ -50,3 +50,14 @@ Read 2026-12-24 between 04:08Z and 04:45Z, live and read-only, with the referenc
 - **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): `/logs/values` and its GraphQL and MCP siblings answer as Render's do (w6/344, w6/348, w6/352, w6/355).
 - **Expected outcome:** a client or picker that shows Render's order shows the same values in the same order on bex, and a window shorter than a day lists the same instances, types and builds Render's lists.
 - **Why now:** w6/352 made each answer whole, so its order is now all that differs for these labels, and the dashboard pickers read the same answer. Render parity is included: the change touches REST, GraphQL, MCP and the dashboard.
+
+## Outcome (2026-12-24)
+
+Shipped by `/loopx w6`. REST `/v1/logs/values`, GraphQL `logLabelValues` (a resource's, a project's and a project view's) and MCP `list_log_label_values` list `instance`, `type` and `build` by the UTC day of each value's first line, oldest day first, over the whole UTC days the window touches, a day's values sorted and a cron job's runs in start order; several resources merge day by day (`lego/backend/internal/logs/value_order.go`). The dashboard's pickers keep the answer's order. Recorded in [ADR018 logs.md](../../../../docs/ADR018/logs.md) and [ADR010](../../../../docs/ADR010-observability.md).
+
+- **t001/t002:** each day label reads the store one UTC day at a time (`dayQueries`), widened to whole days (`wholeDays`) within the plan's floor, the App's creation and a new `BEX_MAX_QUERY_HOURS` floor (`capFloor`); the plan's floor is taken over the widened day (`mayReachPastFloor`). A day that is over ends 3 hours before now at the latest (`lokiIndexOnlyEnd`), so Loki answers it from its index: the pinned Loki 3.6.7's ingester listed a pod pushed 10 minutes earlier for a window that ended an hour before it, while its series API and `query_range` kept to the window, and production's `query_ingesters_within` is 3h (its `/config`, read through a port-forward). bex's cron run pods are `<cronjob>-<minutes>-<5>`, cut to 58 characters before the suffix, so `scheduledRun` reads the minute where the CronJob name is up to 49 characters and a first-line read places the rest (at most 128 an answer; [w6/373](../../373.md)).
+- **t003:** Render's `host`- and `path`-filtered `/logs/values` reads answered 503 `failed to query loki: log retrieval is currently unavailable` on every try (and `statusCode=200`-filtered ones once), like `text`-filtered ones, so the one sample is ordered by its lines' days (`sampleValues`).
+- **t004:** a one-off job's, a Postgres's, a Key Value's and a sandbox group's reads go through the same day reads; the datastore pod-list fallback stays sorted. A job's `instance` values stay its pod's names, as before, which its lines do not show ([w6/374](../../374.md)).
+- **t006:** Render's chip lists `logValues` as they come, filtered by substring and never sorted (`log-filters-D4lFgLnQ.js`, the `rt` chip and its `tt` menu, fed by `Logs-C6fmEBvs.js`'s `valuesForLabel`, read 2026-12-24); `mergeOptions` no longer sorts.
+- **t007:** re-read about 05:20Z: an every-2-minutes cron job's 10-minute window on 2026-12-22 answered all 720 runs of that day, unsorted, the first starting 00:00:09, 00:02:03, 00:04:04 and the last 23:58:06; web service E's `type` still answered `request`, `app`, `build`. bex compared through the surfaces' tests and on a private pinned Loki 3.6.7 container (removed). Production's Loki answers `statusCode` from its index, which lists the whole UTC days the window touches (a one-minute window with no line answered its day's four codes): filed as [w6/372](../../372.md).
+- **t009:** each new test failed with its change reverted (sorted answer, no whole days, no run key, instances named apart, an undated sample, the floor taken over the window only, yesterday read through the ingesters, the first-line read off, and the picker's `.sort()`).

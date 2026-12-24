@@ -272,7 +272,8 @@ func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 		{"30 days before an end at now, the dashboard's newest-line read", at(-30 * day), at(0), "", "", false},
 	} {
 		for _, r := range render {
-			f.body, f.lastPath, f.firstValues = r.body, "", nil
+			f.body, f.lastPath = r.body, ""
+			f.resetReads()
 			if got := r.run(tc.start, tc.end); got != tc.want {
 				t.Errorf("%s, %s: refusal %q, want %q", r.name, tc.name, got, tc.want)
 			}
@@ -281,7 +282,8 @@ func TestRenderLogReadsRefuseAStartBeforeTheirFloor(t *testing.T) {
 			}
 		}
 		for _, r := range graphQL {
-			f.body, f.lastPath, f.firstValues = r.body, "", nil
+			f.body, f.lastPath = r.body, ""
+			f.resetReads()
 			before := time.Now()
 			if got := r.run(tc.start, tc.end); got != tc.graphQL {
 				t.Errorf("%s, %s: refusal %q, want %q", r.name, tc.name, got, tc.graphQL)
@@ -577,17 +579,25 @@ func TestMaxQueryHoursClampsEveryLogRead(t *testing.T) {
 
 	end := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
 	for _, r := range reads {
-		f.body, f.firstValues = r.body, nil
+		f.body = r.body
+		f.resetReads()
 		if err := r.run(end.Add(-20*24*time.Hour).Format(time.RFC3339), end.Format(time.RFC3339)); err != nil {
 			t.Errorf("%s over 20 days to %s: %v, want the window clamped", r.name, end, err)
 			continue
 		}
+		// A type discovery reads on to the end of its window's last UTC day
+		// (wholeDays), from the cap all the same.
+		wantTo := end.Add(time.Nanosecond)
+		if strings.Contains(strings.ToLower(r.name), "values") {
+			wantTo = dayEnd(utcDay(end)).Add(time.Nanosecond)
+		}
 		from, to := lokiWindow(t, f)
-		if !from.Equal(end.Add(-24*time.Hour)) || !to.Equal(end.Add(time.Nanosecond)) {
-			t.Errorf("%s: store read %s .. %s, want the 24 hours before %s", r.name, from.UTC(), to.UTC(), end.UTC())
+		if !from.Equal(end.Add(-24*time.Hour)) || !to.Equal(wantTo) {
+			t.Errorf("%s: store read %s .. %s, want from the 24 hours before %s to %s", r.name, from.UTC(), to.UTC(), end.UTC(), wantTo.UTC())
 		}
 
-		f.body, f.firstValues = r.body, nil
+		f.body = r.body
+		f.resetReads()
 		before := time.Now()
 		if err := r.run(before.AddDate(0, 0, -20).UTC().Format(time.RFC3339), ""); err != nil {
 			t.Errorf("%s from 20 days back: %v, want the window clamped", r.name, err)
@@ -679,18 +689,36 @@ func TestClampedLogWindowCursorsNameTheClampedStart(t *testing.T) {
 	}
 }
 
-// lokiWindow is the [start, end) the store's first request covered.
+// lokiWindow is the [start, end) the store's requests covered together.
 func lokiWindow(t *testing.T, f *fakeLoki) (time.Time, time.Time) {
 	t.Helper()
-	if f.firstValues == nil {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reads) == 0 {
 		t.Fatal("the store was never asked")
 	}
-	start, errStart := strconv.ParseInt(f.firstValues.Get("start"), 10, 64)
-	end, errEnd := strconv.ParseInt(f.firstValues.Get("end"), 10, 64)
-	if errStart != nil || errEnd != nil {
-		t.Fatalf("store window %v: %v %v", f.firstValues, errStart, errEnd)
+	var from, to time.Time
+	for _, read := range f.reads {
+		start, errStart := strconv.ParseInt(read.Get("start"), 10, 64)
+		end, errEnd := strconv.ParseInt(read.Get("end"), 10, 64)
+		if errStart != nil || errEnd != nil {
+			t.Fatalf("store window %v: %v %v", read, errStart, errEnd)
+		}
+		if s := time.Unix(0, start); from.IsZero() || s.Before(from) {
+			from = s
+		}
+		if e := time.Unix(0, end); e.After(to) {
+			to = e
+		}
 	}
-	return time.Unix(0, start), time.Unix(0, end)
+	return from, to
+}
+
+// resetReads forgets the requests f has seen, before a read lokiWindow judges.
+func (f *fakeLoki) resetReads() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.firstValues, f.reads = nil, nil
 }
 
 // windowParams, windowArgs and windowMap name the window on each surface,

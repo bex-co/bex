@@ -236,8 +236,12 @@ func TestLabelValuesForABuildMixAreTheUnionOfTheStoreReads(t *testing.T) {
 	if fmt.Sprint(got) != "[build request]" {
 		t.Errorf("type values = %v, want the union of the build read and the request read", got)
 	}
-	if len(reads) != 2 {
-		t.Errorf("store reads = %v, want two", reads)
+	parts := map[string]bool{}
+	for _, r := range reads {
+		parts[fmt.Sprint(r)] = true
+	}
+	if len(parts) != 2 {
+		t.Errorf("store reads = %v, want the build read and the request read, each day", reads)
 	}
 }
 

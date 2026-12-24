@@ -332,7 +332,8 @@ func NewLokiLabelValuesSource(base string, hc *http.Client) LogLabelValuesSource
 	base = strings.TrimRight(base, "/")
 	history := NewLokiSource(base, hc)
 	return func(ctx context.Context, namespace, label string, q LogQuery) ([]string, error) {
-		start, end := lokiRange(q, time.Now())
+		now := time.Now()
+		start, end := lokiRange(q, now)
 		if start.After(end) {
 			return nil, nil
 		}
@@ -341,6 +342,9 @@ func NewLokiLabelValuesSource(base string, hc *http.Client) LogLabelValuesSource
 		}
 		if lokiScansLines(q) {
 			return lokiLineValues(ctx, history, namespace, label, q)
+		}
+		if q.dayRead {
+			end = lokiIndexOnlyEnd(start, end, now)
 		}
 		u := fmt.Sprintf("%s/loki/api/v1/label/%s/values?%s", base, url.PathEscape(lokiLabelFor(label)), url.Values{
 			"query": {lokiSelectorFor(namespace, q)},
@@ -357,6 +361,31 @@ func NewLokiLabelValuesSource(base string, hc *http.Client) LogLabelValuesSource
 		}
 		return lv.Data, nil
 	}
+}
+
+// lokiIngesterWindow is Loki's query_ingesters_within, its default of 3 hours,
+// which deploy/gitops/base/loki.yaml keeps (production's /config, read
+// 2026-12-24): a label read ending within it of now is answered by the
+// ingesters as well as the store. An ingester lists every stream it holds,
+// whatever the read's window (the pinned Loki 3.6.7 listed a pod pushed 10
+// minutes before for a window that ended an hour before it, w6/m1162).
+const lokiIngesterWindow = 3 * time.Hour
+
+// lokiIndexOnlyEnd is where a day-ordered discovery's read of one UTC day
+// (dayRead) ends. A day that is over is read up to lokiIngesterWindow before
+// now at the latest, inside the day, so Loki answers it from the day's index
+// alone: that index lists the day's every stream whatever part of the day a
+// read covers (its period is 24 hours), while the ingesters would add the
+// streams of today they hold, shortly after midnight UTC. Today's read keeps
+// its end, and so does a day whose read starts too late to end before the
+// window (an App made in it). A stream whose index Loki has not yet shipped
+// when yesterday is read, at most minutes after midnight, is listed on today.
+func lokiIndexOnlyEnd(start, end, now time.Time) time.Time {
+	cut := now.Add(-lokiIngesterWindow)
+	if utcDay(start).Add(dayLength).After(now) || !cut.After(start) {
+		return end
+	}
+	return earlier(end, cut)
 }
 
 // lokiGet performs a Loki GET and decodes the JSON body into out. Shared by the
@@ -443,9 +472,10 @@ func lokiRange(q LogQuery, now time.Time) (start, end time.Time) {
 	if start.IsZero() {
 		start = end.Add(-lokiLookback)
 	}
-	// Nothing an App owns predates it (w8/m124), and nothing older than the
-	// plan keeps is read (w9/m389). Both only ever narrow.
-	start = later(start, later(q.notBefore, q.retentionFloor))
+	// Nothing an App owns predates it (w8/m124), nothing older than the
+	// plan keeps is read (w9/m389), and nothing before BEX_MAX_QUERY_HOURS's
+	// floor (capFloor). Each only ever narrows.
+	start = later(start, later(q.notBefore, later(q.retentionFloor, q.capFloor)))
 	return start, end
 }
 
@@ -730,25 +760,29 @@ func lokiRequestFieldValues(ctx context.Context, hc *http.Client, base, namespac
 // of the same query returns (w4/m883): the newest lokiValuesSample of them,
 // read by the same history source, so the text, path and host filters match
 // here exactly as they do there (Go's text matcher on the rendered message).
-// A value is offered when one of those lines carries it under label. A scan
-// cut short by its time budget answers from the part it covered.
+// A value is offered when one of those lines carries it under label
+// (sampledValues). A scan cut short by its time budget answers from the part
+// it covered. A day label's discovery samples through the Service instead
+// (sampleValues), which keeps the lines' days.
 func lokiLineValues(ctx context.Context, history LogHistorySource, namespace, label string, q LogQuery) ([]string, error) {
+	entries, err := sampleLines(ctx, history, namespace, q)
+	if err != nil {
+		return nil, err
+	}
+	return valuesOf(sampledValues(entries, label)), nil
+}
+
+// sampleLines are the lines a line-filtered discovery of q samples: the
+// newest lokiValuesSample a /logs read of q returns, or those a scan cut
+// short by its time budget covered.
+func sampleLines(ctx context.Context, history LogHistorySource, namespace string, q LogQuery) ([]LogEntry, error) {
 	q.Limit, q.Direction = lokiValuesSample, DirectionBackward
 	entries, err := history(ctx, namespace, q)
 	var partial *ScanIncompleteError
 	if errors.As(err, &partial) {
-		entries, err = partial.Entries, nil
+		return partial.Entries, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	counts := map[string]int{}
-	for _, e := range entries {
-		if v := e.Labels[label]; v != "" {
-			counts[v]++
-		}
-	}
-	return mostFrequent(counts, maxSampledValues), nil
+	return entries, err
 }
 
 // mostFrequent is the n values counted most often, sorted; of values counted

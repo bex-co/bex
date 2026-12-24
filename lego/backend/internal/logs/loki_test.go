@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -502,11 +503,16 @@ func TestHistoryAndLiveConvergeAcrossTheMessageCap(t *testing.T) {
 
 // --- End-to-end over a fake Loki HTTP server ---
 
-// fakeLoki captures the last request (path + query) and replies with body.
+// fakeLoki captures the first and last request (path + query), and every
+// request's query since reads was last cleared, and replies with body. A
+// day-ordered discovery reads several days at once (readByDay), so the
+// handler holds mu.
 type fakeLoki struct {
 	srv         *httptest.Server
+	mu          sync.Mutex
 	firstValues url.Values
 	lastValues  url.Values
+	reads       []url.Values
 	lastPath    string
 	status      int
 	body        string
@@ -515,10 +521,13 @@ type fakeLoki struct {
 func newFakeLoki(body string) *fakeLoki {
 	f := &fakeLoki{status: http.StatusOK, body: body}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
 		if f.firstValues == nil {
 			f.firstValues = r.URL.Query()
 		}
 		f.lastValues = r.URL.Query()
+		f.reads = append(f.reads, r.URL.Query())
 		f.lastPath = r.URL.Path
 		w.WriteHeader(f.status)
 		_, _ = w.Write([]byte(f.body))

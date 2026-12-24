@@ -179,18 +179,6 @@ func listedValues(label string) ([]string, bool) {
 	return slices.Clone(values), ok
 }
 
-// mergedLabelValues is the answer of a read that joins several resources'
-// values for label: its fixed list, or the distinct values sorted, never nil
-// (an empty answer is the bare array []).
-func mergedLabelValues(label string, values []string) []string {
-	if listed, ok := listedValues(label); ok {
-		return listed
-	}
-	out := append([]string{}, values...)
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
 // Render defaults the logs `limit` to 20 and its pinned spec caps it at 100.
 // defaultLogTail caps the MCP list_logs read when the caller gives no limit.
 //
@@ -485,6 +473,18 @@ type LogQuery struct {
 	// returns a line stamped before it. Set by floorAt, never by a caller;
 	// zero where no plan applies or the read cannot reach it.
 	retentionFloor time.Time
+	// capFloor is where BEX_MAX_QUERY_HOURS clamps the caller's start
+	// (resolveWindow): the start already lies at or after it, and a
+	// discovery that widens its window to whole days (wholeDays) stops at
+	// it. Set by resolveWindow, never by a caller.
+	capFloor time.Time
+	// byDay marks a discovery of a day label (dayLabels), which reads the
+	// whole UTC days its window touches (wholeDays), so the plan's floor is
+	// taken over those days. Set by labelValues, never by a caller.
+	byDay bool
+	// dayRead marks one of such a discovery's store reads, of one UTC day
+	// (dayQueries). Set by dayQueries, never by a caller.
+	dayRead bool
 
 	// excludeJobs are the Job names of the OTHER deploys' builds, pre-deploy
 	// steps and initial deploy hooks a Deploy-scoped read drops; set by
@@ -866,6 +866,9 @@ func (q LogQuery) mayReachPastFloor(now time.Time, fromStore bool) bool {
 	start := q.Since
 	if start.IsZero() && fromStore {
 		start, _ = lokiRange(q, now)
+	}
+	if q.byDay && !start.IsZero() {
+		start = utcDay(start) // the read reaches its first day's midnight (wholeDays)
 	}
 	return start.IsZero() || start.Before(now.Add(-core.ShortestLogRetention()))
 }
@@ -1740,17 +1743,25 @@ func (q LogQuery) filter(entries []LogEntry) []LogEntry {
 // and its filters judged, whatever the lines carry (w6/344). The labels beyond
 // Render's documented six answer as Render's read does (valueLabels, w6/355).
 func (s *Service) LogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
-	return s.labelValues(ctx, label, q, DiscoverableLabels)
+	values, err := s.labelValues(ctx, label, q, DiscoverableLabels)
+	if err != nil {
+		return nil, err
+	}
+	return orderedValues(label, values), nil
 }
 
 // labelValues is LogLabelValues with the labels listed from the lines:
 // Render's six for its public read, and path besides for a project view's
 // pickers (w3/084). Of the other labels the read takes (valueLabels),
 // resource and build list what the lines carry, as on Render, and the rest
-// list nothing.
-func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fromLines []string) ([]string, error) {
+// list nothing. Each value comes placed for orderedValues: instance, type and
+// build at the UTC day of their first line over the whole days the window
+// touches (dayLabels), the rest unplaced, which sorts them.
+func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fromLines []string) ([]labelValue, error) {
+	q.byDay = isDayLabel(label)
 	if label == LabelResource {
-		return s.resourceLabelValues(ctx, q)
+		values, err := s.resourceLabelValues(ctx, q)
+		return sortedValues(values), err
 	}
 	if isSandboxGroupResource(q.App) {
 		return s.sandboxLogLabelValues(ctx, label, q)
@@ -1779,22 +1790,20 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 	}
 	isBuildSource, empty := scopeAppLogRead(app, &q)
 	if empty || !q.narrowToBuilds() {
-		if listed, ok := listedValues(label); ok {
-			return listed, nil
-		}
-		return []string{}, nil
+		// orderedValues answers a listed label's fixed list.
+		return nil, nil
 	}
 	if err := s.applyWorkspacePlan(ctx, app, &q, true); err != nil {
 		return nil, err
 	}
-	if listed, ok := listedValues(label); ok {
-		return listed, nil
+	if _, ok := listedValues(label); ok {
+		return nil, nil
 	}
 	if label != LabelBuild && !slices.Contains(fromLines, label) {
 		// No line of an App carries a task, a task run, a sandbox or a text,
 		// and Render's public read lists no path, on a web service with
 		// request lines too (w6/355).
-		return []string{}, nil
+		return nil, nil
 	}
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
@@ -1807,7 +1816,7 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 	if q.noRequest && label == LabelStatusCode {
 		// A request-only label: a plan without HTTP request logs has none to
 		// discover (w8/m138 t012).
-		return []string{}, nil
+		return nil, nil
 	}
 	if label == LabelPath || label == LabelHost {
 		// Only a request line has a path or a host: an app or build read, a
@@ -1815,7 +1824,7 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 		// asks for request lines alone, so no app line that happens to carry
 		// the same JSON field names a value (w4/m883).
 		if !q.wants(LogTypeRequest) {
-			return []string{}, nil
+			return nil, nil
 		}
 		q.Types = []string{LogTypeRequest}
 	}
@@ -1824,13 +1833,13 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 		// type=request with none, and a read naming no type with its builds
 		// (w6/355).
 		if !q.wants(LogTypeBuild) {
-			return []string{}, nil
+			return nil, nil
 		}
 		q.Types = []string{LogTypeBuild}
 	}
 	// app.Namespace is the App's `<ws>` namespace under ADR043 (see QueryLogs);
 	// the discoverable stream labels live there, not in the shared s.Namespace.
-	nq := q.normalized()
+	nq := q.valuesQuery()
 	if len(nq.Instance) > 0 {
 		pods, _ := s.ownPods(ctx, app.Namespace, nq)
 		s.translateInstanceFilter(ctx, resource, app.Namespace, isBuildSource, &nq, candidatesFromPods(pods))
@@ -1838,32 +1847,45 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, fro
 	if label == LabelBuild {
 		return s.buildLabelValues(ctx, app, resource, isBuildSource, nq)
 	}
-	var values []string
-	for _, part := range nq.storeReads() {
-		vals, err := s.LabelValues(ctx, app.Namespace, label, part)
-		if err != nil {
-			return nil, err
-		}
-		values = append(values, vals...)
+	found, err := s.readValues(ctx, app.Namespace, label, nq)
+	if err != nil || !nq.byDay {
+		return found, err // statusCode, host and path: the window's own lines
 	}
 	// The labels a deploy's narrated lines carry (progressLabelValues).
-	if label == LabelInstance || label == LabelType {
-		values = append(values, s.progressLabelValues(ctx, nq, resource, newProgressContext(app), label)...)
-	}
+	found = append(found, s.progressLabelValues(ctx, nq, resource, newProgressContext(app), label)...)
 	if label == LabelInstance {
-		return projectLogLabelValues(resource, values), nil
+		return s.appInstanceValues(ctx, app, resource, found), nil
 	}
-	if q.noRequest && label == LabelType {
-		values = slices.DeleteFunc(values, func(v string) bool { return v == LogTypeRequest })
+	if q.noRequest {
+		found = slices.DeleteFunc(found, func(v labelValue) bool { return v.value == LogTypeRequest })
 	}
-	return slices.Compact(slices.Sorted(slices.Values(values))), nil
+	return found, nil
+}
+
+// appInstanceValues names an App's instances found (nameInstances) and keys a
+// cron job's by when each started (runStarts, runKey), as Render's day lists a
+// cron job's runs in the order they ran; a service's day lists its instances
+// sorted.
+func (s *Service) appInstanceValues(ctx context.Context, app *appv1alpha1.App, resource string, found []labelValue) []labelValue {
+	cron := app.Spec.Type == appv1alpha1.TypeCronJob
+	if cron {
+		found = s.runStarts(ctx, app.Namespace, appv1alpha1.CronJobName(app.Name), found)
+	}
+	found = nameInstances(resource, found)
+	if cron {
+		for i := range found {
+			found[i].key = runKey(resource, found[i])
+		}
+	}
+	return found
 }
 
 // buildLabelValues lists the builds of an App's build lines that nq reads, as
 // a /logs read labels them: a build Job pod's build (buildIndex) and a
-// platform line's own (progressLabelValues).
-func (s *Service) buildLabelValues(ctx context.Context, app *appv1alpha1.App, resource string, isBuildSource bool, nq LogQuery) ([]string, error) {
-	pods, err := s.LabelValues(ctx, app.Namespace, LabelInstance, nq)
+// platform line's own (progressLabelValues), each at the day of the first
+// line that names it.
+func (s *Service) buildLabelValues(ctx context.Context, app *appv1alpha1.App, resource string, isBuildSource bool, nq LogQuery) ([]labelValue, error) {
+	pods, err := s.storeValues(ctx, app.Namespace, LabelInstance, nq)
 	if err != nil {
 		return nil, err
 	}
@@ -1873,11 +1895,11 @@ func (s *Service) buildLabelValues(ctx context.Context, app *appv1alpha1.App, re
 	}
 	values := s.progressLabelValues(ctx, nq, resource, newProgressContext(app), LabelBuild)
 	for _, pod := range pods {
-		if build := index.buildOf(pod); build != "" {
-			values = append(values, build)
+		if build := index.buildOf(pod.value); build != "" {
+			values = append(values, labelValue{value: build, day: pod.day, at: pod.at})
 		}
 	}
-	return slices.Compact(slices.Sorted(slices.Values(values))), nil
+	return values, nil
 }
 
 // resourceLabelValues answers the resource label for one resource: its id
@@ -1946,8 +1968,7 @@ func datastoreLogLabels(resource string) []string {
 // Key Value's a type a filter names (they read keyvalue), so a datastore-only
 // read answers [] rather than refusing (w22/076), as one whose filters match
 // none of its lines does (w6/333).
-func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
-	// Store-read values, or pod names, which carry no time.
+func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery) ([]labelValue, error) {
 	target, err := s.datastoreTarget(ctx, &q, true)
 	if err != nil {
 		return nil, err
@@ -1955,32 +1976,31 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 	if err := checkLabel(label); err != nil {
 		return nil, err
 	}
-	if listed, ok := listedValues(label); ok {
-		return listed, nil
+	if _, ok := listedValues(label); ok {
+		return nil, nil // orderedValues answers its fixed list
 	}
 	if target.idle || !slices.Contains(datastoreLogLabels(target.resource), label) {
-		return []string{}, nil
+		return nil, nil
 	}
 	if s.LabelValues != nil {
-		nq := q.normalized()
+		nq := q.valuesQuery() // instance or type, both dayLabels
 		if len(nq.Instance) > 0 {
 			pods, _ := target.list(ctx)
 			s.translateInstanceFilter(ctx, target.resource, target.namespace, false, &nq, candidatesFromPods(pods))
 		}
-		values, err := s.LabelValues(ctx, target.namespace, label, nq)
+		found, err := s.storeValues(ctx, target.namespace, label, nq)
 		if err != nil {
 			return nil, err
 		}
 		if label == LabelInstance {
-			return projectLogLabelValues(target.resource, values), nil
+			return nameInstances(target.resource, found), nil
 		}
-		if label == LabelType {
-			for i, v := range values {
-				values[i] = historyType(v)
-			}
+		for i := range found {
+			found[i].value = historyType(found[i].value)
 		}
-		return slices.Compact(slices.Sorted(slices.Values(values))), nil
+		return found, nil
 	}
+	// The pod list carries no line times, so its values come sorted.
 	pods, err := target.list(ctx)
 	if err != nil {
 		return nil, err
@@ -1997,12 +2017,12 @@ func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q L
 		values = append(values, pods[i].Name)
 	}
 	if label != LabelType {
-		return projectLogLabelValues(target.resource, values), nil
+		return nameInstances(target.resource, sortedValues(values)), nil
 	}
 	if len(values) == 0 {
-		return []string{}, nil
+		return nil, nil
 	}
-	return []string{LogTypeApp}, nil // every line of a Postgres's pods is type app
+	return sortedValues([]string{LogTypeApp}), nil // every line of a Postgres's pods is type app
 }
 
 // tailOpenedAt is where a Render-transport tail with no startTime begins: the
@@ -3301,20 +3321,6 @@ func projectLogInstance(resourceID, podName string) string {
 		return podName
 	}
 	return ids.ServiceInstanceID(resourceID, podName)
-}
-
-// projectLogLabelValues names every instance one label read found, together
-// (ids.ServiceInstanceIDs), so two whose 5-character ids collide stay apart.
-func projectLogLabelValues(resourceID string, values []string) []string {
-	named := ids.ServiceInstanceIDs(resourceID, values)
-	out := make([]string, 0, len(values))
-	for _, v := range values {
-		if resourceID != "" && v != "" {
-			v = named[v]
-		}
-		out = append(out, v)
-	}
-	return slices.Compact(slices.Sorted(slices.Values(out)))
 }
 
 func candidatesFromPods(pods []corev1.Pod) []ids.InstanceCandidate {
