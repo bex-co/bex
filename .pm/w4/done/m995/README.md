@@ -1,6 +1,6 @@
 # w4 · m995 — A service on an empty repository says it has not been deployed and opens no failing deploy, as on Render
 
-**Worker:** worker4 **Goal:** creating or deploying a service whose GitHub repository has no commits opens no doomed deploy: bex reports `isGithubRepoEmpty`, refuses the trigger with Render's sentence, and the Deploys and Events pages say the service (or cron job) has not been deployed (or run) because the repository is empty **Status:** todo (t001–t004 and t006–t008 done; t005, t009 open)
+**Worker:** worker4 **Goal:** creating or deploying a service whose GitHub repository has no commits opens no doomed deploy: bex reports `isGithubRepoEmpty`, refuses the trigger with Render's sentence, and the Deploys and Events pages say the service (or cron job) has not been deployed (or run) because the repository is empty **Status:** done
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | Backend: detect an empty repository, expose it and refuse the trigger — **DONE** | 1h30m | t001 |
 | [t003](done/t003.md) | REST and MCP refuse it with the same sentence — **DONE** | 30m | t002 |
 | [t004](done/t004.md) | Deploys and Events say why nothing deployed, and Manual Deploy shows Render's error — **DONE** | 1h | t002 |
-| [t005](t005.md) | Walk it on dev-4 | 30m | t003, t004 |
+| [t005](done/t005.md) | Walk it on dev-4 (walked on production) — **DONE** | 30m | t003, t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
-| [t009](t009.md) | Closeout | 15m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 15m | t007, t008 |
 
 9 tasks, 320m (5h20m).
 
@@ -30,7 +30,7 @@
   - Render: the notice, the Manual Deploy error and `isGithubRepoEmpty` are quoted in t002 and t004 from bundle chunks `index-C1TLYQNg.js`, `server-BObZbrTf.js` and `cronjob-C8t_DPZ1.js`.
   - bex: no field, notice or refusal names an empty repository, and `lookupCommit` ignores the resolve failure, so the deploy is expected to fail in its build (t001 confirms).
   - Not duplicated: no board item names an empty repository (`scripts/pm-search.py` "empty repo", "repository is empty", "isGithubRepoEmpty").
-- **Goal linkage:** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first): a new user's first service is the path Render designed this state for, and bex has no counterpart; nothing in [ADR018 § deploys](../../../docs/ADR018/deploys.md) records a sign-off.
+- **Goal linkage:** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): a new user's first service is the path Render designed this state for, and bex has no counterpart; nothing in [ADR018 § deploys](../../../../docs/ADR018/deploys.md) records a sign-off.
 - **Expected outcome:** A user who creates a service before their first commit reads why nothing deployed and what to do, instead of a failed build.
 - **Why now:** Creating a repository and a service before pushing is a common first step for new users. The confidence is medium because bex's current behavior has not been walked, which is why t001 comes first.
 - **Render parity task:** included, because this milestone changes GraphQL, REST, MCP and dashboard behavior.
@@ -86,3 +86,16 @@ Production carries the change: its pin `ef22e67e8d9f` contains `b5e4b34a31`. Che
 - **结论：** 用户已补上 GitHub 权限；2026-12-23 复查，`gh` token 的 scope 含 `delete_repo`。QA 登录和生产版本也已满足，上文 Gate 全部解除。
 - **worker 下一步：** 按上文 Gate 的五步在 `bex-canary` 实测；`delete_repo` 只用于删除本次创建的临时仓库。然后以 t009 关闭。
 - **验收不变。**
+
+## Live walk (2026-12-24, 02:24–02:31 UTC)
+
+On production in `bex-canary`, pin `c021b2d71208` (carries `b5e4b34a31`). Fixtures: an empty public GitHub repository, a Free web service `srv-dcm85019qj3c73bdq73g` (disposable) and a Starter cron job `crn-dcm850est30c739qnotg` (disposable) created from it.
+
+- **Create:** both answered `isGithubRepoEmpty: true` and had no deploy.
+- **Refusals:** GraphQL `triggerDeploy`, REST `POST /v1/services/{id}/deploys`, the deploy hook and MCP `trigger_deploy` each refused both services with the empty-repository sentence (REST and the hook with `400`). The deploy lists stayed empty.
+- **Dashboard (English):** the service notice shows on Deploys and Events, the cron notice on Deploys, Events and Runs. Manual Deploy and the cron job's Manual Build show the error and stay on the page.
+- **First commit:** pushed 02:26:44. No push event reached bex: `bex-canary` has no GitHub connection for the repository's account, and none was added. Manual Deploy from the dashboard opened one deploy for each service on that commit. Both went live within 90 seconds, the web service answered `200`, and every notice was gone.
+- **Not exercised live:** the automatic deploy on the first push. `TestFirstPushEndsTheEmptyRepositoryWait` (`lego/backend/internal/apps/create_repo_empty_test.go`) covers it. The other seven locales were not opened.
+- **Found:** without a GitHub connection, `isGithubRepoEmpty` stayed true after the push, and while the first deploy was building, until that deploy went live: filed as w4/865.
+- **Cleanup:** both services and the repository were deleted at 02:31 and answer `404`. Each service lived about 6 minutes. List price: at most $0.70 (the cron job's monthly minimum); the Free service costs nothing.
+- Local branch `loopx-w4-995` (`a35db17b40`) was compared with `main`, which has everything on it in the same or a reworked form, and deleted.
