@@ -29,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	controllerconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -47,16 +48,23 @@ import (
 // Complete only once the kubelet has torn the pod down, 2–3 s later on
 // production (w37/045). The build runs in a namespace of its own, as on
 // production, so no watch on the App's namespace can stand in for these.
+//
+// The App lives in an apps namespace of its own too, and the manager watches
+// only that one and the build's. Its one worker would otherwise also serve the
+// Apps the suite's other specs left in "default". On a failing CI run 25 of
+// them were still deleting, and each pass of their finalizer waited on a failed
+// lookup of this spec's registry host: a round of them outlasted wake, so the
+// spec passed or failed by which specs the seed had run before it.
 var _ = Describe("A static site's build and publish wake its App when they end (w37/m1139)", func() {
 	const (
-		ns      = "default"
+		ns      = "m1139-apps"
 		buildNS = "m1139-build"
 		// wake bounds an event-driven pass: well under both polls.
 		wake = time.Second
 	)
 
 	It("creates the publish Job within a second of the push, and is live within two of the publish's Job and one of a redeploy's upload", func() {
-		for _, name := range []string{buildNS} {
+		for _, name := range []string{ns, buildNS} {
 			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
 			if err := k8sClient.Create(ctx, namespace); err != nil {
 				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name}, namespace)).To(Succeed())
@@ -75,10 +83,11 @@ var _ = Describe("A static site's build and publish wake its App when they end (
 		mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 			Scheme: k8sClient.Scheme(), Metrics: metricsserver.Options{BindAddress: "0"},
 			Controller: controllerconfig.Controller{SkipNameValidation: &skipNameValidation},
+			Cache:      cache.Options{DefaultNamespaces: map[string]cache.Config{ns: {}, buildNS: {}}},
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect((&AppReconciler{
-			Client: mgr.GetClient(), Scheme: mgr.GetScheme(),
+			Client: mgr.GetClient(), Scheme: mgr.GetScheme(), AppsNamespace: ns,
 			Mode: ModeKubernetes, Registry: "zot.test:5000", BuildNamespace: buildNS,
 			BaseDomain: "onbex.co", ClusterIssuer: "letsencrypt-prod",
 			StaticStore:         publish.Store{Bucket: "bex-static", Endpoint: "https://s3.example.com", Secret: "static-s3-wake"},
