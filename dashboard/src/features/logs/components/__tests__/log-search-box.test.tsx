@@ -171,14 +171,14 @@ describe("LogSearchBox Add a filter (w4/m887)", () => {
     expect(search()).toHaveValue("timeout color:");
   });
 
-  it("links Syntax tips to bex's logging docs", async () => {
+  it("links Syntax tips to the search syntax section of bex's logging docs", async () => {
     const user = userEvent.setup();
     render(<Box />);
     await user.click(search());
     const tips = screen.getByRole("link", { name: "Syntax tips" });
     expect(tips).toHaveAttribute(
       "href",
-      "https://bex.co/docs/platform/logging",
+      "https://bex.co/docs/platform/logging#wildcards-and-regular-expressions",
     );
     expect(tips).toHaveAttribute("target", "_blank");
   });

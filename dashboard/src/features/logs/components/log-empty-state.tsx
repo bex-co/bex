@@ -53,9 +53,10 @@ export interface EmptyWindow {
 const DAY_SECONDS = 24 * 60 * 60;
 
 /** Where an empty range before the plan's window says how long logs are
- *  kept: bex's logging docs, as Render's opens its logging docs' retention
- *  section. */
-const LOG_RETENTION_DOCS_URL = "https://bex.co/docs/platform/logging";
+ *  kept: the retention section of bex's logging docs, as Render's opens its
+ *  own. */
+const LOG_RETENTION_DOCS_URL =
+  "https://bex.co/docs/platform/logging#retention-period";
 
 /** A link to bex's docs in a new tab, inside a sentence. */
 function DocsLink({ href, children }: { href: string; children: ReactNode }) {

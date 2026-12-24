@@ -2139,7 +2139,7 @@ describe("LogViewer Live tail and custom range empty states (w4/819)", () => {
     const docs = screen.getByRole("link", { name: "log retention period." });
     expect(docs).toHaveAttribute(
       "href",
-      "https://bex.co/docs/platform/logging",
+      "https://bex.co/docs/platform/logging#retention-period",
     );
     expect(docs).toHaveAttribute("target", "_blank");
     expect(expiredBody()).toHaveTextContent(
@@ -2295,7 +2295,10 @@ describe("LogViewer end-of-retention line (w6/m1100)", () => {
     );
     expect(
       screen.getByRole("link", { name: "log retention period." }),
-    ).toHaveAttribute("href", "https://bex.co/docs/platform/logging");
+    ).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/logging#retention-period",
+    );
     expect(screen.getByRole("link", { name: "log stream." })).toHaveAttribute(
       "href",
       "https://bex.co/docs/platform/log-streams",

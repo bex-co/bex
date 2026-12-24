@@ -442,7 +442,7 @@ describe("ProjectLogViewer", () => {
     ]);
     expect(screen.getByRole("link", { name: "Syntax tips" })).toHaveAttribute(
       "href",
-      "https://bex.co/docs/platform/logging",
+      "https://bex.co/docs/platform/logging#wildcards-and-regular-expressions",
     );
     unmount();
     viewer(LOG_TYPE_REQUEST);

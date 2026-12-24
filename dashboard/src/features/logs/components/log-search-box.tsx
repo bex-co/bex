@@ -16,8 +16,10 @@ import {
   type StructuredFilterKey,
 } from "../types";
 
-/** bex's logging docs, which Render's "Syntax tips" link stands for. */
-export const LOG_SYNTAX_DOCS_URL = "https://bex.co/docs/platform/logging";
+/** bex's logging docs' search syntax section, as Render's "Syntax tips" opens
+ *  its own. */
+export const LOG_SYNTAX_DOCS_URL =
+  "https://bex.co/docs/platform/logging#wildcards-and-regular-expressions";
 
 /** A chip being typed: its field and the value typed so far. */
 interface Editing {
