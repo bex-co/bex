@@ -146,7 +146,7 @@ The consumer this substrate exists for: bex-api's Render-compatible **env-vars A
 
 - **Fail-closed.** With `BEX_OPENBAO_URL` unset bex-api has no store and the env-vars verbs 503 (the rest of the API is byte-for-byte unchanged); a sealed or unreachable OpenBao 503s the credential-touching verb, mirroring the Hydra fail-closed precedent in [ADR012-auth.md](ADR012-auth.md).
 
-Verified end-to-end on the mock cluster by [scripts/secrets-verify.sh](../scripts/secrets-verify.sh): mint a key → PUT env-vars → the value is present in OpenBao (scoped read) → the `<svc>-env` Secret is materialized → the app's pods roll → the running app serves the new value; a tuple-less key gets 403; with `BEX_OPENBAO_URL` unset the endpoints 503.
+[scripts/secrets-verify.sh](../scripts/secrets-verify.sh) checks it end to end on the mock cluster: PUT env-vars → the value is present in OpenBao (scoped read) → the `<svc>-env` Secret is materialized → a restart rolls the app's pods onto it → the running app serves the new value; an OAuth2 client with no tuples gets 403; with `BEX_OPENBAO_URL` unset the endpoints 503.
 
 ## Prod deploy path
 

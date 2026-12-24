@@ -4,24 +4,28 @@
 #
 #   1. POSITIVE: an authenticated caller PUTs env-vars on a service; the value
 #      lands in OpenBao under tenants/default/services/<svc>/env (confirmed with a
-#      scoped OpenBao read, not just the k8s Secret), the operator materializes it
-#      into the <svc>-env Secret and rolls the pods, and the running app serves the
-#      new value over HTTP (traefik/whoami echoes WHOAMI_NAME as its `Name:` line).
-#   2. FORBIDDEN: with authorization on (BEX_OPENFGA_URL), a freshly minted key
-#      with no tuples gets 403 on the env-vars verbs — secrets are gated by the
-#      same OpenFGA checker as everything else.
+#      scoped OpenBao read, not just the k8s Secret), bex-api materializes it into
+#      the <svc>-env Secret, a restart rolls the pods onto it, and the running app
+#      serves the new value over HTTP (traefik/whoami echoes WHOAMI_NAME as its
+#      `Name:` line).
+#   2. FORBIDDEN: with authorization on (BEX_OPENFGA_URL), an OAuth2 client with
+#      no tuples gets 403 on the env-vars verbs — secrets are gated by the same
+#      OpenFGA checker as everything else.
 #   3. UNAVAILABLE: with BEX_OPENBAO_URL unset, the env-vars verbs 503 while the
 #      rest of the API (GET /v1/services) is byte-for-byte unchanged.
 #
 # bex-api AND the operator run on the host (go build) talking to the cluster
 # apiserver via $KUBECONFIG; OpenBao/Hydra/OpenFGA are reached through
-# kubectl port-forwards — so this runs on the CAPD mock cluster with no operator
-# image. OpenBao login uses a token minted for the bex-api ServiceAccount
-# (BEX_OPENBAO_JWT_PATH), the same identity the in-cluster pod would present.
+# kubectl port-forwards. OpenBao login uses a token minted for the bex-api
+# ServiceAccount (BEX_OPENBAO_JWT_PATH), the same identity the in-cluster pod would
+# present. Scale an operator the cluster runs itself to 0 first: two would both
+# reconcile the App.
 #
 # Usage: scripts/secrets-verify.sh    # respects $KUBECONFIG; exits 0 on pass
-# Requires: kubectl, curl, yq v4, go; a cluster with m5 (OpenBao) + auth (Hydra,
-# OpenFGA) running (scripts/mock-cluster.sh + the GitOps sync, or the prod deploy).
+# Requires: kubectl, curl, yq v4, go, openssl; a cluster with m5 (OpenBao) + auth
+# (Hydra, OpenFGA) running (scripts/mock-cluster.sh + the GitOps sync, or the prod
+# deploy), and the operator image on its nodes (`scripts/mock-cluster.sh operator`;
+# BEX_OPERATOR_IMG names another).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -36,20 +40,38 @@ HYDRA_ADMIN=127.0.0.1:24445
 OPENFGA=127.0.0.1:24446
 BAO=127.0.0.1:24200
 API=127.0.0.1:18090
-PIDS=()
+APP=127.0.0.1:24080
 API_PID=""
-OP_PID=""
+bindir=""
+# Flow 2's caller with no permissions. It is created straight in Hydra: bex-api
+# lets no client-credentials caller create an API key (AuthorizeMintClass).
+NOPERM_CLIENT="secrets-verify-$(date +%s)-$$"
+NOPERM_CREATED=""
 
 cleanup() {
-  [ -n "$OP_PID" ] && { kill "$OP_PID" 2>/dev/null || true; }
-  [ -n "$API_PID" ] && { kill "$API_PID" 2>/dev/null || true; }
-  if [ "${#PIDS[@]}" -gt 0 ]; then
-    kill "${PIDS[@]}" 2>/dev/null || true
-    wait "${PIDS[@]}" 2>/dev/null || true
+  local rc=$?
+  if [ "$rc" != 0 ] && [ -n "$bindir" ]; then
+    tail -n 5 "$bindir/operator.log" "$bindir/api.log" >&2 2>/dev/null || true
   fi
-  kubectl -n "$APP_NS" delete app.app.bex.co "$SVC" --ignore-not-found >/dev/null 2>&1 || true
+  # Before the port-forward to Hydra goes.
+  if [ -n "$NOPERM_CREATED" ] && ! curl -sf -o /dev/null -X DELETE "http://$HYDRA_ADMIN/admin/clients/$NOPERM_CLIENT"; then
+    echo "error: could not delete the Hydra client $NOPERM_CLIENT; delete it by hand" >&2
+    rc=1
+  fi
+  # While the operator still runs: it releases the App's finalizer.
+  if ! kubectl -n "$APP_NS" delete app.app.bex.co "$SVC" --ignore-not-found --timeout=60s >/dev/null 2>&1; then
+    kubectl -n "$APP_NS" patch app.app.bex.co "$SVC" --type merge -p '{"metadata":{"finalizers":[]}}' >/dev/null 2>&1 || true
+  fi
+  # bex-api drains for some seconds; a rerun needs its port.
+  # shellcheck disable=SC2046 # one pid per word
+  kill $(jobs -p) 2>/dev/null || true
+  wait
+  [ -z "$bindir" ] || rm -rf "$bindir"
+  exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -62,22 +84,35 @@ wait_http() { # url — wait until it answers at all (any HTTP status)
   fail "$1 did not become reachable"
 }
 
-# --- config from .env (never printed): OpenBao root token, OpenFGA key, bootstrap
-if [ -f .env ]; then
-  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
-fi
-[ -n "${BAO_ROOT_TOKEN:-}" ] || fail "BAO_ROOT_TOKEN missing (.env) — run scripts/ops/bao-init.sh first"
+# --- config (never printed): OpenBao root token, OpenFGA key, bootstrap secret.
+# An exported value wins over .env, which may hold production's: a local cluster
+# has its own. Only these keys are read from .env, so the rest of the file never
+# reaches the host-run bex-api and operator.
+dotenv_value() { # KEY
+  [ -f .env ] || return 0
+  (. scripts/ops/lib/env-file.sh && bex_load_env ./.env && printf '%s' "${!1:-}")
+}
+[ -n "${BAO_ROOT_TOKEN:-}" ] || BAO_ROOT_TOKEN="$(dotenv_value BAO_ROOT_TOKEN)" || exit 1
+[ -n "${OPENFGA_PRESHARED_KEY:-}" ] || OPENFGA_PRESHARED_KEY="$(dotenv_value OPENFGA_PRESHARED_KEY)" || exit 1
+[ -n "$BAO_ROOT_TOKEN" ] || fail "BAO_ROOT_TOKEN missing (environment or .env) — run scripts/ops/bao-init.sh first"
+export BAO_ROOT_TOKEN OPENFGA_PRESHARED_KEY
 # Resolved before the run changes the cluster (see the helper for the rules).
 . scripts/lib/verify-bootstrap-secret.sh && bex_verify_bootstrap_secret || exit 1
+
+# The run sends OpenBao's root token and bearers to these ports: nobody else may
+# be listening there.
+for addr in "$HYDRA_PUBLIC" "$HYDRA_ADMIN" "$OPENFGA" "$BAO" "$API" "$APP"; do
+  ! (: <"/dev/tcp/${addr%:*}/${addr#*:}") 2>/dev/null || fail "$addr is already in use"
+done
 
 echo "==> ensuring the App CRD is installed"
 make -C lego/operator install >/dev/null
 
 echo "==> port-forwards (hydra, openfga, openbao) + building bex-api and the operator"
-kubectl -n "$AUTH_NS" port-forward service/hydra-public 24444:4444 >/dev/null 2>&1 & PIDS+=($!)
-kubectl -n "$AUTH_NS" port-forward service/hydra-admin 24445:4445 >/dev/null 2>&1 & PIDS+=($!)
-kubectl -n "$AUTH_NS" port-forward service/openfga 24446:8080 >/dev/null 2>&1 & PIDS+=($!)
-kubectl -n "$SECRETS_NS" port-forward service/openbao 24200:8200 >/dev/null 2>&1 & PIDS+=($!)
+kubectl -n "$AUTH_NS" port-forward service/hydra-public 24444:4444 >/dev/null 2>&1 &
+kubectl -n "$AUTH_NS" port-forward service/hydra-admin 24445:4445 >/dev/null 2>&1 &
+kubectl -n "$AUTH_NS" port-forward service/openfga 24446:8080 >/dev/null 2>&1 &
+kubectl -n "$SECRETS_NS" port-forward service/openbao 24200:8200 >/dev/null 2>&1 &
 bindir="$(mktemp -d)"
 (cd lego/backend && go build -o "$bindir/bex-api" ./cmd/api)
 (cd lego/operator && go build -o "$bindir/manager" ./cmd/manager)
@@ -107,12 +142,17 @@ boot_token="$(token_for bex-bootstrap BEX_BOOTSTRAP_CLIENT_SECRET)"
 
 # --- run the operator (materializes Apps -> Deployments) and bex-api on the host.
 start_operator() {
-  BEX_RUNTIME=kubernetes "$bindir/manager" >/dev/null 2>&1 &
-  OP_PID=$!
+  # The manager does not start without a certificate for its webhook server (no
+  # webhook is registered here) or its own image, which it cannot look up outside
+  # a pod. The app's pods run that image to install their health probe.
+  (umask 077 && mkdir "$bindir/certs" && openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=secrets-verify \
+    -keyout "$bindir/certs/tls.key" -out "$bindir/certs/tls.crt" 2>/dev/null)
+  BEX_RUNTIME=kubernetes BEX_BACKUP_HELPER_IMAGE="${BEX_OPERATOR_IMG:-bex-operator:dev}" \
+    "$bindir/manager" --health-probe-bind-address=0 --webhook-cert-path="$bindir/certs" >"$bindir/operator.log" 2>&1 &
 }
 start_api() { # extra env...
   env "$@" "BEX_HYDRA_ADMIN_URL=http://$HYDRA_ADMIN" BEX_API_ADDR=":18090" BEX_API_NAMESPACE="$APP_NS" \
-    "$bindir/bex-api" >/dev/null 2>&1 &
+    "$bindir/bex-api" >>"$bindir/api.log" 2>&1 &
   API_PID=$!
   wait_http "http://$API/healthz"
 }
@@ -138,8 +178,9 @@ kind: App
 metadata: { name: $SVC, namespace: $APP_NS }
 spec: { image: traefik/whoami, port: 80, replicas: 1 }
 YAML
-kubectl -n "$APP_NS" wait --for=condition=Available --timeout=120s deployment/"$SVC" \
-  || fail "$SVC Deployment never became Available (operator/CAPD scheduling)"
+{ kubectl -n "$APP_NS" wait --for=create --timeout=60s deployment/"$SVC" &&
+  kubectl -n "$APP_NS" wait --for=condition=Available --timeout=120s deployment/"$SVC"; } \
+  || fail "$SVC Deployment never became Available (is ${BEX_OPERATOR_IMG:-bex-operator:dev} on the nodes?)"
 
 # --- FLOW 1: positive -----------------------------------------------------------
 echo "==> [1/3] positive: PUT env-vars, confirm in OpenBao, confirm served"
@@ -157,44 +198,53 @@ bao_val="$(curl -sf -H "X-Vault-Token: $scoped" \
 [ "$bao_val" = "$WANT" ] || fail "OpenBao does not hold the value: got '$bao_val', want '$WANT'"
 echo "    ok: value present in OpenBao (tenants/$APP_NS/services/$SVC/env)"
 
-# The materialized Secret exists and the App consumes it via envFrom.
 kubectl -n "$APP_NS" get secret "$SVC-env" >/dev/null 2>&1 || fail "$SVC-env Secret was not materialized"
-echo "    ok: $SVC-env Secret materialized, spec.envFromSecret wired"
+echo "    ok: $SVC-env Secret materialized"
 
-# Pods roll; the running app serves the new WHOAMI_NAME. whoami is a scratch
-# image (no shell/wget), so curl it over a port-forward to its Service from the
-# host rather than exec-ing into the container.
+# The PUT only saves; a restart takes the saved Secret into the pods.
+request POST "/v1/services/$SVC/restart" boot_token ""
+assert_code 200 "POST restart"
+env_from=""
+for _ in $(seq 1 30); do
+  env_from="$(kubectl -n "$APP_NS" get deployment "$SVC" -o jsonpath='{.spec.template.spec.containers[0].envFrom[*].secretRef.name}')"
+  [[ "$env_from" == *"$SVC-env"* ]] && break
+  sleep 2
+done
+[[ "$env_from" == *"$SVC-env"* ]] || fail "the Deployment does not read $SVC-env after the restart (envFrom: '$env_from')"
 kubectl -n "$APP_NS" rollout status deployment/"$SVC" --timeout=120s >/dev/null || fail "rollout after env change did not complete"
-APP=127.0.0.1:18080
-kubectl -n "$APP_NS" port-forward service/"$SVC" 18080:80 >/dev/null 2>&1 & app_pf=$!; PIDS+=("$app_pf")
-wait_http "http://$APP/"
+echo "    ok: Deployment reads it (envFrom $env_from) and its pods rolled"
+
+# The running app serves the new WHOAMI_NAME. whoami is a scratch image (no
+# shell/wget), so curl it from the host over a port-forward to its Service. A
+# forward stays on the pod it opened to, so each try opens its own.
 served=""
 for _ in $(seq 1 20); do
-  served="$(curl -s "http://$APP/" || true)"
-  echo "$served" | grep -q "Name: $WANT" && break
+  kubectl -n "$APP_NS" port-forward service/"$SVC" "${APP##*:}:80" >/dev/null 2>&1 & app_pf=$!
+  served="$(curl -s --retry 10 --retry-connrefused --retry-delay 1 "http://$APP/" || true)"
+  { kill "$app_pf" && wait "$app_pf"; } 2>/dev/null || true
+  grep -q "Name: $WANT" <<<"$served" && break
   sleep 3
 done
-{ kill "$app_pf" && wait "$app_pf"; } 2>/dev/null || true
-echo "$served" | grep -q "Name: $WANT" || fail "app did not serve the new value (got: $(echo "$served" | tr '\n' ' '))"
+grep -q "Name: $WANT" <<<"$served" || fail "app did not serve the new value (got: $(tr '\n' ' ' <<<"$served"))"
 echo "    ok: running app serves 'Name: $WANT'"
 
 # --- FLOW 2: forbidden (authorization on) --------------------------------------
-echo "==> [2/3] forbidden: a tuple-less key gets 403 on the env-vars verbs"
+echo "==> [2/3] forbidden: a tuple-less client gets 403 on the env-vars verbs"
 stop_api
 start_api "BEX_OPENBAO_URL=http://$BAO" "BEX_OPENBAO_JWT_PATH=$jwt_file" \
-  "BEX_OPENFGA_URL=http://$OPENFGA" "BEX_OPENFGA_TOKEN=${OPENFGA_PRESHARED_KEY:-}"
-# The seeded bootstrap identity is admin => may read; mint a fresh key with no tuples.
-request POST /v1/api-keys boot_token '{"name":"secrets-verify-unauthorized"}'
-assert_code 201 "authz: bootstrap may mint"
-k_id="$(printf '%s' "$LAST_BODY" | yq '.id' -)"
+  "BEX_OPENFGA_URL=http://$OPENFGA" "BEX_OPENFGA_TOKEN=$OPENFGA_PRESHARED_KEY"
 # shellcheck disable=SC2034 # token_for reads it by name
-k_secret="$(printf '%s' "$LAST_BODY" | yq '.secret' -)"
-k_token="$(token_for "$k_id" k_secret)"
-[ -n "$k_token" ] || fail "no token for the unauthorized key"
-request GET "/v1/services/$SVC/env-vars" k_token "";                             assert_code 403 "authz: tuple-less key may not read env-vars"
-request PUT "/v1/services/$SVC/env-vars" k_token '[{"key":"X","value":"y"}]';    assert_code 403 "authz: tuple-less key may not write env-vars"
+noperm_secret="$(openssl rand -hex 32)"
+printf '{"client_id":"%s","client_secret":"%s","grant_types":["client_credentials"],"token_endpoint_auth_method":"client_secret_post"}' \
+  "$NOPERM_CLIENT" "$noperm_secret" |
+  curl -sf -o /dev/null -X POST -H 'Content-Type: application/json' -d @- "http://$HYDRA_ADMIN/admin/clients" ||
+  fail "could not create the Hydra client $NOPERM_CLIENT"
+NOPERM_CREATED=1
+noperm_token="$(token_for "$NOPERM_CLIENT" noperm_secret)"
+[ -n "$noperm_token" ] || fail "no token for the client with no permissions"
+request GET "/v1/services/$SVC/env-vars" noperm_token "";                             assert_code 403 "authz: tuple-less client may not read env-vars"
+request PUT "/v1/services/$SVC/env-vars" noperm_token '[{"key":"X","value":"y"}]';    assert_code 403 "authz: tuple-less client may not write env-vars"
 request GET "/v1/services/$SVC/env-vars" boot_token "";                          assert_code 200 "authz: admin still may read env-vars"
-request DELETE "/v1/api-keys/$k_id" boot_token "" >/dev/null 2>&1 || true
 
 # --- FLOW 3: unavailable (BEX_OPENBAO_URL unset) -------------------------------
 echo "==> [3/3] unavailable: with no OpenBao wired, env-vars 503; the rest is unchanged"
