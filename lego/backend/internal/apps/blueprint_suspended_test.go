@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -101,7 +103,7 @@ func TestBlueprintSyncOnSuspendedServiceHoldsTheDeploy(t *testing.T) {
 func TestABlueprintSyncThatOnlySavesDecidesItsHoldAgainstTheLiveApp(t *testing.T) {
 	suspended := func(a *appv1alpha1.App) {
 		a.Spec.Suspended = true
-		core.StampReleaseGeneration(a, 7)
+		resourcemeta.StampRelease(a, 7, time.Now())
 		a.Status.ReleaseGeneration = 7
 	}
 	waiting := func(a *appv1alpha1.App) {
@@ -109,7 +111,7 @@ func TestABlueprintSyncThatOnlySavesDecidesItsHoldAgainstTheLiveApp(t *testing.T
 	}
 	deploy := func(a *appv1alpha1.App) {
 		a.Generation++
-		core.StampReleaseGeneration(a, a.Generation)
+		resourcemeta.StampRelease(a, a.Generation, time.Now())
 		delete(a.Annotations, appv1alpha1.AnnotationRepoEmpty)
 		a.Spec.RestartedAt = "2026-12-23T18:30:00Z"
 		a.Spec.BuildCommit = "the-old-branch-tip"

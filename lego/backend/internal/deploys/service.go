@@ -41,6 +41,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/tiers"
@@ -1431,7 +1432,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		if lift {
 			a.LiftSuspension(core.FreePlanHolds()...)
 		}
-		core.StampReleaseGeneration(a, release)
+		resourcemeta.StampRelease(a, release, s.Now())
 		stampClearCacheRelease(a, release, p.ClearCache)
 		// A deploy the empty-repository check let through ends the wait
 		// (w4/m995).

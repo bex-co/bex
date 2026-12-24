@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -137,7 +138,7 @@ func TestABlueprintSyncWaitsForTheDeployAheadToBeAdopted(t *testing.T) {
 				ls.open = []store.Deploy{{ID: "dep-ahead", Status: store.DeployCreated, Generation: 2}}
 				err := update(func(a *appv1alpha1.App) {
 					a.Generation = 2
-					core.StampReleaseGeneration(a, 2)
+					resourcemeta.StampRelease(a, 2, time.Now())
 				})
 				go func() {
 					time.Sleep(300 * time.Millisecond)

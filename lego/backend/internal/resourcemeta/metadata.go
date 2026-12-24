@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -320,6 +321,20 @@ func Touch(obj metav1.Object, now time.Time) {
 	}
 	annotations[UpdatedAtAnnotation] = now.UTC().Format(time.RFC3339Nano)
 	obj.SetAnnotations(annotations)
+}
+
+// StampRelease pins an App's open deploy to the release generation whose work
+// it represents, so the operator adopts that identity instead of inferring one
+// from whatever metadata generation it observes first (see
+// AnnotationReleaseGeneration's own contract). It is the one writer of that
+// annotation: every write that opens a deploy goes through it.
+//
+// The same write moves updatedAt, as Render moves a service's when its deploy
+// is created (w34-routine/592), so no deploy trigger can leave it behind.
+func StampRelease(a *appv1alpha1.App, generation int64, now time.Time) {
+	metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration,
+		strconv.FormatInt(generation, 10))
+	Touch(a, now)
 }
 
 // UpdatedAt returns the resource's last API mutation time (ADR006): the

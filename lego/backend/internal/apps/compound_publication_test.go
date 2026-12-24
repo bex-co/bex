@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -32,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -410,7 +412,7 @@ func heldSaves() map[string]heldSave {
 	branch, repo, image, autoDeploy, health := "release", "https://github.com/bex-co/other.git", "nginx:1.27", false, "/livez"
 	atRelease4 := func(a *appv1alpha1.App, adopted int64) *appv1alpha1.App {
 		a.Generation = 4
-		core.StampReleaseGeneration(a, 4)
+		resourcemeta.StampRelease(a, 4, time.Now())
 		a.Status.ReleaseGeneration = adopted
 		return a
 	}

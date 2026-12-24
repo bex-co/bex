@@ -427,7 +427,7 @@ func (s *Service) dispatchCheckedCommit(ctx context.Context, a *appv1alpha1.App,
 		if s.Store != nil && managedAppID(live) != "" {
 			live.Annotations[resourcemeta.AnnotCheckedImageVersion] = strconv.FormatInt(rowVersion, 10)
 		}
-		core.StampReleaseGeneration(live, generation)
+		resourcemeta.StampRelease(live, generation, s.Now())
 		// The first push to a repository that had no commits ends the wait
 		// (w4/m995).
 		delete(live.Annotations, appv1alpha1.AnnotationRepoEmpty)
@@ -441,7 +441,6 @@ func (s *Service) dispatchCheckedCommit(ctx context.Context, a *appv1alpha1.App,
 		live.Spec.Image = ""
 		live.Spec.BuildCommit = sha
 		live.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339Nano)
-		resourcemeta.Touch(live, s.Now())
 		return nil
 	})
 	if errors.Is(err, errCheckedSuperseded) {

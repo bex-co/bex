@@ -41,6 +41,7 @@ import (
 	"github.com/robfig/cron/v3"
 	"golang.org/x/net/http/httpguts"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -3509,8 +3510,7 @@ func (s *Service) planNewApp(ctx context.Context, req CreateRequest, a *appv1alp
 	// which does not exist yet.
 	probe := a.DeepCopy()
 	stampAppIdentity(probe, tenantID, ids.New(store.ServiceIDKind(a.Spec.Type)), managed)
-	core.StampReleaseGeneration(probe, store.FirstDeployGeneration)
-	resourcemeta.Touch(probe, s.Now())
+	resourcemeta.StampRelease(probe, store.FirstDeployGeneration, s.Now())
 	if req.buildSource != nil {
 		// Its own ceiling; the App count quota gains room for it only once
 		// its row exists (roomForBuildSources), so no quota dry-run here.
@@ -4140,8 +4140,7 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 	// read first — so a write racing its first reconcile made it report a
 	// release the deploy row had never heard of, which reads as a supersede and
 	// closed brand-new deploys canceled (w6/m46 t004).
-	core.StampReleaseGeneration(a, store.FirstDeployGeneration)
-	resourcemeta.Touch(a, s.Now())
+	resourcemeta.StampRelease(a, store.FirstDeployGeneration, s.Now())
 	if err := s.writeInitialApp(ctx, req, a, seed, createdRowID, func(cause error) (error, bool) {
 		cause = rollbackStoreRow(cause)
 		return cause, createdRowID == ""
@@ -5564,7 +5563,7 @@ func (s *Service) redeployFetched(ctx context.Context, a *appv1alpha1.App, commi
 	// Untracked patch: this path opens its OWN deploy row below, with pushed-
 	// commit provenance that a generic config_change row cannot carry.
 	v, err := s.patchUntracked(ctx, a, func(a *appv1alpha1.App) {
-		core.StampReleaseGeneration(a, previousGeneration+1)
+		resourcemeta.StampRelease(a, previousGeneration+1, s.Now())
 		// The first push to a repository that had no commits ends the wait
 		// (w4/m995).
 		delete(a.Annotations, appv1alpha1.AnnotationRepoEmpty)
@@ -7623,7 +7622,7 @@ func (s *Service) setDisplayName(ctx context.Context, name, displayName string, 
 	if err != nil {
 		return AppView{}, err
 	}
-	previous := a.Spec.DisplayName
+	from := core.DisplayedAppName(a)
 	view, err := s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error {
 			// The store refuses a name another service in the workspace is
@@ -7640,20 +7639,24 @@ func (s *Service) setDisplayName(ctx context.Context, name, displayName string, 
 	if err != nil {
 		return AppView{}, err
 	}
-	// A side with no label reads as the name the service shows instead, and
-	// a change of label that shows the same name is no rename.
-	fallback := core.AppPublicName(a)
-	if from, to := cmp.Or(previous, fallback), cmp.Or(trimmed, fallback); recordRename && from != to {
+	if to := core.DisplayedAppName(a); recordRename && from != to {
 		s.RecordDisplayNameChanged(ctx, a, from, to)
 	}
 	return view, nil
 }
 
+// checkDisplayName is the label a stores for value. A value that shows the
+// name a already shows is no rename and keeps a's own label, "" included: a
+// PATCH may repeat the name it read of a service that has none.
 func checkDisplayName(a *appv1alpha1.App, value string) (string, error) {
 	if err := core.NotFoundIfDeleting(a); err != nil {
 		return "", err
 	}
-	return core.CheckLabel(value)
+	label, err := core.CheckLabel(value)
+	if err == nil && store.ShownServiceName(label, core.AppPublicName(a)) == core.DisplayedAppName(a) {
+		label = a.Spec.DisplayName
+	}
+	return label, err
 }
 
 // The REST resume's refusals (w5/m776). Render's API resumes a service only
@@ -7999,7 +8002,6 @@ func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, l
 		}
 		deployID, opened, err := s.ResumeDeploy(ctx, name, a, func(a *appv1alpha1.App) {
 			markResumeLifts(a, lifted)
-			resourcemeta.Touch(a, s.Now())
 		})
 		if err != nil {
 			return AppView{}, resumedNow, err
@@ -8184,14 +8186,18 @@ func (s *Service) patchUntrackedWithLock(ctx context.Context, a *appv1alpha1.App
 }
 
 // applyChange makes mutate's change to a: a commit waiting for the checks of a
-// source the change leaves waits no longer, and updatedAt moves.
+// source the change leaves waits no longer, and updatedAt moves. A save that
+// repeats what a stores leaves updatedAt alone, as on Render (w34-routine/592);
+// its caller may still write it through, to repair a row that drifted.
 func (s *Service) applyChange(a *appv1alpha1.App, mutate func(*appv1alpha1.App)) {
-	before := a.Spec
+	before := a.DeepCopy()
 	mutate(a)
-	if a.Spec.Repo != before.Repo || a.Spec.Branch != before.Branch {
+	if a.Spec.Repo != before.Spec.Repo || a.Spec.Branch != before.Spec.Branch {
 		clearCheckedPending(a)
 	}
-	resourcemeta.Touch(a, s.Now())
+	if !apiequality.Semantic.DeepEqual(before, a) {
+		resourcemeta.Touch(a, s.Now())
+	}
 }
 
 // patchHeldSource is the App write of a source saved for the next deploy, made

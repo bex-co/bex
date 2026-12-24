@@ -6226,7 +6226,7 @@ func (s *Service) patchStackSpec(ctx context.Context, live, read, changed *appv1
 		// keeps a Secret still marked pending out of the release.
 		rollout.ActivatePendingProjectionReferences(next)
 		release = next.Generation + 1
-		core.StampReleaseGeneration(next, release)
+		resourcemeta.StampRelease(next, release, s.Now())
 		// This release runs every saved change, so nothing is pending behind
 		// it: not persistBlueprintIntent's marker, nor a later one a resync
 		// wrote over a deploy that landed since (store's holdCopiedSource).

@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -290,7 +291,7 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 		if lift {
 			a.LiftSuspension(core.FreePlanHolds()...)
 		}
-		core.StampReleaseGeneration(a, release)
+		resourcemeta.StampRelease(a, release, s.Now())
 		if o.applySavedSettings {
 			rollout.PrepareGroupRefsForRelease(a)
 			rollout.ActivatePendingProjectionReferences(a)

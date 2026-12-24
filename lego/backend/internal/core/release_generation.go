@@ -24,17 +24,6 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// StampReleaseGeneration pins an App's open deploy to the release generation
-// whose work it represents, so the operator adopts that identity instead of
-// inferring one from whatever metadata generation it observes first (see
-// AnnotationReleaseGeneration's own contract). It is the one writer for this
-// annotation on the open path: the apps and deploys services share it so the
-// stamp cannot drift between the two verbs that open a release.
-func StampReleaseGeneration(a *appv1alpha1.App, generation int64) {
-	metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration,
-		strconv.FormatInt(generation, 10))
-}
-
 // HoldForNextDeploy holds the change a carries, over before (its spec just
 // before that change), for a's next deploy, as Render's Update Source and
 // Update Service save without deploying. Every write that holds a change sets

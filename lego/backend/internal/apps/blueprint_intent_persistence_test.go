@@ -7,9 +7,11 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -134,7 +136,7 @@ func TestBlueprintReleaseIsNotHeldByAResyncThatCopiedItsRow(t *testing.T) {
 			return err
 		}
 		live.Generation++
-		core.StampReleaseGeneration(live, live.Generation)
+		resourcemeta.StampRelease(live, live.Generation, time.Now())
 		requested := *live.Spec.DeepCopy()
 		live.Spec.Branch = final.Spec.Branch
 		if err := core.HoldForNextDeploy(live, requested); err != nil {
@@ -185,7 +187,7 @@ func TestABlueprintSyncThatDeploysKeepsWhatLandsBesideIt(t *testing.T) {
 	}
 	deploy := func(a *appv1alpha1.App) {
 		a.Generation++
-		core.StampReleaseGeneration(a, a.Generation)
+		resourcemeta.StampRelease(a, a.Generation, time.Now())
 		a.Spec.RestartedAt = "2026-12-23T18:30:00Z"
 		a.Spec.BuildCommit = "main-pushed"
 	}
@@ -266,7 +268,7 @@ func TestABlueprintSyncThatDeploysKeepsWhatLandsBesideIt(t *testing.T) {
 					app.Spec.BuildCommit, app.Spec.CloneSecret = "main-old", "own-source-clone"
 					app.Spec.Env = []appv1alpha1.EnvVar{{Name: "SAVED", Value: "old"}, {Name: "DROPPED", Value: "old"}, {Name: "DECLARED", Value: "old"}}
 					app.Spec.EnvFromSecrets, app.Spec.FilesFromSecrets = []string{groupUnlinked + "-env"}, []string{groupUnlinked + "-files"}
-					core.StampReleaseGeneration(app, 7)
+					resourcemeta.StampRelease(app, 7, time.Now())
 					app.Status.ReleaseGeneration = 7
 					st := &recordingStore{}
 					svc, cl := newService(st, app)
