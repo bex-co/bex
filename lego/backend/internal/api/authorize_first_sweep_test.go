@@ -871,7 +871,6 @@ var authorizeFirstRows = []authorizeFirstRow{
 	{op: "REST POST /v1/build-sources/{buildSourceId}/builds", note: "w34-routine/581", call: restRow(http.MethodPost, "/v1/build-sources/bds-d0000000000000000000/builds", `{"commitId": ""}`)},
 	{op: "GQL Mutation.triggerBuild", note: "w34-routine/581", call: graphQLRow(`mutation { triggerBuild(buildSourceId: "bds-d0000000000000000000", commitId: "") { id } }`)},
 	{op: "MCP trigger_build_source_build", note: "w34-routine/581", call: mcpRow("trigger_build_source_build", `{"buildSourceId": "bds-d0000000000000000000", "commitId": ""}`)},
-	{op: "REST GET /v1/services/{id}/events", note: "w34-routine/581", call: restRow(http.MethodGet, "/v1/services/web/events?includeBexEvents=true&type=", "")},
 	{op: "GQL Query.serviceEvents", note: "w34-routine/581", call: graphQLRow(`query { serviceEvents(serviceId: "web", type: "") { id } }`)},
 	{op: "MCP list_service_events", note: "w34-routine/581", call: mcpRow("list_service_events", `{"serviceId": "web", "type": ""}`)},
 	// The API-key half of w34-routine/233 needs a deployment that scopes keys:

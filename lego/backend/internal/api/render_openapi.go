@@ -533,8 +533,9 @@ var postgresGaugeQuery = map[string]struct{}{"project": {}, "environment": {}, "
 // includeBexEvents=true opts into them (w22/m984): it drops `type` from the
 // validation clone when every value is one the service feed can filter by
 // (events.KnownEventType), so Render's enum check does not refuse them. A value
-// the feed does not know, or any bex type without the flag, still meets that
-// check and its 400. The handler reads the original request.
+// the feed does not know, a blank one included (w34-routine/581), or any bex
+// type without the flag, still meets that check and its 400. The handler reads
+// the original request.
 func admitBexEventTypes(operationID string, validationRequest *http.Request) {
 	if operationID != "list-events" || validationRequest.URL.RawQuery == "" {
 		return
@@ -543,9 +544,12 @@ func admitBexEventTypes(operationID string, validationRequest *http.Request) {
 	if includeBex, err := core.IncludeBexEvents(query); err != nil || !includeBex {
 		return
 	}
-	for _, eventType := range core.QueryList(query, "type") {
-		if !events.KnownEventType(eventType) {
-			return
+	// Split here, because core.QueryList drops the blank entries.
+	for _, types := range query["type"] {
+		for eventType := range strings.SplitSeq(types, ",") {
+			if !events.KnownEventType(strings.TrimSpace(eventType)) {
+				return
+			}
 		}
 	}
 	query.Del("type")
