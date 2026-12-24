@@ -509,12 +509,16 @@ func TestHistoryAndLiveConvergeAcrossTheMessageCap(t *testing.T) {
 // handler holds mu. A body with no build stream holds no build line, so a
 // read of build streams (a type-less App read's build part, w6/m1163) is
 // answered empty and not captured, as a store with no build would answer it.
+// A body of label values is a store holding a line of each in every window:
+// the read checking a listed value against the window's lines
+// (lokiValuesInWindow) finds one, and is captured in checks alone.
 type fakeLoki struct {
 	srv         *httptest.Server
 	mu          sync.Mutex
 	firstValues url.Values
 	lastValues  url.Values
 	reads       []url.Values
+	checks      []url.Values
 	lastPath    string
 	status      int
 	body        string
@@ -555,6 +559,11 @@ func newFakeLoki(body string) *fakeLoki {
 		defer f.mu.Unlock()
 		if strings.Contains(r.URL.Query().Get("query"), `type="build"`) && !strings.Contains(f.body, `"type":"build"`) {
 			buildlessLoki(nil)(w, r)
+			return
+		}
+		if r.URL.Path == "/loki/api/v1/query_range" && f.status == http.StatusOK && strings.HasPrefix(f.body, `{"status":"success","data":[`) {
+			f.checks = append(f.checks, r.URL.Query())
+			_, _ = w.Write([]byte(lokiResp(map[string]any{"stream": `{"app":"web"}`, "values": `[["1751673601000000000","a line"]]`})))
 			return
 		}
 		if f.firstValues == nil {

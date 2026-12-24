@@ -17,6 +17,7 @@ limitations under the License.
 package logs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -120,13 +121,17 @@ func discoveryLines() []storedLine {
 // valuesOnEverySurface reads one label's values with the same filters on
 // REST's GET /v1/logs/values, GraphQL's logLabelValues and MCP's
 // list_log_label_values, by surface. filters holds each REST parameter's one
-// value; text is single-valued on GraphQL.
+// value; text and type are single-valued on GraphQL, and the window's bounds
+// on GraphQL and MCP. The read is of web over the last hour unless filters
+// names a resource or a startTime.
 func valuesOnEverySurface(t *testing.T, svc *Service, label string, filters map[string]string) map[string][]string {
 	t.Helper()
-	start := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	resource := cmp.Or(filters["resource"], "web")
+	start := cmp.Or(filters["startTime"], time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
+	single := func(k string) bool { return k == "startTime" || k == "endTime" }
 	out := map[string][]string{}
 
-	params := url.Values{"resource": {"web"}, "label": {label}, "startTime": {start}, "limit": {"100"}}
+	params := url.Values{"resource": {resource}, "label": {label}, "startTime": {start}, "limit": {"100"}}
 	for k, v := range filters {
 		params.Set(k, v)
 	}
@@ -141,11 +146,13 @@ func valuesOnEverySurface(t *testing.T, svc *Service, label string, filters map[
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := fmt.Sprintf("resource:%q, label:%q, startTime:%q", "web", label, start)
+	args := fmt.Sprintf("resource:%q, label:%q, startTime:%q", resource, label, start)
 	for k, v := range filters {
-		if k == "text" || k == "type" {
+		switch {
+		case k == "resource" || k == "startTime":
+		case k == "text" || k == "type" || single(k):
 			args += fmt.Sprintf(", %s:%q", k, v)
-		} else {
+		default:
 			args += fmt.Sprintf(", %s:[%q]", k, v)
 		}
 	}
@@ -167,9 +174,13 @@ func valuesOnEverySurface(t *testing.T, svc *Service, label string, filters map[
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
-	mcpArgs := map[string]any{"resource": []string{"web"}, "label": label, "startTime": start}
+	mcpArgs := map[string]any{"resource": []string{resource}, "label": label, "startTime": start}
 	for k, v := range filters {
-		mcpArgs[k] = []string{v}
+		if single(k) {
+			mcpArgs[k] = v
+		} else {
+			mcpArgs[k] = []string{v}
+		}
 	}
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_log_label_values", Arguments: mcpArgs})
 	if err != nil || res.IsError {
@@ -238,6 +249,19 @@ func TestLabelValuesReadLinesOnlyForALineFilter(t *testing.T) {
 	}
 	if f.lastPath != "/loki/api/v1/label/status/values" || f.lastValues.Get("query") != `{namespace="ws", app="web", type="request"}` {
 		t.Errorf("no line filter read %s %q, want the label-values API over the selector", f.lastPath, f.lastValues.Get("query"))
+	}
+	// Each listed code is then checked against the window's lines: one line
+	// of the selector narrowed to it (lokiValuesInWindow).
+	var checked []string
+	for _, c := range f.checks {
+		if c.Get("limit") != "1" || c.Get("start") != f.lastValues.Get("start") || c.Get("end") != f.lastValues.Get("end") {
+			t.Errorf("check %v, want one line over the listed read's window", c)
+		}
+		checked = append(checked, c.Get("query"))
+	}
+	slices.Sort(checked)
+	if want := []string{`{namespace="ws", app="web", type="request", status="200"}`, `{namespace="ws", app="web", type="request", status="500"}`}; !slices.Equal(checked, want) {
+		t.Errorf("checks = %q, want %q", checked, want)
 	}
 
 	f.body = lokiResp()

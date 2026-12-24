@@ -35,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -324,7 +325,9 @@ func sortedEntries(entries []LogEntry) []LogEntry {
 // line filter (text, path or host) is answered from the lines matching it
 // instead, as Render's "in the logs matching the provided filters" says
 // (lokiLineValues, w4/m883). `path` and `host`, a request line's fields, are
-// read from a sample of the request lines (lokiRequestFieldValues).
+// read from a sample of the request lines (lokiRequestFieldValues), and
+// `statusCode`'s listed values are kept to those a line in the window carries
+// (lokiValuesInWindow).
 func NewLokiLabelValuesSource(base string, hc *http.Client) LogLabelValuesSource {
 	if hc == nil {
 		hc = core.UpstreamClient
@@ -359,8 +362,53 @@ func NewLokiLabelValuesSource(base string, hc *http.Client) LogLabelValuesSource
 		if lv.Status != "" && lv.Status != "success" {
 			return nil, fmt.Errorf("loki status %q", lv.Status)
 		}
+		if label == LabelStatusCode {
+			return lokiValuesInWindow(ctx, hc, base, namespace, label, q, start, end, lv.Data)
+		}
 		return lv.Data, nil
 	}
+}
+
+// maxConcurrentValueChecks bounds how many of one discovery's values
+// lokiValuesInWindow checks at once.
+const maxConcurrentValueChecks = 4
+
+// lokiValuesInWindow is the values of listed that a line of q in [start, end]
+// carries under label, in listed's order. Loki's label-values API answers from
+// its index, which lists every stream of the 24-hour periods the window
+// touches, and from its ingesters, which list every stream they hold, so a
+// one-minute window with no line is offered its day's codes. Render's
+// statusCode reads the window's lines (w6/372): each listed value is kept when
+// a read of the window narrowed to it finds one line. On production's busiest
+// service over a week (2026-12-24) the checks read 375 KB for 13 codes, where
+// a `count_over_time` metric query scanned all 1.7 GB of the week's request
+// lines, and a sample of the newest lines, as path and host read, found 4.
+func lokiValuesInWindow(ctx context.Context, hc *http.Client, base, namespace, label string, q LogQuery, start, end time.Time, listed []string) ([]string, error) {
+	selector := strings.TrimSuffix(lokiSelectorFor(namespace, q), "}")
+	found := make([]bool, len(listed))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(maxConcurrentValueChecks)
+	for i, v := range listed {
+		g.Go(func() error {
+			lr, err := lokiNewestLines(gctx, hc, base, fmt.Sprintf("%s, %s=%q}", selector, lokiLabelFor(label), v), q, start, end, 1)
+			for _, st := range lr.Data.Result {
+				if len(st.Values) > 0 {
+					found[i] = true
+				}
+			}
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	var out []string
+	for i, v := range listed {
+		if found[i] {
+			out = append(out, v)
+		}
+	}
+	return out, nil
 }
 
 // lokiIngesterWindow is Loki's query_ingesters_within, its default of 3 hours,
@@ -731,19 +779,9 @@ func lokiRequestFieldQuery(namespace, field string, q LogQuery) string {
 // lokiValuesSample request lines in [start, end] that have one: the
 // maxSampledValues seen most often, sorted.
 func lokiRequestFieldValues(ctx context.Context, hc *http.Client, base, namespace, field string, q LogQuery, start, end time.Time) ([]string, error) {
-	u := fmt.Sprintf("%s/loki/api/v1/query_range?%s", base, url.Values{
-		"query":     {lokiRequestFieldQuery(namespace, field, q)},
-		"start":     {strconv.FormatInt(start.UnixNano(), 10)},
-		"end":       {lokiEndParam(q, end)},
-		"limit":     {strconv.Itoa(lokiValuesSample)},
-		"direction": {DirectionBackward},
-	}.Encode())
-	var lr lokiRangeResponse
-	if err := lokiGet(ctx, hc, u, &lr); err != nil {
+	lr, err := lokiNewestLines(ctx, hc, base, lokiRequestFieldQuery(namespace, field, q), q, start, end, lokiValuesSample)
+	if err != nil {
 		return nil, err
-	}
-	if lr.Status != "" && lr.Status != "success" {
-		return nil, fmt.Errorf("loki status %q", lr.Status)
 	}
 	counts := map[string]int{}
 	for _, st := range lr.Data.Result {
@@ -754,6 +792,26 @@ func lokiRequestFieldValues(ctx context.Context, hc *http.Client, base, namespac
 		}
 	}
 	return mostFrequent(counts, maxSampledValues), nil
+}
+
+// lokiNewestLines is the newest limit lines of query in [start, end], q's
+// inclusive end kept (lokiEndParam), as one query_range answers them.
+func lokiNewestLines(ctx context.Context, hc *http.Client, base, query string, q LogQuery, start, end time.Time, limit int) (lokiRangeResponse, error) {
+	u := fmt.Sprintf("%s/loki/api/v1/query_range?%s", base, url.Values{
+		"query":     {query},
+		"start":     {strconv.FormatInt(start.UnixNano(), 10)},
+		"end":       {lokiEndParam(q, end)},
+		"limit":     {strconv.Itoa(limit)},
+		"direction": {DirectionBackward},
+	}.Encode())
+	var lr lokiRangeResponse
+	if err := lokiGet(ctx, hc, u, &lr); err != nil {
+		return lokiRangeResponse{}, err
+	}
+	if lr.Status != "" && lr.Status != "success" {
+		return lokiRangeResponse{}, fmt.Errorf("loki status %q", lr.Status)
+	}
+	return lr, nil
 }
 
 // lokiLineValues answers a line-filtered discovery from the lines a /logs read
