@@ -344,6 +344,12 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 		core.WriteErr(w, err)
 		return
 	}
+	// A region outside Render's is Render's 404, after the workspace and every
+	// filter that does not parse (w6/385).
+	if err := resourcemeta.DatastoreListRegionError(resourcemeta.ListedRegions(q)); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	out = core.Filter(out, func(kv KeyValueView) bool {
 		return (len(names) == 0 || slices.Contains(names, kv.Name) || slices.Contains(names, kv.ID)) &&
 			(len(envIDs) == 0 || slices.Contains(envIDs, kv.EnvironmentID)) &&

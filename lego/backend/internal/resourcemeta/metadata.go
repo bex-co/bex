@@ -247,6 +247,50 @@ func UnknownRegionError() error {
 	return fmt.Errorf("%w: region must be one of: %s", core.ErrBadRequest, strings.Join(RenderRegions, ", "))
 }
 
+// ListedRegions is a REST list's region filter as Render's lists read it
+// (read live 2026-12-24, w6/385): the repeated and comma-joined values split
+// at commas, in the order sent, each piece as sent, untrimmed.
+func ListedRegions(query url.Values) []string {
+	var regions []string
+	for _, raw := range query["region"] {
+		regions = append(regions, strings.Split(raw, ",")...)
+	}
+	return regions
+}
+
+// ServiceListRegionError and DatastoreListRegionError are Render's lists'
+// answers to the first of regions it does not know (ListedRegions). GET
+// /services refuses a blank one too, with 400 `invalid region: <r>. valid
+// regions are [...]`, which it lists in an order that changes from one read
+// to the next. GET /postgres, /key-value and /redis drop a blank one and
+// answer 404 `not found: region: <r>`. Both repeat the region only when it is
+// made of an id's characters (core.IDCharacters, ADR006), where Render
+// repeats any value.
+func ServiceListRegionError(regions []string) error {
+	for _, region := range regions {
+		if !slices.Contains(RenderRegions, region) {
+			return core.BadRequestSentence(withListedRegion("invalid region", region) + ". valid regions are [" + strings.Join(RenderRegions, ", ") + "]")
+		}
+	}
+	return nil
+}
+
+func DatastoreListRegionError(regions []string) error {
+	for _, region := range regions {
+		if region != "" && !slices.Contains(RenderRegions, region) {
+			return core.NotFoundSentence(withListedRegion("not found: region", region))
+		}
+	}
+	return nil
+}
+
+func withListedRegion(sentence, region string) string {
+	if core.IDCharacters.MatchString(region) {
+		return sentence + ": " + region
+	}
+	return sentence
+}
+
 // Render dashboard path segments (docs/render-artifacts/dashboard-routes.md).
 // Render's API returns `<dashboard>/{segment}/{id}` dashboardUrl values and its
 // official CLI constructs the same shapes client-side, so bex emits them too;

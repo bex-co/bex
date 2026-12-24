@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,22 +183,21 @@ func TestDatastoreRegionReadsRendersDefaultWhateverThePlacement(t *testing.T) {
 							t.Fatalf("region=frankfurt with BEX_REGION %q: %+v, want none", region, page)
 						}
 					}
-					page := readDatastoreRegionPage(t, direct, route.path, route.key, "region=fsn1")
-					if len(page) != 0 {
-						t.Fatalf("physical region leaked into public filter: %+v", page)
-					}
-					// The pinned Render enum remains the public gate. A real bex
-					// placement remains invalid as a public filter.
-					for _, query := range []string{
-						"region=fsn1",
-						"region=oregon,fsn1",
-						"region=oregon&region=fsn1",
-						"region=fsn1&region=oregon",
-						"region=oregon&region=bogus",
+					// Render's regions remain the public filter. A real bex
+					// placement is a region the list does not know, as Render's
+					// answers one: 404 `not found: region: <r>` (w6/385).
+					for query, unknown := range map[string]string{
+						"region=fsn1":                "fsn1",
+						"region=oregon,fsn1":         "fsn1",
+						"region=oregon&region=fsn1":  "fsn1",
+						"region=fsn1&region=oregon":  "fsn1",
+						"region=oregon&region=bogus": "bogus",
 					} {
-						res := do(t, composed, http.MethodGet, route.path+"?"+query, testToken, "")
-						if res.Code != http.StatusBadRequest {
-							t.Fatalf("%s = %d, want enum rejection: %s", query, res.Code, res.Body.String())
+						for _, h := range []http.Handler{direct, composed} {
+							res := do(t, h, http.MethodGet, route.path+"?"+query, testToken, "")
+							if res.Code != http.StatusNotFound || !strings.Contains(res.Body.String(), `"message":"not found: region: `+unknown+`"`) {
+								t.Fatalf("%s = %d, want the region's 404: %s", query, res.Code, res.Body.String())
+							}
 						}
 					}
 				})

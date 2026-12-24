@@ -157,6 +157,11 @@ func postgresListFilter(u *url.URL) (func(PostgresView) bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A region outside Render's is Render's 404, after the workspace and every
+	// filter that does not parse (w6/385).
+	if err := resourcemeta.DatastoreListRegionError(resourcemeta.ListedRegions(q)); err != nil {
+		return nil, err
+	}
 	return func(p PostgresView) bool {
 		return (includeReplicas || p.Role != RoleReplica) &&
 			(len(names) == 0 || slices.Contains(names, p.Name) || slices.Contains(names, p.ID)) &&

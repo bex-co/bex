@@ -196,7 +196,8 @@ func TestLegacyRedisRequestGateInheritsKeyValueConcessions(t *testing.T) {
 		{"update confirm", http.MethodPatch, "/v1/redis/kv1?dryRun=true&confirm=x", `{"maxmemoryPolicy":"volatile-ttl"}`, http.StatusOK},
 		// The gate still refuses what Render's contract does not allow.
 		{"unknown query", http.MethodGet, "/v1/redis?bogus=1", "", http.StatusBadRequest},
-		{"unknown region", http.MethodGet, "/v1/redis?region=oregon&region=mars", "", http.StatusBadRequest},
+		// A region outside Render's is the list's 404, as Render's (w6/385).
+		{"unknown region", http.MethodGet, "/v1/redis?region=oregon&region=mars", "", http.StatusNotFound},
 		{"unknown body field", http.MethodPost, "/v1/redis", `{"name":"cache","ownerId":"default","plan":"starter","bogus":1}`, http.StatusBadRequest},
 		// Render requires ownerId on a create, on both spellings (w8/355).
 		{"no ownerId", http.MethodPost, "/v1/redis", `{"name":"cache","plan":"starter"}`, http.StatusBadRequest},

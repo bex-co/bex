@@ -578,6 +578,23 @@ func admitBexEventTypes(operationID string, validationRequest *http.Request) {
 	validationRequest.URL.RawQuery = query.Encode()
 }
 
+// renderRegionLists are the lists the gate serves that filter by region.
+var renderRegionLists = map[string]bool{"list-services": true, "list-postgres": true, "list-key-value": true, "list-redis": true}
+
+// admitListRegion drops a region-filtered list's region from the validation
+// clone, whose enum would answer `region must be one of …` where Render
+// answers in its own words and place (read live 2026-12-24, w6/385).
+// list-services' gate refuses a region outside Render's once an undeclared
+// parameter and a time filter that does not parse have answered, and before
+// a limit, a cursor, ownerId and the other filters
+// (resourcemeta.ServiceListRegionError). The datastore lists answer theirs in
+// the handler, after all of those (resourcemeta.DatastoreListRegionError).
+func admitListRegion(operationID string, validationRequest *http.Request) {
+	if renderRegionLists[operationID] {
+		validationRequest.URL.RawQuery = withoutQueryNames(validationRequest.URL.RawQuery, []string{"region"})
+	}
+}
+
 // judgeStatusCodeFirst refuses http-requests' and http-latency's statusCode
 // as Render's live reads do: before every other parameter, one their document
 // does not declare, a startTime that does not parse and an aggregateBy or
@@ -1503,6 +1520,14 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		core.WriteErr(w, err)
 		return
 	}
+	var regionRefusal error
+	if operationID == "list-services" {
+		regionRefusal = resourcemeta.ServiceListRegionError(resourcemeta.ListedRegions(r.URL.Query()))
+	}
+	if regionRefusal != nil && renderTimeFiltersParse(route, r.URL.Query()) {
+		core.WriteErr(w, regionRefusal)
+		return
+	}
 	r, cursor := judgeRenderCursor(operationID, r, validationRequest)
 	if cursor.refusal != nil && renderTimeFiltersParse(route, r.URL.Query()) {
 		core.WriteErr(w, cursor.refusal)
@@ -1510,6 +1535,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
 	admitBexEventTypes(operationID, validationRequest)
+	admitListRegion(operationID, validationRequest)
 	if err := judgeLogLabel(operationID, validationRequest); err != nil {
 		core.WriteErr(w, err)
 		return
@@ -1573,6 +1599,10 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		core.WriteErrStatus(w, http.StatusBadRequest, message)
+		return
+	}
+	if regionRefusal != nil {
+		core.WriteErr(w, regionRefusal)
 		return
 	}
 	if ownerRefusal != nil {

@@ -238,7 +238,8 @@ func TestRESTListsRefuseACursorNoListIssued(t *testing.T) {
 // parse answer before a cursor no list issued; an enum filter, ownerId, limit
 // and the parent's lookup answer after it. The sandbox lists judge their
 // status, list-sandboxes its sandboxGroupId and the group lists a malformed
-// group id in their path before it too (w6/378).
+// group id in their path before it too (w6/378), and list-services its
+// region (w6/385).
 func TestRESTListsJudgeTheCursorInRendersOrder(t *testing.T) {
 	env := newCensusEnv(t)
 	for _, op := range slices.Sorted(maps.Keys(listTwins)) {
@@ -274,7 +275,7 @@ func TestRESTListsJudgeTheCursorInRendersOrder(t *testing.T) {
 					answersFirst(restQuery(tw, "cursor", "zzz", name, "yesterday"), restQuery(tw, name, "yesterday"))
 				case name == "status" && renderSandboxStatusChecks[op] != nil:
 					answersFirst(restQuery(tw, "cursor", "zzz", name, "not_a_value"), restQuery(tw, name, "not_a_value"))
-				case name == "sandboxGroupId":
+				case name == "sandboxGroupId", name == "region" && op == "list-services":
 					answersFirst(restQuery(tw, "cursor", "zzz", name, "bogus"), restQuery(tw, name, "bogus"))
 				case enum:
 					refusesCursor(tw.rest, restQuery(tw, "cursor", "zzz", name, "not_a_value"))

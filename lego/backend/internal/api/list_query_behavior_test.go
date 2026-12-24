@@ -469,7 +469,7 @@ func TestRepeatedExplodeFalseEnumQueriesRejectedComposed(t *testing.T) {
 		{
 			name:     "list-services region",
 			path:     "/v1/services?region=frankfurt&region=BOGUS",
-			wantText: "region must be one of",
+			wantText: `"message":"invalid region. valid regions are [frankfurt, ohio, oregon, singapore, virginia]"`,
 		},
 		{
 			name:     "list-services type",

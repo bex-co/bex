@@ -1614,12 +1614,16 @@ func gqlServiceFilter(args map[string]any) (func(AppView) bool, error) {
 	for _, e := range []struct {
 		key  string
 		enum []string
-	}{{"type", serviceTypeFilterEnum}, {"env", serviceRuntimeFilterEnum}, {"region", gqlutil.RegionFilterEnum}} {
+	}{{"type", serviceTypeFilterEnum}, {"env", serviceRuntimeFilterEnum}} {
 		for _, value := range gqlutil.StringList(args[e.key]) {
 			if _, err := core.ParseEnum(e.key, value, e.enum...); err != nil {
 				return nil, err
 			}
 		}
+	}
+	// A region outside Render's is REST's refusal, Render's own (w6/385).
+	if err := resourcemeta.ServiceListRegionError(regions); err != nil {
+		return nil, err
 	}
 	for _, value := range suspended {
 		if _, err := core.ParseEnum("suspended", value, core.RenderSuspended, core.RenderNotSuspended); err != nil {
