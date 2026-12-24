@@ -34,6 +34,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -66,6 +67,27 @@ func TestSanitizeDeliveryErrorBoundsArbitraryErrorText(t *testing.T) {
 	got := SanitizeDeliveryError(errors.New(strings.Repeat("x", maxDeliveryErrorBytes*4)))
 	if len(got) > maxDeliveryErrorBytes {
 		t.Errorf("non-url error text bounded to %d bytes, got %d", maxDeliveryErrorBytes, len(got))
+	}
+}
+
+// The sanitized error lands in webhook_deliveries.last_error, a Postgres
+// text column that refuses NUL (SQLSTATE 22021) — failing the attempt
+// booking itself, as the response body's NUL already could before
+// readResponseEvidence stripped it. Transport errors quote peer-controlled
+// text (a TLS hostname-mismatch error lists the served certificate's
+// names), so the sanitized text must be storable: valid UTF-8, no NUL.
+func TestSanitizeDeliveryErrorIsStorable(t *testing.T) {
+	inner := &url.Error{Op: "Post", URL: capabilityURL,
+		Err: errors.New("tls: failed to verify certificate: x509: certificate is valid for good.example, bad\x00name.example\xff")}
+	got := SanitizeDeliveryError(inner)
+	if strings.ContainsRune(got, '\x00') {
+		t.Errorf("sanitized error carries a NUL into last_error: %q", got)
+	}
+	if !utf8.ValidString(got) {
+		t.Errorf("sanitized error is not valid UTF-8: %q", got)
+	}
+	if len(got) > maxDeliveryErrorBytes {
+		t.Errorf("sanitized error bounded to %d bytes, got %d", maxDeliveryErrorBytes, len(got))
 	}
 }
 

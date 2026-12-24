@@ -763,8 +763,14 @@ func (w *Worker) post(ctx context.Context, d store.DueWebhookAttempt, at time.Ti
 	return resp.StatusCode, responseBody, nil
 }
 
+// boundUTF8 bounds delivery evidence for its Postgres text columns, which
+// refuse NUL as well as invalid UTF-8: a transport error quoting the peer
+// (a TLS hostname mismatch lists the served certificate's names) must not
+// fail the attempt booking that persists it, as the response body's NUL
+// already could in readResponseEvidence below. NUL becomes U+FFFD before
+// budgeting, there as here, since the replacement can expand the text.
 func boundUTF8(value string, limit int) string {
-	clean := bytes.ToValidUTF8([]byte(value), []byte("\uFFFD"))
+	clean := bytes.ToValidUTF8([]byte(strings.ReplaceAll(value, "\x00", "\uFFFD")), []byte("\uFFFD"))
 	if len(clean) <= limit {
 		return string(clean)
 	}
