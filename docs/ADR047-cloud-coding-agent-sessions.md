@@ -213,6 +213,17 @@ The contract is now explicit — every fresh agent process spawned for a session
 
 The applied rung is surfaced on the turn (a `data-` part / turn annotation) so the dashboard can indicate restored-vs-fresh agent context instead of implying fidelity that was not there. Implementation tracked as `w5/m84`; ADR059 D3/D4 and ADR051 carry the matching snapshot-scope and transcript-purpose amendments. Since 2026-10-25 (w10/m15) every follow-up on a closed session is a fresh dispatch on the same branch, so this ladder — in practice rung 2 or 3 — is the only continuity mechanism; there is no snapshot restore.
 
+_Amended 2026-12-24 (w36/039): what holds today, checked in the code, against the pinned adapters with a fake model, and in the stored turns of bex's own workspaces._
+
+- **No follow-up reaches rung 1.** Every message starts a new sandbox. When that sandbox starts from a kept disk (D12), the disk still holds the agent's conversation, but the save removed `status.json`, the only place the driver looks for the conversation's id. That is so after a turn that succeeded too. The driver's own `POST /turn` is the other way in, and bex-api issues no ticket for it. All 131 follow-ups with a recorded rung took rung 2 (130) or rung 3 (1).
+- **A kept disk has not met a follow-up yet.** Of the 108 follow-ups since 2026-11-18, none came after a stop and none started from a kept disk. Eight disks were kept, and all eight expired unused.
+- **The 24 KiB budget has room.** Over 154 follow-ups, the largest history as sent was 13.2 KB, so a budget of 64 or 128 KiB would send the same text. It stays at 24 KiB, for every model. The 8 KiB cap on one reply is the one that cut something, in 7 of the 154.
+- **A loaded conversation keeps its first turn's overlay.** Claude Code 0.94.0 and Codex 1.4.0 (the ACP adapters' versions) send the overlay stored with the conversation and ignore the new one, without an error. For an agent that gets the overlay in its first prompt, the driver sends none on a load. So the prefix is safe, and the agent is not told what changed since, such as a pull request opened or a file attached. Anything that brings rung 1 back must say that in the new message.
+- **After a stop, a loaded conversation knows less about the stop than the excerpt does.** Claude Code loads it with its tool calls, but without the reply that was cut off, and with no word that a person stopped it.
+- **A turn that failed with `model_request_size` must never be loaded:** its way out is a new conversation (w36/043).
+
+Whether to bring rung 1 back for kept disks, and what the measuring runs would cost, is the user's decision in `w36/039`.
+
 ### D4 — Delivery: draft PR + evidence
 
 _Superseded by [ADR090](ADR090-agent-owned-delivery.md) (2026-10-22): the agent commits, pushes its branch and opens or updates its pull request through the gateway `pull-request` verb and the `bex` stdio MCP tool (ready for review unless a draft is asked for since 2026-11-22, [ADR090 D3](ADR090-agent-owned-delivery.md#d3--the-pull-request-verb) w10/040 amendment). The platform pins the branch and PR head, appends the footer and records the PR immediately; the driver only checks Git state and nudges the agent once; the Completer finalizes from the recorded PR. The evidence field and column are deleted. The passages below are kept as history._
