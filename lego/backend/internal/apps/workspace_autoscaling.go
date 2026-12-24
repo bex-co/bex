@@ -62,7 +62,7 @@ func (s *Service) disableWorkspaceAutoscaling(ctx context.Context, workspaceID s
 	}
 	var failures []error
 	for _, a := range core.ServiceApps(list.Items) {
-		if err := s.disableAutoscaling(ctx, &a, false); err != nil {
+		if _, err := s.disableAutoscaling(ctx, &a, false); err != nil {
 			failures = append(failures, fmt.Errorf("service %q: %w", core.DisplayedAppName(&a), err))
 		}
 	}
@@ -77,10 +77,11 @@ func autoscalingNeedsDisable(spec appv1alpha1.AppSpec, clearIneligible bool) boo
 
 // disableAutoscaling changes only the policy and its update timestamp. An
 // optimistic patch and a fresh read on conflict let concurrent deletes and
-// repeated downgrades converge without duplicate disable events.
-func (s *Service) disableAutoscaling(ctx context.Context, listed *appv1alpha1.App, clearIneligible bool) error {
+// repeated downgrades converge without duplicate disable events. It returns the
+// service as it is after that.
+func (s *Service) disableAutoscaling(ctx context.Context, listed *appv1alpha1.App, clearIneligible bool) (*appv1alpha1.App, error) {
 	if !autoscalingNeedsDisable(listed.Spec, clearIneligible) || !listed.DeletionTimestamp.IsZero() {
-		return nil
+		return listed, nil
 	}
 	a := listed.DeepCopy()
 	var from *appv1alpha1.AutoscalingSpec
@@ -95,13 +96,13 @@ func (s *Service) disableAutoscaling(ctx context.Context, listed *appv1alpha1.Ap
 		return nil
 	})
 	if errors.Is(err, errAutoscalingAlreadyOff) || apierrors.IsNotFound(err) {
-		return nil
+		return a, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if autoscalingOn(from) {
 		s.RecordAutoscalingChanged(ctx, a, from, nil)
 	}
-	return nil
+	return a, nil
 }

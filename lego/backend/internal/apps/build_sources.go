@@ -387,14 +387,13 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 		}
 	}
 	recordCreated()
-	if view, err := s.GetBuildSource(ctx, id); err == nil {
-		return view, nil
-	} else if !errors.Is(err, core.ErrNotFound) || carrier == nil {
-		return BuildSourceView{}, err
+	// The carrier is already stored in Postgres and Kubernetes, so its answer is
+	// a 201: GetBuildSource would refuse a token without bex.read (w36/037). The
+	// reread picks up what an env group link changed, and a post-create informer
+	// cache miss leaves the carrier as created (w33/018, w36/m836 t001).
+	if err := core.RereadApp(ctx, s.Client, carrier); err != nil {
+		log.Printf("apps: reread created build source %s: %v", id, err)
 	}
-	// The carrier is already stored in Postgres and Kubernetes; a post-create
-	// informer cache miss must still return 201 with the created view rather
-	// than 404 (w33/018, w36/m836 t001).
 	return s.buildSourceView(ctx, carrier)
 }
 
@@ -990,7 +989,9 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 	} else if nameChanged {
 		s.RecordDisplayNameChanged(ctx, a, oldName, name)
 	}
-	return s.GetBuildSource(ctx, id)
+	// Not GetBuildSource: it would answer 403 to a token without bex.read, whose
+	// edit is already live (w36/037).
+	return s.buildSourceView(ctx, a)
 }
 
 // checkBuildSourceUpdateLinks verifies every service currently linked to build

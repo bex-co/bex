@@ -1757,15 +1757,17 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		if !enable {
-			if err := s.deleteAutoscaling(r.Context(), r.PathValue("id"), true); err != nil {
-				return nil, err
+			// The answer is the settings the disable kept, turned off (w4/597),
+			// not GetAutoscaling's, which would answer 403 to a token without
+			// bex.read, whose change is already live (w36/037).
+			saved, err := s.deleteAutoscaling(r.Context(), r.PathValue("id"), true)
+			if err == nil {
+				err = core.NotFoundIfDeleting(saved)
 			}
-			// The settings the disable kept, turned off (w4/597).
-			view, err := s.GetAutoscaling(r.Context(), r.PathValue("id"))
 			if err != nil {
 				return nil, err
 			}
-			return renderAutoscalingConfigFromView(view), nil
+			return renderAutoscalingConfigFromView(autoscalingView(saved)), nil
 		}
 		view, err := s.SetAutoscaling(r.Context(), r.PathValue("id"), req)
 		if err != nil {

@@ -688,7 +688,7 @@ var servicePatchTable = []servicePatchOp{
 			if _, err := s.SetAutoscaling(ctx, id, *p.Autoscaling); err != nil {
 				return AppView{}, err
 			}
-			return s.Get(ctx, id)
+			return s.writtenView(ctx, core.AuditVerbSetAutoscaling, core.RelCanCreate, id)
 		},
 	},
 }

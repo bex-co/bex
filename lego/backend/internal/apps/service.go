@@ -2139,6 +2139,21 @@ func (s *Service) Get(ctx context.Context, name string) (AppView, error) {
 	return v, nil
 }
 
+// writtenView reads service name back for a verb that wrote it through another
+// one. A token without bex.read would read Get's 403 for a change that is
+// already live (w36/037), so it is asked for verb's own relation and answered
+// what the other writes answer: the view without what Get adds.
+func (s *Service) writtenView(ctx context.Context, verb, relation, name string) (AppView, error) {
+	if id, _ := core.IdentityFrom(ctx); id.RequireCapability(core.RelCanView) == nil {
+		return s.Get(ctx, name)
+	}
+	a, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), verb, relation, name)
+	if err != nil {
+		return AppView{}, err
+	}
+	return s.view(a), nil
+}
+
 // ListInstances projects a long-running App's live replica Pods into Render's
 // service-instance contract. Authorization and App resolution happen before
 // the Pod list, against the App's own workspace through AuthorizeApp.
@@ -5599,7 +5614,7 @@ func (s *Service) Restart(ctx context.Context, name string) (AppView, error) {
 		if err := s.RestartDeploy(ctx, name); err != nil {
 			return AppView{}, err
 		}
-		return s.Get(ctx, name)
+		return s.writtenView(ctx, core.AuditVerbAppsRestart, core.RelCanOperate, name)
 	}
 	// server_restarted is recorded once the stamp lands, as deploys.Restart
 	// records it (w8/379): a refused restart is not a restart.
@@ -8920,22 +8935,24 @@ func autoscalingOn(as *appv1alpha1.AutoscalingSpec) bool {
 // them for the next enable (w4/597). A type autoscaling never applies to has
 // its stale settings cleared instead. Idempotent — already-disabled is a no-op.
 func (s *Service) DeleteAutoscaling(ctx context.Context, name string) error {
-	return s.deleteAutoscaling(ctx, name, false)
+	_, err := s.deleteAutoscaling(ctx, name, false)
+	return err
 }
 
-func (s *Service) deleteAutoscaling(ctx context.Context, name string, requireEligible bool) error {
+// deleteAutoscaling returns the service as the disable left it.
+func (s *Service) deleteAutoscaling(ctx context.Context, name string, requireEligible bool) (*appv1alpha1.App, error) {
 	a, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbDeleteAutoscaling, core.RelCanCreate, name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if requireEligible && !appv1alpha1.TypeSupportsScaling(a.Spec.Type) {
-		return refuseAutoscalingType(a.Spec.Type)
+		return nil, refuseAutoscalingType(a.Spec.Type)
 	}
-	err = s.disableAutoscaling(ctx, a, !requireEligible)
+	saved, err := s.disableAutoscaling(ctx, a, !requireEligible)
 	if mapped, ok := core.InvalidFieldsError(err); ok {
-		return mapped
+		return nil, mapped
 	}
-	return err
+	return saved, err
 }
 
 // turnOffAutoscaling returns spec to manual scaling. Its settings stay,
