@@ -238,11 +238,12 @@ func (s *Service) CreatePlannedBlueprint(ctx context.Context, req RenderCreateBl
 	}
 	// Auto-sync runs only on pushes bex receives, so a repo whose pushes can't
 	// reach bex is created without it, as the legacy create is (w10/m375
-	// t003). An explicit true is answered with a warning rather than refused:
-	// the pinned CLI sends autoSync: true on every create (w32/069).
-	warnAutoSyncOff := false
-	if autoSync && s.repoPushesUnreachable(ctx, tenantID, req.Source.Repo) {
-		autoSync, warnAutoSyncOff = false, req.AutoSync != nil
+	// t003). A create that asks for auto-sync, by true or by the default, is
+	// answered with a warning rather than refused: the pinned CLI sends
+	// autoSync: true on every create (w32/069, w34-routine/575).
+	warnAutoSyncOff := autoSync && s.repoPushesUnreachable(ctx, tenantID, req.Source.Repo)
+	if warnAutoSyncOff {
+		autoSync = false
 	}
 	// Always a new Blueprint with its own id (w8/m153; Render: "You can create
 	// multiple Blueprints from a single YAML file. Each Blueprint creates and
@@ -973,7 +974,7 @@ type createBlueprintArgs struct {
 	Branch            *string `json:"branch,omitempty" jsonschema:"Branch containing the Blueprint file (default: the repository's default branch)."`
 	Path              *string `json:"path,omitempty" jsonschema:"Blueprint file path relative to the repository root (default render.yaml)."`
 	Name              *string `json:"name,omitempty" jsonschema:"Blueprint name (default: the repository name without the .git suffix)."`
-	AutoSync          *bool   `json:"autoSync,omitempty" jsonschema:"Automatically apply later pushes to the branch after the first sync is approved (default true)."`
+	AutoSync          *bool   `json:"autoSync,omitempty" jsonschema:"Automatically apply later pushes to the branch after the first sync is approved (default true). Off, with a warning in notices, for a repository whose pushes bex does not receive, such as one outside the workspace's GitHub connection."`
 	ExistingResources *string `json:"existingResources,omitempty" jsonschema:"create_new (default) creates a separate set of resources whose names carry a Blueprint-specific suffix, leaving existing resources unchanged; adopt brings matching existing resources under this Blueprint and updates them to match the file."`
 }
 

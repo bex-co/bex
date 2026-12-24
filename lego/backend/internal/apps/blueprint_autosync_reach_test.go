@@ -17,10 +17,18 @@ limitations under the License.
 package apps
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -71,8 +79,9 @@ func TestBlueprintOnAnUnreachableRepoIsCreatedWithoutAutoSync(t *testing.T) {
 // Render's create (REST POST /v1/blueprints with a source, GraphQL
 // createPlannedBlueprint, MCP create_blueprint) follows the same rule: a repo
 // whose pushes can't reach bex is created without auto-sync and its approval
-// settles paused. An explicit true, which the pinned CLI sends on every
-// create, is answered with a warning notice rather than refused (w32/069).
+// settles paused. A create that asks for auto-sync, by the true the pinned CLI
+// sends on every create or by the default, is answered with a warning notice
+// rather than refused (w32/069, w34-routine/575).
 func TestPlannedBlueprintOnAnUnreachableRepoIsCreatedWithoutAutoSync(t *testing.T) {
 	on, off := true, false
 	for _, tc := range []struct {
@@ -81,7 +90,7 @@ func TestPlannedBlueprintOnAnUnreachableRepoIsCreatedWithoutAutoSync(t *testing.
 		autoSync             *bool
 		want, notice         bool
 	}{
-		{"uncovered, omitted", false, true, nil, false, false},
+		{"uncovered, omitted", false, true, nil, false, true},
 		{"uncovered, true", false, true, &on, false, true},
 		{"uncovered, false", false, true, &off, false, false},
 		{"covered, omitted", true, true, nil, true, false},
@@ -126,6 +135,77 @@ func TestPlannedBlueprintOnAnUnreachableRepoIsCreatedWithoutAutoSync(t *testing.
 				t.Errorf("status after approval = %q, want %q", got, wantStatus)
 			}
 		})
+	}
+}
+
+// The warning reaches a caller on every surface that plans a create, whether
+// autoSync was sent true or left out; one that sent false, or whose repository
+// is connected, reads none (w34-routine/575).
+func TestPlannedBlueprintCreateSaysAutoSyncIsOffOnEverySurface(t *testing.T) {
+	const repo = "https://github.com/render-examples/go-web-server"
+	create := func(t *testing.T, svc *Service, ctx context.Context, surface string, autoSync map[string]any) string {
+		t.Helper()
+		switch surface {
+		case "REST":
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			body := map[string]any{"name": "stack", "ownerId": "tea-a", "source": map[string]any{"repo": repo}}
+			maps.Copy(body, autoSync)
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints", strings.NewReader(string(raw))).WithContext(ctx))
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("REST create = %d %s", rec.Code, rec.Body)
+			}
+			return rec.Body.String()
+		case "GraphQL":
+			variables := map[string]any{"repo": repo}
+			maps.Copy(variables, autoSync)
+			out := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ctx, VariableValues: variables,
+				RequestString: `mutation($repo:String!,$autoSync:Boolean) { createPlannedBlueprint(name:"stack",repo:$repo,autoSync:$autoSync) { blueprint { autoSync } notices { severity message } } }`})
+			if len(out.Errors) != 0 {
+				t.Fatalf("GraphQL create = %v", out.Errors)
+			}
+			raw, err := json.Marshal(out.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(raw)
+		default:
+			args := map[string]any{"repoUrl": repo}
+			maps.Copy(args, autoSync)
+			res, err := blueprintMCPSession(t, svc, ctx).CallTool(ctx, &mcp.CallToolParams{Name: "create_blueprint", Arguments: args})
+			if err != nil || res.IsError {
+				t.Fatalf("MCP create = %s", mcpAppsCallText(res, err))
+			}
+			return mcpResultText(res)
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		connected bool
+		autoSync  map[string]any
+		notice    bool
+	}{
+		{"left out", false, nil, true},
+		{"true", false, map[string]any{"autoSync": true}, true},
+		{"false", false, map[string]any{"autoSync": false}, false},
+		{"left out, connected", true, nil, false},
+	} {
+		for _, surface := range blueprintSurfaceNames {
+			t.Run(tc.name+", "+surface, func(t *testing.T) {
+				svc, _, ctx := newOnboardingService(t, onboardingManifest)
+				svc.GitHub = &fakeCloneTokens{token: "tok", ok: tc.connected, defaultBranch: "master"}
+				svc.ManualWebhookDisabled = true
+				answer := create(t, svc, ctx, surface, tc.autoSync)
+				if got := strings.Contains(answer, "autoSync is off: bex doesn't receive this repo's pushes."); got != tc.notice {
+					t.Errorf("warned = %v, want %v: %s", got, tc.notice, answer)
+				}
+			})
+		}
 	}
 }
 

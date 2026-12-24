@@ -181,7 +181,8 @@ func (s *Service) pushDeliveryMethod(ctx context.Context, a *appv1alpha1.App) st
 const autoSyncUnreachableReason = "bex doesn't receive this repo's pushes. Sync the Blueprint manually, or connect the repo through the GitHub app"
 
 // autoSyncOffNotice is the planned create's warning when it was asked for
-// auto-sync on such a repo and stored it off (w32/069).
+// auto-sync on such a repo, or left it at its default true, and stored it off
+// (w32/069, w34-routine/575).
 const autoSyncOffNotice = "autoSync is off: " + autoSyncUnreachableReason
 
 // errAutoSyncUnreachable refuses turning Blueprint auto-sync on for such a

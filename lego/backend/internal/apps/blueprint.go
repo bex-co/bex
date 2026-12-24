@@ -464,7 +464,7 @@ func classifyBlueprintFetchErrorAt(err error, repo, revision string) (BlueprintP
 			// A branch read resolved its commit first (a branch/repo 404 is
 			// caught above), so the only remaining 404 is the file itself. A
 			// pinned read has resolved nothing: its caller rules the
-			// repository out (readBlueprintAtCommit).
+			// repository out (pinnedBlueprintFetchError).
 			return BlueprintFetchFileNotFound, "The Blueprint file was not found " + revision + "."
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return BlueprintFetchAccessDenied, blueprintWordingFor(repo).accessDenied
@@ -501,20 +501,18 @@ func blueprintWordingFor(repo string) blueprintWording {
 	}
 }
 
-// blueprintFetchFailure is classifyBlueprintFetchError for the sync paths
-// (w2/m97 t003). A sync run records its failure in `blueprint_syncs.error_message`,
-// which REST, GraphQL, MCP and the Blueprint detail page all surface — so the
-// raw `github:` text and the pinned SHA were leaking there too, not just into
-// the preview.
+// blueprintFetchFailure is a refused Blueprint read as a sync run records it
+// (w2/m97 t003) in `blueprint_syncs.error_message`, which REST, GraphQL, MCP
+// and the Blueprint detail page all surface — so the raw `github:` text and the
+// pinned SHA were leaking there too, not just into the preview.
 //
 // The message is `"<reason>: <sentence>"`. The leading token is a stable,
 // machine-keyable code so a client does not parse prose, and it needs no new
 // column or migration: the existing error_message carries it. Split on the
 // first ": " to read the code. The sentence is the public refusal a create
 // answers, so sync history keeps it (publicSyncError).
-func blueprintFetchFailure(err error, repo string) error {
-	reason, message := classifyBlueprintFetchError(err, repo)
-	return fmt.Errorf("%s: %w", reason, blueprintFetchRefusal(reason, message, nil))
+func blueprintFetchFailure(refusal *core.CodedError) error {
+	return fmt.Errorf("%s: %w", refusal.Code, refusal)
 }
 
 // blueprintCreateFetchError is classifyBlueprintFetchError for the create
@@ -524,8 +522,14 @@ func blueprintFetchFailure(err error, repo string) error {
 // branch, path or GitHub access is a 400; GitHub being rate-limited or
 // unreachable a 503. The reason is the error code, the same token the preview
 // and sync history carry.
-func blueprintCreateFetchError(err error, repo string) error {
-	reason, message := classifyBlueprintFetchError(err, repo)
+func blueprintCreateFetchError(err error, repo string) *core.CodedError {
+	return blueprintFetchErrorAt(err, repo, onTheBranch)
+}
+
+// blueprintFetchErrorAt is blueprintCreateFetchError with the revision the file
+// was read at, onTheBranch or atPinnedCommit.
+func blueprintFetchErrorAt(err error, repo, revision string) *core.CodedError {
+	reason, message := classifyBlueprintFetchErrorAt(err, repo, revision)
 	var params map[string]any
 	var apiErr *github.APIError
 	if reason == BlueprintFetchRateLimited && errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
@@ -534,9 +538,25 @@ func blueprintCreateFetchError(err error, repo string) error {
 	return blueprintFetchRefusal(reason, message, params)
 }
 
+// pinnedBlueprintFetchError is blueprintFetchErrorAt for a file read at a
+// pinned commit before anything else read the repository. GitHub answers one
+// 404 for a missing file and for a repository it does not show, so a missing
+// file is the repository's refusal when bex cannot see the repository.
+func (s *Service) pinnedBlueprintFetchError(ctx context.Context, tenantID, repo string, err error) *core.CodedError {
+	refusal := blueprintFetchErrorAt(err, repo, atPinnedCommit)
+	if refusal.Code != string(BlueprintFetchFileNotFound) {
+		return refusal
+	}
+	_, lookupErr := s.blueprintBranch(ctx, tenantID, repo, "")
+	if repoRefusal, ok := blueprintBranchCodedError(lookupErr, repo); ok {
+		return repoRefusal
+	}
+	return refusal
+}
+
 // blueprintFetchRefusal is a classified Blueprint read failure as a create
 // answers it, coded with its reason.
-func blueprintFetchRefusal(reason BlueprintPreviewReason, message string, params map[string]any) error {
+func blueprintFetchRefusal(reason BlueprintPreviewReason, message string, params map[string]any) *core.CodedError {
 	// The 503 set is RetryableBlueprintFetch's, by name: a new retryable
 	// reason must stay a 503 here without a second edit.
 	if RetryableBlueprintFetch(reason) {
@@ -1607,17 +1627,11 @@ func (s *Service) readBlueprintAtCommit(ctx context.Context, tenantID, repo, bra
 	if err == nil {
 		return BlueprintPreview{Found: true, Branch: branch, CommitID: commitSHA, Manifest: contents}, discoveredPath, nil
 	}
-	reason, message := classifyBlueprintFetchErrorAt(err, repo, atPinnedCommit)
-	if reason == BlueprintFetchFileNotFound && knownBranch {
-		// Nothing has read the repository yet, and GitHub answers one 404 for a
-		// missing file and for a repository it does not show.
-		if _, lookupErr := s.blueprintBranch(ctx, tenantID, repo, ""); lookupErr != nil {
-			if repoReason, repoMessage, ok := blueprintBranchRefusal(lookupErr, repo); ok {
-				reason, message = repoReason, repoMessage
-			}
-		}
+	if knownBranch {
+		refusal := s.pinnedBlueprintFetchError(ctx, tenantID, repo, err)
+		return refuse(BlueprintPreviewReason(refusal.Code), refusal.Error())
 	}
-	return refuse(reason, message)
+	return refuse(classifyBlueprintFetchErrorAt(err, repo, atPinnedCommit))
 }
 
 // blueprintMatchedResources lists the services, datastores and environment
@@ -2356,8 +2370,12 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 	// Only pre-apply, retryable provider failures retain the automatic intent.
 	// The public failure stays sanitized through the shared source classifier.
 	failSource := func(commit string, sourceErr error) (SyncBlueprintResult, error) {
-		reason, _ := classifyBlueprintFetchError(sourceErr, src.Repo)
-		result, err := s.failSync(ctx, b, commit, now, blueprintFetchFailure(sourceErr, src.Repo), reason)
+		refusal := blueprintCreateFetchError(sourceErr, src.Repo)
+		if reviewed != nil {
+			refusal = s.pinnedBlueprintFetchError(ctx, tenantID, src.Repo, sourceErr)
+		}
+		reason := BlueprintPreviewReason(refusal.Code)
+		result, err := s.failSync(ctx, b, commit, now, blueprintFetchFailure(refusal), reason)
 		if auto != nil && RetryableBlueprintFetch(reason) {
 			return result, &blueprintAutoSyncRetry{err: err}
 		}
@@ -2367,7 +2385,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 			// rate-limiting or unreachable, 400 for the repository, path or
 			// access it can fix. The plain history error answered every one of
 			// them 500 (w21/m421; production, 2026-11-08).
-			return result, blueprintCreateFetchError(sourceErr, src.Repo)
+			return result, refusal
 		}
 		return result, err
 	}
@@ -2495,8 +2513,8 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		// or any workload mutation. A retry resolves the new head afresh.
 		head, err := s.GitFetcher.ResolveBlueprintCommit(ctx, tenantID, b.Repo, b.Branch)
 		if err != nil {
-			reason, _ := classifyBlueprintFetchError(err, b.Repo)
-			failure := blueprintFetchFailure(err, b.Repo)
+			refusal := blueprintCreateFetchError(err, b.Repo)
+			reason, failure := BlueprintPreviewReason(refusal.Code), blueprintFetchFailure(refusal)
 			if RetryableBlueprintFetch(reason) {
 				return settleStage(&blueprintAutoSyncRetry{err: failure}, reason)
 			}
@@ -3532,14 +3550,23 @@ func blueprintBranchRefusal(err error, repo string) (BlueprintPreviewReason, str
 // (w32/070). A rate limit keeps its Retry-After. An error the preview does not
 // classify, errBlueprintBranchRequired among them, is returned as it is.
 func blueprintBranchError(err error, repo string) error {
+	if refusal, ok := blueprintBranchCodedError(err, repo); ok {
+		return refusal
+	}
+	return err
+}
+
+// blueprintBranchCodedError is blueprintBranchError for a lookup error the
+// preview classifies; ok is false for any other.
+func blueprintBranchCodedError(err error, repo string) (refusal *core.CodedError, ok bool) {
 	reason, message, ok := blueprintBranchRefusal(err, repo)
 	if !ok {
-		return err
+		return nil, false
 	}
 	var params map[string]any
 	var coded *core.CodedError
 	if errors.As(err, &coded) {
 		params = coded.Params
 	}
-	return blueprintFetchRefusal(reason, message, params)
+	return blueprintFetchRefusal(reason, message, params), true
 }

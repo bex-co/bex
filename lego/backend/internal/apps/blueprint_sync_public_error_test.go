@@ -51,8 +51,8 @@ func TestSyncHistoryRecordsWhatTheAPIAnswers(t *testing.T) {
 		{"a busy sync", errBlueprintSyncBusy("another sync is already running for this blueprint; retry after it settles"), "another sync is already running for this blueprint; retry after it settles"},
 		// A fetch failure's history line is its reason and the sentence a
 		// create answers, built from the caller's own inputs (w2/m97).
-		{"a fetch failure", blueprintFetchFailure(github.ErrBranchNotFound, repo), `branch_not_found: The branch does not exist in this repository.`},
-		{"an unreachable host", blueprintFetchFailure(pgxLeak, repo), string(BlueprintFetchUnavailable) + ": " + blueprintWordingFor(repo).unreachable},
+		{"a fetch failure", blueprintFetchFailure(blueprintCreateFetchError(github.ErrBranchNotFound, repo)), `branch_not_found: The branch does not exist in this repository.`},
+		{"an unreachable host", blueprintFetchFailure(blueprintCreateFetchError(pgxLeak, repo)), string(BlueprintFetchUnavailable) + ": " + blueprintWordingFor(repo).unreachable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := errMsgPtr(tc.err); got == nil || *got != tc.want {
