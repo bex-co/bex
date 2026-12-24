@@ -571,16 +571,7 @@ func main() {
 				return view.Phase, err
 			}})
 	}
-	if srv.Sandbox != nil && st != nil && cfg.SandboxExecSecret != "" {
-		// w8-routine/m991: an SSH login or a web shell into a sandbox resolves
-		// and holds it here, as its caller, through the gate `sandboxes exec`
-		// runs.
-		sandboxSSH.set(&agentsession.SandboxSSHHandler{
-			Secret: []byte(cfg.SandboxExecSecret), TicketSecret: []byte(cfg.ShellTicketSecret),
-			Resolve: srv.Sandbox.ResolveSSH, Hold: srv.Sandbox.HoldSSH,
-			Keys: st, Grants: st, Nonce: st,
-		})
-	}
+	wireSandboxSSH(sandboxSSH, cfg, srv, st)
 	if st != nil && cfg.SandboxExecSecret != "" {
 		sandboxBroker.set(&sandbox.BrokerLookupHandler{
 			Secret: []byte(cfg.SandboxExecSecret),
@@ -1618,6 +1609,21 @@ func (t thresholdCharger) ChargeThreshold(ctx context.Context, charge agentsessi
 		return agentsession.ThresholdChargeNotDue, nil
 	}
 	return agentsession.ThresholdChargePending, nil
+}
+
+// wireSandboxSSH binds the internal verbs an SSH login or a web shell into a
+// sandbox resolves and holds it through, as its caller, with the gate
+// `sandboxes exec` runs (w8-routine/m991). Without sandboxes, a store or the
+// gateway's secret they stay unbound and answer 503.
+func wireSandboxSSH(verbs *lateHandler, cfg *Config, srv *api.Server, st *store.PGStore) {
+	if srv.Sandbox == nil || st == nil || cfg.SandboxExecSecret == "" {
+		return
+	}
+	verbs.set(&agentsession.SandboxSSHHandler{
+		Secret: []byte(cfg.SandboxExecSecret), TicketSecret: []byte(cfg.ShellTicketSecret),
+		Resolve: srv.Sandbox.ResolveSSH, Hold: srv.Sandbox.HoldSSH,
+		Keys: st, Grants: st, Nonce: st,
+	})
 }
 
 // startControlPlaneServer starts the internal control-plane API (:8091): it
