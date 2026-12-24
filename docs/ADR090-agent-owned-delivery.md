@@ -74,7 +74,7 @@ The text follows Anthropic's prompting guidance: direct statements, the reason b
 - **Codex.** codex-acp 1.4.0 has no ACP field. The overlay goes through Codex `developer_instructions` if that channel is verified in the pinned adapter; otherwise the preamble below.
 - **Fallback.** Any other adapter gets the overlay as a first-prompt preamble through the existing continuity path (ADR047 D3 continuity amendment). It is never published into the stream.
 
-**Claude settings.** Through `_meta.claudeCode.options` the driver disables Claude Code's built-in git/PR instructions (`includeGitInstructions: false` / `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`) and blanks `attribution.pr` and `attribution.commit`. The built-in instructions say "only commit when asked" and use `gh pr create`; both contradict the overlay. With them off, the overlay is the single delivery contract and the server footer the single attribution. `excludeDynamicSections: true` keeps the system prompt identical across sandboxes for cache reuse.
+**Claude settings.** Through `_meta.claudeCode.options` the driver disables Claude Code's built-in git/PR instructions (`includeGitInstructions: false` / `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`) and blanks `attribution.pr` and `attribution.commit`. The built-in instructions say "only commit when asked" and use `gh pr create`; both contradict the overlay. With them off, the overlay is the single delivery contract and the server footer the single attribution. `excludeDynamicSections`, which would keep Claude Code's system prompt identical across sandboxes for cache reuse, is not set: in claude-agent-acp 0.94.0 the ACP `systemPrompt` field replaces the `_meta` one that carries it.
 
 ### D3 — The `pull-request` verb
 

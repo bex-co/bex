@@ -73,6 +73,42 @@ function parseContext(contextJson: string): ContextTurn[] {
   return turns;
 }
 
+const clipMarker = "\n[… the middle is left out …]\n";
+
+// clipMiddle keeps the start and the end of text within maxBytes, around
+// clipMarker.
+function clipMiddle(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length <= maxBytes) return text;
+  const half = Math.max(0, Math.floor((maxBytes - utf8Length(clipMarker)) / 2));
+  // A cut can split a character; what is left of it decodes to U+FFFD.
+  const head = bytes
+    .subarray(0, half)
+    .toString("utf8")
+    .replace(/\uFFFD+$/, "");
+  const tail = bytes
+    .subarray(bytes.length - half)
+    .toString("utf8")
+    .replace(/^\uFFFD+/, "");
+  return head + clipMarker + tail;
+}
+
+// minClippedBytes is the least room worth a shortened exchange.
+const minClippedBytes = 256;
+
+// clipExchange shortens one exchange to maxBytes: the reply keeps at most half
+// of the room and the prompt has the rest. "" when there is no room worth it.
+function clipExchange(entry: ContextTurn, maxBytes: number): string {
+  const labels = utf8Length(
+    renderExchange({ ...entry, prompt: "", reply: "-" }),
+  );
+  const room = maxBytes - labels;
+  if (room < minClippedBytes) return "";
+  const reply = clipMiddle((entry.reply ?? "").trim(), Math.floor(room / 2));
+  const prompt = clipMiddle(entry.prompt.trim(), room - utf8Length(reply));
+  return renderExchange({ ...entry, prompt, reply });
+}
+
 function renderExchange(entry: ContextTurn): string {
   const lines = [`[turn ${entry.turn}] user:\n${entry.prompt.trim()}`];
   if (entry.reply?.trim()) {
@@ -99,7 +135,8 @@ function wrapSessionContext(
 
 // renderPreamble renders the newest exchanges that fit the byte budget, in
 // chronological order, wrapped so the agent reads it as context rather than an
-// instruction. Empty input (or nothing fitting) renders "".
+// instruction. A newest exchange that is over the budget by itself is
+// shortened. Empty input (or no room at all) renders "".
 export function renderPreamble(
   contextJson: string,
   budgetBytes = preambleBudgetBytes,
@@ -122,7 +159,16 @@ export function renderPreamble(
     kept.unshift(rendered);
     used += cost;
   }
-  if (kept.length === 0) return "";
+  if (kept.length === 0) {
+    // The newest exchange alone is over the budget (a long pasted task, a
+    // batch of review comments). The agent gets it shortened, not nothing.
+    const clipped = clipExchange(
+      turns[turns.length - 1],
+      budgetBytes - overhead - 2,
+    );
+    if (!clipped) return "";
+    kept.push(clipped);
+  }
   return header + kept.join("\n\n") + footer;
 }
 

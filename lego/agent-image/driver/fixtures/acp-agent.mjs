@@ -544,7 +544,9 @@ lines.on("line", async (line) => {
         toolCallId: "tool-1",
         status: "completed",
       });
-      result(message.id, { stopReason: "end_turn" });
+      result(message.id, {
+        stopReason: process.env.ACP_FIXTURE_STOP_REASON || "end_turn",
+      });
       break;
     }
     default:

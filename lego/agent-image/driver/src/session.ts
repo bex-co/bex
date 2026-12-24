@@ -102,6 +102,12 @@ async function checkoutFacts(
 
 const maxSessionLogBytes = 16 << 20;
 
+// modelRefusedMessage is the failure of a turn the model declined (ACP stop
+// reason `refusal`). The adapter streams the provider's explanation, when it
+// has one, into the conversation before the turn ends.
+export const modelRefusedMessage =
+  "The model declined this request, so the turn stopped. Rephrase it, or run it in a new session on another model.";
+
 // The repository's setup runs once per sandbox: one driver process, one
 // config, so later live turns in the same sandbox skip it. So does the step
 // that shows the session's Python.
@@ -402,7 +408,14 @@ export async function runHeadlessTurn(
             bound.progress();
             boot?.end("first_model_request");
             try {
-              return await provider!.prompt(...args);
+              const response = await provider!.prompt(...args);
+              // The model's own safety check declined: the reply is empty or
+              // cut short, so the turn is not a success, and no reminder is
+              // sent to the model that refused.
+              if (response.stopReason === "refusal") {
+                throw new Error(modelRefusedMessage);
+              }
+              return response;
             } finally {
               bound.promptSettled();
             }

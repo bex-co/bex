@@ -43,6 +43,30 @@ test("renderPreamble trims oldest exchanges first under the byte budget", () => 
   assert.ok(!preamble.includes("OLD OLD"));
 });
 
+// A long pasted task or a batch of review comments can be larger than the whole
+// budget. Dropping it left a fresh agent with no history and no word of it.
+test("renderPreamble shortens a newest exchange that is over the budget by itself", () => {
+  const budget = 2_048;
+  for (const reply of ["The last reply.", "界".repeat(4_000) + " END-REPLY"]) {
+    const preamble = renderPreamble(
+      JSON.stringify([
+        { turn: 1, prompt: "older question", reply: "older reply" },
+        { turn: 2, prompt: `START ${"é".repeat(9_000)} END`, reply },
+      ]),
+      budget,
+    );
+    assert.ok(Buffer.byteLength(preamble) <= budget, "over the budget");
+    assert.match(
+      preamble,
+      /\[turn 2\] user:\nSTART é+\n\[… the middle is left out …\]\né+ END/,
+    );
+    assert.match(preamble, /\[turn 2\] assistant:/);
+    assert.ok(preamble.includes(reply.slice(-10)));
+    assert.doesNotMatch(preamble, /\uFFFD|older/);
+    assert.ok(preamble.endsWith("next message follows.\n\n"));
+  }
+});
+
 test("renderPreamble renders nothing for invalid or empty input", () => {
   assert.equal(renderPreamble(""), "");
   assert.equal(renderPreamble("not json"), "");

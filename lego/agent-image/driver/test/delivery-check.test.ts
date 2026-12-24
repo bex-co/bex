@@ -20,7 +20,7 @@ import path from "node:path";
 import test from "node:test";
 import { readGitFacts, undeliveredFacts } from "../src/delivery-check.js";
 import { ensureRepo, hasCommit } from "../src/git-setup.js";
-import { runHeadlessTurn } from "../src/session.js";
+import { modelRefusedMessage, runHeadlessTurn } from "../src/session.js";
 import { UIMessageStreamHub } from "../src/stream-hub.js";
 import {
   childEnv,
@@ -132,6 +132,23 @@ test("a dirty tree gets exactly one nudge on the same session", async () => {
   assert.equal(result.git?.remoteHead, remoteBranch(remote));
   // The reasons reflect the post-nudge read, not the first one.
   assert.deepEqual(result.git?.undelivered, []);
+});
+
+// ACP ends a declined prompt with the stop reason `refusal`, not an error. The
+// turn is a failure that says so, its undelivered work is still recorded for
+// the next message, and the model that declined gets no reminder.
+test("a turn the model refuses fails by name, with no nudge", async () => {
+  const { config, promptsLog } = await repoSession("dirty-then-deliver");
+  config.agentEnv.ACP_FIXTURE_STOP_REASON = "refusal";
+  await assert.rejects(
+    runHeadlessTurn(config, childEnv(config), new UIMessageStreamHub()),
+    { message: modelRefusedMessage },
+  );
+  assert.equal((await promptsSent(promptsLog)).length, 1);
+  const status = JSON.parse(await readFile(config.statusPath, "utf8"));
+  assert.equal(status.state, "failed");
+  assert.equal(status.error, modelRefusedMessage);
+  assert.equal(status.git.dirty, true);
 });
 
 test("an agent that ignores the nudge ends succeeded with git.dirty and no driver commit", async () => {
