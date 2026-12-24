@@ -157,9 +157,9 @@ func readsAnOptIn(cond *ast.IfStmt, readFrom map[string]string) bool {
 
 // A KUBECONFIG left exported may name production's cluster, and a database
 // test run sets every other variable a test reads, so neither asks for a test
-// that uses that cluster. TestLiveAcceptance took them as consent and ran a
-// reconciler against production (w36/026). The operator module is outside
-// this scan: its suite would not run this test.
+// that uses that cluster. A test that took them as consent ran a reconciler
+// against production (w36/026). The operator module is outside this scan: its
+// suite would not run this test.
 func TestATestThatUsesKubeconfigsClusterHasAnOptInOfItsOwn(t *testing.T) {
 	root := filepath.Join("..", "..") // lego/backend
 	fset := token.NewFileSet()
@@ -183,7 +183,7 @@ func TestATestThatUsesKubeconfigsClusterHasAnOptInOfItsOwn(t *testing.T) {
 				for fn, optedIn := range ambientClusterFuncs(file) {
 					found[fn] = true
 					if !optedIn {
-						t.Errorf("%s: %s uses the cluster KUBECONFIG names without an opt-in: first t.Skip unless a variable of its own is set (as TestLiveAcceptance does with BEX_LIVE_ACCEPTANCE), and pass the config to helpers", name, fn)
+						t.Errorf("%s: %s uses the cluster KUBECONFIG names without an opt-in: first t.Skip unless a variable of its own is set (as TestManagedPostgresRecoveryDrill does with BEX_PG_DRILL_NAMESPACE), and pass the config to helpers", name, fn)
 					}
 				}
 			}
@@ -193,8 +193,8 @@ func TestATestThatUsesKubeconfigsClusterHasAnOptInOfItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !found["TestLiveAcceptance"] || !found["TestManagedPostgresRecoveryDrill"] {
-		t.Errorf("the scan found %v: it no longer sees the tests that use KUBECONFIG's cluster", found)
+	if !found["TestManagedPostgresRecoveryDrill"] {
+		t.Errorf("the scan found %v: it no longer sees the test that uses KUBECONFIG's cluster", found)
 	}
 }
 

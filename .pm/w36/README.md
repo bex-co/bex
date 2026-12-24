@@ -59,7 +59,7 @@
 - [x] **025** — **DONE 2026-12-23** — [Four backend tests with a 1-second limit, two that end a database session, and a log and a broker test no longer fail on a busy machine](done/025.md) (~45m) ← from `/recap-fix-by-the-way` of `/loopx w34-routine` 2026-12-23 (item 10), independently verified
 - [x] **026** — **DONE 2026-12-23** — [`TestLiveAcceptance` runs only when asked for by name, and only on a mock cluster](done/026.md) (~40m) ← found during w36/015, 2026-12-23
 - [x] **027** — **DONE 2026-12-23** — [An environment group's content lock no longer holds a query-pool connection](done/027.md) (~1h) ← found during w36/015, 2026-12-23
-- [ ] **028** — [`TestLiveAcceptance` is deleted, or repaired so that it can pass](028.md) (~30m) ← found during w36/026, 2026-12-23
+- [x] **028** — **DONE 2026-12-24** — [`TestLiveAcceptance`, which could not pass on any cluster, is deleted, and a real-database test covers rollback and cancel](done/028.md) (~30m) ← found during w36/026, 2026-12-23
 - [x] **029** — **DONE 2026-12-23** — [An MCP request that panics outside its tool handler is answered and counted, as one inside it is](done/029.md) (~40m) ← found during w36/016, 2026-12-23
 - [x] **030** — **DONE 2026-12-23** — [A Blueprint sync that only saves holds its source when a deploy lands beside it](done/030.md) (~40m) ← found during w36/018, 2026-12-23
 - [x] **031** — **DONE 2026-12-23** — [A verb that asks for a weaker role, or a key permission that covers more, also fails a test that says to ask first](done/031.md) (~1h) ← found during w36/019, 2026-12-23
