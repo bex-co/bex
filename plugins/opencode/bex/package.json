@@ -16,9 +16,9 @@
   },
   "devDependencies": {
     "@opencode-ai/plugin": "1.19.6",
-    "@types/node": "24.19.4",
+    "@types/node": "26.6.2",
     "typescript": "7.0.2",
-    "vitest": "4.1.12"
+    "vitest": "5.0.1"
   },
   "overrides": {
     "cross-spawn": "^7.1.1",
