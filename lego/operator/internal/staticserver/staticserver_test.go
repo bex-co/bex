@@ -297,16 +297,21 @@ func TestImplicitSPAFallback(t *testing.T) {
 	}
 }
 
+// longPrefix is a revision prefix long enough that the store's key cap falls
+// below the key length Render answers with its empty 200
+// (renderEmptyMissKeyBytes), so a path past the cap reaches w6/047's guard.
+var longPrefix = strings.Repeat("p", 199) + "/"
+
 func TestOverlongPathIs404NotOriginError(t *testing.T) {
 	// The store caps object keys at identity.MaxStaticKeyBytes; a request path whose
 	// derived key is longer can never match an object, so it must be a hard 404
 	// with no origin round trip — not even the SPA fallback — rather than a 502
 	// "origin error" from the store's key-length complaint (w6/047).
-	pad := identity.MaxStaticKeyBytes - len(key("")) // longest legal site-relative key
+	pad := identity.MaxStaticKeyBytes - len(longPrefix) // longest legal site-relative key
 	deep := strings.Repeat("a", pad-len(".html")) + ".html"
-	h, origin := newTestHandler(t, Site{}, map[string]Object{
-		key(deep):         {Body: []byte("deep"), ContentType: "text/html"},
-		key("index.html"): {Body: []byte("SPA"), ContentType: "text/html"},
+	h, origin := newTestHandler(t, Site{Prefix: longPrefix}, map[string]Object{
+		longPrefix + deep:         {Body: []byte("deep"), ContentType: "text/html"},
+		longPrefix + "index.html": {Body: []byte("SPA"), ContentType: "text/html"},
 	})
 
 	// Control: a long-but-legal path (key exactly at the cap) still serves.
@@ -323,7 +328,7 @@ func TestOverlongPathIs404NotOriginError(t *testing.T) {
 			t.Errorf("GET overlong %d-byte path => %d (body %q), want 404", len(p), rec.Code, rec.Body)
 		}
 	}
-	if n := origin.gets[key("index.html")]; n != 0 {
+	if n := origin.gets[longPrefix+"index.html"]; n != 0 {
 		t.Errorf("SPA fallback fetched index.html %d times for impossible keys, want 0", n)
 	}
 	for k, n := range origin.gets {
@@ -770,9 +775,9 @@ func TestErrorResponsesCarryCustomHeaders(t *testing.T) {
 	})
 
 	t.Run("404 overlong path", func(t *testing.T) {
-		pad := identity.MaxStaticKeyBytes - len(key(""))
+		pad := identity.MaxStaticKeyBytes - len(longPrefix)
 		p := "/" + strings.Repeat("a", pad+1-len(".html")) + ".html"
-		h, _ := newTestHandler(t, Site{Headers: markerHeaders()}, nil)
+		h, _ := newTestHandler(t, Site{Prefix: longPrefix, Headers: markerHeaders()}, nil)
 		assertBareNotFound(t, do(h, http.MethodGet, p))
 	})
 

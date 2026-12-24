@@ -335,13 +335,17 @@ func TestNoCacheReadsNoManifest(t *testing.T) {
 	assertStoreGets(t, origin, map[string]int{key("index.html"): 1})
 }
 
-// Git metadata and a path past the store's key cap keep their answers, given
-// before any manifest is read.
+// Git metadata and a path Render answers with its empty 200, past the store's
+// key cap or not, keep their answers, given before any manifest is read.
 func TestGitAndOverlongPathsAnswerBeforeTheManifest(t *testing.T) {
 	h, origin := newManifestHandler(t, Site{}, map[string]Object{key(".git/config"): {Body: []byte("[core]")}})
-	for _, p := range []string{"/.git/config", "/" + strings.Repeat("a", identity.MaxStaticKeyBytes)} {
-		if rec := do(h, http.MethodGet, p); rec.Code != http.StatusNotFound {
-			t.Errorf("GET %.40s… = %d, want 404", p, rec.Code)
+	for p, want := range map[string]int{
+		"/.git/config": http.StatusNotFound,
+		"/" + strings.Repeat("a", identity.MaxStaticKeyBytes): http.StatusOK,
+		"/" + strings.Repeat("a", renderEmptyMissKeyBytes):    http.StatusOK,
+	} {
+		if rec := do(h, http.MethodGet, p); rec.Code != want {
+			t.Errorf("GET %.40s… = %d, want %d", p, rec.Code, want)
 		}
 	}
 	assertStoreGets(t, origin, map[string]int{})

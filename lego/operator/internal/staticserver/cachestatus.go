@@ -28,10 +28,11 @@ import (
 // answered it, in CF-Cache-Status (w4/m703, captured on Render's static sites
 // 2026-11-27): a published file reads MISS when this request fetched it from
 // the origin and HIT when it came from the pod's cache; the empty 200 for a
-// path that is not UTF-8 reads MISS (serveNotUTF8Path); any other answer to a
-// GET or HEAD, a missing file's 404 (its 404.html page too), a route
-// redirect, an error and the suspended site's 503, reads BYPASS; and an answer
-// to any other method, or one an external rewrite fetched elsewhere, DYNAMIC.
+// path that is not UTF-8 or too long reads MISS (serveEmptyMiss); any other
+// answer to a GET or HEAD, a missing file's 404 (its 404.html page too), a
+// route redirect, an error and the suspended site's 503, reads BYPASS; and an
+// answer to any other method, or one an external rewrite fetched elsewhere,
+// DYNAMIC.
 // A header rule cannot change it, as Cloudflare overwrites an origin's.
 //
 // A revision's objects never change, so the cache never expires one, where

@@ -28,7 +28,8 @@ import (
 
 // w8-routine/483: a path no object key can name (not UTF-8 once decoded, or
 // holding a line feed) is answered as Render's static sites answer it, never
-// with the store's refusal as a 502 "origin error".
+// with the store's refusal as a 502 "origin error". w8-routine/500: so is a
+// path whose looked-up key is 950 bytes or longer.
 
 // unnameableSiteObjs is a site with a page, a text file, an index, a 404 page
 // and a UTF-8 name outside ASCII.
@@ -143,27 +144,99 @@ func TestAPathThatIsNotUTF8AnswersRendersEmpty200(t *testing.T) {
 	}
 }
 
+// repeatX is n bytes of "x".
+func repeatX(n int) string { return strings.Repeat("x", n) }
+
+// Render's static sites answer a path whose looked-up key, decoded and
+// without its leading slash, is 950 bytes or longer with the empty 200 before
+// any rule, as they answer a path that is not UTF-8; 949 bytes get the site's
+// miss (captured 2026-12-24 on wc3v.onrender.com,
+// create-react-app.onrender.com, vue.onrender.com and
+// sveltekit-static.onrender.com, w8-routine/500).
+func TestALongKeyAnswersRendersEmpty200(t *testing.T) {
+	long := []string{
+		"/" + repeatX(950),
+		"/" + repeatX(2000),
+		"/" + strings.Repeat("%78", 950),
+		"/" + strings.Repeat("%C3%A9", 475), // 950 bytes in 475 characters
+		"/a/" + repeatX(948),                // 950 bytes after the leading slash
+		"/" + repeatX(948) + "/",            // 949 bytes, 959 with its index.html
+		"/" + repeatX(950) + "?" + repeatX(50),
+	}
+	short := []string{
+		"/" + repeatX(949),
+		"/" + strings.Repeat("%78", 940), // 2,820 characters on the wire
+		"/" + strings.Repeat("%C3%A9", 474),
+		"/" + repeatX(938) + "/",               // 949 bytes with its index.html
+		"/" + repeatX(949) + "?" + repeatX(50), // the query does not count
+	}
+	for _, tc := range []struct {
+		name     string
+		site     Site
+		manifest bool
+		// missCode and missBody are the site's answer to a short path.
+		missCode int
+		missBody string
+	}{
+		{name: "404.html site", site: Site{NoSPAFallback: true}, missCode: http.StatusNotFound, missBody: "missing"},
+		{name: "header rules", site: Site{NoSPAFallback: true, Headers: append(ruleHeaders(), markerHeaders()...)}, missCode: http.StatusNotFound, missBody: "missing"},
+		{name: "SPA rewrite", site: Site{NoSPAFallback: true, Routes: []StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}}}, missCode: http.StatusOK, missBody: "home"},
+		{name: "redirect rule", site: Site{NoSPAFallback: true, Routes: []StaticRoute{{Type: "redirect", Source: "/*", Destination: "/index.html"}}}, missCode: http.StatusMovedPermanently},
+		{name: "implicit SPA fallback", site: Site{}, missCode: http.StatusOK, missBody: "home"},
+		{name: "manifest", site: Site{NoSPAFallback: true, Headers: ruleHeaders()}, manifest: true, missCode: http.StatusNotFound, missBody: "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var h *Handler
+			var origin *fakeOrigin
+			if tc.manifest {
+				h, origin = newManifestHandler(t, tc.site, unnameableSiteObjs())
+			} else {
+				h, origin = newTestHandler(t, tc.site, unnameableSiteObjs())
+			}
+			for _, p := range long {
+				for _, method := range []string{http.MethodGet, http.MethodHead} {
+					rec := do(h, method, p)
+					assertRendersEmpty200(t, fmt.Sprintf("%s %.24s… (%d)", method, p, len(p)), rec.Code, rec.Header(), rec.Body.String())
+				}
+			}
+			assertStoreGets(t, origin, map[string]int{})
+
+			for _, p := range short {
+				for _, method := range []string{http.MethodGet, http.MethodHead} {
+					rec := do(h, method, p)
+					if rec.Code != tc.missCode || method == http.MethodGet && tc.missBody != "" && rec.Body.String() != tc.missBody {
+						t.Errorf("%s %.24s… (%d) = %d %q, want the site's miss, %d %q", method, p, len(p), rec.Code, rec.Body, tc.missCode, tc.missBody)
+					}
+				}
+			}
+		})
+	}
+}
+
 // Through a real server, as a visitor reads it: net/http adds no type to the
 // empty body.
 func TestAPathThatIsNotUTF8AnswersEmptyOverTheWire(t *testing.T) {
 	h, origin := newTestHandler(t, Site{NoSPAFallback: true, Headers: ruleHeaders()}, unnameableSiteObjs())
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		res, body := roundTripTo(t, srv.URL, method, "/caf%e9.txt", http.Header{"Accept-Encoding": {"br, gzip"}})
-		res.Header.Del("Date")
-		assertRendersEmpty200(t, method+" /caf%e9.txt", res.StatusCode, res.Header, string(body))
+	for _, p := range []string{"/caf%e9.txt", "/" + repeatX(950)} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			res, body := roundTripTo(t, srv.URL, method, p, http.Header{"Accept-Encoding": {"br, gzip"}})
+			res.Header.Del("Date")
+			assertRendersEmpty200(t, fmt.Sprintf("%s %.24s", method, p), res.StatusCode, res.Header, string(body))
+		}
 	}
 	assertStoreGets(t, origin, map[string]int{})
 }
 
-// A path that is not UTF-8 counts as a miss of the site's, never as an
-// origin fetch, so it cannot move StaticServerOriginHighErrorRate.
+// A path that is not UTF-8 or too long counts as a miss of the site's, never
+// as an origin fetch, so it cannot move StaticServerOriginHighErrorRate.
 func TestAPathThatIsNotUTF8IsNoOriginFetch(t *testing.T) {
 	h, _, m := instrumentedHandler(t, Site{NoSPAFallback: true}, unnameableSiteObjs())
 	do(h, http.MethodGet, "/%ff")
 	do(h, http.MethodHead, "/caf%e9.txt")
-	wantCounts(t, "requests", requestCounts(m), map[requestOutcome]float64{outcomeNotFound: 2})
+	do(h, http.MethodGet, "/"+repeatX(950))
+	wantCounts(t, "requests", requestCounts(m), map[requestOutcome]float64{outcomeNotFound: 3})
 	wantCounts(t, "origin fetches", fetchCounts(m), map[string]float64{})
 }
 

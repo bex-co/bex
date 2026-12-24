@@ -428,8 +428,8 @@ func TestAnUnreachableOwnerIsServedHere(t *testing.T) {
 }
 
 // Only a request for a live site's own content is routed: an unknown host, a
-// suspended site, another method and git metadata are answered where they
-// arrive.
+// suspended site, another method, git metadata and a path Render answers with
+// its empty 200 are answered where they arrive.
 func TestWhatIsNotForwarded(t *testing.T) {
 	var reached atomic.Int32
 	trap := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
@@ -444,6 +444,7 @@ func TestWhatIsNotForwarded(t *testing.T) {
 		{"POST", http.MethodPost, testHost, "/x", peerSite, http.StatusOK},
 		{"git metadata", http.MethodGet, testHost, "/.git/config", peerSite, http.StatusNotFound},
 		{"not UTF-8", http.MethodGet, testHost, "/%ff", peerSite, http.StatusOK},
+		{"a key of 950 bytes", http.MethodGet, testHost, "/" + repeatX(renderEmptyMissKeyBytes), peerSite, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, p := newRoutedHandler(tc.site, newFakeOrigin(nil), trap.Listener.Addr().String())
