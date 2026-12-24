@@ -39,7 +39,9 @@ import (
 // none reads the store. Before, GraphQL and MCP answered an empty list or the
 // default window. list_events answers a malformed bound in Render's handler
 // sentence instead (TestListEventsRejectsInvalidTimesBeforeReading), as a
-// tool sharing Render's name must.
+// tool sharing Render's name must. An unknown type is refused under the name
+// the call sent it as: `type`, or the entry of list_events' eventTypes and of
+// GraphQL's include (w34-routine/582).
 func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	fake := eventFixture(at)
@@ -107,22 +109,26 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 		// pins.
 		events, alias map[string]any
 		want          string
+		// entry is where the refused type sits in a list argument.
+		entry string
 	}{
 		{"unknown type", url.Values{"type": {"not_a_type"}}, `, type: "not_a_type"`,
-			map[string]any{"eventTypes": []string{"not_a_type"}}, map[string]any{"type": "not_a_type"}, ""},
+			map[string]any{"eventTypes": []string{"not_a_type"}}, map[string]any{"type": "not_a_type"}, "", "[0]"},
 		{"unknown type in a list", url.Values{"type": {"deploy_ended,not_a_type"}}, `, type: "deploy_ended,not_a_type"`,
-			map[string]any{"eventTypes": []string{"deploy_ended", "not_a_type"}}, map[string]any{"type": "deploy_ended,not_a_type"}, ""},
+			map[string]any{"eventTypes": []string{"deploy_ended", "not_a_type"}}, map[string]any{"type": "deploy_ended,not_a_type"}, "", "[1]"},
+		{"unknown type joined in an entry", url.Values{"type": {"deploy_ended,not_a_type"}}, `, type: "deploy_ended,not_a_type"`,
+			map[string]any{"eventTypes": []string{"deploy_ended", "deploy_started", "deploy_ended,not_a_type"}}, map[string]any{"type": "deploy_ended,not_a_type"}, "", "[2]"},
 		{"malformed startTime", url.Values{"startTime": {"yesterday"}}, `, startTime: "yesterday"`,
-			nil, map[string]any{"startTime": "yesterday"}, start},
+			nil, map[string]any{"startTime": "yesterday"}, start, ""},
 		{"empty startTime", url.Values{"startTime": {""}}, `, startTime: ""`,
-			nil, map[string]any{"startTime": ""}, start},
+			nil, map[string]any{"startTime": ""}, start, ""},
 		{"malformed endTime", url.Values{"endTime": {"tomorrow"}}, `, endTime: "tomorrow"`,
-			nil, map[string]any{"endTime": "tomorrow"}, end},
+			nil, map[string]any{"endTime": "tomorrow"}, end, ""},
 		{"inverted window", url.Values{"startTime": {late}, "endTime": {early}}, `, startTime: "` + late + `", endTime: "` + early + `"`,
-			map[string]any{"startTime": late, "endTime": early}, map[string]any{"startTime": late, "endTime": early}, inverted},
-		{"limit 0", url.Values{"limit": {"0"}}, `, limit: 0`, map[string]any{"limit": 0}, map[string]any{"limit": 0}, zeroLimit},
-		{"limit -1", url.Values{"limit": {"-1"}}, `, limit: -1`, map[string]any{"limit": -1}, map[string]any{"limit": -1}, negative},
-		{"limit 101", url.Values{"limit": {"101"}}, `, limit: 101`, map[string]any{"limit": 101}, map[string]any{"limit": 101}, tooLarge},
+			map[string]any{"startTime": late, "endTime": early}, map[string]any{"startTime": late, "endTime": early}, inverted, ""},
+		{"limit 0", url.Values{"limit": {"0"}}, `, limit: 0`, map[string]any{"limit": 0}, map[string]any{"limit": 0}, zeroLimit, ""},
+		{"limit -1", url.Values{"limit": {"-1"}}, `, limit: -1`, map[string]any{"limit": -1}, map[string]any{"limit": -1}, negative, ""},
+		{"limit 101", url.Values{"limit": {"101"}}, `, limit: 101`, map[string]any{"limit": 101}, map[string]any{"limit": 101}, tooLarge, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake.gotFil = store.ServiceEventFilter{}
@@ -137,8 +143,16 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 				t.Errorf("GraphQL = %q, want REST's %q", got, want)
 			}
 			if tc.events != nil {
-				if got := callMCP(t, "list_events", tc.events); got != want {
-					t.Errorf("list_events = %q, want REST's %q", got, want)
+				listed := want
+				if tc.entry != "" {
+					listed = strings.Replace(want, "type", "eventTypes"+tc.entry, 1)
+					include, _ := json.Marshal(tc.events["eventTypes"])
+					if got, want := graphQL(t, ", include: "+string(include)), strings.Replace(want, "type", "include"+tc.entry, 1); got != want {
+						t.Errorf("GraphQL include = %q, want %q", got, want)
+					}
+				}
+				if got := callMCP(t, "list_events", tc.events); got != listed {
+					t.Errorf("list_events = %q, want %q", got, listed)
 				}
 			}
 			if got := callMCP(t, "list_service_events", tc.alias); got != want {

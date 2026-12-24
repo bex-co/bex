@@ -283,7 +283,8 @@ const renderMCPMetricTypesList = "cpu_usage, memory_usage, http_request_count, a
 
 // mcpMetricsError maps post-authz unknown-metric, quantile-range and
 // datastore-bandwidth errors to pinned render-mcp-server's exact sentences
-// (pkg/metrics/tools.go, w31/517), leaving authorization errors and every
+// (pkg/metrics/tools.go, w31/517), and a refused instance selection to the
+// `instance` argument it was sent as, leaving authorization errors and every
 // other refusal untouched.
 func mcpMetricsError(err error, metricType string) error {
 	var qe quantileRangeError
@@ -293,6 +294,10 @@ func mcpMetricsError(err error, metricType string) error {
 	var ue unknownMetricError
 	if errors.As(err, &ue) {
 		return core.BadRequestSentence(fmt.Sprintf("invalid metric type: %s. Must be one of: %s", metricType, renderMCPMetricTypesList))
+	}
+	var refused *instanceFilterError
+	if errors.As(err, &refused) {
+		return refused.argument
 	}
 	if errors.As(err, new(bandwidthNotAService)) {
 		// Render's server forwards REST's 404 as its status alone, and the

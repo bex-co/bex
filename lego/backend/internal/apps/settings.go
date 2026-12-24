@@ -388,7 +388,7 @@ var servicePatchTable = []servicePatchOp{
 			// The source row runs first, so probe already carries a repo this
 			// same PATCH switches to.
 			if *p.AutoDeploy && prebuiltImageSource(probe.Spec) {
-				return errPrebuiltImageField("autoDeploy")
+				return errPrebuiltImageField(autoDeployField(p.AutoDeployChecksPass))
 			}
 			// The apply's checksPass gate runs here, before any row writes
 			// (w34-routine/282).

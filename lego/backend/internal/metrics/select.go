@@ -19,6 +19,7 @@ package metrics
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,12 +58,39 @@ func instanceFilterSupported(metric string) bool {
 	}
 }
 
+// instanceFilterError refuses an instance selection in the name GraphQL's
+// metrics queries give it, their INSTANCE filter. argument is the same refusal
+// in the name get_metrics gives it, `instance`, which mcpMetricsError answers
+// (w34-routine/582). REST judges its own `instance` before either
+// (checkInstanceIDs, errInstanceNotAFilter).
+type instanceFilterError struct {
+	error
+	argument error
+}
+
+func (e *instanceFilterError) Unwrap() error { return e.error }
+
+// refuseInstanceFilter is the instanceFilterError whose sentence is filter on
+// GraphQL and argument on get_metrics.
+func refuseInstanceFilter(filter, argument string) error {
+	return &instanceFilterError{
+		error:    fmt.Errorf("%w: %s", core.ErrBadRequest, filter),
+		argument: fmt.Errorf("%w: %s", core.ErrBadRequest, argument),
+	}
+}
+
+// errInstanceFilterInapplicable refuses an instance selection on a metric
+// without per-instance series.
+var errInstanceFilterInapplicable = refuseInstanceFilter(
+	"INSTANCE filter applies only to per-instance cpu/memory and connection metrics",
+	"instance applies only to per-instance cpu/memory and connection metrics")
+
 // checkInstanceFilter refuses an INSTANCE filter on a metric without
 // per-instance series. A datastore read judges it before any store, so a
 // refused filter costs no backend read.
 func checkInstanceFilter(metric string, instances []string) error {
 	if len(instances) > 0 && !instanceFilterSupported(metric) {
-		return fmt.Errorf("%w: INSTANCE filter applies only to per-instance cpu/memory and connection metrics", core.ErrBadRequest)
+		return errInstanceFilterInapplicable
 	}
 	return nil
 }
@@ -74,12 +102,12 @@ func validateInstanceSelection(instances []string) error {
 		return nil
 	}
 	if len(instances) > maxSelectedInstances {
-		return fmt.Errorf("%w: at most %d INSTANCE values per request", core.ErrBadRequest, maxSelectedInstances)
+		return refuseInstanceFilter(
+			fmt.Sprintf("at most %d INSTANCE values per request", maxSelectedInstances),
+			fmt.Sprintf("at most %d instance values per request", maxSelectedInstances))
 	}
-	for _, id := range instances {
-		if id == "" {
-			return fmt.Errorf("%w: INSTANCE filter values must be non-empty", core.ErrBadRequest)
-		}
+	if i := slices.Index(instances, ""); i >= 0 {
+		return refuseInstanceFilter("INSTANCE filter values must be non-empty", fmt.Sprintf("instance[%d] must be non-empty", i))
 	}
 	return nil
 }
@@ -334,7 +362,7 @@ func applyInstanceSelection(q MetricQuery, series []MetricSeries, live []ids.Ins
 				return nil, err
 			}
 		} else if !seriesHaveInstanceLabels(series) {
-			return nil, fmt.Errorf("%w: INSTANCE filter applies only to per-instance cpu/memory and connection metrics", core.ErrBadRequest)
+			return nil, errInstanceFilterInapplicable
 		}
 		series = filterSeriesByInstances(q.App, q.Instances, series, live)
 	}

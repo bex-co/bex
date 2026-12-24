@@ -159,14 +159,20 @@ func TestSetRootDirRejectsImageBackedApp(t *testing.T) {
 }
 
 // TestSetRootDirRejectsTraversal is the w6/m6 t003 regression: an untrusted
-// rootDirectory must never escape the cloned repo. A traversal or absolute path
-// is rejected at the API boundary rather than forwarded to BuildKit.
+// rootDir must never escape the cloned repo. A traversal or absolute path
+// is rejected at the API boundary rather than forwarded to BuildKit, on create
+// and on update, under rootDir, its name on every surface (w34-routine/582).
 func TestSetRootDirRejectsTraversal(t *testing.T) {
 	svc, cl := newService(nil, repoApp("web", "https://github.com/x/mono", "main"))
 
 	for _, bad := range []string{"../escape", "apps/../escape", "/etc/passwd", "apps\n/web"} {
 		if _, err := svc.SetRootDir(context.Background(), "web", bad); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("SetRootDir(%q) should be core.ErrBadRequest, got %v", bad, err)
+		} else if !strings.HasPrefix(err.Error(), "bad request: rootDir must ") {
+			t.Errorf("SetRootDir(%q) = %v, want it to name rootDir", bad, err)
+		}
+		if _, err := specFromCreate(CreateRequest{Name: "api", Repo: "https://github.com/x/mono", RootDir: bad}); err == nil || !strings.HasPrefix(err.Error(), "bad request: rootDir must ") {
+			t.Errorf("create with rootDir %q = %v, want it to name rootDir", bad, err)
 		}
 	}
 	if got := getApp(t, cl, "web").Spec.RootDir; got != "" {

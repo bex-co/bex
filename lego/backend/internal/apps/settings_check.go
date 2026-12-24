@@ -275,7 +275,7 @@ func (s *Service) checkRootDir(ctx context.Context, a *appv1alpha1.App, name, ro
 		return false, err
 	}
 	if problem := store.RootDirProblem(rootDir); problem != "" {
-		return false, fmt.Errorf("%w: rootDirectory %s", core.ErrBadRequest, problem)
+		return false, fmt.Errorf("%w: rootDir %s", core.ErrBadRequest, problem)
 	}
 	return true, nil
 }

@@ -548,15 +548,15 @@ func filterFromArgs(args map[string]any) (Filter, error) {
 	if err != nil {
 		return Filter{}, err
 	}
-	types := gqlutil.StringList(args["include"])
+	arg, types := "include", gqlutil.StringList(args["include"])
 	include := len(types) > 0
 	if t := gqlutil.StrPtr(args, "type"); t != nil {
 		if include {
 			return Filter{}, fmt.Errorf("%w: pass type or include, not both", core.ErrBadRequest)
 		}
-		types = []string{*t}
+		arg, types = typeArg, []string{*t}
 	}
-	f, err := FilterOf(types, gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime"), gqlutil.Str(args, "cursor"), limit)
+	f, err := FilterOf(arg, types, gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime"), gqlutil.Str(args, "cursor"), limit)
 	f.Include = include
 	return f, err
 }

@@ -187,24 +187,31 @@ func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
 		}
 		return rendertest.MCPText(t, res)
 	}
-	for name, call := range map[string]func() string{
-		"REST type=":           func() string { return rest("type=") },
-		"REST bex type=":       func() string { return rest("includeBexEvents=true&type=") },
-		"REST bex type=%20":    func() string { return rest("includeBexEvents=true&type=%20") },
-		"REST bex stray comma": func() string { return rest("includeBexEvents=true&type=deploy_ended,") },
-		`GraphQL type ""`:      func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "") { id } }`) },
-		`GraphQL type "  "`:    func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "  ") { id } }`) },
-		`GraphQL include [""]`: func() string { return graphQL(`{ serviceEvents(serviceId: "web", include: [""]) { id } }`) },
-		`MCP list_events [""]`: func() string { return mcpTool("list_events", map[string]any{"eventTypes": []string{""}}) },
-		`MCP list_events ["", type]`: func() string {
-			return mcpTool("list_events", map[string]any{"eventTypes": []string{"", "deploy_ended"}})
-		},
-		`MCP list_service_events type ""`:  func() string { return mcpTool("list_service_events", map[string]any{"type": ""}) },
-		`MCP list_service_events type " "`: func() string { return mcpTool("list_service_events", map[string]any{"type": " "}) },
+	const (
+		gate    = `invalid query parameter \"type\"`
+		typeArg = "type must be one of"
+	)
+	for name, tc := range map[string]struct {
+		call func() string
+		want string
+	}{
+		"REST type=":           {func() string { return rest("type=") }, gate},
+		"REST bex type=":       {func() string { return rest("includeBexEvents=true&type=") }, gate},
+		"REST bex type=%20":    {func() string { return rest("includeBexEvents=true&type=%20") }, typeArg},
+		"REST bex stray comma": {func() string { return rest("includeBexEvents=true&type=deploy_ended,") }, typeArg},
+		`GraphQL type ""`:      {func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "") { id } }`) }, typeArg},
+		`GraphQL type "  "`:    {func() string { return graphQL(`{ serviceEvents(serviceId: "web", type: "  ") { id } }`) }, typeArg},
+		`GraphQL include [""]`: {func() string { return graphQL(`{ serviceEvents(serviceId: "web", include: [""]) { id } }`) }, "include[0] must be one of"},
+		`MCP list_events [""]`: {func() string { return mcpTool("list_events", map[string]any{"eventTypes": []string{""}}) }, "eventTypes[0] must be one of"},
+		`MCP list_events [type, ""]`: {func() string {
+			return mcpTool("list_events", map[string]any{"eventTypes": []string{"deploy_ended", ""}})
+		}, "eventTypes[1] must be one of"},
+		`MCP list_service_events type ""`:  {func() string { return mcpTool("list_service_events", map[string]any{"type": ""}) }, typeArg},
+		`MCP list_service_events type " "`: {func() string { return mcpTool("list_service_events", map[string]any{"type": " "}) }, typeArg},
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
-		if got := call(); !strings.Contains(got, "type must be one of") && !strings.Contains(got, `invalid query parameter \"type\"`) {
-			t.Errorf("%s = %.120s, want a refusal naming type", name, got)
+		if got := tc.call(); !strings.Contains(got, tc.want) {
+			t.Errorf("%s = %.120s, want %q", name, got, tc.want)
 		}
 		if fake.gotFil.Limit != 0 {
 			t.Errorf("%s reached the store: %+v", name, fake.gotFil)
@@ -219,7 +226,7 @@ func TestABlankEventTypeIsRefusedOnEverySurface(t *testing.T) {
 		"MCP list_service_events": func() string { return mcpTool("list_service_events", map[string]any{}) },
 	} {
 		fake.gotFil = store.ServiceEventFilter{}
-		if got := call(); fake.gotFil.Limit == 0 || strings.Contains(got, "type must be one of") {
+		if got := call(); fake.gotFil.Limit == 0 || strings.Contains(got, "must be one of") {
 			t.Errorf("%s with no type = %.120s, want every type listed", name, got)
 		}
 	}

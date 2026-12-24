@@ -27,6 +27,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -223,6 +224,50 @@ func TestEmptyScopeRefusesWhatAResourceRefuses(t *testing.T) {
 					want = got
 				} else if got != want {
 					t.Errorf("%s refused with %q; %s with %q", scope.name, got, scopes[0].name, want)
+				}
+			}
+		})
+	}
+}
+
+// A refused instance selection is named as the call sent it (w34-routine/582):
+// GraphQL's INSTANCE filter, and get_metrics' `instance` argument, whose blank
+// entry is named by its index. REST refuses its own `instance` first.
+func TestInstanceRefusalsNameTheArgumentTheCallSent(t *testing.T) {
+	many := make([]string, maxSelectedInstances+1)
+	for i := range many {
+		many[i] = "web-" + strconv.Itoa(i)
+	}
+	list := func(instances []string) string {
+		values, _ := json.Marshal(instances)
+		return string(values)
+	}
+	graphQL := func(name string, instances []string) refusal {
+		return gqlRefusal(`{ metrics(query: {name: "` + name + `", filters: [%s, {field: "INSTANCE", values: ` + list(instances) + `}]}) { series { unit } } }`)
+	}
+	getMetrics := func(metricType string, instances []string) refusal {
+		return mcpRefusal(map[string]any{"metricTypes": []string{metricType}, "instance": instances})
+	}
+	const perInstance = " applies only to per-instance cpu/memory and connection metrics"
+	for name, tc := range map[string]struct {
+		call refusal
+		want string
+	}{
+		"GraphQL blank":            {graphQL("CPU", []string{"web-1", ""}), "bad request: INSTANCE filter values must be non-empty"},
+		"GraphQL too many":         {graphQL("CPU", many), "bad request: at most 32 INSTANCE values per request"},
+		"GraphQL wrong metric":     {graphQL("HTTP_REQUESTS", []string{"web-1"}), "bad request: INSTANCE filter" + perInstance},
+		"get_metrics blank":        {getMetrics("cpu_usage", []string{"", "web-1"}), "bad request: instance[0] must be non-empty"},
+		"get_metrics blank second": {getMetrics("cpu_usage", []string{"web-1", ""}), "bad request: instance[1] must be non-empty"},
+		"get_metrics too many":     {getMetrics("cpu_usage", many), "bad request: at most 32 instance values per request"},
+		"get_metrics wrong metric": {getMetrics("http_request_count", []string{"web-1"}), "bad request: instance" + perInstance},
+		"REST blank":               {restRefusal("/v1/metrics/cpu", "instance="), "invalid instance id: "},
+		"REST too many":            {restRefusal("/v1/metrics/cpu", "instance="+strings.Join(many, "&instance=")), "bad request: at most 32 instance values per request"},
+		"REST wrong metric":        {restRefusal("/v1/metrics/http-requests", "instance=web-1"), "invalid filter for query name"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for i, scope := range scopes {
+				if got := tc.call(t, scopeService(scope.empty), i); got != tc.want {
+					t.Errorf("%s refused with %q, want %q", scope.name, got, tc.want)
 				}
 			}
 		})

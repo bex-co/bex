@@ -264,3 +264,71 @@ func TestValidateBlueprintImageAutoDeployOnEverySurface(t *testing.T) {
 		})
 	}
 }
+
+// TestImageAutoDeployRefusalNamesTheArgumentTheCallSent: an image service
+// refuses Auto-Deploy as autoDeployTrigger when the call sent that, on create
+// and on update, and as autoDeploy when it sent the older field
+// (w34-routine/582).
+func TestImageAutoDeployRefusalNamesTheArgumentTheCallSent(t *testing.T) {
+	refusal := func(field string) string {
+		return "prebuilt image services cannot declare " + field + "; remove it or deploy from repo instead"
+	}
+	rest := func(method, path, body string) func(*testing.T, *Service) string {
+		return func(t *testing.T, svc *Service) string {
+			rec := serveRESTStrict(t, svc, method, path, body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s %s = %d %s, want 400", method, body, rec.Code, rec.Body)
+			}
+			return rec.Body.String()
+		}
+	}
+	graphQL := func(mutation string) func(*testing.T, *Service) string {
+		return func(t *testing.T, svc *Service) string {
+			res := graphql.Do(graphql.Params{Schema: mustSchema(t, svc), Context: context.Background(), RequestString: `mutation { ` + mutation + ` { id } }`})
+			if len(res.Errors) != 1 {
+				t.Fatalf("%s = %+v, want one error", mutation, res)
+			}
+			return res.Errors[0].Message
+		}
+	}
+	tool := func(name string, args map[string]any) func(*testing.T, *Service) string {
+		return func(t *testing.T, svc *Service) string {
+			call, cleanup := appsMCPClientRaw(t, svc)
+			defer cleanup()
+			res, text := call(name, args)
+			if !res.IsError {
+				t.Fatalf("%s(%v) = %s, want a refusal", name, args, text)
+			}
+			return text
+		}
+	}
+	const trigger, legacy = "autoDeployTrigger", "autoDeploy"
+	for _, tc := range []struct {
+		name, field string
+		send        func(*testing.T, *Service) string
+	}{
+		{"REST PATCH commit", trigger, rest("PATCH", "/v1/services/web", `{"autoDeployTrigger":"commit"}`)},
+		{"REST PATCH checksPass", trigger, rest("PATCH", "/v1/services/web", `{"autoDeployTrigger":"checksPass"}`)},
+		{"REST PATCH dryRun", trigger, rest("PATCH", "/v1/services/web", `{"autoDeployTrigger":"commit","dryRun":true}`)},
+		{"REST PATCH legacy", legacy, rest("PATCH", "/v1/services/web", `{"autoDeploy":"yes"}`)},
+		{"REST create", trigger, rest("POST", "/v1/services", `{"name":"new","type":"web_service","image":{"imagePath":"nginx:1.27"},"autoDeployTrigger":"commit"}`)},
+		{"REST create legacy", legacy, rest("POST", "/v1/services", `{"name":"new","type":"web_service","image":{"imagePath":"nginx:1.27"},"autoDeploy":"yes"}`)},
+		{"GraphQL createService", trigger, graphQL(`createService(name: "new", image: "nginx:1.27", autoDeployTrigger: "commit")`)},
+		{"GraphQL createService legacy", legacy, graphQL(`createService(name: "new", image: "nginx:1.27", autoDeploy: true)`)},
+		{"GraphQL setAutoDeployTrigger", trigger, graphQL(`setAutoDeployTrigger(id: "web", trigger: "commit")`)},
+		{"GraphQL setAutoDeploy", legacy, graphQL(`setAutoDeploy(id: "web", enabled: true)`)},
+		{"MCP update_service", trigger, tool("update_service", map[string]any{"serviceId": "web", "autoDeployTrigger": "commit"})},
+		{"MCP update_service dryRun", trigger, tool("update_service", map[string]any{"serviceId": "web", "autoDeployTrigger": "commit", "dryRun": true})},
+		{"MCP update_service legacy", legacy, tool("update_service", map[string]any{"serviceId": "web", "autoDeploy": true})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, cl := newService(nil, managedImageApp("web"))
+			if got := tc.send(t, svc); !strings.Contains(got, refusal(tc.field)) {
+				t.Errorf("refused with %q, want %q", got, refusal(tc.field))
+			}
+			if getApp(t, cl, "web").Spec.AutoDeploy {
+				t.Error("a refused write turned Auto-Deploy on")
+			}
+		})
+	}
+}

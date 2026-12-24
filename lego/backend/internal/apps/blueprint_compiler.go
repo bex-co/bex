@@ -483,20 +483,36 @@ type prebuiltImageSourceField struct {
 // such top-level field, and the Blueprint spelling (x-bex.builder) reaches the
 // create check through the parse. Auto-Deploy is create-only too: on a
 // Blueprint image entry it has no effect, and parseService drops it (w8/405).
+// Its two rows are the two names a create takes it under (autoDeployField).
 var prebuiltImageSourceFields = []prebuiltImageSourceField{
 	{blueprintName: "repo", createName: "repo", declaredInCreate: func(req CreateRequest) bool { return req.Repo != "" }},
 	{blueprintName: "branch", createName: "branch", declaredInCreate: func(req CreateRequest) bool { return req.Branch != "" }},
-	{blueprintName: "rootDir", createName: "rootDirectory", declaredInCreate: func(req CreateRequest) bool { return req.RootDir != "" }},
+	{blueprintName: "rootDir", createName: "rootDir", declaredInCreate: func(req CreateRequest) bool { return req.RootDir != "" }},
 	{blueprintName: "buildFilter", createName: "buildFilter", declaredInCreate: func(req CreateRequest) bool { return req.BuildFilter != nil }},
 	{blueprintName: "buildCommand", createName: "buildCommand", declaredInCreate: func(req CreateRequest) bool { return req.BuildCommand != "" }},
 	{blueprintName: "dockerfilePath", createName: "dockerfilePath", declaredInCreate: func(req CreateRequest) bool { return req.DockerfilePath != "" }},
-	{createName: "autoDeploy", declaredInCreate: func(req CreateRequest) bool { return req.AutoDeploy != nil && *req.AutoDeploy }},
+	{createName: "autoDeploy", declaredInCreate: func(req CreateRequest) bool { return autoDeployOnAs(req, "autoDeploy") }},
+	{createName: "autoDeployTrigger", declaredInCreate: func(req CreateRequest) bool { return autoDeployOnAs(req, "autoDeployTrigger") }},
 	// A prebuilt image builds nothing, so a builder other than the default is
 	// never used (w5/090).
 	{createName: "builder", declaredInCreate: func(req CreateRequest) bool {
 		builder := strings.ToLower(strings.TrimSpace(req.Builder))
 		return builder != "" && builder != "auto"
 	}},
+}
+
+// autoDeployField is the argument a write sent Auto-Deploy as. Only
+// autoDeployTrigger sets checksPass (parseAutoDeploy, w34-routine/582).
+func autoDeployField(checksPass *bool) string {
+	if checksPass != nil {
+		return "autoDeployTrigger"
+	}
+	return "autoDeploy"
+}
+
+// autoDeployOnAs reports whether req turns Auto-Deploy on under the name field.
+func autoDeployOnAs(req CreateRequest, field string) bool {
+	return req.AutoDeploy != nil && *req.AutoDeploy && autoDeployField(req.AutoDeployChecksPass) == field
 }
 
 // errPrebuiltImageField refuses a build-from-git setting on a prebuilt-image

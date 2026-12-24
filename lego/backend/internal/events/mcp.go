@@ -139,7 +139,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			if err != nil {
 				return Filter{}, err
 			}
-			filter, err := filterOf(in.EventTypes, since, until, in.Cursor, limit)
+			filter, err := filterOf("eventTypes", in.EventTypes, since, until, in.Cursor, limit)
 			if err != nil {
 				return Filter{}, err
 			}
@@ -179,7 +179,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			if in.Type != nil {
 				types = []string{*in.Type}
 			}
-			return FilterOf(types, in.StartTime, in.EndTime, in.Cursor, limit)
+			return FilterOf(typeArg, types, in.StartTime, in.EndTime, in.Cursor, limit)
 		})
 		if err != nil {
 			return nil, listServiceEventsResult{}, err

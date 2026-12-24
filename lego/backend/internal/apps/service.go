@@ -4770,7 +4770,7 @@ func (req CreateRequest) repoBacked() bool { return req.Repo != "" || req.implic
 
 // validateCreateSource checks the create's source inputs: one of repo/image,
 // no build-from-git field alongside a prebuilt image, and — because the
-// operator never forwards an unchecked repo/branch/rootDirectory into the
+// operator never forwards an unchecked repo/branch/rootDir into the
 // BuildKit context string (w6/m6 t003) — the git inputs' shape. A bare image
 // deploy skips those (no build).
 func validateCreateSource(req CreateRequest) error {
@@ -4799,7 +4799,7 @@ func validateCreateSource(req CreateRequest) error {
 		}
 	}
 	if problem := store.RootDirProblem(req.RootDir); problem != "" {
-		return fmt.Errorf("%w: rootDirectory %s", core.ErrBadRequest, problem)
+		return fmt.Errorf("%w: rootDir %s", core.ErrBadRequest, problem)
 	}
 	if err := checkRepoPath("dockerfilePath", req.DockerfilePath); err != nil {
 		return err
@@ -7308,7 +7308,7 @@ func (s *Service) SetAutoDeployTrigger(ctx context.Context, name, trigger string
 // proves the gate can work.
 func (s *Service) setAutoDeployFetched(ctx context.Context, a *appv1alpha1.App, enabled bool, checksPass *bool) (AppView, error) {
 	if enabled && prebuiltImageSource(a.Spec) {
-		return AppView{}, errPrebuiltImageField("autoDeploy")
+		return AppView{}, errPrebuiltImageField(autoDeployField(checksPass))
 	}
 	fromTrigger := renderAutoDeployTrigger(a.Spec)
 	trigger, err := s.gatedAutoDeployTrigger(ctx, a, enabled, checksPass)

@@ -942,7 +942,7 @@ func TestFilterOfReadsRendersCommaWire(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := FilterOf(tc.in, nil, nil, "", 0)
+			f, err := FilterOf(typeArg, tc.in, nil, nil, "", 0)
 			if err != nil || !slices.Equal(f.Types, tc.want) {
 				t.Errorf("FilterOf(%q).Types = %q, %v; want %q", tc.in, f.Types, err, tc.want)
 			}
@@ -986,7 +986,7 @@ func TestFilterOfRefusesWhatRESTRefuses(t *testing.T) {
 		{name: "limit 100", limit: 100},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := FilterOf(tc.types, tc.start, tc.end, "", tc.limit)
+			f, err := FilterOf(typeArg, tc.types, tc.start, tc.end, "", tc.limit)
 			if tc.refusal != "" {
 				if !errors.Is(err, core.ErrBadRequest) || !strings.HasPrefix(err.Error(), "bad request: "+tc.refusal) {
 					t.Fatalf("FilterOf = %+v, %v; want a 400 starting %q", f, err, tc.refusal)

@@ -1241,13 +1241,19 @@ type Filter struct {
 	RenderTypesOnly bool
 }
 
+// typeArg is the type filter's name where it is one string, several types
+// joined by commas: REST, GraphQL's `type` and list_service_events. The others
+// are lists, list_events' eventTypes and GraphQL's include.
+const typeArg = "type"
+
 // FilterOf builds a Filter from the five params Render's endpoint takes, as
 // every adapter has them (a query value, a GraphQL argument, an MCP tool
 // field). One translator for all three, so a REST call and a tool call with
 // the same params cannot page or refuse differently. Each eventTypes entry is
 // read in Render's comma-separated wire form (splitTypes), so REST's
 // `?type=a,b`, GraphQL's `type: "a,b"` and MCP's `eventTypes: ["a","b"]` all
-// mean the same union.
+// mean the same union. arg is the name the call sent them under, which a
+// refusal gives back.
 //
 // It refuses what REST's request gate refuses, because GraphQL and MCP do not
 // pass that gate and used to answer an empty list or the default window
@@ -1255,7 +1261,7 @@ type Filter struct {
 // bound that is present but not RFC3339 (nil is omitted, "" is not), a limit
 // outside Render's 1-100 (0 is omitted, the default page) and a startTime
 // after endTime.
-func FilterOf(eventTypes []string, startTime, endTime *string, cursor string, limit int) (Filter, error) {
+func FilterOf(arg string, eventTypes []string, startTime, endTime *string, cursor string, limit int) (Filter, error) {
 	since, err := core.ParseTimeArg("startTime", startTime)
 	if err != nil {
 		return Filter{}, err
@@ -1264,23 +1270,24 @@ func FilterOf(eventTypes []string, startTime, endTime *string, cursor string, li
 	if err != nil {
 		return Filter{}, err
 	}
-	return filterOf(eventTypes, since, until, cursor, limit)
+	return filterOf(arg, eventTypes, since, until, cursor, limit)
 }
 
 // filterOf is FilterOf past reading the bounds, for list_events, which reads
 // them in Render's own words.
-func filterOf(eventTypes []string, since, until time.Time, cursor string, limit int) (Filter, error) {
+func filterOf(arg string, eventTypes []string, since, until time.Time, cursor string, limit int) (Filter, error) {
 	if limit != 0 {
 		if err := core.CheckLimitRange(int64(limit), core.MaxPageLimit); err != nil {
 			return Filter{}, err
 		}
 	}
 	f := Filter{Since: since, Until: until, Cursor: cursor, Limit: pageLimit(limit)}
-	for _, t := range eventTypes {
-		f.Types = appendMissing(f.Types, splitTypes(t)...)
-	}
-	if slices.ContainsFunc(f.Types, func(t string) bool { return !KnownEventType(t) }) {
-		return Filter{}, errUnknownEventType()
+	for i, t := range eventTypes {
+		types := splitTypes(t)
+		if slices.ContainsFunc(types, func(t string) bool { return !KnownEventType(t) }) {
+			return Filter{}, errUnknownEventType(arg, i)
+		}
+		f.Types = appendMissing(f.Types, types...)
 	}
 	if err := core.ValidateInclusiveQueryRange(since, until); err != nil {
 		return Filter{}, err
@@ -1330,11 +1337,17 @@ func KnownEventType(t string) bool {
 	return len(f.Verbs)+len(f.Phases)+len(f.FactTypes) > 0
 }
 
-// errUnknownEventType is REST's request-gate sentence for a type outside
-// Render's enum, the values in the pinned OpenAPI's order.
-var errUnknownEventType = sync.OnceValue(func() error {
-	return fmt.Errorf("%w: type must be one of %s", core.ErrBadRequest, strings.Join(renderListEventTypes(), "|"))
-})
+// errUnknownEventType refuses a type outside Render's enum under the name the
+// call sent it as: `type must be one of …`, REST's request-gate sentence with
+// the values in the pinned OpenAPI's order, or a list argument's entry,
+// `eventTypes[1] must be one of …` (w34-routine/582).
+func errUnknownEventType(arg string, entry int) error {
+	rule := "must be one of " + strings.Join(renderListEventTypes(), "|")
+	if arg == typeArg {
+		return fmt.Errorf("%w: %s %s", core.ErrBadRequest, arg, rule)
+	}
+	return core.BadEntry(arg, entry, rule)
+}
 
 // splitTypes reads Render's `type` filter wire form: one type, or several
 // separated by commas. Render's REST parameter declares a single enum value, but

@@ -36,7 +36,7 @@ func TestSpecFromCreateRejectsIgnoredPrebuiltImageInputs(t *testing.T) {
 	}{
 		{name: "repo", input: CreateRequest{Repo: "https://github.com/bex-co/api"}, field: "repo"},
 		{name: "branch", input: CreateRequest{Branch: "main"}, field: "branch"},
-		{name: "root directory", input: CreateRequest{RootDir: "cmd/api"}, field: "rootDirectory"},
+		{name: "root directory", input: CreateRequest{RootDir: "cmd/api"}, field: "rootDir"},
 		{name: "build filter", input: CreateRequest{BuildFilter: &BuildFilterView{}}, field: "buildFilter"},
 		{name: "build command", input: CreateRequest{BuildCommand: "go build ./cmd/api"}, field: "buildCommand"},
 		{name: "dockerfile path", input: CreateRequest{DockerfilePath: "Dockerfile"}, field: "dockerfilePath"},
@@ -45,7 +45,7 @@ func TestSpecFromCreateRejectsIgnoredPrebuiltImageInputs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.input.Name = "api"
 			tc.input.Image = "nginx:1.27"
-			if _, err := specFromCreate(tc.input); err == nil || !strings.Contains(err.Error(), tc.field) {
+			if _, err := specFromCreate(tc.input); err == nil || !strings.Contains(err.Error(), " "+tc.field+"; remove ") {
 				t.Fatalf("specFromCreate(%+v) = %v, want %s incompatibility", tc.input, err, tc.field)
 			}
 		})
