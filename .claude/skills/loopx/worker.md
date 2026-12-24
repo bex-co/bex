@@ -54,7 +54,7 @@ Rules for triage:
 - **Evidence, not vibes.** "Already met" and "invalid" both require a concrete pointer: `file.go:123`, a passing test, the surviving duplicate's id, the `DO_NOT_DO` line.
 - **Render parity work is never blocked on an optional decision** ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)).
   - If a pending user decision is not required to reach Render's behavior in every workspace, it is not a gate. Ship the parity-sufficient option, and file the open variant as its own item.
-  - Example: m149's seccomp choice did not block `render-v1` under RuntimeDefault.
+  - Example: `w6/m149`'s seccomp choice did not block `render-v1` under RuntimeDefault.
   - An older ADR that conflicts with parity is likewise not a gate. Amend it as part of the work.
 - **Cloud coding-agent work matches Devin the same way** (user preference 2026-10-30; [ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md)). For agent sessions, `/agents`, sandboxes and PR delivery, Devin's observable behavior is the reference, and the same rules apply: ship the Devin-consistent option instead of waiting on an optional decision, and file variants separately. Whenever an item leaves a design choice open, pick the option that matches the reference product (render.com for hosting, Devin for coding agents). Verify how that product actually behaves before picking, and cite it in the item. A choice made this way that the user will meet in their own account or output also goes in the result's `decisions:` ([Decisions the user will meet](#decisions-the-user-will-meet)).
 - **Only the user widens what an existing grant reaches.** This covers a change that lets a token, API key, role or connected app that already exists read or do something it is refused today.
@@ -92,7 +92,7 @@ Do the actual engineering, task by task, in `depends_on` order:
   - skills → `bash scripts/skill-layout-validate.sh`
   - markdown → `bash scripts/prettier-md.sh` on the files you touched
 - A bug note is not fixed until its own repro fails to reproduce and a regression test covers it. Prove the test is real: revert the fix and watch it fail.
-- When a definition of done needs a signed-in check on production (`dashboard.bex.co` / `api.bex.co`), sign in as the QA user with `bash scripts/qa-login.sh`. It reads `QA_EMAIL`/`QA_PASSWORD` from `.env` or `muse.env` itself, so never read those files or type the password; follow the login and logout steps in `.claude/skills/qa-find-bugs/SKILL.md`. Only exit 2 (credentials missing in both files) is a blocked gate.
+- When a definition of done needs a signed-in check on production (`dashboard.bex.co` / `api.bex.co`), sign in as the QA user with `bash scripts/qa-login.sh`. It reads `QA_EMAIL`/`QA_PASSWORD` from `.env` or `muse.env` itself, so never read those files or type the password; follow the login and logout steps in `.claude/skills/qa-find-bugs/SKILL.md`. Only the exit 2 that says `QA_EMAIL/QA_PASSWORD are unset or empty` is a blocked gate; a wrong flag exits 2 too.
 - **A production walk may spend up to $1 in `bex-canary`** (user decision 2026-12-14, "同意，上限 $1", w4/850). When a check needs a paid fixture (a Starter service, a paid Postgres or Key Value, a cron job, a disk), create it yourself instead of parking the item, as long as every limit holds:
 
   - only in `bex-canary`, the QA user's workspace;

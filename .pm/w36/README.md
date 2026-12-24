@@ -69,6 +69,7 @@
 - [x] **035** — **DONE 2026-12-23** — [A Blueprint sync that changes a service and adds an env group to it deploys both at once](done/035.md) (~1h) ← found during w36/034, 2026-12-23
 - [ ] **036** — [A Blueprint sync that moves an env group out of an environment and adds it to a service it changes deploys the service before the link](036.md) (~45m) ← found during w36/035, 2026-12-23
 - [ ] **037** — [An update by a token without `bex.read` answers what it saved, not a 403 after the save](037.md) (~45m) ← found during w36/031, 2026-12-23
+- [ ] **038** — [Five agent-file lines that contradict a standing rule agree with it](038.md) (~45m) ← found by the w36/m1151 prompt audit, 2026-12-23
 - [x] **008** — [Refresh sandbox log access and membership on every live check](done/008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
 - [x] **009** — [Check the selected sandbox and time range before opening the stream](done/009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12
 - [x] **010** — [Withhold `Sandbox.source` email, cron-run `triggeredBy`/`canceledBy` emails, and `serviceInstances.deployId` from scoped keys and Billing callers lacking their Render permissions](done/010.md) (~55m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (scoped API keys, items 1–2 remainders), re-verified at `origin/main` `5f66615a4b` on 2026-12-12; transferred from w34-routine/453 (remainder), 454, 247
