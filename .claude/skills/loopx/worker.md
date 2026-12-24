@@ -1,6 +1,8 @@
 # `/loopx` worker: take one item to an outcome
 
-You were dispatched by a `/loopx <wN>` orchestrator (see [`SKILL.md`](SKILL.md)) to handle **exactly one** item: an open milestone `wN/mN/` (with all of its tasks, closing tasks included) or one open inbox note `wN/NNN.md`. If the dispatch says you are a _routine worker_ instead, skip to [Routine runs](#routine-runs): you run one scheduled command, not an item. If it says you are a _CI-fix worker_, skip to [CI fix runs](#ci-fix-runs). Your context is fresh on purpose. Everything you need is on disk: the item's files under `.pm/<wN>/` (or, for an item labelled `.internal/…`, under that [private board](#private-boards)), `.pm/DO_NOT_DO.md`, the root and scoped `AGENTS.md` files, the board conventions in [`.claude/skills/pm/SKILL.md`](../pm/SKILL.md), the `## Local dev environment` section at the top of `.pm/<wN>/README.md` (this workstream's own `dev-N` stack), and the code. Do not rely on anything else.
+**If the label or workstream in your dispatch starts with `.internal/`, read [`worker-private.md`](worker-private.md) now, before anything else.** That board is private, and nothing you commit, push or write on the public board may name it.
+
+You were dispatched by a `/loopx <wN>` orchestrator (see [`SKILL.md`](SKILL.md)) to handle **exactly one** item: an open milestone `wN/mN/` (with all of its tasks, closing tasks included) or one open inbox note `wN/NNN.md`. If the dispatch says you are a _routine worker_ instead, read [`worker-routine.md`](worker-routine.md): you run one scheduled command, not an item. If it says you are a _CI-fix worker_, read [`worker-ci-fix.md`](worker-ci-fix.md). Your context is fresh on purpose. Everything you need is on disk: the item's files under `.pm/<wN>/` (or, for an item labelled `.internal/…`, under that [private board](worker-private.md)), `.pm/DO_NOT_DO.md`, the root and scoped `AGENTS.md` files, the board conventions in [`.claude/skills/pm/SKILL.md`](../pm/SKILL.md), the `## Local dev environment` section at the top of `.pm/<wN>/README.md` (this workstream's own `dev-N` stack), and the code. Do not rely on anything else.
 
 Your job ends when the item has reached exactly one outcome and that outcome is on `origin/main`: worked and moved to `done/`, closed as already met, parked in `blocked/` with its gate written down, deleted as invalid, or, for a note too large for one sitting, promoted to a milestone. Then return the [result block](#result-block).
 
@@ -21,11 +23,7 @@ Your job ends when the item has reached exactly one outcome and that outcome is 
 
 ## Private boards
 
-An item labelled `.internal/wN/<id>` sits on a private board: gitignored, present only in this checkout, and kept off the public board because it must not be disclosed before it ships. Everything else in this file holds, with these differences:
-
-- **Board writes stay local.** Apply every `/pm` write (task status, `done/`, `blocked/`, a gate, the README line, a promote, a new note) under `.internal/wN/` instead of `.pm/<wN>/`, and never stage it (`git add -f` included). An outcome with no code ships nothing, so there is no `docs(pm): …` commit. Your outcome is on `origin/main` once your code is; the move stays local.
-- **Nothing you ship names the private board.** Commit messages, PR bodies, code, comments, test names, docs, ADRs and the public `.pm/` board carry no `.internal/` path, no private item or task id (drop the `(wN/mN tNNN)` suffix public commits carry), and no finding number, scan id, report name or severity. The item cites such things for you; never copy them out. The pre-push hook refuses a push that names a `.internal/` path or a private item: reword the unpushed commit, never bypass the hook.
-- **Your result block may name it.** It goes to the orchestrator, not to git.
+An item labelled `.internal/…` is on a private board: read [`worker-private.md`](worker-private.md) before anything else.
 
 **A security fix gets a vague commit message,** on a private board or a public one. Until the fix is in production and the user has chosen to disclose it, the subject names the area and a neutral verb (`fix(<area>): harden <component>`), and the body says what now holds without the attack: no exploit path, triggering input, who can reach it, severity or repro. Code comments and test names state the invariant the code keeps, not the attack it stops. A disclosure the item itself asks for (a review ADR written after the fix ships) is the exception, and it still names no `.internal/` path.
 
@@ -169,45 +167,11 @@ List a `fix(ci)` commit in `commits` like any other, so the orchestrator watches
 
 ## Routine runs
 
-When the dispatch says you are a **routine worker**, there is no board item. You run the one command the dispatch quotes, as written, and nothing else. The command comes from a row in `.pm/<wN>/routine/README.md` that the user scheduled through `/pm routine`; running it under `/loopx` is the explicit request to run it and to ship what it produces. Limits written into the command itself (`DRY_RUN=1`, audit-only, no-ship) still hold. It can be anything:
-
-- **A slash command** (`/rt-remove-dead-code go`, `/qa-find-bugs-cli w4`, `/simplify`): invoke that skill with exactly those arguments and follow its `SKILL.md`, including any contract it tells you to read (proof standards, verify gates, budgets, STOPs, where its findings go). Where the skill is stricter than the rules below, the skill wins.
-- **A shell command**: run it from the repository root, read its output, and act on what it reports within the command's evident purpose (fix what it flags, or surface it as follow-ups). Do not stretch it into unrelated work.
-- **A task in plain words**: do that task, scoped as narrowly as it reads.
-
-The triage and landing sections above do not apply, except where the task itself is about board items. Whatever the command is:
-
-- Run the checks for every module you change (step 2's list) and ship each change through `/land` ([Main is red](#main-is-red-fix-ci-first-then-resume) applies). Never ship your own red.
-- Write the board only when the command itself does so (a QA skill filing its findings through `/pm`, a sweep of parked items). List the item ids it filed, extended, or moved in `notes`.
-- Anything else that needs board work goes into `followups`: a STOP that needs a person, a finding outside the command's scope, a candidate too large for one run. The orchestrator files each one as an inbox note. Write each one so it stands alone: the problem, the evidence, the paths, and a testable end state. It becomes a public board item, so **The board is public** applies to it too (on a private board it stays private).
-- `result: found` means the run shipped at least one commit (code, or board items filed or extended). `empty` means it ran and had nothing to ship. `failed` means the command could not run at all: missing credentials, a tool or service that is down, a skill that refuses to start. Say why in `notes`, and do not retry in a loop.
-- Leave nothing of yours uncommitted and every shipped commit on `origin/main`. A half-done change goes into a named stash (`git stash push -u -m "loopx/routine/<name>" -- <your paths>`), never into a ship.
-
-Your final message is this block instead of LOOPX-RESULT, and nothing else:
-
-```
-LOOPX-ROUTINE
-routine: <name>
-result: found|empty|failed
-commits: <short SHA, comma-separated; - if none>
-followups:
-- <one line per follow-up: problem, evidence, paths, testable end state; or - if none>
-notes: <at most two lines: skipped candidates and why, flakes, stash name>
-```
+Moved: a routine worker reads and follows [`worker-routine.md`](worker-routine.md).
 
 ## CI fix runs
 
-When the dispatch says you are a **CI-fix worker**, there is no board item either. A workflow on `main` went red somewhere in a range of pushes, at least one of them this loop's, and the dispatch gives you the workflow, the failing jobs, the range, its pushes, which of them this loop made, and the run URL. Your one job is to turn that workflow green again:
-
-- Read the failure first: `gh run view <run id> --log-failed`, where the run id is the last part of the URL. Check whether main already contains a fix. Then reproduce it locally when the environment allows. Some jobs cannot be reproduced on this machine (another architecture, the real cluster, a built image): work from the log.
-- Find the push that broke it (`git log --oneline <range>`). The failed run was the first to run those jobs on any push in the range, so its own commit is no likelier than the ones before it. Fix the cause whoever pushed it.
-- Every loop with a push in the range gets this dispatch, so look for a fix on main again right before you ship. If there is one, drop yours and report `outcome: shipped` with no commits and the SHA of that fix in `notes`.
-- Fix the cause in the code or the test that is wrong, with a regression test where one fits. Never delete, skip, or weaken the failing check, never move a job off the GitHub-hosted runners, and never revert someone else's commit to get to green.
-- Run the checks for every module you change (step 2's list), then ship the fix alone through `/land` as `fix(ci): …` with `--fixes-red-main`. Do not wait for CI: the orchestrator reads the result of your push and comes back if it is still red.
-- A flake or infra fault has no code to fix on the first occurrence: rerun the failed jobs in the background (`gh run rerun <id> --failed`), do not wait, and report `outcome: shipped` with no commits and the rerun in `notes`. If it has repeated, land the repo-side root-cause fix instead.
-- If the cause is outside this repository (an expired secret, runner or host access, an upstream release, a decision only the user has), there is nothing to fix here. File one inbox note with `/pm add` in the dispatching workstream, with the run URL and what a person has to do, ship it, and report `outcome: blocked`.
-
-End with the LOOPX-RESULT block, with `item: <the label from the dispatch, e.g. ci:test-backend>` and `outcome: shipped` or `blocked`. Its `decisions:` follows [Decisions the user will meet](#decisions-the-user-will-meet) like any worker's: `-` unless the fix chose something the user will meet (a retry count or a timeout a command now has, a default it now uses).
+Moved: a CI-fix worker reads and follows [`worker-ci-fix.md`](worker-ci-fix.md).
 
 ## Result block
 

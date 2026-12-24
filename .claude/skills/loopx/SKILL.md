@@ -66,6 +66,8 @@ One worker at a time, strictly in sequence. Every worker ships to `main` from th
 
   > You are a `/loopx` worker for `<wN>/<id>` in this repository. Read `.claude/skills/loopx/worker.md` and follow it exactly for this one item. <Add only what the pick step learned, e.g. for a `blocked.ready` item: "its gate cleared: production pin `<blocked.pin>` carries the commits its gate names (`git merge-base --is-ancestor <sha> <pin>`), and its date gate has passed; start with `/pm unblock`".> End with the LOOPX-RESULT block.
 
+  For an item on a [private board](#private-boards), add: "Its board is private: read `.claude/skills/loopx/worker-private.md` before anything else."
+
   Run `python3 scripts/loopx-guard.py dispatch <wN>/<id>` **first**, then launch the worker, then end the turn. The worker runs in the background. The mark tells the Stop hook that this loop is waiting, so idle turns are not handed straight back, and it is how the hook knows not to ask for a second worker. Let the worker's completion notification wake you: do not poll or sleep, and do nothing else until the result arrives. If the launch itself fails, run `python3 scripts/loopx-guard.py settle`.
 
   A notification with no result block, in which the worker says it is waiting on its own background work, is not a result. End the turn again and keep waiting. Do not send a follow-up, and do not settle. A worker that ended on an API or transport error is different: step 3 checks what it left and hands the item to a fresh worker.
@@ -123,7 +125,7 @@ CI takes ten minutes to an hour, and the loop never waits for it. A failure ther
 
 1. `dispatch <label>` with the entry's `label` (for example `ci:test-backend`), then launch a worker with this prompt:
 
-   > You are a `/loopx` CI-fix worker in this repository. Workflow `<workflow>` on `main` has failed in `<jobs>` since `<since>`: <url>. Any push since one of those jobs last passed may have broken it: `<pushes>` (range `<range>`), of which this loop pushed `<ours>`. Read the "CI fix runs" section of `.claude/skills/loopx/worker.md` and follow it. End with the LOOPX-RESULT block.
+   > You are a `/loopx` CI-fix worker in this repository. Workflow `<workflow>` on `main` has failed in `<jobs>` since `<since>`: <url>. Any push since one of those jobs last passed may have broken it: `<pushes>` (range `<range>`), of which this loop pushed `<ours>`. Read `.claude/skills/loopx/worker.md` and `.claude/skills/loopx/worker-ci-fix.md` and follow them. End with the LOOPX-RESULT block.
 
 2. Verify with `outcome <wN> <label> <sha>...`. The fix's commits are remembered like any other push, so the next `board` reports the workflow again, with `attempt: 2`, if the fix did not turn it green.
 3. After a second failed attempt, stop dispatching fixes for that workflow. File one inbox note with `/pm add <wN> …` that names the workflow, the run URL, and both attempts, ship it, and carry on. `ci.still_red` keeps listing the workflow until a push run passes or fails only for another loop's reason.
@@ -154,7 +156,7 @@ To run one:
 1. Run it only when `board` just returned it as `next`. That is the proof that no own CI failure and no ready item comes first.
 2. `dispatch routine:<name>`, then launch a fresh worker the same way as for an item (step 2), with this prompt, quoting the row's command verbatim:
 
-   > You are a `/loopx` routine worker for routine `<name>` in workstream `<wN>` of this repository. Read the "Routine runs" section of `.claude/skills/loopx/worker.md` and run this command under it: `<command>`. End with the LOOPX-ROUTINE block.
+   > You are a `/loopx` routine worker for routine `<name>` in workstream `<wN>` of this repository. Read `.claude/skills/loopx/worker.md` and `.claude/skills/loopx/worker-routine.md` and run this command under them: `<command>`. End with the LOOPX-ROUTINE block.
 
    A command that files board items itself (through `/pm`, as the QA skills do) lands its findings in the workstream it names, and the next pick works them like any other item.
 
