@@ -125,7 +125,7 @@ The cold deploy misses 8 s by 40 s, and the cached one sits on the bar, so defin
 **Decision.**
 
 - **Zot's post-reload pass gets its own item, [w37/044](../../done/044.md), promoted to [w37/m1146](../../done/m1146/README.md).** With the authentication wait gone, it is nearly all of the cold push: 32.0 of its 34.9 s.
-- **The publish Job's tail gets [w37/045](../../blocked/045.md).** The cached interval is now 6.8–6.9 s from the push to live, and 3–4 s of that is the kubelet's teardown before the Job reads `Complete` plus a second per step.
+- **The publish Job's tail gets [w37/045](../045.md).** The cached interval is now 6.8–6.9 s from the push to live, and 3–4 s of that is the kubelet's teardown before the Job reads `Complete` plus a second per step.
 - t005 runs again once both are in production.
 
 ## Parked (2026-12-23)
