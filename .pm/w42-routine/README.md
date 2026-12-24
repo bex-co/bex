@@ -27,4 +27,4 @@
 - [x] [015](done/015.md) — Mobile: metric numbers ignore the chosen language, and two small wordings
 - [x] [016](done/016.md) — Mobile: the Pre-deploy log filter always says "Logs are unavailable"
 - [x] [017](done/017.md) — Mobile: a link between two service pages hides an action's result, and the drawer's edge swipe goes back instead
-- [ ] [018](018.md) — Mobile: the Build log filter says "Logs are unavailable" when no build is running
+- [x] [018](done/018.md) — Mobile: the Build log filter says "Logs are unavailable" when no build is running
